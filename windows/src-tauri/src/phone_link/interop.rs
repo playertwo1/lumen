@@ -22,10 +22,13 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::chat::{BoxFuture, ChatBackend, ChatConfig, ChatFail, ChatLink, ModelOption};
-use super::hub::{ApprovalIn, DiffIn, FileIn, Host, Hub, PlanIn, RecapIn, ServiceIn, ServiceItemIn, SessionIn, UsageIn, WindowIn};
-use super::server::Features;
+use super::hub::{
+    ApprovalIn, DiffIn, FileIn, Host, Hub, PlanIn, RecapIn, ServiceIn, ServiceItemIn, SessionIn,
+    UsageIn, WindowIn,
+};
 use super::pairing::{self, tests::MemStore};
 use super::server;
+use super::server::Features;
 
 struct Printing;
 impl Host for Printing {
@@ -35,7 +38,10 @@ impl Host for Printing {
     }
 
     fn decide(&self, request_id: &str, allow: bool) {
-        println!("DECISION {} {request_id}", if allow { "allow" } else { "deny" });
+        println!(
+            "DECISION {} {request_id}",
+            if allow { "allow" } else { "deny" }
+        );
     }
 }
 
@@ -75,13 +81,26 @@ impl ChatBackend for FakeChat {
         ChatConfig {
             enabled: self.on.load(Ordering::SeqCst),
             allowed: vec![
-                ModelOption { id: "anthropic/fake-claude".into(), provider: "anthropic".into(), label: "Anthropic · fake-claude".into() },
-                ModelOption { id: "openai/fake-gpt".into(), provider: "openai".into(), label: "OpenAI · fake-gpt".into() },
+                ModelOption {
+                    id: "anthropic/fake-claude".into(),
+                    provider: "anthropic".into(),
+                    label: "Anthropic · fake-claude".into(),
+                },
+                ModelOption {
+                    id: "openai/fake-gpt".into(),
+                    provider: "openai".into(),
+                    label: "OpenAI · fake-gpt".into(),
+                },
             ],
         }
     }
 
-    fn send(&self, model_id: &str, text: String, deltas: tokio::sync::mpsc::UnboundedSender<String>) -> BoxFuture<Result<String, ChatFail>> {
+    fn send(
+        &self,
+        model_id: &str,
+        text: String,
+        deltas: tokio::sync::mpsc::UnboundedSender<String>,
+    ) -> BoxFuture<Result<String, ChatFail>> {
         let model = model_id.to_string();
         Box::pin(async move {
             if text.starts_with("/error") {
@@ -117,21 +136,50 @@ impl ChatBackend for FakeChat {
 #[test]
 #[ignore = "driven by android/app/src/test/.../RustDesktopInteropTest.kt"]
 fn interop_server() {
-    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
     runtime.block_on(async {
         let identity = pairing::load_or_create_identity(&MemStore::default()).unwrap();
-        let token = std::env::var("COUCOU_INTEROP_TOKEN").unwrap_or_else(|_| "interop-token-0123456789abcdef".into());
+        let token = std::env::var("COUCOU_INTEROP_TOKEN")
+            .unwrap_or_else(|_| "interop-token-0123456789abcdef".into());
         let hub = Hub::new(Arc::new(Printing));
-        let fake = Arc::new(FakeChat { on: AtomicBool::new(false) });
-        let switches = Arc::new(Switches { details: AtomicBool::new(false), diffs: AtomicBool::new(false), usage: AtomicBool::new(false), recap: AtomicBool::new(false), services: std::sync::Mutex::new(Vec::new()) });
+        let fake = Arc::new(FakeChat {
+            on: AtomicBool::new(false),
+        });
+        let switches = Arc::new(Switches {
+            details: AtomicBool::new(false),
+            diffs: AtomicBool::new(false),
+            usage: AtomicBool::new(false),
+            recap: AtomicBool::new(false),
+            services: std::sync::Mutex::new(Vec::new()),
+        });
         let shared = server::Shared::with_features(
-            hub.clone(), token.clone(), "Rust desktop".into(), Some(ChatLink::new(fake.clone())), switches.clone(),
+            hub.clone(),
+            token.clone(),
+            "Rust desktop".into(),
+            Some(ChatLink::new(fake.clone())),
+            switches.clone(),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let handle = server::serve(listener, server::tls_acceptor(&identity).unwrap(), shared.clone());
-        let link = pairing::pairing_link("127.0.0.1", port, &identity.fingerprint, &token, "Rust desktop");
-        println!("{}", serde_json::json!({ "listening": port, "fp": identity.fingerprint, "link": link }));
+        let handle = server::serve(
+            listener,
+            server::tls_acceptor(&identity).unwrap(),
+            shared.clone(),
+        );
+        let link = pairing::pairing_link(
+            "127.0.0.1",
+            port,
+            &identity.fingerprint,
+            &token,
+            "Rust desktop",
+        );
+        println!(
+            "{}",
+            serde_json::json!({ "listening": port, "fp": identity.fingerprint, "link": link })
+        );
 
         let (tx, rx) = std::sync::mpsc::channel::<String>();
         std::thread::spawn(move || {
@@ -151,23 +199,46 @@ fn interop_server() {
             match (words.next(), words.next(), words.next()) {
                 (Some("sessions"), _, _) => hub.publish(
                     vec![
-                        SessionIn { pill_id: "integration_claude".into(), agent: "Claude Code".into(), state: "working".into(), status_text: "Editing files".into(), step_index: 2, step_count: 6,
+                        SessionIn {
+                            pill_id: "integration_claude".into(),
+                            agent: "Claude Code".into(),
+                            state: "working".into(),
+                            status_text: "Editing files".into(),
+                            step_index: 2,
+                            step_count: 6,
                             steps: vec!["Read · README.md".into(), "Edit · src/app.ts".into()],
                             final_line: Some("Fixed the bug".into()),
                             // a full path, to prove only the folder's name leaves the computer
                             project: Some("/home/someone/private/proj".into()),
                             color: Some("#2DD4BF".into()),
                             // a full path: only the file's name leaves the computer
-                            files: vec![FileIn { id: 7, name: "/home/someone/private/proj/src/app.ts".into(), added: 3, removed: 1, ..Default::default() }],
+                            files: vec![FileIn {
+                                id: 7,
+                                name: "/home/someone/private/proj/src/app.ts".into(),
+                                added: 3,
+                                removed: 1,
+                                ..Default::default()
+                            }],
                         },
-                        SessionIn { pill_id: "agent_gemini".into(), agent: "Gemini CLI".into(), state: "sleeping".into(), ..Default::default() },
+                        SessionIn {
+                            pill_id: "agent_gemini".into(),
+                            agent: "Gemini CLI".into(),
+                            state: "sleeping".into(),
+                            ..Default::default()
+                        },
                     ],
                     None,
                     server::now_ms(),
                 ),
                 (Some("approval"), Some(id), Some(command)) => hub.publish(
                     vec![],
-                    Some(ApprovalIn { request_id: id.into(), session_id: "interop".into(), pill_id: "integration_claude".into(), tool: "Bash".into(), command: command.into() }),
+                    Some(ApprovalIn {
+                        request_id: id.into(),
+                        session_id: "interop".into(),
+                        pill_id: "integration_claude".into(),
+                        tool: "Bash".into(),
+                        command: command.into(),
+                    }),
                     server::now_ms(),
                 ),
                 (Some("clear"), _, _) => hub.publish(vec![], None, server::now_ms()),
@@ -178,18 +249,52 @@ fn interop_server() {
                 (Some("chat"), Some(state), _) => fake.on.store(state == "on", Ordering::SeqCst),
                 // `services stripe,notion` ticks those (empty: none); `servicecards` publishes a Stripe and a Notion card.
                 (Some("services"), ticks, _) => {
-                    *switches.services.lock().unwrap() = ticks.unwrap_or("").split(',').filter(|s| !s.is_empty()).map(|s| format!("integration_{s}")).collect();
+                    *switches.services.lock().unwrap() = ticks
+                        .unwrap_or("")
+                        .split(',')
+                        .filter(|s| !s.is_empty())
+                        .map(|s| format!("integration_{s}"))
+                        .collect();
                 }
                 (Some("servicecards"), _, _) => hub.publish_services(vec![
-                    ServiceIn { id: "integration_stripe".into(), title: "Stripe".into(), headline: "12.50 EUR".into(), reason: Some("Payments".into()), items: vec![ServiceItemIn { label: "Payment".into(), detail: "+9.00 · 2m".into() }] },
-                    ServiceIn { id: "integration_notion".into(), title: "Notion".into(), headline: "3".into(), reason: None, items: vec![ServiceItemIn { label: "Private page".into(), detail: "1m".into() }] },
+                    ServiceIn {
+                        id: "integration_stripe".into(),
+                        title: "Stripe".into(),
+                        headline: "12.50 EUR".into(),
+                        reason: Some("Payments".into()),
+                        items: vec![ServiceItemIn {
+                            label: "Payment".into(),
+                            detail: "+9.00 · 2m".into(),
+                        }],
+                    },
+                    ServiceIn {
+                        id: "integration_notion".into(),
+                        title: "Notion".into(),
+                        headline: "3".into(),
+                        reason: None,
+                        items: vec![ServiceItemIn {
+                            label: "Private page".into(),
+                            detail: "1m".into(),
+                        }],
+                    },
                 ]),
-                (Some("usage"), Some(state), _) => switches.usage.store(state == "on", Ordering::SeqCst),
+                (Some("usage"), Some(state), _) => {
+                    switches.usage.store(state == "on", Ordering::SeqCst)
+                }
                 (Some("usagepct"), Some(pct), _) => hub.publish_usage(UsageIn {
-                    claude: Some(PlanIn { five_hour: Some(WindowIn { used_pct: pct.parse().unwrap_or(0.0), resets_at: 1_900_000_000_000 }), plan_type: Some("max".into()), ..PlanIn::default() }),
+                    claude: Some(PlanIn {
+                        five_hour: Some(WindowIn {
+                            used_pct: pct.parse().unwrap_or(0.0),
+                            resets_at: 1_900_000_000_000,
+                        }),
+                        plan_type: Some("max".into()),
+                        ..PlanIn::default()
+                    }),
                     codex: None,
                 }),
-                (Some("recap"), Some(state), _) => switches.recap.store(state == "on", Ordering::SeqCst),
+                (Some("recap"), Some(state), _) => {
+                    switches.recap.store(state == "on", Ordering::SeqCst)
+                }
                 // `recapweek 2026-10-05` publishes a sample week (12 sessions...) whose project is a full path, to prove only the folder name leaves.
                 (Some("recapweek"), Some(week), _) => hub.publish_recap(RecapIn {
                     week: week.into(),
@@ -205,15 +310,44 @@ fn interop_server() {
                     top_project: Some("/home/someone/private/coucou".into()),
                 }),
                 (Some("recapnone"), _, _) => hub.publish_recap(RecapIn::default()),
-                (Some("diffs"), Some(state), _) => switches.diffs.store(state == "on", Ordering::SeqCst),
+                (Some("diffs"), Some(state), _) => {
+                    switches.diffs.store(state == "on", Ordering::SeqCst)
+                }
                 (Some("diff"), Some(conn), Some(lines)) => {
                     // `lines` is how many sample lines to send (to try the limits and the parts).
                     let n: usize = lines.parse().unwrap_or(3);
-                    let rows = (0..n).map(|i| (if i % 3 == 0 { "+" } else if i % 3 == 1 { "-" } else { " " }.to_string(), format!("line {i} of the file"))).collect();
-                    hub.send_diff(conn.parse().unwrap_or(0), DiffIn { pill_id: "integration_claude".into(), file_id: 7, name: "/private/dir/app.ts".into(), added: 3, removed: 1, lines: rows, ..Default::default() });
+                    let rows = (0..n)
+                        .map(|i| {
+                            (
+                                if i % 3 == 0 {
+                                    "+"
+                                } else if i % 3 == 1 {
+                                    "-"
+                                } else {
+                                    " "
+                                }
+                                .to_string(),
+                                format!("line {i} of the file"),
+                            )
+                        })
+                        .collect();
+                    hub.send_diff(
+                        conn.parse().unwrap_or(0),
+                        DiffIn {
+                            pill_id: "integration_claude".into(),
+                            file_id: 7,
+                            name: "/private/dir/app.ts".into(),
+                            added: 3,
+                            removed: 1,
+                            lines: rows,
+                            ..Default::default()
+                        },
+                    );
                 }
                 (Some("outfit"), Some(value), _) => hub.publish_outfit(value),
-                (Some("details"), Some(state), _) => switches.details.store(state == "on", Ordering::SeqCst),
+                (Some("details"), Some(state), _) => {
+                    switches.details.store(state == "on", Ordering::SeqCst)
+                }
                 (Some("quit"), _, _) => break,
                 _ => println!("? {line}"),
             }

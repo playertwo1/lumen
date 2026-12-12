@@ -2,6 +2,10 @@ name: Windows
 
 # Builds the Windows app and publishes the installer.
 # Triggered by tags like `windows-v0.1.0`; the macOS workflows are untouched.
+#
+# Two jobs on purpose. `build` runs npm, cargo, and Tauri bundling with a
+# read-only token that is not kept on disk. Only `publish`, which runs no
+# repository build code, may write to the repo.
 
 on:
   push:
@@ -10,7 +14,11 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 # Publishing is on: Microsoft reviewed the Defender false positive
 # (Trojan:Win32/Wacatac.H!ml) and removed the detection. Before pushing a
@@ -23,12 +31,20 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.pack.outputs.version }}
+      publish: ${{ steps.gate.outputs.publish }}
     defaults:
       run:
         working-directory: windows
 
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Rust formatting
+        run: cargo fmt --all -- --check
 
       - uses: actions/setup-node@v7
         with:
@@ -66,24 +82,11 @@ jobs:
       - name: Test the app
         run: npm test
 
-      - name: Test the Rust library
-        shell: pwsh
-        run: |
-          cargo test --manifest-path src-tauri/Cargo.toml --lib --no-run
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # Newer Cargo puts test binaries under target/debug/build/<pkg>/<hash>/out, older ones in target/debug/deps.
-          $testExe = Get-ChildItem target/debug -Recurse -Filter 'coucou_lib-*.exe' |
-            Sort-Object LastWriteTime -Descending | Select-Object -First 1 -ExpandProperty FullName
-          $mt = Get-ChildItem "${env:ProgramFiles(x86)}/Windows Kits/10/bin/*/x64/mt.exe" |
-            Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
-          if (-not $testExe -or -not $mt) { throw "Rust test executable or mt.exe not found" }
-          $manifestPath = Join-Path $env:RUNNER_TEMP "common-controls.manifest"
-          $manifest = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><dependency><dependentAssembly><assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/></dependentAssembly></dependency></assembly>'
-          [IO.File]::WriteAllText($manifestPath, $manifest, [Text.UTF8Encoding]::new($false))
-          & $mt -manifest $manifestPath "-outputresource:$testExe;#1"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          cargo test --manifest-path src-tauri/Cargo.toml --lib
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Rust lint (clippy)
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Rust tests
+        run: cargo test --workspace --locked
 
       - name: Validate Lumen release notes
         run: python ../scripts/test-whats-new.py windows
@@ -98,7 +101,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/windows-v')
         shell: pwsh
         run: |
-          $tag  = "${{ github.ref_name }}" -replace '^windows-v', ''
+          $tag  = $env:GITHUB_REF_NAME -replace '^windows-v', ''
           $conf = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
           $pkg  = (Get-Content package.json | ConvertFrom-Json).version
           $cargo = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
@@ -123,17 +126,27 @@ jobs:
 
       - name: Test MSI and NSIS upgrades with synthetic user data
         shell: pwsh
+        env:
+          VERSION: ${{ steps.pack.outputs.version }}
         run: |
+          $v = $env:VERSION
           .\scripts\test-lumen-upgrade.ps1 `
-            -MsiPath "release/Lumen-Windows-${{ steps.pack.outputs.version }}.msi" `
-            -SetupPath "release/Lumen-Windows-${{ steps.pack.outputs.version }}-setup.exe"
+            -MsiPath "release/Lumen-Windows-$v.msi" `
+            -SetupPath "release/Lumen-Windows-$v-setup.exe"
+
+      - name: Decide whether to publish
+        id: gate
+        shell: pwsh
+        run: |
+          $publish = ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:PUBLISH -eq 'true' -and ([string]$env:GITHUB_REF).StartsWith('refs/tags/windows-v'))
+          "publish=$($publish.ToString().ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
       # Upload only on a manual run or when publishing a release.
       # The repo is public, so artifacts are downloadable by any signed-in GitHub
       # user; the condition keeps them off automatic tag builds while downloads
       # are paused. retention-days: 3 limits exposure.
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch' || env.PUBLISH == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.gate.outputs.publish == 'true'
         with:
           name: Lumen-Windows-setup
           path: windows/release/Lumen-Windows-${{ steps.pack.outputs.version }}-setup.exe
@@ -142,7 +155,7 @@ jobs:
       # MSI installer generated via WiX toolset. Bypasses NSIS extractor false-positives
       # and provides clean native Windows Installer deployment.
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch' || env.PUBLISH == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.gate.outputs.publish == 'true'
         with:
           name: Lumen-Windows-msi
           path: windows/release/Lumen-Windows-${{ steps.pack.outputs.version }}.msi
@@ -153,7 +166,7 @@ jobs:
       # lumen-hook.exe beside lumen.exe, which is exactly this layout, so the
       # portable pair runs with working Claude Code hooks and no installer.
       - uses: actions/upload-artifact@v7
-        if: github.event_name == 'workflow_dispatch' || env.PUBLISH == 'true'
+        if: github.event_name == 'workflow_dispatch' || steps.gate.outputs.publish == 'true'
         with:
           name: Lumen-Windows-portable
           path: |
@@ -161,52 +174,106 @@ jobs:
             windows/release/lumen-hook.exe
           retention-days: 3
 
+  publish:
+    needs: build
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/windows-v') && needs.build.outputs.publish == 'true'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+
+    steps:
+      # Only for updating the windows-latest tag below; nothing from the repo is run.
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Lumen-Windows-setup
+          path: release
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: Lumen-Windows-msi
+          path: release
+
+      # SHA256SUMS lets anyone check the unsigned installers with Get-FileHash,
+      # sha256sum or `gh attestation verify`.
+      - name: Generate SHA256SUMS manifests
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.build.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $v = $env:VERSION
+          $utf8NoBom = [Text.UTF8Encoding]::new($false)
+          $releaseDir = Join-Path (Get-Location).ProviderPath "release"
+
+          function Write-Sha256Sums([string[]]$Files, [string[]]$Names, [string]$OutName) {
+            $lines = for ($i = 0; $i -lt $Files.Count; $i++) {
+              $hash = (Get-FileHash -Path (Join-Path $releaseDir $Files[$i]) -Algorithm SHA256).Hash.ToLowerInvariant()
+              "$hash  $($Names[$i])"
+            }
+            [IO.File]::WriteAllText((Join-Path $releaseDir $OutName), (($lines -join "`n") + "`n"), $utf8NoBom)
+          }
+
+          $files = @("Lumen-Windows-$v-setup.exe", "Lumen-Windows-$v.msi")
+          Write-Sha256Sums $files $files "SHA256SUMS"
+          Write-Sha256Sums $files @("Lumen-Windows-setup.exe", "Lumen-Windows.msi") "SHA256SUMS-latest"
+          Get-Content (Join-Path $releaseDir "SHA256SUMS")
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-path: |
+            release/Lumen-Windows-${{ needs.build.outputs.version }}-setup.exe
+            release/Lumen-Windows-${{ needs.build.outputs.version }}.msi
+
       - name: Publish the release
-        if: env.PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/windows-v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          $v = "${{ steps.pack.outputs.version }}"
-          $notes = @"
-          Lumen para Windows $v — o cristal violeta ilumina suas sessões e ideias.
-
-          Baixe ``Lumen-Windows-$v.msi`` (Windows Installer) ou ``Lumen-Windows-$v-setup.exe`` e execute.
-          O instalador não tem assinatura digital; o Windows SmartScreen pode exibir um aviso. Nesse caso, clique em
-          **Mais informações → Executar mesmo assim**.
-          "@
+          $v = $env:VERSION
+          $notesFile = "docs/arquivadas/releases/windows-v$v-notes.md"
           # --latest=false is not cosmetic: without it GitHub hands "Latest" to
           # whichever release was published last, and the site's Download for Mac
           # button points at /releases/latest. A Windows tag would silently send
           # Mac users to the .exe. The macOS `v*` releases own that slot.
-          gh release create "${{ github.ref_name }}" `
+          gh release create "$env:GITHUB_REF_NAME" `
             "release/Lumen-Windows-$v-setup.exe" `
             "release/Lumen-Windows-$v.msi" `
+            "release/SHA256SUMS" `
             --title "Lumen para Windows $v" `
-            --notes $notes `
+            --notes-file $notesFile `
             --latest=false
 
       - name: Update the rolling windows-latest release
-        if: env.PUBLISH == 'true' && startsWith(github.ref, 'refs/tags/windows-v')
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          $v = "${{ steps.pack.outputs.version }}"
+          $v = $env:VERSION
+          Copy-Item "release/Lumen-Windows-$v-setup.exe" "release/Lumen-Windows-setup.exe" -Force
+          Copy-Item "release/Lumen-Windows-$v.msi" "release/Lumen-Windows.msi" -Force
+          Copy-Item "release/SHA256SUMS-latest" "release/SHA256SUMS" -Force
           $exists = gh release view windows-latest 2>$null
           if ($LASTEXITCODE -eq 0) {
             # The tag has to follow the release, or windows-latest keeps pointing
             # at the first commit it was ever created from and anyone building
             # from it gets an old tree.
-            git tag -f windows-latest "${{ github.sha }}"
+            git tag -f windows-latest "$env:GITHUB_SHA"
             git push -f origin windows-latest
-            gh release edit windows-latest --title "Lumen para Windows (mais recente)" --notes "Build atual do Lumen para Windows: $v."
-            gh release upload windows-latest "release/Lumen-Windows-setup.exe" "release/Lumen-Windows.msi" --clobber
+            gh release edit windows-latest --title "Lumen para Windows (mais recente)" --notes-file $notesFile
+            gh release upload windows-latest "release/Lumen-Windows-setup.exe" "release/Lumen-Windows.msi" "release/SHA256SUMS" --clobber
           } else {
             gh release create windows-latest `
               "release/Lumen-Windows-setup.exe" `
               "release/Lumen-Windows.msi" `
+              "release/SHA256SUMS" `
               --title "Lumen para Windows (mais recente)" `
-              --notes "Build atual do Lumen para Windows: $v." `
+              --notes-file $notesFile `
               --latest=false
           }

@@ -7,12 +7,11 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 
 const SEM_TELA: &str = "nenhuma tela com brilho controlável";
-const MONITOR_SEM_RESPOSTA: &str = "este monitor não responde por DDC/CI; brilho indisponível neste monitor";
+const MONITOR_SEM_RESPOSTA: &str =
+    "este monitor não responde por DDC/CI; brilho indisponível neste monitor";
 const NAO_CONFIRMADO: &str = "o brilho não pôde ser confirmado";
 /// Drivers atualizam o brilho com atraso: até 1,5 s de releituras, em passos de 250 ms.
 const PASSOS: u32 = 6;
@@ -63,21 +62,13 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(8),
-        check_availability,
+        check_availability: |ctx| {
+            super::require_any_capability(ctx, &["internal_display", "ddc_display"], SEM_TELA)
+        },
         dry_run,
-        execute,
+        execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,
         audit_summary,
-    }
-}
-
-fn check_availability(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability("internal_display") || ctx.has_capability("ddc_display") {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: SEM_TELA.to_string(),
-        }
     }
 }
 
@@ -111,8 +102,14 @@ pub(crate) fn run_with(backend: &dyn BrilhoBackend, nivel: u8) -> Result<Value, 
     if telas.is_empty() {
         return Err(ToolError::PrerequisiteMissing(SEM_TELA.into()));
     }
-    let (internas, externas): (Vec<_>, Vec<_>) = telas.into_iter().partition(|t| t.fonte() == Fonte::TelaInterna);
-    let alvos = if internas.is_empty() { externas } else { internas };
+    let (internas, externas): (Vec<_>, Vec<_>) = telas
+        .into_iter()
+        .partition(|t| t.fonte() == Fonte::TelaInterna);
+    let alvos = if internas.is_empty() {
+        externas
+    } else {
+        internas
+    };
     let Some(fonte) = alvos.first().map(|t| t.fonte()) else {
         return Err(ToolError::PrerequisiteMissing(SEM_TELA.into()));
     };
@@ -126,7 +123,9 @@ pub(crate) fn run_with(backend: &dyn BrilhoBackend, nivel: u8) -> Result<Value, 
     if aceitas.is_empty() {
         return Err(match fonte {
             Fonte::MonitorExterno => ToolError::PrerequisiteMissing(MONITOR_SEM_RESPOSTA.into()),
-            Fonte::TelaInterna => ToolError::ExecutionFailed("a tela interna não aceitou o brilho".into()),
+            Fonte::TelaInterna => {
+                ToolError::ExecutionFailed("a tela interna não aceitou o brilho".into())
+            }
         });
     }
 
@@ -143,19 +142,6 @@ pub(crate) fn run_with(backend: &dyn BrilhoBackend, nivel: u8) -> Result<Value, 
         "fonte": fonte.texto(),
         "pedido": { "nivel": nivel },
     }))
-}
-
-fn execute(args: Value, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        let nivel = plano(&args)?;
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // COM e WMI nascem e morrem na thread do bloqueio e não atravessam `await`.
-        tokio::task::spawn_blocking(move || run_os(nivel))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
 }
 
 #[cfg(all(windows, not(test)))]
@@ -215,7 +201,10 @@ fn percentual_de_vcp(atual: u32, maximo: u32) -> u8 {
 }
 
 fn verify(_args: &Value, output: &Value) -> Result<(), ToolError> {
-    let (Some(pedido), Some(observado)) = (output["pedido"]["nivel"].as_i64(), output["observado"].as_i64()) else {
+    let (Some(pedido), Some(observado)) = (
+        output["pedido"]["nivel"].as_i64(),
+        output["observado"].as_i64(),
+    ) else {
         return Err(ToolError::VerificationFailed(NAO_CONFIRMADO.into()));
     };
     if (observado - pedido).abs() > i64::from(TOLERANCIA) {
@@ -235,7 +224,10 @@ fn audit_summary(_args: &Value, result: &Result<Value, ToolError>) -> String {
     } else {
         "tela interna"
     };
-    format!("brilho em {}% ({fonte})", out["nivel"].as_i64().unwrap_or(0))
+    format!(
+        "brilho em {}% ({fonte})",
+        out["nivel"].as_i64().unwrap_or(0)
+    )
 }
 
 #[cfg(all(windows, not(test)))]
@@ -245,14 +237,15 @@ mod win {
 
     use windows::core::{w, BSTR, PCWSTR};
     use windows::Win32::Devices::Display::{
-        DestroyPhysicalMonitors, GetNumberOfPhysicalMonitorsFromHMONITOR, GetPhysicalMonitorsFromHMONITOR,
-        GetVCPFeatureAndVCPFeatureReply, SetVCPFeature, PHYSICAL_MONITOR,
+        DestroyPhysicalMonitors, GetNumberOfPhysicalMonitorsFromHMONITOR,
+        GetPhysicalMonitorsFromHMONITOR, GetVCPFeatureAndVCPFeatureReply, SetVCPFeature,
+        PHYSICAL_MONITOR,
     };
     use windows::Win32::Foundation::{HANDLE, LPARAM, RECT};
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL,
-        RPC_C_IMP_LEVEL_IMPERSONATE,
+        CoCreateInstance, CoSetProxyBlanket, CLSCTX_INPROC_SERVER, EOAC_NONE,
+        RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
     };
     use windows::Win32::System::Variant::{
         VARENUM, VARIANT, VARIANT_0, VARIANT_0_0, VARIANT_0_0_0, VT_I4, VT_UI1,
@@ -302,7 +295,9 @@ mod win {
     /// WMI em `root\wmi`, com a mesma conexão de `vitals.rs`.
     fn conexao() -> Result<IWbemServices, String> {
         unsafe {
-            let localizador = CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER).map_err(code)?;
+            let localizador =
+                CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER)
+                    .map_err(code)?;
             let vazio = BSTR::new();
             let servicos = localizador
                 .ConnectServer(&bstr("root\\wmi"), &vazio, &vazio, &vazio, 0, &vazio, None)
@@ -361,19 +356,35 @@ mod win {
             // A assinatura do método vem da classe: pedida à instância, o WMI responde 0x8004101e (acesso negado).
             let mut classe = None;
             unsafe {
-                self.0
-                    .GetObject(&bstr("WmiMonitorBrightnessMethods"), WBEM_GENERIC_FLAG_TYPE(0), None, Some(&mut classe), None)
+                self.0.GetObject(
+                    &bstr("WmiMonitorBrightnessMethods"),
+                    WBEM_GENERIC_FLAG_TYPE(0),
+                    None,
+                    Some(&mut classe),
+                    None,
+                )
             }
             .map_err(code)?;
             let classe = classe.ok_or_else(|| "classe de brilho ausente".to_string())?;
             let mut entrada = None;
-            unsafe { classe.GetMethod(w!("WmiSetBrightness"), 0, &mut entrada, std::ptr::null_mut()) }
-                .map_err(code)?;
+            unsafe {
+                classe.GetMethod(
+                    w!("WmiSetBrightness"),
+                    0,
+                    &mut entrada,
+                    std::ptr::null_mut(),
+                )
+            }
+            .map_err(code)?;
             let entrada = entrada.ok_or_else(|| "método de brilho sem parâmetros".to_string())?;
             unsafe {
                 let parametros = entrada.SpawnInstance(0).map_err(code)?;
-                parametros.Put(w!("Timeout"), 0, &inteiro(1), 0).map_err(code)?;
-                parametros.Put(w!("Brightness"), 0, &byte(nivel), 0).map_err(code)?;
+                parametros
+                    .Put(w!("Timeout"), 0, &inteiro(1), 0)
+                    .map_err(code)?;
+                parametros
+                    .Put(w!("Brightness"), 0, &byte(nivel), 0)
+                    .map_err(code)?;
                 self.0
                     .ExecMethod(
                         &caminho(&instancia)?,
@@ -390,17 +401,28 @@ mod win {
         }
 
         fn ler(&self) -> Option<u8> {
-            let objeto = primeira(&self.0, "SELECT CurrentBrightness FROM WmiMonitorBrightness").ok()??;
+            let objeto = primeira(
+                &self.0,
+                "SELECT CurrentBrightness FROM WmiMonitorBrightness",
+            )
+            .ok()??;
             let mut valor = VARIANT::default();
             unsafe {
-                objeto.Get(w!("CurrentBrightness"), 0, &mut valor, None, None).ok()?;
+                objeto
+                    .Get(w!("CurrentBrightness"), 0, &mut valor, None, None)
+                    .ok()?;
                 let v = &valor.Anonymous.Anonymous;
                 (v.vt.0 == VT_UI1.0).then(|| v.Anonymous.bVal)
             }
         }
     }
 
-    unsafe extern "system" fn recolhe(monitor: HMONITOR, _: HDC, _: *mut RECT, dados: LPARAM) -> windows::core::BOOL {
+    unsafe extern "system" fn recolhe(
+        monitor: HMONITOR,
+        _: HDC,
+        _: *mut RECT,
+        dados: LPARAM,
+    ) -> windows::core::BOOL {
         unsafe {
             (*(dados.0 as *mut Vec<HMONITOR>)).push(monitor);
         }
@@ -412,7 +434,10 @@ mod win {
 
     impl Drop for Ddc {
         fn drop(&mut self) {
-            let monitor = PHYSICAL_MONITOR { hPhysicalMonitor: self.0, ..Default::default() };
+            let monitor = PHYSICAL_MONITOR {
+                hPhysicalMonitor: self.0,
+                ..Default::default()
+            };
             let _ = unsafe { DestroyPhysicalMonitors(&[monitor]) };
         }
     }
@@ -420,7 +445,15 @@ mod win {
     /// Brilho atual e máximo do monitor. `None` quando ele não responde.
     fn vcp(monitor: HANDLE) -> Option<(u32, u32)> {
         let (mut atual, mut maximo) = (0u32, 0u32);
-        let ok = unsafe { GetVCPFeatureAndVCPFeatureReply(monitor, VCP_BRILHO, None, &mut atual, Some(&mut maximo)) } != 0;
+        let ok = unsafe {
+            GetVCPFeatureAndVCPFeatureReply(
+                monitor,
+                VCP_BRILHO,
+                None,
+                &mut atual,
+                Some(&mut maximo),
+            )
+        } != 0;
         (ok && maximo > 0).then_some((atual, maximo))
     }
 
@@ -445,7 +478,12 @@ mod win {
     fn monitores_ddc() -> Vec<Ddc> {
         let mut hmonitores: Vec<HMONITOR> = Vec::new();
         unsafe {
-            let _ = EnumDisplayMonitors(None, None, Some(recolhe), LPARAM(&mut hmonitores as *mut _ as isize));
+            let _ = EnumDisplayMonitors(
+                None,
+                None,
+                Some(recolhe),
+                LPARAM(&mut hmonitores as *mut _ as isize),
+            );
         }
         let mut out = Vec::new();
         for hm in hmonitores {
@@ -453,7 +491,8 @@ mod win {
             if unsafe { GetNumberOfPhysicalMonitorsFromHMONITOR(hm, &mut quantos) }.is_err() {
                 continue;
             }
-            let mut fisicos: Vec<PHYSICAL_MONITOR> = (0..quantos).map(|_| PHYSICAL_MONITOR::default()).collect();
+            let mut fisicos: Vec<PHYSICAL_MONITOR> =
+                (0..quantos).map(|_| PHYSICAL_MONITOR::default()).collect();
             if unsafe { GetPhysicalMonitorsFromHMONITOR(hm, &mut fisicos) }.is_err() {
                 continue;
             }
@@ -472,7 +511,10 @@ mod win {
                 .and_then(|s| matches!(primeira(&s, METODOS), Ok(Some(_))).then_some(Interna(s)));
             Ok(match interna {
                 Some(tela) => vec![Box::new(tela) as Box<dyn Tela>],
-                None => monitores_ddc().into_iter().map(|m| Box::new(m) as Box<dyn Tela>).collect(),
+                None => monitores_ddc()
+                    .into_iter()
+                    .map(|m| Box::new(m) as Box<dyn Tela>)
+                    .collect(),
             })
         }
 
@@ -496,7 +538,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ToolContext, ToolRegistry};
 
     /// Tela falsa. `aplica: false` ignora o pedido; `le: false` deixa a leitura ausente.
     #[derive(Clone)]
@@ -546,12 +588,19 @@ mod tests {
     }
 
     fn falso(telas: Vec<Painel>) -> Falso {
-        Falso { telas, pausas: Cell::new(0) }
+        Falso {
+            telas,
+            pausas: Cell::new(0),
+        }
     }
 
     impl BrilhoBackend for Falso {
         fn telas(&self) -> Result<Vec<Box<dyn Tela>>, String> {
-            Ok(self.telas.iter().map(|p| Box::new(p.clone()) as Box<dyn Tela>).collect())
+            Ok(self
+                .telas
+                .iter()
+                .map(|p| Box::new(p.clone()) as Box<dyn Tela>)
+                .collect())
         }
 
         fn pausa(&self) {
@@ -573,15 +622,27 @@ mod tests {
             json!({"nivel": 20, "cmd": "whoami"}),
             json!({}),
         ] {
-            assert!(matches!(validate_schema(&s, &bad), Err(ToolError::InvalidInput(_))), "{bad}");
+            assert!(
+                matches!(validate_schema(&s, &bad), Err(ToolError::InvalidInput(_))),
+                "{bad}"
+            );
         }
     }
 
     #[test]
     fn dry_run_describes_the_level_and_refuses_bad_input() {
-        assert_eq!(dry_run(&json!({"nivel": 60})).unwrap(), "Definir o brilho da tela em 60%.");
-        assert!(matches!(dry_run(&json!({"nivel": 101})), Err(ToolError::InvalidInput(_))));
-        assert!(matches!(dry_run(&json!({})), Err(ToolError::InvalidInput(_))));
+        assert_eq!(
+            dry_run(&json!({"nivel": 60})).unwrap(),
+            "Definir o brilho da tela em 60%."
+        );
+        assert!(matches!(
+            dry_run(&json!({"nivel": 101})),
+            Err(ToolError::InvalidInput(_))
+        ));
+        assert!(matches!(
+            dry_run(&json!({})),
+            Err(ToolError::InvalidInput(_))
+        ));
     }
 
     #[test]
@@ -612,7 +673,11 @@ mod tests {
             ToolError::PrerequisiteMissing(MONITOR_SEM_RESPOSTA.into())
         );
 
-        let out = run_with(&falso(vec![mudo, Painel::novo(Fonte::MonitorExterno, 30)]), 60).unwrap();
+        let out = run_with(
+            &falso(vec![mudo, Painel::novo(Fonte::MonitorExterno, 30)]),
+            60,
+        )
+        .unwrap();
         assert_eq!(out["fonte"], "monitor_externo");
         assert_eq!(out["observado"], 60);
     }
@@ -675,7 +740,11 @@ mod tests {
         assert_eq!(percentual_de_vcp(0, 255), 0);
         assert_eq!(percentual_de_vcp(128, 255), 50);
         assert_eq!(percentual_de_vcp(255, 255), 100);
-        assert_eq!(percentual_de_vcp(300, 255), 100, "acima do máximo não passa de 100");
+        assert_eq!(
+            percentual_de_vcp(300, 255),
+            100,
+            "acima do máximo não passa de 100"
+        );
     }
 
     #[test]
@@ -693,7 +762,9 @@ mod tests {
         let registry = ToolRegistry::with_default_tools();
         assert!(registry.is_enabled("brilho"));
         assert_eq!(
-            registry.get_if_available("brilho", &ToolContext::new()).unwrap_err(),
+            registry
+                .get_if_available("brilho", &ToolContext::new())
+                .unwrap_err(),
             ToolError::PrerequisiteMissing(SEM_TELA.into())
         );
         for cap in ["internal_display", "ddc_display"] {
@@ -706,11 +777,17 @@ mod tests {
     fn audit_summary_names_only_the_source_category() {
         let ok = |v: Value| -> Result<Value, ToolError> { Ok(v) };
         assert_eq!(
-            audit_summary(&json!({}), &ok(json!({"nivel": 60, "fonte": "tela_interna"}))),
+            audit_summary(
+                &json!({}),
+                &ok(json!({"nivel": 60, "fonte": "tela_interna"}))
+            ),
             "brilho em 60% (tela interna)"
         );
         assert_eq!(
-            audit_summary(&json!({}), &ok(json!({"nivel": 60, "fonte": "monitor_externo"}))),
+            audit_summary(
+                &json!({}),
+                &ok(json!({"nivel": 60, "fonte": "monitor_externo"}))
+            ),
             "brilho em 60% (monitor externo)"
         );
         assert_eq!(

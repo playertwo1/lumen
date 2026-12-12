@@ -6,50 +6,109 @@
 // Nothing animates in this view: the image is drawn once, when share mode
 // opens or the privacy toggle changes.
 
-import { h, clear } from "./dom";
+import { h, clear, informativeCanvas } from "./dom";
 import { Bridge } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Recap } from "../recap/recap";
 import { renderShareImage, toPngBlob, toPngDataUrl } from "../recap/share";
 import {
-  dayKey, formatCount, formatDuration, weekRangeLabel, type WeeklySummary,
+  dayKey,
+  formatCount,
+  formatDuration,
+  weekRangeLabel,
+  type WeeklySummary,
 } from "../recap/summary";
 import type { ViewActions, ViewHost } from "./views";
 import { onLanguageChange, t, tl, type Msg } from "../i18n/i18n";
 
 /** User-visible strings, in the current language (src/i18n). */
 const T = {
-  get title() { return t("Weekly recap"); },
-  get noActivity() { return t("No activity last week"); },
-  get noActivitySub() { return t("Coucou counts your agent sessions as they happen — check back next Monday."); },
-  get coding() { return t("coding"); },
-  get session() { return t("session"); },
-  get sessions() { return t("sessions"); },
-  get file() { return t("file"); },
-  get files() { return t("files"); },
-  get lines() { return t("lines"); },
-  get commands() { return t("commands"); },
-  get topAgent() { return t("Top agent"); },
-  get topProject() { return t("Top project"); },
-  get busiestDay() { return t("Busiest day"); },
-  get longest() { return t("Longest session"); },
-  get permissions() { return t("Permissions"); },
-  allowedDenied: (allowed: number, denied: number) => t("{allowed} allowed, {denied} denied", { allowed, denied }),
-  get questions() { return t("Questions"); },
-  get shareImage() { return t("Share image"); },
-  get ok() { return t("OK"); },
-  get saving() { return t("Saving…"); },
+  get title() {
+    return t("Weekly recap");
+  },
+  get noActivity() {
+    return t("No activity last week");
+  },
+  get noActivitySub() {
+    return t(
+      "Coucou counts your agent sessions as they happen — check back next Monday.",
+    );
+  },
+  get coding() {
+    return t("coding");
+  },
+  get session() {
+    return t("session");
+  },
+  get sessions() {
+    return t("sessions");
+  },
+  get file() {
+    return t("file");
+  },
+  get files() {
+    return t("files");
+  },
+  get lines() {
+    return t("lines");
+  },
+  get commands() {
+    return t("commands");
+  },
+  get topAgent() {
+    return t("Top agent");
+  },
+  get topProject() {
+    return t("Top project");
+  },
+  get busiestDay() {
+    return t("Busiest day");
+  },
+  get longest() {
+    return t("Longest session");
+  },
+  get permissions() {
+    return t("Permissions");
+  },
+  allowedDenied: (allowed: number, denied: number) =>
+    t("{allowed} allowed, {denied} denied", { allowed, denied }),
+  get questions() {
+    return t("Questions");
+  },
+  get shareImage() {
+    return t("Share image");
+  },
+  get ok() {
+    return t("OK");
+  },
+  get saving() {
+    return t("Saving…");
+  },
   savedAs: (name: string) => t("Saved as {name}", { name }),
-  get copied() { return t("Copied — paste it anywhere."); },
-  get copyUnavailable() { return t("Copying images isn't available here — use Save image."); },
+  get copied() {
+    return t("Copied — paste it anywhere.");
+  },
+  get copyUnavailable() {
+    return t("Copying images isn't available here — use Save image.");
+  },
 };
 
-function btn(label: string | Msg, kind: "primary" | "secondary", onClick: () => void): HTMLButtonElement {
-  return h("button", { class: `btn ${kind}`, onclick: onClick }, h("span", { text: label }));
+function btn(
+  label: string | Msg,
+  kind: "primary" | "secondary",
+  onClick: () => void,
+): HTMLButtonElement {
+  return h(
+    "button",
+    { class: `btn ${kind}`, onclick: onClick },
+    h("span", { text: label }),
+  );
 }
 
 function chip(value: string, label: string): HTMLElement {
-  return h("div", { class: "recap-chip" },
+  return h(
+    "div",
+    { class: "recap-chip" },
     h("div", { class: "v", text: value }),
     h("div", { class: "l", text: label }),
   );
@@ -61,7 +120,10 @@ function metaLine(pairs: [string, string][]): HTMLElement | null {
   const el = h("div", { class: "recap-meta" });
   pairs.forEach(([label, value], i) => {
     if (i > 0) el.append(h("span", { class: "sep", text: "·" }));
-    el.append(h("span", { text: label }), h("span", { class: "n", text: value }));
+    el.append(
+      h("span", { text: label }),
+      h("span", { class: "n", text: value }),
+    );
   });
   return el;
 }
@@ -87,29 +149,51 @@ export function buildRecap(actions: ViewActions): ViewHost {
   });
 
   function summaryBody(s: WeeklySummary): HTMLElement {
-    const chips = h("div", { class: "recap-chips" },
+    const chips = h(
+      "div",
+      { class: "recap-chips" },
       chip(formatDuration(s.totalMinutes), T.coding),
-      chip(formatCount(s.sessionCount), plural(s.sessionCount, T.session, T.sessions)),
-      chip(formatCount(s.filesChanged), plural(s.filesChanged, T.file, T.files)),
+      chip(
+        formatCount(s.sessionCount),
+        plural(s.sessionCount, T.session, T.sessions),
+      ),
+      chip(
+        formatCount(s.filesChanged),
+        plural(s.filesChanged, T.file, T.files),
+      ),
     );
     if (s.linesAdded + s.linesRemoved > 0) {
-      chips.append(chip(`+${formatCount(s.linesAdded)} / −${formatCount(s.linesRemoved)}`, T.lines));
+      chips.append(
+        chip(
+          `+${formatCount(s.linesAdded)} / −${formatCount(s.linesRemoved)}`,
+          T.lines,
+        ),
+      );
     }
-    if (s.commandsRun > 0) chips.append(chip(formatCount(s.commandsRun), T.commands));
+    if (s.commandsRun > 0)
+      chips.append(chip(formatCount(s.commandsRun), T.commands));
 
     const first: [string, string][] = [];
     if (s.topAgent) first.push([T.topAgent, s.topAgent]);
     if (s.topProject) first.push([T.topProject, s.topProject]);
     if (s.busiestDay) first.push([T.busiestDay, t(s.busiestDay)]);
     const second: [string, string][] = [];
-    if (s.longestSessionMinutes > 1) second.push([T.longest, formatDuration(s.longestSessionMinutes)]);
+    if (s.longestSessionMinutes > 1)
+      second.push([T.longest, formatDuration(s.longestSessionMinutes)]);
     if (s.permissionsAllowed + s.permissionsDenied > 0) {
-      second.push([T.permissions, T.allowedDenied(s.permissionsAllowed, s.permissionsDenied)]);
+      second.push([
+        T.permissions,
+        T.allowedDenied(s.permissionsAllowed, s.permissionsDenied),
+      ]);
     }
     if (s.questions > 0) second.push([T.questions, formatCount(s.questions)]);
 
-    return h("div", { class: "stack recap-stack" },
-      h("div", { class: "recap-head" },
+    return h(
+      "div",
+      { class: "stack recap-stack" },
+      h(
+        "div",
+        { class: "recap-head" },
         h("span", { class: "recap-title", text: T.title }),
         h("span", { class: "grow" }),
         h("span", { class: "recap-range", text: weekRangeLabel(s) }),
@@ -117,7 +201,9 @@ export function buildRecap(actions: ViewActions): ViewHost {
       chips,
       metaLine(first),
       metaLine(second),
-      h("div", { class: "actions" },
+      h(
+        "div",
+        { class: "actions" },
         btn(T.shareImage, "primary", () => showShare(s)),
         btn(T.ok, "secondary", () => actions.collapse()),
       ),
@@ -125,10 +211,16 @@ export function buildRecap(actions: ViewActions): ViewHost {
   }
 
   function emptyBody(): HTMLElement {
-    return h("div", { class: "stack recap-stack" },
+    return h(
+      "div",
+      { class: "stack recap-stack" },
       h("div", { class: "title", text: T.noActivity }),
       h("div", { class: "sub", text: T.noActivitySub }),
-      h("div", { class: "actions" }, btn(T.ok, "secondary", () => actions.collapse())),
+      h(
+        "div",
+        { class: "actions" },
+        btn(T.ok, "secondary", () => actions.collapse()),
+      ),
     );
   }
 
@@ -139,9 +231,17 @@ export function buildRecap(actions: ViewActions): ViewHost {
   }
 
   function showShare(s: WeeklySummary) {
-    const thumb = h("canvas", { class: "recap-thumb" });
+    const thumb = informativeCanvas(tl("Weekly recap preview"), {
+      class: "recap-thumb",
+    });
     const status = h("div", { class: "recap-status" });
-    const sw = h("button", { class: Recap.prefs.hideProjects ? "switch on" : "switch" });
+    const sw = h("button", {
+      type: "button",
+      role: "switch",
+      class: Recap.prefs.hideProjects ? "switch on" : "switch",
+      "aria-checked": Recap.prefs.hideProjects,
+      "aria-label": tl("Hide project names"),
+    });
 
     const draw = () => {
       shareCanvas = renderShareImage(s, Recap.prefs.hideProjects);
@@ -164,6 +264,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
     sw.addEventListener("click", () => {
       const next = !Recap.prefs.hideProjects;
       sw.classList.toggle("on", next);
+      sw.setAttribute("aria-checked", String(next));
       void Recap.setHideProjects(next);
       draw();
       clear(status);
@@ -174,13 +275,19 @@ export function buildRecap(actions: ViewActions): ViewHost {
       save.disabled = true;
       say(T.saving);
       try {
-        const path = await Bridge.recapSavePng(toPngDataUrl(shareCanvas), dayKey(s.weekStart));
+        const path = await Bridge.recapSavePng(
+          toPngDataUrl(shareCanvas),
+          dayKey(s.weekStart),
+        );
         const name = path.split(/[\\/]/).pop() ?? path;
-        say(T.savedAs(name), h("button", {
-          class: "link-btn recap-link",
-          text: tl("Show in folder"),
-          onclick: () => void Bridge.recapRevealSaved(),
-        }));
+        say(
+          T.savedAs(name),
+          h("button", {
+            class: "link-btn recap-link",
+            text: tl("Show in folder"),
+            onclick: () => void Bridge.recapRevealSaved(),
+          }),
+        );
       } catch (err) {
         say(String(err).replace(/^Error:\s*/, ""));
       } finally {
@@ -190,19 +297,36 @@ export function buildRecap(actions: ViewActions): ViewHost {
 
     const copy = btn(tl("Copy"), "secondary", async () => {
       if (!shareCanvas) return;
-      say(await copyImage(shareCanvas) ? T.copied : T.copyUnavailable);
+      say((await copyImage(shareCanvas)) ? T.copied : T.copyUnavailable);
     });
 
     clear(card);
-    card.append(h("div", { class: "stack recap-share" },
-      thumb,
-      h("div", { class: "recap-share-side" },
-        h("div", { class: "recap-title", text: tl("Share your week") }),
-        h("div", { class: "settings-row" }, sw, h("span", { text: tl("Hide project names") })),
-        h("div", { class: "actions" }, save, copy, btn(tl("Back"), "secondary", showSummary)),
-        status,
+    card.append(
+      h(
+        "div",
+        { class: "stack recap-share" },
+        thumb,
+        h(
+          "div",
+          { class: "recap-share-side" },
+          h("div", { class: "recap-title", text: tl("Share your week") }),
+          h(
+            "div",
+            { class: "settings-row" },
+            sw,
+            h("span", { text: tl("Hide project names") }),
+          ),
+          h(
+            "div",
+            { class: "actions" },
+            save,
+            copy,
+            btn(tl("Back"), "secondary", showSummary),
+          ),
+          status,
+        ),
       ),
-    ));
+    );
     draw();
     redrawShare = draw;
   }
@@ -227,7 +351,8 @@ export function buildRecap(actions: ViewActions): ViewHost {
  * image clipboard support say no, and the caller offers Save instead.
  */
 async function copyImage(canvas: HTMLCanvasElement): Promise<boolean> {
-  const Item = (window as { ClipboardItem?: typeof ClipboardItem }).ClipboardItem;
+  const Item = (window as { ClipboardItem?: typeof ClipboardItem })
+    .ClipboardItem;
   if (!Item || !navigator.clipboard?.write) return false;
   await Bridge.focusWindow(true);
   try {

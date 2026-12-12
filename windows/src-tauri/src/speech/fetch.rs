@@ -77,13 +77,23 @@ impl FetchError {
     pub fn message(&self) -> String {
         let f = &self.file;
         match self.kind {
-            Kind::Space => format!("{f}: não há espaço livre no disco. Libere espaço e tente de novo."),
-            Kind::Permission => format!("{f}: o Lumen não tem permissão para gravar na pasta dos modelos."),
-            Kind::Timeout => format!("{f}: o servidor demorou demais para responder. Tente de novo mais tarde."),
+            Kind::Space => {
+                format!("{f}: não há espaço livre no disco. Libere espaço e tente de novo.")
+            }
+            Kind::Permission => {
+                format!("{f}: o Lumen não tem permissão para gravar na pasta dos modelos.")
+            }
+            Kind::Timeout => {
+                format!("{f}: o servidor demorou demais para responder. Tente de novo mais tarde.")
+            }
             Kind::Http(407) => format!("{f}: o proxy da rede exige autenticação (HTTP 407)."),
             Kind::Http(s) => format!("{f}: o servidor respondeu com erro HTTP {s}."),
-            Kind::Network => format!("{f}: falha de rede ou de proxy; a conexão não foi concluída."),
-            Kind::Integrity => format!("{f}: o arquivo recebido não é o esperado (verificação de integridade falhou)."),
+            Kind::Network => {
+                format!("{f}: falha de rede ou de proxy; a conexão não foi concluída.")
+            }
+            Kind::Integrity => format!(
+                "{f}: o arquivo recebido não é o esperado (verificação de integridade falhou)."
+            ),
             Kind::Busy => format!("{f}: este arquivo já está sendo baixado."),
             Kind::Cancelled => format!("{f}: download cancelado."),
             Kind::Disk => format!("{f}: erro ao gravar no disco."),
@@ -97,7 +107,9 @@ impl FetchError {
             "modelo={model} arquivo={} etapa={} status={} bytes={}/{} codigo={}",
             self.file,
             self.step,
-            self.status.map(|s| s.to_string()).unwrap_or_else(|| "-".into()),
+            self.status
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| "-".into()),
             self.bytes,
             self.total,
             self.kind.code()
@@ -106,7 +118,14 @@ impl FetchError {
 }
 
 fn err(kind: Kind, spec: &Spec, step: &'static str, status: Option<u16>, bytes: u64) -> FetchError {
-    FetchError { kind, file: spec.name.to_string(), status, bytes, total: spec.size, step }
+    FetchError {
+        kind,
+        file: spec.name.to_string(),
+        status,
+        bytes,
+        total: spec.size,
+        step,
+    }
 }
 
 /// Maps an I/O error to an honest category.
@@ -119,7 +138,9 @@ pub fn classify_io(e: &std::io::Error) -> Kind {
     }
     match e.kind() {
         std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => Kind::Space,
-        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => Kind::Permission,
+        std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem => {
+            Kind::Permission
+        }
         _ => Kind::Disk,
     }
 }
@@ -178,14 +199,22 @@ pub struct Policy {
 
 impl Default for Policy {
     fn default() -> Self {
-        Policy { max_attempts: 4, base_delay: Duration::from_secs(2), max_delay: Duration::from_secs(30) }
+        Policy {
+            max_attempts: 4,
+            base_delay: Duration::from_secs(2),
+            max_delay: Duration::from_secs(30),
+        }
     }
 }
 
 impl Policy {
     fn delay(&self, attempt: u32, retry_after: Option<Duration>) -> Duration {
-        let exp = self.base_delay.saturating_mul(1u32 << attempt.saturating_sub(1).min(10));
-        retry_after.map(|r| r.min(Duration::from_secs(60))).unwrap_or_else(|| exp.min(self.max_delay))
+        let exp = self
+            .base_delay
+            .saturating_mul(1u32 << attempt.saturating_sub(1).min(10));
+        retry_after
+            .map(|r| r.min(Duration::from_secs(60)))
+            .unwrap_or_else(|| exp.min(self.max_delay))
     }
 }
 
@@ -211,13 +240,20 @@ struct FileLock(PathBuf);
 
 impl FileLock {
     fn take(path: &Path) -> Option<FileLock> {
-        busy().lock().unwrap_or_else(|p| p.into_inner()).insert(path.to_path_buf()).then(|| FileLock(path.to_path_buf()))
+        busy()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .insert(path.to_path_buf())
+            .then(|| FileLock(path.to_path_buf()))
     }
 }
 
 impl Drop for FileLock {
     fn drop(&mut self) {
-        busy().lock().unwrap_or_else(|p| p.into_inner()).remove(&self.0);
+        busy()
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .remove(&self.0);
     }
 }
 
@@ -331,13 +367,20 @@ async fn once(
     }
     let part = part_path(dest);
     let meta_file = meta_path(dest);
-    let want = Meta { url: clean_url(spec.url), size: spec.size, sha256: spec.sha256.to_string(), etag: None };
+    let want = Meta {
+        url: clean_url(spec.url),
+        size: spec.size,
+        sha256: spec.sha256.to_string(),
+        etag: None,
+    };
 
     // 1. Is the partial of this very file and version?
     let mut etag: Option<String> = None;
     let mut have: u64 = 0;
     if part.exists() {
-        let stored: Option<Meta> = std::fs::read(&meta_file).ok().and_then(|b| serde_json::from_slice(&b).ok());
+        let stored: Option<Meta> = std::fs::read(&meta_file)
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok());
         match stored {
             Some(m) if m.url == want.url && m.size == want.size && m.sha256 == want.sha256 => {
                 etag = m.etag;
@@ -358,7 +401,9 @@ async fn once(
         let p = part.clone();
         let res = tokio::task::spawn_blocking(move || hash_file(&p)).await;
         match res {
-            Ok(Ok((ctx, n))) if n == spec.size && hex(ctx.clone().finish().as_ref()) == spec.sha256 => {
+            Ok(Ok((ctx, n)))
+                if n == spec.size && hex(ctx.clone().finish().as_ref()) == spec.sha256 =>
+            {
                 return promote(spec, dest, &part, &meta_file);
             }
             _ => {
@@ -379,12 +424,21 @@ async fn once(
     }
     let response = match req.send().await {
         Ok(r) => r,
-        Err(e) => return Attempt::Retry(err(classify_reqwest(&e), spec, "conexao", None, have), None),
+        Err(e) => {
+            return Attempt::Retry(err(classify_reqwest(&e), spec, "conexao", None, have), None)
+        }
     };
     let status = response.status().as_u16();
     let headers = response.headers().clone();
-    let header = |n: &str| headers.get(n).and_then(|v| v.to_str().ok()).map(str::to_string);
-    let retry_after = header("retry-after").and_then(|v| v.trim().parse::<u64>().ok()).map(Duration::from_secs);
+    let header = |n: &str| {
+        headers
+            .get(n)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string)
+    };
+    let retry_after = header("retry-after")
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map(Duration::from_secs);
 
     let resumed = match status {
         206 if have > 0 => {
@@ -422,7 +476,11 @@ async fn once(
         }
         s => {
             let e = err(Kind::Http(s), spec, "conexao", Some(s), have);
-            return if e.kind.transient() { Attempt::Retry(e, retry_after) } else { Attempt::Fail(e) };
+            return if e.kind.transient() {
+                Attempt::Retry(e, retry_after)
+            } else {
+                Attempt::Fail(e)
+            };
         }
     };
 
@@ -438,7 +496,10 @@ async fn once(
         have = 0;
     }
     let new_etag = header("etag").or(if resumed { etag.clone() } else { None });
-    let meta = Meta { etag: new_etag, ..want };
+    let meta = Meta {
+        etag: new_etag,
+        ..want
+    };
     if let Err(e) = std::fs::write(&meta_file, serde_json::to_vec(&meta).unwrap_or_default()) {
         return Attempt::Fail(err(classify_io(&e), spec, "gravacao", Some(status), have));
     }
@@ -459,7 +520,11 @@ async fn once(
     let open = if resumed {
         std::fs::OpenOptions::new().append(true).open(&part)
     } else {
-        std::fs::OpenOptions::new().create(true).write(true).truncate(true).open(&part)
+        std::fs::OpenOptions::new()
+            .create(true)
+            .write(true)
+            .truncate(true)
+            .open(&part)
     };
     let mut out = match open {
         Ok(f) => f,
@@ -479,7 +544,10 @@ async fn once(
             Ok(None) => break,
             Err(e) => {
                 let _ = out.flush();
-                return Attempt::Retry(err(classify_reqwest(&e), spec, "download", Some(status), got), None);
+                return Attempt::Retry(
+                    err(classify_reqwest(&e), spec, "download", Some(status), got),
+                    None,
+                );
             }
         };
         ctx.update(&chunk);
@@ -500,7 +568,10 @@ async fn once(
 
     // 6. Short: keep the partial (it is a prefix of the right object) and try again.
     if got < spec.size {
-        return Attempt::Retry(err(Kind::Network, spec, "download", Some(status), got), None);
+        return Attempt::Retry(
+            err(Kind::Network, spec, "download", Some(status), got),
+            None,
+        );
     }
     if hex(ctx.finish().as_ref()) != spec.sha256 {
         discard(dest);
@@ -555,16 +626,26 @@ mod tests {
     }
 
     /// `scripts[i]` is for the i-th request; later requests use `Serve`.
-    async fn serve(body: Vec<u8>, ranges: bool, etag: &'static str, scripts: Vec<Script>) -> Server {
+    async fn serve(
+        body: Vec<u8>,
+        ranges: bool,
+        etag: &'static str,
+        scripts: Vec<Script>,
+    ) -> Server {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}/model.bin?token=SECRET", listener.local_addr().unwrap());
+        let url = format!(
+            "http://{}/model.bin?token=SECRET",
+            listener.local_addr().unwrap()
+        );
         let requests: Arc<Mutex<Vec<Option<String>>>> = Arc::new(Mutex::new(Vec::new()));
         let log = requests.clone();
         let scripts = Arc::new(scripts);
         tokio::spawn(async move {
             let mut n = 0usize;
             loop {
-                let Ok((mut s, _)) = listener.accept().await else { break };
+                let Ok((mut s, _)) = listener.accept().await else {
+                    break;
+                };
                 let mut buf = Vec::new();
                 let mut tmp = [0u8; 2048];
                 while !buf.windows(4).any(|w| w == b"\r\n\r\n") {
@@ -585,7 +666,11 @@ mod tests {
                 tokio::spawn(async move {
                     let total = body.len();
                     let start = match (&range, ranges) {
-                        (Some(r), true) => r.trim_start_matches("bytes=").trim_end_matches('-').parse::<usize>().unwrap_or(0),
+                        (Some(r), true) => r
+                            .trim_start_matches("bytes=")
+                            .trim_end_matches('-')
+                            .parse::<usize>()
+                            .unwrap_or(0),
                         _ => 0,
                     };
                     match script {
@@ -594,7 +679,12 @@ mod tests {
                             let _ = s.write_all(head.as_bytes()).await;
                         }
                         Script::Stall => {
-                            let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n\r\n").as_bytes()).await;
+                            let _ = s
+                                .write_all(
+                                    format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n\r\n")
+                                        .as_bytes(),
+                                )
+                                .await;
                             tokio::time::sleep(Duration::from_secs(5)).await;
                         }
                         Script::Serve | Script::CutAt(_) => {
@@ -635,24 +725,56 @@ mod tests {
     }
 
     fn client(read_ms: u64) -> reqwest::Client {
-        reqwest::Client::builder().no_proxy().read_timeout(Duration::from_millis(read_ms)).build().unwrap()
+        reqwest::Client::builder()
+            .no_proxy()
+            .read_timeout(Duration::from_millis(read_ms))
+            .build()
+            .unwrap()
     }
 
     fn tmp(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("lumen-fetch-{tag}-{}-{:?}", std::process::id(), std::thread::current().id()));
+        let d = std::env::temp_dir().join(format!(
+            "lumen-fetch-{tag}-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
     }
 
-    async fn run(srv: &Server, body: &[u8], dir: &Path, policy: &Policy, ck: &FakeClock, c: &reqwest::Client) -> Result<(), FetchError> {
+    async fn run(
+        srv: &Server,
+        body: &[u8],
+        dir: &Path,
+        policy: &Policy,
+        ck: &FakeClock,
+        c: &reqwest::Client,
+    ) -> Result<(), FetchError> {
         let hash = sha(body);
-        let spec = Spec { name: "model.bin", url: &srv.url, size: body.len() as u64, sha256: &hash };
-        fetch(c, &spec, &dir.join("model.bin"), policy, ck, &CancelToken::default(), &mut |_| {}).await
+        let spec = Spec {
+            name: "model.bin",
+            url: &srv.url,
+            size: body.len() as u64,
+            sha256: &hash,
+        };
+        fetch(
+            c,
+            &spec,
+            &dir.join("model.bin"),
+            policy,
+            ck,
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .await
     }
 
     fn one_try() -> Policy {
-        Policy { max_attempts: 1, ..Policy::default() }
+        Policy {
+            max_attempts: 1,
+            ..Policy::default()
+        }
     }
 
     #[tokio::test]
@@ -662,13 +784,19 @@ mod tests {
         let srv = serve(body.clone(), true, "\"v1\"", vec![Script::CutAt(0.4)]).await;
         let ck = clock();
         // First run "the app closes": a single attempt, the partial stays.
-        let e = run(&srv, &body, &dir, &one_try(), &ck, &client(2000)).await.unwrap_err();
+        let e = run(&srv, &body, &dir, &one_try(), &ck, &client(2000))
+            .await
+            .unwrap_err();
         assert!(e.kind.transient());
-        let part_len = std::fs::metadata(part_path(&dir.join("model.bin"))).unwrap().len();
+        let part_len = std::fs::metadata(part_path(&dir.join("model.bin")))
+            .unwrap()
+            .len();
         assert_eq!(part_len, 40_000);
         assert!(!dir.join("model.bin").exists());
         // Second run: reopened, resumes.
-        run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000)).await.unwrap();
+        run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000))
+            .await
+            .unwrap();
         let reqs = srv.requests.lock().unwrap().clone();
         assert_eq!(reqs, vec![None, Some("bytes=40000-".to_string())]);
         assert_eq!(std::fs::read(dir.join("model.bin")).unwrap(), body);
@@ -680,10 +808,21 @@ mod tests {
     async fn retries_inside_one_run_with_growing_waits() {
         let body = data(50_000);
         let dir = tmp("backoff");
-        let srv = serve(body.clone(), true, "\"v1\"", vec![Script::CutAt(0.4), Script::CutAt(0.5)]).await;
+        let srv = serve(
+            body.clone(),
+            true,
+            "\"v1\"",
+            vec![Script::CutAt(0.4), Script::CutAt(0.5)],
+        )
+        .await;
         let ck = clock();
-        run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000)).await.unwrap();
-        assert_eq!(*ck.0.lock().unwrap(), vec![Duration::from_secs(2), Duration::from_secs(4)]);
+        run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000))
+            .await
+            .unwrap();
+        assert_eq!(
+            *ck.0.lock().unwrap(),
+            vec![Duration::from_secs(2), Duration::from_secs(4)]
+        );
         assert_eq!(std::fs::read(dir.join("model.bin")).unwrap(), body);
     }
 
@@ -693,8 +832,12 @@ mod tests {
         let dir = tmp("norange");
         let srv = serve(body.clone(), false, "\"v1\"", vec![Script::CutAt(0.4)]).await;
         let ck = clock();
-        assert!(run(&srv, &body, &dir, &one_try(), &ck, &client(2000)).await.is_err());
-        run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000)).await.unwrap();
+        assert!(run(&srv, &body, &dir, &one_try(), &ck, &client(2000))
+            .await
+            .is_err());
+        run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000))
+            .await
+            .unwrap();
         assert_eq!(std::fs::read(dir.join("model.bin")).unwrap(), body);
     }
 
@@ -705,16 +848,39 @@ mod tests {
         let dest = dir.join("model.bin");
         // A partial that belongs to another URL/version, with garbage in it.
         std::fs::write(part_path(&dest), vec![7u8; 10_000]).unwrap();
-        let old = Meta { url: "http://127.0.0.1/old/model.bin".into(), size: 40_000, sha256: sha(&body), etag: None };
+        let old = Meta {
+            url: "http://127.0.0.1/old/model.bin".into(),
+            size: 40_000,
+            sha256: sha(&body),
+            etag: None,
+        };
         std::fs::write(meta_path(&dest), serde_json::to_vec(&old).unwrap()).unwrap();
         let srv = serve(body.clone(), true, "\"v1\"", vec![]).await;
-        run(&srv, &body, &dir, &Policy::default(), &clock(), &client(2000)).await.unwrap();
+        run(
+            &srv,
+            &body,
+            &dir,
+            &Policy::default(),
+            &clock(),
+            &client(2000),
+        )
+        .await
+        .unwrap();
         assert_eq!(srv.requests.lock().unwrap().clone(), vec![None]);
         assert_eq!(std::fs::read(&dest).unwrap(), body);
         // A partial without sidecar is dropped too.
         let dir2 = tmp("nometa");
         std::fs::write(part_path(&dir2.join("model.bin")), vec![7u8; 10_000]).unwrap();
-        run(&srv, &body, &dir2, &Policy::default(), &clock(), &client(2000)).await.unwrap();
+        run(
+            &srv,
+            &body,
+            &dir2,
+            &Policy::default(),
+            &clock(),
+            &client(2000),
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(dir2.join("model.bin")).unwrap(), body);
     }
 
@@ -726,9 +892,23 @@ mod tests {
         // Same URL and hash on record, but the partial came with another ETag.
         std::fs::write(part_path(&dest), &body[..10_000]).unwrap();
         let srv = serve(body.clone(), true, "\"v2\"", vec![]).await;
-        let m = Meta { url: clean_url(&srv.url), size: 40_000, sha256: sha(&body), etag: Some("\"v1\"".into()) };
+        let m = Meta {
+            url: clean_url(&srv.url),
+            size: 40_000,
+            sha256: sha(&body),
+            etag: Some("\"v1\"".into()),
+        };
         std::fs::write(meta_path(&dest), serde_json::to_vec(&m).unwrap()).unwrap();
-        run(&srv, &body, &dir, &Policy::default(), &clock(), &client(2000)).await.unwrap();
+        run(
+            &srv,
+            &body,
+            &dir,
+            &Policy::default(),
+            &clock(),
+            &client(2000),
+        )
+        .await
+        .unwrap();
         let reqs = srv.requests.lock().unwrap().clone();
         assert_eq!(reqs, vec![Some("bytes=10000-".to_string()), None]);
         assert_eq!(std::fs::read(&dest).unwrap(), body);
@@ -741,18 +921,45 @@ mod tests {
         let dest = dir.join("model.bin");
         let srv = serve(body.clone(), true, "\"v1\"", vec![]).await;
         let hash = sha(&body);
-        let m = Meta { url: clean_url(&srv.url), size: 30_000, sha256: hash.clone(), etag: None };
+        let m = Meta {
+            url: clean_url(&srv.url),
+            size: 30_000,
+            sha256: hash.clone(),
+            etag: None,
+        };
         // Right size, wrong bytes.
         std::fs::write(part_path(&dest), vec![1u8; 30_000]).unwrap();
         std::fs::write(meta_path(&dest), serde_json::to_vec(&m).unwrap()).unwrap();
-        run(&srv, &body, &dir, &Policy::default(), &clock(), &client(2000)).await.unwrap();
-        assert_eq!(srv.requests.lock().unwrap().len(), 1, "wrong bytes: downloaded again");
+        run(
+            &srv,
+            &body,
+            &dir,
+            &Policy::default(),
+            &clock(),
+            &client(2000),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            srv.requests.lock().unwrap().len(),
+            1,
+            "wrong bytes: downloaded again"
+        );
         assert_eq!(std::fs::read(&dest).unwrap(), body);
         // Right size, right bytes: promoted with no request.
         std::fs::remove_file(&dest).unwrap();
         std::fs::write(part_path(&dest), &body).unwrap();
         std::fs::write(meta_path(&dest), serde_json::to_vec(&m).unwrap()).unwrap();
-        run(&srv, &body, &dir, &Policy::default(), &clock(), &client(2000)).await.unwrap();
+        run(
+            &srv,
+            &body,
+            &dir,
+            &Policy::default(),
+            &clock(),
+            &client(2000),
+        )
+        .await
+        .unwrap();
         assert_eq!(srv.requests.lock().unwrap().len(), 1, "no new request");
         assert_eq!(std::fs::read(&dest).unwrap(), body);
     }
@@ -764,9 +971,24 @@ mod tests {
         let dest = dir.join("model.bin");
         std::fs::write(&dest, b"previous good model").unwrap();
         let srv = serve(body.clone(), true, "\"v1\"", vec![]).await;
-        let spec = Spec { name: "model.bin", url: &srv.url, size: body.len() as u64, sha256: &sha(b"other") };
+        let spec = Spec {
+            name: "model.bin",
+            url: &srv.url,
+            size: body.len() as u64,
+            sha256: &sha(b"other"),
+        };
         let ck = clock();
-        let e = fetch(&client(2000), &spec, &dest, &Policy::default(), &ck, &CancelToken::default(), &mut |_| {}).await.unwrap_err();
+        let e = fetch(
+            &client(2000),
+            &spec,
+            &dest,
+            &Policy::default(),
+            &ck,
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.kind, Kind::Integrity);
         assert_eq!(srv.requests.lock().unwrap().len(), 1, "no loop");
         assert!(ck.0.lock().unwrap().is_empty());
@@ -781,37 +1003,73 @@ mod tests {
         let dir = tmp("403");
         let srv = serve(body.clone(), true, "\"v1\"", vec![Script::Status(403)]).await;
         let ck = clock();
-        let e = run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000)).await.unwrap_err();
+        let e = run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000))
+            .await
+            .unwrap_err();
         assert_eq!(e.kind, Kind::Http(403));
         assert_eq!(srv.requests.lock().unwrap().len(), 1);
         assert!(ck.0.lock().unwrap().is_empty());
         assert!(e.message().contains("HTTP 403"));
         // 429 then 503 then ok: waits, then succeeds.
         let dir = tmp("429");
-        let srv = serve(body.clone(), true, "\"v1\"", vec![Script::Status(429), Script::Status(503)]).await;
+        let srv = serve(
+            body.clone(),
+            true,
+            "\"v1\"",
+            vec![Script::Status(429), Script::Status(503)],
+        )
+        .await;
         let ck = clock();
-        run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000)).await.unwrap();
+        run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000))
+            .await
+            .unwrap();
         assert_eq!(ck.0.lock().unwrap().len(), 2);
         // 5xx forever: stops at the limit.
         let dir = tmp("5xx");
         let srv = serve(body.clone(), true, "\"v1\"", vec![Script::Status(500); 10]).await;
         let ck = clock();
-        let e = run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000)).await.unwrap_err();
+        let e = run(&srv, &body, &dir, &Policy::default(), &ck, &client(2000))
+            .await
+            .unwrap_err();
         assert_eq!(e.kind, Kind::Http(500));
         assert_eq!(srv.requests.lock().unwrap().len(), 4);
         assert_eq!(ck.0.lock().unwrap().len(), 3);
         // 407 reads as a proxy problem.
-        assert!(err(Kind::Http(407), &Spec { name: "m", url: "", size: 1, sha256: "" }, "conexao", Some(407), 0).message().contains("proxy"));
+        assert!(err(
+            Kind::Http(407),
+            &Spec {
+                name: "m",
+                url: "",
+                size: 1,
+                sha256: ""
+            },
+            "conexao",
+            Some(407),
+            0
+        )
+        .message()
+        .contains("proxy"));
     }
 
     #[tokio::test]
     async fn stalled_server_is_a_timeout_and_is_retried_within_the_limit() {
         let body = data(1000);
         let dir = tmp("timeout");
-        let srv = serve(body.clone(), true, "\"v1\"", vec![Script::Stall, Script::Stall]).await;
+        let srv = serve(
+            body.clone(),
+            true,
+            "\"v1\"",
+            vec![Script::Stall, Script::Stall],
+        )
+        .await;
         let ck = clock();
-        let p = Policy { max_attempts: 2, ..Policy::default() };
-        let e = run(&srv, &body, &dir, &p, &ck, &client(150)).await.unwrap_err();
+        let p = Policy {
+            max_attempts: 2,
+            ..Policy::default()
+        };
+        let e = run(&srv, &body, &dir, &p, &ck, &client(150))
+            .await
+            .unwrap_err();
         assert_eq!(e.kind, Kind::Timeout);
         assert_eq!(srv.requests.lock().unwrap().len(), 2);
         assert_eq!(ck.0.lock().unwrap().len(), 1);
@@ -824,10 +1082,23 @@ mod tests {
         let url = format!("http://{}/x", l.local_addr().unwrap());
         drop(l);
         let dir = tmp("refused");
-        let spec = Spec { name: "model.bin", url: &url, size: 10, sha256: &sha(b"x") };
-        let e = fetch(&client(10_000), &spec, &dir.join("model.bin"), &one_try(), &clock(), &CancelToken::default(), &mut |_| {})
-            .await
-            .unwrap_err();
+        let spec = Spec {
+            name: "model.bin",
+            url: &url,
+            size: 10,
+            sha256: &sha(b"x"),
+        };
+        let e = fetch(
+            &client(10_000),
+            &spec,
+            &dir.join("model.bin"),
+            &one_try(),
+            &clock(),
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.kind, Kind::Network);
     }
 
@@ -838,42 +1109,109 @@ mod tests {
         let dest = dir.join("model.bin");
         let srv = serve(body.clone(), true, "\"v1\"", vec![]).await;
         let hash = sha(&body);
-        let spec = Spec { name: "model.bin", url: &srv.url, size: body.len() as u64, sha256: &hash };
+        let spec = Spec {
+            name: "model.bin",
+            url: &srv.url,
+            size: body.len() as u64,
+            sha256: &hash,
+        };
         let ck = clock();
         let c = client(2000);
         // Cancelled as soon as the first bytes are in.
         let token = CancelToken::default();
         let t2 = token.clone();
-        let e = fetch(&c, &spec, &dest, &Policy::default(), &ck, &token, &mut |n| {
-            if n > 0 {
-                t2.cancel()
-            }
-        })
+        let e = fetch(
+            &c,
+            &spec,
+            &dest,
+            &Policy::default(),
+            &ck,
+            &token,
+            &mut |n| {
+                if n > 0 {
+                    t2.cancel()
+                }
+            },
+        )
         .await
         .unwrap_err();
         assert_eq!(e.kind, Kind::Cancelled);
         assert!(!dest.exists());
         // The lock was released: a new run (a new token) resumes and completes.
-        fetch(&c, &spec, &dest, &Policy::default(), &ck, &CancelToken::default(), &mut |_| {}).await.unwrap();
+        fetch(
+            &c,
+            &spec,
+            &dest,
+            &Policy::default(),
+            &ck,
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .await
+        .unwrap();
         assert_eq!(std::fs::read(&dest).unwrap(), body);
         // While one writer holds the file, a second one is refused.
         let guard = FileLock::take(&dest).unwrap();
-        let e = fetch(&c, &spec, &dest, &Policy::default(), &ck, &CancelToken::default(), &mut |_| {}).await.unwrap_err();
+        let e = fetch(
+            &c,
+            &spec,
+            &dest,
+            &Policy::default(),
+            &ck,
+            &CancelToken::default(),
+            &mut |_| {},
+        )
+        .await
+        .unwrap_err();
         assert_eq!(e.kind, Kind::Busy);
         drop(guard);
     }
 
     #[test]
     fn io_errors_are_classified_and_diagnostics_have_no_secrets() {
-        assert_eq!(classify_io(&std::io::Error::from_raw_os_error(if cfg!(windows) { 112 } else { 28 })), Kind::Space);
-        assert_eq!(classify_io(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)), Kind::Permission);
-        assert_eq!(classify_io(&std::io::Error::from(std::io::ErrorKind::StorageFull)), Kind::Space);
-        assert!(!Kind::Space.transient() && !Kind::Permission.transient() && !Kind::Integrity.transient());
-        assert!(Kind::Http(429).transient() && Kind::Http(503).transient() && !Kind::Http(403).transient());
-        assert_eq!(clean_url("https://user:pw@host.example/a/b.bin?token=SECRET#x"), "https://host.example/a/b.bin");
-        let e = FetchError { kind: Kind::Http(403), file: "model.bin".into(), status: Some(403), bytes: 5, total: 10, step: "conexao" };
+        assert_eq!(
+            classify_io(&std::io::Error::from_raw_os_error(if cfg!(windows) {
+                112
+            } else {
+                28
+            })),
+            Kind::Space
+        );
+        assert_eq!(
+            classify_io(&std::io::Error::from(std::io::ErrorKind::PermissionDenied)),
+            Kind::Permission
+        );
+        assert_eq!(
+            classify_io(&std::io::Error::from(std::io::ErrorKind::StorageFull)),
+            Kind::Space
+        );
+        assert!(
+            !Kind::Space.transient()
+                && !Kind::Permission.transient()
+                && !Kind::Integrity.transient()
+        );
+        assert!(
+            Kind::Http(429).transient()
+                && Kind::Http(503).transient()
+                && !Kind::Http(403).transient()
+        );
+        assert_eq!(
+            clean_url("https://user:pw@host.example/a/b.bin?token=SECRET#x"),
+            "https://host.example/a/b.bin"
+        );
+        let e = FetchError {
+            kind: Kind::Http(403),
+            file: "model.bin".into(),
+            status: Some(403),
+            bytes: 5,
+            total: 10,
+            step: "conexao",
+        };
         let d = e.diagnostic("parakeet");
-        assert_eq!(d, "modelo=parakeet arquivo=model.bin etapa=conexao status=403 bytes=5/10 codigo=http_403");
+        assert_eq!(
+            d,
+            "modelo=parakeet arquivo=model.bin etapa=conexao status=403 bytes=5/10 codigo=http_403"
+        );
         assert!(!d.contains("SECRET") && !d.contains("Users") && !d.contains("://"));
     }
 }

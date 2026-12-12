@@ -92,9 +92,11 @@ pub fn assign(words: &[TimedWord], turns: &[Turn], fallback: &str) -> Vec<(Strin
             if let Some(turn) = turns.iter().find(|t| mid >= t.start && mid <= t.end) {
                 return (turn.speaker.clone(), w.clone());
             }
-            let nearest = turns
-                .iter()
-                .min_by(|a, b| distance(mid, a).partial_cmp(&distance(mid, b)).unwrap_or(std::cmp::Ordering::Equal));
+            let nearest = turns.iter().min_by(|a, b| {
+                distance(mid, a)
+                    .partial_cmp(&distance(mid, b))
+                    .unwrap_or(std::cmp::Ordering::Equal)
+            });
             match nearest {
                 Some(t) if distance(mid, t) < 2.0 => (t.speaker.clone(), w.clone()),
                 _ => (fallback.to_string(), w.clone()),
@@ -108,14 +110,23 @@ pub fn lines(words: &[(String, TimedWord)]) -> Vec<Line> {
     let mut out: Vec<Line> = Vec::new();
     for (speaker, word) in words {
         if let Some(last) = out.last_mut() {
-            if last.speaker == *speaker && word.start - last.end < PAUSE && word.end - last.start < MAX_LINE_SECONDS {
+            if last.speaker == *speaker
+                && word.start - last.end < PAUSE
+                && word.end - last.start < MAX_LINE_SECONDS
+            {
                 last.text.push(' ');
                 last.text.push_str(&word.text);
                 last.end = word.end;
                 continue;
             }
         }
-        out.push(Line { id: new_id(), speaker: speaker.clone(), start: word.start, end: word.end, text: word.text.clone() });
+        out.push(Line {
+            id: new_id(),
+            speaker: speaker.clone(),
+            start: word.start,
+            end: word.end,
+            text: word.text.clone(),
+        });
     }
     out
 }
@@ -141,7 +152,9 @@ pub fn removing_echo(mine: &[Line], others: &[Line]) -> Vec<Line> {
             let words = tokens(&line.text);
             if words.len() < 2 {
                 let first = words.first().cloned().unwrap_or_default();
-                return !others.iter().any(|o| overlaps(o, line, 0.8) && tokens(&o.text).contains(&first));
+                return !others
+                    .iter()
+                    .any(|o| overlaps(o, line, 0.8) && tokens(&o.text).contains(&first));
             }
             let near: Vec<String> = others
                 .iter()
@@ -167,15 +180,29 @@ pub fn build(
     me_name: &str,
     person_name: impl Fn(usize) -> String,
 ) -> (Vec<Speaker>, Vec<Line>) {
-    let my_lines = lines(&mine.iter().map(|w| (ME.to_string(), w.clone())).collect::<Vec<_>>());
+    let my_lines = lines(
+        &mine
+            .iter()
+            .map(|w| (ME.to_string(), w.clone()))
+            .collect::<Vec<_>>(),
+    );
     let their_lines = lines(&assign(others, turns, "others"));
     let mut all = removing_echo(&my_lines, &their_lines);
     all.extend(their_lines);
-    all.sort_by(|a, b| a.start.partial_cmp(&b.start).unwrap_or(std::cmp::Ordering::Equal));
+    all.sort_by(|a, b| {
+        a.start
+            .partial_cmp(&b.start)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
 
     let mut speakers = Vec::new();
     if !my_lines.is_empty() || others.is_empty() {
-        speakers.push(Speaker { id: ME.into(), name: me_name.into(), color: 0, is_me: true });
+        speakers.push(Speaker {
+            id: ME.into(),
+            name: me_name.into(),
+            color: 0,
+            is_me: true,
+        });
     }
     let mut ids: HashMap<String, String> = HashMap::new();
     let mut renamed = Vec::with_capacity(all.len());
@@ -187,7 +214,12 @@ pub fn build(
                 let number = speakers.iter().filter(|s| !s.is_me).count() + 2;
                 let id = format!("p{number}");
                 ids.insert(line.speaker.clone(), id.clone());
-                speakers.push(Speaker { id: id.clone(), name: person_name(number), color: number - 1, is_me: false });
+                speakers.push(Speaker {
+                    id: id.clone(),
+                    name: person_name(number),
+                    color: number - 1,
+                    is_me: false,
+                });
                 line.speaker = id;
             }
         }
@@ -198,7 +230,11 @@ pub fn build(
 
 /// One recording for everyone (people around the same computer, no call): the
 /// diarizer tells the voices apart and they are all "Person 1", "Person 2"…
-pub fn build_room(words: &[TimedWord], turns: &[Turn], person_name: impl Fn(usize) -> String) -> (Vec<Speaker>, Vec<Line>) {
+pub fn build_room(
+    words: &[TimedWord],
+    turns: &[Turn],
+    person_name: impl Fn(usize) -> String,
+) -> (Vec<Speaker>, Vec<Line>) {
     let raw = lines(&assign(words, turns, "others"));
     let mut speakers: Vec<Speaker> = Vec::new();
     let mut ids: HashMap<String, String> = HashMap::new();
@@ -211,7 +247,12 @@ pub fn build_room(words: &[TimedWord], turns: &[Turn], person_name: impl Fn(usiz
                 let number = speakers.len() + 1;
                 let id = format!("p{number}");
                 ids.insert(line.speaker.clone(), id.clone());
-                speakers.push(Speaker { id: id.clone(), name: person_name(number), color: number, is_me: false });
+                speakers.push(Speaker {
+                    id: id.clone(),
+                    name: person_name(number),
+                    color: number,
+                    is_me: false,
+                });
                 line.speaker = id;
             }
             line
@@ -255,11 +296,22 @@ pub fn parse_summary(reply: &str) -> Option<Summary> {
     }
     let json: Value = serde_json::from_str(&reply[open..=close]).ok()?;
     let obj = json.as_object()?;
-    let summary = obj.get("summary").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let summary = obj
+        .get("summary")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let key_points: Vec<String> = obj
         .get("key_points")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(Value::as_str).filter(|s| !s.is_empty()).map(String::from).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(Value::as_str)
+                .filter(|s| !s.is_empty())
+                .map(String::from)
+                .collect()
+        })
         .unwrap_or_default();
     let field = |d: &serde_json::Map<String, Value>, k: &str| -> Option<String> {
         let v = d.get(k)?.as_str()?;
@@ -276,14 +328,28 @@ pub fn parse_summary(reply: &str) -> Option<Summary> {
             a.iter()
                 .filter_map(|item| {
                     if let Some(text) = item.as_str() {
-                        return (!text.is_empty()).then(|| Todo { id: new_id(), text: text.into(), owner: None, due: None, done: false, task_id: None });
+                        return (!text.is_empty()).then(|| Todo {
+                            id: new_id(),
+                            text: text.into(),
+                            owner: None,
+                            due: None,
+                            done: false,
+                            task_id: None,
+                        });
                     }
                     let d = item.as_object()?;
                     let text = d.get("text")?.as_str()?;
                     if text.is_empty() {
                         return None;
                     }
-                    Some(Todo { id: new_id(), text: text.into(), owner: field(d, "owner"), due: field(d, "due"), done: false, task_id: None })
+                    Some(Todo {
+                        id: new_id(),
+                        text: text.into(),
+                        owner: field(d, "owner"),
+                        due: field(d, "due"),
+                        done: false,
+                        task_id: None,
+                    })
                 })
                 .collect()
         })
@@ -291,8 +357,17 @@ pub fn parse_summary(reply: &str) -> Option<Summary> {
     if summary.is_empty() && key_points.is_empty() && todos.is_empty() {
         return None;
     }
-    let title = obj.get("title").and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
-    Some(Summary { title, summary, key_points, todos })
+    let title = obj
+        .get("title")
+        .and_then(Value::as_str)
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    Some(Summary {
+        title,
+        summary,
+        key_points,
+        todos,
+    })
 }
 
 #[cfg(test)]
@@ -300,11 +375,19 @@ mod tests {
     use super::*;
 
     fn w(text: &str, start: f64, end: f64) -> TimedWord {
-        TimedWord { text: text.into(), start, end }
+        TimedWord {
+            text: text.into(),
+            start,
+            end,
+        }
     }
 
     fn t(speaker: &str, start: f64, end: f64) -> Turn {
-        Turn { speaker: speaker.into(), start, end }
+        Turn {
+            speaker: speaker.into(),
+            start,
+            end,
+        }
     }
 
     fn person(n: usize) -> String {
@@ -314,8 +397,16 @@ mod tests {
     #[test]
     fn words_go_to_the_voice_speaking_or_the_nearest_one() {
         let turns = [t("A", 0.0, 2.0), t("B", 5.0, 7.0)];
-        let words = [w("hi", 0.5, 0.8), w("there", 3.0, 3.4), w("you", 5.5, 5.8), w("far", 20.0, 20.4)];
-        let got: Vec<String> = assign(&words, &turns, "others").into_iter().map(|(s, _)| s).collect();
+        let words = [
+            w("hi", 0.5, 0.8),
+            w("there", 3.0, 3.4),
+            w("you", 5.5, 5.8),
+            w("far", 20.0, 20.4),
+        ];
+        let got: Vec<String> = assign(&words, &turns, "others")
+            .into_iter()
+            .map(|(s, _)| s)
+            .collect();
         assert_eq!(got, ["A", "A", "B", "others"]);
     }
 
@@ -360,12 +451,21 @@ mod tests {
         let others = [w("salut", 2.0, 2.4), w("hey", 6.0, 6.3)];
         let turns = [t("X", 1.5, 3.0), t("Y", 5.5, 7.0)];
         let (speakers, lines) = build(&mine, &others, &turns, "Me", person);
-        assert_eq!(speakers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Me", "Person 2", "Person 3"]);
+        assert_eq!(
+            speakers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["Me", "Person 2", "Person 3"]
+        );
         assert!(speakers[0].is_me);
-        assert_eq!(lines.iter().map(|l| l.speaker.as_str()).collect::<Vec<_>>(), ["me", "p2", "p3"]);
+        assert_eq!(
+            lines.iter().map(|l| l.speaker.as_str()).collect::<Vec<_>>(),
+            ["me", "p2", "p3"]
+        );
         // A room recording numbers everyone from 1.
         let (speakers, _) = build_room(&others, &turns, person);
-        assert_eq!(speakers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Person 1", "Person 2"]);
+        assert_eq!(
+            speakers.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["Person 1", "Person 2"]
+        );
     }
 
     #[test]
@@ -387,7 +487,10 @@ mod tests {
     fn todo_without_task_id_still_reads_from_old_note_json() {
         let old: Todo = serde_json::from_str(r#"{"id":"a","text":"Enviar","done":false}"#).unwrap();
         assert_eq!(old.task_id, None);
-        let linked = Todo { task_id: Some("t1".into()), ..old.clone() };
+        let linked = Todo {
+            task_id: Some("t1".into()),
+            ..old.clone()
+        };
         let json = serde_json::to_string(&linked).unwrap();
         assert!(json.contains(r#""taskId":"t1""#));
         assert!(!serde_json::to_string(&old).unwrap().contains("taskId"));

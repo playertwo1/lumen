@@ -40,7 +40,9 @@ pub fn run() -> i32 {
 }
 
 pub fn default_endpoint_path() -> PathBuf {
-    default_endpoint_path_with(cfg!(windows), &|var| std::env::var_os(var).map(PathBuf::from))
+    default_endpoint_path_with(cfg!(windows), &|var| {
+        std::env::var_os(var).map(PathBuf::from)
+    })
 }
 
 fn is_absolute_for_platform(is_windows: bool, p: &Path) -> bool {
@@ -51,10 +53,7 @@ fn is_absolute_for_platform(is_windows: bool, p: &Path) -> bool {
     }
 }
 
-fn default_endpoint_path_with(
-    is_windows: bool,
-    env: &dyn Fn(&str) -> Option<PathBuf>,
-) -> PathBuf {
+fn default_endpoint_path_with(is_windows: bool, env: &dyn Fn(&str) -> Option<PathBuf>) -> PathBuf {
     if is_windows {
         let base = env("LOCALAPPDATA").unwrap_or_else(|| PathBuf::from("."));
         return base.join("Coucou").join(ENDPOINT_FILE_NAME);
@@ -153,7 +152,7 @@ pub fn run_with_endpoint_and_stdio<R: BufRead, W: Write>(
     Ok(())
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn is_silent_notification(line: &str) -> bool {
     let Ok(parsed) = serde_json::from_str::<Value>(line) else {
         return false;
@@ -213,8 +212,7 @@ fn read_endpoint(path: &Path) -> Result<Endpoint, String> {
 fn connect_and_auth(endpoint_path: &Path) -> Result<ClientConn, String> {
     let endpoint = read_endpoint(endpoint_path)?;
     let addr = SocketAddr::from(([127, 0, 0, 1], endpoint.port));
-    let stream =
-        TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
+    let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
     stream
         .set_read_timeout(Some(HANDSHAKE_TIMEOUT))
         .map_err(|e| e.to_string())?;
@@ -267,7 +265,10 @@ fn forward_one(
     }
 
     let mut reply = String::new();
-    let n = conn.reader.read_line(&mut reply).map_err(|e| e.to_string())?;
+    let n = conn
+        .reader
+        .read_line(&mut reply)
+        .map_err(|e| e.to_string())?;
     if n == 0 {
         return Err("conexão TCP encerrada".to_string());
     }
@@ -537,7 +538,9 @@ mod tests {
     fn invalid_requests_without_id_stay_synchronized_before_ping_call() {
         assert!(!is_silent_notification(r#"{"foo":1}"#));
         assert!(!is_silent_notification("[1]"));
-        assert!(!is_silent_notification(r#"{"jsonrpc":"2.0","method":"ping"}"#));
+        assert!(!is_silent_notification(
+            r#"{"jsonrpc":"2.0","method":"ping"}"#
+        ));
         assert!(!is_silent_notification(
             r#"{"jsonrpc":"2.0","id":1,"method":"notifications/initialized"}"#
         ));

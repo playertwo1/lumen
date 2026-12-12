@@ -25,7 +25,9 @@ fn valid_name(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
         && !value.starts_with('-')
-        && value.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-'))
+        && value
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '-'))
 }
 
 /// An absolute path to a program named herdr: Coucou runs it, so nothing else.
@@ -56,7 +58,9 @@ pub fn from_payload(payload: &Value) -> Option<Pane> {
 
 /// Keeps or drops a session's pane from its hook events.
 pub fn observe(payload: &Value, event: &str) {
-    let Some(session) = payload.get("session_id").and_then(Value::as_str) else { return };
+    let Some(session) = payload.get("session_id").and_then(Value::as_str) else {
+        return;
+    };
     if event == "SessionEnd" {
         forget(session);
     } else if let Some(pane) = from_payload(payload) {
@@ -71,17 +75,24 @@ fn remember(session: &str, pane: Pane) {
     let mut list = PANES.lock().unwrap_or_else(|e| e.into_inner());
     list.retain(|(s, _)| s != session);
     list.push((session.to_string(), pane));
-    let excess = list.len().saturating_sub(crate::session_window::MAX_SESSIONS);
+    let excess = list
+        .len()
+        .saturating_sub(crate::session_window::MAX_SESSIONS);
     list.drain(..excess);
 }
 
 fn forget(session: &str) {
-    PANES.lock().unwrap_or_else(|e| e.into_inner()).retain(|(s, _)| s != session);
+    PANES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(s, _)| s != session);
 }
 
 fn lookup(session: &str) -> Option<Pane> {
     let list = PANES.lock().unwrap_or_else(|e| e.into_inner());
-    list.iter().find(|(s, _)| s == session).map(|(_, pane)| pane.clone())
+    list.iter()
+        .find(|(s, _)| s == session)
+        .map(|(_, pane)| pane.clone())
 }
 
 /// `wsl.exe -e` runs the binary without a shell, so no shell parses the arguments.
@@ -89,7 +100,12 @@ fn command_args(pane: &Pane) -> (String, Vec<String>) {
     let focus = ["agent".to_string(), "focus".to_string(), pane.id.clone()];
     match &pane.distro {
         Some(distro) => {
-            let mut args = vec!["-d".to_string(), distro.clone(), "-e".to_string(), pane.bin.clone()];
+            let mut args = vec![
+                "-d".to_string(),
+                distro.clone(),
+                "-e".to_string(),
+                pane.bin.clone(),
+            ];
             args.extend(focus);
             ("wsl.exe".to_string(), args)
         }
@@ -102,7 +118,9 @@ fn command_args(pane: &Pane) -> (String, Vec<String>) {
 // shortcut: true once herdr starts, not once it succeeds, so a stale pane gets
 // no VS Code fallback; wait for herdr's exit status if that proves confusing.
 pub fn focus(session: &str) -> bool {
-    let Some(pane) = lookup(session) else { return false };
+    let Some(pane) = lookup(session) else {
+        return false;
+    };
     let (program, args) = command_args(&pane);
     let mut cmd = Command::new(program);
     cmd.args(args);
@@ -129,7 +147,18 @@ mod tests {
         let pane = from_payload(&payload("w1:pA", "/usr/bin/herdr", "Ubuntu")).unwrap();
         let (program, args) = command_args(&pane);
         assert_eq!(program, "wsl.exe");
-        assert_eq!(args, ["-d", "Ubuntu", "-e", "/usr/bin/herdr", "agent", "focus", "w1:pA"]);
+        assert_eq!(
+            args,
+            [
+                "-d",
+                "Ubuntu",
+                "-e",
+                "/usr/bin/herdr",
+                "agent",
+                "focus",
+                "w1:pA"
+            ]
+        );
     }
 
     #[test]
@@ -146,8 +175,17 @@ mod tests {
 
     #[test]
     fn only_a_program_named_herdr_is_run() {
-        for bin in ["/tmp/evil", "/usr/bin/herdr-x", "/usr/bin/sh", "herdr", "/usr/bin/herdr/"] {
-            assert!(from_payload(&payload("w1:pA", bin, "Ubuntu")).is_none(), "{bin}");
+        for bin in [
+            "/tmp/evil",
+            "/usr/bin/herdr-x",
+            "/usr/bin/sh",
+            "herdr",
+            "/usr/bin/herdr/",
+        ] {
+            assert!(
+                from_payload(&payload("w1:pA", bin, "Ubuntu")).is_none(),
+                "{bin}"
+            );
         }
         assert!(from_payload(&payload("w1:pA", "/home/me/.cargo/bin/herdr", "Ubuntu")).is_some());
     }
@@ -156,8 +194,11 @@ mod tests {
     fn the_pane_list_is_capped() {
         let extra = crate::session_window::MAX_SESSIONS + 3;
         for i in 0..extra {
-            observe(&json!({ "session_id": format!("herdr-cap-{i}"), "herdr_pane": "w1:pC",
-                "herdr_bin": "/b/herdr", "wsl_distro": "Ubuntu" }), "UserPromptSubmit");
+            observe(
+                &json!({ "session_id": format!("herdr-cap-{i}"), "herdr_pane": "w1:pC",
+                "herdr_bin": "/b/herdr", "wsl_distro": "Ubuntu" }),
+                "UserPromptSubmit",
+            );
         }
         assert!(lookup("herdr-cap-0").is_none());
         assert!(lookup(&format!("herdr-cap-{}", extra - 1)).is_some());
@@ -184,7 +225,10 @@ mod tests {
         let start = json!({ "session_id": "herdr-test-1", "herdr_pane": "w1:pB", "herdr_bin": "/b/herdr",
             "wsl_distro": "Ubuntu" });
         observe(&start, "SessionStart");
-        assert_eq!(lookup("herdr-test-1").map(|p| p.id), Some("w1:pB".to_string()));
+        assert_eq!(
+            lookup("herdr-test-1").map(|p| p.id),
+            Some("w1:pB".to_string())
+        );
         observe(&json!({ "session_id": "herdr-test-1" }), "SessionEnd");
         assert!(lookup("herdr-test-1").is_none());
     }

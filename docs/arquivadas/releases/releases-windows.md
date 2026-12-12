@@ -2,6 +2,12 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.6 — integração das PRs #167–#217
+
+- [x] Pedido do dono em 2026-12-12: auditar e integrar as PRs abertas de `playertwo1/lumen`, gerar o `.exe` e publicar a release. Plano único: [spec e ordem da integração UI](../../superpowers/specs/2026-12-12-integracao-ui-acessibilidade-painel.md) e [plano de execução](../../superpowers/plans/2026-12-12-integracao-ui-acessibilidade-painel.md). Notas completas por PR: [windows-v0.8.6-notes.md](windows-v0.8.6-notes.md). Versão assumida pelo padrão: `windows-v0.8.6`.
+- [ ] Validações, preflight Windows, Defender, merge na `main`, workflow da tag, hashes, attestation e URL da release serão registrados após concluir cada etapa.
+- [ ] **NOT_RUN:** validação real das mudanças no computador do dono; testes do app Android original não fazem parte do Lumen Windows e ficam relatados à parte.
+
 ### Windows 0.8.5 — Lumen proativo, e-mail nativo e ilha grande
 
 - [x] Pedido do dono em 2026-12-12: implementar e fechar todos os PRs abertos, publicar a release com o `.exe`, documentar as novidades no README e instalar no PC. Conteúdo: Lumen proativo (#147, #149 a #152, #162 a #164), chat (#146, #165), e-mail nativo Outlook e Gmail (#155, #158, #159), ilha grande (#153, #156, #160) e a correção do painel GitHub pelo `gh` (#157). Cada PR passou por revisão de subagente e auditoria antes do merge; as correções da revisão entraram nos próprios PRs. Release pelo PR #166 (merge `81375d42`); tag `windows-v0.8.5`.

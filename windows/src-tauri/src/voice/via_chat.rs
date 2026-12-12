@@ -56,7 +56,9 @@ pub enum Destino {
 /// Decide pela frase e pelo estado do cartão. Com um cartão em aberto, nenhuma frase (nem "sim",
 /// nem "aprovar") começa turno, aprova ou cancela: só o clique decide.
 pub fn decidir(heard: &str, cartao_aguardando: bool) -> Destino {
-    let Some(pedido) = pedido_do_texto(heard) else { return Destino::Vazio };
+    let Some(pedido) = pedido_do_texto(heard) else {
+        return Destino::Vazio;
+    };
     if cartao_aguardando {
         return Destino::AguardarClique;
     }
@@ -74,11 +76,20 @@ pub fn aviso_clique() -> String {
 
 fn resposta(res: Result<crate::chat::ChatReply, String>) -> brain::Reply {
     match res {
-        Ok(reply) => brain::Reply { text: brain::spoken_text(&reply.text), acted: true },
+        Ok(reply) => brain::Reply {
+            text: brain::spoken_text(&reply.text),
+            acted: true,
+        },
         Err(err) => {
             // O erro pode citar o pedido: o registro leva só o tamanho.
-            crate::log::line(format!("voice: chat turn failed ({} caracteres)", err.chars().count()));
-            brain::Reply { text: crate::i18n::t("The chat could not answer."), acted: false }
+            crate::log::line(format!(
+                "voice: chat turn failed ({} caracteres)",
+                err.chars().count()
+            ));
+            brain::Reply {
+                text: crate::i18n::t("The chat could not answer."),
+                acted: false,
+            }
         }
     }
 }
@@ -87,8 +98,14 @@ fn resposta(res: Result<crate::chat::ChatReply, String>) -> brain::Reply {
 pub fn pedir(app: &AppHandle, heard: &str) -> brain::Reply {
     let runtime = app.state::<MochiRuntime>().inner().clone();
     match decidir(heard, runtime.has_pending_approval()) {
-        Destino::Vazio => brain::Reply { text: crate::i18n::t("The chat could not answer."), acted: false },
-        Destino::AguardarClique => brain::Reply { text: aviso_clique(), acted: false },
+        Destino::Vazio => brain::Reply {
+            text: crate::i18n::t("The chat could not answer."),
+            acted: false,
+        },
+        Destino::AguardarClique => brain::Reply {
+            text: aviso_clique(),
+            acted: false,
+        },
         Destino::Enviar(texto) => {
             TURNO_VOZ.store(true, Ordering::Relaxed);
             let reply = tauri::async_runtime::block_on(turno(app, &runtime, texto));
@@ -119,7 +136,14 @@ async fn turno(app: &AppHandle, runtime: &MochiRuntime, texto: String) -> brain:
 /// Mostra e, se a saída de voz estiver ligada, diz que o Lumen aguarda o clique.
 fn avisar(app: &AppHandle) {
     let texto = aviso_clique();
-    show(app, Some(VoiceView { phase: "speaking".into(), heard: String::new(), answer: texto.clone() }));
+    show(
+        app,
+        Some(VoiceView {
+            phase: "speaking".into(),
+            heard: String::new(),
+            answer: texto.clone(),
+        }),
+    );
     let app = app.clone();
     std::thread::Builder::new()
         .name("lumen-voice-aviso".into())
@@ -133,7 +157,10 @@ mod tests {
 
     #[test]
     fn the_spoken_text_is_cleaned_and_bounded() {
-        assert_eq!(pedido_do_texto("  volume   20%  \n").as_deref(), Some("volume 20%"));
+        assert_eq!(
+            pedido_do_texto("  volume   20%  \n").as_deref(),
+            Some("volume 20%")
+        );
         assert_eq!(pedido_do_texto("   "), None);
         let longo = "a".repeat(MAX_PEDIDO + 50);
         assert_eq!(pedido_do_texto(&longo).unwrap().chars().count(), MAX_PEDIDO);
@@ -141,13 +168,24 @@ mod tests {
 
     #[test]
     fn a_spoken_request_becomes_a_chat_turn() {
-        assert_eq!(decidir("Volume 20%.", false), Destino::Enviar("Volume 20%.".into()));
+        assert_eq!(
+            decidir("Volume 20%.", false),
+            Destino::Enviar("Volume 20%.".into())
+        );
         assert_eq!(decidir("", false), Destino::Vazio);
     }
 
     #[test]
     fn saying_yes_never_approves_or_cancels_a_waiting_card() {
-        for frase in ["sim", "Sim.", "pode", "aprovar", "permitir sempre", "ok", "volume 20%"] {
+        for frase in [
+            "sim",
+            "Sim.",
+            "pode",
+            "aprovar",
+            "permitir sempre",
+            "ok",
+            "volume 20%",
+        ] {
             assert_eq!(decidir(frase, true), Destino::AguardarClique, "{frase}");
         }
     }
@@ -170,8 +208,17 @@ mod tests {
     /// arquivo de voz o usa nem escreve arquivos.
     #[test]
     fn voice_code_never_writes_audio_to_disk() {
-        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join("voice");
-        let proibidos = ["WavWriter", "File::create", "fs::write", "OpenOptions", ".wav\"", "create_new("];
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("src")
+            .join("voice");
+        let proibidos = [
+            "WavWriter",
+            "File::create",
+            "fs::write",
+            "OpenOptions",
+            ".wav\"",
+            "create_new(",
+        ];
         let mut lidos = 0;
         for entry in std::fs::read_dir(&dir).unwrap() {
             let path = entry.unwrap().path();

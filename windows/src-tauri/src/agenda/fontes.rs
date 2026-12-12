@@ -50,14 +50,23 @@ pub struct SourceReport {
 
 impl SourceReport {
     pub fn not_connected(id: &'static str, label: &'static str) -> SourceReport {
-        SourceReport { id, label, state: "not_connected", events: Vec::new() }
+        SourceReport {
+            id,
+            label,
+            state: "not_connected",
+            events: Vec::new(),
+        }
     }
 }
 
 /// Uma fonte de compromissos. Devolve um futuro "dyn" para a lista de fontes poder misturar tipos
 /// (o Orbit, na J5, entra aqui sem mexer no resto).
 pub trait AgendaSource: Send + Sync {
-    fn read<'a>(&'a self, from_ms: i64, to_ms: i64) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>>;
+    fn read<'a>(
+        &'a self,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -77,7 +86,11 @@ pub struct AgendaView {
     pub events: Vec<AgendaEvent>,
 }
 
-pub async fn read_all(sources: &[Box<dyn AgendaSource>], from_ms: i64, to_ms: i64) -> Vec<SourceReport> {
+pub async fn read_all(
+    sources: &[Box<dyn AgendaSource>],
+    from_ms: i64,
+    to_ms: i64,
+) -> Vec<SourceReport> {
     let mut out = Vec::with_capacity(sources.len());
     for source in sources {
         out.push(source.read(from_ms, to_ms).await);
@@ -87,20 +100,42 @@ pub async fn read_all(sources: &[Box<dyn AgendaSource>], from_ms: i64, to_ms: i6
 
 /// Junta os relatórios: os eventos de todas as fontes por hora de início, e o estado de cada uma.
 pub fn merge(reports: Vec<SourceReport>, from_ms: i64, to_ms: i64) -> AgendaView {
-    let sources = reports.iter().map(|r| SourceStatus { id: r.id, label: r.label, state: r.state }).collect();
+    let sources = reports
+        .iter()
+        .map(|r| SourceStatus {
+            id: r.id,
+            label: r.label,
+            state: r.state,
+        })
+        .collect();
     let mut events: Vec<AgendaEvent> = reports
         .into_iter()
         .flat_map(|r| r.events)
         // O que acaba antes da janela ou começa depois dela não é do dia ou da semana pedida.
         .filter(|e| e.end_ms > from_ms && e.start_ms < to_ms)
         .collect();
-    events.sort_by(|a, b| a.start_ms.cmp(&b.start_ms).then(a.end_ms.cmp(&b.end_ms)).then(a.id.cmp(&b.id)));
-    AgendaView { from_ms, to_ms, sources, events }
+    events.sort_by(|a, b| {
+        a.start_ms
+            .cmp(&b.start_ms)
+            .then(a.end_ms.cmp(&b.end_ms))
+            .then(a.id.cmp(&b.id))
+    });
+    AgendaView {
+        from_ms,
+        to_ms,
+        sources,
+        events,
+    }
 }
 
 /// A janela de uma visão no fuso do dono: "dia" (24 h da data) ou "semana" (segunda a domingo da
 /// semana da data). `date` é `aaaa-mm-dd`; sem ela, hoje.
-pub fn range_for(view: &str, date: Option<&str>, now_ms: i64, zone: &str) -> Result<(i64, i64), String> {
+pub fn range_for(
+    view: &str,
+    date: Option<&str>,
+    now_ms: i64,
+    zone: &str,
+) -> Result<(i64, i64), String> {
     let (y, m, d) = match date {
         Some(text) => parse_date(text).ok_or("Data inválida.")?,
         None => {
@@ -111,7 +146,10 @@ pub fn range_for(view: &str, date: Option<&str>, now_ms: i64, zone: &str) -> Res
     let days = days_from_civil(y, m, d);
     let (first, count) = match view {
         "day" => (days, 1),
-        "week" => (days - (crate::tasks::model::weekday_from_days(days) as i64 - 1), 7),
+        "week" => (
+            days - (crate::tasks::model::weekday_from_days(days) as i64 - 1),
+            7,
+        ),
         _ => return Err("Visão desconhecida.".into()),
     };
     let at = |day: i64| {
@@ -149,7 +187,10 @@ pub fn parse_rfc3339(text: &str) -> Option<(i64, Option<String>)> {
     }
     let (offset_min, tz) = if rest == "Z" || rest == "z" {
         (0, "UTC".to_string())
-    } else if rest.len() == 6 && (rest.starts_with('+') || rest.starts_with('-')) && rest.as_bytes()[3] == b':' {
+    } else if rest.len() == 6
+        && (rest.starts_with('+') || rest.starts_with('-'))
+        && rest.as_bytes()[3] == b':'
+    {
         let sign = if rest.starts_with('-') { -1 } else { 1 };
         let oh: i64 = rest[1..3].parse().ok()?;
         let om: i64 = rest[4..6].parse().ok()?;
@@ -178,7 +219,11 @@ fn google_event(e: &crate::google::GoogleCalendarEvent) -> Option<AgendaEvent> {
         start_ms,
         end_ms,
         all_day: e.all_day,
-        tz: if e.all_day { None } else { e.time_zone.clone().or(start_tz) },
+        tz: if e.all_day {
+            None
+        } else {
+            e.time_zone.clone().or(start_tz)
+        },
         link: e.meeting_link.clone(),
     })
 }
@@ -200,9 +245,17 @@ pub fn google_report(snapshot: &crate::google::GoogleAgendaSnapshot) -> SourceRe
 }
 
 impl AgendaSource for GoogleSource {
-    fn read<'a>(&'a self, from_ms: i64, to_ms: i64) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
+    fn read<'a>(
+        &'a self,
+        from_ms: i64,
+        to_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
         Box::pin(async move {
-            let snapshot = crate::google::agenda_in_range(&crate::whatsapp::gateway::iso_utc(from_ms), &crate::whatsapp::gateway::iso_utc(to_ms)).await;
+            let snapshot = crate::google::agenda_in_range(
+                &crate::whatsapp::gateway::iso_utc(from_ms),
+                &crate::whatsapp::gateway::iso_utc(to_ms),
+            )
+            .await;
             google_report(&snapshot)
         })
     }
@@ -222,7 +275,11 @@ pub fn calcom_report(bookings: &[Value]) -> SourceReport {
         .filter_map(|b| {
             let (start_ms, _) = parse_rfc3339(b["start"].as_str()?)?;
             let (end_ms, _) = parse_rfc3339(b["end"].as_str()?)?;
-            let title = b["title"].as_str().filter(|t| !t.is_empty()).or_else(|| b["attendeeName"].as_str()).unwrap_or("Reserva");
+            let title = b["title"]
+                .as_str()
+                .filter(|t| !t.is_empty())
+                .or_else(|| b["attendeeName"].as_str())
+                .unwrap_or("Reserva");
             Some(AgendaEvent {
                 id: format!("calcom:{}", b["id"].as_str()?),
                 source: SOURCE_CALCOM,
@@ -231,21 +288,45 @@ pub fn calcom_report(bookings: &[Value]) -> SourceReport {
                 end_ms: end_ms.max(start_ms),
                 all_day: false,
                 // O horário da reserva vem em UTC; o fuso que importa é o de quem reservou.
-                tz: Some(b["attendeeTimeZone"].as_str().filter(|z| !z.is_empty()).unwrap_or("UTC").to_string()),
-                link: super::reuniao::first_meeting_link([b["meetingUrl"].as_str(), b["location"].as_str(), b["attendeeNotes"].as_str()]),
+                tz: Some(
+                    b["attendeeTimeZone"]
+                        .as_str()
+                        .filter(|z| !z.is_empty())
+                        .unwrap_or("UTC")
+                        .to_string(),
+                ),
+                link: super::reuniao::first_meeting_link([
+                    b["meetingUrl"].as_str(),
+                    b["location"].as_str(),
+                    b["attendeeNotes"].as_str(),
+                ]),
             })
         })
         .collect();
-    SourceReport { id: SOURCE_CALCOM, label: "Cal.com", state: "ok", events }
+    SourceReport {
+        id: SOURCE_CALCOM,
+        label: "Cal.com",
+        state: "ok",
+        events,
+    }
 }
 
 impl AgendaSource for CalcomSource {
-    fn read<'a>(&'a self, _from_ms: i64, _to_ms: i64) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
+    fn read<'a>(
+        &'a self,
+        _from_ms: i64,
+        _to_ms: i64,
+    ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
         Box::pin(async move {
             match crate::calcom::bookings_for_agenda(&self.app).await {
                 Ok(Some(bookings)) => calcom_report(&bookings),
                 Ok(None) => SourceReport::not_connected(SOURCE_CALCOM, "Cal.com"),
-                Err(_) => SourceReport { id: SOURCE_CALCOM, label: "Cal.com", state: "offline", events: Vec::new() },
+                Err(_) => SourceReport {
+                    id: SOURCE_CALCOM,
+                    label: "Cal.com",
+                    state: "offline",
+                    events: Vec::new(),
+                },
             }
         })
     }
@@ -258,34 +339,63 @@ mod tests {
     use serde_json::json;
 
     fn event(id: &str, source: &'static str, start: i64, end: i64) -> AgendaEvent {
-        AgendaEvent { id: id.into(), source, title: "Sintético".into(), start_ms: start, end_ms: end, all_day: false, tz: None, link: None }
+        AgendaEvent {
+            id: id.into(),
+            source,
+            title: "Sintético".into(),
+            start_ms: start,
+            end_ms: end,
+            all_day: false,
+            tz: None,
+            link: None,
+        }
     }
 
     #[test]
     fn rfc3339_reads_offsets_and_zulu() {
         let (ms, tz) = parse_rfc3339("2026-12-08T15:00:00-03:00").unwrap();
-        assert_eq!(ms, utc_ms_from_local(2026, 12, 8, 15, 0, "America/Sao_Paulo"));
+        assert_eq!(
+            ms,
+            utc_ms_from_local(2026, 12, 8, 15, 0, "America/Sao_Paulo")
+        );
         assert_eq!(tz.as_deref(), Some("-03:00"));
         let (zulu, tz) = parse_rfc3339("2026-12-08T18:00:00.000Z").unwrap();
         assert_eq!(zulu, ms);
         assert_eq!(tz.as_deref(), Some("UTC"));
         let (lisbon, _) = parse_rfc3339("2026-12-08T18:00:00+00:00").unwrap();
         assert_eq!(lisbon, ms);
-        assert!(parse_rfc3339("amanhã").is_none() && parse_rfc3339("2026-12-08T25:00:00Z").is_none());
+        assert!(
+            parse_rfc3339("amanhã").is_none() && parse_rfc3339("2026-12-08T25:00:00Z").is_none()
+        );
         let (day, tz) = parse_rfc3339("2026-12-08").unwrap();
-        assert_eq!((day, tz), (utc_ms_from_local(2026, 12, 8, 0, 0, "America/Sao_Paulo"), None));
+        assert_eq!(
+            (day, tz),
+            (
+                utc_ms_from_local(2026, 12, 8, 0, 0, "America/Sao_Paulo"),
+                None
+            )
+        );
     }
 
     #[test]
     fn ranges_cover_a_day_and_a_monday_to_sunday_week() {
         let now = utc_ms_from_local(2026, 12, 5, 10, 0, TODO_TIME_ZONE);
         let (from, to) = range_for("day", None, now, TODO_TIME_ZONE).unwrap();
-        assert_eq!((from, to - from), (utc_ms_from_local(2026, 12, 5, 0, 0, TODO_TIME_ZONE), 86_400_000));
+        assert_eq!(
+            (from, to - from),
+            (
+                utc_ms_from_local(2026, 12, 5, 0, 0, TODO_TIME_ZONE),
+                86_400_000
+            )
+        );
         // 5/12/2026 é sábado: a semana vai de segunda 30/11 até domingo 6/12.
         let (from, to) = range_for("week", Some("2026-12-05"), now, TODO_TIME_ZONE).unwrap();
         assert_eq!(from, utc_ms_from_local(2026, 11, 30, 0, 0, TODO_TIME_ZONE));
         assert_eq!(to, utc_ms_from_local(2026, 12, 7, 0, 0, TODO_TIME_ZONE));
-        assert!(range_for("mês", None, now, TODO_TIME_ZONE).is_err() && range_for("day", Some("x"), now, TODO_TIME_ZONE).is_err());
+        assert!(
+            range_for("mês", None, now, TODO_TIME_ZONE).is_err()
+                && range_for("day", Some("x"), now, TODO_TIME_ZONE).is_err()
+        );
     }
 
     #[test]
@@ -329,9 +439,16 @@ mod tests {
         let report = google_report(&snapshot);
         assert_eq!(report.state, "ok");
         assert_eq!(report.events[0].tz.as_deref(), Some("Europe/Lisbon"));
-        assert_eq!(report.events[0].start_ms, utc_ms_from_local(2026, 12, 8, 11, 0, "America/Sao_Paulo"));
+        assert_eq!(
+            report.events[0].start_ms,
+            utc_ms_from_local(2026, 12, 8, 11, 0, "America/Sao_Paulo")
+        );
         assert!(report.events[1].all_day && report.events[1].tz.is_none());
-        let not_connected = crate::google::GoogleAgendaSnapshot { state: "not_connected".into(), events: vec![], ..snapshot };
+        let not_connected = crate::google::GoogleAgendaSnapshot {
+            state: "not_connected".into(),
+            events: vec![],
+            ..snapshot
+        };
         assert_eq!(google_report(&not_connected).state, "not_connected");
     }
 
@@ -345,12 +462,22 @@ mod tests {
         let report = calcom_report(&bookings);
         assert_eq!(report.events.len(), 2);
         assert_eq!(report.events[0].tz.as_deref(), Some("Europe/Paris"));
-        assert_eq!((report.events[1].title.as_str(), report.events[1].tz.as_deref()), ("Visitante", Some("UTC")));
+        assert_eq!(
+            (
+                report.events[1].title.as_str(),
+                report.events[1].tz.as_deref()
+            ),
+            ("Visitante", Some("UTC"))
+        );
     }
 
     struct Fake(SourceReport);
     impl AgendaSource for Fake {
-        fn read<'a>(&'a self, _f: i64, _t: i64) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
+        fn read<'a>(
+            &'a self,
+            _f: i64,
+            _t: i64,
+        ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
             let report = self.0.clone();
             Box::pin(async move { report })
         }
@@ -360,13 +487,46 @@ mod tests {
     fn sources_merge_by_start_and_a_disconnected_one_is_not_an_error() {
         // Qualquer fonte nova (o Orbit, na J5) entra só implementando `AgendaSource`.
         let sources: Vec<Box<dyn AgendaSource>> = vec![
-            Box::new(Fake(SourceReport { id: SOURCE_GOOGLE, label: "Google Agenda", state: "ok", events: vec![event("g", SOURCE_GOOGLE, 5_000, 6_000)] })),
+            Box::new(Fake(SourceReport {
+                id: SOURCE_GOOGLE,
+                label: "Google Agenda",
+                state: "ok",
+                events: vec![event("g", SOURCE_GOOGLE, 5_000, 6_000)],
+            })),
             Box::new(Fake(SourceReport::not_connected(SOURCE_CALCOM, "Cal.com"))),
-            Box::new(Fake(SourceReport { id: "orbit", label: "Orbit", state: "ok", events: vec![event("o", "orbit", 1_000, 2_000), event("fora", "orbit", 90_000, 91_000)] })),
+            Box::new(Fake(SourceReport {
+                id: "orbit",
+                label: "Orbit",
+                state: "ok",
+                events: vec![
+                    event("o", "orbit", 1_000, 2_000),
+                    event("fora", "orbit", 90_000, 91_000),
+                ],
+            })),
         ];
-        let reports = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(read_all(&sources, 0, 10_000));
+        let reports = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(read_all(&sources, 0, 10_000));
         let view = merge(reports, 0, 10_000);
-        assert_eq!(view.events.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["o", "g"]);
-        assert_eq!(view.sources.iter().map(|s| (s.id, s.state)).collect::<Vec<_>>(), [("google", "ok"), ("calcom", "not_connected"), ("orbit", "ok")]);
+        assert_eq!(
+            view.events
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            ["o", "g"]
+        );
+        assert_eq!(
+            view.sources
+                .iter()
+                .map(|s| (s.id, s.state))
+                .collect::<Vec<_>>(),
+            [
+                ("google", "ok"),
+                ("calcom", "not_connected"),
+                ("orbit", "ok")
+            ]
+        );
     }
 }

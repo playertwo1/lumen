@@ -5,7 +5,12 @@
 // Nada novo é lido daqui: links passam por `safeGitHubUrl` antes de abrir.
 
 import { t } from "../i18n/i18n";
-import { alvoDaProposta, situacaoDaProposta, tipoDaProposta, type Proposta } from "./ajudantes";
+import {
+  alvoDaProposta,
+  situacaoDaProposta,
+  tipoDaProposta,
+  type Proposta,
+} from "./ajudantes";
 import {
   GH_STRINGS,
   actionsUrl,
@@ -55,27 +60,53 @@ export type GhConnection =
   | { kind: "connect" }
   | { kind: "error"; text: string }
   | { kind: "loading" }
-  | { kind: "ready"; pulse: GitHubPulse; stats: GitHubStats | null; activity: GitHubActivity | null; error: string | null };
+  | {
+      kind: "ready";
+      pulse: GitHubPulse;
+      stats: GitHubStats | null;
+      activity: GitHubActivity | null;
+      error: string | null;
+    };
 
 /** A palavra da revisão (`null` quando o GitHub não disse). */
 export function reviewWord(review: ReviewState): string | null {
   switch (review) {
-    case "approved": return t("Approved");
-    case "changesRequested": return t("Changes requested");
-    case "pending": return t("Review pending");
-    default: return null;
+    case "approved":
+      return t("Approved");
+    case "changesRequested":
+      return t("Changes requested");
+    case "pending":
+      return t("Review pending");
+    default:
+      return null;
   }
 }
 
 /** O estado da conexão a partir da integração da ilha: os dados do pulso mandam; sem eles, conectar, erro ou carregar. */
-export function githubConnection(info: { configured: boolean; error: string | null; data: Record<string, unknown> } | undefined): GhConnection {
+export function githubConnection(
+  info:
+    | {
+        configured: boolean;
+        error: string | null;
+        data: Record<string, unknown>;
+      }
+    | undefined,
+): GhConnection {
   const data = info?.data ?? {};
   const pulse = readPulse(data);
   if (!pulse) {
     if (!info?.configured) return { kind: "connect" };
-    return info.error ? { kind: "error", text: info.error } : { kind: "loading" };
+    return info.error
+      ? { kind: "error", text: info.error }
+      : { kind: "loading" };
   }
-  return { kind: "ready", pulse, stats: readStats(data), activity: readActivity(data), error: info?.error ?? null };
+  return {
+    kind: "ready",
+    pulse,
+    stats: readStats(data),
+    activity: readActivity(data),
+    error: info?.error ?? null,
+  };
 }
 
 /** "CI: falhando", "CI: desconhecido": o estado do CI escrito, para o detalhe. */
@@ -91,7 +122,12 @@ function prItem(pr: GitHubPR): GhItem {
   const review = reviewWord(pr.review);
   if (review) chips.push({ text: review, tone: "review" });
   if (pr.isDraft) chips.push({ text: GH_STRINGS.draft, tone: "draft" });
-  return { key: `pr:${pr.id}`, title: pr.title, sub: `${shortRepo(pr.repo)}#${pr.number}`, chips };
+  return {
+    key: `pr:${pr.id}`,
+    title: pr.title,
+    sub: `${shortRepo(pr.repo)}#${pr.number}`,
+    chips,
+  };
 }
 
 /** Uma linha do CI da branch principal: o repositório, a branch e a palavra do estado. */
@@ -107,25 +143,53 @@ function repoItem(repo: GitHubRepoCI): GhItem {
 
 /** Uma proposta dos ajudantes: tipo · alvo, e a situação dela (sem o texto, que aparece no detalhe). */
 export function proposalItem(p: Proposta): GhItem {
-  return { key: `prop:${p.id}`, title: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}`, sub: situacaoDaProposta(p), chips: [] };
+  return {
+    key: `prop:${p.id}`,
+    title: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}`,
+    sub: situacaoDaProposta(p),
+    chips: [],
+  };
 }
 
 /**
  * As seções da lista: Meus PRs, Para revisar, CI da main e, quando há, as propostas dos ajudantes.
  * Uma seção sem itens continua aparecendo (com "Nada aqui"), menos as propostas, que só existem quando há uma.
  */
-export function githubSections(pulse: GitHubPulse, proposals: readonly Proposta[]): GhSection[] {
+export function githubSections(
+  pulse: GitHubPulse,
+  proposals: readonly Proposta[],
+): GhSection[] {
   const sections: GhSection[] = [
-    { id: "myPRs", title: sectionTitle("myPRs"), items: pulse.myPRs.map(prItem) },
-    { id: "toReview", title: sectionTitle("toReview"), items: pulse.toReview.map(prItem) },
-    { id: "mainCI", title: sectionTitle("mainCI"), items: pulse.mainCI.map(repoItem) },
+    {
+      id: "myPRs",
+      title: sectionTitle("myPRs"),
+      items: pulse.myPRs.map(prItem),
+    },
+    {
+      id: "toReview",
+      title: sectionTitle("toReview"),
+      items: pulse.toReview.map(prItem),
+    },
+    {
+      id: "mainCI",
+      title: sectionTitle("mainCI"),
+      items: pulse.mainCI.map(repoItem),
+    },
   ];
-  if (proposals.length > 0) sections.push({ id: "proposals", title: t("Helper proposals"), items: proposals.map(proposalItem) });
+  if (proposals.length > 0)
+    sections.push({
+      id: "proposals",
+      title: t("Helper proposals"),
+      items: proposals.map(proposalItem),
+    });
   return sections;
 }
 
 /** O item escolhido, em qualquer seção; `null` quando não há (o painel mostra a atividade). */
-export function findGhItem(sections: readonly GhSection[], key: string | null): GhItem | null {
+export function findGhItem(
+  sections: readonly GhSection[],
+  key: string | null,
+): GhItem | null {
   if (key === null) return null;
   for (const s of sections) {
     const item = s.items.find((i) => i.key === key);
@@ -140,7 +204,10 @@ export function prById(pulse: GitHubPulse, id: string): GitHubPR | null {
 }
 
 /** O repositório pelo nome dentro do CI da main, ou `null`. */
-export function repoByName(pulse: GitHubPulse, repo: string): GitHubRepoCI | null {
+export function repoByName(
+  pulse: GitHubPulse,
+  repo: string,
+): GitHubRepoCI | null {
   return pulse.mainCI.find((r) => r.repo === repo) ?? null;
 }
 

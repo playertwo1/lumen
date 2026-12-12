@@ -9,9 +9,6 @@ pub mod sync;
 
 pub use self::model::now_utc_ms as now_utc_ms_pub;
 
-#[allow(unused_imports)]
-pub use self::sync::{TaskSyncState, TaskSyncStatus, TaskTextConflict};
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -23,14 +20,17 @@ use ring::digest;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, State};
 
+#[cfg(test)]
+use self::model::TODO_DEFAULT_ALERT_MINUTES;
 use self::model::{
     alarm_timestamp_ms_for, now_utc_ms, parse_date, utc_ms_from_local, TodoItem, TodoPriority,
     TodoProposal, TodoRecurrence, TodoShortcutSettings, TodoSource, TODO_ALARM_SNOOZE_MINUTES,
 };
-#[cfg(test)]
-use self::model::TODO_DEFAULT_ALERT_MINUTES;
 use self::store::{CreateTaskInput, TaskStore, ToggleDoneOutcome, UpdateTaskInput};
-use self::sync::{RelayMailboxTransport, SyncCycleOutcome, SyncPauseReason, SyncStore};
+use self::sync::{
+    RelayMailboxTransport, SyncCycleOutcome, SyncPauseReason, SyncStore, TaskSyncState,
+    TaskSyncStatus,
+};
 use crate::speech::{self, audio};
 
 const MAX_VOICE_SAMPLES: usize = speech::SAMPLE_RATE as usize * 60;
@@ -89,20 +89,33 @@ struct LocalState {
 }
 
 impl LocalState {
-    fn create_and_enqueue(&mut self, input: CreateTaskInput, now_ms: i64) -> Result<TodoItem, String> {
+    fn create_and_enqueue(
+        &mut self,
+        input: CreateTaskInput,
+        now_ms: i64,
+    ) -> Result<TodoItem, String> {
         let item = self.store.create(input, now_ms)?;
         self.sync.enqueue_local_mutation(&item, 0, now_ms)?;
         Ok(item)
     }
 
-    fn update_and_enqueue(&mut self, input: UpdateTaskInput, now_ms: i64) -> Result<TodoItem, String> {
-        let prev_version = self.store.find_any(&input.id).map(|i| i.version).unwrap_or(0);
+    fn update_and_enqueue(
+        &mut self,
+        input: UpdateTaskInput,
+        now_ms: i64,
+    ) -> Result<TodoItem, String> {
+        let prev_version = self
+            .store
+            .find_any(&input.id)
+            .map(|i| i.version)
+            .unwrap_or(0);
         let clear_text_conflict = input.text.is_some();
         let item = self.store.update(input)?;
         if clear_text_conflict {
             let _ = self.sync.remove_conflict(&format!("{}:text", item.id));
         }
-        self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
+        self.sync
+            .enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
     }
 
@@ -138,7 +151,8 @@ impl LocalState {
     ) -> Result<TodoItem, String> {
         let prev_version = self.store.find_any(id).map(|i| i.version).unwrap_or(0);
         let item = self.store.snooze(id, minutes, now_ms)?;
-        self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
+        self.sync
+            .enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
     }
 
@@ -146,14 +160,16 @@ impl LocalState {
         let prev_version = self.store.find_any(id).map(|i| i.version).unwrap_or(0);
         let item = self.store.delete(id, now_ms)?;
         self.sync.clear_conflicts_for_entity(&item.id);
-        self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
+        self.sync
+            .enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
     }
 
     fn restore_and_enqueue(&mut self, id: &str, now_ms: i64) -> Result<TodoItem, String> {
         let prev_version = self.store.find_any(id).map(|i| i.version).unwrap_or(0);
         let item = self.store.restore(id)?;
-        self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
+        self.sync
+            .enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
     }
 
@@ -165,7 +181,8 @@ impl LocalState {
     ) -> Result<TodoItem, String> {
         let prev_version = self.store.find_any(task_id).map(|i| i.version).unwrap_or(0);
         let item = self.store.add_subtask(task_id, text)?;
-        self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
+        self.sync
+            .enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
     }
 
@@ -177,7 +194,8 @@ impl LocalState {
     ) -> Result<TodoItem, String> {
         let prev_version = self.store.find_any(task_id).map(|i| i.version).unwrap_or(0);
         let item = self.store.toggle_subtask(task_id, subtask_id)?;
-        self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
+        self.sync
+            .enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
     }
 
@@ -192,11 +210,17 @@ impl LocalState {
         let _ = self
             .sync
             .remove_conflict(&format!("{task_id}:subtasks.{subtask_id}.text"));
-        self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
+        self.sync
+            .enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
     }
 
-    fn resolve_conflict(&mut self, conflict_id: &str, choice: &str, now_ms: i64) -> Result<bool, String> {
+    fn resolve_conflict(
+        &mut self,
+        conflict_id: &str,
+        choice: &str,
+        now_ms: i64,
+    ) -> Result<bool, String> {
         let Some(conflict) = self.sync.conflict(conflict_id).cloned() else {
             return Err("Conflito não encontrado.".into());
         };
@@ -205,12 +229,13 @@ impl LocalState {
             "remote" => conflict.remote_text,
             _ => return Err("Escolha inválida (use 'local' ou 'remote').".into()),
         };
-        let updated = self
-            .store
-            .apply_conflict_choice(&conflict.entity_id, &conflict.field, &chosen_text)?;
+        let updated =
+            self.store
+                .apply_conflict_choice(&conflict.entity_id, &conflict.field, &chosen_text)?;
         self.sync.remove_conflict(conflict_id)?;
         if let Some((prev_version, item)) = updated {
-            self.sync.enqueue_local_mutation(&item, prev_version, now_ms)?;
+            self.sync
+                .enqueue_local_mutation(&item, prev_version, now_ms)?;
             Ok(true)
         } else {
             Ok(false)
@@ -353,7 +378,9 @@ pub fn item_vivo(id: &str) -> Option<TodoItem> {
 /// Devolve a tarefa e se ela já estava concluída.
 pub fn concluir_pela_ferramenta(id: &str) -> Result<(TodoItem, bool), String> {
     let (app, mgr) = app_manager().ok_or_else(|| "as tarefas não estão abertas".to_string())?;
-    let ja_estava = get_item(&app, id).ok_or_else(|| "Tarefa não encontrada.".to_string())?.done;
+    let ja_estava = get_item(&app, id)
+        .ok_or_else(|| "Tarefa não encontrada.".to_string())?
+        .done;
     let outcome = toggle_done_for(&app, &mgr, id, Some(true))?;
     Ok((outcome.item, ja_estava))
 }
@@ -364,11 +391,11 @@ fn toggle_done_for(
     id: &str,
     done: Option<bool>,
 ) -> Result<ToggleDoneOutcome, String> {
-    let (outcome, changed) = mgr
-        .local
-        .lock()
-        .unwrap()
-        .toggle_done_and_enqueue(id, done, now_utc_ms())?;
+    let (outcome, changed) =
+        mgr.local
+            .lock()
+            .unwrap()
+            .toggle_done_and_enqueue(id, done, now_utc_ms())?;
     dismiss_if_active(app, mgr, id);
     let _ = mgr.wake_tx.send(());
     if changed || outcome.next_occurrence.is_some() {
@@ -377,7 +404,11 @@ fn toggle_done_for(
     emit_tasks_changed(app);
     emit_task_sync_state(app, mgr);
     if outcome.item.done {
-        let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-completed", &outcome.item.id);
+        let _ = app.emit_to(
+            crate::island::WINDOW_LABEL,
+            "task-completed",
+            &outcome.item.id,
+        );
     }
     Ok(outcome)
 }
@@ -491,7 +522,11 @@ fn scheduler_loop(
 fn dismiss_if_active(app: &AppHandle, mgr: &TaskManager, item_id: &str) {
     mgr.fired.lock().unwrap().remove(item_id);
     clear_task_toast(app, item_id);
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-dismiss", item_id.to_string());
+    let _ = app.emit_to(
+        crate::island::WINDOW_LABEL,
+        "task-dismiss",
+        item_id.to_string(),
+    );
     let _ = app.emit_to(crate::HUB_LABEL, "task-dismiss", item_id.to_string());
 }
 
@@ -558,9 +593,7 @@ fn sync_loop(
             Ok(None) | Err(_) => Duration::from_secs(SYNC_POLL_INTERVAL_SECS),
         };
         match sync_wake_rx.recv_timeout(wait) {
-            Ok(()) => {
-                while sync_wake_rx.try_recv().is_ok() {}
-            }
+            Ok(()) => while sync_wake_rx.try_recv().is_ok() {},
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => break,
         }
@@ -616,7 +649,9 @@ pub fn due_trigger_for_now(
     if item.done || item.is_tombstoned() || !item.has_alarm_time() {
         return None;
     }
-    let trigger_ms = if let Some(snooze_ms) = crate::whatsapp::gateway::rfc3339_ms(item.snoozed_until.as_deref()) {
+    let trigger_ms = if let Some(snooze_ms) =
+        crate::whatsapp::gateway::rfc3339_ms(item.snoozed_until.as_deref())
+    {
         snooze_ms
     } else {
         let (y, m, d) = parse_date(item.due_date.as_deref()?)?;
@@ -655,7 +690,10 @@ fn format_reminder_subtitle(item: &TodoItem) -> String {
     if item.snoozed_until.is_some() {
         format!("Lembrete adiado · {when}")
     } else if item.alert_minutes > 0 {
-        format!("Vence às {} ({when})", item.due_time.as_deref().unwrap_or(""))
+        format!(
+            "Vence às {} ({when})",
+            item.due_time.as_deref().unwrap_or("")
+        )
     } else {
         format!("Horário da tarefa · {when}")
     }
@@ -705,12 +743,11 @@ pub fn handle_toast_action(
     let now = now_utc_ms();
     match action {
         TaskToastAction::Snooze => {
-            if let Ok(item) = mgr
-                .local
-                .lock()
-                .unwrap()
-                .snooze_and_enqueue(task_id, Some(TODO_ALARM_SNOOZE_MINUTES), now)
-            {
+            if let Ok(item) = mgr.local.lock().unwrap().snooze_and_enqueue(
+                task_id,
+                Some(TODO_ALARM_SNOOZE_MINUTES),
+                now,
+            ) {
                 dismiss_if_active(app, &mgr, task_id);
                 let _ = mgr.wake_tx.send(());
                 let _ = mgr.sync_wake_tx.send(());
@@ -720,11 +757,11 @@ pub fn handle_toast_action(
             }
         }
         TaskToastAction::Complete => {
-            if let Ok((outcome, changed)) = mgr
-                .local
-                .lock()
-                .unwrap()
-                .toggle_done_and_enqueue(task_id, Some(true), now)
+            if let Ok((outcome, changed)) =
+                mgr.local
+                    .lock()
+                    .unwrap()
+                    .toggle_done_and_enqueue(task_id, Some(true), now)
             {
                 dismiss_if_active(app, &mgr, task_id);
                 let _ = mgr.wake_tx.send(());
@@ -733,7 +770,11 @@ pub fn handle_toast_action(
                 }
                 emit_tasks_changed(app);
                 emit_task_sync_state(app, &mgr);
-                let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-completed", &outcome.item.id);
+                let _ = app.emit_to(
+                    crate::island::WINDOW_LABEL,
+                    "task-completed",
+                    &outcome.item.id,
+                );
             }
         }
         TaskToastAction::Open => {
@@ -862,12 +903,22 @@ pub fn find_by_source(app: &AppHandle, session_id: &str, item_id: &str) -> Optio
         .store
         .all_items()
         .iter()
-        .find(|i| i.source.as_ref().is_some_and(|s| s.session_id == session_id && s.item_id == item_id))
+        .find(|i| {
+            i.source
+                .as_ref()
+                .is_some_and(|s| s.session_id == session_id && s.item_id == item_id)
+        })
         .map(|i| i.id.clone())
 }
 
 /// Como `create_plain`, guardando de qual nota a tarefa veio.
-pub fn create_from_note(app: &AppHandle, text: String, note_id: &str, item_id: &str, excerpt: &str) -> Result<TodoItem, String> {
+pub fn create_from_note(
+    app: &AppHandle,
+    text: String,
+    note_id: &str,
+    item_id: &str,
+    excerpt: &str,
+) -> Result<TodoItem, String> {
     let mgr = get(app).ok_or_else(|| "Gerenciador de tarefas indisponível.".to_string())?;
     let mut input = plain_task_input(text);
     input.source = Some(TodoSource {
@@ -876,7 +927,11 @@ pub fn create_from_note(app: &AppHandle, text: String, note_id: &str, item_id: &
         excerpt: excerpt.to_string(),
         clock: None,
     });
-    let item = mgr.local.lock().unwrap().create_and_enqueue(input, now_utc_ms())?;
+    let item = mgr
+        .local
+        .lock()
+        .unwrap()
+        .create_and_enqueue(input, now_utc_ms())?;
     let _ = mgr.wake_tx.send(());
     let _ = mgr.sync_wake_tx.send(());
     emit_tasks_changed(app);
@@ -892,10 +947,7 @@ pub fn tasks_state(app: AppHandle, mgr: State<Arc<TaskManager>>) -> TasksSnapsho
 }
 
 #[tauri::command]
-pub async fn tasks_propose_from_text(
-    app: AppHandle,
-    text: String,
-) -> Result<TodoProposal, String> {
+pub async fn tasks_propose_from_text(app: AppHandle, text: String) -> Result<TodoProposal, String> {
     let trimmed = text.trim().to_string();
     if trimmed.is_empty() {
         return Err("Escreva ou dite a tarefa antes de gerar o cartão.".into());
@@ -918,8 +970,7 @@ pub async fn tasks_propose_from_text(
 pub fn tasks_voice_start(app: AppHandle, mgr: State<Arc<TaskManager>>) -> Result<(), String> {
     if !speech::is_ready() {
         return Err(
-            "Baixe o modelo de voz em Configurações → Reconhecimento para ditar tarefas."
-                .into(),
+            "Baixe o modelo de voz em Configurações → Reconhecimento para ditar tarefas.".into(),
         );
     }
     let mut voice_slot = mgr.voice.lock().unwrap();
@@ -1255,8 +1306,8 @@ pub fn tasks_resolve_conflict(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use self::sync::{run_sync_cycle, MailboxTransport, SyncEnvelope};
+    use super::*;
     use crate::phone_link::relay_client::{
         Credentials, MailboxAckResponse, MailboxEnvelopeItem, MailboxHttpError,
         MailboxListResponse, MailboxPostOutcome, MailboxStatsResponse, Target,
@@ -1292,7 +1343,12 @@ mod tests {
         )
     }
 
-    fn sample_item(created_at: &str, due_date: &str, due_time: &str, alert_minutes: i32) -> TodoItem {
+    fn sample_item(
+        created_at: &str,
+        due_date: &str,
+        due_time: &str,
+        alert_minutes: i32,
+    ) -> TodoItem {
         TodoItem {
             id: "task-1".into(),
             text: "Enviar orçamento".into(),
@@ -1319,19 +1375,30 @@ mod tests {
     #[test]
     fn scheduler_triggers_once_per_version_and_respects_due_fallback() {
         // Criada às 13:00 local (16:00Z), vence 14:30 local com alerta 20m -> dispara 14:10 local.
-        let item = sample_item("2026-11-14T16:00:00Z", "2026-11-14", "14:30", TODO_DEFAULT_ALERT_MINUTES);
+        let item = sample_item(
+            "2026-11-14T16:00:00Z",
+            "2026-11-14",
+            "14:30",
+            TODO_DEFAULT_ALERT_MINUTES,
+        );
         let at_14_09 = utc_ms_from_local(2026, 11, 14, 14, 9, TODO_TIME_ZONE);
         let at_14_10_05 = utc_ms_from_local(2026, 11, 14, 14, 10, TODO_TIME_ZONE) + 5000;
         assert_eq!(due_trigger_for_now(&item, at_14_09, None), None);
         let trigger = due_trigger_for_now(&item, at_14_10_05, None).expect("dispara às 14:10");
-        assert_eq!(due_trigger_for_now(&item, at_14_10_05 + 10_000, Some((1, trigger))), None);
+        assert_eq!(
+            due_trigger_for_now(&item, at_14_10_05 + 10_000, Some((1, trigger))),
+            None
+        );
 
         // Criada às 14:15 local com vencimento 14:30 e alerta 20m (alerta 14:10 já passou): dispara às 14:30.
         let late_item = sample_item("2026-11-14T17:15:00Z", "2026-11-14", "14:30", 20);
         let at_14_20 = utc_ms_from_local(2026, 11, 14, 14, 20, TODO_TIME_ZONE);
         let at_14_30 = utc_ms_from_local(2026, 11, 14, 14, 30, TODO_TIME_ZONE);
         assert_eq!(due_trigger_for_now(&late_item, at_14_20, None), None);
-        assert_eq!(due_trigger_for_now(&late_item, at_14_30, None), Some(at_14_30));
+        assert_eq!(
+            due_trigger_for_now(&late_item, at_14_30, None),
+            Some(at_14_30)
+        );
     }
 
     #[test]
@@ -1353,7 +1420,10 @@ mod tests {
         let at_14_10_05 = trigger_14_10 + 5_000;
         let at_14_12 = trigger_14_10 + 120_000; // ainda dentro de TRIGGER_GRACE_MS (5m)
 
-        assert_eq!(due_trigger_for_now(&item, at_14_10_05, None), Some(trigger_14_10));
+        assert_eq!(
+            due_trigger_for_now(&item, at_14_10_05, None),
+            Some(trigger_14_10)
+        );
 
         // Edição remota só de texto/prioridade/subtarefa muda `version`, mantendo o mesmo `trigger_ms`.
         item.text = "Enviar orçamento revisado".into();
@@ -1371,7 +1441,10 @@ mod tests {
         );
 
         // Se `fired` tiver sido limpo explicitamente, volta a disparar dentro da janela de tolerância.
-        assert_eq!(due_trigger_for_now(&item, at_14_12, None), Some(trigger_14_10));
+        assert_eq!(
+            due_trigger_for_now(&item, at_14_12, None),
+            Some(trigger_14_10)
+        );
 
         // Novo `snoozed_until` muda `trigger_ms`: cancela o anterior e dispara no novo horário.
         let trigger_14_25 = utc_ms_from_local(2026, 11, 14, 14, 25, TODO_TIME_ZONE);
@@ -1521,15 +1594,11 @@ mod tests {
             _target: &Target,
             _creds: &Credentials,
             _to: MailboxRole,
-            msg_id: &str,
+            _msg_id: &str,
             _body: &[u8],
         ) -> Result<MailboxPostOutcome, MailboxHttpError> {
             *self.posted.lock().unwrap() += 1;
-            Ok(MailboxPostOutcome {
-                seq: 1,
-                id: msg_id.to_string(),
-                duplicate: false,
-            })
+            Ok(MailboxPostOutcome)
         }
 
         fn list(
@@ -1548,10 +1617,8 @@ mod tests {
                 .filter(|m| m.seq > after_seq)
                 .cloned()
                 .collect();
-            let latest_seq = messages.last().map(|m| m.seq).unwrap_or(after_seq);
             Ok(MailboxListResponse {
                 messages,
-                latest_seq,
                 pending_count: 0,
             })
         }
@@ -1565,11 +1632,7 @@ mod tests {
         ) -> Result<MailboxAckResponse, MailboxHttpError> {
             let mut acked = self.acked.lock().unwrap();
             *acked = (*acked).max(upto_seq);
-            Ok(MailboxAckResponse {
-                acked_upto: *acked,
-                deleted: 1,
-                remaining: 0,
-            })
+            Ok(MailboxAckResponse)
         }
 
         fn stats(
@@ -1578,9 +1641,7 @@ mod tests {
             _creds: &Credentials,
         ) -> Result<MailboxStatsResponse, MailboxHttpError> {
             Ok(MailboxStatsResponse {
-                pending_pc: 0,
                 pending_phone: 0,
-                stored_bytes: 0,
                 revoked: false,
             })
         }
@@ -1670,9 +1731,6 @@ mod tests {
         let conflict_transport = OneShotMailbox {
             to_pc: Mutex::new(vec![MailboxEnvelopeItem {
                 seq: 1,
-                id: "mut-remote-conflict".into(),
-                created_at: 1,
-                size_bytes: sealed.len(),
                 payload: sealed,
             }]),
             acked: Mutex::new(0),
@@ -1695,7 +1753,10 @@ mod tests {
             .unwrap();
         assert!(applied);
         assert!(local.sync.conflict(&conflict_id).is_none());
-        assert_eq!(local.store.find_any(&created.id).unwrap().text, "Título do PC");
+        assert_eq!(
+            local.store.find_any(&created.id).unwrap().text,
+            "Título do PC"
+        );
         assert_eq!(local.sync.outbox().len(), 1);
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -1739,7 +1800,10 @@ mod tests {
             sync: SyncStore::load_at(dir.clone()),
         };
         let item = local
-            .create_and_enqueue(plain_task_input("Enviar proposta".into()), 1_763_120_000_000)
+            .create_and_enqueue(
+                plain_task_input("Enviar proposta".into()),
+                1_763_120_000_000,
+            )
             .unwrap();
         assert_eq!(item.text, "Enviar proposta");
         assert_eq!(item.due_date, None);

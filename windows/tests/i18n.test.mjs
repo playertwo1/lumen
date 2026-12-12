@@ -12,16 +12,39 @@ import { installFakeDom } from "./fakedom.mjs";
 installFakeDom();
 
 const {
-  LANGUAGES, LANGUAGE_CODES, N_, dayMonth, isComplete, isRtl, labels, language, lookup, monthShort,
-  onLanguageChange, resolveLanguage, setLanguage, t, tl, tn, weekdayShort,
+  LANGUAGES,
+  LANGUAGE_CODES,
+  N_,
+  dayMonth,
+  isComplete,
+  isRtl,
+  labels,
+  language,
+  lookup,
+  monthShort,
+  onLanguageChange,
+  resolveLanguage,
+  setLanguage,
+  t,
+  tl,
+  tn,
+  weekdayShort,
 } = await import("../src/i18n/i18n.ts");
 const { h, relabel, liveTextCount } = await import("../src/views/dom.ts");
-const { generate, convertFormat, LANGUAGES: GENERATED_LANGUAGES } = await import("../scripts/gen-strings.mjs");
+const {
+  generate,
+  convertFormat,
+  LANGUAGES: GENERATED_LANGUAGES,
+} = await import("../scripts/gen-strings.mjs");
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WINDOWS = join(here, "..");
-const MAC = JSON.parse(readFileSync(join(WINDOWS, "src/i18n/strings.json"), "utf8"));
-const EXTRA = JSON.parse(readFileSync(join(WINDOWS, "src/i18n/extra.json"), "utf8"));
+const MAC = JSON.parse(
+  readFileSync(join(WINDOWS, "src/i18n/strings.json"), "utf8"),
+);
+const EXTRA = JSON.parse(
+  readFileSync(join(WINDOWS, "src/i18n/extra.json"), "utf8"),
+);
 const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
 
 /**
@@ -53,6 +76,12 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Review pending",
   "CI: {state}",
   "Open Actions",
+  'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
+  'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
+  'How much you approve before Lumen acts. "Never" runs straight away and the Esc key stops it between steps.',
+  'With "All apps" Lumen can read and act in any program on this PC, not only the ones on the list.',
+  'With "Never" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.',
+  'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
   "See Actions",
   "Your activity",
   "Profile on GitHub",
@@ -212,20 +241,21 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Copy draft",
   "Draft copied",
   "Approve",
-  "Approve creates a draft on the bridge and opens the Approval Gate; nothing is sent until you approve there",
+  "Approve creates a draft and opens the confirmation window; nothing is sent until you confirm there.",
   "Move to…",
   "Group chat",
   "last message {time}",
   "Could not move the card: {error}",
   "The draft expired (a newer message arrived or 24 hours passed)",
   "Approving…",
-  "Approval Gate opened. Approve the sending there.",
+  "Confirmation window opened. Confirm the sending there.",
   "Could not approve: {error}",
   "Edit the draft before approving",
   "not verified",
   "Cited message",
   "Open the cited message {number}",
-  "Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.",
+  "Draft created at {time} (id {id}). Waiting for your confirmation in the confirmation window.",
+  "In progress",
   "draft valid until {time}",
   "{count} promotions and newsletters: archive?",
   "{count} automatic notices: archive?",
@@ -432,7 +462,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Microphone on",
   "PC control",
   "Lumen reads, clicks and types in the apps you authorize, through accessibility. By default it acts only after you approve each request on the card. Everything starts off.",
-  "Turn on \"Can control this PC\"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.",
+  'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
   "Yes, turn on",
   "Can control this PC",
   "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.",
@@ -443,16 +473,16 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Only the ones on the list",
   "All apps",
   "Approval",
-  "How much you approve before Lumen acts. \"Never\" runs straight away and the Esc key stops it between steps.",
+  'How much you approve before Lumen acts. "Never" runs straight away and the Esc key stops it between steps.',
   "Each step",
   "Approve the plan once",
   "Never (runs directly; Esc stops)",
   "Hold right Shift to ask Lumen",
   "Hold the right Shift key and speak; on release the request goes to Lumen as a task. The left Shift stays dictation only. Off by default.",
-  "With \"All apps\" Lumen can read and act in any program on this PC, not only the ones on the list.",
-  "With \"Never\" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.",
+  'With "All apps" Lumen can read and act in any program on this PC, not only the ones on the list.',
+  'With "Never" Lumen clicks and types without asking you first; only Esc (or Stop) interrupts it between steps.',
   "Yes, allow",
-  "Lumen only works in the apps on this list, which starts empty, unless you chose \"All apps\" above. Use the name the app has in Windows, for example Notepad.",
+  'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
   "No app authorized yet.",
   "App name",
   "Agent Desktop",
@@ -470,7 +500,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.",
   "Chrome and Edge only open the port with a profile folder of their own, so log in to your sites once in that window. This command opens it:",
   "Lumen reads pages on the sites you allow, in your own browser (Chrome or Edge), only when you ask in the chat. Everything starts off.",
-  "Turn on \"Can browse the web\"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.",
+  'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
   "Can browse the web",
   "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
   "Allowed domains",
@@ -699,10 +729,22 @@ test("a string nobody translated falls back to its English text", () => {
 test("placeholders are filled in every language, unknown ones are left as they are", () => {
   assert.equal(t("Uploading {name}", { name: "a.pdf" }), "Uploading a.pdf");
   assert.equal(t("Uploading {name}"), "Uploading {name}");
-  inLanguage("hi", () => assert.equal(t("Uploading {name}", { name: "a.pdf" }), "a.pdf अपलोड हो रहा है"));
-  inLanguage("es", () => assert.equal(t("in {h} h {m}", { h: 1, m: 20 }), "en 1 h 20"));
-  assert.equal(t("{used}/{max} slots in use — the main tool doesn't take one.", { used: 2, max: 4 }),
-    "2/4 slots in use — the main tool doesn't take one.");
+  inLanguage("hi", () =>
+    assert.equal(
+      t("Uploading {name}", { name: "a.pdf" }),
+      "a.pdf अपलोड हो रहा है",
+    ),
+  );
+  inLanguage("es", () =>
+    assert.equal(t("in {h} h {m}", { h: 1, m: 20 }), "en 1 h 20"),
+  );
+  assert.equal(
+    t("{used}/{max} slots in use — the main tool doesn't take one.", {
+      used: 2,
+      max: 4,
+    }),
+    "2/4 slots in use — the main tool doesn't take one.",
+  );
 });
 
 test("plurals follow each language's rules", () => {
@@ -723,8 +765,14 @@ test("plurals follow each language's rules", () => {
   inLanguage("zh-Hans", () => assert.equal(files(7), "7 个仓库"));
   // The Mac's plural entry: Spanish one/other.
   inLanguage("es", () => {
-    assert.equal(tn("✓ Connected · {count} model", "✓ Connected · {count} models", 1), "✓ Conectado · 1 modelo");
-    assert.equal(tn("✓ Connected · {count} model", "✓ Connected · {count} models", 2), "✓ Conectado · 2 modelos");
+    assert.equal(
+      tn("✓ Connected · {count} model", "✓ Connected · {count} models", 1),
+      "✓ Conectado · 1 modelo",
+    );
+    assert.equal(
+      tn("✓ Connected · {count} model", "✓ Connected · {count} models", 2),
+      "✓ Conectado · 2 modelos",
+    );
   });
 });
 
@@ -760,9 +808,30 @@ test("System follows the system's language when Coucou has it, else English", ()
 });
 
 test("the picker offers the Mac's languages, Arabic reads right to left", () => {
-  assert.deepEqual(LANGUAGES.map((l) => l.code), ["en", "zh-Hans", "hi", "es", "ar", "fr", "bn", "pt-BR", "ru", "id", "de", "tr", "ko", "ja"]);
+  assert.deepEqual(
+    LANGUAGES.map((l) => l.code),
+    [
+      "en",
+      "zh-Hans",
+      "hi",
+      "es",
+      "ar",
+      "fr",
+      "bn",
+      "pt-BR",
+      "ru",
+      "id",
+      "de",
+      "tr",
+      "ko",
+      "ja",
+    ],
+  );
   assert.equal(isRtl("ar"), true);
-  assert.equal(OTHERS.some((l) => l !== "ar" && isRtl(l)), false);
+  assert.equal(
+    OTHERS.some((l) => l !== "ar" && isRtl(l)),
+    false,
+  );
 });
 
 test("German translates both tables, fills placeholders and falls back to English", () => {
@@ -770,7 +839,10 @@ test("German translates both tables, fills placeholders and falls back to Englis
     assert.equal(t("Allow"), "Zulassen");
     assert.equal(t("Deny"), "Ablehnen");
     assert.equal(t("Open the chat"), "Chat öffnen");
-    assert.equal(t("Uploading {name}", { name: "Grüße.pdf" }), "Grüße.pdf wird hochgeladen");
+    assert.equal(
+      t("Uploading {name}", { name: "Grüße.pdf" }),
+      "Grüße.pdf wird hochgeladen",
+    );
     assert.equal(t("API error {code}", { code: 401 }), "API-Fehler 401");
     assert.equal(t("A string nobody translated"), "A string nobody translated");
     assert.match(monthShort(9), /^Okt/);
@@ -782,12 +854,22 @@ test("German translates both tables, fills placeholders and falls back to Englis
 test("German selects singular only for one in both plural catalogs", () => {
   inLanguage("de", () => {
     for (const count of [0, 1, 2, 21]) {
-      assert.equal(tn("{count} repo", "{count} repos", count),
-        `${count} ${count === 1 ? "Repository" : "Repositorys"}`);
-      assert.equal(tn("{count} contribution", "{count} contributions", count),
-        `${count} ${count === 1 ? "Beitrag" : "Beiträge"}`);
-      assert.equal(tn("✓ Connected · {count} model", "✓ Connected · {count} models", count),
-        `✓ Verbunden · ${count} ${count === 1 ? "Modell" : "Modelle"}`);
+      assert.equal(
+        tn("{count} repo", "{count} repos", count),
+        `${count} ${count === 1 ? "Repository" : "Repositorys"}`,
+      );
+      assert.equal(
+        tn("{count} contribution", "{count} contributions", count),
+        `${count} ${count === 1 ? "Beitrag" : "Beiträge"}`,
+      );
+      assert.equal(
+        tn(
+          "✓ Connected · {count} model",
+          "✓ Connected · {count} models",
+          count,
+        ),
+        `✓ Verbunden · ${count} ${count === 1 ? "Modell" : "Modelle"}`,
+      );
     }
   });
 });
@@ -818,7 +900,12 @@ test("German regional locales select Deutsch and apply left-to-right document me
 // the English placeholders and plural forms. Strings newer than a translation are missing from it
 // and show in English; most of the catalog must be there.
 function checkAppleTranslations(lang) {
-  const catalog = JSON.parse(readFileSync(join(WINDOWS, "../NotchBuddy/Resources/Localizable.xcstrings"), "utf8"));
+  const catalog = JSON.parse(
+    readFileSync(
+      join(WINDOWS, "../NotchBuddy/Resources/Localizable.xcstrings"),
+      "utf8",
+    ),
+  );
   let translated = 0;
   let localized = 0;
   for (const [key, entry] of Object.entries(catalog.strings)) {
@@ -832,24 +919,37 @@ function checkAppleTranslations(lang) {
     translated++;
     const forms = target.variations?.plural ?? { other: target };
     for (const [category, form] of Object.entries(forms)) {
-      const english = source.variations?.plural?.[category] ?? source.variations?.plural?.other ?? source;
+      const english =
+        source.variations?.plural?.[category] ??
+        source.variations?.plural?.other ??
+        source;
       assert.equal(form.stringUnit.state, "translated", `${lang} ${key}`);
       assert.ok(form.stringUnit.value.length, `${lang} ${key}`);
-      assert.deepEqual(placeholders(convertFormat(form.stringUnit.value)),
-        placeholders(convertFormat(english.stringUnit.value)), `${lang} ${key}`);
+      assert.deepEqual(
+        placeholders(convertFormat(form.stringUnit.value)),
+        placeholders(convertFormat(english.stringUnit.value)),
+        `${lang} ${key}`,
+      );
     }
   }
-  assert.ok(translated >= localized * 0.85, `${lang}: only ${translated} of ${localized} Mac strings translated`);
+  assert.ok(
+    translated >= localized * 0.85,
+    `${lang}: only ${translated} of ${localized} Mac strings translated`,
+  );
 }
 
-test("German Apple translations keep their placeholders and plural forms", () => checkAppleTranslations("de"));
+test("German Apple translations keep their placeholders and plural forms", () =>
+  checkAppleTranslations("de"));
 
 test("Turkish translates both tables, interpolates and falls back to English", () => {
   inLanguage("tr", () => {
     assert.equal(t("Allow"), "İzin ver");
     assert.equal(t("Deny"), "Reddet");
     assert.equal(t("Open the chat"), "Sohbeti aç");
-    assert.equal(t("Uploading {name}", { name: "öğrenci.pdf" }), "öğrenci.pdf yükleniyor");
+    assert.equal(
+      t("Uploading {name}", { name: "öğrenci.pdf" }),
+      "öğrenci.pdf yükleniyor",
+    );
     assert.equal(t("Some brand new sentence."), "Some brand new sentence.");
     assert.equal(t("Hello {name}", { name: "Mochi" }), "Hello Mochi");
     assert.equal(dayMonth(9, 9), "9 Eki");
@@ -861,8 +961,14 @@ test("Turkish keeps nouns singular after counts in both tables", () => {
   inLanguage("tr", () => {
     for (const count of [0, 1, 2, 21]) {
       assert.equal(tn("{count} repo", "{count} repos", count), `${count} depo`);
-      assert.equal(tn("✓ Connected · {count} model", "✓ Connected · {count} models", count),
-        `✓ Bağlı · ${count} model`);
+      assert.equal(
+        tn(
+          "✓ Connected · {count} model",
+          "✓ Connected · {count} models",
+          count,
+        ),
+        `✓ Bağlı · ${count} model`,
+      );
     }
   });
 });
@@ -875,14 +981,18 @@ test("Turkish can be selected or resolved from regional system languages", () =>
   }
 });
 
-test("Turkish Apple translations keep their placeholders and plural forms", () => checkAppleTranslations("tr"));
+test("Turkish Apple translations keep their placeholders and plural forms", () =>
+  checkAppleTranslations("tr"));
 
 test("Korean translates both tables, interpolates and falls back to English", () => {
   inLanguage("ko", () => {
     assert.equal(t("Allow"), "허용");
     assert.equal(t("Deny"), "거부");
     assert.equal(t("Open the chat"), "채팅 열기");
-    assert.equal(t("Uploading {name}", { name: "보고서.pdf" }), "보고서.pdf 업로드 중");
+    assert.equal(
+      t("Uploading {name}", { name: "보고서.pdf" }),
+      "보고서.pdf 업로드 중",
+    );
     assert.equal(t("API error {code}", { code: 401 }), "API 오류 401");
     assert.equal(t("Some brand new sentence."), "Some brand new sentence.");
     assert.equal(isRtl(), false);
@@ -892,9 +1002,18 @@ test("Korean translates both tables, interpolates and falls back to English", ()
 test("Korean has one form after any count in both tables", () => {
   inLanguage("ko", () => {
     for (const count of [0, 1, 2, 21]) {
-      assert.equal(tn("{count} repo", "{count} repos", count), `저장소 ${count}개`);
-      assert.equal(tn("✓ Connected · {count} model", "✓ Connected · {count} models", count),
-        `✓ 연결됨 · 모델 ${count}개`);
+      assert.equal(
+        tn("{count} repo", "{count} repos", count),
+        `저장소 ${count}개`,
+      );
+      assert.equal(
+        tn(
+          "✓ Connected · {count} model",
+          "✓ Connected · {count} models",
+          count,
+        ),
+        `✓ 연결됨 · 모델 ${count}개`,
+      );
     }
   });
 });
@@ -907,7 +1026,8 @@ test("Korean can be selected or resolved from regional system languages", () => 
   }
 });
 
-test("Korean Apple translations keep their placeholders and plural forms", () => checkAppleTranslations("ko"));
+test("Korean Apple translations keep their placeholders and plural forms", () =>
+  checkAppleTranslations("ko"));
 
 test("Japanese translates both tables, interpolates and falls back to English", () => {
   inLanguage("ja", () => {
@@ -923,9 +1043,18 @@ test("Japanese translates both tables, interpolates and falls back to English", 
 test("Japanese has one form after any count in both tables", () => {
   inLanguage("ja", () => {
     for (const count of [0, 1, 2, 21]) {
-      assert.equal(tn("{count} repo", "{count} repos", count), `リポジトリ ${count} 個`);
-      assert.equal(tn("✓ Connected · {count} model", "✓ Connected · {count} models", count),
-        `✓ 接続済み · モデル ${count} 個`);
+      assert.equal(
+        tn("{count} repo", "{count} repos", count),
+        `リポジトリ ${count} 個`,
+      );
+      assert.equal(
+        tn(
+          "✓ Connected · {count} model",
+          "✓ Connected · {count} models",
+          count,
+        ),
+        `✓ 接続済み · モデル ${count} 個`,
+      );
     }
   });
 });
@@ -937,7 +1066,8 @@ test("Japanese can be selected or resolved from regional system languages", () =
   }
 });
 
-test("Japanese Apple translations keep their placeholders and plural forms", () => checkAppleTranslations("ja"));
+test("Japanese Apple translations keep their placeholders and plural forms", () =>
+  checkAppleTranslations("ja"));
 
 test("a language change relabels what was built, in place, and says so once", () => {
   let told = 0;
@@ -964,10 +1094,67 @@ test("a language change relabels what was built, in place, and says so once", ()
   off();
 });
 
+test("i18n syncs document.documentElement.lang and data-dir on module load", async () => {
+  const prevRoot = document.documentElement;
+  const prevLumen = globalThis.__LUMEN_WINDOWS__;
+  try {
+    document.documentElement = { lang: "fr", dataset: { dir: "rtl" } };
+    delete globalThis.__LUMEN_WINDOWS__;
+    await import("../src/i18n/i18n.ts?doclang-load-en");
+    assert.equal(document.documentElement.lang, "en");
+    assert.equal(document.documentElement.dataset.dir, "ltr");
+
+    document.documentElement = { lang: "en", dataset: { dir: "rtl" } };
+    globalThis.__LUMEN_WINDOWS__ = true;
+    await import("../src/i18n/i18n.ts?doclang-load-win32");
+    assert.equal(document.documentElement.lang, "pt-BR");
+    assert.equal(document.documentElement.dataset.dir, "ltr");
+  } finally {
+    document.documentElement = prevRoot;
+    if (prevLumen === undefined) delete globalThis.__LUMEN_WINDOWS__;
+    else globalThis.__LUMEN_WINDOWS__ = prevLumen;
+  }
+});
+
+test("setLanguage() syncs document.documentElement.lang even when given the current language", () => {
+  const prevRoot = document.documentElement;
+  let told = 0;
+  const off = onLanguageChange(() => told++);
+  try {
+    document.documentElement = { lang: "fr", dataset: { dir: "rtl" } };
+    assert.equal(language(), "en");
+    assert.equal(setLanguage("en"), false);
+    assert.equal(told, 0);
+    assert.equal(document.documentElement.lang, "en");
+    assert.equal(document.documentElement.dataset.dir, "ltr");
+
+    assert.equal(setLanguage("ar"), true);
+    assert.equal(told, 1);
+    assert.equal(document.documentElement.lang, "ar");
+    assert.equal(document.documentElement.dataset.dir, "rtl");
+
+    document.documentElement.lang = "en";
+    document.documentElement.dataset.dir = "ltr";
+    assert.equal(setLanguage("ar"), false);
+    assert.equal(told, 1);
+    assert.equal(document.documentElement.lang, "ar");
+    assert.equal(document.documentElement.dataset.dir, "rtl");
+  } finally {
+    setLanguage("en");
+    document.documentElement = prevRoot;
+    off();
+  }
+});
+
 // ── The tables ────────────────────────────────────────────────────────────────
 
 test("strings.json is what the generator makes of the Mac's catalog", () => {
-  const catalog = JSON.parse(readFileSync(join(WINDOWS, "../NotchBuddy/Resources/Localizable.xcstrings"), "utf8"));
+  const catalog = JSON.parse(
+    readFileSync(
+      join(WINDOWS, "../NotchBuddy/Resources/Localizable.xcstrings"),
+      "utf8",
+    ),
+  );
   assert.deepEqual(generate(catalog), MAC);
 });
 
@@ -980,25 +1167,40 @@ test("the generator turns format specifiers into placeholders", () => {
 
 const placeholders = (s) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort();
 
-for (const [name, table] of [["strings.json", MAC.strings], ["extra.json", EXTRA.strings]]) {
+for (const [name, table] of [
+  ["strings.json", MAC.strings],
+  ["extra.json", EXTRA.strings],
+]) {
   test(`${name}: every string in every language, with the key's placeholders`, () => {
     for (const [key, entry] of Object.entries(table)) {
       if (table === EXTRA.strings && LUMEN_PT_BR_ONLY.has(key)) {
         assert.deepEqual(Object.keys(entry), ["pt-BR"], `${key}: only pt-BR`);
-        assert.deepEqual(placeholders(entry["pt-BR"]), placeholders(key), `${key}: pt-BR placeholders`);
+        assert.deepEqual(
+          placeholders(entry["pt-BR"]),
+          placeholders(key),
+          `${key}: pt-BR placeholders`,
+        );
         continue;
       }
       for (const lang of OTHERS) {
         const value = entry[lang];
-        assert.ok(value !== undefined, `${name}: ${JSON.stringify(key)} has no ${lang}`);
-        const forms = typeof value === "string" ? [value] : Object.values(value);
+        assert.ok(
+          value !== undefined,
+          `${name}: ${JSON.stringify(key)} has no ${lang}`,
+        );
+        const forms =
+          typeof value === "string" ? [value] : Object.values(value);
         for (const form of forms) {
           const got = placeholders(form);
           // A plural form may write the number out ("one" in Arabic).
-          const ok = typeof value === "string"
-            ? JSON.stringify(got) === JSON.stringify(placeholders(key))
-            : got.every((p) => placeholders(key).includes(p));
-          assert.ok(ok, `${name}: ${lang} ${JSON.stringify(form)} for ${JSON.stringify(key)}`);
+          const ok =
+            typeof value === "string"
+              ? JSON.stringify(got) === JSON.stringify(placeholders(key))
+              : got.every((p) => placeholders(key).includes(p));
+          assert.ok(
+            ok,
+            `${name}: ${lang} ${JSON.stringify(form)} for ${JSON.stringify(key)}`,
+          );
         }
       }
     }
@@ -1006,34 +1208,61 @@ for (const [name, table] of [["strings.json", MAC.strings], ["extra.json", EXTRA
 }
 
 test("extra.json never shadows a string of the Mac's", () => {
-  for (const key of Object.keys(EXTRA.strings)) assert.ok(!(key in MAC.strings), key);
+  for (const key of Object.keys(EXTRA.strings))
+    assert.ok(!(key in MAC.strings), key);
 });
 
 test("generated, Rust and Apple language registrations agree with the picker", () => {
   assert.deepEqual(GENERATED_LANGUAGES, [...LANGUAGE_CODES]);
   assert.deepEqual(MAC.languages, [...LANGUAGE_CODES]);
   const rust = readFileSync(join(WINDOWS, "src-tauri/src/i18n.rs"), "utf8");
-  const registered = rust.match(/pub const LANGUAGES: \[&str; (\d+)\] = (\[[^;]+\]);/);
+  const registered = rust.match(
+    /pub const LANGUAGES: \[&str; (\d+)\] = (\[[^;]+\]);/,
+  );
   assert.ok(registered);
   assert.equal(Number(registered[1]), LANGUAGE_CODES.length);
-  assert.deepEqual(JSON.parse(registered[2]), [...LANGUAGE_CODES]);
+  assert.deepEqual(JSON.parse(registered[2].replace(/,\s*\]/g, "]")), [
+    ...LANGUAGE_CODES,
+  ]);
   // The Mac may have languages Windows and Linux don't have yet, never the other way round.
   // Both Mac targets (Info.plist files and project.yml) declare the same ones.
   const apple = [];
   for (const file of ["Info.plist", "InfoAppStore.plist"]) {
-    const plist = readFileSync(join(WINDOWS, "../NotchBuddy/Resources", file), "utf8");
-    const array = plist.match(/<key>CFBundleLocalizations<\/key>\s*<array>([\s\S]*?)<\/array>/);
+    const plist = readFileSync(
+      join(WINDOWS, "../NotchBuddy/Resources", file),
+      "utf8",
+    );
+    const array = plist.match(
+      /<key>CFBundleLocalizations<\/key>\s*<array>([\s\S]*?)<\/array>/,
+    );
     assert.ok(array, file);
-    apple.push([...array[1].matchAll(/<string>([^<]+)<\/string>/g)].map((m) => m[1]).sort());
+    apple.push(
+      [...array[1].matchAll(/<string>([^<]+)<\/string>/g)]
+        .map((m) => m[1])
+        .sort(),
+    );
   }
-  const project = readFileSync(join(WINDOWS, "../NotchBuddy/project.yml"), "utf8");
-  const arrays = [...project.matchAll(/CFBundleLocalizations:\r?\n((?:[ \t]+- [^\r\n]+\r?\n)+)/g)];
+  const project = readFileSync(
+    join(WINDOWS, "../NotchBuddy/project.yml"),
+    "utf8",
+  );
+  const arrays = [
+    ...project.matchAll(
+      /CFBundleLocalizations:\r?\n((?:[ \t]+- [^\r\n]+\r?\n)+)/g,
+    ),
+  ];
   assert.equal(arrays.length, 2);
-  for (const array of arrays) apple.push([...array[1].matchAll(/- ([^\r\n]+)/g)].map((m) => m[1]).sort());
+  for (const array of arrays)
+    apple.push([...array[1].matchAll(/- ([^\r\n]+)/g)].map((m) => m[1]).sort());
   for (const list of apple) assert.deepEqual(list, apple[0]);
-  for (const code of LANGUAGE_CODES) assert.ok(apple[0].includes(code), `${code} is not a Mac language`);
-  const swift = readFileSync(join(WINDOWS, "../NotchBuddy/Sources/App/SettingsView.swift"), "utf8");
-  for (const { code, name } of LANGUAGES) assert.ok(swift.includes(`Text("${name}").tag("${code}")`), code);
+  for (const code of LANGUAGE_CODES)
+    assert.ok(apple[0].includes(code), `${code} is not a Mac language`);
+  const swift = readFileSync(
+    join(WINDOWS, "../NotchBuddy/Sources/App/SettingsView.swift"),
+    "utf8",
+  );
+  for (const { code, name } of LANGUAGES)
+    assert.ok(swift.includes(`Text("${name}").tag("${code}")`), code);
 });
 
 // ── Every key the code uses is translated ─────────────────────────────────────
@@ -1054,20 +1283,45 @@ function code(path) {
   let text = readFileSync(path, "utf8").replace(/\r\n/g, "\n");
   const tests = text.indexOf("#[cfg(test)]\nmod tests");
   if (tests >= 0) text = text.slice(0, tests);
-  return text.split("\n").filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join("\n");
+  return text
+    .split("\n")
+    .filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line))
+    .join("\n");
 }
 
 const STR = String.raw`"((?:[^"\\]|\\.)*)"`;
 const unquote = (s) => JSON.parse(`"${s}"`);
+const SINGLE_STR = String.raw`'((?:[^'\\]|\\.)*)'`;
+const unquoteSingle = (s) => s.replace(/\\'/g, "'").replace(/\\\\/g, "\\");
 
 function usedKeys() {
   const keys = new Map();
   const add = (key, path) => keys.set(key, relative(WINDOWS, path));
-  for (const path of [...files(join(WINDOWS, "src"), ".ts"), ...files(join(WINDOWS, "synthetic"), ".ts")]) {
+  for (const path of [
+    ...files(join(WINDOWS, "src"), ".ts"),
+    ...files(join(WINDOWS, "synthetic"), ".ts"),
+  ]) {
     const text = code(path);
-    for (const m of text.matchAll(new RegExp(String.raw`\b(?:t|tl|N_)\(\s*` + STR, "g"))) add(unquote(m[1]), path);
+    for (const m of text.matchAll(
+      new RegExp(String.raw`\b(?:t|tl|N_)\(\s*` + STR, "g"),
+    ))
+      add(unquote(m[1]), path);
+    for (const m of text.matchAll(
+      new RegExp(String.raw`\b(?:t|tl|N_)\(\s*` + SINGLE_STR, "g"),
+    ))
+      add(unquoteSingle(m[1]), path);
     // tn(one, other, n): the English plural is the key.
-    for (const m of text.matchAll(new RegExp(String.raw`\btn\(\s*` + STR + String.raw`\s*,\s*` + STR, "g"))) add(unquote(m[2]), path);
+    for (const m of text.matchAll(
+      new RegExp(String.raw`\btn\(\s*` + STR + String.raw`\s*,\s*` + STR, "g"),
+    ))
+      add(unquote(m[2]), path);
+    for (const m of text.matchAll(
+      new RegExp(
+        String.raw`\btn\(\s*` + SINGLE_STR + String.raw`\s*,\s*` + SINGLE_STR,
+        "g",
+      ),
+    ))
+      add(unquoteSingle(m[2]), path);
   }
   const rustSources = [
     ...files(join(WINDOWS, "src-tauri/src"), ".rs"),
@@ -1075,16 +1329,27 @@ function usedKeys() {
   ];
   for (const path of rustSources) {
     const text = code(path);
-    for (const m of text.matchAll(new RegExp(String.raw`\b(?:t|tf|n_)\(\s*` + STR, "g"))) add(unquote(m[1]), path);
-    for (const m of text.matchAll(new RegExp(String.raw`\btn\(\s*` + STR + String.raw`\s*,\s*` + STR, "g"))) add(unquote(m[2]), path);
+    for (const m of text.matchAll(
+      new RegExp(String.raw`\b(?:t|tf|n_)\(\s*` + STR, "g"),
+    ))
+      add(unquote(m[1]), path);
+    for (const m of text.matchAll(
+      new RegExp(String.raw`\btn\(\s*` + STR + String.raw`\s*,\s*` + STR, "g"),
+    ))
+      add(unquote(m[2]), path);
   }
   return keys;
 }
 
 test("every string the code shows is translated in every language", () => {
   const keys = usedKeys();
-  assert.ok(keys.size > 300, `only ${keys.size} keys found — has the scan broken?`);
-  const missing = [...keys].filter(([key]) => !isComplete(key) && !LUMEN_PT_BR_ONLY.has(key)).map(([key, path]) => `${path}: ${JSON.stringify(key)}`);
+  assert.ok(
+    keys.size > 300,
+    `only ${keys.size} keys found — has the scan broken?`,
+  );
+  const missing = [...keys]
+    .filter(([key]) => !isComplete(key) && !LUMEN_PT_BR_ONLY.has(key))
+    .map(([key, path]) => `${path}: ${JSON.stringify(key)}`);
   assert.deepEqual(missing, []);
   // And the hand-written table carries nothing the code no longer uses.
   const unused = Object.keys(EXTRA.strings).filter((key) => !keys.has(key));
@@ -1103,7 +1368,15 @@ test("lookup() answers from the merged tables", () => {
 // upload canvas or the recap that is exactly a translated string, and is not
 // the argument of t() / tl() / tn() / N_(), is English that would stay English.
 
-const CHECKED = ["src/views", "src/settings", "src/island", "src/upload", "src/recap", "src/mochi/wardrobe.ts", "src/main.ts"];
+const CHECKED = [
+  "src/views",
+  "src/settings",
+  "src/island",
+  "src/upload",
+  "src/recap",
+  "src/mochi/wardrobe.ts",
+  "src/main.ts",
+];
 /** Literals that are a translated word but are values in the code, not text on screen. */
 const NOT_TEXT = new Set([
   "file", // the kind of a chat context: { kind: "file" }
@@ -1117,7 +1390,9 @@ const NOT_TEXT = new Set([
 test("no known user-facing English literal outside t() in the views and settings", () => {
   const translated = new Set(
     [...Object.entries(MAC.strings), ...Object.entries(EXTRA.strings)]
-      .filter(([key, entry]) => OTHERS.some((l) => typeof entry[l] !== "string" || entry[l] !== key))
+      .filter(([key, entry]) =>
+        OTHERS.some((l) => typeof entry[l] !== "string" || entry[l] !== key),
+      )
       .map(([key]) => key),
   );
   const offenders = [];
@@ -1136,7 +1411,11 @@ test("no known user-facing English literal outside t() in the views and settings
         if (!translated.has(value) || NOT_TEXT.has(value)) continue;
         const before = text.slice(Math.max(0, m.index - 400), m.index);
         if (/\b(?:t|tl|N_)\(\s*$/.test(before)) continue;
-        if (/\btn\(\s*"(?:[^"\\]|\\.)*"\s*,\s*$/.test(before) || /\btn\(\s*$/.test(before)) continue;
+        if (
+          /\btn\(\s*"(?:[^"\\]|\\.)*"\s*,\s*$/.test(before) ||
+          /\btn\(\s*$/.test(before)
+        )
+          continue;
         offenders.push(`${relative(WINDOWS, path)}: ${JSON.stringify(value)}`);
       }
     }

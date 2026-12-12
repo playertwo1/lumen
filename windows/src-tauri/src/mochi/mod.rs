@@ -5,8 +5,6 @@
 //! execução sob timeout + cancelamento cooperativo (`tokio::select!`), verificação
 //! obrigatória pós-execução (`verify`) e resumo para auditoria.
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 pub mod approval_bridge;
 pub mod audit;
 pub mod buttons;
@@ -79,24 +77,23 @@ struct ActiveRun {
     pending_request_id: Option<String>,
 }
 
-#[allow(unused_imports)]
-pub use approval_bridge::TauriApprovalRequester;
-#[allow(unused_imports)]
-pub use audit::{
-    redact_summary, AuditDecision, AuditEntry, AuditLog, AuditResult, AUDIT_FILE_NAME,
-    MAX_AUDIT_ENTRIES,
+pub use audit::{AuditDecision, AuditResult};
+pub use registry::validate_schema;
+
+use approval_bridge::TauriApprovalRequester;
+use audit::{AuditEntry, AuditLog};
+use permissions::{
+    ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, PermissionDecision, PermissionEngine,
+    PermissionStatus, PermitToken,
 };
-#[allow(unused_imports)]
-pub use permissions::{
-    bootstrap_default_if_first_run, load_config_from, parse_config, ApprovalFuture,
-    ApprovalPromptRequest, ApprovalRequester, DefaultDenyRequester, PermissionConfigFile,
-    PermissionDecision, PermissionEngine, PermissionStatus, PermitToken, UserApprovalReply,
+#[cfg(test)]
+use permissions::{DefaultDenyRequester, UserApprovalReply};
+use registry::{
+    is_valid_tool_id, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolDescriptor,
+    ToolError, ToolRegistry,
 };
-#[allow(unused_imports)]
-pub use registry::{
-    is_valid_tool_id, ping_tool, validate_schema, Availability, ExecutionContext, RiskLevel,
-    ToolContext, ToolDefinition, ToolDescriptor, ToolError, ToolFuture, ToolRegistry,
-};
+#[cfg(test)]
+use registry::{ping_tool, Availability, ToolFuture};
 
 /// Resultado completo de uma execução de ferramenta bem-sucedida e verificada.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -138,11 +135,9 @@ impl MochiRuntime {
     }
 
     /// Cria o runtime usando `ToolRegistry` e `PermissionEngine` explícitos.
+    #[cfg(test)]
     pub fn new(registry: Arc<ToolRegistry>, permissions: Arc<PermissionEngine>) -> Self {
-        #[cfg(test)]
         let audit = Arc::new(AuditLog::new_in_memory());
-        #[cfg(not(test))]
-        let audit = Arc::new(AuditLog::new_default());
         Self::new_with_parts(registry, permissions, audit)
     }
 
@@ -194,24 +189,23 @@ impl MochiRuntime {
     }
 
     /// Cria o runtime usando um `ToolRegistry` explícito e o `PermissionEngine` padrão.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn new_with_registry(registry: Arc<ToolRegistry>) -> Self {
         Self::new(registry, Arc::new(PermissionEngine::new_default()))
     }
 
     /// Retorna referência ao registro de ferramentas.
-    #[allow(dead_code)]
     pub fn registry(&self) -> &Arc<ToolRegistry> {
         &self.registry
     }
 
     /// Retorna referência ao motor de permissões fail-closed.
+    #[cfg(test)]
     pub fn permissions(&self) -> &Arc<PermissionEngine> {
         &self.permissions
     }
 
     /// Retorna referência ao registro local redigido de auditoria.
-    #[allow(dead_code)]
     pub fn audit(&self) -> &Arc<AuditLog> {
         &self.audit
     }
@@ -226,7 +220,10 @@ impl MochiRuntime {
         let run_id = self.next_run_id.fetch_add(1, Ordering::Relaxed);
         let (cancel_tx, cancel_rx) = watch::channel(false);
         let previous = {
-            let mut guard = self.active_run.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = self
+                .active_run
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             guard.replace(ActiveRun {
                 run_id,
                 cancel_tx,
@@ -241,7 +238,10 @@ impl MochiRuntime {
 
     /// Há uma execução em andamento (chat ou rotina)? Gatilhos automáticos não a atropelam.
     pub fn has_active_run(&self) -> bool {
-        self.active_run.lock().unwrap_or_else(PoisonError::into_inner).is_some()
+        self.active_run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
     }
 
     /// J14.2: há um cartão esperando o clique do dono. Quem fala não aprova: a voz só consulta isto.
@@ -255,7 +255,10 @@ impl MochiRuntime {
 
     /// Registra ou limpa o pedido de aprovação em aberto da execução ativa.
     pub fn set_pending_request(&self, run_id: u64, request_id: Option<String>) {
-        let mut guard = self.active_run.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self
+            .active_run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if let Some(active) = guard.as_mut() {
             if active.run_id == run_id {
                 active.pending_request_id = request_id;
@@ -265,7 +268,10 @@ impl MochiRuntime {
 
     /// Encerra o rastreamento quando a execução termina normalmente ou falha.
     pub fn finish_run(&self, run_id: u64) {
-        let mut guard = self.active_run.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut guard = self
+            .active_run
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         if guard.as_ref().is_some_and(|active| active.run_id == run_id) {
             *guard = None;
         }
@@ -274,7 +280,10 @@ impl MochiRuntime {
     /// Cancela imediatamente a execução ativa (espera de modelo, espera de clique ou ferramenta).
     pub fn cancel_execution(&self, app: Option<&AppHandle>) -> bool {
         let taken = {
-            let mut guard = self.active_run.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut guard = self
+                .active_run
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
             guard.take()
         };
         let Some(mut active) = taken else {
@@ -469,7 +478,10 @@ impl MochiRuntime {
 
         // "Aprovar o plano uma vez" (Controle do PC): o clique no cartão vale para as ações seguintes da tarefa.
         if tool.id == crate::computer_use::acao::ID
-            && matches!(permit.decision(), PermissionDecision::AllowedOnce | PermissionDecision::AllowedAlways)
+            && matches!(
+                permit.decision(),
+                PermissionDecision::AllowedOnce | PermissionDecision::AllowedAlways
+            )
         {
             crate::computer_use::acao::marcar_plano_aprovado_se_configurado();
         }
@@ -547,7 +559,6 @@ impl MochiRuntime {
     }
 
     /// Executa a ferramenta usando `TauriApprovalRequester` conectado ao `AppHandle` para confirmações.
-    #[allow(dead_code)]
     pub async fn invoke_tool_with_app(
         &self,
         app: &tauri::AppHandle,
@@ -593,7 +604,6 @@ impl MochiRuntime {
 }
 
 /// Cria um solicitante de aprovação conectado à ilha e às notificações do `AppHandle`.
-#[allow(dead_code)]
 pub fn approval_requester(app: &tauri::AppHandle) -> TauriApprovalRequester {
     TauriApprovalRequester::new(app.clone())
 }
@@ -787,7 +797,10 @@ mod tests {
         }
     }
 
-    fn runtime_with_valid_perms(tag: &str, registry: ToolRegistry) -> (TempPermissionsDir, MochiRuntime) {
+    fn runtime_with_valid_perms(
+        tag: &str,
+        registry: ToolRegistry,
+    ) -> (TempPermissionsDir, MochiRuntime) {
         let temp = TempPermissionsDir::new(tag);
         temp.write_raw("{\"version\":1,\"alwaysAllow\":[]}\n");
         let perms = Arc::new(PermissionEngine::load_from(temp.config_path()));
@@ -840,10 +853,7 @@ mod tests {
             dry_run: |_| Ok("Aguardar atraso simulado.".to_string()),
             execute: |args, _ctx| {
                 Box::pin(async move {
-                    let ms = args
-                        .get("delayMs")
-                        .and_then(Value::as_u64)
-                        .unwrap_or(500);
+                    let ms = args.get("delayMs").and_then(Value::as_u64).unwrap_or(500);
                     tokio::time::sleep(Duration::from_millis(ms)).await;
                     Ok(json!({ "done": true }))
                 })
@@ -917,9 +927,9 @@ mod tests {
             check_availability: |_| Availability::Available,
             dry_run: |_| Ok("Executar falha simulada.".to_string()),
             execute: |_, _| {
-                Box::pin(async move {
-                    Err(ToolError::ExecutionFailed("erro simulado".to_string()))
-                })
+                Box::pin(
+                    async move { Err(ToolError::ExecutionFailed("erro simulado".to_string())) },
+                )
             },
             verify: |_, _| Ok(()),
             audit_summary: |_, _| "falha simulada".to_string(),
@@ -940,7 +950,10 @@ mod tests {
         assert_eq!(outcome.tool_id, "ping");
         assert_eq!(outcome.risk, RiskLevel::Low);
         assert_eq!(outcome.decision, PermissionDecision::AutoLow);
-        assert_eq!(outcome.dry_run_summary, "Executar ping local inofensivo do Lumen.");
+        assert_eq!(
+            outcome.dry_run_summary,
+            "Executar ping local inofensivo do Lumen."
+        );
         assert_eq!(outcome.audit_summary, "ping local");
         assert_eq!(
             outcome.output,
@@ -957,7 +970,9 @@ mod tests {
         let mut disabled_ping = ping_tool();
         disabled_ping.id = "hidden_tool";
         registry.register(disabled_ping).unwrap();
-        registry.register_and_enable(unavailable_probe_tool()).unwrap();
+        registry
+            .register_and_enable(unavailable_probe_tool())
+            .unwrap();
 
         let (_temp, runtime) = runtime_with_valid_perms("unknown", registry);
         let ctx = ToolContext::new();
@@ -968,13 +983,23 @@ mod tests {
                 .map(|t| t.id)
                 .collect::<Vec<_>>(),
             // bloquear_tela depende só do Windows; as demais precisam de capacidade.
-            if cfg!(windows) { vec!["bloquear_tela", "ping"] } else { vec!["ping"] }
+            if cfg!(windows) {
+                vec!["bloquear_tela", "ping"]
+            } else {
+                vec!["ping"]
+            }
         );
 
         let (_tx1, rx1) = watch::channel(false);
         assert_eq!(
             runtime
-                .invoke_tool("powershell", json!({ "cmd": "whoami" }), &ctx, &DefaultDenyRequester, rx1)
+                .invoke_tool(
+                    "powershell",
+                    json!({ "cmd": "whoami" }),
+                    &ctx,
+                    &DefaultDenyRequester,
+                    rx1
+                )
                 .await
                 .unwrap_err(),
             ToolError::UnknownTool("powershell".to_string())
@@ -992,7 +1017,13 @@ mod tests {
         let (_tx3, rx3) = watch::channel(false);
         assert_eq!(
             runtime
-                .invoke_tool("unavailable_probe", json!({}), &ctx, &DefaultDenyRequester, rx3)
+                .invoke_tool(
+                    "unavailable_probe",
+                    json!({}),
+                    &ctx,
+                    &DefaultDenyRequester,
+                    rx3
+                )
                 .await
                 .unwrap_err(),
             ToolError::PrerequisiteMissing("adaptador ausente".to_string())
@@ -1001,12 +1032,19 @@ mod tests {
 
     #[tokio::test]
     async fn runtime_rejects_arguments_outside_schema() {
-        let (_temp, runtime) = runtime_with_valid_perms("schema", ToolRegistry::with_default_tools());
+        let (_temp, runtime) =
+            runtime_with_valid_perms("schema", ToolRegistry::with_default_tools());
         let ctx = ToolContext::new();
         let (_tx, rx) = watch::channel(false);
 
         let err = runtime
-            .invoke_tool("ping", json!({ "cmd": "whoami" }), &ctx, &DefaultDenyRequester, rx)
+            .invoke_tool(
+                "ping",
+                json!({ "cmd": "whoami" }),
+                &ctx,
+                &DefaultDenyRequester,
+                rx,
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, ToolError::InvalidInput(_)));
@@ -1065,13 +1103,21 @@ mod tests {
     #[tokio::test]
     async fn runtime_returns_verification_failed_when_verify_fails() {
         let mut registry = ToolRegistry::with_default_tools();
-        registry.register_and_enable(bad_verify_probe_tool()).unwrap();
+        registry
+            .register_and_enable(bad_verify_probe_tool())
+            .unwrap();
         let (_temp, runtime) = runtime_with_valid_perms("verify", registry);
         let ctx = ToolContext::new();
         let (_tx, rx) = watch::channel(false);
 
         let err = runtime
-            .invoke_tool("bad_verify_probe", json!({}), &ctx, &DefaultDenyRequester, rx)
+            .invoke_tool(
+                "bad_verify_probe",
+                json!({}),
+                &ctx,
+                &DefaultDenyRequester,
+                rx,
+            )
             .await
             .unwrap_err();
         assert!(matches!(err, ToolError::VerificationFailed(_)));
@@ -1090,7 +1136,9 @@ mod tests {
         }
 
         let mut registry = ToolRegistry::with_default_tools();
-        registry.register_and_enable(execution_fail_probe_tool()).unwrap();
+        registry
+            .register_and_enable(execution_fail_probe_tool())
+            .unwrap();
         registry
             .register_and_enable(ToolDefinition {
                 id: "tracked_probe",
@@ -1116,7 +1164,13 @@ mod tests {
         let (_tx1, rx1) = watch::channel(false);
         assert_eq!(
             runtime
-                .invoke_tool("tracked_probe", json!({}), &paused_ctx, &DefaultDenyRequester, rx1)
+                .invoke_tool(
+                    "tracked_probe",
+                    json!({}),
+                    &paused_ctx,
+                    &DefaultDenyRequester,
+                    rx1
+                )
                 .await
                 .unwrap_err(),
             ToolError::Paused
@@ -1127,7 +1181,13 @@ mod tests {
         let (_tx2, rx2) = watch::channel(false);
         assert!(matches!(
             runtime
-                .invoke_tool("failing_probe", json!({}), &active_ctx, &DefaultDenyRequester, rx2)
+                .invoke_tool(
+                    "failing_probe",
+                    json!({}),
+                    &active_ctx,
+                    &DefaultDenyRequester,
+                    rx2
+                )
                 .await
                 .unwrap_err(),
             ToolError::ExecutionFailed(_)
@@ -1219,7 +1279,10 @@ mod tests {
         assert_eq!(MED_COUNT.load(Ordering::SeqCst), 3);
 
         // Revogar faz pedir novamente e sem resposta não executa.
-        assert!(runtime.permissions().revoke_always_allow("med_probe").unwrap());
+        assert!(runtime
+            .permissions()
+            .revoke_always_allow("med_probe")
+            .unwrap());
         let (_tx5, rx5) = watch::channel(false);
         assert!(matches!(
             runtime
@@ -1365,7 +1428,10 @@ mod tests {
             .unwrap_err();
         assert!(matches!(err, ToolError::PermissionDenied(_)));
         assert_eq!(allow_req.calls(), 0);
-        assert_eq!(std::fs::read_to_string(temp.config_path()).unwrap(), invalid);
+        assert_eq!(
+            std::fs::read_to_string(temp.config_path()).unwrap(),
+            invalid
+        );
     }
 
     #[tokio::test]
@@ -1475,9 +1541,15 @@ mod tests {
     #[tokio::test]
     async fn runtime_records_redacted_audit_for_all_outcomes_without_leaking_secrets_or_paths() {
         let mut registry = ToolRegistry::with_default_tools();
-        registry.register_and_enable(unavailable_probe_tool()).unwrap();
-        registry.register_and_enable(execution_fail_probe_tool()).unwrap();
-        registry.register_and_enable(bad_verify_probe_tool()).unwrap();
+        registry
+            .register_and_enable(unavailable_probe_tool())
+            .unwrap();
+        registry
+            .register_and_enable(execution_fail_probe_tool())
+            .unwrap();
+        registry
+            .register_and_enable(bad_verify_probe_tool())
+            .unwrap();
 
         // Ferramenta de teste que tenta vazar o valor de um argumento com segredo e caminho pessoal
         // tanto no resumo de auditoria quanto na mensagem de erro.
@@ -1586,7 +1658,13 @@ mod tests {
 
         let (_tx, rx) = watch::channel(false);
         assert!(runtime
-            .invoke_tool("bad_verify_probe", json!({}), &ctx, &DefaultDenyRequester, rx)
+            .invoke_tool(
+                "bad_verify_probe",
+                json!({}),
+                &ctx,
+                &DefaultDenyRequester,
+                rx
+            )
             .await
             .is_err());
 
@@ -1594,7 +1672,13 @@ mod tests {
         let (_tx, rx) = watch::channel(false);
         assert_eq!(
             runtime
-                .invoke_tool("ping", json!({}), &ToolContext::new().with_paused(true), &DefaultDenyRequester, rx)
+                .invoke_tool(
+                    "ping",
+                    json!({}),
+                    &ToolContext::new().with_paused(true),
+                    &DefaultDenyRequester,
+                    rx
+                )
                 .await
                 .unwrap_err(),
             ToolError::Paused
@@ -1608,12 +1692,21 @@ mod tests {
 
         let (_tx, rx) = watch::channel(false);
         assert!(runtime
-            .invoke_tool("ping", json!({ "extra": secret_ghp }), &ctx, &DefaultDenyRequester, rx)
+            .invoke_tool(
+                "ping",
+                json!({ "extra": secret_ghp }),
+                &ctx,
+                &DefaultDenyRequester,
+                rx
+            )
             .await
             .is_err());
 
         // Revoga para testar Denied e TimedOut
-        assert!(runtime.permissions().revoke_always_allow("leaky_probe").unwrap());
+        assert!(runtime
+            .permissions()
+            .revoke_always_allow("leaky_probe")
+            .unwrap());
         let (_tx, rx) = watch::channel(false);
         assert!(runtime
             .invoke_tool(
@@ -1701,7 +1794,10 @@ mod tests {
         // clear() limpa memória e disco.
         runtime.audit().clear().unwrap();
         assert!(runtime.audit().list(None).is_empty());
-        assert_eq!(std::fs::read_to_string(temp.audit_path()).unwrap().trim(), "[]");
+        assert_eq!(
+            std::fs::read_to_string(temp.audit_path()).unwrap().trim(),
+            "[]"
+        );
     }
 
     #[test]

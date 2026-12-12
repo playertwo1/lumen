@@ -41,9 +41,13 @@ pub fn listen(tx: Sender<(KeyEvent, Instant)>) -> Option<HoldKey> {
         portal::Event::Deactivated(id) if id == SHORTCUT_ID => {
             let _ = tx.send((KeyEvent::Up, Instant::now()));
         }
-        portal::Event::Bound { .. } => crate::log::line("flow: dictation shortcut held by the desktop"),
+        portal::Event::Bound { .. } => {
+            crate::log::line("flow: dictation shortcut held by the desktop")
+        }
         portal::Event::Failed { reason, .. } | portal::Event::Unavailable(reason) => {
-            crate::log::line(format!("flow: no dictation shortcut from the desktop ({reason})"));
+            crate::log::line(format!(
+                "flow: no dictation shortcut from the desktop ({reason})"
+            ));
         }
         _ => {}
     })?;
@@ -88,14 +92,20 @@ fn variant<T: RefArg + 'static>(v: T) -> Variant<Box<dyn RefArg>> {
 
 /// Calls `method` with a request token and waits for its Response (the user
 /// may have a dialog to answer). The results, or why there are none.
-fn request(conn: &Connection, method: &str, args: impl FnOnce(&str) -> dbus::Message, tokens: &mut u32) -> Result<PropMap, String> {
+fn request(
+    conn: &Connection,
+    method: &str,
+    args: impl FnOnce(&str) -> dbus::Message,
+    tokens: &mut u32,
+) -> Result<PropMap, String> {
     *tokens += 1;
     let token = format!("coucoupaste{}_{}", std::process::id(), tokens);
     let sender = conn.unique_name().to_string();
     let path = portal::request_path(&sender, &token);
     let answer: Arc<Mutex<Option<Result<PropMap, u32>>>> = Arc::new(Mutex::new(None));
     let slot = answer.clone();
-    let rule = MatchRule::new_signal("org.freedesktop.portal.Request", "Response").with_path(Path::from(path.clone()));
+    let rule = MatchRule::new_signal("org.freedesktop.portal.Request", "Response")
+        .with_path(Path::from(path.clone()));
     let id = conn
         .add_match(rule, move |(): (), _, msg| {
             *slot.lock().unwrap() = Some(portal::parse_response(msg));
@@ -103,10 +113,12 @@ fn request(conn: &Connection, method: &str, args: impl FnOnce(&str) -> dbus::Mes
         })
         .map_err(|e| e.to_string())?;
     let msg = args(&token);
-    conn.send_with_reply_and_block(msg, Duration::from_secs(10)).map_err(|e| format!("{method}: {e}"))?;
+    conn.send_with_reply_and_block(msg, Duration::from_secs(10))
+        .map_err(|e| format!("{method}: {e}"))?;
     let until = Instant::now() + Duration::from_secs(120);
     while answer.lock().unwrap().is_none() && Instant::now() < until {
-        conn.process(Duration::from_millis(200)).map_err(|e| e.to_string())?;
+        conn.process(Duration::from_millis(200))
+            .map_err(|e| e.to_string())?;
     }
     let _ = conn.remove_match(id);
     let result = answer.lock().unwrap().take();
@@ -120,37 +132,59 @@ fn request(conn: &Connection, method: &str, args: impl FnOnce(&str) -> dbus::Mes
 fn open() -> Result<Remote, String> {
     let conn = Connection::new_session().map_err(|e| e.to_string())?;
     let mut tokens = 0;
-    let call = |member: &str| dbus::Message::new_method_call(DEST, OBJECT, IFACE, member).map_err(|e| e.to_string());
+    let call = |member: &str| {
+        dbus::Message::new_method_call(DEST, OBJECT, IFACE, member).map_err(|e| e.to_string())
+    };
 
     let session_token = format!("coucoupastes{}", std::process::id());
     let create = call("CreateSession")?;
-    let results = request(&conn, "CreateSession", |token| {
-        let mut options: PropMap = HashMap::new();
-        options.insert("handle_token".into(), variant(token.to_string()));
-        options.insert("session_handle_token".into(), variant(session_token.clone()));
-        create.append1(options)
-    }, &mut tokens)?;
+    let results = request(
+        &conn,
+        "CreateSession",
+        |token| {
+            let mut options: PropMap = HashMap::new();
+            options.insert("handle_token".into(), variant(token.to_string()));
+            options.insert(
+                "session_handle_token".into(),
+                variant(session_token.clone()),
+            );
+            create.append1(options)
+        },
+        &mut tokens,
+    )?;
     let session = portal::session_from_results(&results).ok_or("no session")?;
 
-    let restore = std::fs::read_to_string(token_file()).ok().filter(|t| !t.trim().is_empty());
+    let restore = std::fs::read_to_string(token_file())
+        .ok()
+        .filter(|t| !t.trim().is_empty());
     let select = call("SelectDevices")?;
-    request(&conn, "SelectDevices", |token| {
-        let mut options: PropMap = HashMap::new();
-        options.insert("handle_token".into(), variant(token.to_string()));
-        options.insert("types".into(), variant(1u32)); // keyboard
-        options.insert("persist_mode".into(), variant(2u32)); // until revoked
-        if let Some(restore) = &restore {
-            options.insert("restore_token".into(), variant(restore.trim().to_string()));
-        }
-        select.append2(Path::from(session.clone()), options)
-    }, &mut tokens)?;
+    request(
+        &conn,
+        "SelectDevices",
+        |token| {
+            let mut options: PropMap = HashMap::new();
+            options.insert("handle_token".into(), variant(token.to_string()));
+            options.insert("types".into(), variant(1u32)); // keyboard
+            options.insert("persist_mode".into(), variant(2u32)); // until revoked
+            if let Some(restore) = &restore {
+                options.insert("restore_token".into(), variant(restore.trim().to_string()));
+            }
+            select.append2(Path::from(session.clone()), options)
+        },
+        &mut tokens,
+    )?;
 
     let start = call("Start")?;
-    let results = request(&conn, "Start", |token| {
-        let mut options: PropMap = HashMap::new();
-        options.insert("handle_token".into(), variant(token.to_string()));
-        start.append3(Path::from(session.clone()), "", options)
-    }, &mut tokens)?;
+    let results = request(
+        &conn,
+        "Start",
+        |token| {
+            let mut options: PropMap = HashMap::new();
+            options.insert("handle_token".into(), variant(token.to_string()));
+            start.append3(Path::from(session.clone()), "", options)
+        },
+        &mut tokens,
+    )?;
     if let Some(token) = results.get("restore_token").and_then(|v| v.0.as_str()) {
         let _ = crate::platform::ensure_private_dir(&super::store::Store::folder());
         let _ = std::fs::write(token_file(), token);
@@ -163,7 +197,10 @@ fn key(remote: &Remote, keysym: i32, pressed: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())?
         .append3(Path::from(remote.session.clone()), PropMap::new(), keysym)
         .append1(pressed as u32);
-    remote.conn.send_with_reply_and_block(msg, Duration::from_secs(5)).map_err(|e| e.to_string())?;
+    remote
+        .conn
+        .send_with_reply_and_block(msg, Duration::from_secs(5))
+        .map_err(|e| e.to_string())?;
     Ok(())
 }
 

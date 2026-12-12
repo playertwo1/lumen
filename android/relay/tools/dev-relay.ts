@@ -13,9 +13,22 @@ import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import { MemoryMailboxStorage, handleMailboxHttp } from "../src/mailbox.ts";
 import {
-  Bucket, MAX_FRAME, PEER_OFFLINE, PEER_ONLINE, RATE_BURST, RATE_PER_SECOND, SUBPROTOCOL,
-  accessGeneration, accessKeyOk, joinVerifier, otherRole, parseJoinProof, parseMailboxJoinHeader,
-  parseMailboxRequest, parseRoomRequest, type Role,
+  Bucket,
+  MAX_FRAME,
+  PEER_OFFLINE,
+  PEER_ONLINE,
+  RATE_BURST,
+  RATE_PER_SECOND,
+  SUBPROTOCOL,
+  accessGeneration,
+  accessKeyOk,
+  joinVerifier,
+  otherRole,
+  parseJoinProof,
+  parseMailboxJoinHeader,
+  parseMailboxRequest,
+  parseRoomRequest,
+  type Role,
 } from "../src/protocol.ts";
 
 interface Peer {
@@ -36,9 +49,19 @@ export interface Relay {
   close(): Promise<void>;
 }
 
-export async function startRelay(options: { port?: number; host?: string; accessKey?: string; connectsPerMinute?: number } = {}): Promise<Relay> {
+export async function startRelay(
+  options: {
+    port?: number;
+    host?: string;
+    accessKey?: string;
+    connectsPerMinute?: number;
+  } = {},
+): Promise<Relay> {
   let accessKey = options.accessKey;
-  const rooms = new Map<string, Partial<Record<Role, Peer>> & { verifier?: string }>();
+  const rooms = new Map<
+    string,
+    Partial<Record<Role, Peer>> & { verifier?: string }
+  >();
   const mailboxes = new Map<string, MemoryMailboxStorage>();
   const connects = new Map<string, number[]>();
   const wss = new WebSocketServer({
@@ -48,11 +71,16 @@ export async function startRelay(options: { port?: number; host?: string; access
   });
 
   const refuse = (socket: Duplex, status: number, text: string) => {
-    socket.write(`HTTP/1.1 ${status} ${text}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`);
+    socket.write(
+      `HTTP/1.1 ${status} ${text}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n`,
+    );
     socket.destroy();
   };
 
-  const readReqBody = (req: IncomingMessage, limit: number): Promise<Uint8Array | "too_large"> =>
+  const readReqBody = (
+    req: IncomingMessage,
+    limit: number,
+  ): Promise<Uint8Array | "too_large"> =>
     new Promise((resolve, reject) => {
       const chunks: Buffer[] = [];
       let total = 0;
@@ -74,14 +102,18 @@ export async function startRelay(options: { port?: number; host?: string; access
     const method = req.method ?? "GET";
     if (url.pathname === "/") {
       if (method === "GET") {
-        res.writeHead(200, { "content-type": "text/plain" }).end("Coucou link relay");
+        res
+          .writeHead(200, { "content-type": "text/plain" })
+          .end("Coucou link relay");
       } else {
         res.writeHead(405).end();
       }
       return;
     }
 
-    const action = url.pathname.startsWith("/v1/mailbox/") ? parseMailboxRequest(url, method) : null;
+    const action = url.pathname.startsWith("/v1/mailbox/")
+      ? parseMailboxRequest(url, method)
+      : null;
     if (action === "method") {
       res.writeHead(405).end();
       return;
@@ -104,7 +136,9 @@ export async function startRelay(options: { port?: number; host?: string; access
       res.writeHead(401).end();
       return;
     }
-    const joinHeader = parseMailboxJoinHeader((req.headers["x-lumen-join"] as string | undefined) ?? null);
+    const joinHeader = parseMailboxJoinHeader(
+      (req.headers["x-lumen-join"] as string | undefined) ?? null,
+    );
     if (!joinHeader) {
       res.writeHead(400).end();
       return;
@@ -132,7 +166,20 @@ export async function startRelay(options: { port?: number; host?: string; access
     });
 
     const verifier = await joinVerifier(joinHeader);
-    const shouldCreate = action.kind === "revoke" || (action.kind === "messages" && action.method === "POST");
+    const room = rooms.get(action.room);
+    const live = room
+      ? [room.pc, room.phone].filter((p): p is Peer =>
+          Boolean(p && !p.replaced && p.ws.readyState === p.ws.OPEN),
+        )
+      : [];
+    if (live.length > 0 && live[0].verifier !== verifier) {
+      res.writeHead(403).end();
+      return;
+    }
+
+    const shouldCreate =
+      action.kind === "revoke" ||
+      (action.kind === "messages" && action.method === "POST");
     let store = mailboxes.get(action.room);
     if (!store) {
       const temp = new MemoryMailboxStorage();
@@ -140,25 +187,33 @@ export async function startRelay(options: { port?: number; host?: string; access
       store = temp;
     }
 
-    const response = await handleMailboxHttp(webReq, action, verifier, store, () => {
-      const r = rooms.get(action.room);
-      if (!r) return;
-      for (const peer of [r.pc, r.phone]) {
-        if (peer && !peer.replaced) {
-          try {
-            peer.ws.close(1008, "revoked");
-          } catch {
-            /* already closed */
+    const response = await handleMailboxHttp(
+      webReq,
+      action,
+      verifier,
+      store,
+      () => {
+        const r = rooms.get(action.room);
+        if (!r) return;
+        for (const peer of [r.pc, r.phone]) {
+          if (peer && !peer.replaced) {
+            try {
+              peer.ws.close(1008, "revoked");
+            } catch {
+              /* already closed */
+            }
           }
         }
-      }
-    });
+      },
+    );
 
     const outHeaders: Record<string, string> = {};
     response.headers.forEach((v, k) => {
       outHeaders[k] = v;
     });
-    res.writeHead(response.status, outHeaders).end(Buffer.from(await response.arrayBuffer()));
+    res
+      .writeHead(response.status, outHeaders)
+      .end(Buffer.from(await response.arrayBuffer()));
   });
 
   server.on("upgrade", async (req, socket, head) => {
@@ -169,11 +224,15 @@ export async function startRelay(options: { port?: number; host?: string; access
       const ip = req.socket.remoteAddress ?? "unknown";
       const now = Date.now();
       const recent = (connects.get(ip) ?? []).filter((t) => now - t < 60_000);
-      if (recent.length >= options.connectsPerMinute) return refuse(socket, 429, "Too Many Requests");
+      if (recent.length >= options.connectsPerMinute)
+        return refuse(socket, 429, "Too Many Requests");
       connects.set(ip, [...recent, now]);
     }
-    if (!(await accessKeyOk(accessKey, req.headers.authorization ?? null))) return refuse(socket, 401, "Unauthorized");
-    const proof = parseJoinProof((req.headers["sec-websocket-protocol"] as string | undefined) ?? null);
+    if (!(await accessKeyOk(accessKey, req.headers.authorization ?? null)))
+      return refuse(socket, 401, "Unauthorized");
+    const proof = parseJoinProof(
+      (req.headers["sec-websocket-protocol"] as string | undefined) ?? null,
+    );
     if (!proof) return refuse(socket, 400, "Bad Request");
     const verifier = await joinVerifier(proof);
     const gen = await accessGeneration(accessKey);
@@ -189,7 +248,9 @@ export async function startRelay(options: { port?: number; host?: string; access
         return;
       }
       const room = rooms.get(target.room) ?? {};
-      const live = (Object.values(room).filter((v) => typeof v === "object") as Peer[]).filter((p) => !p.replaced);
+      const live = (
+        Object.values(room).filter((v) => typeof v === "object") as Peer[]
+      ).filter((p) => !p.replaced);
       if (live.length > 0 && live[0].verifier !== verifier) {
         ws.close(1008, "join proof");
         return;
@@ -199,7 +260,14 @@ export async function startRelay(options: { port?: number; host?: string; access
         old.replaced = true;
         old.ws.close(1000, "replaced");
       }
-      const me: Peer = { ws, role: target.role, verifier, gen, bucket: new Bucket(RATE_PER_SECOND, RATE_BURST), replaced: false };
+      const me: Peer = {
+        ws,
+        role: target.role,
+        verifier,
+        gen,
+        bucket: new Bucket(RATE_PER_SECOND, RATE_BURST),
+        replaced: false,
+      };
       room[target.role] = me;
       rooms.set(target.room, room);
       const peer = room[otherRole(target.role)];
@@ -209,16 +277,20 @@ export async function startRelay(options: { port?: number; host?: string; access
       }
 
       const onMessage = async (data: WebSocket.RawData, isBinary: boolean) => {
-        if ((await accessGeneration(accessKey)) !== me.gen || !me.gen) return ws.close(1008, "access key changed");
+        if ((await accessGeneration(accessKey)) !== me.gen || !me.gen)
+          return ws.close(1008, "access key changed");
         if (!isBinary) {
           if (data.toString() === "ping") return ws.send("pong"); // the platform's auto-response in the Worker
           return ws.close(1003, "binary only");
         }
-        const frame = Buffer.isBuffer(data) ? data : Buffer.concat(data as Buffer[]);
+        const frame = Buffer.isBuffer(data)
+          ? data
+          : Buffer.concat(data as Buffer[]);
         if (frame.length > MAX_FRAME) return ws.close(1009, "too big");
         if (!me.bucket.take()) return ws.close(1008, "rate");
         const other = room[otherRole(me.role)];
-        if (!other || other.replaced || other.ws.readyState !== other.ws.OPEN) return ws.send(PEER_OFFLINE);
+        if (!other || other.replaced || other.ws.readyState !== other.ws.OPEN)
+          return ws.send(PEER_OFFLINE);
         other.ws.send(frame, { binary: true });
       };
       // One message at a time: the await above would otherwise let a burst overtake itself, which the Worker never does.
@@ -232,14 +304,17 @@ export async function startRelay(options: { port?: number; host?: string; access
         if (!room.pc && !room.phone) rooms.delete(target.room);
         if (me.replaced) return;
         const other = room[otherRole(me.role)];
-        if (other && !other.replaced && other.ws.readyState === other.ws.OPEN) other.ws.send(PEER_OFFLINE);
+        if (other && !other.replaced && other.ws.readyState === other.ws.OPEN)
+          other.ws.send(PEER_OFFLINE);
       };
       ws.on("close", left);
       ws.on("error", left);
     });
   });
 
-  await new Promise<void>((resolve) => server.listen(options.port ?? 0, options.host ?? "127.0.0.1", resolve));
+  await new Promise<void>((resolve) =>
+    server.listen(options.port ?? 0, options.host ?? "127.0.0.1", resolve),
+  );
   const address = server.address();
   const port = typeof address === "object" && address ? address.port : 0;
   return {
@@ -255,8 +330,21 @@ export async function startRelay(options: { port?: number; host?: string; access
   };
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const relay = await startRelay({ port: Number(process.env.PORT ?? 8787), host: process.env.HOST ?? "0.0.0.0", accessKey: process.env.ACCESS_KEY, connectsPerMinute: 30 });
-  if (!process.env.ACCESS_KEY) process.stderr.write("ACCESS_KEY is not set: every room request will be refused (fail closed)\n");
-  process.stdout.write(`Coucou link relay (Node) listening on port ${relay.port}\n`);
+if (
+  process.argv[1] &&
+  import.meta.url === pathToFileURL(process.argv[1]).href
+) {
+  const relay = await startRelay({
+    port: Number(process.env.PORT ?? 8787),
+    host: process.env.HOST ?? "0.0.0.0",
+    accessKey: process.env.ACCESS_KEY,
+    connectsPerMinute: 30,
+  });
+  if (!process.env.ACCESS_KEY)
+    process.stderr.write(
+      "ACCESS_KEY is not set: every room request will be refused (fail closed)\n",
+    );
+  process.stdout.write(
+    `Coucou link relay (Node) listening on port ${relay.port}\n`,
+  );
 }

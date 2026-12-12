@@ -12,7 +12,9 @@ use serde_json::{Map, Value};
 use std::collections::HashMap;
 use std::sync::{OnceLock, RwLock};
 
-pub const LANGUAGES: [&str; 14] = ["en", "zh-Hans", "hi", "es", "ar", "fr", "bn", "pt-BR", "ru", "id", "de", "tr", "ko", "ja"];
+pub const LANGUAGES: [&str; 14] = [
+    "en", "zh-Hans", "hi", "es", "ar", "fr", "bn", "pt-BR", "ru", "id", "de", "tr", "ko", "ja",
+];
 
 static MAC: &str = include_str!("../../src/i18n/strings.json");
 static EXTRA: &str = include_str!("../../src/i18n/extra.json");
@@ -25,8 +27,12 @@ fn table() -> &'static Table {
         let mut out = Table::new();
         // extra.json goes last: it wins where both have a string.
         for source in [MAC, EXTRA] {
-            let Ok(Value::Object(root)) = serde_json::from_str::<Value>(source) else { continue };
-            let Some(Value::Object(strings)) = root.get("strings") else { continue };
+            let Ok(Value::Object(root)) = serde_json::from_str::<Value>(source) else {
+                continue;
+            };
+            let Some(Value::Object(strings)) = root.get("strings") else {
+                continue;
+            };
             for (key, entry) in strings {
                 if let Value::Object(langs) = entry {
                     let mut langs = langs.clone();
@@ -53,7 +59,11 @@ fn state() -> &'static RwLock<Current> {
     STATE.get_or_init(|| {
         let system = env_languages();
         let resolved = resolve("", &system);
-        RwLock::new(Current { picked: String::new(), system, resolved })
+        RwLock::new(Current {
+            picked: String::new(),
+            system,
+            resolved,
+        })
     })
 }
 
@@ -61,7 +71,11 @@ fn state() -> &'static RwLock<Current> {
 fn env_languages() -> Vec<String> {
     let mut out = Vec::new();
     if let Ok(list) = std::env::var("LANGUAGE") {
-        out.extend(list.split(':').filter(|s| !s.is_empty()).map(str::to_string));
+        out.extend(
+            list.split(':')
+                .filter(|s| !s.is_empty())
+                .map(str::to_string),
+        );
     }
     for name in ["LC_ALL", "LC_MESSAGES", "LANG"] {
         if let Ok(v) = std::env::var(name) {
@@ -89,13 +103,20 @@ fn resolve_for(picked: &str, system: &[String], lumen_windows: bool) -> &'static
     }
     for raw in system {
         // "fr_FR.UTF-8" → "fr-fr"
-        let tag = raw.split('.').next().unwrap_or("").replace('_', "-").to_lowercase();
+        let tag = raw
+            .split('.')
+            .next()
+            .unwrap_or("")
+            .replace('_', "-")
+            .to_lowercase();
         let base = tag.split('-').next().unwrap_or("");
         if base.is_empty() {
             continue;
         }
         if base == "zh" {
-            let traditional = ["zh-hant", "zh-tw", "zh-hk", "zh-mo"].iter().any(|p| tag.starts_with(p));
+            let traditional = ["zh-hant", "zh-tw", "zh-hk", "zh-mo"]
+                .iter()
+                .any(|p| tag.starts_with(p));
             if traditional {
                 continue;
             }
@@ -165,7 +186,11 @@ fn plural_category(lang: &str, n: u64) -> &'static str {
     match lang {
         "zh-Hans" | "id" | "ko" | "ja" => "other",
         "fr" | "pt-BR" | "hi" | "bn" => {
-            if n <= 1 { "one" } else { "other" }
+            if n <= 1 {
+                "one"
+            } else {
+                "other"
+            }
         }
         "ru" => {
             let (m10, m100) = (n % 10, n % 100);
@@ -186,7 +211,11 @@ fn plural_category(lang: &str, n: u64) -> &'static str {
             _ => "other",
         },
         _ => {
-            if n == 1 { "one" } else { "other" }
+            if n == 1 {
+                "one"
+            } else {
+                "other"
+            }
         }
     }
 }
@@ -217,7 +246,9 @@ pub fn tf(key: &str, vars: &[(&str, &str)]) -> String {
     let lang = current();
     let text = match lookup_in(lang, key) {
         Some(Value::String(s)) => s.clone(),
-        Some(Value::Object(forms)) => pick_plural(forms, "other").unwrap_or_else(|| key.to_string()),
+        Some(Value::Object(forms)) => {
+            pick_plural(forms, "other").unwrap_or_else(|| key.to_string())
+        }
         _ => key.to_string(),
     };
     brand_text(&interpolate(&text, vars), cfg!(windows))
@@ -227,7 +258,14 @@ fn brand_text(text: &str, lumen_windows: bool) -> String {
     if !lumen_windows {
         return text.to_string();
     }
-    let tokens = ["coucou-hook.exe", "coucou-hook", "fr.louisraille.coucou", "“coucou”", "\"coucou\"", "`coucou`"];
+    let tokens = [
+        "coucou-hook.exe",
+        "coucou-hook",
+        "fr.louisraille.coucou",
+        "“coucou”",
+        "\"coucou\"",
+        "`coucou`",
+    ];
     let mut protected = text.to_string();
     for (index, token) in tokens.iter().enumerate() {
         protected = protected.replace(token, &format!("\u{0}TOKEN{index}\u{0}"));
@@ -243,9 +281,12 @@ fn brand_text(text: &str, lumen_windows: bool) -> String {
         .replace("coucou", "Lumen")
         .replace("Mochi", "Bússola")
         .replace("mochi", "bússola");
-    tokens.iter().enumerate().fold(branded, |text, (index, token)| {
-        text.replace(&format!("\u{0}TOKEN{index}\u{0}"), token)
-    })
+    tokens
+        .iter()
+        .enumerate()
+        .fold(branded, |text, (index, token)| {
+            text.replace(&format!("\u{0}TOKEN{index}\u{0}"), token)
+        })
 }
 
 /// A count with its words: `tn("{count} file", "{count} files", n, &[])`.
@@ -260,7 +301,13 @@ pub fn tn(one: &str, other: &str, count: u64, vars: &[(&str, &str)]) -> String {
         Some(Value::String(s)) => Some(s.clone()),
         _ => None,
     };
-    let text = text.unwrap_or_else(|| if count == 1 { one.to_string() } else { other.to_string() });
+    let text = text.unwrap_or_else(|| {
+        if count == 1 {
+            one.to_string()
+        } else {
+            other.to_string()
+        }
+    });
     brand_text(&interpolate(&text, &all), cfg!(windows))
 }
 
@@ -280,7 +327,10 @@ mod tests {
         assert_eq!(resolve_for("", &sys(&["fr_FR.UTF-8"]), false), "fr");
         assert_eq!(resolve_for("", &sys(&["pt-PT"]), false), "pt-BR");
         assert_eq!(resolve_for("", &sys(&["zh-CN"]), false), "zh-Hans");
-        assert_eq!(resolve_for("", &sys(&["zh-TW", "it", "es-MX"]), false), "es");
+        assert_eq!(
+            resolve_for("", &sys(&["zh-TW", "it", "es-MX"]), false),
+            "es"
+        );
         assert_eq!(resolve_for("", &sys(&["it-IT"]), false), "en");
         assert_eq!(resolve_for("xx", &[], false), "en");
         assert_eq!(resolve_for("fr", &sys(&["en"]), true), "pt-BR");
@@ -289,7 +339,10 @@ mod tests {
     #[test]
     fn lumen_relabels_brand_copy_without_changing_hook_markers() {
         assert_eq!(brand_text("Coucou e Mochi", true), "Lumen e Bússola");
-        assert_eq!(brand_text("coucou-hook.exe e “coucou”", true), "coucou-hook.exe e “coucou”");
+        assert_eq!(
+            brand_text("coucou-hook.exe e “coucou”", true),
+            "coucou-hook.exe e “coucou”"
+        );
         assert_eq!(brand_text("Coucou for Android", true), "Segunda Mente");
     }
 
@@ -299,8 +352,18 @@ mod tests {
         // From the Mac's catalog.
         assert_eq!(t("Allow"), "Autoriser");
         // From extra.json.
-        assert_eq!(t("Open Coucou"), if cfg!(windows) { "Ouvrir Lumen" } else { "Ouvrir Coucou" });
-        assert_eq!(t("A string nobody translated"), "A string nobody translated");
+        assert_eq!(
+            t("Open Coucou"),
+            if cfg!(windows) {
+                "Ouvrir Lumen"
+            } else {
+                "Ouvrir Coucou"
+            }
+        );
+        assert_eq!(
+            t("A string nobody translated"),
+            "A string nobody translated"
+        );
         assert_eq!(tf("Open {name}", &[("name", "Vercel")]), "Ouvrir Vercel");
         set_for_test("en");
         assert_eq!(t("Allow"), "Allow");
@@ -310,11 +373,43 @@ mod tests {
     #[test]
     fn plurals_follow_the_language() {
         set_for_test("en");
-        assert_eq!(tn("✓ Connected · {count} model", "✓ Connected · {count} models", 1, &[]), "✓ Connected · 1 model");
-        assert_eq!(tn("✓ Connected · {count} model", "✓ Connected · {count} models", 3, &[]), "✓ Connected · 3 models");
+        assert_eq!(
+            tn(
+                "✓ Connected · {count} model",
+                "✓ Connected · {count} models",
+                1,
+                &[]
+            ),
+            "✓ Connected · 1 model"
+        );
+        assert_eq!(
+            tn(
+                "✓ Connected · {count} model",
+                "✓ Connected · {count} models",
+                3,
+                &[]
+            ),
+            "✓ Connected · 3 models"
+        );
         set_for_test("es");
-        assert_eq!(tn("✓ Connected · {count} model", "✓ Connected · {count} models", 1, &[]), "✓ Conectado · 1 modelo");
-        assert_eq!(tn("✓ Connected · {count} model", "✓ Connected · {count} models", 4, &[]), "✓ Conectado · 4 modelos");
+        assert_eq!(
+            tn(
+                "✓ Connected · {count} model",
+                "✓ Connected · {count} models",
+                1,
+                &[]
+            ),
+            "✓ Conectado · 1 modelo"
+        );
+        assert_eq!(
+            tn(
+                "✓ Connected · {count} model",
+                "✓ Connected · {count} models",
+                4,
+                &[]
+            ),
+            "✓ Conectado · 4 modelos"
+        );
         assert_eq!(plural_category("ru", 21), "one");
         assert_eq!(plural_category("ru", 23), "few");
         assert_eq!(plural_category("ru", 25), "many");
@@ -324,8 +419,12 @@ mod tests {
 
     #[test]
     fn every_extra_string_has_every_language() {
-        let Value::Object(root) = serde_json::from_str::<Value>(EXTRA).unwrap() else { panic!() };
-        let Some(Value::Object(strings)) = root.get("strings") else { panic!("no strings") };
+        let Value::Object(root) = serde_json::from_str::<Value>(EXTRA).unwrap() else {
+            panic!()
+        };
+        let Some(Value::Object(strings)) = root.get("strings") else {
+            panic!("no strings")
+        };
         // Fase L (AGENTS.md, D-053.7): the Lumen ships in pt-BR only, so these phrases carry just
         // their pt-BR text. A closed list, mirrored in tests/i18n.test.mjs.
         const PT_BR_ONLY: &[&str] = &[
@@ -505,20 +604,21 @@ mod tests {
             "Copy draft",
             "Draft copied",
             "Approve",
-            "Approve creates a draft on the bridge and opens the Approval Gate; nothing is sent until you approve there",
+            "Approve creates a draft and opens the confirmation window; nothing is sent until you confirm there.",
             "Move to…",
             "Group chat",
             "last message {time}",
             "Could not move the card: {error}",
             "The draft expired (a newer message arrived or 24 hours passed)",
             "Approving…",
-            "Approval Gate opened. Approve the sending there.",
+            "Confirmation window opened. Confirm the sending there.",
             "Could not approve: {error}",
             "Edit the draft before approving",
             "not verified",
             "Cited message",
             "Open the cited message {number}",
-            "Draft created on the bridge at {time} (id {id}). Waiting for your approval in the Approval Gate.",
+            "Draft created at {time} (id {id}). Waiting for your confirmation in the confirmation window.",
+            "In progress",
             "draft valid until {time}",
             "{count} promotions and newsletters: archive?",
             "{count} automatic notices: archive?",
@@ -991,15 +1091,38 @@ mod tests {
         assert_eq!(t("Allow"), "Zulassen");
         assert_eq!(t("Deny"), "Ablehnen");
         assert_eq!(t("Open the chat"), "Chat öffnen");
-        assert_eq!(tf("Uploading {name}", &[("name", "Grüße.pdf")]), "Grüße.pdf wird hochgeladen");
-        assert_eq!(t("A string nobody translated"), "A string nobody translated");
+        assert_eq!(
+            tf("Uploading {name}", &[("name", "Grüße.pdf")]),
+            "Grüße.pdf wird hochgeladen"
+        );
+        assert_eq!(
+            t("A string nobody translated"),
+            "A string nobody translated"
+        );
         for count in [0, 1, 2, 21] {
-            assert_eq!(plural_category("de", count), if count == 1 { "one" } else { "other" });
-            let repo = if count == 1 { "Repository" } else { "Repositorys" };
+            assert_eq!(
+                plural_category("de", count),
+                if count == 1 { "one" } else { "other" }
+            );
+            let repo = if count == 1 {
+                "Repository"
+            } else {
+                "Repositorys"
+            };
             let model = if count == 1 { "Modell" } else { "Modelle" };
-            assert_eq!(tn("{count} repo", "{count} repos", count, &[]), format!("{count} {repo}"));
-            assert_eq!(tn("✓ Connected · {count} model", "✓ Connected · {count} models", count, &[]),
-                format!("✓ Verbunden · {count} {model}"));
+            assert_eq!(
+                tn("{count} repo", "{count} repos", count, &[]),
+                format!("{count} {repo}")
+            );
+            assert_eq!(
+                tn(
+                    "✓ Connected · {count} model",
+                    "✓ Connected · {count} models",
+                    count,
+                    &[]
+                ),
+                format!("✓ Verbunden · {count} {model}")
+            );
         }
         set_for_test("en");
     }
@@ -1015,13 +1138,32 @@ mod tests {
         assert_eq!(t("Allow"), "İzin ver");
         assert_eq!(t("Deny"), "Reddet");
         assert_eq!(t("Open the chat"), "Sohbeti aç");
-        assert_eq!(tf("Uploading {name}", &[("name", "öğrenci.pdf")]), "öğrenci.pdf yükleniyor");
-        assert_eq!(t("A string nobody translated"), "A string nobody translated");
+        assert_eq!(
+            tf("Uploading {name}", &[("name", "öğrenci.pdf")]),
+            "öğrenci.pdf yükleniyor"
+        );
+        assert_eq!(
+            t("A string nobody translated"),
+            "A string nobody translated"
+        );
         for n in [0, 1, 2, 21] {
-            assert_eq!(plural_category("tr", n), if n == 1 { "one" } else { "other" });
-            assert_eq!(tn("{count} repo", "{count} repos", n, &[]), format!("{n} depo"));
-            assert_eq!(tn("✓ Connected · {count} model", "✓ Connected · {count} models", n, &[]),
-                format!("✓ Bağlı · {n} model"));
+            assert_eq!(
+                plural_category("tr", n),
+                if n == 1 { "one" } else { "other" }
+            );
+            assert_eq!(
+                tn("{count} repo", "{count} repos", n, &[]),
+                format!("{n} depo")
+            );
+            assert_eq!(
+                tn(
+                    "✓ Connected · {count} model",
+                    "✓ Connected · {count} models",
+                    n,
+                    &[]
+                ),
+                format!("✓ Bağlı · {n} model")
+            );
         }
         set_for_test("en");
     }

@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use super::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
+    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
+    ToolRegistry,
 };
 
 pub const ID: &str = "ler_mais";
@@ -62,8 +63,14 @@ fn guardar(texto: String) -> String {
     let id = format!("r{}", CONTADOR.fetch_add(1, Ordering::Relaxed));
     let mut a = armazem();
     a.retain(|e| e.criada.elapsed() < VALIDADE);
-    a.push(Entrada { id: id.clone(), texto, criada: Instant::now() });
-    while a.len() > MAX_ENTRADAS || (a.len() > 1 && a.iter().map(|e| e.texto.len()).sum::<usize>() > MAX_BYTES) {
+    a.push(Entrada {
+        id: id.clone(),
+        texto,
+        criada: Instant::now(),
+    });
+    while a.len() > MAX_ENTRADAS
+        || (a.len() > 1 && a.iter().map(|e| e.texto.len()).sum::<usize>() > MAX_BYTES)
+    {
         a.remove(0);
     }
     id
@@ -139,14 +146,17 @@ pub fn limitar(ferramenta: &str, saida: Value) -> Value {
     };
     // O campo de texto que domina o resultado: guarda só ele e deixa o resto (fonte, aviso) onde está.
     if let Some(obj) = saida.as_object() {
-        let maior = obj.iter().filter_map(|(k, v)| v.as_str().map(|s| (k, s))).max_by_key(|(_, s)| s.len());
+        let maior = obj
+            .iter()
+            .filter_map(|(k, v)| v.as_str().map(|s| (k, s)))
+            .max_by_key(|(_, s)| s.len());
         if let Some((campo, texto)) = maior {
             if texto.len() * 2 >= serial.len() {
                 let (total, n) = (texto.len(), paginas(texto).len());
                 let mut novo = obj.clone();
                 novo.insert(campo.clone(), json!(inicio(texto)));
                 novo.insert("previa".into(), marca("rX", Some(campo), total, n));
-                if serde_json::to_string(&novo).map_or(false, |s| s.len() <= LIMITE) {
+                if serde_json::to_string(&novo).is_ok_and(|s| s.len() <= LIMITE) {
                     let id = guardar(texto.to_string());
                     novo.insert("previa".into(), marca(&id, Some(campo), total, n));
                     return Value::Object(novo);
@@ -164,17 +174,26 @@ pub fn limitar(ferramenta: &str, saida: Value) -> Value {
 // ── A ferramenta ler_mais ─────────────────────────────────────────────────────
 
 fn id_valido(id: &str) -> bool {
-    id.len() <= 20 && id.strip_prefix('r').is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+    id.len() <= 20
+        && id
+            .strip_prefix('r')
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
 /// O pedido de uma página: (id, página começando em 1).
 pub fn planejar(args: &Value) -> Result<(String, usize), ToolError> {
     let id = args.get("id").and_then(Value::as_str).unwrap_or("");
     if !id_valido(id) {
-        return Err(ToolError::InvalidInput("id inválido (use o id da prévia)".into()));
+        return Err(ToolError::InvalidInput(
+            "id inválido (use o id da prévia)".into(),
+        ));
     }
-    let pagina = args.get("pagina").and_then(Value::as_u64).filter(|p| (1..=100_000).contains(p));
-    let pagina = pagina.ok_or_else(|| ToolError::InvalidInput("pagina deve ser um número a partir de 1".into()))?;
+    let pagina = args
+        .get("pagina")
+        .and_then(Value::as_u64)
+        .filter(|p| (1..=100_000).contains(p));
+    let pagina = pagina
+        .ok_or_else(|| ToolError::InvalidInput("pagina deve ser um número a partir de 1".into()))?;
     Ok((id.to_string(), pagina as usize))
 }
 
@@ -183,9 +202,12 @@ pub fn ler_pagina(id: &str, pagina: usize) -> Result<Value, ToolError> {
         ToolError::ExecutionFailed("esse resultado não está mais na memória (a conversa recomeçou ou passou muito tempo); rode a ferramenta de novo".into())
     })?;
     let todas = paginas(&texto);
-    let (ini, fim) = *todas
-        .get(pagina - 1)
-        .ok_or_else(|| ToolError::InvalidInput(format!("a página {pagina} não existe; são {} páginas", todas.len())))?;
+    let (ini, fim) = *todas.get(pagina - 1).ok_or_else(|| {
+        ToolError::InvalidInput(format!(
+            "a página {pagina} não existe; são {} páginas",
+            todas.len()
+        ))
+    })?;
     Ok(json!({
         "ok": true,
         "id": id,
@@ -208,14 +230,19 @@ fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
 /// Só o número da página; nunca o id, o texto nem de onde veio.
 fn audit(_args: &Value, res: &Result<Value, ToolError>) -> String {
     match res {
-        Ok(v) => format!("ler mais: página {}", v.get("pagina").and_then(Value::as_u64).unwrap_or(0)),
+        Ok(v) => format!(
+            "ler mais: página {}",
+            v.get("pagina").and_then(Value::as_u64).unwrap_or(0)
+        ),
         Err(_) => "ler mais: falhou".into(),
     }
 }
 
 fn dry_run(args: &Value) -> Result<String, ToolError> {
     let (_, p) = planejar(args)?;
-    Ok(format!("Ler a página {p} de um resultado grande que está na memória."))
+    Ok(format!(
+        "Ler a página {p} de um resultado grande que está na memória."
+    ))
 }
 
 fn exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
@@ -229,7 +256,9 @@ fn disponivel(ctx: &ToolContext) -> Availability {
     if ctx.has_capability(CAPABILITY) {
         Availability::Available
     } else {
-        Availability::Unavailable { reason: "só no chat do Lumen".into() }
+        Availability::Unavailable {
+            reason: "só no chat do Lumen".into(),
+        }
     }
 }
 
@@ -257,7 +286,9 @@ pub fn tool() -> ToolDefinition {
 }
 
 pub fn register(registry: &mut ToolRegistry) {
-    registry.register_and_enable(tool()).expect("definição de ler mais deve ser válida");
+    registry
+        .register_and_enable(tool())
+        .expect("definição de ler mais deve ser válida");
 }
 
 #[cfg(test)]
@@ -277,7 +308,9 @@ mod tests {
         let mut s = String::new();
         let mut n = 1;
         while s.len() < 200 * 1024 {
-            s.push_str(&format!("linha {n:06} texto sintetico de uma pagina longa\n"));
+            s.push_str(&format!(
+                "linha {n:06} texto sintetico de uma pagina longa\n"
+            ));
             n += 1;
         }
         s
@@ -290,7 +323,12 @@ mod tests {
         assert!(reg.list_available(&ToolContext::new()).is_empty());
         let l = reg.list_available(&ToolContext::new().with_capability(CAPABILITY));
         assert_eq!((l.len(), l[0].risk), (1, RiskLevel::Low));
-        assert_eq!(ToolRegistry::with_default_tools().definition(ID).map(|d| d.risk), Some(RiskLevel::Low));
+        assert_eq!(
+            ToolRegistry::with_default_tools()
+                .definition(ID)
+                .map(|d| d.risk),
+            Some(RiskLevel::Low)
+        );
     }
 
     #[test]
@@ -310,7 +348,10 @@ mod tests {
         assert!(xml.len() < LIMITE, "{}", xml.len());
         // A fonte e o aviso ficam; o início do texto também; o resto não.
         assert_eq!(enviado["fonte"], "https://exemplo.com/a");
-        assert!(enviado["texto"].as_str().unwrap().starts_with("linha 000001"));
+        assert!(enviado["texto"]
+            .as_str()
+            .unwrap()
+            .starts_with("linha 000001"));
         assert!(!xml.contains("linha 004000"));
         let m = &enviado["previa"];
         assert_eq!(m["campo"], "texto");
@@ -329,12 +370,22 @@ mod tests {
         let esperado = t[..faixas[2].0].lines().count() + 1;
         assert_eq!(linha_inicial, esperado);
         // Páginas coladas: nenhuma linha se perde.
-        let juntas: String = (1..=n).map(|i| ler_pagina(&id, i).unwrap()["texto"].as_str().unwrap().to_string()).collect();
+        let juntas: String = (1..=n)
+            .map(|i| {
+                ler_pagina(&id, i).unwrap()["texto"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
+            .collect();
         assert_eq!(juntas, t);
         // Cada página cabe no limite, e a última diz que é a última.
         assert!(serde_json::to_string(&p3).unwrap().len() < LIMITE);
         assert_eq!(ler_pagina(&id, n).unwrap()["ultima"], true);
-        assert!(matches!(ler_pagina(&id, n + 1), Err(ToolError::InvalidInput(_))));
+        assert!(matches!(
+            ler_pagina(&id, n + 1),
+            Err(ToolError::InvalidInput(_))
+        ));
         // ler_mais nunca vira prévia de novo.
         assert_eq!(limitar(ID, p3.clone()), p3);
     }
@@ -342,7 +393,9 @@ mod tests {
     #[test]
     fn sem_campo_de_texto_dominante_guarda_o_resultado_inteiro() {
         let _g = um_por_vez();
-        let itens: Vec<Value> = (0..2000).map(|i| json!({ "n": i, "t": "nota sintetica" })).collect();
+        let itens: Vec<Value> = (0..2000)
+            .map(|i| json!({ "n": i, "t": "nota sintetica" }))
+            .collect();
         let saida = json!({ "ok": true, "itens": itens });
         let enviado = limitar("buscar_notas", saida);
         assert!(serde_json::to_string(&enviado).unwrap().len() < LIMITE);
@@ -370,19 +423,32 @@ mod tests {
         assert!(planejar(&json!({"id": "r1", "pagina": 0})).is_err());
         assert!(planejar(&json!({"id": "../x", "pagina": 1})).is_err());
         assert!(planejar(&json!({"id": "r1"})).is_err());
-        assert_eq!(planejar(&json!({"id": "r12", "pagina": 2})).unwrap(), ("r12".to_string(), 2));
+        assert_eq!(
+            planejar(&json!({"id": "r12", "pagina": 2})).unwrap(),
+            ("r12".to_string(), 2)
+        );
         let e = limitar("ler_pagina", json!({ "texto": grande() }));
         let id = e["previa"]["id"].as_str().unwrap().to_string();
         assert!(ler_pagina(&id, 1).is_ok());
         esquecer_tudo();
-        assert!(matches!(ler_pagina(&id, 1), Err(ToolError::ExecutionFailed(m)) if m.contains("não está mais na memória")));
+        assert!(
+            matches!(ler_pagina(&id, 1), Err(ToolError::ExecutionFailed(m)) if m.contains("não está mais na memória"))
+        );
     }
 
     #[test]
     fn a_memoria_tem_teto_de_entradas() {
         let _g = um_por_vez();
         let ids: Vec<String> = (0..MAX_ENTRADAS + 3)
-            .map(|i| limitar("ler_pagina", json!({ "texto": format!("{i}{}", "x".repeat(30_000)) }))["previa"]["id"].as_str().unwrap().to_string())
+            .map(|i| {
+                limitar(
+                    "ler_pagina",
+                    json!({ "texto": format!("{i}{}", "x".repeat(30_000)) }),
+                )["previa"]["id"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
             .collect();
         assert!(ler_pagina(&ids[0], 1).is_err());
         assert!(ler_pagina(ids.last().unwrap(), 1).is_ok());
@@ -390,9 +456,19 @@ mod tests {
 
     #[test]
     fn nada_vai_para_disco_nem_para_o_registro() {
-        let fora = include_str!("previa.rs").split("#[cfg(test)]").next().unwrap().to_string();
+        let fora = include_str!("previa.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
         let log = ["log", "::", "line"].concat();
-        for proibido in [log.as_str(), "std::fs", "File::", "write_atomic", "tokio::fs"] {
+        for proibido in [
+            log.as_str(),
+            "std::fs",
+            "File::",
+            "write_atomic",
+            "tokio::fs",
+        ] {
             assert!(!fora.contains(proibido), "{proibido}");
         }
         // O resumo do registro só traz o número da página.

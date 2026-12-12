@@ -2,7 +2,7 @@
 // leitura, resumo da caixa e preparo de rascunhos sem envio automático, além
 // de regras, palavras proibidas, VIPs e diário de triagem.
 
-import { h, clear } from "../../views/dom";
+import { h, clear, scrollableRegion } from "../../views/dom";
 import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import {
@@ -29,10 +29,26 @@ import {
 } from "../../core/mail";
 import type { HubContext, PageId } from "../shell";
 import { emptyState } from "../hero";
-import { button, card, divider, icon, iconButton, label, row, select, toggle } from "../ui";
+import {
+  button,
+  card,
+  divider,
+  icon,
+  iconButton,
+  label,
+  row,
+  select,
+  toggle,
+} from "../ui";
 
 const EMPTY: TriageView = {
-  settings: { autoSort: false, autoSortSince: null, banned: [], vip: [], rules: [] },
+  settings: {
+    autoSort: false,
+    autoSortSince: null,
+    banned: [],
+    vip: [],
+    rules: [],
+  },
   journal: [],
   sent: [],
   today: { sorted: 0, junk: 0, important: 0 },
@@ -41,7 +57,8 @@ const EMPTY: TriageView = {
 };
 
 const pageAccent = () => (LUMEN_WINDOWS ? "#E99A3D" : MAIL_BLUE);
-const lang = () => document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
+const lang = () =>
+  document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
 
 async function load(): Promise<TriageView> {
   return (await MailBridge.triage()) ?? EMPTY;
@@ -51,13 +68,18 @@ function save(settings: MailSettings) {
   void MailBridge.setTriage(settings);
 }
 
-function input(placeholder: string, onEnter?: () => void, ariaLabel?: string): HTMLInputElement {
+function input(
+  placeholder: string,
+  onEnter?: () => void,
+  ariaLabel?: string,
+): HTMLInputElement {
   const el = h("input", {
     class: "hub-input",
     placeholder,
     "aria-label": ariaLabel ?? placeholder,
   }) as HTMLInputElement;
-  if (onEnter) el.addEventListener("keydown", (e) => e.key === "Enter" && onEnter());
+  if (onEnter)
+    el.addEventListener("keydown", (e) => e.key === "Enter" && onEnter());
   return el;
 }
 
@@ -75,13 +97,20 @@ function time(ms: number, withDay = false): string {
 }
 
 /** Aviso discreto quando a triagem automática do Outlook clássico está desligada. */
-function autoSortHint(view: TriageView, redraw: () => void): HTMLElement | null {
+function autoSortHint(
+  view: TriageView,
+  redraw: () => void,
+): HTMLElement | null {
   // No MailCraft estas listas valem sempre, na triagem da Visão geral.
   if (view.settings.autoSort || view.backend !== "outlook") return null;
   return h(
     "div",
     { class: "mail-autosort-banner", role: "status" },
-    h("span", { text: t("Automatic sorting is off: these settings do nothing until it is on.") }),
+    h("span", {
+      text: t(
+        "Automatic sorting is off: these settings do nothing until it is on.",
+      ),
+    }),
     button(
       t("Turn on"),
       () => {
@@ -101,7 +130,9 @@ function appendSummaryInline(into: HTMLElement, nodes: Inline[]) {
         into.append(document.createTextNode(node.text));
         break;
       case "code":
-        into.append(h("code", { class: "mail-summary-inline-code", text: node.text }));
+        into.append(
+          h("code", { class: "mail-summary-inline-code", text: node.text }),
+        );
         break;
       case "strong": {
         const el = h("strong");
@@ -124,7 +155,11 @@ function appendSummaryInline(into: HTMLElement, nodes: Inline[]) {
 }
 
 /** Renderiza o Markdown do resumo em blocos ordenados (títulos, parágrafos e listas) usando nós DOM seguros. */
-export function renderSummaryBody(target: HTMLElement, summary: string, warnings: string[] = []) {
+export function renderSummaryBody(
+  target: HTMLElement,
+  summary: string,
+  warnings: string[] = [],
+) {
   clear(target);
   const normalized = summary
     .replace(/\r\n?/g, "\n")
@@ -156,7 +191,8 @@ export function renderSummaryBody(target: HTMLElement, summary: string, warnings
         ) as HTMLUListElement | HTMLOListElement;
       }
       const li = h("li");
-      if (block.indent > 0) li.style.marginInlineStart = `${Math.min(block.indent, 3) * 14}px`;
+      if (block.indent > 0)
+        li.style.marginInlineStart = `${Math.min(block.indent, 3) * 14}px`;
       appendSummaryInline(li, parseInline(block.text));
       activeList.append(li);
       continue;
@@ -166,7 +202,12 @@ export function renderSummaryBody(target: HTMLElement, summary: string, warnings
     switch (block.kind) {
       case "heading": {
         const tag = block.level <= 2 ? "h3" : "h4";
-        const heading = h(tag, { class: block.level <= 2 ? "mail-summary-heading" : "mail-summary-heading is-sub" });
+        const heading = h(tag, {
+          class:
+            block.level <= 2
+              ? "mail-summary-heading"
+              : "mail-summary-heading is-sub",
+        });
         appendSummaryInline(heading, parseInline(block.text));
         target.append(heading);
         break;
@@ -178,7 +219,16 @@ export function renderSummaryBody(target: HTMLElement, summary: string, warnings
         break;
       }
       case "code":
-        target.append(h("pre", { class: "mail-summary-code" }, h("code", { text: block.code })));
+        target.append(
+          scrollableRegion(
+            h(
+              "pre",
+              { class: "mail-summary-code" },
+              h("code", { text: block.code }),
+            ),
+            "Trecho de código",
+          ),
+        );
         break;
       case "quote": {
         const q = h("blockquote", { class: "mail-summary-quote" });
@@ -207,14 +257,25 @@ function setConnectionReadout(
   message: string,
   endpoint?: string,
 ) {
-  badge.className = tone === "ok" || tone === "err" ? `mail-conn-pill ${tone}` : "mail-conn-pill";
+  badge.className =
+    tone === "ok" || tone === "err"
+      ? `mail-conn-pill ${tone}`
+      : "mail-conn-pill";
   badge.textContent = badgeText;
-  readout.className = tone === "ok" || tone === "err" ? `mail-status-readout ${tone}` : "mail-status-readout";
+  readout.className =
+    tone === "ok" || tone === "err"
+      ? `mail-status-readout ${tone}`
+      : "mail-status-readout";
   clear(readout);
-  readout.append(h("span", { class: "mail-status-dot", "aria-hidden": "true" }));
+  readout.append(
+    h("span", { class: "mail-status-dot", "aria-hidden": "true" }),
+  );
   const body = h("span", { class: "mail-status-copy" });
   if (endpoint) {
-    body.append(h("code", { class: "mail-mono-code", text: endpoint }), h("span", { text: ` — ${message}` }));
+    body.append(
+      h("code", { class: "mail-mono-code", text: endpoint }),
+      h("span", { text: ` — ${message}` }),
+    );
   } else {
     body.append(h("span", { text: message }));
   }
@@ -229,7 +290,9 @@ function triageAside(
 ): HTMLElement {
   const stepLink = (id: PageId, order: string, title: string, desc: string) => {
     const isCurrent = id === current;
-    const cls = isCurrent ? "mail-precedence-item current" : "mail-precedence-item";
+    const cls = isCurrent
+      ? "mail-precedence-item current"
+      : "mail-precedence-item";
     const btn = h(
       "button",
       {
@@ -253,8 +316,13 @@ function triageAside(
   const onMailCraft = view.backend !== "outlook";
   const statusLabel = onMailCraft
     ? "Usadas na triagem do MailCraft"
-    : view.settings.autoSort ? "Triagem automática ligada" : "Triagem automática desligada";
-  const statusTone = onMailCraft || view.settings.autoSort ? "mail-aside-state ok" : "mail-aside-state";
+    : view.settings.autoSort
+      ? "Triagem automática ligada"
+      : "Triagem automática desligada";
+  const statusTone =
+    onMailCraft || view.settings.autoSort
+      ? "mail-aside-state ok"
+      : "mail-aside-state";
 
   const guide = card(
     h(
@@ -269,9 +337,24 @@ function triageAside(
     h(
       "div",
       { class: "mail-precedence-list" },
-      stepLink("mailVIP", "1º", "Remetentes VIP", `${view.settings.vip.length} ${view.settings.vip.length === 1 ? "item" : "itens"} · sempre importantes`),
-      stepLink("mailBanned", "2º", "Palavras proibidas", `${view.settings.banned.length} ${view.settings.banned.length === 1 ? "item" : "itens"} · vão para o lixo`),
-      stepLink("mailRules", "3º", "Regras personalizadas", `${activeRules}/${view.settings.rules.length} ativas · primeira que casar vence`),
+      stepLink(
+        "mailVIP",
+        "1º",
+        "Remetentes VIP",
+        `${view.settings.vip.length} ${view.settings.vip.length === 1 ? "item" : "itens"} · sempre importantes`,
+      ),
+      stepLink(
+        "mailBanned",
+        "2º",
+        "Palavras proibidas",
+        `${view.settings.banned.length} ${view.settings.banned.length === 1 ? "item" : "itens"} · vão para o lixo`,
+      ),
+      stepLink(
+        "mailRules",
+        "3º",
+        "Regras personalizadas",
+        `${activeRules}/${view.settings.rules.length} ativas · primeira que casar vence`,
+      ),
     ),
     divider(),
     h(
@@ -303,24 +386,65 @@ const LOW_SIGNAL_CATEGORIES = new Set<MailCategory>(["promocao", "spam"]);
 
 /** Os números do topo filtram a lista: "Todas" mostra tudo, os outros focam um recorte. */
 type TriageFilter = "importantes" | "apagar" | "promo";
-const TRIAGE_FILTERS: { id: TriageFilter; caption: string; tone: "accent" | "warn" | "neutral"; has: (i: ClassifiedMail) => boolean }[] = [
-  { id: "importantes", caption: "prioritários", tone: "accent", has: (i) => ["conta", "assinatura", "importante"].includes(i.category) },
-  { id: "apagar", caption: "recomendo apagar", tone: "warn", has: (i) => i.recommend === "apagar" },
-  { id: "promo", caption: "promoções e spam", tone: "neutral", has: (i) => i.category === "promocao" || i.category === "spam" },
+const TRIAGE_FILTERS: {
+  id: TriageFilter;
+  caption: string;
+  tone: "accent" | "warn" | "neutral";
+  has: (i: ClassifiedMail) => boolean;
+}[] = [
+  {
+    id: "importantes",
+    caption: "prioritários",
+    tone: "accent",
+    has: (i) => ["conta", "assinatura", "importante"].includes(i.category),
+  },
+  {
+    id: "apagar",
+    caption: "recomendo apagar",
+    tone: "warn",
+    has: (i) => i.recommend === "apagar",
+  },
+  {
+    id: "promo",
+    caption: "promoções e spam",
+    tone: "neutral",
+    has: (i) => i.category === "promocao" || i.category === "spam",
+  },
 ];
 
 /** Some com a linha: desliza e fecha a altura, para a lista não pular. */
 function leaveRow(row: HTMLElement, done: () => void) {
   if (typeof row.animate !== "function") return done();
-  const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  const reduced = window.matchMedia?.(
+    "(prefers-reduced-motion: reduce)",
+  ).matches;
   const h0 = row.getBoundingClientRect().height;
   const anim = reduced
-    ? row.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, easing: "ease-out" })
+    ? row.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: 120,
+        easing: "ease-out",
+      })
     : row.animate(
         [
-          { opacity: 1, transform: "translateX(0)", height: `${h0}px`, offset: 0 },
-          { opacity: 0, transform: "translateX(14px)", height: `${h0}px`, offset: 0.55 },
-          { opacity: 0, transform: "translateX(14px)", height: "0px", paddingTop: "0px", paddingBottom: "0px" },
+          {
+            opacity: 1,
+            transform: "translateX(0)",
+            height: `${h0}px`,
+            offset: 0,
+          },
+          {
+            opacity: 0,
+            transform: "translateX(14px)",
+            height: `${h0}px`,
+            offset: 0.55,
+          },
+          {
+            opacity: 0,
+            transform: "translateX(14px)",
+            height: "0px",
+            paddingTop: "0px",
+            paddingBottom: "0px",
+          },
         ],
         { duration: 280, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
       );
@@ -353,11 +477,26 @@ type TriageCardOptions = {
 };
 
 /** Lê a caixa do MailCraft, separa contas, renovações, importantes, compras, notificações, promoções e spam e recomenda o que apagar. */
-function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions = {}): HTMLElement {
-  const stats = h("div", { class: "mail-stats mail-triage-filters", role: "group", "aria-label": "Filtrar a triagem" });
-  const filterNote = h("div", { class: "mail-filter-note is-empty", role: "status", "aria-live": "polite" });
+function mailCraftTriageCard(
+  initial: ClassifiedMail[],
+  opts: TriageCardOptions = {},
+): HTMLElement {
+  const stats = h("div", {
+    class: "mail-stats mail-triage-filters",
+    role: "group",
+    "aria-label": "Filtrar a triagem",
+  });
+  const filterNote = h("div", {
+    class: "mail-filter-note is-empty",
+    role: "status",
+    "aria-live": "polite",
+  });
   const list = h("div", { class: "mail-triage-results" });
-  const status = h("div", { class: "mail-status-line is-empty", role: "status", "aria-live": "polite" });
+  const status = h("div", {
+    class: "mail-status-line is-empty",
+    role: "status",
+    "aria-live": "polite",
+  });
   let items = initial.slice();
   let filter: TriageFilter | null = null;
   const collapsedGroups = new Set<MailCategory>(["promocao", "spam"]);
@@ -367,10 +506,20 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
   // A explicação inteira antes da primeira triagem; depois, uma linha e "Saiba mais".
   const INTRO_FULL =
     "O Lumen analisa toda a caixa de entrada (até 200 mensagens), separa contas, renovações, importantes, compras, notificações, promoções e spam, e recomenda o que apagar. Nada sai sem o seu clique (vai para Excluídos ou Spam) e nada é enviado.";
-  const INTRO_SHORT = "Só recomenda: nada sai da caixa sem o seu clique, e tudo vai para Excluídos ou Spam.";
+  const INTRO_SHORT =
+    "Só recomenda: nada sai da caixa sem o seu clique, e tudo vai para Excluídos ou Spam.";
   const introText = h("span", { text: INTRO_FULL });
-  const introMore = h("button", { class: "mail-filter-clear mail-intro-more", type: "button", text: "Saiba mais" });
-  const intro = h("div", { class: "mail-section-sub mail-triage-intro" }, introText, introMore);
+  const introMore = h("button", {
+    class: "mail-filter-clear mail-intro-more",
+    type: "button",
+    text: "Saiba mais",
+  });
+  const intro = h(
+    "div",
+    { class: "mail-section-sub mail-triage-intro" },
+    introText,
+    introMore,
+  );
   let introOpen = false;
   const syncIntro = () => {
     const short = items.length > 0 && !introOpen;
@@ -391,16 +540,21 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
     status.className = "mail-status-line err";
     status.textContent = text;
     if (!text.includes("--control")) return;
-    const fix = button("Reiniciar MailCraft com controle", () => {
-      fix.disabled = true;
-      fix.textContent = "Reiniciando…";
-      void MailBridge.restartMailCraft()
-        .then((msg) => {
-          status.className = "mail-status-line ok";
-          status.textContent = `${msg} Clique em Fazer triagem de novo.`;
-        })
-        .catch(showError);
-    }, "primary", true);
+    const fix = button(
+      "Reiniciar MailCraft com controle",
+      () => {
+        fix.disabled = true;
+        fix.textContent = "Reiniciando…";
+        void MailBridge.restartMailCraft()
+          .then((msg) => {
+            status.className = "mail-status-line ok";
+            status.textContent = `${msg} Clique em Fazer triagem de novo.`;
+          })
+          .catch(showError);
+      },
+      "primary",
+      true,
+    );
     status.append(" ", fix);
   };
 
@@ -408,43 +562,67 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
   const actionButton = (
     text: string,
     run: () => Promise<void>,
-    optsBtn: { confirm?: string; removeRow?: () => void; kind?: "" | "danger"; label?: string } = {},
+    optsBtn: {
+      confirm?: string;
+      removeRow?: () => void;
+      kind?: "" | "danger";
+      label?: string;
+    } = {},
   ) => {
     let busy = false;
-    const btn = button(text, () => {
-      if (busy) return;
-      if (optsBtn.confirm && !btn.classList.contains("is-armed")) {
-        btn.textContent = optsBtn.confirm;
-        btn.classList.add("is-armed");
-        return;
-      }
-      busy = true;
-      btn.classList.remove("is-armed");
-      btn.disabled = true;
-      btn.setAttribute("aria-busy", "true");
-      void run()
-        .then(() => (optsBtn.removeRow ? optsBtn.removeRow() : btn.remove()))
-        .catch((err) => {
-          busy = false;
-          btn.disabled = false;
-          btn.removeAttribute("aria-busy");
-          btn.textContent = text;
-          showError(err);
-        });
-    }, optsBtn.kind ?? "", true);
+    const btn = button(
+      text,
+      () => {
+        if (busy) return;
+        if (optsBtn.confirm && !btn.classList.contains("is-armed")) {
+          btn.textContent = optsBtn.confirm;
+          btn.classList.add("is-armed");
+          return;
+        }
+        busy = true;
+        btn.classList.remove("is-armed");
+        btn.disabled = true;
+        btn.setAttribute("aria-busy", "true");
+        void run()
+          .then(() => (optsBtn.removeRow ? optsBtn.removeRow() : btn.remove()))
+          .catch((err) => {
+            busy = false;
+            btn.disabled = false;
+            btn.removeAttribute("aria-busy");
+            btn.textContent = text;
+            showError(err);
+          });
+      },
+      optsBtn.kind ?? "",
+      true,
+    );
     if (optsBtn.confirm) bindTwoClickConfirm(btn, text, () => busy);
     if (optsBtn.label) btn.setAttribute("aria-label", optsBtn.label);
     return btn;
   };
 
   /** Depois de Apagar/Spam, no lugar da linha: "Desfazer" devolve a mensagem para a Entrada e para a lista. */
-  const undoStrip = (item: ClassifiedMail, at: number, where: "Excluídos" | "Spam") => {
-    const undo = h("button", { class: "mail-filter-clear mail-undo", type: "button", text: "Desfazer" }) as HTMLButtonElement;
-    undo.setAttribute("aria-label", `Desfazer: voltar para a Entrada: ${item.message.subject}`);
+  const undoStrip = (
+    item: ClassifiedMail,
+    at: number,
+    where: "Excluídos" | "Spam",
+  ) => {
+    const undo = h("button", {
+      class: "mail-filter-clear mail-undo",
+      type: "button",
+      text: "Desfazer",
+    }) as HTMLButtonElement;
+    undo.setAttribute(
+      "aria-label",
+      `Desfazer: voltar para a Entrada: ${item.message.subject}`,
+    );
     undo.addEventListener("click", () => {
       undo.disabled = true;
       undo.textContent = "Desfazendo…";
-      void MailBridge.actChecked(item.message, where === "Spam" ? "unjunk" : "undelete")
+      void MailBridge.actChecked(
+        item.message,
+        where === "Spam" ? "unjunk" : "undelete",
+      )
         .then(() => {
           items.splice(Math.min(at, items.length), 0, item);
           drawStats();
@@ -461,7 +639,10 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
     return h(
       "div",
       { class: "mail-undo-row", role: "status" },
-      h("span", { class: "mail-undo-text", text: `${item.message.senderName || item.message.address} · movida para ${where}` }),
+      h("span", {
+        class: "mail-undo-text",
+        text: `${item.message.senderName || item.message.address} · movida para ${where}`,
+      }),
       undo,
     );
   };
@@ -473,18 +654,26 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
   };
 
   /** Uma mensagem por vez, na ordem da lista; permite cancelar antes da próxima e mantém o desfazer do que já foi movido. */
-  const bulkDelete = async (targets: ClassifiedMail[], btn: HTMLButtonElement) => {
+  const bulkDelete = async (
+    targets: ClassifiedMail[],
+    btn: HTMLButtonElement,
+  ) => {
     closeOpenMenu?.();
     bulkBusy = true;
     let cancelled = false;
     btn.disabled = true;
     btn.setAttribute("aria-busy", "true");
     btn.classList.remove("is-armed");
-    const cancelBtn = button("Cancelar", () => {
-      cancelled = true;
-      cancelBtn.disabled = true;
-      cancelBtn.textContent = "Cancelando…";
-    }, "", true);
+    const cancelBtn = button(
+      "Cancelar",
+      () => {
+        cancelled = true;
+        cancelBtn.disabled = true;
+        cancelBtn.textContent = "Cancelando…";
+      },
+      "",
+      true,
+    );
     if (typeof btn.after === "function") btn.after(cancelBtn);
     else btn.parentElement?.append(cancelBtn);
 
@@ -532,15 +721,20 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
     ariaLabel: string,
     extraClass: string,
   ) => {
-    const btn = button(idleText, () => {
-      if (bulkBusy) return;
-      if (!btn.classList.contains("is-armed")) {
-        btn.classList.add("is-armed");
-        btn.textContent = armedText;
-        return;
-      }
-      void bulkDelete(targets, btn);
-    }, "danger", true);
+    const btn = button(
+      idleText,
+      () => {
+        if (bulkBusy) return;
+        if (!btn.classList.contains("is-armed")) {
+          btn.classList.add("is-armed");
+          btn.textContent = armedText;
+          return;
+        }
+        void bulkDelete(targets, btn);
+      },
+      "danger",
+      true,
+    );
     btn.classList.add(extraClass);
     btn.setAttribute("aria-label", ariaLabel);
     bindTwoClickConfirm(btn, idleText, () => bulkBusy);
@@ -549,8 +743,15 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
 
   /** Desfaz o lote: devolve para a Entrada, uma por vez, e as linhas voltam ao lugar. */
   const bulkUndoStrip = (done: { item: ClassifiedMail; at: number }[]) => {
-    const undo = h("button", { class: "mail-filter-clear mail-undo", type: "button", text: "Desfazer" });
-    undo.setAttribute("aria-label", `Desfazer: voltar as ${done.length} mensagens para a Entrada`);
+    const undo = h("button", {
+      class: "mail-filter-clear mail-undo",
+      type: "button",
+      text: "Desfazer",
+    });
+    undo.setAttribute(
+      "aria-label",
+      `Desfazer: voltar as ${done.length} mensagens para a Entrada`,
+    );
     undo.addEventListener("click", async () => {
       undo.disabled = true;
       const back: typeof done = [];
@@ -564,7 +765,8 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
           break;
         }
       }
-      for (const d of [...back].sort((a, b) => a.at - b.at)) items.splice(Math.min(d.at, items.length), 0, d.item);
+      for (const d of [...back].sort((a, b) => a.at - b.at))
+        items.splice(Math.min(d.at, items.length), 0, d.item);
       drawStats();
       drawList();
       if (back.length === done.length) {
@@ -576,7 +778,10 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
     return h(
       "div",
       { class: "mail-undo-row", role: "status" },
-      h("span", { class: "mail-undo-text", text: `${n} ${n === 1 ? "mensagem movida" : "mensagens movidas"} para Excluídos` }),
+      h("span", {
+        class: "mail-undo-text",
+        text: `${n} ${n === 1 ? "mensagem movida" : "mensagens movidas"} para Excluídos`,
+      }),
       undo,
     );
   };
@@ -625,7 +830,10 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
         h(
           "span",
           { class: "mail-stat-label" },
-          h("span", { class: `mail-stat-dot ${f.tone}`, "aria-hidden": "true" }),
+          h("span", {
+            class: `mail-stat-dot ${f.tone}`,
+            "aria-hidden": "true",
+          }),
           h("span", { text: f.caption }),
         ),
       );
@@ -636,10 +844,19 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
     const active = TRIAGE_FILTERS.find((f) => f.id === filter);
     filterNote.classList.toggle("is-empty", !active);
     if (active) {
-      const clearBtn = h("button", { class: "mail-filter-clear", type: "button", text: "Mostrar tudo" });
+      const clearBtn = h("button", {
+        class: "mail-filter-clear",
+        type: "button",
+        text: "Mostrar tudo",
+      });
       clearBtn.addEventListener("click", () => setFilter(null));
       const targets = items.filter(active.has);
-      filterNote.append(h("span", { text: `Só ${active.caption}: ${targets.length} de ${items.length}` }), clearBtn);
+      filterNote.append(
+        h("span", {
+          text: `Só ${active.caption}: ${targets.length} de ${items.length}`,
+        }),
+        clearBtn,
+      );
       if (active.id === "apagar" && targets.length > 0) {
         filterNote.append(
           makeBulkButton(
@@ -660,13 +877,23 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
     clear(list);
     rows = new Map();
     if (items.length === 0) {
-      list.append(h("div", { class: "mail-section-sub", text: "Clique em Fazer triagem para o Lumen analisar as mensagens da caixa de entrada." }));
+      list.append(
+        h("div", {
+          class: "mail-section-sub",
+          text: "Clique em Fazer triagem para o Lumen analisar as mensagens da caixa de entrada.",
+        }),
+      );
       return;
     }
     const active = TRIAGE_FILTERS.find((f) => f.id === filter);
     const shown = active ? items.filter(active.has) : items;
     if (shown.length === 0) {
-      list.append(h("div", { class: "mail-section-sub mail-triage-empty", text: "Nada nesta seleção agora." }));
+      list.append(
+        h("div", {
+          class: "mail-section-sub mail-triage-empty",
+          text: "Nada nesta seleção agora.",
+        }),
+      );
       return;
     }
 
@@ -676,8 +903,12 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
       if (group.length === 0) continue;
 
       const isLowSignal = LOW_SIGNAL_CATEGORIES.has(cat);
-      const isCollapsed = filter === null && isLowSignal && collapsedGroups.has(cat);
-      const countEl = h("span", { class: "mail-chips-count", text: String(group.length) });
+      const isCollapsed =
+        filter === null && isLowSignal && collapsedGroups.has(cat);
+      const countEl = h("span", {
+        class: "mail-chips-count",
+        text: String(group.length),
+      });
       const groupToggle = h(
         "button",
         {
@@ -700,7 +931,11 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
         groupToggle.classList.add("is-static");
       }
 
-      const groupHead = h("div", { class: "mail-section-head mail-triage-group" }, groupToggle);
+      const groupHead = h(
+        "div",
+        { class: "mail-section-head mail-triage-group" },
+        groupToggle,
+      );
       let clearGroupBtn: HTMLButtonElement | null = null;
       if (isLowSignal) {
         clearGroupBtn = makeBulkButton(
@@ -720,7 +955,9 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
 
       for (const item of group) {
         const m = item.message;
-        const row = h("div", { class: "hub-list-row mail-journal mail-triage-row" });
+        const row = h("div", {
+          class: "hub-list-row mail-journal mail-triage-row",
+        });
         rows.set(item, row);
 
         // A mensagem saiu da caixa (Apagar/Spam): some da lista, atualiza contador e exibe Desfazer com foco seguro.
@@ -731,24 +968,32 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
             drawStats();
             const strip = undoStrip(item, at, where);
             row.replaceWith(strip);
-            (strip.querySelector(".mail-undo") as HTMLButtonElement | null)?.focus();
+            (
+              strip.querySelector(".mail-undo") as HTMLButtonElement | null
+            )?.focus();
             left -= 1;
             countEl.textContent = String(left);
             if (clearGroupBtn) {
               if (left === 0) clearGroupBtn.remove();
-              else if (!clearGroupBtn.classList.contains("is-armed")) clearGroupBtn.textContent = `Limpar grupo (${left})`;
+              else if (!clearGroupBtn.classList.contains("is-armed"))
+                clearGroupBtn.textContent = `Limpar grupo (${left})`;
             }
             if (left === 0 && !filter) groupHead.classList.add("is-emptied");
           });
 
         const deletes = item.recommend === "apagar";
         const mkOpen = () => {
-          const open = button("Abrir", () => {
-            open.disabled = true;
-            void MailBridge.openChecked(m)
-              .catch(showError)
-              .finally(() => (open.disabled = false));
-          }, "", true);
+          const open = button(
+            "Abrir",
+            () => {
+              open.disabled = true;
+              void MailBridge.openChecked(m)
+                .catch(showError)
+                .finally(() => (open.disabled = false));
+            },
+            "",
+            true,
+          );
           open.setAttribute("aria-label", `Abrir no MailCraft: ${m.subject}`);
           open.title = "Abrir no MailCraft";
           return open;
@@ -761,7 +1006,9 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
             label: `${labelText} (vai para Excluídos): ${m.subject}`,
           });
 
-        const rowButtons = deletes ? [mkDelete("Apagar")] : [mkOpen(), mkDelete("Excluir")];
+        const rowButtons = deletes
+          ? [mkDelete("Apagar")]
+          : [mkOpen(), mkDelete("Excluir")];
 
         // Menu secundário acessível ("⋯"): ações complementares sem poluir a linha em repouso.
         const menuBtn = h(
@@ -787,8 +1034,10 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
           menu.remove();
           row.classList.remove("is-menu-open");
           menuBtn.setAttribute("aria-expanded", "false");
-          if (onDocDown) document.removeEventListener?.("pointerdown", onDocDown, true);
-          if (onMenuKey) document.removeEventListener?.("keydown", onMenuKey, true);
+          if (onDocDown)
+            document.removeEventListener?.("pointerdown", onDocDown, true);
+          if (onMenuKey)
+            document.removeEventListener?.("keydown", onMenuKey, true);
           onDocDown = null;
           onMenuKey = null;
           if (closeOpenMenu === closeMenu) closeOpenMenu = null;
@@ -803,7 +1052,10 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
           const itemBtn = h("button", {
             type: "button",
             role: "menuitem",
-            class: tone === "danger" ? "mail-row-menu-item danger" : "mail-row-menu-item",
+            class:
+              tone === "danger"
+                ? "mail-row-menu-item danger"
+                : "mail-row-menu-item",
             text: labelText,
           }) as HTMLButtonElement;
           itemBtn.addEventListener("click", () => {
@@ -819,7 +1071,9 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
             addMenuItem("Responder em rascunho", () => opts.onReply?.(item));
           }
           if (deletes) {
-            addMenuItem("Abrir no MailCraft", () => MailBridge.openChecked(m).catch(showError));
+            addMenuItem("Abrir no MailCraft", () =>
+              MailBridge.openChecked(m).catch(showError),
+            );
           }
           if (m.unread) {
             addMenuItem("Marcar como lida", () =>
@@ -875,19 +1129,48 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
           };
           document.addEventListener("pointerdown", onDocDown, true);
           document.addEventListener("keydown", onMenuKey, true);
-          (menu.querySelector(".mail-row-menu-item") as HTMLButtonElement | null)?.focus();
+          (
+            menu.querySelector(
+              ".mail-row-menu-item",
+            ) as HTMLButtonElement | null
+          )?.focus();
         });
 
-        const actions = h("div", { class: "mail-triage-actions" }, ...rowButtons, menuWrap);
-        const badge = item.recommend === "ler" ? h("span", { class: "mail-rule-outcome accent", text: "Ler" }) : null;
+        const actions = h(
+          "div",
+          { class: "mail-triage-actions" },
+          ...rowButtons,
+          menuWrap,
+        );
+        const badge =
+          item.recommend === "ler"
+            ? h("span", { class: "mail-rule-outcome accent", text: "Ler" })
+            : null;
         row.style.setProperty("--i", String(Math.min(rowIdx++, 8)));
         row.append(
           h(
             "div",
             { class: "grow mail-triage-text" },
-            h("div", { class: "mail-triage-head" }, h("b", { class: "mail-triage-sender", text: m.senderName || m.address, title: m.address }), badge),
-            h("div", { class: "mail-triage-subject", text: m.subject, title: m.subject }),
-            h("div", { class: "mail-dim small mail-triage-reason", text: item.reason, title: item.reason }),
+            h(
+              "div",
+              { class: "mail-triage-head" },
+              h("b", {
+                class: "mail-triage-sender",
+                text: m.senderName || m.address,
+                title: m.address,
+              }),
+              badge,
+            ),
+            h("div", {
+              class: "mail-triage-subject",
+              text: m.subject,
+              title: m.subject,
+            }),
+            h("div", {
+              class: "mail-dim small mail-triage-reason",
+              text: item.reason,
+              title: item.reason,
+            }),
           ),
           actions,
         );
@@ -897,33 +1180,42 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
   };
 
   let running = false;
-  const runBtn = button("Fazer triagem", () => {
-    if (running) return;
-    running = true;
-    runBtn.disabled = true;
-    runBtn.setAttribute("aria-busy", "true");
-    runBtn.textContent = "Analisando caixa…";
-    status.className = "mail-status-line";
-    status.textContent = "Lendo e classificando todas as mensagens da caixa de entrada…";
-    void MailBridge.classify(200)
-      .then((res) => {
-        items = res.items.slice();
-        setFilter(null);
-        const capNote =
-          res.totalReported && res.totalReported > res.items.length
-            ? ` (${res.items.length} de ${res.totalReported} na caixa — limite de 200)`
-            : "";
-        status.className = res.note ? "mail-status-line err" : "mail-status-line ok";
-        status.textContent = res.note ? `${res.note}${capNote}` : `${res.items.length} mensagens classificadas.${capNote}`;
-      })
-      .catch(showError)
-      .finally(() => {
-        running = false;
-        runBtn.disabled = false;
-        runBtn.removeAttribute("aria-busy");
-        runBtn.textContent = "Fazer triagem";
-      });
-  }, "primary");
+  const runBtn = button(
+    "Fazer triagem",
+    () => {
+      if (running) return;
+      running = true;
+      runBtn.disabled = true;
+      runBtn.setAttribute("aria-busy", "true");
+      runBtn.textContent = "Analisando caixa…";
+      status.className = "mail-status-line";
+      status.textContent =
+        "Lendo e classificando todas as mensagens da caixa de entrada…";
+      void MailBridge.classify(200)
+        .then((res) => {
+          items = res.items.slice();
+          setFilter(null);
+          const capNote =
+            res.totalReported && res.totalReported > res.items.length
+              ? ` (${res.items.length} de ${res.totalReported} na caixa — limite de 200)`
+              : "";
+          status.className = res.note
+            ? "mail-status-line err"
+            : "mail-status-line ok";
+          status.textContent = res.note
+            ? `${res.note}${capNote}`
+            : `${res.items.length} mensagens classificadas.${capNote}`;
+        })
+        .catch(showError)
+        .finally(() => {
+          running = false;
+          runBtn.disabled = false;
+          runBtn.removeAttribute("aria-busy");
+          runBtn.textContent = "Fazer triagem";
+        });
+    },
+    "primary",
+  );
 
   setFilter(null);
   const triageCard = card(
@@ -952,28 +1244,35 @@ function mailCraftTriageCard(initial: ClassifiedMail[], opts: TriageCardOptions 
 
 const PASSOS_MICROSOFT = [
   "Entre em portal.azure.com com sua conta Microsoft pessoal. Se pedir, crie a conta Azure gratuita: ela pede cartão só para verificar; registrar um app não cobra.",
-  "Microsoft Entra ID → Registros de aplicativo → Novo registro. Nome: Lumen. Tipos de conta: \"Somente contas pessoais da Microsoft\".",
-  "URI de redirecionamento: plataforma \"Cliente público/nativo (móvel e área de trabalho)\", endereço http://localhost. Registrar.",
-  "Em Autenticação, ligue \"Permitir fluxos de clientes públicos\" e salve. Não crie segredo de cliente.",
+  'Microsoft Entra ID → Registros de aplicativo → Novo registro. Nome: Lumen. Tipos de conta: "Somente contas pessoais da Microsoft".',
+  'URI de redirecionamento: plataforma "Cliente público/nativo (móvel e área de trabalho)", endereço http://localhost. Registrar.',
+  'Em Autenticação, ligue "Permitir fluxos de clientes públicos" e salve. Não crie segredo de cliente.',
   "Em Permissões de API → Microsoft Graph → Permissões delegadas, adicione User.Read, Mail.ReadWrite e offline_access. Não adicione Mail.Send.",
-  "Copie o \"ID do aplicativo (cliente)\" da Visão geral e cole abaixo.",
+  'Copie o "ID do aplicativo (cliente)" da Visão geral e cole abaixo.',
 ];
 
 const PASSOS_GOOGLE = [
   "Se a Agenda ainda não está ligada, configure primeiro o login Google em Meu dia → Agenda (o Client ID do seu projeto).",
-  "No console.cloud.google.com, no mesmo projeto: APIs e serviços → Biblioteca → ative a \"Gmail API\".",
+  'No console.cloud.google.com, no mesmo projeto: APIs e serviços → Biblioteca → ative a "Gmail API".',
   "Google Auth Platform → Acesso a dados → Adicionar escopos: .../auth/gmail.modify. Salve.",
-  "Público-alvo: se o status for \"Teste\", seu e-mail precisa estar em Usuários de teste, e o login vence a cada 7 dias. Para não vencer, use \"Publicar app\" (sem verificação, para uso pessoal).",
+  'Público-alvo: se o status for "Teste", seu e-mail precisa estar em Usuários de teste, e o login vence a cada 7 dias. Para não vencer, use "Publicar app" (sem verificação, para uso pessoal).',
   "Volte aqui e clique em Ligar Gmail. Na tela do Google, marque a permissão do Gmail.",
 ];
 
-async function contasConectadasCard(onChange: () => void): Promise<HTMLElement> {
+async function contasConectadasCard(
+  onChange: () => void,
+): Promise<HTMLElement> {
   const wrap = h("div");
-  const render = (estado: MailContasEstado | null, aviso?: { ok: boolean; text: string }) => {
+  const render = (
+    estado: MailContasEstado | null,
+    aviso?: { ok: boolean; text: string },
+  ) => {
     clear(wrap);
     const contas = estado?.contas ?? [];
     const status = h("div", {
-      class: aviso ? `mail-status-line ${aviso.ok ? "ok" : "err"}` : "mail-status-line is-empty",
+      class: aviso
+        ? `mail-status-line ${aviso.ok ? "ok" : "err"}`
+        : "mail-status-line is-empty",
       role: "status",
       "aria-live": "polite",
       text: aviso?.text ?? "",
@@ -983,86 +1282,162 @@ async function contasConectadasCard(onChange: () => void): Promise<HTMLElement> 
           row(
             c.email,
             `${c.provedor === "gmail" ? "Gmail" : "Outlook"}${c.nome ? ` · ${c.nome}` : ""} · leitura, limpeza e rascunhos, sem envio`,
-            button("Desconectar", () => {
-              void MailBridge.desconectar(c.id)
-                .then((next) => {
-                  render(next, {
-                    ok: true,
-                    text: c.provedor === "gmail"
-                      ? `${c.email} desconectada do e-mail. O login Google continua para a Agenda e o backup.`
-                      : `${c.email} desconectada. Os tokens foram apagados do Credential Manager.`,
-                  });
-                  onChange();
-                })
-                .catch((err) => render(estado, { ok: false, text: String(err).replace(/^Error:\s*/, "") }));
-            }, "", true),
+            button(
+              "Desconectar",
+              () => {
+                void MailBridge.desconectar(c.id)
+                  .then((next) => {
+                    render(next, {
+                      ok: true,
+                      text:
+                        c.provedor === "gmail"
+                          ? `${c.email} desconectada do e-mail. O login Google continua para a Agenda e o backup.`
+                          : `${c.email} desconectada. Os tokens foram apagados do Credential Manager.`,
+                    });
+                    onChange();
+                  })
+                  .catch((err) =>
+                    render(estado, {
+                      ok: false,
+                      text: String(err).replace(/^Error:\s*/, ""),
+                    }),
+                  );
+              },
+              "",
+              true,
+            ),
           ),
         )
-      : [h("p", { class: "mail-summary-empty-hint", text: "Nenhuma conta conectada ainda." })];
+      : [
+          h("p", {
+            class: "mail-summary-empty-hint",
+            text: "Nenhuma conta conectada ainda.",
+          }),
+        ];
 
     const clientInput = input(
-      estado?.msClientId ? `Salvo: ${estado.msClientId}` : "00000000-0000-0000-0000-000000000000",
+      estado?.msClientId
+        ? `Salvo: ${estado.msClientId}`
+        : "00000000-0000-0000-0000-000000000000",
       undefined,
       "ID do aplicativo (cliente) da Microsoft",
     );
     let conectando = false;
-    const conectar = button("Conectar Outlook", () => {
-      if (conectando) return;
-      const id = clientInput.value.trim();
-      if (!id && !estado?.msClientId) {
-        render(estado, { ok: false, text: "Cole primeiro o ID do aplicativo (cliente). O passo a passo está logo abaixo." });
-        return;
-      }
-      conectando = true;
-      conectar.disabled = true;
-      conectar.setAttribute("aria-busy", "true");
-      conectar.textContent = "Esperando o login no navegador…";
-      void MailBridge.conectarOutlook(id || null)
-        .then(async (conta) => {
-          render(await MailBridge.contas(), { ok: true, text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.` });
-          onChange();
-        })
-        .catch((err) => render(estado, { ok: false, text: String(err).replace(/^Error:\s*/, "") }));
-    }, "primary");
+    const conectar = button(
+      "Conectar Outlook",
+      () => {
+        if (conectando) return;
+        const id = clientInput.value.trim();
+        if (!id && !estado?.msClientId) {
+          render(estado, {
+            ok: false,
+            text: "Cole primeiro o ID do aplicativo (cliente). O passo a passo está logo abaixo.",
+          });
+          return;
+        }
+        conectando = true;
+        conectar.disabled = true;
+        conectar.setAttribute("aria-busy", "true");
+        conectar.textContent = "Esperando o login no navegador…";
+        void MailBridge.conectarOutlook(id || null)
+          .then(async (conta) => {
+            render(await MailBridge.contas(), {
+              ok: true,
+              text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.`,
+            });
+            onChange();
+          })
+          .catch((err) =>
+            render(estado, {
+              ok: false,
+              text: String(err).replace(/^Error:\s*/, ""),
+            }),
+          );
+      },
+      "primary",
+    );
 
     let ligandoGmail = false;
-    const conectarGmail = button("Ligar Gmail", () => {
-      if (ligandoGmail) return;
-      ligandoGmail = true;
-      conectarGmail.disabled = true;
-      conectarGmail.setAttribute("aria-busy", "true");
-      conectarGmail.textContent = "Esperando o login no navegador…";
-      void MailBridge.conectarGmail()
-        .then(async (conta) => {
-          render(await MailBridge.contas(), { ok: true, text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.` });
-          onChange();
-        })
-        .catch((err) => render(estado, { ok: false, text: String(err).replace(/^Error:\s*/, "") }));
-    }, contas.some((x) => x.provedor === "gmail") ? "" : "primary");
+    const conectarGmail = button(
+      "Ligar Gmail",
+      () => {
+        if (ligandoGmail) return;
+        ligandoGmail = true;
+        conectarGmail.disabled = true;
+        conectarGmail.setAttribute("aria-busy", "true");
+        conectarGmail.textContent = "Esperando o login no navegador…";
+        void MailBridge.conectarGmail()
+          .then(async (conta) => {
+            render(await MailBridge.contas(), {
+              ok: true,
+              text: `${conta.email} conectada. O Lumen lê a caixa e salva rascunhos; nada é enviado.`,
+            });
+            onChange();
+          })
+          .catch((err) =>
+            render(estado, {
+              ok: false,
+              text: String(err).replace(/^Error:\s*/, ""),
+            }),
+          );
+      },
+      contas.some((x) => x.provedor === "gmail") ? "" : "primary",
+    );
 
     const passosGoogle = h(
       "details",
       { class: "mail-advanced-details" },
-      h("summary", { class: "mail-advanced-summary" }, h("span", { text: "Como liberar o Gmail no Google Cloud (uma vez)" })),
-      h("ol", { class: "mail-advanced-body" }, ...PASSOS_GOOGLE.map((p) => h("li", { text: p }))),
+      h(
+        "summary",
+        { class: "mail-advanced-summary" },
+        h("span", { text: "Como liberar o Gmail no Google Cloud (uma vez)" }),
+      ),
+      h(
+        "ol",
+        { class: "mail-advanced-body" },
+        ...PASSOS_GOOGLE.map((p) => h("li", { text: p })),
+      ),
     );
 
     const passos = h(
       "details",
       { class: "mail-advanced-details", open: !estado?.msClientId },
-      h("summary", { class: "mail-advanced-summary" }, h("span", { text: "Como registrar o app na Microsoft (uma vez, uns 10 minutos)" })),
-      h("ol", { class: "mail-advanced-body" }, ...PASSOS_MICROSOFT.map((p) => h("li", { text: p }))),
+      h(
+        "summary",
+        { class: "mail-advanced-summary" },
+        h("span", {
+          text: "Como registrar o app na Microsoft (uma vez, uns 10 minutos)",
+        }),
+      ),
+      h(
+        "ol",
+        { class: "mail-advanced-body" },
+        ...PASSOS_MICROSOFT.map((p) => h("li", { text: p })),
+      ),
     );
 
     const c = card(
-      h("div", { class: "mail-section-head" }, h("h2", { class: "mail-section-title", text: "Contas conectadas" })),
+      h(
+        "div",
+        { class: "mail-section-head" },
+        h("h2", { class: "mail-section-title", text: "Contas conectadas" }),
+      ),
       h("p", {
         class: "mail-summary-empty-hint",
         text: "O Lumen fala direto com a conta, sem precisar de outro programa aberto. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas viram rascunho na própria conta.",
       }),
       ...lista,
-      row("Outlook pessoal", "Outlook.com, Hotmail ou Live.", clientInput, conectar),
-      row("Gmail", "Usa o mesmo projeto do Google Cloud da Agenda; o Google pede a permissão do Gmail.", conectarGmail),
+      row(
+        "Outlook pessoal",
+        "Outlook.com, Hotmail ou Live.",
+        clientInput,
+        conectar,
+      ),
+      row(
+        "Gmail",
+        "Usa o mesmo projeto do Google Cloud da Agenda; o Google pede a permissão do Gmail.",
+        conectarGmail,
+      ),
       status,
       passos,
       passosGoogle,
@@ -1103,7 +1478,11 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
 
   // ── Barra compacta no topo: Conexão e provedor ─────────────────────────────
   const connBadge = h("span", { class: "mail-conn-pill" });
-  const statusReadout = h("div", { class: "mail-status-readout", role: "status", "aria-live": "polite" });
+  const statusReadout = h("div", {
+    class: "mail-status-readout",
+    role: "status",
+    "aria-live": "polite",
+  });
   setConnectionReadout(
     connBadge,
     statusReadout,
@@ -1112,18 +1491,28 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     "Validando a conexão local com o MailCraft.",
   );
 
-  const portInput = input("7991", undefined, "Porta local de controle do MailCraft");
+  const portInput = input(
+    "7991",
+    undefined,
+    "Porta local de controle do MailCraft",
+  );
   portInput.classList.add("mail-port-input");
   portInput.type = "number";
   portInput.min = "1";
   portInput.max = "65535";
   portInput.value = String(cfg.port);
 
-  const mcpInput = input("Ex.: mailcraft-cli mcp --connect 127.0.0.1:7991", undefined, "Comando do servidor MCP");
+  const mcpInput = input(
+    "Ex.: mailcraft-cli mcp --connect 127.0.0.1:7991",
+    undefined,
+    "Comando do servidor MCP",
+  );
   mcpInput.value = cfg.mcpCommand;
   const mcpField = h(
     "label",
-    { class: cfg.mode === "mcp" ? "mail-mcp-field" : "mail-mcp-field is-hidden" },
+    {
+      class: cfg.mode === "mcp" ? "mail-mcp-field" : "mail-mcp-field is-hidden",
+    },
     h("span", { class: "mail-field-label", text: "Comando MCP (opcional)" }),
     mcpInput,
   );
@@ -1134,11 +1523,15 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   });
 
   const savePortOrMcp = () => {
-    const portNum = Math.max(1, Math.min(65535, Number.parseInt(portInput.value, 10) || 7991));
+    const portNum = Math.max(
+      1,
+      Math.min(65535, Number.parseInt(portInput.value, 10) || 7991),
+    );
     portInput.value = String(portNum);
     const mcpCmd = mcpInput.value.trim();
     if (portNum === cfg.port && mcpCmd === cfg.mcpCommand) return;
-    advEndpointSummary.textContent = cfg.mode === "mcp" ? "MCP local" : `${cfg.host}:${portNum}`;
+    advEndpointSummary.textContent =
+      cfg.mode === "mcp" ? "MCP local" : `${cfg.host}:${portNum}`;
     void persistCfg({ ...cfg, port: portNum, mcpCommand: mcpCmd });
   };
   portInput.addEventListener("change", savePortOrMcp);
@@ -1168,7 +1561,8 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     cfg.mode,
     (m) => {
       mcpField.classList.toggle("is-hidden", m !== "mcp");
-      advEndpointSummary.textContent = m === "mcp" ? "MCP local" : `${cfg.host}:${cfg.port}`;
+      advEndpointSummary.textContent =
+        m === "mcp" ? "MCP local" : `${cfg.host}:${cfg.port}`;
       void persistCfg({ ...cfg, mode: m });
     },
   );
@@ -1213,10 +1607,27 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     testBtn.disabled = true;
     testBtn.setAttribute("aria-busy", "true");
     testBtn.textContent = "Verificando…";
-    const portNum = Math.max(1, Math.min(65535, Number.parseInt(portInput.value, 10) || 7991));
-    const draftCfg: MailCraftConfig = { ...cfg, port: portNum, mcpCommand: mcpInput.value.trim() };
-    setConnectionReadout(connBadge, statusReadout, "busy", "Verificando…", cfg.backend === "nativo" ? "Conferindo o login das contas conectadas…" : "Validando canal local com o MailCraft…");
-    const step = persistFirst ? persistCfg(draftCfg).then(() => MailBridge.testConnection(draftCfg)) : MailBridge.testConnection(draftCfg);
+    const portNum = Math.max(
+      1,
+      Math.min(65535, Number.parseInt(portInput.value, 10) || 7991),
+    );
+    const draftCfg: MailCraftConfig = {
+      ...cfg,
+      port: portNum,
+      mcpCommand: mcpInput.value.trim(),
+    };
+    setConnectionReadout(
+      connBadge,
+      statusReadout,
+      "busy",
+      "Verificando…",
+      cfg.backend === "nativo"
+        ? "Conferindo o login das contas conectadas…"
+        : "Validando canal local com o MailCraft…",
+    );
+    const step = persistFirst
+      ? persistCfg(draftCfg).then(() => MailBridge.testConnection(draftCfg))
+      : MailBridge.testConnection(draftCfg);
     void step
       .then((st) => {
         if (page.isConnected === false) return;
@@ -1244,7 +1655,11 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   const testBtn = button("Testar conexão", () => runConnTest(true));
 
   let openingMailCraft = false;
-  const openStatus = h("div", { class: "mail-status-line is-empty", role: "status", "aria-live": "polite" });
+  const openStatus = h("div", {
+    class: "mail-status-line is-empty",
+    role: "status",
+    "aria-live": "polite",
+  });
   const openBtn = button("Abrir MailCraft", () => {
     if (openingMailCraft) return;
     openingMailCraft = true;
@@ -1278,7 +1693,12 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   const onMailCraftApp = cfg.backend === "mailcraft";
   const activeRules = view.settings.rules.filter((r) => r.enabled).length;
   const quickLink = (id: PageId, text: string) =>
-    h("button", { type: "button", class: "mail-quick-link", text, onclick: () => ctx.navigate(id) });
+    h("button", {
+      type: "button",
+      class: "mail-quick-link",
+      text,
+      onclick: () => ctx.navigate(id),
+    });
 
   const advancedDetails = h(
     "details",
@@ -1292,11 +1712,20 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     h(
       "div",
       { class: "mail-advanced-body" },
-      row("Transporte local", "Canal autenticado sem permissão de envio.", modeSel),
+      row(
+        "Transporte local",
+        "Canal autenticado sem permissão de envio.",
+        modeSel,
+      ),
       h(
         "div",
         { class: "mail-port-row" },
-        h("label", { class: "mail-port-field" }, h("span", { class: "mail-field-label", text: "Porta local" }), portInput),
+        h(
+          "label",
+          { class: "mail-port-field" },
+          h("span", { class: "mail-field-label", text: "Porta local" }),
+          portInput,
+        ),
         mcpField,
       ),
     ),
@@ -1327,13 +1756,17 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
       "div",
       { class: "mail-quick-links" },
       quickLink("mailVIP", `Remetentes VIP (${view.settings.vip.length})`),
-      quickLink("mailBanned", `Palavras proibidas (${view.settings.banned.length})`),
+      quickLink(
+        "mailBanned",
+        `Palavras proibidas (${view.settings.banned.length})`,
+      ),
       quickLink("mailRules", `Regras (${activeRules})`),
     ),
   );
   configCard.classList.add("mail-card", "mail-config-top");
   page.append(configCard);
-  if (cfg.backend === "nativo") page.append(await contasConectadasCard(() => runConnTest(false)));
+  if (cfg.backend === "nativo")
+    page.append(await contasConectadasCard(() => runConnTest(false)));
 
   // ── Resumo rápido da caixa ─────────────────────────────────────────────────
   const summaryWrap = h("div", { class: "mail-summary-output is-idle" });
@@ -1392,7 +1825,10 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "mail-section-title-col" },
-        h("h2", { class: "mail-section-title", text: "Resumo rápido da caixa" }),
+        h("h2", {
+          class: "mail-section-title",
+          text: "Resumo rápido da caixa",
+        }),
         h("div", {
           class: "mail-section-sub",
           text: "Leitura sob demanda do mesmo conjunto analisado na triagem. O Lumen nunca envia e-mails daqui.",
@@ -1405,20 +1841,42 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   inboxCard.classList.add("mail-card");
 
   // ── Preparar rascunho (com resposta encadeada e validação clara) ───────────
-  const draftTo = input("contato@exemplo.com", undefined, "Destinatário do rascunho");
-  const draftSubject = input("Assunto do rascunho", undefined, "Assunto do rascunho");
+  const draftTo = input(
+    "contato@exemplo.com",
+    undefined,
+    "Destinatário do rascunho",
+  );
+  const draftSubject = input(
+    "Assunto do rascunho",
+    undefined,
+    "Assunto do rascunho",
+  );
   const draftBody = h("textarea", {
     class: "hub-input mail-draft-body",
-    placeholder: "Escreva a mensagem — o Lumen salva apenas como rascunho para sua revisão.",
+    placeholder:
+      "Escreva a mensagem — o Lumen salva apenas como rascunho para sua revisão.",
     "aria-label": "Corpo do rascunho",
     rows: "4",
   }) as HTMLTextAreaElement;
-  const draftStatus = h("div", { class: "mail-status-line is-empty", role: "status", "aria-live": "polite" });
+  const draftStatus = h("div", {
+    class: "mail-status-line is-empty",
+    role: "status",
+    "aria-live": "polite",
+  });
 
   let replyTo: { id: string; subject: string } | null = null;
   const replyChipText = h("span", { class: "mail-reply-chip-text" });
-  const replyCancelBtn = h("button", { type: "button", class: "mail-filter-clear", text: "Cancelar" });
-  const replyChip = h("div", { class: "mail-reply-chip is-hidden" }, replyChipText, replyCancelBtn);
+  const replyCancelBtn = h("button", {
+    type: "button",
+    class: "mail-filter-clear",
+    text: "Cancelar",
+  });
+  const replyChip = h(
+    "div",
+    { class: "mail-reply-chip is-hidden" },
+    replyChipText,
+    replyCancelBtn,
+  );
   const setReplyContext = (next: { id: string; subject: string } | null) => {
     replyTo = next;
     replyChip.classList.toggle("is-hidden", !next);
@@ -1534,14 +1992,32 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     h(
       "div",
       { class: "mail-draft-meta" },
-      h("label", { class: "mail-field" }, h("span", { class: "mail-field-label", text: "Para" }), draftTo),
-      h("label", { class: "mail-field" }, h("span", { class: "mail-field-label", text: "Assunto" }), draftSubject),
+      h(
+        "label",
+        { class: "mail-field" },
+        h("span", { class: "mail-field-label", text: "Para" }),
+        draftTo,
+      ),
+      h(
+        "label",
+        { class: "mail-field" },
+        h("span", { class: "mail-field-label", text: "Assunto" }),
+        draftSubject,
+      ),
     ),
-    h("label", { class: "mail-field" }, h("span", { class: "mail-field-label", text: "Mensagem" }), draftBody),
+    h(
+      "label",
+      { class: "mail-field" },
+      h("span", { class: "mail-field-label", text: "Mensagem" }),
+      draftBody,
+    ),
     h(
       "div",
       { class: "mail-draft-foot" },
-      h("span", { class: "mail-foot-note", text: "Nenhum envio ocorre pelo Lumen · Ctrl+Enter salva rascunho" }),
+      h("span", {
+        class: "mail-foot-note",
+        text: "Nenhum envio ocorre pelo Lumen · Ctrl+Enter salva rascunho",
+      }),
       h("div", { class: "mail-draft-foot-actions" }, clearDraftBtn, draftBtn),
     ),
     draftStatus,
@@ -1552,7 +2028,9 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     const m = item.message;
     setReplyContext({ id: m.entryId, subject: m.subject });
     draftTo.value = m.address || m.senderName;
-    draftSubject.value = /^re:/i.test(m.subject.trim()) ? m.subject : `Re: ${m.subject}`;
+    draftSubject.value = /^re:/i.test(m.subject.trim())
+      ? m.subject
+      : `Re: ${m.subject}`;
     clearInvalid(draftTo);
     clearInvalid(draftSubject);
     draftCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
@@ -1560,7 +2038,11 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   };
 
   // ── Card secundário do Outlook clássico ────────────────────────────────────
-  const statTile = (val: number, caption: string, dotTone: "neutral" | "warn" | "ok") =>
+  const statTile = (
+    val: number,
+    caption: string,
+    dotTone: "neutral" | "warn" | "ok",
+  ) =>
     h(
       "div",
       { class: "mail-stat-tile" },
@@ -1574,15 +2056,22 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     );
 
   const sortCard = card(
-    h("h2", { class: "mail-section-title", text: "Outlook clássico (triagem)" }),
+    h("h2", {
+      class: "mail-section-title",
+      text: "Outlook clássico (triagem)",
+    }),
     h("div", {
       class: "mail-section-sub",
-      text: t("Coucou sorts your Outlook inboxes: VIPs first, then banned words, then your rules. It never deletes a message."),
+      text: t(
+        "Coucou sorts your Outlook inboxes: VIPs first, then banned words, then your rules. It never deletes a message.",
+      ),
     }),
     divider(),
     row(
       t("Sort new messages automatically"),
-      t("Only messages that arrive from now on, in every Outlook account. The classic Outlook must be open."),
+      t(
+        "Only messages that arrive from now on, in every Outlook account. The classic Outlook must be open.",
+      ),
       toggle(view.settings.autoSort, (on) => {
         save({ ...view.settings, autoSort: on });
         view.settings.autoSort = on;
@@ -1591,9 +2080,21 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   );
   sortCard.classList.add("mail-card");
   if (!view.windows) {
-    sortCard.append(divider(), h("div", { class: "mail-section-sub", text: t("Outlook is only reached on Windows.") }));
+    sortCard.append(
+      divider(),
+      h("div", {
+        class: "mail-section-sub",
+        text: t("Outlook is only reached on Windows."),
+      }),
+    );
   } else if (!view.outlookOpen) {
-    sortCard.append(divider(), h("div", { class: "mail-section-sub", text: t("Outlook is closed: nothing is sorted until it is open.") }));
+    sortCard.append(
+      divider(),
+      h("div", {
+        class: "mail-section-sub",
+        text: t("Outlook is closed: nothing is sorted until it is open."),
+      }),
+    );
   }
   sortCard.append(
     h(
@@ -1607,9 +2108,15 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
 
   // ── Montagem Master-Detail ─────────────────────────────────────────────────
   const primaryCol = h("div", { class: "mail-primary" });
-  const sidebarCol = h("div", { class: onMailCraft ? "mail-sidebar mail-sticky-sidebar" : "mail-sidebar" });
+  const sidebarCol = h("div", {
+    class: onMailCraft ? "mail-sidebar mail-sticky-sidebar" : "mail-sidebar",
+  });
   if (onMailCraft) {
-    primaryCol.append(mailCraftTriageCard(view.classified ?? [], { onReply: startReplyFromTriage }));
+    primaryCol.append(
+      mailCraftTriageCard(view.classified ?? [], {
+        onReply: startReplyFromTriage,
+      }),
+    );
     sidebarCol.append(inboxCard, draftCard);
     window.setTimeout(() => {
       if (page.isConnected !== false) runConnTest(false);
@@ -1640,7 +2147,12 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
           { class: "hub-list-row mail-journal" },
           h("b", { text: e.to.join(", ") }),
           h("span", { class: "grow mail-dim", text: e.subject }),
-          e.attachments.length > 0 ? h("span", { class: "mail-dim", text: `Anexo: ${e.attachments.join(", ")}` }) : h("span"),
+          e.attachments.length > 0
+            ? h("span", {
+                class: "mail-dim",
+                text: `Anexo: ${e.attachments.join(", ")}`,
+              })
+            : h("span"),
           h("span", { class: "mail-ts", text: time(e.date, true) }),
         ),
       );
@@ -1650,7 +2162,11 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
 
   // O diário registra só o que a triagem do Outlook fez; no MailCraft nada é movido automaticamente.
   if (onMailCraft && view.journal.length === 0) return;
-  const journalHead = h("div", { class: "mail-journal-head" }, label(t("Journal")));
+  const journalHead = h(
+    "div",
+    { class: "mail-journal-head" },
+    label(t("Journal")),
+  );
   if (view.journal.length > 0) {
     journalHead.append(
       button(
@@ -1672,7 +2188,13 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "mail-empty-inline" },
-        emptyState(t("Nothing sorted yet. What Coucou does to your messages shows up here, with an Undo."), "idle", pageAccent()),
+        emptyState(
+          t(
+            "Nothing sorted yet. What Coucou does to your messages shows up here, with an Undo.",
+          ),
+          "idle",
+          pageAccent(),
+        ),
       ),
     );
   }
@@ -1680,7 +2202,12 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     if (i > 0) journal.append(divider());
     const undo = e.undone
       ? h("span", { class: "mail-ts", text: t("Undone") })
-      : button(t("Undo"), () => void MailBridge.undo(e.id).then(redraw), "", true);
+      : button(
+          t("Undo"),
+          () => void MailBridge.undo(e.id).then(redraw),
+          "",
+          true,
+        );
     journal.append(
       h(
         "div",
@@ -1688,8 +2215,16 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "grow" },
-          h("div", {}, h("b", { text: nameOf(e.sender) }), h("span", { class: "mail-dim", text: `  ${e.subject}` })),
-          h("div", { class: "mail-dim small", text: `${journalLine(e.action)} · ${reasonLine(e.reason)}` }),
+          h(
+            "div",
+            {},
+            h("b", { text: nameOf(e.sender) }),
+            h("span", { class: "mail-dim", text: `  ${e.subject}` }),
+          ),
+          h("div", {
+            class: "mail-dim small",
+            text: `${journalLine(e.action)} · ${reasonLine(e.reason)}`,
+          }),
         ),
         h("span", { class: "mail-ts", text: time(e.date) }),
         undo,
@@ -1711,7 +2246,9 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "mailRules",
       t("Rules"),
-      t("If a message matches, Coucou does the action. The first rule that matches wins; VIPs and banned words come before."),
+      t(
+        "If a message matches, Coucou does the action. The first rule that matches wins; VIPs and banned words come before.",
+      ),
       [],
       true,
     ),
@@ -1721,7 +2258,11 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
 
   let field: MailField = "sender";
   let kind: Kind = "junk";
-  const value = input(t("newsletter, @shop.com, invoice…"), () => add(), t("newsletter, @shop.com, invoice…"));
+  const value = input(
+    t("newsletter, @shop.com, invoice…"),
+    () => add(),
+    t("newsletter, @shop.com, invoice…"),
+  );
   value.classList.add("mail-rule-value");
   const mailbox = input(t("Mailbox name"), () => add(), t("Mailbox name"));
   mailbox.classList.add("mail-rule-mailbox");
@@ -1736,7 +2277,9 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
       case "read":
         return { kind: "markRead" };
       case "move":
-        return mailbox.value.trim() ? { kind: "move", mailbox: mailbox.value.trim() } : null;
+        return mailbox.value.trim()
+          ? { kind: "move", mailbox: mailbox.value.trim() }
+          : null;
     }
   };
   const add = () => {
@@ -1800,7 +2343,12 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
       value,
       h("b", { class: "mail-if", text: t("Then") }),
       kinds,
-      h("div", { class: "mail-rule-then-tail" }, mailbox, button(t("Add"), add, "primary")),
+      h(
+        "div",
+        { class: "mail-rule-then-tail" },
+        mailbox,
+        button(t("Add"), add, "primary"),
+      ),
     ),
   );
   builderCard.classList.add("mail-rule-builder");
@@ -1812,7 +2360,15 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   const drawRules = () => {
     clear(list);
     if (view.settings.rules.length === 0) {
-      list.append(emptyState(t("No rules yet. Example: if the sender contains “newsletter”, move to Junk."), "idle", "#34D399"));
+      list.append(
+        emptyState(
+          t(
+            "No rules yet. Example: if the sender contains “newsletter”, move to Junk.",
+          ),
+          "idle",
+          "#34D399",
+        ),
+      );
       return;
     }
     const activeCount = view.settings.rules.filter((r) => r.enabled).length;
@@ -1820,29 +2376,52 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "mail-section-head mail-rules-head" },
-        h("h2", { class: "mail-section-title", text: `Regras configuradas (${view.settings.rules.length})` }),
-        h("span", { class: "mail-chips-count", text: `${activeCount} ${activeCount === 1 ? "ativa" : "ativas"}` }),
+        h("h2", {
+          class: "mail-section-title",
+          text: `Regras configuradas (${view.settings.rules.length})`,
+        }),
+        h("span", {
+          class: "mail-chips-count",
+          text: `${activeCount} ${activeCount === 1 ? "ativa" : "ativas"}`,
+        }),
       ),
     );
     view.settings.rules.forEach((r, idx) => {
       if (idx > 0) list.append(divider());
       const cond = r.conditions[0];
       const actionTone =
-        r.action.kind === "junk" ? "warn" : r.action.kind === "important" ? "accent" : "neutral";
+        r.action.kind === "junk"
+          ? "warn"
+          : r.action.kind === "important"
+            ? "accent"
+            : "neutral";
       const rowContent = cond
         ? h(
             "div",
             { class: "mail-rule-summary grow" },
-            h("span", { class: "mail-rule-field-tag", text: fieldTitle(cond.field) }),
+            h("span", {
+              class: "mail-rule-field-tag",
+              text: fieldTitle(cond.field),
+            }),
             h("span", { class: "mail-rule-op", text: t("contains") }),
             h("code", { class: "mail-rule-term", text: cond.value }),
-            h("span", { class: "mail-rule-arrow", text: "→", "aria-hidden": "true" }),
-            h("span", { class: `mail-rule-outcome ${actionTone}`, text: ruleLine(r.action) }),
+            h("span", {
+              class: "mail-rule-arrow",
+              text: "→",
+              "aria-hidden": "true",
+            }),
+            h("span", {
+              class: `mail-rule-outcome ${actionTone}`,
+              text: ruleLine(r.action),
+            }),
           )
         : h("span", { class: "grow", text: r.name });
 
       const delBtn = iconButton("trash", t("Delete"), () => {
-        view.settings = { ...view.settings, rules: view.settings.rules.filter((x) => x.id !== r.id) };
+        view.settings = {
+          ...view.settings,
+          rules: view.settings.rules.filter((x) => x.id !== r.id),
+        };
         save(view.settings);
         drawRules();
       });
@@ -1850,14 +2429,25 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
 
       const rowEl = h(
         "div",
-        { class: r.enabled ? "hub-list-row mail-rule-row" : "hub-list-row mail-rule-row is-paused" },
+        {
+          class: r.enabled
+            ? "hub-list-row mail-rule-row"
+            : "hub-list-row mail-rule-row is-paused",
+        },
         toggle(r.enabled, (on) => {
-          view.settings = { ...view.settings, rules: view.settings.rules.map((x) => (x.id === r.id ? { ...x, enabled: on } : x)) };
+          view.settings = {
+            ...view.settings,
+            rules: view.settings.rules.map((x) =>
+              x.id === r.id ? { ...x, enabled: on } : x,
+            ),
+          };
           save(view.settings);
           drawRules();
         }),
         rowContent,
-        !r.enabled ? h("span", { class: "mail-rule-paused-tag", text: "Pausada" }) : null,
+        !r.enabled
+          ? h("span", { class: "mail-rule-paused-tag", text: "Pausada" })
+          : null,
         delBtn,
       );
       list.append(rowEl);
@@ -1866,7 +2456,14 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   drawRules();
 
   const mainCol = h("div", { class: "mail-triage-main" }, builderCard, list);
-  page.append(h("div", { class: "mail-triage-workbench" }, mainCol, triageAside(ctx, "mailRules", view)));
+  page.append(
+    h(
+      "div",
+      { class: "mail-triage-workbench" },
+      mainCol,
+      triageAside(ctx, "mailRules", view),
+    ),
+  );
 }
 
 // ── Palavras proibidas e VIPs ────────────────────────────────────────────────
@@ -1887,7 +2484,11 @@ function chipsPage(
   if (hint) page.append(hint);
   const countEl = h("span", { class: "mail-chips-count" });
   const chips = h("div", { class: "hub-chips mail-token-list" });
-  const feedback = h("div", { class: "mail-status-line is-empty", role: "status", "aria-live": "polite" });
+  const feedback = h("div", {
+    class: "mail-status-line is-empty",
+    role: "status",
+    "aria-live": "polite",
+  });
   const field = input(placeholder, () => add(), placeholder);
   field.classList.add("mail-chips-input");
   field.addEventListener("input", () => {
@@ -1934,16 +2535,24 @@ function chipsPage(
       });
       remove.append(icon("x"));
       remove.addEventListener("click", () => {
-        view.settings = { ...view.settings, [key]: view.settings[key].filter((x) => x !== w) };
+        view.settings = {
+          ...view.settings,
+          [key]: view.settings[key].filter((x) => x !== w),
+        };
         save(view.settings);
         draw();
       });
-      const textCls = w.includes("@") ? "mail-token-text mono" : "mail-token-text";
+      const textCls = w.includes("@")
+        ? "mail-token-text mono"
+        : "mail-token-text";
       chips.append(
         h(
           "span",
           { class: "hub-chip mail-token-chip" },
-          h("span", { class: `mail-token-dot ${dotTone}`, "aria-hidden": "true" }),
+          h("span", {
+            class: `mail-token-dot ${dotTone}`,
+            "aria-hidden": "true",
+          }),
           h("span", { class: textCls, text: w }),
           remove,
         ),
@@ -1974,7 +2583,12 @@ function chipsPage(
   tipsCard.classList.add("mail-aside-card");
 
   const mainCol = h("div", { class: "mail-triage-main" }, chipsCard);
-  const sideCol = h("div", { class: "mail-triage-side" }, triageAside(ctx, id, view), tipsCard);
+  const sideCol = h(
+    "div",
+    { class: "mail-triage-side" },
+    triageAside(ctx, id, view),
+    tipsCard,
+  );
   page.append(h("div", { class: "mail-triage-workbench" }, mainCol, sideCol));
   draw();
 }
@@ -1986,7 +2600,9 @@ export async function mailBannedPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "mailBanned",
       t("Banned words"),
-      t("A message whose sender, subject or text holds one of these words or addresses goes straight to Junk. Whole words only: “sale” does not catch “Salesforce”."),
+      t(
+        "A message whose sender, subject or text holds one of these words or addresses goes straight to Junk. Whole words only: “sale” does not catch “Salesforce”.",
+      ),
       [],
       true,
     ),
@@ -1998,7 +2614,9 @@ export async function mailBannedPage(page: HTMLElement, ctx: HubContext) {
     "mailBanned",
     "banned",
     t("A word, a phrase or an address"),
-    t("No banned words. Add a word, or click “Always ignore this sender” on a message in the island."),
+    t(
+      "No banned words. Add a word, or click “Always ignore this sender” on a message in the island.",
+    ),
     LUMEN_WINDOWS ? "#FF5A4E" : "#FF453A",
     "Como o bloqueio combina termos",
     [
@@ -2015,7 +2633,9 @@ export async function mailVIPPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "mailVIP",
       t("VIP"),
-      t("Messages from these addresses or domains are always flagged important, and no rule ever moves them."),
+      t(
+        "Messages from these addresses or domains are always flagged important, and no rule ever moves them.",
+      ),
       [],
       true,
     ),

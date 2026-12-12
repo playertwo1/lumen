@@ -50,21 +50,26 @@ export const USC = {
 
 // ── Easing ──────────────────────────────────────────────────────────────────
 
-export const eOut = (t: number) => 1 - Math.pow(1 - t, 3);
+export const eOut = (t: number) => 1 - (1 - t) ** 3;
 export const eIn = (t: number) => t * t * t;
-export const eInOut = (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+export const eInOut = (t: number) =>
+  t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
 export const eBack = (t: number) => {
   const c1 = 1.70158;
   const c3 = c1 + 1;
-  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+  return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2;
 };
 
-export const seg = (t: number, a: number, b: number) => Math.max(0, Math.min(1, (t - a) / (b - a)));
+export const seg = (t: number, a: number, b: number) =>
+  Math.max(0, Math.min(1, (t - a) / (b - a)));
 export const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
 
 /** Squeeze keyframes for the suckEnd → chew1 phase. */
 function squeezeY(t: number): number {
-  const t0 = USC.T_SUCK_END, t1 = t0 + 0.07, t2 = t0 + 0.2, t3 = USC.T_CHEW1;
+  const t0 = USC.T_SUCK_END,
+    t1 = t0 + 0.07,
+    t2 = t0 + 0.2,
+    t3 = USC.T_CHEW1;
   if (t <= t0) return 1.06;
   if (t <= t1) return lerp(1.06, 0.82, eOut(seg(t, t0, t1)));
   if (t <= t2) return lerp(0.82, 1.1, eOut(seg(t, t1, t2)));
@@ -73,7 +78,10 @@ function squeezeY(t: number): number {
 }
 
 function squeezeX(t: number): number {
-  const t0 = USC.T_SUCK_END, t1 = t0 + 0.07, t2 = t0 + 0.2, t3 = USC.T_CHEW1;
+  const t0 = USC.T_SUCK_END,
+    t1 = t0 + 0.07,
+    t2 = t0 + 0.2,
+    t3 = USC.T_CHEW1;
   if (t <= t0) return 0.97;
   if (t <= t1) return lerp(0.97, 1.14, eOut(seg(t, t0, t1)));
   if (t <= t2) return lerp(1.14, 0.95, eOut(seg(t, t1, t2)));
@@ -91,7 +99,11 @@ export function uploadProgressCurve(u: number): number {
   return 0.92 + 0.08 * eIn((u - 0.85) / 0.15);
 }
 
-export function progressAt(t: number, progStart: number, progEnd: number): number {
+export function progressAt(
+  t: number,
+  progStart: number,
+  progEnd: number,
+): number {
   return t < progStart ? 0 : uploadProgressCurve(seg(t, progStart, progEnd));
 }
 
@@ -101,10 +113,12 @@ export function progressAt(t: number, progStart: number, progEnd: number): numbe
 class USSpring {
   vel = 0;
   v: number;
-  constructor(v: number) { this.v = v; }
+  constructor(v: number) {
+    this.v = v;
+  }
 
   step(target: number, response: number, damping: number, dt: number) {
-    const k = Math.pow((2 * Math.PI) / response, 2);
+    const k = ((2 * Math.PI) / response) ** 2;
     const c = 2 * damping * Math.sqrt(k);
     const a = k * (target - this.v) - c * this.vel;
     this.vel += a * dt;
@@ -294,7 +308,8 @@ class UploadSequence {
   private tRef(): number {
     if (!this.isActive) return 0;
     const now = this.now();
-    if (this.dropWall != null) return USC.T_DROP + Math.max(0, now - this.dropWall);
+    if (this.dropWall != null)
+      return USC.T_DROP + Math.max(0, now - this.dropWall);
     // No cap: the springs keep stepping as long as the user hovers. computeFrame
     // clamps every phase-sensitive output back to the pre-drop state.
     return USC.ENTRY_T_REF + Math.max(0, now - this.entryWall);
@@ -336,13 +351,19 @@ class UploadSequence {
 
     // Horizontal follow and lock, only while dragging inside the zone.
     if (isDragging && this.entered >= 0) {
-      const dist = Math.hypot(this.cursorX - this.bx.v, this.cursorY + 14 - this.by.v);
+      const dist = Math.hypot(
+        this.cursorX - this.bx.v,
+        this.cursorY + 14 - this.by.v,
+      );
       if (!this.locked && dist < USC.LOCK_IN && this.speed < 180) {
         this.locked = true;
         this.lockAt = this.t;
       }
       if (this.locked && dist > USC.LOCK_OUT) this.locked = false;
-      const tx = Math.max(USC.FOLLOW_MIN, Math.min(USC.FOLLOW_MAX, this.cursorX));
+      const tx = Math.max(
+        USC.FOLLOW_MIN,
+        Math.min(USC.FOLLOW_MAX, this.cursorX),
+      );
       const response = this.locked ? 0.18 : 0.35;
       const damping = this.locked ? 0.75 : 0.7;
       this.bx.step(tx, response, damping, dt);
@@ -350,16 +371,22 @@ class UploadSequence {
     }
 
     // Tilt follows how fast Mochi is sliding.
-    const tiltTarget = isDragging ? Math.max(-0.18, Math.min(0.18, this.bx.vel * 0.0015)) : 0;
-    this.tilt = lerp(this.tilt, tiltTarget, 1 - Math.pow(0.0005, dt));
+    const tiltTarget = isDragging
+      ? Math.max(-0.18, Math.min(0.18, this.bx.vel * 0.0015))
+      : 0;
+    this.tilt = lerp(this.tilt, tiltTarget, 1 - 0.0005 ** dt);
 
     // Mouth. The post-drop close only runs once the drop has actually happened.
     const t = this.t;
     if (!isDragging && t >= USC.T_SUCK_END) {
-      this.mouth.v = Math.max(0, lerp(USC.MOUTH_MAX, 0, eIn(seg(t, USC.T_SUCK_END, USC.T_CLOSE_END))));
+      this.mouth.v = Math.max(
+        0,
+        lerp(USC.MOUTH_MAX, 0, eIn(seg(t, USC.T_SUCK_END, USC.T_CLOSE_END))),
+      );
     } else {
       let mt = 0;
-      if (this.entered >= 0) mt = this.locked || !isDragging ? USC.MOUTH_OPEN : USC.MOUTH_AJAR;
+      if (this.entered >= 0)
+        mt = this.locked || !isDragging ? USC.MOUTH_OPEN : USC.MOUTH_AJAR;
       if (!isDragging && t < USC.T_SUCK_END) mt = USC.MOUTH_MAX;
       this.mouth.step(mt, 0.25, 0.6, dt);
       if (this.mouth.v < 0) this.mouth.v = 0;
@@ -389,7 +416,8 @@ class UploadSequence {
     // Morph: 0→1 on entry, 1→0 shrinking to a ball, 0→1 growing back at choose.
     let morph: number;
     if (pt < USC.T_CHEW_END) morph = eBack(seg(pt, entered, entered + 0.38));
-    else if (pt < growStart) morph = 1 - eOut(seg(pt, USC.T_CHEW_END, USC.T_SHRINK_END));
+    else if (pt < growStart)
+      morph = 1 - eOut(seg(pt, USC.T_CHEW_END, USC.T_SHRINK_END));
     else morph = eBack(seg(pt, growStart, growEnd));
     f.morph = Math.max(0, Math.min(morph, 1.08));
 
@@ -453,7 +481,8 @@ class UploadSequence {
     if (pt >= USC.T_PROG_START && pt < progEnd) {
       const v =
         (progressAt(pt + 0.01, USC.T_PROG_START, progEnd) -
-          progressAt(pt, USC.T_PROG_START, progEnd)) / 0.01;
+          progressAt(pt, USC.T_PROG_START, progEnd)) /
+        0.01;
       const st = Math.max(0, Math.min(1, v * 0.18));
       sx = 1 + 0.25 * st;
       sy = 1 - 0.15 * st;
@@ -478,7 +507,8 @@ class UploadSequence {
     if (pt >= progEnd && pt < growEnd + 0.3) eye = "content";
     f.eye = eye;
 
-    const lkx = pt < USC.T_SUCK_END ? this.cursorX - x : pt < USC.T_PROG_START ? 0 : 40;
+    const lkx =
+      pt < USC.T_SUCK_END ? this.cursorX - x : pt < USC.T_PROG_START ? 0 : 40;
     const lky = pt < USC.T_SUCK_END ? this.cursorY + 10 - y : 0;
     f.lookX = Math.max(-1, Math.min(1, lkx / 200));
     f.lookY = Math.max(-1, Math.min(1, lky / 150));
@@ -491,18 +521,24 @@ class UploadSequence {
     f.zoneAlpha = 1 - seg(pt, USC.T_CHEW_END, USC.T_CHEW_END + 0.2);
     f.textAlpha = f.zoneAlpha * (x > USC.TEXT_X - 40 && isDragging ? 0.25 : 1);
     f.barReveal =
-      eOut(seg(pt, USC.T_BAR_IN, USC.T_BAR_IN + 0.25)) * (1 - seg(pt, growStart, growStart + 0.2));
+      eOut(seg(pt, USC.T_BAR_IN, USC.T_BAR_IN + 0.25)) *
+      (1 - seg(pt, growStart, growStart + 0.2));
     f.barAlpha =
-      seg(pt, USC.T_BAR_IN + 0.05, USC.T_BAR_IN + 0.25) * (1 - seg(pt, growStart, growStart + 0.2));
+      seg(pt, USC.T_BAR_IN + 0.05, USC.T_BAR_IN + 0.25) *
+      (1 - seg(pt, growStart, growStart + 0.2));
     f.progress = progressAt(pt, USC.T_PROG_START, progEnd);
-    f.flash = pt >= progEnd ? Math.sin(Math.PI * seg(pt, progEnd, progEnd + 0.3)) : 0;
+    f.flash =
+      pt >= progEnd ? Math.sin(Math.PI * seg(pt, progEnd, progEnd + 0.3)) : 0;
     f.check = pt >= progEnd ? eBack(seg(pt, progEnd, progEnd + 0.25)) : 0;
 
     const hoverGreen = f.zoneOver ? 0.22 : 0;
     let uploadGreen = 0;
     if (pt >= USC.T_PROG_START) {
       const baseGreen = f.progress * 0.5;
-      const flashExtra = pt >= progEnd ? 0.2 * Math.sin(Math.PI * seg(pt, progEnd, progEnd + 0.4)) : 0;
+      const flashExtra =
+        pt >= progEnd
+          ? 0.2 * Math.sin(Math.PI * seg(pt, progEnd, progEnd + 0.4))
+          : 0;
       const fadeOut = 1 - seg(pt, growEnd, growEnd + 0.6);
       uploadGreen = (baseGreen + flashExtra) * fadeOut;
     }

@@ -14,14 +14,26 @@ const LAST_CLOSE_KEY = "lumen.falas.fecharDia.ultimoDia";
 // Quinta-feira, 10 de dezembro de 2026, às 18h30 (o horário padrão do fechar o dia).
 const SIX_THIRTY = new Date(2026, 11, 10, 18, 30);
 const tarefa = (id, extra = {}) => ({
-  id, text: `Tarefa ${id}`, done: false, due_date: "2026-12-10", due_time: "15:00", priority: "normal", alert_minutes: 20,
-  created_at: "2026-12-01T00:00:00Z", recurrence: null, ...extra,
+  id,
+  text: `Tarefa ${id}`,
+  done: false,
+  due_date: "2026-12-10",
+  due_time: "15:00",
+  priority: "normal",
+  alert_minutes: 20,
+  created_at: "2026-12-01T00:00:00Z",
+  recurrence: null,
+  ...extra,
 });
 
 const store = new Map();
 Object.defineProperty(globalThis, "localStorage", {
   configurable: true,
-  value: { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, String(v)), removeItem: (k) => store.delete(k) },
+  value: {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  },
 });
 
 const original = internals.invoke;
@@ -63,10 +75,21 @@ afterEach(() => {
 });
 
 test("o resultado de adiar conta as recorrentes que ficaram em hoje", async () => {
-  items = [tarefa("1"), tarefa("2", { recurrence: { kind: "daily" } }), tarefa("3", { recurrence: { kind: "daily" } })];
+  items = [
+    tarefa("1"),
+    tarefa("2", { recurrence: { kind: "daily" } }),
+    tarefa("3", { recurrence: { kind: "daily" } }),
+  ];
   await Falas.adiarTudo(host, SIX_THIRTY);
-  assert.deepEqual(Falas.current.lines, ["1 tarefa foi para amanhã.", "2 recorrentes ficaram em hoje."]);
-  assert.deepEqual(sent("tasks_update").map((a) => a.input.id), ["1"], "as recorrentes não são mexidas");
+  assert.deepEqual(Falas.current.lines, [
+    "1 tarefa foi para amanhã.",
+    "2 recorrentes ficaram em hoje.",
+  ]);
+  assert.deepEqual(
+    sent("tasks_update").map((a) => a.input.id),
+    ["1"],
+    "as recorrentes não são mexidas",
+  );
 });
 
 test("sem tarefa aberta na primeira conferência o dia não é marcado: uma tarefa criada depois ainda fecha o dia", async () => {
@@ -87,6 +110,8 @@ test("sem conseguir ler as tarefas, adiar tudo diz isso, em vez de '0 tarefas fo
   lido = false;
   await Falas.adiarTudo(host, SIX_THIRTY);
   assert.equal(Falas.current.title, "Não deu para adiar");
-  assert.deepEqual(Falas.current.lines, ["Não deu para ler as tarefas agora; nada foi adiado."]);
+  assert.deepEqual(Falas.current.lines, [
+    "Não deu para ler as tarefas agora; nada foi adiado.",
+  ]);
   assert.deepEqual(sent("tasks_update"), []);
 });

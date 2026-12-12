@@ -28,12 +28,16 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use self::ci::{CiInfo, CiState};
-use self::estado::{Hist, Kind, Pend, Res, State, Vigia, What, MAX_INTERVAL_MIN, MAX_VIGIAS, MIN_INTERVAL_MIN};
-use self::motor::{Env, Evento, Fontes, Out, Reading, EVENTS_EVERY_MS, EVENTS_WINDOW_MS, MAX_SLEEP_MS};
+use self::estado::{
+    Hist, Kind, Pend, Res, State, Vigia, What, MAX_INTERVAL_MIN, MAX_VIGIAS, MIN_INTERVAL_MIN,
+};
+use self::motor::{
+    Env, Evento, Fontes, Out, Reading, EVENTS_EVERY_MS, EVENTS_WINDOW_MS, MAX_SLEEP_MS,
+};
 use self::resumo::{AlertLine, ChatCtx, Context, Counts};
+use crate::agenda::plano::day_after;
 use crate::proativo::dose::{Clock, Doser, SystemClock};
 use crate::proativo::estado::hash_id;
-use crate::agenda::plano::day_after;
 use crate::tasks::model::{bucket_for, TodoBucket, TODO_TIME_ZONE};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::resposta::{self, Effective};
@@ -54,7 +58,15 @@ struct Runtime {
 }
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
-    Mutex::new(Runtime { state: estado::load_from(&estado::dir()), doser: Doser::default(), events: Vec::new(), events_ms: 0, ci: HashMap::new(), builds_ok: 0, builds_failed: 0 })
+    Mutex::new(Runtime {
+        state: estado::load_from(&estado::dir()),
+        doser: Doser::default(),
+        events: Vec::new(),
+        events_ms: 0,
+        ci: HashMap::new(),
+        builds_ok: 0,
+        builds_failed: 0,
+    })
 });
 
 /// Ordem dos travamentos: primeiro a cópia cifrada (`pessoal::with_store`), depois o estado do
@@ -96,7 +108,10 @@ struct Gathered {
 
 impl Fontes for Gathered {
     fn reading(&self, vigia: &Vigia) -> Reading {
-        self.readings.get(&vigia.id).cloned().unwrap_or(Reading::Failed)
+        self.readings
+            .get(&vigia.id)
+            .cloned()
+            .unwrap_or(Reading::Failed)
     }
     fn events(&self) -> Vec<Evento> {
         self.events.clone()
@@ -105,7 +120,10 @@ impl Fontes for Gathered {
 
 fn read_message(target: &str) -> Reading {
     crate::whatsapp::pessoal::with_store(|store| {
-        let chat = store.chat_ids().into_iter().find(|c| kanban::card_id(c) == target)?;
+        let chat = store
+            .chat_ids()
+            .into_iter()
+            .find(|c| kanban::card_id(c) == target)?;
         let keys = match store.chat(&chat)?.messages.last() {
             Some(last) if !last.from_me => vec![hash_id("m", &last.id)],
             _ => Vec::new(),
@@ -122,37 +140,76 @@ fn read_mail(target: &str) -> Reading {
 
 fn today_tasks(app: &AppHandle, now: i64) -> Option<Vec<crate::tasks::model::TodoItem>> {
     let mgr = crate::tasks::get(app)?;
-    Some(mgr.open_items().into_iter().filter(|i| !i.done && !i.is_tombstoned() && bucket_for(i, now) == TodoBucket::Today).collect())
+    Some(
+        mgr.open_items()
+            .into_iter()
+            .filter(|i| !i.done && !i.is_tombstoned() && bucket_for(i, now) == TodoBucket::Today)
+            .collect(),
+    )
 }
 
 fn read_tasks(app: &AppHandle, now: i64) -> Reading {
     let day = crate::proativo::motor::day_string(now, ZONE);
-    today_tasks(app, now).map_or(Reading::Failed, |items| Reading::Keys(items.iter().map(|i| format!("{day}:{}", hash_id("t", &i.id))).collect()))
+    today_tasks(app, now).map_or(Reading::Failed, |items| {
+        Reading::Keys(
+            items
+                .iter()
+                .map(|i| format!("{day}:{}", hash_id("t", &i.id)))
+                .collect(),
+        )
+    })
 }
 
 /// O saldo (%) das assinaturas do Claude e do ChatGPT; `None` onde o dado não está atual.
 async fn quota_pcts(app: &AppHandle) -> Option<(Option<f64>, Option<f64>)> {
     let app = app.clone();
-    let snap = tauri::async_runtime::spawn_blocking(move || crate::uso_agentes::live_tokens(&app)).await.ok().flatten()?;
+    let snap = tauri::async_runtime::spawn_blocking(move || crate::uso_agentes::live_tokens(&app))
+        .await
+        .ok()
+        .flatten()?;
     Some((
-        resposta::remaining_pct(snap.claude_session_pct, snap.claude_week_pct, snap.claude_stale),
-        resposta::remaining_pct(snap.codex_session_pct, snap.codex_week_pct, snap.codex_stale),
+        resposta::remaining_pct(
+            snap.claude_session_pct,
+            snap.claude_week_pct,
+            snap.claude_stale,
+        ),
+        resposta::remaining_pct(
+            snap.codex_session_pct,
+            snap.codex_week_pct,
+            snap.codex_stale,
+        ),
     ))
 }
 
 async fn read_quota(app: &AppHandle) -> Reading {
-    let Some((claude, chatgpt)) = quota_pcts(app).await else { return Reading::Failed };
-    Reading::Quota([claude, chatgpt].into_iter().flatten().fold(None::<f64>, |m, v| Some(m.map_or(v, |x| x.min(v)))))
+    let Some((claude, chatgpt)) = quota_pcts(app).await else {
+        return Reading::Failed;
+    };
+    Reading::Quota(
+        [claude, chatgpt]
+            .into_iter()
+            .flatten()
+            .fold(None::<f64>, |m, v| Some(m.map_or(v, |x| x.min(v)))),
+    )
 }
 
 fn evento_of(e: &crate::agenda::fontes::AgendaEvent) -> Evento {
-    Evento { key: hash_id("ev", &e.id), start_ms: e.start_ms, title: e.title.clone() }
+    Evento {
+        key: hash_id("ev", &e.id),
+        start_ms: e.start_ms,
+        title: e.title.clone(),
+    }
 }
 
 /// A agenda das próximas 2 h, relida no máximo a cada 5 min; entre uma leitura e outra vale a última.
 async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
     if now - runtime().events_ms >= EVENTS_EVERY_MS {
-        let list: Vec<Evento> = crate::agenda::upcoming_events(app, now, now + EVENTS_WINDOW_MS).await.iter().filter(|e| !e.all_day).map(evento_of).collect();
+        let list: Vec<Evento> = crate::agenda::upcoming_events(app, now, now + EVENTS_WINDOW_MS)
+            .await
+            .iter()
+            .filter(|e| !e.all_day)
+            .map(evento_of)
+            .collect();
         let mut rt = runtime();
         rt.events = list;
         rt.events_ms = now;
@@ -196,13 +253,29 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     let gathered = gather(app, &plan, now).await;
     // J12.5: os CIs que o vigia leu seguem para o conserta CI, que só age na main falhando de um
     // repositório que o dono ligou, uma vez por execução. Sem nenhum ligado, não faz nada.
-    let lidos: Vec<(String, CiInfo)> = plan.read.iter().filter(|v| matches!(v.kind, Kind::Ci)).filter_map(|v| gathered.ci.get(&v.id).map(|i| (v.target.clone(), i.clone()))).collect();
+    let lidos: Vec<(String, CiInfo)> = plan
+        .read
+        .iter()
+        .filter(|v| matches!(v.kind, Kind::Ci))
+        .filter_map(|v| {
+            gathered
+                .ci
+                .get(&v.id)
+                .map(|i| (v.target.clone(), i.clone()))
+        })
+        .collect();
     crate::ajudantes::ao_ler_ci(app, lidos);
     let quiet = crate::proativo::quiet();
     let out = {
         let mut rt = runtime();
-        let Runtime { state, doser, ci, .. } = &mut *rt;
-        let env = Env { now_ms: now, zone: ZONE, quiet };
+        let Runtime {
+            state, doser, ci, ..
+        } = &mut *rt;
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quiet,
+        };
         let out = motor::tick(state, doser, &env, &gathered);
         ci.extend(gathered.ci.clone());
         if out.changed {
@@ -215,7 +288,8 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     crate::ajudantes::tick(app);
     let rt = runtime();
     let after = SystemClock.now_ms();
-    let wake = motor::next_wake_ms(&rt.state, after, ZONE).map(|w| (w - after).clamp(1_000, MAX_SLEEP_MS) as u64);
+    let wake = motor::next_wake_ms(&rt.state, after, ZONE)
+        .map(|w| (w - after).clamp(1_000, MAX_SLEEP_MS) as u64);
     wake.or_else(|| crate::ajudantes::algum_ligado().then_some(MAX_SLEEP_MS as u64))
 }
 
@@ -244,12 +318,25 @@ pub fn opcoes() -> Vec<Opcao> {
         .state
         .vigias
         .iter()
-        .map(|v| Opcao { id: v.id.clone(), kind: v.kind, target: if matches!(v.kind, Kind::Ci | Kind::Mail) { v.target.clone() } else { String::new() } })
+        .map(|v| Opcao {
+            id: v.id.clone(),
+            kind: v.kind,
+            target: if matches!(v.kind, Kind::Ci | Kind::Mail) {
+                v.target.clone()
+            } else {
+                String::new()
+            },
+        })
         .collect()
 }
 
 /// O texto genérico do toast (nunca nome nem texto de conversa).
-pub fn toast_text(summary: bool, alerts: usize, disabled: usize, before: usize) -> (String, String) {
+pub fn toast_text(
+    summary: bool,
+    alerts: usize,
+    disabled: usize,
+    before: usize,
+) -> (String, String) {
     use crate::i18n::{t, tf};
     let mut parts: Vec<String> = Vec::new();
     if before > 0 {
@@ -259,7 +346,10 @@ pub fn toast_text(summary: bool, alerts: usize, disabled: usize, before: usize) 
         parts.push(t("Your daily summary is ready."));
     }
     if alerts > 0 {
-        parts.push(tf("{n} watcher alerts. Open Summary and watchers.", &[("n", &alerts.to_string())]));
+        parts.push(tf(
+            "{n} watcher alerts. Open Summary and watchers.",
+            &[("n", &alerts.to_string())],
+        ));
     }
     if disabled > 0 {
         parts.push(t("A watcher was turned off after 10 failures in a row."));
@@ -282,7 +372,11 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
                     Kind::Quota => AlertLine::Quota,
                     Kind::Ci => {
                         let info = rt.ci.get(&v.id);
-                        AlertLine::Ci { repo: v.target.clone(), sha: info.map(|i| i.sha.clone()).unwrap_or_default(), workflow: info.map(|i| i.workflow.clone()).unwrap_or_default() }
+                        AlertLine::Ci {
+                            repo: v.target.clone(),
+                            sha: info.map(|i| i.sha.clone()).unwrap_or_default(),
+                            workflow: info.map(|i| i.workflow.clone()).unwrap_or_default(),
+                        }
                     }
                 })
             }
@@ -303,10 +397,26 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         return;
     }
     let summary = out.released.iter().any(|p| p.what == What::Summary);
-    let alerts = out.released.iter().filter(|p| p.what == What::Alert).count();
-    let disabled = out.released.iter().filter(|p| p.what == What::Disabled).count();
-    let befores: Vec<&Pend> = out.released.iter().filter(|p| p.what == What::Before).collect();
-    crate::log::line(format!("vigia: entregue resumo={} alertas={alerts} desligados={disabled} antes={}", u8::from(summary), befores.len()));
+    let alerts = out
+        .released
+        .iter()
+        .filter(|p| p.what == What::Alert)
+        .count();
+    let disabled = out
+        .released
+        .iter()
+        .filter(|p| p.what == What::Disabled)
+        .count();
+    let befores: Vec<&Pend> = out
+        .released
+        .iter()
+        .filter(|p| p.what == What::Before)
+        .collect();
+    crate::log::line(format!(
+        "vigia: entregue resumo={} alertas={alerts} desligados={disabled} antes={}",
+        u8::from(summary),
+        befores.len()
+    ));
 
     if summary {
         let counts = summary_counts(app, now).await;
@@ -319,12 +429,35 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     for p in befores.iter().copied() {
         crate::chat_proprio::notify_text(&resumo::before_text(&before_context(app, p, now)));
     }
-    announce(app, out.released.len(), summary, alerts, disabled, befores.len());
+    announce(
+        app,
+        out.released.len(),
+        summary,
+        alerts,
+        disabled,
+        befores.len(),
+    );
 }
 
 /// A ilha e o toast: só contagens e frases fixas.
-fn announce(app: &AppHandle, total: usize, summary: bool, alerts: usize, disabled: usize, before: usize) {
-    let _ = app.emit_to("island", "proativo-aviso", IslandNotice { waiting: 0, others: total });
+#[cfg_attr(not(windows), allow(unused_variables))]
+fn announce(
+    app: &AppHandle,
+    total: usize,
+    summary: bool,
+    alerts: usize,
+    disabled: usize,
+    before: usize,
+) {
+    let _ = app.emit_to(
+        "island",
+        "proativo-aviso",
+        IslandNotice {
+            waiting: 0,
+            others: total,
+        },
+    );
+    #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         let (title, body) = toast_text(summary, alerts, disabled, before);
         crate::permission_notifications::show_aviso(&toasts, title, body);
@@ -335,23 +468,42 @@ fn announce(app: &AppHandle, total: usize, summary: bool, alerts: usize, disable
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
     let waiting = crate::whatsapp::pessoal::with_store(|store| {
-        store.chat_ids().iter().filter(|c| kanban::column_of(store, c) == Some(Column::NeedsYou) && resposta::effective(store, c) == Effective::Needs).count()
+        store
+            .chat_ids()
+            .iter()
+            .filter(|c| {
+                kanban::column_of(store, c) == Some(Column::NeedsYou)
+                    && resposta::effective(store, c) == Effective::Needs
+            })
+            .count()
     });
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
     let events_today = {
-        let events = crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000).await;
+        let events =
+            crate::agenda::upcoming_events(app, day_start, day_start + 24 * 3_600_000).await;
         Some(events.len())
     };
     let orbit_open = crate::orbit::open_count().await;
     let (claude_pct, codex_pct) = quota_pcts(app).await.unwrap_or((None, None));
     let mut rt = runtime();
-    let ci_vigias: Vec<&Vigia> = rt.state.vigias.iter().filter(|v| v.enabled && v.kind == Kind::Ci).collect();
+    let ci_vigias: Vec<&Vigia> = rt
+        .state
+        .vigias
+        .iter()
+        .filter(|v| v.enabled && v.kind == Kind::Ci)
+        .collect();
     let state_of = |v: &Vigia| rt.ci.get(&v.id).map_or(CiState::Unknown, |i| i.state);
     let ci_total = ci_vigias.len();
-    let ci_failed = ci_vigias.iter().filter(|v| state_of(v) == CiState::Failed).count();
-    let ci_unknown = ci_vigias.iter().filter(|v| state_of(v) == CiState::Unknown).count();
+    let ci_failed = ci_vigias
+        .iter()
+        .filter(|v| state_of(v) == CiState::Failed)
+        .count();
+    let ci_unknown = ci_vigias
+        .iter()
+        .filter(|v| state_of(v) == CiState::Unknown)
+        .count();
     let counts = Counts {
         waiting,
         tasks_today,
@@ -375,24 +527,47 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
 // ── Antes do compromisso (J9.4) ───────────────────────────────────────────────
 
 fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
-    let title = runtime().events.iter().find(|e| e.key == p.who).map(|e| e.title.clone()).unwrap_or_else(|| "compromisso".to_string());
+    let title = runtime()
+        .events
+        .iter()
+        .find(|e| e.key == p.who)
+        .map(|e| e.title.clone())
+        .unwrap_or_else(|| "compromisso".to_string());
     let minutes = ((p.start_ms - now + 59_999) / 60_000).max(1);
     let (chats, chat_ids, words) = crate::whatsapp::pessoal::with_store(|store| {
         let mut chats: Vec<ChatCtx> = Vec::new();
         let mut ids: Vec<String> = Vec::new();
         let mut words: Vec<String> = Vec::new();
         for chat in store.chat_ids() {
-            let Some(copy) = store.chat(&chat) else { continue };
-            let name = if copy.name.trim().is_empty() { crate::whatsapp::model::display_number(&chat) } else { copy.name.clone() };
+            let Some(copy) = store.chat(&chat) else {
+                continue;
+            };
+            let name = if copy.name.trim().is_empty() {
+                crate::whatsapp::model::display_number(&chat)
+            } else {
+                copy.name.clone()
+            };
             let shared = resumo::shared_words(&title, &name);
             if shared.is_empty() {
                 continue;
             }
             words.extend(shared);
             ids.push(kanban::card_id(&chat));
-            let last = copy.messages.iter().rev().take(3).rev().map(|m| (m.from_me, m.text.clone())).collect();
-            let waiting = kanban::column_of(store, &chat) == Some(Column::NeedsYou) && resposta::effective(store, &chat) == Effective::Needs;
-            chats.push(ChatCtx { name, last, waiting });
+            let last = copy
+                .messages
+                .iter()
+                .rev()
+                .take(3)
+                .rev()
+                .map(|m| (m.from_me, m.text.clone()))
+                .collect();
+            let waiting = kanban::column_of(store, &chat) == Some(Column::NeedsYou)
+                && resposta::effective(store, &chat) == Effective::Needs;
+            chats.push(ChatCtx {
+                name,
+                last,
+                waiting,
+            });
         }
         (chats, ids, words)
     })
@@ -412,7 +587,13 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         })
         .unwrap_or_default();
     let promises = crate::proativo::open_promises_of(&chat_ids);
-    Context { title, minutes, chats, tasks, promises }
+    Context {
+        title,
+        minutes,
+        chats,
+        tasks,
+        promises,
+    }
 }
 
 // ── A visão do Hub ────────────────────────────────────────────────────────────
@@ -487,11 +668,20 @@ pub struct View {
 }
 
 fn hist_view(h: &Hist) -> HistView {
-    HistView { at_ms: h.at_ms, result: h.result }
+    HistView {
+        at_ms: h.at_ms,
+        result: h.result,
+    }
 }
 
 /// A visão toda. Pura: o estado, o último CI de cada vigia e os nomes das conversas (só para a tela).
-pub fn build_view(state: &State, ci: &HashMap<String, CiInfo>, names: &HashMap<String, String>, own_chat: bool, running: bool) -> View {
+pub fn build_view(
+    state: &State,
+    ci: &HashMap<String, CiInfo>,
+    names: &HashMap<String, String>,
+    own_chat: bool,
+    running: bool,
+) -> View {
     let vigias = state
         .vigias
         .iter()
@@ -507,11 +697,31 @@ pub fn build_view(state: &State, ci: &HashMap<String, CiInfo>, names: &HashMap<S
             off_by_failures: v.off_by_failures,
             failures: v.failures,
             next_ms: if v.enabled { v.next_ms } else { 0 },
-            ci: ci.get(&v.id).filter(|_| v.kind == Kind::Ci).map(|i| CiView { state: i.state.slug(), sha: i.sha.clone(), workflow: i.workflow.clone() }),
-            history: state.history.iter().filter(|h| h.id == v.id).rev().take(HISTORY_SHOWN).map(hist_view).collect(),
+            ci: ci
+                .get(&v.id)
+                .filter(|_| v.kind == Kind::Ci)
+                .map(|i| CiView {
+                    state: i.state.slug(),
+                    sha: i.sha.clone(),
+                    workflow: i.workflow.clone(),
+                }),
+            history: state
+                .history
+                .iter()
+                .filter(|h| h.id == v.id)
+                .rev()
+                .take(HISTORY_SHOWN)
+                .map(hist_view)
+                .collect(),
         })
         .collect();
-    let mut chats: Vec<ChatOption> = names.iter().map(|(chat_id, name)| ChatOption { chat_id: chat_id.clone(), name: name.clone() }).collect();
+    let mut chats: Vec<ChatOption> = names
+        .iter()
+        .map(|(chat_id, name)| ChatOption {
+            chat_id: chat_id.clone(),
+            name: name.clone(),
+        })
+        .collect();
     chats.sort_by(|a, b| a.name.cmp(&b.name));
     View {
         summary_on: state.summary_on,
@@ -522,11 +732,24 @@ pub fn build_view(state: &State, ci: &HashMap<String, CiInfo>, names: &HashMap<S
         own_chat,
         vigias,
         chats,
-        recent: state.history.iter().filter(|h| h.id == "resumo" || h.id == "antes").rev().take(HISTORY_SHOWN).map(hist_view).collect(),
+        recent: state
+            .history
+            .iter()
+            .filter(|h| h.id == "resumo" || h.id == "antes")
+            .rev()
+            .take(HISTORY_SHOWN)
+            .map(hist_view)
+            .collect(),
         max_vigias: MAX_VIGIAS,
         min_interval: MIN_INTERVAL_MIN,
         max_interval: MAX_INTERVAL_MIN,
-        defaults: Defaults { message: Kind::Message.default_interval_min(), mail: Kind::Mail.default_interval_min(), ci: Kind::Ci.default_interval_min(), task_today: Kind::TaskToday.default_interval_min(), quota: Kind::Quota.default_interval_min() },
+        defaults: Defaults {
+            message: Kind::Message.default_interval_min(),
+            mail: Kind::Mail.default_interval_min(),
+            ci: Kind::Ci.default_interval_min(),
+            task_today: Kind::TaskToday.default_interval_min(),
+            quota: Kind::Quota.default_interval_min(),
+        },
         running,
     }
 }
@@ -537,7 +760,11 @@ fn chat_names() -> HashMap<String, String> {
             .chat_ids()
             .into_iter()
             .map(|c| {
-                let name = store.chat(&c).map(|x| x.name.clone()).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| crate::whatsapp::model::display_number(&c));
+                let name = store
+                    .chat(&c)
+                    .map(|x| x.name.clone())
+                    .filter(|n| !n.trim().is_empty())
+                    .unwrap_or_else(|| crate::whatsapp::model::display_number(&c));
                 (kanban::card_id(&c), name)
             })
             .collect()
@@ -553,12 +780,19 @@ fn current_view() -> View {
 }
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 /// Muda o estado, grava, acorda o agendador (se algo ficou ligado) e devolve a visão. Cada comando
 /// abaixo é um clique do dono.
-fn change(app: &AppHandle, f: impl FnOnce(&mut State, i64) -> Result<(), String>) -> Result<View, String> {
+fn change(
+    app: &AppHandle,
+    f: impl FnOnce(&mut State, i64) -> Result<(), String>,
+) -> Result<View, String> {
     {
         let mut rt = runtime();
         f(&mut rt.state, SystemClock.now_ms())?;
@@ -578,7 +812,13 @@ pub fn vigia_view(window: WebviewWindow) -> Result<View, String> {
 /// Liga ou desliga o resumo e escolhe o horário. Se o horário de hoje já passou ao salvar, o de hoje
 /// conta como feito (o próximo é amanhã); "Enviar agora" cobre o caso de querer já.
 #[tauri::command]
-pub fn vigia_set_summary(window: WebviewWindow, app: AppHandle, enabled: bool, hour: i64, minute: i64) -> Result<View, String> {
+pub fn vigia_set_summary(
+    window: WebviewWindow,
+    app: AppHandle,
+    enabled: bool,
+    hour: i64,
+    minute: i64,
+) -> Result<View, String> {
     only_hub(&window)?;
     if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
         return Err("horário inválido".into());
@@ -602,7 +842,11 @@ pub fn vigia_set_summary(window: WebviewWindow, app: AppHandle, enabled: bool, h
 }
 
 #[tauri::command]
-pub fn vigia_set_before(window: WebviewWindow, app: AppHandle, enabled: bool) -> Result<View, String> {
+pub fn vigia_set_before(
+    window: WebviewWindow,
+    app: AppHandle,
+    enabled: bool,
+) -> Result<View, String> {
     only_hub(&window)?;
     change(&app, |state, _| {
         state.before_on = enabled;
@@ -615,7 +859,13 @@ pub fn vigia_set_before(window: WebviewWindow, app: AppHandle, enabled: bool) ->
 
 /// Cria um vigia do catálogo. Ele nasce ligado (o dono acabou de configurá-lo); sem nenhum criado, nada roda.
 #[tauri::command]
-pub fn vigia_add(window: WebviewWindow, app: AppHandle, kind: Kind, target: String, interval_min: Option<i64>) -> Result<View, String> {
+pub fn vigia_add(
+    window: WebviewWindow,
+    app: AppHandle,
+    kind: Kind,
+    target: String,
+    interval_min: Option<i64>,
+) -> Result<View, String> {
     only_hub(&window)?;
     let target = estado::clean_target(kind, &target).map_err(String::from)?;
     let interval = interval_min.unwrap_or_else(|| kind.default_interval_min());
@@ -626,17 +876,33 @@ pub fn vigia_add(window: WebviewWindow, app: AppHandle, kind: Kind, target: Stri
         if state.vigias.len() >= MAX_VIGIAS {
             return Err("limite de vigias".into());
         }
-        if state.vigias.iter().any(|v| v.kind == kind && v.target == target) {
+        if state
+            .vigias
+            .iter()
+            .any(|v| v.kind == kind && v.target == target)
+        {
             return Err("esse vigia já existe".into());
         }
         let id = state.next_key("vg");
-        state.vigias.push(Vigia { id, kind, target, interval_min: interval, enabled: true, ..Vigia::default() });
+        state.vigias.push(Vigia {
+            id,
+            kind,
+            target,
+            interval_min: interval,
+            enabled: true,
+            ..Vigia::default()
+        });
         Ok(())
     })
 }
 
 #[tauri::command]
-pub fn vigia_set_enabled(window: WebviewWindow, app: AppHandle, id: String, enabled: bool) -> Result<View, String> {
+pub fn vigia_set_enabled(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: String,
+    enabled: bool,
+) -> Result<View, String> {
     only_hub(&window)?;
     change(&app, |state, _| {
         let v = state.vigia_mut(&id).ok_or("vigia não encontrado")?;
@@ -651,7 +917,12 @@ pub fn vigia_set_enabled(window: WebviewWindow, app: AppHandle, id: String, enab
 }
 
 #[tauri::command]
-pub fn vigia_set_interval(window: WebviewWindow, app: AppHandle, id: String, minutes: i64) -> Result<View, String> {
+pub fn vigia_set_interval(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: String,
+    minutes: i64,
+) -> Result<View, String> {
     only_hub(&window)?;
     if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&minutes) {
         return Err("intervalo inválido".into());
@@ -720,7 +991,11 @@ mod tests {
     use super::*;
 
     fn state_with_one_of_each() -> State {
-        let mut s = State { summary_on: true, before_on: true, ..State::default() };
+        let mut s = State {
+            summary_on: true,
+            before_on: true,
+            ..State::default()
+        };
         for (id, kind, target) in [
             ("vg-1", Kind::Message, "0123456789abcdef"),
             ("vg-2", Kind::Mail, "ana@exemplo.com"),
@@ -728,7 +1003,13 @@ mod tests {
             ("vg-4", Kind::TaskToday, ""),
             ("vg-5", Kind::Quota, ""),
         ] {
-            s.vigias.push(Vigia { id: id.into(), kind, target: target.into(), enabled: true, ..Vigia::default() });
+            s.vigias.push(Vigia {
+                id: id.into(),
+                kind,
+                target: target.into(),
+                enabled: true,
+                ..Vigia::default()
+            });
         }
         s.note("vg-3", 10, Res::Alert);
         s.note("resumo", 20, Res::Sent);
@@ -741,18 +1022,44 @@ mod tests {
         let mut names = HashMap::new();
         names.insert("0123456789abcdef".to_string(), "Ana Sintetica".to_string());
         let mut ci = HashMap::new();
-        ci.insert("vg-3".to_string(), CiInfo { state: CiState::Failed, run_key: "ci-1".into(), sha: "abc1234".into(), workflow: "CI sintético".into(), ..CiInfo::unknown() });
+        ci.insert(
+            "vg-3".to_string(),
+            CiInfo {
+                state: CiState::Failed,
+                run_key: "ci-1".into(),
+                sha: "abc1234".into(),
+                workflow: "CI sintético".into(),
+                ..CiInfo::unknown()
+            },
+        );
         let view = build_view(&state, &ci, &names, true, false);
         assert_eq!(view.vigias.len(), 5);
         assert_eq!(view.vigias[0].target, "Ana Sintetica");
         let ci_view = view.vigias[2].ci.as_ref().unwrap();
-        assert_eq!((ci_view.state, ci_view.sha.as_str(), ci_view.workflow.as_str()), ("failed", "abc1234", "CI sintético"));
+        assert_eq!(
+            (
+                ci_view.state,
+                ci_view.sha.as_str(),
+                ci_view.workflow.as_str()
+            ),
+            ("failed", "abc1234", "CI sintético")
+        );
         assert_eq!(view.vigias[2].history.len(), 1);
         assert_eq!(view.recent.len(), 1);
-        assert_eq!((view.summary_hour, view.summary_min, view.max_vigias, view.min_interval), (8, 0, 12, 1));
+        assert_eq!(
+            (
+                view.summary_hour,
+                view.summary_min,
+                view.max_vigias,
+                view.min_interval
+            ),
+            (8, 0, 12, 1)
+        );
         assert_eq!(view.defaults.ci, 10);
         // O estado em disco não leva o nome da conversa.
-        assert!(!serde_json::to_string(&state).unwrap().contains("Ana Sintetica"));
+        assert!(!serde_json::to_string(&state)
+            .unwrap()
+            .contains("Ana Sintetica"));
     }
 
     #[test]
@@ -775,7 +1082,14 @@ mod tests {
             ("ci", include_str!("ci.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
-            for banned in ["sleep(", "time::interval(", "thread::spawn", "spawn_blocking(", "async_runtime::spawn(", "Timer"] {
+            for banned in [
+                "sleep(",
+                "time::interval(",
+                "thread::spawn",
+                "spawn_blocking(",
+                "async_runtime::spawn(",
+                "Timer",
+            ] {
                 if name == "mod" && banned == "spawn_blocking(" {
                     continue; // a leitura de cota (como a do cérebro) roda uma vez por ciclo devido
                 }
@@ -785,13 +1099,27 @@ mod tests {
         let scheduler = include_str!("agendador.rs");
         assert_eq!(scheduler.matches("spawn(").count(), 1, "um único laço");
         assert_eq!(scheduler.matches("sleep(").count(), 1, "um único sono");
-        assert!(!scheduler.contains("time::interval("), "sem timer periódico");
+        assert!(
+            !scheduler.contains("time::interval("),
+            "sem timer periódico"
+        );
         // O log só recebe frases fixas e contagens.
-        for (name, src) in [("mod", include_str!("mod.rs")), ("agendador", include_str!("agendador.rs")), ("ci", include_str!("ci.rs")), ("motor", include_str!("motor.rs"))] {
+        for (name, src) in [
+            ("mod", include_str!("mod.rs")),
+            ("agendador", include_str!("agendador.rs")),
+            ("ci", include_str!("ci.rs")),
+            ("motor", include_str!("motor.rs")),
+        ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for line in code.lines().filter(|l| l.contains("log::line")) {
-                for banned in ["text", "name", "body", "title", "repo", "target", "sender", "sha", "workflow", "subject"] {
-                    assert!(!line.contains(banned), "{name}.rs põe {banned} no log: {line}");
+                for banned in [
+                    "text", "name", "body", "title", "repo", "target", "sender", "sha", "workflow",
+                    "subject",
+                ] {
+                    assert!(
+                        !line.contains(banned),
+                        "{name}.rs põe {banned} no log: {line}"
+                    );
                 }
             }
         }
@@ -800,11 +1128,31 @@ mod tests {
     #[test]
     fn the_commands_are_only_for_the_hub_and_registered() {
         let lib = include_str!("../lib.rs");
-        for command in ["vigia_view", "vigia_set_summary", "vigia_set_before", "vigia_add", "vigia_set_enabled", "vigia_set_interval", "vigia_remove", "vigia_summary_now", "vigia_note_build"] {
-            assert!(lib.contains(&format!("vigia::{command}")), "{command} não está registrado");
+        for command in [
+            "vigia_view",
+            "vigia_set_summary",
+            "vigia_set_before",
+            "vigia_add",
+            "vigia_set_enabled",
+            "vigia_set_interval",
+            "vigia_remove",
+            "vigia_summary_now",
+            "vigia_note_build",
+        ] {
+            assert!(
+                lib.contains(&format!("vigia::{command}")),
+                "{command} não está registrado"
+            );
         }
-        assert!(lib.contains("vigia::start("), "o agendador sobe na abertura");
+        assert!(
+            lib.contains("vigia::start("),
+            "o agendador sobe na abertura"
+        );
         let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
-        assert_eq!(code.matches("only_hub(&window)?;").count(), 8, "todo comando, menos o dos builds, só atende o Hub");
+        assert_eq!(
+            code.matches("only_hub(&window)?;").count(),
+            8,
+            "todo comando, menos o dos builds, só atende o Hub"
+        );
     }
 }

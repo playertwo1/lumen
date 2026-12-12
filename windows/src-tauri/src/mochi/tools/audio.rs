@@ -6,9 +6,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 
 const SEM_DISPOSITIVO: &str = "sem dispositivo de saída de áudio";
 /// Arredondamento do endpoint do Windows gera diferença de 1 ponto.
@@ -40,7 +38,8 @@ pub(crate) trait AudioBackend {
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: "audio",
-        description: "Lê o volume do sistema, define o volume de 0 a 100, silencia ou reativa o som.",
+        description:
+            "Lê o volume do sistema, define o volume de 0 a 100, silencia ou reativa o som.",
         input_schema: json!({
             "type": "object",
             "properties": {
@@ -52,21 +51,13 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(5),
-        check_availability,
+        check_availability: |ctx| {
+            super::require_any_capability(ctx, &["audio_endpoint"], SEM_DISPOSITIVO)
+        },
         dry_run,
-        execute,
+        execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,
         audit_summary,
-    }
-}
-
-fn check_availability(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability("audio_endpoint") {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: SEM_DISPOSITIVO.to_string(),
-        }
     }
 }
 
@@ -77,7 +68,9 @@ fn plano(args: &Value) -> Result<Op, ToolError> {
         let n = nivel
             .and_then(Value::as_u64)
             .filter(|n| *n <= 100)
-            .ok_or_else(|| ToolError::InvalidInput("definir_volume exige nivel de 0 a 100".into()))?;
+            .ok_or_else(|| {
+                ToolError::InvalidInput("definir_volume exige nivel de 0 a 100".into())
+            })?;
         return Ok(Op::Volume(n as u8));
     }
     // `nivel` solto (o modelo costuma mandar o volume atual) não muda nada nas outras ações: ignora.
@@ -136,19 +129,6 @@ pub(crate) fn run_with(backend: &dyn AudioBackend, op: Op) -> Result<Value, Tool
     }))
 }
 
-fn execute(args: Value, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        let op = plano(&args)?;
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // COM fica na thread do bloqueio e não atravessa `await`.
-        tokio::task::spawn_blocking(move || run_os(op))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
-}
-
 #[cfg(all(windows, not(test)))]
 fn run_os(op: Op) -> Result<Value, ToolError> {
     let _com = win::Com::init();
@@ -161,8 +141,10 @@ fn run_os(op: Op) -> Result<Value, ToolError> {
 }
 
 /// Fora do Windows e nos testes: não há endpoint, e nada é tocado.
+#[cfg(not(all(windows, not(test))))]
 struct SemDispositivo;
 
+#[cfg(not(all(windows, not(test))))]
 impl AudioBackend for SemDispositivo {
     fn read(&self) -> Result<Option<Reading>, String> {
         Ok(None)
@@ -190,10 +172,9 @@ pub(crate) fn output_present() -> bool {
 fn verify(_args: &Value, output: &Value) -> Result<(), ToolError> {
     let pedido = &output["pedido"];
     if let Some(n) = pedido.get("nivel").and_then(Value::as_i64) {
-        let observado = output
-            .get("nivel")
-            .and_then(Value::as_i64)
-            .ok_or_else(|| ToolError::VerificationFailed("o volume não pôde ser confirmado".into()))?;
+        let observado = output.get("nivel").and_then(Value::as_i64).ok_or_else(|| {
+            ToolError::VerificationFailed("o volume não pôde ser confirmado".into())
+        })?;
         if (observado - n).abs() > TOLERANCIA {
             return Err(ToolError::VerificationFailed(format!(
                 "o volume ficou em {observado}%, e não em {n}%"
@@ -226,7 +207,9 @@ fn audit_summary(_args: &Value, result: &Result<Value, ToolError>) -> String {
 #[cfg(all(windows, not(test)))]
 pub(crate) mod win {
     use windows::Win32::Media::Audio::Endpoints::IAudioEndpointVolume;
-    use windows::Win32::Media::Audio::{eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator};
+    use windows::Win32::Media::Audio::{
+        eMultimedia, eRender, IMMDeviceEnumerator, MMDeviceEnumerator,
+    };
     use windows::Win32::System::Com::{
         CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_ALL, COINIT_MULTITHREADED,
     };
@@ -257,8 +240,9 @@ pub(crate) mod win {
     /// Abre o endpoint de saída padrão a cada chamada: o dispositivo padrão pode ser trocado a qualquer hora.
     pub fn endpoint() -> Result<Option<IAudioEndpointVolume>, String> {
         unsafe {
-            let enumerator = CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
-                .map_err(code)?;
+            let enumerator =
+                CoCreateInstance::<_, IMMDeviceEnumerator>(&MMDeviceEnumerator, None, CLSCTX_ALL)
+                    .map_err(code)?;
             let Ok(device) = enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia) else {
                 return Ok(None);
             };
@@ -292,7 +276,9 @@ pub(crate) mod win {
             };
             let feito = unsafe {
                 match op {
-                    Op::Volume(n) => vol.SetMasterVolumeLevelScalar(f32::from(n) / 100.0, std::ptr::null()),
+                    Op::Volume(n) => {
+                        vol.SetMasterVolumeLevelScalar(f32::from(n) / 100.0, std::ptr::null())
+                    }
                     Op::Mudo(m) => vol.SetMute(m, std::ptr::null()),
                     Op::Ler => Ok(()),
                 }
@@ -308,7 +294,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ToolContext, ToolRegistry};
 
     /// Endpoint falso: `aplica: false` aceita a escrita mas não muda o estado, o caso que `verify` pega.
     struct Falso {
@@ -367,7 +353,10 @@ mod tests {
     #[test]
     fn schema_accepts_bounds_and_rejects_bad_input() {
         let s = schema();
-        for ok in [json!({"acao": "definir_volume", "nivel": 0}), json!({"acao": "definir_volume", "nivel": 100})] {
+        for ok in [
+            json!({"acao": "definir_volume", "nivel": 0}),
+            json!({"acao": "definir_volume", "nivel": 100}),
+        ] {
             assert!(validate_schema(&s, &ok).is_ok());
         }
         for bad in [
@@ -378,7 +367,10 @@ mod tests {
             json!({"acao": "definir_volume", "nivel": 20, "cmd": "whoami"}),
             json!({"acao": "shell"}),
         ] {
-            assert!(matches!(validate_schema(&s, &bad), Err(ToolError::InvalidInput(_))), "{bad}");
+            assert!(
+                matches!(validate_schema(&s, &bad), Err(ToolError::InvalidInput(_))),
+                "{bad}"
+            );
         }
     }
 
@@ -391,7 +383,10 @@ mod tests {
         // nivel solto é ignorado, não rejeitado: o modelo repetia o erro até estourar o limite de passos
         assert!(dry_run(&json!({"acao": "silenciar", "nivel": 10})).is_ok());
         assert!(dry_run(&json!({"acao": "ler", "nivel": 10})).is_ok());
-        assert_eq!(plano(&json!({"acao": "silenciar", "nivel": 10})).unwrap(), Op::Mudo(true));
+        assert_eq!(
+            plano(&json!({"acao": "silenciar", "nivel": 10})).unwrap(),
+            Op::Mudo(true)
+        );
         assert!(matches!(
             dry_run(&json!({"acao": "definir_volume", "nivel": 101})),
             Err(ToolError::InvalidInput(_))
@@ -405,26 +400,51 @@ mod tests {
     #[test]
     fn verify_uses_tolerance_one_for_volume_and_exact_mute() {
         let pedido = json!({"acao": "definir_volume", "nivel": 20});
-        assert!(verify(&pedido, &json!({"nivel": 20, "mudo": false, "pedido": {"nivel": 20}})).is_ok());
-        assert!(verify(&pedido, &json!({"nivel": 21, "mudo": false, "pedido": {"nivel": 20}})).is_ok());
+        assert!(verify(
+            &pedido,
+            &json!({"nivel": 20, "mudo": false, "pedido": {"nivel": 20}})
+        )
+        .is_ok());
+        assert!(verify(
+            &pedido,
+            &json!({"nivel": 21, "mudo": false, "pedido": {"nivel": 20}})
+        )
+        .is_ok());
         assert!(matches!(
-            verify(&pedido, &json!({"nivel": 22, "mudo": false, "pedido": {"nivel": 20}})),
+            verify(
+                &pedido,
+                &json!({"nivel": 22, "mudo": false, "pedido": {"nivel": 20}})
+            ),
             Err(ToolError::VerificationFailed(_))
         ));
 
         let mudo = json!({"acao": "silenciar"});
-        assert!(verify(&mudo, &json!({"nivel": 20, "mudo": true, "pedido": {"mudo": true}})).is_ok());
+        assert!(verify(
+            &mudo,
+            &json!({"nivel": 20, "mudo": true, "pedido": {"mudo": true}})
+        )
+        .is_ok());
         assert!(matches!(
-            verify(&mudo, &json!({"nivel": 20, "mudo": false, "pedido": {"mudo": true}})),
+            verify(
+                &mudo,
+                &json!({"nivel": 20, "mudo": false, "pedido": {"mudo": true}})
+            ),
             Err(ToolError::VerificationFailed(_))
         ));
 
-        assert!(verify(&json!({"acao": "ler"}), &json!({"nivel": 7, "mudo": false, "pedido": {}})).is_ok());
+        assert!(verify(
+            &json!({"acao": "ler"}),
+            &json!({"nivel": 7, "mudo": false, "pedido": {}})
+        )
+        .is_ok());
     }
 
     #[test]
     fn run_with_without_endpoint_is_prerequisite_missing() {
-        let ausente = Falso { presente: false, ..Falso::com(0, false) };
+        let ausente = Falso {
+            presente: false,
+            ..Falso::com(0, false)
+        };
         assert_eq!(
             run_with(&ausente, Op::Volume(20)).unwrap_err(),
             ToolError::PrerequisiteMissing(SEM_DISPOSITIVO.to_string())
@@ -437,7 +457,10 @@ mod tests {
 
     #[test]
     fn run_with_endpoint_that_ignores_write_fails_verification() {
-        let teimoso = Falso { aplica: false, ..Falso::com(50, false) };
+        let teimoso = Falso {
+            aplica: false,
+            ..Falso::com(50, false)
+        };
         let out = run_with(&teimoso, Op::Volume(20)).unwrap();
         assert_eq!(out["nivel"], 50);
         assert!(matches!(
@@ -462,7 +485,10 @@ mod tests {
 
     #[test]
     fn run_with_backend_error_is_execution_failed() {
-        let quebrado = Falso { falha: true, ..Falso::com(50, false) };
+        let quebrado = Falso {
+            falha: true,
+            ..Falso::com(50, false)
+        };
         assert!(matches!(
             run_with(&quebrado, Op::Mudo(true)),
             Err(ToolError::ExecutionFailed(_))
@@ -484,7 +510,9 @@ mod tests {
         let registry = ToolRegistry::with_default_tools();
         assert!(registry.is_enabled("audio"));
         assert_eq!(
-            registry.get_if_available("audio", &ToolContext::new()).unwrap_err(),
+            registry
+                .get_if_available("audio", &ToolContext::new())
+                .unwrap_err(),
             ToolError::PrerequisiteMissing(SEM_DISPOSITIVO.to_string())
         );
         let ctx = ToolContext::new().with_capability("audio_endpoint");
@@ -495,12 +523,24 @@ mod tests {
     fn audit_summary_is_fixed_text_without_device_names() {
         let ok = |v: Value| -> Result<Value, ToolError> { Ok(v) };
         assert_eq!(
-            audit_summary(&json!({}), &ok(json!({"acao": "definir_volume", "nivel": 20}))),
+            audit_summary(
+                &json!({}),
+                &ok(json!({"acao": "definir_volume", "nivel": 20}))
+            ),
             "volume em 20%"
         );
-        assert_eq!(audit_summary(&json!({}), &ok(json!({"acao": "silenciar"}))), "som silenciado");
-        assert_eq!(audit_summary(&json!({}), &ok(json!({"acao": "reativar_som"}))), "som reativado");
-        assert_eq!(audit_summary(&json!({}), &ok(json!({"acao": "ler"}))), "leitura de volume");
+        assert_eq!(
+            audit_summary(&json!({}), &ok(json!({"acao": "silenciar"}))),
+            "som silenciado"
+        );
+        assert_eq!(
+            audit_summary(&json!({}), &ok(json!({"acao": "reativar_som"}))),
+            "som reativado"
+        );
+        assert_eq!(
+            audit_summary(&json!({}), &ok(json!({"acao": "ler"}))),
+            "leitura de volume"
+        );
         assert_eq!(
             audit_summary(&json!({}), &Err(ToolError::ExecutionFailed("x".into()))),
             "falha no controle de volume"

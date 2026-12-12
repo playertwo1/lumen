@@ -2,10 +2,9 @@
 // "usar o gh" (um arquivo de preferência, sem segredo). O token vem de `gh auth token` NA HORA de cada
 // uso e nunca é gravado em disco, no Credential Manager nem no registro. O token colado à mão
 // (`github-pr-token`, `github-token`) continua valendo como opção avançada.
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command;
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, WebviewWindow};
@@ -16,7 +15,8 @@ const PRAZO_CURTO: Duration = Duration::from_secs(8);
 const SO_HUB: &str = "Abra a página de Integrações do Lumen para usar esta ação.";
 
 pub const E_AUSENTE: &str = "O GitHub CLI não está instalado. Instale em https://cli.github.com e clique em Verificar de novo.";
-pub const E_DESLOGADO: &str = "O GitHub CLI não está logado. Clique em Entrar no GitHub e depois em Verificar de novo.";
+pub const E_DESLOGADO: &str =
+    "O GitHub CLI não está logado. Clique em Entrar no GitHub e depois em Verificar de novo.";
 pub const E_PRAZO: &str = "O GitHub CLI demorou demais para responder. Tente de novo.";
 pub const E_FALHA: &str = "Não foi possível falar com o GitHub CLI.";
 
@@ -40,54 +40,40 @@ pub trait Executor: Sync {
 
 pub struct Real;
 
-fn ler_tudo<R: Read + Send + 'static>(s: Option<R>) -> std::thread::JoinHandle<Vec<u8>> {
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(s) = s {
-            let _ = s.take(64 * 1024).read_to_end(&mut buf);
-        }
-        buf
-    })
-}
-
 impl Executor for Real {
     fn rodar(&self, exe: &Path, args: &[&str], prazo: Duration) -> Result<Saida, ErroExec> {
+        use crate::platform::subprocess::{RunOptions, SubprocessError};
+
         let mut cmd = Command::new(exe);
         cmd.args(args)
             .env("NO_COLOR", "1")
             .env("GH_PROMPT_DISABLED", "1")
-            .env("GH_NO_UPDATE_NOTIFIER", "1")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
-        let mut filho = cmd.spawn().map_err(|e| {
-            if e.kind() == std::io::ErrorKind::NotFound { ErroExec::NaoEncontrado } else { ErroExec::Falha }
-        })?;
-        // Lê as duas saídas em threads: um pipe cheio não trava o processo antes do prazo.
-        let saida = ler_tudo(filho.stdout.take());
-        let erro = ler_tudo(filho.stderr.take());
-        let inicio = Instant::now();
-        let status = loop {
-            match filho.try_wait() {
-                Ok(Some(s)) => break s,
-                Ok(None) if inicio.elapsed() >= prazo => {
-                    let _ = filho.kill();
-                    let _ = filho.wait();
-                    return Err(ErroExec::Prazo);
-                }
-                Ok(None) => std::thread::sleep(Duration::from_millis(25)),
-                Err(_) => return Err(ErroExec::Falha),
+            .env("GH_NO_UPDATE_NOTIFIER", "1");
+        let out = crate::platform::subprocess::run(
+            cmd,
+            RunOptions {
+                timeout: prazo,
+                poll_interval: Duration::from_millis(25),
+                stdin: None,
+                capture_stderr: true,
+                max_output_bytes: Some(64 * 1024),
+                adopt_job: false,
+            },
+        )
+        .map_err(|e| match e {
+            SubprocessError::Spawn(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                ErroExec::NaoEncontrado
             }
-        };
-        let mut texto = String::from_utf8_lossy(&saida.join().unwrap_or_default()).into_owned();
+            SubprocessError::Timeout => ErroExec::Prazo,
+            SubprocessError::Spawn(_) | SubprocessError::Wait(_) => ErroExec::Falha,
+        })?;
+        let mut texto = String::from_utf8_lossy(&out.stdout).into_owned();
         texto.push('\n');
-        texto.push_str(&String::from_utf8_lossy(&erro.join().unwrap_or_default()));
-        Ok(Saida { ok: status.success(), texto })
+        texto.push_str(&String::from_utf8_lossy(&out.stderr));
+        Ok(Saida {
+            ok: out.status.success(),
+            texto,
+        })
     }
 }
 
@@ -110,7 +96,10 @@ pub fn candidatos() -> Vec<PathBuf> {
 
 /// O primeiro candidato que responde a `gh --version`.
 pub fn localizar(exec: &dyn Executor, candidatos: &[PathBuf]) -> Option<PathBuf> {
-    candidatos.iter().find(|c| matches!(exec.rodar(c, &["--version"], PRAZO_CURTO), Ok(s) if s.ok)).cloned()
+    candidatos
+        .iter()
+        .find(|c| matches!(exec.rodar(c, &["--version"], PRAZO_CURTO), Ok(s) if s.ok))
+        .cloned()
 }
 
 #[derive(Debug, PartialEq, Eq, Clone)]
@@ -121,7 +110,10 @@ pub enum Gh {
 }
 
 fn login_valido(l: &str) -> bool {
-    !l.is_empty() && l.len() <= 39 && l.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+    !l.is_empty()
+        && l.len() <= 39
+        && l.bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
 }
 
 /// Tira o login de `gh auth status` (`... account <login> (...)` ou `... as <login> (...)`).
@@ -138,7 +130,9 @@ pub fn login_de(texto: &str) -> Option<String> {
 }
 
 pub fn estado_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<Gh, &'static str> {
-    let Some(exe) = localizar(exec, candidatos) else { return Ok(Gh::Ausente) };
+    let Some(exe) = localizar(exec, candidatos) else {
+        return Ok(Gh::Ausente);
+    };
     match exec.rodar(&exe, &["auth", "status", "--hostname", HOST], PRAZO_CURTO) {
         Ok(s) if s.ok => Ok(login_de(&s.texto).map_or(Gh::Deslogado, Gh::Logado)),
         Ok(_) => Ok(Gh::Deslogado),
@@ -150,7 +144,9 @@ pub fn estado_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<Gh, &'st
 
 /// Os formatos de token que o `gh` entrega (OAuth, clássico e fine-grained).
 pub fn token_do_gh_valido(t: &str) -> bool {
-    ["gho_", "ghp_", "ghu_", "github_pat_"].iter().any(|p| t.starts_with(p))
+    ["gho_", "ghp_", "ghu_", "github_pat_"]
+        .iter()
+        .any(|p| t.starts_with(p))
         && t.len() >= 20
         && t.len() <= 512
         && t.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'_')
@@ -162,7 +158,11 @@ pub fn token_do_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<String
     match exec.rodar(&exe, &["auth", "token", "--hostname", HOST], PRAZO_CURTO) {
         Ok(s) if s.ok => {
             let t = s.texto.trim().to_string();
-            if token_do_gh_valido(&t) { Ok(t) } else { Err(E_DESLOGADO.into()) }
+            if token_do_gh_valido(&t) {
+                Ok(t)
+            } else {
+                Err(E_DESLOGADO.into())
+            }
         }
         Ok(_) => Err(E_DESLOGADO.into()),
         Err(ErroExec::Prazo) => Err(E_PRAZO.into()),
@@ -184,7 +184,10 @@ fn dir() -> PathBuf {
 }
 
 pub fn usa_gh_em(dir: &Path) -> bool {
-    std::fs::read(dir.join(ARQUIVO)).ok().and_then(|b| serde_json::from_slice::<Preferencia>(&b).ok()).is_some_and(|p| p.usar_gh)
+    std::fs::read(dir.join(ARQUIVO))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Preferencia>(&b).ok())
+        .is_some_and(|p| p.usar_gh)
 }
 
 pub fn definir_em(dir: &Path, usar: bool) -> Result<(), String> {
@@ -193,10 +196,7 @@ pub fn definir_em(dir: &Path, usar: bool) -> Result<(), String> {
         return Ok(());
     }
     let bytes = serde_json::to_vec(&Preferencia { usar_gh: true }).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    let tmp = dir.join(format!("{ARQUIVO}.tmp"));
-    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
-    std::fs::rename(&tmp, dir.join(ARQUIVO)).map_err(|e| e.to_string())
+    crate::tasks::store::write_atomic(&dir.join(ARQUIVO), &bytes)
 }
 
 pub fn usa_gh() -> bool {
@@ -210,7 +210,10 @@ pub fn token_escrita() -> Result<String, String> {
     }
     crate::secrets::get(crate::github_drafts::KEY)
         .filter(|t| t.starts_with("github_pat_"))
-        .ok_or_else(|| "Conecte o GitHub em Ajustes → Integrações → GitHub, com o botão Conectar com o GitHub.".into())
+        .ok_or_else(|| {
+            "Conecte o GitHub em Ajustes → Integrações → GitHub, com o botão Conectar com o GitHub."
+                .into()
+        })
 }
 
 /// O token para ler (vigia, descoberta dos ajudantes). O `gh` escolhido vale primeiro; senão o colado.
@@ -222,7 +225,10 @@ pub fn token_leitura() -> Option<String> {
 }
 
 pub async fn token_leitura_async() -> Option<String> {
-    tokio::task::spawn_blocking(token_leitura).await.ok().flatten()
+    tokio::task::spawn_blocking(token_leitura)
+        .await
+        .ok()
+        .flatten()
 }
 
 /// Depois da aprovação, o token continua o mesmo? Com o `gh`: enquanto a escolha continua de pé.
@@ -251,12 +257,28 @@ pub fn conta(exec: &dyn Executor, candidatos: &[PathBuf], dir: &Path, colado: bo
         Ok(Gh::Logado(l)) => ("logado", Some(l), None),
         Err(e) => ("deslogado", None, Some(e.to_string())),
     };
-    let fonte = if usa_gh_em(dir) { "gh" } else if colado { "colado" } else { "nenhuma" };
-    Conta { fonte, gh, login, erro }
+    let fonte = if usa_gh_em(dir) {
+        "gh"
+    } else if colado {
+        "colado"
+    } else {
+        "nenhuma"
+    };
+    Conta {
+        fonte,
+        gh,
+        login,
+        erro,
+    }
 }
 
 /// "Usar esta conta": confere o login e a entrega do token (sem guardá-lo) e grava só a escolha.
-pub fn ativar(exec: &dyn Executor, candidatos: &[PathBuf], dir: &Path, colado: bool) -> Result<Conta, String> {
+pub fn ativar(
+    exec: &dyn Executor,
+    candidatos: &[PathBuf],
+    dir: &Path,
+    colado: bool,
+) -> Result<Conta, String> {
     match estado_gh(exec, candidatos)? {
         Gh::Ausente => return Err(E_AUSENTE.into()),
         Gh::Deslogado => return Err(E_DESLOGADO.into()),
@@ -268,7 +290,11 @@ pub fn ativar(exec: &dyn Executor, candidatos: &[PathBuf], dir: &Path, colado: b
 }
 
 fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err(SO_HUB.into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err(SO_HUB.into())
+    }
 }
 
 fn colado() -> bool {
@@ -279,7 +305,9 @@ fn colado() -> bool {
 pub async fn github_conta_estado(window: WebviewWindow) -> Result<Conta, String> {
     so_hub(&window)?;
     let colado = colado();
-    tokio::task::spawn_blocking(move || conta(&Real, &candidatos(), &dir(), colado)).await.map_err(|_| E_FALHA.to_string())
+    tokio::task::spawn_blocking(move || conta(&Real, &candidatos(), &dir(), colado))
+        .await
+        .map_err(|_| E_FALHA.to_string())
 }
 
 #[tauri::command]
@@ -294,7 +322,10 @@ pub async fn github_conta_usar_gh(app: AppHandle, window: WebviewWindow) -> Resu
 }
 
 #[tauri::command]
-pub async fn github_conta_desconectar(app: AppHandle, window: WebviewWindow) -> Result<Conta, String> {
+pub async fn github_conta_desconectar(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<Conta, String> {
     so_hub(&window)?;
     definir_em(&dir(), false)?;
     crate::integrations::github_token_changed(&app);
@@ -312,7 +343,15 @@ pub async fn github_conta_entrar(window: WebviewWindow) -> Result<&'static str, 
             return Ok("instalar");
         };
         let mut cmd = Command::new(exe);
-        cmd.args(["auth", "login", "--web", "--hostname", HOST, "--git-protocol", "https"]);
+        cmd.args([
+            "auth",
+            "login",
+            "--web",
+            "--hostname",
+            HOST,
+            "--git-protocol",
+            "https",
+        ]);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -342,28 +381,50 @@ mod tests {
     }
 
     fn fake(instalado: bool, logado: Option<&'static str>) -> Fake {
-        Fake { instalado, logado, token: TOKEN, prazo: false, chamadas: Mutex::default() }
+        Fake {
+            instalado,
+            logado,
+            token: TOKEN,
+            prazo: false,
+            chamadas: Mutex::default(),
+        }
     }
 
     impl Executor for Fake {
         fn rodar(&self, exe: &Path, args: &[&str], _p: Duration) -> Result<Saida, ErroExec> {
-            self.chamadas.lock().unwrap().push(format!("{} {}", exe.display(), args.join(" ")));
+            self.chamadas
+                .lock()
+                .unwrap()
+                .push(format!("{} {}", exe.display(), args.join(" ")));
             if !self.instalado {
                 return Err(ErroExec::NaoEncontrado);
             }
             if self.prazo && args.first() == Some(&"auth") {
                 return Err(ErroExec::Prazo);
             }
-            let ok = |t: &str| Ok(Saida { ok: true, texto: t.into() });
+            let ok = |t: &str| {
+                Ok(Saida {
+                    ok: true,
+                    texto: t.into(),
+                })
+            };
             match args {
                 ["--version"] => ok("gh version 2.60.0"),
                 ["auth", "status", ..] => match self.logado {
-                    Some(l) => ok(&format!("github.com\n  ✓ Logged in to github.com account {l} (keyring)\n")),
-                    None => Ok(Saida { ok: false, texto: "You are not logged into any GitHub hosts.".into() }),
+                    Some(l) => ok(&format!(
+                        "github.com\n  ✓ Logged in to github.com account {l} (keyring)\n"
+                    )),
+                    None => Ok(Saida {
+                        ok: false,
+                        texto: "You are not logged into any GitHub hosts.".into(),
+                    }),
                 },
                 ["auth", "token", ..] => match self.logado {
                     Some(_) => ok(&format!("{}\n", self.token)),
-                    None => Ok(Saida { ok: false, texto: "no oauth token".into() }),
+                    None => Ok(Saida {
+                        ok: false,
+                        texto: "no oauth token".into(),
+                    }),
                 },
                 _ => Err(ErroExec::Falha),
             }
@@ -388,7 +449,15 @@ mod tests {
         let d = pasta("ausente");
         assert!(ativar(&f, &cands(), &d, false).is_err());
         assert!(!usa_gh_em(&d));
-        assert_eq!(conta(&f, &cands(), &d, false), Conta { fonte: "nenhuma", gh: "ausente", login: None, erro: None });
+        assert_eq!(
+            conta(&f, &cands(), &d, false),
+            Conta {
+                fonte: "nenhuma",
+                gh: "ausente",
+                login: None,
+                erro: None
+            }
+        );
     }
 
     #[test]
@@ -407,7 +476,10 @@ mod tests {
         assert_eq!(estado_gh(&f, &cands()), Ok(Gh::Logado("octocat".into())));
         let d = pasta("logado");
         let c = ativar(&f, &cands(), &d, false).unwrap();
-        assert_eq!((c.fonte, c.gh, c.login.as_deref()), ("gh", "logado", Some("octocat")));
+        assert_eq!(
+            (c.fonte, c.gh, c.login.as_deref()),
+            ("gh", "logado", Some("octocat"))
+        );
         assert!(usa_gh_em(&d));
         // O arquivo guarda só a escolha: o token nunca vai a disco.
         for entrada in std::fs::read_dir(&d).unwrap() {
@@ -416,7 +488,13 @@ mod tests {
         }
         // Sem o token em cache: cada uso pergunta de novo ao gh.
         assert_eq!(token_do_gh(&f, &cands()).unwrap(), TOKEN);
-        let tokens = f.chamadas.lock().unwrap().iter().filter(|c| c.contains("auth token")).count();
+        let tokens = f
+            .chamadas
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|c| c.contains("auth token"))
+            .count();
         assert_eq!(tokens, 2);
         definir_em(&d, false).unwrap();
         assert!(!usa_gh_em(&d));
@@ -438,25 +516,44 @@ mod tests {
 
     #[test]
     fn formatos_de_token_do_gh() {
-        for t in [TOKEN, "ghp_abcdefghijklmnopqrstuvwxyz0123456789", "github_pat_11ABCDEFG0abcdefghijklmnop_abcdefghijklmnopqrstuvwxyz"] {
+        for t in [
+            TOKEN,
+            "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "github_pat_11ABCDEFG0abcdefghijklmnop_abcdefghijklmnopqrstuvwxyz",
+        ] {
             assert!(token_do_gh_valido(t), "{t}");
         }
-        for t in ["", "gho_curto", "xoxb-1234567890123456789012345", "gho_com espaco 1234567890123456", "ghp_a\nb12345678901234567890"] {
+        for t in [
+            "",
+            "gho_curto",
+            "xoxb-1234567890123456789012345",
+            "gho_com espaco 1234567890123456",
+            "ghp_a\nb12345678901234567890",
+        ] {
             assert!(!token_do_gh_valido(t), "{t}");
         }
     }
 
     #[test]
     fn login_nos_dois_formatos_do_gh() {
-        assert_eq!(login_de("✓ Logged in to github.com account octo-cat (keyring)").as_deref(), Some("octo-cat"));
-        assert_eq!(login_de("✓ Logged in to github.com as octocat (oauth_token)").as_deref(), Some("octocat"));
+        assert_eq!(
+            login_de("✓ Logged in to github.com account octo-cat (keyring)").as_deref(),
+            Some("octo-cat")
+        );
+        assert_eq!(
+            login_de("✓ Logged in to github.com as octocat (oauth_token)").as_deref(),
+            Some("octocat")
+        );
         assert_eq!(login_de("You are not logged in"), None);
     }
 
     #[test]
     fn o_gh_roda_sem_janela_e_sem_registrar_o_token() {
-        let fonte = include_str!("github_conta.rs").split("#[cfg(test)]").next().unwrap();
-        assert!(fonte.contains("0x0800_0000"));
+        let fonte = include_str!("github_conta.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(fonte.contains("platform::subprocess::run"));
         assert!(!fonte.contains("log::line"));
         assert!(!fonte.contains("println!") && !fonte.contains("eprintln!"));
         assert!(!fonte.contains("set_password") && !fonte.contains("secrets::set"));

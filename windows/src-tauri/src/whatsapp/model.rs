@@ -87,7 +87,11 @@ pub struct Filters {
 
 impl Default for Filters {
     fn default() -> Self {
-        Filters { mute_groups: true, ignored: BTreeSet::new(), silenced: false }
+        Filters {
+            mute_groups: true,
+            ignored: BTreeSet::new(),
+            silenced: false,
+        }
     }
 }
 
@@ -123,21 +127,33 @@ pub fn display_number(jid: &str) -> String {
 pub fn unnamed(jid: &str, name: &str) -> bool {
     let name = name.trim();
     let id = user_part(jid);
-    name.is_empty() || name == display_number(jid) || name == id || name.strip_prefix("Group ") == Some(id)
+    name.is_empty()
+        || name == display_number(jid)
+        || name == id
+        || name.strip_prefix("Group ") == Some(id)
 }
 
 /// The same person under its several forms: "33612345678:12@s.whatsapp.net" and
 /// "33612345678@c.us" are one chat.
 pub fn normalized(jid: &str) -> String {
-    let Some((user, server)) = jid.split_once('@') else { return jid.to_string() };
+    let Some((user, server)) = jid.split_once('@') else {
+        return jid.to_string();
+    };
     let user = user.split(':').next().unwrap_or(user);
-    let server = if server == "c.us" { "s.whatsapp.net" } else { server };
+    let server = if server == "c.us" {
+        "s.whatsapp.net"
+    } else {
+        server
+    };
     format!("{user}@{server}")
 }
 
 /// The user part's digits: "33612345678:3@s.whatsapp.net" → "33612345678".
 pub fn digits(jid: &str) -> String {
-    user_part(jid).chars().filter(char::is_ascii_digit).collect()
+    user_part(jid)
+        .chars()
+        .filter(char::is_ascii_digit)
+        .collect()
 }
 
 /// Two ids of the same person, whatever their server part (@c.us, @s.whatsapp.net, a bare number).
@@ -178,7 +194,11 @@ impl Inbox {
     /// Newest activity first.
     pub fn sorted(&self) -> Vec<&Conversation> {
         let mut list: Vec<&Conversation> = self.conversations.values().collect();
-        list.sort_by(|a, b| b.last_activity.cmp(&a.last_activity).then_with(|| a.id.cmp(&b.id)));
+        list.sort_by(|a, b| {
+            b.last_activity
+                .cmp(&a.last_activity)
+                .then_with(|| a.id.cmp(&b.id))
+        });
         list
     }
 
@@ -190,7 +210,13 @@ impl Inbox {
     /// Adds a message to its conversation. `Notify` when it should reach you (Mochi reacts),
     /// `Quiet` when it is kept but stays silent (a muted group, your own message).
     /// `history`: an older message loaded on demand: kept, never counted as unread, never announced.
-    pub fn add(&mut self, message: Message, filters: &Filters, name: Option<&str>, history: bool) -> Outcome {
+    pub fn add(
+        &mut self,
+        message: Message,
+        filters: &Filters,
+        name: Option<&str>,
+        history: bool,
+    ) -> Outcome {
         if self.seen.contains(&message.id) {
             return Outcome::Duplicate;
         }
@@ -216,15 +242,24 @@ impl Inbox {
         } else {
             Some(message.sender_name.clone())
         };
-        let given = name.map(str::to_string).or_else(|| message.chat_name.clone()).filter(|n| !unnamed(&chat, n));
-        let mut conversation = self.conversations.remove(&chat).unwrap_or_else(|| Conversation {
-            id: chat.clone(),
-            name: given.clone().or_else(|| person_name.clone()).unwrap_or_else(|| number.clone()),
-            is_group: group,
-            messages: Vec::new(),
-            unread: 0,
-            last_activity: message.date,
-        });
+        let given = name
+            .map(str::to_string)
+            .or_else(|| message.chat_name.clone())
+            .filter(|n| !unnamed(&chat, n));
+        let mut conversation = self
+            .conversations
+            .remove(&chat)
+            .unwrap_or_else(|| Conversation {
+                id: chat.clone(),
+                name: given
+                    .clone()
+                    .or_else(|| person_name.clone())
+                    .unwrap_or_else(|| number.clone()),
+                is_group: group,
+                messages: Vec::new(),
+                unread: 0,
+                last_activity: message.date,
+            });
         if let Some(n) = given {
             conversation.name = n;
         } else if conversation.name == number {
@@ -272,7 +307,9 @@ impl Inbox {
             .into_iter()
             .filter(|c| {
                 !filters.ignored.contains(&c.id)
-                    && (!c.is_group || !filters.mute_groups || c.messages.iter().any(|m| m.mentions_me && !m.from_me))
+                    && (!c.is_group
+                        || !filters.mute_groups
+                        || c.messages.iter().any(|m| m.mentions_me && !m.from_me))
             })
             .collect()
     }
@@ -352,11 +389,19 @@ pub struct RateLimit {
 
 impl RateLimit {
     pub fn new(limit: usize, window: Duration) -> Self {
-        RateLimit { limit, window, sent: VecDeque::new() }
+        RateLimit {
+            limit,
+            window,
+            sent: VecDeque::new(),
+        }
     }
 
     pub fn allow(&mut self, now: Instant) -> bool {
-        while self.sent.front().is_some_and(|t| now.duration_since(*t) > self.window) {
+        while self
+            .sent
+            .front()
+            .is_some_and(|t| now.duration_since(*t) > self.window)
+        {
             self.sent.pop_front();
         }
         if self.sent.len() >= self.limit {
@@ -398,11 +443,22 @@ pub const MAX_BODY: usize = 1_000_000;
 /// Parses what arrived so far; `Incomplete` until the whole body is there.
 pub fn parse_request(data: &[u8], max_body: usize) -> Parse {
     let Some(end) = data.windows(4).position(|w| w == b"\r\n\r\n") else {
-        return if data.len() > MAX_HEAD { Parse::Invalid } else { Parse::Incomplete };
+        return if data.len() > MAX_HEAD {
+            Parse::Invalid
+        } else {
+            Parse::Incomplete
+        };
     };
-    let Ok(head) = std::str::from_utf8(&data[..end]) else { return Parse::Invalid };
+    let Ok(head) = std::str::from_utf8(&data[..end]) else {
+        return Parse::Invalid;
+    };
     let mut lines = head.split("\r\n");
-    let first: Vec<&str> = lines.next().unwrap_or("").split(' ').filter(|s| !s.is_empty()).collect();
+    let first: Vec<&str> = lines
+        .next()
+        .unwrap_or("")
+        .split(' ')
+        .filter(|s| !s.is_empty())
+        .collect();
     if first.len() < 2 {
         return Parse::Invalid;
     }
@@ -435,7 +491,8 @@ pub fn parse_request(data: &[u8], max_body: usize) -> Parse {
 }
 
 pub fn response(status: u16, reason: &str) -> Vec<u8> {
-    format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").into_bytes()
+    format!("HTTP/1.1 {status} {reason}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+        .into_bytes()
 }
 
 /// Compares two strings in constant time (signatures).
@@ -461,28 +518,55 @@ mod tests {
     fn status_updates_and_channels_are_not_conversations() {
         let mut inbox = Inbox::default();
         let f = Filters::default();
-        let mut status = Message::new("1", "status@broadcast", "33600000001@s.whatsapp.net", "https://vm.tiktok.com/x", 0);
+        let mut status = Message::new(
+            "1",
+            "status@broadcast",
+            "33600000001@s.whatsapp.net",
+            "https://vm.tiktok.com/x",
+            0,
+        );
         status.sender_name = "David".into();
         assert_eq!(inbox.add(status, &f, None, false), Outcome::Ignored);
-        assert_eq!(inbox.add(msg("2", "120363000000000001@newsletter", 0), &f, None, false), Outcome::Ignored);
+        assert_eq!(
+            inbox.add(
+                msg("2", "120363000000000001@newsletter", 0),
+                &f,
+                None,
+                false
+            ),
+            Outcome::Ignored
+        );
         assert!(inbox.conversations.is_empty());
         assert_eq!(inbox.total_unread(), 0);
-        assert!(is_conversation("33600000001@s.whatsapp.net") && is_conversation("120363@g.us") && is_conversation("251556368777322@lid"));
+        assert!(
+            is_conversation("33600000001@s.whatsapp.net")
+                && is_conversation("120363@g.us")
+                && is_conversation("251556368777322@lid")
+        );
     }
 
     #[test]
     fn one_conversation_per_chat() {
         let mut inbox = Inbox::default();
         let f = Filters::default();
-        assert_eq!(inbox.add(msg("1", "33600000001@s.whatsapp.net", 0), &f, None, false), Outcome::Notify);
+        assert_eq!(
+            inbox.add(msg("1", "33600000001@s.whatsapp.net", 0), &f, None, false),
+            Outcome::Notify
+        );
         inbox.add(msg("2", "33600000001@s.whatsapp.net", 5), &f, None, false);
         inbox.add(msg("3", "33600000002@s.whatsapp.net", 3), &f, None, false);
         assert_eq!(inbox.conversations.len(), 2);
         assert_eq!(inbox.conversations["33600000001@s.whatsapp.net"].unread, 2);
         assert_eq!(inbox.sorted()[0].id, "33600000001@s.whatsapp.net");
-        assert_eq!(inbox.add(msg("2", "33600000001@s.whatsapp.net", 0), &f, None, false), Outcome::Duplicate);
+        assert_eq!(
+            inbox.add(msg("2", "33600000001@s.whatsapp.net", 0), &f, None, false),
+            Outcome::Duplicate
+        );
         // The same person under another form.
-        assert_eq!(inbox.add(msg("4", "33600000001:7@c.us", 9), &f, None, false), Outcome::Notify);
+        assert_eq!(
+            inbox.add(msg("4", "33600000001:7@c.us", 9), &f, None, false),
+            Outcome::Notify
+        );
         assert_eq!(inbox.conversations.len(), 2);
         inbox.mark_read("33600000001@s.whatsapp.net");
         assert_eq!(inbox.conversations["33600000001@s.whatsapp.net"].unread, 0);
@@ -490,7 +574,10 @@ mod tests {
         let mut mine = msg("5", "33600000002@s.whatsapp.net", 10);
         mine.from_me = true;
         assert_eq!(inbox.add(mine, &f, None, false), Outcome::Quiet);
-        assert_eq!(inbox.conversations["33600000002@s.whatsapp.net"].unread, 0, "my own message reads the chat");
+        assert_eq!(
+            inbox.conversations["33600000002@s.whatsapp.net"].unread, 0,
+            "my own message reads the chat"
+        );
     }
 
     #[test]
@@ -507,33 +594,68 @@ mod tests {
         assert_eq!(inbox.add(g2, &f, None, false), Outcome::Notify);
         assert_eq!(inbox.visible(&f).len(), 1);
         f.ignored.insert("33600000009@s.whatsapp.net".into());
-        assert_eq!(inbox.add(msg("i1", "33600000009@s.whatsapp.net", 0), &f, None, false), Outcome::Ignored);
+        assert_eq!(
+            inbox.add(msg("i1", "33600000009@s.whatsapp.net", 0), &f, None, false),
+            Outcome::Ignored
+        );
         f.mute_groups = false;
-        assert_eq!(inbox.add(msg("g3", group, 2), &f, None, false), Outcome::Notify);
+        assert_eq!(
+            inbox.add(msg("g3", group, 2), &f, None, false),
+            Outcome::Notify
+        );
     }
 
     #[test]
     fn a_silenced_whatsapp_keeps_and_counts_but_announces_nothing() {
         let mut inbox = Inbox::default();
-        let mut f = Filters { silenced: true, ..Filters::default() };
+        let mut f = Filters {
+            silenced: true,
+            ..Filters::default()
+        };
         let chat = "33600000001@s.whatsapp.net";
-        assert_eq!(inbox.add(msg("1", chat, 0), &f, None, false), Outcome::Quiet);
-        assert_eq!(inbox.add(msg("2", chat, 1), &f, None, false), Outcome::Quiet);
-        assert_eq!(inbox.conversations[chat].unread, 2, "kept and counted as unread");
+        assert_eq!(
+            inbox.add(msg("1", chat, 0), &f, None, false),
+            Outcome::Quiet
+        );
+        assert_eq!(
+            inbox.add(msg("2", chat, 1), &f, None, false),
+            Outcome::Quiet
+        );
+        assert_eq!(
+            inbox.conversations[chat].unread, 2,
+            "kept and counted as unread"
+        );
         assert!(inbox.visible(&f).is_empty(), "the island shows nothing");
         assert_eq!(inbox.visible_unread(&f), 0);
-        assert_eq!(inbox.sorted().len(), 1, "the inbox still has the conversation");
+        assert_eq!(
+            inbox.sorted().len(),
+            1,
+            "the inbox still has the conversation"
+        );
         f.silenced = false;
-        assert_eq!(inbox.visible(&f).len(), 1, "back to normal once the silence ends");
+        assert_eq!(
+            inbox.visible(&f).len(),
+            1,
+            "back to normal once the silence ends"
+        );
         assert_eq!(inbox.visible_unread(&f), 2);
-        assert_eq!(inbox.add(msg("3", chat, 2), &f, None, false), Outcome::Notify, "the same message, unsilenced, reaches you");
+        assert_eq!(
+            inbox.add(msg("3", chat, 2), &f, None, false),
+            Outcome::Notify,
+            "the same message, unsilenced, reaches you"
+        );
     }
 
     #[test]
     fn only_the_last_fifty_messages_are_kept() {
         let mut inbox = Inbox::default();
         for i in 0..60 {
-            inbox.add(msg(&format!("m{i}"), "1@s.whatsapp.net", i), &Filters::default(), None, false);
+            inbox.add(
+                msg(&format!("m{i}"), "1@s.whatsapp.net", i),
+                &Filters::default(),
+                None,
+                false,
+            );
         }
         let c = &inbox.conversations["1@s.whatsapp.net"];
         assert_eq!(c.messages.len(), 50);
@@ -565,26 +687,52 @@ mod tests {
     fn ids_and_mentions() {
         assert!(same_user("628@c.us", "628:4@s.whatsapp.net"));
         assert!(!same_user("1@c.us", "2@c.us"));
-        assert!(text_mentions("hey @33612345678!", Some("33612345678@s.whatsapp.net")));
-        assert!(!text_mentions("hey @336", Some("33612345678@s.whatsapp.net")));
+        assert!(text_mentions(
+            "hey @33612345678!",
+            Some("33612345678@s.whatsapp.net")
+        ));
+        assert!(!text_mentions(
+            "hey @336",
+            Some("33612345678@s.whatsapp.net")
+        ));
         assert!(!text_mentions("hey @33612345678", None));
-        assert_eq!(display_number("33612345678:3@s.whatsapp.net"), "+33612345678");
+        assert_eq!(
+            display_number("33612345678:3@s.whatsapp.net"),
+            "+33612345678"
+        );
         assert_eq!(display_number("abc@lid"), "abc");
         assert!(unnamed("120363401@g.us", "+120363401"));
         assert!(unnamed("120363401@g.us", "Group 120363401"));
         assert!(!unnamed("120363401@g.us", "Group chat"));
         assert!(!unnamed("120363401@g.us", "Famille"));
-        assert_eq!(normalized("33612345678:12@c.us"), "33612345678@s.whatsapp.net");
+        assert_eq!(
+            normalized("33612345678:12@c.us"),
+            "33612345678@s.whatsapp.net"
+        );
         assert_eq!(normalized("nojid"), "nojid");
     }
 
     #[test]
     fn replies_only_to_a_conversation_and_a_few_a_minute() {
         let mut inbox = Inbox::default();
-        inbox.add(msg("1", "33600000001@s.whatsapp.net", 0), &Filters::default(), None, false);
-        assert_eq!(check_reply("  ", "33600000001@s.whatsapp.net", &inbox), Some(Refusal::Empty));
-        assert_eq!(check_reply(&"a".repeat(4097), "33600000001@s.whatsapp.net", &inbox), Some(Refusal::TooLong));
-        assert_eq!(check_reply("ok", "33600000099@s.whatsapp.net", &inbox), Some(Refusal::NotAConversation));
+        inbox.add(
+            msg("1", "33600000001@s.whatsapp.net", 0),
+            &Filters::default(),
+            None,
+            false,
+        );
+        assert_eq!(
+            check_reply("  ", "33600000001@s.whatsapp.net", &inbox),
+            Some(Refusal::Empty)
+        );
+        assert_eq!(
+            check_reply(&"a".repeat(4097), "33600000001@s.whatsapp.net", &inbox),
+            Some(Refusal::TooLong)
+        );
+        assert_eq!(
+            check_reply("ok", "33600000099@s.whatsapp.net", &inbox),
+            Some(Refusal::NotAConversation)
+        );
         assert_eq!(check_reply("ok", "33600000001@c.us", &inbox), None);
         let mut rate = RateLimit::new(2, Duration::from_secs(60));
         let now = Instant::now();
@@ -606,10 +754,25 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
-        assert_eq!(parse_request(&req[..req.len() - 2], MAX_BODY), Parse::Incomplete);
-        assert_eq!(parse_request(b"POST / HTTP/1.1\r\nContent-Length: 999999999\r\n\r\n", MAX_BODY), Parse::Invalid);
-        assert_eq!(parse_request(b"POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", MAX_BODY), Parse::Invalid);
-        assert_eq!(parse_request(&vec![b'a'; MAX_HEAD + 1], MAX_BODY), Parse::Invalid);
+        assert_eq!(
+            parse_request(&req[..req.len() - 2], MAX_BODY),
+            Parse::Incomplete
+        );
+        assert_eq!(
+            parse_request(
+                b"POST / HTTP/1.1\r\nContent-Length: 999999999\r\n\r\n",
+                MAX_BODY
+            ),
+            Parse::Invalid
+        );
+        assert_eq!(
+            parse_request(b"POST / HTTP/1.1\r\nContent-Length: -1\r\n\r\n", MAX_BODY),
+            Parse::Invalid
+        );
+        assert_eq!(
+            parse_request(&vec![b'a'; MAX_HEAD + 1], MAX_BODY),
+            Parse::Invalid
+        );
         assert_eq!(parse_request(b"GARBAGE\r\n\r\n", MAX_BODY), Parse::Invalid);
         assert!(constant_time_eq("abc", "abc"));
         assert!(!constant_time_eq("abc", "abd"));

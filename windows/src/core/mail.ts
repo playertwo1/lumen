@@ -33,7 +33,13 @@ export type MailAction =
   | { kind: "move"; mailbox: string };
 
 export type MailField = "sender" | "domain" | "subject" | "text" | "account";
-export const MAIL_FIELDS: MailField[] = ["sender", "domain", "subject", "text", "account"];
+export const MAIL_FIELDS: MailField[] = [
+  "sender",
+  "domain",
+  "subject",
+  "text",
+  "account",
+];
 
 export interface MailRule {
   id: string;
@@ -89,7 +95,15 @@ export interface TriageView {
   classified?: ClassifiedMail[];
 }
 
-export type MailCategory = "conta" | "assinatura" | "importante" | "compra" | "notificacao" | "outros" | "promocao" | "spam";
+export type MailCategory =
+  | "conta"
+  | "assinatura"
+  | "importante"
+  | "compra"
+  | "notificacao"
+  | "outros"
+  | "promocao"
+  | "spam";
 
 /** Uma mensagem da triagem do MailCraft. O Lumen só recomenda: nunca apaga. */
 export interface ClassifiedMail {
@@ -202,7 +216,10 @@ export interface MailCardData {
   error?: string | null;
 }
 
-async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T | null> {
+async function call<T>(
+  cmd: string,
+  args?: Record<string, unknown>,
+): Promise<T | null> {
   if (!IS_TAURI) return null;
   try {
     return await invoke<T>(cmd, args);
@@ -215,20 +232,28 @@ async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T |
 export const MailBridge = {
   refresh: () => call<void>("mail_refresh"),
   more: () => call<void>("mail_more"),
-  search: (query: string, filter: MailFilter) => call<MailMessage[]>("mail_search", { query, filter }),
-  detail: (message: MailMessage) => call<{ text: string; attachments: string[] }>("mail_detail", { message }),
-  open: (message: MailMessage, reply: boolean) => call<void>("mail_open", { message, reply }),
-  act: (message: MailMessage, kind: "read" | "flag" | "unflag" | "junk" | "ignore" | "vip") =>
-    call<void>("mail_act", { message, kind }),
+  search: (query: string, filter: MailFilter) =>
+    call<MailMessage[]>("mail_search", { query, filter }),
+  detail: (message: MailMessage) =>
+    call<{ text: string; attachments: string[] }>("mail_detail", { message }),
+  open: (message: MailMessage, reply: boolean) =>
+    call<void>("mail_open", { message, reply }),
+  act: (
+    message: MailMessage,
+    kind: "read" | "flag" | "unflag" | "junk" | "ignore" | "vip",
+  ) => call<void>("mail_act", { message, kind }),
   /** Como `act`, mas o erro do Rust chega à tela. */
-  actChecked: async (message: MailMessage, kind: "read" | "flag" | "delete" | "junk" | "undelete" | "unjunk"): Promise<void> => {
+  actChecked: async (
+    message: MailMessage,
+    kind: "read" | "flag" | "delete" | "junk" | "undelete" | "unjunk",
+  ): Promise<void> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     await invoke<void>("mail_act", { message, kind });
   },
   /** Mostra a mensagem no MailCraft (ou no Outlook) e traz a janela para a frente; o erro chega à tela. */
-  openChecked: async (message: MailMessage): Promise<void> => {
+  openChecked: async (message: MailMessage, reply = false): Promise<void> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
-    await invoke<void>("mail_open", { message, reply: false });
+    await invoke<void>("mail_open", { message, reply });
   },
   contas: () => call<MailContasEstado>("mail_contas"),
   /** Abre o login da Microsoft no navegador; o erro chega à tela. `clientId` vazio usa o já salvo. */
@@ -246,9 +271,17 @@ export const MailBridge = {
     return invoke<MailContasEstado>("mail_desconectar", { id });
   },
   configGet: () => call<MailCraftConfig>("mail_config_get"),
-  configSet: (config: MailCraftConfig) => call<MailCraftConfig>("mail_config_set", { config }),
-  testConnection: async (config?: MailCraftConfig): Promise<MailCraftStatus | null> =>
-    IS_TAURI ? invoke<MailCraftStatus>("mail_test_connection", config ? { config } : {}) : null,
+  configSet: (config: MailCraftConfig) =>
+    call<MailCraftConfig>("mail_config_set", { config }),
+  testConnection: async (
+    config?: MailCraftConfig,
+  ): Promise<MailCraftStatus | null> =>
+    IS_TAURI
+      ? invoke<MailCraftStatus>(
+          "mail_test_connection",
+          config ? { config } : {},
+        )
+      : null,
   summarizeInbox: async (limit?: number): Promise<InboxSummaryResult> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     return invoke<InboxSummaryResult>("mail_summarize_inbox", { limit });
@@ -267,15 +300,22 @@ export const MailBridge = {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     return invoke<string>("mail_restart_mailcraft");
   },
-  prepareDraft: async (payload: { replyToId?: string | null; to: string; subject: string; body: string }): Promise<DraftResult> => {
+  prepareDraft: async (payload: {
+    replyToId?: string | null;
+    to: string;
+    subject: string;
+    body: string;
+  }): Promise<DraftResult> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     return invoke<DraftResult>("mail_prepare_draft", payload);
   },
   triage: () => call<TriageView>("mail_triage"),
-  setTriage: (settings: MailSettings) => call<void>("mail_triage_set", { settings }),
+  setTriage: (settings: MailSettings) =>
+    call<void>("mail_triage_set", { settings }),
   clearJournal: () => call<void>("mail_journal_clear"),
   undo: (id: string) => call<void>("mail_undo", { id }),
-  planShow: (id: string, text: string) => call<PlanRun>("mail_plan_show", { id, text }),
+  planShow: (id: string, text: string) =>
+    call<PlanRun>("mail_plan_show", { id, text }),
   planTest: (id: string) => call<void>("mail_plan_test", { id }),
   planStart: (id: string) => call<void>("mail_plan_start", { id }),
   planCancel: (id: string) => call<void>("mail_plan_cancel", { id }),
@@ -296,55 +336,78 @@ export function senderName(m: { senderName: string; address: string }): string {
 /** "Name" from "Name <address>" (the journal keeps the sender that way). */
 export function nameOf(sender: string): string {
   const lt = sender.indexOf("<");
-  const name = (lt >= 0 ? sender.slice(0, lt) : sender).trim().replace(/^"|"$/g, "");
+  const name = (lt >= 0 ? sender.slice(0, lt) : sender)
+    .trim()
+    .replace(/^"|"$/g, "");
   return name || sender.replace(/[<>]/g, "").split("@")[0];
 }
 
 export function filterTitle(f: MailFilter): string {
   switch (f) {
-    case "all": return t("All");
-    case "unread": return t("Unread");
-    case "flagged": return t("Important");
-    case "today": return t("Today");
+    case "all":
+      return t("All");
+    case "unread":
+      return t("Unread");
+    case "flagged":
+      return t("Important");
+    case "today":
+      return t("Today");
   }
 }
 
 export function fieldTitle(f: MailField): string {
   switch (f) {
-    case "sender": return t("Sender");
-    case "domain": return t("Sender’s domain");
-    case "subject": return t("Subject");
-    case "text": return t("Text");
-    case "account": return t("Account");
+    case "sender":
+      return t("Sender");
+    case "domain":
+      return t("Sender’s domain");
+    case "subject":
+      return t("Subject");
+    case "text":
+      return t("Text");
+    case "account":
+      return t("Account");
   }
 }
 
 /** "Move to Junk", in a rule. */
 export function ruleLine(a: MailAction): string {
   switch (a.kind) {
-    case "junk": return t("Move to Junk");
-    case "important": return t("Mark important");
-    case "markRead": return t("Mark as read");
-    case "move": return t("Move to {0}", { 0: a.mailbox });
+    case "junk":
+      return t("Move to Junk");
+    case "important":
+      return t("Mark important");
+    case "markRead":
+      return t("Mark as read");
+    case "move":
+      return t("Move to {0}", { 0: a.mailbox });
   }
 }
 
 /** "Moved to Junk", in the journal. */
 export function journalLine(a: MailAction): string {
   switch (a.kind) {
-    case "junk": return t("Moved to Junk");
-    case "important": return t("Marked important");
-    case "markRead": return t("Marked as read");
-    case "move": return t("Moved to {0}", { 0: a.mailbox });
+    case "junk":
+      return t("Moved to Junk");
+    case "important":
+      return t("Marked important");
+    case "markRead":
+      return t("Marked as read");
+    case "move":
+      return t("Moved to {0}", { 0: a.mailbox });
   }
 }
 
 export function reasonLine(r: MailReason): string {
   switch (r.kind) {
-    case "vip": return t("VIP {0}", { 0: r.value });
-    case "banned": return t("banned word “{0}”", { 0: r.value });
-    case "rule": return t("rule “{0}”", { 0: r.value });
-    case "manual": return t("by hand");
+    case "vip":
+      return t("VIP {0}", { 0: r.value });
+    case "banned":
+      return t("banned word “{0}”", { 0: r.value });
+    case "rule":
+      return t("rule “{0}”", { 0: r.value });
+    case "manual":
+      return t("by hand");
   }
 }
 
@@ -355,11 +418,21 @@ export function splitPlan(text: string): { prose: string; plan: boolean } {
   if (start < 0) return { prose: text, plan: false };
   const after = text.slice(start + fence.length);
   const end = after.indexOf("```");
-  const prose = (text.slice(0, start) + (end >= 0 ? after.slice(end + 3) : "")).trim();
+  const prose = (
+    text.slice(0, start) + (end >= 0 ? after.slice(end + 3) : "")
+  ).trim();
   return { prose, plan: end >= 0 };
 }
 
 /** A new rule's name: "Sender contains “newsletter” → Move to Junk". */
-export function ruleName(field: MailField, value: string, action: MailAction): string {
-  return t("{0} contains “{1}” → {2}", { 0: fieldTitle(field), 1: value, 2: ruleLine(action) });
+export function ruleName(
+  field: MailField,
+  value: string,
+  action: MailAction,
+): string {
+  return t("{0} contains “{1}” → {2}", {
+    0: fieldTitle(field),
+    1: value,
+    2: ruleLine(action),
+  });
 }

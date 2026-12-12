@@ -56,13 +56,13 @@ const COMPACT = {
 // ── Easing ────────────────────────────────────────────────────────────────────
 
 const E = {
-  out: (t: number) => 1 - Math.pow(1 - t, 3),
+  out: (t: number) => 1 - (1 - t) ** 3,
   easeIn: (t: number) => t * t * t,
-  inOut: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
+  inOut: (t: number) => (t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2),
   back: (t: number) => {
     const c1 = 1.70158;
     const c3 = c1 + 1;
-    return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+    return 1 + c3 * (t - 1) ** 3 + c1 * (t - 1) ** 2;
   },
 };
 
@@ -75,13 +75,30 @@ const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a), 0, 1);
 type EyeType = "dot" | "happy" | "content";
 
 export interface Pose {
-  hb: number; x: number; y: number; sx: number; sy: number; tilt: number;
-  eye: EyeType; open: number; eyeRoll: number;
-  lookX: number; lookY: number;
-  handL: number; handR: number; wave: number;
-  badge: number; tint: number; halo: number; haloBlue: number; minis: number; fx: number;
-  header: number; card: number;
-  iw: number; ih: number;
+  hb: number;
+  x: number;
+  y: number;
+  sx: number;
+  sy: number;
+  tilt: number;
+  eye: EyeType;
+  open: number;
+  eyeRoll: number;
+  lookX: number;
+  lookY: number;
+  handL: number;
+  handR: number;
+  wave: number;
+  badge: number;
+  tint: number;
+  halo: number;
+  haloBlue: number;
+  minis: number;
+  fx: number;
+  header: number;
+  card: number;
+  iw: number;
+  ih: number;
 }
 
 function greetPose(t: number): Pose {
@@ -120,7 +137,8 @@ function greetPose(t: number): Pose {
   // Vertical travel: drop in, bounce, plunge and spring for the wave, sink to tuck.
   let y: number;
   if (t < 0.2) y = COMPACT.botCenterY;
-  else if (t < 0.6) y = lerp(COMPACT.botCenterY, landY, E.easeIn(seg(t, 0.2, 0.6)));
+  else if (t < 0.6)
+    y = lerp(COMPACT.botCenterY, landY, E.easeIn(seg(t, 0.2, 0.6)));
   else if (t < 0.73) y = lerp(landY, peakY, E.out(seg(t, 0.6, 0.73)));
   else if (t < 0.9) y = lerp(peakY, cy, E.inOut(seg(t, 0.73, 0.9)));
   else if (t < 1.2) y = cy;
@@ -139,12 +157,16 @@ function greetPose(t: number): Pose {
   }
 
   // Squash and stretch
-  const landSqK = t >= 0.52 && t < 0.68 ? Math.sin(Math.PI * seg(t, 0.52, 0.68)) : 0;
-  const bounceK = t >= 0.62 && t < 0.84 ? Math.sin(Math.PI * seg(t, 0.62, 0.84)) : 0;
+  const landSqK =
+    t >= 0.52 && t < 0.68 ? Math.sin(Math.PI * seg(t, 0.52, 0.68)) : 0;
+  const bounceK =
+    t >= 0.62 && t < 0.84 ? Math.sin(Math.PI * seg(t, 0.62, 0.84)) : 0;
   let sx = 1 + 0.14 * landSqK - 0.1 * bounceK;
   let sy = 1 - 0.14 * landSqK + 0.18 * bounceK;
-  const plungeK = t >= 1.18 && t < 1.42 ? Math.sin(Math.PI * seg(t, 1.18, 1.42)) : 0;
-  const springK = t >= 1.3 && t < 1.46 ? Math.sin(Math.PI * seg(t, 1.3, 1.46)) : 0;
+  const plungeK =
+    t >= 1.18 && t < 1.42 ? Math.sin(Math.PI * seg(t, 1.18, 1.42)) : 0;
+  const springK =
+    t >= 1.3 && t < 1.46 ? Math.sin(Math.PI * seg(t, 1.3, 1.46)) : 0;
   sx += 0.12 * plungeK - 0.18 * springK;
   sy -= 0.12 * plungeK - 0.25 * springK;
   let sinkK = 0;
@@ -152,7 +174,8 @@ function greetPose(t: number): Pose {
   else if (t >= 2.7 && t < 2.85) sinkK = 1 - E.inOut(seg(t, 2.7, 2.85));
   sx += 0.18 * sinkK;
   sy -= 0.14 * sinkK;
-  const microK = t >= 3.7 && t < 3.82 ? Math.sin(Math.PI * seg(t, 3.7, 3.82)) : 0;
+  const microK =
+    t >= 3.7 && t < 3.82 ? Math.sin(Math.PI * seg(t, 3.7, 3.82)) : 0;
   sx += 0.08 * microK;
   sy -= 0.07 * microK;
 
@@ -169,29 +192,47 @@ function greetPose(t: number): Pose {
   // Look
   let lookX = 0;
   let lookY = 0;
-  if (t >= T.pop1 && t < T.content0) { lookX = 0.55; lookY = -0.45; }
-  else if (t >= T.content0 && t < T.down0) { lookX = -0.3; lookY = 0.6; }
-  else if (t >= T.down0 && t < T.down1) { lookX = 0.3; lookY = 0.6; }
-  else if (t >= T.down1) {
+  if (t >= T.pop1 && t < T.content0) {
+    lookX = 0.55;
+    lookY = -0.45;
+  } else if (t >= T.content0 && t < T.down0) {
+    lookX = -0.3;
+    lookY = 0.6;
+  } else if (t >= T.down0 && t < T.down1) {
+    lookX = 0.3;
+    lookY = 0.6;
+  } else if (t >= T.down1) {
     const k = E.inOut(seg(t, T.down1, T.down1 + 0.35));
     lookX = lerp(0.3, 0, k);
     lookY = lerp(0.6, 0, k);
   }
 
   // Hands
-  const handL = t < T.tuck0
-    ? E.back(seg(t, T.pop0, T.pop0 + 0.14))
-    : 1 - E.easeIn(seg(t, T.tuck0, T.tuck1 - 0.03));
-  const handR = t < T.tuck0
-    ? E.back(seg(t, T.pop0 + 0.04, T.pop0 + 0.18))
-    : 1 - E.easeIn(seg(t, T.tuck0 + 0.03, T.tuck1));
+  const handL =
+    t < T.tuck0
+      ? E.back(seg(t, T.pop0, T.pop0 + 0.14))
+      : 1 - E.easeIn(seg(t, T.tuck0, T.tuck1 - 0.03));
+  const handR =
+    t < T.tuck0
+      ? E.back(seg(t, T.pop0 + 0.04, T.pop0 + 0.18))
+      : 1 - E.easeIn(seg(t, T.tuck0 + 0.03, T.tuck1));
   const wave = t >= T.pop1 && t < T.tuck0 ? t - T.pop1 : -1;
 
   return {
-    hb, x, y, sx, sy, tilt: 0,
-    eye, open, eyeRoll: 0,
-    lookX, lookY,
-    handL, handR, wave,
+    hb,
+    x,
+    y,
+    sx,
+    sy,
+    tilt: 0,
+    eye,
+    open,
+    eyeRoll: 0,
+    lookX,
+    lookY,
+    handL,
+    handR,
+    wave,
     badge: E.back(seg(t, T.badge, T.badge + 0.28)),
     tint: 0.6 * E.inOut(seg(t, T.tint0, T.tint1)),
     halo: E.out(seg(t, 0.3, 0.7)),
@@ -200,7 +241,8 @@ function greetPose(t: number): Pose {
     fx: 1,
     header: seg(t, 0.35, 0.6),
     card: seg(t, 0.18, 0.45),
-    iw, ih,
+    iw,
+    ih,
   };
 }
 
@@ -209,14 +251,27 @@ function smallPose(): Pose {
     hb: (EAR_HB * COMPACT.botDiameter) / 20,
     x: GREETING_W / 2 - COMPACT.width / 2 + EAR_X,
     y: COMPACT.botCenterY,
-    sx: 1, sy: 1, tilt: 0,
-    eye: "dot", open: 1, eyeRoll: 0,
-    lookX: 0, lookY: 0,
-    handL: 0, handR: 0, wave: -1,
-    badge: 1, tint: 0.6, halo: 0.6, haloBlue: 1,
-    minis: 1, fx: 1,
-    header: 0, card: 0,
-    iw: COMPACT.width, ih: COMPACT.height,
+    sx: 1,
+    sy: 1,
+    tilt: 0,
+    eye: "dot",
+    open: 1,
+    eyeRoll: 0,
+    lookX: 0,
+    lookY: 0,
+    handL: 0,
+    handR: 0,
+    wave: -1,
+    badge: 1,
+    tint: 0.6,
+    halo: 0.6,
+    haloBlue: 1,
+    minis: 1,
+    fx: 1,
+    header: 0,
+    card: 0,
+    iw: COMPACT.width,
+    ih: COMPACT.height,
   };
 }
 
@@ -269,7 +324,8 @@ function handLPos(hw: number, hh: number, p: Pose) {
     // ramp in 0.08 s after pop1, ramp out over the tuck
     const w = p.wave;
     const rampIn = clamp(w / 0.08, 0, 1);
-    const rampOut = 1 - clamp((w - (T.tuck0 - T.pop1)) / (T.tuck1 - T.tuck0), 0, 1);
+    const rampOut =
+      1 - clamp((w - (T.tuck0 - T.pop1)) / (T.tuck1 - T.tuck0), 0, 1);
     y += Math.sin(w * 2 * Math.PI * 5) * hb * 0.14 * rampIn * rampOut;
   }
   return { x, y, r };
@@ -285,7 +341,8 @@ function handRPos(hw: number, hh: number, p: Pose) {
     L: hb * 0.4 * k,
     T: hb * 0.22 * k,
     // breathing rotation ±0.04 rad at 2.5 Hz while the other hand waves
-    ang: p.wave >= 0 ? -0.61 + Math.sin(p.wave * 2 * Math.PI * 2.5) * 0.04 : -0.61,
+    ang:
+      p.wave >= 0 ? -0.61 + Math.sin(p.wave * 2 * Math.PI * 2.5) * 0.04 : -0.61,
   };
 }
 
@@ -293,7 +350,9 @@ function handRPos(hw: number, hh: number, p: Pose) {
  * Bounding box of Mochi's body and hands in the 640×150 space — what must stay
  * inside the island so nothing of him is cut off.
  */
-export function mochiBounds(p: Pose): { left: number; right: number; top: number; bottom: number } | null {
+export function mochiBounds(
+  p: Pose,
+): { left: number; right: number; top: number; bottom: number } | null {
   const hh = p.hb / 2;
   const hw = hh * ASP;
   if (hh <= 0.4) return null;
@@ -324,8 +383,20 @@ export function mochiBounds(p: Pose): { left: number; right: number; top: number
 
 // ── Particles (seeded LCG, seed = 7, same sequence as the Swift version) ──────
 
-interface WarpStreak { xNorm: number; speed: number; len: number; thick: number; alpha: number; t0: number }
-interface RingDot { a: number; j: number; s: number; al: number }
+interface WarpStreak {
+  xNorm: number;
+  speed: number;
+  len: number;
+  thick: number;
+  alpha: number;
+  t0: number;
+}
+interface RingDot {
+  a: number;
+  j: number;
+  s: number;
+  al: number;
+}
 
 const PARTICLES = (() => {
   let seed = 7;
@@ -354,7 +425,14 @@ const PARTICLES = (() => {
 
 // ── Drawing ───────────────────────────────────────────────────────────────────
 
-function rr(x: CanvasRenderingContext2D, X: number, Y: number, W: number, H: number, R: number) {
+function rr(
+  x: CanvasRenderingContext2D,
+  X: number,
+  Y: number,
+  W: number,
+  H: number,
+  R: number,
+) {
   const r = Math.max(0, Math.min(R, W / 2, H / 2));
   x.beginPath();
   x.moveTo(X + r, Y);
@@ -373,8 +451,8 @@ function mochiPath(hw: number, hh: number): Path2D {
     const a = (i / steps) * 2 * Math.PI;
     const ca = Math.cos(a);
     const sa = Math.sin(a);
-    const px = hw * (ca < 0 ? -1 : 1) * Math.pow(Math.abs(ca), 2 / n);
-    const py = hh * (sa < 0 ? -1 : 1) * Math.pow(Math.abs(sa), 2 / n);
+    const px = hw * (ca < 0 ? -1 : 1) * Math.abs(ca) ** (2 / n);
+    const py = hh * (sa < 0 ? -1 : 1) * Math.abs(sa) ** (2 / n);
     if (i === 0) p.moveTo(px, py);
     else p.lineTo(px, py);
   }
@@ -384,8 +462,12 @@ function mochiPath(hw: number, hh: number): Path2D {
 
 /** White body gradient. A canvas gradient pads past its ends, so the corners are never left unpainted. */
 function whiteFill(
-  x: CanvasRenderingContext2D, path: Path2D,
-  x0: number, y0: number, x1: number, y1: number,
+  x: CanvasRenderingContext2D,
+  path: Path2D,
+  x0: number,
+  y0: number,
+  x1: number,
+  y1: number,
 ) {
   const g = x.createLinearGradient(x0, y0, x1, y1);
   g.addColorStop(0, "rgb(251,251,252)");
@@ -394,7 +476,12 @@ function whiteFill(
   x.fill(path);
 }
 
-function drawHandL(x: CanvasRenderingContext2D, hw: number, hh: number, p: Pose) {
+function drawHandL(
+  x: CanvasRenderingContext2D,
+  hw: number,
+  hh: number,
+  p: Pose,
+) {
   if (p.handL <= 0.01) return;
   const { x: hx, y: hy, r } = handLPos(hw, hh, p);
   x.save();
@@ -408,7 +495,12 @@ function drawHandL(x: CanvasRenderingContext2D, hw: number, hh: number, p: Pose)
   x.restore();
 }
 
-function drawHandR(x: CanvasRenderingContext2D, hw: number, hh: number, p: Pose) {
+function drawHandR(
+  x: CanvasRenderingContext2D,
+  hw: number,
+  hh: number,
+  p: Pose,
+) {
   if (p.handR <= 0.01) return;
   const h = handRPos(hw, hh, p);
   x.save();
@@ -437,7 +529,10 @@ function drawMochi(x: CanvasRenderingContext2D, p: Pose) {
     const cr = Math.round(lerp(232, 59, bl));
     const cg = Math.round(lerp(195, 158, bl));
     const cb = Math.round(lerp(154, 255, bl));
-    for (const [R, alpha] of [[hw * 2.6, 0.18], [hw * 4.2, 0.07]] as const) {
+    for (const [R, alpha] of [
+      [hw * 2.6, 0.18],
+      [hw * 4.2, 0.07],
+    ] as const) {
       const g = x.createRadialGradient(p.x, p.y, 0, p.x, p.y, R);
       g.addColorStop(0, `rgba(${cr},${cg},${cb},${alpha * p.halo})`);
       g.addColorStop(1, `rgba(${cr},${cg},${cb},0)`);
@@ -558,7 +653,12 @@ function drawParticles(x: CanvasRenderingContext2D, t: number, p: Pose) {
     for (const dot of PARTICLES.ring) {
       const r = 1 + dot.j;
       x.fillStyle = `rgba(255,255,255,${dot.al * fade})`;
-      x.fillRect(C0.x + Math.cos(dot.a) * rx * r, C0.y + Math.sin(dot.a) * ry * r, dot.s, dot.s);
+      x.fillRect(
+        C0.x + Math.cos(dot.a) * rx * r,
+        C0.y + Math.sin(dot.a) * ry * r,
+        dot.s,
+        dot.s,
+      );
     }
   }
 }
@@ -570,7 +670,12 @@ function drawMinis(x: CanvasRenderingContext2D, alpha: number) {
   const cx = GREETING_W / 2 - COMPACT.width / 2 + COMPACT.miniGridCenterX;
   const cy = COMPACT.botCenterY;
   const sp = 6 * COMPACT.miniGridScale;
-  const offsets: [number, number][] = [[-sp, -sp], [sp, -sp], [-sp, sp], [sp, sp]];
+  const offsets: [number, number][] = [
+    [-sp, -sp],
+    [sp, -sp],
+    [-sp, sp],
+    [sp, sp],
+  ];
   offsets.forEach(([dx, dy], i) => {
     x.save();
     x.translate(cx + dx, cy + dy);
@@ -604,7 +709,9 @@ export class Greeting {
     // The score plays from the start; it outlives greetComplete a little on
     // purpose and fades when the greeting view goes away (see leave()).
     Sound.play(GREETING_SOUND);
-    this.timers.push(window.setTimeout(() => this.fire(), (T.end + 0.05) * 1000));
+    this.timers.push(
+      window.setTimeout(() => this.fire(), (T.end + 0.05) * 1000),
+    );
   }
 
   /** Mouse entered the island during the greeting — hold it open. */

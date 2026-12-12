@@ -50,7 +50,11 @@ struct Config {
 }
 
 fn ler_config() -> Option<Config> {
-    let ler = |k: &str| crate::secrets::get(k).map(|v| v.trim().trim_end_matches('/').to_string()).filter(|v| !v.is_empty());
+    let ler = |k: &str| {
+        crate::secrets::get(k)
+            .map(|v| v.trim().trim_end_matches('/').to_string())
+            .filter(|v| !v.is_empty())
+    };
     Some(Config {
         relay: ler(CHAVE_RELAY_URL)?,
         relay_key: ler(CHAVE_RELAY_KEY)?,
@@ -85,11 +89,18 @@ async fn ciclo() {
     let mut feitas = Feitas::default();
     loop {
         if Instant::now() >= proxima_cfg {
-            let nova = tauri::async_runtime::spawn_blocking(ler_config).await.ok().flatten();
+            let nova = tauri::async_runtime::spawn_blocking(ler_config)
+                .await
+                .ok()
+                .flatten();
             if nova != cfg {
                 enviados.clear();
                 proximos_dados = Instant::now();
-                crate::log::line(if nova.is_some() { "ponte orbit: ligada" } else { "ponte orbit: desligada" });
+                crate::log::line(if nova.is_some() {
+                    "ponte orbit: ligada"
+                } else {
+                    "ponte orbit: desligada"
+                });
             }
             cfg = nova;
             proxima_cfg = Instant::now() + INTERVALO_DADOS;
@@ -101,18 +112,35 @@ async fn ciclo() {
                 erro_dados = enviar_dados(&http, c, &mut enviados).await;
                 proximos_dados = Instant::now() + INTERVALO_DADOS;
             }
-            let estado = format!("{} {}", erro_fila.unwrap_or("ok"), erro_dados.unwrap_or("ok"));
+            let estado = format!(
+                "{} {}",
+                erro_fila.unwrap_or("ok"),
+                erro_dados.unwrap_or("ok")
+            );
             if estado != ultimo_estado {
-                crate::log::line(format!("ponte orbit: fila={} dados={}", erro_fila.unwrap_or("ok"), erro_dados.unwrap_or("ok")));
+                crate::log::line(format!(
+                    "ponte orbit: fila={} dados={}",
+                    erro_fila.unwrap_or("ok"),
+                    erro_dados.unwrap_or("ok")
+                ));
                 ultimo_estado = estado;
             }
         }
-        tokio::time::sleep(if cfg.is_some() { INTERVALO_FILA } else { INTERVALO_DADOS }).await;
+        tokio::time::sleep(if cfg.is_some() {
+            INTERVALO_FILA
+        } else {
+            INTERVALO_DADOS
+        })
+        .await;
     }
 }
 
 /// Lê o Orbit local e envia ao relay o que mudou. Devolve o código do primeiro erro, se houver.
-async fn enviar_dados(http: &reqwest::Client, c: &Config, enviados: &mut HashMap<&'static str, String>) -> Option<&'static str> {
+async fn enviar_dados(
+    http: &reqwest::Client,
+    c: &Config,
+    enviados: &mut HashMap<&'static str, String>,
+) -> Option<&'static str> {
     let mut erro = None;
     let mut lidos: Vec<(&'static str, String)> = Vec::new();
     for (recurso, rota) in RECURSOS {
@@ -153,7 +181,12 @@ async fn enviar_dados(http: &reqwest::Client, c: &Config, enviados: &mut HashMap
 }
 
 async fn ler_orbit(http: &reqwest::Client, c: &Config, rota: &str) -> Result<String, &'static str> {
-    let r = http.get(format!("{}{rota}", c.orbit)).bearer_auth(&c.orbit_key).send().await.map_err(|_| "orbit")?;
+    let r = http
+        .get(format!("{}{rota}", c.orbit))
+        .bearer_auth(&c.orbit_key)
+        .send()
+        .await
+        .map_err(|_| "orbit")?;
     if r.status() != reqwest::StatusCode::OK {
         return Err("orbit-status");
     }
@@ -165,17 +198,30 @@ async fn ler_tarefas(http: &reqwest::Client, c: &Config) -> Result<String, &'sta
     let mut paginas = Vec::new();
     let mut offset = 0usize;
     for _ in 0..MAX_PAGINAS_TAREFAS {
-        let texto = ler_orbit(http, c, &format!("/api/device/tasks?v=2&offset={offset}&limit=20")).await?;
+        let texto = ler_orbit(
+            http,
+            c,
+            &format!("/api/device/tasks?v=2&offset={offset}&limit=20"),
+        )
+        .await?;
         let pagina: Value = serde_json::from_str(&texto).map_err(|_| "orbit-json")?;
-        let n = pagina.get("items").and_then(Value::as_array).map_or(0, Vec::len);
-        let mais = pagina.get("hasMore").and_then(Value::as_bool).unwrap_or(false);
+        let n = pagina
+            .get("items")
+            .and_then(Value::as_array)
+            .map_or(0, Vec::len);
+        let mais = pagina
+            .get("hasMore")
+            .and_then(Value::as_bool)
+            .unwrap_or(false);
         paginas.push(pagina);
         if !mais || n == 0 {
             break;
         }
         offset += n;
     }
-    juntar_paginas(paginas).map(|v| v.to_string()).ok_or("orbit-json")
+    juntar_paginas(paginas)
+        .map(|v| v.to_string())
+        .ok_or("orbit-json")
 }
 
 /// Junta as páginas `v2` numa só, mantendo os campos da primeira.
@@ -184,7 +230,12 @@ fn juntar_paginas(paginas: Vec<Value>) -> Option<Value> {
     let mut primeira = iter.next()?;
     let mut itens: Vec<Value> = primeira.get("items")?.as_array()?.clone();
     for p in iter {
-        itens.extend(p.get("items").and_then(Value::as_array).cloned().unwrap_or_default());
+        itens.extend(
+            p.get("items")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default(),
+        );
     }
     let obj = primeira.as_object_mut()?;
     obj.insert("total".into(), json!(itens.len()));
@@ -199,47 +250,72 @@ fn rota_permitida(rota: &str) -> bool {
     // O leitor de URL resolve `%2e%2e` como `..`, e o servidor pode decodificar `%2f` e `%5c`.
     let caminho = rota.split('?').next().unwrap_or("").to_ascii_lowercase();
     rota.starts_with(PREFIXO_API)
-        && !["%2e", "%2f", "%5c"].iter().any(|cod| caminho.contains(cod))
+        && !["%2e", "%2f", "%5c"]
+            .iter()
+            .any(|cod| caminho.contains(cod))
         && !rota.contains("..")
         && !rota.contains("://")
         && !rota.contains('\\')
-        && !rota.chars().any(|ch| ch.is_control() || ch == ' ' || ch == '#' || ch == '@')
+        && !rota
+            .chars()
+            .any(|ch| ch.is_control() || ch == ' ' || ch == '#' || ch == '@')
 }
 
 /// Repete no Orbit as ações da fila e devolve as respostas. Devolve quantas aplicou e o erro.
-async fn drenar_fila(http: &reqwest::Client, c: &Config, feitas: &mut Feitas) -> (usize, Option<&'static str>) {
-    let fila: Value = match http.get(format!("{}/fila", c.relay)).bearer_auth(&c.relay_key).send().await {
+async fn drenar_fila(
+    http: &reqwest::Client,
+    c: &Config,
+    feitas: &mut Feitas,
+) -> (usize, Option<&'static str>) {
+    let fila: Value = match http
+        .get(format!("{}/fila", c.relay))
+        .bearer_auth(&c.relay_key)
+        .send()
+        .await
+    {
         Ok(r) if r.status().is_success() => match r.json().await {
             Ok(v) => v,
             Err(_) => return (0, Some("relay-json")),
         },
         _ => return (0, Some("relay")),
     };
-    let acoes = fila.get("acoes").and_then(Value::as_array).cloned().unwrap_or_default();
+    let acoes = fila
+        .get("acoes")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
     let mut aplicadas = 0;
     for acao in acoes {
         let id = acao.get("id").and_then(Value::as_str).unwrap_or("");
         let rota = acao.get("rota").and_then(Value::as_str).unwrap_or("");
-        let corpo = acao.get("corpo").and_then(Value::as_str).unwrap_or("").to_string();
-        if id.is_empty() || id.len() > 64 || !id.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-') {
+        let corpo = acao
+            .get("corpo")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        if id.is_empty()
+            || id.len() > 64
+            || !id.chars().all(|ch| ch.is_ascii_hexdigit() || ch == '-')
+        {
             continue;
         }
         let metodo = acao.get("metodo").and_then(Value::as_str).unwrap_or("");
         let chave = format!("{id}\n{metodo}\n{rota}\n{corpo}");
-        let (status, resposta) = if let Some((_, status, resposta)) = feitas.0.iter().find(|f| f.0 == chave) {
-            (*status, resposta.clone())
-        } else {
-            let (status, resposta) = if !rota_permitida(rota) {
-                (400, r#"{"error":"rota não permitida"}"#.to_string())
+        let (status, resposta) =
+            if let Some((_, status, resposta)) = feitas.0.iter().find(|f| f.0 == chave) {
+                (*status, resposta.clone())
             } else {
-                repetir_no_orbit(http, c, metodo, rota, corpo).await
+                let (status, resposta) = if !rota_permitida(rota) {
+                    (400, r#"{"error":"rota não permitida"}"#.to_string())
+                } else {
+                    repetir_no_orbit(http, c, metodo, rota, corpo).await
+                };
+                if feitas.0.len() == MAX_FEITAS {
+                    feitas.0.pop_front();
+                }
+                feitas.0.push_back((chave, status, resposta.clone()));
+                (status, resposta)
             };
-            if feitas.0.len() == MAX_FEITAS {
-                feitas.0.pop_front();
-            }
-            feitas.0.push_back((chave, status, resposta.clone()));
-            (status, resposta)
-        };
         let ok = http
             .put(format!("{}/fila/{id}", c.relay))
             .bearer_auth(&c.relay_key)
@@ -254,7 +330,13 @@ async fn drenar_fila(http: &reqwest::Client, c: &Config, feitas: &mut Feitas) ->
     (aplicadas, None)
 }
 
-async fn repetir_no_orbit(http: &reqwest::Client, c: &Config, metodo: &str, rota: &str, corpo: String) -> (u16, String) {
+async fn repetir_no_orbit(
+    http: &reqwest::Client,
+    c: &Config,
+    metodo: &str,
+    rota: &str,
+    corpo: String,
+) -> (u16, String) {
     let metodo = match metodo {
         "GET" => reqwest::Method::GET,
         "POST" => reqwest::Method::POST,
@@ -262,7 +344,9 @@ async fn repetir_no_orbit(http: &reqwest::Client, c: &Config, metodo: &str, rota
         "DELETE" => reqwest::Method::DELETE,
         _ => return (405, r#"{"error":"Method Not Allowed"}"#.to_string()),
     };
-    let mut req = http.request(metodo, format!("{}{rota}", c.orbit)).bearer_auth(&c.orbit_key);
+    let mut req = http
+        .request(metodo, format!("{}{rota}", c.orbit))
+        .bearer_auth(&c.orbit_key);
     if !corpo.is_empty() {
         req = req.header("Content-Type", "application/json").body(corpo);
     }
@@ -293,7 +377,12 @@ mod tests {
         assert_eq!(v["total"], 3);
         assert_eq!(v["offset"], 0);
         assert_eq!(v["hasMore"], false);
-        let ids: Vec<i64> = v["items"].as_array().unwrap().iter().map(|i| i["id"].as_i64().unwrap()).collect();
+        let ids: Vec<i64> = v["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|i| i["id"].as_i64().unwrap())
+            .collect();
         assert_eq!(ids, vec![1, 2, 3]);
     }
 
@@ -333,7 +422,9 @@ mod tests {
             assert!(!rota_permitida(rota), "{rota}");
         }
         // Outros códigos continuam valendo, e o ponto codificado na busca não muda o caminho.
-        assert!(rota_permitida("/api/device/messages/abc%40c.us/history?limit=8"));
+        assert!(rota_permitida(
+            "/api/device/messages/abc%40c.us/history?limit=8"
+        ));
         assert!(rota_permitida("/api/device/tasks?q=a%2eb"));
     }
 
@@ -355,17 +446,29 @@ mod tests {
                 let n = conexao.read(&mut buf).unwrap_or(0);
                 let pedido = String::from_utf8_lossy(&buf[..n]).into_owned();
                 let (status, corpo) = if pedido.starts_with("GET /fila ") {
-                    ("200 OK", r#"{"acoes":[{"id":"ab-1","metodo":"POST","rota":"/api/device/tasks/1/done"}]}"#)
+                    (
+                        "200 OK",
+                        r#"{"acoes":[{"id":"ab-1","metodo":"POST","rota":"/api/device/tasks/1/done"}]}"#,
+                    )
                 } else if pedido.starts_with("POST /api/device/") {
                     contador.fetch_add(1, Ordering::SeqCst);
                     ("200 OK", "{}")
                 } else {
                     ("500 Internal Server Error", "")
                 };
-                let _ = write!(conexao, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}", corpo.len());
+                let _ = write!(
+                    conexao,
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                    corpo.len()
+                );
             }
         });
-        let c = Config { relay: base.clone(), relay_key: "r".into(), orbit: base, orbit_key: "o".into() };
+        let c = Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        };
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let mut feitas = Feitas::default();
         tauri::async_runtime::block_on(async {
@@ -378,7 +481,12 @@ mod tests {
 
     #[test]
     fn as_quatro_chaves_estao_no_cofre_conhecido() {
-        for k in [CHAVE_RELAY_URL, CHAVE_RELAY_KEY, CHAVE_ORBIT_URL, CHAVE_ORBIT_KEY] {
+        for k in [
+            CHAVE_RELAY_URL,
+            CHAVE_RELAY_KEY,
+            CHAVE_ORBIT_URL,
+            CHAVE_ORBIT_KEY,
+        ] {
             assert!(crate::secrets::KNOWN_KEYS.contains(&k), "{k}");
         }
     }

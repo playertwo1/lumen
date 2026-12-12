@@ -1,0 +1,209 @@
+// Regression tests for settings.css scoping and Hub token alignment:
+// - settings.css must not leak bare element/class selectors or legacy :root tokens
+//   into Hub Flow pages outside #settings-root.
+// - .palette is mounted on document.body (colors.ts) and must stay styled via
+//   body.settings-window .palette.
+// - hub.css must enforce global [hidden] { display: none !important; } and use
+//   --hub-accent for active settings switches.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { dirname, resolve } from "node:path";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const settingsCss = readFileSync(
+  resolve(here, "../src/settings/settings.css"),
+  "utf8",
+);
+const hubCss = readFileSync(resolve(here, "../src/hub/hub.css"), "utf8");
+
+/** Strip block comments so regex checks only inspect active CSS. */
+function stripComments(css) {
+  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+/** Split a CSS selector list on top-level commas (ignoring commas inside :is(...)). */
+function splitSelectorList(prelude) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < prelude.length; i++) {
+    const ch = prelude[i];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth = Math.max(0, depth - 1);
+    else if (ch === "," && depth === 0) {
+      const trimmed = prelude.slice(start, i).trim();
+      if (trimmed) parts.push(trimmed);
+      start = i + 1;
+    }
+  }
+  const tail = prelude.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
+/** Extract top-level and @media-nested selector strings from a stylesheet. */
+function extractSelectors(css) {
+  const clean = stripComments(css);
+  const selectors = [];
+  let i = 0;
+  function parseBlock() {
+    while (i < clean.length) {
+      while (i < clean.length && /\s/.test(clean[i])) i++;
+      if (i >= clean.length || clean[i] === "}") {
+        i++;
+        return;
+      }
+      if (clean.startsWith("@import", i)) {
+        const end = clean.indexOf(";", i);
+        i = end < 0 ? clean.length : end + 1;
+        continue;
+      }
+      const start = i;
+      while (i < clean.length && clean[i] !== "{" && clean[i] !== "}") i++;
+      if (i >= clean.length || clean[i] === "}") {
+        i++;
+        return;
+      }
+      const prelude = clean.slice(start, i).trim();
+      i++; // consume '{'
+      if (prelude.startsWith("@media")) {
+        parseBlock();
+      } else {
+        // Consume declaration block
+        let depth = 1;
+        while (i < clean.length && depth > 0) {
+          if (clean[i] === "{") depth++;
+          else if (clean[i] === "}") depth--;
+          i++;
+        }
+        for (const sel of splitSelectorList(prelude)) {
+          selectors.push(sel);
+        }
+      }
+    }
+  }
+  parseBlock();
+  return selectors;
+}
+
+test("settings.css scopes all element, layout, and control selectors under #settings-root or body.settings-window .palette", () => {
+  const selectors = extractSelectors(settingsCss);
+  assert.ok(selectors.length > 30, "expected settings.css to contain rules");
+
+  const allowedGlobal = new Set([":root", "*", "body.settings-window"]);
+  for (const sel of selectors) {
+    if (allowedGlobal.has(sel)) continue;
+    const isScopedRoot =
+      sel === "#settings-root" ||
+      sel.startsWith("#settings-root ") ||
+      /^html\[dir="rtl"\]\s+#settings-root\b/.test(sel);
+    const isScopedPalette =
+      sel === "body.settings-window .palette" ||
+      sel.startsWith("body.settings-window .palette ");
+
+    assert.ok(
+      isScopedRoot || isScopedPalette,
+      `unscoped selector in settings.css: "${sel}"`,
+    );
+  }
+});
+
+test("settings.css keeps only color-scheme: dark on :root and moves legacy custom properties to #settings-root", () => {
+  const clean = stripComments(settingsCss);
+  const rootMatch = clean.match(/:root\s*\{([^}]*)\}/);
+  assert.ok(rootMatch, "expected :root block in settings.css");
+  assert.match(rootMatch[1], /color-scheme\s*:\s*dark/);
+  assert.doesNotMatch(
+    rootMatch[1],
+    /--(font|mono|ink|dim|dim-2|bg|card|hairline|green|red|amber)\s*:/,
+    "legacy custom properties must not live on :root",
+  );
+
+  const settingsRootMatch = clean.match(/#settings-root\s*\{([^}]*)\}/);
+  assert.ok(settingsRootMatch, "expected #settings-root block in settings.css");
+  for (const token of [
+    "--ink",
+    "--dim",
+    "--bg",
+    "--card",
+    "--hairline",
+    "--green",
+  ]) {
+    assert.ok(
+      settingsRootMatch[1].includes(`${token}:`),
+      `expected ${token} to be defined on #settings-root`,
+    );
+  }
+});
+
+test("settings.css keeps .palette styled outside #settings-root for body-mounted color picker", () => {
+  const selectors = extractSelectors(settingsCss);
+  assert.ok(selectors.includes("body.settings-window .palette"));
+  assert.ok(selectors.includes("body.settings-window .palette .swatch"));
+  assert.ok(selectors.includes("body.settings-window .palette .swatch.on"));
+  assert.ok(selectors.includes("body.settings-window .palette .reset"));
+  for (const sel of selectors) {
+    assert.ok(
+      !sel.includes("#settings-root") || !sel.includes(".palette"),
+      `.palette must not be scoped under #settings-root: "${sel}"`,
+    );
+  }
+});
+
+test("settings.css uses 10px control radius and copper-amber accent on .switch.on", () => {
+  const clean = stripComments(settingsCss);
+  const btnMatch = clean.match(/#settings-root\s+button\s*\{([^}]*)\}/);
+  assert.ok(btnMatch, "expected #settings-root button rule");
+  assert.match(btnMatch[1], /border-radius\s*:\s*10px/);
+
+  const selectMatch = clean.match(/#settings-root\s+select\s*\{([^}]*)\}/);
+  assert.ok(selectMatch, "expected #settings-root select rule");
+  assert.match(selectMatch[1], /border-radius\s*:\s*10px/);
+
+  const switchOnMatch = clean.match(
+    /#settings-root\s+\.switch\.on\s*\{([^}]*)\}/,
+  );
+  assert.ok(switchOnMatch, "expected #settings-root .switch.on rule");
+  assert.match(
+    switchOnMatch[1],
+    /background\s*:\s*var\(--hub-accent,\s*#E99A3D\)/i,
+  );
+});
+
+test("hub.css restores global [hidden] hiding and removes #settings-root-only [hidden]", () => {
+  const clean = stripComments(hubCss);
+  assert.match(
+    clean,
+    /(?:^|\n)\[hidden\]\s*\{\s*display\s*:\s*none\s*!important\s*;\s*\}/,
+    "expected global [hidden] { display: none !important; } in hub.css",
+  );
+  assert.doesNotMatch(
+    clean,
+    /\.hub-page\s+#settings-root\s+\[hidden\]/,
+    "expected #settings-root-only [hidden] rule to be removed",
+  );
+});
+
+test("hub.css aligns embedded settings toggles to the right and colors .switch.on with --hub-accent", () => {
+  const clean = stripComments(hubCss);
+  const switchOnMatch = clean.match(
+    /\.hub-page\s+#settings-root\s+button\.switch\.on\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    switchOnMatch,
+    "expected .hub-page #settings-root button.switch.on rule",
+  );
+  assert.match(switchOnMatch[1], /background\s*:\s*var\(--hub-accent\)/);
+  assert.doesNotMatch(switchOnMatch[1], /var\(--hub-green\)/);
+
+  const labelRule = clean.match(
+    /\.hub-page\s+#settings-root\s+\.row\s*>\s*label(?::not\(:empty\))?\s*\{[^}]*margin-inline-end\s*:\s*auto/,
+  );
+  assert.ok(
+    labelRule,
+    "expected settings row label to push trailing controls to the inline end",
+  );
+});

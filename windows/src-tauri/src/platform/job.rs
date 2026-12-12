@@ -42,8 +42,9 @@ mod imp {
 
     use ::windows::Win32::Foundation::{CloseHandle, HANDLE};
     use ::windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation, SetInformationJobObject,
-        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        AssignProcessToJobObject, CreateJobObjectW, JobObjectExtendedLimitInformation,
+        SetInformationJobObject, JOBOBJECT_EXTENDED_LIMIT_INFORMATION,
+        JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
     };
     use ::windows::Win32::System::Threading::{OpenProcess, PROCESS_SET_QUOTA, PROCESS_TERMINATE};
 
@@ -72,7 +73,10 @@ mod imp {
 
         pub fn adopt(&self, pid: u32) -> bool {
             unsafe {
-                let Ok(process) = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid) else { return false };
+                let Ok(process) = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid)
+                else {
+                    return false;
+                };
                 let done = AssignProcessToJobObject(HANDLE(self.0 as *mut _), process).is_ok();
                 let _ = CloseHandle(process);
                 done
@@ -97,7 +101,9 @@ mod imp {
         global().get_or_init(|| {
             let job = Job::new();
             if job.is_none() {
-                crate::log::line("job: could not create the Job Object; helpers will not die with Lumen");
+                crate::log::line(
+                    "job: could not create the Job Object; helpers will not die with Lumen",
+                );
             }
             job
         });
@@ -135,7 +141,10 @@ mod imp {
             drop(job);
             let deadline = Instant::now() + Duration::from_secs(5);
             while inside.try_wait().unwrap().is_none() {
-                assert!(Instant::now() < deadline, "the process in the job should have been killed");
+                assert!(
+                    Instant::now() < deadline,
+                    "the process in the job should have been killed"
+                );
                 std::thread::sleep(Duration::from_millis(50));
             }
             // O que não foi adotado segue vivo.

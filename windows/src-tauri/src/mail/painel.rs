@@ -41,7 +41,11 @@ pub fn painel_mail_state(window: WebviewWindow) -> Result<&'static str, String> 
     only_island(&window)?;
     let backend_ok = active_backend().is_mailcraft();
     let r = rt();
-    Ok(state_of(backend_ok, r.store.kanban.personal.is_some(), !r.classified.is_empty()))
+    Ok(state_of(
+        backend_ok,
+        r.store.kanban.personal.is_some(),
+        !r.classified.is_empty(),
+    ))
 }
 
 /// A mensagem de um cartão, quando ele ainda está no quadro. Solta a trava do estado antes de qualquer espera.
@@ -50,7 +54,9 @@ fn message_of(id: &str) -> Result<Message, String> {
         return Err("pedido inválido".into());
     }
     let r = rt();
-    cartoes::find(&r.classified, &r.store.kanban, id).cloned().ok_or_else(|| "E-mail não encontrado. Ele pode ter saído do quadro.".to_string())
+    cartoes::find(&r.classified, &r.store.kanban, id)
+        .cloned()
+        .ok_or_else(|| "E-mail não encontrado. Ele pode ter saído do quadro.".to_string())
 }
 
 /// O corpo do e-mail do cartão `id`: o que o MailCraft (ou o Outlook clássico) já lê para a pílula.
@@ -61,10 +67,18 @@ pub async fn painel_mail_detail(window: WebviewWindow, id: String) -> Result<Mai
     if mailcraft::via_api(&message.store_id) {
         let backend = active_backend();
         let d = mailcraft::message_detail(&backend, &message.entry_id, BODY_CHARS).await?;
-        return Ok(MailBody { text: d.text, attachments: d.attachments });
+        return Ok(MailBody {
+            text: d.text,
+            attachments: d.attachments,
+        });
     }
-    let d = detail(&message, BODY_CHARS).await.ok_or_else(|| "Outlook did not answer".to_string())?;
-    Ok(MailBody { text: d.text, attachments: d.attachments })
+    let d = detail(&message, BODY_CHARS)
+        .await
+        .ok_or_else(|| "Outlook did not answer".to_string())?;
+    Ok(MailBody {
+        text: d.text,
+        attachments: d.attachments,
+    })
 }
 
 /// "Responder": abre o rascunho de resposta (o dono envia, se quiser, pelo próprio cliente).
@@ -98,7 +112,11 @@ pub fn forget() {
 /// "Excluir": move a mensagem para Excluídos do MailCraft (o `mail_act` "delete" do Hub, um clique por
 /// mensagem). Não apaga de vez e dá para desfazer. Só o MailCraft tem essa ação.
 #[tauri::command]
-pub async fn painel_mail_delete(window: WebviewWindow, app: AppHandle, id: String) -> Result<(), String> {
+pub async fn painel_mail_delete(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: String,
+) -> Result<(), String> {
     only_island(&window)?;
     let message = message_of(&id)?;
     if !mailcraft::via_api(&message.store_id) {
@@ -113,7 +131,9 @@ pub async fn painel_mail_delete(window: WebviewWindow, app: AppHandle, id: Strin
 #[tauri::command]
 pub async fn painel_mail_desfazer(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
     only_island(&window)?;
-    let message = last_deleted().take().ok_or_else(|| "Não há nada para desfazer.".to_string())?;
+    let message = last_deleted()
+        .take()
+        .ok_or_else(|| "Não há nada para desfazer.".to_string())?;
     super::mail_act(app, message, "undelete".into()).await
 }
 
@@ -134,7 +154,11 @@ mod tests {
 
     #[test]
     fn the_body_has_the_shape_the_page_reads() {
-        let json = serde_json::to_value(MailBody { text: "corpo sintetico".into(), attachments: vec!["a.pdf".into()] }).unwrap();
+        let json = serde_json::to_value(MailBody {
+            text: "corpo sintetico".into(),
+            attachments: vec!["a.pdf".into()],
+        })
+        .unwrap();
         assert_eq!(json["text"], "corpo sintetico");
         assert_eq!(json["attachments"][0], "a.pdf");
     }
@@ -146,7 +170,18 @@ mod tests {
 
     #[test]
     fn what_was_deleted_is_forgotten_when_the_panel_closes() {
-        let m = Message { entry_id: "1".into(), store_id: "mailcraft".into(), account: "a@sintetico.test".into(), sender_name: "Ana Sintetica".into(), address: "ana@sintetico.test".into(), subject: "assunto sintetico".into(), date: 0, unread: false, flagged: false, local: String::new() };
+        let m = Message {
+            entry_id: "1".into(),
+            store_id: "mailcraft".into(),
+            account: "a@sintetico.test".into(),
+            sender_name: "Ana Sintetica".into(),
+            address: "ana@sintetico.test".into(),
+            subject: "assunto sintetico".into(),
+            date: 0,
+            unread: false,
+            flagged: false,
+            local: String::new(),
+        };
         *last_deleted() = Some(m);
         assert!(last_deleted().is_some());
         forget();
@@ -155,8 +190,22 @@ mod tests {
 
     #[test]
     fn this_file_never_sends_never_logs_and_never_writes() {
-        let code = include_str!("painel.rs").split("#[cfg(test)]").next().unwrap();
-        for forbidden in ["send_script", "compose.send", ".Send(", "log::line", "fs::write", "File::create", "println!", "eprintln!", "mail.delete", "discard("] {
+        let code = include_str!("painel.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        for forbidden in [
+            "send_script",
+            "compose.send",
+            ".Send(",
+            "log::line",
+            "fs::write",
+            "File::create",
+            "println!",
+            "eprintln!",
+            "mail.delete",
+            "discard(",
+        ] {
             assert!(!code.contains(forbidden), "{forbidden}");
         }
     }

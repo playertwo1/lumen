@@ -12,7 +12,9 @@ use crate::chat_proprio::comando::fold;
 use crate::mochi::chat_bridge::ASK_TOOL_ID;
 use crate::mochi::guardas::{canonico, chave_chamada, reparar_argumentos};
 use crate::mochi::registry::{validate_schema, ToolRegistry};
-use crate::tasks::model::{civil_from_days, days_from_civil, format_date, local_parts_at, parse_date};
+use crate::tasks::model::{
+    civil_from_days, days_from_civil, format_date, local_parts_at, parse_date,
+};
 
 pub const MAX_PASSOS: usize = 20;
 pub const MAX_ROTINAS: usize = 20;
@@ -109,7 +111,12 @@ impl Rotina {
     }
 }
 
-pub fn impressao_de(nome: &str, passos: &[Passo], horario: &Option<Horario>, vigia: &Option<String>) -> String {
+pub fn impressao_de(
+    nome: &str,
+    passos: &[Passo],
+    horario: &Option<Horario>,
+    vigia: &Option<String>,
+) -> String {
     let corpo = json!({
         "nome": nome,
         "passos": passos.iter().map(|p| json!({ "f": p.ferramenta, "a": p.argumentos })).collect::<Vec<_>>(),
@@ -157,12 +164,18 @@ pub fn validar(
         let id = passo.ferramenta.trim();
         // As ferramentas de tarefa (J10) só existem no chat do Lumen, onde o cartão aparece.
         if id == ASK_TOOL_ID || id == PROPOR_TOOL_ID || crate::tasks::ferramentas::e_de_tarefa(id) {
-            return Err(format!("Passo {n}: esta ferramenta não pode ser passo de rotina."));
+            return Err(format!(
+                "Passo {n}: esta ferramenta não pode ser passo de rotina."
+            ));
         }
         let Some(definicao) = registro.definition(id) else {
             return Err(format!("Passo {n}: ferramenta desconhecida ou desligada."));
         };
-        let bruto = if passo.argumentos.is_null() { objeto_vazio() } else { passo.argumentos.clone() };
+        let bruto = if passo.argumentos.is_null() {
+            objeto_vazio()
+        } else {
+            passo.argumentos.clone()
+        };
         if !bruto.is_object() {
             return Err(format!("Passo {n}: os argumentos precisam ser um objeto."));
         }
@@ -172,10 +185,15 @@ pub fn validar(
         }
         let chave = chave_chamada(id, &argumentos);
         if chaves.contains(&chave) {
-            return Err(format!("Passo {n}: repete um passo anterior (mesma ferramenta, mesmos argumentos)."));
+            return Err(format!(
+                "Passo {n}: repete um passo anterior (mesma ferramenta, mesmos argumentos)."
+            ));
         }
         chaves.push(chave);
-        reparados.push(Passo { ferramenta: id.to_string(), argumentos });
+        reparados.push(Passo {
+            ferramenta: id.to_string(),
+            argumentos,
+        });
     }
     if let Some(h) = horario {
         if h.hora > 23 || h.minuto > 59 {
@@ -189,7 +207,9 @@ pub fn validar(
                 return Err("A data de fim já passou.".into());
             }
         }
-        if h.dias.iter().any(|d| *d > 6) || (1..h.dias.len()).any(|i| h.dias[..i].contains(&h.dias[i])) {
+        if h.dias.iter().any(|d| *d > 6)
+            || (1..h.dias.len()).any(|i| h.dias[..i].contains(&h.dias[i]))
+        {
             return Err("Os dias da semana são inválidos.".into());
         }
         if let Some(em) = &h.em {
@@ -234,8 +254,14 @@ pub struct Loja {
 }
 
 fn novo_id(nome: &str, agora_ms: i64) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, format!("{nome}|{agora_ms}").as_bytes());
-    let hex: String = digest.as_ref()[..6].iter().map(|b| format!("{b:02x}")).collect();
+    let digest = ring::digest::digest(
+        &ring::digest::SHA256,
+        format!("{nome}|{agora_ms}").as_bytes(),
+    );
+    let hex: String = digest.as_ref()[..6]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
     format!("rt-{hex}")
 }
 
@@ -259,17 +285,34 @@ impl Loja {
 
     /// Salva uma rotina nova ou a mudança de uma existente. **Nunca aprova**: se o conteúdo
     /// mudou, a aprovação antiga deixa de valer sozinha (a impressão é outra).
-    pub fn salvar(&mut self, entrada: Entrada, registro: &ToolRegistry, agora_ms: i64) -> Result<String, String> {
+    pub fn salvar(
+        &mut self,
+        entrada: Entrada,
+        registro: &ToolRegistry,
+        agora_ms: i64,
+    ) -> Result<String, String> {
         let hoje = dia_de(agora_ms);
-        let passos = validar(&entrada.nome, &entrada.passos, &entrada.horario, &entrada.vigia, registro, Some(&hoje))?;
+        let passos = validar(
+            &entrada.nome,
+            &entrada.passos,
+            &entrada.horario,
+            &entrada.vigia,
+            registro,
+            Some(&hoje),
+        )?;
         let nome = entrada.nome.trim().to_string();
-        let repetido = self.rotinas.iter().any(|r| fold(&r.nome) == fold(&nome) && Some(&r.id) != entrada.id.as_ref());
+        let repetido = self
+            .rotinas
+            .iter()
+            .any(|r| fold(&r.nome) == fold(&nome) && Some(&r.id) != entrada.id.as_ref());
         if repetido {
             return Err("Já existe uma rotina com esse nome.".into());
         }
         match entrada.id {
             Some(id) => {
-                let rotina = self.achar_mut(&id).ok_or_else(|| "Rotina não encontrada.".to_string())?;
+                let rotina = self
+                    .achar_mut(&id)
+                    .ok_or_else(|| "Rotina não encontrada.".to_string())?;
                 rotina.nome = nome;
                 rotina.passos = passos;
                 rotina.horario = entrada.horario;
@@ -278,7 +321,9 @@ impl Loja {
             }
             None => {
                 if self.rotinas.len() >= MAX_ROTINAS {
-                    return Err(format!("O limite é de {MAX_ROTINAS} rotinas. Apague uma antes."));
+                    return Err(format!(
+                        "O limite é de {MAX_ROTINAS} rotinas. Apague uma antes."
+                    ));
                 }
                 let id = novo_id(&nome, agora_ms);
                 self.rotinas.push(Rotina {
@@ -297,13 +342,30 @@ impl Loja {
     }
 
     /// O clique "Aprovar": só vale para a impressão que o dono viu, e a rotina precisa estar válida.
-    pub fn aprovar(&mut self, id: &str, impressao: &str, registro: &ToolRegistry, agora_ms: i64) -> Result<(), String> {
+    pub fn aprovar(
+        &mut self,
+        id: &str,
+        impressao: &str,
+        registro: &ToolRegistry,
+        agora_ms: i64,
+    ) -> Result<(), String> {
         let hoje = dia_de(agora_ms);
-        let rotina = self.achar_mut(id).ok_or_else(|| "Rotina não encontrada.".to_string())?;
+        let rotina = self
+            .achar_mut(id)
+            .ok_or_else(|| "Rotina não encontrada.".to_string())?;
         if rotina.impressao() != impressao {
-            return Err("A rotina mudou desde que você a viu. Revise os passos e aprove de novo.".into());
+            return Err(
+                "A rotina mudou desde que você a viu. Revise os passos e aprove de novo.".into(),
+            );
         }
-        validar(&rotina.nome, &rotina.passos, &rotina.horario, &rotina.vigia, registro, Some(&hoje))?;
+        validar(
+            &rotina.nome,
+            &rotina.passos,
+            &rotina.horario,
+            &rotina.vigia,
+            registro,
+            Some(&hoje),
+        )?;
         rotina.aprovacao = Some(impressao.to_string());
         Ok(())
     }
@@ -316,11 +378,20 @@ impl Loja {
 
     /// Pode rodar agora? Aprovada **e** ainda válida no registro de hoje.
     pub fn pode_rodar(&self, id: &str, registro: &ToolRegistry) -> Result<&Rotina, String> {
-        let rotina = self.achar(id).ok_or_else(|| "Rotina não encontrada.".to_string())?;
+        let rotina = self
+            .achar(id)
+            .ok_or_else(|| "Rotina não encontrada.".to_string())?;
         if !rotina.aprovada() {
             return Err("A rotina espera a sua aprovação.".into());
         }
-        validar(&rotina.nome, &rotina.passos, &rotina.horario, &rotina.vigia, registro, None)?;
+        validar(
+            &rotina.nome,
+            &rotina.passos,
+            &rotina.horario,
+            &rotina.vigia,
+            registro,
+            None,
+        )?;
         Ok(rotina)
     }
 }
@@ -330,18 +401,17 @@ pub fn pasta() -> PathBuf {
 }
 
 pub fn carregar(dir: &Path) -> Loja {
-    std::fs::read(dir.join("rotinas.json")).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+    std::fs::read(dir.join("rotinas.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 /// Grava por um temporário e uma troca.
 pub fn gravar(dir: &Path, loja: &Loja) -> bool {
-    std::fs::create_dir_all(dir)
-        .and_then(|_| serde_json::to_vec(loja).map_err(std::io::Error::other))
-        .and_then(|bytes| {
-            let tmp = dir.join("rotinas.json.tmp");
-            std::fs::write(&tmp, bytes)?;
-            std::fs::rename(&tmp, dir.join("rotinas.json"))
-        })
+    serde_json::to_vec(loja)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join("rotinas.json"), &bytes))
         .is_ok()
 }
 
@@ -353,16 +423,29 @@ pub mod testes {
 
     use serde_json::{json, Value};
 
-    use crate::mochi::registry::{Availability, ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry};
+    use crate::mochi::registry::{
+        Availability, ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture,
+        ToolRegistry,
+    };
 
     /// O que as ferramentas de mentira rodaram, na ordem: `ferramenta:etiqueta`.
     pub static RODOU: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
     pub fn rodou(prefixo: &str) -> Vec<String> {
-        RODOU.lock().unwrap().iter().filter(|e| e.contains(prefixo)).cloned().collect()
+        RODOU
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|e| e.contains(prefixo))
+            .cloned()
+            .collect()
     }
 
-    fn definicao(id: &'static str, risk: RiskLevel, execute: fn(Value, ExecutionContext) -> ToolFuture) -> ToolDefinition {
+    fn definicao(
+        id: &'static str,
+        risk: RiskLevel,
+        execute: fn(Value, ExecutionContext) -> ToolFuture,
+    ) -> ToolDefinition {
         ToolDefinition {
             id,
             description: "Ferramenta de teste.",
@@ -387,7 +470,10 @@ pub mod testes {
 
     fn anotar(ferramenta: &str, args: &Value) {
         let etiqueta = args.get("etiqueta").and_then(Value::as_str).unwrap_or("?");
-        RODOU.lock().unwrap().push(format!("{ferramenta}:{etiqueta}"));
+        RODOU
+            .lock()
+            .unwrap()
+            .push(format!("{ferramenta}:{etiqueta}"));
     }
 
     pub fn registro() -> ToolRegistry {
@@ -438,11 +524,20 @@ mod tests {
     use super::*;
 
     fn passo(f: &str, etiqueta: &str) -> Passo {
-        Passo { ferramenta: f.into(), argumentos: json!({ "etiqueta": etiqueta }) }
+        Passo {
+            ferramenta: f.into(),
+            argumentos: json!({ "etiqueta": etiqueta }),
+        }
     }
 
     fn entrada(nome: &str, passos: Vec<Passo>) -> Entrada {
-        Entrada { id: None, nome: nome.into(), passos, horario: None, vigia: None }
+        Entrada {
+            id: None,
+            nome: nome.into(),
+            passos,
+            horario: None,
+            vigia: None,
+        }
     }
 
     const AGORA: i64 = 1_796_000_000_000;
@@ -450,7 +545,16 @@ mod tests {
     #[test]
     fn a_valid_routine_is_saved_but_never_approved_by_saving() {
         let mut loja = Loja::default();
-        let id = loja.salvar(entrada("Modo programar", vec![passo("t_baixo", "a"), passo("t_medio", "b")]), &registro(), AGORA).unwrap();
+        let id = loja
+            .salvar(
+                entrada(
+                    "Modo programar",
+                    vec![passo("t_baixo", "a"), passo("t_medio", "b")],
+                ),
+                &registro(),
+                AGORA,
+            )
+            .unwrap();
         let r = loja.achar(&id).unwrap();
         assert!(!r.aprovada());
         assert!(loja.pode_rodar(&id, &registro()).is_err());
@@ -459,8 +563,16 @@ mod tests {
     #[test]
     fn approval_needs_the_fingerprint_the_owner_saw() {
         let mut loja = Loja::default();
-        let id = loja.salvar(entrada("a", vec![passo("t_baixo", "a")]), &registro(), AGORA).unwrap();
-        assert!(loja.aprovar(&id, "outra-coisa", &registro(), AGORA).is_err());
+        let id = loja
+            .salvar(
+                entrada("a", vec![passo("t_baixo", "a")]),
+                &registro(),
+                AGORA,
+            )
+            .unwrap();
+        assert!(loja
+            .aprovar(&id, "outra-coisa", &registro(), AGORA)
+            .is_err());
         let imp = loja.achar(&id).unwrap().impressao();
         loja.aprovar(&id, &imp, &registro(), AGORA).unwrap();
         assert!(loja.pode_rodar(&id, &registro()).is_ok());
@@ -469,20 +581,51 @@ mod tests {
     #[test]
     fn any_change_asks_for_a_new_approval() {
         let mut loja = Loja::default();
-        let id = loja.salvar(entrada("a", vec![passo("t_baixo", "a")]), &registro(), AGORA).unwrap();
+        let id = loja
+            .salvar(
+                entrada("a", vec![passo("t_baixo", "a")]),
+                &registro(),
+                AGORA,
+            )
+            .unwrap();
         let imp = loja.achar(&id).unwrap().impressao();
         loja.aprovar(&id, &imp, &registro(), AGORA).unwrap();
         // Salvar o mesmo conteúdo não tira a aprovação.
-        let mesma = Entrada { id: Some(id.clone()), ..entrada("a", vec![passo("t_baixo", "a")]) };
+        let mesma = Entrada {
+            id: Some(id.clone()),
+            ..entrada("a", vec![passo("t_baixo", "a")])
+        };
         loja.salvar(mesma, &registro(), AGORA).unwrap();
         assert!(loja.achar(&id).unwrap().aprovada());
         // Mudar um argumento, o nome, o horário ou o vigia tira.
         let mudancas = [
-            Entrada { id: Some(id.clone()), ..entrada("a", vec![passo("t_baixo", "b")]) },
-            Entrada { id: Some(id.clone()), ..entrada("a2", vec![passo("t_baixo", "a")]) },
-            Entrada { id: Some(id.clone()), horario: Some(Horario { hora: 8, minuto: 0, ate: None, ..Horario::default() }), ..entrada("a", vec![passo("t_baixo", "a")]) },
-            Entrada { id: Some(id.clone()), vigia: Some("ci".into()), ..entrada("a", vec![passo("t_baixo", "a")]) },
-            Entrada { id: Some(id.clone()), ..entrada("a", vec![passo("t_baixo", "a"), passo("t_medio", "a")]) },
+            Entrada {
+                id: Some(id.clone()),
+                ..entrada("a", vec![passo("t_baixo", "b")])
+            },
+            Entrada {
+                id: Some(id.clone()),
+                ..entrada("a2", vec![passo("t_baixo", "a")])
+            },
+            Entrada {
+                id: Some(id.clone()),
+                horario: Some(Horario {
+                    hora: 8,
+                    minuto: 0,
+                    ate: None,
+                    ..Horario::default()
+                }),
+                ..entrada("a", vec![passo("t_baixo", "a")])
+            },
+            Entrada {
+                id: Some(id.clone()),
+                vigia: Some("ci".into()),
+                ..entrada("a", vec![passo("t_baixo", "a")])
+            },
+            Entrada {
+                id: Some(id.clone()),
+                ..entrada("a", vec![passo("t_baixo", "a"), passo("t_medio", "a")])
+            },
         ];
         for m in mudancas {
             // Volta ao conteúdo aprovado e aprova de novo, para testar cada mudança sozinha.
@@ -499,16 +642,63 @@ mod tests {
         let mut loja = Loja::default();
         let casos: Vec<(Entrada, &str)> = vec![
             (entrada("", vec![passo("t_baixo", "a")]), "nome"),
-            (entrada(&"x".repeat(41), vec![passo("t_baixo", "a")]), "nome"),
+            (
+                entrada(&"x".repeat(41), vec![passo("t_baixo", "a")]),
+                "nome",
+            ),
             (entrada("a", vec![]), "pelo menos um passo"),
             (entrada("a", vec![passo("nao_existe", "a")]), "desconhecida"),
-            (entrada("a", vec![passo("perguntar_ao_dono", "a")]), "não pode ser passo"),
-            (entrada("a", vec![passo("propor_rotina", "a")]), "não pode ser passo"),
-            (entrada("a", vec![Passo { ferramenta: "t_baixo".into(), argumentos: json!({}) }]), "etiqueta"),
-            (entrada("a", vec![Passo { ferramenta: "t_baixo".into(), argumentos: json!({ "etiqueta": "a", "x": 1 }) }]), "x"),
-            (entrada("a", vec![Passo { ferramenta: "t_baixo".into(), argumentos: json!([1]) }]), "objeto"),
-            (entrada("a", vec![passo("t_baixo", "a"), passo("t_baixo", "a")]), "repete"),
-            (entrada("a", (0..21).map(|i| passo("t_baixo", &format!("p{i}"))).collect()), "20 passos"),
+            (
+                entrada("a", vec![passo("perguntar_ao_dono", "a")]),
+                "não pode ser passo",
+            ),
+            (
+                entrada("a", vec![passo("propor_rotina", "a")]),
+                "não pode ser passo",
+            ),
+            (
+                entrada(
+                    "a",
+                    vec![Passo {
+                        ferramenta: "t_baixo".into(),
+                        argumentos: json!({}),
+                    }],
+                ),
+                "etiqueta",
+            ),
+            (
+                entrada(
+                    "a",
+                    vec![Passo {
+                        ferramenta: "t_baixo".into(),
+                        argumentos: json!({ "etiqueta": "a", "x": 1 }),
+                    }],
+                ),
+                "x",
+            ),
+            (
+                entrada(
+                    "a",
+                    vec![Passo {
+                        ferramenta: "t_baixo".into(),
+                        argumentos: json!([1]),
+                    }],
+                ),
+                "objeto",
+            ),
+            (
+                entrada("a", vec![passo("t_baixo", "a"), passo("t_baixo", "a")]),
+                "repete",
+            ),
+            (
+                entrada(
+                    "a",
+                    (0..21)
+                        .map(|i| passo("t_baixo", &format!("p{i}")))
+                        .collect(),
+                ),
+                "20 passos",
+            ),
         ];
         for (e, trecho) in casos {
             let erro = loja.salvar(e, &reg, AGORA).unwrap_err();
@@ -516,11 +706,42 @@ mod tests {
         }
         assert!(loja.rotinas.is_empty());
         // Horário e vigia inválidos.
-        for h in [Horario { hora: 24, minuto: 0, ate: None, ..Horario::default() }, Horario { hora: 8, minuto: 60, ate: None, ..Horario::default() }, Horario { hora: 8, minuto: 0, ate: Some("sexta".into()), ..Horario::default() }, Horario { hora: 8, minuto: 0, ate: Some("2020-01-01".into()), ..Horario::default() }] {
-            let e = Entrada { horario: Some(h), ..entrada("a", vec![passo("t_baixo", "a")]) };
+        for h in [
+            Horario {
+                hora: 24,
+                minuto: 0,
+                ate: None,
+                ..Horario::default()
+            },
+            Horario {
+                hora: 8,
+                minuto: 60,
+                ate: None,
+                ..Horario::default()
+            },
+            Horario {
+                hora: 8,
+                minuto: 0,
+                ate: Some("sexta".into()),
+                ..Horario::default()
+            },
+            Horario {
+                hora: 8,
+                minuto: 0,
+                ate: Some("2020-01-01".into()),
+                ..Horario::default()
+            },
+        ] {
+            let e = Entrada {
+                horario: Some(h),
+                ..entrada("a", vec![passo("t_baixo", "a")])
+            };
             assert!(loja.salvar(e, &reg, AGORA).is_err());
         }
-        let e = Entrada { vigia: Some("Com Espaço".into()), ..entrada("a", vec![passo("t_baixo", "a")]) };
+        let e = Entrada {
+            vigia: Some("Com Espaço".into()),
+            ..entrada("a", vec![passo("t_baixo", "a")])
+        };
         assert!(loja.salvar(e, &reg, AGORA).is_err());
         assert!(loja.rotinas.is_empty());
     }
@@ -528,32 +749,75 @@ mod tests {
     #[test]
     fn the_trivial_repair_is_applied_before_saving() {
         let mut loja = Loja::default();
-        let e = entrada("a", vec![Passo { ferramenta: "t_baixo".into(), argumentos: json!({ "etiqueta": "  a  ", "nivel": "20%" }) }]);
+        let e = entrada(
+            "a",
+            vec![Passo {
+                ferramenta: "t_baixo".into(),
+                argumentos: json!({ "etiqueta": "  a  ", "nivel": "20%" }),
+            }],
+        );
         let id = loja.salvar(e, &registro(), AGORA).unwrap();
-        assert_eq!(loja.achar(&id).unwrap().passos[0].argumentos, json!({ "etiqueta": "a", "nivel": 20 }));
+        assert_eq!(
+            loja.achar(&id).unwrap().passos[0].argumentos,
+            json!({ "etiqueta": "a", "nivel": 20 })
+        );
     }
 
     #[test]
     fn names_are_unique_ignoring_accents_and_case_and_there_is_a_limit() {
         let mut loja = Loja::default();
-        loja.salvar(entrada("Preparação", vec![passo("t_baixo", "a")]), &registro(), AGORA).unwrap();
-        assert!(loja.salvar(entrada("preparacao", vec![passo("t_baixo", "a")]), &registro(), AGORA).is_err());
-        assert_eq!(loja.achar_por_nome("PREPARACAO").map(|r| r.nome.as_str()), Some("Preparação"));
+        loja.salvar(
+            entrada("Preparação", vec![passo("t_baixo", "a")]),
+            &registro(),
+            AGORA,
+        )
+        .unwrap();
+        assert!(loja
+            .salvar(
+                entrada("preparacao", vec![passo("t_baixo", "a")]),
+                &registro(),
+                AGORA
+            )
+            .is_err());
+        assert_eq!(
+            loja.achar_por_nome("PREPARACAO").map(|r| r.nome.as_str()),
+            Some("Preparação")
+        );
         for i in 1..MAX_ROTINAS {
-            loja.salvar(entrada(&format!("r{i}"), vec![passo("t_baixo", "a")]), &registro(), AGORA + i as i64).unwrap();
+            loja.salvar(
+                entrada(&format!("r{i}"), vec![passo("t_baixo", "a")]),
+                &registro(),
+                AGORA + i as i64,
+            )
+            .unwrap();
         }
-        assert!(loja.salvar(entrada("mais uma", vec![passo("t_baixo", "a")]), &registro(), AGORA + 99).is_err());
+        assert!(loja
+            .salvar(
+                entrada("mais uma", vec![passo("t_baixo", "a")]),
+                &registro(),
+                AGORA + 99
+            )
+            .is_err());
     }
 
     #[test]
     fn a_routine_whose_tool_vanished_is_not_runnable() {
         let mut loja = Loja::default();
-        let id = loja.salvar(entrada("a", vec![passo("t_baixo", "a")]), &registro(), AGORA).unwrap();
+        let id = loja
+            .salvar(
+                entrada("a", vec![passo("t_baixo", "a")]),
+                &registro(),
+                AGORA,
+            )
+            .unwrap();
         let imp = loja.achar(&id).unwrap().impressao();
         loja.aprovar(&id, &imp, &registro(), AGORA).unwrap();
         let mut sem = registro();
         sem.disable("t_baixo");
-        assert!(loja.pode_rodar(&id, &sem).unwrap_err().contains("desconhecida"));
+        assert!(loja
+            .pode_rodar(&id, &sem)
+            .unwrap_err()
+            .contains("desconhecida"));
     }
 
     #[test]
@@ -561,7 +825,13 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("lumen-rotinas-modelo-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let mut loja = Loja::default();
-        let id = loja.salvar(entrada("a", vec![passo("t_baixo", "a")]), &registro(), AGORA).unwrap();
+        let id = loja
+            .salvar(
+                entrada("a", vec![passo("t_baixo", "a")]),
+                &registro(),
+                AGORA,
+            )
+            .unwrap();
         let imp = loja.achar(&id).unwrap().impressao();
         loja.aprovar(&id, &imp, &registro(), AGORA).unwrap();
         assert!(gravar(&dir, &loja));
@@ -577,7 +847,15 @@ mod tests {
         assert!(dia_seguinte("sexta").is_none());
         let mut loja = Loja::default();
         let hoje = dia_de(AGORA);
-        let e = Entrada { horario: Some(Horario { hora: 8, minuto: 0, ate: Some(hoje), ..Horario::default() }), ..entrada("a", vec![passo("t_baixo", "a")]) };
+        let e = Entrada {
+            horario: Some(Horario {
+                hora: 8,
+                minuto: 0,
+                ate: Some(hoje),
+                ..Horario::default()
+            }),
+            ..entrada("a", vec![passo("t_baixo", "a")])
+        };
         assert!(loja.salvar(e, &registro(), AGORA).is_ok());
     }
 
@@ -585,19 +863,50 @@ mod tests {
     fn weekdays_and_once_change_the_fingerprint_and_are_validated() {
         assert_eq!(dia_da_semana("2026-12-07"), Some(0)); // segunda
         assert_eq!(dia_da_semana("2026-12-13"), Some(6)); // domingo
-        let base = Horario { hora: 8, minuto: 0, ..Horario::default() };
+        let base = Horario {
+            hora: 8,
+            minuto: 0,
+            ..Horario::default()
+        };
         let passos = vec![passo("t_baixo", "a")];
         let diario = impressao_de("a", &passos, &Some(base.clone()), &None);
-        let semana = Horario { dias: vec![0, 2], ..base.clone() };
+        let semana = Horario {
+            dias: vec![0, 2],
+            ..base.clone()
+        };
         assert_ne!(diario, impressao_de("a", &passos, &Some(semana), &None));
-        let uma = Horario { em: Some("2026-12-30".into()), ..base.clone() };
+        let uma = Horario {
+            em: Some("2026-12-30".into()),
+            ..base.clone()
+        };
         assert_ne!(diario, impressao_de("a", &passos, &Some(uma), &None));
         let hoje = dia_de(AGORA);
         let ok = |h: Horario| validar("a", &passos, &Some(h), &None, &registro(), Some(&hoje));
-        assert!(ok(Horario { dias: vec![0, 4], ..base.clone() }).is_ok());
-        assert!(ok(Horario { dias: vec![7], ..base.clone() }).is_err());
-        assert!(ok(Horario { dias: vec![1, 1], ..base.clone() }).is_err());
-        assert!(ok(Horario { em: Some("2000-01-01".into()), ..base.clone() }).is_err());
-        assert!(ok(Horario { em: Some(hoje.clone()), dias: vec![1], ..base }).is_err());
+        assert!(ok(Horario {
+            dias: vec![0, 4],
+            ..base.clone()
+        })
+        .is_ok());
+        assert!(ok(Horario {
+            dias: vec![7],
+            ..base.clone()
+        })
+        .is_err());
+        assert!(ok(Horario {
+            dias: vec![1, 1],
+            ..base.clone()
+        })
+        .is_err());
+        assert!(ok(Horario {
+            em: Some("2000-01-01".into()),
+            ..base.clone()
+        })
+        .is_err());
+        assert!(ok(Horario {
+            em: Some(hoje.clone()),
+            dias: vec![1],
+            ..base
+        })
+        .is_err());
     }
 }

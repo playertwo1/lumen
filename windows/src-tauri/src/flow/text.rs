@@ -75,7 +75,10 @@ pub fn validate_snippets(snippets: &[Snippet]) -> Result<(), String> {
     for s in snippets {
         let key = exact_key(&s.trigger);
         if key.is_empty() {
-            return Err("Toda frase-atalho precisa de uma frase com letras ou números. Nada foi salvo.".into());
+            return Err(
+                "Toda frase-atalho precisa de uma frase com letras ou números. Nada foi salvo."
+                    .into(),
+            );
         }
         if s.mode != SnippetMode::Exact {
             continue;
@@ -93,16 +96,27 @@ pub fn validate_snippets(snippets: &[Snippet]) -> Result<(), String> {
 
 /// Snippet triggers set aside first (they are said as is), then the
 /// replacements, then the dictionary's words get their exact spelling.
-pub fn prepare(text: &str, words: &[String], replacements: &[Replacement], snippets: &[Snippet]) -> Prepared {
+pub fn prepare(
+    text: &str,
+    words: &[String],
+    replacements: &[Replacement],
+    snippets: &[Snippet],
+) -> Prepared {
     // Precedência: uma frase exata que é o ditado inteiro vence tudo (a primeira da lista,
     // se a lista carregada do disco tiver duplicatas). Nada mais é aplicado: expande uma vez só.
     let whole = exact_key(text);
     if !whole.is_empty() {
-        if let Some(snippet) = snippets.iter().find(|s| s.mode == SnippetMode::Exact && !s.text.is_empty() && exact_key(&s.trigger) == whole) {
+        if let Some(snippet) = snippets.iter().find(|s| {
+            s.mode == SnippetMode::Exact && !s.text.is_empty() && exact_key(&s.trigger) == whole
+        }) {
             let mark = "⟦1⟧".to_string();
             let mut marks = BTreeMap::new();
             marks.insert(mark.clone(), snippet.text.clone());
-            return Prepared { text: mark, snippets: marks, exact: true };
+            return Prepared {
+                text: mark,
+                snippets: marks,
+                exact: true,
+            };
         }
     }
     let mut out = text.to_string();
@@ -128,7 +142,11 @@ pub fn prepare(text: &str, words: &[String], replacements: &[Replacement], snipp
             out = replacing(word, word, &out);
         }
     }
-    Prepared { text: out, snippets: marks, exact: false }
+    Prepared {
+        text: out,
+        snippets: marks,
+        exact: false,
+    }
 }
 
 /// The marks replaced by their snippets' text.
@@ -147,7 +165,12 @@ pub fn keeps_marks(text: &str, snippets: &BTreeMap<String, String>) -> bool {
 
 /// Everything done on this computer: snippets, replacements and the dictionary.
 #[cfg(test)]
-pub fn apply(text: &str, words: &[String], replacements: &[Replacement], snippets: &[Snippet]) -> String {
+pub fn apply(
+    text: &str,
+    words: &[String],
+    replacements: &[Replacement],
+    snippets: &[Snippet],
+) -> String {
     let p = prepare(text, words, replacements, snippets);
     finish(&p.text, &p.snippets)
 }
@@ -190,7 +213,11 @@ fn runs(chars: &[char]) -> Vec<Run> {
                 i += 1;
             }
             let lower: String = chars[start..i].iter().collect::<String>().to_lowercase();
-            out.push(Run { start, end: i, lower });
+            out.push(Run {
+                start,
+                end: i,
+                lower,
+            });
         } else {
             i += 1;
         }
@@ -202,7 +229,10 @@ fn runs(chars: &[char]) -> Vec<Run> {
 /// ("rendez vous", "Rendez-vous"), but only as whole words: "art" never matches
 /// in "partir".
 pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
-    let wanted: Vec<String> = tokens(phrase).into_iter().map(|t| t.to_lowercase()).collect();
+    let wanted: Vec<String> = tokens(phrase)
+        .into_iter()
+        .map(|t| t.to_lowercase())
+        .collect();
     if wanted.is_empty() {
         return text.to_string();
     }
@@ -212,7 +242,10 @@ pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
     let mut copied = 0; // char index copied up to
     let mut i = 0;
     while i + wanted.len() <= runs.len() {
-        let matches = wanted.iter().enumerate().all(|(k, w)| runs[i + k].lower == *w);
+        let matches = wanted
+            .iter()
+            .enumerate()
+            .all(|(k, w)| runs[i + k].lower == *w);
         if matches {
             let start = runs[i].start;
             let end = runs[i + wanted.len() - 1].end;
@@ -232,12 +265,17 @@ pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
 /// their spelling fixed: "C++" would match every lone "c".
 pub fn is_plain_word(word: &str) -> bool {
     let letters = word.chars().filter(|c| c.is_alphanumeric()).count();
-    letters >= 2 && word.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’'))
+    letters >= 2
+        && word
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’'))
 }
 
 /// Words as you would count them: "c'est" is one word, a lone "?" none.
 pub fn word_count(s: &str) -> usize {
-    s.split_whitespace().filter(|w| w.chars().any(|c| c.is_alphanumeric())).count()
+    s.split_whitespace()
+        .filter(|w| w.chars().any(|c| c.is_alphanumeric()))
+        .count()
 }
 
 // ── Numbers ───────────────────────────────────────────────────────────────────
@@ -282,27 +320,16 @@ impl Day {
 
     /// Days since 1970-01-01 (proleptic Gregorian).
     pub fn ordinal(self) -> i64 {
-        let (y, m, d) = (self.year as i64, self.month as i64, self.day as i64);
-        let y = if m <= 2 { y - 1 } else { y };
-        let era = if y >= 0 { y } else { y - 399 } / 400;
-        let yoe = y - era * 400;
-        let mp = (m + 9) % 12;
-        let doy = (153 * mp + 2) / 5 + d - 1;
-        let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
-        era * 146097 + doe - 719468
+        crate::tasks::model::days_from_civil(self.year as i64, self.month as i64, self.day as i64)
     }
 
     pub fn from_ordinal(z: i64) -> Day {
-        let z = z + 719468;
-        let era = if z >= 0 { z } else { z - 146096 } / 146097;
-        let doe = z - era * 146097;
-        let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-        let y = yoe + era * 400;
-        let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-        let mp = (5 * doy + 2) / 153;
-        let d = doy - (153 * mp + 2) / 5 + 1;
-        let m = if mp < 10 { mp + 3 } else { mp - 9 };
-        Day { year: (if m <= 2 { y + 1 } else { y }) as i32, month: m as u32, day: d as u32 }
+        let (y, m, d) = crate::tasks::model::civil_from_days(z);
+        Day {
+            year: y as i32,
+            month: m as u32,
+            day: d as u32,
+        }
     }
 
     pub fn minus(self, days: i64) -> Day {
@@ -330,26 +357,51 @@ mod tests {
     use super::*;
 
     fn rep(from: &str, to: &str) -> Replacement {
-        Replacement { id: new_id(), from: from.into(), to: to.into() }
+        Replacement {
+            id: new_id(),
+            from: from.into(),
+            to: to.into(),
+        }
     }
 
     fn snip(trigger: &str, text: &str) -> Snippet {
-        Snippet { id: new_id(), trigger: trigger.into(), text: text.into(), mode: SnippetMode::Inside }
+        Snippet {
+            id: new_id(),
+            trigger: trigger.into(),
+            text: text.into(),
+            mode: SnippetMode::Inside,
+        }
     }
 
     #[test]
     fn replacements_ignore_case_and_separators_but_keep_whole_words() {
-        assert_eq!(replacing("cloud code", "Claude Code", "j'ouvre Cloud-Code ce matin"), "j'ouvre Claude Code ce matin");
-        assert_eq!(replacing("rendez vous", "rendez-vous", "un Rendez vous demain"), "un rendez-vous demain");
+        assert_eq!(
+            replacing("cloud code", "Claude Code", "j'ouvre Cloud-Code ce matin"),
+            "j'ouvre Claude Code ce matin"
+        );
+        assert_eq!(
+            replacing("rendez vous", "rendez-vous", "un Rendez vous demain"),
+            "un rendez-vous demain"
+        );
         assert_eq!(replacing("art", "ART", "partir à l'art"), "partir à l'ART");
         assert_eq!(replacing("", "x", "rien"), "rien");
-        assert_eq!(replacing("open ai", "x", "I use OpenAI and open-ai"), "I use OpenAI and x");
+        assert_eq!(
+            replacing("open ai", "x", "I use OpenAI and open-ai"),
+            "I use OpenAI and x"
+        );
     }
 
     #[test]
     fn the_dictionary_fixes_the_spelling_of_plain_words_only() {
-        let words = vec!["Supabase".to_string(), "C++".to_string(), "Next.js".to_string()];
-        assert_eq!(apply("on passe sur supabase et c", &words, &[], &[]), "on passe sur Supabase et c");
+        let words = vec![
+            "Supabase".to_string(),
+            "C++".to_string(),
+            "Next.js".to_string(),
+        ];
+        assert_eq!(
+            apply("on passe sur supabase et c", &words, &[], &[]),
+            "on passe sur Supabase et c"
+        );
         assert!(is_plain_word("Claude Code"));
         assert!(is_plain_word("aujourd'hui"));
         assert!(!is_plain_word("C++"));
@@ -364,14 +416,22 @@ mod tests {
         assert_eq!(p.text, "merci, ⟦1⟧");
         assert!(keeps_marks(&p.text, &p.snippets));
         assert!(!keeps_marks("merci", &p.snippets));
-        assert_eq!(finish(&p.text, &p.snippets), "merci, Belle journée,\nLouis Code");
+        assert_eq!(
+            finish(&p.text, &p.snippets),
+            "merci, Belle journée,\nLouis Code"
+        );
         // A snippet with no text is never a mark.
         let empty = vec![snip("vide", "")];
         assert_eq!(apply("c'est vide", &[], &[], &empty), "c'est vide");
     }
 
     fn exact(trigger: &str, text: &str) -> Snippet {
-        Snippet { id: new_id(), trigger: trigger.into(), text: text.into(), mode: SnippetMode::Exact }
+        Snippet {
+            id: new_id(),
+            trigger: trigger.into(),
+            text: text.into(),
+            mode: SnippetMode::Exact,
+        }
     }
 
     #[test]
@@ -388,7 +448,11 @@ mod tests {
     #[test]
     fn s01_exact_phrase_inside_a_longer_text_does_not_expand() {
         let list = vec![exact("prompt revisão", "CORPO")];
-        for said in ["preciso mexer no prompt revisão", "prompt revisão agora", "prompt revisão prompt revisão"] {
+        for said in [
+            "preciso mexer no prompt revisão",
+            "prompt revisão agora",
+            "prompt revisão prompt revisão",
+        ] {
             let p = prepare(said, &[], &[], &list);
             assert!(!p.exact);
             assert_eq!(apply(said, &[], &[], &list), said);
@@ -409,7 +473,10 @@ mod tests {
         let json = r#"[{"id":"a","trigger":"ma signature","text":"Louis"}]"#;
         let list: Vec<Snippet> = serde_json::from_str(json).unwrap();
         assert_eq!(list[0].mode, SnippetMode::Inside);
-        assert_eq!(apply("merci, ma signature", &[], &[], &list), "merci, Louis");
+        assert_eq!(
+            apply("merci, ma signature", &[], &[], &list),
+            "merci, Louis"
+        );
         assert_eq!(apply("ma signature", &[], &[], &list), "Louis");
         let back = serde_json::to_string(&list).unwrap();
         assert!(back.contains("\"mode\":\"inside\""));
@@ -420,9 +487,15 @@ mod tests {
     #[test]
     fn s01_precedence_never_expands_twice() {
         // Exata e legada com a mesma frase: ditado inteiro => só a exata; dentro de frase => só a legada.
-        let list = vec![snip("prompt revisão", "LEGADA"), exact("prompt revisão", "EXATA")];
+        let list = vec![
+            snip("prompt revisão", "LEGADA"),
+            exact("prompt revisão", "EXATA"),
+        ];
         assert_eq!(apply("Prompt revisão", &[], &[], &list), "EXATA");
-        assert_eq!(apply("veja o prompt revisão aqui", &[], &[], &list), "veja o LEGADA aqui");
+        assert_eq!(
+            apply("veja o prompt revisão aqui", &[], &[], &list),
+            "veja o LEGADA aqui"
+        );
         // A exata nunca é aplicada como "dentro", nem o corpo de uma é re-expandido pela outra.
         let list = vec![exact("a", "prompt revisão"), snip("prompt revisão", "X")];
         assert_eq!(apply("a", &[], &[], &list), "prompt revisão");
@@ -435,7 +508,12 @@ mod tests {
     fn s02_expansion_is_literal_and_skips_the_cleaner() {
         let body = "Olá,\n\n\n## Título ã ç\n- [link](https://exemplo.com/a?b=1&c=2) ⟦9⟧ {x} $(rm -rf)\r\n";
         let list = vec![exact("minha assinatura", body)];
-        let p = prepare("Minha assinatura.", &["Coucou".to_string()], &[rep("olá", "OI")], &list);
+        let p = prepare(
+            "Minha assinatura.",
+            &["Coucou".to_string()],
+            &[rep("olá", "OI")],
+            &list,
+        );
         assert!(p.exact);
         assert_eq!(p.text, "⟦1⟧", "o limpador só veria a marca, nunca o corpo");
         assert_eq!(finish(&p.text, &p.snippets), body);
@@ -447,9 +525,13 @@ mod tests {
 
     #[test]
     fn validation_rejects_empty_triggers_and_ambiguous_exact_collisions() {
-        assert!(validate_snippets(&[snip("  ", "x")]).unwrap_err().contains("precisa"));
+        assert!(validate_snippets(&[snip("  ", "x")])
+            .unwrap_err()
+            .contains("precisa"));
         assert!(validate_snippets(&[exact("!!!", "x")]).is_err());
-        let err = validate_snippets(&[exact("Prompt revisão", "a"), exact("prompt, revisão!", "b")]).unwrap_err();
+        let err =
+            validate_snippets(&[exact("Prompt revisão", "a"), exact("prompt, revisão!", "b")])
+                .unwrap_err();
         assert!(err.contains("Nada foi salvo"), "{err}");
         // Não colidem: acento diferente, exata x legada, duas legadas.
         assert!(validate_snippets(&[exact("revisao", "a"), exact("revisão", "b")]).is_ok());
@@ -474,19 +556,55 @@ mod tests {
 
     #[test]
     fn days_go_back_across_months_and_years() {
-        let d = Day { year: 2026, month: 3, day: 1 };
+        let d = Day {
+            year: 2026,
+            month: 3,
+            day: 1,
+        };
         assert_eq!(d.minus(1).key(), "2026-02-28");
-        assert_eq!(Day { year: 2024, month: 3, day: 1 }.minus(1).key(), "2024-02-29");
-        assert_eq!(Day { year: 2026, month: 1, day: 1 }.minus(1).key(), "2025-12-31");
-        assert_eq!(Day::parse("2026-10-14"), Some(Day { year: 2026, month: 10, day: 14 }));
+        assert_eq!(
+            Day {
+                year: 2024,
+                month: 3,
+                day: 1
+            }
+            .minus(1)
+            .key(),
+            "2024-02-29"
+        );
+        assert_eq!(
+            Day {
+                year: 2026,
+                month: 1,
+                day: 1
+            }
+            .minus(1)
+            .key(),
+            "2025-12-31"
+        );
+        assert_eq!(
+            Day::parse("2026-10-14"),
+            Some(Day {
+                year: 2026,
+                month: 10,
+                day: 14
+            })
+        );
         assert_eq!(Day::from_ordinal(0).key(), "1970-01-01");
     }
 
     #[test]
     fn the_streak_counts_days_in_a_row_until_today_or_yesterday() {
-        let today = Day { year: 2026, month: 10, day: 14 };
+        let today = Day {
+            year: 2026,
+            month: 10,
+            day: 14,
+        };
         let set = |keys: &[&str]| keys.iter().map(|s| s.to_string()).collect::<HashSet<_>>();
-        assert_eq!(streak(&set(&["2026-10-14", "2026-10-13", "2026-10-11"]), today), 2);
+        assert_eq!(
+            streak(&set(&["2026-10-14", "2026-10-13", "2026-10-11"]), today),
+            2
+        );
         assert_eq!(streak(&set(&["2026-10-13", "2026-10-12"]), today), 2);
         assert_eq!(streak(&set(&["2026-10-12"]), today), 0);
         assert_eq!(streak(&set(&[]), today), 0);

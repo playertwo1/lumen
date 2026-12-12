@@ -6,7 +6,17 @@
 // Rust (which answers the waiting hook) and only the card on the island is
 // closed here. While the link is off nothing is computed and no timer runs.
 
-import { Bridge, onEvent, type PhoneLinkPlan, type PhoneLinkUsage, type PhoneLinkApproval, type PhoneLinkDiff, type PhoneLinkFile, type PhoneLinkQuestion, type PhoneLinkSession } from "../core/bridge";
+import {
+  Bridge,
+  onEvent,
+  type PhoneLinkPlan,
+  type PhoneLinkUsage,
+  type PhoneLinkApproval,
+  type PhoneLinkDiff,
+  type PhoneLinkFile,
+  type PhoneLinkQuestion,
+  type PhoneLinkSession,
+} from "../core/bridge";
 import { fileName, parseDiffStep, type FileDiff } from "../core/diff";
 import type { PlanUsage, CodexPlanUsage } from "../core/plan";
 import { State } from "../core/state";
@@ -37,8 +47,13 @@ export function bareCommand(tool: string, command: string): string {
 }
 
 /** Only the last segment of a folder path, whichever way it is written; never the path itself. */
-export function folderName(path: string | null | undefined): string | undefined {
-  const last = (path ?? "").split(/[\\/]+/).filter(Boolean).pop();
+export function folderName(
+  path: string | null | undefined,
+): string | undefined {
+  const last = (path ?? "")
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .pop();
   return last && last !== "." && last !== ".." ? last : undefined;
 }
 
@@ -49,25 +64,44 @@ function stepText(step: string): string {
 }
 
 /** One plan as the phone gets it: the percentages and reset times the pills show, and nothing else. */
-function planFor(u: PlanUsage | CodexPlanUsage | null | undefined): PhoneLinkPlan | null {
+function planFor(
+  u: PlanUsage | CodexPlanUsage | null | undefined,
+): PhoneLinkPlan | null {
   if (!u || (!u.fiveHour && !u.sevenDay)) return null;
   const plan: PhoneLinkPlan = { updatedAt: u.updatedAt };
-  if (u.fiveHour) plan.fiveHour = { usedPct: u.fiveHour.usedPct, resetsAt: u.fiveHour.resetsAt };
-  if (u.sevenDay) plan.sevenDay = { usedPct: u.sevenDay.usedPct, resetsAt: u.sevenDay.resetsAt };
+  if (u.fiveHour)
+    plan.fiveHour = {
+      usedPct: u.fiveHour.usedPct,
+      resetsAt: u.fiveHour.resetsAt,
+    };
+  if (u.sevenDay)
+    plan.sevenDay = {
+      usedPct: u.sevenDay.usedPct,
+      resetsAt: u.sevenDay.resetsAt,
+    };
   const codex = u as CodexPlanUsage;
-  if (typeof codex.resetCredits === "number") plan.resetCredits = codex.resetCredits;
+  if (typeof codex.resetCredits === "number")
+    plan.resetCredits = codex.resetCredits;
   if (codex.planType) plan.planType = codex.planType;
   return plan;
 }
 
 export function linkUsage(): PhoneLinkUsage {
-  return { claude: planFor(State.planUsage), codex: planFor(State.codexPlanUsage) };
+  return {
+    claude: planFor(State.planUsage),
+    codex: planFor(State.codexPlanUsage),
+  };
 }
 
 /** The files a session changed, newest last, by name and counts only (the lines are sent when a phone asks). */
 export function linkFiles(pillId: string): PhoneLinkFile[] {
   return (State.sessionDiffs.get(pillId) ?? []).slice(-20).map((d) => {
-    const f: PhoneLinkFile = { id: d.id, name: fileName(d.path), added: d.added, removed: d.removed };
+    const f: PhoneLinkFile = {
+      id: d.id,
+      name: fileName(d.path),
+      added: d.added,
+      removed: d.removed,
+    };
     if (d.tooLarge) f.tooLarge = true;
     if (d.isNewFile) f.isNew = true;
     return f;
@@ -77,14 +111,35 @@ export function linkFiles(pillId: string): PhoneLinkFile[] {
 /** One file's diff as lines of [kind, text]: "@" opens each hunk. A diff that was too large has counts only. */
 export function linkDiff(pillId: string, fileId: number): PhoneLinkDiff {
   const d: FileDiff | null = State.findDiff(pillId, fileId);
-  const empty = { pillId, fileId, name: "", added: 0, removed: 0, tooLarge: false, lines: [] as [string, string][] };
+  const empty = {
+    pillId,
+    fileId,
+    name: "",
+    added: 0,
+    removed: 0,
+    tooLarge: false,
+    lines: [] as [string, string][],
+  };
   if (!d) return { ...empty, gone: true };
   const lines: [string, string][] = [];
   for (const h of d.hunks) {
     lines.push(["@", `@@ ${h.newStart}`]);
-    for (const l of h.lines) lines.push([l.kind === "added" ? "+" : l.kind === "removed" ? "-" : " ", l.text]);
+    for (const l of h.lines)
+      lines.push([
+        l.kind === "added" ? "+" : l.kind === "removed" ? "-" : " ",
+        l.text,
+      ]);
   }
-  return { pillId, fileId, name: fileName(d.path), added: d.added, removed: d.removed, tooLarge: d.tooLarge, gone: false, lines };
+  return {
+    pillId,
+    fileId,
+    name: fileName(d.path),
+    added: d.added,
+    removed: d.removed,
+    tooLarge: d.tooLarge,
+    gone: false,
+    lines,
+  };
 }
 
 /** The agents' sessions — not the services — and the request the phone may answer. */
@@ -117,7 +172,13 @@ export function linkSnapshot(): LinkSnapshot {
   const a = State.pendingApproval;
   const approval =
     a && !a.questions && a.requestId
-      ? { requestId: a.requestId, sessionId: a.sessionId, pillId: a.pillId, tool: a.tool, command: bareCommand(a.tool, a.command) }
+      ? {
+          requestId: a.requestId,
+          sessionId: a.sessionId,
+          pillId: a.pillId,
+          tool: a.tool,
+          command: bareCommand(a.tool, a.command),
+        }
       : null;
   const question =
     a && a.questions && a.questions.length > 0 && a.requestId
@@ -127,7 +188,10 @@ export function linkSnapshot(): LinkSnapshot {
           pillId: a.pillId,
           questions: a.questions.map((q) => ({
             question: q.question,
-            options: q.options.map((o) => ({ label: o.label, description: o.description ?? "" })),
+            options: q.options.map((o) => ({
+              label: o.label,
+              description: o.description ?? "",
+            })),
             multiSelect: q.multiSelect,
           })),
         }
@@ -165,7 +229,9 @@ export function registerPhoneLink(island: Island): () => void {
     void Bridge.phoneLinkPublish(snapshot.sessions, snapshot.approval);
   };
 
-  const publishQuestion = (question: ReturnType<typeof linkSnapshot>["question"]) => {
+  const publishQuestion = (
+    question: ReturnType<typeof linkSnapshot>["question"],
+  ) => {
     const key = JSON.stringify(question);
     if (key === lastQuestion) return;
     lastQuestion = key;
@@ -198,9 +264,13 @@ export function registerPhoneLink(island: Island): () => void {
     lastRecapWeek = week;
     void (async () => {
       const on = (await Bridge.phoneRecapStatus())?.enabled === true;
-      const history = on ? await Bridge.recapHistory(previousWeekStart(now).getTime() / 1000) : null;
+      const history = on
+        ? await Bridge.recapHistory(previousWeekStart(now).getTime() / 1000)
+        : null;
       if (!running) return;
-      await Bridge.phoneLinkPublishRecap(on ? recapForPhone(history, now) : null);
+      await Bridge.phoneLinkPublishRecap(
+        on ? recapForPhone(history, now) : null,
+      );
     })();
   };
 
@@ -248,10 +318,16 @@ export function registerPhoneLink(island: Island): () => void {
     if (State.pendingApproval?.requestId === requestId) dropPendingCard(island);
   });
   // A phone asked for a file's diff: the answer goes to that phone only (Rust cuts it to the limits).
-  void onEvent<{ conn: number; pillId: string; fileId: number }>("phone-link-getdiff", (ask) => {
-    if (!running || typeof ask?.conn !== "number") return;
-    void Bridge.phoneLinkSendDiff(ask.conn, linkDiff(String(ask.pillId), Number(ask.fileId)));
-  });
+  void onEvent<{ conn: number; pillId: string; fileId: number }>(
+    "phone-link-getdiff",
+    (ask) => {
+      if (!running || typeof ask?.conn !== "number") return;
+      void Bridge.phoneLinkSendDiff(
+        ask.conn,
+        linkDiff(String(ask.pillId), Number(ask.fileId)),
+      );
+    },
+  );
   void refresh();
   return () => {
     unsubscribe();

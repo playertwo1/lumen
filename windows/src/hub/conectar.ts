@@ -16,14 +16,27 @@ import {
   orbitError,
   wizardPhase,
 } from "../core/conectar";
-import { OrbitBridge, connected as orbitConnected, type OrbitBoard } from "../core/orbit";
+import {
+  OrbitBridge,
+  connected as orbitConnected,
+  type OrbitBoard,
+} from "../core/orbit";
 import type { GoogleStatus } from "../core/bridge";
 
-export type MakeButton = (text: string, onclick: () => void, kind?: "" | "primary" | "danger") => HTMLButtonElement;
+export type MakeButton = (
+  text: string,
+  onclick: () => void,
+  kind?: "" | "primary" | "danger",
+) => HTMLButtonElement;
 
 /** Um botão discreto, em forma de link ("Trocar pasta"). */
 function linkButton(text: string, onclick: () => void): HTMLButtonElement {
-  return h("button", { type: "button", class: "hub-link gw-link", text, onclick }) as HTMLButtonElement;
+  return h("button", {
+    type: "button",
+    class: "hub-link gw-link",
+    text,
+    onclick,
+  }) as HTMLButtonElement;
 }
 
 // ── Orbit ─────────────────────────────────────────────────────────────────────
@@ -39,7 +52,10 @@ export interface OrbitConnector {
  * "Escolher pasta…" quando não achou. Depois de conectado fica o link "Trocar pasta".
  * `onBoard` recebe o quadro novo depois de conectar.
  */
-export function orbitConnector(btn: MakeButton, onBoard: (board: OrbitBoard) => void): OrbitConnector {
+export function orbitConnector(
+  btn: MakeButton,
+  onBoard: (board: OrbitBoard) => void,
+): OrbitConnector {
   const el = h("div", { class: "gw gw-orbit" });
   let board: OrbitBoard | null = null;
   let detected: string | null = null;
@@ -65,20 +81,37 @@ export function orbitConnector(btn: MakeButton, onBoard: (board: OrbitBoard) => 
       );
     } else if (view.kind === "found") {
       row.append(
-        h("b", { class: "gw-state", "data-state": "off", text: "Não conectado" }),
-        h("span", { class: "hub-note", text: `Encontrei o Orbit em ${view.root}` }),
+        h("b", {
+          class: "gw-state",
+          "data-state": "off",
+          text: "Não conectado",
+        }),
+        h("span", {
+          class: "hub-note",
+          text: `Encontrei o Orbit em ${view.root}`,
+        }),
         off(btn("Conectar", () => void connect(view.root), "primary")),
         off(linkButton("Escolher outra pasta…", () => void choose())),
       );
     } else {
       row.append(
-        h("b", { class: "gw-state", "data-state": "off", text: "Não conectado" }),
-        h("span", { class: "hub-note", text: "Não encontrei o Orbit neste computador." }),
+        h("b", {
+          class: "gw-state",
+          "data-state": "off",
+          text: "Não conectado",
+        }),
+        h("span", {
+          class: "hub-note",
+          text: "Não encontrei o Orbit neste computador.",
+        }),
         off(btn("Escolher pasta…", () => void choose(), "primary")),
       );
     }
     el.append(row);
-    if (message) el.append(h("div", { class: "hub-note gw-error", role: "alert", text: message }));
+    if (message)
+      el.append(
+        h("div", { class: "hub-note gw-error", role: "alert", text: message }),
+      );
   }
 
   async function connect(root: string) {
@@ -96,7 +129,8 @@ export function orbitConnector(btn: MakeButton, onBoard: (board: OrbitBoard) => 
         detected = null;
         onBoard(board);
       } else {
-        message = "Não consegui abrir o Orbit nessa pasta. Confira se o Deno está instalado e tente de novo.";
+        message =
+          "Não consegui abrir o Orbit nessa pasta. Confira se o Deno está instalado e tente de novo.";
       }
     }
     draw();
@@ -137,7 +171,10 @@ export interface GoogleWizard {
 }
 
 /** O assistente em três passos. `onStatus` recebe o estado novo (para o chip da Agenda ficar verde). */
-export function googleWizard(btn: MakeButton, onStatus: (status: GoogleStatus) => void = () => {}): GoogleWizard {
+export function googleWizard(
+  btn: MakeButton,
+  onStatus: (status: GoogleStatus) => void = () => {},
+): GoogleWizard {
   const el = h("div", { class: "gw gw-google" });
   let status: GoogleStatus | null = null;
   let busy = false;
@@ -188,7 +225,9 @@ export function googleWizard(btn: MakeButton, onStatus: (status: GoogleStatus) =
     run(async () => {
       const r = await ConectarBridge.findDownload();
       if (!r.ok) throw new Error(r.error);
-      if (!r.value) error = "Não achei um arquivo client_secret…json em Downloads. Use Escolher o arquivo baixado.";
+      if (!r.value)
+        error =
+          "Não achei um arquivo client_secret…json em Downloads. Use Escolher o arquivo baixado.";
       candidate = r.value;
     });
 
@@ -210,20 +249,44 @@ export function googleWizard(btn: MakeButton, onStatus: (status: GoogleStatus) =
     clear(el);
     const phase = wizardPhase(status);
     el.append(
-      h("div", { class: "gw-row" }, h("b", { class: "gw-state", "data-state": phase === "pronto" ? "on" : "off", text: googleStateLabel(status) })),
+      h(
+        "div",
+        { class: "gw-row" },
+        h("b", {
+          class: "gw-state",
+          "data-state": phase === "pronto" ? "on" : "off",
+          text: googleStateLabel(status),
+        }),
+      ),
     );
     if (phase === "pronto") {
-      el.append(h("div", { class: "hub-note", role: "status", text: "Pronto: a Google Agenda aparece na sua Agenda." }));
-      if (error) el.append(h("div", { class: "hub-note gw-error", role: "alert", text: error }));
+      el.append(
+        h("div", {
+          class: "hub-note",
+          role: "status",
+          text: "Pronto: a Google Agenda aparece na sua Agenda.",
+        }),
+      );
+      if (error)
+        el.append(
+          h("div", { class: "hub-note gw-error", role: "alert", text: error }),
+        );
       return;
     }
 
     // Passo 1
-    el.append(h("div", { class: "gw-title", text: "Passo 1. Criar o acesso no Google (uma vez só)" }));
+    el.append(
+      h("div", {
+        class: "gw-title",
+        text: "Passo 1. Criar o acesso no Google (uma vez só)",
+      }),
+    );
     const list = h("ol", { class: "gw-steps" });
     for (const s of GOOGLE_STEPS) {
       list.append(
-        h("li", { class: "gw-step", "data-step": s.id },
+        h(
+          "li",
+          { class: "gw-step", "data-step": s.id },
           h("b", { text: s.title }),
           h("div", { class: "hub-note", text: s.text }),
           disable(btn(s.button, () => void ConectarBridge.openUrl(s.url))),
@@ -233,34 +296,83 @@ export function googleWizard(btn: MakeButton, onStatus: (status: GoogleStatus) =
     el.append(list, h("div", { class: "hub-note", text: UNVERIFIED_NOTE }));
 
     // Passo 2
-    el.append(h("div", { class: "gw-title", text: "Passo 2. Escolher o arquivo baixado" }));
-    const files = h("div", { class: "gw-row" },
-      disable(btn("Escolher o arquivo baixado (.json)", () => void pickFile(), status?.configured ? "" : "primary")),
+    el.append(
+      h("div", {
+        class: "gw-title",
+        text: "Passo 2. Escolher o arquivo baixado",
+      }),
+    );
+    const files = h(
+      "div",
+      { class: "gw-row" },
+      disable(
+        btn(
+          "Escolher o arquivo baixado (.json)",
+          () => void pickFile(),
+          status?.configured ? "" : "primary",
+        ),
+      ),
       disable(btn("Procurar em Downloads", () => void searchDownloads())),
     );
     el.append(files);
     if (candidate) {
       const path = candidate;
       el.append(
-        h("div", { class: "gw-row gw-candidate" },
-          h("span", { class: "hub-note", text: `Achei ${fileName(path)} em Downloads. Usar este?` }),
+        h(
+          "div",
+          { class: "gw-row gw-candidate" },
+          h("span", {
+            class: "hub-note",
+            text: `Achei ${fileName(path)} em Downloads. Usar este?`,
+          }),
           disable(btn("Usar este", () => void useCandidate(path), "primary")),
-          disable(btn("Não", () => { candidate = null; draw(); })),
+          disable(
+            btn("Não", () => {
+              candidate = null;
+              draw();
+            }),
+          ),
         ),
       );
     }
 
     // Passo 3
-    el.append(h("div", { class: "gw-title", text: "Passo 3. Entrar com Google" }));
-    const signInBtn = disable(btn(busy && status?.configured ? "Aguardando o navegador…" : "Entrar com Google", () => void signIn(), status?.configured ? "primary" : ""));
+    el.append(
+      h("div", { class: "gw-title", text: "Passo 3. Entrar com Google" }),
+    );
+    const signInBtn = disable(
+      btn(
+        busy && status?.configured
+          ? "Aguardando o navegador…"
+          : "Entrar com Google",
+        () => void signIn(),
+        status?.configured ? "primary" : "",
+      ),
+    );
     if (!status?.configured) {
       signInBtn.disabled = true;
-      el.append(signInBtn, h("div", { class: "hub-note", text: "Escolha o arquivo do passo 2 primeiro." }));
+      el.append(
+        signInBtn,
+        h("div", {
+          class: "hub-note",
+          text: "Escolha o arquivo do passo 2 primeiro.",
+        }),
+      );
     } else {
-      el.append(signInBtn, h("div", { class: "hub-note", text: "O navegador abre para você entrar com o seu Google e permitir a agenda." }));
+      el.append(
+        signInBtn,
+        h("div", {
+          class: "hub-note",
+          text: "O navegador abre para você entrar com o seu Google e permitir a agenda.",
+        }),
+      );
     }
-    if (notice) el.append(h("div", { class: "hub-note", role: "status", text: notice }));
-    if (error) el.append(h("div", { class: "hub-note gw-error", role: "alert", text: error }));
+    if (notice)
+      el.append(h("div", { class: "hub-note", role: "status", text: notice }));
+    if (error)
+      el.append(
+        h("div", { class: "hub-note gw-error", role: "alert", text: error }),
+      );
   }
 
   async function start() {

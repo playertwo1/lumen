@@ -2,8 +2,8 @@
 // only watches, it never swallows a key); the paste, through SendInput; and
 // the app in front, from the foreground window's program.
 
-use std::sync::mpsc::Sender;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::mpsc::Sender;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -11,17 +11,18 @@ use windows::core::PWSTR;
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
+    PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY,
+    GetAsyncKeyState, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_KEYUP, VIRTUAL_KEY,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, DispatchMessageW, EnumWindows, GetForegroundWindow, GetMessageW, GetWindowTextLengthW,
-    GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW, SetWindowsHookExW, TranslateMessage,
-    UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT,
-    WM_SYSKEYDOWN, WM_SYSKEYUP,
+    CallNextHookEx, DispatchMessageW, EnumWindows, GetForegroundWindow, GetMessageW,
+    GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, PostThreadMessageW,
+    SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
+    WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
 };
 
 use super::logic::{is_modifier_code, mask_step, Combo, ComboEdge, MaskStep};
@@ -48,7 +49,10 @@ const MASK_DELAY_MS: u64 = 50;
 /// Modifier keys never count as "another key": AltGr even sends a fake left
 /// Ctrl with every right Alt.
 fn is_modifier(vk: u32) -> bool {
-    matches!(vk, 0x10 | 0x11 | 0x12 | VK_LSHIFT..=VK_RMENU | VK_LWIN | VK_RWIN | 0x14)
+    matches!(
+        vk,
+        0x10 | 0x11 | 0x12 | VK_LSHIFT..=VK_RMENU | VK_LWIN | VK_RWIN | 0x14
+    )
 }
 
 /// A KeyboardEvent.code name → its virtual key.
@@ -105,22 +109,47 @@ struct Slot {
     cancel_vk: AtomicU32,
 }
 
-static DICTATION: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None), cancel_vk: AtomicU32::new(VK_ESCAPE) };
-static AGENT: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None), cancel_vk: AtomicU32::new(VK_ESCAPE) };
+static DICTATION: Slot = Slot {
+    sink: Mutex::new(None),
+    watch: Mutex::new(None),
+    cancel_vk: AtomicU32::new(VK_ESCAPE),
+};
+static AGENT: Slot = Slot {
+    sink: Mutex::new(None),
+    watch: Mutex::new(None),
+    cancel_vk: AtomicU32::new(VK_ESCAPE),
+};
 /// "Segurar Ctrl+Alt para clicar através da ilha" (click_hold.rs): o terceiro gancho, só enquanto a opção está ligada.
-static CLICK_HOLD: Slot = Slot { sink: Mutex::new(None), watch: Mutex::new(None), cancel_vk: AtomicU32::new(VK_ESCAPE) };
+static CLICK_HOLD: Slot = Slot {
+    sink: Mutex::new(None),
+    watch: Mutex::new(None),
+    cancel_vk: AtomicU32::new(VK_ESCAPE),
+};
 
 /// The dictation's cancel key (a KeyboardEvent.code name). Anything unknown is Esc.
 pub fn set_cancel_key(code: &str) {
-    let vk = if code == "Escape" { Some(VK_ESCAPE) } else { code_vk(code) };
-    DICTATION.cancel_vk.store(vk.unwrap_or(VK_ESCAPE), Ordering::SeqCst);
+    let vk = if code == "Escape" {
+        Some(VK_ESCAPE)
+    } else {
+        code_vk(code)
+    };
+    DICTATION
+        .cancel_vk
+        .store(vk.unwrap_or(VK_ESCAPE), Ordering::SeqCst);
 }
 
 /// A Ctrl, Alt (AltGr too) or Win key is down that is not part of the dictation shortcut.
 fn foreign_modifier_held(vks: &[u32]) -> bool {
-    [VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU, VK_LWIN, VK_RWIN]
-        .iter()
-        .any(|&vk| !vks.contains(&vk) && (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0)
+    [
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_LMENU,
+        VK_RMENU,
+        VK_LWIN,
+        VK_RWIN,
+    ]
+    .iter()
+    .any(|&vk| !vks.contains(&vk) && (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0)
 }
 
 fn send(slot: &Slot, event: KeyEvent) {
@@ -161,7 +190,9 @@ unsafe fn hook_in(slot: &Slot, code: i32, wparam: WPARAM, lparam: LPARAM) -> LRE
 /// One key; true when the app in front must not get it.
 fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> bool {
     let mut guard = slot.watch.lock().unwrap();
-    let Some(w) = guard.as_mut() else { return false };
+    let Some(w) = guard.as_mut() else {
+        return false;
+    };
     if let Some(i) = w.vks.iter().position(|&k| k == vk) {
         if !down && !up {
             return false;
@@ -171,7 +202,8 @@ fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> bool {
         let masks = w.masks;
         // A key that isn't a modifier is the shortcut's own while it is held:
         // its press (the one that completes it), repeats and release.
-        let own = !w.modifier[i] && (matches!(edge, ComboEdge::Down | ComboEdge::Repeat) || (up && was_all));
+        let own = !w.modifier[i]
+            && (matches!(edge, ComboEdge::Down | ComboEdge::Repeat) || (up && was_all));
         drop(guard);
         let step = mask_step(edge, masks, vk);
         match edge {
@@ -208,8 +240,20 @@ fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> bool {
     if vk == cancel_vk {
         // The key is only watched, never swallowed. Esc cancels whatever is held;
         // another key leaves Alt+Tab, AltGr+key and the like to the system.
-        let foreign = slot.watch.lock().unwrap().as_ref().is_some_and(|w| foreign_modifier_held(&w.vks));
-        if super::logic::cancel_should_fire(if cancel_vk == VK_ESCAPE { "Escape" } else { "other" }, foreign) {
+        let foreign = slot
+            .watch
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|w| foreign_modifier_held(&w.vks));
+        if super::logic::cancel_should_fire(
+            if cancel_vk == VK_ESCAPE {
+                "Escape"
+            } else {
+                "other"
+            },
+            foreign,
+        ) {
             send(slot, KeyEvent::Escape);
         }
     } else if !is_modifier(vk) {
@@ -229,7 +273,11 @@ fn mask_menu() {
 
 /// Releases a held Alt or Win behind a mask (the real release was held back).
 fn release_masked(vk: u16) {
-    let inputs = [key_input(VK_MASK, false), key_input(VK_MASK, true), key_input(vk, true)];
+    let inputs = [
+        key_input(VK_MASK, false),
+        key_input(VK_MASK, true),
+        key_input(vk, true),
+    ];
     unsafe {
         SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
     }
@@ -261,38 +309,57 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
 }
 
 /// The same, for the agent's own key (right Shift to ask Lumen): a separate hook, only while the option is on.
-pub fn listen_agent(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
+pub fn listen_agent(
+    codes: &[String],
+    tx: Sender<(KeyEvent, Instant)>,
+) -> Result<KeyListener, String> {
     listen_in(&AGENT, hook_agent, codes, tx)
 }
 
 /// O mesmo, para segurar teclas e deixar o clique atravessar a ilha: Down enquanto estão apertadas, Up ao soltar.
-pub fn listen_click_hold(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
+pub fn listen_click_hold(
+    codes: &[String],
+    tx: Sender<(KeyEvent, Instant)>,
+) -> Result<KeyListener, String> {
     listen_in(&CLICK_HOLD, hook_click_hold, codes, tx)
 }
 
 type HookProc = unsafe extern "system" fn(i32, WPARAM, LPARAM) -> LRESULT;
 
-fn listen_in(slot: &'static Slot, proc_: HookProc, codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
+fn listen_in(
+    slot: &'static Slot,
+    proc_: HookProc,
+    codes: &[String],
+    tx: Sender<(KeyEvent, Instant)>,
+) -> Result<KeyListener, String> {
     let vks: Vec<u32> = codes.iter().filter_map(|c| code_vk(c)).collect();
     if vks.is_empty() || vks.len() != codes.len() {
         return Err(format!("unknown keys: {codes:?}"));
     }
     let modifier: Vec<bool> = codes.iter().map(|c| is_modifier_code(c)).collect();
-    let masks = vks.iter().any(|&v| matches!(v, VK_LMENU | VK_LWIN | VK_RWIN));
-    *slot.watch.lock().unwrap() = Some(Watch { combo: Combo::new(vks.len()), vks, modifier, masks });
+    let masks = vks
+        .iter()
+        .any(|&v| matches!(v, VK_LMENU | VK_LWIN | VK_RWIN));
+    *slot.watch.lock().unwrap() = Some(Watch {
+        combo: Combo::new(vks.len()),
+        vks,
+        modifier,
+        masks,
+    });
     *slot.sink.lock().unwrap() = Some(tx);
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, String>>();
     let thread = std::thread::Builder::new()
         .name("coucou-flow-keys".into())
         .spawn(move || unsafe {
             let module = GetModuleHandleW(None).ok();
-            let handle = match SetWindowsHookExW(WH_KEYBOARD_LL, Some(proc_), module.map(Into::into), 0) {
-                Ok(h) => h,
-                Err(err) => {
-                    let _ = ready_tx.send(Err(err.to_string()));
-                    return;
-                }
-            };
+            let handle =
+                match SetWindowsHookExW(WH_KEYBOARD_LL, Some(proc_), module.map(Into::into), 0) {
+                    Ok(h) => h,
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err.to_string()));
+                        return;
+                    }
+                };
             let _ = ready_tx.send(Ok(GetCurrentThreadId()));
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -303,7 +370,11 @@ fn listen_in(slot: &'static Slot, proc_: HookProc, codes: &[String], tx: Sender<
         })
         .map_err(|e| e.to_string())?;
     match ready_rx.recv_timeout(Duration::from_secs(3)) {
-        Ok(Ok(thread_id)) => Ok(KeyListener { slot, thread_id, thread: Some(thread) }),
+        Ok(Ok(thread_id)) => Ok(KeyListener {
+            slot,
+            thread_id,
+            thread: Some(thread),
+        }),
         Ok(Err(err)) => Err(err),
         Err(_) => Err("the keyboard hook did not start".into()),
     }
@@ -313,10 +384,16 @@ fn listen_in(slot: &'static Slot, proc_: HookProc, codes: &[String], tx: Sender<
 /// plain Ctrl+V and not Ctrl+Alt+V or Ctrl+Shift+V. `false` when a key was
 /// still down at the end: the caller must not inject Ctrl+V then.
 pub fn wait_key_released(codes: &[String]) -> bool {
-    let vks: Vec<i32> = codes.iter().filter_map(|c| code_vk(c)).map(|v| v as i32).collect();
+    let vks: Vec<i32> = codes
+        .iter()
+        .filter_map(|c| code_vk(c))
+        .map(|v| v as i32)
+        .collect();
     let until = Instant::now() + Duration::from_secs(1);
     while Instant::now() < until {
-        let held = vks.iter().any(|&vk| (unsafe { GetAsyncKeyState(vk) } as u16) & 0x8000 != 0);
+        let held = vks
+            .iter()
+            .any(|&vk| (unsafe { GetAsyncKeyState(vk) } as u16) & 0x8000 != 0);
         if !held {
             return true;
         }
@@ -332,7 +409,11 @@ fn key_input(vk: u16, up: bool) -> INPUT {
             ki: KEYBDINPUT {
                 wVk: VIRTUAL_KEY(vk),
                 wScan: 0,
-                dwFlags: if up { KEYEVENTF_KEYUP } else { KEYBD_EVENT_FLAGS(0) },
+                dwFlags: if up {
+                    KEYEVENTF_KEYUP
+                } else {
+                    KEYBD_EVENT_FLAGS(0)
+                },
                 time: 0,
                 dwExtraInfo: 0,
             },
@@ -371,13 +452,22 @@ pub(crate) fn program_of(hwnd: HWND) -> Option<(String, String)> {
         let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
         let mut buf = [0u16; 1024];
         let mut len = buf.len() as u32;
-        let ok = QueryFullProcessImageNameW(process, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len).is_ok();
+        let ok = QueryFullProcessImageNameW(
+            process,
+            PROCESS_NAME_WIN32,
+            PWSTR(buf.as_mut_ptr()),
+            &mut len,
+        )
+        .is_ok();
         let _ = CloseHandle(process);
         if !ok {
             return None;
         }
         let path = String::from_utf16_lossy(&buf[..len as usize]);
-        let stem = std::path::Path::new(&path).file_stem()?.to_string_lossy().to_string();
+        let stem = std::path::Path::new(&path)
+            .file_stem()?
+            .to_string_lossy()
+            .to_string();
         Some((stem.to_lowercase(), super::display_name(&stem)))
     }
 }
@@ -394,7 +484,7 @@ pub fn foreground_app() -> Option<(String, String)> {
 /// The window in front, as an opaque number (never logged or stored).
 pub fn foreground_window() -> Option<u64> {
     let hwnd = unsafe { GetForegroundWindow() };
-    (!hwnd.0.is_null()).then(|| hwnd.0 as usize as u64)
+    (!hwnd.0.is_null()).then_some(hwnd.0 as usize as u64)
 }
 
 /// Apps with a visible window, for "Add an app" in Styles.

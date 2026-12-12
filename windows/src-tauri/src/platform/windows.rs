@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 
 use ::windows::core::{w, BOOL, HSTRING, PCWSTR, PWSTR};
 use ::windows::Win32::Foundation::{
-    CloseHandle, HANDLE, HLOCAL, HWND, LPARAM, LocalFree, POINT, RPC_E_CHANGED_MODE,
+    CloseHandle, LocalFree, HANDLE, HLOCAL, HWND, LPARAM, POINT, RPC_E_CHANGED_MODE,
 };
 use ::windows::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
@@ -42,7 +42,7 @@ use ::windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_LBUTTON, VK_MENU, VK_SHIFT,
 };
 use ::windows::Win32::UI::Shell::{
-    ShellExecuteExW, SHELLEXECUTEINFOW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC,
+    ShellExecuteExW, SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW,
 };
 use ::windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, EnumChildWindows, EnumWindows, GetClassNameW, GetCursorPos,
@@ -122,7 +122,9 @@ pub fn ensure_private_dir(dir: &std::path::Path) -> std::io::Result<()> {
     }
     apply_private_dacl(dir)?;
     if let Some(created) = created {
-        done.lock().unwrap_or_else(|e| e.into_inner()).insert(dir.to_path_buf(), created);
+        done.lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(dir.to_path_buf(), created);
     }
     Ok(())
 }
@@ -134,7 +136,9 @@ fn apply_private_dacl(dir: &std::path::Path) -> std::io::Result<()> {
             "cannot resolve current user SID",
         ));
     };
-    let sddl = HSTRING::from(format!("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{sid})"));
+    let sddl = HSTRING::from(format!(
+        "D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;OICI;FA;;;{sid})"
+    ));
     let path_wide = HSTRING::from(dir.as_os_str());
     unsafe {
         let mut sd = PSECURITY_DESCRIPTOR::default();
@@ -177,11 +181,25 @@ fn apply_private_dacl(dir: &std::path::Path) -> std::io::Result<()> {
 
 /// Seals `data` with the current user's DPAPI key: only this Windows user on this machine opens it.
 pub fn protect_for_user(data: &[u8]) -> Option<Vec<u8>> {
-    use ::windows::Win32::Security::Cryptography::{CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
-    let input = CRYPT_INTEGER_BLOB { cbData: u32::try_from(data.len()).ok()?, pbData: data.as_ptr() as *mut u8 };
+    use ::windows::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(data.len()).ok()?,
+        pbData: data.as_ptr() as *mut u8,
+    };
     let mut output = CRYPT_INTEGER_BLOB::default();
     unsafe {
-        CryptProtectData(&input, PCWSTR::null(), None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output).ok()?;
+        CryptProtectData(
+            &input,
+            PCWSTR::null(),
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+        .ok()?;
         let sealed = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
         let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
         Some(sealed)
@@ -190,11 +208,25 @@ pub fn protect_for_user(data: &[u8]) -> Option<Vec<u8>> {
 
 /// The reverse of `protect_for_user`; None when it is not ours (another user, another machine, damaged).
 pub fn unprotect_for_user(data: &[u8]) -> Option<Vec<u8>> {
-    use ::windows::Win32::Security::Cryptography::{CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB};
-    let input = CRYPT_INTEGER_BLOB { cbData: u32::try_from(data.len()).ok()?, pbData: data.as_ptr() as *mut u8 };
+    use ::windows::Win32::Security::Cryptography::{
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(data.len()).ok()?,
+        pbData: data.as_ptr() as *mut u8,
+    };
     let mut output = CRYPT_INTEGER_BLOB::default();
     unsafe {
-        CryptUnprotectData(&input, None, None, None, None, CRYPTPROTECT_UI_FORBIDDEN, &mut output).ok()?;
+        CryptUnprotectData(
+            &input,
+            None,
+            None,
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut output,
+        )
+        .ok()?;
         let plain = std::slice::from_raw_parts(output.pbData, output.cbData as usize).to_vec();
         let _ = LocalFree(Some(HLOCAL(output.pbData as *mut _)));
         Some(plain)
@@ -224,8 +256,8 @@ pub fn no_console(cmd: &mut Command) -> &mut Command {
 }
 
 pub fn open_url(url: &str) {
-    let _ = no_console(Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url]))
-        .spawn();
+    let _ =
+        no_console(Command::new("rundll32.exe").args(["url.dll,FileProtocolHandler", url])).spawn();
 }
 
 /// Whether an app on this computer registered the URL scheme (`whatsapp`…), so
@@ -235,7 +267,15 @@ pub fn open_url(url: &str) {
 pub fn handles_scheme(scheme: &str) -> bool {
     let key = HSTRING::from(scheme);
     unsafe {
-        RegGetValueW(HKEY_CLASSES_ROOT, PCWSTR(key.as_ptr()), w!("URL Protocol"), RRF_RT_REG_SZ, None, None, None)
+        RegGetValueW(
+            HKEY_CLASSES_ROOT,
+            PCWSTR(key.as_ptr()),
+            w!("URL Protocol"),
+            RRF_RT_REG_SZ,
+            None,
+            None,
+            None,
+        )
     }
     .is_ok()
 }
@@ -254,7 +294,15 @@ fn registry_path() -> Vec<PathBuf> {
             let mut size = (buf.len() * 2) as u32;
             // RRF_RT_REG_SZ also takes REG_EXPAND_SZ, expanded (%USERPROFILE%…).
             let res = unsafe {
-                RegGetValueW(key, sub, w!("Path"), RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr().cast()), Some(&mut size))
+                RegGetValueW(
+                    key,
+                    sub,
+                    w!("Path"),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buf.as_mut_ptr().cast()),
+                    Some(&mut size),
+                )
             };
             if res.is_ok() {
                 let len = (size as usize / 2).saturating_sub(1).min(buf.len());
@@ -266,7 +314,10 @@ fn registry_path() -> Vec<PathBuf> {
     };
     [
         read(HKEY_CURRENT_USER, w!("Environment")),
-        read(HKEY_LOCAL_MACHINE, w!(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment")),
+        read(
+            HKEY_LOCAL_MACHINE,
+            w!(r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment"),
+        ),
     ]
     .into_iter()
     .flatten()
@@ -280,7 +331,9 @@ fn registry_path() -> Vec<PathBuf> {
 /// spawning `code.cmd` directly is safe.
 pub fn find_on_path(stem: &str) -> Option<PathBuf> {
     let exts = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".into());
-    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+    let mut dirs: Vec<PathBuf> = std::env::var_os("PATH")
+        .map(|p| std::env::split_paths(&p).collect())
+        .unwrap_or_default();
     dirs.extend(registry_path());
     for dir in dirs {
         for ext in exts.split(';').filter(|e| !e.is_empty()) {
@@ -299,7 +352,11 @@ pub fn find_on_path(stem: &str) -> Option<PathBuf> {
 /// safely for a `.cmd` (see find_on_path).
 pub fn cli_candidates(name: &str) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = find_on_path(name).into_iter().collect();
-    let var = |k: &str| std::env::var_os(k).map(PathBuf::from).filter(|p| p.is_absolute());
+    let var = |k: &str| {
+        std::env::var_os(k)
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+    };
     if let Some(appdata) = var("APPDATA") {
         out.push(appdata.join("npm").join(format!("{name}.cmd")));
     }
@@ -371,7 +428,12 @@ extern "system" {
 
 #[link(name = "netapi32")]
 extern "system" {
-    fn NetUserGetInfo(server: *const u16, user: *const u16, level: u32, buffer: *mut *mut u8) -> u32;
+    fn NetUserGetInfo(
+        server: *const u16,
+        user: *const u16,
+        level: u32,
+        buffer: *mut *mut u8,
+    ) -> u32;
     fn NetApiBufferFree(buffer: *mut core::ffi::c_void) -> u32;
 }
 
@@ -381,7 +443,9 @@ const NAME_DISPLAY: i32 = 3;
 /// The account's display name ("Louis Raille"): the directory's for a domain
 /// or Entra account, else the local account's "Full name", else nothing.
 pub fn user_full_name() -> Option<String> {
-    directory_display_name().or_else(local_full_name).filter(|n| !n.trim().is_empty())
+    directory_display_name()
+        .or_else(local_full_name)
+        .filter(|n| !n.trim().is_empty())
 }
 
 fn directory_display_name() -> Option<String> {
@@ -461,7 +525,9 @@ fn hwnd_of(win: &WebviewWindow) -> Option<HWND> {
 ///
 /// Cheap and idempotent, so it is simply re-run whenever a drag might be starting.
 pub fn unblock_webview_drops(app: &AppHandle) {
-    let Some(win) = app.get_webview_window("settings") else { return };
+    let Some(win) = app.get_webview_window("settings") else {
+        return;
+    };
     let Some(hwnd) = hwnd_of(&win) else { return };
     unsafe {
         let _ = EnumChildWindows(Some(hwnd), Some(revoke_render_widget), LPARAM(0));
@@ -553,8 +619,12 @@ pub fn pipe_client_pid(handle: RawHandle) -> Option<u32> {
 
 /// True when the named pipe client belongs to the same user SID as this process.
 pub fn pipe_client_is_same_user(handle: RawHandle) -> bool {
-    let Some(mine) = current_user_sid() else { return false };
-    let Some(pid) = pipe_client_pid(handle) else { return false };
+    let Some(mine) = current_user_sid() else {
+        return false;
+    };
+    let Some(pid) = pipe_client_pid(handle) else {
+        return false;
+    };
     unsafe {
         let Ok(process) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else {
             return false;
@@ -605,21 +675,29 @@ pub fn create_private_pipe(
 /// Whether a program runs (by its executable's name, any case): the Mail pill asks for
 /// OUTLOOK.EXE before it starts PowerShell, so a closed Outlook costs nothing.
 pub fn process_running(exe: &str) -> bool {
-    process_table().values().any(|p| p.exe.eq_ignore_ascii_case(exe))
+    process_table()
+        .values()
+        .any(|p| p.exe.eq_ignore_ascii_case(exe))
 }
 
 /// Every process, by ID: its parent and its executable's name.
 fn process_table() -> HashMap<u32, Proc> {
     let mut out = HashMap::new();
     unsafe {
-        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return out;
+        };
         let mut entry = PROCESSENTRY32W {
             dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
             ..Default::default()
         };
         let mut more = Process32FirstW(snapshot, &mut entry).is_ok();
         while more {
-            let len = entry.szExeFile.iter().position(|c| *c == 0).unwrap_or(entry.szExeFile.len());
+            let len = entry
+                .szExeFile
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(entry.szExeFile.len());
             out.insert(
                 entry.th32ProcessID,
                 Proc {
@@ -653,7 +731,11 @@ pub(crate) fn top_windows() -> Vec<(isize, u32, String)> {
             let mut text = [0u16; 512];
             let len = GetWindowTextW(hwnd, &mut text);
             if len > 0 {
-                list.push((hwnd.0 as isize, pid, String::from_utf16_lossy(&text[..len as usize])));
+                list.push((
+                    hwnd.0 as isize,
+                    pid,
+                    String::from_utf16_lossy(&text[..len as usize]),
+                ));
             }
         }
         true.into()
@@ -668,7 +750,9 @@ pub(crate) fn top_windows() -> Vec<(isize, u32, String)> {
 /// The first of `pids` that owns a window.
 pub fn first_with_window(pids: &[u32]) -> Option<u32> {
     let windows = top_windows();
-    pids.iter().copied().find(|pid| windows.iter().any(|(_, owner, _)| owner == pid))
+    pids.iter()
+        .copied()
+        .find(|pid| windows.iter().any(|(_, owner, _)| owner == pid))
 }
 
 /// What a session remembers: the ancestor that owns a window, or nothing.
@@ -710,11 +794,12 @@ fn bring_forward(raw: isize) -> bool {
             false
         };
 
-        let attached_target = if target_thread != 0 && target_thread != cur_thread && target_thread != fg_thread {
-            AttachThreadInput(cur_thread, target_thread, true).as_bool()
-        } else {
-            false
-        };
+        let attached_target =
+            if target_thread != 0 && target_thread != cur_thread && target_thread != fg_thread {
+                AttachThreadInput(cur_thread, target_thread, true).as_bool()
+            } else {
+                false
+            };
 
         let _ = BringWindowToTop(hwnd);
         let ok = SetForegroundWindow(hwnd).as_bool();
@@ -748,9 +833,14 @@ pub fn focus_session_window(owners: &[u32], folder: &str) -> bool {
 /// The same, and in Windows Terminal the tab of the session: found by the
 /// conversation's title when the terminal shows it, else by the folder.
 pub fn focus_session_window_hinted(owners: &[u32], folder: &str, title: Option<&str>) -> bool {
-    let Some(pid) = owners.first().copied() else { return false };
+    let Some(pid) = owners.first().copied() else {
+        return false;
+    };
     let windows = top_windows();
-    if process_table().get(&pid).is_some_and(|proc| proc.exe.eq_ignore_ascii_case("WindowsTerminal.exe")) {
+    if process_table()
+        .get(&pid)
+        .is_some_and(|proc| proc.exe.eq_ignore_ascii_case("WindowsTerminal.exe"))
+    {
         let terminal_windows: Vec<isize> = windows
             .iter()
             .filter(|(_, owner, _)| *owner == pid)
@@ -777,9 +867,18 @@ impl DropSessionFocus {
     }
 }
 
-pub fn focus_session_window_for_drop(owners: &[u32], folder: &str, title: Option<&str>) -> DropSessionFocus {
-    let Some(pid) = owners.first().copied() else { return DropSessionFocus::NotWindowsTerminal };
-    if !process_table().get(&pid).is_some_and(|proc| proc.exe.eq_ignore_ascii_case("WindowsTerminal.exe")) {
+pub fn focus_session_window_for_drop(
+    owners: &[u32],
+    folder: &str,
+    title: Option<&str>,
+) -> DropSessionFocus {
+    let Some(pid) = owners.first().copied() else {
+        return DropSessionFocus::NotWindowsTerminal;
+    };
+    if !process_table()
+        .get(&pid)
+        .is_some_and(|proc| proc.exe.eq_ignore_ascii_case("WindowsTerminal.exe"))
+    {
         return DropSessionFocus::NotWindowsTerminal;
     }
     let windows = top_windows();
@@ -799,11 +898,15 @@ pub fn focus_session_window_for_drop(owners: &[u32], folder: &str, title: Option
 /// tab and one only); ambiguity keeps the old window-only fallback.
 fn focus_terminal_tab(windows: &[isize], hints: &[&str]) -> bool {
     use windows::core::Interface;
-    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::System::Com::{
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_MULTITHREADED,
+    };
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
         CUIAutomation, IUIAutomation, IUIAutomationSelectionItemPattern, TreeScope_Descendants,
-        UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_SelectionItemPatternId, UIA_TabItemControlTypeId,
+        UIA_ControlTypePropertyId, UIA_NamePropertyId, UIA_SelectionItemPatternId,
+        UIA_TabItemControlTypeId,
     };
 
     if hints.iter().all(|h| h.trim().is_empty()) || windows.is_empty() {
@@ -815,9 +918,12 @@ fn focus_terminal_tab(windows: &[isize], hints: &[&str]) -> bool {
     }
     let selected = unsafe {
         (|| {
-            let uia: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+            let uia: IUIAutomation =
+                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
             let tab_type = VARIANT::from(UIA_TabItemControlTypeId.0);
-            let is_tab = uia.CreatePropertyCondition(UIA_ControlTypePropertyId, &tab_type).ok()?;
+            let is_tab = uia
+                .CreatePropertyCondition(UIA_ControlTypePropertyId, &tab_type)
+                .ok()?;
             let mut tabs = Vec::new();
             for raw in windows {
                 let hwnd = HWND(*raw as *mut _);
@@ -826,13 +932,21 @@ fn focus_terminal_tab(windows: &[isize], hints: &[&str]) -> bool {
                 let count = items.Length().ok()?;
                 for index in 0..count {
                     let item = items.GetElement(index).ok()?;
-                    let name = item.GetCurrentPropertyValue(UIA_NamePropertyId).ok()?.to_string();
+                    let name = item
+                        .GetCurrentPropertyValue(UIA_NamePropertyId)
+                        .ok()?
+                        .to_string();
                     tabs.push(((*raw, index), name, item));
                 }
             }
-            let choices: Vec<((isize, i32), String)> = tabs.iter().map(|((hwnd, index), name, _)| ((*hwnd, *index), name.clone())).collect();
+            let choices: Vec<((isize, i32), String)> = tabs
+                .iter()
+                .map(|((hwnd, index), name, _)| ((*hwnd, *index), name.clone()))
+                .collect();
             let &(raw, index) = session_window::pick_tab_by_hints(&choices, hints)?;
-            let (_, _, item) = tabs.iter().find(|((candidate, n), _, _)| *candidate == raw && *n == index)?;
+            let (_, _, item) = tabs
+                .iter()
+                .find(|((candidate, n), _, _)| *candidate == raw && *n == index)?;
             if !bring_forward(raw) {
                 return Some(false);
             }
@@ -870,7 +984,9 @@ pub fn focus_window_title(needle: &str) -> bool {
     let self_pid = std::process::id();
     top_windows()
         .into_iter()
-        .find(|(_, owner, title)| *owner != self_pid && title.to_ascii_lowercase().contains(&needle_low))
+        .find(|(_, owner, title)| {
+            *owner != self_pid && title.to_ascii_lowercase().contains(&needle_low)
+        })
         .is_some_and(|(hwnd, _, _)| bring_forward(hwnd))
 }
 
@@ -910,7 +1026,9 @@ pub fn open_claude_desktop() -> bool {
         || focus_app("claude.exe") || focus_window_title("Claude"),
         || {
             std::env::var_os("LOCALAPPDATA").is_some_and(|base| {
-                let exe = PathBuf::from(base).join("AnthropicClaude").join("claude.exe");
+                let exe = PathBuf::from(base)
+                    .join("AnthropicClaude")
+                    .join("claude.exe");
                 exe.is_file() && Command::new(exe).spawn().is_ok()
             })
         },
@@ -925,7 +1043,10 @@ pub fn open_antigravity(path: Option<&str>) -> bool {
     }
     let dir = valid_dir(path);
     if let Some(base) = std::env::var_os("LOCALAPPDATA") {
-        let exe = PathBuf::from(base).join("Programs").join("Antigravity").join("Antigravity.exe");
+        let exe = PathBuf::from(base)
+            .join("Programs")
+            .join("Antigravity")
+            .join("Antigravity.exe");
         if exe.is_file() {
             let mut cmd = Command::new(exe);
             if let Some(d) = dir {
@@ -954,7 +1075,10 @@ pub fn open_codex(path: Option<&str>) -> bool {
         return true;
     }
     let dir = valid_dir(path);
-    if let (Some(wt), Some(codex)) = (windows_terminal(), cli_candidates("codex").into_iter().next()) {
+    if let (Some(wt), Some(codex)) = (
+        windows_terminal(),
+        cli_candidates("codex").into_iter().next(),
+    ) {
         let mut cmd = Command::new(wt);
         if let Some(d) = dir {
             cmd.arg("-d").arg(d);
@@ -982,7 +1106,10 @@ pub fn open_claude_code(path: Option<&str>) -> bool {
             return true;
         }
     }
-    if let (Some(wt), Some(claude)) = (windows_terminal(), cli_candidates("claude").into_iter().next()) {
+    if let (Some(wt), Some(claude)) = (
+        windows_terminal(),
+        cli_candidates("claude").into_iter().next(),
+    ) {
         let mut cmd = Command::new(wt);
         if let Some(d) = dir {
             cmd.arg("-d").arg(d);
@@ -1042,8 +1169,8 @@ pub fn windows_terminal() -> Option<PathBuf> {
 pub fn pick_folder(app: &AppHandle, start: Option<&str>, title: &str) -> Option<String> {
     use ::windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use ::windows::Win32::UI::Shell::{
-        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM,
-        FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
+        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+        FOS_FORCEFILESYSTEM, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
     };
 
     let owner = app
@@ -1058,9 +1185,12 @@ pub fn pick_folder(app: &AppHandle, start: Option<&str>, title: &str) -> Option<
             return None;
         }
         let picked = (|| -> Option<String> {
-            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let options = dialog.GetOptions().ok()?;
-            dialog.SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM).ok()?;
+            dialog
+                .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
+                .ok()?;
             let _ = dialog.SetTitle(&title);
             if let Some(start) = &start {
                 if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(start, None) {
@@ -1091,7 +1221,8 @@ pub fn pick_json_file(app: &AppHandle, start: Option<&str>, title: &str) -> Opti
     use ::windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use ::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use ::windows::Win32::UI::Shell::{
-        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
+        FileOpenDialog, IFileOpenDialog, IShellItem, SHCreateItemFromParsingName,
+        FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
     };
 
     let owner = app
@@ -1106,11 +1237,15 @@ pub fn pick_json_file(app: &AppHandle, start: Option<&str>, title: &str) -> Opti
             return None;
         }
         let picked = (|| -> Option<String> {
-            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let options = dialog.GetOptions().ok()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM).ok()?;
             let _ = dialog.SetTitle(&title);
-            let filter = [COMDLG_FILTERSPEC { pszName: w!("JSON"), pszSpec: w!("*.json") }];
+            let filter = [COMDLG_FILTERSPEC {
+                pszName: w!("JSON"),
+                pszSpec: w!("*.json"),
+            }];
             let _ = dialog.SetFileTypes(&filter);
             if let Some(start) = &start {
                 if let Ok(folder) = SHCreateItemFromParsingName::<_, _, IShellItem>(start, None) {
@@ -1138,7 +1273,9 @@ pub fn pick_json_file(app: &AppHandle, start: Option<&str>, title: &str) -> Opti
 pub fn pick_zip_file(app: &AppHandle, title: &str) -> Option<String> {
     use ::windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use ::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-    use ::windows::Win32::UI::Shell::{FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH};
+    use ::windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
+    };
 
     let owner = app
         .get_webview_window(crate::HUB_LABEL)
@@ -1151,11 +1288,15 @@ pub fn pick_zip_file(app: &AppHandle, title: &str) -> Option<String> {
             return None;
         }
         let picked = (|| -> Option<String> {
-            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let options = dialog.GetOptions().ok()?;
             dialog.SetOptions(options | FOS_FORCEFILESYSTEM).ok()?;
             let _ = dialog.SetTitle(&title);
-            let filter = [COMDLG_FILTERSPEC { pszName: w!("Backup do Lumen (.zip)"), pszSpec: w!("*.zip") }];
+            let filter = [COMDLG_FILTERSPEC {
+                pszName: w!("Backup do Lumen (.zip)"),
+                pszSpec: w!("*.zip"),
+            }];
             let _ = dialog.SetFileTypes(&filter);
             dialog.Show(owner.map(|raw| HWND(raw as *mut _))).ok()?;
             let item = dialog.GetResult().ok()?;
@@ -1180,7 +1321,8 @@ pub fn save_zip_file(app: &AppHandle, suggested: &str, title: &str) -> Option<St
     use ::windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
     use ::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
     use ::windows::Win32::UI::Shell::{
-        FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, SIGDN_FILESYSPATH,
+        FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT,
+        SIGDN_FILESYSPATH,
     };
 
     let owner = app
@@ -1195,11 +1337,17 @@ pub fn save_zip_file(app: &AppHandle, suggested: &str, title: &str) -> Option<St
             return None;
         }
         let picked = (|| -> Option<String> {
-            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
             let options = dialog.GetOptions().ok()?;
-            dialog.SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT).ok()?;
+            dialog
+                .SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)
+                .ok()?;
             let _ = dialog.SetTitle(&title);
-            let filter = [COMDLG_FILTERSPEC { pszName: w!("Backup do Lumen (.zip)"), pszSpec: w!("*.zip") }];
+            let filter = [COMDLG_FILTERSPEC {
+                pszName: w!("Backup do Lumen (.zip)"),
+                pszSpec: w!("*.zip"),
+            }];
             let _ = dialog.SetFileTypes(&filter);
             let _ = dialog.SetDefaultExtension(w!("zip"));
             let _ = dialog.SetFileName(&suggested);
@@ -1226,10 +1374,17 @@ mod path_tests {
     fn the_registry_path_is_read_expanded() {
         let dirs = super::registry_path();
         assert!(
-            dirs.iter().any(|d| d.to_string_lossy().to_ascii_lowercase().ends_with(r"\system32") && d.is_dir()),
+            dirs.iter().any(|d| d
+                .to_string_lossy()
+                .to_ascii_lowercase()
+                .ends_with(r"\system32")
+                && d.is_dir()),
             "{dirs:?}"
         );
-        assert!(dirs.iter().all(|d| !d.to_string_lossy().contains('%')), "{dirs:?}");
+        assert!(
+            dirs.iter().all(|d| !d.to_string_lossy().contains('%')),
+            "{dirs:?}"
+        );
     }
 }
 
@@ -1243,8 +1398,20 @@ mod claude_launch_tests {
         for (focus, squirrel, protocol, expected, calls) in [
             (true, true, true, true, vec!["focus"]),
             (false, true, true, true, vec!["focus", "squirrel"]),
-            (false, false, true, true, vec!["focus", "squirrel", "protocol"]),
-            (false, false, false, false, vec!["focus", "squirrel", "protocol"]),
+            (
+                false,
+                false,
+                true,
+                true,
+                vec!["focus", "squirrel", "protocol"],
+            ),
+            (
+                false,
+                false,
+                false,
+                false,
+                vec!["focus", "squirrel", "protocol"],
+            ),
         ] {
             let seen = RefCell::new(Vec::new());
             let result = open_claude_with(
@@ -1396,7 +1563,11 @@ mod tests {
             GetSecurityDescriptorControl(sd, &mut ctrl, &mut rev).unwrap();
             let _ = LocalFree(Some(HLOCAL(sd.0)));
         }
-        assert_ne!(ctrl & SE_DACL_PROTECTED.0, 0, "DACL inheritance should be disabled");
+        assert_ne!(
+            ctrl & SE_DACL_PROTECTED.0,
+            0,
+            "DACL inheritance should be disabled"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1406,7 +1577,11 @@ mod tests {
 
         let name = format!(r"\\.\pipe\coucou-sec-test-{}", std::process::id());
         let server = create_private_pipe(&name, true).unwrap();
-        let client = std::fs::OpenOptions::new().read(true).write(true).open(&name).unwrap();
+        let client = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&name)
+            .unwrap();
         assert!(pipe_client_is_same_user(server.as_raw_handle()));
         drop(client);
         drop(server);

@@ -17,7 +17,11 @@ struct Running {
     launched_with: Option<String>,
 }
 
-static STATE: Mutex<Running> = Mutex::new(Running { child: None, last_start: None, launched_with: None });
+static STATE: Mutex<Running> = Mutex::new(Running {
+    child: None,
+    last_start: None,
+    launched_with: None,
+});
 
 /// Where GOWA keeps its own WhatsApp session (its database, not Coucou's), and where Coucou
 /// puts the binary it installs: the link survives restarts.
@@ -31,7 +35,9 @@ pub fn installed_binary() -> PathBuf {
 
 /// A file Coucou may start: there, a file, and on Linux executable.
 pub fn is_runnable(path: &Path) -> bool {
-    let Ok(meta) = std::fs::metadata(path) else { return false };
+    let Ok(meta) = std::fs::metadata(path) else {
+        return false;
+    };
     if !meta.is_file() {
         return false;
     }
@@ -42,14 +48,20 @@ pub fn is_runnable(path: &Path) -> bool {
     }
     #[cfg(not(unix))]
     {
-        path.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+        path.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
     }
 }
 
 /// Only ever on this computer: an address elsewhere is someone else's gateway.
 pub fn local_port(url: &Url) -> Option<u16> {
-    let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
-    matches!(host, "127.0.0.1" | "localhost" | "::1").then(|| url.port_or_known_default()).flatten()
+    let host = url
+        .host_str()?
+        .trim_start_matches('[')
+        .trim_end_matches(']');
+    matches!(host, "127.0.0.1" | "localhost" | "::1")
+        .then(|| url.port_or_known_default())
+        .flatten()
 }
 
 fn expand(path: &str) -> PathBuf {
@@ -87,13 +99,19 @@ pub fn sync(wanted: bool, binary: &str, url: &str, credential: &str) -> bool {
     }
     let signature = [path.to_string_lossy().as_ref(), url.trim(), credential].join("\u{1F}");
     let mut s = STATE.lock().unwrap();
-    let alive = s.child.as_mut().is_some_and(|c| matches!(c.try_wait(), Ok(None)));
+    let alive = s
+        .child
+        .as_mut()
+        .is_some_and(|c| matches!(c.try_wait(), Ok(None)));
     if alive {
         if s.launched_with.as_deref() == Some(&signature) {
             return true;
         }
         stop_locked(&mut s); // waits for it to let go of the port and its database
-    } else if s.launched_with.as_deref() == Some(&signature) && s.last_start.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+    } else if s.launched_with.as_deref() == Some(&signature)
+        && s.last_start
+            .is_some_and(|t| t.elapsed() < Duration::from_secs(60))
+    {
         return true;
     }
     let dir = working_dir();
@@ -136,7 +154,9 @@ pub fn sync(wanted: bool, binary: &str, url: &str, credential: &str) -> bool {
 
 fn stop_locked(s: &mut Running) {
     s.launched_with = None;
-    let Some(mut child) = s.child.take() else { return };
+    let Some(mut child) = s.child.take() else {
+        return;
+    };
     if !matches!(child.try_wait(), Ok(None)) {
         return;
     }
@@ -185,6 +205,9 @@ mod tests {
         assert!(!sync(true, "", "http://127.0.0.1:3000", ""));
         assert!(!sync(true, "/no/such/gowa", "http://127.0.0.1:3000", ""));
         assert!(!is_running());
-        assert!(!is_runnable(&std::env::temp_dir()), "a folder is not a binary");
+        assert!(
+            !is_runnable(&std::env::temp_dir()),
+            "a folder is not a binary"
+        );
     }
 }

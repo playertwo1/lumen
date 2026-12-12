@@ -1,0 +1,363 @@
+// Semantic HTML landmarks, heading hierarchy, QR alt text, and shared canvas/SVG accessibility helpers.
+
+import { beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { installFakeDom } from "./fakedom.mjs";
+import { flush } from "./helpers.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const WINDOWS = join(here, "..");
+
+const dom = installFakeDom();
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+document.documentElement = { lang: "en", dataset: {} };
+document.visibilityState = "hidden";
+window.addEventListener = () => {};
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const { decorativeCanvas, h, informativeCanvas, labelCanvas } = await import(
+  "../src/views/dom.ts"
+);
+const {
+  decorativeCanvas: hubDecorativeCanvas,
+  icon,
+  informativeCanvas: hubInformativeCanvas,
+  label,
+} = await import("../src/hub/ui.ts");
+const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
+const { buildHeader } = await import("../src/views/views.ts");
+const { buildPainel } = await import("../src/painel/painel.ts");
+const { emptyState, glowCard, hero } = await import("../src/hub/hero.ts");
+const { buildWardrobe } = await import("../src/views/wardrobe.ts");
+const { buildUpload } = await import("../src/views/upload.ts");
+const { UploadCanvas } = await import("../src/upload/canvas.ts");
+const { tasksPage } = await import("../src/hub/pages/tasks.ts");
+const { whatsappSection } = await import("../src/settings/whatsapp.ts");
+
+const originalInvoke = internals.invoke;
+
+beforeEach(() => {
+  resetCalls();
+  internals.invoke = originalInvoke;
+  setLanguage("en");
+});
+
+test("shared canvas helpers set ARIA attributes and support live language updates", () => {
+  assert.equal(hubDecorativeCanvas, decorativeCanvas);
+  assert.equal(hubInformativeCanvas, informativeCanvas);
+
+  const dec = decorativeCanvas({ id: "dec-canvas", class: "bg" });
+  assert.equal(dec.tagName, "CANVAS");
+  assert.equal(dec.getAttribute("aria-hidden"), "true");
+  assert.equal(dec.getAttribute("role"), null);
+
+  const info = informativeCanvas(tl("Lumen companion"), { id: "bot-canvas" });
+  assert.equal(info.tagName, "CANVAS");
+  assert.equal(info.getAttribute("role"), "img");
+  assert.equal(info.getAttribute("aria-label"), "Lumen companion");
+
+  const existing = h("canvas", { id: "compass" });
+  labelCanvas(existing, tl("Lumen compass"));
+  assert.equal(existing.getAttribute("role"), "img");
+  assert.equal(existing.getAttribute("aria-label"), "Lumen compass");
+
+  setLanguage("pt-BR");
+  assert.equal(info.getAttribute("aria-label"), t("Lumen companion"));
+  assert.equal(existing.getAttribute("aria-label"), t("Lumen compass"));
+});
+
+test("Hub label() renders h2 with .hub-label and hub.css resets heading margins", () => {
+  const el = label("General");
+  assert.equal(el.tagName, "H2");
+  assert.equal(el.className, "hub-label");
+  assert.equal(el.textContent, "General");
+
+  const hubCss = readFileSync(join(WINDOWS, "src/hub/hub.css"), "utf8");
+  assert.match(hubCss, /\.hub-label\s*\{[^}]*margin:\s*0;/);
+  assert.match(hubCss, /\.tasks-google-title-wrap\s+h2\s*\{/);
+  assert.doesNotMatch(hubCss, /\.tasks-google-title-wrap\s+h3\s*\{/);
+});
+
+test("Tasks page labels tasks-inspector aside and keeps h1 -> h2 heading hierarchy without h3 skip", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd === "tasks_state") {
+      return {
+        items: [
+          {
+            id: "t-1",
+            title: "Revisar acessibilidade",
+            notes: "",
+            done: false,
+            priority: "normal",
+            dueDate: "2099-01-01",
+            dueTimeMinutes: null,
+            recurrence: null,
+            createdAt: 1_700_000_000_000,
+            updatedAt: 1_700_000_000_000,
+            completedAt: null,
+            subtasks: [],
+          },
+        ],
+        sync: { status: "local", lastSyncAt: null, pending: 0, error: null },
+        shortcuts: { morningHour: 9, afternoonHour: 14, eveningHour: 19 },
+      };
+    }
+    if (cmd === "google_status")
+      return {
+        configured: true,
+        connected: false,
+        email: null,
+        lastBackupAt: null,
+      };
+    return null;
+  };
+
+  const container = dom.root();
+  const cleanups = [];
+  await tasksPage(container, {
+    onLeave(fn) {
+      cleanups.push(fn);
+    },
+  });
+  await flush();
+
+  try {
+    const aside = container.querySelector(".tasks-inspector");
+    assert.ok(aside, "tasks-inspector aside should exist");
+    assert.equal(aside.tagName, "ASIDE");
+    assert.equal(aside.getAttribute("aria-label"), t("Task details"));
+
+    const googleHeading = container
+      .querySelector(".tasks-google-title-wrap")
+      .find("H2")[0];
+    assert.ok(googleHeading, "Google Calendar heading should be H2");
+    assert.equal(
+      container.find("H3").length,
+      0,
+      "Tasks page should not skip to H3",
+    );
+
+    const sectionHeadings = container.find(".tasks-sec-title");
+    assert.ok(
+      sectionHeadings.length > 0,
+      "at least one task section heading should render",
+    );
+    for (const h2 of sectionHeadings) {
+      assert.equal(h2.tagName, "H2");
+    }
+  } finally {
+    for (const fn of cleanups) fn();
+  }
+});
+
+test("Island header renders native header and labeled nav landmarks", () => {
+  const header = buildHeader({
+    setView() {},
+    collapse() {},
+    blip() {},
+    toggleSound() {},
+    openSettingsWindow() {},
+    approve() {},
+    deny() {},
+    answerQuestion() {},
+    sendPrompt() {},
+    pickPill() {},
+    previewOutfit() {},
+    chooseOutfit() {},
+    dismissRecap() {},
+    keyboard() {},
+    holdOpen() {},
+  });
+
+  assert.equal(header.el.tagName, "HEADER");
+  assert.equal(header.el.getAttribute("id"), "header");
+
+  const nav = header.el.querySelector(".tabs");
+  assert.ok(nav);
+  assert.equal(nav.tagName, "NAV");
+  assert.equal(nav.getAttribute("aria-label"), "Island navigation");
+
+  setLanguage("pt-BR");
+  assert.equal(nav.getAttribute("aria-label"), t("Island navigation"));
+});
+
+test("Big Panel renders header, main, labeled aside, h1, and h2 section titles", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd === "painel_board") {
+      return {
+        columns: {},
+        cards: [
+          {
+            id: "mail-1",
+            kind: "email",
+            column: "precisa",
+            title: "Bruno Sintetico",
+            group: false,
+            summary: "Resumo do e-mail.",
+            summaryParts: [{ kind: "text", text: "Resumo do e-mail." }],
+            sources: [],
+            draft: null,
+            draftExpiresAt: null,
+            receipt: null,
+            lastTs: 1_700_000_000_000,
+            status: "ready",
+            moveToken: "tok-m",
+            mail: { sender: "Bruno Sintetico", subject: "Assunto sintético" },
+          },
+        ],
+      };
+    }
+    if (cmd === "painel_mail_state") return "ok";
+    if (cmd === "painel_mail_inbox") return [];
+    if (cmd === "ajudantes_propostas") return [];
+    if (cmd === "whatsapp_chats") return [];
+    if (cmd === "whatsapp_ignored") return [];
+    return null;
+  };
+
+  const panel = buildPainel({ close() {} });
+  const root = dom.root();
+  root.append(panel.el);
+  panel.setShown(true);
+  try {
+    await flush();
+
+    const header = panel.el.querySelector(".pn-top");
+    const main = panel.el.querySelector(".pn-body");
+    const aside = panel.el.querySelector(".pn-list");
+    const h1 = panel.el.find("H1")[0];
+
+    assert.equal(header.tagName, "HEADER");
+    assert.equal(main.tagName, "MAIN");
+    assert.equal(aside.tagName, "ASIDE");
+    assert.equal(aside.getAttribute("aria-label"), "WhatsApp");
+    assert.ok(h1, "Big Panel should expose an h1 heading");
+    assert.equal(h1.textContent, t("Conversations"));
+
+    panel.select("email");
+    await flush();
+    assert.equal(h1.textContent, t("E-mails"));
+    const emailAside = panel.el.querySelector(".pn-list");
+    assert.ok(emailAside, "Email view should render list aside");
+    assert.equal(emailAside.tagName, "ASIDE");
+    assert.equal(emailAside.getAttribute("aria-label"), t("Inbox"));
+
+    const titles = panel.el.find(".pn-title");
+    assert.ok(titles.length > 0, "Email view should render .pn-title heading");
+    for (const title of titles) {
+      assert.equal(title.tagName, "H2");
+    }
+  } finally {
+    panel.setShown(false);
+  }
+});
+
+test("WhatsApp pairing QR code exposes localized non-empty alt text", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd === "whatsapp_settings") {
+      return {
+        prefs: {
+          enabled: true,
+          gateway: "gowa",
+          url: "http://127.0.0.1:3000",
+          muteGroups: false,
+          markReadOnOpen: false,
+          silencedUntil: null,
+        },
+        link: { state: "needsQr" },
+        qr: "data:image/png;base64,AAAA",
+        me: null,
+        webhook: null,
+        install: { step: "done" },
+        recent: [],
+        ignored: [],
+      };
+    }
+    return null;
+  };
+
+  const section = whatsappSection({
+    toggle: (on) => h("button", { class: on ? "switch on" : "switch" }),
+    pillActive: () => false,
+    setPill: () => {},
+    maxPills: 4,
+  });
+  await flush();
+  const qr = section.find("IMG").find((img) => img.classList.contains("qr"));
+  assert.ok(qr, "QR image should render when link needs QR");
+  assert.equal(qr.getAttribute("alt"), t("QR code to link your phone"));
+  assert.ok(qr.getAttribute("alt").length > 0);
+});
+
+test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
+  const heroEl = hero("general", "General", "Subtitle");
+  const heroCanvases = heroEl.find("CANVAS");
+  assert.equal(heroCanvases.length, 2);
+  for (const c of heroCanvases)
+    assert.equal(c.getAttribute("aria-hidden"), "true");
+
+  const glowEl = glowCard("#4F8EF7", h("div", { text: "Hi" }));
+  assert.equal(glowEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
+
+  const emptyEl = emptyState("Nothing here");
+  assert.equal(emptyEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
+
+  const wardrobe = buildWardrobe({
+    setView() {},
+    collapse() {},
+    blip() {},
+    toggleSound() {},
+    openSettingsWindow() {},
+    approve() {},
+    deny() {},
+    answerQuestion() {},
+    sendPrompt() {},
+    pickPill() {},
+    previewOutfit() {},
+    chooseOutfit() {},
+    dismissRecap() {},
+    keyboard() {},
+    holdOpen() {},
+  });
+  const outfitCanvases = wardrobe.el.find("CANVAS");
+  assert.ok(outfitCanvases.length > 0);
+  for (const c of outfitCanvases)
+    assert.equal(c.getAttribute("aria-hidden"), "true");
+
+  const uploadView = buildUpload();
+  const frameSvg = uploadView.el.find("SVG")[0];
+  assert.ok(frameSvg);
+  assert.equal(frameSvg.getAttribute("aria-hidden"), "true");
+
+  const proto = Object.getPrototypeOf(h("canvas"));
+  const hadGetContext = "getContext" in proto;
+  if (!hadGetContext) proto.getContext = () => null;
+  try {
+    const uploadCanvas = new UploadCanvas({
+      ask() {},
+      cancel() {},
+      draft() {},
+    });
+    assert.equal(
+      uploadCanvas.el.find("CANVAS")[0].getAttribute("aria-hidden"),
+      "true",
+    );
+  } finally {
+    if (!hadGetContext) delete proto.getContext;
+  }
+
+  assert.equal(icon("mic").getAttribute("aria-hidden"), "true");
+});
+
+test("lumen.html #compass canvas has static role='img' and aria-label", () => {
+  const html = readFileSync(join(WINDOWS, "lumen.html"), "utf8");
+  assert.match(
+    html,
+    /<canvas\s+id="compass"[^>]*role="img"[^>]*aria-label="[^"]+"/,
+  );
+});

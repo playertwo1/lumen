@@ -2,7 +2,7 @@
 // título, 1 a 3 linhas e até 3 botões. Mesmo cartão do lembrete de tarefa (task-island-*), com outra cor.
 // O texto vem de core/falas.ts e entra como textContent (títulos de agenda e nomes são texto de fora).
 
-import { clear, h } from "./dom";
+import { clear, h, scrollableRegion } from "./dom";
 import { washRGBA } from "../core/layout";
 import { Falas } from "../core/bom-dia";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
@@ -20,8 +20,25 @@ export function buildFalaView(actions: ViewActions): ViewHost {
   const titleEl = h("div", { class: "title one-line" });
   const linesEl = h("div", { class: "fala-lines" });
   const actionsEl = h("div", { class: "actions" });
-  const body = h("div", { class: "task-island-body fala-body" }, titleEl, linesEl, actionsEl);
-  const el = h("div", { class: "view" }, h("div", { class: "card task-island-card", style: `--wash:${washRGBA("cyan")}` }, body));
+  const body = scrollableRegion(
+    h(
+      "div",
+      { class: "task-island-body fala-body" },
+      titleEl,
+      linesEl,
+      actionsEl,
+    ),
+    "Aviso do Lumen",
+  );
+  const el = h(
+    "div",
+    { class: "view" },
+    h(
+      "div",
+      { class: "card task-island-card", style: `--wash:${washRGBA("cyan")}` },
+      body,
+    ),
+  );
   let shown = -1;
 
   function run(acao: FalaAcao) {
@@ -50,10 +67,19 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     clear(actionsEl);
     titleEl.textContent = fala?.title ?? "";
     // A checagem com instrução traz o texto do modelo, mais longo: até 3 linhas, quebrando.
-    const cls = fala?.kind === "instrucao" ? "fala-line fala-line-longa" : "fala-line";
-    for (const line of fala?.lines ?? []) linesEl.append(h("div", { class: cls, text: line, title: line }));
+    const cls =
+      fala?.kind === "instrucao" ? "fala-line fala-line-longa" : "fala-line";
+    for (const line of fala?.lines ?? [])
+      linesEl.append(h("div", { class: cls, text: line, title: line }));
     (fala?.actions ?? []).forEach((acao, i) => {
-      actionsEl.append(h("button", { type: "button", class: i === 0 ? "btn primary" : "btn secondary", text: ROTULO_ACAO[acao], onclick: () => run(acao) }));
+      actionsEl.append(
+        h("button", {
+          type: "button",
+          class: i === 0 ? "btn primary" : "btn secondary",
+          text: ROTULO_ACAO[acao],
+          onclick: () => run(acao),
+        }),
+      );
     });
   }
 

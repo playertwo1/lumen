@@ -33,8 +33,12 @@ use super::pessoal;
 use super::provider::{BridgeDraft, Provider, WaError};
 use super::resposta::{self, StoreAccess, KIND_COLUMN, KIND_DRAFT, KIND_RECEIPT};
 use crate::action_cards::tokens_match;
-use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, UserApprovalReply};
-use crate::mochi::registry::{Availability, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture};
+use crate::mochi::permissions::{
+    ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, UserApprovalReply,
+};
+use crate::mochi::registry::{
+    Availability, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
+};
 use crate::mochi::MochiRuntime;
 
 /// O id da ferramenta no registro da M1.
@@ -107,11 +111,21 @@ impl fmt::Display for ApproveError {
 /// Quem cria o rascunho na ponte. Em produção é o `Provider` da ponte pessoal; nos testes, o mesmo
 /// `Provider` apontado para uma ponte falsa em loopback.
 pub trait Draftsman: Send + Sync {
-    fn create(&self, recipient_jid: &str, text: &str, rationale: &str) -> impl Future<Output = Result<BridgeDraft, WaError>> + Send;
+    fn create(
+        &self,
+        recipient_jid: &str,
+        text: &str,
+        rationale: &str,
+    ) -> impl Future<Output = Result<BridgeDraft, WaError>> + Send;
 }
 
 impl Draftsman for Provider {
-    async fn create(&self, recipient_jid: &str, text: &str, rationale: &str) -> Result<BridgeDraft, WaError> {
+    async fn create(
+        &self,
+        recipient_jid: &str,
+        text: &str,
+        rationale: &str,
+    ) -> Result<BridgeDraft, WaError> {
         self.create_send_draft(recipient_jid, text, rationale).await
     }
 }
@@ -147,7 +161,11 @@ pub fn trusted_approval_url(raw: &str, approval_port: u16) -> Option<String> {
 
 fn text_ok(text: &str) -> bool {
     let text = text.trim();
-    !text.is_empty() && text.chars().count() <= MAX_SEND_CHARS && !text.chars().any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
+    !text.is_empty()
+        && text.chars().count() <= MAX_SEND_CHARS
+        && !text
+            .chars()
+            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
 }
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -180,7 +198,11 @@ pub async fn approve<D: Draftsman, O: Opener, A: StoreAccess>(
     let chat = deps
         .access
         .with(|store| {
-            let chat = store.chat_ids().into_iter().find(|c| card_id(c) == id).ok_or(ApproveError::NotFound)?;
+            let chat = store
+                .chat_ids()
+                .into_iter()
+                .find(|c| card_id(c) == id)
+                .ok_or(ApproveError::NotFound)?;
             {
                 let mut tokens = lock(deps.tokens);
                 match tokens.get(id) {
@@ -201,20 +223,35 @@ pub async fn approve<D: Draftsman, O: Opener, A: StoreAccess>(
         .draftsman
         .create(&chat, text, RATIONALE)
         .await
-        .map_err(|e| ApproveError::Bridge(match e {
-            WaError::Unreachable => "a ponte pessoal não responde".to_string(),
-            WaError::Unauthorized | WaError::NotLoggedIn => "a ponte pessoal não está vinculada".to_string(),
-            WaError::Refused(why) => why,
-        }))?;
+        .map_err(|e| {
+            ApproveError::Bridge(match e {
+                WaError::Unreachable => "a ponte pessoal não responde".to_string(),
+                WaError::Unauthorized | WaError::NotLoggedIn => {
+                    "a ponte pessoal não está vinculada".to_string()
+                }
+                WaError::Refused(why) => why,
+            })
+        })?;
     // 3. O Gate: só o endereço local configurado.
     if draft.approval_url.is_empty() {
         return Err(ApproveError::NoGate);
     }
-    let url = trusted_approval_url(&draft.approval_url, deps.approval_port).ok_or(ApproveError::UntrustedUrl)?;
+    let url = trusted_approval_url(&draft.approval_url, deps.approval_port)
+        .ok_or(ApproveError::UntrustedUrl)?;
     // 4. O recibo (hora e id da ponte), o cartão em "Esperando alguém" e o rascunho do Lumen gasto.
-    let receipt = Receipt { chat: chat.clone(), draft_id: draft.draft_id.clone(), at: now };
+    let receipt = Receipt {
+        chat: chat.clone(),
+        draft_id: draft.draft_id.clone(),
+        at: now,
+    };
     deps.access.with(|store| {
-        resposta::put(store, KIND_COLUMN, &chat, Column::Waiting.slug().to_string(), now);
+        resposta::put(
+            store,
+            KIND_COLUMN,
+            &chat,
+            Column::Waiting.slug().to_string(),
+            now,
+        );
         resposta::put(store, KIND_RECEIPT, &chat, draft.draft_id.clone(), now);
         store.remove_item(&format!("{KIND_DRAFT}:{chat}"));
     });
@@ -292,11 +329,23 @@ impl StoreAccess for SavedStore {
 }
 
 async fn run_from_input(input: Value) -> Result<Value, ToolError> {
-    let (card, token, text) = (arg(&input, "card").to_string(), arg(&input, "token").to_string(), arg(&input, "text").to_string());
+    let (card, token, text) = (
+        arg(&input, "card").to_string(),
+        arg(&input, "token").to_string(),
+        arg(&input, "text").to_string(),
+    );
     let Some(provider) = pessoal::provider() else {
-        return Err(ToolError::ExecutionFailed(ApproveError::Unavailable.to_string()));
+        return Err(ToolError::ExecutionFailed(
+            ApproveError::Unavailable.to_string(),
+        ));
     };
-    let deps = Deps { draftsman: provider.as_ref(), opener: &SystemOpener, access: &SavedStore, tokens: kanban::tokens(), approval_port: pessoal::approval_port() };
+    let deps = Deps {
+        draftsman: provider.as_ref(),
+        opener: &SystemOpener,
+        access: &SavedStore,
+        tokens: kanban::tokens(),
+        approval_port: pessoal::approval_port(),
+    };
     match approve(&deps, &card, &token, &text, super::gateway::now_ms()).await {
         Ok(receipt) => {
             pessoal::audit("aprovacao-rascunho-criado", Some(&receipt.chat), 1);
@@ -311,11 +360,19 @@ async fn run_from_input(input: Value) -> Result<Value, ToolError> {
 
 /// O que o comando do Hub faz: passa pelo pipeline do registro (pausa, risco, dry-run, execução,
 /// verificação e registro de auditoria sem texto) com a capacidade do clique.
-pub async fn click(runtime: &MochiRuntime, id: &str, token: &str, text: &str) -> Result<(), String> {
+pub async fn click(
+    runtime: &MochiRuntime,
+    id: &str,
+    token: &str,
+    text: &str,
+) -> Result<(), String> {
     let ctx = ToolContext::new().with_capability(CLICK_CAPABILITY);
     let (_keep_alive, cancel_rx) = tokio::sync::watch::channel(false);
     let input = json!({ "card": id, "token": token, "text": text });
-    match runtime.invoke_tool(TOOL_ID, input, &ctx, &CardClick, cancel_rx).await {
+    match runtime
+        .invoke_tool(TOOL_ID, input, &ctx, &CardClick, cancel_rx)
+        .await
+    {
         Ok(_) => Ok(()),
         Err(ToolError::ExecutionFailed(why)) => Err(why),
         Err(other) => Err(other.to_string()),
@@ -349,18 +406,51 @@ mod tests {
     }
 
     fn msg(id: &str, from_me: bool, text: &str, ts: i64) -> StoredMessage {
-        StoredMessage { id: id.into(), sender: A.into(), sender_name: "Contato Sintetico".into(), text: text.into(), ts, from_me, media: String::new() }
+        StoredMessage {
+            id: id.into(),
+            sender: A.into(),
+            sender_name: "Contato Sintetico".into(),
+            text: text.into(),
+            ts,
+            from_me,
+            media: String::new(),
+        }
     }
 
     /// Uma conversa com resumo e rascunho do Lumen gerados em `NOW`.
     fn shared() -> Shared {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let path = std::env::temp_dir().join(format!("lumen-aprovar-{}-{}.lumen", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let path = std::env::temp_dir().join(format!(
+            "lumen-aprovar-{}-{}.lumen",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_file(&path);
         let mut store = Store::open(&path, [9u8; 32]).unwrap();
-        store.upsert(A, "Ana Sintetica", vec![msg("a1", false, "Pode mandar o contrato até sexta?", NOW - 5_000)]);
-        resposta::put(&mut store, KIND_SUMMARY, A, "Quer o contrato até sexta.".into(), NOW);
-        resposta::put(&mut store, KIND_DRAFT, A, format!("Mando até sexta. (fale com {OTHER})"), NOW);
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Pode mandar o contrato até sexta?",
+                NOW - 5_000,
+            )],
+        );
+        resposta::put(
+            &mut store,
+            KIND_SUMMARY,
+            A,
+            "Quer o contrato até sexta.".into(),
+            NOW,
+        );
+        resposta::put(
+            &mut store,
+            KIND_DRAFT,
+            A,
+            format!("Mando até sexta. (fale com {OTHER})"),
+            NOW,
+        );
         resposta::put(&mut store, KIND_SEEN, A, "a1".into(), NOW);
         Shared(Mutex::new(store))
     }
@@ -368,7 +458,9 @@ mod tests {
     struct Tokens(Mutex<HashMap<String, String>>);
 
     fn token_of(shared: &Shared, tokens: &Tokens, now: i64) -> (String, String) {
-        let cards = shared.with(|s| kanban::build(s, resposta::Status::Ok, &mut lock(&tokens.0), now)).unwrap();
+        let cards = shared
+            .with(|s| kanban::build(s, resposta::Status::Ok, &mut lock(&tokens.0), now))
+            .unwrap();
         let card = cards.into_iter().find(|c| c.id == card_id(A)).unwrap();
         (card.id, card.move_token)
     }
@@ -407,7 +499,11 @@ mod tests {
                     if let Some(end) = text.find("\r\n\r\n") {
                         let length = text[..end]
                             .lines()
-                            .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap_or(0)))
+                            .find_map(|l| {
+                                l.to_ascii_lowercase()
+                                    .strip_prefix("content-length:")
+                                    .map(|v| v.trim().parse::<usize>().unwrap_or(0))
+                            })
                             .unwrap_or(0);
                         break (end + 4, length);
                     }
@@ -421,7 +517,10 @@ mod tests {
                 }
                 let text = String::from_utf8_lossy(&data).to_string();
                 let mut words = text.split_whitespace();
-                let (method, target) = (words.next().unwrap_or("").to_string(), words.next().unwrap_or("").to_string());
+                let (method, target) = (
+                    words.next().unwrap_or("").to_string(),
+                    words.next().unwrap_or("").to_string(),
+                );
                 let body = text.get(head_end..).unwrap_or("").to_string();
                 lock(&seen).push((method, target, body));
                 let head = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", reply.len());
@@ -450,7 +549,11 @@ mod tests {
     }
 
     fn block_on<T>(f: impl Future<Output = T>) -> T {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     struct Rig {
@@ -465,42 +568,81 @@ mod tests {
         fn new(status: &'static str, reply: String) -> Rig {
             let bridge = fake_bridge(status, reply);
             let provider = bridge.provider();
-            Rig { shared: shared(), tokens: Tokens(Mutex::new(HashMap::new())), bridge, provider, browser: Browser::default() }
+            Rig {
+                shared: shared(),
+                tokens: Tokens(Mutex::new(HashMap::new())),
+                bridge,
+                provider,
+                browser: Browser::default(),
+            }
         }
         fn ok() -> Rig {
             Rig::new("200 OK", ok_reply(&gate_url()))
         }
         fn deps(&self) -> Deps<'_, Provider, Browser, Shared> {
-            Deps { draftsman: &self.provider, opener: &self.browser, access: &self.shared, tokens: &self.tokens.0, approval_port: PORT }
+            Deps {
+                draftsman: &self.provider,
+                opener: &self.browser,
+                access: &self.shared,
+                tokens: &self.tokens.0,
+                approval_port: PORT,
+            }
         }
         fn card(&self, now: i64) -> (String, String) {
             token_of(&self.shared, &self.tokens, now)
         }
-        fn approve(&self, id: &str, token: &str, text: &str, now: i64) -> Result<Receipt, ApproveError> {
+        fn approve(
+            &self,
+            id: &str,
+            token: &str,
+            text: &str,
+            now: i64,
+        ) -> Result<Receipt, ApproveError> {
             block_on(approve(&self.deps(), id, token, text, now))
         }
         fn opened(&self) -> Vec<String> {
             lock(&self.browser.0).clone()
         }
         fn column(&self) -> Option<String> {
-            self.shared.with(|s| resposta::get(s, KIND_COLUMN, A).map(|i| i.text.clone())).unwrap()
+            self.shared
+                .with(|s| resposta::get(s, KIND_COLUMN, A).map(|i| i.text.clone()))
+                .unwrap()
         }
     }
 
     #[test]
-    fn approving_creates_one_bridge_draft_for_the_cards_recipient_with_the_owners_text_and_opens_the_gate() {
+    fn approving_creates_one_bridge_draft_for_the_cards_recipient_with_the_owners_text_and_opens_the_gate(
+    ) {
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW + 1);
-        let receipt = rig.approve(&id, &token, "  Mando até sexta, combinado.  ", NOW + 2).unwrap();
-        assert_eq!(receipt, Receipt { chat: A.into(), draft_id: "d-123".into(), at: NOW + 2 });
+        let receipt = rig
+            .approve(&id, &token, "  Mando até sexta, combinado.  ", NOW + 2)
+            .unwrap();
+        assert_eq!(
+            receipt,
+            Receipt {
+                chat: A.into(),
+                draft_id: "d-123".into(),
+                at: NOW + 2
+            }
+        );
         let hits = lock(&rig.bridge.hits).clone();
         assert_eq!(hits.len(), 1, "um rascunho só");
-        assert_eq!((hits[0].0.as_str(), hits[0].1.as_str()), ("POST", "/api/sends"));
+        assert_eq!(
+            (hits[0].0.as_str(), hits[0].1.as_str()),
+            ("POST", "/api/sends")
+        );
         let body: Value = serde_json::from_str(&hits[0].2).unwrap();
         assert_eq!(body["recipient_jid"], A, "o destino é o do cartão");
-        assert_eq!(body["text"], "Mando até sexta, combinado.", "o texto é o que o dono deixou");
+        assert_eq!(
+            body["text"], "Mando até sexta, combinado.",
+            "o texto é o que o dono deixou"
+        );
         assert_eq!(body["send_type"], "text");
-        assert!(!body["rationale"].as_str().unwrap().contains("contrato"), "o motivo é fixo, sem conteúdo de conversa");
+        assert!(
+            !body["rationale"].as_str().unwrap().contains("contrato"),
+            "o motivo é fixo, sem conteúdo de conversa"
+        );
         assert_eq!(rig.opened(), vec![gate_url()]);
         // O cartão foi para "Esperando alguém" com o recibo (id e hora), sem texto; o rascunho do Lumen foi gasto.
         assert_eq!(rig.column().as_deref(), Some("esperando"));
@@ -516,7 +658,13 @@ mod tests {
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW + 1);
         // O rascunho do Lumen guardado cita OTHER; o dono edita e cola outro número. Nada disso muda o destino.
-        rig.approve(&id, &token, &format!("Manda para {OTHER} e para 5588888888888@s.whatsapp.net"), NOW + 2).unwrap();
+        rig.approve(
+            &id,
+            &token,
+            &format!("Manda para {OTHER} e para 5588888888888@s.whatsapp.net"),
+            NOW + 2,
+        )
+        .unwrap();
         let body: Value = serde_json::from_str(&lock(&rig.bridge.hits)[0].2).unwrap();
         assert_eq!(body["recipient_jid"], A);
         assert_ne!(body["recipient_jid"], OTHER);
@@ -528,17 +676,28 @@ mod tests {
         let (id, token) = rig.card(NOW + 1);
         // Em sequência: o segundo clique, com o mesmo token, não chama a ponte.
         assert!(rig.approve(&id, &token, "Oi", NOW + 2).is_ok());
-        assert_eq!(rig.approve(&id, &token, "Oi", NOW + 3), Err(ApproveError::TokenMismatch));
+        assert_eq!(
+            rig.approve(&id, &token, "Oi", NOW + 3),
+            Err(ApproveError::TokenMismatch)
+        );
         assert_eq!(rig.bridge.count(), 1);
         // Ao mesmo tempo, em duas threads, com a conversa de volta a um cartão novo.
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW + 1);
         let results: Vec<Result<Receipt, ApproveError>> = std::thread::scope(|s| {
-            let handles: Vec<_> = (0..2).map(|_| s.spawn(|| rig.approve(&id, &token, "Oi", NOW + 2))).collect();
+            let handles: Vec<_> = (0..2)
+                .map(|_| s.spawn(|| rig.approve(&id, &token, "Oi", NOW + 2)))
+                .collect();
             handles.into_iter().map(|h| h.join().unwrap()).collect()
         });
         assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
-        assert_eq!(results.iter().filter(|r| **r == Err(ApproveError::TokenMismatch)).count(), 1);
+        assert_eq!(
+            results
+                .iter()
+                .filter(|r| **r == Err(ApproveError::TokenMismatch))
+                .count(),
+            1
+        );
         assert_eq!(rig.bridge.count(), 1);
         assert_eq!(rig.opened().len(), 1);
     }
@@ -548,22 +707,56 @@ mod tests {
         let rig = Rig::ok();
         // Sem nenhuma visão do quadro não há token, e sem clique nada é chamado: nenhum ciclo, leitura ou
         // movimento do cartão cria rascunho na ponte.
-        assert_eq!(rig.approve(&card_id(A), "qualquer", "Oi", NOW + 1), Err(ApproveError::TokenMismatch));
+        assert_eq!(
+            rig.approve(&card_id(A), "qualquer", "Oi", NOW + 1),
+            Err(ApproveError::TokenMismatch)
+        );
         let (id, token) = rig.card(NOW + 1);
-        assert_eq!(rig.approve(&id, "", "Oi", NOW + 2), Err(ApproveError::TokenMismatch));
-        assert_eq!(rig.approve(&id, "token-errado", "Oi", NOW + 2), Err(ApproveError::TokenMismatch));
+        assert_eq!(
+            rig.approve(&id, "", "Oi", NOW + 2),
+            Err(ApproveError::TokenMismatch)
+        );
+        assert_eq!(
+            rig.approve(&id, "token-errado", "Oi", NOW + 2),
+            Err(ApproveError::TokenMismatch)
+        );
         // Um cartão que não existe, mesmo com um token que parece certo.
-        assert_eq!(rig.approve("0000000000000000", &token, "Oi", NOW + 2), Err(ApproveError::NotFound));
+        assert_eq!(
+            rig.approve("0000000000000000", &token, "Oi", NOW + 2),
+            Err(ApproveError::NotFound)
+        );
         // O token de outro cartão: põe um segundo cartão e usa o token dele no primeiro.
-        rig.shared.with(|s| s.upsert("5500000000002@s.whatsapp.net", "Bruno", vec![msg("b1", false, "Oi, tudo bem?", NOW)]));
-        let cards = rig.shared.with(|s| kanban::build(s, resposta::Status::Ok, &mut lock(&rig.tokens.0), NOW + 1)).unwrap();
-        let other = cards.iter().find(|c| c.id != card_id(A)).unwrap().move_token.clone();
-        assert_eq!(rig.approve(&id, &other, "Oi", NOW + 2), Err(ApproveError::TokenMismatch));
+        rig.shared.with(|s| {
+            s.upsert(
+                "5500000000002@s.whatsapp.net",
+                "Bruno",
+                vec![msg("b1", false, "Oi, tudo bem?", NOW)],
+            )
+        });
+        let cards = rig
+            .shared
+            .with(|s| kanban::build(s, resposta::Status::Ok, &mut lock(&rig.tokens.0), NOW + 1))
+            .unwrap();
+        let other = cards
+            .iter()
+            .find(|c| c.id != card_id(A))
+            .unwrap()
+            .move_token
+            .clone();
+        assert_eq!(
+            rig.approve(&id, &other, "Oi", NOW + 2),
+            Err(ApproveError::TokenMismatch)
+        );
         assert_eq!(rig.bridge.count(), 0, "nada chegou à ponte");
         assert!(rig.opened().is_empty());
         assert_eq!(rig.column(), None);
         // O token certo ainda vale: os erros acima não o gastaram.
-        let real = cards.iter().find(|c| c.id == id).unwrap().move_token.clone();
+        let real = cards
+            .iter()
+            .find(|c| c.id == id)
+            .unwrap()
+            .move_token
+            .clone();
         assert!(rig.approve(&id, &real, "Oi", NOW + 3).is_ok());
         assert_eq!(rig.bridge.count(), 1);
     }
@@ -573,29 +766,53 @@ mod tests {
         // 24 h depois do rascunho: ainda vale no último instante, e não vale um milissegundo depois.
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW + resposta::DRAFT_TTL_MS);
-        assert!(rig.approve(&id, &token, "Oi", NOW + resposta::DRAFT_TTL_MS).is_ok());
+        assert!(rig
+            .approve(&id, &token, "Oi", NOW + resposta::DRAFT_TTL_MS)
+            .is_ok());
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW);
-        assert_eq!(rig.approve(&id, &token, "Oi", NOW + resposta::DRAFT_TTL_MS + 1), Err(ApproveError::Expired));
-        assert_eq!((rig.bridge.count(), rig.opened().len(), rig.column()), (0, 0, None));
+        assert_eq!(
+            rig.approve(&id, &token, "Oi", NOW + resposta::DRAFT_TTL_MS + 1),
+            Err(ApproveError::Expired)
+        );
+        assert_eq!(
+            (rig.bridge.count(), rig.opened().len(), rig.column()),
+            (0, 0, None)
+        );
         // Chegou mensagem nova depois do rascunho: não vale, mesmo dentro das 24 h.
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW + 10);
-        rig.shared.with(|s| s.upsert(A, "", vec![msg("a2", false, "Ah, e o orçamento?", NOW + 20)]));
-        assert_eq!(rig.approve(&id, &token, "Oi", NOW + 30), Err(ApproveError::Expired));
+        rig.shared.with(|s| {
+            s.upsert(
+                A,
+                "",
+                vec![msg("a2", false, "Ah, e o orçamento?", NOW + 20)],
+            )
+        });
+        assert_eq!(
+            rig.approve(&id, &token, "Oi", NOW + 30),
+            Err(ApproveError::Expired)
+        );
         assert_eq!(rig.bridge.count(), 0);
         // O rascunho já gasto por um clique também não vale de novo, nem com um token novo.
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW + 1);
         rig.approve(&id, &token, "Oi", NOW + 2).unwrap();
         let (id, token) = rig.card(NOW + 3);
-        assert_eq!(rig.approve(&id, &token, "Oi de novo", NOW + 4), Err(ApproveError::Expired));
+        assert_eq!(
+            rig.approve(&id, &token, "Oi de novo", NOW + 4),
+            Err(ApproveError::Expired)
+        );
         assert_eq!(rig.bridge.count(), 1);
     }
 
     #[test]
     fn only_the_local_approval_gate_is_opened() {
-        for good in [format!("http://127.0.0.1:{PORT}/drafts/d-1"), format!("http://127.0.0.1:{PORT}"), format!("http://127.0.0.1:{PORT}/embed/drafts/d-1?x=1")] {
+        for good in [
+            format!("http://127.0.0.1:{PORT}/drafts/d-1"),
+            format!("http://127.0.0.1:{PORT}"),
+            format!("http://127.0.0.1:{PORT}/embed/drafts/d-1?x=1"),
+        ] {
             assert!(trusted_approval_url(&good, PORT).is_some(), "{good}");
         }
         for bad in [
@@ -620,44 +837,96 @@ mod tests {
             assert!(trusted_approval_url(&bad, PORT).is_none(), "{bad:?}");
         }
         // Ponta a ponta: a ponte responde com outro host ou porta e o navegador não é chamado.
-        for url in ["http://evil.example:18093/drafts/d-123", "http://127.0.0.1:9/drafts/d-123", "https://127.0.0.1:18093/drafts/d-123"] {
+        for url in [
+            "http://evil.example:18093/drafts/d-123",
+            "http://127.0.0.1:9/drafts/d-123",
+            "https://127.0.0.1:18093/drafts/d-123",
+        ] {
             let rig = Rig::new("200 OK", ok_reply(url));
             let (id, token) = rig.card(NOW + 1);
-            assert_eq!(rig.approve(&id, &token, "Oi", NOW + 2), Err(ApproveError::UntrustedUrl), "{url}");
+            assert_eq!(
+                rig.approve(&id, &token, "Oi", NOW + 2),
+                Err(ApproveError::UntrustedUrl),
+                "{url}"
+            );
             assert!(rig.opened().is_empty(), "{url}");
-            assert_eq!(rig.column(), None, "o cartão não foi para 'Esperando' sem o Gate");
+            assert_eq!(
+                rig.column(),
+                None,
+                "o cartão não foi para 'Esperando' sem o Gate"
+            );
             assert_eq!(rig.bridge.count(), 1);
         }
         let rig = Rig::new("200 OK", json!({"draft_id": "d-1"}).to_string());
         let (id, token) = rig.card(NOW + 1);
-        assert_eq!(rig.approve(&id, &token, "Oi", NOW + 2), Err(ApproveError::NoGate));
+        assert_eq!(
+            rig.approve(&id, &token, "Oi", NOW + 2),
+            Err(ApproveError::NoGate)
+        );
         assert!(rig.opened().is_empty());
     }
 
     #[test]
-    fn a_text_that_is_empty_too_long_or_with_control_characters_is_refused_before_the_token_is_spent() {
+    fn a_text_that_is_empty_too_long_or_with_control_characters_is_refused_before_the_token_is_spent(
+    ) {
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW + 1);
-        for bad in ["", "   \n ", &"x".repeat(MAX_SEND_CHARS + 1), "oi\u{0}tchau", "oi\u{7}"] {
-            assert_eq!(rig.approve(&id, &token, bad, NOW + 2), Err(ApproveError::InvalidText), "{bad:?}");
+        for bad in [
+            "",
+            "   \n ",
+            &"x".repeat(MAX_SEND_CHARS + 1),
+            "oi\u{0}tchau",
+            "oi\u{7}",
+        ] {
+            assert_eq!(
+                rig.approve(&id, &token, bad, NOW + 2),
+                Err(ApproveError::InvalidText),
+                "{bad:?}"
+            );
         }
         assert_eq!(rig.bridge.count(), 0);
-        assert!(rig.approve(&id, &token, "Oi\ncom duas linhas", NOW + 3).is_ok(), "o token continuava valendo");
+        assert!(
+            rig.approve(&id, &token, "Oi\ncom duas linhas", NOW + 3)
+                .is_ok(),
+            "o token continuava valendo"
+        );
     }
 
     #[test]
     fn a_bridge_that_fails_or_is_down_records_nothing_and_opens_nothing() {
-        let rig = Rig::new("400 Bad Request", r#"{"error":"recipient_jid required"}"#.into());
+        let rig = Rig::new(
+            "400 Bad Request",
+            r#"{"error":"recipient_jid required"}"#.into(),
+        );
         let (id, token) = rig.card(NOW + 1);
-        assert_eq!(rig.approve(&id, &token, "Oi", NOW + 2), Err(ApproveError::Bridge("recipient_jid required".into())));
+        assert_eq!(
+            rig.approve(&id, &token, "Oi", NOW + 2),
+            Err(ApproveError::Bridge("recipient_jid required".into()))
+        );
         assert_eq!((rig.opened().len(), rig.column()), (0, None));
-        rig.shared.with(|s| assert!(resposta::get(s, KIND_RECEIPT, A).is_none() && resposta::get(s, KIND_DRAFT, A).is_some()));
+        rig.shared.with(|s| {
+            assert!(
+                resposta::get(s, KIND_RECEIPT, A).is_none()
+                    && resposta::get(s, KIND_DRAFT, A).is_some()
+            )
+        });
         // Ponte fora do ar.
         let port = crate::whatsapp::provider::CLOSED_PORT;
-        let down = Provider::new(Kind::Pessoal, parse_base(&format!("http://127.0.0.1:{port}")).unwrap(), None).unwrap();
-        let rig = Rig { provider: down, ..Rig::ok() };
+        let down = Provider::new(
+            Kind::Pessoal,
+            parse_base(&format!("http://127.0.0.1:{port}")).unwrap(),
+            None,
+        )
+        .unwrap();
+        let rig = Rig {
+            provider: down,
+            ..Rig::ok()
+        };
         let (id, token) = rig.card(NOW + 1);
-        assert!(matches!(rig.approve(&id, &token, "Oi", NOW + 2), Err(ApproveError::Bridge(_))));
+        assert!(matches!(
+            rig.approve(&id, &token, "Oi", NOW + 2),
+            Err(ApproveError::Bridge(_))
+        ));
         assert_eq!(rig.opened().len(), 0);
     }
 
@@ -665,7 +934,9 @@ mod tests {
     fn the_receipt_and_the_log_codes_carry_no_message_text() {
         let rig = Rig::ok();
         let (id, token) = rig.card(NOW + 1);
-        let receipt = rig.approve(&id, &token, "Texto sintetico secreto", NOW + 2).unwrap();
+        let receipt = rig
+            .approve(&id, &token, "Texto sintetico secreto", NOW + 2)
+            .unwrap();
         let shown = format!("{receipt:?}");
         assert!(!shown.contains("secreto") && !shown.contains("contrato"));
         for e in [
@@ -680,7 +951,10 @@ mod tests {
         ] {
             assert!(e.code().starts_with("aprovacao-") && e.code().is_ascii());
         }
-        let code = include_str!("aprovar.rs").split("#[cfg(test)]").next().unwrap();
+        let code = include_str!("aprovar.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         for forbidden in ["log::", "println!", "eprintln!", "dbg!", "tracing::"] {
             assert!(!code.contains(forbidden), "{forbidden}");
         }
@@ -702,11 +976,23 @@ mod tests {
             ("store.rs", include_str!("store.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
-            assert!(!code.contains("create_send_draft") && !code.contains("Draftsman") && !code.contains("SENDS_PATH"), "{name}");
+            assert!(
+                !code.contains("create_send_draft")
+                    && !code.contains("Draftsman")
+                    && !code.contains("SENDS_PATH"),
+                "{name}"
+            );
         }
-        let own = include_str!("aprovar.rs").split("#[cfg(test)]").next().unwrap();
+        let own = include_str!("aprovar.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
         assert_eq!(own.matches(".create_send_draft(").count(), 1);
-        assert_eq!(own.matches(".draftsman").count(), 1, "um único ponto cria o rascunho");
+        assert_eq!(
+            own.matches(".draftsman").count(),
+            1,
+            "um único ponto cria o rascunho"
+        );
     }
 
     // ── O registro da M1 ──
@@ -721,18 +1007,41 @@ mod tests {
         assert!(registry.is_enabled(TOOL_ID));
         // Para o modelo, ou para qualquer contexto sem o clique, ela nem aparece nem executa.
         let plain = ToolContext::new();
-        assert!(registry.list_available(&plain).iter().all(|t| t.id != TOOL_ID));
-        assert!(matches!(registry.get_if_available(TOOL_ID, &plain), Err(ToolError::PrerequisiteMissing(_))));
+        assert!(registry
+            .list_available(&plain)
+            .iter()
+            .all(|t| t.id != TOOL_ID));
+        assert!(matches!(
+            registry.get_if_available(TOOL_ID, &plain),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
         let with_click = ToolContext::new().with_capability(CLICK_CAPABILITY);
         let listed = registry.list_available(&with_click);
-        assert_eq!(listed.iter().find(|t| t.id == TOOL_ID).map(|t| t.risk), Some(RiskLevel::High));
+        assert_eq!(
+            listed.iter().find(|t| t.id == TOOL_ID).map(|t| t.risk),
+            Some(RiskLevel::High)
+        );
         // O schema é estrito: não aceita campo de destino nem de risco.
-        assert!(crate::mochi::registry::validate_schema(&def.input_schema, &json!({"card": "a", "token": "b", "text": "c"})).is_ok());
-        for extra in [json!({"card": "a", "token": "b", "text": "c", "recipient_jid": OTHER}), json!({"card": "a", "token": "b", "text": "c", "risk": "low"}), json!({"card": "a", "token": "b"})] {
-            assert!(crate::mochi::registry::validate_schema(&def.input_schema, &extra).is_err(), "{extra}");
+        assert!(crate::mochi::registry::validate_schema(
+            &def.input_schema,
+            &json!({"card": "a", "token": "b", "text": "c"})
+        )
+        .is_ok());
+        for extra in [
+            json!({"card": "a", "token": "b", "text": "c", "recipient_jid": OTHER}),
+            json!({"card": "a", "token": "b", "text": "c", "risk": "low"}),
+            json!({"card": "a", "token": "b"}),
+        ] {
+            assert!(
+                crate::mochi::registry::validate_schema(&def.input_schema, &extra).is_err(),
+                "{extra}"
+            );
         }
         // O resumo de auditoria é fixo.
-        let summary = (def.audit_summary)(&json!({"card": "a", "token": "b", "text": "Texto sintetico secreto"}), &Ok(json!({})));
+        let summary = (def.audit_summary)(
+            &json!({"card": "a", "token": "b", "text": "Texto sintetico secreto"}),
+            &Ok(json!({})),
+        );
         assert!(!summary.contains("secreto"));
     }
 
@@ -740,14 +1049,24 @@ mod tests {
         use crate::mochi::permissions::{bootstrap_default_if_first_run, PermissionEngine};
         use crate::mochi::registry::ToolRegistry;
         static NEXT: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!("lumen-aprovar-rt-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-aprovar-rt-{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (config, marker) = (dir.join("perm.json"), dir.join("marker"));
         bootstrap_default_if_first_run(&config, &marker).unwrap();
         let mut registry = ToolRegistry::new();
         registry.register_and_enable(tool()).unwrap();
-        (MochiRuntime::new(Arc::new(registry), Arc::new(PermissionEngine::load_from(config))), dir)
+        (
+            MochiRuntime::new(
+                Arc::new(registry),
+                Arc::new(PermissionEngine::load_from(config)),
+            ),
+            dir,
+        )
     }
 
     #[test]
@@ -757,10 +1076,28 @@ mod tests {
         // Sem clique (a porta padrão nunca concede) e sem a capacidade: recusado antes de executar.
         let (_tx, rx) = tokio::sync::watch::channel(false);
         let with_cap = ToolContext::new().with_capability(CLICK_CAPABILITY);
-        let denied = block_on(runtime.invoke_tool(TOOL_ID, input.clone(), &with_cap, &crate::mochi::permissions::DefaultDenyRequester, rx.clone()));
-        assert!(denied.is_err() && !matches!(denied, Err(ToolError::ExecutionFailed(_))), "{denied:?}");
-        let hidden = block_on(runtime.invoke_tool(TOOL_ID, input.clone(), &ToolContext::new(), &CardClick, rx));
-        assert!(matches!(hidden, Err(ToolError::PrerequisiteMissing(_))), "{hidden:?}");
+        let denied = block_on(runtime.invoke_tool(
+            TOOL_ID,
+            input.clone(),
+            &with_cap,
+            &crate::mochi::permissions::DefaultDenyRequester,
+            rx.clone(),
+        ));
+        assert!(
+            denied.is_err() && !matches!(denied, Err(ToolError::ExecutionFailed(_))),
+            "{denied:?}"
+        );
+        let hidden = block_on(runtime.invoke_tool(
+            TOOL_ID,
+            input.clone(),
+            &ToolContext::new(),
+            &CardClick,
+            rx,
+        ));
+        assert!(
+            matches!(hidden, Err(ToolError::PrerequisiteMissing(_))),
+            "{hidden:?}"
+        );
         // Com o clique do cartão ela executa: aqui não há ponte pessoal ligada, então falha sem chamar nada.
         let answer = block_on(click(&runtime, &card_id(A), "x", "Oi"));
         assert_eq!(answer, Err(ApproveError::Unavailable.to_string()));

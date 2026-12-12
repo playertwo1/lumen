@@ -1,7 +1,11 @@
 // Mini Mochis (pills + compact grid) — port of MiniBotCanvasView.
 // Each canvas owns a BotEngine; the island's frame loop ticks every live one.
 
-import { BotEngine, hexToRGB, keepsCharacterPalette } from "../lumen/compass-engine";
+import {
+  BotEngine,
+  hexToRGB,
+  keepsCharacterPalette,
+} from "../lumen/compass-engine";
 import type { AgentTask } from "../core/state";
 
 interface MiniBot {
@@ -17,7 +21,10 @@ const live = new Map<HTMLCanvasElement, MiniBot>();
 
 function setMiniAgent(engine: BotEngine, task: AgentTask) {
   const character = engine.setAgent(task.id);
-  engine.bodyColor = character === "generic" || keepsCharacterPalette(character) ? null : hexToRGB(task.color);
+  engine.bodyColor =
+    character === "generic" || keepsCharacterPalette(character)
+      ? null
+      : hexToRGB(task.color);
 }
 
 /**
@@ -29,7 +36,11 @@ function setMiniAgent(engine: BotEngine, task: AgentTask) {
  * `.frame(width: 22)`. Sizing the canvas itself to `bodySize` would shrink the
  * whole drawing to 60 %, which is what used to happen.
  */
-export function createMiniBot(task: AgentTask, bodySize: number, dancing?: () => boolean): HTMLElement {
+export function createMiniBot(
+  task: AgentTask,
+  bodySize: number,
+  dancing?: () => boolean,
+): HTMLElement {
   const slot = document.createElement("span");
   slot.className = "mini";
   slot.style.width = `${bodySize}px`;
@@ -55,12 +66,14 @@ export function createMiniBot(task: AgentTask, bodySize: number, dancing?: () =>
     engine.eyeOverrideUntil = Number.POSITIVE_INFINITY;
   }
 
-  live.set(canvas, { canvas, engine, cssSize: engineSize, taskId: task.id, dancing });
+  live.set(canvas, {
+    canvas,
+    engine,
+    cssSize: engineSize,
+    taskId: task.id,
+    dancing,
+  });
   return slot;
-}
-
-export function releaseMiniBot(canvas: HTMLCanvasElement) {
-  live.delete(canvas);
 }
 
 /** Drops every canvas no longer in the document (views are rebuilt wholesale). */
@@ -100,5 +113,3 @@ export function tickMiniBots(dt: number) {
     ctx.restore();
   }
 }
-
-export const miniBotCount = () => live.size;

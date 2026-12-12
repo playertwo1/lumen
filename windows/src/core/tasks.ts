@@ -3,8 +3,17 @@
 
 export type TodoPriority = "low" | "normal" | "high" | "urgent";
 export type TodoRepeatFrequency = "daily" | "weekly" | "monthly";
-export type TodoDateShortcut = "today" | "tomorrow" | "inThreeDays" | "nextMonday";
-export type TodoBucket = "overdue" | "today" | "upcoming" | "unscheduled" | "done";
+export type TodoDateShortcut =
+  | "today"
+  | "tomorrow"
+  | "inThreeDays"
+  | "nextMonday";
+export type TodoBucket =
+  | "overdue"
+  | "today"
+  | "upcoming"
+  | "unscheduled"
+  | "done";
 export type TodoProposalState = "unspecified" | "explicit" | "ambiguous";
 
 export interface TodoSubtask {
@@ -195,15 +204,23 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_RE = /^\d{2}:\d{2}$/;
 const TODO_FENCE_RE = /```lumen-todo\s*\r?\n([\s\S]*?)```/;
 
-export function isValidIsoDate(value: string | null | undefined): value is string {
+export function isValidIsoDate(
+  value: string | null | undefined,
+): value is string {
   if (!value || !DATE_RE.test(value)) return false;
   const [y, m, d] = value.split("-").map(Number);
   if (m < 1 || m > 12 || d < 1 || d > 31) return false;
   const check = new Date(Date.UTC(y, m - 1, d));
-  return check.getUTCFullYear() === y && check.getUTCMonth() === m - 1 && check.getUTCDate() === d;
+  return (
+    check.getUTCFullYear() === y &&
+    check.getUTCMonth() === m - 1 &&
+    check.getUTCDate() === d
+  );
 }
 
-export function isValidClockTime(value: string | null | undefined): value is string {
+export function isValidClockTime(
+  value: string | null | undefined,
+): value is string {
   if (!value || !TIME_RE.test(value)) return false;
   const [hh, mm] = value.split(":").map(Number);
   return hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59;
@@ -220,7 +237,10 @@ export function todayIsoLocal(now = new Date()): string {
   return formatLocalDate(now);
 }
 
-export function dateForShortcut(shortcut: TodoDateShortcut, now = new Date()): string {
+export function dateForShortcut(
+  shortcut: TodoDateShortcut,
+  now = new Date(),
+): string {
   const base = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   switch (shortcut) {
     case "today":
@@ -251,10 +271,20 @@ export function timeChipLabel(totalMinutes: number): string {
   const clamped = Math.max(0, Math.min(1439, Math.floor(totalMinutes)));
   const hh = Math.floor(clamped / 60);
   const mm = clamped % 60;
-  return mm === 0 ? `${hh}h` : `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
+  return mm === 0
+    ? `${hh}h`
+    : `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`;
 }
 
-const WEEKDAY_SHORT_PT = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"] as const;
+const WEEKDAY_SHORT_PT = [
+  "Dom",
+  "Seg",
+  "Ter",
+  "Qua",
+  "Qui",
+  "Sex",
+  "Sáb",
+] as const;
 const MONTH_NAMES_PT = [
   "Janeiro",
   "Fevereiro",
@@ -282,13 +312,20 @@ export interface CalendarCell {
 }
 
 /** Grade semanal (Dom..Sáb) de 42 dias para renderizar um mês de calendário sem digitação. */
-export function buildMonthGrid(year: number, monthIndex0: number): CalendarCell[] {
+export function buildMonthGrid(
+  year: number,
+  monthIndex0: number,
+): CalendarCell[] {
   const firstDay = new Date(year, monthIndex0, 1);
   const startOffset = firstDay.getDay(); // 0=Dom..6=Sab
   const start = new Date(year, monthIndex0, 1 - startOffset);
   const cells: CalendarCell[] = [];
   for (let i = 0; i < 42; i++) {
-    const cur = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    const cur = new Date(
+      start.getFullYear(),
+      start.getMonth(),
+      start.getDate() + i,
+    );
     cells.push({
       iso: formatLocalDate(cur),
       day: cur.getDate(),
@@ -298,7 +335,10 @@ export function buildMonthGrid(year: number, monthIndex0: number): CalendarCell[
   return cells;
 }
 
-export function formatCalendarButtonLabel(isoDate: string | null, now = new Date()): string {
+export function formatCalendarButtonLabel(
+  isoDate: string | null,
+  now = new Date(),
+): string {
   if (!isValidIsoDate(isoDate)) return "Abrir calendário";
   const today = todayIsoLocal(now);
   const tomorrow = dateForShortcut("tomorrow", now);
@@ -347,7 +387,10 @@ function comparePending(a: TodoItem, b: TodoItem): number {
   return a.created_at < b.created_at ? -1 : a.created_at > b.created_at ? 1 : 0;
 }
 
-export function groupTasks(items: TodoItem[], todayIso = todayIsoLocal()): GroupedTasks {
+export function groupTasks(
+  items: TodoItem[],
+  todayIso = todayIsoLocal(),
+): GroupedTasks {
   const groups: GroupedTasks = {
     overdue: [],
     today: [],
@@ -407,11 +450,16 @@ export function formatDueLabel(
     dateLabel = `${d}/${m}/${y}`;
   }
   if (!isValidClockTime(item.due_time)) return dateLabel;
-  const alert = item.alert_minutes > 0 ? ` · aviso ${item.alert_minutes}m` : " · no horário";
+  const alert =
+    item.alert_minutes > 0
+      ? ` · aviso ${item.alert_minutes}m`
+      : " · no horário";
   return `${dateLabel} · ${item.due_time}${alert}`;
 }
 
-export function recurrenceLabel(rec: TodoRecurrence | null | undefined): string {
+export function recurrenceLabel(
+  rec: TodoRecurrence | null | undefined,
+): string {
   if (!rec) return "";
   switch (rec.frequency) {
     case "daily":
@@ -423,7 +471,10 @@ export function recurrenceLabel(rec: TodoRecurrence | null | undefined): string 
   }
 }
 
-export function buildRecurrence(freq: string, dueDate: string | null): TodoRecurrence | null {
+export function buildRecurrence(
+  freq: string,
+  dueDate: string | null,
+): TodoRecurrence | null {
   if (freq !== "daily" && freq !== "weekly" && freq !== "monthly") return null;
   if (freq === "daily") return { frequency: "daily" };
   const ref = dueDate ? new Date(`${dueDate}T12:00:00`) : new Date();
@@ -435,8 +486,12 @@ export function buildRecurrence(freq: string, dueDate: string | null): TodoRecur
   return { frequency: "monthly", day_of_month: ref.getDate() };
 }
 
-export function isAmbiguousProposal(proposal: Pick<TodoProposal, "date_state" | "time_state">): boolean {
-  return proposal.date_state === "ambiguous" || proposal.time_state === "ambiguous";
+export function isAmbiguousProposal(
+  proposal: Pick<TodoProposal, "date_state" | "time_state">,
+): boolean {
+  return (
+    proposal.date_state === "ambiguous" || proposal.time_state === "ambiguous"
+  );
 }
 
 function asProposalState(value: unknown): TodoProposalState {
@@ -445,39 +500,62 @@ function asProposalState(value: unknown): TodoProposalState {
 }
 
 function asPriority(value: unknown): TodoPriority {
-  if (value === "low" || value === "normal" || value === "high" || value === "urgent") return value;
+  if (
+    value === "low" ||
+    value === "normal" ||
+    value === "high" ||
+    value === "urgent"
+  )
+    return value;
   return "normal";
 }
 
 /** Um item de proposta normalizado; `null` sem título. Datas só ficam se forem `explicit` e válidas. */
-function parseProposalObject(raw: Record<string, unknown>, fallbackId: string): TodoProposal | null {
-  const title = typeof raw.title === "string"
-    ? raw.title.trim()
-    : typeof raw.text === "string"
-      ? raw.text.trim()
-      : "";
+function parseProposalObject(
+  raw: Record<string, unknown>,
+  fallbackId: string,
+): TodoProposal | null {
+  const title =
+    typeof raw.title === "string"
+      ? raw.title.trim()
+      : typeof raw.text === "string"
+        ? raw.text.trim()
+        : "";
   if (!title) return null;
   let date_state = asProposalState(raw.date_state);
-  let due_date = typeof raw.due_date === "string" && isValidIsoDate(raw.due_date) ? raw.due_date : null;
+  let due_date =
+    typeof raw.due_date === "string" && isValidIsoDate(raw.due_date)
+      ? raw.due_date
+      : null;
   if (date_state !== "explicit" || !due_date) {
     due_date = null;
     if (date_state === "explicit") date_state = "unspecified";
   }
   let time_state = asProposalState(raw.time_state);
-  let due_time = typeof raw.due_time === "string" && isValidClockTime(raw.due_time) ? raw.due_time : null;
+  let due_time =
+    typeof raw.due_time === "string" && isValidClockTime(raw.due_time)
+      ? raw.due_time
+      : null;
   if (time_state !== "explicit" || !due_time) {
     due_time = null;
     if (time_state === "explicit") time_state = "unspecified";
   }
   return {
-    id: typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : fallbackId,
+    id:
+      typeof raw.id === "string" && raw.id.trim() ? raw.id.trim() : fallbackId,
     title,
     date_state,
     due_date,
-    date_phrase: date_state === "ambiguous" && typeof raw.date_phrase === "string" ? raw.date_phrase : null,
+    date_phrase:
+      date_state === "ambiguous" && typeof raw.date_phrase === "string"
+        ? raw.date_phrase
+        : null,
     time_state,
     due_time,
-    time_phrase: time_state === "ambiguous" && typeof raw.time_phrase === "string" ? raw.time_phrase : null,
+    time_phrase:
+      time_state === "ambiguous" && typeof raw.time_phrase === "string"
+        ? raw.time_phrase
+        : null,
     priority: asPriority(raw.priority),
   };
 }
@@ -496,24 +574,49 @@ export function splitTodoProposal(markdown: string): {
   proposals: TodoProposal[];
   isAmbiguous: boolean;
 } {
-  const none = { text: markdown, proposal: null, proposals: [], isAmbiguous: false };
+  const none = {
+    text: markdown,
+    proposal: null,
+    proposals: [],
+    isAmbiguous: false,
+  };
   const match = markdown.match(TODO_FENCE_RE);
   if (!match) return none;
-  const stripped = markdown.replace(match[0], "").replace(/\n{3,}/g, "\n\n").trim();
+  const stripped = markdown
+    .replace(match[0], "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   try {
     const raw = JSON.parse(match[1].trim()) as Record<string, unknown>;
     if (Array.isArray(raw.itens)) {
       const stamp = Date.now();
       const proposals = raw.itens
         .slice(0, MAX_CHAT_PROPOSALS)
-        .map((item, i) => (item && typeof item === "object" ? parseProposalObject(item as Record<string, unknown>, `chat-${stamp}-${i}`) : null))
+        .map((item, i) =>
+          item && typeof item === "object"
+            ? parseProposalObject(
+                item as Record<string, unknown>,
+                `chat-${stamp}-${i}`,
+              )
+            : null,
+        )
         .filter((p): p is TodoProposal => p !== null);
       if (proposals.length === 0) return none;
-      return { text: stripped, proposal: null, proposals, isAmbiguous: proposals.some(isAmbiguousProposal) };
+      return {
+        text: stripped,
+        proposal: null,
+        proposals,
+        isAmbiguous: proposals.some(isAmbiguousProposal),
+      };
     }
     const proposal = parseProposalObject(raw, `chat-${Date.now()}`);
     if (!proposal) return none;
-    return { text: stripped, proposal, proposals: [], isAmbiguous: isAmbiguousProposal(proposal) };
+    return {
+      text: stripped,
+      proposal,
+      proposals: [],
+      isAmbiguous: isAmbiguousProposal(proposal),
+    };
   } catch {
     return none;
   }
@@ -528,22 +631,53 @@ export interface ReceiptLine {
 const RECEIPT_FENCE_RE = /```lumen-recibo\s*\r?\n([\s\S]*?)```/g;
 
 /** Separa da resposta os blocos ```lumen-recibo``` (o Rust tira os do modelo antes de pôr o dele). */
-export function splitReceipt(markdown: string): { text: string; lines: ReceiptLine[] } {
+export function splitReceipt(markdown: string): {
+  text: string;
+  lines: ReceiptLine[];
+} {
   const lines: ReceiptLine[] = [];
-  const text = markdown.replace(RECEIPT_FENCE_RE, (_all, body: string) => {
-    try {
-      const raw = JSON.parse(body.trim()) as { linhas?: unknown };
-      if (Array.isArray(raw.linhas)) {
-        for (const l of raw.linhas) {
-          if (l && typeof l === "object" && typeof (l as ReceiptLine).texto === "string") {
-            lines.push({ ok: (l as ReceiptLine).ok === true, texto: (l as ReceiptLine).texto });
+  const text = markdown
+    .replace(RECEIPT_FENCE_RE, (_all, body: string) => {
+      try {
+        const raw = JSON.parse(body.trim()) as { linhas?: unknown };
+        if (Array.isArray(raw.linhas)) {
+          for (const l of raw.linhas) {
+            if (
+              l &&
+              typeof l === "object" &&
+              typeof (l as ReceiptLine).texto === "string"
+            ) {
+              lines.push({
+                ok: (l as ReceiptLine).ok === true,
+                texto: (l as ReceiptLine).texto,
+              });
+            }
           }
         }
+      } catch {
+        // Bloco ilegível: não vira linha, e sai do texto do mesmo jeito.
       }
-    } catch {
-      // Bloco ilegível: não vira linha, e sai do texto do mesmo jeito.
-    }
-    return "";
-  }).replace(/```lumen-recibo[\s\S]*$/, "").replace(/\n{3,}/g, "\n\n").trim();
+      return "";
+    })
+    .replace(/```lumen-recibo[\s\S]*$/, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
   return { text, lines };
+}
+
+let activeTaskReminder: TaskReminderPayload | null = null;
+const taskReminderListeners = new Set<() => void>();
+
+export function setActiveTaskReminder(payload: TaskReminderPayload) {
+  activeTaskReminder = payload;
+  taskReminderListeners.forEach((fn) => fn());
+}
+
+export function getActiveTaskReminder(): TaskReminderPayload | null {
+  return activeTaskReminder;
+}
+
+export function onActiveTaskReminder(fn: () => void): () => void {
+  taskReminderListeners.add(fn);
+  return () => taskReminderListeners.delete(fn);
 }

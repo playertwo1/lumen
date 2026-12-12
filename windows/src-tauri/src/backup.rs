@@ -40,15 +40,27 @@ pub const INCLUDED: &[(&str, &str)] = &[
 /// e a restauração mantém o valor de agora (os ajustes do celular são todos `phone*`).
 fn is_machine_key(key: &str) -> bool {
     key.starts_with("phone")
-        || matches!(key, "hooksInstalled" | "planRelayInstalled" | "autostart" | "agyApprovalsEnabled" | "actionCardsPilot")
+        || matches!(
+            key,
+            "hooksInstalled"
+                | "planRelayInstalled"
+                | "autostart"
+                | "agyApprovalsEnabled"
+                | "actionCardsPilot"
+        )
 }
 
 /// Endereços que o dono escreveu e que podem trazer usuário e senha (`https://usuario:senha@host`).
 const URL_KEYS: &[&str] = &["ollamaUrl", "lmstudioUrl", "customUrl"];
 
 fn has_userinfo(url: &str) -> bool {
-    let Some((_, rest)) = url.split_once("://") else { return url.contains('@') };
-    rest.split(['/', '?', '#']).next().unwrap_or("").contains('@')
+    let Some((_, rest)) = url.split_once("://") else {
+        return url.contains('@');
+    };
+    rest.split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .contains('@')
 }
 
 pub fn label_of(name: &str) -> Option<&'static str> {
@@ -62,7 +74,9 @@ pub fn is_allowed(name: &str) -> bool {
 
 /// O settings.json como vai para o backup: sem o que é deste computador e sem endereços com senha.
 pub fn portable_settings(value: &Value) -> Value {
-    let Value::Object(map) = value else { return Value::Object(Map::new()) };
+    let Value::Object(map) = value else {
+        return Value::Object(Map::new());
+    };
     let mut out = Map::new();
     for (key, v) in map {
         if is_machine_key(key) {
@@ -79,7 +93,9 @@ pub fn portable_settings(value: &Value) -> Value {
 /// O settings.json que a restauração grava: o do backup (de novo sem o que não pode entrar) e, por cima,
 /// as chaves deste computador como estão agora.
 pub fn merged_settings(current: Option<&Value>, incoming: &Value) -> Value {
-    let Value::Object(mut out) = portable_settings(incoming) else { return Value::Object(Map::new()) };
+    let Value::Object(mut out) = portable_settings(incoming) else {
+        return Value::Object(Map::new());
+    };
     if let Some(Value::Object(now)) = current {
         for (key, v) in now {
             if is_machine_key(key) {
@@ -96,7 +112,11 @@ fn exported(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
     if !value.is_object() {
         return None;
     }
-    let value = if name == "settings.json" { portable_settings(&value) } else { value };
+    let value = if name == "settings.json" {
+        portable_settings(&value)
+    } else {
+        value
+    };
     serde_json::to_vec_pretty(&value).ok()
 }
 
@@ -115,11 +135,18 @@ pub struct Manifest {
 }
 
 pub fn build_manifest(version: &str, created_at: &str, files: &[String]) -> Manifest {
-    Manifest { format: FORMAT, app: APP_NAME.into(), version: version.into(), created_at: created_at.into(), files: files.to_vec() }
+    Manifest {
+        format: FORMAT,
+        app: APP_NAME.into(),
+        version: version.into(),
+        created_at: created_at.into(),
+        files: files.to_vec(),
+    }
 }
 
 pub fn parse_manifest(bytes: &[u8]) -> Result<Manifest, String> {
-    let manifest: Manifest = serde_json::from_slice(bytes).map_err(|_| "Este arquivo não é um backup do Lumen.".to_string())?;
+    let manifest: Manifest = serde_json::from_slice(bytes)
+        .map_err(|_| "Este arquivo não é um backup do Lumen.".to_string())?;
     if manifest.app != APP_NAME {
         return Err("Este arquivo não é um backup do Lumen.".into());
     }
@@ -160,7 +187,9 @@ pub struct Item {
 
 /// Quantas chaves de primeiro nível diferem entre dois JSON (objetos).
 fn changed_keys(current: &Value, incoming: &Value) -> usize {
-    let (Value::Object(a), Value::Object(b)) = (current, incoming) else { return usize::from(current != incoming) };
+    let (Value::Object(a), Value::Object(b)) = (current, incoming) else {
+        return usize::from(current != incoming);
+    };
     let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
     keys.sort();
     keys.dedup();
@@ -177,7 +206,12 @@ pub fn plan_item(name: &str, current: Option<&Value>, final_value: &Value) -> Op
             n => (State::Changes, n),
         },
     };
-    Some(Item { name: name.into(), label: label.into(), state, changed })
+    Some(Item {
+        name: name.into(),
+        label: label.into(),
+        state,
+        changed,
+    })
 }
 
 // ── Zip ───────────────────────────────────────────────────────────────────────
@@ -193,21 +227,31 @@ pub fn collect(config_dir: &Path) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-pub fn write_zip(dest: &Path, files: &[(String, Vec<u8>)], version: &str, created_at: &str) -> Result<(), String> {
+pub fn write_zip(
+    dest: &Path,
+    files: &[(String, Vec<u8>)],
+    version: &str,
+    created_at: &str,
+) -> Result<(), String> {
     let names: Vec<String> = files.iter().map(|(n, _)| n.clone()).collect();
-    let manifest = serde_json::to_vec_pretty(&build_manifest(version, created_at, &names)).map_err(|e| e.to_string())?;
-    let file = std::fs::File::create(dest).map_err(|_| "Não consegui criar o arquivo do backup.".to_string())?;
+    let manifest = serde_json::to_vec_pretty(&build_manifest(version, created_at, &names))
+        .map_err(|e| e.to_string())?;
+    let file = std::fs::File::create(dest)
+        .map_err(|_| "Não consegui criar o arquivo do backup.".to_string())?;
     let mut zip = zip::ZipWriter::new(file);
-    let options = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+    let options = zip::write::SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated);
     let mut put = |name: &str, bytes: &[u8]| -> Result<(), String> {
         zip.start_file(name, options).map_err(|e| e.to_string())?;
-        zip.write_all(bytes).map_err(|_| "Não consegui gravar o backup.".to_string())
+        zip.write_all(bytes)
+            .map_err(|_| "Não consegui gravar o backup.".to_string())
     };
     put(MANIFEST_NAME, &manifest)?;
     for (name, bytes) in files {
         put(name, bytes)?;
     }
-    zip.finish().map_err(|_| "Não consegui terminar o backup.".to_string())?;
+    zip.finish()
+        .map_err(|_| "Não consegui terminar o backup.".to_string())?;
     Ok(())
 }
 
@@ -221,15 +265,19 @@ pub struct Incoming {
 /// Lê e confere o zip: manifest válido, só arquivos da lista, tamanhos pequenos, JSON de objeto. Nada vai
 /// para o disco aqui.
 pub fn read_zip(path: &Path) -> Result<Incoming, String> {
-    let file = std::fs::File::open(path).map_err(|_| "Não consegui abrir o arquivo.".to_string())?;
-    let mut archive = zip::ZipArchive::new(file).map_err(|_| "Este arquivo não é um backup do Lumen.".to_string())?;
+    let file =
+        std::fs::File::open(path).map_err(|_| "Não consegui abrir o arquivo.".to_string())?;
+    let mut archive = zip::ZipArchive::new(file)
+        .map_err(|_| "Este arquivo não é um backup do Lumen.".to_string())?;
     if archive.len() > MAX_ENTRIES {
         return Err("Este arquivo não é um backup do Lumen.".into());
     }
     let mut manifest = None;
     let mut files = Vec::new();
     for i in 0..archive.len() {
-        let entry = archive.by_index(i).map_err(|_| "O backup está danificado.".to_string())?;
+        let entry = archive
+            .by_index(i)
+            .map_err(|_| "O backup está danificado.".to_string())?;
         if entry.is_dir() {
             continue;
         }
@@ -242,14 +290,18 @@ pub fn read_zip(path: &Path) -> Result<Incoming, String> {
             return Err("O backup tem um arquivo grande demais para ser nosso.".into());
         }
         let mut bytes = Vec::new();
-        entry.take(MAX_FILE + 1).read_to_end(&mut bytes).map_err(|_| "O backup está danificado.".to_string())?;
+        entry
+            .take(MAX_FILE + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| "O backup está danificado.".to_string())?;
         if bytes.len() as u64 > MAX_FILE {
             return Err("O backup tem um arquivo grande demais para ser nosso.".into());
         }
         if name == MANIFEST_NAME {
             manifest = Some(parse_manifest(&bytes)?);
         } else {
-            let value: Value = serde_json::from_slice(&bytes).map_err(|_| "O backup está danificado.".to_string())?;
+            let value: Value = serde_json::from_slice(&bytes)
+                .map_err(|_| "O backup está danificado.".to_string())?;
             if !value.is_object() {
                 return Err("O backup está danificado.".into());
             }
@@ -274,33 +326,54 @@ pub fn final_files(config_dir: &Path, incoming: &Incoming) -> Vec<(String, Value
         .iter()
         .map(|(name, value)| {
             let current = read_json(&config_dir.join(name));
-            let value = if name == "settings.json" { merged_settings(current.as_ref(), value) } else { value.clone() };
+            let value = if name == "settings.json" {
+                merged_settings(current.as_ref(), value)
+            } else {
+                value.clone()
+            };
             (name.clone(), value, current)
         })
         .collect()
 }
 
 pub fn preview(config_dir: &Path, incoming: &Incoming) -> Vec<Item> {
-    final_files(config_dir, incoming).iter().filter_map(|(name, value, current)| plan_item(name, current.as_ref(), value)).collect()
+    final_files(config_dir, incoming)
+        .iter()
+        .filter_map(|(name, value, current)| plan_item(name, current.as_ref(), value))
+        .collect()
 }
 
 /// Grava cada arquivo por um temporário e uma troca.
-pub fn write_files(config_dir: &Path, files: &[(String, Value, Option<Value>)]) -> Result<usize, String> {
+#[allow(dead_code)]
+pub fn write_files(
+    config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+) -> Result<usize, String> {
     write_files_with(config_dir, files, |path, bytes| {
         std::fs::write(path, bytes)?;
         Ok(())
     })
 }
 
-fn write_files_with<F>(config_dir: &Path, files: &[(String, Value, Option<Value>)], mut write: F) -> Result<usize, String>
-where F: FnMut(&Path, &[u8]) -> std::io::Result<()> {
+#[allow(dead_code)]
+fn write_files_with<F>(
+    config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+    mut write: F,
+) -> Result<usize, String>
+where
+    F: FnMut(&Path, &[u8]) -> std::io::Result<()>,
+{
     let mut written = 0;
     for (name, value, _) in files {
-        if !is_allowed(name) { continue; }
+        if !is_allowed(name) {
+            continue;
+        }
         let dest = config_dir.join(name);
         let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
         let temp = dest.with_extension(format!("json.lumen-{}", std::process::id()));
-        crate::platform::ensure_private_dir(config_dir).map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
+        crate::platform::ensure_private_dir(config_dir)
+            .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
         write(&temp, &bytes)
             .and_then(|()| std::fs::rename(&temp, &dest))
             .map_err(|_| {
@@ -312,24 +385,39 @@ where F: FnMut(&Path, &[u8]) -> std::io::Result<()> {
     Ok(written)
 }
 
+type FileSnapshots = Vec<(String, Option<Vec<u8>>)>;
+
 /// Snapshot every target before writing; a failed read aborts before any mutation.
-fn snapshot_files(config_dir: &Path, files: &[(String, Value, Option<Value>)]) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
-    files.iter().filter(|(name, _, _)| is_allowed(name)).map(|(name, _, _)| {
-        let path = config_dir.join(name);
-        match std::fs::read(&path) {
-            Ok(bytes) => Ok((name.clone(), Some(bytes))),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name.clone(), None)),
-            Err(_) => Err(format!("Não consegui ler {name}; nada foi mudado.")),
-        }
-    }).collect()
+fn snapshot_files(
+    config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+) -> Result<FileSnapshots, String> {
+    files
+        .iter()
+        .filter(|(name, _, _)| is_allowed(name))
+        .map(|(name, _, _)| {
+            let path = config_dir.join(name);
+            match std::fs::read(&path) {
+                Ok(bytes) => Ok((name.clone(), Some(bytes))),
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name.clone(), None)),
+                Err(_) => Err(format!("Não consegui ler {name}; nada foi mudado.")),
+            }
+        })
+        .collect()
 }
 
-fn snapshot_error(config_dir: &Path, files: &[(String, Value, Option<Value>)]) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
+fn snapshot_error(
+    config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+) -> Result<FileSnapshots, String> {
     snapshot_files(config_dir, files)
 }
 
 /// Restore originals after a partial write; retain the recovery ZIP regardless of rollback outcome.
-fn rollback_files(config_dir: &Path, originals: &[(String, Option<Vec<u8>>)]) -> Result<(), String> {
+fn rollback_files(
+    config_dir: &Path,
+    originals: &[(String, Option<Vec<u8>>)],
+) -> Result<(), String> {
     let mut failures = Vec::new();
     for (name, original) in originals.iter().rev() {
         let path = config_dir.join(name);
@@ -341,9 +429,15 @@ fn rollback_files(config_dir: &Path, originals: &[(String, Option<Vec<u8>>)]) ->
                 Err(e) => Err(e),
             },
         };
-        if result.is_err() { failures.push(name.as_str()); }
+        if result.is_err() {
+            failures.push(name.as_str());
+        }
     }
-    if failures.is_empty() { Ok(()) } else { Err(format!("Falha ao reverter: {}.", failures.join(", "))) }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("Falha ao reverter: {}.", failures.join(", ")))
+    }
 }
 
 fn restore_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -356,14 +450,24 @@ fn restore_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
             #[cfg(windows)]
             {
                 use std::os::windows::ffi::OsStrExt;
-                let to_wide = |p: &Path| p.as_os_str().encode_wide().chain(std::iter::once(0)).collect::<Vec<_>>();
+                let to_wide = |p: &Path| {
+                    p.as_os_str()
+                        .encode_wide()
+                        .chain(std::iter::once(0))
+                        .collect::<Vec<_>>()
+                };
                 let src = to_wide(&temp);
                 let dst = to_wide(path);
-                let replaced = unsafe { ::windows::Win32::Storage::FileSystem::MoveFileExW(
-                    ::windows::core::PCWSTR(src.as_ptr()), ::windows::core::PCWSTR(dst.as_ptr()),
-                    ::windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0x1 | 0x8),
-                ) };
-                if replaced.is_ok() { return Ok(()); }
+                let replaced = unsafe {
+                    ::windows::Win32::Storage::FileSystem::MoveFileExW(
+                        ::windows::core::PCWSTR(src.as_ptr()),
+                        ::windows::core::PCWSTR(dst.as_ptr()),
+                        ::windows::Win32::Storage::FileSystem::MOVE_FILE_FLAGS(0x1 | 0x8),
+                    )
+                };
+                if replaced.is_ok() {
+                    return Ok(());
+                }
             }
             let _ = std::fs::remove_file(&temp);
             Err(first)
@@ -371,34 +475,63 @@ fn restore_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
-fn write_files_with_rollback(config_dir: &Path, files: &[(String, Value, Option<Value>)], originals: &[(String, Option<Vec<u8>>)]) -> Result<usize, String> {
-    write_files_with_rollback_using(config_dir, files, originals, |dir, items, changed| write_files_tracked(dir, items, changed))
+fn write_files_with_rollback(
+    config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+    originals: &[(String, Option<Vec<u8>>)],
+) -> Result<usize, String> {
+    write_files_with_rollback_using(config_dir, files, originals, |dir, items, changed| {
+        write_files_tracked(dir, items, changed)
+    })
 }
 
-fn write_files_tracked(config_dir: &Path, files: &[(String, Value, Option<Value>)], changed: &mut Vec<String>) -> Result<usize, String> {
+fn write_files_tracked(
+    config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+    changed: &mut Vec<String>,
+) -> Result<usize, String> {
     let mut written = 0;
     for (name, value, _) in files {
-        if !is_allowed(name) { continue; }
+        if !is_allowed(name) {
+            continue;
+        }
         let dest = config_dir.join(name);
         let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
         let temp = dest.with_extension(format!("json.lumen-{}", std::process::id()));
-        crate::platform::ensure_private_dir(config_dir).map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
-        std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, &dest)).map_err(|_| {
-            let _ = std::fs::remove_file(&temp);
-            "Não consegui gravar os arquivos.".to_string()
-        })?;
+        crate::platform::ensure_private_dir(config_dir)
+            .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
+        std::fs::write(&temp, bytes)
+            .and_then(|()| std::fs::rename(&temp, &dest))
+            .map_err(|_| {
+                let _ = std::fs::remove_file(&temp);
+                "Não consegui gravar os arquivos.".to_string()
+            })?;
         changed.push(name.clone());
         written += 1;
     }
     Ok(written)
 }
 
-fn write_files_with_rollback_using<F>(config_dir: &Path, files: &[(String, Value, Option<Value>)], originals: &[(String, Option<Vec<u8>>)], write: F) -> Result<usize, String>
-where F: FnOnce(&Path, &[(String, Value, Option<Value>)], &mut Vec<String>) -> Result<usize, String> {
+fn write_files_with_rollback_using<F>(
+    config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+    originals: &[(String, Option<Vec<u8>>)],
+    write: F,
+) -> Result<usize, String>
+where
+    F: FnOnce(&Path, &[(String, Value, Option<Value>)], &mut Vec<String>) -> Result<usize, String>,
+{
     let mut changed = Vec::new();
     match write(config_dir, files, &mut changed) {
         Ok(count) => Ok(count),
-        Err(error) => match rollback_files(config_dir, &originals.iter().filter(|(name, _)| changed.contains(name)).cloned().collect::<Vec<_>>()) {
+        Err(error) => match rollback_files(
+            config_dir,
+            &originals
+                .iter()
+                .filter(|(name, _)| changed.contains(name))
+                .cloned()
+                .collect::<Vec<_>>(),
+        ) {
             Ok(()) => Err(error),
             Err(rollback) => Err(format!("{error} {rollback}")),
         },
@@ -408,19 +541,31 @@ where F: FnOnce(&Path, &[(String, Value, Option<Value>)], &mut Vec<String>) -> R
 // ── Telas ─────────────────────────────────────────────────────────────────────
 
 fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL { Ok(()) } else { Err("not from this window".into()) }
+    if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
 }
 
 fn stamp() -> (String, String) {
     let t = crate::platform::local_time();
     (
-        format!("{:04}-{:02}-{:02} {:02}:{:02}", t.year, t.month, t.day, t.hour, t.minute),
-        format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.year, t.month, t.day, t.hour, t.minute, t.second),
+        format!(
+            "{:04}-{:02}-{:02} {:02}:{:02}",
+            t.year, t.month, t.day, t.hour, t.minute
+        ),
+        format!(
+            "{:04}{:02}{:02}-{:02}{:02}{:02}",
+            t.year, t.month, t.day, t.hour, t.minute, t.second
+        ),
     )
 }
 
 fn file_name_of(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// Onde ficam os zips datados do que havia antes de uma restauração.
@@ -448,9 +593,11 @@ pub async fn backup_criar(window: WebviewWindow, app: AppHandle) -> Result<Optio
     so_hub(&window)?;
     let (human, file_stamp) = stamp();
     let suggested = format!("Lumen-backup-{}.zip", &file_stamp[..8]);
-    let picked = tauri::async_runtime::spawn_blocking(move || crate::platform::save_zip_file(&app, &suggested, "Salvar o backup do Lumen"))
-        .await
-        .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::save_zip_file(&app, &suggested, "Salvar o backup do Lumen")
+    })
+    .await
+    .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
     let Some(dest) = picked else { return Ok(None) };
     let files = collect(&crate::platform::config_dir());
     if files.is_empty() {
@@ -458,8 +605,14 @@ pub async fn backup_criar(window: WebviewWindow, app: AppHandle) -> Result<Optio
     }
     let dest = PathBuf::from(dest);
     write_zip(&dest, &files, crate::update::current_version(), &human)?;
-    let labels = files.iter().filter_map(|(n, _)| label_of(n).map(str::to_string)).collect();
-    Ok(Some(Made { file_name: file_name_of(&dest), labels }))
+    let labels = files
+        .iter()
+        .filter_map(|(n, _)| label_of(n).map(str::to_string))
+        .collect();
+    Ok(Some(Made {
+        file_name: file_name_of(&dest),
+        labels,
+    }))
 }
 
 #[derive(Serialize)]
@@ -474,11 +627,16 @@ pub struct Preview {
 /// "Restaurar backup…": o seletor do sistema para abrir, a conferência do arquivo e a lista do que muda.
 /// Nada é gravado aqui.
 #[tauri::command]
-pub async fn backup_abrir(window: WebviewWindow, app: AppHandle) -> Result<Option<Preview>, String> {
+pub async fn backup_abrir(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<Option<Preview>, String> {
     so_hub(&window)?;
-    let picked = tauri::async_runtime::spawn_blocking(move || crate::platform::pick_zip_file(&app, "Escolher o backup do Lumen"))
-        .await
-        .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::pick_zip_file(&app, "Escolher o backup do Lumen")
+    })
+    .await
+    .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
     let Some(path) = picked else { return Ok(None) };
     let incoming = read_zip(Path::new(&path))?;
     let items = preview(&crate::platform::config_dir(), &incoming);
@@ -512,17 +670,23 @@ pub struct Restored {
 #[tauri::command]
 pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restored, String> {
     so_hub(&window)?;
-    let Some(incoming) = pending().take() else { return Err("Escolha o backup de novo.".into()) };
+    let Some(incoming) = pending().take() else {
+        return Err("Escolha o backup de novo.".into());
+    };
     let config_dir = crate::platform::config_dir();
     let files = final_files(&config_dir, &incoming);
     let originals = snapshot_error(&config_dir, &files)?;
 
     let (human, file_stamp) = stamp();
     let dir = safety_dir();
-    crate::platform::ensure_private_dir(&dir).map_err(|_| "Não consegui guardar o que há agora. Nada foi mudado.".to_string())?;
+    crate::platform::ensure_private_dir(&dir)
+        .map_err(|_| "Não consegui guardar o que há agora. Nada foi mudado.".to_string())?;
     let safety = dir.join(format!("antes-de-restaurar-{file_stamp}.zip"));
     // Os arquivos de agora, como estão em disco, sem filtro: é o caminho de volta.
-    let now: Vec<(String, Vec<u8>)> = originals.iter().filter_map(|(name, bytes)| bytes.as_ref().map(|b| (name.clone(), b.clone()))).collect();
+    let now: Vec<(String, Vec<u8>)> = originals
+        .iter()
+        .filter_map(|(name, bytes)| bytes.as_ref().map(|b| (name.clone(), b.clone())))
+        .collect();
     if !now.is_empty() {
         write_zip(&safety, &now, crate::update::current_version(), &human)
             .map_err(|_| "Não consegui guardar o que há agora. Nada foi mudado.".to_string())?;
@@ -542,7 +706,14 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
         std::thread::sleep(std::time::Duration::from_millis(1500));
         app.restart();
     });
-    Ok(Restored { count, saved_as: if now.is_empty() { String::new() } else { file_name_of(&safety) } })
+    Ok(Restored {
+        count,
+        saved_as: if now.is_empty() {
+            String::new()
+        } else {
+            file_name_of(&safety)
+        },
+    })
 }
 
 /// "Reiniciar o Lumen" depois de restaurar.
@@ -558,7 +729,8 @@ mod tests {
     use serde_json::json;
 
     fn temp_dir(tag: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lumen-backup-test-{}-{tag}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("lumen-backup-test-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -566,13 +738,30 @@ mod tests {
 
     #[test]
     fn only_the_closed_list_of_files_is_allowed() {
-        for ok in ["settings.json", "chat-proprio.json", "github-conta.json", "orbit.json"] {
+        for ok in [
+            "settings.json",
+            "chat-proprio.json",
+            "github-conta.json",
+            "orbit.json",
+        ] {
             assert!(is_allowed(ok), "{ok}");
         }
         for bad in [
-            "../settings.json", "..\\settings.json", "C:\\settings.json", "/settings.json", "mail/kanban.json",
-            "vigia/vigia.json", "whatsapp.json", "whatsapp-pessoal.json", "mochi-permissions.json", "computador.json",
-            "ajudantes/ajudantes.json", "update.json", "settings.json.bak", "manifest.json", "",
+            "../settings.json",
+            "..\\settings.json",
+            "C:\\settings.json",
+            "/settings.json",
+            "mail/kanban.json",
+            "vigia/vigia.json",
+            "whatsapp.json",
+            "whatsapp-pessoal.json",
+            "mochi-permissions.json",
+            "computador.json",
+            "ajudantes/ajudantes.json",
+            "update.json",
+            "settings.json.bak",
+            "manifest.json",
+            "",
         ] {
             assert!(!is_allowed(bad), "{bad}");
         }
@@ -581,7 +770,19 @@ mod tests {
     #[test]
     fn nothing_that_grants_power_or_holds_content_is_on_the_list() {
         for (name, _) in INCLUDED {
-            for forbidden in ["permiss", "computador", "ajudantes", "whatsapp", "mail", "vigia", "kanban", "notes", "token", "secret", "key"] {
+            for forbidden in [
+                "permiss",
+                "computador",
+                "ajudantes",
+                "whatsapp",
+                "mail",
+                "vigia",
+                "kanban",
+                "notes",
+                "token",
+                "secret",
+                "key",
+            ] {
                 assert!(!name.contains(forbidden), "{name}");
             }
         }
@@ -592,9 +793,15 @@ mod tests {
         let dir = temp_dir("snapshot");
         std::fs::write(dir.join("settings.json"), b"original").unwrap();
         std::fs::create_dir(dir.join("orbit.json")).unwrap();
-        let files = vec![("settings.json".into(), json!({"x":1}), None), ("orbit.json".into(), json!({"x":2}), None)];
+        let files = vec![
+            ("settings.json".into(), json!({"x":1}), None),
+            ("orbit.json".into(), json!({"x":2}), None),
+        ];
         assert!(snapshot_files(&dir, &files).is_err());
-        assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), b"original");
+        assert_eq!(
+            std::fs::read(dir.join("settings.json")).unwrap(),
+            b"original"
+        );
         std::fs::remove_dir(dir.join("orbit.json")).unwrap();
         let snap = snapshot_files(&dir, &files).unwrap();
         assert_eq!(snap[0].1.as_deref(), Some(&b"original"[..]));
@@ -606,13 +813,17 @@ mod tests {
     fn selective_write_failure_rolls_back_existing_and_absent_files() {
         let dir = temp_dir("rollback");
         std::fs::write(dir.join("settings.json"), b"before").unwrap();
-        let files = vec![("settings.json".into(), json!({"x":1}), None), ("orbit.json".into(), json!({"x":2}), None)];
+        let files = vec![
+            ("settings.json".into(), json!({"x":1}), None),
+            ("orbit.json".into(), json!({"x":2}), None),
+        ];
         let originals = snapshot_files(&dir, &files).unwrap();
-        let result = write_files_with_rollback_using(&dir, &files, &originals, |dir, items, changed| {
-            write_files_with(dir, &items[..1], |path, bytes| std::fs::write(path, bytes))?;
-            changed.push("settings.json".into());
-            Err("Falha simulada na segunda gravação.".into())
-        });
+        let result =
+            write_files_with_rollback_using(&dir, &files, &originals, |dir, items, changed| {
+                write_files_with(dir, &items[..1], |path, bytes| std::fs::write(path, bytes))?;
+                changed.push("settings.json".into());
+                Err("Falha simulada na segunda gravação.".into())
+            });
         assert!(result.is_err());
         assert_eq!(std::fs::read(dir.join("settings.json")).unwrap(), b"before");
         assert!(!dir.join("orbit.json").exists());
@@ -628,7 +839,10 @@ mod tests {
             "ollamaUrl": "http://localhost:11434", "customUrl": "https://user:pass@host.example/v1", "lmstudioUrl": "http://u@h:1234",
         });
         let out = portable_settings(&settings);
-        assert_eq!(out, json!({ "soundVolume": 0.5, "language": "pt-BR", "mochiOutfit": "x", "ollamaUrl": "http://localhost:11434" }));
+        assert_eq!(
+            out,
+            json!({ "soundVolume": 0.5, "language": "pt-BR", "mochiOutfit": "x", "ollamaUrl": "http://localhost:11434" })
+        );
         assert_eq!(portable_settings(&json!([1, 2])), json!({}));
     }
 
@@ -646,15 +860,22 @@ mod tests {
         let now = json!({ "language": "en", "phoneLink": true, "hooksInstalled": true, "autostart": false });
         let backup = json!({ "language": "pt-BR", "phoneLink": false, "hooksInstalled": false, "autostart": true, "soundVolume": 1 });
         let merged = merged_settings(Some(&now), &backup);
-        assert_eq!(merged, json!({ "language": "pt-BR", "soundVolume": 1, "phoneLink": true, "hooksInstalled": true, "autostart": false }));
+        assert_eq!(
+            merged,
+            json!({ "language": "pt-BR", "soundVolume": 1, "phoneLink": true, "hooksInstalled": true, "autostart": false })
+        );
         // Sem arquivo agora: o que é deste computador não vem do backup, fica no padrão.
-        assert_eq!(merged_settings(None, &backup), json!({ "language": "pt-BR", "soundVolume": 1 }));
+        assert_eq!(
+            merged_settings(None, &backup),
+            json!({ "language": "pt-BR", "soundVolume": 1 })
+        );
     }
 
     #[test]
     fn the_manifest_names_the_app_the_version_and_the_date() {
         let files = vec!["settings.json".to_string()];
-        let bytes = serde_json::to_vec(&build_manifest("0.7.59", "2026-12-08 10:20", &files)).unwrap();
+        let bytes =
+            serde_json::to_vec(&build_manifest("0.7.59", "2026-12-08 10:20", &files)).unwrap();
         let back = parse_manifest(&bytes).unwrap();
         assert_eq!(back.version, "0.7.59");
         assert_eq!(back.created_at, "2026-12-08 10:20");
@@ -666,10 +887,22 @@ mod tests {
     #[test]
     fn a_manifest_of_another_app_or_a_newer_format_is_refused() {
         assert!(parse_manifest(b"not json").is_err());
-        assert!(parse_manifest(br#"{"format":1,"app":"Other","version":"1","createdAt":"x","files":[]}"#).is_err());
-        assert!(parse_manifest(br#"{"format":2,"app":"Lumen","version":"1","createdAt":"x","files":[]}"#).is_err());
-        assert!(parse_manifest(br#"{"format":0,"app":"Lumen","version":"1","createdAt":"x","files":[]}"#).is_err());
-        assert!(parse_manifest(br#"{"format":1,"app":"Lumen","version":"1","createdAt":"x","files":[]}"#).is_ok());
+        assert!(parse_manifest(
+            br#"{"format":1,"app":"Other","version":"1","createdAt":"x","files":[]}"#
+        )
+        .is_err());
+        assert!(parse_manifest(
+            br#"{"format":2,"app":"Lumen","version":"1","createdAt":"x","files":[]}"#
+        )
+        .is_err());
+        assert!(parse_manifest(
+            br#"{"format":0,"app":"Lumen","version":"1","createdAt":"x","files":[]}"#
+        )
+        .is_err());
+        assert!(parse_manifest(
+            br#"{"format":1,"app":"Lumen","version":"1","createdAt":"x","files":[]}"#
+        )
+        .is_ok());
     }
 
     #[test]
@@ -683,7 +916,10 @@ mod tests {
     fn the_preview_tells_new_changed_and_unchanged() {
         let a = json!({ "x": 1, "y": 2 });
         assert_eq!(plan_item("orbit.json", None, &a).unwrap().state, State::New);
-        assert_eq!(plan_item("orbit.json", Some(&a), &a).unwrap().state, State::Same);
+        assert_eq!(
+            plan_item("orbit.json", Some(&a), &a).unwrap().state,
+            State::Same
+        );
         let b = json!({ "x": 1, "y": 3, "z": 4 });
         let item = plan_item("orbit.json", Some(&a), &b).unwrap();
         assert_eq!((item.state, item.changed), (State::Changes, 2));
@@ -694,10 +930,18 @@ mod tests {
     #[test]
     fn files_are_collected_from_the_list_only_and_secrets_never_come_along() {
         let dir = temp_dir("collect");
-        std::fs::write(dir.join("settings.json"), br#"{"language":"pt-BR","phoneLink":true,"customUrl":"https://a:b@h"}"#).unwrap();
+        std::fs::write(
+            dir.join("settings.json"),
+            br#"{"language":"pt-BR","phoneLink":true,"customUrl":"https://a:b@h"}"#,
+        )
+        .unwrap();
         std::fs::write(dir.join("orbit.json"), br#"{"root":"x"}"#).unwrap();
         std::fs::write(dir.join("whatsapp.json"), br#"{"ignored":["5511"]}"#).unwrap();
-        std::fs::write(dir.join("mochi-permissions.json"), br#"{"alwaysAllow":["x"]}"#).unwrap();
+        std::fs::write(
+            dir.join("mochi-permissions.json"),
+            br#"{"alwaysAllow":["x"]}"#,
+        )
+        .unwrap();
         std::fs::write(dir.join("chat-proprio.json"), b"not json").unwrap();
         let files = collect(&dir);
         let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
@@ -711,15 +955,24 @@ mod tests {
     fn a_backup_makes_the_round_trip_through_a_zip() {
         let dir = temp_dir("roundtrip");
         let files = vec![
-            ("settings.json".to_string(), serde_json::to_vec(&json!({ "language": "pt-BR" })).unwrap()),
-            ("orbit.json".to_string(), serde_json::to_vec(&json!({ "root": "x", "webPort": 1 })).unwrap()),
+            (
+                "settings.json".to_string(),
+                serde_json::to_vec(&json!({ "language": "pt-BR" })).unwrap(),
+            ),
+            (
+                "orbit.json".to_string(),
+                serde_json::to_vec(&json!({ "root": "x", "webPort": 1 })).unwrap(),
+            ),
         ];
         let zip_path = dir.join("b.zip");
         write_zip(&zip_path, &files, "0.7.59", "2026-12-08 10:20").unwrap();
         let back = read_zip(&zip_path).unwrap();
         assert_eq!(back.manifest.version, "0.7.59");
         assert_eq!(back.files.len(), 2);
-        assert_eq!(back.files[0], ("settings.json".to_string(), json!({ "language": "pt-BR" })));
+        assert_eq!(
+            back.files[0],
+            ("settings.json".to_string(), json!({ "language": "pt-BR" }))
+        );
 
         // A pré-visualização e a restauração num diretório de config vazio.
         let config = temp_dir("config");
@@ -727,7 +980,10 @@ mod tests {
         assert!(items.iter().all(|i| i.state == State::New));
         let planned = final_files(&config, &back);
         assert_eq!(write_files(&config, &planned).unwrap(), 2);
-        assert_eq!(read_json(&config.join("orbit.json")).unwrap(), json!({ "root": "x", "webPort": 1 }));
+        assert_eq!(
+            read_json(&config.join("orbit.json")).unwrap(),
+            json!({ "root": "x", "webPort": 1 })
+        );
         let again = preview(&config, &back);
         assert!(again.iter().all(|i| i.state == State::Same));
         let _ = std::fs::remove_dir_all(&dir);
@@ -750,12 +1006,15 @@ mod tests {
     fn a_zip_never_brings_files_outside_the_list() {
         let dir = temp_dir("evil");
         let path = dir.join("evil.zip");
-        zip_with(&path, &[
-            (MANIFEST_NAME, MANIFEST),
-            ("../evil.json", b"{}"),
-            ("mochi-permissions.json", br#"{"alwaysAllow":["*"]}"#),
-            ("settings.json", br#"{"language":"pt-BR"}"#),
-        ]);
+        zip_with(
+            &path,
+            &[
+                (MANIFEST_NAME, MANIFEST),
+                ("../evil.json", b"{}"),
+                ("mochi-permissions.json", br#"{"alwaysAllow":["*"]}"#),
+                ("settings.json", br#"{"language":"pt-BR"}"#),
+            ],
+        );
         let back = read_zip(&path).unwrap();
         let names: Vec<&str> = back.files.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["settings.json"]);
@@ -774,11 +1033,17 @@ mod tests {
         assert!(read_zip(&empty).is_err());
 
         let not_json = dir.join("c.zip");
-        zip_with(&not_json, &[(MANIFEST_NAME, MANIFEST), ("settings.json", b"nope")]);
+        zip_with(
+            &not_json,
+            &[(MANIFEST_NAME, MANIFEST), ("settings.json", b"nope")],
+        );
         assert!(read_zip(&not_json).is_err());
 
         let not_object = dir.join("d.zip");
-        zip_with(&not_object, &[(MANIFEST_NAME, MANIFEST), ("settings.json", b"[1]")]);
+        zip_with(
+            &not_object,
+            &[(MANIFEST_NAME, MANIFEST), ("settings.json", b"[1]")],
+        );
         assert!(read_zip(&not_object).is_err());
 
         let huge = dir.join("e.zip");

@@ -14,7 +14,9 @@ export type Role = "pc" | "phone";
 export const otherRole = (r: Role): Role => (r === "pc" ? "phone" : "pc");
 
 /** `/v1/room/<22 chars>` with `?role=pc|phone`, or null (the caller answers 404 and touches nothing). */
-export function parseRoomRequest(url: URL): { room: string; role: Role } | null {
+export function parseRoomRequest(
+  url: URL,
+): { room: string; role: Role } | null {
   const m = /^\/v1\/room\/([^/]+)$/.exec(url.pathname);
   if (!m || !ROOM_ID.test(m[1])) return null;
   const role = url.searchParams.get("role");
@@ -45,11 +47,16 @@ export function fromBase64Url(s: string): Uint8Array {
 }
 
 export const toHex = (b: ArrayBuffer | Uint8Array) =>
-  [...new Uint8Array(b instanceof Uint8Array ? b : b)].map((x) => x.toString(16).padStart(2, "0")).join("");
+  [...new Uint8Array(b instanceof Uint8Array ? b : b)]
+    .map((x) => x.toString(16).padStart(2, "0"))
+    .join("");
 
 async function sha256(data: Uint8Array | string): Promise<Uint8Array> {
-  const bytes = typeof data === "string" ? new TextEncoder().encode(data) : data;
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as BufferSource));
+  const bytes =
+    typeof data === "string" ? new TextEncoder().encode(data) : data;
+  return new Uint8Array(
+    await crypto.subtle.digest("SHA-256", bytes as BufferSource),
+  );
 }
 
 /** Constant-time equality of the SHA-256 digests of two strings (their lengths are not revealed). */
@@ -61,14 +68,19 @@ export async function sameSecret(a: string, b: string): Promise<boolean> {
 }
 
 /** Is this request's access key the configured one? Fails closed when none is configured (or it is too short to be a key). */
-export async function accessKeyOk(configured: string | undefined, header: string | null): Promise<boolean> {
+export async function accessKeyOk(
+  configured: string | undefined,
+  header: string | null,
+): Promise<boolean> {
   const sent = bearer(header);
   if (!configured || configured.length < 16 || !sent) return false;
   return sameSecret(sent, configured);
 }
 
 /** Tags a socket with the access key it was admitted under (first 8 bytes of its SHA-256, hex). */
-export async function accessGeneration(configured: string | undefined): Promise<string> {
+export async function accessGeneration(
+  configured: string | undefined,
+): Promise<string> {
   if (!configured) return "";
   return toHex((await sha256(configured)).subarray(0, 8));
 }
@@ -96,7 +108,10 @@ export class Bucket {
   }
   take(): boolean {
     const t = this.now();
-    this.tokens = Math.min(this.burst, this.tokens + ((t - this.last) / 1000) * this.perSecond);
+    this.tokens = Math.min(
+      this.burst,
+      this.tokens + ((t - this.last) / 1000) * this.perSecond,
+    );
     this.last = t;
     if (this.tokens < 1) return false;
     this.tokens -= 1;
@@ -122,7 +137,14 @@ export const MSG_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 export type MailboxAction =
   | { room: string; kind: "messages"; method: "POST"; to: Role }
-  | { room: string; kind: "messages"; method: "GET"; recipient: Role; after: number; limit: number }
+  | {
+      room: string;
+      kind: "messages";
+      method: "GET";
+      recipient: Role;
+      after: number;
+      limit: number;
+    }
   | { room: string; kind: "ack"; method: "POST"; recipient: Role }
   | { room: string; kind: "revoke"; method: "POST" }
   | { room: string; kind: "stats"; method: "GET" };
@@ -145,8 +167,13 @@ function parseRoleParam(raw: string | null): Role | null {
 }
 
 /** Parses `/v1/mailbox/<22 chars>/(messages|ack|revoke|stats)` or returns `"method"` (405) / `null` (404). */
-export function parseMailboxRequest(url: URL, method: string): MailboxAction | "method" | null {
-  const m = /^\/v1\/mailbox\/([^/]+)\/(messages|ack|revoke|stats)$/.exec(url.pathname);
+export function parseMailboxRequest(
+  url: URL,
+  method: string,
+): MailboxAction | "method" | null {
+  const m = /^\/v1\/mailbox\/([^/]+)\/(messages|ack|revoke|stats)$/.exec(
+    url.pathname,
+  );
   if (!m || !ROOM_ID.test(m[1])) return null;
   const room = m[1];
   const endpoint = m[2];
@@ -162,8 +189,10 @@ export function parseMailboxRequest(url: URL, method: string): MailboxAction | "
       const after = afterRaw === null ? 0 : Number(afterRaw);
       if (!Number.isInteger(after) || after < 0) return null;
       const limitRaw = url.searchParams.get("limit");
-      const limit = limitRaw === null ? MAILBOX_DEFAULT_LIMIT : Number(limitRaw);
-      if (!Number.isInteger(limit) || limit < 1 || limit > MAILBOX_MAX_LIMIT) return null;
+      const limit =
+        limitRaw === null ? MAILBOX_DEFAULT_LIMIT : Number(limitRaw);
+      if (!Number.isInteger(limit) || limit < 1 || limit > MAILBOX_MAX_LIMIT)
+        return null;
       return { room, kind: "messages", method: "GET", recipient, after, limit };
     }
     return "method";
@@ -174,7 +203,9 @@ export function parseMailboxRequest(url: URL, method: string): MailboxAction | "
     return recipient ? { room, kind: "ack", method: "POST", recipient } : null;
   }
   if (endpoint === "revoke") {
-    return method === "POST" ? { room, kind: "revoke", method: "POST" } : "method";
+    return method === "POST"
+      ? { room, kind: "revoke", method: "POST" }
+      : "method";
   }
   return method === "GET" ? { room, kind: "stats", method: "GET" } : "method";
 }
@@ -184,7 +215,9 @@ export function parseMailboxJoinHeader(header: string | null): string | null {
   return B64URL_32.test(value) ? value : null;
 }
 
-export function parseMailboxMsgId(header: string | null): string | null | "invalid" {
+export function parseMailboxMsgId(
+  header: string | null,
+): string | null | "invalid" {
   if (header === null) return null;
   const trimmed = header.trim();
   if (!trimmed) return null;
@@ -205,10 +238,17 @@ export function toBase64(bytes: Uint8Array): string {
 }
 
 export function buildFreePlanReport(
-  daily: { day: string; writes: number; requests: number; enqueuedBytes: number },
+  daily: {
+    day: string;
+    writes: number;
+    requests: number;
+    enqueuedBytes: number;
+  },
   roomBytes: number,
 ): FreePlanReport {
-  const dailyWritePct = Number(((daily.writes / FREE_PLAN_DAILY_DO_WRITES) * 100).toFixed(4));
+  const dailyWritePct = Number(
+    ((daily.writes / FREE_PLAN_DAILY_DO_WRITES) * 100).toFixed(4),
+  );
   return {
     day: daily.day,
     dailyWrites: daily.writes,

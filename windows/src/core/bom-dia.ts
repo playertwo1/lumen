@@ -11,8 +11,30 @@ import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
 import {
-  adiadas, agoraEmPalavras, bomDia, bomDiaDevido, calar, contarCutucada, cutucadaConversa, falaDaInstrucao, fecharDia, fecharDiaDevido, instrucoesDevidas, planoDeAdiar, podeCutucar, podeFalar, retratoDoDia, textoParaFalar, recorrentesDeHoje, semLeituraDeTarefas,
-  depoisDaTentativa, type Adiamento, type ContagemDoDia, type Cutucada, type Fala, type TentativaInstrucao,
+  adiadas,
+  agoraEmPalavras,
+  bomDia,
+  bomDiaDevido,
+  calar,
+  contarCutucada,
+  cutucadaConversa,
+  falaDaInstrucao,
+  fecharDia,
+  fecharDiaDevido,
+  instrucoesDevidas,
+  planoDeAdiar,
+  podeCutucar,
+  podeFalar,
+  retratoDoDia,
+  textoParaFalar,
+  recorrentesDeHoje,
+  semLeituraDeTarefas,
+  depoisDaTentativa,
+  type Adiamento,
+  type ContagemDoDia,
+  type Cutucada,
+  type Fala,
+  type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
@@ -69,13 +91,21 @@ function guardarTentativa(id: string, t: TentativaInstrucao | null) {
 
 function marcarInstrucao(id: string, dia: string) {
   try {
-    localStorage.setItem(INSTRUCOES_KEY, JSON.stringify({ ...ultimasInstrucoes(), [id]: dia }));
+    localStorage.setItem(
+      INSTRUCOES_KEY,
+      JSON.stringify({ ...ultimasInstrucoes(), [id]: dia }),
+    );
   } catch {
     // Sem armazenamento: o teto diário do Rust continua valendo.
   }
 }
 /** As vistas que a fala pode substituir; qualquer outra é o dono ocupado com algo. */
-const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set(["overview", "empty", "settings", "greeting"]);
+const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set([
+  "overview",
+  "empty",
+  "settings",
+  "greeting",
+]);
 /** O mesmo 1,5 s do resumo de segunda: nunca cai em cima do que a acordou. */
 const SHOW_DELAY_MS = 1500;
 
@@ -98,7 +128,9 @@ function markDay(day: string, key = LAST_KEY) {
 function readCount(): ContagemDoDia | null {
   try {
     const raw = JSON.parse(localStorage.getItem(COUNT_KEY) ?? "null");
-    return raw && typeof raw.day === "string" && typeof raw.n === "number" ? raw : null;
+    return raw && typeof raw.day === "string" && typeof raw.n === "number"
+      ? raw
+      : null;
   } catch {
     return null;
   }
@@ -121,7 +153,15 @@ class FalasController {
   async checkBomDia(host: FalaHost, now = new Date()) {
     const s = State.settings;
     // O relógio primeiro: no resto do dia é só isto que roda. O bom dia é do Lumen (o Coucou não tem).
-    if (!LUMEN_WINDOWS || this.checking || !IS_TAURI || !(s.falaBomDia ?? true) || !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) || !this.quiet()) return;
+    if (
+      !LUMEN_WINDOWS ||
+      this.checking ||
+      !IS_TAURI ||
+      !(s.falaBomDia ?? true) ||
+      !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) ||
+      !this.quiet()
+    )
+      return;
     this.checking = true;
     try {
       // O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta conta como silêncio.
@@ -172,7 +212,12 @@ class FalasController {
       return;
     }
     const tentativas = tentativasInstrucoes();
-    const devida = instrucoesDevidas(State.settings.falaInstrucoes, now, ultimasInstrucoes(), tentativas)[0];
+    const devida = instrucoesDevidas(
+      State.settings.falaInstrucoes,
+      now,
+      ultimasInstrucoes(),
+      tentativas,
+    )[0];
     if (this.checking || !IS_TAURI || !devida) return;
     this.checking = true;
     try {
@@ -181,8 +226,19 @@ class FalasController {
       let r: { fim: string; texto: string | null } | null = null;
       try {
         const dia = await this.lerDia();
-        const contexto = retratoDoDia({ now, events: dia.events, tasks: dia.tasks, waiting: dia.waiting, mails: dia.mails });
-        r = await Bridge.falaInstrucao(devida.id, contexto, dayKey(now), agoraEmPalavras(now));
+        const contexto = retratoDoDia({
+          now,
+          events: dia.events,
+          tasks: dia.tasks,
+          waiting: dia.waiting,
+          mails: dia.mails,
+        });
+        r = await Bridge.falaInstrucao(
+          devida.id,
+          contexto,
+          dayKey(now),
+          agoraEmPalavras(now),
+        );
       } catch {
         // Uma leitura que quebrou conta como falha: espera e tenta de novo.
       }
@@ -201,19 +257,31 @@ class FalasController {
   /** O que as falas leem: agenda, tarefas, quadro e e-mail; `null` em cada fonte que não respondeu. */
   private async lerDia() {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-    const [snap, board] = await Promise.all([TasksBridge.state(), PainelBridge.board()]);
+    const [snap, board] = await Promise.all([
+      TasksBridge.state(),
+      PainelBridge.board(),
+    ]);
     const cards = board.ok ? board.value : null;
-    const mail = State.integrations[MAIL_ID]?.data as Partial<MailCardData> | undefined;
+    const mail = State.integrations[MAIL_ID]?.data as
+      | Partial<MailCardData>
+      | undefined;
     // Conta conectada que não respondeu (L-MB4): agenda pedindo reconexão e e-mail com erro.
     const semLeitura = [
-      ...(IlhaInfo.loaded ? IlhaInfo.sources : []).filter((src) => src.state === "reconnect").map((src) => ({ nome: src.label, pagina: "agenda" })),
+      ...(IlhaInfo.loaded ? IlhaInfo.sources : [])
+        .filter((src) => src.state === "reconnect")
+        .map((src) => ({ nome: src.label, pagina: "agenda" })),
       ...(mail?.error ? [{ nome: "e-mail", pagina: "mailOverview" }] : []),
     ];
     return {
       semLeitura,
-      events: IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok") ? IlhaInfo.events : null,
-      tasks: snap ? snap.items ?? [] : null,
-      waiting: cards ? whatsappCards(cards).filter((c) => c.column === "precisa") : null,
+      events:
+        IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok")
+          ? IlhaInfo.events
+          : null,
+      tasks: snap ? (snap.items ?? []) : null,
+      waiting: cards
+        ? whatsappCards(cards).filter((c) => c.column === "precisa")
+        : null,
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
     };
   }
@@ -225,7 +293,15 @@ class FalasController {
   /** Fechar o dia (fala 3): dia útil, do horário escolhido até as 22h, só com tarefa de hoje aberta. */
   async checkFecharDia(host: FalaHost, now = new Date()) {
     const s = State.settings;
-    if (!LUMEN_WINDOWS || this.checking || !IS_TAURI || !(s.falaFecharDia ?? true) || !fecharDiaDevido(now, lastDay(LAST_CLOSE_KEY), s.falaFecharDiaHora) || !this.quiet()) return;
+    if (
+      !LUMEN_WINDOWS ||
+      this.checking ||
+      !IS_TAURI ||
+      !(s.falaFecharDia ?? true) ||
+      !fecharDiaDevido(now, lastDay(LAST_CLOSE_KEY), s.falaFecharDiaHora) ||
+      !this.quiet()
+    )
+      return;
     this.checking = true;
     try {
       const snap = await TasksBridge.state();
@@ -257,14 +333,26 @@ class FalasController {
       const feitos: Adiamento[] = [];
       for (const a of plano) {
         try {
-          await TasksBridge.update({ id: a.id, due_date: a.depois.due_date, due_time: a.depois.due_time, clear_snooze: true });
+          await TasksBridge.update({
+            id: a.id,
+            due_date: a.depois.due_date,
+            due_time: a.depois.due_time,
+            clear_snooze: true,
+          });
           feitos.push(a);
         } catch {
           // Uma tarefa que não aceitou (apagada no meio-tempo, por exemplo) fica como estava e é contada.
         }
       }
       this.undo = feitos;
-      this.show(host, adiadas(feitos.length, plano.length - feitos.length, recorrentesDeHoje(snap.items ?? [], now)));
+      this.show(
+        host,
+        adiadas(
+          feitos.length,
+          plano.length - feitos.length,
+          recorrentesDeHoje(snap.items ?? [], now),
+        ),
+      );
     } finally {
       this.busy = false;
     }
@@ -279,7 +367,11 @@ class FalasController {
     try {
       for (const a of voltar) {
         try {
-          await TasksBridge.update({ id: a.id, due_date: a.antes.due_date, due_time: a.antes.due_time });
+          await TasksBridge.update({
+            id: a.id,
+            due_date: a.antes.due_date,
+            due_time: a.antes.due_time,
+          });
         } catch {
           // Se uma não voltar, ela continua amanhã: nada se perde.
         }
@@ -294,14 +386,28 @@ class FalasController {
    * dia não foi atingido e o dono não está ocupado. Devolve `false` para quem chamou mostrar o aviso curto
    * de sempre.
    */
-  cutucar(host: FalaHost, fala: Fala & { kind: Cutucada }, now = new Date()): boolean {
+  cutucar(
+    host: FalaHost,
+    fala: Fala & { kind: Cutucada },
+    now = new Date(),
+  ): boolean {
     // As falas são do Lumen: no Coucou o aviso de sempre sai como antes.
     if (!LUMEN_WINDOWS) return false;
     const s = State.settings;
     // "Só avisos importantes" barra a fala: então nada conta no teto e o aviso curto de sempre sai.
     if (!popAllowed(State.quietApp, "fala")) return false;
     const count = readCount();
-    if (!podeCutucar(s.falaCutucadas ?? true, s.falaCaladas, fala.kind, count, now) || !this.quiet()) return false;
+    if (
+      !podeCutucar(
+        s.falaCutucadas ?? true,
+        s.falaCaladas,
+        fala.kind,
+        count,
+        now,
+      ) ||
+      !this.quiet()
+    )
+      return false;
     writeCount(contarCutucada(count, now));
     this.show(host, fala);
     return true;
@@ -311,17 +417,31 @@ class FalasController {
    * A cutucada de conversa (J6.1) diz quantas esperam no quadro, não só as que saíram neste ciclo.
    * Sem quadro lido, vale o que saiu no ciclo.
    */
-  async cutucarConversa(host: FalaHost, liberadas: number, now = new Date()): Promise<boolean> {
+  async cutucarConversa(
+    host: FalaHost,
+    liberadas: number,
+    now = new Date(),
+  ): Promise<boolean> {
     const board = await PainelBridge.board();
-    const esperando = board.ok ? whatsappCards(board.value).filter((c) => c.column === "precisa").length : 0;
-    return this.cutucar(host, cutucadaConversa(Math.max(esperando, liberadas)), now);
+    const esperando = board.ok
+      ? whatsappCards(board.value).filter((c) => c.column === "precisa").length
+      : 0;
+    return this.cutucar(
+      host,
+      cutucadaConversa(Math.max(esperando, liberadas)),
+      now,
+    );
   }
 
   /** "Menos disso": o tipo da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
   menosDisso() {
     const kind = this.current?.kind;
     if (kind !== "compromisso" && kind !== "conversa") return;
-    State.settings.falaCaladas = calar(State.settings.falaCaladas, kind, Date.now());
+    State.settings.falaCaladas = calar(
+      State.settings.falaCaladas,
+      kind,
+      Date.now(),
+    );
     void Bridge.saveSettings(State.settings);
   }
 
@@ -332,7 +452,8 @@ class FalasController {
     this.version++;
     const abriu = host.alert("fala");
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
-    if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, new Date())) void this.dizer(fala);
+    if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, new Date()))
+      void this.dizer(fala);
   }
 
   /** A fala está sendo lida agora (a voz do app ainda não terminou). */

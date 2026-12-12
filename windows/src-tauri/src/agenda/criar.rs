@@ -25,7 +25,10 @@ use super::fontes::AgendaEvent;
 use super::plano::{self, Quiet};
 use crate::action_cards::{random_hex, tokens_match};
 use crate::google::ProposalEvent;
-use crate::tasks::model::{is_valid_date, is_valid_time, local_parts_at, parse_date, parse_time, tz_offset_minutes, utc_ms_from_local, TODO_TIME_ZONE};
+use crate::tasks::model::{
+    is_valid_date, is_valid_time, local_parts_at, parse_date, parse_time, tz_offset_minutes,
+    utc_ms_from_local, TODO_TIME_ZONE,
+};
 
 pub const MAX_GUESTS: usize = 20;
 const MAX_TOKENS: usize = 200;
@@ -49,7 +52,10 @@ pub struct GoogleCreator;
 impl EventCreator for GoogleCreator {
     async fn create(&self, event: &ProposalEvent) -> Result<CreatedEvent, String> {
         let created = crate::google::create_proposed_event(event).await?;
-        Ok(CreatedEvent { id: created.id, link: created.html_link })
+        Ok(CreatedEvent {
+            id: created.id,
+            link: created.html_link,
+        })
     }
 }
 
@@ -76,7 +82,11 @@ impl Gate {
             .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
             .map(|s| s.done)
             .unwrap_or_default();
-        Gate { tokens: Vec::new(), done, dir }
+        Gate {
+            tokens: Vec::new(),
+            done,
+            dir,
+        }
     }
 
     /// Os ids já criados ou dispensados (hashes).
@@ -100,7 +110,12 @@ impl Gate {
         }
         let Some(dir) = &self.dir else { return };
         let result = std::fs::create_dir_all(dir)
-            .and_then(|_| serde_json::to_vec(&Saved { done: self.done.clone() }).map_err(std::io::Error::other))
+            .and_then(|_| {
+                serde_json::to_vec(&Saved {
+                    done: self.done.clone(),
+                })
+                .map_err(std::io::Error::other)
+            })
             .and_then(|bytes| {
                 let tmp = dir.join("agenda.json.tmp");
                 std::fs::write(&tmp, bytes)?;
@@ -129,14 +144,21 @@ impl Gate {
 
     /// Consome o token: só a primeira tentativa que o confere vale.
     pub fn take(&mut self, key: &str, token: &str) -> bool {
-        let Some(at) = self.tokens.iter().position(|(k, t)| k == key && !token.is_empty() && tokens_match(t, token)) else { return false };
+        let Some(at) = self
+            .tokens
+            .iter()
+            .position(|(k, t)| k == key && !token.is_empty() && tokens_match(t, token))
+        else {
+            return false;
+        };
         self.tokens.remove(at);
         true
     }
 
     /// Esquece os tokens de propostas que saíram da lista.
     pub fn keep_only(&mut self, keys: &[String]) {
-        self.tokens.retain(|(k, _)| keys.contains(k) || k.starts_with("plano:"));
+        self.tokens
+            .retain(|(k, _)| keys.contains(k) || k.starts_with("plano:"));
     }
 }
 
@@ -174,7 +196,9 @@ pub struct CreateOutcome {
 }
 
 fn looks_like_email(text: &str) -> bool {
-    let Some((local, domain)) = text.split_once('@') else { return false };
+    let Some((local, domain)) = text.split_once('@') else {
+        return false;
+    };
     text.len() <= 254
         && !local.is_empty()
         && local.len() <= 64
@@ -182,7 +206,9 @@ fn looks_like_email(text: &str) -> bool {
         && domain.contains('.')
         && !domain.starts_with('.')
         && !domain.ends_with('.')
-        && text.chars().all(|c| c.is_ascii_graphic() && !matches!(c, ',' | ';' | '<' | '>' | '(' | ')' | '"' | '\\'))
+        && text.chars().all(|c| {
+            c.is_ascii_graphic() && !matches!(c, ',' | ';' | '<' | '>' | '(' | ')' | '"' | '\\')
+        })
 }
 
 /// Os convidados limpos (minúsculas, sem repetição) ou o erro.
@@ -218,7 +244,12 @@ pub fn validate(input: &CreateInput, now_ms: i64) -> Result<ProposalEvent, &'sta
     if !is_valid_time(input.time.trim()) {
         return Err("Preencha uma hora válida.");
     }
-    let zone = match input.zone.as_deref().map(str::trim).filter(|z| !z.is_empty()) {
+    let zone = match input
+        .zone
+        .as_deref()
+        .map(str::trim)
+        .filter(|z| !z.is_empty())
+    {
         Some(z) if tz_offset_minutes(z).is_some() => z.to_string(),
         Some(_) => return Err("Fuso desconhecido."),
         None => TODO_TIME_ZONE.to_string(),
@@ -233,7 +264,9 @@ pub fn validate(input: &CreateInput, now_ms: i64) -> Result<ProposalEvent, &'sta
     }
     let guests = clean_guests(&input.guests)?;
     if !guests.is_empty() && !input.guests_confirmed {
-        return Err("Evento com convidados avisa essas pessoas: confirme os convidados (toda vez).");
+        return Err(
+            "Evento com convidados avisa essas pessoas: confirme os convidados (toda vez).",
+        );
     }
     Ok(ProposalEvent {
         summary: title.to_string(),
@@ -247,31 +280,68 @@ pub fn validate(input: &CreateInput, now_ms: i64) -> Result<ProposalEvent, &'sta
 }
 
 /// O clique em "Criar": confere o pedido, consome o token e só então chama o criador.
-pub async fn create<C: EventCreator>(creator: &C, gate: &std::sync::Mutex<Gate>, input: CreateInput, now_ms: i64) -> CreateOutcome {
-    let lock = || gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+pub async fn create<C: EventCreator>(
+    creator: &C,
+    gate: &std::sync::Mutex<Gate>,
+    input: CreateInput,
+    now_ms: i64,
+) -> CreateOutcome {
+    let lock = || {
+        gate.lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
     let event = match validate(&input, now_ms) {
         Ok(event) => event,
         // Pedido incompleto: o token não é gasto, a página corrige e clica de novo.
-        Err(why) => return CreateOutcome { created: None, error: Some(why.to_string()), token: None },
+        Err(why) => {
+            return CreateOutcome {
+                created: None,
+                error: Some(why.to_string()),
+                token: None,
+            }
+        }
     };
     {
         let mut g = lock();
         if g.is_done(&input.id) {
-            return CreateOutcome { created: None, error: Some("Esta proposta já foi tratada.".into()), token: None };
+            return CreateOutcome {
+                created: None,
+                error: Some("Esta proposta já foi tratada.".into()),
+                token: None,
+            };
         }
         if !g.take(&input.id, &input.token) {
-            return CreateOutcome { created: None, error: Some("O pedido não pertence a esta proposta (ou já foi usado). Nada foi criado.".into()), token: None };
+            return CreateOutcome {
+                created: None,
+                error: Some(
+                    "O pedido não pertence a esta proposta (ou já foi usado). Nada foi criado."
+                        .into(),
+                ),
+                token: None,
+            };
         }
     }
     match creator.create(&event).await {
         Ok(created) => {
             lock().mark_done(&input.id);
-            crate::log::line(if event.guests.is_empty() { "agenda: evento criado (proposta)" } else { "agenda: evento criado (proposta, com convidados)" });
-            CreateOutcome { created: Some(created), error: None, token: None }
+            crate::log::line(if event.guests.is_empty() {
+                "agenda: evento criado (proposta)"
+            } else {
+                "agenda: evento criado (proposta, com convidados)"
+            });
+            CreateOutcome {
+                created: Some(created),
+                error: None,
+                token: None,
+            }
         }
         Err(error) => {
             let token = lock().token_for(&input.id);
-            CreateOutcome { created: None, error: Some(error), token: Some(token) }
+            CreateOutcome {
+                created: None,
+                error: Some(error),
+                token: Some(token),
+            }
         }
     }
 }
@@ -321,23 +391,42 @@ pub async fn accept_plan<C: EventCreator>(
     now_ms: i64,
     quiet: Quiet,
 ) -> PlanOutcome {
-    let fail = |msg: &str| PlanOutcome { created: 0, error: Some(msg.to_string()) };
+    let fail = |msg: &str| PlanOutcome {
+        created: 0,
+        error: Some(msg.to_string()),
+    };
     if !input.confirmed {
         return fail("Falta o clique de confirmação.");
     }
-    let Some(day) = parse_date(input.date.trim()) else { return fail("Data inválida.") };
+    let Some(day) = parse_date(input.date.trim()) else {
+        return fail("Data inválida.");
+    };
     if !complete {
-        return fail("Não consegui ler toda a agenda agora; o plano não é gravado com a agenda incompleta.");
+        return fail(
+            "Não consegui ler toda a agenda agora; o plano não é gravado com a agenda incompleta.",
+        );
     }
-    let ranges: Vec<(i64, i64)> = input.blocks.iter().map(|b| (b.start_ms, b.end_ms)).collect();
+    let ranges: Vec<(i64, i64)> = input
+        .blocks
+        .iter()
+        .map(|b| (b.start_ms, b.end_ms))
+        .collect();
     if let Err(why) = plano::check_blocks(day, TODO_TIME_ZONE, now_ms, events, &ranges, quiet) {
         return fail(why);
     }
-    if input.blocks.iter().any(|b| b.title.trim().is_empty() || b.title.chars().count() > 200) {
+    if input
+        .blocks
+        .iter()
+        .any(|b| b.title.trim().is_empty() || b.title.chars().count() > 200)
+    {
         return fail("Todo bloco precisa de um título (até 200 caracteres).");
     }
     let key = plan_key(input.date.trim());
-    if !gate.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take(&key, &input.token) {
+    if !gate
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .take(&key, &input.token)
+    {
         return fail("O plano não pertence a esta tela (ou já foi aceito). Nada foi criado.");
     }
     let mut created = 0;
@@ -355,13 +444,23 @@ pub async fn accept_plan<C: EventCreator>(
         match creator.create(&event).await {
             Ok(_) => created += 1,
             Err(error) => {
-                crate::log::line(format!("agenda: plano aceito, parou no bloco {} de {}", created + 1, input.blocks.len()));
-                return PlanOutcome { created, error: Some(error) };
+                crate::log::line(format!(
+                    "agenda: plano aceito, parou no bloco {} de {}",
+                    created + 1,
+                    input.blocks.len()
+                ));
+                return PlanOutcome {
+                    created,
+                    error: Some(error),
+                };
             }
         }
     }
     crate::log::line(format!("agenda: plano aceito, {created} blocos criados"));
-    PlanOutcome { created, error: None }
+    PlanOutcome {
+        created,
+        error: None,
+    }
 }
 
 #[cfg(test)]
@@ -382,12 +481,23 @@ mod tests {
         async fn create(&self, event: &ProposalEvent) -> Result<CreatedEvent, String> {
             self.calls.fetch_add(1, Ordering::SeqCst);
             self.seen.lock().unwrap().push(event.clone());
-            if self.fail { Err("falha sintética".into()) } else { Ok(CreatedEvent { id: format!("e{}", self.calls.load(Ordering::SeqCst)), link: None }) }
+            if self.fail {
+                Err("falha sintética".into())
+            } else {
+                Ok(CreatedEvent {
+                    id: format!("e{}", self.calls.load(Ordering::SeqCst)),
+                    link: None,
+                })
+            }
         }
     }
 
     fn block_on<F: Future>(f: F) -> F::Output {
-        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(f)
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(f)
     }
 
     const NOW: i64 = 1_790_000_000_000; // 2026-09-21
@@ -418,7 +528,9 @@ mod tests {
         // Sem o clique de confirmação.
         let mut no_click = ok.clone();
         no_click.confirmed = false;
-        assert!(block_on(create(&fake, &gate, no_click, NOW)).error.is_some());
+        assert!(block_on(create(&fake, &gate, no_click, NOW))
+            .error
+            .is_some());
         // Token errado, vazio ou de outra proposta.
         for bad in ["", "tok-alheio"] {
             let mut wrong = ok.clone();
@@ -426,7 +538,12 @@ mod tests {
             assert!(block_on(create(&fake, &gate, wrong, NOW)).created.is_none());
         }
         // Data ou hora em branco (o que a extração deixou ambíguo): nunca é gravado.
-        for (date, time) in [("", "15:00"), ("2027-03-02", ""), ("sexta", "15:00"), ("2027-03-02", "tarde")] {
+        for (date, time) in [
+            ("", "15:00"),
+            ("2027-03-02", ""),
+            ("sexta", "15:00"),
+            ("2027-03-02", "tarde"),
+        ] {
             let mut blank = ok.clone();
             blank.date = date.into();
             blank.time = time.into();
@@ -437,7 +554,11 @@ mod tests {
         let mut past = ok.clone();
         past.date = "2020-01-01".into();
         assert!(block_on(create(&fake, &gate, past, NOW)).error.is_some());
-        assert_eq!(fake.calls.load(Ordering::SeqCst), 0, "nada foi criado até aqui");
+        assert_eq!(
+            fake.calls.load(Ordering::SeqCst),
+            0,
+            "nada foi criado até aqui"
+        );
         // Com tudo certo, um clique cria um evento; o mesmo token não vale de novo.
         let out = block_on(create(&fake, &gate, ok.clone(), NOW));
         assert!(out.created.is_some() && out.error.is_none());
@@ -445,7 +566,14 @@ mod tests {
         assert!(block_on(create(&fake, &gate, ok, NOW)).created.is_none());
         assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
         let seen = fake.seen.lock().unwrap();
-        assert_eq!((seen[0].date.as_str(), seen[0].time.as_deref(), seen[0].duration_minutes), ("2027-03-02", Some("15:00"), 60));
+        assert_eq!(
+            (
+                seen[0].date.as_str(),
+                seen[0].time.as_deref(),
+                seen[0].duration_minutes
+            ),
+            ("2027-03-02", Some("15:00"), 60)
+        );
         assert!(seen[0].guests.is_empty());
     }
 
@@ -454,15 +582,27 @@ mod tests {
         let gate = Mutex::new(Gate::new(None));
         let fake = Fake::default();
         let mut with_guests = input(&gate);
-        with_guests.guests = vec!["Convidado@Example.com".into(), "convidado@example.com".into()];
+        with_guests.guests = vec![
+            "Convidado@Example.com".into(),
+            "convidado@example.com".into(),
+        ];
         // Clicou em Criar, mas não confirmou os convidados: não cria e o token não é gasto.
         let out = block_on(create(&fake, &gate, with_guests.clone(), NOW));
-        assert!(out.created.is_none() && out.error.as_deref().is_some_and(|e| e.contains("convidados")));
+        assert!(
+            out.created.is_none()
+                && out
+                    .error
+                    .as_deref()
+                    .is_some_and(|e| e.contains("convidados"))
+        );
         assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
         with_guests.guests_confirmed = true;
         let out = block_on(create(&fake, &gate, with_guests, NOW));
         assert!(out.created.is_some());
-        assert_eq!(fake.seen.lock().unwrap()[0].guests, ["convidado@example.com"]);
+        assert_eq!(
+            fake.seen.lock().unwrap()[0].guests,
+            ["convidado@example.com"]
+        );
         // A próxima proposta com convidados pede de novo: a confirmação anterior não vale.
         let mut next = input(&gate);
         next.id = "ev-2".into();
@@ -471,17 +611,33 @@ mod tests {
         assert!(block_on(create(&fake, &gate, next, NOW)).created.is_none());
         assert_eq!(fake.calls.load(Ordering::SeqCst), 1);
         // E-mail que não é e-mail.
-        assert!(clean_guests(&["não é email".into()]).is_err() && clean_guests(&["a@b".into()]).is_err());
-        assert!(clean_guests(&(0..21).map(|i| format!("p{i}@example.com")).collect::<Vec<_>>()).is_err());
+        assert!(
+            clean_guests(&["não é email".into()]).is_err()
+                && clean_guests(&["a@b".into()]).is_err()
+        );
+        assert!(clean_guests(
+            &(0..21)
+                .map(|i| format!("p{i}@example.com"))
+                .collect::<Vec<_>>()
+        )
+        .is_err());
         // O código não guarda a escolha: não há campo nem arquivo de "sempre permitir".
         let source = include_str!("criar.rs");
-        assert!(!source.to_lowercase().contains(&["sempre", "_permitir"].concat()) && !source.contains(&["always", "_allow"].concat()));
+        assert!(
+            !source
+                .to_lowercase()
+                .contains(&["sempre", "_permitir"].concat())
+                && !source.contains(&["always", "_allow"].concat())
+        );
     }
 
     #[test]
     fn a_failed_creation_returns_a_new_token_and_marks_nothing_done() {
         let gate = Mutex::new(Gate::new(None));
-        let fake = Fake { fail: true, ..Fake::default() };
+        let fake = Fake {
+            fail: true,
+            ..Fake::default()
+        };
         let first = input(&gate);
         let out = block_on(create(&fake, &gate, first.clone(), NOW));
         assert!(out.created.is_none() && out.error.is_some());
@@ -515,7 +671,14 @@ mod tests {
         PlanAcceptInput {
             date: "2027-03-02".into(),
             token: gate.lock().unwrap().token_for(&plan_key("2027-03-02")),
-            blocks: blocks.iter().map(|&(s, e)| PlanBlockInput { title: "Responder: Ana".into(), start_ms: s, end_ms: e }).collect(),
+            blocks: blocks
+                .iter()
+                .map(|&(s, e)| PlanBlockInput {
+                    title: "Responder: Ana".into(),
+                    start_ms: s,
+                    end_ms: e,
+                })
+                .collect(),
             confirmed: true,
         }
     }
@@ -531,15 +694,52 @@ mod tests {
         assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
         let mut no_click = input.clone();
         no_click.confirmed = false;
-        assert_eq!(block_on(accept_plan(&fake, &gate, no_click, &[], true, now, plano::QUIET)).created, 0);
+        assert_eq!(
+            block_on(accept_plan(
+                &fake,
+                &gate,
+                no_click,
+                &[],
+                true,
+                now,
+                plano::QUIET
+            ))
+            .created,
+            0
+        );
         assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
-        let out = block_on(accept_plan(&fake, &gate, input.clone(), &[], true, now, plano::QUIET));
+        let out = block_on(accept_plan(
+            &fake,
+            &gate,
+            input.clone(),
+            &[],
+            true,
+            now,
+            plano::QUIET,
+        ));
         assert_eq!((out.created, out.error), (2, None));
         assert_eq!(fake.calls.load(Ordering::SeqCst), 2);
-        assert!(fake.seen.lock().unwrap().iter().all(|e| e.guests.is_empty()));
+        assert!(fake
+            .seen
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|e| e.guests.is_empty()));
         assert_eq!(fake.seen.lock().unwrap()[1].duration_minutes, 45);
         // O mesmo token não vale duas vezes.
-        assert_eq!(block_on(accept_plan(&fake, &gate, input, &[], true, now, plano::QUIET)).created, 0);
+        assert_eq!(
+            block_on(accept_plan(
+                &fake,
+                &gate,
+                input,
+                &[],
+                true,
+                now,
+                plano::QUIET
+            ))
+            .created,
+            0
+        );
         assert_eq!(fake.calls.load(Ordering::SeqCst), 2);
     }
 
@@ -548,17 +748,51 @@ mod tests {
         let gate = Mutex::new(Gate::new(None));
         let fake = Fake::default();
         let now = at(0, 0) - 3_600_000;
-        let meeting = AgendaEvent { id: "g".into(), source: "google", title: "Sintético".into(), start_ms: at(10, 0), end_ms: at(11, 0), all_day: false, tz: None, link: None };
+        let meeting = AgendaEvent {
+            id: "g".into(),
+            source: "google",
+            title: "Sintético".into(),
+            start_ms: at(10, 0),
+            end_ms: at(11, 0),
+            all_day: false,
+            tz: None,
+            link: None,
+        };
         // Em cima de um evento, no silêncio e com a agenda incompleta: nada é criado.
-        for (blocks, complete) in [(vec![(at(10, 15), at(10, 45))], true), (vec![(at(22, 30), at(23, 0))], true), (vec![(at(6, 0), at(6, 30))], true), (vec![(at(12, 0), at(12, 30))], false)] {
+        for (blocks, complete) in [
+            (vec![(at(10, 15), at(10, 45))], true),
+            (vec![(at(22, 30), at(23, 0))], true),
+            (vec![(at(6, 0), at(6, 30))], true),
+            (vec![(at(12, 0), at(12, 30))], false),
+        ] {
             let input = plan_input(&gate, &blocks);
-            let out = block_on(accept_plan(&fake, &gate, input, std::slice::from_ref(&meeting), complete, now, plano::QUIET));
+            let out = block_on(accept_plan(
+                &fake,
+                &gate,
+                input,
+                std::slice::from_ref(&meeting),
+                complete,
+                now,
+                plano::QUIET,
+            ));
             assert!(out.created == 0 && out.error.is_some());
         }
         assert_eq!(fake.calls.load(Ordering::SeqCst), 0);
         // O bloco livre passa.
         let ok = plan_input(&gate, &[(at(12, 0), at(12, 30))]);
-        assert_eq!(block_on(accept_plan(&fake, &gate, ok, std::slice::from_ref(&meeting), true, now, plano::QUIET)).created, 1);
+        assert_eq!(
+            block_on(accept_plan(
+                &fake,
+                &gate,
+                ok,
+                std::slice::from_ref(&meeting),
+                true,
+                now,
+                plano::QUIET
+            ))
+            .created,
+            1
+        );
     }
 
     #[test]

@@ -7,9 +7,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 
 const SEM_PLAYER: &str = "nenhum player de mídia ativo";
 const NADA_ABERTO: &str = "nenhum player de mídia ativo; nada foi aberto";
@@ -69,21 +67,13 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(5),
-        check_availability,
+        check_availability: |ctx| {
+            super::require_any_capability(ctx, &["media_session"], SEM_PLAYER)
+        },
         dry_run,
-        execute,
+        execute: |args, ctx| super::execute_planned(args, ctx, plano, run_os),
         verify,
         audit_summary,
-    }
-}
-
-fn check_availability(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability("media_session") {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: SEM_PLAYER.to_string(),
-        }
     }
 }
 
@@ -137,16 +127,22 @@ pub(crate) fn run_with(backend: &dyn MidiaBackend, op: Op) -> Result<Value, Tool
     let sessao = backend
         .atual()
         .ok_or_else(|| ToolError::PrerequisiteMissing(NADA_ABERTO.into()))?;
-    let antes = sessao.leitura().ok_or_else(|| ToolError::ExecutionFailed(ILEGIVEL.into()))?;
+    let antes = sessao
+        .leitura()
+        .ok_or_else(|| ToolError::ExecutionFailed(ILEGIVEL.into()))?;
     if !sessao.controle(op) {
         return Err(ToolError::ExecutionFailed(RECUSADO.into()));
     }
-    let mut depois = sessao.leitura().ok_or_else(|| ToolError::ExecutionFailed(ILEGIVEL.into()))?;
+    let mut depois = sessao
+        .leitura()
+        .ok_or_else(|| ToolError::ExecutionFailed(ILEGIVEL.into()))?;
     let mut passos = 0;
     while !confirmado(op, &antes, &depois) && passos < PASSOS {
         backend.pausa();
         passos += 1;
-        depois = sessao.leitura().ok_or_else(|| ToolError::ExecutionFailed(ILEGIVEL.into()))?;
+        depois = sessao
+            .leitura()
+            .ok_or_else(|| ToolError::ExecutionFailed(ILEGIVEL.into()))?;
     }
     let status = match depois.estado {
         Estado::Tocando => "tocando",
@@ -159,19 +155,6 @@ pub(crate) fn run_with(backend: &dyn MidiaBackend, op: Op) -> Result<Value, Tool
         "faixa_mudou": depois.faixa != antes.faixa,
         "pedido": pedido(op),
     }))
-}
-
-fn execute(args: Value, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        let op = plano(&args)?;
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // COM fica na thread do bloqueio e não atravessa `await`.
-        tokio::task::spawn_blocking(move || run_os(op))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
 }
 
 #[cfg(all(windows, not(test)))]
@@ -203,8 +186,8 @@ impl MidiaBackend for SemPlayer {
 pub(crate) fn session_present() -> bool {
     let _com = crate::mochi::tools::audio::win::Com::init();
     // Guarda o resultado antes do COM sair de escopo, como em `audio::output_present`.
-    let presente = win::Os.atual().is_some();
-    presente
+
+    win::Os.atual().is_some()
 }
 
 #[cfg(not(all(windows, not(test))))]
@@ -283,7 +266,10 @@ mod win {
                         return None;
                     }
                     let artista = p.Artist().map(|s| s.to_string_lossy()).unwrap_or_default();
-                    let album = p.AlbumTitle().map(|s| s.to_string_lossy()).unwrap_or_default();
+                    let album = p
+                        .AlbumTitle()
+                        .map(|s| s.to_string_lossy())
+                        .unwrap_or_default();
                     Some(faixa_id(&titulo, &artista, &album))
                 });
             Some(Leitura { estado, faixa })
@@ -326,7 +312,7 @@ mod tests {
     use std::rc::Rc;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ToolContext, ToolRegistry};
 
     /// Sessão falsa. `aceita: false` recusa o comando; `aplica: false` aceita e não muda nada.
     #[derive(Clone)]
@@ -367,7 +353,9 @@ mod tests {
                 match op {
                     Op::Tocar => self.estado.set(Estado::Tocando),
                     Op::Pausar => self.estado.set(Estado::Pausado),
-                    Op::Proxima | Op::Anterior => self.faixa.set(Some(self.faixa.get().unwrap_or(0) + 1)),
+                    Op::Proxima | Op::Anterior => {
+                        self.faixa.set(Some(self.faixa.get().unwrap_or(0) + 1))
+                    }
                 }
             }
             true
@@ -391,7 +379,9 @@ mod tests {
     impl MidiaBackend for Falso {
         fn atual(&self) -> Option<Box<dyn Sessao>> {
             let i = self.atual?;
-            self.sessoes.get(i).map(|p| Box::new(p.clone()) as Box<dyn Sessao>)
+            self.sessoes
+                .get(i)
+                .map(|p| Box::new(p.clone()) as Box<dyn Sessao>)
         }
 
         fn pausa(&self) {
@@ -403,7 +393,10 @@ mod tests {
     fn schema_accepts_the_four_actions_and_refuses_the_rest() {
         let s = tool().input_schema;
         for acao in ["tocar", "pausar", "proxima", "anterior"] {
-            assert!(validate_schema(&s, &json!({ "acao": acao })).is_ok(), "{acao}");
+            assert!(
+                validate_schema(&s, &json!({ "acao": acao })).is_ok(),
+                "{acao}"
+            );
         }
         for bad in [
             json!({}),
@@ -411,7 +404,10 @@ mod tests {
             json!({ "acao": 1 }),
             json!({ "acao": "tocar", "cmd": "whoami" }),
         ] {
-            assert!(matches!(validate_schema(&s, &bad), Err(ToolError::InvalidInput(_))), "{bad}");
+            assert!(
+                matches!(validate_schema(&s, &bad), Err(ToolError::InvalidInput(_))),
+                "{bad}"
+            );
         }
     }
 
@@ -421,7 +417,10 @@ mod tests {
         assert_eq!(plano(&json!({ "acao": "pausar" })).unwrap(), Op::Pausar);
         assert_eq!(plano(&json!({ "acao": "proxima" })).unwrap(), Op::Proxima);
         assert_eq!(plano(&json!({ "acao": "anterior" })).unwrap(), Op::Anterior);
-        assert!(matches!(plano(&json!({ "acao": "parar" })), Err(ToolError::InvalidInput(_))));
+        assert!(matches!(
+            plano(&json!({ "acao": "parar" })),
+            Err(ToolError::InvalidInput(_))
+        ));
         assert_eq!(pedido(Op::Tocar), "tocando");
         assert_eq!(pedido(Op::Pausar), "pausado");
         assert_eq!(pedido(Op::Proxima), "troca_de_faixa");
@@ -440,9 +439,16 @@ mod tests {
         assert!(verify(&troca, &nova).is_ok());
 
         let tocar = json!({ "acao": "tocar" });
-        assert!(verify(&tocar, &json!({ "status": "tocando", "faixa_mudou": false, "pedido": "tocando" })).is_ok());
+        assert!(verify(
+            &tocar,
+            &json!({ "status": "tocando", "faixa_mudou": false, "pedido": "tocando" })
+        )
+        .is_ok());
         assert!(matches!(
-            verify(&tocar, &json!({ "status": "pausado", "faixa_mudou": false, "pedido": "tocando" })),
+            verify(
+                &tocar,
+                &json!({ "status": "pausado", "faixa_mudou": false, "pedido": "tocando" })
+            ),
             Err(ToolError::VerificationFailed(_))
         ));
     }
@@ -535,7 +541,12 @@ mod tests {
         let out = run_with(&f, Op::Anterior).unwrap();
         assert_eq!(out["faixa_mudou"], true);
         assert!(verify(&json!({ "acao": "anterior" }), &out).is_ok());
-        let mut chaves: Vec<&str> = out.as_object().unwrap().keys().map(String::as_str).collect();
+        let mut chaves: Vec<&str> = out
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
         chaves.sort();
         assert_eq!(chaves, vec!["acao", "faixa_mudou", "pedido", "status"]);
     }
@@ -554,7 +565,9 @@ mod tests {
         let registry = ToolRegistry::with_default_tools();
         assert!(registry.is_enabled("midia"));
         assert_eq!(
-            registry.get_if_available("midia", &ToolContext::new()).unwrap_err(),
+            registry
+                .get_if_available("midia", &ToolContext::new())
+                .unwrap_err(),
             ToolError::PrerequisiteMissing(SEM_PLAYER.into())
         );
         let ctx = ToolContext::new().with_capability("media_session");
@@ -567,7 +580,10 @@ mod tests {
             dry_run(&json!({ "acao": "pausar" })).unwrap(),
             "Pausar o player de mídia ativo do Windows."
         );
-        assert!(matches!(dry_run(&json!({ "acao": "parar" })), Err(ToolError::InvalidInput(_))));
+        assert!(matches!(
+            dry_run(&json!({ "acao": "parar" })),
+            Err(ToolError::InvalidInput(_))
+        ));
     }
 
     #[test]

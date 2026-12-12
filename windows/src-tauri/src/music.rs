@@ -68,7 +68,10 @@ pub fn parse_lrc(text: &str) -> Vec<LyricLine> {
             }
         }
         for t in times {
-            lines.push(LyricLine { t, text: rest.trim().to_string() });
+            lines.push(LyricLine {
+                t,
+                text: rest.trim().to_string(),
+            });
         }
     }
     // O LRC diz "offset positivo = a letra adianta": a linha entra antes.
@@ -108,12 +111,18 @@ pub fn synced_from_json(body: &str) -> Option<String> {
     if v.get("instrumental").and_then(|x| x.as_bool()) == Some(true) {
         return None;
     }
-    v.get("syncedLyrics")?.as_str().map(str::to_string).filter(|s| !s.trim().is_empty())
+    v.get("syncedLyrics")?
+        .as_str()
+        .map(str::to_string)
+        .filter(|s| !s.trim().is_empty())
 }
 
 /// A consulta à LRCLIB. A duração é arredondada em segundos; sem álbum, o parâmetro sai.
 pub fn lrclib_url(artist: &str, title: &str, album: &str, duration: f64) -> Option<reqwest::Url> {
-    let mut params = vec![("artist_name", artist.trim().to_string()), ("track_name", title.trim().to_string())];
+    let mut params = vec![
+        ("artist_name", artist.trim().to_string()),
+        ("track_name", title.trim().to_string()),
+    ];
     if !album.trim().is_empty() {
         params.push(("album_name", album.trim().to_string()));
     }
@@ -126,7 +135,12 @@ pub fn lrclib_url(artist: &str, title: &str, album: &str, duration: f64) -> Opti
 /// Nome estável do arquivo da faixa no cache (FNV-1a de artista, título e duração em segundos).
 pub fn cache_key(artist: &str, title: &str, duration: f64) -> String {
     let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    let joined = format!("{}\u{1f}{}\u{1f}{}", artist.trim().to_lowercase(), title.trim().to_lowercase(), duration.round() as i64);
+    let joined = format!(
+        "{}\u{1f}{}\u{1f}{}",
+        artist.trim().to_lowercase(),
+        title.trim().to_lowercase(),
+        duration.round() as i64
+    );
     for byte in joined.bytes() {
         hash ^= byte as u64;
         hash = hash.wrapping_mul(0x0100_0000_01b3);
@@ -146,7 +160,10 @@ const NOT_FOUND_DAYS: u64 = 7;
 const CACHE_LIMIT: usize = 400;
 
 fn now_secs() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
 }
 
 /// Uma entrada vazia (a LRCLIB não tinha) expira; uma letra fica.
@@ -169,7 +186,10 @@ fn write_cache(key: &str, lines: &[LyricLine]) {
     if std::fs::create_dir_all(&dir).is_err() {
         return;
     }
-    let entry = Cached { at: now_secs(), lines: lines.to_vec() };
+    let entry = Cached {
+        at: now_secs(),
+        lines: lines.to_vec(),
+    };
     if let Ok(bytes) = serde_json::to_vec(&entry) {
         let _ = std::fs::write(dir.join(format!("{key}.json")), bytes);
     }
@@ -178,7 +198,9 @@ fn write_cache(key: &str, lines: &[LyricLine]) {
 
 /// Passou de CACHE_LIMIT arquivos: os mais antigos saem.
 fn prune_cache(dir: &std::path::Path) {
-    let Ok(read) = std::fs::read_dir(dir) else { return };
+    let Ok(read) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut files: Vec<(std::time::SystemTime, std::path::PathBuf)> = read
         .filter_map(|e| e.ok())
         .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
@@ -194,12 +216,21 @@ fn prune_cache(dir: &std::path::Path) {
 
 const LRCLIB_LIMIT: usize = 512 * 1024;
 
-async fn fetch_lrclib(artist: &str, title: &str, album: &str, duration: f64) -> Result<Vec<LyricLine>, String> {
+async fn fetch_lrclib(
+    artist: &str,
+    title: &str,
+    album: &str,
+    duration: f64,
+) -> Result<Vec<LyricLine>, String> {
     let url = lrclib_url(artist, title, album, duration).ok_or("endereço inválido")?;
     let client = reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(6))
         .timeout(std::time::Duration::from_secs(10))
-        .user_agent(concat!("Lumen/", env!("CARGO_PKG_VERSION"), " (https://github.com/playertwo1/lumen)"))
+        .user_agent(concat!(
+            "Lumen/",
+            env!("CARGO_PKG_VERSION"),
+            " (https://github.com/playertwo1/lumen)"
+        ))
         .build()
         .map_err(|e| e.to_string())?;
     let response = client.get(url).send().await.map_err(|e| e.to_string())?;
@@ -211,15 +242,28 @@ async fn fetch_lrclib(artist: &str, title: &str, album: &str, duration: f64) -> 
     }
     let body = crate::net::read_capped(response, LRCLIB_LIMIT).await?;
     let text = String::from_utf8_lossy(&body);
-    Ok(synced_from_json(&text).map(|lrc| parse_lrc(&lrc)).unwrap_or_default())
+    Ok(synced_from_json(&text)
+        .map(|lrc| parse_lrc(&lrc))
+        .unwrap_or_default())
 }
 
 /// A letra sincronizada da faixa, do disco ou da LRCLIB. Sem "Mostrar letra" ligado, nada é lido nem enviado.
 /// `None`: desligado, sem letra sincronizada ou sem rede (nesse caso nada é gravado, e a próxima vez tenta de novo).
 #[tauri::command]
-pub async fn music_lyrics(app: AppHandle, artist: String, title: String, album: String, duration: f64) -> Option<Lyrics> {
+pub async fn music_lyrics(
+    app: AppHandle,
+    artist: String,
+    title: String,
+    album: String,
+    duration: f64,
+) -> Option<Lyrics> {
     use tauri::Manager;
-    let on = app.state::<crate::Shared>().settings.lock().unwrap().show_lyrics;
+    let on = app
+        .state::<crate::Shared>()
+        .settings
+        .lock()
+        .unwrap()
+        .show_lyrics;
     if !on || title.trim().is_empty() {
         return None;
     }
@@ -237,7 +281,8 @@ pub async fn music_lyrics(app: AppHandle, artist: String, title: String, album: 
     match fetch_lrclib(&artist, &title, &album, duration).await {
         Ok(lines) => {
             let to_cache = lines.clone();
-            let _ = tauri::async_runtime::spawn_blocking(move || write_cache(&key, &to_cache)).await;
+            let _ =
+                tauri::async_runtime::spawn_blocking(move || write_cache(&key, &to_cache)).await;
             (!lines.is_empty()).then_some(Lyrics { lines })
         }
         Err(err) => {
@@ -254,8 +299,15 @@ pub fn friendly_app(id: &str) -> String {
     let id = id.trim();
     let id = id.split('!').next().unwrap_or(id);
     let id = id.split('_').next().unwrap_or(id);
-    let id = id.strip_suffix(".exe").or_else(|| id.strip_suffix(".EXE")).unwrap_or(id);
-    id.rsplit('.').next().filter(|s| !s.is_empty()).unwrap_or(id).to_string()
+    let id = id
+        .strip_suffix(".exe")
+        .or_else(|| id.strip_suffix(".EXE"))
+        .unwrap_or(id);
+    id.rsplit('.')
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(id)
+        .to_string()
 }
 
 // ── Comandos e ligação ────────────────────────────────────────────────────────
@@ -265,7 +317,10 @@ pub fn friendly_app(id: &str) -> String {
 pub async fn music_refresh(app: AppHandle) -> Option<MusicState> {
     #[cfg(windows)]
     {
-        tauri::async_runtime::spawn_blocking(move || win::refresh(&app)).await.ok().flatten()
+        tauri::async_runtime::spawn_blocking(move || win::refresh(&app))
+            .await
+            .ok()
+            .flatten()
     }
     #[cfg(not(windows))]
     {
@@ -279,7 +334,9 @@ pub async fn music_refresh(app: AppHandle) -> Option<MusicState> {
 pub async fn music_control(app: AppHandle, action: String, value: Option<f64>) -> bool {
     #[cfg(windows)]
     {
-        tauri::async_runtime::spawn_blocking(move || win::control(&app, &action, value)).await.unwrap_or(false)
+        tauri::async_runtime::spawn_blocking(move || win::control(&app, &action, value))
+            .await
+            .unwrap_or(false)
     }
     #[cfg(not(windows))]
     {
@@ -336,7 +393,13 @@ mod win {
     }
 
     static SHARED: LazyLock<Mutex<Shared>> = LazyLock::new(|| {
-        Mutex::new(Shared { generation: 0, active: false, wake: None, state: MusicState::default(), art_sent: String::new() })
+        Mutex::new(Shared {
+            generation: 0,
+            active: false,
+            wake: None,
+            state: MusicState::default(),
+            art_sent: String::new(),
+        })
     });
 
     #[derive(Serialize, Clone)]
@@ -438,7 +501,10 @@ mod win {
                 if let Some(b) = bound.take() {
                     b.unbind();
                 }
-                bound = manager.GetCurrentSession().ok().map(|s| Bound::bind(s, &tx));
+                bound = manager
+                    .GetCurrentSession()
+                    .ok()
+                    .map(|s| Bound::bind(s, &tx));
                 rebind = false;
             }
             read_and_emit(&app, generation, bound.as_ref().map(|b| &b.session));
@@ -501,7 +567,9 @@ mod win {
         }
     }
 
-    fn wake_on<A: windows::core::RuntimeType + 'static>(tx: &Sender<Wake>) -> TypedEventHandler<Session, A> {
+    fn wake_on<A: windows::core::RuntimeType + 'static>(
+        tx: &Sender<Wake>,
+    ) -> TypedEventHandler<Session, A> {
         let tx = tx.clone();
         TypedEventHandler::new(move |_, _| {
             let _ = tx.send(Wake::Changed);
@@ -510,7 +578,10 @@ mod win {
     }
 
     fn art_key(artist: &str, album: &str, title: &str) -> String {
-        format!("music:{}", cache_key(&format!("{artist}\u{1f}{album}"), title, 0.0))
+        format!(
+            "music:{}",
+            cache_key(&format!("{artist}\u{1f}{album}"), title, 0.0)
+        )
     }
 
     fn snapshot(session: &Session) -> windows::core::Result<(MusicState, MediaProperties)> {
@@ -527,7 +598,10 @@ mod win {
         let has_track = !title.trim().is_empty();
         let state = MusicState {
             running: has_track,
-            app: session.SourceAppUserModelId().map(|id| friendly_app(&id.to_string_lossy())).unwrap_or_default(),
+            app: session
+                .SourceAppUserModelId()
+                .map(|id| friendly_app(&id.to_string_lossy()))
+                .unwrap_or_default(),
             art_key: art_key(&artist, &album, &title),
             title: title.trim().to_string(),
             artist: artist.trim().to_string(),
@@ -571,7 +645,9 @@ mod win {
     /// título, o próximo evento a traz.
     fn artwork(app: &AppHandle, generation: u64, state: &MusicState, props: &MediaProperties) {
         use tauri::Emitter;
-        let Some(data) = thumbnail(props).as_deref().and_then(data_url) else { return };
+        let Some(data) = thumbnail(props).as_deref().and_then(data_url) else {
+            return;
+        };
         {
             let mut s = SHARED.lock().unwrap();
             if !(s.active && s.generation == generation) {
@@ -582,7 +658,10 @@ mod win {
         let _ = app.emit_to(
             crate::island::WINDOW_LABEL,
             ARTWORK_EVENT,
-            Artwork { art_key: state.art_key.clone(), data_url: data },
+            Artwork {
+                art_key: state.art_key.clone(),
+                data_url: data,
+            },
         );
     }
 
@@ -601,7 +680,11 @@ mod win {
 
     fn current_session() -> Option<Session> {
         com();
-        Manager::RequestAsync().and_then(|op| op.get()).ok()?.GetCurrentSession().ok()
+        Manager::RequestAsync()
+            .and_then(|op| op.get())
+            .ok()?
+            .GetCurrentSession()
+            .ok()
     }
 
     pub fn refresh(app: &AppHandle) -> Option<MusicState> {
@@ -626,7 +709,9 @@ mod win {
             }
             s.state.duration
         };
-        let Some(session) = current_session() else { return false };
+        let Some(session) = current_session() else {
+            return false;
+        };
         macro_rules! asked {
             ($op:expr) => {
                 $op.and_then(|op| op.get()).unwrap_or(false)
@@ -638,7 +723,9 @@ mod win {
             "next" => asked!(session.TrySkipNextAsync()),
             "previous" => asked!(session.TrySkipPreviousAsync()),
             "seek" => match session.GetTimelineProperties().and_then(|t| t.StartTime()) {
-                Ok(start) => asked!(session.TryChangePlaybackPositionAsync(start.Duration + (target * 10_000_000.0) as i64)),
+                Ok(start) => asked!(session.TryChangePlaybackPositionAsync(
+                    start.Duration + (target * 10_000_000.0) as i64
+                )),
                 Err(_) => false,
             },
             _ => false,
@@ -662,14 +749,28 @@ mod tests {
 
     #[test]
     fn lrc_lines_come_in_time_order_with_several_tags() {
-        let lines = parse_lrc("[ar:Fulano]\n[00:12.50]Segunda\n[00:01.00][00:30.25]Primeira e coro\n\n[01:02]Fim");
+        let lines = parse_lrc(
+            "[ar:Fulano]\n[00:12.50]Segunda\n[00:01.00][00:30.25]Primeira e coro\n\n[01:02]Fim",
+        );
         assert_eq!(
             lines,
             vec![
-                LyricLine { t: 1.0, text: "Primeira e coro".into() },
-                LyricLine { t: 12.5, text: "Segunda".into() },
-                LyricLine { t: 30.25, text: "Primeira e coro".into() },
-                LyricLine { t: 62.0, text: "Fim".into() },
+                LyricLine {
+                    t: 1.0,
+                    text: "Primeira e coro".into()
+                },
+                LyricLine {
+                    t: 12.5,
+                    text: "Segunda".into()
+                },
+                LyricLine {
+                    t: 30.25,
+                    text: "Primeira e coro".into()
+                },
+                LyricLine {
+                    t: 62.0,
+                    text: "Fim".into()
+                },
             ]
         );
     }
@@ -678,7 +779,13 @@ mod tests {
     fn lrc_keeps_empty_lines_as_breaks_and_ignores_text_without_time() {
         let lines = parse_lrc("sem marca\n[00:05.00]\n[00:09.00]Voltou");
         assert_eq!(lines.len(), 2);
-        assert_eq!(lines[0], LyricLine { t: 5.0, text: String::new() });
+        assert_eq!(
+            lines[0],
+            LyricLine {
+                t: 5.0,
+                text: String::new()
+            }
+        );
         assert!(parse_lrc("só texto\n[ti:Título]").is_empty());
     }
 
@@ -705,8 +812,14 @@ mod tests {
             synced_from_json(r#"{"syncedLyrics":"[00:01.00]Oi","plainLyrics":"Oi"}"#).as_deref(),
             Some("[00:01.00]Oi")
         );
-        assert_eq!(synced_from_json(r#"{"syncedLyrics":null,"plainLyrics":"Oi"}"#), None);
-        assert_eq!(synced_from_json(r#"{"instrumental":true,"syncedLyrics":"[00:01.00]x"}"#), None);
+        assert_eq!(
+            synced_from_json(r#"{"syncedLyrics":null,"plainLyrics":"Oi"}"#),
+            None
+        );
+        assert_eq!(
+            synced_from_json(r#"{"instrumental":true,"syncedLyrics":"[00:01.00]x"}"#),
+            None
+        );
         assert_eq!(synced_from_json(r#"{"syncedLyrics":"  "}"#), None);
         assert_eq!(synced_from_json("não é json"), None);
     }
@@ -716,36 +829,63 @@ mod tests {
         let url = lrclib_url("Artista & Cia", "Faixa 1", "Álbum", 215.6).unwrap();
         assert_eq!(url.host_str(), Some("lrclib.net"));
         assert_eq!(url.path(), "/api/get");
-        let pairs: Vec<(String, String)> = url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+        let pairs: Vec<(String, String)> = url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
         assert!(pairs.contains(&("artist_name".into(), "Artista & Cia".into())));
         assert!(pairs.contains(&("track_name".into(), "Faixa 1".into())));
         assert!(pairs.contains(&("album_name".into(), "Álbum".into())));
         assert!(pairs.contains(&("duration".into(), "216".into())));
         let bare = lrclib_url("A", "B", " ", 0.0).unwrap();
-        assert!(!bare.query().unwrap().contains("album_name") && !bare.query().unwrap().contains("duration"));
+        assert!(
+            !bare.query().unwrap().contains("album_name")
+                && !bare.query().unwrap().contains("duration")
+        );
     }
 
     #[test]
     fn cache_key_ignores_case_and_edge_spaces_but_not_the_track() {
-        assert_eq!(cache_key("Artista", " Faixa ", 200.2), cache_key("artista", "faixa", 200.0));
-        assert_ne!(cache_key("Artista", "Faixa", 200.0), cache_key("Artista", "Outra", 200.0));
-        assert_ne!(cache_key("Artista", "Faixa", 200.0), cache_key("Artista", "Faixa", 230.0));
+        assert_eq!(
+            cache_key("Artista", " Faixa ", 200.2),
+            cache_key("artista", "faixa", 200.0)
+        );
+        assert_ne!(
+            cache_key("Artista", "Faixa", 200.0),
+            cache_key("Artista", "Outra", 200.0)
+        );
+        assert_ne!(
+            cache_key("Artista", "Faixa", 200.0),
+            cache_key("Artista", "Faixa", 230.0)
+        );
         assert_eq!(cache_key("a", "b", 1.0).len(), 16);
     }
 
     #[test]
     fn a_missing_lyric_expires_after_a_week_but_a_found_one_stays() {
-        let none = Cached { at: 1_000, lines: vec![] };
+        let none = Cached {
+            at: 1_000,
+            lines: vec![],
+        };
         assert!(still_valid(&none, 1_000 + 6 * 86_400));
         assert!(!still_valid(&none, 1_000 + 8 * 86_400));
-        let found = Cached { at: 1_000, lines: vec![LyricLine { t: 1.0, text: "x".into() }] };
+        let found = Cached {
+            at: 1_000,
+            lines: vec![LyricLine {
+                t: 1.0,
+                text: "x".into(),
+            }],
+        };
         assert!(still_valid(&found, 1_000 + 400 * 86_400));
     }
 
     #[test]
     fn app_names_are_made_readable() {
         assert_eq!(friendly_app("Spotify.exe"), "Spotify");
-        assert_eq!(friendly_app("AppleInc.AppleMusicWin_8wekyb3d8bbwe!App"), "AppleMusicWin");
+        assert_eq!(
+            friendly_app("AppleInc.AppleMusicWin_8wekyb3d8bbwe!App"),
+            "AppleMusicWin"
+        );
         assert_eq!(friendly_app("chrome.exe"), "chrome");
         assert_eq!(friendly_app("MSEdge"), "MSEdge");
         assert_eq!(friendly_app(""), "");

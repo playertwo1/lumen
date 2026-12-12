@@ -21,7 +21,7 @@ import {
   type RepoConfig,
 } from "../../core/ajudantes";
 import type { HubContext } from "../shell";
-import { button, select, toggle } from "../ui";
+import { button, errorState, loadingState, select, toggle } from "../ui";
 import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
 
@@ -30,17 +30,22 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "ajudantes",
       t("Repository helpers"),
-      t("PR reviewer, issue triage and CI fixer, turned on repository by repository. Everything starts off. The result becomes a draft for you to publish; only in repositories with Autonomous on does Lumen post comments by itself, at most 10 a day."),
+      t(
+        "PR reviewer, issue triage and CI fixer, turned on repository by repository. Everything starts off. The result becomes a draft for you to publish; only in repositories with Autonomous on does Lumen post comments by itself, at most 10 a day.",
+      ),
       [],
       true,
     ),
   );
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = h("div", { class: "av-list" });
   const addBox = h("div", { class: "av-settings" });
-  page.append(githubContaSection(), message, listBox, addBox);
+  page.append(githubContaSection(), message, stateBox, listBox, addBox);
 
   let configured: RepoConfig[] = [];
+  let loaded = false;
+  let left = false;
   // Repositórios adicionados agora, ainda sem nenhum ajudante ligado: não existem no arquivo.
   let pending: string[] = [];
   let typed = "";
@@ -55,7 +60,12 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     }
     const v = result.value;
     // Uma resposta fora do formato não derruba a página: fica sem pastas.
-    folders = Array.isArray(v?.sessoes) && Array.isArray(v?.associacoes) && Array.isArray(v?.semPasta) ? v : { sessoes: [], associacoes: [], semPasta: [] };
+    folders =
+      Array.isArray(v?.sessoes) &&
+      Array.isArray(v?.associacoes) &&
+      Array.isArray(v?.semPasta)
+        ? v
+        : { sessoes: [], associacoes: [], semPasta: [] };
     message.textContent = "";
     draw();
   }
@@ -65,16 +75,50 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     const current = pastaDe(folders, c.repo);
     const options: [string, string][] = [["", t("No folder")]];
     // A pasta já associada fica na lista mesmo que a sessão tenha fechado.
-    const known = current && !folders.sessoes.includes(current) ? [current, ...folders.sessoes] : folders.sessoes;
+    const known =
+      current && !folders.sessoes.includes(current)
+        ? [current, ...folders.sessoes]
+        : folders.sessoes;
     for (const p of known) options.push([p, nomeDaPasta(p)]);
-    const field = select(options, current, (pasta) => {
-      void AjudantesBridge.associar(c.repo, pasta || null).then(showFolders);
-    });
+    const field = select(
+      options,
+      current,
+      (pasta) => {
+        void AjudantesBridge.associar(c.repo, pasta || null).then(showFolders);
+      },
+      t("Local copy"),
+    );
     field.title = current;
-    const box = h("div", { class: "av-actions" }, h("span", { text: t("Local copy") }), field);
-    const notes = [h("div", { class: "hub-note", text: t("Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.") })];
-    if (!current && folders.sessoes.length === 0) notes.push(h("div", { class: "hub-note", text: t("No session folder yet. Open Claude Code or Codex in your copy of the repository, then pick it here.") }));
-    if (folders.semPasta.some((r) => r.toLowerCase() === c.repo.toLowerCase())) notes.push(h("div", { class: "hub-note ac-error", text: t("Without a folder this repository does not run.") }));
+    const box = h(
+      "div",
+      { class: "av-actions" },
+      h("span", { text: t("Local copy") }),
+      field,
+    );
+    const notes = [
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "Pick the folder that holds your copy of this repository, among the folders of your sessions. Lumen reads it in a separate worktree and never changes it.",
+        ),
+      }),
+    ];
+    if (!current && folders.sessoes.length === 0)
+      notes.push(
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "No session folder yet. Open Claude Code or Codex in your copy of the repository, then pick it here.",
+          ),
+        }),
+      );
+    if (folders.semPasta.some((r) => r.toLowerCase() === c.repo.toLowerCase()))
+      notes.push(
+        h("div", {
+          class: "hub-note ac-error",
+          text: t("Without a folder this repository does not run."),
+        }),
+      );
     const wrap = h("div", { class: "av-list" }, box);
     wrap.append(...notes);
     return wrap;
@@ -82,17 +126,43 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
 
   function cards(): RepoConfig[] {
     const known = new Set(configured.map((c) => c.repo.toLowerCase()));
-    return [...configured, ...pending.filter((r) => !known.has(r.toLowerCase())).map(semAjudante)];
+    return [
+      ...configured,
+      ...pending.filter((r) => !known.has(r.toLowerCase())).map(semAjudante),
+    ];
   }
 
   function show(result: AjudantesResult<RepoConfig[]>) {
+    if (left) return;
     message.textContent = "";
-    if (!result.ok) {
-      message.textContent = result.error;
+    if (!result.ok || !Array.isArray(result.value)) {
+      if (!loaded) {
+        clear(listBox);
+        clear(addBox);
+        clear(stateBox);
+        stateBox.append(
+          errorState(
+            t("Could not load repository helpers"),
+            t(
+              "Could not load your repository helper settings right now. Try again in a moment.",
+            ),
+            () => void load(),
+            t("Retry"),
+          ),
+        );
+      } else {
+        message.textContent = !result.ok
+          ? result.error
+          : t("Could not load repository helpers");
+      }
       return;
     }
+    loaded = true;
+    clear(stateBox);
     configured = result.value;
-    pending = pending.filter((r) => !configured.some((c) => c.repo.toLowerCase() === r.toLowerCase()));
+    pending = pending.filter(
+      (r) => !configured.some((c) => c.repo.toLowerCase() === r.toLowerCase()),
+    );
     draw();
     // As pastas só são lidas quando algum repositório precisa delas; abrir a página continua só lendo a configuração.
     if (!foldersLoaded && cards().some(precisaDePasta)) {
@@ -101,33 +171,76 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  async function load() {
+    if (left) return;
+    if (!loaded) {
+      clear(stateBox);
+      stateBox.append(loadingState(t("Loading repository helpers…")));
+    }
+    show(await AjudantesBridge.listar());
+  }
+
   function save(next: RepoConfig) {
     void AjudantesBridge.gravar(next).then(show);
   }
 
   function repoCard(c: RepoConfig): HTMLElement {
-    const card = h("div", { class: "av-card", "data-state": algumLigado(c) ? "on" : "off" });
+    const card = h("div", {
+      class: "av-card",
+      "data-state": algumLigado(c) ? "on" : "off",
+    });
     card.append(h("div", { class: "av-title", text: c.repo }));
     for (const a of AJUDANTES) {
       card.append(
-        h("div", { class: "av-actions" }, toggle(c[a.id], (on) => save(comAjudante(c, a.id, on))), h("span", { text: t(a.nome) })),
+        h(
+          "div",
+          { class: "av-actions" },
+          toggle(c[a.id], (on) => save(comAjudante(c, a.id, on)), t(a.nome)),
+          h("span", { text: t(a.nome) }),
+        ),
         h("div", { class: "hub-note", text: t(a.nota) }),
       );
     }
     if (precisaDePasta(c)) card.append(folderField(c));
     if (algumLigado(c)) {
       card.append(
-        h("div", { class: "av-actions" }, toggle(c.autonomo, (on) => save(comAutonomo(c, on))), h("span", { text: t("Autonomous") })),
-        h("div", { class: "hub-note", text: t("Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.") }),
+        h(
+          "div",
+          { class: "av-actions" },
+          toggle(c.autonomo, (on) => save(comAutonomo(c, on)), t("Autonomous")),
+          h("span", { text: t("Autonomous") }),
+        ),
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Posts PR and issue comments in this repository by itself, with a line saying it was the assistant, and warns you in its own chat. A draft PR always waits for your click. When off, everything waits for your click.",
+          ),
+        }),
       );
     } else {
-      card.append(h("div", { class: "hub-note", text: t("Turn on a helper to be able to turn on Autonomous.") }));
+      card.append(
+        h("div", {
+          class: "hub-note",
+          text: t("Turn on a helper to be able to turn on Autonomous."),
+        }),
+      );
     }
     card.append(
-      h("div", { class: "av-actions" }, button(t("Remove repository"), () => {
-        pending = pending.filter((r) => r.toLowerCase() !== c.repo.toLowerCase());
-        void AjudantesBridge.remover(c.repo).then(show);
-      }, "danger", true)),
+      h(
+        "div",
+        { class: "av-actions" },
+        button(
+          t("Remove repository"),
+          () => {
+            pending = pending.filter(
+              (r) => r.toLowerCase() !== c.repo.toLowerCase(),
+            );
+            void AjudantesBridge.remover(c.repo).then(show);
+          },
+          "danger",
+          true,
+        ),
+      ),
     );
     return card;
   }
@@ -136,18 +249,37 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     clear(listBox);
     listBox.append(
       h("div", { class: "av-title", text: t("Repositories") }),
-      h("div", { class: "hub-note", text: t("A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.") }),
-      h("div", { class: "hub-note", text: t("Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.") }),
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.",
+        ),
+      }),
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.",
+        ),
+      }),
     );
     const all = cards();
-    if (all.length === 0) listBox.append(h("div", { class: "hub-note", text: t("No repository yet.") }));
+    if (all.length === 0)
+      listBox.append(
+        h("div", { class: "hub-note", text: t("No repository yet.") }),
+      );
     for (const c of all) listBox.append(repoCard(c));
     drawAdd();
   }
 
   function drawAdd() {
     clear(addBox);
-    const input = h("input", { type: "text", class: "hub-input", placeholder: t("owner/repository"), "aria-label": t("Repository (owner/name)"), value: typed }) as HTMLInputElement;
+    const input = h("input", {
+      type: "text",
+      class: "hub-input",
+      placeholder: t("owner/repository"),
+      "aria-label": t("Repository (owner/name)"),
+      value: typed,
+    }) as HTMLInputElement;
     input.addEventListener("input", () => {
       typed = input.value;
     });
@@ -170,10 +302,14 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     }
     message.textContent = "";
     const repo = typed.trim();
-    if (!cards().some((c) => c.repo.toLowerCase() === repo.toLowerCase())) pending = [...pending, repo];
+    if (!cards().some((c) => c.repo.toLowerCase() === repo.toLowerCase()))
+      pending = [...pending, repo];
     typed = "";
     draw();
   }
 
-  show(await AjudantesBridge.listar());
+  ctx.onLeave = () => {
+    left = true;
+  };
+  await load();
 }

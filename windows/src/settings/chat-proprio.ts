@@ -3,27 +3,46 @@
 // criado aqui, no PC; esta tela o manda ao Rust e não o guarda nem o mostra.
 
 import { Bridge } from "../core/bridge";
-import { chatProprioProblem, isValidPin, pinLine, type ChatProprioView } from "../core/chat-proprio";
+import {
+  chatProprioProblem,
+  isValidPin,
+  pinLine,
+  type ChatProprioView,
+} from "../core/chat-proprio";
 import { h } from "../views/dom";
+import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
+import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
 export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
   let view: ChatProprioView | null = null;
 
-  const enableSwitch = host.toggle(false, (on) => void act(() => Bridge.chatProprioSetEnabled(on)));
-  const problem = h("div", { class: "notice err" });
+  const enableSwitch = host.toggle(
+    false,
+    (on) => void act(() => Bridge.chatProprioSetEnabled(on)),
+  );
+  const problem = alertBanner({ class: "notice err", style: "display:none" });
+  let lastProblem = "";
   const pinState = h("div", { class: "hint" });
   const pinInput = h("input", {
-    type: "password", inputmode: "numeric", maxlength: "4", autocomplete: "off", spellcheck: "false",
-    placeholder: t("New PIN (4 digits)"), style: "width:130px",
+    type: "password",
+    inputmode: "numeric",
+    maxlength: "4",
+    autocomplete: "off",
+    spellcheck: "false",
+    placeholder: t("New PIN (4 digits)"),
+    "aria-label": t("New PIN (4 digits)"),
+    style: "width:130px",
   }) as HTMLInputElement;
   const pinBtn = h("button", { class: "primary", text: t("Save PIN") });
   const clearBtn = h("button", { class: "danger", text: t("Remove PIN") });
   const unlockBtn = h("button", { text: t("Unblock high-risk approval") });
   const note = h("div", {});
-  const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
+  const body = h("div", {
+    style: "display:flex;flex-direction:column;gap:10px",
+  });
 
   async function act(run: () => Promise<ChatProprioView | undefined>) {
     note.replaceChildren();
@@ -34,35 +53,56 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
         draw();
       }
     } catch (err) {
-      note.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
+      note.append(
+        alertBanner({
+          class: "notice err",
+          text: t("Could not save: {error}", { error: String(err) }),
+        }),
+      );
     }
   }
 
   pinBtn.addEventListener("click", () => {
     const pin = pinInput.value;
     if (!isValidPin(pin)) {
-      note.replaceChildren(h("div", { class: "notice err", text: t("The PIN must have exactly 4 digits.") }));
+      note.replaceChildren(
+        alertBanner({
+          class: "notice err",
+          text: t("The PIN must have exactly 4 digits."),
+        }),
+      );
       return;
     }
     pinInput.value = "";
     void act(async () => {
       const next = await Bridge.chatProprioSetPin(pin);
-      note.append(h("div", { class: "hint", text: t("PIN saved.") }));
+      note.append(statusBanner({ class: "hint", text: t("PIN saved.") }));
       return next;
     });
   });
-  clearBtn.addEventListener("click", () => void act(() => Bridge.chatProprioClearPin()));
-  unlockBtn.addEventListener("click", () => void act(() => Bridge.chatProprioUnlock()));
+  clearBtn.addEventListener(
+    "click",
+    () => void act(() => Bridge.chatProprioClearPin()),
+  );
+  unlockBtn.addEventListener(
+    "click",
+    () => void act(() => Bridge.chatProprioUnlock()),
+  );
 
   function draw() {
     const v = view;
     if (!v) return;
-    enableSwitch.classList.toggle("on", v.enabled);
-    enableSwitch.setAttribute("aria-pressed", String(v.enabled));
+    setSwitch(enableSwitch, v.enabled);
     body.style.display = v.enabled ? "" : "none";
     const text = chatProprioProblem(v);
     problem.textContent = text;
     problem.style.display = text ? "" : "none";
+    if (text && text !== lastProblem) {
+      lastProblem = text;
+      announce(text, { politeness: "assertive" });
+    } else if (!text) {
+      lastProblem = "";
+    }
     pinState.textContent = pinLine(v);
     pinBtn.textContent = v.hasPin ? t("Change PIN") : t("Create PIN");
     clearBtn.style.display = v.hasPin ? "" : "none";
@@ -73,8 +113,20 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     problem,
     h("div", { class: "subhead", text: t("PIN for high-risk actions") }),
     pinState,
-    h("div", { class: "row", style: "gap:8px;align-items:center" }, pinInput, pinBtn, clearBtn, unlockBtn),
-    h("div", { class: "hint", text: t("The PIN is only created or changed here, on this computer. It is kept as a salted hash in the system vault and never appears in logs or in the chat. 1 allows and 2 denies low and medium risk; high risk needs 1 and then the PIN.") }),
+    h(
+      "div",
+      { class: "row", style: "gap:8px;align-items:center" },
+      pinInput,
+      pinBtn,
+      clearBtn,
+      unlockBtn,
+    ),
+    h("div", {
+      class: "hint",
+      text: t(
+        "The PIN is only created or changed here, on this computer. It is kept as a salted hash in the system vault and never appears in logs or in the chat. 1 allows and 2 denies low and medium risk; high risk needs 1 and then the PIN.",
+      ),
+    }),
     note,
   );
   body.style.display = "none";
@@ -84,8 +136,13 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     "div",
     { style: "display:flex;flex-direction:column;gap:10px" },
     h("div", { class: "subhead", text: t("“Message yourself” chat") }),
-    h("div", { class: "hint", text: t("Lumen sends its notices to your own number and you can reply there: “what is waiting for me?”, “summarize the conversation with NAME”, 1 to allow and 2 to deny an action. Only to your own number; to anyone else nothing leaves without your click.") }),
-    h("div", { class: "row" }, h("label", { text: t("Use the “Message yourself” chat") }), enableSwitch),
+    h("div", {
+      class: "hint",
+      text: t(
+        "Lumen sends its notices to your own number and you can reply there: “what is waiting for me?”, “summarize the conversation with NAME”, 1 to allow and 2 to deny an action. Only to your own number; to anyone else nothing leaves without your click.",
+      ),
+    }),
+    labeledRow(t("Use the “Message yourself” chat"), enableSwitch),
     body,
   );
   void Bridge.chatProprioSettings().then((v) => {

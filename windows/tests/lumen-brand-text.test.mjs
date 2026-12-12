@@ -28,12 +28,21 @@ const CASES = [
     "Fechada, uma pequena ilha fica no topo da tela. Passe o ponteiro sobre ela para trazer o Lumen de volta. Oculta, leve o ponteiro até o topo da tela.",
   ],
   ["Notch (no alto, ao centro)", "No alto, ao centro"],
-  ["Quando outra pílula termina, o notch a mostra por um instante.", "Quando outra pílula termina, a ilha a mostra por um instante."],
-  ["Silenciar ou ativar o som do Mochi", "Silenciar ou ativar o som da Bússola"],
+  [
+    "Quando outra pílula termina, o notch a mostra por um instante.",
+    "Quando outra pílula termina, a ilha a mostra por um instante.",
+  ],
+  [
+    "Silenciar ou ativar o som do Mochi",
+    "Silenciar ou ativar o som da Bússola",
+  ],
   ["Pagar um café para o Mochi", "Pagar um café para a Bússola"],
   ["O Mochi pegou.", "A Bússola pegou."],
   ["Capturado. O Mochi pegou.", "Capturado. A Bússola pegou."],
-  ["Você pode arrastar o Mochi para perto de um canto", "Você pode arrastar a Bússola para perto de um canto"],
+  [
+    "Você pode arrastar o Mochi para perto de um canto",
+    "Você pode arrastar a Bússola para perto de um canto",
+  ],
 ];
 
 test("Lumen: Geral copy has no Mochi, no Mac comparison and no notch", () => {

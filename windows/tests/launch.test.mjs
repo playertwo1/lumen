@@ -19,28 +19,52 @@ globalThis.localStorage = {
 };
 
 const {
-  DROP_LIST, DROP_TEXT_RIGHT_WITH_LIST, Launch, Launcher, MAX_PROJECTS, dropTargetAt, dropTargets, dropTargetsLayout,
-  isRootOrHome, isTemp, normalizeFolder, projectName, rememberProject,
+  DROP_LIST,
+  DROP_TEXT_RIGHT_WITH_LIST,
+  Launch,
+  Launcher,
+  MAX_PROJECTS,
+  dropTargetAt,
+  dropTargets,
+  dropTargetsLayout,
+  isRootOrHome,
+  isTemp,
+  normalizeFolder,
+  projectName,
+  rememberProject,
 } = await import("../src/core/launch.ts");
 const { buildLaunch } = await import("../src/views/launch.ts");
 const { buildSessionDropList } = await import("../src/views/session-drop.ts");
 const { State } = await import("../src/core/state.ts");
 // The drop card's geometry (USC in src/upload/sequence.ts, which Node can't
 // load as it is: it uses TypeScript parameter properties).
-const USC = { CARD_X: 10, CARD_Y: 42, CARD_W: 620, CARD_H: 124, TEXT_X: 196, REST_X: 140, REST_Y: 104 };
+const USC = {
+  CARD_X: 10,
+  CARD_Y: 42,
+  CARD_W: 620,
+  CARD_H: 124,
+  TEXT_X: 196,
+  REST_X: 140,
+  REST_Y: 104,
+};
 
 let answers;
 const plainInvoke = internals.invoke;
 internals.invoke = async (cmd, args) => {
   const result = await plainInvoke(cmd, args);
-  if (cmd in answers) return typeof answers[cmd] === "function" ? answers[cmd](args) : answers[cmd];
+  if (cmd in answers)
+    return typeof answers[cmd] === "function"
+      ? answers[cmd](args)
+      : answers[cmd];
   return result;
 };
 
 beforeEach(() => {
   calls.length = 0;
   answers = {
-    launch_agents: ["claude", "codex", "antigravity", "hermes"].map((agent) => ({ agent, available: true })),
+    launch_agents: ["claude", "codex", "antigravity", "hermes"].map(
+      (agent) => ({ agent, available: true }),
+    ),
   };
   storage.clear();
   Launch.agent = "claude";
@@ -56,10 +80,26 @@ test("a folder loses its trailing separators, a root keeps its own", () => {
 });
 
 test("roots and home folders are never projects", () => {
-  for (const p of ["/", "C:\\", "D:", "/home/me", "/home/me/", "/root", "/Users/me", "C:\\Users\\me", "c:\\users\\Me\\"]) {
+  for (const p of [
+    "/",
+    "C:\\",
+    "D:",
+    "/home/me",
+    "/home/me/",
+    "/root",
+    "/Users/me",
+    "C:\\Users\\me",
+    "c:\\users\\Me\\",
+  ]) {
     assert.ok(isRootOrHome(p), p);
   }
-  for (const p of ["/home/me/app", "C:\\Users\\me\\code", "/srv/site", "D:\\work"]) assert.ok(!isRootOrHome(p), p);
+  for (const p of [
+    "/home/me/app",
+    "C:\\Users\\me\\code",
+    "/srv/site",
+    "D:\\work",
+  ])
+    assert.ok(!isRootOrHome(p), p);
 });
 
 test("projects: most recent first, no duplicates, ten at most, home and / left out", () => {
@@ -88,8 +128,19 @@ test("a temp folder is never a project, even one remembered earlier", () => {
     assert.ok(isTemp(temp), temp);
     assert.deepEqual(rememberProject(temp, list, true), list);
   }
-  for (const kept of ["C:\\Users\\me\\AppData\\Local\\Temporary", "C:\\code\\Temp", "/home/me/tmp"]) assert.ok(!isTemp(kept), kept);
-  storage.set("coucou.launch.projects", JSON.stringify(["C:\\Users\\me\\AppData\\Local\\Temp\\te-side-x", "C:\\code\\app"]));
+  for (const kept of [
+    "C:\\Users\\me\\AppData\\Local\\Temporary",
+    "C:\\code\\Temp",
+    "/home/me/tmp",
+  ])
+    assert.ok(!isTemp(kept), kept);
+  storage.set(
+    "coucou.launch.projects",
+    JSON.stringify([
+      "C:\\Users\\me\\AppData\\Local\\Temp\\te-side-x",
+      "C:\\code\\app",
+    ]),
+  );
   const launcher = new Launcher(true);
   assert.deepEqual(launcher.projects, ["C:\\code\\app"]);
   assert.equal(launcher.folder, "C:\\code\\app");
@@ -102,7 +153,10 @@ test("on Windows the same folder in another letter case is the same project", ()
   list = rememberProject("c:\\code\\app\\", list, true);
   assert.deepEqual(list, ["c:\\code\\app", "D:\\other"]);
   // Linux paths are case-sensitive.
-  assert.deepEqual(rememberProject("/srv/App", ["/srv/app"], false), ["/srv/App", "/srv/app"]);
+  assert.deepEqual(rememberProject("/srv/App", ["/srv/app"], false), [
+    "/srv/App",
+    "/srv/app",
+  ]);
 });
 
 test("a project is shown by its last folder name", () => {
@@ -121,7 +175,11 @@ test("the launcher keeps its projects and the chosen folder in the webview's sto
   assert.equal(a.folder, "/srv/one", "a later session doesn't move it");
   a.choose("/opt/picked/");
   assert.equal(a.folder, "/opt/picked");
-  assert.deepEqual(a.projects, ["/opt/picked", "/srv/two", "/srv/one"], "a picked folder joins the list");
+  assert.deepEqual(
+    a.projects,
+    ["/opt/picked", "/srv/two", "/srv/one"],
+    "a picked folder joins the list",
+  );
 
   const b = new Launcher(false);
   assert.deepEqual(b.projects, a.projects);
@@ -142,15 +200,28 @@ test("each change to the project list is reported once, for the delegation tool 
   a.remember("/srv/one/");
   a.remember("/srv/two");
   a.remember("/");
-  assert.deepEqual(lists, [["/srv/one"], ["/srv/two", "/srv/one"]], "a repeat or a root changes nothing");
+  assert.deepEqual(
+    lists,
+    [["/srv/one"], ["/srv/two", "/srv/one"]],
+    "a repeat or a root changes nothing",
+  );
   const { Bridge } = await import("../src/core/bridge.ts");
   await Bridge.delegateProjects(["/srv/two", "/srv/one"]);
-  assert.deepEqual(sent("delegar_projetos_sincronizar"), [{ projetos: ["/srv/two", "/srv/one"] }]);
+  assert.deepEqual(sent("delegar_projetos_sincronizar"), [
+    { projetos: ["/srv/two", "/srv/one"] },
+  ]);
 });
 
 test("storage that refuses leaves an empty launcher, not an error", () => {
   const saved = globalThis.localStorage;
-  globalThis.localStorage = { getItem() { throw new Error("denied"); }, setItem() { throw new Error("denied"); } };
+  globalThis.localStorage = {
+    getItem() {
+      throw new Error("denied");
+    },
+    setItem() {
+      throw new Error("denied");
+    },
+  };
   try {
     const l = new Launcher(true);
     l.remember("C:\\code\\x");
@@ -202,7 +273,13 @@ test("Enter starts Claude Code in the chosen folder with what was typed, then th
   const ev = { key: "Enter", preventDefault() {}, stopPropagation() {} };
   for (const fn of input.listeners.get("keydown")) fn(ev);
   await flush();
-  assert.deepEqual(sent("launch_session"), [{ folder: "/srv/site", prompt: `fix the "login" bug; rm -rf /`, agent: "claude" }]);
+  assert.deepEqual(sent("launch_session"), [
+    {
+      folder: "/srv/site",
+      prompt: `fix the "login" bug; rm -rf /`,
+      agent: "claude",
+    },
+  ]);
   assert.equal(did.launched, 1);
   assert.equal(input.value, "");
   view.sync();
@@ -219,7 +296,10 @@ test("a terminal that couldn't open says so and keeps the words", async () => {
   assert.equal(did.launched, 0);
   assert.equal($(".chat-input").value, "add tests");
   assert.ok($(".launch-hint").classList.contains("is-failed"));
-  assert.equal($(".launch-hint").textContent, "Couldn't open the terminal in this folder.");
+  assert.equal(
+    $(".launch-hint").textContent,
+    "Couldn't open the terminal in this folder.",
+  );
   // Opened again later (the island calls focus() each time): a fresh hint.
   view.focus();
   assert.ok(!$(".launch-hint").classList.contains("is-failed"));
@@ -236,7 +316,11 @@ test("without a project, sending asks for a folder first", async () => {
   for (const fn of $(".chat-input").listeners.get("keydown")) fn(ev);
   await flush();
   assert.deepEqual(sent("pick_folder"), [{ start: null }]);
-  assert.deepEqual(sent("launch_session"), [], "nothing starts until a folder is chosen");
+  assert.deepEqual(
+    sent("launch_session"),
+    [],
+    "nothing starts until a folder is chosen",
+  );
   assert.equal(Launch.folder, "/home/me/new-app");
   assert.equal($(".launch-project-name").textContent, "new-app");
 });
@@ -248,18 +332,37 @@ test("the folder pill opens the system's folder picker in the last folder chosen
   const { view, $ } = await card();
   view.el.find(".launch-project")[1].fire("click");
   await flush();
-  assert.deepEqual(sent("pick_folder"), [{ start: "/srv/site" }], "the picker starts in the last folder");
-  assert.ok(!$(".launch-body").classList.contains("choosing"), "no in-card menu: the picker is the selection page");
+  assert.deepEqual(
+    sent("pick_folder"),
+    [{ start: "/srv/site" }],
+    "the picker starts in the last folder",
+  );
+  assert.ok(
+    !$(".launch-body").classList.contains("choosing"),
+    "no in-card menu: the picker is the selection page",
+  );
   assert.equal($(".launch-project-name").textContent, "picked");
-  assert.equal(storage.get("coucou.launch.folder"), "/srv/picked", "kept for the next start");
-  assert.equal(new Launcher(false).folder, "/srv/picked", "a new launcher (a restart) starts there");
+  assert.equal(
+    storage.get("coucou.launch.folder"),
+    "/srv/picked",
+    "kept for the next start",
+  );
+  assert.equal(
+    new Launcher(false).folder,
+    "/srv/picked",
+    "a new launcher (a restart) starts there",
+  );
 
   calls.length = 0;
   answers.pick_folder = null; // cancelled
   view.el.find(".launch-project")[1].fire("click");
   await flush();
   assert.deepEqual(sent("pick_folder"), [{ start: "/srv/picked" }]);
-  assert.equal(Launch.folder, "/srv/picked", "a cancelled picker changes nothing");
+  assert.equal(
+    Launch.folder,
+    "/srv/picked",
+    "a cancelled picker changes nothing",
+  );
 });
 
 test("the arrow beside the folder lists the recent projects, then Choose a folder…", async () => {
@@ -269,7 +372,10 @@ test("the arrow beside the folder lists the recent projects, then Choose a folde
   $(".launch-recent").fire("click");
   assert.ok($(".launch-body").classList.contains("choosing"));
   const rows = view.el.find(".picker-model");
-  assert.deepEqual(rows.map((r) => r.textContent), ["site", "api", "Choose a folder…"]);
+  assert.deepEqual(
+    rows.map((r) => r.textContent),
+    ["site", "api", "Choose a folder…"],
+  );
   assert.ok(rows[0].classList.contains("on"));
   rows[1].fire("click");
   assert.equal(Launch.folder, "/srv/api");
@@ -295,13 +401,22 @@ test("the agent menu shows installed fixtures and sends the exact prompt with th
   answers.launch_session = { ok: true, error: null };
   const { view, did, $ } = await card();
   $(".launch-agent").fire("click");
-  assert.deepEqual(view.el.find(".picker-model").map((row) => row.textContent), ["Claude Code", "Codex", "Hermes"]);
+  assert.deepEqual(
+    view.el.find(".picker-model").map((row) => row.textContent),
+    ["Claude Code", "Codex", "Hermes"],
+  );
   view.el.find(".picker-model")[1].fire("click");
   assert.equal(Launch.agent, "codex");
   $(".chat-input").value = `first line: "quote"; & safe\nsecond: á你好`;
   $(".launch-send").fire("click");
   await flush();
-  assert.deepEqual(sent("launch_session"), [{ folder: "/srv/site", prompt: `first line: "quote"; & safe\nsecond: á你好`, agent: "codex" }]);
+  assert.deepEqual(sent("launch_session"), [
+    {
+      folder: "/srv/site",
+      prompt: `first line: "quote"; & safe\nsecond: á你好`,
+      agent: "codex",
+    },
+  ]);
   assert.equal(did.launched, 1);
 });
 
@@ -320,7 +435,9 @@ test("every agent remains visible and a synthetic launch never starts a process"
     const { view, did, $ } = await card();
     assert.equal($(".launch-send").getAttribute("aria-label"), "Send");
     $(".launch-agent").fire("click");
-    const option = view.el.find(".picker-model").find((row) => row.textContent === label);
+    const option = view.el
+      .find(".picker-model")
+      .find((row) => row.textContent === label);
     assert.ok(option, `${label} is available in the menu`);
     option.fire("click");
     assert.equal($(".launch-agent-name").textContent, label);
@@ -328,26 +445,52 @@ test("every agent remains visible and a synthetic launch never starts a process"
     $(".launch-send").fire("click");
     await flush();
 
-    assert.deepEqual(sent("launch_session").at(-1), { folder: Launch.folder, prompt, agent });
+    assert.deepEqual(sent("launch_session").at(-1), {
+      folder: Launch.folder,
+      prompt,
+      agent,
+    });
     assert.equal(did.launched, 0);
     assert.equal($(".chat-input").value, prompt);
-    assert.equal($(".launch-hint").textContent, "Synthetic mode: no agent process will run.");
+    assert.equal(
+      $(".launch-hint").textContent,
+      "Synthetic mode: no agent process will run.",
+    );
   }
 });
 
-test("an absent CLI disables starting a session", async () => {
+test("an absent CLI disables starting a session and offers Configure agents recovery", async () => {
   Launch.folder = "/srv/site";
   answers.launch_agents = [];
   const { view, did, $ } = await card();
   assert.equal($(".launch-agent").disabled, true);
   assert.equal($(".launch-send").disabled, true);
-  assert.equal($(".launch-hint").textContent, "No supported agent CLI is installed.");
+  assert.equal(
+    $(".launch-hint").textContent,
+    "No supported agent CLI is installed.",
+  );
+  const configure = $(".launch-configure");
+  assert.ok(configure, "Configure agents button is rendered");
+  assert.equal(
+    configure.hidden,
+    false,
+    "Configure agents button is visible when no CLI is available",
+  );
+  configure.fire("click");
+  await flush();
+  assert.deepEqual(sent("open_settings_window"), [{ page: "agents" }]);
   $(".launch-send").fire("click");
   await flush();
   assert.deepEqual(sent("launch_session"), []);
   assert.equal(did.launched, 0);
   assert.ok(!$(".launch-body").classList.contains("choosing"));
   void view;
+});
+
+test("Configure agents button stays hidden when an agent CLI is available", async () => {
+  Launch.folder = "/srv/site";
+  const { $ } = await card();
+  assert.equal($(".launch-configure").hidden, true);
 });
 
 test("cancelling the agent menu closes it without launching", async () => {
@@ -371,10 +514,18 @@ test("a CLI removed after listing shows an error and keeps the prompt", async ()
   await flush();
   assert.equal(did.launched, 0);
   assert.equal($(".chat-input").value, "synthetic request");
-  assert.equal($(".launch-hint").textContent, "This agent CLI is no longer available.");
-  assert.deepEqual(sent("launch_session"), [{ folder: "/srv/site", prompt: "synthetic request", agent: "claude" }]);
+  assert.equal(
+    $(".launch-hint").textContent,
+    "This agent CLI is no longer available.",
+  );
+  assert.deepEqual(sent("launch_session"), [
+    { folder: "/srv/site", prompt: "synthetic request", agent: "claude" },
+  ]);
   view.focus();
-  assert.notEqual($(".launch-hint").textContent, "This agent CLI is no longer available.");
+  assert.notEqual(
+    $(".launch-hint").textContent,
+    "This agent CLI is no longer available.",
+  );
 });
 
 test("a removed project fails closed and keeps the prompt", async () => {
@@ -385,7 +536,13 @@ test("a removed project fails closed and keeps the prompt", async () => {
   $(".launch-send").fire("click");
   await flush();
 
-  assert.deepEqual(sent("launch_session"), [{ folder: "/srv/removed-project", prompt: "synthetic request", agent: "claude" }]);
+  assert.deepEqual(sent("launch_session"), [
+    {
+      folder: "/srv/removed-project",
+      prompt: "synthetic request",
+      agent: "claude",
+    },
+  ]);
   assert.equal(did.launched, 0);
   assert.equal($(".chat-input").value, "synthetic request");
   assert.ok($(".launch-hint").classList.contains("is-failed"));
@@ -394,8 +551,16 @@ test("a removed project fails closed and keeps the prompt", async () => {
 // ── Drop on a session ─────────────────────────────────────────────────────────
 
 const task = (id, sessionId, name = id) => ({
-  id, name, color: "#D97757", state: "idle", stepIndex: 0, steps: [], source: "agent", isIntegration: id.startsWith("integration_"),
-  sessionId, sessionCwd: sessionId ? `/srv/${name}` : null,
+  id,
+  name,
+  color: "#D97757",
+  state: "idle",
+  stepIndex: 0,
+  steps: [],
+  source: "agent",
+  isIntegration: id.startsWith("integration_"),
+  sessionId,
+  sessionCwd: sessionId ? `/srv/${name}` : null,
 });
 
 test("the sessions offered: pills with a session, not Claude Desktop, three at most", () => {
@@ -407,7 +572,10 @@ test("the sessions offered: pills with a session, not Claude Desktop, three at m
     task("agent_codex", "s3"),
     task("agent_gemini", "s4"),
   ];
-  assert.deepEqual(dropTargets(tasks).map((t) => t.id), ["integration_claude", "agent_cursor", "agent_codex"]);
+  assert.deepEqual(
+    dropTargets(tasks).map((t) => t.id),
+    ["integration_claude", "agent_cursor", "agent_codex"],
+  );
   assert.deepEqual(dropTargets([task("integration_github", null)]), []);
 });
 
@@ -417,16 +585,29 @@ test("the list sits on the right of the drop card, centred, and never over its t
     assert.equal(rows.length, n);
     const top = title.y;
     const bottom = rows.at(-1).y + rows.at(-1).h;
-    assert.ok(top >= USC.CARD_Y + 4 && bottom <= USC.CARD_Y + USC.CARD_H - 4, `n=${n} inside the card`);
-    assert.ok(Math.abs((top + bottom) / 2 - DROP_LIST.centreY) <= 1, `n=${n} centred`);
+    assert.ok(
+      top >= USC.CARD_Y + 4 && bottom <= USC.CARD_Y + USC.CARD_H - 4,
+      `n=${n} inside the card`,
+    );
+    assert.ok(
+      Math.abs((top + bottom) / 2 - DROP_LIST.centreY) <= 1,
+      `n=${n} centred`,
+    );
     for (const r of rows) {
-      assert.equal(r.x + r.w, USC.CARD_X + USC.CARD_W - 22, "22 from the card's edge");
+      assert.equal(
+        r.x + r.w,
+        USC.CARD_X + USC.CARD_W - 22,
+        "22 from the card's edge",
+      );
       assert.equal(r.w, 150);
     }
   }
   assert.deepEqual(dropTargetsLayout(7).rows.length, 3);
   assert.ok(DROP_TEXT_RIGHT_WITH_LIST < dropTargetsLayout(3).rows[0].x);
-  assert.ok(DROP_TEXT_RIGHT_WITH_LIST > USC.TEXT_X + 150, "the drop text keeps room");
+  assert.ok(
+    DROP_TEXT_RIGHT_WITH_LIST > USC.TEXT_X + 150,
+    "the drop text keeps room",
+  );
 });
 
 test("the row under the pointer takes the file; elsewhere on the card, none", () => {
@@ -434,16 +615,31 @@ test("the row under the pointer takes the file; elsewhere on the card, none", ()
   const mid = (r) => [r.x + r.w / 2, r.y + r.h / 2];
   assert.equal(dropTargetAt(...mid(rows[0]), 3), 0);
   assert.equal(dropTargetAt(...mid(rows[2]), 3), 2);
-  assert.equal(dropTargetAt(rows[1].x - 3, rows[1].y + 2, 3), 1, "a little slack around a row");
+  assert.equal(
+    dropTargetAt(rows[1].x - 3, rows[1].y + 2, 3),
+    1,
+    "a little slack around a row",
+  );
   assert.equal(dropTargetAt(rows[1].x - 10, rows[1].y + 2, 3), null);
-  assert.equal(dropTargetAt(USC.REST_X, USC.REST_Y, 3), null, "Mochi's box is the usual drop");
+  assert.equal(
+    dropTargetAt(USC.REST_X, USC.REST_Y, 3),
+    null,
+    "Mochi's box is the usual drop",
+  );
   const two = dropTargetsLayout(2).rows;
-  assert.equal(dropTargetAt(two[1].x + 20, two[1].y + two[1].h + 10, 2), null, "no third row with two sessions");
+  assert.equal(
+    dropTargetAt(two[1].x + 20, two[1].y + two[1].h + 10, 2),
+    null,
+    "no third row with two sessions",
+  );
   assert.equal(dropTargetAt(...mid(rows[0]), 0), null);
 });
 
 test("the drop card's list shows the sessions and lights the one under the pointer", () => {
-  State.tasks = [task("integration_claude", "s1", "site"), task("agent_codex", "s3", "api")];
+  State.tasks = [
+    task("integration_claude", "s1", "site"),
+    task("agent_codex", "s3", "api"),
+  ];
   State.dropSessionTarget = null;
   const list = buildSessionDropList();
   list.sync(false);
@@ -451,13 +647,19 @@ test("the drop card's list shows the sessions and lights the one under the point
   list.sync(true);
   assert.ok(list.el.classList.contains("on"));
   const rows = list.el.find(".sd-row");
-  assert.deepEqual(rows.map((r) => r.textContent), ["site", "api"]);
+  assert.deepEqual(
+    rows.map((r) => r.textContent),
+    ["site", "api"],
+  );
   assert.ok(rows.every((r) => !r.classList.contains("over")));
   State.dropSessionTarget = "agent_codex";
   list.sync(true);
   assert.ok(rows[1].classList.contains("over"));
   assert.ok(!rows[0].classList.contains("over"));
-  assert.equal(list.el.querySelector(".sd-title").textContent, "Or into a session");
+  assert.equal(
+    list.el.querySelector(".sd-title").textContent,
+    "Or into a session",
+  );
 
   State.tasks = [task("integration_github", null)];
   list.sync(true);

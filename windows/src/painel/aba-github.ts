@@ -4,7 +4,7 @@
 // Os botões de publicar e de abrir PR são os da proposta (o `proposalDetail` do painel), com as mesmas
 // confirmações; nada é publicado daqui por conta própria.
 
-import { h, svg } from "../views/dom";
+import { h, scrollableRegion, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import type { IntegrationInfo } from "../core/state";
@@ -69,12 +69,29 @@ function empty(text: string): HTMLElement {
   return h("div", { class: "pn-empty", text });
 }
 
-function button(label: string, run: () => void, kind: "primary" | "plain" = "plain"): HTMLElement {
-  return h("button", { type: "button", class: `pn-btn ${kind}`, onclick: run }, h("span", { text: label }));
+function button(
+  label: string,
+  run: () => void,
+  kind: "primary" | "plain" = "plain",
+): HTMLElement {
+  return h(
+    "button",
+    { type: "button", class: `pn-btn ${kind}`, onclick: run },
+    h("span", { text: label }),
+  );
 }
 
-function pane(title: string, icon: string, ...children: (HTMLElement | null)[]): HTMLElement {
-  const head = h("div", { class: "pn-pane-head" }, svg(icon, 22, { stroke: 1.7 }), h("span", { text: title }));
+function pane(
+  title: string,
+  icon: string,
+  ...children: (HTMLElement | null)[]
+): HTMLElement {
+  const head = h(
+    "div",
+    { class: "pn-pane-head" },
+    svg(icon, 22, { stroke: 1.7 }),
+    h("span", { text: title }),
+  );
   const el = h("div", { class: "pn-pane pn-list" }, head);
   for (const c of children) if (c) el.append(c);
   return el;
@@ -82,11 +99,22 @@ function pane(title: string, icon: string, ...children: (HTMLElement | null)[]):
 
 /** O cartão do GitHub sem dados: conectar (leva a Ajustes), o erro dele, ou a primeira leitura. */
 function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
-  const out = h("div", { class: "pn-pane pn-detail" }, h("div", { class: "pn-title", text: "GitHub" }));
+  const out = h(
+    "div",
+    { class: "pn-pane pn-detail" },
+    h("div", { class: "pn-title", text: "GitHub" }),
+  );
   if (conn.kind === "connect") {
     out.append(
-      h("div", { class: "pn-summary", text: t("Connect GitHub to see your PRs and CI") }),
-      h("div", { class: "pn-actions" }, button(t("Connect GitHub"), o.connect, "primary")),
+      h("div", {
+        class: "pn-summary",
+        text: t("Connect GitHub to see your PRs and CI"),
+      }),
+      h(
+        "div",
+        { class: "pn-actions" },
+        button(t("Connect GitHub"), o.connect, "primary"),
+      ),
     );
   } else if (conn.kind === "error") {
     out.append(h("div", { class: "pn-error", role: "alert", text: conn.text }));
@@ -97,20 +125,46 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
 }
 
 /** Uma palavra do CI ou da revisão: a cor do CI, ou o tom neutro da revisão e do rascunho. */
-function chip(text: string, tone: "ci" | "review" | "draft", ci?: GitHubPR["ci"]): HTMLElement {
-  const style = tone === "ci" && ci ? `color:${CI_COLORS[ci]};background:${CI_COLORS[ci]}24` : undefined;
+function chip(
+  text: string,
+  tone: "ci" | "review" | "draft",
+  ci?: GitHubPR["ci"],
+): HTMLElement {
+  const style =
+    tone === "ci" && ci
+      ? `color:${CI_COLORS[ci]};background:${CI_COLORS[ci]}24`
+      : undefined;
   return h("span", { class: `pn-gh-chip ${tone}`, style, text });
 }
 
 /** Uma linha da lista: a bolinha da cor do CI, o título, a referência e os chips. */
-function itemRow(item: GhItem, on: boolean, select: (key: string) => void): HTMLElement {
+function itemRow(
+  item: GhItem,
+  on: boolean,
+  select: (key: string) => void,
+): HTMLElement {
   const ciChip = item.chips.find((c) => c.tone === "ci");
   const dot = h("span", { class: "pn-dot" });
   if (ciChip?.ci) dot.style.background = CI_COLORS[ciChip.ci];
-  const chips = item.chips.length > 0 ? h("div", { class: "pn-gh-chips" }, ...item.chips.map((c) => chip(String(c.text), c.tone, c.ci))) : null;
-  return h("button", { type: "button", class: on ? "pn-row on" : "pn-row", onclick: () => select(item.key) },
+  const chips =
+    item.chips.length > 0
+      ? h(
+          "div",
+          { class: "pn-gh-chips" },
+          ...item.chips.map((c) => chip(String(c.text), c.tone, c.ci)),
+        )
+      : null;
+  return h(
+    "button",
+    {
+      type: "button",
+      class: on ? "pn-row on" : "pn-row",
+      onclick: () => select(item.key),
+    },
     dot,
-    h("div", { class: "pn-row-text" },
+    h(
+      "div",
+      { class: "pn-row-text" },
       h("div", { class: "pn-row-title", text: item.title }),
       h("div", { class: "pn-row-sub", text: item.sub }),
       chips,
@@ -119,10 +173,31 @@ function itemRow(item: GhItem, on: boolean, select: (key: string) => void): HTML
 }
 
 /** O título de uma seção com a contagem; sem itens, "Nada aqui" embaixo. */
-function sectionBlock(section: GhSection, selected: string | null, select: (key: string) => void): HTMLElement[] {
-  const head = h("div", { class: "pn-group" }, h("span", { text: section.title }), h("span", { class: "pn-group-count", text: String(section.items.length) }));
-  if (section.items.length === 0) return [head, h("div", { class: "pn-small pn-group-empty", text: GH_STRINGS.nothingHere })];
-  return [head, ...section.items.map((item) => itemRow(item, item.key === selected, select))];
+function sectionBlock(
+  section: GhSection,
+  selected: string | null,
+  select: (key: string) => void,
+): HTMLElement[] {
+  const head = h(
+    "div",
+    { class: "pn-group" },
+    h("span", { text: section.title }),
+    h("span", { class: "pn-group-count", text: String(section.items.length) }),
+  );
+  if (section.items.length === 0)
+    return [
+      head,
+      h("div", {
+        class: "pn-small pn-group-empty",
+        text: GH_STRINGS.nothingHere,
+      }),
+    ];
+  return [
+    head,
+    ...section.items.map((item) =>
+      itemRow(item, item.key === selected, select),
+    ),
+  ];
 }
 
 /** Um ano de semanas: a grade ocupa a largura do painel (a API devolve no máximo esse tanto). */
@@ -132,7 +207,9 @@ const YEAR_WEEKS = 53;
 function monthLabel(date: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date);
   if (!m || Number(m[3]) > 7) return "";
-  return new Date(Number(m[1]), Number(m[2]) - 1, 1).toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
+  return new Date(Number(m[1]), Number(m[2]) - 1, 1)
+    .toLocaleDateString("pt-BR", { month: "short" })
+    .replace(".", "");
 }
 
 /**
@@ -142,7 +219,11 @@ function monthLabel(date: string): string {
 function contributionGrid(activity: GitHubActivity): HTMLElement {
   const weeks = lastWeeks(activity, YEAR_WEEKS);
   const style = `--weeks:${weeks.length}`;
-  const months = h("div", { class: "pn-grid-months", style, "aria-hidden": "true" });
+  const months = h("div", {
+    class: "pn-grid-months",
+    style,
+    "aria-hidden": "true",
+  });
   const grid = h("div", { class: "pn-grid", style });
   for (const week of weeks) {
     const days = weekColumn(week);
@@ -154,11 +235,13 @@ function contributionGrid(activity: GitHubActivity): HTMLElement {
         column.append(h("i", { class: "pn-grid-cell empty" }));
         continue;
       }
-      column.append(h("i", {
-        class: "pn-grid-cell",
-        style: `background:${contributionColor(day.level)}`,
-        title: `${dayLabel(day.date)} · ${contributionsLabel(day.count)}`,
-      }));
+      column.append(
+        h("i", {
+          class: "pn-grid-cell",
+          style: `background:${contributionColor(day.level)}`,
+          title: `${dayLabel(day.date)} · ${contributionsLabel(day.count)}`,
+        }),
+      );
     }
     grid.append(column);
   }
@@ -166,24 +249,50 @@ function contributionGrid(activity: GitHubActivity): HTMLElement {
 }
 
 /** O painel "Sua atividade": a grade, os números e o login com o link para o perfil. Sem item escolhido. */
-function activityDetail(pulse: GitHubPulse, stats: GitHubStats | null, activity: GitHubActivity | null): HTMLElement[] {
-  const out: HTMLElement[] = [h("div", { class: "pn-title", text: t("Your activity") })];
+function activityDetail(
+  pulse: GitHubPulse,
+  stats: GitHubStats | null,
+  activity: GitHubActivity | null,
+): HTMLElement[] {
+  const out: HTMLElement[] = [
+    h("div", { class: "pn-title", text: t("Your activity") }),
+  ];
   const numbers = h("div", { class: "pn-gh-numbers" });
   if (stats) {
     numbers.append(
-      h("div", { class: "pn-gh-number" }, h("span", { class: "pn-small", text: GH_STRINGS.totalStars }), h("b", { text: formatCount(stats.totalStars) })),
-      h("div", { class: "pn-gh-number" }, h("span", { class: "pn-small", text: GH_STRINGS.repositories }), h("b", { text: String(stats.totalRepos) })),
+      h(
+        "div",
+        { class: "pn-gh-number" },
+        h("span", { class: "pn-small", text: GH_STRINGS.totalStars }),
+        h("b", { text: formatCount(stats.totalStars) }),
+      ),
+      h(
+        "div",
+        { class: "pn-gh-number" },
+        h("span", { class: "pn-small", text: GH_STRINGS.repositories }),
+        h("b", { text: String(stats.totalRepos) }),
+      ),
     );
   }
   out.push(numbers);
   // O perfil fica logo abaixo dos números (não no fim do painel), para não cair fora da tela em 150 % de escala.
   const link = profileLink(pulse.login);
-  out.push(h("div", { class: "pn-gh-profile" },
-    button(pulse.login, () => open(link)),
-    button(t("Profile on GitHub"), () => open(link)),
-  ));
+  out.push(
+    h(
+      "div",
+      { class: "pn-gh-profile" },
+      button(pulse.login, () => open(link)),
+      button(t("Profile on GitHub"), () => open(link)),
+    ),
+  );
   if (activity) {
-    out.push(h("div", { class: "pn-small", text: activityHeader(activity, stats, null) }), contributionGrid(activity));
+    out.push(
+      h("div", {
+        class: "pn-small",
+        text: activityHeader(activity, stats, null),
+      }),
+      contributionGrid(activity),
+    );
   } else {
     out.push(empty(GH_STRINGS.loading));
   }
@@ -191,7 +300,10 @@ function activityDetail(pulse: GitHubPulse, stats: GitHubStats | null, activity:
 }
 
 /** O detalhe de um PR: título, repositório, CI e revisão em palavras, e os botões de abrir, de Actions e de copiar o link. */
-function prDetail(pr: GitHubPR, copyLink: (url: string) => void): HTMLElement[] {
+function prDetail(
+  pr: GitHubPR,
+  copyLink: (url: string) => void,
+): HTMLElement[] {
   const out: HTMLElement[] = [
     h("div", { class: "pn-title", text: pr.title }),
     h("div", { class: "pn-sub", text: `${shortRepo(pr.repo)}#${pr.number}` }),
@@ -199,14 +311,20 @@ function prDetail(pr: GitHubPR, copyLink: (url: string) => void): HTMLElement[] 
   ];
   const review = reviewWord(pr.review);
   if (review) out.push(h("div", { class: "pn-small", text: review }));
-  if (pr.isDraft) out.push(h("div", { class: "pn-small", text: GH_STRINGS.draft }));
-  const buttons = [button(t("Open on GitHub"), () => open(prLink(pr)), "primary")];
+  if (pr.isDraft)
+    out.push(h("div", { class: "pn-small", text: GH_STRINGS.draft }));
+  const buttons = [
+    button(t("Open on GitHub"), () => open(prLink(pr)), "primary"),
+  ];
   // Um CI vermelho explica-se nas Actions do repositório.
-  if (pr.ci === "failure") buttons.push(button(t("See Actions"), () => open(prActionsLink(pr))));
-  buttons.push(button(t("Copy link"), () => {
-    const link = prLink(pr);
-    if (link) copyLink(link);
-  }));
+  if (pr.ci === "failure")
+    buttons.push(button(t("See Actions"), () => open(prActionsLink(pr))));
+  buttons.push(
+    button(t("Copy link"), () => {
+      const link = prLink(pr);
+      if (link) copyLink(link);
+    }),
+  );
   out.push(h("div", { class: "pn-actions" }, ...buttons));
   return out;
 }
@@ -217,9 +335,14 @@ function repoDetail(repo: GitHubRepoCI): HTMLElement[] {
     h("div", { class: "pn-title", text: shortRepo(repo.repo) }),
     h("div", { class: "pn-sub", text: repo.branch }),
     h("div", { class: "pn-small", text: ciLine(repo.ci) }),
-    h("div", { class: "pn-actions" },
+    h(
+      "div",
+      { class: "pn-actions" },
       button(t("Open Actions"), () => open(repoActionsLink(repo)), "primary"),
-      button(t("Alert when CI fails"), () => void Bridge.openSettingsWindow("vigia")),
+      button(
+        t("Alert when CI fails"),
+        () => void Bridge.openSettingsWindow("vigia"),
+      ),
     ),
   ];
 }
@@ -230,25 +353,53 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
   if (conn.kind !== "ready") return connectionPane(conn, o);
 
   const sections = githubSections(conn.pulse, o.proposals);
-  const list = pane("GitHub", ICONS.pull,
-    conn.error ? h("div", { class: "pn-small pn-error", role: "alert", text: conn.error }) : null,
-    h("div", { class: "pn-rows" },
-      ...sections.flatMap((s) => sectionBlock(s, o.selected, o.select)),
+  const list = pane(
+    "GitHub",
+    ICONS.pull,
+    conn.error
+      ? h("div", {
+          class: "pn-small pn-error",
+          role: "alert",
+          text: conn.error,
+        })
+      : null,
+    scrollableRegion(
+      h(
+        "div",
+        { class: "pn-rows" },
+        ...sections.flatMap((s) => sectionBlock(s, o.selected, o.select)),
+      ),
+      "Itens do GitHub",
     ),
   );
 
-  const detail = h("div", { class: "pn-pane pn-detail pn-detail-scroll" });
+  const detail = scrollableRegion(
+    h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
+    "Detalhes do GitHub",
+  );
   const key = o.selected ?? "";
   const picked = findGhItem(sections, o.selected);
   if (picked && key.startsWith("pr:")) {
     const pr = prById(conn.pulse, key.slice(3));
-    detail.append(...(pr ? prDetail(pr, o.copyLink) : activityDetail(conn.pulse, conn.stats, conn.activity)));
+    detail.append(
+      ...(pr
+        ? prDetail(pr, o.copyLink)
+        : activityDetail(conn.pulse, conn.stats, conn.activity)),
+    );
   } else if (picked && key.startsWith("repo:")) {
     const repo = repoByName(conn.pulse, key.slice(5));
-    detail.append(...(repo ? repoDetail(repo) : activityDetail(conn.pulse, conn.stats, conn.activity)));
+    detail.append(
+      ...(repo
+        ? repoDetail(repo)
+        : activityDetail(conn.pulse, conn.stats, conn.activity)),
+    );
   } else if (picked && key.startsWith("prop:")) {
     const p = o.proposals.find((x) => `prop:${x.id}` === key);
-    detail.append(...(p ? o.proposalDetail(p) : activityDetail(conn.pulse, conn.stats, conn.activity)));
+    detail.append(
+      ...(p
+        ? o.proposalDetail(p)
+        : activityDetail(conn.pulse, conn.stats, conn.activity)),
+    );
   } else {
     detail.append(...activityDetail(conn.pulse, conn.stats, conn.activity));
   }

@@ -27,51 +27,92 @@ const originalInvoke = internals.invoke;
 const makeCtx = makeCtxFor(root);
 setLanguage("pt-BR");
 
-const cfg = (extra = {}) => ({ repo: "dono/repo", revisor: false, triagem: false, consertaCi: false, autonomo: false, ...extra });
+const cfg = (extra = {}) => ({
+  repo: "dono/repo",
+  revisor: false,
+  triagem: false,
+  consertaCi: false,
+  autonomo: false,
+  ...extra,
+});
 
 test("o nome do repositório e as regras do Autônomo (o Rust revalida)", () => {
   assert.equal(aj.repoError("dono/repo"), null);
   assert.equal(aj.repoError(" dono/repo.x "), null);
-  for (const ruim of ["", "dono", "a/b/c", "-x/repo", "dono/..", "dono/re po", "dono/repo;ls"]) {
+  for (const ruim of [
+    "",
+    "dono",
+    "a/b/c",
+    "-x/repo",
+    "dono/..",
+    "dono/re po",
+    "dono/repo;ls",
+  ]) {
     assert.notEqual(aj.repoError(ruim), null, ruim);
   }
   const base = aj.semAjudante("dono/repo");
   assert.deepEqual(base, cfg());
   assert.equal(aj.algumLigado(base), false);
-  assert.equal(aj.comAutonomo(base, true).autonomo, false, "sem ajudante o Autônomo não liga");
+  assert.equal(
+    aj.comAutonomo(base, true).autonomo,
+    false,
+    "sem ajudante o Autônomo não liga",
+  );
   const ligado = aj.comAjudante(base, "revisor", true);
   assert.equal(aj.comAutonomo(ligado, true).autonomo, true);
-  assert.equal(aj.comAjudante(aj.comAutonomo(ligado, true), "revisor", false).autonomo, false, "o Autônomo cai com o último ajudante");
+  assert.equal(
+    aj.comAjudante(aj.comAutonomo(ligado, true), "revisor", false).autonomo,
+    false,
+    "o Autônomo cai com o último ajudante",
+  );
 });
 
 test("a página abre só lendo, tudo desligado, e um repositório novo não grava nada até um clique", async () => {
   const calls = [];
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "github_conta_estado")
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
     calls.push([cmd, args]);
     return [];
   };
   const page = root();
   await ajudantesPage(page, makeCtx());
   await flush();
-  assert.deepEqual(calls.map((c) => c[0]), ["ajudantes_listar"], "abrir a página só lê");
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["ajudantes_listar"],
+    "abrir a página só lê",
+  );
   assert.match(page.textContent, /Nenhum repositório ainda/);
   assert.match(page.textContent, /Nunca, nem no Autônomo: merge/);
   const input = page.find("input")[0];
   input.value = "dono/repo;ls";
   input.fire("input");
-  page.find("button").find((b) => b.textContent === "Adicionar").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Adicionar")
+    .fire("click");
   await flush();
   assert.match(page.textContent, /Use o formato dono\/repositório/);
   assert.equal(calls.length, 1, "nome inválido não chega ao Rust");
   input.value = "dono/repo";
   input.fire("input");
-  page.find("button").find((b) => b.textContent === "Adicionar").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Adicionar")
+    .fire("click");
   await flush();
-  assert.equal(calls.length, 1, "adicionar sozinho não grava: tudo desligado é o mesmo que não ter linha");
+  assert.equal(
+    calls.length,
+    1,
+    "adicionar sozinho não grava: tudo desligado é o mesmo que não ter linha",
+  );
   assert.match(page.textContent, /dono\/repo/);
-  assert.match(page.textContent, /Ligue um ajudante para poder ligar o Autônomo/);
+  assert.match(
+    page.textContent,
+    /Ligue um ajudante para poder ligar o Autônomo/,
+  );
   internals.invoke = originalInvoke;
 });
 
@@ -80,7 +121,8 @@ test("ligar um ajudante manda a linha inteira e o Autônomo só aparece depois",
   let stored = [];
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "github_conta_estado")
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
     calls.push([cmd, args]);
     if (cmd === "ajudantes_gravar") stored = [args.config];
     if (cmd === "ajudantes_remover") stored = [];
@@ -92,19 +134,32 @@ test("ligar um ajudante manda a linha inteira e o Autônomo só aparece depois",
   const input = page.find("input")[0];
   input.value = "dono/repo";
   input.fire("input");
-  page.find("button").find((b) => b.textContent === "Adicionar").fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Adicionar")
+    .fire("click");
   await flush();
-  page.find("button").filter((b) => b.className.includes("switch"))[0].fire("click");
+  page
+    .find("button")
+    .filter((b) => b.className.includes("switch"))[0]
+    .fire("click");
   await flush();
   const gravar = calls.find((c) => c[0] === "ajudantes_gravar");
   assert.deepEqual(gravar[1], { config: cfg({ revisor: true }) });
   assert.match(page.textContent, /Autônomo/);
-  const switches = page.find("button").filter((b) => b.className.includes("switch"));
+  const switches = page
+    .find("button")
+    .filter((b) => b.className.includes("switch"));
   assert.equal(switches.length, 4, "três ajudantes e o Autônomo");
   switches[3].fire("click");
   await flush();
-  assert.deepEqual(calls.filter((c) => c[0] === "ajudantes_gravar").at(-1)[1], { config: cfg({ revisor: true, autonomo: true }) });
-  page.find("button").find((b) => b.textContent === "Remover repositório").fire("click");
+  assert.deepEqual(calls.filter((c) => c[0] === "ajudantes_gravar").at(-1)[1], {
+    config: cfg({ revisor: true, autonomo: true }),
+  });
+  page
+    .find("button")
+    .find((b) => b.textContent === "Remover repositório")
+    .fire("click");
   await flush();
   assert.equal(calls.at(-1)[0], "ajudantes_remover");
   assert.match(page.textContent, /Nenhum repositório ainda/);
@@ -115,13 +170,23 @@ test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma l
   const calls = [];
   const pasta = "C:/sintetico/copia";
   let assoc = [];
-  const vista = (semPasta) => ({ sessoes: [pasta, "C:/sintetico/outra"], associacoes: assoc, semPasta });
+  const vista = (semPasta) => ({
+    sessoes: [pasta, "C:/sintetico/outra"],
+    associacoes: assoc,
+    semPasta,
+  });
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "github_conta_estado")
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
     calls.push([cmd, args]);
-    if (cmd === "ajudantes_listar") return [cfg({ revisor: true }), cfg({ repo: "dono/so-ci", consertaCi: true })];
-    if (cmd === "ajudantes_pastas") return vista(assoc.length ? [] : ["dono/repo"]);
+    if (cmd === "ajudantes_listar")
+      return [
+        cfg({ revisor: true }),
+        cfg({ repo: "dono/so-ci", consertaCi: true }),
+      ];
+    if (cmd === "ajudantes_pastas")
+      return vista(assoc.length ? [] : ["dono/repo"]);
     if (cmd === "ajudantes_associar") {
       assoc = args.pasta ? [{ repo: args.repo, pasta: args.pasta }] : [];
       return vista(assoc.length ? [] : ["dono/repo"]);
@@ -131,21 +196,40 @@ test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma l
   const page = root();
   await ajudantesPage(page, makeCtx());
   await flush();
-  assert.deepEqual(calls.map((c) => c[0]), ["ajudantes_listar", "ajudantes_pastas"]);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["ajudantes_listar", "ajudantes_pastas"],
+  );
   const selects = page.find("select");
-  assert.equal(selects.length, 2, "o conserta CI também precisa da cópia local (a worktree nasce dela)");
+  assert.equal(
+    selects.length,
+    2,
+    "o conserta CI também precisa da cópia local (a worktree nasce dela)",
+  );
   assert.match(page.textContent, /Cópia local/);
   assert.match(page.textContent, /Sem pasta, este repositório não roda\./);
-  assert.deepEqual(selects[0].children.map((o) => o.textContent), ["Sem pasta", "copia", "outra"]);
+  assert.deepEqual(
+    selects[0].children.map((o) => o.textContent),
+    ["Sem pasta", "copia", "outra"],
+  );
   selects[0].value = pasta;
   selects[0].fire("change");
   await flush();
-  assert.deepEqual(calls.at(-1), ["ajudantes_associar", { repo: "dono/repo", pasta }]);
-  assert.doesNotMatch(page.textContent, /Sem pasta, este repositório não roda\./);
+  assert.deepEqual(calls.at(-1), [
+    "ajudantes_associar",
+    { repo: "dono/repo", pasta },
+  ]);
+  assert.doesNotMatch(
+    page.textContent,
+    /Sem pasta, este repositório não roda\./,
+  );
   page.find("select")[0].value = "";
   page.find("select")[0].fire("change");
   await flush();
-  assert.deepEqual(calls.at(-1), ["ajudantes_associar", { repo: "dono/repo", pasta: null }]);
+  assert.deepEqual(calls.at(-1), [
+    "ajudantes_associar",
+    { repo: "dono/repo", pasta: null },
+  ]);
   assert.match(page.textContent, /Sem pasta, este repositório não roda\./);
   internals.invoke = originalInvoke;
 });
@@ -153,7 +237,8 @@ test("o campo da pasta aparece para revisor, triagem e conserta CI, vem de uma l
 test("uma resposta fora do formato das pastas não derruba a página", async () => {
   internals.invoke = async (cmd) => {
     if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "github_conta_estado") return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "github_conta_estado")
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
     return cmd === "ajudantes_listar" ? [cfg({ triagem: true })] : [];
   };
   const page = root();
@@ -165,35 +250,151 @@ test("uma resposta fora do formato das pastas não derruba a página", async () 
 
 test("o rótulo, o tipo e a situação da proposta dizem que nada foi publicado", () => {
   setLanguage("pt-BR");
-  const base = { id: "aj-1", ajudante: "triagem", acaoId: "comentar_issue", repo: "dono/repo", numero: 3, titulo: "t", corpo: "x", terminou: true, agente: "Codex", estado: "awaiting", criadoMs: 0, prazoMs: 1, recibo: null };
+  const base = {
+    id: "aj-1",
+    ajudante: "triagem",
+    acaoId: "comentar_issue",
+    repo: "dono/repo",
+    numero: 3,
+    titulo: "t",
+    corpo: "x",
+    terminou: true,
+    agente: "Codex",
+    estado: "awaiting",
+    criadoMs: 0,
+    prazoMs: 1,
+    recibo: null,
+  };
   assert.equal(aj.alvoDaProposta(base), "dono/repo #3");
   assert.equal(aj.tipoDaProposta(base), "Resposta à issue");
-  assert.equal(aj.tipoDaProposta({ ...base, acaoId: "comentar_pr" }), "Revisão de PR");
-  assert.equal(aj.situacaoDaProposta(base), "Esperando você. Nada foi publicado.");
-  assert.equal(aj.situacaoDaProposta({ ...base, estado: "failed", recibo: { desfecho: "failed", mensagem: "O ajudante não terminou (tempo ou erro do CLI).", emMs: 1, publicado: false } }), "O ajudante não terminou (tempo ou erro do CLI).");
+  assert.equal(
+    aj.tipoDaProposta({ ...base, acaoId: "comentar_pr" }),
+    "Revisão de PR",
+  );
+  assert.equal(
+    aj.situacaoDaProposta(base),
+    "Esperando você. Nada foi publicado.",
+  );
+  assert.equal(
+    aj.situacaoDaProposta({
+      ...base,
+      estado: "failed",
+      recibo: {
+        desfecho: "failed",
+        mensagem: "O ajudante não terminou (tempo ou erro do CLI).",
+        emMs: 1,
+        publicado: false,
+      },
+    }),
+    "O ajudante não terminou (tempo ou erro do CLI).",
+  );
   // J12.5 e J12.6: o conserta CI não tem número de PR, só os comentários se publicam, e executando diz isso.
-  const ci = { ...base, ajudante: "consertaCi", acaoId: "pr_rascunho", numero: 0, diff: "diff --git a/x b/x" };
+  const ci = {
+    ...base,
+    ajudante: "consertaCi",
+    acaoId: "pr_rascunho",
+    numero: 0,
+    diff: "diff --git a/x b/x",
+  };
   assert.equal(aj.alvoDaProposta(ci), "dono/repo");
   assert.equal(aj.tipoDaProposta(ci), "Correção de CI");
   assert.equal(aj.podePublicar(base), true);
-  assert.equal(aj.podePublicar(ci), false, "o PR em rascunho tem o botão próprio, não o Publicar");
+  assert.equal(
+    aj.podePublicar(ci),
+    false,
+    "o PR em rascunho tem o botão próprio, não o Publicar",
+  );
   // J12.5: o botão do PR em rascunho só no cartão do conserta CI que espera o dono e tem mudanças enviáveis.
   assert.equal(aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: true }), true);
   assert.equal(aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: false }), false);
-  assert.equal(aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: true, estado: "executing" }), false);
-  assert.equal(aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: true, estado: "confirmed" }), false);
-  assert.equal(aj.podeAbrirPrRascunho({ ...base, podeAbrirPr: true }), false, "comentário nunca abre PR");
+  assert.equal(
+    aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: true, estado: "executing" }),
+    false,
+  );
+  assert.equal(
+    aj.podeAbrirPrRascunho({ ...ci, podeAbrirPr: true, estado: "confirmed" }),
+    false,
+  );
+  assert.equal(
+    aj.podeAbrirPrRascunho({ ...base, podeAbrirPr: true }),
+    false,
+    "comentário nunca abre PR",
+  );
   assert.equal(aj.podePublicar({ ...base, estado: "executing" }), false);
   assert.equal(aj.podePublicar({ ...base, corpo: "  " }), false);
-  assert.equal(aj.situacaoDaProposta({ ...base, estado: "executing" }), "Publicando...");
+  assert.equal(
+    aj.situacaoDaProposta({ ...base, estado: "executing" }),
+    "Publicando...",
+  );
   assert.equal(aj.precisaDePasta(cfg({ consertaCi: true })), true);
   assert.equal(aj.nomeDaPasta("C:\\sintetico\\copia\\"), "copia");
-  assert.equal(aj.pastaDe({ sessoes: [], associacoes: [{ repo: "Dono/Repo", pasta: "p" }], semPasta: [] }, "dono/repo"), "p");
+  assert.equal(
+    aj.pastaDe(
+      {
+        sessoes: [],
+        associacoes: [{ repo: "Dono/Repo", pasta: "p" }],
+        semPasta: [],
+      },
+      "dono/repo",
+    ),
+    "p",
+  );
 });
 
 test("não há timer na página nem no módulo puro (0 % de CPU sem ajudante ligado)", () => {
-  for (const file of ["../src/hub/pages/ajudantes.ts", "../src/core/ajudantes.ts"]) {
+  for (const file of [
+    "../src/hub/pages/ajudantes.ts",
+    "../src/core/ajudantes.ts",
+  ]) {
     const src = readFileSync(new URL(file, import.meta.url), "utf8");
-    assert.doesNotMatch(src, /set(?:Interval|Timeout)\(|requestAnimationFrame\(/, file);
+    assert.doesNotMatch(
+      src,
+      /set(?:Interval|Timeout)\(|requestAnimationFrame\(/,
+      file,
+    );
+  }
+});
+
+test("payload nulo ou falha em ajudantes_listar não lança TypeError e oferece botão de tentar novamente", async () => {
+  let attempt = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado")
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "ajudantes_listar") {
+      attempt += 1;
+      if (attempt === 1) return null;
+      if (attempt === 2) throw "bridge_unavailable";
+      return [];
+    }
+    return undefined;
+  };
+  try {
+    const page = root();
+    await ajudantesPage(page, makeCtx());
+    await flush();
+    const errNull = page.find(".hub-state-error")[0];
+    assert.ok(
+      errNull,
+      "payload nulo renderiza cartão de erro sem lançar TypeError",
+    );
+    assert.equal(errNull.getAttribute("role"), "alert");
+
+    // First retry hits a thrown bridge error -> still shows retryable error card.
+    errNull.find("button")[0].fire("click");
+    await flush();
+    const errFail = page.find(".hub-state-error")[0];
+    assert.ok(
+      errFail,
+      "falha da ponte mantém cartão de erro com tentar novamente",
+    );
+
+    // Second retry succeeds and renders the repositories section.
+    errFail.find("button")[0].fire("click");
+    await flush();
+    assert.equal(page.find(".hub-state-error").length, 0);
+    assert.match(page.textContent, /Nenhum repositório ainda/);
+  } finally {
+    internals.invoke = originalInvoke;
   }
 });

@@ -9,17 +9,42 @@ import { Sound } from "../core/sound";
 import { reducedMotion } from "../core/motion";
 import type { BotEmoteName, BotStateName } from "../core/layout";
 import {
-  CALM, dropAt, dropGone, heatWave, hopAt, isCalm, nextHop, restingHop, throwDrop,
-  type MochiMood, type MoodDrop,
+  CALM,
+  dropAt,
+  dropGone,
+  heatWave,
+  hopAt,
+  isCalm,
+  nextHop,
+  restingHop,
+  throwDrop,
+  type MochiMood,
+  type MoodDrop,
 } from "./mood";
-import { PUMPKIN_BODY, drawOutfitBehind, drawOutfitFront, makeHead } from "./outfits";
+import {
+  PUMPKIN_BODY,
+  drawOutfitBehind,
+  drawOutfitFront,
+  makeHead,
+} from "./outfits";
 import type { Outfit } from "./wardrobe";
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
 export type EyeShape =
-  | "pill" | "wide" | "dot" | "line" | "flat" | "happy" | "closed"
-  | "spiral" | "heart" | "star" | "tired" | "wink" | "cup";
+  | "pill"
+  | "wide"
+  | "dot"
+  | "line"
+  | "flat"
+  | "happy"
+  | "closed"
+  | "spiral"
+  | "heart"
+  | "star"
+  | "tired"
+  | "wink"
+  | "cup";
 
 export type BadgeKind = "dots" | "bang" | "question" | "dot" | "arrow";
 
@@ -30,7 +55,11 @@ export interface Badge {
 
 export type RGB = readonly [number, number, number]; // components 0…1
 
-export type TweenKey = readonly [target: number, durationMs: number, ease: EaseFn];
+export type TweenKey = readonly [
+  target: number,
+  durationMs: number,
+  ease: EaseFn,
+];
 
 interface Tween {
   prop: PropKey;
@@ -41,11 +70,32 @@ interface Tween {
   onComplete?: () => void;
 }
 
-const BODY_MOTION = new Set<string>(["roll", "tilt", "sx", "sy", "oy", "ox", "es"]);
+const BODY_MOTION = new Set<string>([
+  "roll",
+  "tilt",
+  "sx",
+  "sy",
+  "oy",
+  "ox",
+  "es",
+]);
 
 type PropKey =
-  | "yaw" | "pitch" | "roll" | "tilt" | "open" | "sx" | "sy"
-  | "oy" | "ox" | "tint" | "morph" | "hands" | "blush" | "es" | "badgeS"
+  | "yaw"
+  | "pitch"
+  | "roll"
+  | "tilt"
+  | "open"
+  | "sx"
+  | "sy"
+  | "oy"
+  | "ox"
+  | "tint"
+  | "morph"
+  | "hands"
+  | "blush"
+  | "es"
+  | "badgeS"
   | "outfitPresence";
 
 interface BotStateCfg {
@@ -64,8 +114,14 @@ interface BotStateCfg {
 
 interface Particle {
   type: "heart" | "star" | "spark" | "sweat" | "z";
-  x: number; y: number; vx: number; vy: number;
-  age: number; life: number; rot: number; size: number;
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  age: number;
+  life: number;
+  rot: number;
+  size: number;
 }
 
 // ── Constants (MochiConst / PISTES.mochi) ─────────────────────────────────────
@@ -94,34 +150,112 @@ const C = {
 };
 
 const base = {
-  bounces: false, scans: false, breathes: false, zz: false, sweat: false,
-  look: null, tilt: 0,
+  bounces: false,
+  scans: false,
+  breathes: false,
+  zz: false,
+  sweat: false,
+  look: null,
+  tilt: 0,
 };
 
 export const BOT_STATES: Record<BotStateName, BotStateCfg> = {
   idle: { ...base, color: C.idle, tint: 0, eye: "pill", badge: null },
-  working: { ...base, color: C.working, tint: 0.72, eye: "pill", badge: { kind: "dots", color: C.working } },
-  thinking: { ...base, color: C.thinking, tint: 0.72, eye: "pill", badge: { kind: "dots", color: C.thinking }, look: [0.55, 0.55] },
-  searching: { ...base, color: C.searching, tint: 0.72, eye: "pill", badge: { kind: "dots", color: C.searching }, scans: true },
-  approval: { ...base, color: C.approval, tint: 0.78, eye: "wide", badge: { kind: "bang", color: C.approval }, bounces: true },
-  question: { ...base, color: C.question, tint: 0.75, eye: "pill", badge: { kind: "question", color: C.question }, tilt: 0.17 },
-  error: { ...base, color: C.error, tint: 0.78, eye: "flat", badge: { kind: "dot", color: C.error } },
-  finished: { ...base, color: C.finished, tint: 0.35, eye: "happy", badge: { kind: "dot", color: C.finished } },
-  ratelimit: { ...base, color: C.ratelimit, tint: 0.72, eye: "tired", badge: { kind: "dot", color: C.ratelimit }, sweat: true },
-  sleeping: { ...base, color: C.sleeping, tint: 0.32, eye: "closed", badge: null, breathes: true, zz: true },
+  working: {
+    ...base,
+    color: C.working,
+    tint: 0.72,
+    eye: "pill",
+    badge: { kind: "dots", color: C.working },
+  },
+  thinking: {
+    ...base,
+    color: C.thinking,
+    tint: 0.72,
+    eye: "pill",
+    badge: { kind: "dots", color: C.thinking },
+    look: [0.55, 0.55],
+  },
+  searching: {
+    ...base,
+    color: C.searching,
+    tint: 0.72,
+    eye: "pill",
+    badge: { kind: "dots", color: C.searching },
+    scans: true,
+  },
+  approval: {
+    ...base,
+    color: C.approval,
+    tint: 0.78,
+    eye: "wide",
+    badge: { kind: "bang", color: C.approval },
+    bounces: true,
+  },
+  question: {
+    ...base,
+    color: C.question,
+    tint: 0.75,
+    eye: "pill",
+    badge: { kind: "question", color: C.question },
+    tilt: 0.17,
+  },
+  error: {
+    ...base,
+    color: C.error,
+    tint: 0.78,
+    eye: "flat",
+    badge: { kind: "dot", color: C.error },
+  },
+  finished: {
+    ...base,
+    color: C.finished,
+    tint: 0.35,
+    eye: "happy",
+    badge: { kind: "dot", color: C.finished },
+  },
+  ratelimit: {
+    ...base,
+    color: C.ratelimit,
+    tint: 0.72,
+    eye: "tired",
+    badge: { kind: "dot", color: C.ratelimit },
+    sweat: true,
+  },
+  sleeping: {
+    ...base,
+    color: C.sleeping,
+    tint: 0.32,
+    eye: "closed",
+    badge: null,
+    breathes: true,
+    zz: true,
+  },
   dizzy: { ...base, color: C.dizzy, tint: 0.7, eye: "spiral", badge: null },
 };
 
 /** State → sound, as in BotStateCfg.sound. */
 export const STATE_SOUND: Partial<Record<BotStateName, string>> = {
-  working: "work", thinking: "think", searching: "search", approval: "approval",
-  question: "question", error: "error", finished: "finish", ratelimit: "rate",
-  sleeping: "sleep", dizzy: "dizzy",
+  working: "work",
+  thinking: "think",
+  searching: "search",
+  approval: "approval",
+  question: "question",
+  error: "error",
+  finished: "finish",
+  ratelimit: "rate",
+  sleeping: "sleep",
+  dizzy: "dizzy",
 };
 
 const EMOTE_EYE: Record<BotEmoteName, EyeShape> = {
-  love: "heart", surprised: "dot", proud: "star", wink: "wink",
-  yawn: "tired", happy: "happy", annoyed: "line",
+  love: "heart",
+  surprised: "dot",
+  proud: "star",
+  wink: "wink",
+  yawn: "tired",
+  happy: "happy",
+  annoyed: "line",
 };
 
 // ── Small helpers ─────────────────────────────────────────────────────────────
@@ -138,10 +272,19 @@ const rgba = (c: RGB, a = 1) =>
   `rgba(${Math.round(c[0] * 255)},${Math.round(c[1] * 255)},${Math.round(c[2] * 255)},${a})`;
 
 const mix3 = (a: RGB, b: RGB, t: number): RGB => [
-  lerp(a[0], b[0], t), lerp(a[1], b[1], t), lerp(a[2], b[2], t),
+  lerp(a[0], b[0], t),
+  lerp(a[1], b[1], t),
+  lerp(a[2], b[2], t),
 ];
 
-function roundRectPath(x: CanvasRenderingContext2D, X: number, Y: number, W: number, H: number, R: number) {
+function roundRectPath(
+  x: CanvasRenderingContext2D,
+  X: number,
+  Y: number,
+  W: number,
+  H: number,
+  R: number,
+) {
   const r = Math.max(0, Math.min(R, W / 2, H / 2));
   x.beginPath();
   x.moveTo(X + r, Y);
@@ -175,7 +318,11 @@ const FONT = `system-ui, "Segoe UI Variable Text", "Segoe UI", sans-serif`;
 // ── Dance (BotEngine.applyDance, macOS) ──────────────────────────────────────
 
 /** The dance fades in over 0.3 s and out over 0.5 s. */
-export function stepDanceLevel(level: number, dancing: boolean, dt: number): number {
+export function stepDanceLevel(
+  level: number,
+  dancing: boolean,
+  dt: number,
+): number {
   const target = dancing ? 1 : 0;
   if (level < target) return Math.min(target, level + dt / 0.3);
   if (level > target) return Math.max(target, level - dt / 0.5);
@@ -189,7 +336,7 @@ export function stepDanceLevel(level: number, dancing: boolean, dt: number): num
 export function danceTransform(seconds: number, level: number, R: number) {
   const beat = (seconds * 112) / 60;
   const hop = Math.abs(Math.sin(Math.PI * beat));
-  const land = Math.pow(1 - hop, 6);
+  const land = (1 - hop) ** 6;
   return {
     dx: 0.08 * R * Math.sin(Math.PI * beat) * level,
     dy: -0.2 * R * hop * level,
@@ -212,9 +359,21 @@ export class BotEngine {
   private updateHint: RGB | null = null;
 
   // Animated state (BotEngine `s`)
-  yaw = 0; pitch = 0; roll = 0; tilt = 0; open = 1;
-  sx = 1; sy = 1; oy = 0; ox = 0;
-  tint = 0; morph = 0; hands = 0; blush = 0; es = 1; badgeS = 0;
+  yaw = 0;
+  pitch = 0;
+  roll = 0;
+  tilt = 0;
+  open = 1;
+  sx = 1;
+  sy = 1;
+  oy = 0;
+  ox = 0;
+  tint = 0;
+  morph = 0;
+  hands = 0;
+  blush = 0;
+  es = 1;
+  badgeS = 0;
 
   // Outfit (the main Mochi only — minis never wear one). `outfit` is what is
   // drawn; it changes only once the previous one has left.
@@ -233,7 +392,12 @@ export class BotEngine {
   private prevRoll = 0;
 
   // Targets
-  tgYaw = 0; tgPitch = 0; tgTilt = 0; tgSy = 1; tgSx = 1; tgEs = 1;
+  tgYaw = 0;
+  tgPitch = 0;
+  tgTilt = 0;
+  tgSy = 1;
+  tgSx = 1;
+  tgEs = 1;
 
   /** Extra canvas height above the body so hearts can fly out without clipping. */
   particleOverhang = 0;
@@ -261,7 +425,10 @@ export class BotEngine {
   private nextNervousBlink = 0;
 
   // Mouth spring (fraction of R)
-  slotH = 0; slotHTarget = 0; slotHVel = 0; isChewing = false;
+  slotH = 0;
+  slotHTarget = 0;
+  slotHVel = 0;
+  isChewing = false;
 
   col: RGB = C.idle;
   colT: RGB = C.idle;
@@ -319,12 +486,17 @@ export class BotEngine {
         break;
       case "error":
         this.anim("ox", [
-          [0.08, 50, Ease.out], [-0.08, 70, Ease.inOut],
-          [0.05, 70, Ease.inOut], [0, 90, Ease.out],
+          [0.08, 50, Ease.out],
+          [-0.08, 70, Ease.inOut],
+          [0.05, 70, Ease.inOut],
+          [0, 90, Ease.out],
         ]);
         break;
       case "approval":
-        this.anim("oy", [[-0.2, 150, Ease.out], [0, 300, Ease.back]]);
+        this.anim("oy", [
+          [-0.2, 150, Ease.out],
+          [0, 300, Ease.back],
+        ]);
         break;
       case "dizzy":
         this.doRoll(1300, 2);
@@ -343,7 +515,9 @@ export class BotEngine {
   /** The update badge (blue arrow) while one waits, else nothing. Asked every frame; cheap. */
   setUpdateHint(color: RGB | null) {
     const was = this.updateHint;
-    const same = color === was || (color != null && was != null && color.every((c, i) => c === was[i]));
+    const same =
+      color === was ||
+      (color != null && was != null && color.every((c, i) => c === was[i]));
     if (same) return;
     this.updateHint = color;
     this.setBadge(this.stateBadge());
@@ -351,11 +525,15 @@ export class BotEngine {
 
   /** Whether the update hint shows now: only over an idle or sleeping Mochi. */
   get showsUpdateHint(): boolean {
-    return this.updateHint != null && (this.state === "idle" || this.state === "sleeping");
+    return (
+      this.updateHint != null &&
+      (this.state === "idle" || this.state === "sleeping")
+    );
   }
 
   private stateBadge(): Badge | null {
-    if (this.showsUpdateHint && this.updateHint) return { kind: "arrow", color: this.updateHint };
+    if (this.showsUpdateHint && this.updateHint)
+      return { kind: "arrow", color: this.updateHint };
     return this.cfg.badge;
   }
 
@@ -374,13 +552,24 @@ export class BotEngine {
 
   blink() {
     if (this.locks.has("open")) return;
-    this.anim("open", [[0.06, 70, Ease.inOut], [1, 130, Ease.out]]);
+    this.anim("open", [
+      [0.06, 70, Ease.inOut],
+      [1, 130, Ease.out],
+    ]);
   }
 
   squash() {
     this.physVy += 0.6;
-    this.anim("sy", [[0.78, 70, Ease.out], [1.1, 130, Ease.out], [1, 170, Ease.inOut]]);
-    this.anim("sx", [[1.16, 70, Ease.out], [0.95, 130, Ease.out], [1, 170, Ease.inOut]]);
+    this.anim("sy", [
+      [0.78, 70, Ease.out],
+      [1.1, 130, Ease.out],
+      [1, 170, Ease.inOut],
+    ]);
+    this.anim("sx", [
+      [1.16, 70, Ease.out],
+      [0.95, 130, Ease.out],
+      [1, 170, Ease.inOut],
+    ]);
   }
 
   /** Mailbox swallow — opens the slot, chews, then closes. */
@@ -389,10 +578,20 @@ export class BotEngine {
     setTimeout(() => {
       this.slotHTarget = 0;
       this.isChewing = true;
-      setTimeout(() => { this.isChewing = false; }, 800);
+      setTimeout(() => {
+        this.isChewing = false;
+      }, 800);
     }, 460);
-    this.anim("sy", [[0.78, 80, Ease.out], [1.18, 130, Ease.out], [1, 220, Ease.back]]);
-    this.anim("sx", [[1.28, 80, Ease.out], [0.92, 130, Ease.out], [1, 220, Ease.back]]);
+    this.anim("sy", [
+      [0.78, 80, Ease.out],
+      [1.18, 130, Ease.out],
+      [1, 220, Ease.back],
+    ]);
+    this.anim("sx", [
+      [1.28, 80, Ease.out],
+      [0.92, 130, Ease.out],
+      [1, 220, Ease.back],
+    ]);
     this.blink();
   }
 
@@ -418,7 +617,9 @@ export class BotEngine {
 
   doRoll(durationMs: number, turns: number) {
     this.roll = 0;
-    this.anim("roll", [[Math.PI * 2 * turns, durationMs, Ease.inOut]], () => { this.roll = 0; });
+    this.anim("roll", [[Math.PI * 2 * turns, durationMs, Ease.inOut]], () => {
+      this.roll = 0;
+    });
   }
 
   /** Peek wave — the "coucou". Timings from BotEngine.greet(). */
@@ -431,18 +632,31 @@ export class BotEngine {
 
     this.eyeOverride = "happy";
     this.eyeOverrideUntil = t + 2.0;
-    this.anim("oy", [[-0.06, 220, Ease.out], [0.0, 220, Ease.back]]);
+    this.anim("oy", [
+      [-0.06, 220, Ease.out],
+      [0.0, 220, Ease.back],
+    ]);
 
     setTimeout(() => {
       if (this.greetToken !== tok) return;
       this.anim("hands", [[1, 280, Ease.out]]);
-      this.anim("sy", [[0.95, 100, Ease.out], [1.0, 260, Ease.back]]);
-      this.anim("sx", [[1.04, 100, Ease.out], [1.0, 260, Ease.back]]);
+      this.anim("sy", [
+        [0.95, 100, Ease.out],
+        [1.0, 260, Ease.back],
+      ]);
+      this.anim("sx", [
+        [1.04, 100, Ease.out],
+        [1.0, 260, Ease.back],
+      ]);
       Sound.play("greet");
     }, 250);
 
-    setTimeout(() => { if (this.greetToken === tok) this.blink(); }, 550);
-    setTimeout(() => { if (this.greetToken === tok) this.blink(); }, 1500);
+    setTimeout(() => {
+      if (this.greetToken === tok) this.blink();
+    }, 550);
+    setTimeout(() => {
+      if (this.greetToken === tok) this.blink();
+    }, 1500);
     setTimeout(() => {
       if (this.greetToken !== tok) return;
       this.waveUntil = 0;
@@ -488,36 +702,65 @@ export class BotEngine {
     switch (emote) {
       case "love":
         this.anim("blush", [
-          [1, 300, Ease.out], [1, (duration - 0.6) * 1000, Ease.lin], [0, 300, Ease.inOut],
+          [1, 300, Ease.out],
+          [1, (duration - 0.6) * 1000, Ease.lin],
+          [0, 300, Ease.inOut],
         ]);
         this.emit("heart", 4);
-        this.anim("oy", [[-0.1, 160, Ease.out], [0, 300, Ease.back]]);
+        this.anim("oy", [
+          [-0.1, 160, Ease.out],
+          [0, 300, Ease.back],
+        ]);
         break;
       case "surprised":
-        this.anim("oy", [[-0.3, 140, Ease.out], [0, 380, Ease.back]]);
-        this.anim("es", [[1.25, 120, Ease.out], [1, 500, Ease.inOut]]);
+        this.anim("oy", [
+          [-0.3, 140, Ease.out],
+          [0, 380, Ease.back],
+        ]);
+        this.anim("es", [
+          [1.25, 120, Ease.out],
+          [1, 500, Ease.inOut],
+        ]);
         break;
       case "proud":
         this.emit("star", 5);
         this.anim("tilt", [
-          [-0.14, 220, Ease.out], [-0.14, (duration - 0.5) * 1000, Ease.lin], [0, 280, Ease.inOut],
+          [-0.14, 220, Ease.out],
+          [-0.14, (duration - 0.5) * 1000, Ease.lin],
+          [0, 280, Ease.inOut],
         ]);
         this.anim("blush", [
-          [0.7, 250, Ease.out], [0.7, (duration - 0.5) * 1000, Ease.lin], [0, 300, Ease.inOut],
+          [0.7, 250, Ease.out],
+          [0.7, (duration - 0.5) * 1000, Ease.lin],
+          [0, 300, Ease.inOut],
         ]);
         break;
       case "wink":
         this.anim("tilt", [
-          [0.12, 160, Ease.out], [0.12, (duration - 0.4) * 1000, Ease.lin], [0, 240, Ease.inOut],
+          [0.12, 160, Ease.out],
+          [0.12, (duration - 0.4) * 1000, Ease.lin],
+          [0, 240, Ease.inOut],
         ]);
         break;
       case "yawn":
-        this.anim("sy", [[1.12, 500, Ease.inOut], [1, 500, Ease.inOut]]);
-        this.anim("sx", [[0.94, 500, Ease.inOut], [1, 500, Ease.inOut]]);
-        setTimeout(() => { this.eyeOverride = "closed"; this.emit("z", 2); }, 700);
+        this.anim("sy", [
+          [1.12, 500, Ease.inOut],
+          [1, 500, Ease.inOut],
+        ]);
+        this.anim("sx", [
+          [0.94, 500, Ease.inOut],
+          [1, 500, Ease.inOut],
+        ]);
+        setTimeout(() => {
+          this.eyeOverride = "closed";
+          this.emit("z", 2);
+        }, 700);
         break;
       case "happy":
-        this.anim("blush", [[0.6, 200, Ease.out], [0, 600, Ease.inOut]]);
+        this.anim("blush", [
+          [0.6, 200, Ease.out],
+          [0, 600, Ease.inOut],
+        ]);
         break;
       case "annoyed":
         this.eyeOverride = "line";
@@ -573,7 +816,9 @@ export class BotEngine {
       this.outfit = next;
       this.outfitPresence = next !== "none" ? 1 : 0;
     } else if (next === "none") {
-      this.anim("outfitPresence", [[0, 180, Ease.inOut]], () => { this.outfit = "none"; });
+      this.anim("outfitPresence", [[0, 180, Ease.inOut]], () => {
+        this.outfit = "none";
+      });
     } else if (this.outfit === "none") {
       this.outfitPresence = 0;
       enter();
@@ -604,24 +849,37 @@ export class BotEngine {
     return (
       this.tweens.size > 0 ||
       this.particles.length > 0 ||
-      (!reducedMotion() && (this.cfg.bounces || this.cfg.scans || this.cfg.breathes || this.cfg.zz || this.cfg.sweat ||
-        this.isMini)) ||
-      this.isDancing || this.dancingLevel > 0.001 ||
+      (!reducedMotion() &&
+        (this.cfg.bounces ||
+          this.cfg.scans ||
+          this.cfg.breathes ||
+          this.cfg.zz ||
+          this.cfg.sweat ||
+          this.isMini)) ||
+      this.isDancing ||
+      this.dancingLevel > 0.001 ||
       // A mood plays on its own (hops, drops, yawns), and fades out over frames.
-      (!this.isMini && ((!reducedMotion() && !isCalm(this.moodTarget)) || this.moodDrops.length > 0 ||
-        (reducedMotion() ? this.moodSettling() : this.moodBusy + this.moodHot + this.moodFull + this.moodTired > 0.01) ||
-        !this.hop.landed)) ||
+      (!this.isMini &&
+        ((!reducedMotion() && !isCalm(this.moodTarget)) ||
+          this.moodDrops.length > 0 ||
+          (reducedMotion()
+            ? this.moodSettling()
+            : this.moodBusy + this.moodHot + this.moodFull + this.moodTired >
+              0.01) ||
+          !this.hop.landed)) ||
       Math.abs(this.tgYaw - this.yaw) > 0.002 ||
       Math.abs(this.tgPitch - this.pitch) > 0.002 ||
       Math.abs(this.tgTilt - this.tilt) > 0.002 ||
       Math.abs(this.tgSy - this.sy) > 0.002 ||
       Math.abs(this.tgSx - this.sx) > 0.002 ||
       Math.abs(this.tgEs - this.es) > 0.002 ||
-      this.slotH > 0.001 || Math.abs(this.slotHVel) > 0.001 ||
+      this.slotH > 0.001 ||
+      Math.abs(this.slotHVel) > 0.001 ||
       Math.abs(this.col[0] - this.colT[0]) > 0.003 ||
       Math.abs(this.col[1] - this.colT[1]) > 0.003 ||
       Math.abs(this.col[2] - this.colT[2]) > 0.003 ||
-      (this.outfit !== "none" && (Math.abs(this.physVx) > 0.01 || Math.abs(this.physVy) > 0.01))
+      (this.outfit !== "none" &&
+        (Math.abs(this.physVx) > 0.01 || Math.abs(this.physVy) > 0.01))
     );
   }
 
@@ -629,9 +887,15 @@ export class BotEngine {
 
   anim(prop: PropKey, keys: TweenKey[], onComplete?: () => void) {
     // Reduced motion: the body does not hop, tilt or squash; it lands on the last pose at once.
-    if (reducedMotion() && BODY_MOTION.has(prop)) keys = [[keys[keys.length - 1][0], 1, Ease.lin]];
+    if (reducedMotion() && BODY_MOTION.has(prop))
+      keys = [[keys[keys.length - 1][0], 1, Ease.lin]];
     this.tweens.set(prop, {
-      prop, keys, index: 0, from: this[prop], startMs: performance.now(), onComplete,
+      prop,
+      keys,
+      index: 0,
+      from: this[prop],
+      startMs: performance.now(),
+      onComplete,
     });
     this.locks.add(prop);
   }
@@ -672,11 +936,22 @@ export class BotEngine {
       ty = Math.sin(t * 2.6) * 0.6;
       tp = -0.06;
     }
-    if (this.state === "sleeping") { ty = 0; tp = -0.14; }
-    if (this.state === "dizzy") { ty = Math.sin(t * 9) * 0.25; }
+    if (this.state === "sleeping") {
+      ty = 0;
+      tp = -0.14;
+    }
+    if (this.state === "dizzy") {
+      ty = Math.sin(t * 9) * 0.25;
+    }
 
     // Mini bots never follow the mouse — they wander.
-    if (this.isMini && !this.cfg.look && !this.cfg.scans && this.state !== "sleeping" && this.state !== "dizzy") {
+    if (
+      this.isMini &&
+      !this.cfg.look &&
+      !this.cfg.scans &&
+      this.state !== "sleeping" &&
+      this.state !== "dizzy"
+    ) {
       if (n > this.miniLookNextTime) {
         this.miniLookTarget = {
           x: -0.88 + Math.random() * 1.76,
@@ -697,8 +972,11 @@ export class BotEngine {
       this.tgTilt = -0.06 + Math.sin(2 * Math.PI * 1.2 * wt) * 0.07;
     }
 
-    const bounce = this.cfg.bounces && !reducedMotion() ? -Math.abs(Math.sin(t * 5.2)) * 0.07 : 0;
-    const kGen = 1 - Math.pow(0.0008, dt);
+    const bounce =
+      this.cfg.bounces && !reducedMotion()
+        ? -Math.abs(Math.sin(t * 5.2)) * 0.07
+        : 0;
+    const kGen = 1 - 0.0008 ** dt;
     if (!this.locks.has("oy")) this.oy += (bounce - this.oy) * kGen;
 
     if (reducedMotion()) {
@@ -716,20 +994,22 @@ export class BotEngine {
       this.tgSx = 1;
     }
 
-    if (this.isMini && !reducedMotion() && n > this.miniNextBehavior) this.doMiniBehaviorLoop();
+    if (this.isMini && !reducedMotion() && n > this.miniNextBehavior)
+      this.doMiniBehaviorLoop();
 
     // The PC's mood (sweat, puffed up, tired) adjusts the targets above.
     this.updateMood(dt, n);
 
-    const kLook = 1 - Math.pow(0.0025, dt);
+    const kLook = 1 - 0.0025 ** dt;
     if (!this.locks.has("yaw")) this.yaw += (this.tgYaw - this.yaw) * kLook;
-    if (!this.locks.has("pitch")) this.pitch += (this.tgPitch - this.pitch) * kLook;
+    if (!this.locks.has("pitch"))
+      this.pitch += (this.tgPitch - this.pitch) * kLook;
     if (!this.locks.has("tilt")) this.tilt += (this.tgTilt - this.tilt) * kGen;
     if (!this.locks.has("sy")) this.sy += (this.tgSy - this.sy) * kGen;
     if (!this.locks.has("sx")) this.sx += (this.tgSx - this.sx) * kGen;
     if (!this.locks.has("es")) this.es += (this.tgEs - this.es) * kGen;
 
-    this.col = mix3(this.col, this.colT, 1 - Math.pow(0.002, dt));
+    this.col = mix3(this.col, this.colT, 1 - 0.002 ** dt);
 
     if (n > this.nextBlink) {
       if (this.state !== "sleeping" && this.state !== "dizzy") {
@@ -747,7 +1027,8 @@ export class BotEngine {
     if (n - this.lastAmbient > 1.3) {
       this.lastAmbient = n;
       if (this.cfg.zz) this.emit("z", 1);
-      if (!this.isMini && this.cfg.sweat && Math.random() < 0.5) this.emit("sweat", 1);
+      if (!this.isMini && this.cfg.sweat && Math.random() < 0.5)
+        this.emit("sweat", 1);
     }
 
     for (const p of this.particles) p.age += dt;
@@ -756,7 +1037,9 @@ export class BotEngine {
     // Mouth slot spring — ω₀ = 2π/0.25, ζ = 0.6
     const omega = (2 * Math.PI) / 0.25;
     const zeta = 0.6;
-    const acc = omega * omega * (this.slotHTarget - this.slotH) - 2 * zeta * omega * this.slotHVel;
+    const acc =
+      omega * omega * (this.slotHTarget - this.slotH) -
+      2 * zeta * omega * this.slotHVel;
     this.slotHVel += acc * dt;
     this.slotH = Math.max(0, this.slotH + this.slotHVel * dt);
 
@@ -770,7 +1053,10 @@ export class BotEngine {
       const dRoll = this.roll - this.prevRoll;
       const rollVel = Math.abs(dRoll) > Math.PI ? 0 : dRoll / dt;
       const centrifugal = this.rigidRoll ? rollVel * 0.18 : 0;
-      const tDx = Math.max(-1, Math.min(1, -yawVel * 0.35 - this.tilt * 2 + centrifugal));
+      const tDx = Math.max(
+        -1,
+        Math.min(1, -yawVel * 0.35 - this.tilt * 2 + centrifugal),
+      );
       const tDy = Math.max(-1, Math.min(1, oyVel * 0.5));
       this.physVx += (60 * (tDx - this.physDx) - 9 * this.physVx) * dt;
       this.physVy += (60 * (tDy - this.physDy) - 9 * this.physVy) * dt;
@@ -788,29 +1074,61 @@ export class BotEngine {
     const n = now();
     switch (this.permanentEmote) {
       case "happy":
-        if (this.locks.has("oy")) { this.miniNextBehavior = n + 0.4; return; }
-        this.anim("oy", [[-0.3, 120, Ease.out], [0.03, 200, Ease.inOut], [0, 160, Ease.back]]);
-        this.anim("sy", [[0.82, 80, Ease.out], [1.18, 130, Ease.out], [0.88, 160, Ease.inOut], [1, 200, Ease.back]]);
-        this.anim("sx", [[1.15, 80, Ease.out], [0.88, 130, Ease.out], [1.06, 160, Ease.inOut], [1, 200, Ease.back]]);
+        if (this.locks.has("oy")) {
+          this.miniNextBehavior = n + 0.4;
+          return;
+        }
+        this.anim("oy", [
+          [-0.3, 120, Ease.out],
+          [0.03, 200, Ease.inOut],
+          [0, 160, Ease.back],
+        ]);
+        this.anim("sy", [
+          [0.82, 80, Ease.out],
+          [1.18, 130, Ease.out],
+          [0.88, 160, Ease.inOut],
+          [1, 200, Ease.back],
+        ]);
+        this.anim("sx", [
+          [1.15, 80, Ease.out],
+          [0.88, 130, Ease.out],
+          [1.06, 160, Ease.inOut],
+          [1, 200, Ease.back],
+        ]);
         this.miniNextBehavior = n + 2.2 + Math.random() * 1.2;
         break;
       case "annoyed":
-        if (this.locks.has("yaw")) { this.miniNextBehavior = n + 0.5; return; }
+        if (this.locks.has("yaw")) {
+          this.miniNextBehavior = n + 0.5;
+          return;
+        }
         this.anim("yaw", [
-          [-0.65, 50, Ease.out], [0.65, 90, Ease.inOut], [-0.5, 80, Ease.inOut],
-          [0.4, 75, Ease.inOut], [-0.2, 70, Ease.inOut], [0, 140, Ease.out],
+          [-0.65, 50, Ease.out],
+          [0.65, 90, Ease.inOut],
+          [-0.5, 80, Ease.inOut],
+          [0.4, 75, Ease.inOut],
+          [-0.2, 70, Ease.inOut],
+          [0, 140, Ease.out],
         ]);
         this.miniNextBehavior = n + 3.0 + Math.random() * 2.5;
         break;
       case "wink":
         this.eyeOverride = "wink";
         this.eyeOverrideUntil = n + 0.55;
-        this.anim("tilt", [[0.13, 100, Ease.out], [0.13, 320, Ease.lin], [0, 200, Ease.inOut]]);
+        this.anim("tilt", [
+          [0.13, 100, Ease.out],
+          [0.13, 320, Ease.lin],
+          [0, 200, Ease.inOut],
+        ]);
         this.miniNextBehavior = n + 2.2 + Math.random() * 2.0;
         break;
       case "love":
         this.emit("heart", 2);
-        this.anim("tilt", [[-0.1, 180, Ease.out], [0.1, 340, Ease.inOut], [0, 220, Ease.inOut]]);
+        this.anim("tilt", [
+          [-0.1, 180, Ease.out],
+          [0.1, 340, Ease.inOut],
+          [0, 220, Ease.inOut],
+        ]);
         this.miniNextBehavior = n + 2.6 + Math.random() * 1.5;
         break;
       default:
@@ -822,13 +1140,21 @@ export class BotEngine {
 
   /** States where the mood shows: Mochi is not asking for anything. */
   private get moodShows(): boolean {
-    return ["idle", "working", "thinking", "searching", "finished"].includes(this.state);
+    return ["idle", "working", "thinking", "searching", "finished"].includes(
+      this.state,
+    );
   }
 
   /** Takes back last frame's hop offset before anything else moves Mochi. */
   private undoMoodOffsets() {
-    if (this.moodShiftApplied !== 0) { this.ox -= this.moodShiftApplied; this.moodShiftApplied = 0; }
-    if (this.moodLiftApplied !== 0) { this.oy -= this.moodLiftApplied; this.moodLiftApplied = 0; }
+    if (this.moodShiftApplied !== 0) {
+      this.ox -= this.moodShiftApplied;
+      this.moodShiftApplied = 0;
+    }
+    if (this.moodLiftApplied !== 0) {
+      this.oy -= this.moodLiftApplied;
+      this.moodLiftApplied = 0;
+    }
   }
 
   /** Eases the levels towards `moodTarget` and plays their animations. */
@@ -837,7 +1163,7 @@ export class BotEngine {
     const shows = this.moodShows;
     const calmState = this.state === "idle" || this.state === "finished";
     const target = this.moodTarget;
-    const k = 1 - Math.pow(0.25, dt);
+    const k = 1 - 0.25 ** dt;
     this.moodBusy += ((shows ? target.busy : 0) - this.moodBusy) * k;
     this.moodHot += ((shows ? target.hot : 0) - this.moodHot) * k;
     this.moodFull += ((shows ? target.full : 0) - this.moodFull) * k;
@@ -868,9 +1194,15 @@ export class BotEngine {
     this.moodDrops = this.moodDrops.filter((d) => !dropGone(d, n));
 
     // Low battery or long hours: heavy eyes, the odd yawn; nearly empty: asleep with his z's.
-    const ownEye = this.eyeOverride === null || this.eyeOverride === "tired" || this.eyeOverride === "closed";
+    const ownEye =
+      this.eyeOverride === null ||
+      this.eyeOverride === "tired" ||
+      this.eyeOverride === "closed";
     if (sleeping) {
-      if (ownEye) { this.eyeOverride = "closed"; this.eyeOverrideUntil = n + 0.4; }
+      if (ownEye) {
+        this.eyeOverride = "closed";
+        this.eyeOverrideUntil = n + 0.4;
+      }
       this.tgYaw = 0;
       this.tgPitch = -0.14;
       if (n > this.nextMoodYawn) {
@@ -878,7 +1210,10 @@ export class BotEngine {
         this.nextMoodYawn = n + 1.6;
       }
     } else if (this.moodTired > 0.5) {
-      if (ownEye) { this.eyeOverride = "tired"; this.eyeOverrideUntil = n + 0.4; }
+      if (ownEye) {
+        this.eyeOverride = "tired";
+        this.eyeOverrideUntil = n + 0.4;
+      }
       this.tgPitch -= 0.06 * this.moodTired;
       if (n > this.nextMoodYawn) {
         if (this.nextMoodYawn > 0) this.triggerEmote("yawn");
@@ -904,17 +1239,28 @@ export class BotEngine {
       this.stressTremble = { x: 0, y: 0 };
       return;
     }
-    const p = hop.duration > 0 ? Math.min(1, (n - hop.start) / hop.duration) : 1;
+    const p =
+      hop.duration > 0 ? Math.min(1, (n - hop.start) / hop.duration) : 1;
     if (p >= 1) {
       if (!hop.landed) {
         hop.landed = true;
         // The landing squash.
-        this.anim("sy", [[0.86, 60, Ease.out], [1, 140, Ease.out]]);
-        this.anim("sx", [[1.1, 60, Ease.out], [1, 140, Ease.out]]);
+        this.anim("sy", [
+          [0.86, 60, Ease.out],
+          [1, 140, Ease.out],
+        ]);
+        this.anim("sx", [
+          [1.1, 60, Ease.out],
+          [1, 140, Ease.out],
+        ]);
       }
-      if (n > hop.start + hop.duration + hop.rest) this.hop = hop = nextHop(hop, level, n);
+      if (n > hop.start + hop.duration + hop.rest)
+        this.hop = hop = nextHop(hop, level, n);
     }
-    const q = Math.min(1, hop.duration > 0 ? (n - hop.start) / hop.duration : 1);
+    const q = Math.min(
+      1,
+      hop.duration > 0 ? (n - hop.start) / hop.duration : 1,
+    );
     const { x, lift, dir } = hopAt(hop, q);
     const amount = Math.min(1, level * 1.4);
     if (!this.locks.has("ox")) {
@@ -941,12 +1287,19 @@ export class BotEngine {
       this.tgYaw = this.stressLook.x;
       this.tgPitch = this.stressLook.y;
       // Snap towards the new spot faster than a calm look.
-      if (!this.locks.has("yaw")) this.yaw += (this.tgYaw - this.yaw) * 0.2 * amount;
-      if (!this.locks.has("pitch")) this.pitch += (this.tgPitch - this.pitch) * 0.2 * amount;
+      if (!this.locks.has("yaw"))
+        this.yaw += (this.tgYaw - this.yaw) * 0.2 * amount;
+      if (!this.locks.has("pitch"))
+        this.pitch += (this.tgPitch - this.pitch) * 0.2 * amount;
       if (n > this.nextNervousBlink) {
         if (this.nextNervousBlink > 0 && !this.locks.has("open")) {
           if (Math.random() < 0.3) {
-            this.anim("open", [[0.06, 60, Ease.inOut], [1, 90, Ease.out], [0.06, 60, Ease.inOut], [1, 120, Ease.out]]);
+            this.anim("open", [
+              [0.06, 60, Ease.inOut],
+              [1, 90, Ease.out],
+              [0.06, 60, Ease.inOut],
+              [1, 120, Ease.out],
+            ]);
           } else {
             this.blink();
           }
@@ -955,9 +1308,13 @@ export class BotEngine {
       }
     }
     const tremble = Math.min(1, level * 1.3);
-    this.stressTremble = tremble > 0.01
-      ? { x: Math.sin(n * 63) * 0.012 * tremble, y: Math.cos(n * 51) * 0.01 * tremble }
-      : { x: 0, y: 0 };
+    this.stressTremble =
+      tremble > 0.01
+        ? {
+            x: Math.sin(n * 63) * 0.012 * tremble,
+            y: Math.cos(n * 51) * 0.01 * tremble,
+          }
+        : { x: 0, y: 0 };
   }
 
   /** Flushed while the PC is warm (inside the body's transform). */
@@ -972,7 +1329,13 @@ export class BotEngine {
   }
 
   /** What goes over Mochi in world space: sweat drops and heat waves. */
-  private drawMoodExtras(x: CanvasRenderingContext2D, R: number, ry: number, cx: number, cy: number) {
+  private drawMoodExtras(
+    x: CanvasRenderingContext2D,
+    R: number,
+    ry: number,
+    cx: number,
+    cy: number,
+  ) {
     if (this.isMini || this.morph >= 0.3) return;
     const n = now();
     if (this.moodDrops.length) {
@@ -984,7 +1347,10 @@ export class BotEngine {
         if (a < 0) continue;
         const at = dropAt(drop, a);
         x.save();
-        x.globalAlpha = drop.alpha * Math.min(1, a / 0.06) * Math.min(1, Math.max(0, (1.05 - at.y) / 0.25));
+        x.globalAlpha =
+          drop.alpha *
+          Math.min(1, a / 0.06) *
+          Math.min(1, Math.max(0, (1.05 - at.y) / 0.25));
         x.translate(baseX + at.x * R, baseY + at.y * R);
         x.rotate(Math.atan2(at.vy, drop.vx) - Math.PI / 2);
         // It wobbles a little as it flies.
@@ -996,15 +1362,30 @@ export class BotEngine {
         tear.quadraticCurveTo((s * 0.9) / wob, s * 0.2, 0, s * 0.7);
         tear.quadraticCurveTo((-s * 0.9) / wob, s * 0.2, 0, -s * 1.15 * long);
         // From a pale sky blue to a deeper blue, lighter at the top.
-        const rgb = (r: number, g: number, b: number) => `rgb(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)})`;
+        const rgb = (r: number, g: number, b: number) =>
+          `rgb(${Math.round(r * 255)},${Math.round(g * 255)},${Math.round(b * 255)})`;
         const grad = x.createLinearGradient(0, -s * long, 0, s * 0.7);
-        grad.addColorStop(0, rgb(0.72 - 0.2 * drop.tint, 0.88 - 0.12 * drop.tint, 1));
-        grad.addColorStop(1, rgb(0.36 - 0.12 * drop.tint, 0.68 - 0.14 * drop.tint, 0.98));
+        grad.addColorStop(
+          0,
+          rgb(0.72 - 0.2 * drop.tint, 0.88 - 0.12 * drop.tint, 1),
+        );
+        grad.addColorStop(
+          1,
+          rgb(0.36 - 0.12 * drop.tint, 0.68 - 0.14 * drop.tint, 0.98),
+        );
         x.fillStyle = grad;
         x.fill(tear);
         x.fillStyle = `rgba(255,255,255,${0.4 + 0.35 * drop.tint})`;
         x.beginPath();
-        x.ellipse(-s * 0.25, -s * 0.1 * long + s * 0.16 * long, s * 0.11, s * 0.16 * long, 0, 0, Math.PI * 2);
+        x.ellipse(
+          -s * 0.25,
+          -s * 0.1 * long + s * 0.16 * long,
+          s * 0.11,
+          s * 0.16 * long,
+          0,
+          0,
+          Math.PI * 2,
+        );
         x.fill();
         x.restore();
       }
@@ -1022,7 +1403,9 @@ export class BotEngine {
         const wave = heatWave(i, t, cx, cy, R, ry);
         x.globalAlpha = a * wave.opacity;
         x.beginPath();
-        wave.points.forEach(([px, py], j) => (j ? x.lineTo(px, py) : x.moveTo(px, py)));
+        wave.points.forEach(([px, py], j) =>
+          j ? x.lineTo(px, py) : x.moveTo(px, py),
+        );
         x.stroke();
       }
       x.restore();
@@ -1032,7 +1415,8 @@ export class BotEngine {
   // ── Dancing ─────────────────────────────────────────────────────────────────
 
   setDancing(dancing: boolean) {
-    if (this.isDancing !== dancing) this.isDancing = dancing && !reducedMotion();
+    if (this.isDancing !== dancing)
+      this.isDancing = dancing && !reducedMotion();
   }
 
   /**
@@ -1043,7 +1427,8 @@ export class BotEngine {
     if (this.dancingLevel <= 0.001) return;
     const R = W * 0.3;
     const px = W / 2 + this.ox * R;
-    const py = H / 2 + this.particleOverhang / 2 + this.oy * R + R * 0.06 + R * 0.88;
+    const py =
+      H / 2 + this.particleOverhang / 2 + this.oy * R + R * 0.06 + R * 0.88;
     const d = danceTransform(now(), this.dancingLevel, R);
     x.translate(px + d.dx, py + d.dy);
     x.rotate(d.rotate);
@@ -1081,7 +1466,9 @@ export class BotEngine {
     x.scale(this.sx, this.sy);
 
     const dressed = !this.isMini && this.outfit !== "none";
-    const head = dressed ? makeHead(R, this.yaw, this.pitch, this.physDx, this.physDy) : null;
+    const head = dressed
+      ? makeHead(R, this.yaw, this.pitch, this.physDx, this.physDy)
+      : null;
     const outfitState = { presence: this.outfitPresence, morph: this.morph };
     if (head) drawOutfitBehind(x, this.outfit, head, outfitState);
 
@@ -1090,7 +1477,9 @@ export class BotEngine {
     // A warm PC flushes him.
     this.drawMoodTint(x, body, ry);
 
-    const blushVal = Math.max(this.blush, this.tint * 0.5, this.moodHot * 0.85) * (1 - this.morph);
+    const blushVal =
+      Math.max(this.blush, this.tint * 0.5, this.moodHot * 0.85) *
+      (1 - this.morph);
     if (blushVal > 0.01) {
       x.save();
       x.clip(body);
@@ -1098,7 +1487,15 @@ export class BotEngine {
       x.fillStyle = `rgba(255,120,150,${0.5 * blushVal})`;
       for (const sd of [-1, 1]) {
         x.beginPath();
-        x.ellipse(sd * rx * 0.55 + yOffset, ry * 0.2, R * 0.17, R * 0.1, 0, 0, Math.PI * 2);
+        x.ellipse(
+          sd * rx * 0.55 + yOffset,
+          ry * 0.2,
+          R * 0.17,
+          R * 0.1,
+          0,
+          0,
+          Math.PI * 2,
+        );
         x.fill();
       }
       x.restore();
@@ -1132,8 +1529,8 @@ export class BotEngine {
       const a = (i / n) * Math.PI * 2;
       const ca = Math.cos(a);
       const sa = Math.sin(a);
-      const px0 = rx * (ca >= 0 ? Math.pow(ca, expN) : -Math.pow(-ca, expN));
-      const py0 = ry * (sa >= 0 ? Math.pow(sa, expN) : -Math.pow(-sa, expN));
+      const px0 = rx * (ca >= 0 ? ca ** expN : -((-ca) ** expN));
+      const py0 = ry * (sa >= 0 ? sa ** expN : -((-sa) ** expN));
       let px = px0;
       let py = py0;
       if (m >= 0.005) {
@@ -1154,7 +1551,13 @@ export class BotEngine {
     return Math.min(1, this.outfitPresence * 2.5) * (1 - this.morph);
   }
 
-  private drawBody(x: CanvasRenderingContext2D, body: Path2D, R: number, rx: number, ry: number) {
+  private drawBody(
+    x: CanvasRenderingContext2D,
+    body: Path2D,
+    R: number,
+    rx: number,
+    ry: number,
+  ) {
     const pumpkin = this.pumpkinAlpha;
     if (this.bodyColor) {
       // Mini bots: flat solid fill — no gradient, no reflection, no highlight
@@ -1162,7 +1565,12 @@ export class BotEngine {
       x.fill(body);
       if (pumpkin <= 0.001) return;
     } else {
-      const g = x.createLinearGradient(rx * 0.7, -ry * 0.85, -rx * 0.8, ry * 0.9);
+      const g = x.createLinearGradient(
+        rx * 0.7,
+        -ry * 0.85,
+        -rx * 0.8,
+        ry * 0.9,
+      );
       g.addColorStop(0, rgba(BASE_TOP));
       g.addColorStop(1, rgba(BASE_BOTTOM));
       x.fillStyle = g;
@@ -1170,7 +1578,12 @@ export class BotEngine {
     }
     x.save();
     if (pumpkin > 0.001) {
-      const pg = x.createLinearGradient(rx * 0.7, -ry * 0.85, -rx * 0.8, ry * 0.9);
+      const pg = x.createLinearGradient(
+        rx * 0.7,
+        -ry * 0.85,
+        -rx * 0.8,
+        ry * 0.9,
+      );
       pg.addColorStop(0, PUMPKIN_BODY[0]);
       pg.addColorStop(1, PUMPKIN_BODY[1]);
       x.globalAlpha = pumpkin;
@@ -1196,7 +1609,14 @@ export class BotEngine {
     x.fillStyle = sh;
     x.fill(body);
 
-    const hl = x.createRadialGradient(rx * 0.34, -ry * 0.46, 0, rx * 0.34, -ry * 0.46, R * 0.42);
+    const hl = x.createRadialGradient(
+      rx * 0.34,
+      -ry * 0.46,
+      0,
+      rx * 0.34,
+      -ry * 0.46,
+      R * 0.42,
+    );
     hl.addColorStop(0, "rgba(255,255,255,0.55)");
     hl.addColorStop(1, "rgba(255,255,255,0)");
     x.fillStyle = hl;
@@ -1204,10 +1624,21 @@ export class BotEngine {
     x.restore();
   }
 
-  private drawEyes(x: CanvasRenderingContext2D, body: Path2D, R: number, rx: number, ry: number) {
+  private drawEyes(
+    x: CanvasRenderingContext2D,
+    body: Path2D,
+    R: number,
+    rx: number,
+    ry: number,
+  ) {
     let shape: EyeShape = this.eyeOverride ?? this.cfg.eye;
     // Dancing: happy eyes in the calm states.
-    if (this.isDancing && this.dancingLevel > 0.15 && !this.isMini && (this.state === "idle" || this.state === "finished")) {
+    if (
+      this.isDancing &&
+      this.dancingLevel > 0.15 &&
+      !this.isMini &&
+      (this.state === "idle" || this.state === "finished")
+    ) {
       shape = "happy";
     }
     if (this.morph > 0.5) {
@@ -1225,12 +1656,17 @@ export class BotEngine {
       const eyeYaw = sd * EYE_SP + this.yaw;
       // Rolling with an outfit on, the whole body turns: the eyes must not roll again.
       let eyePitch = EYE_P + this.pitch + (this.rigidRoll ? 0 : this.roll);
-      eyePitch = (((eyePitch + Math.PI) % (Math.PI * 2)) + Math.PI * 2) % (Math.PI * 2) - Math.PI;
+      eyePitch =
+        ((((eyePitch + Math.PI) % (Math.PI * 2)) + Math.PI * 2) %
+          (Math.PI * 2)) -
+        Math.PI;
       const cp = Math.cos(eyePitch);
       if (Math.cos(eyeYaw) * cp <= 0.04) continue;
 
       const ex = Math.sin(eyeYaw) * cp * rx;
-      const ey = -Math.sin(eyePitch) * ry + (this.morph > 0 ? ry * 0.14 * this.morph : 0);
+      const ey =
+        -Math.sin(eyePitch) * ry +
+        (this.morph > 0 ? ry * 0.14 * this.morph : 0);
       const fx = lerp(Math.max(0.18, Math.cos(eyeYaw)), 1, this.morph * 0.7);
       const fy = lerp(Math.max(0.18, cp), 1, this.morph * 0.7);
       const eyeMult = this.isMini ? 1.9 : 1.0;
@@ -1249,8 +1685,12 @@ export class BotEngine {
   }
 
   private drawEyeShape(
-    x: CanvasRenderingContext2D, shape: EyeShape,
-    w: number, h: number, sd: number, ink: string,
+    x: CanvasRenderingContext2D,
+    shape: EyeShape,
+    w: number,
+    h: number,
+    sd: number,
+    ink: string,
   ) {
     const t = now();
     switch (shape) {
@@ -1399,7 +1839,11 @@ export class BotEngine {
   /** Hands sit behind the body — drawn before it, in world coordinates. */
   private drawHandsBehind(
     x: CanvasRenderingContext2D,
-    R: number, rx: number, ry: number, cx: number, cy: number,
+    R: number,
+    rx: number,
+    ry: number,
+    cx: number,
+    cy: number,
   ) {
     if (this.hands <= 0.01 || this.isMini) return;
     if (R <= 14) return; // meaningless at compact/peek sizes
@@ -1410,7 +1854,8 @@ export class BotEngine {
     const heh = 0.26 * ry * this.hands;
     const hwB = rx * this.sx;
     const hhB = ry * this.sy;
-    const isWaving = n >= this.waveStart && this.waveStart > 0 && n < this.waveUntil;
+    const isWaving =
+      n >= this.waveStart && this.waveStart > 0 && n < this.waveUntil;
 
     for (const sd of [-1, 1]) {
       let localX: number;
@@ -1420,7 +1865,7 @@ export class BotEngine {
       if (sd > 0 && isWaving) {
         const wt = n - this.waveStart;
         const rise = Math.min(1, wt / 0.18);
-        const riseEased = 1 - Math.pow(1 - rise, 3);
+        const riseEased = 1 - (1 - rise) ** 3;
         const restX = hwB * 1.08;
         const restY = hhB * 0.7;
         const oscX = Math.cos(13 * wt) * 0.06 * bodyH;
@@ -1447,7 +1892,12 @@ export class BotEngine {
       x.save();
       x.translate(worldX, worldY);
       if (handRot !== 0) x.rotate(handRot);
-      const g = x.createLinearGradient(hew * 0.7, -heh * 0.85, -hew * 0.8, heh * 0.9);
+      const g = x.createLinearGradient(
+        hew * 0.7,
+        -heh * 0.85,
+        -hew * 0.8,
+        heh * 0.9,
+      );
       if (this.bodyColor) {
         g.addColorStop(0, rgba(mix3(this.bodyColor, [1, 1, 1], 0.35)));
         g.addColorStop(1, rgba(this.bodyColor));
@@ -1466,7 +1916,13 @@ export class BotEngine {
     }
   }
 
-  private drawBadge(x: CanvasRenderingContext2D, badge: Badge, R: number, cx: number, cy: number) {
+  private drawBadge(
+    x: CanvasRenderingContext2D,
+    badge: Badge,
+    R: number,
+    cx: number,
+    cy: number,
+  ) {
     const bs = this.badgeS * (this.isMini ? 1.25 : 1);
     const bx = cx - R * 0.72 * this.sx;
     const by = cy - R * 0.72 * this.sy;
@@ -1497,7 +1953,8 @@ export class BotEngine {
         x.fill();
         for (let i = 0; i < 3; i++) {
           const phase = (((t * 2.4 - i * 0.22) % 1) + 1) % 1;
-          const dotR = R * 0.055 * (1 + 0.4 * Math.max(0, Math.sin(phase * Math.PI * 2)));
+          const dotR =
+            R * 0.055 * (1 + 0.4 * Math.max(0, Math.sin(phase * Math.PI * 2)));
           x.fillStyle = "#fff";
           x.beginPath();
           x.arc((i - 1) * R * 0.18, 0, dotR, 0, Math.PI * 2);
@@ -1557,7 +2014,12 @@ export class BotEngine {
     x.restore();
   }
 
-  private drawParticles(x: CanvasRenderingContext2D, R: number, cx: number, cy: number) {
+  private drawParticles(
+    x: CanvasRenderingContext2D,
+    R: number,
+    cx: number,
+    cy: number,
+  ) {
     for (const p of this.particles) {
       if (p.age <= 0) continue;
       const k = p.age / p.life;
@@ -1610,7 +2072,13 @@ export class BotEngine {
 }
 
 /** Ray → rounded-rect boundary intersection, for the mailbox morph. */
-function rrPoint(ca: number, sa: number, W: number, H: number, cr: number): { x: number; y: number } {
+function rrPoint(
+  ca: number,
+  sa: number,
+  W: number,
+  H: number,
+  cr: number,
+): { x: number; y: number } {
   const eps = 1e-6;
   const kx = ca >= 0 ? 1 : -1;
   const ky = sa >= 0 ? 1 : -1;
@@ -1624,7 +2092,8 @@ function rrPoint(ca: number, sa: number, W: number, H: number, cr: number): { x:
     if (t > eps) {
       const px = ca * t;
       const py = sa * t;
-      if (Math.abs(px) >= W - cr - eps && Math.abs(py) >= H - cr - eps) return { x: px, y: py };
+      if (Math.abs(px) >= W - cr - eps && Math.abs(py) >= H - cr - eps)
+        return { x: px, y: py };
     }
   }
   if (Math.abs(sa) > eps) {

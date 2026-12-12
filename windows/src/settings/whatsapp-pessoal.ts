@@ -5,14 +5,25 @@
 
 import { Bridge, onEvent } from "../core/bridge";
 import {
-  pessoalAudioLine, pessoalLinkColor, pessoalLinkLabel, pessoalMoreLabel, pessoalQrDelay, pessoalQrSrc, pessoalQrWanted,
-  pessoalReasonLabel, pessoalStoreLine, sortChats,
-  type PessoalChat, type PessoalLink, type PessoalView,
+  pessoalAudioLine,
+  pessoalLinkColor,
+  pessoalLinkLabel,
+  pessoalMoreLabel,
+  pessoalQrDelay,
+  pessoalQrSrc,
+  pessoalQrWanted,
+  pessoalReasonLabel,
+  pessoalStoreLine,
+  sortChats,
+  type PessoalChat,
+  type PessoalLink,
+  type PessoalView,
 } from "../core/whatsapp-pessoal";
 import { WHATSAPP_GREEN } from "../core/whatsapp";
 import { chatProprioSection } from "./chat-proprio";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
+import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -33,22 +44,50 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   let qrSrc: string | null = null;
 
   const enableSwitch = host.toggle(false, (on) => void save({ enabled: on }));
-  const body = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
-  const dynamic = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
-  const chatList = h("div", { style: "display:flex;flex-direction:column;gap:4px" });
+  const body = h("div", {
+    style: "display:flex;flex-direction:column;gap:10px",
+  });
+  const dynamic = h("div", {
+    style: "display:flex;flex-direction:column;gap:10px",
+  });
+  const chatList = h("div", {
+    style: "display:flex;flex-direction:column;gap:4px",
+  });
   const storeLine = h("div", { class: "hint" });
   const audioLine = h("div", { class: "hint" });
-  const eraseBtn = h("button", { class: "danger", text: t("Erase all copies") });
+  const eraseBtn = h("button", {
+    class: "danger",
+    text: t("Erase all copies"),
+  });
   const testBtn = h("button", { text: t("Test connection") });
   const testNote = h("div", { class: "hint" });
-  const qrBox = h("div", { style: "display:flex;flex-direction:column;gap:6px;align-items:flex-start" });
+  const qrBox = h("div", {
+    style: "display:flex;flex-direction:column;gap:6px;align-items:flex-start",
+  });
 
-  const advancedBtn = h("button", { text: t("Advanced: bridge program and ports") });
-  const advanced = h("div", { style: "display:flex;flex-direction:column;gap:10px" });
-  const portInput = h("input", { type: "number", min: "1024", max: "65535", style: "width:90px" }) as HTMLInputElement;
-  const approvalInput = h("input", { type: "number", min: "1024", max: "65535", style: "width:90px" }) as HTMLInputElement;
+  const advancedBtn = h("button", {
+    text: t("Advanced: bridge program and ports"),
+  });
+  const advanced = h("div", {
+    style: "display:flex;flex-direction:column;gap:10px",
+  });
+  const portInput = h("input", {
+    type: "number",
+    min: "1024",
+    max: "65535",
+    style: "width:90px",
+  }) as HTMLInputElement;
+  const approvalInput = h("input", {
+    type: "number",
+    min: "1024",
+    max: "65535",
+    style: "width:90px",
+  }) as HTMLInputElement;
   const pathInput = h("input", {
-    type: "text", placeholder: t("Path to the bridge program (whatsapp-bridge.exe)"), autocomplete: "off", spellcheck: "false",
+    type: "text",
+    placeholder: t("Path to the bridge program (whatsapp-bridge.exe)"),
+    autocomplete: "off",
+    spellcheck: "false",
     style: "flex:1 1 auto;min-width:0",
   }) as HTMLInputElement;
   const autoStartSwitch = host.toggle(false, (on) => {
@@ -56,20 +95,21 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     drawAdvanced();
   });
   const autoStartHint = h("div", { class: "hint" });
-  const saveBtn = h("button", { class: "primary", text: t("Save personal WhatsApp") });
+  const saveBtn = h("button", {
+    class: "primary",
+    text: t("Save personal WhatsApp"),
+  });
   const saveNote = h("div", {});
 
-  const switchState = (el: HTMLElement, on: boolean) => {
-    el.classList.toggle("on", on);
-    el.setAttribute("aria-pressed", String(on));
-  };
+  const switchState = setSwitch;
 
   async function save(change: Partial<{ enabled: boolean }> = {}) {
     const p = view?.prefs;
     if (!p) return false;
     const port = Number(portInput.value);
     const approvalPort = Number(approvalInput.value);
-    const valid = (n: number, fallback: number) => (Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : fallback);
+    const valid = (n: number, fallback: number) =>
+      Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : fallback;
     saveNote.replaceChildren();
     try {
       await Bridge.pessoalSave({
@@ -81,7 +121,12 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       });
       return true;
     } catch (err) {
-      saveNote.append(h("div", { class: "notice err", text: t("Could not save: {error}", { error: String(err) }) }));
+      saveNote.append(
+        h("div", {
+          class: "notice err",
+          text: t("Could not save: {error}", { error: String(err) }),
+        }),
+      );
       return false;
     }
   }
@@ -111,18 +156,37 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   }
 
   function drawQr() {
-    qrBox.replaceChildren(...(qrSrc
-      ? [
-        h("img", { src: qrSrc, alt: t("QR code to link your phone"), width: "200", height: "200", style: "background:#fff;border-radius:6px" }),
-        h("div", { class: "hint", text: t("On your phone: WhatsApp › Linked devices › Link a device") }),
-      ]
-      : []));
+    qrBox.replaceChildren(
+      ...(qrSrc
+        ? [
+            h("img", {
+              src: qrSrc,
+              alt: t("QR code to link your phone"),
+              width: "200",
+              height: "200",
+              style: "background:#fff;border-radius:6px",
+            }),
+            h("div", {
+              class: "hint",
+              text: t(
+                "On your phone: WhatsApp › Linked devices › Link a device",
+              ),
+            }),
+          ]
+        : []),
+    );
   }
 
   /** Pede o QR e marca o próximo pedido para pouco antes de ele expirar. Sem timer fora do bloco aberto. */
   async function refreshQr() {
     qrTimer = null;
-    if (qrBusy || !section.isConnected || pageHidden() || !pessoalQrWanted(view)) return;
+    if (
+      qrBusy ||
+      !section.isConnected ||
+      pageHidden() ||
+      !pessoalQrWanted(view)
+    )
+      return;
     qrBusy = true;
     let next = 20_000;
     try {
@@ -164,24 +228,48 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     const reads = chat.reason === "individual" || chat.reason === "groupOn";
     const buttons: HTMLElement[] = [];
     if (chat.group && chat.reason !== "noRead") {
-      buttons.push(h("button", {
-        text: chat.reason === "groupOn" ? t("Stop reading this group") : t("Read this group"),
-        onclick: () => void Bridge.pessoalSetGroup(chat.id, chat.reason !== "groupOn"),
-      }));
+      buttons.push(
+        h("button", {
+          text:
+            chat.reason === "groupOn"
+              ? t("Stop reading this group")
+              : t("Read this group"),
+          onclick: () =>
+            void Bridge.pessoalSetGroup(chat.id, chat.reason !== "groupOn"),
+        }),
+      );
     }
     if (reads || chat.reason === "groupOff") {
       if (reads) {
-        buttons.push(h("button", { text: t("Don’t read this chat"), onclick: () => void Bridge.pessoalSetNoRead(chat.id, true) }));
+        buttons.push(
+          h("button", {
+            text: t("Don’t read this chat"),
+            onclick: () => void Bridge.pessoalSetNoRead(chat.id, true),
+          }),
+        );
       }
     } else if (chat.reason === "noRead") {
-      buttons.push(h("button", { text: t("Read this chat again"), onclick: () => void Bridge.pessoalSetNoRead(chat.id, false) }));
+      buttons.push(
+        h("button", {
+          text: t("Read this chat again"),
+          onclick: () => void Bridge.pessoalSetNoRead(chat.id, false),
+        }),
+      );
     }
-    const kept = chat.copied > 0 ? ` · ${t("Messages kept: {count}", { count: chat.copied })}` : "";
+    const kept =
+      chat.copied > 0
+        ? ` · ${t("Messages kept: {count}", { count: chat.copied })}`
+        : "";
     const left = pessoalMoreLabel(chat.more);
     const outside = left ? ` · ${left}` : "";
-    return h("div", { class: "row", style: "gap:8px;align-items:center" },
+    return h(
+      "div",
+      { class: "row", style: "gap:8px;align-items:center" },
       h("span", { style: "font-size:12.5px", text: chat.name || chat.id }),
-      h("span", { class: "hint", text: `${pessoalReasonLabel(chat.reason)}${kept}${outside}` }),
+      h("span", {
+        class: "hint",
+        text: `${pessoalReasonLabel(chat.reason)}${kept}${outside}`,
+      }),
       h("span", { class: "spacer" }),
       ...buttons,
     );
@@ -193,9 +281,16 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     if (!v) return;
     switchState(autoStartSwitch, autoStart);
     autoStartHint.style.display = autoStart ? "" : "none";
-    autoStartHint.textContent = t("Lumen starts it on this computer only (127.0.0.1), with its own data folder at {path}. A bridge you started yourself is never stopped by Lumen.", { path: v.bridgeDir });
+    autoStartHint.textContent = t(
+      "Lumen starts it on this computer only (127.0.0.1), with its own data folder at {path}. A bridge you started yourself is never stopped by Lumen.",
+      { path: v.bridgeDir },
+    );
     testBtn.disabled = testing;
-    testNote.textContent = testing ? "…" : testResult ? pessoalLinkLabel(testResult, v.me) : "";
+    testNote.textContent = testing
+      ? "…"
+      : testResult
+        ? pessoalLinkLabel(testResult, v.me)
+        : "";
   }
 
   function fillFields(v: PessoalView) {
@@ -214,22 +309,46 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     body.style.display = v.prefs.enabled ? "" : "none";
 
     const parts: HTMLElement[] = [
-      h("div", { class: "row", style: "gap:8px" },
-        h("i", { class: "dot", style: `background:${pessoalLinkColor(v.link)}` }),
-        h("span", { style: "font-size:12.5px", text: pessoalLinkLabel(v.link, v.me) }),
+      h(
+        "div",
+        { class: "row", style: "gap:8px" },
+        h("i", {
+          class: "dot",
+          style: `background:${pessoalLinkColor(v.link)}`,
+        }),
+        h("span", {
+          style: "font-size:12.5px",
+          text: pessoalLinkLabel(v.link, v.me),
+        }),
       ),
     ];
     if (v.link.state === "noDevice" || v.link.state === "down") {
-      parts.push(h("div", { class: "hint", text: t("When Lumen starts the bridge, the QR code to link your number appears here. If you start the bridge by hand, scan its QR code or use --pair-phone, and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.") }));
+      parts.push(
+        h("div", {
+          class: "hint",
+          text: t(
+            "When Lumen starts the bridge, the QR code to link your number appears here. If you start the bridge by hand, scan its QR code or use --pair-phone, and link it in WhatsApp › Linked devices. Nothing from the Orbit bridge is touched.",
+          ),
+        }),
+      );
     }
     if (pessoalQrWanted(v)) parts.push(qrBox);
     dynamic.replaceChildren(...parts);
     syncQr();
 
     const chats = sortChats(v.chats);
-    chatList.replaceChildren(...(chats.length
-      ? chats.map(chatRow)
-      : [h("div", { class: "hint", text: t("No conversations listed yet. They appear once the bridge is connected.") })]));
+    chatList.replaceChildren(
+      ...(chats.length
+        ? chats.map(chatRow)
+        : [
+            h("div", {
+              class: "hint",
+              text: t(
+                "No conversations listed yet. They appear once the bridge is connected.",
+              ),
+            }),
+          ]),
+    );
     storeLine.textContent = pessoalStoreLine(v);
     audioLine.textContent = pessoalAudioLine(v.audioQueued);
     audioLine.style.display = v.audioQueued > 0 ? "" : "none";
@@ -238,9 +357,9 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   }
 
   advanced.append(
-    h("div", { class: "row" }, h("label", { text: t("Bridge port") }), portInput),
-    h("div", { class: "row" }, h("label", { text: t("Approval Gate port") }), approvalInput),
-    h("div", { class: "row" }, h("label", { text: t("Start the bridge automatically") }), autoStartSwitch),
+    labeledRow(t("Bridge port"), portInput),
+    labeledRow(t("Approval Gate port"), approvalInput),
+    labeledRow(t("Start the bridge automatically"), autoStartSwitch),
     h("div", { class: "row" }, h("label", { text: "" }), pathInput),
     autoStartHint,
     h("div", { class: "row" }, saveBtn),
@@ -252,13 +371,28 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     h("div", { class: "row" }, testBtn),
     testNote,
     h("div", { class: "subhead", text: t("Conversations Lumen reads") }),
-    h("div", { class: "hint", text: t("Individual chats are read. Groups only when you turn them on. “Don’t read this chat” skips it and erases its copy.") }),
+    h("div", {
+      class: "hint",
+      text: t(
+        "Individual chats are read. Groups only when you turn them on. “Don’t read this chat” skips it and erases its copy.",
+      ),
+    }),
     chatList,
-    h("div", { class: "hint", text: t("Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”.") }),
+    h("div", {
+      class: "hint",
+      text: t(
+        "Only the last 48 hours, up to 50 messages per chat, are read; the rest shows as “and N more messages”. Voice notes are transcribed on this computer with the dictation model, without internet. If the model isn’t installed, or ffmpeg is missing for a voice note, they stay as “[áudio]”.",
+      ),
+    }),
     storeLine,
     audioLine,
     h("div", { class: "row" }, eraseBtn),
-    h("div", { class: "hint", text: t("Nothing is sent from here: this bridge is only read. Text is kept only in the encrypted copy and never written to logs.") }),
+    h("div", {
+      class: "hint",
+      text: t(
+        "Nothing is sent from here: this bridge is only read. Text is kept only in the encrypted copy and never written to logs.",
+      ),
+    }),
     chatProprioSection(host),
     h("div", { class: "row" }, advancedBtn),
     advanced,
@@ -267,9 +401,19 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   const section = h(
     "section",
     {},
-    h("h2", {}, h("i", { class: "dot", style: `background:${WHATSAPP_GREEN}` }), h("span", { text: t("Personal WhatsApp (read-only)") })),
-    h("div", { class: "hint", text: t("Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.") }),
-    h("div", { class: "row" }, h("label", { text: t("Read my personal WhatsApp") }), enableSwitch),
+    h(
+      "h2",
+      {},
+      h("i", { class: "dot", style: `background:${WHATSAPP_GREEN}` }),
+      h("span", { text: t("Personal WhatsApp (read-only)") }),
+    ),
+    h("div", {
+      class: "hint",
+      text: t(
+        "Lumen reads your personal WhatsApp through a second instance of the bridge, with its own port, folder and linked phone, apart from Orbit’s.",
+      ),
+    }),
+    labeledRow(t("Read my personal WhatsApp"), enableSwitch),
     body,
   );
   body.style.display = "none";

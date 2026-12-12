@@ -7,12 +7,11 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{Availability, RiskLevel, ToolContext, ToolDefinition, ToolError};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// `ERROR_NOT_SUPPORTED`: código devolvido fora do Windows e nos testes, onde nada é chamado.
+#[cfg(not(all(windows, not(test))))]
 const SEM_BACKEND: u32 = 50;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,7 +47,7 @@ pub fn bloquear_tela() -> ToolDefinition {
         timeout: TIMEOUT,
         check_availability: |ctx| disponivel(Acao::Bloquear, ctx),
         dry_run: |_| Ok(texto(Acao::Bloquear).to_string()),
-        execute: |_, ctx| executar_pedido(Acao::Bloquear, ctx),
+        execute: |_, ctx| super::execute_blocking(ctx, || run_os(Acao::Bloquear)),
         verify,
         audit_summary: |_, r| resumo(Acao::Bloquear, r),
     }
@@ -63,7 +62,7 @@ pub fn suspender() -> ToolDefinition {
         timeout: TIMEOUT,
         check_availability: |ctx| disponivel(Acao::Suspender, ctx),
         dry_run: |_| Ok(texto(Acao::Suspender).to_string()),
-        execute: |_, ctx| executar_pedido(Acao::Suspender, ctx),
+        execute: |_, ctx| super::execute_blocking(ctx, || run_os(Acao::Suspender)),
         verify,
         audit_summary: |_, r| resumo(Acao::Suspender, r),
     }
@@ -78,7 +77,7 @@ pub fn reiniciar() -> ToolDefinition {
         timeout: TIMEOUT,
         check_availability: |ctx| disponivel(Acao::Reiniciar, ctx),
         dry_run: |_| Ok(texto(Acao::Reiniciar).to_string()),
-        execute: |_, ctx| executar_pedido(Acao::Reiniciar, ctx),
+        execute: |_, ctx| super::execute_blocking(ctx, || run_os(Acao::Reiniciar)),
         verify,
         audit_summary: |_, r| resumo(Acao::Reiniciar, r),
     }
@@ -93,7 +92,7 @@ pub fn desligar() -> ToolDefinition {
         timeout: TIMEOUT,
         check_availability: |ctx| disponivel(Acao::Desligar, ctx),
         dry_run: |_| Ok(texto(Acao::Desligar).to_string()),
-        execute: |_, ctx| executar_pedido(Acao::Desligar, ctx),
+        execute: |_, ctx| super::execute_blocking(ctx, || run_os(Acao::Desligar)),
         verify,
         audit_summary: |_, r| resumo(Acao::Desligar, r),
     }
@@ -107,19 +106,16 @@ fn disponivel(acao: Acao, ctx: &ToolContext) -> Availability {
     let (ok, motivo) = match acao {
         // Bloquear a tela não depende de nada do computador, só do Windows.
         Acao::Bloquear => (cfg!(windows), "exclusivo do Windows"),
-        Acao::Suspender => (ctx.has_capability("sleep_supported"), "suspensão desligada neste computador"),
+        Acao::Suspender => (
+            ctx.has_capability("sleep_supported"),
+            "suspensão desligada neste computador",
+        ),
         Acao::Reiniciar | Acao::Desligar => (
             ctx.has_capability("shutdown_privilege"),
             "sem privilégio para reiniciar ou desligar o computador",
         ),
     };
-    if ok {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: motivo.to_string(),
-        }
-    }
+    super::availability_if(ok, motivo)
 }
 
 fn texto(acao: Acao) -> &'static str {
@@ -137,18 +133,6 @@ pub(crate) fn run_with(backend: &dyn EnergiaBackend, acao: Acao) -> Result<Value
         ToolError::ExecutionFailed(format!("o sistema recusou o pedido (erro Win32 {codigo})"))
     })?;
     Ok(json!({ "acao": acao.id(), "aceito": true }))
-}
-
-fn executar_pedido(acao: Acao, ctx: ExecutionContext) -> ToolFuture {
-    Box::pin(async move {
-        if ctx.is_cancelled() {
-            return Err(ToolError::Cancelled);
-        }
-        // Chamadas ao sistema saem do runtime assíncrono, como nas outras ferramentas da M2.
-        tokio::task::spawn_blocking(move || run_os(acao))
-            .await
-            .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?
-    })
 }
 
 #[cfg(all(windows, not(test)))]
@@ -205,7 +189,11 @@ fn verify(_args: &Value, output: &Value) -> Result<(), ToolError> {
 }
 
 fn resumo(acao: Acao, resultado: &Result<Value, ToolError>) -> String {
-    let desfecho = if resultado.is_ok() { "pedido aceito" } else { "falha" };
+    let desfecho = if resultado.is_ok() {
+        "pedido aceito"
+    } else {
+        "falha"
+    };
     format!("{}: {desfecho}", acao.id())
 }
 
@@ -220,7 +208,9 @@ mod win {
         LUID_AND_ATTRIBUTES, SE_PRIVILEGE_ENABLED, SE_SHUTDOWN_NAME, TOKEN_ADJUST_PRIVILEGES,
         TOKEN_PRIVILEGES, TOKEN_QUERY,
     };
-    use windows::Win32::System::Power::{GetPwrCapabilities, SetSuspendState, SYSTEM_POWER_CAPABILITIES};
+    use windows::Win32::System::Power::{
+        GetPwrCapabilities, SetSuspendState, SYSTEM_POWER_CAPABILITIES,
+    };
     use windows::Win32::System::Shutdown::{
         ExitWindowsEx, LockWorkStation, EWX_REBOOT, EWX_SHUTDOWN, EXIT_WINDOWS_FLAGS,
         SHTDN_REASON_FLAG_PLANNED, SHTDN_REASON_MAJOR_APPLICATION, SHUTDOWN_REASON,
@@ -250,7 +240,8 @@ mod win {
 
     /// Sem `EWX_FORCE`: apps que pedirem para salvar podem recusar, e o Windows cancela o encerramento.
     fn encerra(flag: EXIT_WINDOWS_FLAGS) -> Result<(), u32> {
-        let motivo = SHUTDOWN_REASON(SHTDN_REASON_MAJOR_APPLICATION.0 | SHTDN_REASON_FLAG_PLANNED.0);
+        let motivo =
+            SHUTDOWN_REASON(SHTDN_REASON_MAJOR_APPLICATION.0 | SHTDN_REASON_FLAG_PLANNED.0);
         unsafe { ExitWindowsEx(flag, motivo) }.map_err(codigo)
     }
 
@@ -258,7 +249,8 @@ mod win {
     fn habilita_desligamento() -> Result<(), u32> {
         unsafe {
             let mut token = HANDLE::default();
-            OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token).map_err(codigo)?;
+            OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token)
+                .map_err(codigo)?;
             let resultado = ajusta_privilegio(token);
             let _ = CloseHandle(token);
             resultado
@@ -275,7 +267,8 @@ mod win {
                 Attributes: SE_PRIVILEGE_ENABLED,
             }],
         };
-        AdjustTokenPrivileges(token, false, Some(&novo as *const _), 0, None, None).map_err(codigo)?;
+        AdjustTokenPrivileges(token, false, Some(&novo as *const _), 0, None, None)
+            .map_err(codigo)?;
         // Com sucesso, a API pode não ter concedido o privilégio: o motivo fica em GetLastError.
         let ultimo = GetLastError();
         if ultimo == ERROR_NOT_ALL_ASSIGNED {
@@ -330,8 +323,14 @@ mod win {
         }
         // u64 alinha o buffer com TOKEN_PRIVILEGES.
         let mut buf = vec![0u64; (tamanho as usize).div_ceil(8)];
-        if GetTokenInformation(token, TokenPrivileges, Some(buf.as_mut_ptr().cast()), tamanho, &mut tamanho)
-            .is_err()
+        if GetTokenInformation(
+            token,
+            TokenPrivileges,
+            Some(buf.as_mut_ptr().cast()),
+            tamanho,
+            &mut tamanho,
+        )
+        .is_err()
         {
             return false;
         }
@@ -353,10 +352,11 @@ mod tests {
     use tokio::sync::watch;
 
     use super::*;
-    use crate::mochi::registry::{validate_schema, ToolRegistry};
+    use crate::mochi::registry::{validate_schema, ExecutionContext, ToolFuture, ToolRegistry};
     use crate::mochi::{
         ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, AuditLog, DefaultDenyRequester,
-        MochiRuntime, PermissionDecision, PermissionEngine, ToolExecutionOutcome, UserApprovalReply,
+        MochiRuntime, PermissionDecision, PermissionEngine, ToolExecutionOutcome,
+        UserApprovalReply,
     };
 
     /// Backend falso: conta as chamadas e responde com `recusa` (`None` = aceito).
@@ -406,10 +406,15 @@ mod tests {
     }
 
     fn acao_do_id(id: &str) -> Acao {
-        [Acao::Bloquear, Acao::Suspender, Acao::Reiniciar, Acao::Desligar]
-            .into_iter()
-            .find(|a| a.id() == id)
-            .expect("id de energia conhecido")
+        [
+            Acao::Bloquear,
+            Acao::Suspender,
+            Acao::Reiniciar,
+            Acao::Desligar,
+        ]
+        .into_iter()
+        .find(|a| a.id() == id)
+        .expect("id de energia conhecido")
     }
 
     fn registro_falso() -> ToolRegistry {
@@ -428,7 +433,8 @@ mod tests {
 
     impl Dir {
         fn novo(tag: &str) -> Self {
-            let dir = std::env::temp_dir().join(format!("lumen-power-{tag}-{}", std::process::id()));
+            let dir =
+                std::env::temp_dir().join(format!("lumen-power-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             Self(dir)
@@ -443,7 +449,11 @@ mod tests {
 
     fn runtime(tag: &str, registro: ToolRegistry) -> (Dir, MochiRuntime) {
         let dir = Dir::novo(tag);
-        std::fs::write(dir.0.join("permissoes.json"), "{\"version\":1,\"alwaysAllow\":[]}\n").unwrap();
+        std::fs::write(
+            dir.0.join("permissoes.json"),
+            "{\"version\":1,\"alwaysAllow\":[]}\n",
+        )
+        .unwrap();
         let perms = Arc::new(PermissionEngine::load_from(dir.0.join("permissoes.json")));
         let audit = Arc::new(AuditLog::load_from(dir.0.join("auditoria.json")));
         let rt = MochiRuntime::new_with_parts(Arc::new(registro), perms, audit);
@@ -484,7 +494,11 @@ mod tests {
     #[test]
     fn schema_takes_no_arguments() {
         for def in [bloquear_tela(), suspender(), reiniciar(), desligar()] {
-            assert!(validate_schema(&def.input_schema, &json!({})).is_ok(), "{}", def.id);
+            assert!(
+                validate_schema(&def.input_schema, &json!({})).is_ok(),
+                "{}",
+                def.id
+            );
             assert!(
                 matches!(
                     validate_schema(&def.input_schema, &json!({ "cmd": "whoami" })),
@@ -498,7 +512,10 @@ mod tests {
 
     #[test]
     fn dry_run_warns_about_unsaved_work_on_the_high_risk_tools() {
-        assert_eq!((bloquear_tela().dry_run)(&json!({})).unwrap(), "Bloquear a tela agora.");
+        assert_eq!(
+            (bloquear_tela().dry_run)(&json!({})).unwrap(),
+            "Bloquear a tela agora."
+        );
         for def in [suspender(), reiniciar(), desligar()] {
             let texto = (def.dry_run)(&json!({})).unwrap();
             assert!(texto.contains("trabalho não salvo"), "{}", def.id);
@@ -515,7 +532,9 @@ mod tests {
             }
         );
         assert_eq!(
-            (suspender().check_availability)(&ToolContext::new().with_capability("sleep_supported")),
+            (suspender().check_availability)(
+                &ToolContext::new().with_capability("sleep_supported")
+            ),
             Availability::Available
         );
         assert!(matches!(
@@ -527,7 +546,9 @@ mod tests {
             Availability::Unavailable { .. }
         ));
         assert_eq!(
-            (desligar().check_availability)(&ToolContext::new().with_capability("shutdown_privilege")),
+            (desligar().check_availability)(
+                &ToolContext::new().with_capability("shutdown_privilege")
+            ),
             Availability::Available
         );
         // Bloquear só depende do Windows, não de capacidade.
@@ -574,7 +595,9 @@ mod tests {
         // Em cfg(test) o módulo `win` nem é compilado; o pedido cai no backend inerte.
         assert_eq!(
             run_os(Acao::Desligar).unwrap_err(),
-            ToolError::ExecutionFailed(format!("o sistema recusou o pedido (erro Win32 {SEM_BACKEND})"))
+            ToolError::ExecutionFailed(format!(
+                "o sistema recusou o pedido (erro Win32 {SEM_BACKEND})"
+            ))
         );
         assert!(!sleep_supported());
         assert!(!shutdown_privilege());
@@ -604,12 +627,20 @@ mod tests {
             Err(ToolError::PermissionDenied(_))
         ));
         let expirou = resposta(UserApprovalReply::Timeout);
-        assert_eq!(chama(&rt, "suspender", &ctx, &expirou).await.unwrap_err(), ToolError::Timeout);
+        assert_eq!(
+            chama(&rt, "suspender", &ctx, &expirou).await.unwrap_err(),
+            ToolError::Timeout
+        );
         let pausado = ctx.clone().with_paused(true);
         assert_eq!(
-            chama(&rt, "suspender", &pausado, &resposta(UserApprovalReply::AllowOnce))
-                .await
-                .unwrap_err(),
+            chama(
+                &rt,
+                "suspender",
+                &pausado,
+                &resposta(UserApprovalReply::AllowOnce)
+            )
+            .await
+            .unwrap_err(),
             ToolError::Paused
         );
         assert_eq!(FALSO.chamadas.load(Ordering::SeqCst), 0);
@@ -627,11 +658,19 @@ mod tests {
             let out = chama(&rt, id, &ctx, &sempre).await.unwrap();
             assert_eq!(out.decision, PermissionDecision::AllowedOnce, "{id}");
             assert_eq!(sempre.pedidos.load(Ordering::SeqCst), 1, "{id}");
-            assert!(matches!(
-                chama(&rt, id, &ctx, &DefaultDenyRequester).await,
-                Err(ToolError::PermissionDenied(_))
-            ), "{id}");
-            assert!(!rt.permissions().status().always_allow.iter().any(|x| x == id));
+            assert!(
+                matches!(
+                    chama(&rt, id, &ctx, &DefaultDenyRequester).await,
+                    Err(ToolError::PermissionDenied(_))
+                ),
+                "{id}"
+            );
+            assert!(!rt
+                .permissions()
+                .status()
+                .always_allow
+                .iter()
+                .any(|x| x == id));
         }
         assert_eq!(FALSO.chamadas.load(Ordering::SeqCst), 4);
 
@@ -643,13 +682,23 @@ mod tests {
         if cfg!(windows) {
             let out = bloqueio.unwrap();
             assert_eq!(out.decision, PermissionDecision::AllowedAlways);
-            let lembrado = chama(&rt, "bloquear_tela", &ctx, &DefaultDenyRequester).await.unwrap();
+            let lembrado = chama(&rt, "bloquear_tela", &ctx, &DefaultDenyRequester)
+                .await
+                .unwrap();
             assert_eq!(lembrado.decision, PermissionDecision::AlreadyAlwaysAllowed);
             assert_eq!(FALSO.chamadas.load(Ordering::SeqCst), antes + 2);
         } else {
-            assert_eq!(bloqueio.unwrap_err(), ToolError::PrerequisiteMissing("exclusivo do Windows".into()));
+            assert_eq!(
+                bloqueio.unwrap_err(),
+                ToolError::PrerequisiteMissing("exclusivo do Windows".into())
+            );
             assert_eq!(sempre.pedidos.load(Ordering::SeqCst), 0);
-            assert!(!rt.permissions().status().always_allow.iter().any(|x| x == "bloquear_tela"));
+            assert!(!rt
+                .permissions()
+                .status()
+                .always_allow
+                .iter()
+                .any(|x| x == "bloquear_tela"));
             assert_eq!(FALSO.chamadas.load(Ordering::SeqCst), antes);
         }
     }

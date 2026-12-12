@@ -17,10 +17,12 @@ let answers;
 const plainInvoke = internals.invoke;
 internals.invoke = async (cmd, args) => {
   const result = await plainInvoke(cmd, args);
-  if (cmd in answers) return typeof answers[cmd] === "function" ? answers[cmd](args) : answers[cmd];
+  if (cmd in answers)
+    return typeof answers[cmd] === "function"
+      ? answers[cmd](args)
+      : answers[cmd];
   return result;
 };
-
 
 let view;
 beforeEach(() => {
@@ -93,7 +95,10 @@ test("with a key, the models are listed and picking one saves it", async () => {
 
 test("switching provider saves it and asks the new provider only", async () => {
   answers.secret_present = (args) => args.key === "google-api-key";
-  answers.chat_models = (args) => (args.provider === "google" ? [{ id: "gemini-2.5-flash", label: "gemini-2.5-flash" }] : []);
+  answers.chat_models = (args) =>
+    args.provider === "google"
+      ? [{ id: "gemini-2.5-flash", label: "gemini-2.5-flash" }]
+      : [];
   $(".model-btn").fire("click");
   await flush();
   assert.deepEqual(sent("chat_models"), []);
@@ -103,7 +108,10 @@ test("switching provider saves it and asks the new provider only", async () => {
   assert.deepEqual(sent("chat_models"), [{ provider: "google" }]);
   // The saved model was not offered: the flash one is kept instead, and saved.
   assert.equal(State.settings.chatModels.google, "gemini-2.5-flash");
-  assert.equal(sent("save_settings").at(-1).settings.chatModels.google, "gemini-2.5-flash");
+  assert.equal(
+    sent("save_settings").at(-1).settings.chatModels.google,
+    "gemini-2.5-flash",
+  );
   assert.deepEqual(models(), ["gemini-2.5-flash"]);
 });
 
@@ -133,7 +141,10 @@ test("a local answer streams into one reply, then the finished text replaces it"
   view.sync();
   assert.equal(view.el.find(".reply").length, 1);
   assert.equal(view.el.find(".reply")[0].textContent, "Hello there!");
-  assert.deepEqual(State.chatHistory.map((m) => m.role), ["user", "assistant"]);
+  assert.deepEqual(
+    State.chatHistory.map((m) => m.role),
+    ["user", "assistant"],
+  );
   assert.ok(!$(".model-btn").disabled);
 });
 
@@ -179,7 +190,10 @@ const ask = async (text) => {
 
 test("a window rides with the next question once, even mid-conversation, its title in the chip", async () => {
   answers.chat_send = { text: "ok" };
-  State.chatHistory = [{ id: 900, role: "user", content: "earlier" }, { id: 901, role: "assistant", content: "yes" }];
+  State.chatHistory = [
+    { id: 900, role: "user", content: "earlier" },
+    { id: 901, role: "assistant", content: "yes" },
+  ];
   State.windowContext = docs;
   view.sync();
   assert.equal($(".chip-row").textContent, "Docs");
@@ -206,7 +220,15 @@ test("ChatGPT conectado pelo plano lista modelos no chat sem precisar de openai-
   answers.secret_present = false;
   answers.claude_ready = false;
   answers.chatgpt_status = {
-    accounts: [{ profileId: "p1", label: "Conta 1", connected: true, planEnabled: true, active: true }],
+    accounts: [
+      {
+        profileId: "p1",
+        label: "Conta 1",
+        connected: true,
+        planEnabled: true,
+        active: true,
+      },
+    ],
     activeProfileId: "p1",
   };
   answers.chat_models = (args) =>
@@ -215,9 +237,17 @@ test("ChatGPT conectado pelo plano lista modelos no chat sem precisar de openai-
   $(".model-btn").fire("click");
   await flush();
   await flush();
-  assert.deepEqual(chips(), ["Anthropic", "Google", "OpenAI", "ChatGPT", "OpenRouter"]);
+  assert.deepEqual(chips(), [
+    "Anthropic",
+    "Google",
+    "OpenAI",
+    "ChatGPT",
+    "OpenRouter",
+  ]);
 
-  const chatGptChip = view.el.find(".picker-chip").find((c) => c.textContent === "ChatGPT");
+  const chatGptChip = view.el
+    .find(".picker-chip")
+    .find((c) => c.textContent === "ChatGPT");
   chatGptChip.fire("click");
   await flush();
   await flush();
