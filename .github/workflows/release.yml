@@ -5,6 +5,10 @@ on:
     tags:
       - 'v*'
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
 # Notarization is done locally with scripts/release.sh.
 # This workflow only verifies the build compiles on a clean machine.
 jobs:
