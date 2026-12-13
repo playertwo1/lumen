@@ -282,7 +282,7 @@ export interface DiffManagedBlockOptions<T> {
     item: T,
     install: boolean,
     fingerprint: string,
-  ) => Promise<string | null | undefined>;
+  ) => Promise<string | null> | Promise<void>;
   refresh: (item: T) => Promise<T | null | undefined>;
   doneNote?: (item: T, install: boolean) => string;
   extraBody?: (item: T) => (HTMLElement | null | false)[];
