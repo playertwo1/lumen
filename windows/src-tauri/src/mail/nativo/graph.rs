@@ -8,6 +8,7 @@
 // Todas as chamadas levam `Prefer: IdType="ImmutableId"`: o id da mensagem não muda quando ela
 // troca de pasta, então o Desfazer acha a mesma mensagem.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use reqwest::{Method, Url};
@@ -374,11 +375,25 @@ pub fn email_de(v: &Value) -> Option<String> {
 
 // ── HTTP ──────────────────────────────────────────────────────────────────────
 
+static CLIENTE: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
+    let url = Url::parse(GRAPH).map_err(|_| "Endereço da Microsoft Graph inválido.".to_string())?;
+    net::client(&url, TIMEOUT)
+});
+
 pub async fn executar(token: &str, c: &Chamada) -> Result<Value, String> {
+    let http = CLIENTE.as_ref().map_err(Clone::clone)?;
+    executar_em(http, GRAPH, token, c).await
+}
+
+pub(crate) async fn executar_em(
+    http: &reqwest::Client,
+    base_url: &str,
+    token: &str,
+    c: &Chamada,
+) -> Result<Value, String> {
     chamada_permitida(c)?;
-    let url = Url::parse(&format!("{GRAPH}{}", c.caminho))
+    let url = Url::parse(&format!("{}{}", base_url.trim_end_matches('/'), c.caminho))
         .map_err(|_| "Endereço da Microsoft Graph inválido.".to_string())?;
-    let http = net::client(&url, TIMEOUT)?;
     let mut prefer = "IdType=\"ImmutableId\"".to_string();
     if c.texto_puro {
         prefer.push_str(", outlook.body-content-type=\"text\"");

@@ -297,6 +297,10 @@ impl Store {
         crate::settings::local_dir().join("Flow")
     }
 
+    pub fn folder_path(&self) -> &std::path::Path {
+        &self.folder
+    }
+
     pub fn load() -> Store {
         Self::load_from(Self::folder())
     }
@@ -461,13 +465,16 @@ impl Store {
         Ok(())
     }
 
-    /// Empties the history and the numbers.
+    /// Empties the history, statistics, and local dictation telemetry.
     pub fn clear_everything(&mut self) -> Result<(), String> {
         self.clear_history()?;
         let stats = Stats::default();
         self.write(&stats, "stats.json")
             .map_err(|e| format!("History erased; could not erase statistics: {e}"))?;
         self.stats = stats;
+        super::telemetry::clear(&self.folder).map_err(|e| {
+            format!("History and statistics erased; could not erase telemetry: {e}")
+        })?;
         Ok(())
     }
 
@@ -547,6 +554,35 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("coucou-flow-{}-{}", std::process::id(), new_id()));
         (Store::load_from(dir.clone()), dir)
+    }
+
+    #[test]
+    fn clear_everything_removes_dictation_telemetry_alongside_stats_and_history() {
+        let (mut store, path) = temp_store();
+        store
+            .record("teste curto", Some("code"), 1.0, today(), now_ms())
+            .unwrap();
+        let ev = super::super::telemetry::AttemptEvent::new(
+            crate::speech::DictationProfile::Parakeet,
+            true,
+            Some("code"),
+            super::super::telemetry::OutcomeStage::InsertedSent,
+            None,
+            super::super::telemetry::StageTimings::default(),
+            false,
+            false,
+        );
+        super::super::telemetry::record(&path, &ev).unwrap();
+        assert!(super::super::telemetry::active_path(&path).exists());
+
+        store.clear_everything().unwrap();
+        assert!(store.history.is_empty());
+        assert!(store.stats.days.is_empty());
+        assert!(
+            !super::super::telemetry::active_path(&path).exists(),
+            "dictation-telemetry.jsonl must be removed by clear_everything"
+        );
+        let _ = std::fs::remove_dir_all(&path);
     }
 
     #[cfg(windows)]

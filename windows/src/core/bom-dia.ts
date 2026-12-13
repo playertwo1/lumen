@@ -4,6 +4,7 @@
 // O dia em que ele saiu fica no armazenamento da janela da ilha; perdê-lo só repete o bom dia uma vez.
 
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
+import { islandText, type IslandNotice } from "./avisos";
 import type { IslandViewName } from "./layout";
 import { State } from "./state";
 import { IlhaInfo } from "./ilha-info";
@@ -15,13 +16,17 @@ import {
   agoraEmPalavras,
   bomDia,
   bomDiaDevido,
+  calada,
   calar,
+  chaveCaladaInstrucao,
   contarCutucada,
   cutucadaConversa,
+  falaAutoPausa,
   falaDaInstrucao,
   fecharDia,
   fecharDiaDevido,
   instrucoesDevidas,
+  isFalaSilenciavel,
   planoDeAdiar,
   podeCutucar,
   podeFalar,
@@ -34,6 +39,7 @@ import {
   type ContagemDoDia,
   type Cutucada,
   type Fala,
+  type FalaSilenciavel,
   type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
@@ -42,6 +48,24 @@ import { LUMEN_WINDOWS } from "../i18n/i18n";
 export interface FalaHost {
   /** Abre a vista; `false` quando o perfil "só avisos importantes" barrou a abertura. */
   alert(view: IslandViewName): boolean;
+}
+
+/**
+ * Resultado de uma tentativa de cutucada:
+ * - `"shown"`: abriu a fala;
+ * - `"muted"`: categoria calada em `falaCaladas` ("Menos disso") — silêncio total, sem aviso curto;
+ * - `"fallback"`: teto diário atingido, ilha ocupada, perfil "só avisos importantes" ou cutucadas desligadas — permite o aviso curto.
+ */
+export type CutucadaOutcome = "shown" | "muted" | "fallback";
+
+export interface ProativoAvisoHost extends FalaHost {
+  pushCompactNotice(
+    text: string,
+    color: string,
+    action?: unknown,
+    ttlMs?: number,
+    urgent?: boolean,
+  ): void;
 }
 
 const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
@@ -158,6 +182,7 @@ class FalasController {
       this.checking ||
       !IS_TAURI ||
       !(s.falaBomDia ?? true) ||
+      calada(s.falaCaladas, "bomDia", now.getTime()) ||
       !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) ||
       !this.quiet()
     )
@@ -166,7 +191,14 @@ class FalasController {
     try {
       // O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta conta como silêncio.
       // Quem fica de fora tenta de novo no próximo momento; o dia só é marcado quando a fala aparece.
-      if ((await Bridge.proativoEmSilencio()) !== false) return;
+      if (await this.emSilencio("bomDia")) return;
+      if (!(await this.permitidoPelaPolitica(host, "bomDia"))) return;
+      const day = dayKey(now);
+      // Se o resumo do dia já saiu pelo broker Rust (ex.: vigia), não repete o bom dia na ilha.
+      if ((await Bridge.proativoBriefingEntregue(day)) === true) {
+        markDay(day);
+        return;
+      }
       const dia = await this.lerDia();
       const fala = bomDia({
         now,
@@ -179,11 +211,11 @@ class FalasController {
       });
       // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
       if (!fala) return;
-      const day = dayKey(now);
       window.setTimeout(() => {
         // O dono pode ter começado algo nesse meio-tempo, ou outra volta já ter mostrado.
         if (!this.quiet() || lastDay() === day) return;
         markDay(day);
+        void Bridge.proativoMarcarBriefing(day);
         this.show(host, fala);
       }, SHOW_DELAY_MS);
     } finally {
@@ -204,7 +236,12 @@ class FalasController {
     // Uma fala achada espera a vez de sair: enquanto ela estiver pendente, nenhuma checagem nova gasta a cota,
     // e a pendente nunca é trocada por outra.
     if (this.pendente) {
-      if (this.quiet()) {
+      if (
+        this.quiet() &&
+        !(await this.emSilencio()) &&
+        this.pendente &&
+        this.quiet()
+      ) {
         const fala = this.pendente;
         this.pendente = null;
         this.show(host, fala);
@@ -217,10 +254,19 @@ class FalasController {
       now,
       ultimasInstrucoes(),
       tentativas,
+      State.settings.falaCaladas,
     )[0];
-    if (this.checking || !IS_TAURI || !devida) return;
+    if (
+      this.checking ||
+      !IS_TAURI ||
+      !devida ||
+      calada(State.settings.falaCaladas, "instrucao", now.getTime())
+    )
+      return;
     this.checking = true;
     try {
+      if (await this.emSilencio("instrucao")) return;
+      if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
       let r: { fim: string; texto: string | null } | null = null;
@@ -246,7 +292,7 @@ class FalasController {
       guardarTentativa(devida.id, proxima);
       if (!proxima) marcarInstrucao(devida.id, dayKey(now));
       if (r?.fim !== "avisou" || !r.texto) return;
-      const fala = falaDaInstrucao(r.texto);
+      const fala = falaDaInstrucao(r.texto, devida.id);
       if (this.quiet()) this.show(host, fala);
       else this.pendente = fala;
     } finally {
@@ -298,12 +344,15 @@ class FalasController {
       this.checking ||
       !IS_TAURI ||
       !(s.falaFecharDia ?? true) ||
+      calada(s.falaCaladas, "fecharDia", now.getTime()) ||
       !fecharDiaDevido(now, lastDay(LAST_CLOSE_KEY), s.falaFecharDiaHora) ||
       !this.quiet()
     )
       return;
     this.checking = true;
     try {
+      if (await this.emSilencio("fecharDia")) return;
+      if (!(await this.permitidoPelaPolitica(host, "fecharDia"))) return;
       const snap = await TasksBridge.state();
       if (!snap) return;
       const day = dayKey(now);
@@ -381,21 +430,30 @@ class FalasController {
     }
   }
 
+  /** A categoria está calada em `falaCaladas` ("Menos disso") neste instante? */
+  estaCalada(kind: Cutucada, now = new Date()): boolean {
+    return calada(State.settings.falaCaladas, kind, now.getTime());
+  }
+
   /**
-   * Uma cutucada (fala 2): abre a fala se as cutucadas estão ligadas, o tipo não foi calado, o teto de 3 por
-   * dia não foi atingido e o dono não está ocupado. Devolve `false` para quem chamou mostrar o aviso curto
-   * de sempre.
+   * Uma cutucada (fala 2): distingue categoria calada (`"muted"`, que fica em silêncio total sem
+   * aviso curto nem acordar a ilha) de teto diário / ilha ocupada (`"fallback"`, que degrada para o
+   * aviso curto de sempre).
    */
-  cutucar(
+  async cutucarResultado(
     host: FalaHost,
     fala: Fala & { kind: Cutucada },
     now = new Date(),
-  ): boolean {
+  ): Promise<CutucadaOutcome> {
     // As falas são do Lumen: no Coucou o aviso de sempre sai como antes.
-    if (!LUMEN_WINDOWS) return false;
+    if (!LUMEN_WINDOWS) return "fallback";
     const s = State.settings;
+    // Mute ativo sempre vence teto/ocupação: nada de aviso curto nem de acordar a ilha.
+    if (calada(s.falaCaladas, fala.kind, now.getTime())) return "muted";
     // "Só avisos importantes" barra a fala: então nada conta no teto e o aviso curto de sempre sai.
-    if (!popAllowed(State.quietApp, "fala")) return false;
+    if (!popAllowed(State.quietApp, "fala")) return "fallback";
+    if (await this.emSilencio(fala.kind)) return "muted";
+    if (!(await this.permitidoPelaPolitica(host, fala.kind))) return "fallback";
     const count = readCount();
     if (
       !podeCutucar(
@@ -406,43 +464,100 @@ class FalasController {
         now,
       ) ||
       !this.quiet()
-    )
-      return false;
+    ) {
+      if (
+        (s.falaCutucadas ?? true) &&
+        !calada(s.falaCaladas, fala.kind, now.getTime()) &&
+        this.quiet()
+      ) {
+        void Bridge.proativoRegistrar(fala.kind, "pulou");
+      }
+      return "fallback";
+    }
     writeCount(contarCutucada(count, now));
     this.show(host, fala);
-    return true;
+    return "shown";
+  }
+
+  /**
+   * Uma cutucada (fala 2): abre a fala se as cutucadas estão ligadas, o tipo não foi calado, o teto de 3 por
+   * dia não foi atingido, o dono não está ocupado e não é horário de silêncio. Devolve `false` quando não
+   * abriu a fala.
+   */
+  async cutucar(
+    host: FalaHost,
+    fala: Fala & { kind: Cutucada },
+    now = new Date(),
+  ): Promise<boolean> {
+    return (await this.cutucarResultado(host, fala, now)) === "shown";
   }
 
   /**
    * A cutucada de conversa (J6.1) diz quantas esperam no quadro, não só as que saíram neste ciclo.
    * Sem quadro lido, vale o que saiu no ciclo.
    */
-  async cutucarConversa(
+  async cutucarConversaResultado(
     host: FalaHost,
     liberadas: number,
     now = new Date(),
-  ): Promise<boolean> {
+  ): Promise<CutucadaOutcome> {
+    if (LUMEN_WINDOWS && this.estaCalada("conversa", now)) return "muted";
     const board = await PainelBridge.board();
     const esperando = board.ok
       ? whatsappCards(board.value).filter((c) => c.column === "precisa").length
       : 0;
-    return this.cutucar(
+    return await this.cutucarResultado(
       host,
       cutucadaConversa(Math.max(esperando, liberadas)),
       now,
     );
   }
 
-  /** "Menos disso": o tipo da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
+  async cutucarConversa(
+    host: FalaHost,
+    liberadas: number,
+    now = new Date(),
+  ): Promise<boolean> {
+    if (!(await this.permitidoPelaPolitica(host, "conversa"))) return false;
+    return (
+      (await this.cutucarConversaResultado(host, liberadas, now)) === "shown"
+    );
+  }
+
+  /** Confere a política adaptativa do Rust. Se a pausa automática disparar, mostra o aviso único de "Religar". */
+  private async permitidoPelaPolitica(
+    host: FalaHost,
+    kind: string,
+  ): Promise<boolean> {
+    const decision = await Bridge.proativoPodeAvisar(kind);
+    if (!decision) return true;
+    if (decision.resumeNotice) {
+      this.show(host, falaAutoPausa());
+      return false;
+    }
+    return decision.allowed;
+  }
+
+  /** "Menos disso": o tipo ou a checagem da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
   menosDisso() {
-    const kind = this.current?.kind;
-    if (kind !== "compromisso" && kind !== "conversa") return;
+    const current = this.current;
+    if (!current || !isFalaSilenciavel(current.kind)) return;
+    const key =
+      current.kind === "instrucao" && current.instrucaoId
+        ? chaveCaladaInstrucao(current.instrucaoId)
+        : current.kind;
     State.settings.falaCaladas = calar(
       State.settings.falaCaladas,
-      kind,
+      key,
       Date.now(),
     );
     void Bridge.saveSettings(State.settings);
+    void Bridge.proativoRegistrar(current.kind, "calou");
+  }
+
+  /** "Religar": encerra a pausa automática global e restaura os avisos. */
+  religar() {
+    void Bridge.proativoReligar();
   }
 
   /** Abre a vista com esta fala (também usada pela prévia). */
@@ -451,8 +566,10 @@ class FalasController {
     this.current = fala;
     this.version++;
     const abriu = host.alert("fala");
+    if (abriu && isFalaSilenciavel(fala.kind))
+      void Bridge.proativoRegistrar(fala.kind, "mostrou");
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
-    if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, new Date()))
+    if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, false))
       void this.dizer(fala);
   }
 
@@ -460,6 +577,9 @@ class FalasController {
   private falando = false;
 
   private async dizer(fala: Fala) {
+    const silencio = await this.emSilencio();
+    if (!podeFalar(State.settings.falaVoz ?? false, fala, silencio)) return;
+    if (this.current !== fala) return;
     this.falando = true;
     try {
       await Bridge.sayFala(textoParaFalar(fala));
@@ -478,6 +598,19 @@ class FalasController {
     void Bridge.pararFala();
   }
 
+  /** O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta ou erro conta como silêncio. */
+  private async emSilencio(kind?: FalaSilenciavel): Promise<boolean> {
+    try {
+      const emSilencio = await Bridge.proativoEmSilencio();
+      if (emSilencio === true && kind) {
+        void Bridge.proativoRegistrar(kind, "pulou");
+      }
+      return emSilencio !== false;
+    } catch {
+      return true;
+    }
+  }
+
   private quiet(): boolean {
     if (State.paused || State.pendingApproval) return false;
     // "Só avisos importantes" segura a fala (ela é automática): o dia só conta quando ela aparece.
@@ -487,3 +620,43 @@ class FalasController {
 }
 
 export const Falas = new FalasController();
+
+/**
+ * Trata o evento `proativo-aviso` vindo do broker Rust:
+ * - se `"conversa"` está calada em `falaCaladas`, suprime `waiting` completamente (sem fallback curto);
+ * - se teto diário ou ilha ocupada impedem a fala, permite o aviso curto de fallback.
+ */
+export async function handleProativoAviso(
+  island: ProativoAvisoHost,
+  notice: IslandNotice,
+  now = new Date(),
+): Promise<void> {
+  if (State.paused) return;
+  try {
+    if ((await Bridge.proativoEmSilencio()) !== false) return;
+  } catch {
+    return;
+  }
+  const waiting =
+    notice.waiting > 0 && Falas.estaCalada("conversa", now)
+      ? 0
+      : notice.waiting;
+  if (waiting === 0 && notice.others === 0) return;
+  const effective: IslandNotice = { waiting, others: notice.others };
+  // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
+  if (effective.waiting > 0 && effective.others === 0) {
+    const outcome = await Falas.cutucarConversaResultado(
+      island,
+      effective.waiting,
+      now,
+    );
+    if (outcome === "shown" || outcome === "muted") return;
+  }
+  island.pushCompactNotice(
+    islandText(effective),
+    "#38BDF8",
+    effective.waiting === 0 ? { kind: "hubPage", page: "vigia" } : null,
+    9000,
+    effective.waiting > 0,
+  );
+}

@@ -517,14 +517,16 @@ function withStrokeFloor(
           CanvasRenderingContext2D.prototype,
           "lineWidth",
         );
-  if (!accessor?.set || !accessor.get || minUnits <= 3) {
+  const getter = accessor?.get;
+  const setter = accessor?.set;
+  if (!setter || !getter || minUnits <= 3) {
     paint();
     return;
   }
   Object.defineProperty(ctx, "lineWidth", {
     configurable: true,
-    get: () => accessor.get!.call(ctx),
-    set: (v: number) => accessor.set!.call(ctx, Math.max(v, minUnits)),
+    get: () => getter.call(ctx),
+    set: (v: number) => setter.call(ctx, Math.max(v, minUnits)),
   });
   try {
     paint();
@@ -2164,9 +2166,10 @@ export class CompassEngine {
         const wave = heatWave(i, this.elapsed, 48, 49, 28, 30);
         ctx.globalAlpha = strength * wave.opacity;
         ctx.beginPath();
-        wave.points.forEach(([px, py], idx) =>
-          idx ? ctx.lineTo(px, py) : ctx.moveTo(px, py),
-        );
+        wave.points.forEach(([px, py], idx) => {
+          if (idx) ctx.lineTo(px, py);
+          else ctx.moveTo(px, py);
+        });
         ctx.stroke();
       }
       ctx.restore();

@@ -82,6 +82,7 @@ mod secrets;
 mod session_window;
 mod settings;
 mod shortcuts;
+mod smtc;
 mod sounds;
 mod speech;
 mod spotify;
@@ -106,7 +107,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
@@ -158,14 +159,16 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
-    let (settings, screen_changed, autostart_changed, shortcuts_changed) = {
+    let (settings, screen_changed, zoom_changed, autostart_changed, shortcuts_changed) = {
         let mut current = shared.settings.lock().unwrap();
+        let mut settings = settings;
+        settings.island_zoom = settings::clamp_island_zoom(settings.island_zoom);
         let screen_changed =
             current.screen != settings.screen || current.island_corner != settings.island_corner;
+        let zoom_changed = (current.island_zoom - settings.island_zoom).abs() > f64::EPSILON;
         let autostart_changed = current.autostart != settings.autostart;
         let shortcuts_changed = current.shortcuts != settings.shortcuts;
         // Where Mochi sits on the desktop is desktop.rs's to say, not a webview's.
-        let mut settings = settings.clone();
         settings.desktop_mochi = current.desktop_mochi.clone();
         // Same for the phone link: only its own commands turn it on or off.
         settings.phone_link = current.phone_link;
@@ -187,10 +190,14 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         (
             current.clone(),
             screen_changed,
+            zoom_changed,
             autostart_changed,
             shortcuts_changed,
         )
     };
+    if zoom_changed {
+        shared.gate.set_zoom(settings.island_zoom);
+    }
     if let Err(err) = settings::save(&settings) {
         log::line(format!("could not save settings: {err}"));
     }
@@ -205,10 +212,11 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
             eprintln!("[coucou] autostart: {err}");
         }
     }
-    if screen_changed {
+    if screen_changed || zoom_changed {
         let collapsed = shared.gate.collapsed.load(Ordering::Relaxed);
         let size = *shared.gate.collapsed_size.lock().unwrap();
         island::apply_geometry(&app, &settings.screen, collapsed.then_some(size));
+        island::refresh_click_through(&app, &shared.gate);
     }
     integrations::settings_saved(&app, &settings.active_integrations);
     spotify::sync(&app, &settings.active_integrations);
@@ -319,14 +327,17 @@ fn fullscreen_set_pending(pending: bool) {
     let _ = pending;
 }
 
-/// The front end pushes the island shape; Rust decides click-through from it.
+/// The front end pushes the island shape (in window-logical px); Rust decides click-through from it.
 #[tauri::command]
 fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64) {
+    if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+        return;
+    }
     shared.gate.set_rect(island::IslandRect {
         x,
         y,
-        w: width,
-        h: height,
+        w: width.max(0.0),
+        h: height.max(0.0),
     });
     // Without the cursor poll the input region is the click-through: it follows the island.
     if !platform::CURSOR_POLL {
@@ -339,6 +350,9 @@ fn focus_window(app: AppHandle, focused: bool) {
     let Some(win) = island::window(&app) else {
         return;
     };
+    if focused {
+        clipboard::remember_target_window();
+    }
     platform::set_activating(&win, focused);
     if focused {
         let _ = win.set_focus();
@@ -353,21 +367,24 @@ fn reposition(app: AppHandle, shared: State<Shared>) {
     island::apply_geometry(&app, &pref, collapsed.then_some(size));
 }
 
-/// The panel is laid out in CSS px against the window's own scale. If the webview
-/// reports a different devicePixelRatio (it ends up bigger than the window and gets
-/// cut), correct its zoom so one CSS px is one logical px again.
+/// The panel is laid out in CSS px against `scale * island_zoom`. If the webview
+/// reports a different devicePixelRatio (system text scaling, multi-monitor DPI
+/// mismatch, or a changed `island_zoom`), adjust its zoom so 1 CSS px matches
+/// `island_zoom` logical px on the active monitor.
 #[tauri::command]
-fn fit_zoom(app: AppHandle, dpr: f64) -> bool {
+fn fit_zoom(app: AppHandle, shared: State<Shared>, dpr: f64) -> bool {
     let Some(win) = island::window(&app) else {
         return false;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
+    let island_zoom = settings::clamp_island_zoom(shared.settings.lock().unwrap().island_zoom);
     static ZOOM: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
     let mut zoom = ZOOM.lock().unwrap();
-    if let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr) {
+    if let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr, island_zoom) {
         *zoom = new_zoom;
         log::line(format!(
-            "webview dpr {dpr} != window scale {scale} — setting zoom {new_zoom:.3}"
+            "webview dpr {dpr} != target {:.3} (scale {scale} * zoom {island_zoom:.2}) — setting zoom {new_zoom:.3}",
+            scale * island_zoom
         ));
         let _ = win.set_zoom(new_zoom);
         true
@@ -471,12 +488,10 @@ fn open_in_vscode(path: Option<String>) -> bool {
     false
 }
 
-/// "Open terminal": brings forward the terminal or editor window the session
-/// runs in, when it was found (see session_window.rs); otherwise opens the
-/// folder in VS Code, as before. A session in herdr also gets its pane selected,
-/// and never falls back to VS Code.
-#[tauri::command]
-async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+pub(crate) async fn focus_or_open_session(
+    session_id: Option<String>,
+    path: Option<String>,
+) -> bool {
     let in_herdr = session_id.as_deref().is_some_and(herdr::focus);
     let Some(owners) = session_id.as_deref().and_then(session_window::lookup) else {
         return in_herdr || open_in_vscode(path);
@@ -511,6 +526,15 @@ async fn open_session(session_id: Option<String>, path: Option<String>) -> bool 
         });
         true
     }
+}
+
+/// "Open terminal": brings forward the terminal or editor window the session
+/// runs in, when it was found (see session_window.rs); otherwise opens the
+/// folder in VS Code, as before. A session in herdr also gets its pane selected,
+/// and never falls back to VS Code.
+#[tauri::command]
+async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+    focus_or_open_session(session_id, path).await
 }
 
 /// The Claude Desktop pill's target: the Claude app (Windows, and Linux with
@@ -1236,6 +1260,26 @@ fn settings_page_url(app: &AppHandle) -> WebviewUrl {
 /// island), labelled "settings" since it grew out of the settings window.
 pub const HUB_LABEL: &str = "settings";
 
+pub(crate) fn check_hub_label(label: &str) -> Result<(), String> {
+    if label == HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
+}
+
+pub(crate) fn only_window(window: &WebviewWindow, label: &str) -> Result<(), String> {
+    if window.label() == label {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
+}
+
+pub(crate) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
+    check_hub_label(window.label())
+}
+
 /// The Coucou window is created hidden at launch and only ever shown and
 /// hidden afterwards. A WebView2 window created later — on the main thread or
 /// not — silently comes up blank in this app, so the window that works is the
@@ -1284,6 +1328,11 @@ static HUB_SHOWN: AtomicBool = AtomicBool::new(false);
 
 fn set_hub_shown(win: &tauri::WebviewWindow, shown: bool) {
     if HUB_SHOWN.swap(shown, Ordering::Relaxed) != shown {
+        if !shown {
+            if let Some(f) = flow::get(win.app_handle()) {
+                flow::stop_mic_test(win.app_handle(), &f);
+            }
+        }
         let _ = win.emit_to(HUB_LABEL, "hub-visible", shown);
     }
 }
@@ -1362,6 +1411,7 @@ pub fn run() {
     let loaded = settings::load();
     i18n::set_picked(&loaded.language);
     let gate = Arc::new(PollGate::new());
+    gate.set_zoom(loaded.island_zoom);
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -1403,10 +1453,14 @@ pub fn run() {
             capture_copy,
             capture_paste,
             clipboard::clipboard_list,
+            clipboard::clipboard_search,
+            clipboard::clipboard_get_item,
             clipboard::clipboard_copy,
+            clipboard::clipboard_paste,
             clipboard::clipboard_pin,
             clipboard::clipboard_delete,
             clipboard::clipboard_clear,
+            clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
             ocr::ocr_begin,
             ocr::ocr_copy,
@@ -1617,6 +1671,8 @@ pub fn run() {
             desktop::desktop_mochi_fly_out,
             desktop::desktop_mochi_fly_home,
             desktop::desktop_mochi_set_asleep,
+            desktop::desktop_mochi_move_step,
+            desktop::desktop_mochi_set_popover_open,
             sounds::custom_sounds,
             sounds::custom_sound,
             sounds::reveal_sounds_folder,
@@ -1691,11 +1747,27 @@ pub fn run() {
             orbit::orbit_create,
             proativo::proativo_view,
             proativo::proativo_em_silencio,
+            proativo::broker::proativo_briefing_entregue,
+            proativo::broker::proativo_marcar_briefing,
+            proativo::broker::proativo_compromisso_entregue,
+            proativo::broker::proativo_marcar_compromisso,
             proativo::proativo_dismiss,
+            proativo::proativo_followup_draft,
+            proativo::proativo_propose_routine,
+            proativo::proativo_registrar,
+            proativo::proativo_pode_avisar,
+            proativo::proativo_regras,
+            proativo::proativo_apagar_regra,
+            proativo::proativo_religar,
+            proativo::proativo_release_held,
+            proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
+            proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
+            proativo::proativo_feedback,
+            proativo::proativo_delete_rule,
             vigia::vigia_view,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
@@ -1715,6 +1787,7 @@ pub fn run() {
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
+            delegar_quadro::kanban_open_session,
             painel::painel_expandir,
             painel::painel_tamanho,
             painel::painel_recolher,
@@ -1755,15 +1828,20 @@ pub fn run() {
             flow::flow_copy,
             flow::flow_paste_again,
             flow::flow_check_cancel_key,
+            flow::flow_mic_test_start,
+            flow::flow_mic_test_stop,
             flow::flow_models_download,
             flow::flow_models_remove,
             flow::flow_models_cancel,
             flow::flow_models_diagnostic,
+            flow::flow_dictation_diagnostic,
             flow::pill_state,
             flow::pill_hot,
             flow::pill_hover,
             flow::pill_drag_start,
             flow::pill_drag_end,
+            flow::pill_set_edge,
+            flow::pill_focus,
             flow::pill_action,
             notes::notes_state,
             notes::notes_get,
@@ -1805,6 +1883,10 @@ pub fn run() {
             tasks::tasks_snooze,
             tasks::tasks_delete,
             tasks::tasks_restore,
+            tasks::tasks_bulk_reschedule,
+            tasks::tasks_bulk_delete,
+            tasks::tasks_bulk_restore,
+            tasks::tasks_undo_complete,
             tasks::tasks_add_subtask,
             tasks::tasks_toggle_subtask,
             tasks::tasks_remove_subtask,
@@ -2041,5 +2123,17 @@ mod tests {
         assert!(!super::accepts_approval_decision("always", false));
         assert!(super::accepts_approval_decision("always", true));
         assert!(!super::accepts_approval_decision("other", true));
+    }
+
+    #[test]
+    fn check_hub_label_accepts_only_hub() {
+        assert_eq!(super::check_hub_label(super::HUB_LABEL), Ok(()));
+        for other in ["island", "main", "chat", ""] {
+            assert_eq!(
+                super::check_hub_label(other),
+                Err("not from this window".into()),
+                "{other}"
+            );
+        }
     }
 }

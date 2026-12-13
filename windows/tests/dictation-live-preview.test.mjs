@@ -21,10 +21,21 @@ test("the pill displays confirmed and provisional speech as plain text", () => {
   assert.equal(card.find("button").length, 0);
 });
 
-test("preview is absent while hidden, idle, or processing the final transcript", () => {
-  for (const phase of ["idle", "thinking", "failed"])
+test("preview stays visible while thinking with Transcrevendo label and is absent when hidden, idle, or failed", () => {
+  for (const phase of ["idle", "failed"])
     assert.equal(livePreviewCard({ ...state, phase }), null);
   assert.equal(livePreviewCard({ ...state, edge: "hidden" }), null);
   assert.equal(livePreviewCard({ ...state, livePreview: null }), null);
-  assert.ok(livePreviewCard({ ...state, phase: "locked" }));
+
+  const locked = livePreviewCard({ ...state, phase: "locked" });
+  assert.ok(locked);
+  assert.equal(locked.find(".live-preview-label")[0].textContent, "Ouvindo");
+
+  const thinking = livePreviewCard({ ...state, phase: "thinking" });
+  assert.ok(thinking);
+  assert.equal(
+    thinking.find(".live-preview-label")[0].textContent,
+    "Transcrevendo",
+  );
+  assert.equal(thinking.find(".confirmed")[0].textContent, "A reunião mudou.");
 });
