@@ -442,15 +442,20 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             if !preview_enabled && l.preview.take().is_some() {
                 pill::update(&app, |s| s.live_preview = None);
             }
-            let levels = {
+            let (levels, preview_window) = {
                 let take = l.take.lock_or_recover();
-                if pending.load(Ordering::Relaxed) == 0 {
-                    if let Some(preview) = &l.preview {
-                        preview.tick(&app, &take.samples);
-                    }
-                }
-                take.meter.levels
+                let window = if pending.load(Ordering::Relaxed) == 0 {
+                    l.preview
+                        .as_ref()
+                        .and_then(|preview| preview.copy_window(&take.samples))
+                } else {
+                    None
+                };
+                (take.meter.levels, window)
             };
+            if let (Some(preview), Some(window)) = (&l.preview, preview_window) {
+                preview.tick(&app, window);
+            }
             let _ = app.emit_to(pill::LABEL, "pill-bands", levels);
             // The Coucou window's bands breathe with the voice while it is on screen.
             if crate::hub_is_shown() {
