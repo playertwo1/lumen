@@ -319,6 +319,11 @@ pub fn foreground_window() -> Option<u64> {
     None
 }
 
+/// Menu-mode detection is Windows-specific; Linux always reports false.
+pub fn foreground_in_menu_mode() -> bool {
+    false
+}
+
 /// The app in front: (id, name). None on Wayland, where only the desktop knows.
 pub fn foreground_app() -> Option<(String, String)> {
     if is_wayland() {
