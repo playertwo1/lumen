@@ -552,7 +552,6 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
 /// out is dropped, so nothing is pasted afterwards. Text already delivered to an app stays there.
 fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
     flow.epoch.cancel_all();
-    paste::cancel_pending_restore();
     pill::update(app, |s| {
         if s.phase == "thinking" {
             s.phase = "idle".into();
@@ -565,7 +564,6 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     // Stop any live microphone test before opening the mic for real dictation.
     stop_mic_test(app, flow);
-    paste::cancel_pending_restore();
     let (profile, mic, boost) = {
         let store = flow.store.lock_or_recover();
         (
@@ -1055,15 +1053,17 @@ fn process(
     ));
 
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
-    let cancelled = || !flow.epoch.is_live(token);
+    let flow_cancel = Arc::clone(flow);
+    let cancelled: paste::CancelCheck = Arc::new(move || !flow_cancel.epoch.is_live(token));
     let paste_start = Instant::now();
-    let (delivery, restore) = paste::deliver_ex(
-        &mut paste::SystemEnv::new(&key, Some(&cancelled)),
+    let (delivery, restore) = paste::deliver_system(
         &final_text,
         terminal,
         target,
         window,
         keep_dictated,
+        key,
+        Some(cancelled),
     );
     let paste_delivery_ms = telemetry::StageTimings::elapsed_ms(paste_start);
     let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
@@ -1359,12 +1359,7 @@ fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
     let terminal = os::foreground_app()
         .as_ref()
         .is_some_and(|(id, _)| is_terminal(id));
-    let (delivery, restore) = paste::deliver_again(
-        &mut paste::SystemEnv::new(&key, None),
-        &text,
-        terminal,
-        keep_dictated,
-    );
+    let (delivery, restore) = paste::deliver_again_system(&text, terminal, keep_dictated, key);
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste_again {delivery:?} {restore:?}"));
     let feedback = delivery_feedback(delivery, restore);
@@ -2139,5 +2134,39 @@ mod take_tests {
         }
         let (_, peak) = prepare_finish_audio(hum, 0.0035, true);
         assert!(peak < MIN_FINISH_PEAK);
+    }
+
+    #[test]
+    fn begin_and_user_cancel_do_not_eagerly_cancel_pending_restore() {
+        let src = include_str!("mod.rs");
+        let disable_body = src
+            .split("fn disable(")
+            .nth(1)
+            .and_then(|s| s.split("struct Listening").next())
+            .expect("disable body");
+        assert!(
+            disable_body.contains("paste::cancel_pending_restore()"),
+            "disable must still clear pending clipboard restore"
+        );
+
+        let user_cancel_body = src
+            .split("fn user_cancel(")
+            .nth(1)
+            .and_then(|s| s.split("fn begin(").next())
+            .expect("user_cancel body");
+        assert!(
+            !user_cancel_body.contains("paste::cancel_pending_restore()"),
+            "user_cancel must not abandon pending clipboard restore"
+        );
+
+        let begin_body = src
+            .split("fn begin(")
+            .nth(1)
+            .and_then(|s| s.split("const MAX_TAKE_SAMPLES").next())
+            .expect("begin body");
+        assert!(
+            !begin_body.contains("paste::cancel_pending_restore()"),
+            "begin must not abandon pending clipboard restore"
+        );
     }
 }
