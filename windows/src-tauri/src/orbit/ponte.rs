@@ -9,9 +9,12 @@
 // Desligada sem as quatro chaves no Credential Manager. O log guarda só códigos e contagens.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::atomic::Ordering;
+use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
+use tokio::sync::Notify;
 
 pub const CHAVE_RELAY_URL: &str = "orbit-ponte-relay-url";
 pub const CHAVE_RELAY_KEY: &str = "orbit-ponte-relay-key";
@@ -20,6 +23,31 @@ pub const CHAVE_ORBIT_KEY: &str = "orbit-ponte-orbit-key";
 
 const INTERVALO_FILA: Duration = Duration::from_secs(2);
 const INTERVALO_DADOS: Duration = Duration::from_secs(15);
+const BACKOFF_PASSOS_SECS: [u64; 5] = [5, 15, 30, 60, 120];
+
+static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
+
+/// Acorda o ciclo da ponte (após salvar chaves, retorno de rede, wake pós-sleep ou despausa).
+pub fn wake() {
+    WAKE.notify_one();
+}
+
+/// Devolve se `key` é uma das quatro chaves da ponte do Orbit.
+pub fn is_config_key(key: &str) -> bool {
+    matches!(
+        key,
+        CHAVE_RELAY_URL | CHAVE_RELAY_KEY | CHAVE_ORBIT_URL | CHAVE_ORBIT_KEY
+    )
+}
+
+/// Backoff exponencial quando offline/com falha: 2 s normal, subindo até 120 s.
+fn proximo_intervalo(falhas: u32) -> Duration {
+    if falhas == 0 {
+        return INTERVALO_FILA;
+    }
+    let idx = (falhas as usize - 1).min(BACKOFF_PASSOS_SECS.len() - 1);
+    Duration::from_secs(BACKOFF_PASSOS_SECS[idx])
+}
 /// A Cloudflare recusa o User-Agent padrão de bibliotecas HTTP (erro 1010).
 const AGENTE: &str = "lumen-ponte-orbit/1";
 const PREFIXO_API: &str = "/api/device/";
@@ -63,7 +91,7 @@ fn ler_config() -> Option<Config> {
     })
 }
 
-/// Sobe o ciclo da ponte. Sem configuração ele só confere as chaves de novo a cada 15 s.
+/// Sobe o ciclo da ponte. Sem configuração (ou pausado) estaciona em repouso (0% CPU) até ser acordado.
 pub fn start() {
     tauri::async_runtime::spawn(ciclo());
 }
@@ -83,12 +111,20 @@ async fn ciclo() {
     };
     let mut cfg: Option<Config> = None;
     let mut enviados: HashMap<&'static str, String> = HashMap::new();
-    let mut proxima_cfg = Instant::now();
     let mut proximos_dados = Instant::now();
     let mut ultimo_estado = String::new();
     let mut feitas = Feitas::default();
+    let mut ler_agora = true;
+    let mut falhas: u32 = 0;
+
     loop {
-        if Instant::now() >= proxima_cfg {
+        if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+            WAKE.notified().await;
+            ler_agora = true;
+            falhas = 0;
+            continue;
+        }
+        if ler_agora {
             let nova = tauri::async_runtime::spawn_blocking(ler_config)
                 .await
                 .ok()
@@ -96,6 +132,7 @@ async fn ciclo() {
             if nova != cfg {
                 enviados.clear();
                 proximos_dados = Instant::now();
+                falhas = 0;
                 crate::log::line(if nova.is_some() {
                     "ponte orbit: ligada"
                 } else {
@@ -103,35 +140,51 @@ async fn ciclo() {
                 });
             }
             cfg = nova;
-            proxima_cfg = Instant::now() + INTERVALO_DADOS;
+            ler_agora = false;
         }
-        if let Some(c) = &cfg {
-            let (aplicadas, erro_fila) = drenar_fila(&http, c, &mut feitas).await;
-            let mut erro_dados = None;
-            if aplicadas > 0 || Instant::now() >= proximos_dados {
-                erro_dados = enviar_dados(&http, c, &mut enviados).await;
-                proximos_dados = Instant::now() + INTERVALO_DADOS;
-            }
-            let estado = format!(
-                "{} {}",
+        let Some(c) = &cfg else {
+            // Sem configuração ativa: dorme até alguma chave ser salva (0 wakeups).
+            WAKE.notified().await;
+            ler_agora = true;
+            continue;
+        };
+
+        let (aplicadas, erro_fila) = drenar_fila(&http, c, &mut feitas).await;
+        let mut erro_dados = None;
+        if aplicadas > 0 || Instant::now() >= proximos_dados {
+            erro_dados = enviar_dados(&http, c, &mut enviados).await;
+            proximos_dados = Instant::now() + INTERVALO_DADOS;
+        }
+        let houve_erro = erro_fila.is_some() || erro_dados.is_some();
+        if houve_erro {
+            falhas = falhas.saturating_add(1);
+        } else {
+            falhas = 0;
+        }
+        let estado = format!(
+            "{} {}",
+            erro_fila.unwrap_or("ok"),
+            erro_dados.unwrap_or("ok")
+        );
+        if estado != ultimo_estado {
+            crate::log::line(format!(
+                "ponte orbit: fila={} dados={}",
                 erro_fila.unwrap_or("ok"),
                 erro_dados.unwrap_or("ok")
-            );
-            if estado != ultimo_estado {
-                crate::log::line(format!(
-                    "ponte orbit: fila={} dados={}",
-                    erro_fila.unwrap_or("ok"),
-                    erro_dados.unwrap_or("ok")
-                ));
-                ultimo_estado = estado;
+            ));
+            ultimo_estado = estado;
+        }
+
+        let espera = proximo_intervalo(falhas);
+        tokio::select! {
+            _ = tokio::time::sleep(espera) => {}
+            _ = WAKE.notified() => {
+                // Acordado por retorno de rede, wake pós-sleep ou mudança de configuração.
+                ler_agora = true;
+                falhas = 0;
+                proximos_dados = Instant::now();
             }
         }
-        tokio::time::sleep(if cfg.is_some() {
-            INTERVALO_FILA
-        } else {
-            INTERVALO_DADOS
-        })
-        .await;
     }
 }
 
@@ -488,6 +541,19 @@ mod tests {
             CHAVE_ORBIT_KEY,
         ] {
             assert!(crate::secrets::KNOWN_KEYS.contains(&k), "{k}");
+            assert!(is_config_key(k), "{k}");
         }
+        assert!(!is_config_key("github-token"));
+    }
+
+    #[test]
+    fn backoff_exponencial_cresce_ate_120s_e_zera_sem_falhas() {
+        assert_eq!(proximo_intervalo(0), INTERVALO_FILA);
+        assert_eq!(proximo_intervalo(1), Duration::from_secs(5));
+        assert_eq!(proximo_intervalo(2), Duration::from_secs(15));
+        assert_eq!(proximo_intervalo(3), Duration::from_secs(30));
+        assert_eq!(proximo_intervalo(4), Duration::from_secs(60));
+        assert_eq!(proximo_intervalo(5), Duration::from_secs(120));
+        assert_eq!(proximo_intervalo(99), Duration::from_secs(120));
     }
 }

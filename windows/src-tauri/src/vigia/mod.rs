@@ -251,6 +251,11 @@ pub fn start(app: &AppHandle) {
     agendador::ensure(app);
 }
 
+/// Acorda o agendador de vigias após sleep/wake (no-op se nenhum vigia estiver ligado).
+pub fn on_system_wake(app: &AppHandle) {
+    agendador::wake(app);
+}
+
 /// Há algo ligado (ou devido) que justifique o agendador?
 pub(crate) fn wanted() -> bool {
     let own = {

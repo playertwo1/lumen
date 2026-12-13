@@ -9,13 +9,13 @@
 // request goes anywhere the user has not configured.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::Notify;
+use tokio::sync::{watch, Notify};
 
 use crate::github::{
     self, CiState, ContributionDay, GitHubActivity, GitHubPr, GitHubPulse, GitHubRepoCi,
@@ -61,8 +61,24 @@ fn client() -> reqwest::Client {
 /// pausing Coucou has to mean pausing Coucou, not just hiding the island.
 pub static PAUSED: AtomicBool = AtomicBool::new(false);
 
+/// Sinaliza mudanças de pausa, integrações ativas ou wake do sistema para acordar/estacionar
+/// os laços de polling sem manter timers permanentes rodando em repouso.
+static STATE_CHANGED: LazyLock<watch::Sender<u64>> = LazyLock::new(|| watch::channel(0).0);
+
+fn notify_state_changed() {
+    STATE_CHANGED.send_modify(|v| *v = v.wrapping_add(1));
+}
+
 pub fn set_paused(on: bool) {
-    PAUSED.store(on, Ordering::Relaxed);
+    let prev = PAUSED.swap(on, Ordering::Relaxed);
+    if prev != on {
+        notify_state_changed();
+    }
+}
+
+/// Acorda os laços habilitados após retorno de sleep/hibernação (sem rajada).
+pub fn on_system_wake() {
+    notify_state_changed();
 }
 
 /// Spawns every poller with the macOS delays and intervals.
@@ -101,18 +117,51 @@ where
     Fut: std::future::Future<Output = ()> + Send,
 {
     tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(Duration::from_secs(delay_secs)).await;
-        let mut ticker = tokio::time::interval(Duration::from_secs(every_secs));
+        let mut rx = STATE_CHANGED.subscribe();
+        let mut first_delay = true;
         loop {
-            ticker.tick().await;
-            // The ticker keeps its cadence; we just decline to do the work. An
-            // integration the user switched off, or a paused app, must make no
-            // network calls at all — CLAUDE.md allows talking only to services
-            // the user configured, and a disabled one is not configured.
+            // Integração desligada ou app pausado: estaciona completamente sem timer ativo (0% CPU).
             if PAUSED.load(Ordering::Relaxed) || !enabled(&app, id) {
+                if rx.changed().await.is_err() {
+                    return;
+                }
                 continue;
             }
-            poll(app.clone()).await;
+            if first_delay {
+                first_delay = false;
+                tokio::select! {
+                    _ = tokio::time::sleep(Duration::from_secs(delay_secs)) => {}
+                    res = rx.changed() => {
+                        if res.is_err() {
+                            return;
+                        }
+                        continue;
+                    }
+                }
+            }
+            let mut ticker = tokio::time::interval(Duration::from_secs(every_secs));
+            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                if PAUSED.load(Ordering::Relaxed) || !enabled(&app, id) {
+                    break;
+                }
+                tokio::select! {
+                    _ = ticker.tick() => {
+                        if PAUSED.load(Ordering::Relaxed) || !enabled(&app, id) {
+                            break;
+                        }
+                        poll(app.clone()).await;
+                    }
+                    res = rx.changed() => {
+                        if res.is_err() {
+                            return;
+                        }
+                        if PAUSED.load(Ordering::Relaxed) || !enabled(&app, id) {
+                            break;
+                        }
+                    }
+                }
+            }
         }
     });
 }
@@ -1125,18 +1174,61 @@ fn emit_github(app: &AppHandle) {
 fn spawn_github_loops(app: AppHandle) {
     let pulse_app = app.clone();
     tauri::async_runtime::spawn(async move {
+        let mut rx = STATE_CHANGED.subscribe();
         let mut wait = Duration::from_secs(10);
         loop {
-            // Sleeps for `wait`, or less when the island asks for fresh data.
-            let _ = tokio::time::timeout(wait, GITHUB.pulse_wake.notified()).await;
+            if PAUSED.load(Ordering::Relaxed) || !enabled(&pulse_app, GITHUB_ID) {
+                if rx.changed().await.is_err() {
+                    return;
+                }
+                wait = Duration::from_secs(2);
+                continue;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = GITHUB.pulse_wake.notified() => {}
+                res = rx.changed() => {
+                    if res.is_err() {
+                        return;
+                    }
+                    if PAUSED.load(Ordering::Relaxed) || !enabled(&pulse_app, GITHUB_ID) {
+                        continue;
+                    }
+                }
+            }
+            if PAUSED.load(Ordering::Relaxed) || !enabled(&pulse_app, GITHUB_ID) {
+                continue;
+            }
             let pending = run_github_pulse(&pulse_app).await;
             wait = Duration::from_secs(if pending { 60 } else { 300 });
         }
     });
     tauri::async_runtime::spawn(async move {
+        let mut rx = STATE_CHANGED.subscribe();
         let mut wait = Duration::from_secs(15);
         loop {
-            let _ = tokio::time::timeout(wait, GITHUB.activity_wake.notified()).await;
+            if PAUSED.load(Ordering::Relaxed) || !enabled(&app, GITHUB_ID) {
+                if rx.changed().await.is_err() {
+                    return;
+                }
+                wait = Duration::from_secs(3);
+                continue;
+            }
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = GITHUB.activity_wake.notified() => {}
+                res = rx.changed() => {
+                    if res.is_err() {
+                        return;
+                    }
+                    if PAUSED.load(Ordering::Relaxed) || !enabled(&app, GITHUB_ID) {
+                        continue;
+                    }
+                }
+            }
+            if PAUSED.load(Ordering::Relaxed) || !enabled(&app, GITHUB_ID) {
+                continue;
+            }
             run_github_activity(&app).await;
             wait = Duration::from_secs(1800);
         }
@@ -1282,6 +1374,7 @@ pub fn github_token_changed(app: &AppHandle) {
 /// Switching the pill off forgets the pulse, so switching it back on starts
 /// silent instead of alerting on everything that changed in between.
 pub fn settings_saved(app: &AppHandle, active_integrations: &[String]) {
+    notify_state_changed();
     if active_integrations.iter().any(|id| id == GITHUB_ID) {
         return;
     }

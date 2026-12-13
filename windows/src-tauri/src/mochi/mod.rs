@@ -702,6 +702,10 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
         if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
             crate::permission_notifications::clear_all(&toasts);
         }
+    } else {
+        crate::tasks::wake_sync(app);
+        crate::orbit::ponte::wake();
+        crate::google::wake_scheduler(app);
     }
     let _ = app.emit_to(crate::island::WINDOW_LABEL, MOCHI_PAUSED_EVENT, paused);
 }

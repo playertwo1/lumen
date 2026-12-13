@@ -178,6 +178,14 @@ async function main() {
     island.ensureRunning();
   });
 
+  await onEvent<number>("system-wake", () => {
+    void IlhaInfo.onSystemWake();
+  });
+
+  await onEvent<null>("network-online", () => {
+    void IlhaInfo.onSystemWake();
+  });
+
   // A query only matches the ratio it was made for: once it changes, watch the
   // new one, or the next monitor's scale goes unnoticed and the zoom stays wrong.
   // One frame redraws Mochi at the new ratio, even while the loop is idle.
