@@ -267,6 +267,7 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
 }
 
 fn disable(app: &AppHandle, flow: &Arc<Flow>) {
+    paste::cancel_pending_restore();
     let running = flow.running.lock_or_recover().take();
     if let Some(r) = running {
         let _ = r.tx.send((KeyEvent::Quit, Instant::now()));
@@ -500,6 +501,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
 /// out is dropped, so nothing is pasted afterwards. Text already delivered to an app stays there.
 fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
     flow.epoch.cancel_all();
+    paste::cancel_pending_restore();
     pill::update(app, |s| {
         if s.phase == "thinking" {
             s.phase = "idle".into();
@@ -510,6 +512,7 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 
 /// Opens the microphone. None (and the pill says why) when it can't.
 fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
+    paste::cancel_pending_restore();
     let (profile, mic, boost) = {
         let store = flow.store.lock_or_recover();
         (
@@ -914,14 +917,24 @@ fn process(
             .settings
             .lock_or_recover()
             .clone();
-        let cleaned = tauri::async_runtime::block_on(cleanup::clean(
-            &prepared.text,
-            style,
-            app_name.as_deref(),
-            &words,
-            engine,
-            &settings,
-        ));
+        let cleaned = tauri::async_runtime::block_on(async {
+            tokio::select! {
+                biased;
+                _ = flow.epoch.cancelled(token) => None,
+                cleaned = cleanup::clean(
+                    &prepared.text,
+                    style,
+                    app_name.as_deref(),
+                    &words,
+                    engine,
+                    &settings,
+                ) => Some(cleaned),
+            }
+        });
+        let Some(cleaned) = cleaned else {
+            crate::log::line("flow: cancelled during clean-up");
+            return Ok(());
+        };
         if text::keeps_marks(&cleaned, &prepared.snippets) {
             written = cleaned;
         }
@@ -942,10 +955,7 @@ fn process(
     let cancelled = || !flow.epoch.is_live(token);
     let paste_start = Instant::now();
     let (delivery, restore) = paste::deliver_ex(
-        &mut paste::SystemEnv {
-            keys: &key,
-            cancelled: Some(&cancelled),
-        },
+        &mut paste::SystemEnv::new(&key, Some(&cancelled)),
         &final_text,
         terminal,
         target,
@@ -980,11 +990,6 @@ fn process(
     if delivery == paste::Delivery::Cancelled {
         return Ok(());
     }
-    let outcome = match delivery {
-        paste::Delivery::Sent => paste::Outcome::Pasted,
-        paste::Delivery::ClipboardFailed => paste::Outcome::Failed,
-        _ => paste::Outcome::Copied,
-    };
     let entry = {
         let mut store = flow.store.lock_or_recover();
         store.record(
@@ -996,47 +1001,130 @@ fn process(
         )
     };
     let _ = app.emit_to(crate::HUB_LABEL, "flow-history", entry);
-    match outcome {
-        paste::Outcome::Pasted => {
-            // Never say the old clipboard came back when it could not (image, files).
-            if restore == paste::Restore::Unsupported {
-                pill::announce(
-                    app,
-                    "clipboard",
-                    "#F7B32B",
-                    "O que estava copiado antes (imagem ou arquivos) não pôde ser restaurado: o texto ditado ficou na área de transferência.".into(),
-                    None,
-                    8,
-                );
-            }
+    let feedback = delivery_feedback(delivery, restore);
+    if let Some(phase) = feedback.phase {
+        pill::update(app, |s| s.phase = phase.into());
+        if let Some(ms) = feedback.rest_after_ms {
+            pill::rest_after(app, phase, ms);
         }
-        paste::Outcome::Copied => {
-            pill::update(app, |s| s.phase = "copied".into());
-            pill::rest_after(app, "copied", 1800);
-            pill::announce(
-                app,
-                "clipboard",
-                "#F7B32B",
-                t("Your words are copied: click where you want them and press Ctrl+V."),
-                None,
-                8,
-            );
-        }
-        paste::Outcome::Failed => return Err("the clipboard refused the text".into()),
+    }
+    if let Some(alert) = feedback.announcement {
+        pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
     }
     Ok(())
 }
 
-/// "Paste again": the last dictation, in the app in front now.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeliveryAnnouncement {
+    icon: &'static str,
+    tint: &'static str,
+    text: String,
+    seconds: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct DeliveryFeedback {
+    phase: Option<&'static str>,
+    rest_after_ms: Option<u64>,
+    announcement: Option<DeliveryAnnouncement>,
+}
+
+/// Maps a dictation delivery result to the user-visible pill phase and announcement.
+fn delivery_feedback(delivery: paste::Delivery, restore: paste::Restore) -> DeliveryFeedback {
+    match delivery {
+        paste::Delivery::Sent => {
+            // Never say the old clipboard came back when it could not (image, files).
+            let announcement = (restore == paste::Restore::Unsupported).then(|| {
+                DeliveryAnnouncement {
+                    icon: "clipboard",
+                    tint: "#F7B32B",
+                    text: "O que estava copiado antes (imagem ou arquivos) não pôde ser restaurado: o texto ditado ficou na área de transferência.".into(),
+                    seconds: 8,
+                }
+            });
+            DeliveryFeedback {
+                phase: None,
+                rest_after_ms: None,
+                announcement,
+            }
+        }
+        paste::Delivery::ClipboardFailed => DeliveryFeedback {
+            phase: Some("failed"),
+            rest_after_ms: Some(1800),
+            announcement: Some(DeliveryAnnouncement {
+                icon: "clipboard",
+                tint: "#FF6B6B",
+                text: t(
+                    "Could not access the clipboard: another app is using it. Try dictating again.",
+                ),
+                seconds: 8,
+            }),
+        },
+        paste::Delivery::ElevatedTarget => DeliveryFeedback {
+            phase: Some("copied"),
+            rest_after_ms: Some(1800),
+            announcement: Some(DeliveryAnnouncement {
+                icon: "clipboard",
+                tint: "#F7B32B",
+                text: t("Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V."),
+                seconds: 8,
+            }),
+        },
+        paste::Delivery::Cancelled => DeliveryFeedback {
+            phase: None,
+            rest_after_ms: None,
+            announcement: None,
+        },
+        _ => DeliveryFeedback {
+            phase: Some("copied"),
+            rest_after_ms: Some(1800),
+            announcement: Some(DeliveryAnnouncement {
+                icon: "clipboard",
+                tint: "#F7B32B",
+                text: t("Your words are copied: click where you want them and press Ctrl+V."),
+                seconds: 8,
+            }),
+        },
+    }
+}
+
+/// "Paste again": the last dictation, in the app in front now — or copied for manual Ctrl+V
+/// when Lumen itself or a desktop shell holds focus.
 fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
-    let Some(text) = flow.store.lock_or_recover().last_text() else {
-        return;
+    let (text, key, keep_dictated) = {
+        let store = flow.store.lock_or_recover();
+        let Some(text) = store.last_text() else {
+            return;
+        };
+        (
+            text,
+            store.prefs.key.codes(&store.prefs.key_combo),
+            store.prefs.keep_dictated_copied,
+        )
     };
-    let front = os::foreground_app();
-    let terminal = front.as_ref().is_some_and(|(id, _)| is_terminal(id));
-    if paste::paste(&text, terminal) == paste::Outcome::Pasted {
+    let terminal = os::foreground_app()
+        .as_ref()
+        .is_some_and(|(id, _)| is_terminal(id));
+    let (delivery, restore) = paste::deliver_again(
+        &mut paste::SystemEnv::new(&key, None),
+        &text,
+        terminal,
+        keep_dictated,
+    );
+    // Phase codes only: no text, title or clipboard content in the log.
+    crate::log::line(format!("flow: paste_again {delivery:?} {restore:?}"));
+    let feedback = delivery_feedback(delivery, restore);
+    if delivery == paste::Delivery::Sent {
         pill::update(app, |s| s.phase = "pastedAgain".into());
         pill::rest_after(app, "pastedAgain", 1600);
+    } else if let Some(phase) = feedback.phase {
+        pill::update(app, |s| s.phase = phase.into());
+        if let Some(ms) = feedback.rest_after_ms {
+            pill::rest_after(app, phase, ms);
+        }
+    }
+    if let Some(alert) = feedback.announcement {
+        pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
     }
 }
 
@@ -1499,6 +1587,37 @@ mod take_tests {
         assert!(!diag.contains("chatgpt"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clipboard_failed_triggers_localized_pill_alert_instead_of_silent_error() {
+        let fb = delivery_feedback(
+            paste::Delivery::ClipboardFailed,
+            paste::Restore::NotApplicable,
+        );
+        assert_eq!(fb.phase, Some("failed"));
+        assert_eq!(fb.rest_after_ms, Some(1800));
+        let alert = fb
+            .announcement
+            .expect("ClipboardFailed must show a user-visible pill alert");
+        assert_eq!(alert.icon, "clipboard");
+        assert_eq!(alert.tint, "#FF6B6B");
+        assert_eq!(alert.seconds, 8);
+        assert!(!alert.text.trim().is_empty());
+    }
+
+    #[test]
+    fn sent_with_deferred_restore_has_no_warning_and_unsupported_keeps_notice() {
+        let deferred = delivery_feedback(paste::Delivery::Sent, paste::Restore::Deferred);
+        assert_eq!(deferred.phase, None);
+        assert!(deferred.announcement.is_none());
+
+        let unsupported = delivery_feedback(paste::Delivery::Sent, paste::Restore::Unsupported);
+        assert_eq!(unsupported.phase, None);
+        let alert = unsupported
+            .announcement
+            .expect("Saved::Other must still warn the user");
+        assert_eq!(alert.icon, "clipboard");
     }
 
     #[test]

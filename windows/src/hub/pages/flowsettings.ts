@@ -414,7 +414,9 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     divider(),
     row(
       t("Paste the last dictation again"),
-      t("When the words went to the wrong place."),
+      t(
+        "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
+      ),
       button(t("Paste again"), () => void FlowBridge.pasteAgain(), "", true),
     ),
     divider(),

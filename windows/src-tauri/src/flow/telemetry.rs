@@ -99,6 +99,7 @@ pub enum FailureReason {
     WindowChanged,
     MissingTarget,
     ModifierHeld,
+    ElevatedTarget,
     MenuActive,
     KeystrokeFailed,
     ClipboardFailed,
@@ -216,6 +217,10 @@ pub fn classify_delivery(
         paste::Delivery::ModifierHeld => {
             (OutcomeStage::PasteFailed, Some(FailureReason::ModifierHeld))
         }
+        paste::Delivery::ElevatedTarget => (
+            OutcomeStage::PasteFailed,
+            Some(FailureReason::ElevatedTarget),
+        ),
         paste::Delivery::MenuActive => (OutcomeStage::PasteFailed, Some(FailureReason::MenuActive)),
         paste::Delivery::KeystrokeFailed => (
             OutcomeStage::PasteFailed,
