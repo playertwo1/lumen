@@ -802,7 +802,7 @@ mod wayland {
 mod tests {
     use super::*;
 
-    const MAC_IDS: [&str; 17] = [
+    const MAC_IDS: [&str; 18] = [
         "toggleIsland",
         "openChat",
         "goToAlert",
@@ -820,6 +820,7 @@ mod tests {
         "voiceCommand",
         "clipboardHistory",
         "ocrScreen",
+        "focusPill",
     ];
 
     fn never(_: &Shortcut) -> Option<String> {
