@@ -26,8 +26,6 @@ use tauri::{AppHandle, Emitter, WebviewWindow};
 use prefs::Prefs;
 use sys::{Acesso, Cru};
 
-#[allow(dead_code)]
-pub const PILL_ID: &str = "integration_avisos_windows";
 const ISLAND_EVENT: &str = "avisos-windows";
 const SETTINGS_EVENT: &str = "avisos-windows-settings";
 const PILL_EVENT: &str = "avisos-windows-pill";
