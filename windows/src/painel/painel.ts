@@ -258,8 +258,9 @@ interface PainelState {
   mailState: MailState | null;
   loadedOnce: boolean;
   waSelected: string | null;
-  /** Aba Quadro: "Mostrar concluídas" e o motivo de um "Mover" que não saiu. */
+  /** Aba Quadro: "Mostrar concluídas", cartão destacado e o motivo de um "Mover" que não saiu. */
   quadroDone: boolean;
+  quadroHighlight: string | null;
   quadroError: string;
   waMessages: PanelMessages | null;
   waDraft: string;
@@ -315,6 +316,7 @@ interface PainelState {
   diaText: string;
   diaBusy: boolean;
   diaProposal: TodoProposal | null;
+  diaEditing: boolean;
   diaError: string;
   /** De onde veio a proposta na tela: "dia" (Meu dia), "conversa:<id>" ou "email:<id>". Só o cartão de lá a mostra. */
   propostaDe: string;
@@ -365,6 +367,7 @@ function initialState(): PainelState {
     loadedOnce: false,
     waSelected: null,
     quadroDone: false,
+    quadroHighlight: null,
     quadroError: "",
     waMessages: null,
     waDraft: "",
@@ -403,6 +406,7 @@ function initialState(): PainelState {
     diaText: "",
     diaBusy: false,
     diaProposal: null,
+    diaEditing: false,
     diaError: "",
     propostaDe: "",
     mailFrom: null,
@@ -437,6 +441,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
   let liveTimer: number | null = null;
+  let highlightTimer: ReturnType<typeof setTimeout> | null = null;
   let st = initialState();
 
   /** A conversa da ligação aberta no painel (marcada como lida, como no cartão da ilha). */
@@ -634,7 +639,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       !!active &&
       (active.tagName === "TEXTAREA" ||
         (active.tagName === "INPUT" &&
-          active.classList.contains("pn-search"))) &&
+          (active.classList.contains("pn-search") ||
+            active.classList.contains("task-edit-input") ||
+            active.classList.contains("task-native-picker"))) ||
+        (active.tagName === "SELECT" &&
+          active.classList.contains("task-select"))) &&
       body.contains(active)
     );
   }
@@ -2828,16 +2837,46 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
       proposta: st.propostaDe === "dia" ? st.diaProposal : null,
+      shortcuts: st.tasksShortcuts,
+      editing: st.propostaDe === "dia" && st.diaEditing,
       erro: st.propostaDe === "dia" ? st.diaError : "",
       typed: (text) => {
         st.diaText = text;
       },
       propose: () => void proposeTask(st.diaText, "dia"),
       create: () => void createTask(),
+      onEdit: () => {
+        st.diaEditing = true;
+        draw();
+      },
+      onConfirmed: () => void proposalConfirmed(),
       discard: discardProposal,
+      openBoard: (card) => openBoardCard(card),
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
     });
+  }
+
+  function clearBoardHighlight() {
+    if (highlightTimer !== null) {
+      clearTimeout(highlightTimer);
+      highlightTimer = null;
+    }
+    st.quadroHighlight = null;
+  }
+
+  function openBoardCard(card: KanbanCard) {
+    if (card.column === "feito") st.quadroDone = true;
+    clearBoardHighlight();
+    st.quadroHighlight = card.id;
+    highlightTimer = setTimeout(() => {
+      highlightTimer = null;
+      if (st.quadroHighlight === card.id) {
+        st.quadroHighlight = null;
+        if (shown && area === "quadro") draw();
+      }
+    }, 2600);
+    select("quadro");
   }
 
   function drawQuadro(): HTMLElement {
@@ -2846,6 +2885,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       showDone: st.quadroDone,
       busy,
       error: st.quadroError,
+      highlightCardId: st.quadroHighlight,
       open: (card, to) => {
         if (to === "whatsapp") st.waSelected = card.id;
         if (to === "email") st.mailSelected = card.id;
@@ -3246,6 +3286,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function select(next: PainelArea) {
     area = next;
+    if (next !== "quadro") clearBoardHighlight();
     if (next !== "whatsapp") {
       closeZoom(false);
       markOpen(null);
@@ -3526,6 +3567,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.diaBusy = true;
     st.diaError = "";
     st.diaProposal = null;
+    st.diaEditing = false;
     st.propostaDe = origem;
     draw();
     let proposal: TodoProposal | null = null;
@@ -3564,14 +3606,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return draw();
     }
     st.diaProposal = null;
+    st.diaEditing = false;
     st.propostaDe = "";
     st.diaText = "";
     setFlash(t("Task created"));
     await loadTasks();
   }
 
+  async function proposalConfirmed() {
+    st.diaProposal = null;
+    st.diaEditing = false;
+    st.diaError = "";
+    st.propostaDe = "";
+    st.diaText = "";
+    setFlash(t("Task created"));
+    draw();
+    await loadTasks();
+  }
+
   function discardProposal() {
     st.diaProposal = null;
+    st.diaEditing = false;
     st.diaError = "";
     st.propostaDe = "";
     draw();
@@ -3603,7 +3658,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           pensando: st.diaBusy,
           erro: st.diaError,
           proposta: st.diaProposal,
+          shortcuts: st.tasksShortcuts,
+          editing: st.diaEditing,
+          onEdit: () => {
+            st.diaEditing = true;
+            draw();
+          },
           create: () => void createTask(),
+          onConfirmed: () => void proposalConfirmed(),
           discard: discardProposal,
         }),
       );
@@ -3673,6 +3735,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     closeChat();
     stopTimer();
     syncLiveTimer();
+    clearBoardHighlight();
     markOpen(null);
     dropMedia(st.media);
     st = initialState();
