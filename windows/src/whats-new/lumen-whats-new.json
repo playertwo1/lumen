@@ -7,6 +7,21 @@
           "icon": "bolt",
           "title": { "pt-BR": "O Lumen não trava mais o Codex" },
           "detail": { "pt-BR": "Pedidos de permissão do Codex seguem pela configuração dele, sem esperar um clique na ilha." }
+        },
+        {
+          "icon": "keyboard",
+          "title": { "pt-BR": "Paleta de comandos" },
+          "detail": { "pt-BR": "Ctrl+P ou Ctrl+K no Hub busca tudo e abre ações rápidas." }
+        },
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Meu dia e Quadro renovados" },
+          "detail": { "pt-BR": "Quadro adaptativo, triagem em lote com Desfazer e datas ambíguas resolvidas na tela." }
+        },
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Ditado mais confiável" },
+          "detail": { "pt-BR": "Colagem protegida, nova tentativa sem perder o texto e captura que se recupera sozinha." }
         }
       ]
     },
