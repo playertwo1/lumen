@@ -47,6 +47,7 @@ use text::Snippet;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyEvent {
     Down,
+    Repeat,
     Up,
     /// Another key while the dictation key is held: a shortcut.
     Other,
@@ -138,6 +139,28 @@ pub fn is_shell(id: &str) -> bool {
             | "plasmashell"
             | "xfdesktop"
     )
+}
+
+/// Filters a raw `(app, window)` foreground snapshot:
+/// - `app` is cleared for any shell process (including `applicationframehost`) so style
+///   lookup and history do not record a generic host or desktop shell.
+/// - `window` is kept for UWP (`applicationframehost`) and elevated (`None` app) windows
+///   so HWND-level focus guards still run, and cleared for desktop shells like `explorer`
+///   or Coucou itself.
+fn filter_foreground_target(
+    raw_app: Option<(String, String)>,
+    raw_window: Option<u64>,
+) -> (Option<(String, String)>, Option<u64>) {
+    let window_front = if raw_app
+        .as_ref()
+        .is_some_and(|(id, _)| is_shell(id) && id != "applicationframehost")
+    {
+        None
+    } else {
+        raw_window
+    };
+    let app_front = raw_app.filter(|(id, _)| !is_shell(id));
+    (app_front, window_front)
 }
 
 fn is_terminal(id: &str) -> bool {
@@ -305,6 +328,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 break;
             }
             Some((KeyEvent::Down, at)) => logic.key_down(secs(at)),
+            Some((KeyEvent::Repeat, at)) => logic.key_repeat(secs(at)),
             Some((KeyEvent::Up, at)) => {
                 // Read at each release, so a change in the settings needs no restart of the keyboard hook.
                 logic.one_tap = flow.store.lock_or_recover().prefs.one_tap_hands_free;
@@ -506,6 +530,10 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
         );
         return None;
     }
+    // Capture target app and window atomically before microphone startup so focus
+    // cannot drift while the audio device opens.
+    let (raw_app, raw_window) = os::foreground_target();
+    let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
     let take = Arc::new(Mutex::new(audio::Take::default()));
     let sink_take = take.clone();
     let source = audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) });
@@ -522,9 +550,6 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     match capture {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
-            let app_front = os::foreground_app().filter(|(id, _)| !is_shell(id));
-            // The window too, not only the program: a click elsewhere in the same app must not take the paste.
-            let window_front = app_front.as_ref().and_then(|_| os::foreground_window());
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
@@ -932,7 +957,7 @@ fn process(
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste {delivery:?} {restore:?}"));
     let (telemetry_outcome, telemetry_reason) =
-        telemetry::classify_delivery(delivery, front.is_some());
+        telemetry::classify_delivery(delivery, front.is_some() || window.is_some());
     let event = telemetry::AttemptEvent::new(
         profile,
         model_warm,
@@ -1477,6 +1502,40 @@ mod take_tests {
     }
 
     #[test]
+    fn uwp_host_clears_app_metadata_but_keeps_window_handle() {
+        let (app, win) = filter_foreground_target(
+            Some(("applicationframehost".into(), "Applicationframehost".into())),
+            Some(42),
+        );
+        assert_eq!(app, None);
+        assert_eq!(win, Some(42));
+    }
+
+    #[test]
+    fn desktop_shells_drop_both_app_and_window_handle() {
+        for shell in ["explorer", "coucou", "searchhost", "shellexperiencehost"] {
+            let (app, win) = filter_foreground_target(Some((shell.into(), shell.into())), Some(42));
+            assert_eq!(app, None, "app should be None for {shell}");
+            assert_eq!(win, None, "window should be None for {shell}");
+        }
+    }
+
+    #[test]
+    fn elevated_window_without_app_keeps_window_handle() {
+        let (app, win) = filter_foreground_target(None, Some(99));
+        assert_eq!(app, None);
+        assert_eq!(win, Some(99));
+    }
+
+    #[test]
+    fn regular_app_keeps_both_app_and_window_handle() {
+        let (app, win) =
+            filter_foreground_target(Some(("chrome".into(), "Chrome".into())), Some(7));
+        assert_eq!(app, Some(("chrome".into(), "Chrome".into())));
+        assert_eq!(win, Some(7));
+    }
+
+    #[test]
     fn valid_speech_requires_minimum_length_and_peak() {
         assert!(!has_valid_speech(MIN_FINISH_SAMPLES - 1, 0.2));
         assert!(!has_valid_speech(MIN_FINISH_SAMPLES, 0.003));
@@ -1485,17 +1544,23 @@ mod take_tests {
 
     #[test]
     fn resetting_key_logic_while_held_ignores_autorepeat_until_release() {
+        let mut combo = logic::Combo::new(1);
+        assert_eq!(combo.key(0, true), logic::ComboEdge::Down);
         let mut logic = KeyLogic::default();
         assert_eq!(logic.key_down(1.0), Action::Start);
         assert!(logic.is_active());
         // Simulate unrecoverable capture error while the key is still held.
         logic.reset();
         assert!(!logic.is_active());
-        // Autorepeat while still held must not restart listening.
-        assert_eq!(logic.key_down(1.2), Action::None);
+        // Autorepeat while still held emits ComboEdge::Repeat -> KeyEvent::Repeat,
+        // which must not restart listening.
+        assert_eq!(combo.key(0, true), logic::ComboEdge::Repeat);
+        assert_eq!(logic.key_repeat(1.2), Action::None);
         assert!(!logic.is_active());
         // Releasing the key returns cleanly to idle, and a fresh press starts again.
+        assert_eq!(combo.key(0, false), logic::ComboEdge::Up);
         assert_eq!(logic.key_up(1.4), Action::None);
+        assert_eq!(combo.key(0, true), logic::ComboEdge::Down);
         assert_eq!(logic.key_down(2.0), Action::Start);
     }
 

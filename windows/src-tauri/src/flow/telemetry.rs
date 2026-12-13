@@ -99,6 +99,7 @@ pub enum FailureReason {
     WindowChanged,
     MissingTarget,
     ModifierHeld,
+    MenuActive,
     KeystrokeFailed,
     ClipboardFailed,
     UserCancelled,
@@ -215,6 +216,7 @@ pub fn classify_delivery(
         paste::Delivery::ModifierHeld => {
             (OutcomeStage::PasteFailed, Some(FailureReason::ModifierHeld))
         }
+        paste::Delivery::MenuActive => (OutcomeStage::PasteFailed, Some(FailureReason::MenuActive)),
         paste::Delivery::KeystrokeFailed => (
             OutcomeStage::PasteFailed,
             Some(FailureReason::KeystrokeFailed),
@@ -561,6 +563,10 @@ mod tests {
         assert_eq!(
             classify_delivery(paste::Delivery::ModifierHeld, true),
             (OutcomeStage::PasteFailed, Some(FailureReason::ModifierHeld))
+        );
+        assert_eq!(
+            classify_delivery(paste::Delivery::MenuActive, true),
+            (OutcomeStage::PasteFailed, Some(FailureReason::MenuActive))
         );
         assert_eq!(
             classify_delivery(paste::Delivery::KeystrokeFailed, true),

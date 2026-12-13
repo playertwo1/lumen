@@ -156,8 +156,10 @@ import {
 import {
   agendaHoje,
   contadorTarefas,
+  emAndamento,
   entradaDaProposta,
   pendencias,
+  precisaDeVoce,
   propostaAmbigua,
   remetentesMais,
   SNOOZE_MINUTES,
@@ -649,7 +651,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       !!active &&
       (active.tagName === "TEXTAREA" ||
         (active.tagName === "INPUT" &&
-          active.classList.contains("pn-search"))) &&
+          (active.classList.contains("pn-search") ||
+            active.classList.contains("pn-dia-input")))) &&
       body.contains(active)
     );
   }
@@ -2900,7 +2903,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       );
   }
 
-  /** A aba Meu dia: a agenda de hoje, as pendências do quadro, as tarefas e a proposta (só o que já está na tela). */
+  /** A aba Meu dia: central operacional com Precisa de você, Em andamento, Nova tarefa e Tarefas (só o que já está em memória). */
   function drawDia(): HTMLElement {
     const now = Date.now();
     const agendaState: AgendaState = !IlhaInfo.loaded
@@ -2908,11 +2911,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       : nothingConnected(IlhaInfo.sources)
         ? "desligada"
         : "ligada";
+    const rows = roundRows ?? currentRows();
+    const precisa = precisaDeVoce({
+      rows,
+      pendingApproval: State.pendingApproval,
+      waCards: whatsappCards(st.board),
+      liveChats: liveRows(),
+      mailCards: mailCards(st.board),
+      liveMails: liveMail(),
+      proposals: st.proposals,
+      boardPending: pendencias(st.board),
+    });
+    const agentes = emAndamento(rows);
     return diaTab({
       now,
       agenda: agendaHoje(IlhaInfo.events, now),
       agendaState,
-      pendencias: pendencias(st.board),
+      permissaoCard: precisa.permissaoRow
+        ? permissionCard(precisa.permissaoRow, true)
+        : null,
+      precisa: precisa.itens,
+      agentes,
       tarefas:
         st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
       texto: st.diaText,
@@ -2928,7 +2947,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
-      openBoard: () => select("quadro"),
+      openPrecisa: (item) => {
+        const target = item.target;
+        if (target.area === "whatsapp") {
+          st.waSelected = target.id;
+          select("whatsapp");
+        } else if (target.area === "email") {
+          st.mailSelected = target.id;
+          select("email");
+        } else if (target.area === "github") {
+          st.githubSelected = target.key;
+          select("github");
+        } else if (target.area === "quadro") {
+          select("quadro");
+        } else if (target.area === "agentes") {
+          if (target.showCard) actions.showCardFor(target.id);
+          else {
+            st.agentSelected = target.id;
+            select("agentes");
+          }
+        }
+      },
+      openAgente: (row) => {
+        if (row.canOpen) openAgent(row);
+        else {
+          st.agentSelected = row.id;
+          select("agentes");
+        }
+      },
     });
   }
 
@@ -3111,9 +3157,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return out;
   }
 
-  function permissionCard(row: AgentRow): HTMLElement {
+  function permissionCard(row: AgentRow, compact = false): HTMLElement {
     const req = currentRequest(row);
-    const card = h("div", { class: "pn-perm" });
+    const card = h("div", {
+      class: compact ? "pn-perm pn-perm-inline" : "pn-perm",
+    });
     const askedQuestion = row.waiting === "question";
     // O cartão só tem os botões quando é a permissão que está à mostra na ilha agora: uma pergunta, a
     // fila e as ferramentas do Lumen continuam sendo respondidas no cartão da ilha.
@@ -3123,22 +3171,28 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.shownFor = req.requestId;
       shownAt = performance.now();
     }
+    const label = askedQuestion
+      ? stateLabel("question")
+      : t("Permission requested");
     card.append(
       h(
         "div",
         { class: "pn-perm-head" },
-        svg(PATHS.bolt, 20, { fill: "currentColor" }),
+        compact ? null : svg(PATHS.bolt, 20, { fill: "currentColor" }),
         h("span", {
-          text: askedQuestion
-            ? stateLabel("question")
-            : t("Permission requested"),
+          text: compact ? `${row.name} · ${label}` : label,
         }),
       ),
     );
     if (inline && req) {
-      card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
-      if (req.command)
-        card.append(h("div", { class: "pn-code", text: req.command }));
+      if (compact) {
+        const line = req.command ? `${req.tool} · ${req.command}` : req.tool;
+        card.append(h("div", { class: "pn-code", text: line }));
+      } else {
+        card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
+        if (req.command)
+          card.append(h("div", { class: "pn-code", text: req.command }));
+      }
       const guarded = (d: "allow" | "deny") => () => {
         if (State.pendingApproval?.requestId !== req.requestId) return;
         if (performance.now() - shownAt < CLICK_GUARD_MS) return;
@@ -3864,7 +3918,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         roundRows = rows;
         try {
           keepSelection();
-          if (area === "agentes") draw();
+          if (area === "agentes" || (area === "dia" && !typing())) draw();
           else drawTabs();
         } finally {
           roundRows = null;
@@ -3896,7 +3950,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ]);
       if (waNow !== st.waKey) {
         st.waKey = waNow;
-        if (area === "whatsapp") {
+        if (area === "whatsapp" || area === "dia") {
           // Quem está digitando a resposta não perde o cursor: redesenha quando o campo largar o foco.
           if (typing()) st.waDirty = true;
           else {
