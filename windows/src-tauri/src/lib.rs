@@ -1284,6 +1284,11 @@ static HUB_SHOWN: AtomicBool = AtomicBool::new(false);
 
 fn set_hub_shown(win: &tauri::WebviewWindow, shown: bool) {
     if HUB_SHOWN.swap(shown, Ordering::Relaxed) != shown {
+        if !shown {
+            if let Some(f) = flow::get(win.app_handle()) {
+                flow::stop_mic_test(win.app_handle(), &f);
+            }
+        }
         let _ = win.emit_to(HUB_LABEL, "hub-visible", shown);
     }
 }
@@ -1759,6 +1764,8 @@ pub fn run() {
             flow::flow_copy,
             flow::flow_paste_again,
             flow::flow_check_cancel_key,
+            flow::flow_mic_test_start,
+            flow::flow_mic_test_stop,
             flow::flow_models_download,
             flow::flow_models_remove,
             flow::flow_models_cancel,
