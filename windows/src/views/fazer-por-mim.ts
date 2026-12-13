@@ -70,10 +70,10 @@ export function montarMensagem(
   const limpa = tarefa.replace(/\s+/g, " ").trim();
   if (!limpa || !alvo) return null;
   if (modo === "pc" && alvo === QUALQUER_APP) {
-    return `Em qualquer app do PC: ${limpa} (Use as ferramentas ler_tela e agir_na_tela, no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)`;
+    return `Em qualquer app do PC: ${limpa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)`;
   }
   if (modo === "pc") {
-    return `No app ${alvo}: ${limpa} (Use as ferramentas ler_tela e agir_na_tela, só neste app.)`;
+    return `No app ${alvo}: ${limpa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela só neste app.)`;
   }
   return `No site ${alvo}: ${limpa} (Use as ferramentas ler_pagina e agir_na_pagina, só neste site.)`;
 }

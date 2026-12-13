@@ -222,6 +222,15 @@ pub fn ref_valida(r: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-'))
 }
 
+/// Tecla ou atalho para `press` (`Enter`, `Ctrl+S`, `Ctrl+Shift+N`): ASCII, sem espaços nem controles.
+pub fn tecla_valida(t: &str) -> bool {
+    !t.is_empty()
+        && t.len() <= 40
+        && !t.starts_with('-')
+        && t.split('+')
+            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+}
+
 pub struct AgentDesktop<'a> {
     exe: PathBuf,
     processo: &'a dyn Processo,
@@ -423,6 +432,77 @@ impl AgentDesktop<'_> {
         .map_err(ErroAdaptador::Falha)?;
         ler_envelope(&saida)
     }
+
+    /// Restaura uma janela minimizada pelo identificador (`--headed restore --window-id ID`).
+    pub fn restaurar_janela(&self, janela_id: &str) -> Result<Value, ErroAdaptador> {
+        if !id_valido(janela_id) {
+            return Err(ErroAdaptador::Falha(
+                "identificador de janela inválido".into(),
+            ));
+        }
+        self.rodar(vec![
+            "--headed".into(),
+            "restore".into(),
+            "--window-id".into(),
+            janela_id.to_string(),
+            "--timeout-ms".into(),
+            "5000".into(),
+        ])
+    }
+
+    /// Traz a janela alvo para frente (`--headed focus-window --window-id ID`).
+    pub fn focar_janela(&self, janela_id: &str) -> Result<Value, ErroAdaptador> {
+        if !id_valido(janela_id) {
+            return Err(ErroAdaptador::Falha(
+                "identificador de janela inválido".into(),
+            ));
+        }
+        self.rodar(vec![
+            "--headed".into(),
+            "focus-window".into(),
+            "--window-id".into(),
+            janela_id.to_string(),
+            "--timeout-ms".into(),
+            "5000".into(),
+        ])
+    }
+
+    /// Envia uma tecla ou atalho (`Enter`, `Ctrl+S`, `Ctrl+N`, `Ctrl+A`) para o aplicativo/janela.
+    pub fn pressionar(
+        &self,
+        app: &str,
+        janela: Option<&str>,
+        tecla: &str,
+        fisico: bool,
+    ) -> Result<Value, ErroAdaptador> {
+        if !tecla_valida(tecla) {
+            return Err(ErroAdaptador::Falha("tecla inválida".into()));
+        }
+        let mut args: Vec<String> = Vec::new();
+        if fisico {
+            args.push("--headed".into());
+        }
+        args.extend([
+            "press".to_string(),
+            tecla.to_string(),
+            "--app".into(),
+            app.to_string(),
+        ]);
+        if let Some(id) = janela {
+            if !id_valido(id) {
+                return Err(ErroAdaptador::Falha(
+                    "identificador de janela inválido".into(),
+                ));
+            }
+            args.extend(["--window-id".to_string(), id.to_string()]);
+        }
+        args.extend(["--timeout-ms".to_string(), PRAZO_ACAO_MS.to_string()]);
+        let saida = self
+            .processo
+            .rodar(&self.exe, &args, PRAZO_ACAO)
+            .map_err(ErroAdaptador::Falha)?;
+        ler_envelope(&saida)
+    }
 }
 
 // ── O que vem do computador ───────────────────────────────────────────────────
@@ -447,13 +527,18 @@ fn nome_exe_npm() -> &'static str {
 }
 
 /// Ordem: a cópia embutida na pasta do executável do Lumen (`app_dir`, onde o instalador a deixa);
-/// depois o PATH; por fim o executável que o pacote npm global guarda em `node_modules`.
+/// em modo dev (`target/debug`), a cópia baixada em `target/release`; depois o PATH; por fim o
+/// executável que o pacote npm global guarda em `node_modules`.
 pub fn localizar_em(
     app_dir: Option<&Path>,
     path_var: Option<&std::ffi::OsStr>,
     appdata: Option<&Path>,
 ) -> Option<PathBuf> {
     let embutido = app_dir.map(|d| d.join(nome_exe()));
+    let dev_release = app_dir
+        .filter(|d| d.file_name().and_then(|n| n.to_str()) == Some("debug"))
+        .and_then(Path::parent)
+        .map(|p| p.join("release").join(nome_exe()));
     let no_path = path_var
         .into_iter()
         .flat_map(std::env::split_paths)
@@ -467,6 +552,7 @@ pub fn localizar_em(
     });
     embutido
         .into_iter()
+        .chain(dev_release)
         .chain(no_path)
         .chain(npm)
         .find(|p| p.is_file())
@@ -951,6 +1037,91 @@ mod tests {
         assert_eq!(
             localizar_em(Some(app.0.as_path()), Some(path.0.as_os_str()), None),
             Some(path.0.join(nome_exe()))
+        );
+    }
+
+    #[test]
+    fn em_modo_dev_encontra_em_target_release() {
+        let base = Pasta::nova("dev-target", false);
+        let debug = base.0.join("debug");
+        let release = base.0.join("release");
+        std::fs::create_dir_all(&debug).unwrap();
+        std::fs::create_dir_all(&release).unwrap();
+        let esperado = release.join(nome_exe());
+        std::fs::write(&esperado, b"").unwrap();
+        assert_eq!(localizar_em(Some(&debug), None, None), Some(esperado));
+    }
+
+    #[test]
+    fn restaurar_focar_e_pressionar_validam_argumentos() {
+        let ok_acao = || ok(r#"{"ok":true,"data":{}}"#);
+        let p = Fake::novo(vec![
+            versao("1.4.1"),
+            ok_acao(),
+            ok_acao(),
+            ok_acao(),
+            ok_acao(),
+        ]);
+        let a = conectar(&exe(), &p).unwrap();
+        a.restaurar_janela("w-1").unwrap();
+        a.focar_janela("w-1").unwrap();
+        a.pressionar("Notepad", Some("w-1"), "Ctrl+S", false)
+            .unwrap();
+        a.pressionar("Notepad", None, "Enter", true).unwrap();
+        assert!(a.restaurar_janela("w-1; calc").is_err());
+        assert!(a.focar_janela("w-1; calc").is_err());
+        assert!(a
+            .pressionar("Notepad", None, "Ctrl+S; calc", false)
+            .is_err());
+        assert!(a.pressionar("Notepad", None, "", false).is_err());
+        assert!(a.pressionar("Notepad", None, "-flag", false).is_err());
+        let c = p.chamadas.borrow();
+        assert_eq!(
+            c[1],
+            vec![
+                "--headed",
+                "restore",
+                "--window-id",
+                "w-1",
+                "--timeout-ms",
+                "5000"
+            ]
+        );
+        assert_eq!(
+            c[2],
+            vec![
+                "--headed",
+                "focus-window",
+                "--window-id",
+                "w-1",
+                "--timeout-ms",
+                "5000"
+            ]
+        );
+        assert_eq!(
+            c[3],
+            vec![
+                "press",
+                "Ctrl+S",
+                "--app",
+                "Notepad",
+                "--window-id",
+                "w-1",
+                "--timeout-ms",
+                "8000"
+            ]
+        );
+        assert_eq!(
+            c[4],
+            vec![
+                "--headed",
+                "press",
+                "Enter",
+                "--app",
+                "Notepad",
+                "--timeout-ms",
+                "8000"
+            ]
         );
     }
 

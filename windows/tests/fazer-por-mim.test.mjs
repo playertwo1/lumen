@@ -68,6 +68,7 @@ test("com Todos os aplicativos o app pode ficar em branco ou fora da lista", () 
   assert.deepEqual(situacao("web", d, ""), { tipo: "sem-destino" });
   const m = montarMensagem("pc", "*", " abra o   site ");
   assert.match(m, /^Em qualquer app do PC: abra o site /);
+  assert.match(m, /apps/);
   assert.match(m, /ler_tela/);
   assert.match(m, /Firefox/);
 });
@@ -88,6 +89,7 @@ test("site fora da lista pede autorização; o endereço vira o domínio", () =>
 test("a mensagem leva destino e tarefa explícitos e a ferramenta certa", () => {
   const pc = montarMensagem("pc", "Calculadora", "  some 2 e   2 ");
   assert.match(pc, /^No app Calculadora: some 2 e 2 /);
+  assert.match(pc, /apps/);
   assert.match(pc, /ler_tela/);
   assert.match(pc, /agir_na_tela/);
   const web = montarMensagem("web", "exemplo.test", "leia o título");
