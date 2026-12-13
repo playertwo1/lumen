@@ -602,6 +602,17 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
   await flush();
   assert.equal(painel.timers(), 1);
   assert.ok(REFRESH_MS >= 15_000);
+  // Abre em Meu dia, com as seis abas na ordem pedida (Meu dia primeiro).
+  assert.equal(painel.area(), "dia");
+  assert.deepEqual(
+    page
+      .find("button")
+      .filter((b) => b.getAttribute("role") === "tab")
+      .map((b) => b.find("span")[0].textContent),
+    ["Meu dia", "Quadro", "Conversas", "E-mails", "Agentes", "GitHub"],
+  );
+  painel.select("whatsapp");
+  await flush();
   const text = page.textContent;
   assert.match(text, /Conversas/);
   assert.match(text, /Pode mandar o contrato\?/);
@@ -612,15 +623,6 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
   assert.ok(
     !sent.some(([cmd]) => /kanban_|send/.test(cmd)),
     "só comandos do painel",
-  );
-  // Abre em Conversas, com as cinco abas na ordem pedida (Meu dia primeiro).
-  assert.equal(painel.area(), "whatsapp");
-  assert.deepEqual(
-    page
-      .find("button")
-      .filter((b) => b.getAttribute("role") === "tab")
-      .map((b) => b.find("span")[0].textContent),
-    ["Meu dia", "Quadro", "Conversas", "E-mails", "Agentes", "GitHub"],
   );
 
   painel.setShown(false);
@@ -672,6 +674,7 @@ test("Aprovar manda o token do cartão e o texto, uma vez só; sem clique nada �
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(
     sent.filter(([cmd]) => cmd === "painel_approve").length,
@@ -711,6 +714,7 @@ test("WhatsApp desligado e e-mail sem triagem dizem o que falta", async (t) => {
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.match(
     page.textContent,
@@ -744,6 +748,7 @@ test("com o quadro vazio, as conversas e os e-mails não lidos que a pílula con
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   let text = page.textContent;
   assert.ok(!text.includes("Nenhuma conversa está esperando"), text);
@@ -1138,7 +1143,7 @@ test("uma pergunta do agente e a fila só têm 'Ver o cartão': o painel nunca d
   painel.setShown(false);
 });
 
-test("fechar e reabrir a ilha grande volta para Conversas, a aba padrão, mesmo depois de usar outra aba", async (t) => {
+test("fechar e reabrir a ilha grande volta para Meu dia, a aba padrão, mesmo depois de usar outra aba", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
@@ -1150,11 +1155,11 @@ test("fechar e reabrir a ilha grande volta para Conversas, a aba padrão, mesmo 
   painel.setShown(false);
   painel.setShown(true);
   await flush();
-  assert.equal(painel.area(), "whatsapp");
+  assert.equal(painel.area(), "dia");
   painel.select("email");
   painel.setShown(false);
   painel.setShown(true);
-  assert.equal(painel.area(), "whatsapp");
+  assert.equal(painel.area(), "dia");
   painel.setShown(false);
 });
 
@@ -1179,22 +1184,22 @@ test("o teclado: o foco começa na aba atual, as setas trocam de aba e as pílul
   painel.setShown(true);
   await flush();
   painel.focus();
-  assert.equal(document.activeElement.textContent, "Conversas");
+  assert.equal(document.activeElement.textContent, "Meu dia");
   const tabs = page
     .find("button")
     .filter((b) => b.getAttribute("role") === "tab");
   // Seis abas: Meu dia (0), Quadro (1), Conversas (2), E-mails (3)…
-  tabs[2].listeners.get("keydown")[0]({
+  tabs[0].listeners.get("keydown")[0]({
     key: "ArrowRight",
     preventDefault() {},
   });
-  assert.equal(painel.area(), "email");
-  assert.equal(document.activeElement.textContent, "E-mails");
+  assert.equal(painel.area(), "quadro");
+  assert.equal(document.activeElement.textContent, "Quadro");
   page
     .find("button")
-    .filter((b) => b.getAttribute("role") === "tab")[3]
+    .filter((b) => b.getAttribute("role") === "tab")[1]
     .listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
-  assert.equal(painel.area(), "whatsapp");
+  assert.equal(painel.area(), "dia");
   // As pílulas do canto (as mesmas da ilha) são botões nativos, alcançáveis por Tab e acionáveis por teclado/clique.
   const pills = page.find(".pill");
   assert.equal(pills.length, 2);
@@ -1461,6 +1466,7 @@ test("com tudo lido, o painel lista as conversas do cartão pequeno; um cartão 
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const titles = page.find(".pn-row-title").map((n) => n.textContent);
   assert.equal(
@@ -1491,6 +1497,7 @@ test("sem ligação e com o quadro vazio a lista aparece com o aviso, e o Enviar
     });
     const { painel, page } = mount();
     painel.setShown(true);
+    painel.select("whatsapp");
     await flush();
     assert.match(page.textContent, /Carla Sintetica/);
     assert.match(
@@ -1519,6 +1526,7 @@ test("o detalhe de uma conversa da ligação tem campo e Enviar; Enter não envi
   const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const field = page.find("textarea")[0];
   assert.ok(field, "campo de resposta");
@@ -1566,6 +1574,7 @@ test("a conversa aberta mostra a mensagem nova que chegou e o painel não redese
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   painel.sync();
   assert.ok(!page.textContent.includes("Pode ser 19h?"));
@@ -2057,7 +2066,7 @@ test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lid
   painel.setShown(false);
 });
 
-test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fechar leva para Conversas", async (t) => {
+test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fechar leva para Meu dia", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
@@ -2086,7 +2095,7 @@ test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fec
   painel.setShown(false);
   painel.setShown(true);
   await flush();
-  assert.equal(painel.area(), "whatsapp");
+  assert.equal(painel.area(), "dia");
   painel.setShown(false);
 });
 
@@ -2296,6 +2305,7 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const text = page.textContent;
   assert.match(text, /Revisão sintética/);
@@ -2373,6 +2383,7 @@ test("Conversas: Esperando você e Recentes, o Rascunho pronto e o cabeçalho co
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const text = page.textContent;
   const waiting = text.indexOf("Esperando você");
@@ -2449,6 +2460,7 @@ test("Conversas: contador da aba bate com Esperando você e separa afazer/espera
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const waTab = page
     .find("button")
@@ -2508,6 +2520,7 @@ test("Conversas: sem cartões em precisa, oculta Esperando você e mostra só Em
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const sections = page.find(".pn-group").map((s) => s.textContent);
   assert.deepEqual(
@@ -2705,6 +2718,7 @@ test("sem WhatsApp e sem conversa, o lado direito diz o estado da ligação e le
   fakeRust({ board: { available: false, brain: "ok", cards: [] } });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.match(
     page.textContent,
@@ -2986,8 +3000,14 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
   const concluir = page
     .find("button")
-    .filter((b) => b.getAttribute("aria-label") === "Concluir");
+    .filter((b) =>
+      (b.getAttribute("aria-label") ?? "").startsWith("Concluir:"),
+    );
   assert.equal(concluir.length, 2);
+  assert.deepEqual(
+    concluir.map((b) => b.getAttribute("aria-label")),
+    ["Concluir: Pagar a conta", "Concluir: Ligar para a loja"],
+  );
   concluir[1].fire("click");
   await flush();
   assert.deepEqual(
@@ -3465,12 +3485,44 @@ test("Copiar link põe o link do PR na área de transferência e avisa; Avisar q
   painel.setShown(false);
 });
 
-test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao Lumen do topo abre o chat; o círculo de concluir e o Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
+test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cartão separado; sem compromisso duplicado no topo; botão compacto Abrir em Pendências; círculo de concluir e Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
+  const { loaded, sources } = IlhaInfo;
+  t.after(() => {
+    IlhaInfo.loaded = loaded;
+    IlhaInfo.sources = sources;
+  });
+  const now = Date.now();
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
+  IlhaInfo.events = [
+    {
+      id: "ev-topo",
+      source: "google",
+      title: "Revisão da oficina",
+      startMs: now + 25 * 60e3,
+      endMs: now + 55 * 60e3,
+      allDay: false,
+      tz: null,
+      link: "https://meet.sintetico.test/oficina",
+    },
+  ];
   const sent = fakeRust({
-    board: { available: true, brain: "ok", cards: [] },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "pr-abrir",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar a proposta",
+          summary: "Prometeu mandar a proposta até sexta.",
+        }),
+      ],
+    },
     on: {
       tasks_state: () =>
         snapshot([
@@ -3480,6 +3532,9 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
             due_date: todayIsoLocal(),
           }),
         ]),
+      tasks_propose_from_text: (a) => proposta({ title: a.text }),
+      tasks_confirm_proposal: (a) =>
+        tarefa({ id: "t-nova", text: a.input.text }),
     },
   });
   const { painel, page, calls } = mount();
@@ -3487,20 +3542,36 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
   await flush();
   painel.select("dia");
   await flush();
+  // Na aba Meu dia, o próximo compromisso não se repete no cabeçalho .pn-today.
+  assert.equal(
+    page.find(".pn-today-event").length,
+    0,
+    "na aba Meu dia o cabeçalho omite o próximo compromisso",
+  );
   const colunas = page.find(".pn-dia")[0].find(".pn-col");
-  const nova = colunas[1].find(".pn-dia-nova")[0];
-  assert.ok(nova, "a Nova tarefa é a primeira coisa da coluna da direita");
+  assert.equal(
+    colunas[1].find(".pn-dia-nova").length,
+    0,
+    "o cartão separado Nova tarefa foi removido",
+  );
+  const tarefas = colunas[1].find(".pn-dia-tarefas")[0];
+  assert.ok(tarefas, "o cartão Tarefas ocupa a coluna da direita");
   assert.ok(
-    colunas[1].find(".pn-pane")[0] === nova,
-    "nenhum painel vem antes dela",
+    colunas[1].find(".pn-pane")[0] === tarefas,
+    "nenhum painel vem antes de Tarefas",
   );
   assert.equal(
-    nova.find(".pn-dia-acts-row").length,
+    tarefas.find(".pn-dia-new").length,
+    1,
+    "o campo inline de nova tarefa fica dentro do cartão Tarefas",
+  );
+  assert.equal(
+    tarefas.find(".pn-dia-acts-row").length,
     0,
-    "sem faixa de atalhos dentro da Nova tarefa",
+    "sem faixa de atalhos dentro do cartão Tarefas",
   );
   assert.ok(
-    !nova
+    !tarefas
       .find("button")
       .some((b) =>
         ["Pergunte ao Lumen", "Resumo e vigias", "Rotinas"].includes(
@@ -3513,18 +3584,52 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
     0,
     "o cartão separado do Lumen deixou de existir",
   );
+  // Pendências no quadro usa rótulo compacto Abrir com aria-label completo.
+  const pendencias = colunas[0].find(".pn-dia-pendencias")[0];
+  assert.ok(pendencias, "Pendências no quadro usa classe dedicada");
+  const abrirBtn = pendencias.find("button")[0];
+  assert.equal(abrirBtn.textContent, "Abrir");
+  assert.match(
+    abrirBtn.getAttribute("aria-label") ?? "",
+    /Abrir no quadro: Enviar a proposta/,
+  );
   assert.equal(
     page.find(".pn-check").length,
     1,
     "um círculo de concluir por tarefa",
   );
-  assert.ok(
-    page.find(".pn-check")[0].getAttribute("aria-label") === "Concluir",
+  assert.equal(
+    page.find(".pn-check")[0].getAttribute("aria-label"),
+    "Concluir: Ligar para a loja",
   );
   assert.equal(page.find(".pn-dia-snooze").length, 1);
   assert.ok(
-    colunas[1].find(".pn-dia-lista").length === 1,
+    tarefas.find(".pn-dia-lista").length === 1,
     "a lista de tarefas rola dentro do seu próprio bloco",
+  );
+  // Digitar no campo inline e pressionar Enter mostra a proposta dentro do cartão Tarefas.
+  const field = tarefas.find(".pn-dia-input")[0];
+  field.value = "Comprar café";
+  field.fire("input");
+  field.fire("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-tarefas")[0].find(".pn-dia-prop").length,
+    1,
+    "propostaBloco aparece dentro do cartão Tarefas",
+  );
+  const criarBtns = page
+    .find(".pn-dia-tarefas")[0]
+    .find("button")
+    .filter((b) => b.textContent === "Criar");
+  assert.equal(criarBtns.length, 2);
+  criarBtns[1].fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_confirm_proposal" && a.input.text === "Comprar café",
+    ),
   );
   // A tarefa tem Concluir pelo círculo (aria-label) e o Adiar 1 h continua achável pelo texto.
   button(page, "Adiar 1 h").fire("click");
@@ -3556,6 +3661,12 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
   };
   painel.select("email");
   await flush();
+  // Nas demais abas, o próximo compromisso continua aparecendo no cabeçalho .pn-today.
+  assert.equal(
+    page.find(".pn-today-event").length,
+    1,
+    "nas outras abas o cabeçalho mantém o próximo compromisso",
+  );
   button(page, "Limpar a caixa").fire("click");
   await flush();
   assert.ok(
@@ -3619,10 +3730,10 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
     .fire("click");
   assert.deepEqual(cols(), ["precisa", "afazer", "esperando", "feito"]);
   assert.match(page.textContent, /Bia Sintetica/);
-  // Tarefa não tem aba no painel: o cartão só mostra (não é botão).
+  // Conversas e tarefas abrem sua aba no painel (são botões).
   const abrem = () =>
     page.find(".pn-q-open").filter((b) => b.getAttribute("type") === "button");
-  assert.equal(abrem().length, 2, "conversas abrem; a tarefa não");
+  assert.equal(abrem().length, 3, "conversas e tarefa abrem no painel");
   // Mover para…: o mesmo token de uso único, pelo comando da ilha.
   const select = page.find(".pn-q-col")[0].find("select")[0];
   select.value = "esperando";
@@ -3682,5 +3793,97 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
   assert.equal(calls.close, 0, "e o painel continua aberto");
   press();
   assert.equal(calls.close, 1, "o segundo Esc fecha o painel");
+  painel.setShown(false);
+});
+
+test("Meu dia: Abrir no quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, preservando Conectar agenda", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const { IlhaInfo } = await import("../src/core/ilha-info.ts");
+  const beforeLoaded = IlhaInfo.loaded;
+  const beforeSources = IlhaInfo.sources;
+  const beforeEvents = IlhaInfo.events;
+  t.after(() => {
+    IlhaInfo.loaded = beforeLoaded;
+    IlhaInfo.sources = beforeSources;
+    IlhaInfo.events = beforeEvents;
+  });
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [];
+  IlhaInfo.events = [];
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "p1",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar proposta sintética",
+          summary: "Prometeu enviar até sexta.",
+        }),
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.equal(painel.area(), "dia");
+  button(page, "Conectar agenda").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(([c, a]) => c === "open_settings_window" && a?.page === "agenda"),
+    "Conectar agenda continua abrindo Ajustes na página agenda",
+  );
+  const openBtn = button(page, "Abrir");
+  assert.equal(
+    openBtn.getAttribute("aria-label"),
+    "Abrir no quadro: Enviar proposta sintética",
+  );
+  openBtn.fire("click");
+  await flush();
+  assert.equal(painel.area(), "quadro");
+  assert.ok(
+    !sent.some(
+      ([c, a]) => c === "open_settings_window" && a?.page === "kanban",
+    ),
+    "Abrir no quadro não dispara open_settings_window para kanban",
+  );
+  painel.setShown(false);
+});
+
+test("montagem preguiçosa: buildPainel com State já em expanded/painel renderiza Meu dia sem novo State.notify()", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "p1",
+          kind: "promessa",
+          column: "afazer",
+          title: "Pendência na primeira abertura",
+        }),
+      ],
+    },
+  });
+  State.mode = "expanded";
+  State.view = "painel";
+  const { painel, page } = mount();
+  await flush();
+  assert.equal(painel.area(), "dia");
+  assert.equal(painel.timers(), 1);
+  assert.ok(
+    page.find(".pn-tabs")[0].children.length > 0,
+    ".pn-tabs preenchido na montagem preguiçosa",
+  );
+  assert.ok(
+    page.querySelector("#pn-body").children.length > 0,
+    "#pn-body preenchido na montagem preguiçosa",
+  );
+  assert.match(page.textContent, /Pendência na primeira abertura/);
   painel.setShown(false);
 });
