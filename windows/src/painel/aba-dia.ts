@@ -1,7 +1,7 @@
 // A aba Meu dia do painel grande: duas colunas. À esquerda, a agenda de hoje (o compromisso em andamento
-// ou o próximo fica destacado, com Entrar quando tem link) e as pendências do quadro; à direita, a Nova
-// tarefa (e a proposta), e depois a lista de tarefas, que
-// é a parte que rola. A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
+// ou o próximo fica destacado, com Entrar quando tem link) e as pendências do quadro; à direita, o cartão
+// Tarefas com o campo inline de nova tarefa (e a proposta) no topo e a lista de tarefas que rola embaixo.
+// A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
@@ -68,25 +68,33 @@ function empty(text: string): HTMLElement {
   return h("div", { class: "pn-empty", text });
 }
 
+function itemActionLabel(action: string, title: string): string {
+  const trimmed = title.trim();
+  return trimmed ? `${action}: ${trimmed}` : action;
+}
+
 function button(
   label: string,
   run: () => void,
   kind: "primary" | "plain" = "plain",
+  ariaLabel?: string,
 ): HTMLButtonElement {
   return h(
     "button",
-    { type: "button", class: `pn-btn ${kind}`, onclick: run },
+    {
+      type: "button",
+      class: `pn-btn ${kind}`,
+      "aria-label": ariaLabel,
+      onclick: run,
+    },
     h("span", { text: label }),
   ) as HTMLButtonElement;
 }
 
 function group(title: string, action?: HTMLElement | null): HTMLElement {
-  return h(
-    "div",
-    { class: action ? "pn-group pn-dia-group-head" : "pn-group" },
-    h("span", { text: title }),
-    action ?? null,
-  );
+  const heading = h("h3", { class: "pn-group", text: title });
+  if (!action) return heading;
+  return h("div", { class: "pn-dia-group-head" }, heading, action);
 }
 
 function pane(
@@ -101,7 +109,7 @@ function pane(
       "div",
       { class: "pn-pane-head" },
       svg(icon, 22, { stroke: 1.7 }),
-      h("span", { text: title }),
+      h("h2", { class: "pn-pane-title", text: title }),
     ),
   );
   for (const c of children) if (c) el.append(c);
@@ -111,6 +119,7 @@ function pane(
 /** Um compromisso: a hora, o título e, no destaque, a contagem; "Entrar" quando tem link de reunião. */
 function eventRow(e: IslandEvent, on: boolean, now: number): HTMLElement {
   const link = e.link;
+  const joinLabel = t("Join");
   return h(
     "div",
     { class: on ? "pn-dia-row on" : "pn-dia-row" },
@@ -123,7 +132,14 @@ function eventRow(e: IslandEvent, on: boolean, now: number): HTMLElement {
         ? h("div", { class: "pn-row-sub", text: destaqueLabel(e, now) })
         : null,
     ),
-    link ? button(t("Join"), () => void IlhaBridge.join(link)) : null,
+    link
+      ? button(
+          joinLabel,
+          () => void IlhaBridge.join(link),
+          "plain",
+          itemActionLabel(joinLabel, e.title),
+        )
+      : null,
   );
 }
 
@@ -168,15 +184,18 @@ function agendaPane(o: DiaTabOptions): HTMLElement {
   );
 }
 
-/** As pendências do quadro: cada uma com o botão que leva ao quadro. */
+/** As pendências do quadro: cada uma com o botão compacto Abrir que leva ao quadro. */
 function pendenciasPane(o: DiaTabOptions): HTMLElement {
-  if (o.pendencias.length === 0)
-    return pane(
+  if (o.pendencias.length === 0) {
+    const out = pane(
       t("Pending on the board"),
       ICONS.clipboardList,
       empty(t("Nothing pending on the board.")),
     );
-  return pane(
+    out.classList.add("pn-dia-pendencias");
+    return out;
+  }
+  const out = pane(
     t("Pending on the board"),
     ICONS.clipboardList,
     scrollableRegion(
@@ -185,6 +204,14 @@ function pendenciasPane(o: DiaTabOptions): HTMLElement {
         { class: "pn-rows" },
         ...o.pendencias.map((c) => {
           const l = linhaDaPendencia(c);
+          const openLabel = t("Open on the board");
+          const openBtn = button(
+            t("Open"),
+            () => o.openBoard(c),
+            "plain",
+            itemActionLabel(openLabel, l.title),
+          );
+          openBtn.title = openLabel;
           return h(
             "div",
             { class: "pn-dia-row" },
@@ -194,21 +221,23 @@ function pendenciasPane(o: DiaTabOptions): HTMLElement {
               h("div", { class: "pn-row-title", text: l.title }),
               h("div", { class: "pn-row-sub", text: l.sub }),
             ),
-            button(t("Open on the board"), () => o.openBoard(c)),
+            openBtn,
           );
         }),
       ),
       t("Pending on the board"),
     ),
   );
+  out.classList.add("pn-dia-pendencias");
+  return out;
 }
 
 /**
- * O círculo de concluir: 20 px, borda fina, sem texto (o nome está no aria-label e no title). O ✓ verde só
- * aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
+ * O círculo de concluir: alvo DOM de 24 px com círculo visual de 20 px, sem texto (o nome está no aria-label e no title).
+ * O ✓ verde só aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
  */
 function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
-  const label = t("Mark done");
+  const label = itemActionLabel(t("Mark done"), item.text);
   return h(
     "button",
     {
@@ -225,6 +254,7 @@ function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
 /** Uma tarefa: o círculo de concluir, o título clicável (abre em Tarefas) e as ações discretas. */
 function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   const l = linhaDaTarefa(item, o.now);
+  const snoozeText = t("Postpone 1 h");
   return h(
     "div",
     { class: "pn-dia-row" },
@@ -251,9 +281,10 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
         {
           type: "button",
           class: "pn-btn plain pn-dia-snooze",
+          "aria-label": itemActionLabel(snoozeText, l.title),
           onclick: () => o.snooze(item),
         },
-        h("span", { text: t("Postpone 1 h") }),
+        h("span", { text: snoozeText }),
       ),
       h(
         "button",
@@ -268,7 +299,7 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   );
 }
 
-/** As tarefas: Atrasadas e Hoje (o resto fica de fora). A lista rola; o "Ver todas" fica no cabeçalho. */
+/** As tarefas: campo inline de nova tarefa (e a proposta), depois Atrasadas e Hoje. A lista rola; "Ver todas" fica no cabeçalho. */
 function tarefasPane(o: DiaTabOptions): HTMLElement {
   const out = pane(t("Tasks"), ICONS.taskCheck);
   out.classList.add("pn-dia-tarefas");
@@ -302,7 +333,18 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
   const ver = button(t("See all"), () => openPage("tasks"));
   ver.classList.add("pn-pane-head-act");
   out.querySelector(".pn-pane-head")?.append(ver);
-  out.append(lista);
+  out.append(
+    novaTarefaBar(o),
+    ...propostaBloco({
+      now: o.now,
+      pensando: o.pensando,
+      erro: o.erro,
+      proposta: o.proposta,
+      create: o.create,
+      discard: o.discard,
+    }),
+    lista,
+  );
   return out;
 }
 
@@ -363,9 +405,9 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
 }
 
 /**
- * "Nova tarefa": o campo de uma linha e o Criar, que só propõe (proposeFromText), e depois a proposta.
+ * Barra inline de nova tarefa dentro do cartão Tarefas: campo de uma linha e botão Criar, que só propõe (proposeFromText).
  */
-function novaTarefaPane(o: DiaTabOptions): HTMLElement {
+function novaTarefaBar(o: DiaTabOptions): HTMLElement {
   const field = h("input", {
     type: "text",
     class: "pn-dia-input",
@@ -387,29 +429,15 @@ function novaTarefaPane(o: DiaTabOptions): HTMLElement {
       if (!propose.disabled) o.propose();
     }
   });
-  const out = pane(
-    t("New task"),
-    ICONS.plus,
-    h("div", { class: "pn-dia-new" }, field, propose),
-    ...propostaBloco({
-      now: o.now,
-      pensando: o.pensando,
-      erro: o.erro,
-      proposta: o.proposta,
-      create: o.create,
-      discard: o.discard,
-    }),
-  );
-  out.classList.add("pn-dia-nova");
-  return out;
+  return h("div", { class: "pn-dia-new" }, field, propose);
 }
 
-/** O detalhe da aba Meu dia: a coluna da esquerda (agenda e pendências) e a da direita (Nova tarefa e tarefas). */
+/** O detalhe da aba Meu dia: a coluna da esquerda (agenda e pendências) e a da direita (tarefas com campo inline). */
 export function diaTab(o: DiaTabOptions): HTMLElement {
   return h(
     "div",
     { class: "pn-split pn-dia" },
     h("div", { class: "pn-col" }, agendaPane(o), pendenciasPane(o)),
-    h("div", { class: "pn-col" }, novaTarefaPane(o), tarefasPane(o)),
+    h("div", { class: "pn-col" }, tarefasPane(o)),
   );
 }
