@@ -476,7 +476,7 @@ fn open_in_vscode(path: Option<String>) -> bool {
 /// folder in VS Code, as before. A session in herdr also gets its pane selected,
 /// and never falls back to VS Code.
 #[tauri::command]
-async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+pub(crate) async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
     let in_herdr = session_id.as_deref().is_some_and(herdr::focus);
     let Some(owners) = session_id.as_deref().and_then(session_window::lookup) else {
         return in_herdr || open_in_vscode(path);
@@ -1715,6 +1715,7 @@ pub fn run() {
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
+            delegar_quadro::kanban_open_session,
             painel::painel_expandir,
             painel::painel_tamanho,
             painel::painel_recolher,

@@ -29,7 +29,7 @@ use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::Emitter;
+use tauri::{Emitter, WebviewWindow};
 
 use crate::delegar::{mesma_pasta, sem_barra_final};
 use crate::whatsapp::kanban::{Card, CardKind, CardStatus, Column, MoveError};
@@ -244,6 +244,17 @@ impl Quadro {
         item.fim = (para == Column::Done).then_some(agora);
         Ok(())
     }
+
+    /// Devolve `(sessao, pasta)` para retomar um cartão de sessão, quando há vínculo ou pasta.
+    pub fn destino_sessao(&self, id: &str) -> Option<(Option<String>, Option<String>)> {
+        let item = self.itens.iter().find(|s| s.id == id)?;
+        let sessao = item.sessao.clone().filter(|s| !s.trim().is_empty());
+        let pasta = (!item.pasta.trim().is_empty()).then(|| item.pasta.clone());
+        if sessao.is_none() && pasta.is_none() {
+            return None;
+        }
+        Some((sessao, pasta))
+    }
 }
 
 // ── Estado do app ─────────────────────────────────────────────────────────────
@@ -387,6 +398,27 @@ pub fn mover(
         }
         r
     })
+}
+
+pub fn destino(id: &str) -> Option<(Option<String>, Option<String>)> {
+    com_estado(|q| q.destino_sessao(id))
+}
+
+/// Retoma a janela do terminal ou abre a pasta vinculada a um cartão de sessão delegada.
+#[tauri::command]
+pub async fn kanban_open_session(window: WebviewWindow, id: String) -> Result<(), String> {
+    crate::whatsapp::pessoal::only_hub(&window)?;
+    if id.len() > 64 || !is_sessao_id(&id) {
+        return Err("Sessão não encontrada no quadro.".into());
+    }
+    let Some((sessao, pasta)) = destino(&id) else {
+        return Err("Não há terminal ou pasta vinculada para esta sessão.".into());
+    };
+    if crate::open_session(sessao, pasta).await {
+        Ok(())
+    } else {
+        Err("Não foi possível abrir o terminal ou a pasta desta sessão.".into())
+    }
 }
 
 #[cfg(test)]
@@ -744,5 +776,19 @@ mod tests {
         assert_eq!(carregar(&path).itens, q.itens);
         assert!(carregar(&dir.join("sumiu.json")).itens.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn destino_sessao_devolve_vinculo_e_pasta_ou_none_quando_falta() {
+        let (mut q, id) = com_cartao("claude");
+        assert_eq!(q.destino_sessao(&id), Some((None, Some(PASTA.into()))));
+        assert!(q.observar("SessionStart", "s1", "claude", PASTA, "", T0 + 1));
+        assert_eq!(
+            q.destino_sessao(&id),
+            Some((Some("s1".into()), Some(PASTA.into())))
+        );
+        assert_eq!(q.destino_sessao("sessao-desconhecida"), None);
+        let id_vazio = q.abrir("codex", "vazio", "", T0 + 2);
+        assert_eq!(q.destino_sessao(&id_vazio), None);
     }
 }
