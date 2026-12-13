@@ -182,7 +182,7 @@ test("com o silêncio ligado a barra mostra até quando, e o Desligar envia até
   painel.setShown(true);
   painel.select("whatsapp");
   await flush();
-  assert.match(page.textContent, /Silenciado até \d{2}:\d{2}/);
+  assert.match(page.textContent, /Silenciado até (?:amanhã, )?\d{2}:\d{2}/);
   assert.equal(
     button(page, "Não perturbe"),
     undefined,
