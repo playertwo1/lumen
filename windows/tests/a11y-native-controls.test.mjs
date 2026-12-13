@@ -1,5 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
 import { sent } from "./tauri.mjs";
 
@@ -25,6 +28,7 @@ const { Music } = await import("../src/core/music.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { DIFF_STEP_MARKER } = await import("../src/core/diff.ts");
 const { setLanguage, tl } = await import("../src/i18n/i18n.ts");
+const { cotasPane } = await import("../src/painel/aba-agentes-hoje.ts");
 
 function hasNestedInteractive(el) {
   const interactive = new Set(["BUTTON", "A", "INPUT", "SELECT", "TEXTAREA"]);
@@ -399,4 +403,126 @@ test("scrollableRegion sets tabindex, role, and live aria-label across views and
   const settingsDiff = renderDiff("+line1\n-line2");
   assert.equal(settingsDiff.getAttribute("tabindex"), "0");
   assert.equal(settingsDiff.getAttribute("role"), "region");
+});
+
+test("cotasPane wraps .pn-cotas with scrollableRegion() and live localized aria-label", (t) => {
+  t.after(() => setLanguage("en"));
+  setLanguage("en");
+  const pane = cotasPane([
+    {
+      name: "Claude",
+      five: { label: "5h", pct: 42, color: "#E07A5F", reset: "2h" },
+      week: { label: "7d", pct: 18, color: "#E07A5F", reset: "4d" },
+    },
+  ]);
+  assert.ok(pane);
+  assert.equal(pane.classList.contains("pn-cotas"), true);
+  assert.equal(pane.getAttribute("tabindex"), "0");
+  assert.equal(pane.getAttribute("role"), "region");
+  const enLabel = pane.getAttribute("aria-label");
+  assert.equal(enLabel, "Plan limits");
+
+  setLanguage("pt-BR");
+  const ptLabel = pane.getAttribute("aria-label");
+  assert.ok(ptLabel && ptLabel.length > 0);
+  assert.notEqual(ptLabel, enLabel);
+});
+
+test("every read-only overflow: auto/scroll container in entry stylesheets uses scrollableRegion()", () => {
+  const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
+
+  function walkTs(dir) {
+    const files = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) files.push(...walkTs(full));
+      else if (entry.name.endsWith(".ts")) files.push(full);
+    }
+    return files;
+  }
+
+  // Collect every class name passed to the element wrapped by scrollableRegion(...).
+  const scrollableRegionClasses = new Set();
+  for (const file of walkTs(srcDir)) {
+    const text = readFileSync(file, "utf8");
+    for (const match of text.matchAll(/\bscrollableRegion\s*\(/g)) {
+      let i = match.index + match[0].length;
+      let depth = 1;
+      const start = i;
+      while (i < text.length && depth > 0) {
+        if (text[i] === "(") depth++;
+        else if (text[i] === ")") depth--;
+        i++;
+      }
+      const callBody = text.slice(start, i);
+      const classMatch = callBody.match(/\bclass\s*:\s*["'`]([^"'`]+)["'`]/);
+      if (!classMatch) continue;
+      for (const token of classMatch[1].trim().split(/\s+/)) {
+        if (token) scrollableRegionClasses.add(token);
+      }
+    }
+  }
+
+  // Containers whose children are inherently focusable controls (buttons,
+  // checkboxes, listboxes, tablists) or layout columns wrapping already-focusable
+  // panes do not need a redundant tabindex="0" region wrapper.
+  const interactiveOrLayoutContainers = new Set([
+    "picker-list",
+    "gh-list",
+    "mail-filters",
+    "mail-rows",
+    "chat-attach-menu",
+    "ag-grid",
+    "pn-dia-left",
+    "pn-dia-right",
+    "hub-groups",
+    "hub-search-results",
+    "notes-items",
+    "kb-clean-rows",
+    "hub-palette-tabs",
+    "hub-palette-results",
+  ]);
+
+  const entryStylesheets = [
+    "style.css",
+    "painel/painel.css",
+    "hub/hub.css",
+    "settings/settings.css",
+    "pill/pill.css",
+  ];
+
+  const missing = [];
+  for (const relPath of entryStylesheets) {
+    const css = readFileSync(resolve(srcDir, relPath), "utf8").replace(
+      /\/\*[\s\S]*?\*\//g,
+      "",
+    );
+    for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const selectorList = match[1];
+      const body = match[2];
+      if (!/\boverflow(?:-[xy])?\s*:\s*[^;]*\b(?:auto|scroll)\b/i.test(body)) {
+        continue;
+      }
+      for (const rawSelector of selectorList.split(",")) {
+        const selector = rawSelector.trim().replace(/\s+/g, " ");
+        const classes = [
+          ...selector.matchAll(/\.([a-zA-Z_-][a-zA-Z0-9_-]*)/g),
+        ].map((m) => m[1]);
+        if (classes.length === 0) continue;
+        const targetClass = classes[classes.length - 1];
+        if (interactiveOrLayoutContainers.has(targetClass)) continue;
+        if (!scrollableRegionClasses.has(targetClass)) {
+          missing.push(`${relPath}: "${selector}" (.${targetClass})`);
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(
+    missing,
+    [],
+    `Read-only scrollable containers missing scrollableRegion():\n  - ${missing.join("\n  - ")}`,
+  );
+  assert.ok(scrollableRegionClasses.has("pn-cotas"));
+  assert.ok(scrollableRegionClasses.has("cb-preview-body"));
 });
