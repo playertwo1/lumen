@@ -31,14 +31,7 @@
   "linter": {
     "enabled": true,
     "rules": {
-      "preset": "recommended",
-      "suspicious": {
-        "noAssignInExpressions": "warn",
-        "noControlCharactersInRegex": "warn",
-        "noGlobalAssign": "warn",
-        "noImplicitAnyLet": "warn",
-        "useIterableCallbackReturn": "warn"
-      }
+      "preset": "recommended"
     }
   }
 }

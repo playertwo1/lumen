@@ -306,6 +306,7 @@ test("a lista traz todas as conversas do gateway, antigas também, com prévia, 
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const titles = page.find(".pn-row-title").map((n) => n.textContent);
   assert.deepEqual(
@@ -331,6 +332,7 @@ test("a busca do topo filtra a lista por nome e mostra a frase quando nada combi
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const search = page.find(".pn-search")[0];
   assert.ok(search, "campo de busca");
@@ -367,6 +369,7 @@ test("a conversa aberta é lida do gateway, mostra o separador de data, a hora n
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.ok(
     sent.some(
@@ -413,6 +416,7 @@ test("em grupo a bolha de quem não sou eu leva o nome do autor", async (t) => {
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(page.find(".pn-author")[0]?.textContent, "Davi");
 });
@@ -442,6 +446,7 @@ test("foto e áudio ao vivo viram <img> e <audio> dentro da bolha, pelo comando 
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   await flush();
   assert.deepEqual(
@@ -485,6 +490,7 @@ test("com uma conversa ao vivo escolhida ela é relida a cada 5 s; escondido o p
   const { painel, page } = mount();
   assert.equal(painel.timers(), 0);
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(painel.timers(), 2, "o de 20 s e o da conversa ao vivo");
   const first = reads;
@@ -529,6 +535,7 @@ test("Gerar resposta põe o texto no campo, mostra Gerando… e nunca envia", as
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const generate = button(page, "Gerar resposta");
   assert.ok(generate, "botão ao lado do Enviar");
@@ -568,6 +575,7 @@ test("Gerar resposta que falha mostra o motivo em palavras e não mexe no campo"
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const field = page.find("textarea")[0];
   field.value = "rascunho do dono";
@@ -597,6 +605,7 @@ test("sem a lista do gateway a aba continua com as conversas do cartão pequeno 
   ]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.deepEqual(
     page.find(".pn-row-title").map((n) => n.textContent),

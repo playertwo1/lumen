@@ -37,7 +37,7 @@ import {
 } from "../../core/vigia";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button, select, toggle } from "../ui";
+import { button, emptyState, select, toggle } from "../ui";
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -290,9 +290,26 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       }),
     );
     if (v.vigias.length === 0) {
-      listBox.append(
-        h("div", { class: "hub-note", text: t("No watchers yet.") }),
+      const emptyCard = emptyState(
+        t("No watchers yet."),
+        "Crie um vigia para acompanhar conversas, e-mails, CI ou tarefas sem usar nenhum modelo de IA.",
+        [
+          button(
+            t("Add a watcher"),
+            () => {
+              addBox.scrollIntoView?.({ behavior: "smooth", block: "center" });
+              const firstControl = addBox.querySelector?.(
+                "select, input",
+              ) as HTMLElement | null;
+              firstControl?.focus?.();
+            },
+            "primary",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      listBox.append(emptyCard);
       return;
     }
     const rows = h("div", { class: "vg-watchers" });

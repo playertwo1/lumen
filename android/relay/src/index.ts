@@ -64,10 +64,11 @@ export default {
       return env.ROOM.get(env.ROOM.idFromName(mailbox.room)).fetch(request);
     }
 
+    if (!roomTarget) return empty(404);
     if (!parseJoinProof(request.headers.get("Sec-WebSocket-Protocol")))
       return empty(400);
     if (request.headers.get("Upgrade")?.toLowerCase() !== "websocket")
       return empty(426);
-    return env.ROOM.get(env.ROOM.idFromName(roomTarget!.room)).fetch(request);
+    return env.ROOM.get(env.ROOM.idFromName(roomTarget.room)).fetch(request);
   },
 };
