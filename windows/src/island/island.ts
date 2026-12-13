@@ -1182,16 +1182,20 @@ export class Island {
     } catch {
       return;
     }
-    // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso);
-    // passado o teto do dia ou calada, o aviso de sempre.
+    // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).
+    // Se "compromisso" foi calado com "Menos disso", fica em silêncio e a ilha escondida continua dormindo.
+    // Passado o teto do dia ou com a ilha ocupada, cai no aviso curto de sempre.
     this.silentReveal = true;
-    let abriu = false;
+    let outcome: "shown" | "muted" | "fallback" = "fallback";
     try {
-      abriu = await Falas.cutucar(this, cutucadaCompromisso(event, Date.now()));
+      outcome = await Falas.cutucarResultado(
+        this,
+        cutucadaCompromisso(event, Date.now()),
+      );
     } finally {
       this.silentReveal = false;
     }
-    if (abriu) return;
+    if (outcome === "shown" || outcome === "muted") return;
     if (State.paused || State.pendingApproval) return;
     const minutes = Math.max(
       1,
@@ -1738,6 +1742,10 @@ export class Island {
       }
       case "task":
         void this.openPainelAt("dia");
+        break;
+      case "hubPage":
+        void Bridge.openSettingsWindow(action.page);
+        this.collapse();
         break;
       case "view":
         this.fsm.forceHome();
