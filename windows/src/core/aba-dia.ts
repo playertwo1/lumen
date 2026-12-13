@@ -12,7 +12,19 @@ import {
 } from "./ilha-info";
 import type { KanbanBoard, KanbanCard } from "./kanban";
 import { columnTitle, summaryLine } from "./kanban";
-import { OPEN_COLUMNS } from "./painel";
+import { messageId, type MailMessage } from "./mail";
+import {
+  LIVE_PREFIX,
+  OPEN_COLUMNS,
+  senderName,
+  sessionStatus,
+  stateLabel,
+  type AgentRow,
+  type PanelChatRow,
+} from "./painel";
+import { alvoDaProposta, tipoDaProposta, type Proposta } from "./ajudantes";
+import type { ApprovalInfo } from "./state";
+import { t } from "../i18n/i18n";
 import {
   DEFAULT_SHORTCUT_SETTINGS,
   PRIORITY_LABELS,
@@ -243,4 +255,310 @@ export function textoDoEmail(
   const cabeca = `${assunto} (de ${remetente})`;
   const trecho = (corpo ?? "").trim().slice(0, TRECHO_EMAIL);
   return trecho ? `${cabeca}: ${trecho}` : cabeca;
+}
+
+// ── Central operacional: "Precisa de você" e "Em andamento" (somente dados em memória) ──
+
+export type TipoPrecisa =
+  | "agente"
+  | "conversa"
+  | "email"
+  | "proposta"
+  | "quadro";
+
+export type DestinoPrecisa =
+  | { area: "agentes"; id: string; showCard?: boolean }
+  | { area: "whatsapp"; id: string }
+  | { area: "email"; id: string }
+  | { area: "github"; key: string }
+  | { area: "quadro"; id: string };
+
+export interface ItemPrecisa {
+  id: string;
+  kind: TipoPrecisa;
+  title: string;
+  sub: string;
+  actionLabel: string;
+  target: DestinoPrecisa;
+  priority: number;
+  ts: number;
+}
+
+export interface PrecisaEntrada {
+  rows: readonly AgentRow[];
+  pendingApproval: ApprovalInfo | null;
+  waCards: readonly KanbanCard[];
+  liveChats: readonly PanelChatRow[];
+  mailCards: readonly KanbanCard[];
+  liveMails: readonly MailMessage[];
+  proposals: readonly Proposta[];
+  boardPending: readonly KanbanCard[];
+}
+
+export interface PrecisaResultado {
+  /** A sessão de agente ligada a `State.pendingApproval` (desenhada no cartão embutido no topo). */
+  permissaoRow: AgentRow | null;
+  /** Os demais itens acionáveis, ordenados por urgência e sem duplicatas. */
+  itens: ItemPrecisa[];
+}
+
+export interface AgenteEmAndamento {
+  row: AgentRow;
+  title: string;
+  sub: string;
+  active: boolean;
+}
+
+function foldKey(text: string): string {
+  return text.trim().toLocaleLowerCase("pt-BR");
+}
+
+function mailDedupeKey(sender: string, subject: string): string {
+  return `${foldKey(sender)}\n${foldKey(subject)}`;
+}
+
+/**
+ * Compõe a lista "Precisa de você" a partir do estado já carregado em memória:
+ * 1) cartão embutido de permissão (`permissaoRow`, fora da lista para não duplicar);
+ * 2) outros agentes esperando resposta, conversas com rascunho ou na coluna `precisa`,
+ *    e-mails urgentes ou não lidos, propostas de ajudantes aguardando revisão e pendências do quadro.
+ * Promove o item mais urgente de cada categoria para o topo, mantendo o restante ordenado abaixo.
+ */
+export function precisaDeVoce(input: PrecisaEntrada): PrecisaResultado {
+  const permissaoRow = input.pendingApproval
+    ? (input.rows.find((r) => r.id === input.pendingApproval!.pillId) ?? null)
+    : null;
+
+  const itens: ItemPrecisa[] = [];
+  const seenIds = new Set<string>();
+  const push = (item: ItemPrecisa) => {
+    if (seenIds.has(item.id)) return;
+    seenIds.add(item.id);
+    itens.push(item);
+  };
+
+  // 1. Outros agentes esperando resposta (perguntas ou fila fora do cartão embutido).
+  for (const r of input.rows) {
+    if (permissaoRow && r.id === permissaoRow.id) continue;
+    if (r.waiting === null && sessionStatus(r) !== "waiting") continue;
+    const subParts = [
+      r.waiting === "question"
+        ? stateLabel("question")
+        : r.waitingTool || stateLabel("approval"),
+      r.folder,
+    ].filter(Boolean);
+    push({
+      id: `agente:${r.id}`,
+      kind: "agente",
+      title: r.name,
+      sub: subParts.join(" · "),
+      actionLabel: t("Show the card"),
+      target: { area: "agentes", id: r.id, showCard: true },
+      priority: 10,
+      ts: r.endedAt ?? 0,
+    });
+  }
+
+  // 2. Conversas: primeiro rascunho pronto, depois coluna `precisa` e conversas ao vivo não lidas.
+  const seenWaNames = new Set<string>();
+  const draftWa: KanbanCard[] = [];
+  const otherPrecisaWa: KanbanCard[] = [];
+  for (const c of input.waCards) {
+    seenWaNames.add(foldKey(c.title));
+    if (c.draft && c.draft.trim() !== "") draftWa.push(c);
+    else if (c.column === "precisa") otherPrecisaWa.push(c);
+  }
+  draftWa.sort((a, b) => b.lastTs - a.lastTs);
+  otherPrecisaWa.sort((a, b) => b.lastTs - a.lastTs);
+
+  for (const c of draftWa) {
+    push({
+      id: `wa:${c.id}`,
+      kind: "conversa",
+      title: c.title,
+      sub: `${t("Conversation")} · ${t("Draft ready")}`,
+      actionLabel: t("Open"),
+      target: { area: "whatsapp", id: c.id },
+      priority: 20,
+      ts: c.lastTs,
+    });
+  }
+  for (const c of otherPrecisaWa) {
+    const detail = summaryLine(c) || columnTitle(c.column);
+    push({
+      id: `wa:${c.id}`,
+      kind: "conversa",
+      title: c.title,
+      sub: `${t("Conversation")} · ${detail}`,
+      actionLabel: t("Open"),
+      target: { area: "whatsapp", id: c.id },
+      priority: 40,
+      ts: c.lastTs,
+    });
+  }
+  for (const chat of input.liveChats) {
+    if (chat.unread <= 0) continue;
+    const nameKey = foldKey(chat.name);
+    if (seenWaNames.has(nameKey)) continue;
+    seenWaNames.add(nameKey);
+    const liveId = LIVE_PREFIX + chat.id;
+    push({
+      id: `wa:${liveId}`,
+      kind: "conversa",
+      title: chat.name,
+      sub: `${t("Conversation")} · ${t("Unread: {n}", { n: chat.unread })}`,
+      actionLabel: t("Open"),
+      target: { area: "whatsapp", id: liveId },
+      priority: 42,
+      ts: chat.lastActivity,
+    });
+  }
+
+  // 3. E-mails: primeiro os da coluna `precisa` (mais recente promovido), depois os não lidos ao vivo.
+  const seenMails = new Set<string>();
+  const precisaMails = input.mailCards
+    .filter((c) => c.column === "precisa" && c.mail)
+    .sort((a, b) => b.lastTs - a.lastTs);
+  for (const c of input.mailCards) {
+    if (c.mail) seenMails.add(mailDedupeKey(c.mail.sender, c.mail.subject));
+  }
+
+  let promotedMail = false;
+  for (const c of precisaMails) {
+    const sender = c.mail!.sender.trim() || c.title;
+    const subject = c.mail!.subject.trim() || c.title;
+    push({
+      id: `mail:${c.id}`,
+      kind: "email",
+      title: sender,
+      sub: `${t("E-mail")} · ${subject}`,
+      actionLabel: t("Open"),
+      target: { area: "email", id: c.id },
+      priority: promotedMail ? 45 : 25,
+      ts: c.lastTs,
+    });
+    promotedMail = true;
+  }
+
+  const liveSorted = [...input.liveMails].sort((a, b) => b.date - a.date);
+  for (const m of liveSorted) {
+    const sender = senderName(m);
+    const k1 = mailDedupeKey(m.senderName, m.subject);
+    const k2 = mailDedupeKey(m.address, m.subject);
+    if (seenMails.has(k1) || seenMails.has(k2)) continue;
+    seenMails.add(k1);
+    seenMails.add(k2);
+    const liveId = LIVE_PREFIX + messageId(m);
+    push({
+      id: `mail:${liveId}`,
+      kind: "email",
+      title: sender,
+      sub: `${t("E-mail")} · ${m.subject}`,
+      actionLabel: t("Open"),
+      target: { area: "email", id: liveId },
+      priority: promotedMail ? 47 : 25,
+      ts: m.date,
+    });
+    promotedMail = true;
+  }
+
+  // 4. Propostas de ajudantes aguardando revisão explícita.
+  const awaitingProposals = input.proposals
+    .filter((p) => p.estado === "awaiting")
+    .sort((a, b) => b.criadoMs - a.criadoMs);
+  for (const p of awaitingProposals) {
+    push({
+      id: `prop:${p.id}`,
+      kind: "proposta",
+      title: `${tipoDaProposta(p)} · ${alvoDaProposta(p)}`,
+      sub: `${t("Helper")} · ${p.titulo || t("Waiting for you")}`,
+      actionLabel: t("Open"),
+      target: { area: "github", key: `prop:${p.id}` },
+      priority: 30,
+      ts: p.criadoMs,
+    });
+  }
+
+  // 5. Pendências do quadro (promessas e tarefas em colunas abertas).
+  let promotedBoard = false;
+  for (const c of input.boardPending) {
+    const line = linhaDaPendencia(c);
+    const isUrgent = c.column === "precisa" || c.column === "afazer";
+    push({
+      id: `quadro:${c.id}`,
+      kind: "quadro",
+      title: line.title,
+      sub: `${t("Board")} · ${line.sub}`,
+      actionLabel: t("Board"),
+      target: { area: "quadro", id: c.id },
+      priority: !promotedBoard && isUrgent ? 35 : 50,
+      ts: c.lastTs,
+    });
+    if (isUrgent) promotedBoard = true;
+  }
+
+  itens.sort(
+    (a, b) =>
+      a.priority - b.priority ||
+      b.ts - a.ts ||
+      a.title.localeCompare(b.title, "pt-BR") ||
+      a.id.localeCompare(b.id),
+  );
+
+  return { permissaoRow, itens };
+}
+
+/**
+ * As sessões de agentes em execução ou recém-concluídas (para o bloco "Em andamento").
+ * Sessões aguardando permissão/pergunta ficam fora, pois já aparecem em "Precisa de você".
+ */
+export function emAndamento(rows: readonly AgentRow[]): AgenteEmAndamento[] {
+  const rank = (r: AgentRow): number | null => {
+    const st = sessionStatus(r);
+    if (st === "waiting" || st === "idle") return null;
+    if (st === "working") return 0;
+    if (st === "ended") return 1;
+    return 2;
+  };
+
+  const out: { item: AgenteEmAndamento; rank: number }[] = [];
+  const seen = new Set<string>();
+  for (const r of rows) {
+    if (seen.has(r.id)) continue;
+    const rk = rank(r);
+    if (rk === null) continue;
+    seen.add(r.id);
+    const active = rk === 0;
+    let sub: string;
+    if (active) {
+      sub = [r.folder, r.doing ?? stateLabel(r.state)]
+        .filter(Boolean)
+        .join(" · ");
+    } else if (r.finalLine) {
+      const lead = r.doing && r.doing !== r.finalLine ? r.doing : r.folder;
+      sub = [lead, r.finalLine].filter(Boolean).join(" · ");
+    } else {
+      sub = [r.folder, r.doing ?? stateLabel(r.state)]
+        .filter(Boolean)
+        .join(" · ");
+    }
+    out.push({
+      rank: rk,
+      item: {
+        row: r,
+        title: r.name,
+        sub,
+        active,
+      },
+    });
+  }
+
+  out.sort(
+    (a, b) =>
+      a.rank - b.rank ||
+      (b.item.row.endedAt ?? 0) - (a.item.row.endedAt ?? 0) ||
+      a.item.title.localeCompare(b.item.title, "pt-BR"),
+  );
+
+  return out.map((x) => x.item);
 }
