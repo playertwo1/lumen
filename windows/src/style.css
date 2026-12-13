@@ -951,7 +951,7 @@ body {
 
 .diff-line .sym {
   flex: 0 0 12px;
-  color: #454850;
+  color: var(--dim-4);
 }
 
 .diff-line .txt {
@@ -1535,7 +1535,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 0;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
-  color: #5c6370;
+  color: var(--dim-3);
   cursor: default;
 }
 
@@ -2614,7 +2614,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 0;
   background: transparent;
   font: 400 10px var(--mono);
-  color: #7c5cffd9;
+  color: var(--indigo);
   text-align: left;
   cursor: default;
   white-space: nowrap;
@@ -2839,20 +2839,11 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 0 0 auto;
 }
 
-button.gh-cell {
-  appearance: none;
-  border: none;
-  padding: 0;
-  margin: 0;
-  font: inherit;
-  color: inherit;
-  display: block;
-  cursor: default;
-}
-
-button.gh-cell:focus-visible {
-  outline: 2px solid #5eead4;
+.gh-cell.active {
+  outline: 1.5px solid #5eead4;
   outline-offset: 1px;
+  position: relative;
+  z-index: 1;
 }
 
 .int-stats.gh-rows {
@@ -2991,6 +2982,12 @@ button.gh-cell:focus-visible {
   display: flex;
   gap: 1.5px;
   padding-top: 5px;
+}
+
+.gh-grid:focus-visible {
+  outline: 2px solid #5eead4;
+  outline-offset: 2px;
+  border-radius: 4px;
 }
 
 .gh-week {
@@ -4201,7 +4198,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   display: flex;
   align-items: center;
   gap: 3px;
-  padding-top: 4px;
+  min-height: var(--target-min);
+  margin-top: 4px;
   /* One line whatever the language: a longer set scrolls sideways, never wraps. */
   overflow-x: auto;
   scrollbar-width: none;
@@ -4215,12 +4213,13 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .mail-chip {
   border: 0;
   border-radius: 999px;
+  min-width: var(--target-min);
   padding: 2px 6px;
   background: transparent;
   white-space: nowrap;
   flex: 0 0 auto;
   font: 400 9.5px var(--font);
-  color: #6b7079;
+  color: var(--dim-2);
   cursor: default;
 }
 

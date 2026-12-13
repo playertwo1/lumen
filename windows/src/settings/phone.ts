@@ -19,8 +19,8 @@ import { PROVIDERS, type ProviderDef } from "../core/providers";
 import type { Settings } from "../core/state";
 import { h } from "../views/dom";
 import { alertBanner, announce } from "../core/live-region";
-import { t } from "../i18n/i18n";
-import { setSwitch } from "./parts";
+import { t, tl } from "../i18n/i18n";
+import { setSwitch, textField } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -326,19 +326,33 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
   const note = h("div", { class: "hint phone-relay-note" });
   const state = h("div", { class: "phone-relay-state" });
   const stateBadge = h("span", { class: "phone-live-pill", text: t("Off") });
-  const address = h("input", {
-    type: "text",
-    class: "phone-mono-input",
+  const addressField = textField(tl("Relay address"), {
     placeholder: "wss://",
+    inputClass: "phone-mono-input",
     autocomplete: "off",
-    spellcheck: "false",
-  }) as HTMLInputElement;
-  const access = h("input", {
+    spellcheck: false,
+    rowClass: "phone-field-group",
+    labelClass: "phone-field-label",
+    controlRowClass: "phone-input-row",
+  });
+  const address = addressField.input;
+  const accessHint = h("div", {
+    class: "hint",
+    text: t(
+      "Paste the access key you set when you deployed the relay. It is kept in the system keystore and never shown again.",
+    ),
+  });
+  const accessField = textField(tl("Relay access key"), {
     type: "password",
-    class: "phone-mono-input",
+    inputClass: "phone-mono-input",
     autocomplete: "off",
-    spellcheck: "false",
-  }) as HTMLInputElement;
+    spellcheck: false,
+    rowClass: "phone-field-group",
+    labelClass: "phone-field-label",
+    controlRowClass: "phone-input-row",
+    describedBy: accessHint,
+  });
+  const access = accessField.input;
   let current: PhoneRelayStatus = {
     enabled: false,
     url: "",
@@ -387,10 +401,9 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
   };
   const switchEl = makeToggle(false, (next) => void apply(next));
   switchEl.setAttribute("aria-label", t("Away from home Wi-Fi"));
-  address.setAttribute("aria-label", t("Relay address"));
-  access.setAttribute("aria-label", t("Relay access key"));
   const saveAddress = h("button", { text: t("Save address") });
   saveAddress.addEventListener("click", () => void apply(current.enabled));
+  addressField.row.querySelector(".phone-input-row")?.append(saveAddress);
   const saveKey = h("button", { text: t("Save key") });
   saveKey.addEventListener("click", () => {
     void (async () => {
@@ -405,6 +418,8 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
       }
     })();
   });
+  accessField.row.querySelector(".phone-input-row")?.append(saveKey);
+  accessField.row.append(accessHint);
 
   void Bridge.phoneRelayStatus().then(show);
   // Kept up to date while the window is open; nothing runs while it is hidden.
@@ -429,24 +444,8 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
         "Reach this computer from your phone on mobile data or another network, through a relay you deployed yourself. Everything is encrypted end to end: the relay only forwards data it cannot read. Off by default.",
       ),
     }),
-    h(
-      "div",
-      { class: "phone-field-group" },
-      h("label", { class: "phone-field-label", text: t("Relay address") }),
-      h("div", { class: "phone-input-row" }, address, saveAddress),
-    ),
-    h(
-      "div",
-      { class: "phone-field-group" },
-      h("label", { class: "phone-field-label", text: t("Relay access key") }),
-      h("div", { class: "phone-input-row" }, access, saveKey),
-      h("div", {
-        class: "hint",
-        text: t(
-          "Paste the access key you set when you deployed the relay. It is kept in the system keystore and never shown again.",
-        ),
-      }),
-    ),
+    addressField.row,
+    accessField.row,
     state,
     note,
   );
