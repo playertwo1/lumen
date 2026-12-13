@@ -1,0 +1,292 @@
+// Unified proactive alert broker frontend tests:
+// - Muted "conversa" and "compromisso" alerts never call pushCompactNotice or revealSilently
+//   and keep the hidden Island asleep.
+// - Capped (3/day) and busy-state alerts still degrade to the non-muted compact notice fallback.
+// - Daily summary delivery tracked in Rust skips a duplicate morning briefing from Falas.checkBomDia.
+// - Per-event meeting delivery tracked in Rust skips a duplicate heads-up from IlhaInfo.
+
+// The Lumen flag is read once, when i18n loads: set it before anything imports the island.
+globalThis.__LUMEN_WINDOWS__ = true;
+
+import { afterEach, beforeEach, mock, test } from "node:test";
+import assert from "node:assert/strict";
+import { installFakeDom } from "./fakedom.mjs";
+import { calls, internals } from "./tauri.mjs";
+
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  value: { userAgent: "Windows NT" },
+});
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
+const dom = installFakeDom();
+globalThis.HTMLElement ??= class {};
+const baseCreate = document.createElement;
+document.createElement = (tag) => {
+  const el = baseCreate(tag);
+  if (tag === "canvas") el.getContext = () => null;
+  return el;
+};
+window.addEventListener ??= () => {};
+window.removeEventListener ??= () => {};
+window.dispatchEvent ??= () => true;
+window.innerWidth ??= 720;
+window.devicePixelRatio ??= 1;
+document.addEventListener ??= () => {};
+document.removeEventListener ??= () => {};
+globalThis.requestAnimationFrame = () => 1;
+
+const store = new Map();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  },
+});
+
+const { Falas, handleProativoAviso } = await import("../src/core/bom-dia.ts");
+const { CALAR_MS } = await import("../src/core/falas.ts");
+const { IlhaInfo } = await import("../src/core/ilha-info.ts");
+const { State } = await import("../src/core/state.ts");
+const { Sound } = await import("../src/core/sound.ts");
+const { Island } = await import("../src/island/island.ts");
+
+internals.metadata = {
+  currentWindow: { label: "island" },
+  currentWebview: { label: "island" },
+};
+
+const defaultInvoke = internals.invoke;
+const DAY = "2026-12-10";
+const NOW = new Date(2026, 11, 10, 9, 0);
+
+const tarefa = (id, due_date) => ({
+  id,
+  text: `Tarefa ${id}`,
+  done: false,
+  due_date,
+  due_time: null,
+  priority: "normal",
+  alert_minutes: 20,
+  created_at: "2026-12-01T00:00:00Z",
+});
+
+let briefingDelivered = false;
+let meetingDelivered = new Set();
+
+beforeEach(() => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  calls.length = 0;
+  store.clear();
+  briefingDelivered = false;
+  meetingDelivered = new Set();
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") return false;
+    if (cmd === "proativo_briefing_entregue") return briefingDelivered;
+    if (cmd === "proativo_marcar_briefing") {
+      calls.push([cmd, args]);
+      briefingDelivered = true;
+      return null;
+    }
+    if (cmd === "proativo_compromisso_entregue") {
+      return meetingDelivered.has(args?.eventId);
+    }
+    if (cmd === "proativo_marcar_compromisso") {
+      calls.push([cmd, args]);
+      if (args?.eventId) meetingDelivered.add(args.eventId);
+      return null;
+    }
+    if (cmd === "tasks_state") return { items: [tarefa("1", DAY)] };
+    if (cmd === "painel_board") return { cards: [] };
+    return defaultInvoke(cmd, args);
+  };
+  State.mode = "hidden";
+  State.view = "overview";
+  State.paused = false;
+  State.pendingApproval = null;
+  State.quietApp = false;
+  State.settings.falaBomDia = true;
+  State.settings.falaBomDiaHora = 8;
+  State.settings.falaCutucadas = true;
+  State.settings.falaCaladas = {};
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [];
+  IlhaInfo.events = [];
+  IlhaInfo.notified = new Set();
+  IlhaInfo.headsUp = null;
+});
+
+afterEach(() => {
+  mock.timers.reset();
+  mock.restoreAll();
+  internals.invoke = defaultInvoke;
+});
+
+test("muted conversa alert never calls pushCompactNotice or revealSilently", async () => {
+  State.settings.falaCaladas = { conversa: NOW.getTime() + CALAR_MS };
+  const alerts = [];
+  const notices = [];
+  const host = {
+    alert: (view) => {
+      alerts.push(view);
+      return true;
+    },
+    pushCompactNotice: (...args) => notices.push(args),
+  };
+
+  await handleProativoAviso(host, { waiting: 2, others: 0 }, NOW);
+  assert.deepEqual(alerts, []);
+  assert.deepEqual(notices, []);
+  assert.equal(State.mode, "hidden");
+});
+
+test("muted compromisso alert in Island.eventHeadsUp never calls pushCompactNotice or revealSilently", () => {
+  mock.method(Sound, "play", () => {});
+  const now = Date.now();
+  State.mode = "hidden";
+  State.settings.falaCaladas = { compromisso: now + CALAR_MS };
+  const island = new Island(dom.root());
+  const compactCalls = [];
+  const revealCalls = [];
+  mock.method(island, "pushCompactNotice", (...args) =>
+    compactCalls.push(args),
+  );
+  mock.method(island, "revealSilently", () => revealCalls.push(true));
+
+  island.eventHeadsUp({
+    id: "evt-muted",
+    title: "Reunião semanal",
+    startMs: now + 10 * 60_000,
+    endMs: now + 40 * 60_000,
+    source: "google",
+    allDay: false,
+    tz: null,
+    link: null,
+  });
+
+  assert.deepEqual(compactCalls, []);
+  assert.deepEqual(revealCalls, []);
+  assert.equal(State.mode, "hidden", "hidden Island stays asleep when muted");
+});
+
+test("capped or busy-state conversa and compromisso alerts still fall back to compact notice", async () => {
+  mock.method(Sound, "play", () => {});
+  const notices = [];
+  const host = {
+    alert: () => true,
+    pushCompactNotice: (...args) => notices.push(args),
+  };
+
+  // Hit the daily cap of 3 nudges for conversa.
+  for (let i = 0; i < 3; i++) {
+    await handleProativoAviso(host, { waiting: 1, others: 0 }, NOW);
+  }
+  assert.equal(notices.length, 0, "first 3 open full speech cards");
+
+  // 4th nudge is capped (not muted) -> falls back to compact notice.
+  await handleProativoAviso(host, { waiting: 1, others: 0 }, NOW);
+  assert.equal(
+    notices.length,
+    1,
+    "capped conversa falls back to compact notice",
+  );
+
+  // Busy state (expanded on chat) -> non-muted compromisso falls back to compact notice.
+  store.clear();
+  const now = Date.now();
+  const island = new Island(dom.root());
+  State.mode = "expanded";
+  State.view = "chat";
+  const compactCalls = [];
+  mock.method(island, "pushCompactNotice", (...args) =>
+    compactCalls.push(args),
+  );
+
+  island.eventHeadsUp({
+    id: "evt-busy",
+    title: "Daily",
+    startMs: now + 10 * 60_000,
+    endMs: now + 40 * 60_000,
+    source: "google",
+    allDay: false,
+    tz: null,
+    link: null,
+  });
+  assert.equal(
+    compactCalls.length,
+    1,
+    "busy-state compromisso falls back to compact notice",
+  );
+});
+
+test("vigia daily summary already delivered in Rust prevents second morning briefing from Falas.checkBomDia", async () => {
+  const shown = [];
+  const host = {
+    alert: (view) => {
+      shown.push(view);
+      return true;
+    },
+  };
+
+  // Simulate vigia daily summary already delivered today in Rust broker.
+  briefingDelivered = true;
+  await Falas.checkBomDia(host, NOW);
+  mock.timers.tick(5000);
+  assert.deepEqual(
+    shown,
+    [],
+    "checkBomDia skips greeting when vigia already delivered today",
+  );
+
+  // Next day (or when vigia did not run): checkBomDia shows once and marks Rust broker.
+  store.clear();
+  briefingDelivered = false;
+  await Falas.checkBomDia(host, NOW);
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, ["fala"]);
+  assert.equal(briefingDelivered, true);
+  assert.ok(
+    calls.some(
+      ([cmd, args]) => cmd === "proativo_marcar_briefing" && args?.day === DAY,
+    ),
+  );
+});
+
+test("IlhaInfo.checkHeadsUp skips meeting already delivered by vigia in Rust broker", async () => {
+  const now = Date.now();
+  const fired = [];
+  IlhaInfo.headsUp = (ev) => fired.push(ev.id);
+  IlhaInfo.events = [
+    {
+      id: "evt-from-vigia",
+      title: "Revisão",
+      startMs: now + 8 * 60_000,
+      endMs: now + 38 * 60_000,
+      source: "google",
+      allDay: false,
+      tz: null,
+    },
+  ];
+
+  // Already delivered by vigia 30-min notice -> IlhaInfo skips it.
+  meetingDelivered.add("evt-from-vigia");
+  await IlhaInfo.checkHeadsUp();
+  assert.deepEqual(fired, []);
+
+  // A different meeting not yet delivered -> IlhaInfo fires and marks it in Rust broker.
+  IlhaInfo.events = [
+    {
+      id: "evt-fresh",
+      title: "Alinhamento",
+      startMs: now + 8 * 60_000,
+      endMs: now + 38 * 60_000,
+      source: "google",
+      allDay: false,
+      tz: null,
+    },
+  ];
+  await IlhaInfo.checkHeadsUp();
+  assert.deepEqual(fired, ["evt-fresh"]);
+  assert.equal(meetingDelivered.has("evt-fresh"), true);
+});

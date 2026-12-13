@@ -15,6 +15,7 @@
 // Privacidade (D2, D24): o log recebe só contagens ("proativo: avisos urgentes=1 grupo=2"). O texto
 // de conversas só é lido da cópia cifrada para a janela do Hub; o toast e a ilha são genéricos.
 
+pub mod broker;
 pub mod dose;
 pub mod estado;
 pub mod motor;
@@ -25,11 +26,11 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, WebviewWindow};
 
-use self::dose::{Clock, Doser, Kind, SystemClock};
+use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{AState, Aviso, PState, State};
-use self::motor::{Env, Released};
+use self::motor::Env;
 use crate::tasks::model::TODO_TIME_ZONE;
 use crate::whatsapp::kanban;
 use crate::whatsapp::resposta::{self, Status};
@@ -41,17 +42,16 @@ const EXCERPT_CHARS: usize = 200;
 
 struct Runtime {
     state: State,
-    doser: Doser,
 }
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     Mutex::new(Runtime {
         state: estado::load_from(&estado::dir()),
-        doser: Doser::default(),
     })
 });
 
-/// Ordem dos travamentos: primeiro a cópia cifrada (`pessoal::with_store`), depois este estado.
+/// Ordem dos travamentos: primeiro a cópia cifrada (`pessoal::with_store`), depois este estado,
+/// depois `vigia`, por último o broker compartilhado.
 fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -100,46 +100,20 @@ pub fn after_cycle(app: &AppHandle) {
     let quota = resposta::status();
     let released = crate::whatsapp::pessoal::with_store(|store| {
         let mut rt = runtime();
-        let Runtime { state, doser } = &mut *rt;
         let env = Env {
             now_ms: now,
             zone: ZONE,
             quota,
             proposals: proposals.as_deref(),
         };
-        let out = motor::tick(store, state, doser, &env);
+        let out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
         if out.changed {
-            persist(state);
+            persist(&rt.state);
         }
         out
     });
     if let Some(out) = released.filter(|o| o.count() > 0) {
-        deliver(app, &out);
-    }
-}
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct IslandNotice {
-    waiting: usize,
-    others: usize,
-}
-
-/// A ilha e o toast. Só contagens e frases fixas: nome e texto de conversa ficam no Hub.
-fn deliver(app: &AppHandle, out: &Released) {
-    let waiting = out.urgent.len();
-    let others = out.group.len();
-    crate::log::line(format!(
-        "proativo: avisos urgentes={waiting} grupo={others}"
-    ));
-    let _ = app.emit_to("island", "proativo-aviso", IslandNotice { waiting, others });
-    let _ = app.emit("proativo-changed", ());
-    // J7.2: o mesmo aviso, na mesma dose, no chat "Mensagem para você mesmo" (se o dono ligou).
-    crate::chat_proprio::notify_avisos(waiting, others);
-    #[cfg(windows)]
-    if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-        let (title, body) = toast_text(waiting, others);
-        crate::permission_notifications::show_aviso(&toasts, title, body);
+        broker::deliver_proativo(app, &out, now);
     }
 }
 
@@ -590,7 +564,7 @@ mod tests {
             ],
         );
         let mut state = State::default();
-        let mut doser = Doser::default();
+        let mut doser = dose::Doser::default();
         let env = Env {
             now_ms: now,
             zone: TZ,
@@ -634,6 +608,7 @@ mod tests {
         // D10: nada de timer, intervalo ou tarefa de fundo neste módulo; o ciclo é o da ponte pessoal.
         for (name, src) in [
             ("mod", include_str!("mod.rs")),
+            ("broker", include_str!("broker.rs")),
             ("dose", include_str!("dose.rs")),
             ("estado", include_str!("estado.rs")),
             ("motor", include_str!("motor.rs")),
