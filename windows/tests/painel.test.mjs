@@ -4585,7 +4585,16 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   assert.match(text, /Café com Nina/);
   assert.match(text, /Pagar o boleto/);
   assert.match(text, /Revisão do cadastro/);
-  assert.match(text, /Enviar a proposta/);
+  assert.match(
+    text,
+    /Ver mais 1/,
+    "exibe os 3 prioritários por padrão e botão Ver mais para o restante",
+  );
+  assert.doesNotMatch(
+    text,
+    /Enviar a proposta/,
+    "4º item fica oculto até expandir ou filtrar",
+  );
 
   // Permissão embutida respeita CLICK_GUARD_MS e aciona actions.decide().
   const perm = page.find(".pn-perm-inline")[0];
@@ -4654,6 +4663,9 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
 
   painel.select("dia");
   await flush();
+  button(page, "Ver mais 1").fire("click");
+  await flush();
+  assert.match(page.textContent, /Mostrar menos/);
   const boardRow = page
     .find(".pn-dia-row")
     .find((r) => /Enviar a proposta/.test(r.textContent));
@@ -4669,6 +4681,245 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   assert.equal(painel.timers(), 1, "nenhum timer novo foi criado");
   painel.setShown(false);
   assert.equal(painel.timers(), 0);
+});
+
+test("Meu dia: categoriasPrecisa e filtrarPrecisa aplicam limite de 3, contagem e fallback", () => {
+  const item = (id, kind, priority) => ({
+    id,
+    kind,
+    title: id,
+    sub: kind,
+    actionLabel: "Abrir",
+    target: { area: "whatsapp", id },
+    priority,
+    ts: 1000,
+  });
+  const singleKind = [item("w1", "conversa", 20), item("w2", "conversa", 40)];
+  assert.deepEqual(
+    diaCore.categoriasPrecisa(singleKind),
+    [],
+    "categoria única não exibe barra de filtros",
+  );
+
+  const mixed = [
+    item("w1", "conversa", 20),
+    item("e1", "email", 25),
+    item("p1", "proposta", 30),
+    item("q1", "quadro", 35),
+    item("e2", "email", 45),
+    item("e3", "email", 46),
+    item("e4", "email", 47),
+  ];
+  assert.deepEqual(diaCore.categoriasPrecisa(mixed), [
+    { id: "all", count: 7 },
+    { id: "conversa", count: 1 },
+    { id: "email", count: 4 },
+    { id: "proposta", count: 1 },
+    { id: "quadro", count: 1 },
+  ]);
+
+  const collapsed = diaCore.filtrarPrecisa(mixed, "all", false);
+  assert.equal(collapsed.effectiveFilter, "all");
+  assert.equal(collapsed.total, 7);
+  assert.equal(collapsed.visible.length, 3);
+  assert.equal(collapsed.hiddenCount, 4);
+
+  const emailCollapsed = diaCore.filtrarPrecisa(mixed, "email", false);
+  assert.equal(emailCollapsed.effectiveFilter, "email");
+  assert.equal(emailCollapsed.total, 4);
+  assert.equal(emailCollapsed.visible.length, 3);
+  assert.equal(emailCollapsed.hiddenCount, 1);
+
+  const emailExpanded = diaCore.filtrarPrecisa(mixed, "email", true);
+  assert.equal(emailExpanded.visible.length, 4);
+  assert.equal(emailExpanded.hiddenCount, 0);
+
+  const fallback = diaCore.filtrarPrecisa(mixed, "agente", false);
+  assert.equal(
+    fallback.effectiveFilter,
+    "all",
+    "categoria sem itens volta para Tudo",
+  );
+  assert.equal(fallback.total, 7);
+});
+
+test("Meu dia: coluna esquerda usa scrollableRegion único, filtros atualizam contador preservando foco e estado sobrevive a redesenhos", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Agenda", state: "ok" }];
+  IlhaInfo.events = [
+    {
+      id: "ev-past",
+      source: "google",
+      title: "Café anterior",
+      startMs: now - 3000e3,
+      endMs: now - 2400e3,
+      allDay: false,
+      tz: null,
+    },
+    {
+      id: "ev-next",
+      source: "google",
+      title: "Revisão da oficina",
+      startMs: now + 1500e3,
+      endMs: now + 3300e3,
+      allDay: false,
+      tz: null,
+    },
+  ];
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "c1",
+          kind: "conversa",
+          column: "precisa",
+          title: "Lia Valverde",
+          draft: "Posso levar.",
+        }),
+        card({
+          id: "e1",
+          kind: "email",
+          column: "precisa",
+          title: "Assunto 1",
+          lastTs: now - 1000,
+          mail: { sender: "Clara Fontes", subject: "Assunto 1" },
+        }),
+        card({
+          id: "e2",
+          kind: "email",
+          column: "precisa",
+          title: "Assunto 2",
+          lastTs: now - 2000,
+          mail: { sender: "Davi Ramos", subject: "Assunto 2" },
+        }),
+        card({
+          id: "e3",
+          kind: "email",
+          column: "precisa",
+          title: "Assunto 3",
+          lastTs: now - 3000,
+          mail: { sender: "Bia Martins", subject: "Assunto 3" },
+        }),
+        card({
+          id: "e4",
+          kind: "email",
+          column: "precisa",
+          title: "Assunto 4",
+          lastTs: now - 4000,
+          mail: { sender: "Rui Campos", subject: "Assunto 4" },
+        }),
+        card({
+          id: "p1",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar proposta",
+        }),
+      ],
+    },
+    on: {
+      tasks_state: () => snapshot([]),
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => {
+    painel.setShown(false);
+    State.mode = "compact";
+    State.view = "idle";
+  });
+  painel.setShown(true);
+  await flush();
+
+  // Rolagem única em .pn-dia-left com scrollableRegion() e sem scrollableRegion aninhado em .pn-dia-needs-list.
+  const left = page.find(".pn-dia-left")[0];
+  assert.equal(left.getAttribute("tabindex"), "0");
+  assert.equal(left.getAttribute("role"), "region");
+  assert.equal(left.getAttribute("aria-label"), "Meu dia");
+  const needsList = page.find(".pn-dia-needs-list")[0];
+  assert.equal(needsList.getAttribute("tabindex"), null);
+  assert.equal(needsList.getAttribute("role"), null);
+
+  // Compromisso destacado aparece primeiro na lista de Agenda de hoje.
+  const agendaRows = page.find(".pn-dia-agenda-list")[0].find(".pn-dia-row");
+  assert.match(agendaRows[0].textContent, /Revisão da oficina/);
+
+  // Contador numérico no cabeçalho e chips com roving tabindex.
+  assert.equal(page.find(".pn-dia-count")[0].textContent, "6");
+  const initialChips = page.find(".pn-dia-filter");
+  assert.deepEqual(
+    initialChips.map((c) => c.textContent),
+    ["Tudo", "Conversas", "E-mails", "Quadro"],
+  );
+  assert.equal(initialChips[0].getAttribute("tabindex"), "0");
+  assert.equal(initialChips[1].getAttribute("tabindex"), "-1");
+  assert.equal(
+    page.find(".pn-dia-needs-list")[0].find(".pn-dia-row").length,
+    3,
+  );
+  assert.equal(page.find(".pn-dia-needs-more")[0].textContent, "Ver mais 3");
+
+  // Selecionar filtro E-mails atualiza lista + contador e preserva foco no chip selecionado.
+  const emailChip = initialChips.find(
+    (c) => c.getAttribute("data-dia-filter") === "email",
+  );
+  emailChip.fire("click");
+  await flush();
+  assert.equal(page.find(".pn-dia-count")[0].textContent, "4");
+  assert.equal(
+    page.find(".pn-dia-needs-list")[0].find(".pn-dia-row").length,
+    3,
+  );
+  assert.equal(page.find(".pn-dia-needs-more")[0].textContent, "Ver mais 1");
+  assert.equal(
+    document.activeElement?.getAttribute?.("data-dia-filter"),
+    "email",
+    "foco permanece no chip selecionado após redesenho",
+  );
+
+  // Expandir para Mostrar menos e redesenhar em segundo plano preserva filtro e expansão.
+  page.find(".pn-dia-needs-more")[0].fire("click");
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-needs-list")[0].find(".pn-dia-row").length,
+    4,
+  );
+  assert.equal(page.find(".pn-dia-needs-more")[0].textContent, "Mostrar menos");
+
+  // Redesenhar (trocar de aba e voltar) enquanto o painel permanece aberto preserva filtro e expansão.
+  painel.select("quadro");
+  await flush();
+  painel.select("dia");
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-count")[0].textContent,
+    "4",
+    "filtro persiste após redesenho",
+  );
+  assert.equal(
+    page.find(".pn-dia-needs-list")[0].find(".pn-dia-row").length,
+    4,
+    "expansão persiste após redesenho",
+  );
+
+  // Teclado ArrowRight no chip ativo avança para a próxima categoria (Quadro).
+  const activeEmailChip = page
+    .find(".pn-dia-filter")
+    .find((c) => c.getAttribute("data-dia-filter") === "email");
+  activeEmailChip.fire("keydown", { key: "ArrowRight", preventDefault() {} });
+  await flush();
+  assert.equal(page.find(".pn-dia-count")[0].textContent, "1");
+  assert.equal(
+    document.activeElement?.getAttribute?.("data-dia-filter"),
+    "quadro",
+  );
+
+  painel.setShown(false);
 });
 
 test("Proposta ambígua inline em Conversas e E-mails: Confirmar só habilita após escolha e grava via confirmProposal", async (t) => {

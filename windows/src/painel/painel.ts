@@ -178,6 +178,7 @@ import {
   textoDaConversa,
   textoDoEmail,
   type AgendaState,
+  type FiltroPrecisa,
   type ProposalOverrides,
   type Remetente,
 } from "../core/aba-dia";
@@ -343,6 +344,9 @@ interface PainelState {
   diaProposal: TodoProposal | null;
   diaEditing: boolean;
   diaError: string;
+  /** Meu dia: filtro de categoria ativo e expansão em "Precisa de você" (preservados entre redesenhos). */
+  diaNeedsFilter: FiltroPrecisa;
+  diaNeedsExpanded: boolean;
   /** De onde veio a proposta na tela: "dia" (Meu dia), "conversa:<id>" ou "email:<id>". Só o cartão de lá a mostra. */
   propostaDe: string;
   /** O remetente escolhido em "Quem mais escreveu" (filtra a lista de e-mails); `null` quando não há filtro. */
@@ -437,6 +441,8 @@ function initialState(): PainelState {
     diaProposal: null,
     diaEditing: false,
     diaError: "",
+    diaNeedsFilter: "all",
+    diaNeedsExpanded: false,
     propostaDe: "",
     mailFrom: null,
     restarting: false,
@@ -3181,6 +3187,22 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? permissionCard(precisa.permissaoRow, true)
         : null,
       precisa: precisa.itens,
+      needsFilter: st.diaNeedsFilter,
+      needsExpanded: st.diaNeedsExpanded,
+      onNeedsFilter: (filter) => {
+        st.diaNeedsFilter = filter;
+        st.diaNeedsExpanded = false;
+        draw();
+        const chip = Array.from(
+          body.querySelectorAll<HTMLElement>(".pn-dia-filter"),
+        ).find((el) => el.getAttribute("data-dia-filter") === filter);
+        chip?.focus();
+      },
+      onNeedsToggleExpand: () => {
+        st.diaNeedsExpanded = !st.diaNeedsExpanded;
+        draw();
+        body.querySelector<HTMLElement>(".pn-dia-needs-more")?.focus();
+      },
       agentes,
       tarefas,
       texto: st.diaText,
@@ -3491,39 +3513,47 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const label = askedQuestion
       ? stateLabel("question")
       : t("Permission requested");
-    card.append(
-      h(
-        "div",
-        { class: "pn-perm-head" },
-        compact ? null : svg(PATHS.bolt, 20, { fill: "currentColor" }),
-        h("span", {
-          text: compact ? `${row.name} · ${label}` : label,
-        }),
-      ),
+    const headEl = h(
+      "div",
+      { class: "pn-perm-head" },
+      compact ? null : svg(PATHS.bolt, 20, { fill: "currentColor" }),
+      h("span", {
+        text: compact ? `${row.name} · ${label}` : label,
+      }),
     );
     if (inline && req) {
-      if (compact) {
-        const line = req.command ? `${req.tool} · ${req.command}` : req.tool;
-        card.append(h("div", { class: "pn-code", text: line }));
-      } else {
-        card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
-        if (req.command)
-          card.append(h("div", { class: "pn-code", text: req.command }));
-      }
       const guarded = (d: "allow" | "deny") => () => {
         if (State.pendingApproval?.requestId !== req.requestId) return;
         if (performance.now() - shownAt < CLICK_GUARD_MS) return;
         actions.decide(d);
       };
-      card.append(
-        h(
-          "div",
-          { class: "pn-actions" },
-          actionButton(t("Deny"), guarded("deny")),
-          actionButton(t("Approve"), guarded("allow"), "primary"),
-        ),
+      const acts = h(
+        "div",
+        { class: "pn-actions" },
+        actionButton(t("Deny"), guarded("deny")),
+        actionButton(t("Approve"), guarded("allow"), "primary"),
       );
+      if (compact) {
+        card.classList.add("pn-perm-compact");
+        const line = req.command ? `${req.tool} · ${req.command}` : req.tool;
+        card.append(
+          h(
+            "div",
+            { class: "pn-perm-inline-main" },
+            headEl,
+            h("div", { class: "pn-code", text: line }),
+          ),
+          acts,
+        );
+      } else {
+        card.append(headEl);
+        card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
+        if (req.command)
+          card.append(h("div", { class: "pn-code", text: req.command }));
+        card.append(acts);
+      }
     } else {
+      card.append(headEl);
       card.append(
         h("div", {
           class: "pn-perm-tool",
@@ -3686,6 +3716,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const keepTabFocus = Boolean(active && tabs.contains(active));
     const keepFocus =
       bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
+    const keepDiaFilter =
+      area === "dia" && active && body.contains(active)
+        ? active.getAttribute?.("data-dia-filter")
+        : null;
     heading.textContent = AREA_NAMES[area]();
     drawTabs();
     if (keepTabFocus) focusTab();
@@ -3707,6 +3741,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
                 : drawAgents(),
     );
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
+    else if (keepDiaFilter && area === "dia") {
+      Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
+        .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
+        ?.focus();
+    }
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {
