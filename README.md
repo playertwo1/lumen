@@ -60,7 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
-| [`windows-v0.8.7`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.7) | 13 dez. 2026 | O Lumen não trava mais o Codex: os pedidos de permissão dele seguem pela configuração do próprio Codex |
+| [`windows-v0.8.7`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.7) | 13 dez. 2026 | O Lumen não trava mais o Codex; paleta de comandos, Quadro adaptativo, proativo e ditado mais robustos — veja as notas por PR |
 | [`windows-v0.8.6`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.6) | 12 dez. 2026 | Melhorias de acessibilidade, desempenho, busca, persistência, relay e segurança — veja as notas por PR |
 | [`windows-v0.8.5`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.5) | 12 dez. 2026 | Lumen proativo (bom dia, cutucadas, fechar o dia), e-mail nativo do Outlook e do Gmail, chat e Quadro na ilha grande |
 | [`windows-v0.8.4`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.4) | 12 dez. 2026 | Delegar código ao Antigravity e margem das 3 contas agy pelo OpenUsage |
