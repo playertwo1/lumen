@@ -2,7 +2,18 @@
 // (src-tauri/src/music.rs), com a letra sincronizada da LRCLIB quando a pessoa liga "Mostrar letra".
 // A pílula do Spotify continua a de sempre (core/spotify.ts); esta é outra.
 
+import { State } from "./state";
+
 export const PLAYER_ID = "integration_player";
+
+/** O cartão está na tela: ilha aberta, visão geral, pílula do player em foco. */
+export function musicCardVisible(): boolean {
+  return (
+    State.mode === "expanded" &&
+    State.view === "overview" &&
+    State.focusTask?.id === PLAYER_ID
+  );
+}
 
 export interface MusicState {
   /** Há uma sessão de mídia com faixa. */

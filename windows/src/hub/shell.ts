@@ -16,12 +16,15 @@ import {
   flowKeyId,
 } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
+import { focusDictationTestBox } from "./mic-sandbox";
 import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
 import {
   searchSettings,
   type PageSearchDescriptor,
   type SettingsSearchHit,
 } from "./search";
+import { createCommandIndex } from "./command-index";
+import { createCommandPalette } from "./command-palette";
 import { ActionCardsBridge } from "../core/action-cards";
 
 export type PageId =
@@ -285,10 +288,19 @@ interface SidebarGroup {
   label: HTMLElement;
 }
 
+/** Optional record/action target passed when deep-linking to a Hub page. */
+export interface HubNavigationTarget {
+  taskId?: string;
+  captureText?: string;
+  noteId?: string;
+}
+
 /** What a page gets to draw itself and reach the rest of the window. */
 export interface HubContext {
   status: FlowStatus;
-  navigate(page: PageId): void;
+  navigate(page: PageId, target?: HubNavigationTarget): void;
+  /** Consumes any one-shot deep-link target supplied when opening this page. */
+  consumeNavigationTarget?: () => HubNavigationTarget | null;
   /** Reads the status again (prefs, models) and redraws the sidebar's line. */
   refresh(): Promise<FlowStatus>;
   /** Saves new preferences and keeps them as the window's. */
@@ -357,7 +369,11 @@ const DEFAULT_STATUS: FlowStatus = {
   autostarted: false,
 };
 
+let activeHubPaletteCleanup: (() => void) | null = null;
+
 export async function startHub(root: HTMLElement, opts: HubOptions) {
+  activeHubPaletteCleanup?.();
+  activeHubPaletteCleanup = null;
   document.body.classList.add("hub-window");
   let introPlayed = false;
   const playLumenIntro = () => {
@@ -406,23 +422,30 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let renderedSearchRows: { hit: SettingsSearchHit; el: HTMLElement }[] = [];
   let selectedSearchIndex = -1;
   const visiblePages = new Set<PageId>();
-  const statusLine = h("div", {
+  const statusLine = h("button", {
+    type: "button",
     class: "hub-status",
     role: "status",
     "aria-live": "polite",
-  });
+  }) as HTMLButtonElement;
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
   );
   let rendering = 0;
   let searchAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingTarget: HubNavigationTarget | null = null;
 
   const ctx: HubContext = {
     get status() {
       return status;
     },
-    navigate: (page) => void show(page),
+    navigate: (page, target) => void show(page, undefined, target),
+    consumeNavigationTarget: () => {
+      const next = pendingTarget;
+      pendingTarget = null;
+      return next;
+    },
     refresh: async () => {
       status = (await FlowBridge.status()) ?? status;
       drawStatus();
@@ -439,22 +462,59 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       hero(page, title, subtitle, actions, compact),
   };
 
+  async function activateStatus() {
+    const models = dictationModel(status).state;
+    if (!status.prefs.enabled || models !== "ready") {
+      await show("dictation");
+      return;
+    }
+    const missingSelectedMic =
+      status.mics.length > 0 &&
+      Boolean(status.prefs.mic) &&
+      !status.mics.some((m) => m.name === status.prefs.mic);
+    if (
+      (status.keys !== "ok" && status.keys !== "wayland") ||
+      missingSelectedMic
+    ) {
+      await show("flowsettings", "flow.permission");
+      return;
+    }
+    if (current !== "dictation") {
+      await show("dictation");
+    }
+    focusDictationTestBox(scroll);
+  }
+
+  statusLine.addEventListener("click", () => {
+    void activateStatus();
+  });
+  statusLine.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      void activateStatus();
+    }
+  });
+
   function drawStatus() {
     clear(statusLine);
     const models = dictationModel(status).state;
     let color = "#6b7079";
     let text: string;
+    let title: string;
     if (!status.prefs.enabled) {
       text = t("Dictation is off");
+      title = "Abrir configuração de ditado";
     } else if (models !== "ready") {
       color = "#f7b32b";
       text =
         models === "downloading"
           ? t("Downloading the voice model…")
           : t("Download the voice model to dictate");
+      title = "Abrir configuração de ditado";
     } else if (status.keys !== "ok" && status.keys !== "wayland") {
       color = "#f7b32b";
       text = t("Use the pill's microphone to dictate");
+      title = "Abrir ajustes de microfone e atalho";
     } else {
       color = "#34d399";
       text = t("Ready · hold {0}", {
@@ -463,10 +523,23 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
           status.platform,
         ),
       });
+      title = "Testar ditado agora";
     }
+    statusLine.title = title;
+    const chevron = icon("chevronRight");
+    chevron.classList.add("hub-status-chevron");
     statusLine.append(
-      h("i", { class: "dot", style: `background:${color}` }),
-      h("span", { text }),
+      h("i", {
+        class: "dot",
+        style: `background:${color}`,
+        "aria-hidden": "true",
+      }),
+      h("span", {
+        class: "hub-status-text",
+        "aria-live": "polite",
+        text,
+      }),
+      chevron,
     );
   }
 
@@ -493,10 +566,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
   }
 
-  async function show(page: PageId, targetAnchor?: string) {
+  async function show(
+    page: PageId,
+    targetAnchor?: string,
+    target?: HubNavigationTarget,
+  ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
     ctx.onLeave?.();
     ctx.onLeave = undefined;
+    pendingTarget = target ?? null;
     current = def.id;
     if (typeof document !== "undefined")
       document.title = `${def.title()} - ${PRODUCT_NAME}`;
@@ -601,12 +679,21 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     icon("x"),
   );
 
+  const searchKbd = h("button", {
+    type: "button",
+    class: "hub-search-kbd",
+    title: t("Open command palette (Ctrl+P)"),
+    "aria-label": t("Open command palette (Ctrl+P)"),
+    text: "Ctrl+P",
+  });
+
   const searchBox = h(
     "div",
     { class: "hub-search" },
     icon("search"),
     searchInput,
     searchClear,
+    searchKbd,
   );
   searchBox.querySelector("svg")?.classList.add("hub-search-icon");
   side.append(searchBox);
@@ -738,12 +825,14 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const query = searchInput.value.trim();
     if (!query) {
       searchClear.style.display = "none";
+      searchKbd.style.display = "";
       resultsContainer.style.display = "none";
       groupsContainer.style.display = "";
       searchHits = [];
       return;
     }
     searchClear.style.display = "";
+    searchKbd.style.display = "none";
     groupsContainer.style.display = "none";
     resultsContainer.style.display = "";
     const pageDescriptors = visibleSearchPages(status.platform, pilotOn);
@@ -896,8 +985,52 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   onLanguageChange(() => {
     searchInput.placeholder = t("Search settings");
     searchInput.setAttribute("aria-label", t("Search settings"));
-    if (searchInput.value.trim()) renderSearchResults();
+    searchKbd.title = t("Open command palette (Ctrl+P)");
+    searchKbd.setAttribute("aria-label", t("Open command palette (Ctrl+P)"));
+    if ((searchInput.value ?? "").trim()) renderSearchResults();
   });
+
+  const commandIndex = createCommandIndex({
+    getPages: () => visibleSearchPages(status.platform, pilotOn),
+    getPageTitle: (pageId) =>
+      ALL.find((p) => p.id === pageId)?.title() ?? pageId,
+    getPageIcon: (pageId) =>
+      ALL.find((p) => p.id === pageId)?.icon ?? "sliders",
+    getVisiblePages: () => visiblePages,
+    getPlatform: () => status.platform,
+    getDictationEnabled: () => status.prefs.enabled,
+  });
+
+  const palette = createCommandPalette({
+    index: commandIndex,
+    navigate: (page, anchor, target) => void show(page, anchor, target),
+    setPrefs: (change) => ctx.setPrefs(change),
+    getDictationEnabled: () => status.prefs.enabled,
+  });
+
+  searchKbd.addEventListener("click", () => {
+    palette.open();
+  });
+
+  const onWindowKeyDown = (e: KeyboardEvent) => {
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (e.key === "p" || e.key === "P" || e.key === "k" || e.key === "K")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      palette.toggle();
+    }
+  };
+  window.addEventListener("keydown", onWindowKeyDown);
+  activeHubPaletteCleanup = () => {
+    palette.destroy();
+    if (typeof window.removeEventListener === "function") {
+      window.removeEventListener("keydown", onWindowKeyDown);
+    }
+  };
 
   side.append(
     h("div", { class: "spacer" }),
@@ -910,6 +1043,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   drawStatus();
   await show(current);
 
+  void onEvent<boolean>("hub-visible", (visible) => {
+    if (visible) palette.invalidate();
+  });
+  void onEvent("tasks-changed", () => {
+    palette.invalidate();
+  });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
     if (ALL.some((p) => p.id === id)) void show(id);
@@ -936,5 +1075,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       void show(current);
     },
     current: () => current,
+    openPalette: () => palette.open(),
+    closePalette: () => palette.close(),
   };
 }

@@ -3,10 +3,10 @@
 // de regras, palavras proibidas, VIPs e diário de triagem.
 
 import { h, clear, scrollableRegion } from "../../views/dom";
+import { wirePopupMenu } from "../../views/a11y";
 import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import {
-  MAIL_BLUE,
   MAIL_FIELDS,
   MailBridge,
   fieldTitle,
@@ -28,11 +28,11 @@ import {
   type TriageView,
 } from "../../core/mail";
 import type { HubContext, PageId } from "../shell";
-import { emptyState } from "../hero";
 import {
   button,
   card,
   divider,
+  emptyState,
   icon,
   iconButton,
   label,
@@ -56,7 +56,6 @@ const EMPTY: TriageView = {
   outlookOpen: false,
 };
 
-const pageAccent = () => (LUMEN_WINDOWS ? "#E99A3D" : MAIL_BLUE);
 const lang = () =>
   document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
 
@@ -502,6 +501,7 @@ function mailCraftTriageCard(
   const collapsedGroups = new Set<MailCategory>(["promocao", "spam"]);
   let rows = new Map<ClassifiedMail, HTMLElement>();
   let closeOpenMenu: (() => void) | null = null;
+  let rowMenuSeq = 0;
 
   // A explicação inteira antes da primeira triagem; depois, uma linha e "Saiba mais".
   const INTRO_FULL =
@@ -1011,38 +1011,25 @@ function mailCraftTriageCard(
           : [mkOpen(), mkDelete("Excluir")];
 
         // Menu secundário acessível ("⋯"): ações complementares sem poluir a linha em repouso.
+        const menuId = `mail-row-menu-${++rowMenuSeq}`;
         const menuBtn = h(
           "button",
           {
             type: "button",
             class: "hub-btn small mail-row-menu-btn",
-            "aria-haspopup": "menu",
-            "aria-expanded": "false",
             "aria-label": `Mais ações para ${m.subject}`,
             title: "Mais ações",
           },
           icon("dots"),
         ) as HTMLButtonElement;
-        const menu = h("div", { class: "mail-row-menu", role: "menu" });
+        const menu = h("div", {
+          id: menuId,
+          class: "mail-row-menu",
+          role: "menu",
+        });
         const menuWrap = h("div", { class: "mail-row-menu-wrap" }, menuBtn);
-        let onDocDown: ((ev: Event) => void) | null = null;
-        let onMenuKey: ((ev: KeyboardEvent) => void) | null = null;
-
-        const closeMenu = (restoreFocus = false) => {
-          const attached = menu.isConnected ?? Boolean(menu.parentNode);
-          if (!attached) return;
-          menu.remove();
-          row.classList.remove("is-menu-open");
-          menuBtn.setAttribute("aria-expanded", "false");
-          if (onDocDown)
-            document.removeEventListener?.("pointerdown", onDocDown, true);
-          if (onMenuKey)
-            document.removeEventListener?.("keydown", onMenuKey, true);
-          onDocDown = null;
-          onMenuKey = null;
-          if (closeOpenMenu === closeMenu) closeOpenMenu = null;
-          if (restoreFocus) menuBtn.focus();
-        };
+        let menuHandle: ReturnType<typeof wirePopupMenu> | null = null;
+        const closeSelf = () => menuHandle?.close(false);
 
         const addMenuItem = (
           labelText: string,
@@ -1059,7 +1046,7 @@ function mailCraftTriageCard(
             text: labelText,
           }) as HTMLButtonElement;
           itemBtn.addEventListener("click", () => {
-            closeMenu(false);
+            menuHandle?.close(false);
             void run();
           });
           menu.append(itemBtn);
@@ -1106,34 +1093,23 @@ function mailCraftTriageCard(
           }
         };
 
-        menuBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (menu.isConnected ?? Boolean(menu.parentNode)) {
-            closeMenu(false);
-            return;
-          }
-          closeOpenMenu?.();
-          populateMenu();
-          menuWrap.append(menu);
-          row.classList.add("is-menu-open");
-          menuBtn.setAttribute("aria-expanded", "true");
-          closeOpenMenu = () => closeMenu(false);
-          onDocDown = (ev: Event) => {
-            if (!menuWrap.contains(ev.target as Node)) closeMenu(false);
-          };
-          onMenuKey = (ev: KeyboardEvent) => {
-            if (ev.key === "Escape") {
-              ev.preventDefault();
-              closeMenu(true);
-            }
-          };
-          document.addEventListener("pointerdown", onDocDown, true);
-          document.addEventListener("keydown", onMenuKey, true);
-          (
-            menu.querySelector(
-              ".mail-row-menu-item",
-            ) as HTMLButtonElement | null
-          )?.focus();
+        menuHandle = wirePopupMenu({
+          trigger: menuBtn,
+          menu,
+          id: menuId,
+          stopTriggerPropagation: true,
+          onOpen: () => {
+            closeOpenMenu?.();
+            populateMenu();
+            menuWrap.append(menu);
+            row.classList.add("is-menu-open");
+            closeOpenMenu = closeSelf;
+          },
+          onClose: () => {
+            menu.remove();
+            row.classList.remove("is-menu-open");
+            if (closeOpenMenu === closeSelf) closeOpenMenu = null;
+          },
         });
 
         const actions = h(
@@ -2184,19 +2160,22 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   journal.classList.add("mail-card");
   journal.classList.add("mail-activity-card");
   if (view.journal.length === 0) {
-    journal.append(
-      h(
-        "div",
-        { class: "mail-empty-inline" },
-        emptyState(
-          t(
-            "Nothing sorted yet. What Coucou does to your messages shows up here, with an Undo.",
-          ),
-          "idle",
-          pageAccent(),
-        ),
+    const emptyCard = emptyState(
+      "Nenhuma atividade registrada",
+      t(
+        "Nothing sorted yet. What Coucou does to your messages shows up here, with an Undo.",
       ),
+      [
+        button(
+          "Configurar regras",
+          () => ctx.navigate("mailRules"),
+          "primary",
+          true,
+        ),
+      ],
     );
+    emptyCard.classList.add("hub-state-compact");
+    journal.append(h("div", { class: "mail-empty-inline" }, emptyCard));
   }
   view.journal.forEach((e, i) => {
     if (i > 0) journal.append(divider());
@@ -2360,15 +2339,31 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   const drawRules = () => {
     clear(list);
     if (view.settings.rules.length === 0) {
-      list.append(
-        emptyState(
-          t(
-            "No rules yet. Example: if the sender contains “newsletter”, move to Junk.",
-          ),
-          "idle",
-          "#34D399",
+      const emptyCard = emptyState(
+        "Nenhuma regra criada",
+        t(
+          "No rules yet. Example: if the sender contains “newsletter”, move to Junk.",
         ),
+        [
+          button(
+            "Criar primeira regra",
+            () => {
+              builderCard.scrollIntoView?.({
+                behavior: "smooth",
+                block: "center",
+              });
+              const firstInput = builderCard.querySelector?.(
+                "input",
+              ) as HTMLElement | null;
+              firstInput?.focus?.();
+            },
+            "primary",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      list.append(emptyCard);
       return;
     }
     const activeCount = view.settings.rules.filter((r) => r.enabled).length;
@@ -2476,7 +2471,7 @@ function chipsPage(
   key: "banned" | "vip",
   placeholder: string,
   empty: string,
-  color: string,
+  _color: string,
   asideTitle: string,
   asideTips: string[],
 ) {
@@ -2523,7 +2518,13 @@ function chipsPage(
     const list = view.settings[key];
     countEl.textContent = `${list.length} ${list.length === 1 ? "item" : "itens"}`;
     if (list.length === 0) {
-      chips.append(emptyState(empty, "idle", color));
+      const emptyCard = emptyState(
+        key === "vip" ? "Nenhum remetente VIP" : "Nenhuma palavra bloqueada",
+        empty,
+        [button(t("Add"), () => field.focus?.(), "primary", true)],
+      );
+      emptyCard.classList.add("hub-state-compact");
+      chips.append(emptyCard);
       return;
     }
     const dotTone = key === "vip" ? "accent" : "warn";

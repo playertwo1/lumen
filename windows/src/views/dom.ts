@@ -174,6 +174,26 @@ export function decorativeCanvas(attrs: Attrs = {}): HTMLCanvasElement {
   return h("canvas", { ...attrs, "aria-hidden": "true" });
 }
 
+/**
+ * Creates an icon-only `<button type="button">` with a required localized `aria-label`
+ * (WCAG 2.2 SC 4.1.2, ARIA14). Passing a `Msg` from `tl(...)` preserves live language updates.
+ */
+export function iconButton(
+  label: string | Msg,
+  attrs: Attrs = {},
+  ...children: Child[]
+): HTMLButtonElement {
+  return h(
+    "button",
+    {
+      ...attrs,
+      type: "button",
+      "aria-label": label,
+    },
+    ...children,
+  );
+}
+
 /** Card dot used in every "who" row. */
 export function dot(color: string, size = 7): HTMLElement {
   return h("i", {
@@ -410,4 +430,41 @@ export class AccessibleSlider {
     this.fill.style.background = active ? this.accent : "#C5C8CD";
     this.knob.style.left = `clamp(0px, calc(${pct} - 4.5px), calc(100% - 9px))`;
   }
+}
+
+// ── Keyboard list rows (Ctrl+↓ Ctrl+↑ Ctrl+O) ─────────────────────────────────
+
+const rowOpens = new WeakMap<Element, () => void>();
+
+/** Associates a list row element with its Ctrl+O activation callback. */
+export function registerRowOpen(el: Element, onOpen: () => void) {
+  rowOpens.set(el, onOpen);
+}
+
+/** The rows of the GitHub list shown in `root`, top to bottom; none without one. */
+export function listRows(root: HTMLElement): HTMLElement[] {
+  const list = root.querySelector(".gh-list");
+  return list ? (Array.from(list.children) as HTMLElement[]) : [];
+}
+
+/**
+ * Highlights row `selection` and no other (GitHubPRRowView's `selected`).
+ * `reveal`: the highlight just moved, so its row scrolls into the three the
+ * list shows.
+ */
+export function highlightRow(
+  rows: readonly HTMLElement[],
+  selection: number | null,
+  reveal: boolean,
+) {
+  rows.forEach((el, i) => {
+    el.classList.toggle("selected", i === selection);
+  });
+  if (reveal && selection != null)
+    rows[selection]?.scrollIntoView({ block: "nearest" });
+}
+
+/** Ctrl+O: does what a click on the row does. */
+export function openRow(el: HTMLElement | undefined) {
+  if (el) rowOpens.get(el)?.();
 }
