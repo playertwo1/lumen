@@ -21,7 +21,16 @@ import {
   type Mudanca,
 } from "../../core/computador";
 import type { HubContext } from "../shell";
-import { button, card, divider, label, row, select, toggle } from "../ui";
+import {
+  button,
+  card,
+  divider,
+  emptyState,
+  label,
+  row,
+  select,
+  toggle,
+} from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function computadorPage(page: HTMLElement, ctx: HubContext) {
@@ -198,10 +207,34 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         ),
       }),
     );
-    if (config.apps.length === 0)
-      c.append(
-        h("div", { class: "hub-note", text: t("No app authorized yet.") }),
+    const input = h("input", {
+      type: "text",
+      class: "hub-input",
+      placeholder: t("App name"),
+      "aria-label": t("App name"),
+      value: typed,
+    }) as HTMLInputElement;
+    input.addEventListener("input", () => {
+      typed = input.value;
+    });
+    if (config.apps.length === 0) {
+      const emptyCard = emptyState(
+        t("No app authorized yet."),
+        "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele.",
+        [
+          button(
+            "Autorizar aplicativo",
+            () => {
+              input.focus?.();
+            },
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      c.append(emptyCard);
+    }
     for (const nome of config.apps) {
       c.append(
         divider(),
@@ -218,16 +251,6 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
-    const input = h("input", {
-      type: "text",
-      class: "hub-input",
-      placeholder: t("App name"),
-      "aria-label": t("App name"),
-      value: typed,
-    }) as HTMLInputElement;
-    input.addEventListener("input", () => {
-      typed = input.value;
-    });
     const add = () => {
       const r = comApp(config.apps, typed);
       if ("error" in r) {

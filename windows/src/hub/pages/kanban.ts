@@ -18,8 +18,15 @@
 // cartões e diz "Orbit não conectado".
 
 import { clear, h } from "../../views/dom";
-import { onEvent } from "../../core/bridge";
+import { TasksBridge, onEvent } from "../../core/bridge";
+import {
+  FlowBridge,
+  dictationModel,
+  flowKeyId,
+  type FlowStatus,
+} from "../../core/flow";
 import { orbitConnector } from "../conectar";
+import { hasMicTested } from "../mic-sandbox";
 import {
   KanbanBridge,
   TERMINAL_COLUMNS,
@@ -73,7 +80,158 @@ import {
 } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button, emptyState, icon, loadingState } from "../ui";
+import { button, emptyState, icon, keyLabel, loadingState } from "../ui";
+
+export const ONBOARDING_DISMISSED_KEY = "lumen.hub.onboarding.dismissed";
+
+export function isOnboardingDismissed(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(ONBOARDING_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function dismissOnboarding(): void {
+  try {
+    globalThis.localStorage?.setItem(ONBOARDING_DISMISSED_KEY, "1");
+  } catch {
+    // Blocked storage: the checklist stays hidden for this page render.
+  }
+}
+
+export interface OnboardingChecklistInput {
+  status: Partial<FlowStatus> | null | undefined;
+  hasMicTest: boolean;
+  hasDictations: boolean;
+  hasTasksOrNotes: boolean;
+  hasConnectedAccount: boolean;
+}
+
+export interface OnboardingStepState {
+  id: "dictation" | "mic" | "tasks" | "connect";
+  title: string;
+  detail: string;
+  actionLabel: string;
+  done: boolean;
+}
+
+export function computeOnboardingSteps(
+  input: OnboardingChecklistInput,
+): OnboardingStepState[] {
+  const status = input.status;
+  const prefs = status?.prefs;
+  const models = status?.models;
+  const dictationReady =
+    Boolean(prefs?.enabled) &&
+    Boolean(models) &&
+    prefs !== undefined &&
+    models !== undefined &&
+    dictationModel({
+      prefs,
+      models,
+      platform: status?.platform,
+    }).state === "ready";
+  const keyText = prefs
+    ? keyLabel(
+        status?.keys === "wayland" ? "wayland" : flowKeyId(prefs),
+        status?.platform ?? "windows",
+      )
+    : "Ctrl direito";
+
+  return [
+    {
+      id: "dictation",
+      title: "Ativar ditado local e modelo offline",
+      detail: "Transcreva voz no seu PC sem enviar áudio para a nuvem.",
+      actionLabel: dictationReady ? "Abrir ditado" : "Configurar ditado",
+      done: dictationReady,
+    },
+    {
+      id: "mic",
+      title: "Testar microfone e atalho",
+      detail: `Verifique o nível de voz e segure ${keyText} para testar.`,
+      actionLabel: "Abrir teste",
+      done: dictationReady && (input.hasMicTest || input.hasDictations),
+    },
+    {
+      id: "tasks",
+      title: "Organizar Tarefas ou Anotador",
+      detail: "Capture tarefas rápidas ou grave uma reunião localmente.",
+      actionLabel: "Abrir Tarefas",
+      done: input.hasTasksOrNotes,
+    },
+    {
+      id: "connect",
+      title: "Conectar E-mail ou Integrações",
+      detail: "Opcional: resuma conversas do Outlook clássico ou WhatsApp.",
+      actionLabel: "Conectar",
+      done: input.hasConnectedAccount,
+    },
+  ];
+}
+
+function onboardingChecklistCard(
+  steps: OnboardingStepState[],
+  handlers: {
+    onAction: (id: OnboardingStepState["id"]) => void;
+    onDismiss: () => void;
+  },
+): HTMLElement {
+  const firstPendingId = steps.find((s) => !s.done)?.id ?? null;
+  const rows = h("div", { class: "kb-onboarding-list" });
+
+  for (const step of steps) {
+    const isPrimary = step.id === firstPendingId;
+    const indicator = h("span", {
+      class: step.done ? "kb-onboarding-check is-done" : "kb-onboarding-check",
+      "aria-hidden": "true",
+    });
+    if (step.done) indicator.append(icon("check"));
+
+    const rowEl = h(
+      "div",
+      {
+        class: step.done ? "kb-onboarding-row is-done" : "kb-onboarding-row",
+        "data-onboarding-step": step.id,
+        "data-done": String(step.done),
+      },
+      h(
+        "div",
+        { class: "kb-onboarding-copy" },
+        indicator,
+        h(
+          "div",
+          { class: "kb-onboarding-text" },
+          h("span", { class: "kb-onboarding-step-title", text: step.title }),
+          h("span", { class: "kb-onboarding-step-detail", text: step.detail }),
+        ),
+      ),
+      button(
+        step.actionLabel,
+        () => handlers.onAction(step.id),
+        isPrimary ? "primary" : "",
+        true,
+      ),
+    );
+    rows.append(rowEl);
+  }
+
+  return h(
+    "section",
+    {
+      class: "kb-onboarding",
+      "aria-label": "Primeiros passos",
+    },
+    h(
+      "div",
+      { class: "kb-onboarding-head" },
+      h("h2", { class: "kb-onboarding-title", text: "Primeiros passos" }),
+      button("Pular por agora", handlers.onDismiss, "subtle", true),
+    ),
+    rows,
+  );
+}
 
 function moveMenu(
   card: KanbanCard,
@@ -508,6 +666,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let busy = false;
   let loaded = false;
   let left = false;
+  let onboardingDismissed = isOnboardingDismissed();
+  let hasTasksOrNotes = false;
+  let hasDictations = false;
+  let onboardingSignalsLoaded = false;
 
   const searchInput = h("input", {
     type: "search",
@@ -687,27 +849,61 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (boardCards.length === 0 && orbitCardsAll.length === 0) {
       clear(stateBox);
       clear(terminalToggles);
-      stateBox.append(
-        emptyState(
-          t("No conversations yet"),
-          t(
-            "Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval.",
-          ),
-          [
-            button(
-              t("Connect E-mail"),
-              () => ctx.navigate("mailOverview"),
-              "primary",
-            ),
-            button(
-              t("Open Integrations"),
-              () => ctx.navigate("integrations"),
-              "",
-            ),
-            button(t("Check again"), () => void load(true), "subtle"),
-          ],
+      const showChecklist = !onboardingDismissed;
+      const stack = h("div", { class: "kb-empty-stack" });
+      if (showChecklist) {
+        const hasConnectedAccount = Boolean(
+          accounts?.personal || board?.mailPersonal || connected(orbit),
+        );
+        const steps = computeOnboardingSteps({
+          status: ctx.status,
+          hasMicTest: hasMicTested(),
+          hasDictations,
+          hasTasksOrNotes,
+          hasConnectedAccount,
+        });
+        stack.append(
+          onboardingChecklistCard(steps, {
+            onAction: (id) => {
+              if (id === "dictation") ctx.navigate("dictation");
+              else if (id === "mic")
+                ctx.navigate("dictation", {
+                  expandSetup: true,
+                  focusTestBox: true,
+                });
+              else if (id === "tasks") ctx.navigate("tasks");
+              else ctx.navigate("integrations");
+            },
+            onDismiss: () => {
+              onboardingDismissed = true;
+              dismissOnboarding();
+              draw();
+            },
+          }),
+        );
+      }
+      const emptyCard = emptyState(
+        t("No conversations yet"),
+        t(
+          "Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval.",
         ),
+        [
+          button(
+            t("Connect E-mail"),
+            () => ctx.navigate("mailOverview"),
+            showChecklist ? "" : "primary",
+          ),
+          button(
+            t("Open Integrations"),
+            () => ctx.navigate("integrations"),
+            "",
+          ),
+          button(t("Check again"), () => void load(true), "subtle"),
+        ],
       );
+      if (showChecklist) emptyCard.classList.add("hub-state-compact");
+      stack.append(emptyCard);
+      stateBox.append(stack);
       return;
     }
     clear(stateBox);
@@ -784,6 +980,26 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  async function loadOnboardingSignals() {
+    if (onboardingDismissed || onboardingSignalsLoaded) return;
+    onboardingSignalsLoaded = true;
+    const [tasksState, notesState, flowStats] = await Promise.all([
+      TasksBridge.state().catch(() => null),
+      FlowBridge.notes().catch(() => null),
+      FlowBridge.stats().catch(() => null),
+    ]);
+    if (left) return;
+    const activeTasks = Array.isArray(tasksState?.items)
+      ? tasksState.items.filter((item) => !item.deleted_at).length
+      : 0;
+    const notesCount = Array.isArray(notesState?.notes)
+      ? notesState.notes.length
+      : 0;
+    hasTasksOrNotes = activeTasks > 0 || notesCount > 0;
+    hasDictations = (flowStats?.all?.dictations ?? 0) > 0;
+    draw();
+  }
+
   async function load(showLoading = false) {
     if (showLoading) {
       message.textContent = "";
@@ -800,7 +1016,13 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     else message.textContent = r.error;
     loaded = true;
     draw();
-    await Promise.all([loadMail(), loadOrbit()]);
+    const isEmpty =
+      (board?.cards?.length ?? 0) === 0 && (orbit?.cards?.length ?? 0) === 0;
+    await Promise.all([
+      loadMail(),
+      loadOrbit(),
+      isEmpty ? loadOnboardingSignals() : Promise.resolve(),
+    ]);
   }
 
   async function loadOrbit() {

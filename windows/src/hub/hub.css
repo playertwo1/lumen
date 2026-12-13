@@ -948,11 +948,80 @@ button.hub-btn.small {
 
 /* ── Dictation local setup & inline mic sandbox ──────────────────────────── */
 
+.hub-setup-wrap {
+  display: flex;
+  flex-direction: column;
+}
+
+.hub-setup-ready-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line);
+  cursor: pointer;
+  transition:
+    border-color 120ms ease,
+    background-color 120ms ease;
+}
+
+.hub-setup-ready-bar[hidden] {
+  display: none;
+}
+
+.hub-setup-ready-bar:hover {
+  border-color: var(--hub-line-strong);
+  background: var(--hub-surface);
+}
+
+.hub-setup-ready-info {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  min-width: 0;
+}
+
+.hub-setup-ready-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--hub-green);
+  flex: 0 0 auto;
+}
+
+.hub-setup-ready-label {
+  font: 600 13.5px/1.35 var(--font);
+  color: var(--hub-ink);
+}
+
+.hub-setup-ready-hint {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--hub-secondary);
+}
+
+.hub-setup-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .hub-setup-card {
   display: flex;
   flex-direction: column;
   gap: 14px;
   padding: 18px 20px;
+}
+
+.hub-setup-card[hidden] {
+  display: none;
 }
 
 .hub-setup-title {
@@ -1076,13 +1145,139 @@ button.hub-btn.small {
   line-height: 1.45;
 }
 
+/* ── Inline first-run onboarding checklist (Quadro de conversas) ─────────── */
+
+.kb-empty-stack {
+  width: 100%;
+  max-width: 680px;
+  margin: 24px auto 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.kb-empty-stack > .hub-state {
+  max-width: none;
+  margin: 0;
+}
+
+.kb-onboarding {
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line);
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.kb-onboarding-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--hub-line);
+}
+
+.kb-onboarding-title {
+  margin: 0;
+  font: 600 15px/1.35 var(--font);
+  color: var(--hub-ink);
+  letter-spacing: -0.01em;
+}
+
+.kb-onboarding-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.kb-onboarding-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--hub-line);
+}
+
+.kb-onboarding-row:last-child {
+  border-bottom: none;
+}
+
+.kb-onboarding-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-width: 0;
+}
+
+.kb-onboarding-check {
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+  border-radius: 999px;
+  border: 1.5px solid var(--hub-line-strong);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  color: var(--hub-green);
+}
+
+.kb-onboarding-check.is-done {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.14);
+}
+
+.kb-onboarding-check svg {
+  width: 12px;
+  height: 12px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.kb-onboarding-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.kb-onboarding-step-title {
+  font: 500 13.5px/1.4 var(--font);
+  color: var(--hub-ink);
+}
+
+.kb-onboarding-row.is-done .kb-onboarding-step-title {
+  color: var(--hub-secondary);
+}
+
+.kb-onboarding-step-detail {
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--hub-secondary);
+}
+
+.kb-onboarding-row > .hub-btn {
+  flex: 0 0 auto;
+}
+
+@media (max-width: 640px) {
+  .kb-onboarding-row {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hub-state-spinner {
     animation: none;
   }
   .hub-mic-bar,
   .hub-status,
-  .hub-status-chevron {
+  .hub-status-chevron,
+  .hub-setup-ready-bar {
     transition: none;
   }
 }

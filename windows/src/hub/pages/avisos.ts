@@ -31,7 +31,7 @@ import {
 } from "../../core/avisos";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button } from "../ui";
+import { button, emptyState } from "../ui";
 
 export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -458,12 +458,20 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "av-title", text: "O que o Lumen aprendeu" }),
     );
     if (rules.length === 0) {
-      settingsBox.append(
-        h("div", {
-          class: "hub-note",
-          text: "Nenhuma regra aprendida ainda.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma regra aprendida ainda.",
+        "Quando você marcar um aviso como útil ou silenciar um tipo de assunto, o Lumen registra sua preferência aqui.",
+        [
+          button(
+            "Abrir Quadro de conversas",
+            () => ctx.navigate("kanban"),
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      settingsBox.append(emptyCard);
     } else {
       const rulesBox = h("div", { class: "av-rules" });
       for (const r of rules) {
@@ -526,10 +534,22 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     }
     clear(noticesBox);
     noticesBox.append(h("div", { class: "av-title", text: t("Notices") }));
-    if (view.avisos.length === 0)
-      noticesBox.append(
-        h("div", { class: "hub-note", text: t("No notices right now.") }),
+    if (view.avisos.length === 0) {
+      const emptyCard = emptyState(
+        t("No notices right now."),
+        "Quando surgir uma conversa pendente ou um lembrete importante, o aviso aparece aqui.",
+        [
+          button(
+            "Abrir Quadro de conversas",
+            () => ctx.navigate("kanban"),
+            "primary",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      noticesBox.append(emptyCard);
+    }
     for (const a of view.avisos) noticesBox.append(noticeCard(a));
     clear(heldBox);
     heldBox.hidden = view.held.length === 0;
@@ -542,13 +562,22 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     promisesBox.append(
       h("div", { class: "av-title", text: t("Your promises") }),
     );
-    if (promises.length === 0)
-      promisesBox.append(
-        h("div", {
-          class: "hub-note",
-          text: t("No promises found in your conversations."),
-        }),
+    if (promises.length === 0) {
+      const emptyCard = emptyState(
+        t("No promises found in your conversations."),
+        "Conecte suas contas para que o Lumen identifique compromissos assumidos em conversas.",
+        [
+          button(
+            "Abrir Integrações",
+            () => ctx.navigate("integrations"),
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      promisesBox.append(emptyCard);
+    }
     for (const p of promises) promisesBox.append(promiseCard(p));
     drawSettings(view);
   }

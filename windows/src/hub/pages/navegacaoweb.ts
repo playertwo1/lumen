@@ -16,7 +16,7 @@ import {
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
-import { button, card, divider, label, row, toggle } from "../ui";
+import { button, card, divider, emptyState, label, row, toggle } from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
@@ -110,10 +110,34 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         ),
       }),
     );
-    if (config.dominios.length === 0)
-      c.append(
-        h("div", { class: "hub-note", text: t("No domain allowed yet.") }),
+    const input = h("input", {
+      type: "text",
+      class: "hub-input",
+      placeholder: t("Domain"),
+      "aria-label": t("Domain"),
+      value: typed,
+    }) as HTMLInputElement;
+    input.addEventListener("input", () => {
+      typed = input.value;
+    });
+    if (config.dominios.length === 0) {
+      const emptyCard = emptyState(
+        t("No domain allowed yet."),
+        "Adicione o primeiro domínio abaixo para permitir que o Lumen abra páginas apenas onde você autorizar.",
+        [
+          button(
+            "Adicionar domínio",
+            () => {
+              input.focus?.();
+            },
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      c.append(emptyCard);
+    }
     for (const d of config.dominios) {
       c.append(
         divider(),
@@ -132,16 +156,6 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
-    const input = h("input", {
-      type: "text",
-      class: "hub-input",
-      placeholder: t("Domain"),
-      "aria-label": t("Domain"),
-      value: typed,
-    }) as HTMLInputElement;
-    input.addEventListener("input", () => {
-      typed = input.value;
-    });
     const add = () => {
       const r = comDominio(config.dominios, typed);
       if ("error" in r) {

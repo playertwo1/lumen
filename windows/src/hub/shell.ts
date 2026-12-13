@@ -293,6 +293,8 @@ export interface HubNavigationTarget {
   taskId?: string;
   captureText?: string;
   noteId?: string;
+  expandSetup?: boolean;
+  focusTestBox?: boolean;
 }
 
 /** What a page gets to draw itself and reach the rest of the window. */
@@ -480,7 +482,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       return;
     }
     if (current !== "dictation") {
-      await show("dictation");
+      await show("dictation", undefined, {
+        expandSetup: true,
+        focusTestBox: true,
+      });
     }
     focusDictationTestBox(scroll);
   }

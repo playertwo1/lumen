@@ -21,7 +21,14 @@ import {
   type RepoConfig,
 } from "../../core/ajudantes";
 import type { HubContext } from "../shell";
-import { button, errorState, loadingState, select, toggle } from "../ui";
+import {
+  button,
+  emptyState,
+  errorState,
+  loadingState,
+  select,
+  toggle,
+} from "../ui";
 import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
 
@@ -245,6 +252,8 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     return card;
   }
 
+  let addInput: HTMLInputElement | null = null;
+
   function draw() {
     clear(listBox);
     listBox.append(
@@ -263,10 +272,28 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       }),
     );
     const all = cards();
-    if (all.length === 0)
-      listBox.append(
-        h("div", { class: "hub-note", text: t("No repository yet.") }),
+    if (all.length === 0) {
+      const emptyCard = emptyState(
+        t("No repository yet."),
+        "Adicione um repositório no formato dono/nome abaixo para ligar revisores, triagem de issues ou plano de PR localmente.",
+        [
+          button(
+            "Adicionar repositório",
+            () => {
+              addInput?.scrollIntoView?.({
+                behavior: "smooth",
+                block: "center",
+              });
+              addInput?.focus?.();
+            },
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      listBox.append(emptyCard);
+    }
     for (const c of all) listBox.append(repoCard(c));
     drawAdd();
   }
@@ -280,6 +307,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       "aria-label": t("Repository (owner/name)"),
       value: typed,
     }) as HTMLInputElement;
+    addInput = input;
     input.addEventListener("input", () => {
       typed = input.value;
     });
