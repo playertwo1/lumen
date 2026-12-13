@@ -313,20 +313,8 @@ pub fn ativar(
     Ok(conta(exec, candidatos, dir, colado))
 }
 
-fn pode_mutar(label: &str) -> bool {
-    label == crate::HUB_LABEL
-}
-
 fn pode_ler_estado(label: &str) -> bool {
     label == crate::HUB_LABEL || label == crate::island::WINDOW_LABEL
-}
-
-fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if pode_mutar(window.label()) {
-        Ok(())
-    } else {
-        Err(SO_HUB.into())
-    }
 }
 
 fn hub_ou_ilha(window: &WebviewWindow) -> Result<(), String> {
@@ -352,7 +340,7 @@ pub async fn github_conta_estado(window: WebviewWindow) -> Result<Conta, String>
 
 #[tauri::command]
 pub async fn github_conta_usar_gh(app: AppHandle, window: WebviewWindow) -> Result<Conta, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
     let colado = colado();
     let r = tokio::task::spawn_blocking(move || ativar(&Real, &candidatos(), &dir(), colado))
         .await
@@ -366,7 +354,7 @@ pub async fn github_conta_desconectar(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<Conta, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
     definir_em(&dir(), false)?;
     crate::integrations::github_token_changed(&app);
     github_conta_estado(window).await
@@ -376,7 +364,7 @@ pub async fn github_conta_desconectar(
 /// Devolve "terminal" ou "instalar".
 #[tauri::command]
 pub async fn github_conta_entrar(window: WebviewWindow) -> Result<&'static str, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
     tokio::task::spawn_blocking(|| {
         let Some(exe) = localizar(&Real, &candidatos()) else {
             crate::platform::open_url("https://cli.github.com");
@@ -606,9 +594,9 @@ mod tests {
         assert!(!pode_ler_estado("mochi"));
         assert!(!pode_ler_estado(""));
 
-        assert!(pode_mutar(crate::HUB_LABEL));
-        assert!(!pode_mutar(crate::island::WINDOW_LABEL));
-        assert!(!pode_mutar("mochi"));
+        assert!(crate::check_hub_label(crate::HUB_LABEL).is_ok());
+        assert!(crate::check_hub_label(crate::island::WINDOW_LABEL).is_err());
+        assert!(crate::check_hub_label("mochi").is_err());
     }
 
     #[test]
