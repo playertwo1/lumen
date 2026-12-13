@@ -106,7 +106,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
@@ -339,6 +339,9 @@ fn focus_window(app: AppHandle, focused: bool) {
     let Some(win) = island::window(&app) else {
         return;
     };
+    if focused {
+        clipboard::remember_target_window();
+    }
     platform::set_activating(&win, focused);
     if focused {
         let _ = win.set_focus();
@@ -471,12 +474,10 @@ fn open_in_vscode(path: Option<String>) -> bool {
     false
 }
 
-/// "Open terminal": brings forward the terminal or editor window the session
-/// runs in, when it was found (see session_window.rs); otherwise opens the
-/// folder in VS Code, as before. A session in herdr also gets its pane selected,
-/// and never falls back to VS Code.
-#[tauri::command]
-async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+pub(crate) async fn focus_or_open_session(
+    session_id: Option<String>,
+    path: Option<String>,
+) -> bool {
     let in_herdr = session_id.as_deref().is_some_and(herdr::focus);
     let Some(owners) = session_id.as_deref().and_then(session_window::lookup) else {
         return in_herdr || open_in_vscode(path);
@@ -511,6 +512,15 @@ async fn open_session(session_id: Option<String>, path: Option<String>) -> bool 
         });
         true
     }
+}
+
+/// "Open terminal": brings forward the terminal or editor window the session
+/// runs in, when it was found (see session_window.rs); otherwise opens the
+/// folder in VS Code, as before. A session in herdr also gets its pane selected,
+/// and never falls back to VS Code.
+#[tauri::command]
+async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+    focus_or_open_session(session_id, path).await
 }
 
 /// The Claude Desktop pill's target: the Claude app (Windows, and Linux with
@@ -1236,6 +1246,26 @@ fn settings_page_url(app: &AppHandle) -> WebviewUrl {
 /// island), labelled "settings" since it grew out of the settings window.
 pub const HUB_LABEL: &str = "settings";
 
+pub(crate) fn check_hub_label(label: &str) -> Result<(), String> {
+    if label == HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
+}
+
+pub(crate) fn only_window(window: &WebviewWindow, label: &str) -> Result<(), String> {
+    if window.label() == label {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
+}
+
+pub(crate) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
+    check_hub_label(window.label())
+}
+
 /// The Coucou window is created hidden at launch and only ever shown and
 /// hidden afterwards. A WebView2 window created later — on the main thread or
 /// not — silently comes up blank in this app, so the window that works is the
@@ -1408,10 +1438,14 @@ pub fn run() {
             capture_copy,
             capture_paste,
             clipboard::clipboard_list,
+            clipboard::clipboard_search,
+            clipboard::clipboard_get_item,
             clipboard::clipboard_copy,
+            clipboard::clipboard_paste,
             clipboard::clipboard_pin,
             clipboard::clipboard_delete,
             clipboard::clipboard_clear,
+            clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
             ocr::ocr_begin,
             ocr::ocr_copy,
@@ -1622,6 +1656,8 @@ pub fn run() {
             desktop::desktop_mochi_fly_out,
             desktop::desktop_mochi_fly_home,
             desktop::desktop_mochi_set_asleep,
+            desktop::desktop_mochi_move_step,
+            desktop::desktop_mochi_set_popover_open,
             sounds::custom_sounds,
             sounds::custom_sound,
             sounds::reveal_sounds_folder,
@@ -1696,11 +1732,27 @@ pub fn run() {
             orbit::orbit_create,
             proativo::proativo_view,
             proativo::proativo_em_silencio,
+            proativo::broker::proativo_briefing_entregue,
+            proativo::broker::proativo_marcar_briefing,
+            proativo::broker::proativo_compromisso_entregue,
+            proativo::broker::proativo_marcar_compromisso,
             proativo::proativo_dismiss,
+            proativo::proativo_followup_draft,
+            proativo::proativo_propose_routine,
+            proativo::proativo_registrar,
+            proativo::proativo_pode_avisar,
+            proativo::proativo_regras,
+            proativo::proativo_apagar_regra,
+            proativo::proativo_religar,
+            proativo::proativo_release_held,
+            proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
+            proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
+            proativo::proativo_feedback,
+            proativo::proativo_delete_rule,
             vigia::vigia_view,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
@@ -1720,6 +1772,7 @@ pub fn run() {
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
+            delegar_quadro::kanban_open_session,
             painel::painel_expandir,
             painel::painel_tamanho,
             painel::painel_recolher,
@@ -1815,6 +1868,10 @@ pub fn run() {
             tasks::tasks_snooze,
             tasks::tasks_delete,
             tasks::tasks_restore,
+            tasks::tasks_bulk_reschedule,
+            tasks::tasks_bulk_delete,
+            tasks::tasks_bulk_restore,
+            tasks::tasks_undo_complete,
             tasks::tasks_add_subtask,
             tasks::tasks_toggle_subtask,
             tasks::tasks_remove_subtask,
@@ -2051,5 +2108,17 @@ mod tests {
         assert!(!super::accepts_approval_decision("always", false));
         assert!(super::accepts_approval_decision("always", true));
         assert!(!super::accepts_approval_decision("other", true));
+    }
+
+    #[test]
+    fn check_hub_label_accepts_only_hub() {
+        assert_eq!(super::check_hub_label(super::HUB_LABEL), Ok(()));
+        for other in ["island", "main", "chat", ""] {
+            assert_eq!(
+                super::check_hub_label(other),
+                Err("not from this window".into()),
+                "{other}"
+            );
+        }
     }
 }

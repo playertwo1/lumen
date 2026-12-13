@@ -6,7 +6,13 @@
 
 import { ask, type AskResult } from "./ask";
 import { isDiffStep, lastTextStep, parseDiffStep } from "./diff";
-import type { KanbanBoard, KanbanCard, KanbanColumn } from "./kanban";
+import {
+  isSessionCard,
+  type KanbanBoard,
+  type KanbanCard,
+  type KanbanColumn,
+} from "./kanban";
+import type { Proposta } from "./ajudantes";
 import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
 import type { WaConversation, WaIslandView, WaMessage } from "./whatsapp";
 import type { AgentTask, ApprovalInfo } from "./state";
@@ -952,6 +958,55 @@ export function hojeCounts(
     agentes: needing + working,
     tarefas: tasks,
   };
+}
+
+/** Os dados lidos em fundo pelo painel, usados para calcular a assinatura de cada aba. */
+export interface TabSignatureData {
+  board: KanbanBoard | null;
+  mailState: MailState | null;
+  proposals: readonly Proposta[];
+}
+
+/**
+ * Assinatura do que a aba ativa desenha a partir da leitura de fundo (`refresh`).
+ * Mudanças que só afetam outra aba não alteram esta assinatura e não reconstroem o corpo da aba ativa.
+ */
+export function tabRenderSignature(
+  area: PainelArea,
+  data: TabSignatureData,
+): string {
+  switch (area) {
+    case "dia":
+      return JSON.stringify(["dia", data.board, data.proposals]);
+    case "quadro":
+      return JSON.stringify(["quadro", data.board]);
+    case "whatsapp":
+      return JSON.stringify([
+        "whatsapp",
+        data.board
+          ? {
+              available: data.board.available,
+              cards: whatsappCards(data.board),
+            }
+          : null,
+      ]);
+    case "email":
+      return JSON.stringify(["email", data.mailState, mailCards(data.board)]);
+    case "agentes":
+      return JSON.stringify([
+        "agentes",
+        (data.board?.cards ?? []).filter(
+          (c) => isSessionCard(c) && OPEN_COLUMNS.includes(c.column),
+        ),
+      ]);
+    case "github":
+      return JSON.stringify(["github", data.proposals]);
+  }
+}
+
+/** Assinatura dos contadores das abas no cabeçalho: quando só ela muda, basta redesenhar as abas. */
+export function headerBadgeSignature(counts: HojeCounts, github = 0): string {
+  return `${counts.tarefas}|${counts.conversas}|${counts.emails}|${counts.agentes}|${github}`;
 }
 
 /** Rótulo acessível do contador da aba Agentes: informa quantos aguardam e quantos trabalham. */

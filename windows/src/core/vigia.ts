@@ -46,6 +46,68 @@ export interface ChatOption {
   name: string;
 }
 
+export interface SummaryCounts {
+  waiting: number | null;
+  tasksToday: number | null;
+  eventsToday: number | null;
+  mailUnread: number | null;
+  orbitOpen: number | null;
+  claudePct: number | null;
+  codexPct: number | null;
+  ciTotal: number;
+  ciFailed: number;
+  ciUnknown: number;
+  buildsOk: number;
+  buildsFailed: number;
+}
+
+export interface SummaryBrief {
+  atMs: number;
+  counts: SummaryCounts;
+}
+
+export type AlertBriefKind =
+  | "message"
+  | "mail"
+  | "ci"
+  | "task"
+  | "quota"
+  | "disabled";
+
+export interface AlertBrief {
+  atMs: number;
+  kind: AlertBriefKind;
+  repo: string;
+  sha: string;
+  workflow: string;
+}
+
+export interface ChatMessageBrief {
+  fromMe: boolean;
+  text: string;
+}
+
+export interface ChatBrief {
+  name: string;
+  waiting: boolean;
+  messages: ChatMessageBrief[];
+}
+
+export interface MailBrief {
+  sender: string;
+  subject: string;
+}
+
+export interface BeforeBrief {
+  atMs: number;
+  title: string;
+  minutes: number;
+  chats: ChatBrief[];
+  tasks: string[];
+  mails: MailBrief[];
+  promises: number;
+}
+
 export interface VigiaView {
   summaryOn: boolean;
   summaryHour: number;
@@ -56,6 +118,9 @@ export interface VigiaView {
   vigias: Watcher[];
   chats: ChatOption[];
   recent: HistEntry[];
+  latestSummary: SummaryBrief | null;
+  recentAlerts: AlertBrief[];
+  recentBefores: BeforeBrief[];
   maxVigias: number;
   minInterval: number;
   maxInterval: number;
@@ -211,6 +276,80 @@ export function timeLabel(hour: number, minute: number): string {
 export function clock(ms: number): string {
   const d = new Date(ms);
   return `${two(d.getDate())}/${two(d.getMonth() + 1)} ${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** "14:30", na hora local do computador. */
+export function shortClock(ms: number): string {
+  const d = new Date(ms);
+  return `${two(d.getHours())}:${two(d.getMinutes())}`;
+}
+
+/** Contagem legível no resumo: `null` nunca vira zero. */
+export function countValue(n: number | null): string {
+  return n === null ? t("Unavailable") : String(n);
+}
+
+/** Saldo de cota formatado para a grade do resumo. */
+export function quotaSummaryValue(
+  claudePct: number | null,
+  codexPct: number | null,
+): string {
+  const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v)}%`);
+  return `Claude ${pct(claudePct)} / ChatGPT ${pct(codexPct)}`;
+}
+
+/** Estado agregado do CI na grade do resumo. */
+export function ciSummaryValue(c: SummaryCounts): string {
+  if (c.ciTotal <= 0) return "—";
+  if (c.ciFailed > 0) {
+    return t("{failed} failed of {total}", {
+      failed: String(c.ciFailed),
+      total: String(c.ciTotal),
+    });
+  }
+  if (c.ciUnknown > 0) {
+    return t("{unknown} unknown of {total}", {
+      unknown: String(c.ciUnknown),
+      total: String(c.ciTotal),
+    });
+  }
+  return t("{total} passed", { total: String(c.ciTotal) });
+}
+
+/** Contagem de builds locais na grade do resumo. */
+export function buildsSummaryValue(c: SummaryCounts): string {
+  if (c.buildsOk + c.buildsFailed === 0) return "—";
+  return t("{ok} passed / {failed} failed", {
+    ok: String(c.buildsOk),
+    failed: String(c.buildsFailed),
+  });
+}
+
+/** Linha legível de um alerta recente de vigia. */
+export function alertBriefText(a: AlertBrief): string {
+  switch (a.kind) {
+    case "message":
+      return t("New message from a watched person");
+    case "mail":
+      return t("New e-mail from a watched sender");
+    case "task":
+      return t("A task is due today");
+    case "quota":
+      return t("Quota under 20%");
+    case "disabled":
+      return t("A watcher was turned off after 10 failures in a row");
+    case "ci": {
+      const base = t("CI failed in {repo}", { repo: a.repo || "—" });
+      if (!a.sha) return base;
+      if (a.workflow) {
+        return `${base} (${t("commit {sha}, workflow {workflow}", {
+          sha: a.sha,
+          workflow: a.workflow,
+        })})`;
+      }
+      return `${base} (${t("commit {sha}", { sha: a.sha })})`;
+    }
+  }
 }
 
 /** Quando o vigia confere de novo, ou vazio se está desligado ou ainda não rodou. */

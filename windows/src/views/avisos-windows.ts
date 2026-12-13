@@ -9,6 +9,7 @@
 // Montado uma vez e sincronizado no lugar, como o cartão do WhatsApp.
 
 import { h, svg, clear, dot } from "./dom";
+import { liveBannerSlot } from "../core/live-region";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import {
@@ -48,15 +49,15 @@ export function buildAvisosWindowsCard(host: AvisosCardHost): AvisosCard {
     count,
   );
   const body = h("div", { class: "wa-list-body av-body" });
-  const status = h("div", {
+  const status = liveBannerSlot({
     class: "wa-read-status",
-    role: "status",
-    tabindex: "-1",
+    politeness: "polite",
+    attrs: { tabindex: "-1" },
   });
   const el = h(
     "div",
     { class: "int-card wa-card av-card" },
-    h("div", { class: "wa-list" }, head, body, status),
+    h("div", { class: "wa-list" }, head, body, status.el),
   );
 
   let key = "";
@@ -65,9 +66,10 @@ export function buildAvisosWindowsCard(host: AvisosCardHost): AvisosCard {
 
   async function copiar(id: string, code: string) {
     const ok = await Bridge.avisosWindowsCopy(code);
-    status.textContent = ok
-      ? "Código copiado."
-      : "Não foi possível copiar o código.";
+    status.show(ok ? "Código copiado." : "Não foi possível copiar o código.", {
+      politeness: ok ? "polite" : "assertive",
+      force: true,
+    });
     if (!ok) return;
     copiados.add(id);
     key = "";

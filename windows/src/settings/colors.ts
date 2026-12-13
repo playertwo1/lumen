@@ -2,7 +2,13 @@
 // Mac's dot in Settings → Active pills does the same. The dot looks exactly as
 // it always did; what is new is that it can be clicked.
 
-import { PILL_PALETTE, pillColor, withPillColor } from "../core/pill-colors";
+import {
+  PILL_PALETTE,
+  pillColor,
+  pillColorName,
+  withPillColor,
+} from "../core/pill-colors";
+import { trapFocus } from "../views/a11y";
 import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
 
@@ -27,47 +33,53 @@ export function colorDot(
     style: `background:${current()};${size}`,
     title: t("Color"),
     "aria-label": `${def.name} · ${t("Color")}`,
-    "aria-haspopup": "true",
+    "aria-haspopup": "dialog",
+    "aria-expanded": "false",
   });
 
   const open = () => {
     closeOpen?.();
     const palette = h("div", {
       class: "palette",
-      role: "group",
+      role: "dialog",
+      "aria-modal": "true",
       "aria-label": t("Color"),
     });
 
-    const close = () => {
+    let closed = false;
+    let releaseTrap: ((opts?: { restoreFocus?: boolean }) => void) | null =
+      null;
+
+    const close = (restoreFocus = false) => {
+      if (closed) return;
+      closed = true;
       palette.remove();
-      document.removeEventListener("mousedown", outside, true);
-      document.removeEventListener("keydown", onKey, true);
-      window.removeEventListener("resize", close);
-      closeOpen = null;
+      document.removeEventListener?.("mousedown", outside, true);
+      window.removeEventListener?.("resize", onResize);
+      if (closeOpen === closeWithoutRestore) closeOpen = null;
+      releaseTrap?.({ restoreFocus });
+      releaseTrap = null;
     };
+    const closeWithoutRestore = () => close(false);
     const outside = (e: Event) => {
       const at = e.target as Node;
-      if (!palette.contains(at) && at !== dot) close();
+      if (!palette.contains(at) && at !== dot) close(false);
     };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      close();
-      dot.focus();
-    };
+    const onResize = () => close(false);
     const choose = (hex: string | null) => {
       pick(withPillColor(colors(), def.id, hex, def.color));
       dot.style.background = current();
-      close();
-      dot.focus();
+      close(true);
     };
 
     const now = current();
     for (const hex of PILL_PALETTE) {
+      const name = pillColorName(hex);
       const swatch = h("button", {
         class: hex === now ? "swatch on" : "swatch",
         style: `background:${hex}`,
-        title: hex,
-        "aria-label": hex,
+        title: name,
+        "aria-label": name,
         "aria-pressed": hex === now,
       });
       swatch.addEventListener("click", () => choose(hex));
@@ -90,14 +102,23 @@ export function colorDot(
     palette.style.left = `${left}px`;
     palette.style.top = `${at.bottom + 8}px`;
 
-    document.addEventListener("mousedown", outside, true);
-    document.addEventListener("keydown", onKey, true);
-    window.addEventListener("resize", close);
-    closeOpen = close;
-    (
+    const initialFocus =
       palette.querySelector<HTMLElement>(".swatch.on") ??
-      palette.querySelector<HTMLElement>(".swatch")
-    )?.focus();
+      palette.querySelector<HTMLElement>(".swatch");
+    const inertTargets = Array.from(document.body.children).filter(
+      (child) => child !== palette,
+    ) as HTMLElement[];
+
+    document.addEventListener("mousedown", outside, true);
+    window.addEventListener("resize", onResize);
+    closeOpen = closeWithoutRestore;
+    releaseTrap = trapFocus(palette, {
+      initialFocus,
+      onEscape: () => close(true),
+      trigger: dot,
+      restoreFocus: dot,
+      inertTargets,
+    });
   };
 
   dot.addEventListener("click", () => (closeOpen ? closeOpen() : open()));

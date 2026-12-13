@@ -26,9 +26,6 @@ use crate::whatsapp::resposta::{
     Brain, Engine, EngineState, Engines, NoBrain, SystemBrain, LOW_QUOTA_PCT,
 };
 
-/// Quantas instruções o dono pode guardar.
-#[allow(dead_code)]
-pub const MAX_INSTRUCOES: usize = 5;
 /// O tamanho de uma instrução.
 pub const MAX_TEXTO: usize = 300;
 /// Chamadas ao modelo por dia, somando todas as instruções.
@@ -441,6 +438,18 @@ pub async fn falas_instrucao_rodar(
             .map(|i| i.id.as_str())
             .collect();
         gravar_uso(&path, &contado.lembrar(&instrucao.id, &r, &ids));
+    }
+    let outcome = match fim.fim {
+        "avisou" => Some(crate::proativo::politica::Outcome::Mostrou),
+        "pulou" => Some(crate::proativo::politica::Outcome::Pulou),
+        _ => None,
+    };
+    if let Some(outcome) = outcome {
+        crate::proativo::politica::record_now(
+            crate::proativo::politica::AlertType::Instrucao,
+            Some(&instrucao.id),
+            outcome,
+        );
     }
     crate::log::line(format!("falas: instrucao fim={}", fim.fim));
     fim

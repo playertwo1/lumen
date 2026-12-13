@@ -3,6 +3,11 @@
 // SIMULADA com alvo exato, motivo, selo Simulação, Permitir uma vez / Negar e recibo. Nada aqui executa algo
 // real nem chama rede. O texto de checks, motivo e alvo entra sempre como texto (textContent), nunca como HTML.
 
+import {
+  alertBanner,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   ActionCardsBridge,
@@ -52,10 +57,10 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
       view.state === "failed"
     ) {
       ciBody.append(
-        h("div", {
+        statusBanner({
           class: `hub-note ac-state ac-state-${view.state}`,
-          role: "status",
           text: view.message,
+          dedupeKey: "ac-ci-state",
         }),
       );
       if (view.state === "failed")
@@ -64,12 +69,14 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
     }
     if (view.state === "stale") {
       ciBody.append(
-        h("div", {
+        statusBanner({
           class: "hub-note ac-state ac-state-stale",
-          role: "status",
           text: view.message,
+          dedupeKey: "ac-ci-state",
         }),
       );
+    } else {
+      resetBannerDedupe("ac-ci-state", "polite");
     }
     for (const row of view.rows) {
       const head = h(
@@ -157,10 +164,17 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
       }),
       button("Propor ação simulada", () => void propose(), "primary", true),
     );
-    if (message)
+    if (message) {
       simBody.append(
-        h("div", { class: "hub-note ac-error", role: "alert", text: message }),
+        alertBanner({
+          class: "hub-note ac-error",
+          text: message,
+          dedupeKey: "ac-sim-err",
+        }),
       );
+    } else {
+      resetBannerDedupe("ac-sim-err", "assertive");
+    }
     if (!current) return;
     const view = projectActionCard(current, Date.now());
     const box = h("div", { class: "ac-card", "data-state": current.state });
@@ -196,9 +210,8 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
     }
     if (view.receipt) {
       box.append(
-        h(
-          "div",
-          { class: "ac-receipt", role: "status" },
+        statusBanner(
+          { class: "ac-receipt", dedupeKey: "ac-sim-receipt" },
           h("b", { text: "Recibo" }),
           h("div", { text: view.receipt.message }),
           h("div", { class: "hub-note", text: view.receipt.verification }),
@@ -208,6 +221,8 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
           }),
         ),
       );
+    } else {
+      resetBannerDedupe("ac-sim-receipt", "polite");
     }
     simBody.append(box);
   }

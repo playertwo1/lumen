@@ -165,12 +165,12 @@ test("My PRs counts, then says how many fail or that some still run", () => {
 test("default branch CI sums up the recent repos", () => {
   assert.deepEqual(mainCISummary([]), {
     failing: false,
-    color: "#6B7079",
+    color: "#9CA1AA",
     value: "no repos",
   });
   assert.deepEqual(mainCISummary([repo("a/b", "unknown")]), {
     failing: false,
-    color: "#6B7079",
+    color: "#9CA1AA",
     value: "unknown",
   });
   assert.deepEqual(mainCISummary([repo("a/b", "success")]), {
@@ -599,4 +599,103 @@ test("GitHub, GitLab and Gitea cards coexist and keep their own navigation", asy
   } finally {
     State.integrations = oldIntegrations;
   }
+});
+
+test("GitHub activity heatmap supports spatial pointer mapping, click toggle, and arrow-key navigation", async () => {
+  const { installFakeDom } = await import("./fakedom.mjs");
+  installFakeDom();
+  const { githubDetail, githubPulseCard } = await import(
+    "../src/views/github.ts"
+  );
+  const pulse = {
+    login: "me",
+    fetchedAt: 1,
+    myPRs: [],
+    toReview: [],
+    mainCI: [],
+  };
+  const stats = { totalRepos: 8, totalStars: 3 };
+  const card = githubPulseCard(pulse, stats, activity, () => {});
+  card.find(".gh-spark")[0].fire("click");
+
+  const detail = githubDetail(pulse, stats, activity, () => {});
+  const grid = detail.find(".gh-grid")[0];
+  const header = detail.find(".gh-head-right")[0];
+  const buttonCells = detail
+    .find("BUTTON")
+    .filter((b) => b.classList.contains("gh-cell"));
+  assert.equal(buttonCells.length, 0);
+  assert.equal(grid.getAttribute("tabindex"), "0");
+  assert.equal(header.getAttribute("aria-live"), "polite");
+  assert.equal(header.textContent, "42 past year · 8 repos");
+
+  // Mock layout geometry: 2 columns * 8.5px - 1.5px = 15.5px wide, 58px tall
+  grid.getBoundingClientRect = () => ({
+    left: 10,
+    top: 20,
+    width: 194,
+    height: 58,
+    right: 204,
+    bottom: 78,
+  });
+
+  const activeCount = () =>
+    detail.find(".gh-cell").filter((c) => c.classList.contains("active"))
+      .length;
+
+  // Hover over column 0, row 4 (Jan 9 · 12 contributions): x = 10 + 2, y = 20 + 4*8.5 + 2
+  grid.fire("pointermove", { clientX: 12, clientY: 56 });
+  assert.equal(header.textContent, "Jan 9 · 12 contributions");
+  assert.equal(activeCount(), 1);
+
+  // Leaving unpinned grid restores yearly summary
+  grid.fire("pointerleave");
+  assert.equal(header.textContent, "42 past year · 8 repos");
+  assert.equal(activeCount(), 0);
+
+  // Click pins column 1, row 1 (Jan 13 · 10 contributions)
+  grid.fire("click", { clientX: 10 + 8.5 + 2, clientY: 20 + 8.5 + 2 });
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+  grid.fire("pointerleave");
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+
+  // Clicking the same pinned day toggles it off
+  grid.fire("click", { clientX: 10 + 8.5 + 2, clientY: 20 + 8.5 + 2 });
+  assert.equal(header.textContent, "42 past year · 8 repos");
+
+  // Keyboard navigation: focus starts at newest day (Jan 13)
+  grid.fire("focus");
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+
+  // ArrowLeft moves to previous week, same weekday (Jan 6 · 1 contribution)
+  grid.fire("keydown", { key: "ArrowLeft" });
+  assert.equal(header.textContent, "Jan 6 · 1 contribution");
+
+  // ArrowDown moves to next day (Jan 7 · 4 contributions)
+  grid.fire("keydown", { key: "ArrowDown" });
+  assert.equal(header.textContent, "Jan 7 · 4 contributions");
+
+  // ArrowUp moves back (Jan 6 · 1 contribution)
+  grid.fire("keydown", { key: "ArrowUp" });
+  assert.equal(header.textContent, "Jan 6 · 1 contribution");
+
+  // ArrowRight moves to next week, same weekday (Jan 13 · 10 contributions)
+  grid.fire("keydown", { key: "ArrowRight" });
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+
+  // Home jumps to first day (Jan 5 · No contributions)
+  grid.fire("keydown", { key: "Home" });
+  assert.equal(header.textContent, "Jan 5 · No contributions");
+
+  // End jumps to last day (Jan 13 · 10 contributions)
+  grid.fire("keydown", { key: "End" });
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+
+  // Blur clears unpinned active day
+  grid.fire("blur");
+  assert.equal(header.textContent, "42 past year · 8 repos");
+  assert.equal(activeCount(), 0);
+
+  // Restore default section
+  card.find(".gh-stat")[0].fire("click");
 });
