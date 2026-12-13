@@ -282,8 +282,9 @@ export function camposDe(ferramenta: string, esquema: unknown): Campo[] {
     const tipo = def.type;
     if (Array.isArray(def.enum)) {
       let valores = (def.enum as unknown[]).map(String);
-      if (chave === "acao" && cat?.acoes)
-        valores = valores.filter((v) => v in cat.acoes!);
+      const acoes = cat?.acoes;
+      if (chave === "acao" && acoes)
+        valores = valores.filter((v) => v in acoes);
       campos.push({
         ...base,
         tipo: "opcoes",

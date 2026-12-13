@@ -26,8 +26,7 @@ body.settings-window {
     "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic",
     "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
   --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-  --ink: #f5f6f8; --dim: #9398a1; --dim-2: #6b7079; --bg: #0b0c0e; --card: #141518;
-  --hairline: rgba(255, 255, 255, 0.07); --green: #22c55e; --red: #f4505e; --amber: #f5a524;
+  --hairline: rgba(255, 255, 255, 0.07);
   padding: 22px 24px 32px;
   display: flex;
   flex-direction: column;
@@ -82,6 +81,10 @@ body.settings-window {
   font-size: 12.5px;
 }
 
+#settings-root .row > label.sr-only {
+  min-width: 0;
+}
+
 #settings-root .spacer {
   flex: 1 1 auto;
 }
@@ -114,12 +117,14 @@ body.settings-window {
 }
 
 #settings-root button.primary {
-  background: var(--ink);
-  color: #0b0c0e;
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  font-weight: 600;
 }
 
 #settings-root button.primary:hover:not(:disabled) {
-  background: #fff;
+  background: var(--hub-accent);
+  filter: brightness(1.06);
 }
 
 #settings-root button.danger {
@@ -200,7 +205,7 @@ body.settings-window {
 #settings-root select {
   font: 400 12.5px var(--font);
   background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--control-border);
   border-radius: 10px;
   color: var(--ink);
   padding: 5px 8px;
@@ -236,8 +241,8 @@ body.settings-window {
 
 #settings-root .diff:focus-visible,
 #settings-root [role="region"][tabindex="0"]:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 #settings-root .diff .add {
@@ -308,8 +313,8 @@ body.settings-window {
 }
 
 #settings-root .color-dot:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 body.settings-window .palette {
@@ -348,7 +353,8 @@ body.settings-window .palette .swatch::before {
 
 #settings-root .switch:focus-visible,
 body.settings-window .palette .swatch:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 body.settings-window .palette .swatch.on {
@@ -418,7 +424,7 @@ body.settings-window .palette .reset:hover:not(:disabled) {
   padding: 5px 10px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--control-border);
   color: var(--ink);
   text-align: center;
   flex: 0 0 auto;

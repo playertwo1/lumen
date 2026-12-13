@@ -80,10 +80,10 @@ export function brandText(text: string, lumen = LUMEN_WINDOWS): string {
     )
     .replace(/\bCoucou\b/gi, "Lumen")
     .replace(/\bMochi\b/gi, "Bússola");
-  return out.replace(
-    /\u0000(\d+)\u0000/g,
-    (_token, index: string) => protectedTokens[Number(index)],
-  );
+  for (let i = 0; i < protectedTokens.length; i++) {
+    out = out.replaceAll(`\u0000${i}\u0000`, protectedTokens[i]);
+  }
+  return out;
 }
 
 /** The picker's entries, each in its own language, in the Mac's order. */

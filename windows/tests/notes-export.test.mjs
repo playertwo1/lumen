@@ -2,7 +2,7 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { calls, emit, internals, sent, resetCalls } from "./tauri.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
 import { FlowBridge } from "../src/core/flow.ts";
 
 beforeEach(resetCalls);

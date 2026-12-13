@@ -1,18 +1,20 @@
-import { h } from "../views/dom";
+import { liveBannerSlot } from "../core/live-region";
 
 /** One write at a time; keep the form intact until the native store confirms it. */
 export function pageSave(page: HTMLElement) {
-  const error = h("div", { class: "hub-warn", role: "alert" });
-  error.hidden = true;
-  page.append(error);
+  const error = liveBannerSlot({
+    class: "hub-warn",
+    politeness: "assertive",
+    hideWhenEmpty: true,
+  });
+  page.append(error.el);
   let pending = false;
   return async (
     write: () => Promise<void>,
   ): Promise<"saved" | "failed" | "pending"> => {
     if (pending) return "pending";
     pending = true;
-    error.textContent = "";
-    error.hidden = true;
+    error.clear();
     const controls = [
       ...page.querySelectorAll<
         | HTMLInputElement
@@ -26,9 +28,9 @@ export function pageSave(page: HTMLElement) {
       await write();
       return "saved";
     } catch (cause) {
-      error.textContent =
-        cause instanceof Error ? cause.message : String(cause);
-      error.hidden = false;
+      error.show(cause instanceof Error ? cause.message : String(cause), {
+        force: true,
+      });
       return "failed";
     } finally {
       for (const { el, disabled } of controls) el.disabled = disabled;

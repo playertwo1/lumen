@@ -6,13 +6,39 @@ import {
   hexToRGB,
   keepsCharacterPalette,
 } from "../lumen/compass-engine";
+import type { BotStateName } from "../core/layout";
 import type { AgentTask } from "../core/state";
+import { N_, t } from "../i18n/i18n";
+
+const MINI_STATE_LABEL: Record<BotStateName, string> = {
+  idle: N_("Idle"),
+  working: N_("Working"),
+  thinking: N_("Thinking…"),
+  searching: N_("Searching"),
+  approval: N_("Waiting for your approval"),
+  question: N_("Question"),
+  error: N_("Error"),
+  finished: N_("Finished"),
+  ratelimit: N_("Rate limited"),
+  sleeping: N_("Sleeping"),
+  dizzy: N_("Dizzy"),
+};
+
+function miniBotLabel(task: AgentTask): string {
+  return `${task.name}: ${t(MINI_STATE_LABEL[task.state])}`;
+}
+
+export interface MiniBotOptions {
+  accessible?: boolean;
+}
 
 interface MiniBot {
+  slot: HTMLElement;
   canvas: HTMLCanvasElement;
   engine: BotEngine;
   cssSize: number;
   taskId: string;
+  accessible: boolean;
   /** Asked every frame: whether this one dances (the music pill's, MiniBotCanvasView). */
   dancing?: () => boolean;
 }
@@ -40,13 +66,24 @@ export function createMiniBot(
   task: AgentTask,
   bodySize: number,
   dancing?: () => boolean,
+  options?: MiniBotOptions,
 ): HTMLElement {
+  const accessible = options?.accessible === true;
   const slot = document.createElement("span");
   slot.className = "mini";
   slot.style.width = `${bodySize}px`;
   slot.style.height = `${bodySize}px`;
+  if (accessible) {
+    const label = miniBotLabel(task);
+    slot.setAttribute("role", "img");
+    slot.setAttribute("aria-label", label);
+    slot.title = label;
+  } else {
+    slot.setAttribute("aria-hidden", "true");
+  }
 
   const canvas = document.createElement("canvas");
+  canvas.setAttribute("aria-hidden", "true");
   const engineSize = bodySize / 0.6;
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   canvas.width = Math.round(engineSize * dpr);
@@ -67,10 +104,12 @@ export function createMiniBot(
   }
 
   live.set(canvas, {
+    slot,
     canvas,
     engine,
     cssSize: engineSize,
     taskId: task.id,
+    accessible,
     dancing,
   });
   return slot;
@@ -89,6 +128,13 @@ export function syncMiniBotStates(tasks: AgentTask[]) {
     if (!task) continue;
     mb.engine.setState(task.state);
     setMiniAgent(mb.engine, task);
+    if (mb.accessible) {
+      const label = miniBotLabel(task);
+      if (mb.slot.getAttribute("aria-label") !== label) {
+        mb.slot.setAttribute("aria-label", label);
+        mb.slot.title = label;
+      }
+    }
   }
 }
 

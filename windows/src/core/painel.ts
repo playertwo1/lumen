@@ -6,7 +6,13 @@
 
 import { ask, type AskResult } from "./ask";
 import { isDiffStep, lastTextStep, parseDiffStep } from "./diff";
-import type { KanbanBoard, KanbanCard, KanbanColumn } from "./kanban";
+import {
+  isSessionCard,
+  type KanbanBoard,
+  type KanbanCard,
+  type KanbanColumn,
+} from "./kanban";
+import type { Proposta } from "./ajudantes";
 import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
 import type { WaConversation, WaIslandView, WaMessage } from "./whatsapp";
 import type { AgentTask, ApprovalInfo } from "./state";
@@ -153,18 +159,61 @@ export function sortChats(rows: readonly PanelChatRow[]): PanelChatRow[] {
   );
 }
 
-/** A busca do topo da lista: filtra pelo nome (sem acento nem maiúsculas) ou pelos dígitos do número. */
+/** Verifica se o termo de busca aparece em algum campo de texto (sem acento nem maiúsculas) ou nos dígitos de um identificador. */
+export function matchesSearch(
+  query: string,
+  fields: readonly (string | null | undefined)[],
+  digitsTarget?: string,
+): boolean {
+  const q = foldSearch(query);
+  if (!q) return true;
+  for (const field of fields) {
+    if (field && foldSearch(field).includes(q)) return true;
+  }
+  if (digitsTarget) {
+    const digits = q.replace(/\D/g, "");
+    if (digits.length >= 3 && digitsTarget.split("@")[0].includes(digits))
+      return true;
+  }
+  return false;
+}
+
+/** A busca do topo da lista: filtra pelo nome, pela última mensagem ou pelos dígitos do número. */
 export function filterChats(
   rows: readonly PanelChatRow[],
   query: string,
 ): PanelChatRow[] {
-  const q = foldSearch(query);
-  if (!q) return [...rows];
-  const digits = q.replace(/\D/g, "");
-  return rows.filter(
-    (r) =>
-      foldSearch(r.name).includes(q) ||
-      (digits.length >= 3 && r.id.split("@")[0].includes(digits)),
+  if (!foldSearch(query)) return [...rows];
+  return rows.filter((r) => matchesSearch(query, [r.name, r.last?.text], r.id));
+}
+
+/** Filtra cartões de conversa do quadro por título, resumo e rascunho. */
+export function filterCards(
+  cards: readonly KanbanCard[],
+  query: string,
+): KanbanCard[] {
+  if (!foldSearch(query)) return [...cards];
+  return cards.filter((c) =>
+    matchesSearch(query, [c.title, c.summary, c.draft]),
+  );
+}
+
+/** Filtra itens de e-mail por remetente, assunto e etiqueta da triagem. */
+export function filterMailItems<
+  T extends { sender: string; subject: string; tag: TriageTag | null },
+>(
+  items: readonly T[],
+  query: string,
+  tagLabel: (tag: TriageTag) => string,
+): T[] {
+  if (!foldSearch(query)) return [...items];
+  return items.filter((x) =>
+    matchesSearch(query, [
+      x.sender,
+      x.subject,
+      x.tag ? tagLabel(x.tag) : null,
+      x.tag,
+    ]),
   );
 }
 
@@ -404,9 +453,7 @@ export function unreadMails(
   const key = (sender: string, subject: string) =>
     `${sender.trim().toLocaleLowerCase("pt-BR")}\n${subject.trim().toLocaleLowerCase("pt-BR")}`;
   const known = new Set(
-    cards
-      .filter((c) => c.mail)
-      .map((c) => key(c.mail!.sender, c.mail!.subject)),
+    cards.flatMap((c) => (c.mail ? [key(c.mail.sender, c.mail.subject)] : [])),
   );
   return messages
     .filter(
@@ -903,13 +950,122 @@ export function hojeCounts(
   unreadMails: number,
   needing: number,
   tasks = 0,
+  working = 0,
 ): HojeCounts {
   return {
     conversas: waiting + unreadChats,
     emails: unreadMails,
-    agentes: needing,
+    agentes: needing + working,
     tarefas: tasks,
   };
+}
+
+/** Os dados lidos em fundo pelo painel, usados para calcular a assinatura de cada aba. */
+export interface TabSignatureData {
+  board: KanbanBoard | null;
+  mailState: MailState | null;
+  proposals: readonly Proposta[];
+}
+
+/**
+ * Assinatura do que a aba ativa desenha a partir da leitura de fundo (`refresh`).
+ * Mudanças que só afetam outra aba não alteram esta assinatura e não reconstroem o corpo da aba ativa.
+ */
+export function tabRenderSignature(
+  area: PainelArea,
+  data: TabSignatureData,
+): string {
+  switch (area) {
+    case "dia":
+      return JSON.stringify(["dia", data.board, data.proposals]);
+    case "quadro":
+      return JSON.stringify(["quadro", data.board]);
+    case "whatsapp":
+      return JSON.stringify([
+        "whatsapp",
+        data.board
+          ? {
+              available: data.board.available,
+              cards: whatsappCards(data.board),
+            }
+          : null,
+      ]);
+    case "email":
+      return JSON.stringify(["email", data.mailState, mailCards(data.board)]);
+    case "agentes":
+      return JSON.stringify([
+        "agentes",
+        (data.board?.cards ?? []).filter(
+          (c) => isSessionCard(c) && OPEN_COLUMNS.includes(c.column),
+        ),
+      ]);
+    case "github":
+      return JSON.stringify(["github", data.proposals]);
+  }
+}
+
+/** Assinatura dos contadores das abas no cabeçalho: quando só ela muda, basta redesenhar as abas. */
+export function headerBadgeSignature(counts: HojeCounts, github = 0): string {
+  return `${counts.tarefas}|${counts.conversas}|${counts.emails}|${counts.agentes}|${github}`;
+}
+
+/** Rótulo acessível do contador da aba Agentes: informa quantos aguardam e quantos trabalham. */
+export function agentsTabLabel(needing: number, working: number): string {
+  if (needing > 0 && working > 0)
+    return t("{waiting} waiting, {working} working", {
+      waiting: String(needing),
+      working: String(working),
+    });
+  if (needing > 0) return `${needing} ${t("Agents waiting")}`;
+  if (working > 0) return `${working} ${t("Agents working")}`;
+  return "";
+}
+
+function normAgentText(value: string | null | undefined): string {
+  return (value ?? "").trim().toLocaleLowerCase("pt-BR");
+}
+
+function sameAgentName(rowName: string, cardAgent: string): boolean {
+  const a = normAgentText(rowName);
+  const b = normAgentText(cardAgent);
+  if (!a || !b) return false;
+  return a === b || a.startsWith(b) || b.startsWith(a);
+}
+
+/** Encontra a sessão ativa correspondente a um cartão `sessao` do quadro, ou `null` se não estiver em execução. */
+export function matchSessionCard(
+  card: KanbanCard,
+  rows: readonly AgentRow[],
+): AgentRow | null {
+  const byId = rows.find((r) => r.id === card.id);
+  if (byId) return byId;
+  const parts = card.title.split(" · ").map((s) => s.trim());
+  const full = normAgentText(card.title);
+  if (parts.length >= 2) {
+    const [agentPart, ...rest] = parts;
+    const projectPart = normAgentText(rest.join(" · "));
+    const exact = rows.find(
+      (r) =>
+        sameAgentName(r.name, agentPart) &&
+        normAgentText(r.folder) === projectPart,
+    );
+    if (exact) return exact;
+    return (
+      rows.find(
+        (r) =>
+          (projectPart && normAgentText(r.folder) === projectPart) ||
+          normAgentText(r.title) === full,
+      ) ?? null
+    );
+  }
+  return (
+    rows.find(
+      (r) =>
+        normAgentText(r.title) === full ||
+        normAgentText(r.folder) === full ||
+        sameAgentName(r.name, card.title),
+    ) ?? null
+  );
 }
 
 export type PainelResult<T> = AskResult<T>;

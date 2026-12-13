@@ -7,6 +7,7 @@
 
 import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
+import type { OrbitCard } from "./orbit";
 
 export type KanbanColumn = "precisa" | "afazer" | "esperando" | "feito" | "nao";
 
@@ -18,6 +19,23 @@ export const COLUMN_ORDER: KanbanColumn[] = [
   "feito",
   "nao",
 ];
+
+/** Colunas ativas sempre visíveis acima da dobra. */
+export const ACTIVE_COLUMNS: KanbanColumn[] = [
+  "precisa",
+  "afazer",
+  "esperando",
+];
+
+/** Colunas terminais recolhidas quando vazias, com alternador compacto na barra superior. */
+export const TERMINAL_COLUMNS: KanbanColumn[] = ["feito", "nao"];
+
+export type KanbanSourceFilter =
+  | "all"
+  | "whatsapp"
+  | "email"
+  | "orbit"
+  | "sessao";
 
 /** Conversa (J2) e e-mail (J3); tarefa e promessa chegam depois e já têm o seu tipo. */
 export type KanbanKind =
@@ -145,6 +163,74 @@ export function isSessionCard(card: KanbanCard): boolean {
 
 export function isMailCard(card: KanbanCard): boolean {
   return card.kind === "email" && card.mail !== null && card.mail !== undefined;
+}
+
+/** Origem do cartão do quadro para os filtros da barra superior. */
+export function cardSource(
+  card: KanbanCard,
+): Exclude<KanbanSourceFilter, "all" | "orbit"> {
+  if (isMailCard(card)) return "email";
+  if (isSessionCard(card)) return "sessao";
+  return "whatsapp";
+}
+
+function normalizeQuery(query: string): string {
+  return query.trim().toLowerCase();
+}
+
+/** Filtra um cartão do quadro (WhatsApp, E-mail ou Sessão) por origem e busca textual local. */
+export function matchesKanbanCard(
+  card: KanbanCard,
+  filter: KanbanSourceFilter,
+  query: string,
+): boolean {
+  if (filter !== "all" && cardSource(card) !== filter) return false;
+  const q = normalizeQuery(query);
+  if (!q) return true;
+  const haystack = [
+    card.title,
+    card.summary ?? "",
+    card.mail?.sender ?? "",
+    card.mail?.subject ?? "",
+    card.draft ?? "",
+  ]
+    .join("\n")
+    .toLowerCase();
+  return haystack.includes(q);
+}
+
+/** Filtra um cartão do Orbit por origem e busca textual local (título, cliente, prazo). */
+export function matchesOrbitCard(
+  card: OrbitCard,
+  filter: KanbanSourceFilter,
+  query: string,
+): boolean {
+  if (filter !== "all" && filter !== "orbit") return false;
+  const q = normalizeQuery(query);
+  if (!q) return true;
+  const haystack = [card.title, card.clientName ?? "", card.dueOn ?? ""]
+    .join("\n")
+    .toLowerCase();
+  return haystack.includes(q);
+}
+
+/** Colunas visíveis: ativas sempre aparecem; terminais vazias recolhem por padrão até o clique. */
+export function visibleColumns(
+  counts: Record<KanbanColumn, number>,
+  overrides: ReadonlyMap<KanbanColumn, boolean> = new Map(),
+): KanbanColumn[] {
+  return COLUMN_ORDER.filter((col) => {
+    if (!TERMINAL_COLUMNS.includes(col)) return true;
+    const forced = overrides.get(col);
+    if (forced !== undefined) return forced;
+    return counts[col] > 0;
+  });
+}
+
+/** Total de itens propostos para limpeza de e-mail (para o contador do botão na barra). */
+export function cleanupItemCount(view: CleanupView | null): number {
+  if (view?.state !== "ok") return 0;
+  return view.groups.reduce((sum, g) => sum + g.items.length, 0);
 }
 
 /** O título de um grupo de limpeza: "37 promoções e newsletters: arquivar?". */
@@ -404,4 +490,7 @@ export const KanbanBridge = {
     }),
   /** O Desfazer do lote: devolve todas as mensagens à Entrada. */
   undo: (batch: string) => ask<UndoResult>("kanban_mail_undo", { batch }),
+  /** Retoma a janela do terminal ou abre a pasta vinculada a um cartão de sessão delegada. */
+  openSession: (card: KanbanCard) =>
+    ask<void>("kanban_open_session", { id: card.id }),
 };

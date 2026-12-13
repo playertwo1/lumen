@@ -17,18 +17,69 @@ mod watch;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
-use history::{History, Kind, StoredText};
+use history::{match_snippet, text_lines, History, Kind, KindFilter, StoredText};
 
 /// What starts the sealed file. The same magic as the dictation history: sealed with the user's DPAPI key.
 const SEALED: &[u8] = b"LUMEN-DPAPI-1\n";
 /// Characters of a text the list shows; the whole text is copied back.
 const PREVIEW_CHARS: usize = 320;
+
+/// Active watcher-suppression scopes (ref-counted so overlapping transactions stay suppressed).
+static WATCH_SUPPRESSED: AtomicUsize = AtomicUsize::new(0);
+
+/// Keeps the clipboard watcher from scheduling timers or calling `OpenClipboard`
+/// while Lumen is performing a coordinated clipboard transaction.
+#[must_use = "dropping WatchSuppression immediately re-enables the clipboard watcher"]
+pub struct WatchSuppression {
+    _private: (),
+}
+
+impl Drop for WatchSuppression {
+    fn drop(&mut self) {
+        WATCH_SUPPRESSED.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Suppresses the clipboard watcher until the returned guard is dropped.
+pub fn suppress_watch() -> WatchSuppression {
+    WATCH_SUPPRESSED.fetch_add(1, Ordering::SeqCst);
+    WatchSuppression { _private: () }
+}
+
+/// Whether one or more clipboard transactions currently suppress the watcher.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn is_watch_suppressed() -> bool {
+    WATCH_SUPPRESSED.load(Ordering::SeqCst) > 0
+}
+
+/// Pure gate used by the watcher before scheduling a settle/retry timer or opening the clipboard.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn should_skip_watch_event(suppressed: bool, seq: u32, own: u32) -> bool {
+    suppressed || (seq != 0 && seq == own)
+}
+
+/// Marks the current clipboard sequence number as written by Lumen itself so it is not recorded in history.
+pub fn mark_own() {
+    watch::mark_own();
+}
+
+/// Current OS clipboard sequence number (`GetClipboardSequenceNumber` on Windows, `None` elsewhere).
+pub fn sequence() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        Some(watch::sequence())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
 
 #[cfg(not(windows))]
 mod watch {
@@ -51,6 +102,55 @@ struct Service {
 }
 
 static SERVICE: Mutex<Option<Service>> = Mutex::new(None);
+#[cfg(windows)]
+static TARGET_WINDOW: Mutex<Option<u64>> = Mutex::new(None);
+static PASTE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+
+struct PasteGuard;
+
+impl PasteGuard {
+    fn try_acquire() -> Option<Self> {
+        PASTE_IN_FLIGHT
+            .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+            .ok()
+            .map(|_| PasteGuard)
+    }
+}
+
+impl Drop for PasteGuard {
+    fn drop(&mut self) {
+        PASTE_IN_FLIGHT.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Remembers the current external foreground window before the island activates so `clipboard_paste`
+/// can verify the exact prior target without ever forcing focus.
+pub fn remember_target_window() {
+    #[cfg(windows)]
+    {
+        // `foreground_app()` returns None when the foreground window belongs to this process.
+        if crate::flow::os::foreground_app().is_some() {
+            if let Some(hwnd) = crate::flow::os::foreground_window() {
+                *TARGET_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd);
+            }
+        }
+    }
+}
+
+#[cfg(windows)]
+fn is_valid_target_hwnd(raw: u64) -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow, IsWindowVisible};
+    if raw == 0 {
+        return false;
+    }
+    let hwnd = HWND(raw as usize as *mut _);
+    unsafe {
+        IsWindow(Some(hwnd)).as_bool()
+            && IsWindowVisible(hwnd).as_bool()
+            && !IsIconic(hwnd).as_bool()
+    }
+}
 
 fn with<T>(f: impl FnOnce(&mut Service) -> T) -> T {
     let mut guard = SERVICE.lock().unwrap_or_else(|e| e.into_inner());
@@ -202,12 +302,13 @@ fn listen(app: &AppHandle) {
 
 /// Text on the clipboard that is not recorded in the history (a copied code, a read text).
 pub fn write_text_own(text: &str) -> bool {
+    let _guard = suppress_watch();
     let ok = arboard::Clipboard::new()
         .ok()
         .and_then(|mut c| c.set_text(text).ok())
         .is_some();
     if ok {
-        watch::mark_own();
+        mark_own();
     }
     ok
 }
@@ -245,12 +346,90 @@ pub struct ListView {
     pub items: Vec<ItemView>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchItemView {
+    pub id: u64,
+    pub kind: Kind,
+    pub preview: String,
+    pub snippet: String,
+    pub chars: usize,
+    pub lines: usize,
+    pub thumb: String,
+    pub width: u32,
+    pub height: u32,
+    pub pinned: bool,
+    pub at_ms: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchResult {
+    pub enabled: bool,
+    pub items: Vec<SearchItemView>,
+    pub total_matches: usize,
+    pub total_items: usize,
+    pub pinned_count: usize,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemDetail {
+    pub id: u64,
+    pub kind: Kind,
+    pub text: String,
+    pub chars: usize,
+    pub lines: usize,
+    pub thumb: String,
+    pub width: u32,
+    pub height: u32,
+    pub pinned: bool,
+    pub at_ms: u64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PasteOutcome {
+    pub copied: bool,
+    pub pasted: bool,
+    pub reason: &'static str,
+}
+
 fn preview(text: &str) -> String {
     let mut out: String = text.chars().take(PREVIEW_CHARS).collect();
     if text.chars().count() > PREVIEW_CHARS {
         out.push('…');
     }
     out
+}
+
+fn write_item_to_clipboard(id: u64) -> Option<bool> {
+    let found = with(|s| {
+        let item = s.history.get(id)?;
+        Some((item.kind, item.text.clone(), s.images.get(&id).cloned()))
+    });
+    let (kind, text, png) = found?;
+    let ok = {
+        let _guard = suppress_watch();
+        let ok = match kind {
+            Kind::Text => arboard::Clipboard::new()
+                .ok()
+                .and_then(|mut c| c.set_text(text).ok())
+                .is_some(),
+            Kind::Image => png.is_some_and(|bytes| crate::capture::put_png(&bytes)),
+        };
+        if ok {
+            mark_own();
+        }
+        ok
+    };
+    if ok {
+        with(|s| {
+            s.history.touch(id, now_ms());
+            save_texts(s);
+        });
+    }
+    Some(ok)
 }
 
 #[tauri::command]
@@ -277,32 +456,209 @@ pub fn clipboard_list(window: WebviewWindow) -> Result<ListView, String> {
     }))
 }
 
+/// Full-text search across stored in-memory items (past the 320-char preview cap), with kind and pinned filters.
+#[tauri::command]
+pub fn clipboard_search(
+    window: WebviewWindow,
+    query: Option<String>,
+    kind: Option<KindFilter>,
+    pinned_only: Option<bool>,
+) -> Result<SearchResult, String> {
+    island_only(&window)?;
+    let query = query.unwrap_or_default();
+    let kind = kind.unwrap_or_default();
+    let pinned_only = pinned_only.unwrap_or(false);
+    Ok(with(|s| {
+        let total_items = s.history.items().len();
+        let pinned_count = s.history.items().iter().filter(|i| i.pinned).count();
+        let matches = s.history.search(&query, kind, pinned_only);
+        let total_matches = matches.len();
+        let items = matches
+            .into_iter()
+            .map(|item| SearchItemView {
+                id: item.id,
+                kind: item.kind,
+                preview: preview(&item.text),
+                snippet: if item.kind == Kind::Text {
+                    match_snippet(&item.text, &query, PREVIEW_CHARS)
+                } else {
+                    String::new()
+                },
+                chars: item.text.chars().count(),
+                lines: if item.kind == Kind::Text {
+                    text_lines(&item.text)
+                } else {
+                    0
+                },
+                thumb: item.thumb.clone(),
+                width: item.width,
+                height: item.height,
+                pinned: item.pinned,
+                at_ms: item.at_ms,
+            })
+            .collect();
+        SearchResult {
+            enabled: s.enabled,
+            items,
+            total_matches,
+            total_items,
+            pinned_count,
+        }
+    }))
+}
+
+/// Full text or image metadata of one selected item, loaded on demand for the inline preview drawer.
+#[tauri::command]
+pub fn clipboard_get_item(window: WebviewWindow, id: u64) -> Result<Option<ItemDetail>, String> {
+    island_only(&window)?;
+    Ok(with(|s| {
+        s.history.get(id).map(|item| ItemDetail {
+            id: item.id,
+            kind: item.kind,
+            text: item.text.clone(),
+            chars: item.text.chars().count(),
+            lines: if item.kind == Kind::Text {
+                text_lines(&item.text)
+            } else {
+                0
+            },
+            thumb: item.thumb.clone(),
+            width: item.width,
+            height: item.height,
+            pinned: item.pinned,
+            at_ms: item.at_ms,
+        })
+    }))
+}
+
 /// A click on an item: it goes back to the clipboard (and is the newest again).
 #[tauri::command]
 pub fn clipboard_copy(window: WebviewWindow, id: u64) -> Result<bool, String> {
     island_only(&window)?;
-    let found = with(|s| {
-        let item = s.history.get(id)?;
-        Some((item.kind, item.text.clone(), s.images.get(&id).cloned()))
-    });
-    let Some((kind, text, png)) = found else {
-        return Ok(false);
+    Ok(write_item_to_clipboard(id).unwrap_or(false))
+}
+
+/// Copies the item with `watch::mark_own()`, restores `WS_EX_NOACTIVATE`, verifies the captured
+/// prior external window is still valid and in front (never forcing focus), waits for modifiers
+/// to release, and sends one `Ctrl+V` or `Ctrl+Shift+V` keystroke.
+#[tauri::command]
+pub fn clipboard_paste(
+    window: WebviewWindow,
+    id: u64,
+    shift: Option<bool>,
+) -> Result<PasteOutcome, String> {
+    island_only(&window)?;
+    let Some(_guard) = PasteGuard::try_acquire() else {
+        return Ok(PasteOutcome {
+            copied: false,
+            pasted: false,
+            reason: "busy",
+        });
     };
-    let ok = match kind {
-        Kind::Text => arboard::Clipboard::new()
-            .ok()
-            .and_then(|mut c| c.set_text(text).ok())
-            .is_some(),
-        Kind::Image => png.is_some_and(|bytes| crate::capture::put_png(&bytes)),
+    let Some(ok) = write_item_to_clipboard(id) else {
+        return Ok(PasteOutcome {
+            copied: false,
+            pasted: false,
+            reason: "not_found",
+        });
     };
-    if ok {
-        watch::mark_own();
-        with(|s| {
-            s.history.touch(id, now_ms());
-            save_texts(s);
+    if !ok {
+        return Ok(PasteOutcome {
+            copied: false,
+            pasted: false,
+            reason: "clipboard_failed",
         });
     }
-    Ok(ok)
+    crate::platform::set_activating(&window, false);
+
+    #[cfg(windows)]
+    {
+        let target = *TARGET_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(target_hwnd) = target else {
+            return Ok(PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            });
+        };
+        if !is_valid_target_hwnd(target_hwnd) {
+            return Ok(PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            });
+        }
+        // Wait briefly for Windows to return focus naturally after WS_EX_NOACTIVATE is restored.
+        // Never force focus onto a dead, minimized, or changed window.
+        let mut in_front = crate::flow::os::foreground_window() == Some(target_hwnd);
+        if !in_front {
+            for _ in 0..8 {
+                std::thread::sleep(std::time::Duration::from_millis(15));
+                if crate::flow::os::foreground_window() == Some(target_hwnd) {
+                    in_front = true;
+                    break;
+                }
+            }
+        }
+        if !in_front {
+            return Ok(PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            });
+        }
+        let modifiers: Vec<String> = [
+            "ControlLeft",
+            "ControlRight",
+            "AltLeft",
+            "AltRight",
+            "ShiftLeft",
+            "ShiftRight",
+            "MetaLeft",
+            "MetaRight",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        if !crate::flow::os::wait_key_released(&modifiers) {
+            return Ok(PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "modifier_held",
+            });
+        }
+        if !is_valid_target_hwnd(target_hwnd)
+            || crate::flow::os::foreground_window() != Some(target_hwnd)
+        {
+            return Ok(PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            });
+        }
+        match crate::flow::os::send_paste(shift.unwrap_or(false)) {
+            Ok(()) => Ok(PasteOutcome {
+                copied: true,
+                pasted: true,
+                reason: "pasted",
+            }),
+            Err(_) => Ok(PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "keystroke_failed",
+            }),
+        }
+    }
+
+    #[cfg(not(windows))]
+    {
+        let _ = shift;
+        Ok(PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "unsupported",
+        })
+    }
 }
 
 #[tauri::command]
@@ -338,6 +694,18 @@ pub fn clipboard_clear(window: WebviewWindow) -> Result<(), String> {
         save_texts(s);
     });
     Ok(())
+}
+
+/// "Limpar histórico": removes only unpinned items, keeping pinned items and their sealed persistence intact.
+#[tauri::command]
+pub fn clipboard_clear_unpinned(window: WebviewWindow) -> Result<usize, String> {
+    island_only(&window)?;
+    Ok(with(|s| {
+        let removed = s.history.clear_unpinned();
+        forget_gone_images(s);
+        save_texts(s);
+        removed
+    }))
 }
 
 /// The switch. Off: the listener closes and nothing new is recorded (what was kept stays until cleared).
@@ -406,5 +774,41 @@ mod tests {
         let shown = preview(&long);
         assert_eq!(shown.chars().count(), PREVIEW_CHARS + 1);
         assert!(shown.ends_with('…'));
+    }
+
+    #[test]
+    fn paste_guard_blocks_concurrent_pastes_and_releases_on_drop() {
+        let first = PasteGuard::try_acquire();
+        assert!(first.is_some());
+        assert!(PasteGuard::try_acquire().is_none());
+        drop(first);
+        assert!(PasteGuard::try_acquire().is_some());
+    }
+
+    #[test]
+    fn watch_suppression_guard_is_scoped_and_ref_counted() {
+        assert!(!is_watch_suppressed());
+        let first = suppress_watch();
+        assert!(is_watch_suppressed());
+        {
+            let second = suppress_watch();
+            assert!(is_watch_suppressed());
+            drop(second);
+        }
+        // Still suppressed until the outer guard drops.
+        assert!(is_watch_suppressed());
+        drop(first);
+        assert!(!is_watch_suppressed());
+    }
+
+    #[test]
+    fn watcher_gate_skips_when_suppressed_or_own_sequence() {
+        assert!(should_skip_watch_event(true, 10, 0));
+        assert!(should_skip_watch_event(true, 10, 9));
+        assert!(should_skip_watch_event(false, 42, 42));
+        // Sequence 0 (uninitialized / failed GetClipboardSequenceNumber) is not treated as own.
+        assert!(!should_skip_watch_event(false, 0, 0));
+        // A different sequence while not suppressed is handled normally.
+        assert!(!should_skip_watch_event(false, 43, 42));
     }
 }
