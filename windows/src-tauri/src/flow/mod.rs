@@ -29,7 +29,7 @@ pub mod os;
 pub mod wayland;
 
 use crate::sync_ext::LockExt;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -61,6 +61,22 @@ pub enum KeyEvent {
     Quit,
 }
 
+struct MicTest {
+    stop: Arc<AtomicBool>,
+    capture: audio::Capture,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl MicTest {
+    fn shutdown(mut self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.capture.stop();
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
 /// Ephemeral RAM-only buffer holding the most recent failed dictation take for local retry.
 /// Never written to disk and never logged.
 #[derive(Clone)]
@@ -79,6 +95,7 @@ pub(crate) struct LastFailedTake {
 pub struct Flow {
     pub store: Mutex<Store>,
     running: Mutex<Option<Running>>,
+    mic_test: Mutex<Option<MicTest>>,
     /// A cancel makes every dictation still being written out stale (nothing is pasted late).
     epoch: logic::CancelEpoch,
     /// Ephemeral RAM-only buffer of the single most recent failed take.
@@ -215,6 +232,7 @@ pub fn setup(app: &AppHandle) {
     let flow = Arc::new(Flow {
         store: Mutex::new(Store::load()),
         running: Mutex::new(None),
+        mic_test: Mutex::new(None),
         epoch: logic::CancelEpoch::default(),
         last_failed: Mutex::new(None),
         pending: Arc::new(AtomicUsize::new(0)),
@@ -545,6 +563,8 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 
 /// Opens the microphone. None (and the pill says why) when it can't.
 fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
+    // Stop any live microphone test before opening the mic for real dictation.
+    stop_mic_test(app, flow);
     paste::cancel_pending_restore();
     let (profile, mic, boost) = {
         let store = flow.store.lock_or_recover();
@@ -1441,6 +1461,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
     }
     if before.voice != prefs.voice || before.mic != prefs.mic {
         if before.mic != prefs.mic {
+            stop_mic_test(&app, &flow);
             crate::voice::restart(&app);
         } else {
             crate::voice::sync(&app);
@@ -1596,6 +1617,74 @@ pub fn flow_paste_again(app: AppHandle, flow: State<Arc<Flow>>) {
     std::thread::spawn(move || paste_again(&app, &flow));
 }
 
+/// Stops an active live microphone test and resets the Hub level meter.
+pub fn stop_mic_test(app: &AppHandle, flow: &Arc<Flow>) {
+    let active = flow.mic_test.lock_or_recover().take();
+    if let Some(test) = active {
+        test.shutdown();
+        let _ = app.emit_to(
+            crate::HUB_LABEL,
+            "flow-bands",
+            [0.0f32; logic::bands::COUNT],
+        );
+    }
+}
+
+/// Starts a local-only microphone level test that streams `flow-bands` to the Hub
+/// without buffering samples or writing anything to disk.
+#[tauri::command]
+pub fn flow_mic_test_start(
+    app: AppHandle,
+    flow: State<Arc<Flow>>,
+    mic: Option<String>,
+) -> Result<(), String> {
+    let flow = flow.inner().clone();
+    stop_mic_test(&app, &flow);
+    let chosen_mic = mic.filter(|s| !s.trim().is_empty()).or_else(|| {
+        let saved = flow.store.lock_or_recover().prefs.mic.clone();
+        if saved.trim().is_empty() {
+            None
+        } else {
+            Some(saved)
+        }
+    });
+    let meter = Arc::new(Mutex::new(audio::BandMeter::default()));
+    let feed_meter = meter.clone();
+    let capture = audio::Capture::start(audio::Source::Mic(chosen_mic), move |samples| {
+        feed_meter.lock_or_recover().feed(samples);
+    })?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_flag = stop.clone();
+    let app_emit = app.clone();
+    let thread = std::thread::Builder::new()
+        .name("lumen-mic-test".into())
+        .spawn(move || {
+            while !stop_flag.load(Ordering::Relaxed) {
+                let levels = meter.lock_or_recover().levels;
+                if crate::hub_is_shown() {
+                    let _ = app_emit.emit_to(crate::HUB_LABEL, "flow-bands", levels);
+                }
+                std::thread::sleep(Duration::from_millis(33));
+            }
+        })
+        .ok();
+    let previous = flow.mic_test.lock_or_recover().replace(MicTest {
+        stop,
+        capture,
+        thread,
+    });
+    if let Some(prev) = previous {
+        prev.shutdown();
+    }
+    Ok(())
+}
+
+/// Stops any active microphone level test.
+#[tauri::command]
+pub fn flow_mic_test_stop(app: AppHandle, flow: State<Arc<Flow>>) {
+    stop_mic_test(&app, flow.inner());
+}
+
 #[tauri::command]
 pub fn flow_models_download(app: AppHandle, model: Option<String>) {
     speech::download(app, model.as_deref().unwrap_or("parakeet"));
@@ -1679,8 +1768,37 @@ pub fn pill_drag_end(app: AppHandle, flow: State<Arc<Flow>>) {
     let _ = app.emit("flow-prefs", &prefs);
 }
 
+/// Moves the pill to a preset screen edge without pointer dragging (WCAG 2.2 SC 2.5.7).
+#[tauri::command]
+pub fn pill_set_edge(app: AppHandle, flow: State<Arc<Flow>>, edge: store::Edge) {
+    if edge == store::Edge::Hidden {
+        return;
+    }
+    let offset = 0.5;
+    let prefs = {
+        let mut store = flow.store.lock_or_recover();
+        store.prefs.edge = edge;
+        store.prefs.pill_offset = offset;
+        store.save_prefs();
+        store.prefs.clone()
+    };
+    pill::update(&app, |s| {
+        s.edge = pill::edge_name(edge).into();
+        s.offset = offset;
+    });
+    pill::reposition(&app);
+    let _ = app.emit("flow-prefs", &prefs);
+}
+
+/// Enables or disables on-demand keyboard activation on the pill window.
+#[tauri::command]
+pub fn pill_focus(app: AppHandle, focused: bool, restore_prior: Option<bool>) {
+    pill::set_focus(&app, focused, restore_prior.unwrap_or(true));
+}
+
 #[tauri::command]
 pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: Option<u64>) {
+    pill::set_focus(&app, false, action != "hub");
     let flow = flow.inner().clone();
     match action.as_str() {
         "dictate" => {
@@ -1728,6 +1846,7 @@ mod take_tests {
         Flow {
             store: Mutex::new(Store::load_from(dir)),
             running: Mutex::new(None),
+            mic_test: Mutex::new(None),
             epoch: logic::CancelEpoch::default(),
             last_failed: Mutex::new(None),
             pending: Arc::new(AtomicUsize::new(0)),

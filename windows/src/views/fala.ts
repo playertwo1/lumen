@@ -3,9 +3,10 @@
 // O texto vem de core/falas.ts e entra como textContent (títulos de agenda e nomes são texto de fora).
 
 import { clear, h, scrollableRegion } from "./dom";
+import { Bridge } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Falas } from "../core/bom-dia";
-import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
+import { isFalaSilenciavel, ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
 import type { ViewActions, ViewHost } from "./views";
 
@@ -43,6 +44,20 @@ export function buildFalaView(actions: ViewActions): ViewHost {
 
   function run(acao: FalaAcao) {
     const fala = Falas.current;
+    const silenciavel = fala && isFalaSilenciavel(fala.kind) ? fala.kind : null;
+    if (acao === "depois") {
+      if (silenciavel) void Bridge.proativoRegistrar(silenciavel, "dispensou");
+      return actions.collapse();
+    }
+    if (acao === "menosDisso") {
+      Falas.menosDisso();
+      return actions.collapse();
+    }
+    if (acao === "religar") {
+      Falas.religar();
+      return actions.collapse();
+    }
+    if (silenciavel) void Bridge.proativoRegistrar(silenciavel, "clicou");
     if (acao === "verDia") return actions.openPainelAt("dia");
     if (acao === "abrirChat") return actions.setView("prompt");
     if (acao === "responder") return actions.openPainelAt("whatsapp");
@@ -52,7 +67,6 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     }
     if (acao === "verAgenda") return actions.setView("agenda");
     if (acao === "entrar" && fala?.link) void IlhaBridge.join(fala.link);
-    if (acao === "menosDisso") Falas.menosDisso();
     // Adiar troca a fala por "Até amanhã!" (com Desfazer); a ilha continua aberta.
     if (acao === "adiarTudo") return void Falas.adiarTudo(host);
     if (acao === "desfazer") void Falas.desfazer();

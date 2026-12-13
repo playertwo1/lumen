@@ -34,7 +34,8 @@ export type FalaAcao =
   | "verAgenda"
   | "menosDisso"
   | "adiarTudo"
-  | "desfazer";
+  | "desfazer"
+  | "religar";
 
 /** Uma checagem com instrução (o mesmo formato de `InstrucaoFala` em state.ts). */
 export interface InstrucaoDoDono {
@@ -46,14 +47,20 @@ export interface InstrucaoDoDono {
   ligada: boolean;
 }
 
-/** Os tipos de cutucada (fala 2): cada um pode ser calado por 7 dias com "Menos disso". */
+/** Os tipos de cutucada (fala 2) e todas as falas silenciáveis com "Menos disso". */
 export type Cutucada = "compromisso" | "conversa";
-export type FalaKind =
-  | "bomDia"
-  | "fecharDia"
-  | "adiadas"
-  | "instrucao"
-  | Cutucada;
+export type FalaSilenciavel = "bomDia" | "fecharDia" | "instrucao" | Cutucada;
+export type FalaKind = FalaSilenciavel | "adiadas" | "autoPausa";
+
+export function isFalaSilenciavel(kind: FalaKind): kind is FalaSilenciavel {
+  return (
+    kind === "bomDia" ||
+    kind === "fecharDia" ||
+    kind === "instrucao" ||
+    kind === "compromisso" ||
+    kind === "conversa"
+  );
+}
 
 /** O que a vista "fala" mostra. */
 export interface Fala {
@@ -206,7 +213,7 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
   const actions: FalaAcao[] = ["verDia"];
   if ((e.waiting?.length ?? 0) > 0) actions.push("responder");
   else if (falta) actions.push("reconectar");
-  actions.push("depois");
+  actions.push("depois", "menosDisso");
   const fala: Fala = {
     kind: "bomDia",
     title: "Bom dia!",
@@ -229,6 +236,7 @@ export const ROTULO_ACAO: Record<FalaAcao, string> = {
   menosDisso: "Menos disso",
   adiarTudo: "Adiar tudo para amanhã",
   desfazer: "Desfazer",
+  religar: "Religar",
 };
 
 // ── Fechar o dia (fala 3) ──
@@ -311,8 +319,8 @@ export function fecharDia(tasks: TodoItem[], now: Date): Fala | null {
     );
   const actions: FalaAcao[] =
     planoDeAdiar(tasks, now).length > 0
-      ? ["adiarTudo", "verDia", "depois"]
-      : ["verDia", "depois"];
+      ? ["adiarTudo", "verDia", "depois", "menosDisso"]
+      : ["verDia", "depois", "menosDisso"];
   return {
     kind: "fecharDia",
     title: "Fechando o dia",
@@ -645,10 +653,20 @@ export function falaDaInstrucao(texto: string, instrucaoId?: string): Fala {
     kind: "instrucao",
     title: "O Lumen deu uma olhada",
     lines: [texto],
-    actions: instrucaoId
-      ? ["abrirChat", "depois", "menosDisso"]
-      : ["abrirChat", "depois"],
+    actions: ["abrirChat", "depois", "menosDisso"],
   };
   if (instrucaoId) fala.instrucaoId = instrucaoId;
   return fala;
+}
+
+/** Aviso único quando a pausa automática dispara após 5 dias sem nenhum clique (A3). */
+export function falaAutoPausa(): Fala {
+  return {
+    kind: "autoPausa",
+    title: "Parei de avisar",
+    lines: [
+      "Parei de avisar porque nada foi aberto nos últimos dias. Religar?",
+    ],
+    actions: ["religar", "depois"],
+  };
 }
