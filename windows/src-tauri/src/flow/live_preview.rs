@@ -105,7 +105,31 @@ enum Slice {
     Text { end: usize, boundary: bool },
 }
 
-fn select(samples: &[f32], cursor: usize, requested: usize) -> Slice {
+fn has_rms_frame(samples: &[f32], min_rms: f32) -> bool {
+    let frame = SECOND / 50;
+    let threshold = min_rms * min_rms;
+    samples
+        .chunks_exact(frame)
+        .any(|chunk| chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32 >= threshold)
+}
+
+fn prepare_preview_pcm(slice: &[f32], boost: bool, gain: &mut Option<f32>) -> Option<Vec<f32>> {
+    if !boost {
+        return Some(slice.to_vec());
+    }
+    if gain.is_none() {
+        *gain = speech::audio::quiet_voice_gain(slice);
+    }
+    if let Some(g) = *gain {
+        Some(speech::audio::apply_gain(slice, g))
+    } else if has_rms_frame(slice, LEVEL) {
+        Some(slice.to_vec())
+    } else {
+        None
+    }
+}
+
+fn select(samples: &[f32], cursor: usize, requested: usize, min_rms: f32) -> Slice {
     let end = samples.len().min(cursor.saturating_add(MAX_PCM));
     if end.saturating_sub(cursor) < MIN_PCM {
         return Slice::Wait;
@@ -114,10 +138,11 @@ fn select(samples: &[f32], cursor: usize, requested: usize) -> Slice {
     let ready = part.len() == MAX_PCM;
     // Short RMS frames avoid treating a single click as continued speech.
     let frame = SECOND / 50;
+    let threshold = min_rms * min_rms;
     let speech_end = part
         .chunks_exact(frame)
         .rposition(|chunk| {
-            chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32 >= LEVEL * LEVEL
+            chunk.iter().map(|x| x * x).sum::<f32>() / chunk.len() as f32 >= threshold
         })
         .map(|i| (i + 1) * frame);
     let Some(last_voice) = speech_end else {
@@ -161,26 +186,34 @@ impl Preview {
                 return;
             }
             session.probe = Some(Instant::now());
-            match select(samples, session.cursor, session.requested) {
+            let min_rms = if self.boost {
+                speech::audio::BOOST_FLOOR_RMS
+            } else {
+                LEVEL
+            };
+            match select(samples, session.cursor, session.requested, min_rms) {
                 Slice::Wait => return,
                 Slice::Skip(end) => {
                     session.cursor = end;
                     return;
                 }
                 Slice::Text { end, boundary } => {
+                    let Some(pcm) = prepare_preview_pcm(
+                        &samples[session.cursor..end],
+                        self.boost,
+                        &mut session.gain,
+                    ) else {
+                        if boundary {
+                            session.cursor = end;
+                        } else {
+                            session.requested = end;
+                        }
+                        return;
+                    };
                     let Some(permit) = Permit::try_acquire() else {
                         return;
                     };
                     session.requested = end;
-                    let mut pcm = samples[session.cursor..end].to_vec();
-                    if self.boost {
-                        if session.gain.is_none() {
-                            session.gain = speech::audio::quiet_voice_gain(&pcm);
-                        }
-                        if let Some(gain) = session.gain {
-                            pcm = speech::audio::apply_gain(&pcm, gain);
-                        }
-                    }
                     (permit, pcm, end, boundary)
                 }
             }
@@ -248,25 +281,25 @@ mod tests {
     #[test]
     fn preview_waits_then_marks_a_pause_as_a_confirmed_boundary() {
         let mut audio = vec![0.1; SECOND];
-        assert_eq!(select(&audio, 0, 0), Slice::Wait);
+        assert_eq!(select(&audio, 0, 0, LEVEL), Slice::Wait);
         audio.extend(vec![0.1; SECOND / 2]);
         assert_eq!(
-            select(&audio, 0, 0),
+            select(&audio, 0, 0, LEVEL),
             Slice::Text {
                 end: audio.len(),
                 boundary: false
             }
         );
-        assert_eq!(select(&audio, 0, audio.len()), Slice::Wait);
+        assert_eq!(select(&audio, 0, audio.len(), LEVEL), Slice::Wait);
         audio.extend(vec![0.0; TAIL]);
         assert_eq!(
-            select(&audio, 0, SECOND * 3 / 2),
+            select(&audio, 0, SECOND * 3 / 2, LEVEL),
             Slice::Text {
                 end: audio.len(),
                 boundary: true
             }
         );
-        assert_eq!(select(&audio, audio.len(), audio.len()), Slice::Wait);
+        assert_eq!(select(&audio, audio.len(), audio.len(), LEVEL), Slice::Wait);
     }
 
     fn ms(n: u64) -> Duration {
@@ -312,16 +345,53 @@ mod tests {
     #[test]
     fn silence_skips_and_long_speech_never_copies_unbounded_audio() {
         assert_eq!(
-            select(&vec![0.0; SECOND * 3], 0, 0),
+            select(&vec![0.0; SECOND * 3], 0, 0, LEVEL),
             Slice::Skip(SECOND * 3)
         );
         assert_eq!(
-            select(&vec![0.1; SECOND * 60], 0, 0),
+            select(&vec![0.1; SECOND * 60], 0, 0, LEVEL),
             Slice::Text {
                 end: MAX_PCM,
                 boundary: true
             }
         );
         assert_eq!(tail("Olá, João!", 5), "João!");
+    }
+
+    #[test]
+    fn quiet_speech_passes_select_and_boost_when_boost_is_enabled() {
+        // RMS = 0.005: below LEVEL (0.008) but above BOOST_FLOOR_RMS (0.003).
+        let audio = vec![0.005f32; SECOND * 2];
+        assert_eq!(select(&audio, 0, 0, LEVEL), Slice::Skip(audio.len()));
+        assert_eq!(
+            select(&audio, 0, 0, speech::audio::BOOST_FLOOR_RMS),
+            Slice::Text {
+                end: audio.len(),
+                boundary: false
+            }
+        );
+        let mut gain = None;
+        let boosted = prepare_preview_pcm(&audio, true, &mut gain).expect("quiet speech boosted");
+        assert!(gain.is_some());
+        assert!(has_rms_frame(&boosted, LEVEL));
+    }
+
+    #[test]
+    fn brief_hum_between_floor_and_level_skips_inference_with_boost() {
+        // Only 3 frames (60 ms) at 0.005 RMS (< BOOST_MIN_VOICE_FRAMES = 8), rest silent.
+        let mut audio = vec![0.0f32; SECOND * 2];
+        for s in &mut audio[..3 * (SECOND / 50)] {
+            *s = 0.005;
+        }
+        assert_eq!(
+            select(&audio, 0, 0, speech::audio::BOOST_FLOOR_RMS),
+            Slice::Text {
+                end: audio.len(),
+                boundary: true
+            }
+        );
+        let mut gain = None;
+        assert!(prepare_preview_pcm(&audio, true, &mut gain).is_none());
+        assert!(gain.is_none());
     }
 }
