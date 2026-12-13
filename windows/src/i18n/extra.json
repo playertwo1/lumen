@@ -832,21 +832,6 @@
       "ko": "Coucou가 에이전트 세션을 차곡차곡 세고 있어요. 다음 주 월요일에 다시 와 주세요!",
       "ja": "Coucou はエージェントのセッションを起きるたびに数えます — 次の月曜日にまた見てください。"
     },
-    "Coucou is hooked into your Claude Code sessions. Tool calls, questions and permission requests show up in the island, and you can answer them there.": {
-      "zh-Hans": "Coucou 已接入你的 Claude Code 会话。工具调用、问题和权限请求都会显示在岛中，你可以直接在那里回应。",
-      "hi": "Coucou आपके Claude Code सत्रों से जुड़ा है। टूल कॉल, प्रश्न और अनुमति अनुरोध आइलैंड में दिखते हैं, और आप वहीं उनका जवाब दे सकते हैं।",
-      "es": "Coucou está conectado a tus sesiones de Claude Code. Las llamadas a herramientas, las preguntas y las solicitudes de permiso aparecen en la isla y puedes responderlas ahí.",
-      "ar": "Coucou متصل بجلسات Claude Code لديك. تظهر استدعاءات الأدوات والأسئلة وطلبات الإذن في الشريط، ويمكنك الرد عليها من هناك.",
-      "fr": "Coucou est branché sur tes sessions Claude Code. Les appels d'outils, les questions et les demandes de permission s'affichent dans l'île, et tu peux y répondre directement.",
-      "bn": "Coucou আপনার Claude Code সেশনের সঙ্গে যুক্ত। টুল কল, প্রশ্ন আর অনুমতির অনুরোধ আইল্যান্ডে দেখা যায়, এবং আপনি সেখানেই উত্তর দিতে পারেন।",
-      "pt-BR": "O Coucou está conectado às suas sessões do Claude Code. Chamadas de ferramentas, perguntas e pedidos de permissão aparecem na ilha, e você pode respondê-los ali.",
-      "ru": "Coucou подключён к вашим сессиям Claude Code. Вызовы инструментов, вопросы и запросы разрешений появляются в острове, и отвечать можно прямо там.",
-      "id": "Coucou terhubung ke sesi Claude Code Anda. Panggilan alat, pertanyaan, dan permintaan izin muncul di pulau, dan Anda bisa menjawabnya di sana.",
-      "de": "Coucou ist mit deinen Claude Code-Sitzungen verbunden. Werkzeugaufrufe, Fragen und Berechtigungsanfragen erscheinen in der Insel und können dort beantwortet werden.",
-      "tr": "Coucou, Claude Code oturumlarına bağlı. Araç çağrıları, sorular ve izin istekleri adada görünür; bunları oradan yanıtlayabilirsin.",
-      "ko": "Coucou가 Claude Code 세션에 연결됐어요. 도구 실행, 질문, 권한 요청이 아일랜드에 뜨고, 거기서 바로 답할 수 있어요.",
-      "ja": "Coucou は Claude Code のセッションにつながっています。ツールの呼び出し、質問、許可のリクエストがアイランドに表示され、そこで答えられます。"
-    },
     "Coucou sorts your Outlook inboxes: VIPs first, then banned words, then your rules. It never deletes a message.": {
       "zh-Hans": "Coucou 会整理你的 Outlook 收件箱：先看 VIP，再看屏蔽词，最后是你的规则。它从不删除邮件。",
       "hi": "Coucou आपके Outlook इनबॉक्स छाँटता है: पहले VIP, फिर प्रतिबंधित शब्द, फिर आपके नियम। यह कभी कोई मेल नहीं हटाता।",
@@ -3013,9 +2998,6 @@
     "A click on a session's pill brings its terminal or editor forward, as Open terminal does.": {
       "pt-BR": "Um clique na pílula de uma sessão traz o terminal ou o editor dela para a frente, como Abrir terminal."
     },
-    "The hook relay could not start ({error}). Hooks will not reach Coucou.": {
-      "pt-BR": "Não foi possível iniciar o relay dos hooks ({error}). Os hooks não chegarão ao Lumen."
-    },
     "The relay isn't installed yet.": {
       "zh-Hans": "中继尚未安装。",
       "hi": "रिले अभी इंस्टॉल नहीं है।",
@@ -3645,21 +3627,6 @@
       "tr": "tümü başarılı",
       "ko": "전부 통과",
       "ja": "すべて正常"
-    },
-    "coucou-hook.exe is not in place yet. Restart Coucou; if it still fails, build it with `cargo build -p coucou-hook`.": {
-      "zh-Hans": "coucou-hook.exe 尚未就位。请重启 Coucou；如果仍然失败，请用 `cargo build -p coucou-hook` 构建它。",
-      "hi": "coucou-hook.exe अभी अपनी जगह पर नहीं है। Coucou फिर से शुरू करें; अगर फिर भी न हो, तो इसे `cargo build -p coucou-hook` से बनाएँ।",
-      "es": "coucou-hook.exe aún no está en su sitio. Reinicia Coucou; si sigue fallando, compílalo con `cargo build -p coucou-hook`.",
-      "ar": "coucou-hook.exe ليس في مكانه بعد. أعد تشغيل Coucou؛ وإن استمر الفشل فابنِه بالأمر `cargo build -p coucou-hook`.",
-      "fr": "coucou-hook.exe n'est pas encore en place. Redémarre Coucou ; si ça échoue encore, compile-le avec `cargo build -p coucou-hook`.",
-      "bn": "coucou-hook.exe এখনো জায়গামতো নেই। Coucou আবার চালু করুন; তবুও না হলে `cargo build -p coucou-hook` দিয়ে এটি বানান।",
-      "pt-BR": "O coucou-hook.exe ainda não está no lugar. Reinicie o Coucou; se continuar falhando, compile-o com `cargo build -p coucou-hook`.",
-      "ru": "coucou-hook.exe ещё не на месте. Перезапустите Coucou; если не поможет, соберите его командой `cargo build -p coucou-hook`.",
-      "id": "coucou-hook.exe belum ada di tempatnya. Mulai ulang Coucou; jika masih gagal, build dengan `cargo build -p coucou-hook`.",
-      "de": "coucou-hook.exe ist noch nicht vorhanden. Starte Coucou neu; falls es weiterhin fehlschlägt, erstelle die Datei mit `cargo build -p coucou-hook`.",
-      "tr": "coucou-hook.exe henüz yerinde değil. Coucou'yu yeniden başlat; sorun sürerse `cargo build -p coucou-hook` ile derle.",
-      "ko": "coucou-hook.exe가 아직 제자리에 없어요. Coucou를 재시작해 주세요. 그래도 안 되면 `cargo build -p coucou-hook`로 빌드해 주세요.",
-      "ja": "coucou-hook.exe がまだ配置されていません。Coucou を再起動してください。それでも失敗する場合は `cargo build -p coucou-hook` でビルドしてください。"
     },
     "failing": {
       "zh-Hans": "失败",
@@ -10806,6 +10773,12 @@
     },
     "See activity": {
       "zh-Hans": "查看活动", "hi": "गतिविधि देखें", "es": "Ver actividad", "ar": "عرض النشاط", "fr": "Voir l’activité", "bn": "কার্যকলাপ দেখুন", "pt-BR": "Ver atividade", "ru": "Показать активность", "id": "Lihat aktivitas", "de": "Aktivität ansehen", "tr": "Etkinliği gör", "ko": "활동 보기", "ja": "アクティビティを見る"
+    },
+    "Open navigation": {
+      "zh-Hans": "打开导航", "hi": "नेविगेशन खोलें", "es": "Abrir navegación", "ar": "فتح التنقل", "fr": "Ouvrir la navigation", "bn": "নেভিগেশন খুলুন", "pt-BR": "Abrir navegação", "ru": "Открыть навигацию", "id": "Buka navigasi", "de": "Navigation öffnen", "tr": "Gezinmeyi aç", "ko": "탐색 열기", "ja": "ナビゲーションを開く"
+    },
+    "Close navigation": {
+      "zh-Hans": "关闭导航", "hi": "नेविगेशन बंद करें", "es": "Cerrar navegación", "ar": "إغلاق التنقل", "fr": "Fermer la navigation", "bn": "নেভিগেশন বন্ধ করুন", "pt-BR": "Fechar navegação", "ru": "Закрыть навигацию", "id": "Tutup navigasi", "de": "Navigation schließen", "tr": "Gezinmeyi kapat", "ko": "탐색 닫기", "ja": "ナビゲーションを閉じる"
     },
     "Skip to main content": {
       "zh-Hans": "跳至主要内容", "hi": "मुख्य सामग्री पर जाएं", "es": "Ir al contenido principal", "ar": "تخطي إلى المحتوى الرئيسي", "fr": "Aller au contenu principal", "bn": "মূল বিষয়বস্তুতে যান", "pt-BR": "Pular para o conteúdo principal", "ru": "Перейти к основному содержимому", "id": "Lewati ke konten utama", "de": "Zum Hauptinhalt springen", "tr": "Ana içeriğe atla", "ko": "본문으로 건너뛰기", "ja": "メインコンテンツへスキップ"
