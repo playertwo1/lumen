@@ -1112,10 +1112,9 @@ fn process(
         }
         paste::Delivery::Cancelled => {}
         _ => {
-            let text = feedback
-                .announcement
-                .map(|a| a.text)
-                .unwrap_or_else(|| t("Your words are copied: click where you want them and press Ctrl+V."));
+            let text = feedback.announcement.map(|a| a.text).unwrap_or_else(|| {
+                t("Your words are copied: click where you want them and press Ctrl+V.")
+            });
             pill::announce_with_actions(
                 app,
                 "clipboard",
