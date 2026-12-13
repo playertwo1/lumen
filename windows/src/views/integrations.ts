@@ -2,7 +2,7 @@
 // IntegrationCardView and friends from IslandViewContent.swift.
 
 import { calendarDetail } from "./calendar";
-import { h, svg, clear, dot, scrollableRegion } from "./dom";
+import { h, svg, clear, dot, iconButton, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { State, type AgentTask } from "../core/state";
 import { Bridge, type GitStatus } from "../core/bridge";
@@ -186,7 +186,7 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     { class: "int-card" },
     header(
       task.color,
-      task.id === "integration_claude" ? def!.name : task.name,
+      task.id === "integration_claude" && def ? def.name : task.name,
       t(def?.subtitle ?? N_("Integration")),
     ),
     // An agent with nothing to set up has nothing to say here: "Ready · no setup needed" was noise.
@@ -268,8 +268,8 @@ function vercelDetail(onBack: () => void): HTMLElement {
     h(
       "div",
       { class: "int-detail-head" },
-      h(
-        "button",
+      iconButton(
+        t("Back"),
         { class: "int-back", onclick: onBack },
         svg(ICONS.chevronLeft, 10, { stroke: 2.4 }),
       ),
@@ -581,8 +581,8 @@ function n8nDetail(task: AgentTask, onBack: () => void): HTMLElement {
     h(
       "div",
       { class: "int-detail-head" },
-      h(
-        "button",
+      iconButton(
+        t("Back"),
         { class: "int-back", onclick: onBack },
         svg(ICONS.chevronLeft, 10, { stroke: 2.4 }),
       ),
@@ -723,7 +723,7 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
       );
     }
     if (status.files.length) {
-      status.files.forEach((file) =>
+      status.files.forEach((file) => {
         files.append(
           h(
             "div",
@@ -731,8 +731,8 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
             h("code", { text: file.status }),
             h("span", { class: "int-name", text: file.path }),
           ),
-        ),
-      );
+        );
+      });
     } else {
       files.append(h("div", { class: "int-status", text: t("No changes") }));
     }

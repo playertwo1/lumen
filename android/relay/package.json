@@ -9,7 +9,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run -c vitest.config.ts && vitest run -c vitest.node.config.ts",
     "vectors": "node tools/gen-vectors.mjs --check && node tools/gen-mailbox-vectors.ts --check",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "format:check": "biome format .",
     "format": "biome format --write ."
   },

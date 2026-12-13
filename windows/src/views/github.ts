@@ -6,12 +6,23 @@
 // Without a pulse (no token scope for it yet, or the first poll still to come)
 // the card stays the stars + repositories overview in integrations.ts.
 
-import { h, svg, dot } from "./dom";
+import {
+  h,
+  svg,
+  dot,
+  highlightRow,
+  listRows,
+  openRow,
+  registerRowOpen,
+} from "./dom";
+export { highlightRow, listRows, openRow };
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import {
   CI_COLORS,
   GH_STRINGS,
+  GRID_GAP,
+  GRID_SQUARE,
   GRID_WEEKS,
   activityHeader,
   actionsUrl,
@@ -176,15 +187,12 @@ function ciDot(ci: GitHubPR["ci"]): HTMLElement {
   return el;
 }
 
-/** What each list row opens: its click, and Ctrl+O when it is highlighted. */
-const rowOpens = new WeakMap<Element, () => void>();
-
 function row(
   onOpen: () => void,
   ...children: (HTMLElement | null)[]
 ): HTMLElement {
   const el = h("button", { class: "gh-row", onclick: onOpen }, ...children);
-  rowOpens.set(el, onOpen);
+  registerRowOpen(el, onOpen);
   return el;
 }
 
@@ -227,33 +235,7 @@ function repoRow(repo: GitHubRepoCI, forge: ForgeCardOptions): HTMLElement {
   );
 }
 
-// ── Keyboard: Ctrl+↓ Ctrl+↑ Ctrl+O (the Mac's cardSelection) ──────────────────
-
-/** The rows of the GitHub list shown in `root`, top to bottom; none without one. */
-export function listRows(root: HTMLElement): HTMLElement[] {
-  const list = root.querySelector(".gh-list");
-  return list ? (Array.from(list.children) as HTMLElement[]) : [];
-}
-
-/**
- * Highlights row `selection` and no other (GitHubPRRowView's `selected`).
- * `reveal`: the highlight just moved, so its row scrolls into the three the
- * list shows.
- */
-export function highlightRow(
-  rows: readonly HTMLElement[],
-  selection: number | null,
-  reveal: boolean,
-) {
-  rows.forEach((el, i) => el.classList.toggle("selected", i === selection));
-  if (reveal && selection != null)
-    rows[selection]?.scrollIntoView({ block: "nearest" });
-}
-
-/** Ctrl+O: does what a click on the row does. */
-export function openRow(el: HTMLElement | undefined) {
-  if (el) rowOpens.get(el)?.();
-}
+// ── Keyboard: Ctrl+↓ Ctrl+↑ Ctrl+O (re-exported from ./dom) ───────────────────
 
 function listDetail(
   section: Exclude<GitHubSection, "activity">,
@@ -298,16 +280,13 @@ function activityDetail(
   forge: ForgeCardOptions,
 ): HTMLElement {
   const right = h("button", {
+    type: "button",
     class: "gh-head-right",
+    "aria-live": "polite",
+    "aria-atomic": "true",
     text: activityHeader(activity, stats, null),
     onclick: () => open(forge.profileUrl ?? profileUrl(login), forge),
   });
-
-  let picked: ContributionDay | null = null;
-  const show = (day: ContributionDay | null) => {
-    picked = day;
-    right.textContent = activityHeader(activity, stats, day);
-  };
 
   const head = h(
     "div",
@@ -325,35 +304,230 @@ function activityDetail(
     );
   }
 
-  const grid = h("div", { class: "gh-grid" });
-  for (const week of lastWeeks(activity, GRID_WEEKS)) {
+  interface GridSlot {
+    col: number;
+    row: number;
+    day: ContributionDay;
+    el: HTMLElement;
+  }
+
+  const columns: (GridSlot | null)[][] = [];
+  const flatDays: GridSlot[] = [];
+
+  const grid = h("div", {
+    class: "gh-grid",
+    tabindex: "0",
+    role: "application",
+    "aria-label": `${GH_STRINGS.activity}. Use arrow keys, Home, or End to inspect days.`,
+  });
+
+  const weeks = lastWeeks(activity, GRID_WEEKS);
+  for (let col = 0; col < weeks.length; col++) {
     const column = h("div", { class: "gh-week" });
-    for (const day of weekColumn(week)) {
+    const slots: (GridSlot | null)[] = [];
+    const days = weekColumn(weeks[col]);
+    for (let row = 0; row < days.length; row++) {
+      const day = days[row];
       if (!day) {
         column.append(
           h("i", { class: "gh-cell empty", "aria-hidden": "true" }),
         );
+        slots.push(null);
         continue;
       }
-      const dayLabel = activityHeader(activity, stats, day);
-      const cell = h("button", {
-        type: "button",
+      const cell = h("span", {
         class: "gh-cell",
-        "aria-label": dayLabel,
-        title: dayLabel,
+        "aria-hidden": "true",
+        "data-col": String(col),
+        "data-row": String(row),
         style: `background:${contributionColor(day.level)}`,
       });
-      cell.addEventListener("mouseenter", () => show(day));
-      cell.addEventListener("mouseleave", () => show(null));
-      cell.addEventListener("focus", () => show(day));
-      cell.addEventListener("blur", () => show(null));
-      cell.addEventListener("click", () =>
-        show(picked?.date === day.date ? null : day),
-      );
+      const slot: GridSlot = { col, row, day, el: cell };
+      slots.push(slot);
+      flatDays.push(slot);
       column.append(cell);
     }
+    columns.push(slots);
     grid.append(column);
   }
+
+  let active: GridSlot | null = null;
+  let pinned: GridSlot | null = null;
+
+  const setActive = (slot: GridSlot | null) => {
+    if (active && active !== slot) {
+      active.el.classList.remove("active");
+    }
+    active = slot;
+    if (slot) {
+      slot.el.classList.add("active");
+      right.textContent = activityHeader(activity, stats, slot.day);
+    } else {
+      right.textContent = activityHeader(activity, stats, null);
+    }
+  };
+
+  const stride = GRID_SQUARE + GRID_GAP;
+
+  const slotAtPointer = (e: MouseEvent | PointerEvent): GridSlot | null => {
+    const rect = grid.getBoundingClientRect();
+    if (
+      rect.width > 0 &&
+      rect.height > 0 &&
+      typeof e.clientX === "number" &&
+      typeof e.clientY === "number"
+    ) {
+      const style =
+        typeof getComputedStyle === "function" ? getComputedStyle(grid) : null;
+      const padLeft = style ? parseFloat(style.paddingLeft) || 0 : 0;
+      const padTop = style ? parseFloat(style.paddingTop) || 0 : 0;
+      const x = e.clientX - rect.left - padLeft;
+      const y = e.clientY - rect.top - padTop;
+      if (x < 0 || y < 0) return null;
+      const col = Math.floor(x / stride);
+      const row = Math.floor(y / stride);
+      if (col < 0 || col >= columns.length || row < 0 || row >= 7) return null;
+      return columns[col][row] ?? null;
+    }
+    const target = e.target as HTMLElement | null;
+    const rawCol = target?.getAttribute?.("data-col");
+    const rawRow = target?.getAttribute?.("data-row");
+    if (rawCol != null && rawRow != null) {
+      const col = Number(rawCol);
+      const row = Number(rawRow);
+      if (
+        Number.isInteger(col) &&
+        Number.isInteger(row) &&
+        col >= 0 &&
+        col < columns.length &&
+        row >= 0 &&
+        row < 7
+      ) {
+        return columns[col][row] ?? null;
+      }
+    }
+    return null;
+  };
+
+  const nearestInColumn = (col: number, targetRow: number): GridSlot | null => {
+    const slots = columns[col];
+    if (!slots) return null;
+    if (slots[targetRow]) return slots[targetRow];
+    let best: GridSlot | null = null;
+    let bestDist = Infinity;
+    for (const s of slots) {
+      if (!s) continue;
+      const d = Math.abs(s.row - targetRow);
+      if (d < bestDist) {
+        best = s;
+        bestDist = d;
+      }
+    }
+    return best;
+  };
+
+  grid.addEventListener("pointermove", (e) => {
+    const slot = slotAtPointer(e);
+    setActive(slot ?? pinned);
+  });
+
+  grid.addEventListener("pointerleave", () => {
+    setActive(pinned);
+  });
+
+  grid.addEventListener("click", (e) => {
+    const slot = slotAtPointer(e);
+    if (!slot) return;
+    if (pinned && pinned.day.date === slot.day.date) {
+      pinned = null;
+      setActive(null);
+    } else {
+      pinned = slot;
+      setActive(slot);
+    }
+  });
+
+  grid.addEventListener("focus", () => {
+    if (flatDays.length === 0) return;
+    setActive(active ?? pinned ?? flatDays[flatDays.length - 1]);
+  });
+
+  grid.addEventListener("blur", () => {
+    setActive(pinned);
+  });
+
+  grid.addEventListener("keydown", (e) => {
+    if (flatDays.length === 0) return;
+    const cur = active ?? pinned ?? flatDays[flatDays.length - 1];
+    let next: GridSlot | null = null;
+
+    switch (e.key) {
+      case "ArrowRight": {
+        for (let c = cur.col + 1; c < columns.length; c++) {
+          const candidate = nearestInColumn(c, cur.row);
+          if (candidate) {
+            next = candidate;
+            break;
+          }
+        }
+        next = next ?? cur;
+        break;
+      }
+      case "ArrowLeft": {
+        for (let c = cur.col - 1; c >= 0; c--) {
+          const candidate = nearestInColumn(c, cur.row);
+          if (candidate) {
+            next = candidate;
+            break;
+          }
+        }
+        next = next ?? cur;
+        break;
+      }
+      case "ArrowDown": {
+        const idx = flatDays.indexOf(cur);
+        next = flatDays[Math.min(flatDays.length - 1, idx + 1)];
+        break;
+      }
+      case "ArrowUp": {
+        const idx = flatDays.indexOf(cur);
+        next = flatDays[Math.max(0, idx - 1)];
+        break;
+      }
+      case "Home": {
+        next = flatDays[0];
+        break;
+      }
+      case "End": {
+        next = flatDays[flatDays.length - 1];
+        break;
+      }
+      case "Enter":
+      case " ": {
+        e.preventDefault();
+        if (pinned && pinned.day.date === cur.day.date) {
+          pinned = null;
+          setActive(cur);
+        } else {
+          pinned = cur;
+          setActive(cur);
+        }
+        return;
+      }
+      case "Escape": {
+        e.preventDefault();
+        pinned = null;
+        setActive(null);
+        return;
+      }
+      default:
+        return;
+    }
+
+    e.preventDefault();
+    setActive(next);
+  });
+
   return h("div", { class: "int-card" }, head, grid);
 }
 

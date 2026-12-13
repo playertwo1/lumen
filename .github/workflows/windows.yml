@@ -39,36 +39,41 @@ jobs:
         working-directory: windows
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Rust formatting
         run: cargo fmt --all -- --check
 
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: windows/package-lock.json
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            windows/target
-          key: windows-cargo-${{ hashFiles('windows/Cargo.lock') }}
-          restore-keys: windows-cargo-
+          workspaces: windows
+          shared-key: windows-release
 
       - name: Install dependencies
         run: npm ci
 
-      - name: Set up Python for release-note validation
-        uses: actions/setup-python@v6
+      - name: Lint
+        run: npm run lint
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Set up Python for validation
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.x"
+
+      - name: Pre-commit validation checks
+        run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Build the hook for Rust tests
         run: cargo build --release -p coucou-hook
@@ -94,23 +99,65 @@ jobs:
       - name: Generate Lumen icons
         run: npm run icons
 
-      # Three files carry the version and they drift silently. Publishing a
+      # Five files carry the version and they drift silently. Publishing a
       # "0.1.1" that installs a 0.1.0 is the kind of thing nobody notices until
       # a bug report arrives against the wrong build.
       - name: Check the tag and every version agree
         if: startsWith(github.ref, 'refs/tags/windows-v')
-        shell: pwsh
+        shell: python
         run: |
-          $tag  = $env:GITHUB_REF_NAME -replace '^windows-v', ''
-          $conf = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
-          $pkg  = (Get-Content package.json | ConvertFrom-Json).version
-          $cargo = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
-          "tag=$tag tauri.conf=$conf package.json=$pkg Cargo.toml=$cargo"
-          $bad = @()
-          if ($tag -ne $conf)  { $bad += "tauri.conf.json says $conf" }
-          if ($tag -ne $pkg)   { $bad += "package.json says $pkg" }
-          if ($tag -ne $cargo) { $bad += "Cargo.toml says $cargo" }
-          if ($bad) { throw "tag says $tag but $($bad -join '; ')" }
+          import json
+          import os
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = re.sub(r"^windows-v", "", os.environ["GITHUB_REF_NAME"])
+
+          conf = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8")).get("version")
+          pkg = json.loads(Path("package.json").read_text(encoding="utf-8")).get("version")
+
+          pkg_lock = json.loads(Path("package-lock.json").read_text(encoding="utf-8"))
+          pkg_lock_ver = pkg_lock.get("version")
+          root_pkg = pkg_lock.get("packages", {}).get("", {})
+          pkg_lock_root_ver = root_pkg.get("version") if isinstance(root_pkg, dict) else None
+
+          cargo_toml = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          cargo_ver = (
+              cargo_toml.get("workspace", {}).get("package", {}).get("version")
+              or cargo_toml.get("package", {}).get("version")
+          )
+
+          cargo_lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+          cargo_lock_versions = {"coucou": None, "coucou-hook": None}
+          for entry in cargo_lock.get("package", []):
+              if isinstance(entry, dict) and entry.get("name") in cargo_lock_versions:
+                  cargo_lock_versions[entry["name"]] = entry.get("version")
+
+          checks = [
+              ("tauri.conf.json", conf),
+              ("package.json", pkg),
+              ("package-lock.json (version)", pkg_lock_ver),
+              ('package-lock.json (packages[""].version)', pkg_lock_root_ver),
+              ("Cargo.toml", cargo_ver),
+              ("Cargo.lock (coucou)", cargo_lock_versions["coucou"]),
+              ("Cargo.lock (coucou-hook)", cargo_lock_versions["coucou-hook"]),
+          ]
+          print("tag=" + tag + " " + " ".join(f"{name}={ver}" for name, ver in checks))
+
+          bad = [f"{name} says {ver}" for name, ver in checks if ver != tag]
+          if bad:
+              sys.exit(f"tag says {tag} but {'; '.join(bad)}")
+
+          notes_file = Path(f"../docs/arquivadas/releases/windows-v{tag}-notes.md")
+          if not notes_file.is_file():
+              sys.exit(f"Missing release notes file: docs/arquivadas/releases/windows-v{tag}-notes.md")
+          if not notes_file.read_text(encoding="utf-8").strip():
+              sys.exit(f"Release notes file is empty: docs/arquivadas/releases/windows-v{tag}-notes.md")
+
+      - name: Build synthetic bundle
+        run: npm run synthetic:build
 
       # `npm run build` (run by tauri as beforeBuildCommand) builds coucou-hook
       # first, which tauri.conf.json then bundles as a resource. `pack` then
@@ -119,7 +166,10 @@ jobs:
         id: pack
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           npm run pack
+          if ($LASTEXITCODE -ne 0) { throw "npm run pack failed with exit code $LASTEXITCODE" }
           $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
           "version=$version" >> $env:GITHUB_OUTPUT
           Get-ChildItem release | Format-Table Name, Length
@@ -145,7 +195,7 @@ jobs:
       # The repo is public, so artifacts are downloadable by any signed-in GitHub
       # user; the condition keeps them off automatic tag builds while downloads
       # are paused. retention-days: 3 limits exposure.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' || steps.gate.outputs.publish == 'true'
         with:
           name: Lumen-Windows-setup
@@ -154,7 +204,7 @@ jobs:
 
       # MSI installer generated via WiX toolset. Bypasses NSIS extractor false-positives
       # and provides clean native Windows Installer deployment.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' || steps.gate.outputs.publish == 'true'
         with:
           name: Lumen-Windows-msi
@@ -165,7 +215,7 @@ jobs:
       # bare binaries go up as well. hooks.rs already falls back to looking for
       # lumen-hook.exe beside lumen.exe, which is exactly this layout, so the
       # portable pair runs with working Claude Code hooks and no installer.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'workflow_dispatch' || steps.gate.outputs.publish == 'true'
         with:
           name: Lumen-Windows-portable
@@ -182,17 +232,19 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    env:
+      NOTES_FILE: docs/arquivadas/releases/windows-v${{ needs.build.outputs.version }}-notes.md
 
     steps:
       # Only for updating the windows-latest tag below; nothing from the repo is run.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Lumen-Windows-setup
           path: release
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: Lumen-Windows-msi
           path: release
@@ -223,7 +275,7 @@ jobs:
           Get-Content (Join-Path $releaseDir "SHA256SUMS")
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v4
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             release/Lumen-Windows-${{ needs.build.outputs.version }}-setup.exe
@@ -235,8 +287,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $v = $env:VERSION
-          $notesFile = "docs/arquivadas/releases/windows-v$v-notes.md"
+          $notesFile = $env:NOTES_FILE
+          if (-not (Test-Path -LiteralPath $notesFile -PathType Leaf)) {
+            throw "Release notes file not found: $notesFile"
+          }
           # --latest=false is not cosmetic: without it GitHub hands "Latest" to
           # whichever release was published last, and the site's Download for Mac
           # button points at /releases/latest. A Windows tag would silently send
@@ -248,6 +305,7 @@ jobs:
             --title "Lumen para Windows $v" `
             --notes-file $notesFile `
             --latest=false
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
 
       - name: Update the rolling windows-latest release
         shell: pwsh
@@ -255,19 +313,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $v = $env:VERSION
+          $notesFile = $env:NOTES_FILE
+          if (-not (Test-Path -LiteralPath $notesFile -PathType Leaf)) {
+            throw "Release notes file not found: $notesFile"
+          }
           Copy-Item "release/Lumen-Windows-$v-setup.exe" "release/Lumen-Windows-setup.exe" -Force
           Copy-Item "release/Lumen-Windows-$v.msi" "release/Lumen-Windows.msi" -Force
           Copy-Item "release/SHA256SUMS-latest" "release/SHA256SUMS" -Force
-          $exists = gh release view windows-latest 2>$null
-          if ($LASTEXITCODE -eq 0) {
+          $releaseExists = $false
+          try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $null = gh release view windows-latest 2>$null
+            $releaseExists = ($LASTEXITCODE -eq 0)
+          } finally {
+            $PSNativeCommandUseErrorActionPreference = $true
+          }
+          if ($releaseExists) {
             # The tag has to follow the release, or windows-latest keeps pointing
             # at the first commit it was ever created from and anyone building
             # from it gets an old tree.
             git tag -f windows-latest "$env:GITHUB_SHA"
+            if ($LASTEXITCODE -ne 0) { throw "git tag -f windows-latest failed with exit code $LASTEXITCODE" }
             git push -f origin windows-latest
+            if ($LASTEXITCODE -ne 0) { throw "git push -f origin windows-latest failed with exit code $LASTEXITCODE" }
             gh release edit windows-latest --title "Lumen para Windows (mais recente)" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit windows-latest failed with exit code $LASTEXITCODE" }
             gh release upload windows-latest "release/Lumen-Windows-setup.exe" "release/Lumen-Windows.msi" "release/SHA256SUMS" --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload windows-latest failed with exit code $LASTEXITCODE" }
           } else {
             gh release create windows-latest `
               "release/Lumen-Windows-setup.exe" `
@@ -276,4 +351,5 @@ jobs:
               --title "Lumen para Windows (mais recente)" `
               --notes-file $notesFile `
               --latest=false
+            if ($LASTEXITCODE -ne 0) { throw "gh release create windows-latest failed with exit code $LASTEXITCODE" }
           }

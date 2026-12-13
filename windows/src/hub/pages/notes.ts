@@ -20,10 +20,23 @@ import {
   type PersonasState,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { emptyState, glowCard } from "../hero";
-import { button, icon, iconButton, segmented } from "../ui";
+import { glowCard } from "../hero";
+import {
+  button,
+  emptyState,
+  icon,
+  iconButton,
+  loadingState,
+  segmented,
+} from "../ui";
 import { modelsControl } from "./flowsettings";
 import { AgendaBridge } from "../../core/agenda";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../../core/live-region";
 import { proposalCard } from "./agenda";
 
 const lang = () =>
@@ -145,6 +158,7 @@ function personaAvatar(
 }
 
 export async function notesPage(page: HTMLElement, ctx: HubContext) {
+  const navTarget = ctx.consumeNavigationTarget?.() ?? null;
   let state: NotesState = (await FlowBridge.notes()) ?? {
     notes: [],
     recording: null,
@@ -152,10 +166,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   };
   let personasState: PersonasState =
     (await FlowBridge.personasState()) ?? defaultPersonasState();
-  let selected: string | null = state.recording ?? state.notes[0]?.id ?? null;
+  const targetNote = navTarget?.noteId
+    ? (state.notes.find((n) => n.id === navTarget.noteId) ?? null)
+    : null;
+  let selected: string | null =
+    targetNote?.id ?? state.recording ?? state.notes[0]?.id ?? null;
   let tab: "summary" | "transcript" = "summary";
   // Revisar abre primeiro só se houver pendências; notas antigas ficam em Todas.
-  let view: NotesView = reviewCount(state.notes) > 0 ? "review" : "all";
+  let view: NotesView = targetNote
+    ? targetNote.review === "archived"
+      ? "archived"
+      : "all"
+    : reviewCount(state.notes) > 0
+      ? "review"
+      : "all";
   let taskDraft: {
     id: string;
     title: string;
@@ -404,6 +428,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   });
 
+  function startVoiceRecording() {
+    startError = "";
+    FlowBridge.startNote().then(
+      (id) => {
+        selected = id;
+        showPersonas = false;
+        void reloadNote(id);
+      },
+      (err) => {
+        startError = String(err).replace(/^Error:\s*/, "");
+        drawList();
+      },
+    );
+  }
+
   function recordButton(): HTMLElement {
     if (state.recording) {
       const rec = state.notes.find((n) => n.id === state.recording);
@@ -416,24 +455,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       b.dataset.ticking = "1";
       return b;
     }
-    const b = button(
-      "Ditar ideia",
-      () => {
-        startError = "";
-        FlowBridge.startNote().then(
-          (id) => {
-            selected = id;
-            showPersonas = false;
-            void reloadNote(id);
-          },
-          (err) => {
-            startError = String(err).replace(/^Error:\s*/, "");
-            drawList();
-          },
-        );
-      },
-      "primary",
-    );
+    const b = button("Ditar ideia", startVoiceRecording, "primary");
     b.classList.add("notes-rail-primary");
     b.prepend(h("span", { class: "hub-rec on-accent" }));
     return b;
@@ -541,14 +563,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (quickError) {
       if (!quickErrorEl) {
-        quickErrorEl = h("div", {
+        quickErrorEl = alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: quickError,
+          dedupeKey: "notes:quick-error",
         });
         composerEl.insertBefore(quickErrorEl, saveBtn);
       } else if (quickErrorEl.textContent !== quickError) {
         quickErrorEl.textContent = quickError;
+        announce(quickError, { politeness: "assertive" });
       }
     } else if (quickErrorEl) {
       quickErrorEl.remove();
@@ -583,14 +606,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (startError) {
       if (!startErrorEl) {
-        startErrorEl = h("div", {
+        startErrorEl = alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: startError,
+          dedupeKey: "notes:start-error",
         });
         listEl.insertBefore(startErrorEl, itemsWrap);
       } else if (startErrorEl.textContent !== startError) {
         startErrorEl.textContent = startError;
+        announce(startError, { politeness: "assertive" });
       }
     } else if (startErrorEl) {
       startErrorEl.remove();
@@ -653,6 +677,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       {
         type: "button",
         class: "hub-note-item",
+        "data-note-id": noteId,
         onclick: () => {
           selected = noteId;
           showPersonas = false;
@@ -729,21 +754,90 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     renderedItemDays = [];
 
     if (state.notes.length === 0) {
-      itemsWrap.append(
-        h("div", {
-          class: "hub-note",
-          text: "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma anotação ainda",
+        "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
+        [
+          button(
+            "Nova nota em texto",
+            () => quickText.focus?.(),
+            "primary",
+            true,
+          ),
+          button("Ditar ideia", startVoiceRecording, "", true),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      itemsWrap.append(emptyCard);
     } else if (filtered.length === 0) {
-      const empty = query.trim()
-        ? "Nenhuma anotação corresponde à busca."
-        : view === "review"
-          ? "Nada para revisar. Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas."
-          : view === "archived"
-            ? "Nenhuma nota arquivada."
-            : "Nenhuma anotação.";
-      itemsWrap.append(h("div", { class: "hub-note", text: empty }));
+      let emptyCard: HTMLElement;
+      if (query.trim()) {
+        emptyCard = emptyState(
+          "Nenhuma anotação encontrada",
+          "Nenhuma anotação corresponde à busca.",
+          [
+            button(
+              "Limpar busca",
+              () => {
+                search.value = "";
+                query = "";
+                drawList(true);
+              },
+              "primary",
+              true,
+            ),
+          ],
+        );
+      } else if (view === "review") {
+        emptyCard = emptyState(
+          "Nada para revisar",
+          "Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas.",
+          [
+            button(
+              "Ver todas as notas",
+              () => {
+                view = "all";
+                drawList(true);
+                drawDetail();
+              },
+              "primary",
+              true,
+            ),
+          ],
+        );
+      } else if (view === "archived") {
+        emptyCard = emptyState(
+          "Nenhuma nota arquivada",
+          "Notas que você arquivar aparecerão aqui.",
+          [
+            button(
+              "Ver todas as notas",
+              () => {
+                view = "all";
+                drawList(true);
+                drawDetail();
+              },
+              "primary",
+              true,
+            ),
+          ],
+        );
+      } else {
+        emptyCard = emptyState(
+          "Nenhuma anotação",
+          "Crie uma nota em texto ou comece uma gravação.",
+          [
+            button(
+              "Nova nota em texto",
+              () => quickText.focus?.(),
+              "primary",
+              true,
+            ),
+          ],
+        );
+      }
+      emptyCard.classList.add("hub-state-compact");
+      itemsWrap.append(emptyCard);
     } else {
       let day = "";
       for (const n of filtered) {
@@ -999,14 +1093,18 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           sampleBtn,
         ),
         personaFeedback
-          ? h("div", {
+          ? statusBanner({
               class: "hub-note notes-personas-feedback",
-              role: "status",
               text: personaFeedback,
+              dedupeKey: "notes:persona-feedback",
             })
           : null,
         personaError
-          ? h("div", { class: "hub-warn", role: "alert", text: personaError })
+          ? alertBanner({
+              class: "hub-warn",
+              text: personaError,
+              dedupeKey: "notes:persona-error",
+            })
           : null,
       ),
     );
@@ -1214,7 +1312,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (commentError) {
       section.append(
-        h("div", { class: "hub-warn", role: "alert", text: commentError }),
+        alertBanner({
+          class: "hub-warn",
+          text: commentError,
+          dedupeKey: `notes:comment-error:${note.id}`,
+        }),
       );
     }
 
@@ -1363,14 +1465,39 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     clear(detail);
     const note = state.notes.find((n) => n.id === selected);
     if (!note) {
+      const actions: HTMLElement[] = [
+        button(
+          "Nova nota em texto",
+          () => quickText.focus?.(),
+          "primary",
+          true,
+        ),
+        button("Ditar ideia", startVoiceRecording, "", true),
+      ];
+      if (query.trim() || view !== "all") {
+        actions.push(
+          button(
+            "Limpar filtros",
+            () => {
+              search.value = "";
+              query = "";
+              view = "all";
+              drawList(true);
+              drawDetail();
+            },
+            "",
+            true,
+          ),
+        );
+      }
       detail.append(
         h(
           "div",
           { class: "hub-card notes-doc-sheet" },
           emptyState(
+            "Suas ideias e pensamentos",
             "Suas ideias e pensamentos aparecerão aqui. Dite pelo microfone ou registre em texto.",
-            "sleeping",
-            pageAccent(),
+            actions,
           ),
         ),
       );
@@ -1379,7 +1506,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (actionError)
       detail.append(
-        h("div", { class: "hub-warn", role: "alert", text: actionError }),
+        alertBanner({
+          class: "hub-warn",
+          text: actionError,
+          dedupeKey: `notes:action-error:${note.id}`,
+        }),
       );
     const docSheet = h("div", { class: "hub-card notes-doc-sheet" });
     detail.append(docSheet);
@@ -1423,10 +1554,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       hour: "2-digit",
       minute: "2-digit",
     });
-    const copied = h("span", {
+    const copied = liveBannerSlot({
+      tag: "span",
       class: "notes-copy-status",
-      role: "status",
-      "aria-live": "polite",
+      politeness: "polite",
     });
     const tools = h("div", { class: "notes-doc-actions" });
     const confirm = h("div", {});
@@ -1438,8 +1569,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           async () => {
             const md = await FlowBridge.markdown(note.id);
             if (md && (await FlowBridge.copy(md))) {
-              copied.textContent = t("Copied");
-              setTimeout(() => (copied.textContent = ""), 1500);
+              copied.show(t("Copied"), { force: true });
+              setTimeout(() => copied.clear(), 1500);
             }
           },
           "",
@@ -1511,13 +1642,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       tools.append(
         iconButton("trash", t("Delete"), () => {
           clear(confirm);
+          const confirmText = "Excluir esta anotação e seus comentários?";
           confirm.append(
-            h(
-              "div",
-              { class: "hub-warn notes-confirm-banner", role: "alert" },
+            alertBanner(
+              { class: "hub-warn notes-confirm-banner", silent: true },
               h("span", {
                 class: "notes-confirm-text",
-                text: "Excluir esta anotação e seus comentários?",
+                text: confirmText,
               }),
               button(
                 t("Delete"),
@@ -1528,10 +1659,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               button(t("Cancel"), () => clear(confirm), "", true),
             ),
           );
+          announce(confirmText, { politeness: "assertive" });
         }),
       );
     }
-    tools.append(copied);
+    tools.append(copied.el);
 
     const reviewStatus =
       note.review === "pending"
@@ -1541,13 +1673,16 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           : "";
     if (reviewStatus)
       confirm.append(
-        h("div", { class: "hub-note", role: "status", text: reviewStatus }),
+        statusBanner({
+          class: "hub-note",
+          text: reviewStatus,
+          dedupeKey: `notes:review:${note.id}`,
+        }),
       );
     if (note.taskId) {
       confirm.append(
-        h(
-          "div",
-          { class: "hub-note", role: "status" },
+        statusBanner(
+          { class: "hub-note", dedupeKey: `notes:task:${note.id}` },
           "Tarefa criada a partir desta nota. ",
           button("Abrir Tarefas", () => ctx.navigate("tasks"), "", true),
         ),
@@ -1597,7 +1732,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       if (draft.error)
         confirm.append(
-          h("div", { class: "hub-warn", role: "alert", text: draft.error }),
+          alertBanner({
+            class: "hub-warn",
+            text: draft.error,
+            dedupeKey: `notes:draft-error:${note.id}`,
+          }),
         );
     }
 
@@ -1696,21 +1835,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       note.status === "processing" ||
       (state.working.includes(note.id) && note.lines.length === 0)
     ) {
-      docSheet.append(
-        emptyState(
-          "Transcrevendo e organizando sua ideia…",
-          "working",
-          pageAccent(),
-        ),
-      );
+      docSheet.append(loadingState("Transcrevendo e organizando sua ideia…"));
       return;
     }
     if (note.status === "failed") {
       docSheet.append(
-        h("div", {
+        alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: `Não foi possível processar esta gravação. ${note.error ?? ""}`,
+          dedupeKey: `notes:failed:${note.id}`,
         }),
       );
       docSheet.append(
@@ -1722,8 +1855,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       docSheet.append(
         emptyState(
           "Nenhuma fala foi captada nesta gravação.",
-          "idle",
-          pageAccent(),
+          "Confira o microfone selecionado ou tente gravar novamente.",
+          [
+            button(
+              t("Retry"),
+              () => void FlowBridge.retryNote(note.id),
+              "primary",
+              true,
+            ),
+            button(
+              "Ajustes de voz",
+              () => ctx.navigate("flowsettings"),
+              "",
+              true,
+            ),
+          ],
         ),
       );
       return;
@@ -1824,7 +1970,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       }
       if (note.error) {
         el.append(
-          h("div", { class: "hub-warn", role: "alert", text: note.error }),
+          alertBanner({
+            class: "hub-warn",
+            text: note.error,
+            dedupeKey: `notes:working-error:${note.id}`,
+          }),
         );
       }
       if (!busy) {
@@ -1905,12 +2055,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       if (todoTaskError)
         el.append(
-          h("div", { class: "hub-warn", role: "alert", text: todoTaskError }),
+          alertBanner({
+            class: "hub-warn",
+            text: todoTaskError,
+            dedupeKey: `notes:todo-error:${note.id}`,
+          }),
         );
     }
     if (note.error) {
       el.append(
-        h("div", { class: "hub-warn", role: "alert", text: note.error }),
+        alertBanner({
+          class: "hub-warn",
+          text: note.error,
+          dedupeKey: `notes:body-error:${note.id}`,
+        }),
       );
     }
     el.append(
@@ -1966,9 +2124,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         open.disabled = false;
         if (left) return;
         if (!p.ok) {
-          slot.append(
-            h("div", { class: "hub-warn", role: "alert", text: p.error }),
-          );
+          slot.append(alertBanner({ class: "hub-warn", text: p.error }));
           return;
         }
         clear(slot);
@@ -2106,7 +2262,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const { transcriptEl, lineNodes } = liveDetail;
     const nextKeys = new Set<string>();
-    note.lines.forEach((line, i) => nextKeys.add(lineKey(line, i)));
+    note.lines.forEach((line, i) => {
+      nextKeys.add(lineKey(line, i));
+    });
 
     for (const [key, entry] of lineNodes) {
       if (!nextKeys.has(key)) {
@@ -2171,6 +2329,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
   drawList();
   drawDetail();
+  if (targetNote) {
+    const targetBtn = listEl.querySelector(
+      `[data-note-id="${targetNote.id}"]`,
+    ) as HTMLElement | null;
+    targetBtn?.scrollIntoView?.({ block: "nearest" });
+    targetBtn?.focus?.();
+  }
   const unlistenNotes = await onEvent<string>("notes-changed", (id) => {
     void reloadNote(typeof id === "string" ? id : "");
   });

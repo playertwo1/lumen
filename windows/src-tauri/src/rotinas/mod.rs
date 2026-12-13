@@ -140,9 +140,8 @@ pub fn propor_tool() -> ToolDefinition {
     }
 }
 
-fn guardar_proposta(args: Value) -> Result<Value, ToolError> {
-    let mut entrada: Entrada = serde_json::from_value(args)
-        .map_err(|_| ToolError::InvalidInput("proposta mal formada".into()))?;
+/// Guarda uma proposta de rotina só em memória (nunca grava em disco nem aprova).
+pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> {
     entrada.id = None;
     entrada.vigia = None;
     let registro = ToolRegistry::with_default_tools();
@@ -153,23 +152,32 @@ fn guardar_proposta(args: Value) -> Result<Value, ToolError> {
         &entrada.vigia,
         &registro,
         Some(&modelo::dia_de(now_ms())),
-    )
-    .map_err(ToolError::InvalidInput)?;
+    )?;
     entrada.passos = passos;
     entrada.nome = entrada.nome.trim().to_string();
+    let id = format!(
+        "pr-{}",
+        &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]
+    );
     {
         let mut lista = propostas();
         lista.retain(|p| p.entrada.nome != entrada.nome);
-        let id = format!(
-            "pr-{}",
-            &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]
-        );
-        lista.push(Proposta { id, entrada });
+        lista.push(Proposta {
+            id: id.clone(),
+            entrada,
+        });
         while lista.len() > MAX_PROPOSTAS {
             lista.remove(0);
         }
     }
     avisar_hub();
+    Ok(id)
+}
+
+fn guardar_proposta(args: Value) -> Result<Value, ToolError> {
+    let entrada: Entrada = serde_json::from_value(args)
+        .map_err(|_| ToolError::InvalidInput("proposta mal formada".into()))?;
+    propor_em_memoria(entrada).map_err(ToolError::InvalidInput)?;
     Ok(
         json!({ "ok": true, "aviso": "A proposta espera o dono no Hub. Nada foi salvo nem executado." }),
     )
@@ -311,20 +319,12 @@ async fn montar_view(runtime: &MochiRuntime) -> View {
     }
 }
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 #[tauri::command]
 pub async fn rotinas_view(
     window: WebviewWindow,
     runtime: tauri::State<'_, MochiRuntime>,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(montar_view(&runtime).await)
 }
 
@@ -336,7 +336,7 @@ pub async fn rotinas_salvar(
     runtime: tauri::State<'_, MochiRuntime>,
     entrada: Entrada,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     {
         let mut l = loja();
         l.salvar(entrada, &runtime.registry, now_ms())?;
@@ -355,7 +355,7 @@ pub async fn rotinas_aprovar(
     id: String,
     impressao: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     {
         let mut l = loja();
         l.aprovar(&id, &impressao, &runtime.registry, now_ms())?;
@@ -372,7 +372,7 @@ pub async fn rotinas_apagar(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     {
         let mut l = loja();
         l.apagar(&id);
@@ -390,7 +390,7 @@ pub async fn rotinas_proposta_aprovar(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let proposta = propostas()
         .iter()
         .find(|p| p.id == id)
@@ -418,7 +418,7 @@ pub async fn rotinas_proposta_descartar(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     propostas().retain(|p| p.id != id);
     Ok(montar_view(&runtime).await)
 }
@@ -431,7 +431,7 @@ pub async fn rotinas_rodar(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<String, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let (nome, relato) = rodar_rotina(&app, &runtime, &id).await;
     Ok(relato.texto(&nome))
 }
