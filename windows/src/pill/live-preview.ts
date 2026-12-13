@@ -10,7 +10,9 @@ export function livePreviewCard(
   const preview = state.livePreview;
   if (
     state.edge === "hidden" ||
-    (state.phase !== "listening" && state.phase !== "locked")
+    (state.phase !== "listening" &&
+      state.phase !== "locked" &&
+      state.phase !== "thinking")
   ) {
     lastAnnouncedConfirmed = "";
     return null;
@@ -39,7 +41,7 @@ export function livePreviewCard(
   card.setAttribute("aria-label", "Prévia do ditado");
   const label = document.createElement("div");
   label.className = "live-preview-label";
-  label.textContent = "Ouvindo";
+  label.textContent = state.phase === "thinking" ? "Transcrevendo" : "Ouvindo";
   const line = document.createElement("div");
   line.className = "live-preview-line";
   for (const [value, kind] of [

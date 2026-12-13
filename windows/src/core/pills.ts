@@ -598,8 +598,7 @@ export function orderPills<T extends { id: string }>(
   mainPill: string,
 ): T[] {
   const index = new Map(PILL_CATALOG.map((p, i) => [p.id, i]));
-  const rank = (t: T) =>
-    t.id === mainPill ? -2 : index.has(t.id) ? index.get(t.id)! : -1;
+  const rank = (t: T) => (t.id === mainPill ? -2 : (index.get(t.id) ?? -1));
   return tasks
     .map((t, i) => ({ t, i }))
     .sort((a, b) => rank(a.t) - rank(b.t) || a.i - b.i)

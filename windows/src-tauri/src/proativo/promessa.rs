@@ -49,6 +49,50 @@ const COMMIT: [&str; 29] = [
     "prometo",
 ];
 
+/// Verbos de envio, em primeira pessoa e sem acento (para fechamento automático por mídia).
+const SEND_COMMIT: [&str; 16] = [
+    "te mando",
+    "te envio",
+    "te passo",
+    "te encaminho",
+    "te entrego",
+    "te devolvo",
+    "vou te mandar",
+    "vou te enviar",
+    "vou te passar",
+    "vou mandar",
+    "vou enviar",
+    "fico de te mandar",
+    "fico de te enviar",
+    "fico de te passar",
+    "fico de te encaminhar",
+    "fico de te entregar",
+];
+
+/// Tokens de negação em português (sem acento), checados por palavra inteira na mesma oração.
+const NEGATIONS: [&str; 5] = ["nao", "nunca", "jamais", "nem", "tampouco"];
+
+/// Conjunções adversativas de uma palavra que separam orações.
+const CONTRAST_WORDS: [&str; 5] = ["mas", "porem", "entretanto", "todavia", "contudo"];
+
+/// Frases explícitas de conclusão enviadas depois pelo dono (sem acento, checadas por palavra inteira).
+const COMPLETION: [&str; 14] = [
+    "segue",
+    "enviei",
+    "mandei",
+    "pronto",
+    "resolvido",
+    "encaminhei",
+    "entreguei",
+    "enviado",
+    "concluido",
+    "finalizado",
+    "te passei",
+    "ja fiz",
+    "ta feito",
+    "esta feito",
+];
+
 /// Passado e condicional: a frase não promete nada agora.
 const NOT_NOW: [&str; 8] = [
     "ontem",
@@ -92,10 +136,62 @@ pub fn detect(text: &str, ctx: Ctx) -> Option<When> {
     {
         return None;
     }
-    if !COMMIT.iter().any(|w| folded.contains(w)) && !bare_verb(&folded) {
+    let clauses = split_clauses(&folded);
+    let positive: Vec<&str> = clauses
+        .iter()
+        .copied()
+        .filter(|c| has_positive_commit(c))
+        .collect();
+    if positive.is_empty() {
         return None;
     }
-    let found = extrai::extract(text, ctx);
+    // Extrai a data primeiro das orações positivas de compromisso para que uma oração negada
+    // ("hoje não consigo, te mando amanhã") não polua a extração de data com "hoje".
+    for clause in &positive {
+        if let Some(when) = extract_when(clause, ctx) {
+            return Some(when);
+        }
+    }
+    // Se a data estava em outra oração não negada ("amanhã, te mando o arquivo"), junta as não negadas.
+    let non_negated = clauses
+        .iter()
+        .copied()
+        .filter(|c| !has_negation(c))
+        .collect::<Vec<_>>()
+        .join(" ");
+    extract_when(&non_negated, ctx)
+}
+
+/// A frase do dono promete enviar/entregar algo (usado para fechar a promessa quando uma mídia
+/// posterior é enviada na mesma conversa).
+pub fn is_send_promise(text: &str) -> bool {
+    let folded = fold_pt(text);
+    if folded.is_empty() {
+        return false;
+    }
+    split_clauses(&folded)
+        .into_iter()
+        .any(has_positive_send_commit)
+}
+
+/// Uma mensagem posterior do dono indica explicitamente conclusão ("segue", "enviei", "mandei",
+/// "pronto", "resolvido"…), sem estar negada na mesma oração ("ainda não enviei") nem ser pergunta.
+pub fn is_completion(text: &str) -> bool {
+    let text = text.trim();
+    if text.is_empty() || text.chars().count() > MAX_CHARS {
+        return false;
+    }
+    let folded = fold_pt(text);
+    split_clauses(&folded).into_iter().any(|clause| {
+        !clause.contains('?')
+            && COMPLETION.iter().any(|phrase| {
+                find_phrase(clause, phrase).is_some_and(|pos| !negated_before(clause, pos))
+            })
+    })
+}
+
+fn extract_when(folded: &str, ctx: Ctx) -> Option<When> {
+    let found = extrai::extract(folded, ctx);
     match found.date {
         Field::Clear(date) => Some(When::Clear(extrai::date_string(date))),
         Field::Ambiguous(why) => Some(When::Missing(why)),
@@ -117,16 +213,134 @@ pub fn detect(text: &str, ctx: Ctx) -> Option<When> {
     }
 }
 
+/// Palavras alfabéticas com seus deslocamentos `(start, end, word)` em `s`.
+fn words_with_spans(s: &str) -> Vec<(usize, usize, &str)> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    for (idx, ch) in s.char_indices() {
+        if ch.is_alphabetic() {
+            if start.is_none() {
+                start = Some(idx);
+            }
+        } else if let Some(st) = start.take() {
+            out.push((st, idx, &s[st..idx]));
+        }
+    }
+    if let Some(st) = start {
+        out.push((st, s.len(), &s[st..]));
+    }
+    out
+}
+
+/// Divide um texto já dobrado (`fold_pt`) em orações por pontuação e conjunções adversativas
+/// ("mas", "porem", "so que"…), preservando palavras hifenizadas e horários `HH:MM`.
+fn split_clauses(folded: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for piece in folded.split([',', '.', ';', '!', '\n', '\r', '—', '–']) {
+        for sub in piece.split(" - ") {
+            split_on_contrast(sub, &mut out);
+        }
+    }
+    out
+}
+
+fn split_on_contrast<'a>(piece: &'a str, out: &mut Vec<&'a str>) {
+    let words = words_with_spans(piece);
+    let mut seg_start = 0;
+    let mut i = 0;
+    while i < words.len() {
+        let (st, en, w) = words[i];
+        if CONTRAST_WORDS.contains(&w) {
+            let left = piece[seg_start..st].trim();
+            if !left.is_empty() {
+                out.push(left);
+            }
+            seg_start = en;
+            i += 1;
+            continue;
+        }
+        if w == "so" {
+            if let Some(&(nst, nen, nw)) = words.get(i + 1) {
+                if nw == "que" && piece[en..nst].chars().all(char::is_whitespace) {
+                    let left = piece[seg_start..st].trim();
+                    if !left.is_empty() {
+                        out.push(left);
+                    }
+                    seg_start = nen;
+                    i += 2;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+    let tail = piece[seg_start..].trim();
+    if !tail.is_empty() {
+        out.push(tail);
+    }
+}
+
+/// Acha `phrase` em `clause` respeitando fronteiras de palavra nas duas pontas.
+fn find_phrase(clause: &str, phrase: &str) -> Option<usize> {
+    let mut offset = 0;
+    while let Some(rel) = clause[offset..].find(phrase) {
+        let start = offset + rel;
+        let end = start + phrase.len();
+        let left_ok = clause[..start]
+            .chars()
+            .next_back()
+            .is_none_or(|c| !c.is_alphabetic());
+        let right_ok = clause[end..]
+            .chars()
+            .next()
+            .is_none_or(|c| !c.is_alphabetic());
+        if left_ok && right_ok {
+            return Some(start);
+        }
+        offset = start + clause[start..].chars().next().map_or(1, char::len_utf8);
+    }
+    None
+}
+
+fn has_negation(clause: &str) -> bool {
+    words_with_spans(clause)
+        .into_iter()
+        .any(|(_, _, w)| NEGATIONS.contains(&w))
+}
+
+fn negated_before(clause: &str, pos: usize) -> bool {
+    words_with_spans(clause)
+        .into_iter()
+        .any(|(st, _, w)| st < pos && NEGATIONS.contains(&w))
+}
+
+fn has_positive_commit(clause: &str) -> bool {
+    let commit_hit = COMMIT
+        .iter()
+        .any(|w| find_phrase(clause, w).is_some_and(|pos| !negated_before(clause, pos)));
+    commit_hit || bare_verb_pos(clause).is_some_and(|pos| !negated_before(clause, pos))
+}
+
+fn has_positive_send_commit(clause: &str) -> bool {
+    let send_hit = SEND_COMMIT
+        .iter()
+        .any(|w| find_phrase(clause, w).is_some_and(|pos| !negated_before(clause, pos)));
+    send_hit || bare_send_verb_pos(clause).is_some_and(|pos| !negated_before(clause, pos))
+}
+
 /// "mando", "envio", "retorno" no começo de uma oração curta ("mando sexta", "envio amanhã").
-fn bare_verb(folded: &str) -> bool {
-    let first = folded
-        .split(|c: char| !c.is_alphabetic())
-        .find(|w| !w.is_empty())
-        .unwrap_or("");
+fn bare_verb_pos(folded: &str) -> Option<usize> {
+    let (st, _, first) = words_with_spans(folded).into_iter().next()?;
     matches!(
         first,
         "mando" | "envio" | "retorno" | "entrego" | "resolvo" | "aviso" | "ligo"
     )
+    .then_some(st)
+}
+
+fn bare_send_verb_pos(folded: &str) -> Option<usize> {
+    let (st, _, first) = words_with_spans(folded).into_iter().next()?;
+    matches!(first, "mando" | "envio" | "entrego").then_some(st)
 }
 
 #[cfg(test)]
@@ -212,6 +426,113 @@ mod tests {
             matches!(detect("te mando às 8h", c), Some(When::Missing(_))),
             "8h de hoje já passou"
         );
+    }
+
+    #[test]
+    fn negated_commitments_are_not_promises() {
+        let clock = wed();
+        let c = ctx(&clock);
+        for phrase in [
+            "não vou te mandar amanhã",
+            "amanhã não te envio o contrato",
+            "nunca vou te passar isso dia 10",
+            "jamais te retorno depois",
+            "nem te mando amanhã",
+            "eu não prometo nada para amanhã",
+            "não mando amanhã",
+            "hoje não envio o arquivo",
+            "não fico de te avisar amanhã",
+            "não vou resolver isso hoje às 17h",
+            "não te ligo sexta",
+            "tampouco te envio amanhã",
+        ] {
+            assert_eq!(detect(phrase, c), None, "negada passou: {phrase}");
+        }
+    }
+
+    #[test]
+    fn compound_messages_with_a_negated_clause_and_a_positive_clause_still_commit() {
+        let clock = wed();
+        let c = ctx(&clock);
+        assert_eq!(
+            detect("hoje não consigo, te mando amanhã", c),
+            Some(When::Clear("2026-12-03".into()))
+        );
+        assert_eq!(
+            detect("não mando hoje, mas te envio amanhã", c),
+            Some(When::Clear("2026-12-03".into()))
+        );
+        assert_eq!(
+            detect("não mando hoje mas envio amanhã", c),
+            Some(When::Clear("2026-12-03".into()))
+        );
+        assert_eq!(
+            detect("hoje não dá; envio amanhã", c),
+            Some(When::Clear("2026-12-03".into()))
+        );
+        assert_eq!(
+            detect("não consigo ver hoje. vejo isso amanhã", c),
+            Some(When::Clear("2026-12-03".into()))
+        );
+        assert_eq!(
+            detect("não consigo hoje, porém te passo dia 10", c),
+            Some(When::Clear("2026-12-10".into()))
+        );
+        assert_eq!(
+            detect("hoje não consigo, só que te envio amanhã", c),
+            Some(When::Clear("2026-12-03".into()))
+        );
+        assert!(
+            matches!(
+                detect("hoje não consigo, te respondo depois", c),
+                Some(When::Missing("vaga"))
+            ),
+            "cláusula positiva vaga deve virar Missing"
+        );
+        assert_eq!(
+            detect("amanhã, te mando o contrato", c),
+            Some(When::Clear("2026-12-03".into())),
+            "data em outra cláusula não negada ainda vale"
+        );
+        assert_eq!(
+            detect("hoje não consigo, te mando o arquivo", c),
+            None,
+            "data só na cláusula negada não vale para a cláusula positiva"
+        );
+    }
+
+    #[test]
+    fn send_promise_and_completion_helpers_distinguish_fulfillment_from_small_talk() {
+        assert!(is_send_promise("te envio o contrato dia 10"));
+        assert!(is_send_promise("hoje não consigo, te mando amanhã"));
+        assert!(is_send_promise("mando a proposta sexta"));
+        assert!(!is_send_promise("te ligo amanhã"));
+        assert!(!is_send_promise("vejo isso amanhã"));
+        assert!(!is_send_promise("não vou te mandar amanhã"));
+
+        for done in [
+            "Segue o contrato em anexo",
+            "já enviei por e-mail",
+            "mandei agora!",
+            "Pronto, tudo certo",
+            "resolvido!",
+            "segue o arquivo, chegou?",
+            "não mandei ontem, mas enviei agora",
+        ] {
+            assert!(is_completion(done), "deveria concluir: {done}");
+        }
+        for not_done in [
+            "bom dia, tudo bem?",
+            "beleza, combinado",
+            "você consegue ver isso?",
+            "ainda não enviei",
+            "não mandei ainda",
+            "ainda não está pronto",
+            "já está pronto?",
+            "ok, obrigado",
+        ] {
+            assert!(!is_completion(not_done), "não deveria concluir: {not_done}");
+        }
     }
 
     #[test]

@@ -145,6 +145,7 @@ test("no interactive control has unguarded outline: none or outline: 0 across th
     "style.css": [],
     "settings/settings.css": [],
     "painel/painel.css": [],
+    "pill/pill.css": [],
     "hub/hub.css": [
       ".hub-search-input",
       ".hub-search .hub-search-input:focus",
@@ -169,4 +170,17 @@ test("no interactive control has unguarded outline: none or outline: 0 across th
       }
     }
   }
+});
+
+test("pill.css imports focus-tokens.css and does not override :focus-visible with custom low-contrast outlines", () => {
+  const css = readCss("pill/pill.css");
+  assert.ok(
+    css.trimStart().startsWith('@import "../focus-tokens.css";'),
+    "pill/pill.css should import ../focus-tokens.css at the top",
+  );
+  assert.doesNotMatch(
+    css,
+    /\.pbtn:focus-visible/,
+    "pill/pill.css should inherit the shared two-color :focus-visible ring",
+  );
 });

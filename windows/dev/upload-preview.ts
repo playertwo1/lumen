@@ -7,8 +7,9 @@ import { State } from "../src/core/state";
 
 State.droppedFile = { name: "rapport-q3.pdf", path: "C:/tmp/rapport-q3.pdf" };
 
-const stage = document.getElementById("stage")!;
-const clock = document.getElementById("clock")!;
+const stage = document.getElementById("stage");
+const clock = document.getElementById("clock");
+if (!stage || !clock) throw new Error("Missing #stage or #clock element");
 
 const canvas = new UploadCanvas({
   ask: () => (clock.textContent = "ASK clicked"),

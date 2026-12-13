@@ -43,10 +43,16 @@ export function createLocalRunWatcher(now = () => Date.now()) {
       if (time - run.started > MAX_AGE_MS) pending.delete(key);
     for (const [key, finished] of completed)
       if (time - finished > MAX_AGE_MS) completed.delete(key);
-    while (pending.size > MAX_PENDING)
-      pending.delete(pending.keys().next().value!);
-    while (completed.size > MAX_COMPLETED)
-      completed.delete(completed.keys().next().value!);
+    while (pending.size > MAX_PENDING) {
+      const first = pending.keys().next().value;
+      if (first === undefined) break;
+      pending.delete(first);
+    }
+    while (completed.size > MAX_COMPLETED) {
+      const first = completed.keys().next().value;
+      if (first === undefined) break;
+      completed.delete(first);
+    }
   }
 
   return {

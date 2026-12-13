@@ -79,7 +79,7 @@ export function light(island: AtencaoHost, n: AvisoWindows, loud: boolean) {
   resetTimer = window.setTimeout(() => {
     resetTimer = null;
     const x = task();
-    if (!x || x.state !== "finished") return;
+    if (x?.state !== "finished") return;
     x.state = "idle";
     x.steps = [];
     x.stepIndex = 0;

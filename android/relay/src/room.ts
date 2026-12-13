@@ -161,8 +161,10 @@ export class Room extends DurableObject<Env> {
       return;
     }
     let bucket = this.buckets.get(ws);
-    if (!bucket)
-      this.buckets.set(ws, (bucket = new Bucket(RATE_PER_SECOND, RATE_BURST)));
+    if (!bucket) {
+      bucket = new Bucket(RATE_PER_SECOND, RATE_BURST);
+      this.buckets.set(ws, bucket);
+    }
     if (!bucket.take()) {
       ws.close(1008, "rate");
       return;

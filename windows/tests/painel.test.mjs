@@ -6,11 +6,11 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { emit, internals, resetCalls } from "./tauri.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
-const { root } = installFakeDom();
+installFakeDom();
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
 document.documentElement = { lang: "pt-BR" };
@@ -602,6 +602,17 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
   await flush();
   assert.equal(painel.timers(), 1);
   assert.ok(REFRESH_MS >= 15_000);
+  // Abre em Meu dia, com as seis abas na ordem pedida (Meu dia primeiro).
+  assert.equal(painel.area(), "dia");
+  assert.deepEqual(
+    page
+      .find("button")
+      .filter((b) => b.getAttribute("role") === "tab")
+      .map((b) => b.find("span")[0].textContent),
+    ["Meu dia", "Quadro", "Conversas", "E-mails", "Agentes", "GitHub"],
+  );
+  painel.select("whatsapp");
+  await flush();
   const text = page.textContent;
   assert.match(text, /Conversas/);
   assert.match(text, /Pode mandar o contrato\?/);
@@ -612,15 +623,6 @@ test("fechado, o painel não tem timer nem texto; ao abrir lê tudo e liga um ti
   assert.ok(
     !sent.some(([cmd]) => /kanban_|send/.test(cmd)),
     "só comandos do painel",
-  );
-  // Abre em Conversas, com as cinco abas na ordem pedida (Meu dia primeiro).
-  assert.equal(painel.area(), "whatsapp");
-  assert.deepEqual(
-    page
-      .find("button")
-      .filter((b) => b.getAttribute("role") === "tab")
-      .map((b) => b.find("span")[0].textContent),
-    ["Meu dia", "Quadro", "Conversas", "E-mails", "Agentes", "GitHub"],
   );
 
   painel.setShown(false);
@@ -672,6 +674,7 @@ test("Aprovar manda o token do cartão e o texto, uma vez só; sem clique nada �
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(
     sent.filter(([cmd]) => cmd === "painel_approve").length,
@@ -711,6 +714,7 @@ test("WhatsApp desligado e e-mail sem triagem dizem o que falta", async (t) => {
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.match(
     page.textContent,
@@ -744,6 +748,7 @@ test("com o quadro vazio, as conversas e os e-mails não lidos que a pílula con
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   let text = page.textContent;
   assert.ok(!text.includes("Nenhuma conversa está esperando"), text);
@@ -1138,7 +1143,7 @@ test("uma pergunta do agente e a fila só têm 'Ver o cartão': o painel nunca d
   painel.setShown(false);
 });
 
-test("fechar e reabrir a ilha grande volta para Conversas, a aba padrão, mesmo depois de usar outra aba", async (t) => {
+test("fechar e reabrir a ilha grande volta para Meu dia, a aba padrão, mesmo depois de usar outra aba", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
@@ -1150,11 +1155,11 @@ test("fechar e reabrir a ilha grande volta para Conversas, a aba padrão, mesmo 
   painel.setShown(false);
   painel.setShown(true);
   await flush();
-  assert.equal(painel.area(), "whatsapp");
+  assert.equal(painel.area(), "dia");
   painel.select("email");
   painel.setShown(false);
   painel.setShown(true);
-  assert.equal(painel.area(), "whatsapp");
+  assert.equal(painel.area(), "dia");
   painel.setShown(false);
 });
 
@@ -1179,22 +1184,22 @@ test("o teclado: o foco começa na aba atual, as setas trocam de aba e as pílul
   painel.setShown(true);
   await flush();
   painel.focus();
-  assert.equal(document.activeElement.textContent, "Conversas");
+  assert.equal(document.activeElement.textContent, "Meu dia");
   const tabs = page
     .find("button")
     .filter((b) => b.getAttribute("role") === "tab");
   // Seis abas: Meu dia (0), Quadro (1), Conversas (2), E-mails (3)…
-  tabs[2].listeners.get("keydown")[0]({
+  tabs[0].listeners.get("keydown")[0]({
     key: "ArrowRight",
     preventDefault() {},
   });
-  assert.equal(painel.area(), "email");
-  assert.equal(document.activeElement.textContent, "E-mails");
+  assert.equal(painel.area(), "quadro");
+  assert.equal(document.activeElement.textContent, "Quadro");
   page
     .find("button")
-    .filter((b) => b.getAttribute("role") === "tab")[3]
+    .filter((b) => b.getAttribute("role") === "tab")[1]
     .listeners.get("keydown")[0]({ key: "ArrowLeft", preventDefault() {} });
-  assert.equal(painel.area(), "whatsapp");
+  assert.equal(painel.area(), "dia");
   // As pílulas do canto (as mesmas da ilha) são botões nativos, alcançáveis por Tab e acionáveis por teclado/clique.
   const pills = page.find(".pill");
   assert.equal(pills.length, 2);
@@ -1461,6 +1466,7 @@ test("com tudo lido, o painel lista as conversas do cartão pequeno; um cartão 
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const titles = page.find(".pn-row-title").map((n) => n.textContent);
   assert.equal(
@@ -1491,6 +1497,7 @@ test("sem ligação e com o quadro vazio a lista aparece com o aviso, e o Enviar
     });
     const { painel, page } = mount();
     painel.setShown(true);
+    painel.select("whatsapp");
     await flush();
     assert.match(page.textContent, /Carla Sintetica/);
     assert.match(
@@ -1519,6 +1526,7 @@ test("o detalhe de uma conversa da ligação tem campo e Enviar; Enter não envi
   const sent = fakeRust({ board: { available: true, brain: "ok", cards: [] } });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const field = page.find("textarea")[0];
   assert.ok(field, "campo de resposta");
@@ -1566,6 +1574,7 @@ test("a conversa aberta mostra a mensagem nova que chegou e o painel não redese
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   painel.sync();
   assert.ok(!page.textContent.includes("Pode ser 19h?"));
@@ -2057,7 +2066,7 @@ test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lid
   painel.setShown(false);
 });
 
-test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fechar leva para Conversas", async (t) => {
+test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fechar leva para Meu dia", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
@@ -2086,7 +2095,7 @@ test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fec
   painel.setShown(false);
   painel.setShown(true);
   await flush();
-  assert.equal(painel.area(), "whatsapp");
+  assert.equal(painel.area(), "dia");
   painel.setShown(false);
 });
 
@@ -2296,6 +2305,7 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const text = page.textContent;
   assert.match(text, /Revisão sintética/);
@@ -2373,6 +2383,7 @@ test("Conversas: Esperando você e Recentes, o Rascunho pronto e o cabeçalho co
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const text = page.textContent;
   const waiting = text.indexOf("Esperando você");
@@ -2449,6 +2460,7 @@ test("Conversas: contador da aba bate com Esperando você e separa afazer/espera
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const waTab = page
     .find("button")
@@ -2508,6 +2520,7 @@ test("Conversas: sem cartões em precisa, oculta Esperando você e mostra só Em
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const sections = page.find(".pn-group").map((s) => s.textContent);
   assert.deepEqual(
@@ -2705,6 +2718,7 @@ test("sem WhatsApp e sem conversa, o lado direito diz o estado da ligação e le
   fakeRust({ board: { available: false, brain: "ok", cards: [] } });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.match(
     page.textContent,
@@ -2986,8 +3000,14 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
   const concluir = page
     .find("button")
-    .filter((b) => b.getAttribute("aria-label") === "Concluir");
+    .filter((b) =>
+      (b.getAttribute("aria-label") ?? "").startsWith("Concluir:"),
+    );
   assert.equal(concluir.length, 2);
+  assert.deepEqual(
+    concluir.map((b) => b.getAttribute("aria-label")),
+    ["Concluir: Pagar a conta", "Concluir: Ligar para a loja"],
+  );
   concluir[1].fire("click");
   await flush();
   assert.deepEqual(
@@ -3045,7 +3065,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   assert.equal(painel.timers(), 0);
 });
 
-test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua não grava e leva a Tarefas; falha do modelo aparece em palavras", async (t) => {
+test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua abre o editor inline sem sair do painel; falha do modelo aparece em palavras", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
@@ -3070,10 +3090,10 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
     const field = page.find("input")[0];
     field.value = text;
     field.fire("input");
-    button(page, "Criar").fire("click");
+    button(page, "Propor").fire("click");
     await flush();
   };
-  // Primeiro clique: só propõe. Nada é gravado, e o cartão traz o segundo Criar.
+  // Primeiro clique: só propõe. Nada é gravado, e o cartão traz Confirmar tarefa (distinto de Propor).
   await typeAndPropose("Mandar o orçamento amanhã às 14h30");
   assert.ok(
     sent.some(
@@ -3087,10 +3107,11 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
     "a proposta não grava sozinha",
   );
   assert.match(page.textContent, /Mandar o orçamento/);
-  const criar = page.find("button").filter((b) => b.textContent === "Criar");
-  assert.equal(criar.length, 2, "o campo e o cartão têm cada um o seu Criar");
+  assert.ok(button(page, "Propor"), "campo mantém Propor");
+  assert.ok(button(page, "Confirmar tarefa"), "cartão usa Confirmar tarefa");
+  assert.ok(button(page, "Editar"), "cartão permite editar inline");
   // Segundo clique, no cartão: aí sim grava, com a data e a hora que vieram explícitas.
-  criar[1].fire("click");
+  button(page, "Confirmar tarefa").fire("click");
   await flush();
   const gravado = sent.find(([c]) => c === "tasks_confirm_proposal");
   assert.deepEqual(gravado[1].input, {
@@ -3103,34 +3124,114 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
   });
   assert.match(page.textContent, /Tarefa criada/);
 
-  // Data ambígua: nenhum Criar no cartão, nada gravado, e o cartão leva a Tarefas.
+  // Data e hora ambíguas: abre o editor inline com Confirmar tarefa desativado até escolha explícita, sem abrir o Hub.
   next = proposta({
+    title: "Ligar para Alex",
     date_state: "ambiguous",
     due_date: null,
-    date_phrase: "depois",
+    date_phrase: "amanhã",
+    time_state: "ambiguous",
+    due_time: null,
+    time_phrase: "de manhã",
   });
-  await typeAndPropose("Algo para depois");
-  assert.equal(
-    page.find("button").filter((b) => b.textContent === "Criar").length,
-    1,
-    "só o Criar do campo",
-  );
+  await typeAndPropose("Ligar para Alex amanhã de manhã");
   assert.equal(
     sent.filter(([c]) => c === "tasks_confirm_proposal").length,
     1,
-    "a ambígua não grava",
+    "a ambígua não grava sozinha",
   );
-  assert.match(page.textContent, /nada foi gravado/);
-  button(page, "Abrir em Tarefas").fire("click");
-  await flush();
   assert.ok(
-    sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+    page.find(".pn-dia-prop-editor").length === 1,
+    "renderiza o editor inline de proposta",
   );
+  assert.equal(
+    button(page, "Confirmar tarefa").disabled,
+    true,
+    "Confirmar tarefa fica desativado até escolha explícita de data e hora",
+  );
+  const banner = page.find(".task-ambiguous-banner")[0];
+  assert.ok(banner, "exibe o aviso de ambiguidade");
+  assert.match(banner.textContent, /amanhã/);
+  assert.match(banner.textContent, /de manhã/);
+  const datePicker = page
+    .find("input")
+    .find((i) => i.getAttribute("type") === "date");
+  const timePicker = page
+    .find("input")
+    .find((i) => i.getAttribute("type") === "time");
+  assert.ok(datePicker && timePicker, "exibe seletores nativos de data e hora");
+  assert.equal(
+    datePicker.value ?? datePicker.getAttribute("value") ?? "",
+    "",
+    "data ambígua começa vazia",
+  );
+  assert.equal(
+    timePicker.value ?? timePicker.getAttribute("value") ?? "",
+    "",
+    "hora ambígua começa vazia",
+  );
+  // Usuário escolhe chips Amanhã + 9h e confirma inline.
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Amanhã")
+    .fire("click");
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "9h")
+    .fire("click");
+  assert.ok(button(page, "Descartar"), "editor traz Descartar");
+  const leiturasAntes = sent.filter(([c]) => c === "tasks_state").length;
+  button(page, "Confirmar tarefa").fire("click");
+  await flush();
+  const confirms = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(confirms.length, 2, "confirma inline via confirmProposal");
+  assert.equal(confirms[1][1].input.text, "Ligar para Alex");
+  assert.equal(confirms[1][1].input.due_time, "09:00");
+  assert.ok(confirms[1][1].input.due_date, "data escolhida pelo chip");
+  assert.equal(
+    sent.filter(([c]) => c === "tasks_state").length,
+    leiturasAntes + 1,
+    "recarrega as tarefas após confirmar inline",
+  );
+  assert.ok(
+    !sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+    "nunca abre a janela Tarefas do Hub",
+  );
+
+  // Proposta clara pode ser editada inline clicando em Editar.
+  next = proposta({ title: "Revisar relatório" });
+  await typeAndPropose("Revisar relatório amanhã às 14h30");
+  button(page, "Editar").fire("click");
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-prop-editor").length,
+    1,
+    "Editar abre createProposalEditor inline",
+  );
+  button(page, "Descartar").fire("click");
+  await flush();
+  assert.equal(page.find(".pn-dia-prop-editor").length, 0);
+
+  // Em inglês, os rótulos são Propose e Confirm task.
+  setLanguage("en");
+  painel.select("dia");
+  await flush();
+  next = proposta({ title: "Send invoice" });
+  const fieldEn = page.find("input")[0];
+  fieldEn.value = "Send invoice tomorrow at 14:30";
+  fieldEn.fire("input");
+  button(page, "Propose").fire("click");
+  await flush();
+  assert.ok(button(page, "Propose"), "campo usa Propose em inglês");
+  assert.ok(button(page, "Confirm task"), "cartão usa Confirm task em inglês");
+  setLanguage("pt-BR");
+  painel.select("dia");
+  await flush();
 
   // O modelo que falha: a falha aparece em palavras e nada é gravado.
   await typeAndPropose("falha de teste");
   assert.match(page.textContent, /Sem modelo de IA ligado\./);
-  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1);
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
   painel.setShown(false);
 });
 
@@ -3190,11 +3291,12 @@ test("a parte pura das tarefas a partir de conversas e e-mails: remetentes (até
   );
 });
 
-test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem recebida; só o segundo Criar grava", async (t) => {
+test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem recebida; só Confirmar tarefa grava e proposta ambígua resolve inline", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
   const now = Date.now();
+  let nextProp = proposta({ title: "Mandar o contrato" });
   const sent = fakeRust({
     board: {
       available: true,
@@ -3233,7 +3335,7 @@ test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem re
     },
     on: {
       tasks_state: () => snapshot([]),
-      tasks_propose_from_text: () => proposta({ title: "Mandar o contrato" }),
+      tasks_propose_from_text: () => nextProp,
       tasks_confirm_proposal: (a) =>
         tarefa({ id: "nova-conversa", text: a.input.text }),
     },
@@ -3243,9 +3345,10 @@ test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem re
   painel.select("whatsapp");
   await flush();
   assert.equal(
-    page.find("button").filter((b) => b.textContent === "Criar").length,
+    page.find("button").filter((b) => b.textContent === "Confirmar tarefa")
+      .length,
     0,
-    "nada de Criar antes de propor",
+    "nada de Confirmar tarefa antes de propor",
   );
   button(page, "Criar tarefa").fire("click");
   await flush();
@@ -3260,12 +3363,31 @@ test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem re
     "a proposta não grava sozinha",
   );
   assert.match(page.textContent, /Mandar o contrato/);
-  button(page, "Criar").fire("click");
+  button(page, "Confirmar tarefa").fire("click");
   await flush();
   const gravado = sent.filter(([c]) => c === "tasks_confirm_proposal");
   assert.equal(gravado.length, 1, "o segundo clique grava uma vez");
   assert.equal(gravado[0][1].input.text, "Mandar o contrato");
   assert.match(page.textContent, /Tarefa criada/);
+
+  // Proposta ambígua numa conversa abre o editor inline e salva sem abrir o Hub.
+  nextProp = proposta({
+    title: "Confirmar contrato com Ana",
+    date_state: "ambiguous",
+    due_date: null,
+    date_phrase: "sexta",
+  });
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  assert.equal(page.find(".pn-dia-prop-editor").length, 1);
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Hoje")
+    .fire("click");
+  button(page, "Confirmar tarefa").fire("click");
+  await flush();
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
+  assert.ok(!sent.some(([c]) => c === "open_settings_window"));
   assert.equal(
     painel.timers(),
     1,
@@ -3274,10 +3396,11 @@ test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem re
   painel.setShown(false);
 });
 
-test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corpo; a proposta aparece no e-mail", async (t) => {
+test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corpo; a proposta aparece no e-mail e ambígua resolve inline", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
+  let nextProp = proposta({ title: "Responder o orçamento" });
   const sent = fakeRust({
     board: {
       available: true,
@@ -3288,8 +3411,7 @@ test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corp
     body: { text: "Corpo de teste.", attachments: [] },
     on: {
       tasks_state: () => snapshot([]),
-      tasks_propose_from_text: () =>
-        proposta({ title: "Responder o orçamento" }),
+      tasks_propose_from_text: () => nextProp,
       tasks_confirm_proposal: (a) =>
         tarefa({ id: "nova-mail", text: a.input.text }),
     },
@@ -3309,9 +3431,28 @@ test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corp
   );
   assert.ok(!sent.some(([c]) => c === "tasks_confirm_proposal"));
   assert.match(page.textContent, /Responder o orçamento/);
-  button(page, "Criar").fire("click");
+  button(page, "Confirmar tarefa").fire("click");
   await flush();
   assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1);
+
+  // Proposta ambígua num e-mail resolve inline sem abrir o Hub.
+  nextProp = proposta({
+    title: "Enviar resposta para Bruno",
+    date_state: "ambiguous",
+    due_date: null,
+    date_phrase: "semana que vem",
+  });
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  assert.equal(page.find(".pn-dia-prop-editor").length, 1);
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Amanhã")
+    .fire("click");
+  button(page, "Confirmar tarefa").fire("click");
+  await flush();
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
+  assert.ok(!sent.some(([c]) => c === "open_settings_window"));
   painel.setShown(false);
 });
 
@@ -3465,12 +3606,44 @@ test("Copiar link põe o link do PR na área de transferência e avisa; Avisar q
   painel.setShown(false);
 });
 
-test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao Lumen do topo abre o chat; o círculo de concluir e o Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
+test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cartão separado; sem compromisso duplicado no topo; botão compacto Abrir em Pendências; círculo de concluir e Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
+  const { loaded, sources } = IlhaInfo;
+  t.after(() => {
+    IlhaInfo.loaded = loaded;
+    IlhaInfo.sources = sources;
+  });
+  const now = Date.now();
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
+  IlhaInfo.events = [
+    {
+      id: "ev-topo",
+      source: "google",
+      title: "Revisão da oficina",
+      startMs: now + 25 * 60e3,
+      endMs: now + 55 * 60e3,
+      allDay: false,
+      tz: null,
+      link: "https://meet.sintetico.test/oficina",
+    },
+  ];
   const sent = fakeRust({
-    board: { available: true, brain: "ok", cards: [] },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "pr-abrir",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar a proposta",
+          summary: "Prometeu mandar a proposta até sexta.",
+        }),
+      ],
+    },
     on: {
       tasks_state: () =>
         snapshot([
@@ -3480,6 +3653,9 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
             due_date: todayIsoLocal(),
           }),
         ]),
+      tasks_propose_from_text: (a) => proposta({ title: a.text }),
+      tasks_confirm_proposal: (a) =>
+        tarefa({ id: "t-nova", text: a.input.text }),
     },
   });
   const { painel, page, calls } = mount();
@@ -3487,20 +3663,36 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
   await flush();
   painel.select("dia");
   await flush();
+  // Na aba Meu dia, o próximo compromisso não se repete no cabeçalho .pn-today.
+  assert.equal(
+    page.find(".pn-today-event").length,
+    0,
+    "na aba Meu dia o cabeçalho omite o próximo compromisso",
+  );
   const colunas = page.find(".pn-dia")[0].find(".pn-col");
-  const nova = colunas[1].find(".pn-dia-nova")[0];
-  assert.ok(nova, "a Nova tarefa é a primeira coisa da coluna da direita");
+  assert.equal(
+    colunas[1].find(".pn-dia-nova").length,
+    0,
+    "o cartão separado Nova tarefa foi removido",
+  );
+  const tarefas = colunas[1].find(".pn-dia-tarefas")[0];
+  assert.ok(tarefas, "o cartão Tarefas ocupa a coluna da direita");
   assert.ok(
-    colunas[1].find(".pn-pane")[0] === nova,
-    "nenhum painel vem antes dela",
+    colunas[1].find(".pn-pane")[0] === tarefas,
+    "nenhum painel vem antes de Tarefas",
   );
   assert.equal(
-    nova.find(".pn-dia-acts-row").length,
+    tarefas.find(".pn-dia-new").length,
+    1,
+    "o campo inline de nova tarefa fica dentro do cartão Tarefas",
+  );
+  assert.equal(
+    tarefas.find(".pn-dia-acts-row").length,
     0,
-    "sem faixa de atalhos dentro da Nova tarefa",
+    "sem faixa de atalhos dentro do cartão Tarefas",
   );
   assert.ok(
-    !nova
+    !tarefas
       .find("button")
       .some((b) =>
         ["Pergunte ao Lumen", "Resumo e vigias", "Rotinas"].includes(
@@ -3513,18 +3705,56 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
     0,
     "o cartão separado do Lumen deixou de existir",
   );
+  // Pendência do quadro aparece em Precisa de você com rótulo Quadro e aria-label completo.
+  const precisa = colunas[0].find(".pn-dia-needs")[0];
+  assert.ok(precisa, "Precisa de você usa classe dedicada");
+  const abrirBtn = precisa.find("button")[0];
+  assert.equal(abrirBtn.textContent, "Quadro");
+  assert.match(
+    abrirBtn.getAttribute("aria-label") ?? "",
+    /Abrir no quadro: Enviar a proposta/,
+  );
   assert.equal(
     page.find(".pn-check").length,
     1,
     "um círculo de concluir por tarefa",
   );
-  assert.ok(
-    page.find(".pn-check")[0].getAttribute("aria-label") === "Concluir",
+  assert.equal(
+    page.find(".pn-check")[0].getAttribute("aria-label"),
+    "Concluir: Ligar para a loja",
   );
   assert.equal(page.find(".pn-dia-snooze").length, 1);
   assert.ok(
-    colunas[1].find(".pn-dia-lista").length === 1,
+    tarefas.find(".pn-dia-lista").length === 1,
     "a lista de tarefas rola dentro do seu próprio bloco",
+  );
+  // Digitar no campo inline e pressionar Enter mostra a proposta dentro do cartão Tarefas.
+  const field = tarefas.find(".pn-dia-input")[0];
+  field.value = "Comprar café";
+  field.fire("input");
+  field.fire("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-tarefas")[0].find(".pn-dia-prop").length,
+    1,
+    "propostaBloco aparece dentro do cartão Tarefas",
+  );
+  const tarefasCard = page.find(".pn-dia-tarefas")[0];
+  assert.equal(
+    tarefasCard.find("button").filter((b) => b.textContent === "Propor").length,
+    1,
+  );
+  const confirmarBtns = tarefasCard
+    .find("button")
+    .filter((b) => b.textContent === "Confirmar tarefa");
+  assert.equal(confirmarBtns.length, 1);
+  confirmarBtns[0].fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_confirm_proposal" && a.input.text === "Comprar café",
+    ),
   );
   // A tarefa tem Concluir pelo círculo (aria-label) e o Adiar 1 h continua achável pelo texto.
   button(page, "Adiar 1 h").fire("click");
@@ -3556,6 +3786,12 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
   };
   painel.select("email");
   await flush();
+  // Nas demais abas, o próximo compromisso continua aparecendo no cabeçalho .pn-today.
+  assert.equal(
+    page.find(".pn-today-event").length,
+    1,
+    "nas outras abas o cabeçalho mantém o próximo compromisso",
+  );
   button(page, "Limpar a caixa").fire("click");
   await flush();
   assert.ok(
@@ -3619,10 +3855,10 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
     .fire("click");
   assert.deepEqual(cols(), ["precisa", "afazer", "esperando", "feito"]);
   assert.match(page.textContent, /Bia Sintetica/);
-  // Tarefa não tem aba no painel: o cartão só mostra (não é botão).
+  // Conversas e tarefas abrem sua aba no painel (são botões).
   const abrem = () =>
     page.find(".pn-q-open").filter((b) => b.getAttribute("type") === "button");
-  assert.equal(abrem().length, 2, "conversas abrem; a tarefa não");
+  assert.equal(abrem().length, 3, "conversas e tarefa abrem no painel");
   // Mover para…: o mesmo token de uso único, pelo comando da ilha.
   const select = page.find(".pn-q-col")[0].find("select")[0];
   select.value = "esperando";
@@ -3650,6 +3886,74 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
   assert.ok(
     !sent.some(([c]) => /send|approve/.test(c)),
     "nada é enviado nem aprovado",
+  );
+  painel.setShown(false);
+});
+
+test("Meu dia: Abrir no quadro troca para a aba Quadro no painel e destaca o cartão sem abrir o Hub", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "pr-destaque",
+          kind: "promessa",
+          column: "esperando",
+          title: "Enviar contrato revisado",
+          summary: "Aguardando retorno.",
+        }),
+        card({
+          id: "t-outra",
+          kind: "tarefa",
+          column: "afazer",
+          title: "Responder proposta comercial",
+          summary: "Pendente.",
+        }),
+      ],
+    },
+    on: { tasks_state: () => snapshot([]) },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+  const abrirBtns = page
+    .find(".pn-dia-needs")[0]
+    .find("button")
+    .filter(
+      (b) =>
+        b.textContent === "Quadro" &&
+        (b.getAttribute("aria-label") ?? "").startsWith("Abrir no quadro:"),
+    );
+  assert.equal(abrirBtns.length, 2);
+  const destaqueBtn = abrirBtns.find(
+    (b) =>
+      b.getAttribute("aria-label") ===
+      "Abrir no quadro: Enviar contrato revisado",
+  );
+  assert.ok(destaqueBtn, "encontra botão do cartão pr-destaque");
+  destaqueBtn.fire("click");
+  await flush();
+  assert.equal(painel.area(), "quadro", "troca direto para a aba Quadro");
+  assert.ok(
+    !sent.some(
+      ([c, a]) => c === "open_settings_window" && a?.page === "kanban",
+    ),
+    "não abre o Hub Kanban ao clicar na pendência",
+  );
+  const highlighted = page.find(".pn-q-card-highlight");
+  assert.equal(highlighted.length, 1, "destaca o cartão clicado");
+  assert.equal(highlighted[0].getAttribute("data-card-id"), "pr-destaque");
+  // O botão explícito "Quadro completo" continua abrindo o Hub quando desejado.
+  button(page, "Quadro completo").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(([c, a]) => c === "open_settings_window" && a?.page === "kanban"),
   );
   painel.setShown(false);
 });
@@ -3682,5 +3986,1441 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
   assert.equal(calls.close, 0, "e o painel continua aberto");
   press();
   assert.equal(calls.close, 1, "o segundo Esc fecha o painel");
+  painel.setShown(false);
+});
+
+test("core aba-dia: propostaPronta e entradaDaProposta exigem resolução explícita e aplicam overrides", () => {
+  const amb = proposta({
+    title: "Enviar relatório",
+    date_state: "ambiguous",
+    due_date: "2026-12-20",
+    date_phrase: "sexta que vem",
+    time_state: "ambiguous",
+    due_time: "14:00",
+    time_phrase: "à tarde",
+  });
+  assert.equal(diaCore2.propostaPronta(amb), false);
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: "2026-12-18",
+    }),
+    false,
+    "hora ainda ambígua continua bloqueada",
+  );
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: null,
+    }),
+    true,
+    "Sem data resolve também a hora ambígua",
+  );
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: "2026-12-18",
+      timeResolved: true,
+      due_time: "14:00",
+    }),
+    true,
+  );
+  const resolved = diaCore2.entradaDaProposta(amb, null, {
+    title: "Enviar relatório financeiro",
+    due_date: "2026-12-18",
+    due_time: "14:00",
+    dateResolved: true,
+    timeResolved: true,
+  });
+  assert.deepEqual(resolved, {
+    text: "Enviar relatório financeiro",
+    due_date: "2026-12-18",
+    due_time: "14:00",
+    alert_minutes: 20,
+    priority: "normal",
+    recurrence: null,
+  });
+  const semData = diaCore2.entradaDaProposta(amb, null, {
+    due_date: null,
+    due_time: "14:00",
+    dateResolved: true,
+    timeResolved: true,
+  });
+  assert.equal(semData.due_date, null);
+  assert.equal(semData.due_time, null, "sem data nunca grava hora");
+});
+
+test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagendar e Reagendar para hoje em Atrasadas", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const d = new Date();
+  const hoje = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const ant = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+  const ontem = `${ant.getFullYear()}-${String(ant.getMonth() + 1).padStart(2, "0")}-${String(ant.getDate()).padStart(2, "0")}`;
+  const am = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  const amanha = `${am.getFullYear()}-${String(am.getMonth() + 1).padStart(2, "0")}-${String(am.getDate()).padStart(2, "0")}`;
+
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: {
+      tasks_state: () =>
+        snapshot([
+          tarefa({
+            id: "t-atrasada",
+            text: "Revisar contrato",
+            due_date: ontem,
+          }),
+          tarefa({
+            id: "t-hoje",
+            text: "Enviar relatório",
+            due_date: hoje,
+            due_time: "15:00",
+          }),
+        ]),
+      tasks_snooze: (a) => tarefa({ id: a.id }),
+      tasks_update: (a) => tarefa({ id: a.input.id }),
+      tasks_bulk_reschedule: ({ entries }) =>
+        entries.map((e) => tarefa({ id: e.id, due_date: e.due_date })),
+      tasks_open_page: () => null,
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+
+  // Clique no título abre a tarefa em Tarefas via tasks_open_page(id)
+  const linkBtn = page
+    .find(".pn-dia-task-link")
+    .find((b) => b.textContent === "Revisar contrato");
+  assert.ok(linkBtn, "título da tarefa é clicável");
+  linkBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) => c === "tasks_open_page" && a?.taskId === "t-atrasada",
+    ),
+    "clique no título abre a tarefa no Hub",
+  );
+
+  // Adiar 1 h traz Desfazer no flash
+  page
+    .find("button")
+    .filter((b) => b.textContent === "Adiar 1 h")[0]
+    .fire("click");
+  await flush();
+  assert.match(page.textContent, /Tarefa adiada 1 h/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_update" &&
+        a?.input?.id === "t-atrasada" &&
+        a?.input?.clear_snooze === true,
+    ),
+    "Desfazer do adiar limpa snooze",
+  );
+
+  // Amanhã move a tarefa para amanhã e oferece Desfazer
+  page
+    .find("button")
+    .filter((b) => b.textContent === "Amanhã")[1]
+    .fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-hoje" &&
+        a?.entries?.[0]?.due_date === amanha,
+    ),
+    "Amanhã reagenda para amanhã via bulkReschedule",
+  );
+  assert.match(page.textContent, /Movida para amanhã/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-hoje" &&
+        a?.entries?.[0]?.due_date === hoje,
+    ),
+    "Desfazer do Amanhã restaura a data original",
+  );
+
+  // Cabeçalho Atrasadas oferece Reagendar para hoje com Desfazer
+  button(page, "Reagendar para hoje").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-atrasada" &&
+        a?.entries?.[0]?.due_date === hoje,
+    ),
+    "Reagendar para hoje atualiza atrasadas",
+  );
+  assert.match(page.textContent, /Atrasadas reagendadas para hoje/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-atrasada" &&
+        a?.entries?.[0]?.due_date === ontem,
+    ),
+    "Desfazer de atrasadas restaura a data original",
+  );
+
+  painel.setShown(false);
+});
+
+// ── Central operacional no Meu dia (precisaDeVoce, emAndamento e navegação direta) ──
+
+test("Meu dia operacional, a parte pura: ordenação por urgência, sem duplicatas e estados vazios", () => {
+  setLanguage("pt-BR");
+  // Estado vazio.
+  assert.deepEqual(
+    diaCore.precisaDeVoce({
+      rows: [],
+      pendingApproval: null,
+      waCards: [],
+      liveChats: [],
+      mailCards: [],
+      liveMails: [],
+      proposals: [],
+      boardPending: [],
+    }),
+    { permissaoRow: null, itens: [] },
+  );
+  assert.deepEqual(diaCore.emAndamento([]), []);
+
+  const rowBase = (over) => ({
+    id: "agent_x",
+    name: "Agente",
+    color: "#fff",
+    state: "idle",
+    doing: null,
+    finalLine: null,
+    waiting: null,
+    waitingTool: null,
+    canOpen: true,
+    folder: null,
+    activity: [],
+    activityTimes: [],
+    endedAt: null,
+    title: null,
+    mood: null,
+    ...over,
+  });
+
+  const rows = [
+    rowBase({
+      id: "agent_codex",
+      name: "Codex",
+      state: "approval",
+      waiting: "approval",
+      waitingTool: "Bash",
+      folder: "oficina-digital",
+    }),
+    rowBase({
+      id: "agent_q",
+      name: "Outro Agente",
+      state: "question",
+      waiting: "question",
+      folder: "repo-q",
+    }),
+    rowBase({
+      id: "agent_claude",
+      name: "Claude Code",
+      state: "working",
+      doing: "Verificando alterações",
+      folder: "revisao-da-agenda",
+    }),
+    rowBase({
+      id: "agent_gemini",
+      name: "Gemini",
+      state: "finished",
+      doing: "Resumo pronto",
+      finalLine: "3 pontos principais",
+      endedAt: 2000,
+    }),
+    rowBase({
+      id: "agent_idle",
+      name: "Parado",
+      state: "idle",
+    }),
+  ];
+
+  const pendingApproval = {
+    requestId: "req-1",
+    sessionId: "s-codex",
+    pillId: "agent_codex",
+    tool: "Bash",
+    command: "npm test",
+  };
+
+  const waCards = [
+    card({
+      id: "wa-1",
+      kind: "conversa",
+      column: "precisa",
+      title: "Lia Valverde",
+      draft: "Posso levar os materiais.",
+      lastTs: 1000,
+    }),
+    card({
+      id: "wa-2",
+      kind: "conversa",
+      column: "precisa",
+      title: "Caio Nogueira",
+      summary: "Te envio o orçamento.",
+      draft: null,
+      lastTs: 900,
+    }),
+  ];
+
+  const liveChats = [
+    // Mesmo nome de wa-1: deve ser deduplicada.
+    {
+      id: "5511999@s.whatsapp.net",
+      name: "Lia Valverde",
+      isGroup: false,
+      lastActivity: 1200,
+      unread: 2,
+      last: null,
+    },
+    // Nova conversa ao vivo não lida: deve entrar.
+    {
+      id: "5511888@s.whatsapp.net",
+      name: "Nina Prado",
+      isGroup: false,
+      lastActivity: 1100,
+      unread: 1,
+      last: null,
+    },
+    // Lida: não entra em Precisa de você.
+    {
+      id: "5511777@s.whatsapp.net",
+      name: "Ivo Teixeira",
+      isGroup: false,
+      lastActivity: 1300,
+      unread: 0,
+      last: null,
+    },
+  ];
+
+  const mailCards = [
+    card({
+      id: "em-1",
+      kind: "email",
+      column: "precisa",
+      title: "Materiais da oficina",
+      lastTs: 1500,
+      mail: { sender: "Clara Fontes", subject: "Materiais da oficina" },
+    }),
+    card({
+      id: "em-2",
+      kind: "email",
+      column: "precisa",
+      title: "Revisão da pauta",
+      lastTs: 1400,
+      mail: { sender: "Davi Ramos", subject: "Revisão da pauta" },
+    }),
+  ];
+
+  const liveMails = [
+    // Mesmo remetente e assunto de em-1: deve ser deduplicado.
+    {
+      entryId: "m-dup",
+      storeId: "mailcraft",
+      account: "a@sintetico.test",
+      senderName: "Clara Fontes",
+      address: "clara@sintetico.test",
+      subject: "Materiais da oficina",
+      date: 1600,
+      unread: true,
+      flagged: false,
+      local: "",
+    },
+    // Novo e-mail não lido: deve entrar.
+    {
+      entryId: "m-novo",
+      storeId: "mailcraft",
+      account: "a@sintetico.test",
+      senderName: "Bia Martins",
+      address: "bia@sintetico.test",
+      subject: "Reserva da sala",
+      date: 1300,
+      unread: true,
+      flagged: false,
+      local: "",
+    },
+  ];
+
+  const proposals = [
+    {
+      id: "aj-1",
+      ajudante: "revisor",
+      acaoId: "comentar_pr",
+      repo: "sintetico/app",
+      numero: 12,
+      titulo: "Revisão do cadastro",
+      corpo: "Texto",
+      diff: "",
+      podeAbrirPr: false,
+      aviso: "",
+      terminou: true,
+      agente: "Claude Code",
+      estado: "awaiting",
+      criadoMs: 1250,
+      prazoMs: 9999,
+      recibo: null,
+    },
+    // Já confirmada: não entra em Precisa de você.
+    {
+      id: "aj-2",
+      ajudante: "triagem",
+      acaoId: "comentar_issue",
+      repo: "sintetico/app",
+      numero: 5,
+      titulo: "Já publicada",
+      corpo: "Texto",
+      diff: "",
+      podeAbrirPr: false,
+      aviso: "",
+      terminou: true,
+      agente: "Codex",
+      estado: "confirmed",
+      criadoMs: 1300,
+      prazoMs: 9999,
+      recibo: null,
+    },
+  ];
+
+  const boardPending = [
+    card({
+      id: "p-1",
+      kind: "promessa",
+      column: "afazer",
+      title: "Enviar a proposta",
+      lastTs: 800,
+    }),
+  ];
+
+  const res = diaCore.precisaDeVoce({
+    rows,
+    pendingApproval,
+    waCards,
+    liveChats,
+    mailCards,
+    liveMails,
+    proposals,
+    boardPending,
+  });
+
+  assert.equal(res.permissaoRow?.id, "agent_codex");
+  // Codex não é duplicado na lista de itens.
+  assert.ok(!res.itens.some((i) => i.id === "agente:agent_codex"));
+  // Ordem de urgência no topo: outro agente esperando -> conversa com rascunho -> e-mail prioritário -> proposta -> quadro -> restantes.
+  assert.deepEqual(
+    res.itens.map((i) => i.id),
+    [
+      "agente:agent_q",
+      "wa:wa-1",
+      "mail:em-1",
+      "prop:aj-1",
+      "quadro:p-1",
+      "wa:wa-2",
+      "wa:live:5511888@s.whatsapp.net",
+      "mail:em-2",
+      "mail:live:mailcraft/m-novo",
+    ],
+  );
+  // Sem duplicatas por id.
+  assert.equal(new Set(res.itens.map((i) => i.id)).size, res.itens.length);
+
+  // Em andamento: Claude (working) antes de Gemini (finished); agentes waiting/idle ficam de fora.
+  const prog = diaCore.emAndamento(rows);
+  assert.deepEqual(
+    prog.map((a) => a.row.id),
+    ["agent_claude", "agent_gemini"],
+  );
+  assert.equal(prog[0].active, true);
+  assert.equal(prog[0].sub, "revisao-da-agenda · Verificando alterações");
+  assert.equal(prog[1].active, false);
+  assert.equal(prog[1].sub, "Resumo pronto · 3 pontos principais");
+});
+
+test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS na permissão e navega em um clique", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const { loaded, sources } = IlhaInfo;
+  t.after(() => {
+    IlhaInfo.loaded = loaded;
+    IlhaInfo.sources = sources;
+  });
+  const now = Date.now();
+  const hoje = todayIsoLocal();
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
+  IlhaInfo.events = [
+    {
+      id: "ev-dia",
+      source: "google",
+      title: "Café com Nina",
+      startMs: now + 30 * 60e3,
+      endMs: now + 60 * 60e3,
+      allDay: false,
+      tz: null,
+    },
+  ];
+  State.tasks = [
+    task({
+      id: "agent_codex",
+      name: "Codex",
+      state: "approval",
+      sessionId: "s-codex",
+      sessionCwd: "C:\\projetos\\oficina-digital",
+    }),
+    task({
+      id: "agent_claude",
+      name: "Claude Code",
+      state: "working",
+      sessionId: "s-claude",
+      sessionCwd: "C:\\projetos\\revisao-da-agenda",
+      steps: ["Verificando alterações"],
+    }),
+    task({
+      id: "agent_sem_sessao",
+      name: "Gemini",
+      state: "finished",
+      sessionId: null,
+      finalLine: "Resumo pronto",
+    }),
+  ];
+  State.pendingApproval = {
+    requestId: "req-dia-1",
+    sessionId: "s-codex",
+    pillId: "agent_codex",
+    tool: "Bash",
+    command: "npm test",
+  };
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "c-lia",
+          kind: "conversa",
+          column: "precisa",
+          title: "Lia Valverde",
+          draft: "Posso levar os materiais.",
+        }),
+        card({
+          id: "e-clara",
+          kind: "email",
+          column: "precisa",
+          title: "Materiais da oficina",
+          mail: { sender: "Clara Fontes", subject: "Materiais da oficina" },
+        }),
+        card({
+          id: "p-prop",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar a proposta",
+        }),
+      ],
+    },
+    messages: { messages: [], more: "" },
+    on: {
+      ajudantes_propostas: () => [
+        {
+          id: "aj-1",
+          ajudante: "revisor",
+          acaoId: "comentar_pr",
+          repo: "sintetico/app",
+          numero: 12,
+          titulo: "Revisão do cadastro",
+          corpo: "Pontos para ajustar.",
+          diff: "",
+          podeAbrirPr: false,
+          aviso: "",
+          terminou: true,
+          agente: "Claude Code",
+          estado: "awaiting",
+          criadoMs: now,
+          prazoMs: now + 3600e3,
+          recibo: null,
+        },
+      ],
+      tasks_state: () =>
+        snapshot([
+          tarefa({ id: "t-hoje", text: "Pagar o boleto", due_date: hoje }),
+        ]),
+    },
+  });
+
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+
+  const text = page.textContent;
+  // Todos os seis sinais diários visíveis no Meu Dia.
+  assert.match(text, /Codex · Permissão solicitada/);
+  assert.match(text, /Bash · npm test/);
+  assert.match(text, /Claude Code/);
+  assert.match(text, /Lia Valverde/);
+  assert.match(text, /Clara Fontes/);
+  assert.match(text, /Café com Nina/);
+  assert.match(text, /Pagar o boleto/);
+  assert.match(text, /Revisão do cadastro/);
+  assert.match(text, /Enviar a proposta/);
+
+  // Permissão embutida respeita CLICK_GUARD_MS e aciona actions.decide().
+  const perm = page.find(".pn-perm-inline")[0];
+  assert.ok(perm, "cartão de permissão embutido presente");
+  const approve = button(perm, "Aprovar");
+  const deny = button(perm, "Negar");
+  approve.fire("click");
+  deny.fire("click");
+  assert.deepEqual(
+    calls.decide,
+    [],
+    "cliques imediatos são bloqueados por CLICK_GUARD_MS",
+  );
+  await new Promise((r) => setTimeout(r, CLICK_GUARD_MS + 80));
+  approve.fire("click");
+  assert.deepEqual(calls.decide, ["allow"]);
+
+  // Abrir sessão ativa chama openAgent (open_session).
+  const claudeRow = page
+    .find(".pn-dia-agent")
+    .find((r) => /Claude Code/.test(r.textContent));
+  button(claudeRow, "Abrir").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(([c, a]) => c === "open_session" && a?.sessionId === "s-claude"),
+    "Abrir em sessão com canOpen chama openAgent()",
+  );
+
+  // Abrir sessão sem canOpen navega para Agentes com a sessão selecionada.
+  const geminiRow = page
+    .find(".pn-dia-agent")
+    .find((r) => /Gemini/.test(r.textContent));
+  button(geminiRow, "Abrir").fire("click");
+  await flush();
+  assert.equal(painel.area(), "agentes");
+
+  // Voltar ao Meu Dia e testar navegação direta de conversa, e-mail, proposta e quadro (sem enviar nada).
+  painel.select("dia");
+  await flush();
+  const waRow = page
+    .find(".pn-dia-row")
+    .find((r) => /Lia Valverde/.test(r.textContent));
+  button(waRow, "Abrir").fire("click");
+  await flush();
+  assert.equal(painel.area(), "whatsapp");
+  assert.match(page.textContent, /Lia Valverde/);
+
+  painel.select("dia");
+  await flush();
+  const mailRow = page
+    .find(".pn-dia-row")
+    .find((r) => /Clara Fontes/.test(r.textContent));
+  button(mailRow, "Abrir").fire("click");
+  await flush();
+  assert.equal(painel.area(), "email");
+  assert.match(page.textContent, /Materiais da oficina/);
+
+  painel.select("dia");
+  await flush();
+  const propRow = page
+    .find(".pn-dia-row")
+    .find((r) => /Revisão do cadastro/.test(r.textContent));
+  button(propRow, "Abrir").fire("click");
+  await flush();
+  assert.equal(painel.area(), "github");
+
+  painel.select("dia");
+  await flush();
+  const boardRow = page
+    .find(".pn-dia-row")
+    .find((r) => /Enviar a proposta/.test(r.textContent));
+  button(boardRow, "Quadro").fire("click");
+  await flush();
+  assert.equal(painel.area(), "quadro");
+
+  // Nenhuma mensagem ou aprovação automática foi enviada ao navegar.
+  assert.ok(
+    !sent.some(([c]) => /send|approve|publicar/.test(c)),
+    "navegação no Meu Dia nunca envia nem publica nada sozinha",
+  );
+  assert.equal(painel.timers(), 1, "nenhum timer novo foi criado");
+  painel.setShown(false);
+  assert.equal(painel.timers(), 0);
+});
+
+test("Proposta ambígua inline em Conversas e E-mails: Confirmar só habilita após escolha e grava via confirmProposal", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      mailPersonal: true,
+      cards: [
+        card({
+          id: "c-amb",
+          kind: "conversa",
+          column: "precisa",
+          title: "Ana Sintetica",
+          draft: null,
+        }),
+        mailCard({ id: "m-amb", draft: null }),
+      ],
+    },
+    messages: {
+      messages: [
+        {
+          id: "m1",
+          fromMe: false,
+          from: "Ana",
+          text: "Me envia o relatório sexta que vem",
+          ts: now - 60e3,
+          media: "",
+        },
+      ],
+      more: "",
+    },
+    body: { text: "Podemos ver semana que vem?", attachments: [] },
+    on: {
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: () =>
+        proposta({
+          title: "Enviar relatório financeiro",
+          date_state: "ambiguous",
+          due_date: null,
+          date_phrase: "sexta que vem",
+          time_state: "unspecified",
+          due_time: null,
+        }),
+      tasks_confirm_proposal: (a) =>
+        tarefa({ id: "t-inline", text: a.input.text }),
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  assert.match(
+    page.find(".task-ambiguous-banner")[0].textContent,
+    /sexta que vem/,
+  );
+  let confirm = button(page, "Confirmar tarefa");
+  assert.equal(confirm.disabled, true);
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Semana que vem")
+    .fire("click");
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "14h")
+    .fire("click");
+  assert.equal(confirm.disabled, false);
+  confirm.fire("click");
+  await flush();
+  let saved = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][1].input.due_time, "14:00");
+  assert.ok(saved[0][1].input.due_date, "gravou data escolhida na conversa");
+
+  // Agora em E-mails:
+  painel.select("email");
+  await flush();
+  mailRow(page, "Bruno Sintetico").fire("click");
+  await flush();
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  confirm = button(page, "Confirmar tarefa");
+  assert.equal(confirm.disabled, true);
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Amanhã")
+    .fire("click");
+  assert.equal(confirm.disabled, false);
+  // Ctrl+Enter dentro do cartão também confirma
+  page
+    .find(".task-edit-input")[0]
+    .fire("keydown", { key: "Enter", ctrlKey: true });
+  await flush();
+  saved = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(saved.length, 2);
+  assert.ok(
+    !sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+  );
+});
+
+test("Meu dia: refresh de fundo não perde foco de INPUT.pn-dia-input nem do editor inline; Esc dispensa proposta antes de fechar painel", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  let boardRev = 0;
+  fakeRust({
+    messages: { messages: [], more: "" },
+    on: {
+      painel_board: () => ({
+        available: true,
+        brain: "ok",
+        cards: boardRev
+          ? [card({ id: `c-${boardRev}`, title: `Nova ${boardRev}` })]
+          : [],
+      }),
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: () =>
+        proposta({
+          title: "Enviar relatório",
+          date_state: "ambiguous",
+          due_date: null,
+          date_phrase: "sexta que vem",
+        }),
+    },
+  });
+  const { painel, page, calls } = mount();
+  let tickRefresh = null;
+  const origSetInterval = window.setInterval;
+  window.setInterval = (fn, ms) => {
+    if (ms === REFRESH_MS) tickRefresh = fn;
+    return origSetInterval(fn, ms);
+  };
+  t.after(() => {
+    window.setInterval = origSetInterval;
+    painel.setShown(false);
+  });
+  painel.setShown(true);
+  await flush();
+  assert.equal(typeof tickRefresh, "function", "registrou timer de refresh");
+  painel.select("dia");
+  await flush();
+
+  const diaInput = page.find(".pn-dia-input")[0];
+  diaInput.value = "Enviar relatório sexta que vem";
+  diaInput.fire("input");
+  diaInput.focus();
+  assert.equal(document.activeElement, diaInput);
+
+  // Simula chegada de novos dados no timer de 20s enquanto pn-dia-input tem foco:
+  boardRev = 1;
+  tickRefresh();
+  await flush();
+  assert.equal(
+    document.activeElement,
+    diaInput,
+    "refresh de fundo não redesenha nem perde foco de pn-dia-input",
+  );
+  assert.equal(page.find(".pn-dia-input")[0], diaInput);
+
+  // Abre proposta ambígua:
+  button(page, "Propor").fire("click");
+  await flush();
+  const propTitle = page.find(".task-edit-input")[0];
+  assert.ok(propTitle, "proposta inline abriu");
+  propTitle.focus();
+
+  // Outro refresh de fundo enquanto foco está dentro do editor inline:
+  boardRev = 2;
+  tickRefresh();
+  await flush();
+  assert.equal(
+    document.activeElement,
+    propTitle,
+    "refresh de fundo não destrói nem perde foco do editor inline",
+  );
+
+  // Primeiro Esc: dispensa proposta, mantém st.diaText, devolve foco a .pn-dia-input e mantém painel aberto.
+  const pressEsc = () =>
+    keyHandlers.at(-1)({
+      key: "Escape",
+      stopImmediatePropagation() {},
+      preventDefault() {},
+    });
+  pressEsc();
+  assert.equal(calls.close, 0, "primeiro Esc não fecha o painel");
+  assert.equal(page.find(".pn-dia-prop").length, 0, "proposta foi dispensada");
+  const restoredInput = page.find(".pn-dia-input")[0];
+  assert.equal(
+    restoredInput.value || restoredInput.getAttribute("value"),
+    "Enviar relatório sexta que vem",
+    "rascunho diaText preservado",
+  );
+  assert.equal(
+    document.activeElement,
+    restoredInput,
+    "foco restaurado em .pn-dia-input",
+  );
+
+  // Segundo Esc: fecha o painel.
+  pressEsc();
+  assert.equal(calls.close, 1, "segundo Esc fecha o painel");
+});
+
+test("Meu dia: Quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, preservando Conectar agenda", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const { IlhaInfo } = await import("../src/core/ilha-info.ts");
+  const beforeLoaded = IlhaInfo.loaded;
+  const beforeSources = IlhaInfo.sources;
+  const beforeEvents = IlhaInfo.events;
+  t.after(() => {
+    IlhaInfo.loaded = beforeLoaded;
+    IlhaInfo.sources = beforeSources;
+    IlhaInfo.events = beforeEvents;
+  });
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [];
+  IlhaInfo.events = [];
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "p1",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar proposta sintética",
+          summary: "Prometeu enviar até sexta.",
+        }),
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  assert.equal(painel.area(), "dia");
+  button(page, "Conectar agenda").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(([c, a]) => c === "open_settings_window" && a?.page === "agenda"),
+    "Conectar agenda continua abrindo Ajustes na página agenda",
+  );
+  const openBtn = button(page.find(".pn-dia-needs")[0], "Quadro");
+  assert.equal(
+    openBtn.getAttribute("aria-label"),
+    "Abrir no quadro: Enviar proposta sintética",
+  );
+  openBtn.fire("click");
+  await flush();
+  assert.equal(painel.area(), "quadro");
+  assert.ok(
+    !sent.some(
+      ([c, a]) => c === "open_settings_window" && a?.page === "kanban",
+    ),
+    "Quadro não dispara open_settings_window para kanban",
+  );
+  painel.setShown(false);
+});
+
+test("montagem preguiçosa: buildPainel com State já em expanded/painel renderiza Meu dia sem novo State.notify()", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "p1",
+          kind: "promessa",
+          column: "afazer",
+          title: "Pendência na primeira abertura",
+        }),
+      ],
+    },
+  });
+  State.mode = "expanded";
+  State.view = "painel";
+  const { painel, page } = mount();
+  await flush();
+  assert.equal(painel.area(), "dia");
+  assert.equal(painel.timers(), 1);
+  assert.ok(
+    page.find(".pn-tabs")[0].children.length > 0,
+    ".pn-tabs preenchido na montagem preguiçosa",
+  );
+  assert.ok(
+    page.querySelector("#pn-body").children.length > 0,
+    "#pn-body preenchido na montagem preguiçosa",
+  );
+  assert.match(page.textContent, /Pendência na primeira abertura/);
+  painel.setShown(false);
+});
+
+test("Conversas: busca filtra Esperando você, Em andamento e Recentes (título, resumo e última mensagem) e exibe .pn-nomatch quando zera", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    messages: { messages: [], more: "" },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "w-1",
+          title: "Clara Sintetica",
+          column: "precisa",
+          summary: "Cobrança do aluguel de março",
+        }),
+        card({
+          id: "w-2",
+          title: "Pedro Sintetico",
+          column: "afazer",
+          summary: "Orçamento da reforma da cozinha",
+        }),
+      ],
+    },
+    on: {
+      painel_wa_chats: () => [
+        {
+          id: "lucia-sintetica@c.us",
+          name: "Lucia Sintetica",
+          isGroup: false,
+          lastActivity: Date.now() - 60_000,
+          unread: 1,
+          last: {
+            id: "m1",
+            chat: "lucia-sintetica@c.us",
+            sender: "lucia-sintetica@c.us",
+            senderName: "Lucia",
+            text: "Levei o bolo de cenoura",
+            media: { kind: "none" },
+            date: Date.now() - 60_000,
+            fromMe: false,
+            mentionsMe: false,
+          },
+        },
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  const search = page.find(".pn-search")[0];
+  assert.ok(search, "campo de busca visível em Conversas");
+  assert.equal(page.find(".pn-row").length, 3);
+
+  // Filtra por resumo do cartão em Esperando você
+  search.value = "aluguel";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 1);
+  assert.match(page.find(".pn-row")[0].textContent, /Clara Sintetica/);
+
+  // Filtra por resumo do cartão em Em andamento
+  search.value = "reforma";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 1);
+  assert.match(page.find(".pn-row")[0].textContent, /Pedro Sintetico/);
+
+  // Filtra por última mensagem de Recentes
+  search.value = "cenoura";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 1);
+  assert.match(page.find(".pn-row")[0].textContent, /Lucia Sintetica/);
+
+  // Termo inexistente zera todas as seções e exibe .pn-nomatch
+  search.value = "termo-inexistente-xyz";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 0);
+  assert.equal(page.find(".pn-nomatch").length, 1);
+  painel.setShown(false);
+});
+
+test("Conversas sem Recentes: busca inexistente filtra cartões e exibe .pn-nomatch", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    messages: { messages: [], more: "" },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "w-only",
+          title: "Bruno Sintetico",
+          column: "precisa",
+          summary: "Resumo único",
+        }),
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  const search = page.find(".pn-search")[0];
+  search.value = "nada-bate";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 0);
+  assert.equal(page.find(".pn-nomatch").length, 1);
+  painel.setShown(false);
+});
+
+test("E-mails: busca acima dos chips filtra remetente, assunto e etiqueta junto com filtros e exibe .pn-nomatch", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  State.integrations.integration_mail = {
+    configured: true,
+    loaded: true,
+    error: null,
+    data: {
+      messages: [
+        {
+          id: "m-1",
+          senderName: "Carla Sintetica",
+          address: "carla@example.test",
+          subject: "Fatura de energia",
+          date: now - 10_000,
+          unread: true,
+        },
+        {
+          id: "m-2",
+          senderName: "Diego Sintetico",
+          address: "diego@example.test",
+          subject: "Convite de almoço",
+          date: now - 20_000,
+          unread: true,
+        },
+      ],
+    },
+  };
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        mailCard({
+          id: "mc-1",
+          title: "Elena Sintetica",
+          draft: "Rascunho pronto de resposta",
+          mail: { sender: "Elena Sintetica", subject: "Contrato anual" },
+        }),
+      ],
+    },
+    on: {
+      mail_classify: () => ({
+        items: [
+          {
+            message: {
+              id: "m-1",
+              senderName: "Carla Sintetica",
+              address: "carla@example.test",
+              subject: "Fatura de energia",
+              date: now - 10_000,
+              unread: true,
+            },
+            category: "importante",
+            recommend: "ler",
+            reason: "Vence amanhã",
+          },
+        ],
+        note: null,
+      }),
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+
+  // Campo de busca aparece acima dos chips de filtro na lista esquerda.
+  const listPane = page.find(".pn-list")[0];
+  const children = listPane.children;
+  const searchIdx = children.findIndex((el) =>
+    el.classList.contains("pn-search-wrap"),
+  );
+  const chipsIdx = children.findIndex((el) =>
+    el.classList.contains("pn-mail-filters"),
+  );
+  assert.ok(searchIdx >= 0 && chipsIdx > searchIdx, "busca acima dos chips");
+
+  // Rodar triagem para ter etiquetas disponíveis na lista.
+  button(page, "Fazer triagem").fire("click");
+  await flush();
+
+  const search = page.find(".pn-search")[0];
+  // Filtra por remetente
+  search.value = "Elena";
+  search.fire("input");
+  assert.equal(page.find(".pn-mail").length, 1);
+  assert.match(page.find(".pn-mail")[0].textContent, /Contrato anual/);
+
+  // Filtra por assunto
+  search.value = "almoço";
+  search.fire("input");
+  assert.equal(page.find(".pn-mail").length, 1);
+  assert.match(page.find(".pn-mail")[0].textContent, /Diego Sintetico/);
+
+  // Filtra por etiqueta da triagem ("Importante")
+  search.value = "Importante";
+  search.fire("input");
+  assert.equal(page.find(".pn-mail").length, 1);
+  assert.match(page.find(".pn-mail")[0].textContent, /Fatura de energia/);
+
+  // Termo inexistente zera a lista e mostra .pn-nomatch
+  search.value = "inexistente-xyz";
+  search.fire("input");
+  assert.equal(page.find(".pn-mail").length, 0);
+  assert.equal(page.find(".pn-nomatch").length, 1);
+  painel.setShown(false);
+});
+
+test("GitHub: contador na aba reflete pendências, detalhe usa h2 único, perfil tem botão único e Ver atividade volta", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const proposta = {
+    id: "p-1",
+    ajudante: "revisor",
+    acaoId: "comentar_pr",
+    repo: "sint/app",
+    numero: 12,
+    titulo: "Revisão do PR 12",
+    corpo: "Sugestão sintética",
+    diff: "",
+    podeAbrirPr: false,
+    aviso: "",
+    terminou: true,
+    agente: "codex",
+    estado: "awaiting",
+    criadoMs: 1,
+    prazoMs: 2,
+    recibo: null,
+  };
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: { ajudantes_propostas: () => [proposta] },
+  });
+  State.integrations.integration_github = ghInfo();
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+
+  // Badge da aba GitHub: 1 PR falhando + 1 toReview + 1 mainCI falhando + 1 proposta awaiting = 4.
+  const ghTab = page
+    .find(".pn-tab")
+    .find((b) => b.textContent.includes("GitHub"));
+  assert.equal(
+    ghTab.find(".pn-tab-badge")[0]?.textContent,
+    "4",
+    "badge da aba GitHub soma falhas de CI, toReview e propostas pendentes",
+  );
+
+  painel.select("github");
+  await flush();
+
+  // Atividade: exatamente 1 <h2> no detalhe e apenas 1 botão de perfil com login + rótulo.
+  const detail = () => page.find(".pn-detail")[0];
+  assert.equal(detail().find("h2").length, 1);
+  assert.equal(detail().find("h2")[0].textContent, "Sua atividade");
+  const profileButtons = detail().find(".pn-gh-profile")[0].find("button");
+  assert.equal(profileButtons.length, 1, "apenas um botão de perfil");
+  assert.match(profileButtons[0].textContent, /dona-sintetica/);
+  assert.match(profileButtons[0].textContent, /Perfil no GitHub/);
+
+  // Selecionar PR: exatamente 1 <h2>, aria-current="true" na linha ativa e chip ci-failure.
+  const prRow = page
+    .find(".pn-row")
+    .find((b) => b.textContent.includes("Ajusta o cadastro sintético"));
+  prRow.fire("click");
+  await flush();
+  assert.equal(detail().find("h2").length, 1);
+  assert.equal(
+    detail().find("h2")[0].textContent,
+    "Ajusta o cadastro sintético",
+  );
+  const activePrRow = page
+    .find(".pn-row")
+    .find((el) => el.classList.contains("on"));
+  assert.equal(activePrRow.getAttribute("aria-current"), "true");
+  assert.equal(
+    activePrRow
+      .find(".pn-gh-chip")
+      .filter((el) => el.classList.contains("ci-failure")).length,
+    1,
+  );
+
+  // Botão Ver atividade volta para Sua atividade.
+  button(page, "Ver atividade").fire("click");
+  await flush();
+  assert.equal(detail().find("h2")[0].textContent, "Sua atividade");
+
+  // Selecionar repo: exatamente 1 <h2>.
+  const repoRow = page
+    .find(".pn-row")
+    .find(
+      (b) => b.textContent.includes("app") && b.textContent.includes("main"),
+    );
+  repoRow.fire("click");
+  await flush();
+  assert.equal(detail().find("h2").length, 1);
+
+  // Busca no GitHub filtra e mostra .pn-nomatch quando nada bate.
+  const ghSearch = page.find(".pn-search")[0];
+  ghSearch.value = "nada-no-github";
+  ghSearch.fire("input");
+  assert.equal(page.find(".pn-row").length, 0);
+  assert.equal(page.find(".pn-nomatch").length, 1);
+
+  // Desconectado: exatamente 1 <h2> e nenhum input.
+  delete State.integrations.integration_github;
+  painel.sync();
+  await flush();
+  assert.equal(page.find(".pn-detail")[0].find("h2").length, 1);
+  assert.equal(page.find("input").length, 0);
+  assert.ok(!sent.some(([c]) => c === "open_url"));
+  painel.setShown(false);
+});
+
+test("Triagem de E-mails: Abrir exibe mensagem no painel sem disparar mail_open e chips/linhas expõem ARIA válido", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  const msg = {
+    id: "tri-1",
+    senderName: "Marina Sintetica",
+    address: "marina@example.test",
+    subject: "Aprovação do cronograma",
+    date: now - 5_000,
+    unread: true,
+  };
+  State.integrations.integration_mail = {
+    configured: true,
+    loaded: true,
+    error: null,
+    data: { messages: [msg] },
+  };
+  const sent = fakeRust({
+    messages: { messages: [], more: "" },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({ id: "wa-1", title: "Lucas Sintetico", column: "precisa" }),
+      ],
+    },
+    on: {
+      mail_classify: () => ({
+        items: [
+          {
+            message: msg,
+            category: "importante",
+            recommend: "ler",
+            reason: "Precisa de retorno hoje",
+          },
+        ],
+        note: null,
+      }),
+      mail_detail: () => ({
+        text: "Corpo completo carregado no painel.",
+        attachments: [],
+      }),
+      mail_open: () => true,
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  // Em Conversas, linha selecionada (cardRow) tem aria-current="true".
+  const cardBtn = page.find(".pn-row")[0];
+  cardBtn.fire("click");
+  await flush();
+  assert.equal(
+    page
+      .find(".pn-row")
+      .find((el) => el.classList.contains("on"))
+      .getAttribute("aria-current"),
+    "true",
+  );
+
+  // Em E-mails -> inboxView: chips de remetentes têm aria-pressed.
+  painel.select("email");
+  await flush();
+  const senderChips = page.find(".pn-senders")[0].find(".pn-chip");
+  assert.ok(senderChips.length > 0);
+  assert.equal(senderChips[0].getAttribute("aria-pressed"), "false");
+  senderChips[0].fire("click");
+  await flush();
+  const activeSenderChip = page
+    .find(".pn-senders")[0]
+    .find(".pn-chip")
+    .find((el) => el.classList.contains("on"));
+  assert.equal(activeSenderChip.getAttribute("aria-pressed"), "true");
+  // Desmarca o filtro de remetente.
+  activeSenderChip.fire("click");
+  await flush();
+
+  // Em E-mails -> triageView: todos os chips têm aria-pressed.
+  button(page, "Fazer triagem").fire("click");
+  await flush();
+  const triageChips = page.find(".pn-detail")[0].find(".pn-chip");
+  assert.equal(triageChips.length, 3);
+  assert.equal(triageChips[0].getAttribute("aria-pressed"), "true");
+  assert.equal(triageChips[1].getAttribute("aria-pressed"), "false");
+  assert.equal(triageChips[2].getAttribute("aria-pressed"), "false");
+
+  // Clicar em Abrir na triagem abre a mensagem no painel SEM chamar mail_open.
+  const openBtn = page
+    .find(".pn-triage-row")[0]
+    .find("button")
+    .find((b) => b.textContent === "Abrir");
+  openBtn.fire("click");
+  await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "mail_open").length,
+    0,
+    "Abrir na triagem não dispara mail_open externo",
+  );
+  assert.match(page.textContent, /Corpo completo carregado no painel\./);
+  assert.equal(
+    page
+      .find(".pn-mail")
+      .find((el) => el.classList.contains("on"))
+      .getAttribute("aria-current"),
+    "true",
+    "mailRow ativa define aria-current=true",
+  );
+
+  // Botão secundário Abrir na visão da mensagem continua abrindo externamente.
+  const externalOpen = page
+    .find(".pn-detail")[0]
+    .find("button")
+    .find((b) => b.textContent === "Abrir");
+  externalOpen.fire("click");
+  await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "mail_open").length,
+    1,
+    "ação secundária na mensagem dispara mail_open",
+  );
   painel.setShown(false);
 });

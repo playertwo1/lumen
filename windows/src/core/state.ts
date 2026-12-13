@@ -459,6 +459,9 @@ class AppState {
     }
   })();
 
+  /** Quantidade de tarefas atrasadas exibida no selo discreto do botão Meu Dia. */
+  overdueTaskCount = 0;
+
   dismissMailUnread(rawUnread: number) {
     const mark =
       Number.isFinite(rawUnread) && rawUnread > 0 ? Math.floor(rawUnread) : 0;
