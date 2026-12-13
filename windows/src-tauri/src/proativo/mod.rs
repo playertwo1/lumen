@@ -19,6 +19,7 @@ pub mod broker;
 pub mod dose;
 pub mod estado;
 pub mod motor;
+pub mod politica;
 pub mod promessa;
 pub mod sugestao;
 
@@ -31,9 +32,9 @@ use tauri::{AppHandle, Emitter, WebviewWindow};
 use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
 use self::motor::Env;
-use crate::tasks::model::TODO_TIME_ZONE;
-use crate::whatsapp::kanban;
-use crate::whatsapp::resposta::{self, Status};
+use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
+use crate::whatsapp::kanban::{self, Column};
+use crate::whatsapp::resposta::{self, Status, KIND_COLUMN, KIND_DRAFT, KIND_SEEN, KIND_SUMMARY};
 use crate::whatsapp::store::Store;
 
 const ZONE: &str = TODO_TIME_ZONE;
@@ -64,6 +65,11 @@ pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
     dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
 }
 
+/// L-DU10: quantos dias sem resposta do outro disparam a cobrança (padrão 3).
+pub(crate) fn followup_days() -> i64 {
+    runtime().state.followup_days()
+}
+
 /// Se o silêncio configurado pelo dono vale agora (22h às 7h por padrão, ou o que ele escolheu).
 pub(crate) fn is_quiet_now() -> bool {
     motor::is_quiet(&runtime().state, SystemClock.now_ms(), ZONE)
@@ -71,8 +77,11 @@ pub(crate) fn is_quiet_now() -> bool {
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
 pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
-    runtime()
-        .state
+    open_promises_in(&runtime().state, chat_ids)
+}
+
+fn open_promises_in(state: &State, chat_ids: &[String]) -> usize {
+    state
         .promises
         .iter()
         .filter(|p| {
@@ -83,6 +92,14 @@ pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
+}
+
+fn hub_or_island(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
         Ok(())
     } else {
         Err("not from this window".into())
@@ -101,6 +118,10 @@ fn persist(state: &State) {
 /// nada. Não cria timer nem tarefa de fundo.
 pub fn after_cycle(app: &AppHandle) {
     let now = SystemClock.now_ms();
+    if politica::evaluate_auto_pause_now(now) {
+        let _ = app.emit_to("island", "proativo-pausa", ());
+        let _ = app.emit("proativo-changed", ());
+    }
     let want = motor::wants_suggestions(&runtime().state, now);
     // As propostas da J4 abrem a cópia por conta própria: lidas antes de pegar a cópia aqui.
     let proposals = want.then(crate::agenda::pending_proposal_ids);
@@ -114,7 +135,40 @@ pub fn after_cycle(app: &AppHandle) {
             quota,
             proposals: proposals.as_deref(),
         };
-        let out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
+        let mut out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
+        let mut blocked_keys: Vec<(String, politica::AlertType, String)> = Vec::new();
+        out.urgent.retain(|a| {
+            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
+                return true;
+            };
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            if politica::is_blocked_now(alert_type, target, now) {
+                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        out.group.retain(|a| {
+            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
+                return true;
+            };
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            if politica::is_blocked_now(alert_type, target, now) {
+                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        for (key, alert_type, chat_id) in &blocked_keys {
+            if let Some(a) = rt.state.avisos.iter_mut().find(|a| a.key == *key) {
+                a.state = AState::Dismissed;
+                out.changed = true;
+            }
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            politica::record_now(*alert_type, target, politica::Outcome::Pulou);
+        }
         if out.changed {
             persist(&rt.state);
         }
@@ -123,6 +177,12 @@ pub fn after_cycle(app: &AppHandle) {
         out
     });
     if let Some(out) = released.filter(|o| o.count() > 0) {
+        for a in out.urgent.iter().chain(out.group.iter()) {
+            if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+                let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+                politica::record_now(alert_type, target, politica::Outcome::Mostrou);
+            }
+        }
         broker::deliver_proativo(app, &out, now);
     } else if held_changed {
         let _ = app.emit("proativo-changed", ());
@@ -226,6 +286,8 @@ pub struct View {
     pub auto_paused: bool,
     pub default_hours: i64,
     pub group_hours: i64,
+    pub followup_days: i64,
+    pub default_followup_days: i64,
     /// "ok", "noQuota", "noBrain" ou "idle": o mesmo estado do cérebro do quadro.
     pub brain: &'static str,
 }
@@ -302,6 +364,19 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
                     .copy
                     .messages
                     .last()
+                    .map(|m| excerpt(&m.text))
+                    .unwrap_or_default();
+                has_draft = resposta::live_draft(store, &l.chat, now).is_some();
+            }
+        }
+        Kind::FollowUp => {
+            if let Some(l) = &loc {
+                text = l
+                    .copy
+                    .messages
+                    .iter()
+                    .find(|m| m.id == a.ref_id)
+                    .or_else(|| l.copy.messages.last())
                     .map(|m| excerpt(&m.text))
                     .unwrap_or_default();
                 has_draft = resposta::live_draft(store, &l.chat, now).is_some();
@@ -426,6 +501,8 @@ pub fn build_view(
         auto_paused: state.auto_paused,
         default_hours: estado::DEFAULT_WAIT_H,
         group_hours: dose::GROUP_MS / 3_600_000,
+        followup_days: state.followup_days(),
+        default_followup_days: estado::DEFAULT_FOLLOWUP_DAYS,
         brain: match brain {
             Status::Idle => "idle",
             Status::Ok => "ok",
@@ -438,13 +515,14 @@ pub fn build_view(
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
-    crate::whatsapp::pessoal::with_store(|store| {
+    let politica_paused = politica::is_auto_paused_now();
+    let mut view = crate::whatsapp::pessoal::with_store(|store| {
         let rt = runtime();
         build_view(store, &rt.state, &rt.held, now, brain)
     })
     .unwrap_or_else(|| {
         // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-        let (quiet, auto_paused, rules) = {
+        let (quiet, auto_paused, followup_days, rules) = {
             let rt = runtime();
             let rules = rt
                 .state
@@ -459,6 +537,7 @@ fn current_view() -> View {
             (
                 dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
                 rt.state.auto_paused,
+                rt.state.followup_days(),
                 rules,
             )
         };
@@ -474,9 +553,13 @@ fn current_view() -> View {
             auto_paused,
             default_hours: estado::DEFAULT_WAIT_H,
             group_hours: dose::GROUP_MS / 3_600_000,
+            followup_days,
+            default_followup_days: estado::DEFAULT_FOLLOWUP_DAYS,
             brain: "idle",
         }
-    })
+    });
+    view.auto_paused = view.auto_paused || politica_paused;
+    view
 }
 
 /// Muda o estado e grava. Cada comando abaixo é um clique do dono; nenhum fala com ninguém.
@@ -510,15 +593,80 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
     only_hub(&window)?;
-    change(|state| {
+    let mut dismissed: Option<(Kind, String)> = None;
+    let res = change(|state| {
         let aviso = state
             .avisos
             .iter_mut()
             .find(|a| a.key == id)
             .ok_or("aviso não encontrado")?;
         aviso.state = AState::Dismissed;
+        dismissed = Some((aviso.kind, aviso.chat_id.clone()));
         Ok(())
-    })
+    });
+    if let Some((kind, chat_id)) = dismissed {
+        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            politica::record_now(alert_type, target, politica::Outcome::Dispensou);
+        }
+    }
+    res
+}
+
+/// Registra um resultado opaco vindo da ilha ou do Hub.
+#[tauri::command]
+pub fn proativo_registrar(
+    window: WebviewWindow,
+    alert_type: politica::AlertType,
+    outcome: politica::Outcome,
+    target_hash: Option<String>,
+) -> Result<(), String> {
+    hub_or_island(&window)?;
+    politica::record_now(alert_type, target_hash.as_deref(), outcome);
+    Ok(())
+}
+
+/// Confere se um tipo de fala pode sair agora e se a pausa automática deve mostrar o aviso único de "Religar".
+#[tauri::command]
+pub fn proativo_pode_avisar(
+    window: WebviewWindow,
+    alert_type: politica::AlertType,
+) -> Result<politica::DeliveryDecision, String> {
+    hub_or_island(&window)?;
+    Ok(politica::check_delivery_now(alert_type, None))
+}
+
+/// Lista todas as regras ativas (manuais e aprendidas) como frases simples para Ajustes.
+#[tauri::command]
+pub fn proativo_regras(window: WebviewWindow) -> Result<Vec<politica::RuleView>, String> {
+    only_hub(&window)?;
+    Ok(politica::active_rules_now())
+}
+
+/// Apaga uma regra ativa em Ajustes e restaura a entrega na hora.
+#[tauri::command]
+pub fn proativo_apagar_regra(
+    window: WebviewWindow,
+    id: String,
+) -> Result<Vec<politica::RuleView>, String> {
+    only_hub(&window)?;
+    Ok(politica::delete_rule_now(&id))
+}
+
+/// "Religar": encerra a pausa automática global e restaura os avisos proativos.
+#[tauri::command]
+pub fn proativo_religar(window: WebviewWindow) -> Result<View, String> {
+    hub_or_island(&window)?;
+    politica::resume_auto_pause_now();
+    let now = SystemClock.now_ms();
+    {
+        let mut rt = runtime();
+        if rt.state.auto_paused {
+            motor::resume(&mut rt.state, now);
+            persist(&rt.state);
+        }
+    }
+    Ok(current_view())
 }
 
 /// "Avisar agora" (O3): libera na hora um aviso que a dose segurou e grava a chave no estado.
@@ -528,7 +676,7 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
     let now = SystemClock.now_ms();
     {
         let mut rt = runtime();
-        let Runtime { state, held, .. } = &mut *rt;
+        let Runtime { state, held } = &mut *rt;
         motor::release_held(state, held, &id, now).map_err(String::from)?;
         persist(state);
     }
@@ -539,6 +687,7 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
 #[tauri::command]
 pub fn proativo_resume(window: WebviewWindow) -> Result<View, String> {
     only_hub(&window)?;
+    politica::resume_auto_pause_now();
     let now = SystemClock.now_ms();
     change(|state| {
         motor::resume(state, now);
@@ -601,6 +750,164 @@ pub fn proativo_set_limit(
     })
 }
 
+/// Prepara um rascunho local de cobrança no quadro (nunca envia nada nem chama modelo).
+fn prepare_followup_draft(store: &mut Store, chat_id: &str, now: i64) -> Result<(), String> {
+    let chat = store
+        .chat_ids()
+        .into_iter()
+        .find(|c| kanban::card_id(c) == chat_id)
+        .ok_or_else(|| "conversa não encontrada".to_string())?;
+    let last_id = store
+        .chat(&chat)
+        .and_then(|c| c.messages.last())
+        .map(|m| m.id.clone())
+        .ok_or_else(|| "conversa sem mensagens".to_string())?;
+    resposta::put(store, KIND_SEEN, &chat, last_id, now);
+    resposta::put(
+        store,
+        KIND_SUMMARY,
+        &chat,
+        "Aguardando resposta desde sua última mensagem.".to_string(),
+        now,
+    );
+    resposta::put(
+        store,
+        KIND_DRAFT,
+        &chat,
+        "Olá! Passando para saber se conseguiu ver minha última mensagem.".to_string(),
+        now,
+    );
+    resposta::put(
+        store,
+        KIND_COLUMN,
+        &chat,
+        Column::NeedsYou.slug().to_string(),
+        now,
+    );
+    Ok(())
+}
+
+/// Monta a proposta de rotina em memória para uma sugestão `rotina` (nunca salva nem aprova).
+fn routine_proposal_for_aviso(
+    store: Option<&Store>,
+    aviso: &Aviso,
+) -> crate::rotinas::modelo::Entrada {
+    let (contact, msg_ts) = store
+        .and_then(|s| locate(s, &aviso.chat_id))
+        .map(|loc| {
+            let ts = loc
+                .copy
+                .messages
+                .iter()
+                .find(|m| m.id == aviso.ref_id)
+                .map(|m| m.ts);
+            (loc.name, ts)
+        })
+        .unwrap_or_default();
+    let clean_contact: String = contact
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let raw_name = if clean_contact.is_empty() {
+        "Resposta semanal".to_string()
+    } else {
+        format!("Resposta semanal: {clean_contact}")
+    };
+    let nome: String = raw_name
+        .chars()
+        .take(crate::rotinas::modelo::MAX_NOME)
+        .collect();
+    let horario = msg_ts.and_then(|ts| {
+        let (_, _, _, hour, min) = local_parts_at(ts, ZONE);
+        let dia = crate::rotinas::modelo::dia_de(ts);
+        let weekday = crate::rotinas::modelo::dia_da_semana(&dia)?;
+        Some(crate::rotinas::modelo::Horario {
+            hora: u8::try_from(hour).ok()?,
+            minuto: u8::try_from(min).ok()?,
+            ate: None,
+            dias: vec![weekday],
+            em: None,
+        })
+    });
+    crate::rotinas::modelo::Entrada {
+        id: None,
+        nome,
+        passos: vec![crate::rotinas::modelo::Passo {
+            ferramenta: "apps".to_string(),
+            argumentos: serde_json::json!({ "acao": "abrir", "nome": "WhatsApp" }),
+        }],
+        horario,
+        vigia: None,
+    }
+}
+
+/// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
+#[tauri::command]
+pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    let chat_id = {
+        let rt = runtime();
+        let aviso = rt
+            .state
+            .avisos
+            .iter()
+            .find(|a| a.key == id)
+            .ok_or("aviso não encontrado")?;
+        if aviso.kind != Kind::FollowUp {
+            return Err("aviso não é de cobrança".into());
+        }
+        aviso.chat_id.clone()
+    };
+    let now = SystemClock.now_ms();
+    crate::whatsapp::pessoal::with_store_saved(|store| {
+        prepare_followup_draft(store, &chat_id, now)
+    })
+    .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())??;
+    Ok(current_view())
+}
+
+/// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).
+#[tauri::command]
+pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    let aviso = {
+        let rt = runtime();
+        let aviso = rt
+            .state
+            .avisos
+            .iter()
+            .find(|a| a.key == id)
+            .ok_or("aviso não encontrado")?;
+        if aviso.kind != Kind::Suggestion || aviso.key.starts_with("sug:agenda:") {
+            return Err("aviso não é sugestão de rotina".into());
+        }
+        aviso.clone()
+    };
+    let entrada = crate::whatsapp::pessoal::with_store(|store| {
+        routine_proposal_for_aviso(Some(store), &aviso)
+    })
+    .unwrap_or_else(|| routine_proposal_for_aviso(None, &aviso));
+    crate::rotinas::propor_em_memoria(entrada)?;
+    Ok(current_view())
+}
+
+/// O limite de "esperando resposta do outro", em dias (1 a 30; padrão 3).
+#[tauri::command]
+pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<View, String> {
+    only_hub(&window)?;
+    change(|state| {
+        let clamped = estado::clamp_followup_days(days);
+        state.followup_days = if clamped == estado::DEFAULT_FOLLOWUP_DAYS {
+            None
+        } else {
+            Some(clamped)
+        };
+        Ok(())
+    })
+}
+
 /// O silêncio: de `start` (1 a 24) até `end` (0 a 23) do dia seguinte. Valor inválido é recusado.
 #[tauri::command]
 pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
@@ -650,7 +957,7 @@ pub fn apply_feedback(
             for other in state.avisos.iter_mut() {
                 if other.state == AState::New
                     && other.chat_id == chat_id
-                    && matches!(other.kind, Kind::Waiting | Kind::Promise)
+                    && matches!(other.kind, Kind::Waiting | Kind::FollowUp | Kind::Promise)
                 {
                     other.state = AState::Dismissed;
                 }
@@ -715,7 +1022,25 @@ pub fn proativo_feedback(
 ) -> Result<View, String> {
     only_hub(&window)?;
     let now = SystemClock.now_ms();
-    change(|state| apply_feedback(state, &id, &action, now).map_err(String::from))
+    let mut target_info: Option<(Kind, String)> = None;
+    let res = change(|state| {
+        if let Some(a) = state.avisos.iter().find(|a| a.key == id) {
+            target_info = Some((a.kind, a.chat_id.clone()));
+        }
+        apply_feedback(state, &id, &action, now).map_err(String::from)
+    });
+    if let Some((kind, chat_id)) = target_info {
+        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            let outcome = match action.as_str() {
+                "useful" => politica::Outcome::Clicou,
+                "muteChat" | "muteSuggestion" => politica::Outcome::Calou,
+                _ => politica::Outcome::Dispensou,
+            };
+            politica::record_now(alert_type, target, outcome);
+        }
+    }
+    res
 }
 
 /// Apaga uma regra da lista "O que o Lumen aprendeu".
@@ -800,6 +1125,79 @@ mod tests {
     }
 
     #[test]
+    fn auto_completed_promises_are_excluded_from_view_and_open_promises_count() {
+        let clock = FakeClock::at(2026, 12, 2, 10, 0);
+        let said = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", true, "te envio o contrato dia 4", said)],
+        );
+        let mut state = State::default();
+        let mut doser = dose::Doser::default();
+        let chat_ids = vec![kanban::card_id(A)];
+
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: said,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 1);
+        assert_eq!(
+            build_view(&store, &state, &[], said, Status::Ok)
+                .promises
+                .len(),
+            1
+        );
+
+        // Sexta: lembrete sai.
+        clock.advance_min(48 * 60);
+        let fri = clock.now_ms();
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: fri,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 1);
+        let before_done = build_view(&store, &state, &[], fri, Status::Ok);
+        assert_eq!(before_done.promises.len(), 1);
+        assert_eq!(before_done.avisos.len(), 1);
+
+        // Dono cumpre depois: sai da contagem de briefing e da visão do Hub.
+        clock.advance_min(15);
+        let done_ts = clock.now_ms();
+        store.upsert(A, "", vec![msg("a2", true, "Pronto, enviei!", done_ts)]);
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: done_ts,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 0);
+        let after_done = build_view(&store, &state, &[], done_ts, Status::Ok);
+        assert!(after_done.promises.is_empty());
+        assert!(after_done.avisos.is_empty());
+    }
+
+    #[test]
     fn the_toast_and_the_island_are_generic() {
         let (title, body) = toast_text(2, 3);
         assert!(!title.is_empty());
@@ -817,6 +1215,7 @@ mod tests {
             ("dose", include_str!("dose.rs")),
             ("estado", include_str!("estado.rs")),
             ("motor", include_str!("motor.rs")),
+            ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
             ("sugestao", include_str!("sugestao.rs")),
         ] {
@@ -845,6 +1244,64 @@ mod tests {
         // Quem chama é o ciclo que já existia.
         let pessoal = include_str!("../whatsapp/pessoal.rs");
         assert_eq!(pessoal.matches("proativo::after_cycle").count(), 1);
+    }
+
+    #[test]
+    fn followup_draft_places_card_on_board_with_draft_without_sending() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "o1",
+                true,
+                "Conseguiu ver o contrato?",
+                now - 4 * 86_400_000,
+            )],
+        );
+        let chat_id = kanban::card_id(A);
+        prepare_followup_draft(&mut store, &chat_id, now).unwrap();
+        assert_eq!(kanban::column_of(&store, A), Some(Column::NeedsYou));
+        assert!(resposta::live_draft(&store, A, now).is_some());
+        let mut tokens = HashMap::new();
+        let cards = kanban::build(&store, Status::Ok, &mut tokens, now);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].column, Column::NeedsYou);
+        assert!(cards[0].draft.as_deref().is_some_and(|d| !d.is_empty()));
+    }
+
+    #[test]
+    fn routine_proposal_from_suggestion_is_valid_and_in_memory_only() {
+        let clock = FakeClock::at(2026, 12, 7, 9, 30);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "r3",
+                true,
+                "Bom dia! Segue o link da reunião semanal.",
+                now,
+            )],
+        );
+        let aviso = Aviso {
+            key: "sug:rot-0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: kanban::card_id(A),
+            ref_id: "r3".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let entrada = routine_proposal_for_aviso(Some(&store), &aviso);
+        assert!(entrada.nome.contains("Ana Sintetica"));
+        assert_eq!(entrada.passos.len(), 1);
+        assert_eq!(entrada.passos[0].ferramenta, "apps");
+        assert!(entrada.horario.is_some());
+        let id = crate::rotinas::propor_em_memoria(entrada).unwrap();
+        assert!(id.starts_with("pr-"));
     }
 
     #[test]
