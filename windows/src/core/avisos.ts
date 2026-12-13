@@ -12,8 +12,25 @@ export type AvisoKind =
   | "followUp"
   | "promise"
   | "suggestion"
-  | "quota";
+  | "quota"
+  | "autoPaused";
 export type PromiseState = "open" | "reminded" | "done" | "dismissed";
+export type FeedbackAction =
+  | "useful"
+  | "notUseful"
+  | "muteChat"
+  | "waitMore"
+  | "muteSuggestion";
+export type SuppressionRuleKind =
+  | "muteChat"
+  | "muteSuggestionAgenda"
+  | "muteSuggestionRotina";
+
+export interface LearnedRule {
+  id: string;
+  kind: SuppressionRuleKind;
+  name: string;
+}
 
 export interface Aviso {
   id: string;
@@ -51,11 +68,14 @@ export interface ChatLimit {
 
 export interface AvisosView {
   avisos: Aviso[];
+  held: Aviso[];
   promises: PromiseCard[];
   chats: ChatLimit[];
+  rules?: LearnedRule[];
   quietStart: number;
   quietEnd: number;
   isQuiet: boolean;
+  autoPaused: boolean;
   defaultHours: number;
   groupHours: number;
   followupDays?: number;
@@ -78,6 +98,8 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_followup_draft", { id }),
   proposeRoutine: (id: string) =>
     ask<AvisosView>("proativo_propose_routine", { id }),
+  releaseHeld: (id: string) => ask<AvisosView>("proativo_release_held", { id }),
+  resume: () => ask<AvisosView>("proativo_resume"),
   closePromise: (id: string, done: boolean) =>
     ask<AvisosView>("proativo_promise_close", { id, done }),
   setPromiseDate: (id: string, date: string) =>
@@ -88,6 +110,9 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_set_followup_days", { days }),
   setQuiet: (start: number, end: number) =>
     ask<AvisosView>("proativo_set_quiet", { start, end }),
+  feedback: (id: string, action: FeedbackAction) =>
+    ask<AvisosView>("proativo_feedback", { id, action }),
+  deleteRule: (id: string) => ask<AvisosView>("proativo_delete_rule", { id }),
 };
 
 /** O limite de "conversa esperando" que a tela aceita (o Rust confere de novo). */
@@ -137,6 +162,8 @@ export function avisoTitle(a: Aviso): string {
         : t("You send this same reply every week");
     case "quota":
       return t("Low quota: Lumen stopped analysing");
+    case "autoPaused":
+      return t("Proactive notices paused");
   }
 }
 
@@ -166,6 +193,10 @@ export function avisoNote(a: Aviso): string {
     case "quota":
       return t(
         "Both subscriptions are under 10%. Analyses resume when the quota returns.",
+      );
+    case "autoPaused":
+      return t(
+        "I stopped notifying because nothing was opened for 5 days. Turn back on?",
       );
   }
 }
@@ -214,4 +245,18 @@ export function islandText(n: IslandNotice): string {
 /** "7" -> "7h". */
 export function hourLabel(hour: number): string {
   return `${hour}h`;
+}
+
+/** Frase em pt-BR para a lista "O que o Lumen aprendeu" em Ajustes. */
+export function ruleSentence(rule: LearnedRule): string {
+  switch (rule.kind) {
+    case "muteChat":
+      return rule.name
+        ? `Não avisar mais sobre a conversa com ${rule.name}`
+        : "Não avisar mais sobre uma conversa silenciada";
+    case "muteSuggestionAgenda":
+      return "Não avisar mais sobre sugestões de agenda";
+    case "muteSuggestionRotina":
+      return "Não avisar mais sobre sugestões de rotina";
+  }
 }

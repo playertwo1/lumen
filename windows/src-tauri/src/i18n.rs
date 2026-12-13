@@ -1088,6 +1088,11 @@ mod tests {
             "Open My Day · Ctrl+Alt+B",
             "Open My Day — 1 overdue task",
             "Open My Day — {count} overdue tasks",
+            "Held notices",
+            "Notify now",
+            "Proactive notices paused",
+            "I stopped notifying because nothing was opened for 5 days. Turn back on?",
+            "Turn back on",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
