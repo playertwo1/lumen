@@ -14,14 +14,6 @@ use super::mailcraft;
 use super::{active_backend, emit_card, new_id, now_ms, rt};
 use crate::whatsapp::kanban::{self, Card, Column, MoveError};
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 /// Os cartões de e-mail do quadro e se a conta pessoal foi escolhida.
 pub fn kanban_cards(tokens: &mut HashMap<String, String>) -> (Vec<Card>, bool) {
     let r = rt();
@@ -143,7 +135,7 @@ fn push_unique(list: &mut Vec<String>, account: &str) {
 
 #[tauri::command]
 pub async fn kanban_mail_accounts(window: WebviewWindow) -> Result<MailAccounts, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let backend = active_backend();
     let mut accounts: Vec<String> = Vec::new();
     {
@@ -186,7 +178,7 @@ pub fn kanban_mail_set_personal(
     window: WebviewWindow,
     account: Option<String>,
 ) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if account.as_ref().is_some_and(|a| a.len() > 200) {
         return Err("pedido inválido".into());
     }
@@ -200,7 +192,7 @@ pub fn kanban_mail_set_personal(
 /// Lumen não envia: o dono envia, se quiser, pelo próprio cliente.
 #[tauri::command]
 pub async fn kanban_mail_reply(window: WebviewWindow, id: String) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if id.len() > 64 {
         return Err("pedido inválido".into());
     }
@@ -261,7 +253,7 @@ pub struct CleanupView {
 /// Os grupos propostos agora. Só leitura: nada é movido.
 #[tauri::command]
 pub fn kanban_mail_cleanup(window: WebviewWindow) -> Result<CleanupView, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let backend_ok = active_backend().is_mailcraft();
     // A mesma ordem dos outros comandos: primeiro os tokens do grupo, depois o estado do mail.
     let mut tokens = GROUP_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -346,7 +338,7 @@ pub async fn kanban_mail_archive(
     ids: Vec<String>,
     keep: Vec<String>,
 ) -> Result<ArchiveResult, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if group.len() > 32 || token.len() > 128 || ids.len() > 500 || keep.len() > 500 {
         return Err("pedido inválido".into());
     }
@@ -413,7 +405,7 @@ pub async fn kanban_mail_undo(
     window: WebviewWindow,
     batch: String,
 ) -> Result<UndoResult, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if batch.len() > 64 {
         return Err("pedido inválido".into());
     }
