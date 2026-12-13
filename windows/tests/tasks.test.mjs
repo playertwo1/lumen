@@ -1254,3 +1254,304 @@ test("J10.8: a busca do anexo ignora acento e caixa e separa tarefas de notas", 
   );
   assert.equal(filterAttachables(items, "").tarefas.length, 2);
 });
+
+test("Hub Tarefas: concluir tarefa recorrente mostra barra Desfazer com Ctrl+Z e chama tasks_undo_complete atomicamente (ignora Ctrl+Z dentro de input)", async () => {
+  const keyListeners = [];
+  const origAdd = window.addEventListener;
+  const origRemove = window.removeEventListener;
+  window.addEventListener = (type, fn) => {
+    if (type === "keydown") keyListeners.push(fn);
+    return origAdd?.call(window, type, fn);
+  };
+  window.removeEventListener = (type, fn) => {
+    if (type === "keydown") {
+      const idx = keyListeners.indexOf(fn);
+      if (idx >= 0) keyListeners.splice(idx, 1);
+    }
+    return origRemove?.call(window, type, fn);
+  };
+  try {
+    const recTask = fakeTodo({
+      id: "t-rec",
+      text: "Enviar proposta comercial",
+      due_date: "2026-11-14",
+      recurrence: { frequency: "daily" },
+      series_id: "t-rec",
+    });
+    const spawned = fakeTodo({
+      id: "t-rec-next",
+      text: "Enviar proposta comercial",
+      due_date: "2026-11-15",
+      recurrence: { frequency: "daily" },
+      series_id: "t-rec",
+    });
+    let currentItems = [recTask];
+
+    const container = await openTasksPage(
+      makeSnapshot({ items: currentItems }),
+      {
+        tasks_state: () => makeSnapshot({ items: currentItems }),
+        tasks_toggle_done: () => {
+          currentItems = [{ ...recTask, done: true }, spawned];
+          return { item: { ...recTask, done: true }, next_occurrence: spawned };
+        },
+        tasks_undo_complete: () => {
+          currentItems = [recTask];
+          return { item: recTask, removed_occurrence: spawned };
+        },
+      },
+    );
+
+    const cb = container.find(".tasks-checkbox")[0];
+    cb.checked = true;
+    cb.fire("change");
+    await flush();
+    await flush();
+
+    const undoBar = container.find(".tasks-undo-bar")[0];
+    assert.ok(undoBar, "barra Desfazer aparece ao concluir tarefa");
+    assert.match(undoBar.textContent, /Tarefa concluída/);
+    assert.match(undoBar.textContent, /Enviar proposta comercial/);
+    assert.match(undoBar.textContent, /Ctrl\+Z/);
+    assert.equal(keyListeners.length, 1);
+
+    // Ctrl+Z dentro de input de captura não deve acionar desfazer global.
+    const captureInput = container.find(".tasks-capture-input")[0];
+    keyListeners[0]({
+      type: "keydown",
+      key: "z",
+      ctrlKey: true,
+      shiftKey: false,
+      altKey: false,
+      target: captureInput,
+      preventDefault() {},
+    });
+    await flush();
+    assert.equal(
+      sent("tasks_undo_complete").length,
+      0,
+      "Ctrl+Z em input de texto nunca dispara undo da tarefa",
+    );
+
+    // Ctrl+Z fora de inputs aciona tasks_undo_complete com o id da próxima ocorrência.
+    let prevented = false;
+    keyListeners[0]({
+      type: "keydown",
+      key: "z",
+      ctrlKey: true,
+      shiftKey: false,
+      altKey: false,
+      target: container,
+      preventDefault() {
+        prevented = true;
+      },
+    });
+    await flush();
+    await flush();
+
+    assert.equal(prevented, true);
+    assert.deepEqual(sent("tasks_undo_complete"), [
+      { id: "t-rec", spawnedOccurrenceId: "t-rec-next" },
+    ]);
+    assert.equal(container.find(".tasks-undo-bar").length, 0);
+  } finally {
+    window.addEventListener = origAdd;
+    window.removeEventListener = origRemove;
+  }
+});
+
+test("Hub Tarefas: falha em tasks_toggle_done ou tasks_toggle_subtask exibe erro e reverte checkbox imediatamente", async () => {
+  const item = fakeTodo({
+    id: "t-err",
+    text: "Conferir contrato",
+    subtasks: [{ id: "s-1", text: "Cláusula de SLA", done: false }],
+  });
+  const container = await openTasksPage(makeSnapshot({ items: [item] }), {
+    tasks_state: () => makeSnapshot({ items: [item] }),
+    tasks_toggle_done: () => Promise.reject(new Error("Disco cheio")),
+    tasks_toggle_subtask: () =>
+      Promise.reject(new Error("Permissão negada no todo.json")),
+  });
+
+  // Falha no checkbox da tarefa principal
+  const mainCb = container.find(".tasks-checkbox")[0];
+  mainCb.checked = true;
+  mainCb.fire("change");
+  await flush();
+  await flush();
+
+  const errBanner = container
+    .find(".tasks-banner")
+    .find((el) => el.classList.contains("warn"));
+  assert.equal(errBanner.hidden, false);
+  assert.match(errBanner.textContent, /Disco cheio/);
+  assert.equal(
+    container.find(".tasks-checkbox")[0].checked,
+    false,
+    "checkbox da tarefa volta ao estado persistido após erro",
+  );
+
+  // Falha no checkbox da subtarefa
+  const subCb = container
+    .find("INPUT")
+    .find(
+      (el) => el.getAttribute("aria-label") === "Subtarefa Cláusula de SLA",
+    );
+  subCb.checked = true;
+  subCb.fire("change");
+  await flush();
+  await flush();
+
+  assert.match(errBanner.textContent, /Permissão negada/);
+  const freshSubCb = container
+    .find("INPUT")
+    .find(
+      (el) => el.getAttribute("aria-label") === "Subtarefa Cláusula de SLA",
+    );
+  assert.equal(
+    freshSubCb.checked,
+    false,
+    "checkbox da subtarefa volta ao estado persistido após erro",
+  );
+});
+
+test("Hub Tarefas: clicar no corpo da linha abre inspetor sem interceptar checkbox, botão ou subtarefa", async () => {
+  const item = fakeTodo({
+    id: "t-row",
+    text: "Revisar contrato Q4",
+    subtasks: [{ id: "s-row", text: "Validar valores", done: false }],
+  });
+  const container = await openTasksPage(makeSnapshot({ items: [item] }), {
+    tasks_state: () => makeSnapshot({ items: [item] }),
+  });
+
+  const inspector = container.find(".tasks-inspector")[0];
+  assert.equal(inspector.hidden, true);
+
+  const row = container.find(".tasks-item")[0];
+  const cb = container.find(".tasks-checkbox")[0];
+  // Clique originado no checkbox não deve abrir o inspetor
+  row.fire("click", { target: cb });
+  assert.equal(inspector.hidden, true);
+
+  // Clique originado no título da linha abre o inspetor
+  const titleEl = container.find(".tasks-item-title")[0];
+  row.fire("click", { target: titleEl });
+  assert.equal(inspector.hidden, false);
+  assert.match(inspector.textContent, /Editar tarefa/);
+});
+
+test("Hub Tarefas: ações em lote em Atrasadas (Reagendar para hoje/amanhã) e Concluídas (Limpar concluídas) com Desfazer", async () => {
+  const overdue1 = fakeTodo({
+    id: "ov-1",
+    text: "Atrasada 1",
+    due_date: "2020-01-10",
+    due_time: "09:00",
+  });
+  const overdue2 = fakeTodo({
+    id: "ov-2",
+    text: "Atrasada 2",
+    due_date: "2020-01-11",
+    due_time: null,
+  });
+  const done1 = fakeTodo({
+    id: "dn-1",
+    text: "Concluída 1",
+    due_date: "2026-11-14",
+    done: true,
+    done_at: "2026-11-14T10:00:00Z",
+  });
+  let currentItems = [overdue1, overdue2, done1];
+
+  const container = await openTasksPage(makeSnapshot({ items: currentItems }), {
+    tasks_state: () => makeSnapshot({ items: currentItems }),
+    tasks_bulk_reschedule: ({ entries }) => {
+      const byId = new Map(entries.map((e) => [e.id, e]));
+      currentItems = currentItems.map((it) => {
+        const patch = byId.get(it.id);
+        return patch ? { ...it, due_date: patch.due_date } : it;
+      });
+      return entries.map((e) => currentItems.find((i) => i.id === e.id));
+    },
+    tasks_bulk_delete: ({ ids }) => {
+      const removed = currentItems.filter((i) => ids.includes(i.id));
+      currentItems = currentItems.filter((i) => !ids.includes(i.id));
+      return removed;
+    },
+    tasks_bulk_restore: ({ ids }) => {
+      currentItems = [...currentItems, done1];
+      return [done1];
+    },
+  });
+
+  // Reagendar atrasadas para hoje
+  const todayBtn = container
+    .find(".tasks-sec-action")
+    .find((b) => b.textContent === "Reagendar para hoje");
+  assert.ok(todayBtn, "cabeçalho de Atrasadas tem Reagendar para hoje");
+  assert.ok(
+    container
+      .find(".tasks-sec-action")
+      .some((b) => b.textContent === "Reagendar para amanhã"),
+    "cabeçalho de Atrasadas tem Reagendar para amanhã",
+  );
+  todayBtn.fire("click");
+  await flush();
+  await flush();
+
+  assert.equal(sent("tasks_bulk_reschedule").length, 1);
+  assert.deepEqual(
+    sent("tasks_bulk_reschedule")[0].entries.map((e) => e.id),
+    ["ov-1", "ov-2"],
+  );
+  assert.match(
+    container.find(".tasks-undo-bar")[0].textContent,
+    /2 tarefas reagendadas para hoje/,
+  );
+
+  // Desfazer restaura datas originais
+  const undoBtn = container
+    .find(".tasks-undo-bar")[0]
+    .find("BUTTON")
+    .find((b) => b.textContent === "Desfazer");
+  undoBtn.fire("click");
+  await flush();
+  await flush();
+
+  assert.equal(sent("tasks_bulk_reschedule").length, 2);
+  assert.deepEqual(
+    sent("tasks_bulk_reschedule")[1].entries.map((e) => ({
+      id: e.id,
+      due_date: e.due_date,
+    })),
+    [
+      { id: "ov-1", due_date: "2020-01-10" },
+      { id: "ov-2", due_date: "2020-01-11" },
+    ],
+  );
+
+  // Limpar concluídas e Desfazer via tasks_bulk_restore
+  const clearDoneBtn = container
+    .find(".tasks-sec-action")
+    .find((b) => b.textContent === "Limpar concluídas");
+  assert.ok(clearDoneBtn, "cabeçalho de Concluídas tem Limpar concluídas");
+  clearDoneBtn.fire("click");
+  await flush();
+  await flush();
+
+  assert.deepEqual(sent("tasks_bulk_delete"), [{ ids: ["dn-1"] }]);
+  assert.match(
+    container.find(".tasks-undo-bar")[0].textContent,
+    /1 tarefa concluída removida/,
+  );
+
+  container
+    .find(".tasks-undo-bar")[0]
+    .find("BUTTON")
+    .find((b) => b.textContent === "Desfazer")
+    .fire("click");
+  await flush();
+  await flush();
+
+  assert.deepEqual(sent("tasks_bulk_restore"), [{ ids: ["dn-1"] }]);
+});

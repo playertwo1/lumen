@@ -3684,3 +3684,133 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
   assert.equal(calls.close, 1, "o segundo Esc fecha o painel");
   painel.setShown(false);
 });
+
+test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagendar e Reagendar para hoje em Atrasadas", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const d = new Date();
+  const hoje = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const ant = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+  const ontem = `${ant.getFullYear()}-${String(ant.getMonth() + 1).padStart(2, "0")}-${String(ant.getDate()).padStart(2, "0")}`;
+  const am = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  const amanha = `${am.getFullYear()}-${String(am.getMonth() + 1).padStart(2, "0")}-${String(am.getDate()).padStart(2, "0")}`;
+
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: {
+      tasks_state: () =>
+        snapshot([
+          tarefa({
+            id: "t-atrasada",
+            text: "Revisar contrato",
+            due_date: ontem,
+          }),
+          tarefa({
+            id: "t-hoje",
+            text: "Enviar relatório",
+            due_date: hoje,
+            due_time: "15:00",
+          }),
+        ]),
+      tasks_snooze: (a) => tarefa({ id: a.id }),
+      tasks_update: (a) => tarefa({ id: a.input.id }),
+      tasks_bulk_reschedule: ({ entries }) =>
+        entries.map((e) => tarefa({ id: e.id, due_date: e.due_date })),
+      tasks_open_page: () => null,
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+
+  // Clique no título abre a tarefa em Tarefas via tasks_open_page(id)
+  const linkBtn = page
+    .find(".pn-dia-task-link")
+    .find((b) => b.textContent === "Revisar contrato");
+  assert.ok(linkBtn, "título da tarefa é clicável");
+  linkBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) => c === "tasks_open_page" && a?.taskId === "t-atrasada",
+    ),
+    "clique no título abre a tarefa no Hub",
+  );
+
+  // Adiar 1 h traz Desfazer no flash
+  page
+    .find("button")
+    .filter((b) => b.textContent === "Adiar 1 h")[0]
+    .fire("click");
+  await flush();
+  assert.match(page.textContent, /Tarefa adiada 1 h/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_update" &&
+        a?.input?.id === "t-atrasada" &&
+        a?.input?.clear_snooze === true,
+    ),
+    "Desfazer do adiar limpa snooze",
+  );
+
+  // Amanhã move a tarefa para amanhã e oferece Desfazer
+  page
+    .find("button")
+    .filter((b) => b.textContent === "Amanhã")[1]
+    .fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-hoje" &&
+        a?.entries?.[0]?.due_date === amanha,
+    ),
+    "Amanhã reagenda para amanhã via bulkReschedule",
+  );
+  assert.match(page.textContent, /Movida para amanhã/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-hoje" &&
+        a?.entries?.[0]?.due_date === hoje,
+    ),
+    "Desfazer do Amanhã restaura a data original",
+  );
+
+  // Cabeçalho Atrasadas oferece Reagendar para hoje com Desfazer
+  button(page, "Reagendar para hoje").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-atrasada" &&
+        a?.entries?.[0]?.due_date === hoje,
+    ),
+    "Reagendar para hoje atualiza atrasadas",
+  );
+  assert.match(page.textContent, /Atrasadas reagendadas para hoje/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-atrasada" &&
+        a?.entries?.[0]?.due_date === ontem,
+    ),
+    "Desfazer de atrasadas restaura a data original",
+  );
+
+  painel.setShown(false);
+});

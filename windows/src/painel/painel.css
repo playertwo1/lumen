@@ -1897,8 +1897,9 @@ dialog.pn-zoom::backdrop {
   outline-offset: 2px;
 }
 
-/* "Adiar 1 h": discreto e transparente; só fica nítido ao passar o mouse sobre a linha ou focar o botão. */
-.pn-dia-snooze {
+/* "Adiar 1 h" e "Amanhã": discretos e transparentes; só ficam nítidos ao passar o mouse ou focar. */
+.pn-dia-snooze,
+.pn-dia-tomorrow {
   opacity: 0.35;
   background: transparent;
   border-color: transparent;
@@ -1907,7 +1908,51 @@ dialog.pn-zoom::backdrop {
 }
 
 .pn-dia-row:hover .pn-dia-snooze,
-.pn-dia-snooze:focus-visible {
+.pn-dia-row:hover .pn-dia-tomorrow,
+.pn-dia-snooze:focus-visible,
+.pn-dia-tomorrow:focus-visible {
+  opacity: 1;
+}
+
+.pn-dia-task-link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.pn-dia-task-link:hover,
+.pn-dia-task-link:focus-visible {
+  color: #e99a3d;
+}
+
+.pn-dia-task-link:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.pn-dia-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pn-dia-group-act {
+  font-size: 12px;
+  padding: 3px 8px;
+  opacity: 0.78;
+}
+
+.pn-dia-group-act:hover,
+.pn-dia-group-act:focus-visible {
   opacity: 1;
 }
 

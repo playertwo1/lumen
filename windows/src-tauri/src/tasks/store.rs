@@ -84,6 +84,24 @@ pub struct ToggleDoneOutcome {
     pub next_occurrence: Option<TodoItem>,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct BulkRescheduleEntry {
+    pub id: String,
+    #[serde(default)]
+    pub due_date: Option<String>,
+    #[serde(default)]
+    pub due_time: Option<String>,
+    #[serde(default)]
+    pub clear_snooze: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct UndoCompleteOutcome {
+    pub item: TodoItem,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub removed_occurrence: Option<TodoItem>,
+}
+
 pub struct TaskStore {
     dir: PathBuf,
     items: Vec<TodoItem>,
@@ -539,6 +557,189 @@ impl TaskStore {
         self.items[idx] = item.clone();
         self.persist_items()?;
         Ok(item)
+    }
+
+    /// Reagenda várias tarefas em uma única escrita atômica de `todo.json`.
+    /// Valida todas as entradas antes de alterar a memória.
+    pub fn bulk_reschedule(
+        &mut self,
+        entries: Vec<BulkRescheduleEntry>,
+    ) -> Result<Vec<(u32, TodoItem)>, String> {
+        if entries.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut prepared: Vec<(usize, Option<String>, Option<String>, bool)> = Vec::new();
+        for entry in entries {
+            let due_date = clean_opt(entry.due_date);
+            if let Some(ref d) = due_date {
+                if !is_valid_date(d) {
+                    return Err("Data inválida (use YYYY-MM-DD).".into());
+                }
+            }
+            let due_time = clean_opt(entry.due_time);
+            if let Some(ref t) = due_time {
+                if !is_valid_time(t) {
+                    return Err("Horário inválido (use HH:mm).".into());
+                }
+                if due_date.is_none() {
+                    return Err("Escolha uma data antes de definir um horário.".into());
+                }
+            }
+            let Some(idx) = self
+                .items
+                .iter()
+                .position(|i| i.id == entry.id && !i.is_tombstoned())
+            else {
+                continue;
+            };
+            prepared.push((idx, due_date, due_time, entry.clear_snooze));
+        }
+
+        if prepared.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut updated: Vec<(u32, TodoItem)> = Vec::with_capacity(prepared.len());
+        for (idx, due_date, due_time, clear_snooze) in prepared {
+            let prev_version = self.items[idx].version;
+            let mut next = self.items[idx].clone();
+            match due_date {
+                Some(d) => {
+                    next.due_date = Some(d);
+                    if let Some(t) = due_time {
+                        next.due_time = Some(t);
+                    }
+                }
+                None => {
+                    next.due_date = None;
+                    next.due_time = None;
+                }
+            }
+            next.due = format_due_label(next.due_date.as_deref(), next.due_time.as_deref());
+            if clear_snooze {
+                next.snoozed_until = None;
+            }
+            next.version = prev_version.saturating_add(1);
+            self.items[idx] = next.clone();
+            updated.push((prev_version, next));
+        }
+
+        self.persist_items()?;
+        Ok(updated)
+    }
+
+    /// Marca várias tarefas como excluídas (lápide) em uma única escrita atômica.
+    pub fn bulk_delete(
+        &mut self,
+        ids: &[String],
+        now_ms: i64,
+    ) -> Result<Vec<(u32, TodoItem)>, String> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let stamp = iso_utc(now_ms);
+        let mut deleted: Vec<(u32, TodoItem)> = Vec::new();
+        for id in ids {
+            let Some(idx) = self
+                .items
+                .iter()
+                .position(|i| i.id == *id && !i.is_tombstoned())
+            else {
+                continue;
+            };
+            let prev_version = self.items[idx].version;
+            let mut item = self.items[idx].clone();
+            item.deleted_at = Some(stamp.clone());
+            item.version = prev_version.saturating_add(1);
+            self.items[idx] = item.clone();
+            deleted.push((prev_version, item));
+        }
+        if deleted.is_empty() {
+            return Ok(deleted);
+        }
+        self.persist_items()?;
+        Ok(deleted)
+    }
+
+    /// Restaura várias tarefas excluídas em uma única escrita atômica.
+    pub fn bulk_restore(&mut self, ids: &[String]) -> Result<Vec<(u32, TodoItem)>, String> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut restored: Vec<(u32, TodoItem)> = Vec::new();
+        for id in ids {
+            let Some(idx) = self
+                .items
+                .iter()
+                .position(|i| i.id == *id && i.is_tombstoned())
+            else {
+                continue;
+            };
+            let prev_version = self.items[idx].version;
+            let mut item = self.items[idx].clone();
+            item.deleted_at = None;
+            item.version = prev_version.saturating_add(1);
+            self.items[idx] = item.clone();
+            restored.push((prev_version, item));
+        }
+        if restored.is_empty() {
+            return Ok(restored);
+        }
+        self.persist_items()?;
+        Ok(restored)
+    }
+
+    /// Desfaz a conclusão de uma tarefa e remove atomicamente a próxima ocorrência
+    /// gerada por recorrência (se informada), em uma única gravação de `todo.json`.
+    pub fn undo_complete(
+        &mut self,
+        id: &str,
+        spawned_occurrence_id: Option<&str>,
+        now_ms: i64,
+    ) -> Result<(u32, TodoItem, Option<(u32, TodoItem)>), String> {
+        let Some(idx) = self
+            .items
+            .iter()
+            .position(|i| i.id == id && !i.is_tombstoned())
+        else {
+            return Err("Tarefa não encontrada.".into());
+        };
+
+        let prev_version = self.items[idx].version;
+        let mut item = self.items[idx].clone();
+        let mut changed = false;
+        if item.done {
+            item.done = false;
+            item.done_at = None;
+            item.snoozed_until = None;
+            item.version = prev_version.saturating_add(1);
+            self.items[idx] = item.clone();
+            changed = true;
+        }
+
+        let mut removed_occurrence: Option<(u32, TodoItem)> = None;
+        if let Some(next_id) = spawned_occurrence_id.filter(|s| !s.trim().is_empty()) {
+            if let Some(next_idx) = self
+                .items
+                .iter()
+                .position(|i| i.id == next_id && !i.is_tombstoned())
+            {
+                let next_prev_version = self.items[next_idx].version;
+                let mut next_item = self.items[next_idx].clone();
+                next_item.deleted_at = Some(iso_utc(now_ms));
+                next_item.version = next_prev_version.saturating_add(1);
+                self.items[next_idx] = next_item.clone();
+                removed_occurrence = Some((next_prev_version, next_item));
+                changed = true;
+            }
+        }
+
+        if changed {
+            self.persist_items()?;
+        }
+
+        Ok((prev_version, item, removed_occurrence))
     }
 
     pub fn add_subtask(&mut self, task_id: &str, text: &str) -> Result<TodoItem, String> {
@@ -1070,6 +1271,108 @@ mod tests {
         assert!(store.find_any("c").is_none());
         assert_eq!(store.find_any("b").unwrap().text, "B v1");
         assert!(leftovers(&dir).is_empty());
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn bulk_reschedule_delete_restore_and_undo_complete_persist_once() {
+        let dir = temp_dir("bulk-atomic");
+        let now = crate::tasks::model::utc_ms_from_local(2026, 11, 14, 10, 0, TODO_TIME_ZONE);
+        let mut store = TaskStore::load_at(dir.clone());
+        let t1 = store
+            .create(
+                CreateTaskInput {
+                    text: "Atrasada 1".into(),
+                    due: None,
+                    due_date: Some("2026-11-10".into()),
+                    due_time: Some("09:00".into()),
+                    time_zone: None,
+                    alert_minutes: None,
+                    priority: None,
+                    subtasks: vec![],
+                    recurrence: None,
+                    source: None,
+                },
+                now,
+            )
+            .unwrap();
+        let t2 = store
+            .create(
+                CreateTaskInput {
+                    text: "Atrasada 2".into(),
+                    due: None,
+                    due_date: Some("2026-11-11".into()),
+                    due_time: None,
+                    time_zone: None,
+                    alert_minutes: None,
+                    priority: None,
+                    subtasks: vec![],
+                    recurrence: Some(TodoRecurrence {
+                        frequency: TodoRepeatFrequency::Daily,
+                        weekdays: vec![],
+                        day_of_month: None,
+                    }),
+                    source: None,
+                },
+                now,
+            )
+            .unwrap();
+        let before_reschedule = store.persist_count();
+
+        let rescheduled = store
+            .bulk_reschedule(vec![
+                BulkRescheduleEntry {
+                    id: t1.id.clone(),
+                    due_date: Some("2026-11-14".into()),
+                    due_time: None,
+                    clear_snooze: true,
+                },
+                BulkRescheduleEntry {
+                    id: t2.id.clone(),
+                    due_date: Some("2026-11-14".into()),
+                    due_time: None,
+                    clear_snooze: true,
+                },
+            ])
+            .unwrap();
+        assert_eq!(rescheduled.len(), 2);
+        assert_eq!(store.persist_count(), before_reschedule + 1);
+        assert_eq!(
+            store.get(&t1.id).unwrap().due_date.as_deref(),
+            Some("2026-11-14")
+        );
+        assert_eq!(
+            store.get(&t1.id).unwrap().due_time.as_deref(),
+            Some("09:00")
+        );
+
+        // Complete recurring task t2, then undo atomically.
+        let outcome = store.toggle_done(&t2.id, Some(true), now).unwrap();
+        let next = outcome.next_occurrence.expect("spawned occurrence");
+        let before_undo = store.persist_count();
+        let (_prev, reopened, removed) = store
+            .undo_complete(&t2.id, Some(&next.id), now + 1000)
+            .unwrap();
+        assert_eq!(store.persist_count(), before_undo + 1);
+        assert!(!reopened.done);
+        assert!(removed.is_some());
+        assert!(store.get(&next.id).is_none());
+
+        // Bulk delete and bulk restore each persist once.
+        let before_del = store.persist_count();
+        let deleted = store
+            .bulk_delete(&[t1.id.clone(), t2.id.clone()], now + 2000)
+            .unwrap();
+        assert_eq!(deleted.len(), 2);
+        assert_eq!(store.persist_count(), before_del + 1);
+        assert!(store.active_items().is_empty());
+
+        let before_rest = store.persist_count();
+        let restored = store.bulk_restore(&[t1.id.clone(), t2.id.clone()]).unwrap();
+        assert_eq!(restored.len(), 2);
+        assert_eq!(store.persist_count(), before_rest + 1);
+        assert_eq!(store.active_items().len(), 2);
 
         let _ = fs::remove_dir_all(dir);
     }

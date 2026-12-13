@@ -43,6 +43,9 @@ export interface DiaTabOptions {
   discard(): void;
   done(item: TodoItem): void;
   snooze(item: TodoItem): void;
+  tomorrow(item: TodoItem): void;
+  openTask(item: TodoItem): void;
+  rescheduleOverdue(): void;
 }
 
 /** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e os dois botões do cartão. */
@@ -76,8 +79,13 @@ function button(
   ) as HTMLButtonElement;
 }
 
-function group(title: string): HTMLElement {
-  return h("div", { class: "pn-group" }, h("span", { text: title }));
+function group(title: string, action?: HTMLElement | null): HTMLElement {
+  return h(
+    "div",
+    { class: action ? "pn-group pn-dia-group-head" : "pn-group" },
+    h("span", { text: title }),
+    action ?? null,
+  );
 }
 
 function pane(
@@ -213,7 +221,7 @@ function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
   ) as HTMLButtonElement;
 }
 
-/** Uma tarefa: o círculo de concluir, o texto com o prazo e a prioridade, e o "Adiar 1 h" discreto. */
+/** Uma tarefa: o círculo de concluir, o título clicável (abre em Tarefas) e as ações discretas. */
 function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   const l = linhaDaTarefa(item, o.now);
   return h(
@@ -223,7 +231,15 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
     h(
       "div",
       { class: "pn-row-text" },
-      h("div", { class: "pn-row-title", text: l.title }),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "pn-row-title pn-dia-task-link",
+          onclick: () => o.openTask(item),
+        },
+        h("span", { text: l.title }),
+      ),
       h("div", { class: "pn-row-sub", text: l.sub }),
     ),
     h(
@@ -237,6 +253,15 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
           onclick: () => o.snooze(item),
         },
         h("span", { text: t("Postpone 1 h") }),
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "pn-btn plain pn-dia-tomorrow",
+          onclick: () => o.tomorrow(item),
+        },
+        h("span", { text: t("Tomorrow") }),
       ),
     ),
   );
@@ -256,8 +281,12 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
     lista.append(empty(t("Nothing late or due today.")));
   } else {
     if (o.tarefas.atrasadas.length > 0) {
+      const rescheduleBtn = button(t("Reschedule to today"), () =>
+        o.rescheduleOverdue(),
+      );
+      rescheduleBtn.classList.add("pn-dia-group-act");
       lista.append(
-        group(t("Overdue tasks")),
+        group(t("Overdue tasks"), rescheduleBtn),
         ...o.tarefas.atrasadas.map((item) => taskRow(item, o)),
       );
     }
