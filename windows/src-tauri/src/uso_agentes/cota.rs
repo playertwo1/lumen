@@ -1037,6 +1037,47 @@ mod tests {
     }
 
     #[test]
+    fn codex_cache_vazio_nao_vaza_para_outro_diretorio() {
+        let vazio = ScratchDir::new("codex-cache-vazio");
+        let outro = ScratchDir::new("codex-cache-outro");
+        let mut cache_vazio = CodexQuotaCache::default();
+        let (q, s) = cache_vazio.read_with_stats(&vazio.0, 50_000);
+        assert!(q.stale);
+        assert_eq!(q.session_pct, None);
+        assert_eq!(q.week_pct, None);
+        assert_eq!(s.files_opened, 0);
+        assert_eq!(s.bytes_read, 0);
+
+        let ausente = vazio.0.join("nao-existe");
+        let (q_ausente, s_ausente) = cache_vazio.read_with_stats(&ausente, 50_000);
+        assert!(q_ausente.stale);
+        assert_eq!(s_ausente.files_opened, 0);
+        assert_eq!(s_ausente.bytes_read, 0);
+        assert!(cache_vazio.files.is_empty());
+
+        write_with_mtime(
+            &outro.0.join("s.jsonl"),
+            format!(
+                "{}\n",
+                quota_line(Some((9.0, 100_000)), Some((19.0, 200_000)))
+            )
+            .as_bytes(),
+            1_700_000_080,
+        );
+        let mut cache_outro = CodexQuotaCache::default();
+        let (q_outro, _) = cache_outro.read_with_stats(&outro.0, 50_000);
+        assert_eq!(q_outro.session_pct, Some(9.0));
+        assert_eq!(q_outro.week_pct, Some(19.0));
+
+        let (q_ainda, s_ainda) = cache_vazio.read_with_stats(&vazio.0, 50_000);
+        assert!(q_ainda.stale);
+        assert_eq!(q_ainda.session_pct, None);
+        assert_eq!(s_ainda.bytes_read, 0);
+        assert!(cache_vazio.files.is_empty());
+        assert_eq!(cache_outro.files.len(), 1);
+    }
+
+    #[test]
     fn codex_quota_benchmark_256_files_512kib() {
         let dir = ScratchDir::new("codex-bench-256");
         let filler_line = format!(
