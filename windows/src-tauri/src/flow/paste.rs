@@ -105,6 +105,11 @@ pub trait Env {
     fn requires_target(&self) -> bool {
         true
     }
+    /// `true` when the foreground thread is in a menu mode (menu bar, popup menu,
+    /// or system menu) where Ctrl+V would be swallowed.
+    fn in_menu_mode(&mut self) -> bool {
+        false
+    }
     fn send_paste(&mut self, shift: bool) -> Result<(), String>;
     /// The dictation was cancelled: nothing more may be delivered.
     fn cancelled(&mut self) -> bool {
@@ -125,6 +130,8 @@ pub enum Delivery {
     ModifierHeld,
     /// Another app came to the front: nothing pasted there.
     WindowChanged,
+    /// Foreground thread is in menu mode: no Ctrl+V injected.
+    MenuActive,
     /// Windows refused the keystrokes.
     KeystrokeFailed,
     ClipboardFailed,
@@ -217,6 +224,12 @@ pub fn deliver_ex<E: Env>(
             put_back(env, saved);
         }
         return (Delivery::Cancelled, Restore::NotApplicable);
+    }
+    if env.in_menu_mode() {
+        env.note(&format!(
+            "paste timing: keys released after {released_after} ms, in_menu_mode=true, target={target_kind}"
+        ));
+        return (Delivery::MenuActive, Restore::NotApplicable);
     }
     if env.send_paste(shift).is_err() {
         return (Delivery::KeystrokeFailed, Restore::NotApplicable);
@@ -329,6 +342,9 @@ impl Env for SystemEnv<'_> {
             true
         }
     }
+    fn in_menu_mode(&mut self) -> bool {
+        super::os::foreground_in_menu_mode()
+    }
     fn send_paste(&mut self, shift: bool) -> Result<(), String> {
         super::os::send_paste(shift)
     }
@@ -354,6 +370,7 @@ mod tests {
         front: Option<String>,
         window: Option<u64>,
         requires_target: bool,
+        menu_mode: bool,
         send_ok: bool,
         set_ok: bool,
         /// Text copied by the user while the paste was in flight.
@@ -372,6 +389,7 @@ mod tests {
                 front: Some("chrome".into()),
                 window: Some(7),
                 requires_target: true,
+                menu_mode: false,
                 send_ok: true,
                 set_ok: true,
                 user_copy: None,
@@ -419,6 +437,9 @@ mod tests {
         }
         fn requires_target(&self) -> bool {
             self.requires_target
+        }
+        fn in_menu_mode(&mut self) -> bool {
+            self.menu_mode
         }
         fn send_paste(&mut self, shift: bool) -> Result<(), String> {
             self.log.push(format!("paste:{shift}"));
@@ -733,6 +754,20 @@ mod tests {
             Delivery::KeystrokeFailed
         );
         assert_eq!(f.clip.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn active_menu_mode_refuses_paste_and_keeps_words_on_clipboard() {
+        for keep in [false, true] {
+            let mut f = Fake::new();
+            f.menu_mode = true;
+            assert_eq!(
+                deliver_ex(&mut f, "texto ditado", false, Some("chrome"), Some(7), keep),
+                (Delivery::MenuActive, Restore::NotApplicable)
+            );
+            assert_eq!(f.log, ["set:texto ditado"]);
+            assert_eq!(f.clip.as_deref(), Some("texto ditado"));
+        }
     }
 
     #[test]

@@ -46,6 +46,7 @@ use text::Snippet;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyEvent {
     Down,
+    Repeat,
     Up,
     /// Another key while the dictation key is held: a shortcut.
     Other,
@@ -324,6 +325,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 break;
             }
             Some((KeyEvent::Down, at)) => logic.key_down(secs(at)),
+            Some((KeyEvent::Repeat, at)) => logic.key_repeat(secs(at)),
             Some((KeyEvent::Up, at)) => {
                 // Read at each release, so a change in the settings needs no restart of the keyboard hook.
                 logic.one_tap = flow.store.lock_or_recover().prefs.one_tap_hands_free;
@@ -1277,17 +1279,23 @@ mod take_tests {
 
     #[test]
     fn resetting_key_logic_while_held_ignores_autorepeat_until_release() {
+        let mut combo = logic::Combo::new(1);
+        assert_eq!(combo.key(0, true), logic::ComboEdge::Down);
         let mut logic = KeyLogic::default();
         assert_eq!(logic.key_down(1.0), Action::Start);
         assert!(logic.is_active());
         // Simulate unrecoverable capture error while the key is still held.
         logic.reset();
         assert!(!logic.is_active());
-        // Autorepeat while still held must not restart listening.
-        assert_eq!(logic.key_down(1.2), Action::None);
+        // Autorepeat while still held emits ComboEdge::Repeat -> KeyEvent::Repeat,
+        // which must not restart listening.
+        assert_eq!(combo.key(0, true), logic::ComboEdge::Repeat);
+        assert_eq!(logic.key_repeat(1.2), Action::None);
         assert!(!logic.is_active());
         // Releasing the key returns cleanly to idle, and a fresh press starts again.
+        assert_eq!(combo.key(0, false), logic::ComboEdge::Up);
         assert_eq!(logic.key_up(1.4), Action::None);
+        assert_eq!(combo.key(0, true), logic::ComboEdge::Down);
         assert_eq!(logic.key_down(2.0), Action::Start);
     }
 
