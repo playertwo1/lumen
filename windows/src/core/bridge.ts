@@ -331,8 +331,10 @@ export const Bridge = {
   setSystemLanguages: (languages: string[]) =>
     call<void>("set_system_languages", { languages }),
 
-  saveSettings: (settings: Settings) =>
-    call<void>("save_settings", { settings }),
+  saveSettings: async (settings: Settings): Promise<void> => {
+    if (!IS_TAURI) return;
+    await invoke<void>("save_settings", { settings });
+  },
   /** The island follows the pointer from where it was grabbed (window-logical px)… */
   islandDragStart: (grabX: number, grabY: number) =>
     call<void>("island_drag_start", { grabX, grabY }),
@@ -783,6 +785,20 @@ export const Bridge = {
   /** Asleep, the cursor poll stops. */
   desktopSetAsleep: (asleep: boolean) =>
     call<void>("desktop_mochi_set_asleep", { asleep }),
+  /** Keyboard / single-pointer step or corner move for the desktop companion. */
+  desktopMoveStep: (dx: number, dy: number, corner?: string) =>
+    call<[number, number] | null>("desktop_mochi_move_step", {
+      dx,
+      dy,
+      corner: corner ?? null,
+    }),
+  /** Expands or restores the desktop companion window bounds for its action popover. */
+  desktopSetPopoverOpen: (open: boolean) =>
+    call<{
+      companionX: number;
+      companionY: number;
+      popoverSide: "left" | "right";
+    } | null>("desktop_mochi_set_popover_open", { open }),
 
   // ── Spotify (src-tauri/src/spotify.rs) ────────────────────────────────────
   /** Reads the player again (the card came on screen) and reports it. */
@@ -808,7 +824,7 @@ export const Bridge = {
   avisosWindowsRequestAccess: () => call<void>("avisos_windows_request_access"),
   avisosWindowsOpenPrivacy: () => call<void>("avisos_windows_open_privacy"),
   avisosWindowsSetOptions: (enabled: boolean, skipCovered: boolean) =>
-    call<void>("avisos_windows_set_options", { enabled, skipCovered }),
+    callOrThrow<void>("avisos_windows_set_options", { enabled, skipCovered }),
   avisosWindowsSetApp: (app: string, on: boolean) =>
     call<void>("avisos_windows_set_app", { app, on }),
   /** O "x" de um aviso; id vazio limpa todos. */
