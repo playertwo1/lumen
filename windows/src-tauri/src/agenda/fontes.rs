@@ -539,20 +539,34 @@ mod tests {
         );
     }
 
-    struct DelayedFake {
-        delay: std::time::Duration,
+    struct CoordinatedFake {
+        barrier: std::sync::Arc<tokio::sync::Barrier>,
+        wait_for: Option<std::sync::Arc<tokio::sync::Notify>>,
+        notify_next: Option<std::sync::Arc<tokio::sync::Notify>>,
+        completed: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
         report: SourceReport,
     }
-    impl AgendaSource for DelayedFake {
+    impl AgendaSource for CoordinatedFake {
         fn read<'a>(
             &'a self,
             _f: i64,
             _t: i64,
         ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
-            let delay = self.delay;
+            let barrier = std::sync::Arc::clone(&self.barrier);
+            let wait_for = self.wait_for.clone();
+            let notify_next = self.notify_next.clone();
+            let completed = std::sync::Arc::clone(&self.completed);
             let report = self.report.clone();
             Box::pin(async move {
-                tokio::time::sleep(delay).await;
+                // All sources must reach the barrier concurrently; sequential execution times out.
+                barrier.wait().await;
+                if let Some(prev) = wait_for {
+                    prev.notified().await;
+                }
+                completed.lock().unwrap().push(report.id);
+                if let Some(next) = notify_next {
+                    next.notify_one();
+                }
                 report
             })
         }
@@ -560,13 +574,23 @@ mod tests {
 
     #[test]
     fn read_all_runs_sources_concurrently_and_preserves_order() {
-        use std::time::{Duration, Instant};
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        use tokio::sync::{Barrier, Notify};
 
-        // Descending delays so tasks finish in reverse order (orbit -> calcom -> google),
-        // while their sequential sum (300 ms) exceeds the 250 ms budget.
+        let barrier = Arc::new(Barrier::new(3));
+        let orbit_done = Arc::new(Notify::new());
+        let calcom_done = Arc::new(Notify::new());
+        let completed = Arc::new(Mutex::new(Vec::new()));
+
+        // Force reverse completion order (orbit -> calcom -> google) after all three
+        // sources reach the shared barrier concurrently.
         let sources: Vec<Box<dyn AgendaSource>> = vec![
-            Box::new(DelayedFake {
-                delay: Duration::from_millis(120),
+            Box::new(CoordinatedFake {
+                barrier: Arc::clone(&barrier),
+                wait_for: Some(Arc::clone(&calcom_done)),
+                notify_next: None,
+                completed: Arc::clone(&completed),
                 report: SourceReport {
                     id: SOURCE_GOOGLE,
                     label: "Google Agenda",
@@ -574,8 +598,11 @@ mod tests {
                     events: vec![event("g", SOURCE_GOOGLE, 5_000, 6_000)],
                 },
             }),
-            Box::new(DelayedFake {
-                delay: Duration::from_millis(100),
+            Box::new(CoordinatedFake {
+                barrier: Arc::clone(&barrier),
+                wait_for: Some(Arc::clone(&orbit_done)),
+                notify_next: Some(Arc::clone(&calcom_done)),
+                completed: Arc::clone(&completed),
                 report: SourceReport {
                     id: SOURCE_CALCOM,
                     label: "Cal.com",
@@ -583,8 +610,11 @@ mod tests {
                     events: vec![event("c", SOURCE_CALCOM, 3_000, 4_000)],
                 },
             }),
-            Box::new(DelayedFake {
-                delay: Duration::from_millis(80),
+            Box::new(CoordinatedFake {
+                barrier: Arc::clone(&barrier),
+                wait_for: None,
+                notify_next: Some(Arc::clone(&orbit_done)),
+                completed: Arc::clone(&completed),
                 report: SourceReport {
                     id: SOURCE_ORBIT,
                     label: "Orbit",
@@ -598,13 +628,15 @@ mod tests {
             .enable_all()
             .build()
             .unwrap();
-        let started = Instant::now();
-        let reports = rt.block_on(read_all(sources, 0, 10_000));
-        let elapsed = started.elapsed();
+        let reports = rt
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), read_all(sources, 0, 10_000)).await
+            })
+            .expect("read_all timed out; sources did not run concurrently");
 
-        assert!(
-            elapsed < Duration::from_millis(250),
-            "read_all took {elapsed:?}, expected concurrent execution under 250ms"
+        assert_eq!(
+            *completed.lock().unwrap(),
+            [SOURCE_ORBIT, SOURCE_CALCOM, SOURCE_GOOGLE]
         );
         assert_eq!(
             reports.iter().map(|r| r.id).collect::<Vec<_>>(),
