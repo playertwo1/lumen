@@ -2106,7 +2106,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const { transcriptEl, lineNodes } = liveDetail;
     const nextKeys = new Set<string>();
-    note.lines.forEach((line, i) => nextKeys.add(lineKey(line, i)));
+    note.lines.forEach((line, i) => {
+      nextKeys.add(lineKey(line, i));
+    });
 
     for (const [key, entry] of lineNodes) {
       if (!nextKeys.has(key)) {

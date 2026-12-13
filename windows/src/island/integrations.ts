@@ -129,7 +129,7 @@ function handle(island: Island, update: IntegrationUpdate) {
   };
 
   const event = update.event;
-  if (event && event.success && update.id === MAIL_ID) {
+  if (event?.success && update.id === MAIL_ID) {
     // O e-mail novo passa pelo portão de atenção: com a ilha calada, espera e sai no resumo ao voltar.
     const pop = () => popEvent(island, update);
     void portao(
