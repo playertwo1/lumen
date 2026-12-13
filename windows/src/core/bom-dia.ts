@@ -16,6 +16,7 @@ import {
   bomDia,
   bomDiaDevido,
   calar,
+  chaveCaladaInstrucao,
   contarCutucada,
   cutucadaConversa,
   falaDaInstrucao,
@@ -217,6 +218,7 @@ class FalasController {
       now,
       ultimasInstrucoes(),
       tentativas,
+      State.settings.falaCaladas,
     )[0];
     if (this.checking || !IS_TAURI || !devida) return;
     this.checking = true;
@@ -246,7 +248,7 @@ class FalasController {
       guardarTentativa(devida.id, proxima);
       if (!proxima) marcarInstrucao(devida.id, dayKey(now));
       if (r?.fim !== "avisou" || !r.texto) return;
-      const fala = falaDaInstrucao(r.texto);
+      const fala = falaDaInstrucao(r.texto, devida.id);
       if (this.quiet()) this.show(host, fala);
       else this.pendente = fala;
     } finally {
@@ -433,13 +435,20 @@ class FalasController {
     );
   }
 
-  /** "Menos disso": o tipo da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
+  /** "Menos disso": o tipo ou a checagem da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
   menosDisso() {
-    const kind = this.current?.kind;
-    if (kind !== "compromisso" && kind !== "conversa") return;
+    const current = this.current;
+    if (!current) return;
+    let key: string | null = null;
+    if (current.kind === "compromisso" || current.kind === "conversa") {
+      key = current.kind;
+    } else if (current.kind === "instrucao" && current.instrucaoId) {
+      key = chaveCaladaInstrucao(current.instrucaoId);
+    }
+    if (!key) return;
     State.settings.falaCaladas = calar(
       State.settings.falaCaladas,
-      kind,
+      key,
       Date.now(),
     );
     void Bridge.saveSettings(State.settings);

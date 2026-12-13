@@ -7,8 +7,10 @@ import {
   BOM_DIA_HORA_PADRAO,
   CALAR_MS,
   CUTUCADAS_POR_DIA,
+  ROTULO_ACAO,
   calada,
   calar,
+  chaveCaladaInstrucao,
   contarCutucada,
   cutucadaCompromisso,
   cutucadaConversa,
@@ -491,11 +493,56 @@ test("o retrato do dia leva só o que a ilha mostra e diz quando uma fonte não 
   );
 });
 
-test("a fala da checagem leva o texto do modelo", () => {
-  const f = falaDaInstrucao("O banco mandou o boleto que vence hoje.");
-  assert.equal(f.kind, "instrucao");
-  assert.deepEqual(f.lines, ["O banco mandou o boleto que vence hoje."]);
-  assert.deepEqual(f.actions, ["verDia", "depois"]);
+test("a fala da checagem leva o texto do modelo e oferece Abrir no chat e Menos disso", () => {
+  assert.equal(ROTULO_ACAO.abrirChat, "Abrir no chat");
+  assert.equal(chaveCaladaInstrucao("i1"), "instrucao:i1");
+
+  const semId = falaDaInstrucao("O banco mandou o boleto que vence hoje.");
+  assert.equal(semId.kind, "instrucao");
+  assert.deepEqual(semId.lines, ["O banco mandou o boleto que vence hoje."]);
+  assert.deepEqual(semId.actions, ["abrirChat", "depois"]);
+  assert.equal(semId.instrucaoId, undefined);
+
+  const comId = falaDaInstrucao(
+    "O banco mandou o boleto que vence hoje.",
+    "i1",
+  );
+  assert.equal(comId.kind, "instrucao");
+  assert.equal(comId.instrucaoId, "i1");
+  assert.deepEqual(comId.lines, ["O banco mandou o boleto que vence hoje."]);
+  assert.deepEqual(comId.actions, ["abrirChat", "depois", "menosDisso"]);
+});
+
+test("checagem calada por 7 dias não é devida até o prazo vencer", () => {
+  const i1 = {
+    id: "i1",
+    texto: "Me avise do banco",
+    hora: 8,
+    minuto: 0,
+    diasUteis: false,
+    ligada: true,
+  };
+  const i2 = { ...i1, id: "i2", texto: "Me avise de clientes" };
+  const t0 = NOW.getTime();
+  const caladas = calar({}, chaveCaladaInstrucao("i1"), t0);
+  assert.deepEqual(
+    instrucoesDevidas([i1, i2], NOW, {}, {}, caladas).map((x) => x.id),
+    ["i2"],
+    "só a checagem calada fica de fora",
+  );
+  const antesDeVencer = new Date(t0 + CALAR_MS - 1);
+  assert.equal(
+    calada(caladas, chaveCaladaInstrucao("i1"), antesDeVencer.getTime()),
+    true,
+  );
+  const depoisDe7Dias = new Date(2026, 11, 17, 8, 30, 0);
+  assert.deepEqual(
+    instrucoesDevidas([i1, i2], depoisDe7Dias, {}, {}, caladas).map(
+      (x) => x.id,
+    ),
+    ["i1", "i2"],
+    "passados 7 dias volta a rodar",
+  );
 });
 
 test("checagem que falhou tenta de novo aos 15 e 30 min, dentro da janela, e o fim que encerra marca o dia (L-MB3)", () => {

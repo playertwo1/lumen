@@ -26,6 +26,7 @@ export const BOM_DIA_HORA_PADRAO = 8;
 
 export type FalaAcao =
   | "verDia"
+  | "abrirChat"
   | "responder"
   | "reconectar"
   | "depois"
@@ -64,6 +65,8 @@ export interface Fala {
   link?: string;
   /** A página dos Ajustes que "Reconectar" abre. */
   pagina?: string;
+  /** O id da checagem com instrução (para "Menos disso" calar só ela por 7 dias). */
+  instrucaoId?: string;
 }
 
 /** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
@@ -217,6 +220,7 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
 /** O rótulo de cada botão. */
 export const ROTULO_ACAO: Record<FalaAcao, string> = {
   verDia: "Ver meu dia",
+  abrirChat: "Abrir no chat",
   responder: "Responder",
   reconectar: "Reconectar",
   depois: "Depois",
@@ -383,25 +387,30 @@ export function contarCutucada(
 /** Até quando cada tipo está calado (ms). Um prazo vencido é como não estar calado. */
 export type Caladas = Record<string, number>;
 
+/** A chave de uma checagem com instrução em `falaCaladas`. */
+export function chaveCaladaInstrucao(id: string): string {
+  return `instrucao:${id}`;
+}
+
 export function calada(
   caladas: Caladas | null | undefined,
-  kind: Cutucada,
+  key: string,
   nowMs: number,
 ): boolean {
-  const ate = caladas?.[kind];
+  const ate = caladas?.[key];
   return typeof ate === "number" && ate > nowMs;
 }
 
-/** "Menos disso": cala o tipo por 7 dias e tira os prazos que já venceram. */
+/** "Menos disso": cala o tipo ou a checagem por 7 dias e tira os prazos que já venceram. */
 export function calar(
   caladas: Caladas | null | undefined,
-  kind: Cutucada,
+  key: string,
   nowMs: number,
 ): Caladas {
   const out: Caladas = {};
   for (const [k, ate] of Object.entries(caladas ?? {}))
     if (typeof ate === "number" && ate > nowMs) out[k] = ate;
-  out[kind] = nowMs + CALAR_MS;
+  out[key] = nowMs + CALAR_MS;
   return out;
 }
 
@@ -519,20 +528,23 @@ export function depoisDaTentativa(
   };
 }
 
-/** As checagens que devem rodar agora: ligadas, no dia certo, dentro da janela, ainda não rodadas hoje e fora da espera de uma tentativa. */
+/** As checagens que devem rodar agora: ligadas, não caladas, no dia certo, dentro da janela, ainda não rodadas hoje e fora da espera de uma tentativa. */
 export function instrucoesDevidas(
   lista: InstrucaoDoDono[] | null | undefined,
   now: Date,
   ultimas: Record<string, string>,
   tentativas: Record<string, TentativaInstrucao> = {},
+  caladas?: Caladas | null,
 ): InstrucaoDoDono[] {
   const hoje = dayKey(now);
   const dow = now.getDay();
   const agoraMin = now.getHours() * 60 + now.getMinutes();
+  const nowMs = now.getTime();
   return (lista ?? []).filter((i) => {
     if (!i.ligada || !i.texto.trim() || ultimas[i.id] === hoje) return false;
+    if (calada(caladas, chaveCaladaInstrucao(i.id), nowMs)) return false;
     const t = tentativas[i.id];
-    if (t && t.dia === hoje && now.getTime() < t.depoisMs) return false;
+    if (t && t.dia === hoje && nowMs < t.depoisMs) return false;
     if (i.diasUteis && (dow === 0 || dow === 6)) return false;
     const inicio = i.hora * 60 + i.minuto;
     return agoraMin >= inicio && agoraMin < inicio + JANELA_INSTRUCAO_MIN;
@@ -624,11 +636,15 @@ export function retratoDoDia(e: RetratoEntrada): string {
 }
 
 /** A fala de uma checagem que achou algo: o texto do modelo, já limpo pelo Rust. */
-export function falaDaInstrucao(texto: string): Fala {
-  return {
+export function falaDaInstrucao(texto: string, instrucaoId?: string): Fala {
+  const fala: Fala = {
     kind: "instrucao",
     title: "O Lumen deu uma olhada",
     lines: [texto],
-    actions: ["verDia", "depois"],
+    actions: instrucaoId
+      ? ["abrirChat", "depois", "menosDisso"]
+      : ["abrirChat", "depois"],
   };
+  if (instrucaoId) fala.instrucaoId = instrucaoId;
+  return fala;
 }

@@ -44,6 +44,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
   function run(acao: FalaAcao) {
     const fala = Falas.current;
     if (acao === "verDia") return actions.openPainelAt("dia");
+    if (acao === "abrirChat") return actions.setView("prompt");
     if (acao === "responder") return actions.openPainelAt("whatsapp");
     if (acao === "reconectar") {
       actions.openSettingsWindow(fala?.pagina);
