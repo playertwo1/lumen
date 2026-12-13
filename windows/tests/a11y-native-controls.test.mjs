@@ -23,7 +23,6 @@ const { renderDiff } = await import("../src/settings/parts.ts");
 const { Spotify } = await import("../src/core/spotify.ts");
 const { Music } = await import("../src/core/music.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
-const { State } = await import("../src/core/state.ts");
 const { DIFF_STEP_MARKER } = await import("../src/core/diff.ts");
 const { setLanguage, tl } = await import("../src/i18n/i18n.ts");
 

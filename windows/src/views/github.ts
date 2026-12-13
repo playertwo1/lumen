@@ -247,7 +247,9 @@ export function highlightRow(
   selection: number | null,
   reveal: boolean,
 ) {
-  rows.forEach((el, i) => el.classList.toggle("selected", i === selection));
+  rows.forEach((el, i) => {
+    el.classList.toggle("selected", i === selection);
+  });
   if (reveal && selection != null)
     rows[selection]?.scrollIntoView({ block: "nearest" });
 }

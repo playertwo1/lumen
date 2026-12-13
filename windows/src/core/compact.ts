@@ -111,6 +111,30 @@ function nextRelevantTodo(
   return best ? { item: best.item, overdue: best.overdue } : null;
 }
 
+/** Conta tarefas pendentes (não concluídas, não excluídas, não adiadas) já atrasadas. */
+export function countOverdueTodos(todos: TodoItem[], now: Date): number {
+  const nowMs = now.getTime();
+  const todayKey = localDateKey(now);
+  let count = 0;
+  for (const item of todos) {
+    if (item.done || item.deleted_at) continue;
+    if (item.snoozed_until) {
+      const snoozeMs = Date.parse(item.snoozed_until);
+      if (Number.isFinite(snoozeMs) && snoozeMs > nowMs) continue;
+    }
+    if (!item.due_date) continue;
+    if (item.due_date < todayKey) {
+      count += 1;
+      continue;
+    }
+    if (item.due_date === todayKey) {
+      const dueMs = parseTodoDueMs(item);
+      if (dueMs != null && dueMs <= nowMs) count += 1;
+    }
+  }
+  return count;
+}
+
 /**
  * Contagem efetiva de e-mails não lidos exibida como aviso no notch.
  * Ao limpar notificações em `dismissedAt`, os avisos já acumulados somem
@@ -197,6 +221,19 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     };
   }
 
+  const nextTask = nextRelevantTodo(input.todos, input.now);
+  if (nextTask?.overdue) {
+    const { item } = nextTask;
+    return {
+      kind: "task",
+      text: `Atrasada · ${item.text}`,
+      dot: "#F5A524",
+      note: false,
+      urgent: true,
+      action: { kind: "task", taskId: item.id },
+    };
+  }
+
   if (input.whatsapp && input.whatsapp.unread > 0) {
     const unreadConvs = input.whatsapp.conversations.filter(
       (c) => c.unread > 0,
@@ -229,7 +266,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     };
   }
 
-  if (input.event && input.event.text.trim()) {
+  if (input.event?.text.trim()) {
     return {
       kind: "event",
       text: input.event.text.trim(),
@@ -240,22 +277,19 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     };
   }
 
-  const nextTask = nextRelevantTodo(input.todos, input.now);
   if (nextTask) {
-    const { item, overdue } = nextTask;
+    const { item } = nextTask;
     return {
       kind: "task",
-      text: overdue
-        ? `Atrasada · ${item.text}`
-        : `${item.due_time} · ${item.text}`,
-      dot: overdue ? "#F5A524" : "#22D3EE",
+      text: `${item.due_time} · ${item.text}`,
+      dot: "#22D3EE",
       note: false,
-      urgent: overdue,
+      urgent: false,
       action: { kind: "task", taskId: item.id },
     };
   }
 
-  if (input.music && input.music.title) {
+  if (input.music?.title) {
     return {
       kind: "music",
       text: input.music.artist
@@ -268,7 +302,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     };
   }
 
-  if (input.weather && input.weather.trim()) {
+  if (input.weather?.trim()) {
     return {
       kind: "weather",
       text: input.weather.trim(),

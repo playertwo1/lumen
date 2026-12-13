@@ -228,9 +228,12 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
         return;
       }
       if (!tx.trim()) return;
-      const next = editing
+      const currentEditing = editing;
+      const next = currentEditing
         ? snippets.map((s) =>
-            s.id === editing!.id ? { ...s, trigger: tr, text: tx, mode } : s,
+            s.id === currentEditing.id
+              ? { ...s, trigger: tr, text: tx, mode }
+              : s,
           )
         : [...snippets, { id: newId(), trigger: tr, text: tx, mode }];
       if (await save(next)) edit(null);
