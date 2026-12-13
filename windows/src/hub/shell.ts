@@ -438,11 +438,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
   );
-  const mainPanel = h(
-    "main",
-    { class: "hub-panel", id: "hub-main", tabindex: "-1" },
-    scroll,
-  );
+  const mainPanel = h("main", {
+    class: "hub-panel",
+    id: "hub-main",
+    tabindex: "-1",
+  });
   let rendering = 0;
   let searchAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingTarget: HubNavigationTarget | null = null;
@@ -597,11 +597,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   }
 
   function activateSearchHit(hit: SettingsSearchHit) {
+    const fromDrawer = drawerOpen;
     closeDrawer(true);
+    const nav = { userInitiated: !fromDrawer };
     if (hit.kind === "page") {
-      void show(hit.entry.page, undefined, { userInitiated: true });
+      void show(hit.entry.page, undefined, nav);
     } else {
-      void show(hit.entry.page, hit.entry.id, { userInitiated: true });
+      void show(hit.entry.page, hit.entry.id, nav);
     }
   }
 
@@ -764,7 +766,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     class: "hub-drawer-scrim",
     "aria-hidden": "true",
   });
-  mainPanel.prepend(topbar);
+  mainPanel.append(topbar, scroll);
 
   let drawerOpen = false;
   let releaseDrawerTrap: (() => void) | null = null;
@@ -1155,7 +1157,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       moveSearchSelection(renderedSearchRows.length - 1, true);
     } else if (e.key === "Escape") {
       e.preventDefault();
-      e.stopPropagation();
+      e.stopPropagation?.();
       searchInput.value = "";
       renderSearchResults();
       searchInput.focus?.();
