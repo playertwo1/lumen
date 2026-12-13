@@ -10447,9 +10447,6 @@
     "Lumen compass": {
       "zh-Hans": "Lumen 指南针", "hi": "Lumen कम्पास", "es": "Brújula de Lumen", "ar": "بوصلة Lumen", "fr": "Boussole Lumen", "bn": "Lumen কম্পাস", "pt-BR": "Bússola do Lumen", "ru": "Компас Lumen", "id": "Kompas Lumen", "de": "Lumen-Kompass", "tr": "Lumen pusulası", "ko": "Lumen 나침반", "ja": "Lumenコンパス"
     },
-    "Lumen companion": {
-      "zh-Hans": "Lumen 伙伴", "hi": "Lumen साथी", "es": "Compañero Lumen", "ar": "رفيق Lumen", "fr": "Compagnon Lumen", "bn": "Lumen সঙ্গী", "pt-BR": "Companheiro Lumen", "ru": "Помощник Lumen", "id": "Pendamping Lumen", "de": "Lumen-Begleiter", "tr": "Lumen yardımcısı", "ko": "Lumen 동반자", "ja": "Lumenコンパニオン"
-    },
     "Lumen greeting animation": {
       "zh-Hans": "Lumen 问候动画", "hi": "Lumen अभिवादन एनीमेशन", "es": "Animación de saludo de Lumen", "ar": "رسوم تحية Lumen", "fr": "Animation d’accueil de Lumen", "bn": "Lumen অভিবাদন অ্যানিমেশন", "pt-BR": "Animação de boas-vindas do Lumen", "ru": "Анимация приветствия Lumen", "id": "Animasi sapaan Lumen", "de": "Lumen-Begrüßungsanimation", "tr": "Lumen karşılama animasyonu", "ko": "Lumen 인사 애니메이션", "ja": "Lumenの挨拶アニメーション"
     },
@@ -10518,6 +10515,21 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "My Day": {
+      "pt-BR": "Meu Dia"
+    },
+    "Open My Day": {
+      "pt-BR": "Abrir Meu Dia"
+    },
+    "Open My Day · Ctrl+Alt+B": {
+      "pt-BR": "Abrir Meu Dia · Ctrl+Alt+B"
+    },
+    "Open My Day — 1 overdue task": {
+      "pt-BR": "Abrir Meu Dia — 1 tarefa atrasada"
+    },
+    "Open My Day — {count} overdue tasks": {
+      "pt-BR": "Abrir Meu Dia — {count} tarefas atrasadas"
     }
   }
 }

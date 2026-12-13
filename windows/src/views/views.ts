@@ -277,6 +277,27 @@ export function buildHeader(
     svg(ICONS.envelope, 17, { stroke: 1.7 }),
   );
 
+  const meuDiaBadge = h("span", {
+    class: "header-meu-dia-badge",
+    "aria-hidden": "true",
+  });
+  const meuDiaBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "header-meu-dia",
+      title: tl("Open My Day · Ctrl+Alt+B"),
+      "aria-label": tl("Open My Day"),
+      onclick: () => {
+        actions.blip();
+        actions.openPainelAt("dia");
+      },
+    },
+    svg(ICONS.sun, 13, { stroke: 2.1 }),
+    h("span", { class: "header-meu-dia-label", text: tl("My Day") }),
+    meuDiaBadge,
+  );
+
   // Direto em Ajustes → Geral: o painel rápido da ilha só repetia o caminho.
   const gearBtn = h(
     "button",
@@ -368,6 +389,7 @@ export function buildHeader(
     "div",
     { class: "header-actions" },
     planPills,
+    meuDiaBtn,
     gearBtn,
     soundBtn,
     closeBtn,
@@ -438,6 +460,17 @@ export function buildHeader(
         ),
       );
       closeBtn.style.display = State.pendingApproval ? "none" : "";
+      const overdue = Math.max(0, Math.floor(State.overdueTaskCount || 0));
+      meuDiaBadge.textContent = overdue > 0 ? String(overdue) : "";
+      meuDiaBadge.style.display = overdue > 0 ? "" : "none";
+      meuDiaBtn.setAttribute(
+        "aria-label",
+        overdue === 1
+          ? t("Open My Day — 1 overdue task")
+          : overdue > 1
+            ? t("Open My Day — {count} overdue tasks", { count: overdue })
+            : t("Open My Day"),
+      );
       syncPlanPills();
       el.style.opacity = v === "confused" ? "0" : "1";
       // The big panel has its own top: the character, the tabs and the pills.

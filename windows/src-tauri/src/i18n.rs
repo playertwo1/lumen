@@ -1068,6 +1068,11 @@ mod tests {
             "Full board",
             "Task",
             "Promise",
+            "My Day",
+            "Open My Day",
+            "Open My Day · Ctrl+Alt+B",
+            "Open My Day — 1 overdue task",
+            "Open My Day — {count} overdue tasks",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
