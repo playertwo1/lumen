@@ -24,8 +24,8 @@ import {
 } from "../core/whatsapp";
 import { h } from "../views/dom";
 import { alertBanner } from "../core/live-region";
-import { t } from "../i18n/i18n";
-import { labeledRow, setSwitch } from "./parts";
+import { t, tl } from "../i18n/i18n";
+import { labeledRow, selectField, setSwitch, textField } from "./parts";
 
 type Gateway = WaPrefs["gateway"];
 
@@ -97,11 +97,13 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     silenceResume,
   );
   // Silenciar uma pessoa ou grupo: escolhe-se pelo nome entre as conversas recentes.
-  const recentSelect = h(
-    "select",
-    { style: "flex:1 1 auto;min-width:0" },
-    h("option", { value: "", text: "Escolha uma conversa" }),
-  ) as HTMLSelectElement;
+  const recentField = selectField(
+    "Conversa",
+    [["", "Escolha uma conversa"]],
+    "",
+    { selectStyle: "flex:1 1 auto;min-width:0" },
+  );
+  const recentSelect = recentField.select;
   const silenceChatBtn = h("button", {
     text: "Silenciar",
     onclick: () => {
@@ -109,51 +111,52 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       if (id) void Bridge.whatsappIgnore(id);
     },
   });
+  recentField.row.append(silenceChatBtn);
   const ignoredList = h("div", {
     style: "display:flex;flex-direction:column;gap:4px",
   });
-  const ignoreInput = h("input", {
-    type: "text",
-    placeholder: t("Phone number or chat id to ignore"),
-    autocomplete: "off",
-    spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
-  }) as HTMLInputElement;
   const addBtn = h("button", { text: t("Add") });
+  const ignoreField = textField("Ignorar", {
+    placeholder: tl("Phone number or chat id to ignore"),
+    autocomplete: "off",
+    spellcheck: false,
+    inputStyle: "flex:1 1 auto;min-width:0",
+    extra: [addBtn],
+  });
+  const ignoreInput = ignoreField.input;
 
   // Advanced
   const advancedBtn = h("button", { text: t("Advanced: your own gateway") });
   const advanced = h("div", {
     style: "display:flex;flex-direction:column;gap:10px",
   });
-  const gatewaySelect = h(
-    "select",
-    {},
-    h("option", { value: "gowa", text: "GOWA" }),
-    h("option", { value: "openwa", text: "OpenWA" }),
-    h("option", { value: "orbit", text: "Usar a ponte do Orbit" }),
-  ) as HTMLSelectElement;
-  const urlInput = h("input", {
-    type: "text",
+  const gatewayField = selectField<Gateway>(
+    tl("Gateway"),
+    [
+      ["gowa", "GOWA"],
+      ["openwa", "OpenWA"],
+      ["orbit", "Usar a ponte do Orbit"],
+    ],
+    "gowa",
+  );
+  const gatewaySelect = gatewayField.select;
+  const urlField = textField("Endereço", {
     autocomplete: "off",
-    spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
-  }) as HTMLInputElement;
-  const credentialInput = h("input", {
-    type: "password",
-    autocomplete: "off",
-    spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
-  }) as HTMLInputElement;
+    spellcheck: false,
+    inputStyle: "flex:1 1 auto;min-width:0",
+  });
+  const urlInput = urlField.input;
   const credentialRemove = h("button", { class: "danger", text: t("Remove") });
   // The Orbit bridge takes no token: this row is for GOWA and OpenWA only.
-  const credentialRow = h(
-    "div",
-    { class: "row" },
-    h("label", { text: "" }),
-    credentialInput,
-    credentialRemove,
-  );
+  const credentialField = textField("Credencial", {
+    type: "password",
+    autocomplete: "off",
+    spellcheck: false,
+    inputStyle: "flex:1 1 auto;min-width:0",
+    extra: [credentialRemove],
+  });
+  const credentialInput = credentialField.input;
+  const credentialRow = credentialField.row;
   const orbitHint = h("div", {
     class: "hint",
     text: "Lê as conversas da ponte do Orbit neste computador (127.0.0.1). Nada é enviado por aqui: responda pelo Orbit. Não precisa instalar nada.",
@@ -319,12 +322,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     autoStartBlock.replaceChildren();
     if (kind === "gowa") {
       autoStartBlock.append(
-        h(
-          "div",
-          { class: "row" },
-          h("label", { text: t("Start GOWA automatically") }),
-          autoStartSwitch,
-        ),
+        labeledRow(tl("Start GOWA automatically"), autoStartSwitch),
       );
       if (autoStart) {
         autoStartHint.textContent = t(
@@ -332,7 +330,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
           { path: v.gowaDir },
         );
         autoStartBlock.append(
-          h("div", { class: "row" }, h("label", { text: "" }), pathInput),
+          labeledRow("Binário GOWA", pathInput, { describedBy: autoStartHint }),
           autoStartHint,
         );
       }
@@ -507,9 +505,9 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   }
 
   advanced.append(
-    labeledRow(t("Gateway"), gatewaySelect),
+    gatewayField.row,
     orbitHint,
-    h("div", { class: "row" }, h("label", { text: "" }), urlInput),
+    urlField.row,
     credentialRow,
     autoStartBlock,
     labeledRow(t("Coucou’s webhook port"), portInput),
@@ -531,8 +529,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       ),
     }),
     h("div", { class: "subhead", text: "Silenciar pessoa ou grupo" }),
-    h("div", { class: "row" }, recentSelect, silenceChatBtn),
-    h("div", { class: "row" }, ignoreInput, addBtn),
+    recentField.row,
+    ignoreField.row,
     h("div", { class: "subhead", text: "Silenciados" }),
     ignoredList,
     h("div", {

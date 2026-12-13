@@ -165,6 +165,46 @@ export interface ToggleDoneOutcome {
   next_occurrence?: TodoItem | null;
 }
 
+export interface BulkRescheduleEntry {
+  id: string;
+  due_date: string | null;
+  due_time?: string | null;
+  clear_snooze?: boolean;
+}
+
+export interface UndoCompleteOutcome {
+  item: TodoItem;
+  removed_occurrence?: TodoItem | null;
+}
+
+export type TaskUndoAction =
+  | {
+      kind: "complete";
+      taskId: string;
+      title: string;
+      spawnedOccurrenceId?: string | null;
+    }
+  | {
+      kind: "delete";
+      taskId: string;
+      title: string;
+    }
+  | {
+      kind: "snooze";
+      taskId: string;
+      title: string;
+    }
+  | {
+      kind: "bulk_reschedule";
+      label: string;
+      previous: BulkRescheduleEntry[];
+    }
+  | {
+      kind: "bulk_delete";
+      label: string;
+      taskIds: string[];
+    };
+
 export interface GroupedTasks {
   overdue: TodoItem[];
   today: TodoItem[];

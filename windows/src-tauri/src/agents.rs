@@ -297,10 +297,7 @@ impl Agent {
     /// Whether the island can answer this agent's permission requests. Must
     /// match `takes_decisions` in the relay (hook/src/reply.rs).
     fn approvals(self) -> bool {
-        matches!(
-            self,
-            Agent::Codex | Agent::Copilot | Agent::Muse | Agent::OpenCode
-        )
+        matches!(self, Agent::Copilot | Agent::Muse | Agent::OpenCode)
     }
 }
 
@@ -689,9 +686,10 @@ fn cursor_install(root: &Value, command: &str) -> Result<Value, String> {
 // ── Codex — ~/.codex/hooks.json ───────────────────────────────────────────────
 //
 // Claude-style groups without a matcher, timeouts in seconds; Codex sends the
-// event name in the payload. PermissionRequest waits for the island (120 s,
-// with a status line shown in Codex meanwhile) and is answered with Claude
-// Code's hookSpecificOutput — only after a click. Codex runs hook commands with
+// event name in the payload. PermissionRequest only shows the session: Lumen
+// never holds it, so Codex goes on by its own permission setting (full access
+// included) — the 120 s and the status line stay for hooks.json files already
+// written. Codex runs hook commands with
 // `cmd /C` on Windows and `$SHELL -lc` elsewhere, and only once the user has
 // trusted them with /hooks.
 
@@ -1440,7 +1438,7 @@ mod tests {
             removed.unwrap(),
             serde_json::from_str::<Value>(existing).unwrap()
         );
-        assert!(Agent::Codex.approvals());
+        assert!(!Agent::Codex.approvals());
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -1531,13 +1529,13 @@ mod tests {
     }
 
     #[test]
-    fn only_codex_copilot_muse_and_opencode_take_approvals() {
+    fn only_copilot_muse_and_opencode_take_approvals() {
         let with: Vec<&str> = Agent::ALL
             .iter()
             .filter(|a| a.approvals())
             .map(|a| a.id())
             .collect();
-        assert_eq!(with, ["codex", "copilot", "muse", "opencode"]);
+        assert_eq!(with, ["copilot", "muse", "opencode"]);
     }
 
     #[test]

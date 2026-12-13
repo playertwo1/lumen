@@ -1,4 +1,5 @@
 @import "../focus-tokens.css";
+@import "../tokens.css";
 @import "../core/targets.css";
 
 /* O painel grande, dentro da própria ilha: o personagem no canto de cima à esquerda (desenhado pela
@@ -2073,11 +2074,167 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin: 2px 2px 0;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.05);
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #18191c;
+  border: 1px solid rgba(243, 238, 230, 0.1);
+}
+
+/* Editor embutido de proposta (ambígua ou em edição): escopado em .pn para nunca afetar a Ilha. */
+.pn .pn-dia-prop-editor {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.045);
+  color-scheme: dark;
+}
+
+.pn .pn-dia-prop-editor .task-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.pn .pn-dia-prop-editor .task-ambiguous-banner {
+  border-radius: 10px;
+  background: rgba(233, 154, 61, 0.14);
+  border: 1px solid rgba(233, 154, 61, 0.36);
+  color: #f6c88a;
+  padding: 8px 11px;
+  font: 500 12.5px/1.35 var(--font);
+}
+
+.pn .pn-dia-prop-editor .task-edit-input {
+  width: 100%;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: rgba(15, 16, 19, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--ink);
+  padding: 8px 12px;
+  font: 500 14px/1.35 var(--font);
+}
+
+.pn .pn-dia-prop-editor .task-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pn .pn-dia-prop-editor .task-chip {
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--ink-2);
+  padding: 5px 11px;
+  font: 500 12px/1.2 var(--font);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.pn .pn-dia-prop-editor .task-chip:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: var(--ink);
+}
+
+.pn .pn-dia-prop-editor .task-chip.on {
+  background: rgba(233, 154, 61, 0.2);
+  border-color: rgba(233, 154, 61, 0.55);
+  color: #f6c88a;
+}
+
+.pn .pn-dia-prop-editor .task-chip.task-chip-neutral.on {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: var(--ink);
+}
+
+.pn .pn-dia-prop-editor .task-native-picker {
+  margin-left: auto;
+  color-scheme: dark;
+  background: rgba(15, 16, 19, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  color: var(--ink);
+  padding: 5px 10px;
+  font: 500 12.5px/1.2 var(--font);
+  font-variant-numeric: tabular-nums;
+}
+
+.pn .pn-dia-prop-editor .task-meta-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pn .pn-dia-prop-editor .task-select {
+  width: 100%;
+  min-width: 0;
+  color-scheme: dark;
+  background: rgba(15, 16, 19, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  color: var(--ink);
+  padding: 6px 8px;
+  font: 500 12px/1.2 var(--font);
+}
+
+.pn .pn-dia-prop-editor .task-select:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pn .pn-dia-prop-editor .task-error {
+  color: #ffb4ae;
+  font: 500 12px/1.35 var(--font);
+}
+
+.pn .pn-dia-prop-editor .actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.pn .pn-dia-prop-editor .btn {
+  box-sizing: border-box;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 10px;
+  font: 600 13px/1 var(--font);
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.pn .pn-dia-prop-editor .btn.primary {
+  background: #d97736;
+  border: 1px solid transparent;
+  color: #1b0d02;
+}
+
+.pn .pn-dia-prop-editor .btn.primary:hover:not(:disabled) {
+  background: #e99a3d;
+}
+
+.pn .pn-dia-prop-editor .btn.primary:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pn .pn-dia-prop-editor .btn.secondary {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: var(--ink);
+}
+
+.pn .pn-dia-prop-editor .btn.secondary:hover {
+  background: rgba(255, 255, 255, 0.12);
 }
 
 /* O círculo de concluir: alvo DOM de 24×24 px (--target-min) com círculo visual de 20 px em ::before; o ✓ verde só aparece ao passar o mouse (ou focar). */
@@ -2125,8 +2282,14 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   opacity: 1;
 }
 
-/* "Adiar 1 h": discreto em repouso (--dim-2 >= 4,5:1) e mais nítido ao passar o mouse ou focar. */
-.pn-dia-snooze {
+.pn-check:focus-visible {
+  outline: 2px solid var(--green-2);
+  outline-offset: 2px;
+}
+
+/* "Adiar 1 h" e "Amanhã": discretos em repouso (--dim-2 >= 4,5:1) e mais nítidos ao passar o mouse ou focar. */
+.pn-dia-snooze,
+.pn-dia-tomorrow {
   color: var(--dim-2);
   background: transparent;
   border-color: transparent;
@@ -2137,8 +2300,53 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 .pn-dia-row:hover .pn-dia-snooze,
+.pn-dia-row:hover .pn-dia-tomorrow,
 .pn-dia-snooze:hover,
-.pn-dia-snooze:focus-visible {
+.pn-dia-tomorrow:hover,
+.pn-dia-snooze:focus-visible,
+.pn-dia-tomorrow:focus-visible {
+  color: var(--ink);
+}
+
+.pn-dia-task-link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.pn-dia-task-link:hover,
+.pn-dia-task-link:focus-visible {
+  color: #e99a3d;
+}
+
+.pn-dia-task-link:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.pn-dia-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pn-dia-group-act {
+  font-size: 12px;
+  padding: 3px 8px;
+  color: var(--dim-2);
+}
+
+.pn-dia-group-act:hover,
+.pn-dia-group-act:focus-visible {
   color: var(--ink);
 }
 
@@ -2306,6 +2514,14 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.pn-q-card.pn-q-card-highlight {
+  border-color: #e99a3d;
+  background: rgba(233, 154, 61, 0.12);
+  box-shadow:
+    inset 0 0 0 1px rgba(233, 154, 61, 0.65),
+    0 0 0 1px rgba(233, 154, 61, 0.25);
 }
 
 .pn-q-open {

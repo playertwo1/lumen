@@ -9232,6 +9232,33 @@
     "Open the Agenda": {
       "pt-BR": "Abrir a Agenda"
     },
+    "Follow up": {
+      "pt-BR": "Cobrar"
+    },
+    "Create routine": {
+      "pt-BR": "Criar rotina"
+    },
+    "{name} has not replied yet": {
+      "pt-BR": "{name} ainda não respondeu"
+    },
+    "Prepare a follow-up draft on the board. Nothing is sent without your click.": {
+      "pt-BR": "Prepare um rascunho de cobrança no quadro. Nada é enviado sem o seu clique."
+    },
+    "A follow-up draft is ready on the board. Nothing is sent without your click.": {
+      "pt-BR": "Há um rascunho de cobrança pronto no quadro. Nada é enviado sem o seu clique."
+    },
+    "Follow-up limit (days)": {
+      "pt-BR": "Limite para cobrar resposta (dias)"
+    },
+    "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.": {
+      "pt-BR": "Conversas em que você falou por último viram aviso de cobrança depois destes dias. O padrão é {days}."
+    },
+    "1 day": {
+      "pt-BR": "1 dia"
+    },
+    "{count} days": {
+      "pt-BR": "{count} dias"
+    },
     "Save date": {
       "pt-BR": "Salvar data"
     },
@@ -9724,8 +9751,95 @@
     "The limit of watchers was reached.": {
       "pt-BR": "O limite de vigias foi atingido."
     },
-    "The “Message yourself” chat is off: the summary only goes to the island and the notification.": {
-      "pt-BR": "O chat “Mensagem para você” está desligado: o resumo só vai para a ilha e a notificação."
+    "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.": {
+      "pt-BR": "O chat “Mensagem para você” está desligado. Os resumos e avisos aparecem aqui no Hub."
+    },
+    "Latest briefs (in memory)": {
+      "pt-BR": "Últimos resumos (em memória)"
+    },
+    "No briefs in memory yet": {
+      "pt-BR": "Nenhum resumo em memória ainda"
+    },
+    "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.": {
+      "pt-BR": "Resumos do dia, avisos de 30 minutos antes de compromissos e alertas de vigias aparecem aqui conforme rodam, mesmo com o chat “Mensagem para você” desligado."
+    },
+    "In {min} min: {title}": {
+      "pt-BR": "Em {min} min: {title}"
+    },
+    "Linked tasks": {
+      "pt-BR": "Tarefas ligadas"
+    },
+    "Related e-mails": {
+      "pt-BR": "E-mails relacionados"
+    },
+    "Recent messages": {
+      "pt-BR": "Mensagens recentes"
+    },
+    "Waiting for your reply": {
+      "pt-BR": "Espera resposta sua"
+    },
+    "Open promises": {
+      "pt-BR": "Promessas em aberto"
+    },
+    "No linked conversation, task, or e-mail found.": {
+      "pt-BR": "Nenhuma conversa, tarefa ou e-mail relacionado encontrado."
+    },
+    "Daily summary · {time}": {
+      "pt-BR": "Resumo do dia · {time}"
+    },
+    "Conversations waiting": {
+      "pt-BR": "Conversas esperando"
+    },
+    "Tasks due today": {
+      "pt-BR": "Tarefas para hoje"
+    },
+    "Appointments today": {
+      "pt-BR": "Compromissos hoje"
+    },
+    "Orbit open items": {
+      "pt-BR": "Pendências do Orbit"
+    },
+    "Quota": {
+      "pt-BR": "Cota"
+    },
+    "CI": {
+      "pt-BR": "CI"
+    },
+    "Local builds": {
+      "pt-BR": "Builds locais"
+    },
+    "Recent watcher alerts": {
+      "pt-BR": "Alertas recentes dos vigias"
+    },
+    "{failed} failed of {total}": {
+      "pt-BR": "{failed} com falha de {total}"
+    },
+    "{unknown} unknown of {total}": {
+      "pt-BR": "{unknown} sem leitura de {total}"
+    },
+    "{total} passed": {
+      "pt-BR": "{total} passaram"
+    },
+    "{ok} passed / {failed} failed": {
+      "pt-BR": "{ok} passaram / {failed} falharam"
+    },
+    "New message from a watched person": {
+      "pt-BR": "Mensagem nova de uma pessoa vigiada"
+    },
+    "New e-mail from a watched sender": {
+      "pt-BR": "E-mail novo de um remetente vigiado"
+    },
+    "A watcher was turned off after 10 failures in a row": {
+      "pt-BR": "Um vigia foi desligado depois de 10 falhas seguidas"
+    },
+    "CI failed in {repo}": {
+      "pt-BR": "O CI falhou em {repo}"
+    },
+    "commit {sha}, workflow {workflow}": {
+      "pt-BR": "commit {sha}, workflow {workflow}"
+    },
+    "commit {sha}": {
+      "pt-BR": "commit {sha}"
     },
     "Turned off after 10 failures in a row. Turn it on to try again.": {
       "pt-BR": "Desligado depois de 10 falhas seguidas. Ligue para tentar de novo."
@@ -10408,14 +10522,23 @@
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
     },
-    "The date or time is unclear, so nothing was saved. Set it in Tasks.": {
-      "pt-BR": "A data ou a hora não ficou clara, então nada foi gravado. Escolha em Tarefas."
+    "Tomorrow": {
+      "pt-BR": "Amanhã"
     },
-    "Open in Tasks": {
-      "pt-BR": "Abrir em Tarefas"
+    "Reschedule to today": {
+      "pt-BR": "Reagendar para hoje"
     },
-    "Create": {
-      "pt-BR": "Criar"
+    "Moved to tomorrow": {
+      "pt-BR": "Movida para amanhã"
+    },
+    "Overdue tasks rescheduled to today": {
+      "pt-BR": "Atrasadas reagendadas para hoje"
+    },
+    "Snooze undone": {
+      "pt-BR": "Adiamento desfeito"
+    },
+    "Reschedule undone": {
+      "pt-BR": "Reagendamento desfeito"
     },
     "What do you need to do?": {
       "pt-BR": "O que você precisa fazer?"
@@ -10543,6 +10666,42 @@
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
     },
+    "Search conversations…": {
+      "zh-Hans": "搜索对话…", "hi": "बातचीत खोजें…", "es": "Buscar conversaciones…", "ar": "ابحث في المحادثات…", "fr": "Rechercher des conversations…", "bn": "কথোপকথন খুঁজুন…", "pt-BR": "Buscar conversas…", "ru": "Поиск переписок…", "id": "Cari percakapan…", "de": "Unterhaltungen durchsuchen…", "tr": "Konuşmalarda ara…", "ko": "대화 검색…", "ja": "会話を検索…"
+    },
+    "Filter by source": {
+      "zh-Hans": "按来源筛选", "hi": "स्रोत के अनुसार फ़िल्टर करें", "es": "Filtrar por origen", "ar": "تصفية حسب المصدر", "fr": "Filtrer par source", "bn": "উৎস অনুযায়ী ফিল্টার করুন", "pt-BR": "Filtrar por origem", "ru": "Фильтр по источнику", "id": "Filter menurut sumber", "de": "Nach Quelle filtern", "tr": "Kaynağa göre filtrele", "ko": "출처별 필터", "ja": "ソースで絞り込み"
+    },
+    "All items": {
+      "zh-Hans": "全部", "hi": "सभी", "es": "Todos", "ar": "الكل", "fr": "Tous", "bn": "সব", "pt-BR": "Todos", "ru": "Все", "id": "Semua", "de": "Alle", "tr": "Tümü", "ko": "전체", "ja": "すべて"
+    },
+    "Cleanup ({count})": {
+      "zh-Hans": "清理 ({count})", "hi": "सफ़ाई ({count})", "es": "Limpieza ({count})", "ar": "تنظيف ({count})", "fr": "Nettoyage ({count})", "bn": "পরিষ্কার ({count})", "pt-BR": "Limpeza ({count})", "ru": "Очистка ({count})", "id": "Pembersihan ({count})", "de": "Aufräumen ({count})", "tr": "Temizlik ({count})", "ko": "정리 ({count})", "ja": "整理 ({count})"
+    },
+    "Mail · setup": {
+      "zh-Hans": "邮件 · 设置", "hi": "मेल · सेटअप", "es": "Correo · configurar", "ar": "البريد · إعداد", "fr": "E-mail · configurer", "bn": "মেইল · সেটআপ", "pt-BR": "E-mail · configurar", "ru": "Почта · настроить", "id": "E-mail · atur", "de": "E-Mail · einrichten", "tr": "E-posta · kurulum", "ko": "이메일 · 설정", "ja": "メール · 設定"
+    },
+    "Orbit · New pendency": {
+      "zh-Hans": "Orbit · 新待办", "hi": "Orbit · नया कार्य", "es": "Orbit · Nuevo pendiente", "ar": "Orbit · مهمة جديدة", "fr": "Orbit · Nouvelle tâche", "bn": "Orbit · নতুন কাজ", "pt-BR": "Orbit · Nova pendência", "ru": "Orbit · Новая задача", "id": "Orbit · Tugas baru", "de": "Orbit · Neue Aufgabe", "tr": "Orbit · Yeni iş", "ko": "Orbit · 새 할 일", "ja": "Orbit · 新規タスク"
+    },
+    "Orbit · Disconnected": {
+      "zh-Hans": "Orbit · 未连接", "hi": "Orbit · डिस्कनेक्ट", "es": "Orbit · Desconectado", "ar": "Orbit · غير متصل", "fr": "Orbit · Déconnecté", "bn": "Orbit · সংযুক্ত নয়", "pt-BR": "Orbit · Desconectado", "ru": "Orbit · Не подключён", "id": "Orbit · Terputus", "de": "Orbit · Getrennt", "tr": "Orbit · Bağlı değil", "ko": "Orbit · 연결 끊김", "ja": "Orbit · 未接続"
+    },
+    "Resume this session": {
+      "zh-Hans": "恢复会话", "hi": "सत्र फिर से शुरू करें", "es": "Reanudar sesión", "ar": "استئناف الجلسة", "fr": "Reprendre la session", "bn": "সেশন পুনরায় শুরু করুন", "pt-BR": "Retomar sessão", "ru": "Возобновить сессию", "id": "Lanjutkan sesi", "de": "Sitzung fortsetzen", "tr": "Oturumu sürdür", "ko": "세션 재개", "ja": "セッションを再開"
+    },
+    "Edit draft": {
+      "zh-Hans": "编辑草稿", "hi": "ड्राफ़्ट संपादित करें", "es": "Editar borrador", "ar": "تعديل المسودة", "fr": "Modifier le brouillon", "bn": "খসড়া সম্পাদনা করুন", "pt-BR": "Editar rascunho", "ru": "Редактировать черновик", "id": "Edit draf", "de": "Entwurf bearbeiten", "tr": "Taslağı düzenle", "ko": "초안 편집", "ja": "下書きを編集"
+    },
+    "Hide draft": {
+      "zh-Hans": "收起草稿", "hi": "ड्राफ़्ट छिपाएँ", "es": "Ocultar borrador", "ar": "إخفاء المسودة", "fr": "Masquer le brouillon", "bn": "খসড়া লুকান", "pt-BR": "Ocultar rascunho", "ru": "Скрыть черновик", "id": "Sembunyikan draf", "de": "Entwurf ausblenden", "tr": "Taslağı gizle", "ko": "초안 숨기기", "ja": "下書きを隠す"
+    },
+    "Session window opened.": {
+      "zh-Hans": "已打开会话窗口。", "hi": "सत्र विंडो खुल गई।", "es": "Ventana de sesión abierta.", "ar": "تم فتح نافذة الجلسة.", "fr": "Fenêtre de session ouverte.", "bn": "সেশন উইন্ডো খোলা হয়েছে।", "pt-BR": "Janela da sessão aberta.", "ru": "Окно сессии открыто.", "id": "Jendela sesi dibuka.", "de": "Sitzungsfenster geöffnet.", "tr": "Oturum penceresi açıldı.", "ko": "세션 창을 열었습니다.", "ja": "セッションウィンドウを開きました。"
+    },
+    "Could not resume the session: {error}": {
+      "zh-Hans": "无法恢复会话：{error}", "hi": "सत्र फिर से शुरू नहीं हो सका: {error}", "es": "No se pudo reanudar la sesión: {error}", "ar": "تعذر استئناف الجلسة: {error}", "fr": "Impossible de reprendre la session : {error}", "bn": "সেশন পুনরায় শুরু করা যায়নি: {error}", "pt-BR": "Não foi possível retomar a sessão: {error}", "ru": "Не удалось возобновить сессию: {error}", "id": "Tidak dapat melanjutkan sesi: {error}", "de": "Sitzung konnte nicht fortgesetzt werden: {error}", "tr": "Oturum sürdürülemedi: {error}", "ko": "세션을 재개할 수 없습니다: {error}", "ja": "セッションを再開できませんでした: {error}"
+    },
     "Dictation toolbar": {
       "zh-Hans": "听写工具栏", "hi": "डिक्टेशन टूलबार", "es": "Barra de herramientas de dictado", "ar": "شريط أدوات الإملاء", "fr": "Barre d'outils de dictée", "bn": "ডিকটেশন টুলবার", "pt-BR": "Barra de ferramentas do ditado", "ru": "Панель диктовки", "id": "Bilah alat dikte", "de": "Diktier-Symbolleiste", "tr": "Dikte araç çubuğu", "ko": "받아쓰기 도구 모음", "ja": "音声入力ツールバー"
     },
@@ -10600,6 +10759,18 @@
     "Could not access the clipboard: another app is using it. Try dictating again.": {
       "zh-Hans": "无法访问剪贴板：另一个应用正在使用它。请再试一次听写。", "hi": "क्लिपबोर्ड एक्सेस नहीं हो सका: कोई दूसरा ऐप इसका उपयोग कर रहा है। फिर से डिक्टेट करने की कोशिश करें।", "es": "No se pudo acceder al portapapeles: otra aplicación lo está usando. Intenta dictar de nuevo.", "ar": "تعذر الوصول إلى الحافظة: تطبيق آخر يستخدمها الآن. جرّب الإملاء مرة أخرى.", "fr": "Impossible d'accéder au presse-papiers : une autre application l'utilise. Essayez de dicter à nouveau.", "bn": "ক্লিপবোর্ড অ্যাক্সেস করা যায়নি: অন্য একটি অ্যাপ এটি ব্যবহার করছে। আবার ডিক্টেট করার চেষ্টা করুন।", "pt-BR": "Não foi possível acessar a área de transferência: outro app está usando. Tente ditar novamente.", "ru": "Не удалось получить доступ к буферу обмена: его использует другое приложение. Попробуйте продиктовать снова.", "id": "Tidak dapat mengakses papan klip: aplikasi lain sedang menggunakannya. Coba dikte lagi.", "de": "Zugriff auf die Zwischenablage nicht möglich: Eine andere App verwendet sie gerade. Versuche es noch einmal mit dem Diktat.", "tr": "Panoya erişilemedi: Başka bir uygulama kullanıyor. Yeniden dikte etmeyi deneyin.", "ko": "클립보드에 접근할 수 없습니다. 다른 앱이 사용 중입니다. 다시 받아쓰기를 시도해 주세요.", "ja": "クリップボードにアクセスできませんでした。別のアプリが使用中です。もう一度音声入力を試してください。"
     },
+    "Clear search": {
+      "zh-Hans": "清除搜索", "hi": "खोज साफ़ करें", "es": "Borrar búsqueda", "ar": "مسح البحث", "fr": "Effacer la recherche", "bn": "অনুসন্ধান মুছুন", "pt-BR": "Limpar busca", "ru": "Очистить поиск", "id": "Hapus pencarian", "de": "Suche löschen", "tr": "Aramayı temizle", "ko": "검색 지우기", "ja": "検索をクリア"
+    },
+    "Add a word": {
+      "zh-Hans": "添加词语", "hi": "शब्द जोड़ें", "es": "Añadir una palabra", "ar": "إضافة كلمة", "fr": "Ajouter un mot", "bn": "একটি শব্দ যোগ করুন", "pt-BR": "Adicionar uma palavra", "ru": "Добавить слово", "id": "Tambah kata", "de": "Wort hinzufügen", "tr": "Kelime ekle", "ko": "단어 추가", "ja": "単語を追加"
+    },
+    "Heard": {
+      "zh-Hans": "听到", "hi": "सुना गया", "es": "Escuchado", "ar": "المسموع", "fr": "Entendu", "bn": "শোনা হয়েছে", "pt-BR": "Ouvido", "ru": "Услышано", "id": "Didengar", "de": "Gehört", "tr": "Duyulan", "ko": "들은 말", "ja": "聞き取った語"
+    },
+    "Written": {
+      "zh-Hans": "写入", "hi": "लिखा गया", "es": "Escrito", "ar": "المكتوب", "fr": "Écrit", "bn": "লেখা হয়েছে", "pt-BR": "Escrito", "ru": "Записано", "id": "Ditulis", "de": "Geschrieben", "tr": "Yazılan", "ko": "적힌 말", "ja": "書き出す語"
+    },
     "Search e-mails": {
       "zh-Hans": "搜索邮件", "hi": "ई-मेल खोजें", "es": "Buscar correos", "ar": "البحث في البريد الإلكتروني", "fr": "Rechercher des e-mails", "bn": "ই-মেইল খুঁজুন", "pt-BR": "Buscar e-mails", "ru": "Поиск писем", "id": "Cari e-mail", "de": "E-Mails durchsuchen", "tr": "E-postalarda ara", "ko": "이메일 검색", "ja": "メールを検索"
     },
@@ -10614,6 +10785,74 @@
     },
     "See activity": {
       "zh-Hans": "查看活动", "hi": "गतिविधि देखें", "es": "Ver actividad", "ar": "عرض النشاط", "fr": "Voir l’activité", "bn": "কার্যকলাপ দেখুন", "pt-BR": "Ver atividade", "ru": "Показать активность", "id": "Lihat aktivitas", "de": "Aktivität ansehen", "tr": "Etkinliği gör", "ko": "활동 보기", "ja": "アクティビティを見る"
+    },
+    "Propose": {
+      "zh-Hans": "提议", "hi": "प्रस्ताव करें", "es": "Proponer", "ar": "اقتراح", "fr": "Proposer", "bn": "প্রস্তাব করুন", "pt-BR": "Propor", "ru": "Предложить", "id": "Usulkan", "de": "Vorschlagen", "tr": "Öner", "ko": "제안", "ja": "提案"
+    },
+    "Command palette": { "pt-BR": "Paleta de comandos" },
+    "Search commands, tasks, notes and snippets": { "pt-BR": "Buscar comandos, tarefas, anotações e trechos" },
+    "Filter results by category": { "pt-BR": "Filtrar resultados por categoria" },
+    "Search results": { "pt-BR": "Resultados da busca" },
+    "Clear search": { "pt-BR": "Limpar busca" },
+    "Actions": { "pt-BR": "Ações" },
+    "Annotations": { "pt-BR": "Anotações" },
+    "Navigate": { "pt-BR": "Navegar" },
+    "Execute": { "pt-BR": "Executar" },
+    "No results found": { "pt-BR": "Nenhum resultado encontrado" },
+    "New task: {0}": { "pt-BR": "Nova tarefa: {0}" },
+    "Open capture in Tasks": { "pt-BR": "Abrir captura em Tarefas" },
+    "Start voice note": { "pt-BR": "Iniciar anotação por voz" },
+    "Open Notetaker and start recording": { "pt-BR": "Abrir Anotador e iniciar gravação" },
+    "Voice note started": { "pt-BR": "Anotação por voz iniciada" },
+    "Could not start voice note": { "pt-BR": "Não foi possível iniciar a anotação por voz" },
+    "Sync tasks": { "pt-BR": "Sincronizar tarefas" },
+    "Sync tasks now": { "pt-BR": "Sincronizar tarefas agora" },
+    "Tasks synced": { "pt-BR": "Tarefas sincronizadas" },
+    "Could not sync tasks": { "pt-BR": "Não foi possível sincronizar as tarefas" },
+    "Enable dictation": { "pt-BR": "Ativar ditado" },
+    "Disable dictation": { "pt-BR": "Desativar ditado" },
+    "Toggle voice dictation in the Hub": { "pt-BR": "Alternar ditado por voz no Hub" },
+    "Dictation enabled": { "pt-BR": "Ditado ativado" },
+    "Dictation disabled": { "pt-BR": "Ditado desativado" },
+    "Copy snippet to clipboard": { "pt-BR": "Copiar trecho para a área de transferência" },
+    "Snippet copied to clipboard": { "pt-BR": "Trecho copiado para a área de transferência" },
+    "Could not copy snippet": { "pt-BR": "Não foi possível copiar o trecho" },
+    "Open command palette (Ctrl+P)": { "pt-BR": "Abrir paleta de comandos (Ctrl+P)" },
+    "Replacement for {0}": { "pt-BR": "Substituição para {0}" },
+    "Dictionary word": { "pt-BR": "Termo do dicionário" },
+    "Task completed": { "pt-BR": "Concluída" },
+    "More actions": {
+      "zh-Hans": "更多操作", "hi": "अधिक क्रियाएँ", "es": "Más acciones", "ar": "مزيد من الإجراءات", "fr": "Plus d’actions", "bn": "আরও কাজ", "pt-BR": "Mais ações", "ru": "Другие действия", "id": "Tindakan lainnya", "de": "Weitere Aktionen", "tr": "Diğer işlemler", "ko": "더 많은 작업", "ja": "その他の操作"
+    },
+    "Cloud White": {
+      "zh-Hans": "云白色", "hi": "बादल सफ़ेद", "es": "Blanco nube", "ar": "أبيض سحابي", "fr": "Blanc nuage", "bn": "মেঘ সাদা", "pt-BR": "Branco nuvem", "ru": "Облачно-белый", "id": "Putih awan", "de": "Wolkenweiß", "tr": "Bulut beyazı", "ko": "구름 흰색", "ja": "クラウドホワイト"
+    },
+    "Coral Red": {
+      "zh-Hans": "珊瑚红", "hi": "मूंगा लाल", "es": "Rojo coral", "ar": "أحمر مرجاني", "fr": "Rouge corail", "bn": "প্রবাল লাল", "pt-BR": "Vermelho coral", "ru": "Кораллово-красный", "id": "Merah koral", "de": "Korallenrot", "tr": "Mercan kırmızısı", "ko": "코랄 레드", "ja": "コーラルレッド"
+    },
+    "Amber": {
+      "zh-Hans": "琥珀色", "hi": "एम्बर", "es": "Ámbar", "ar": "كهرماني", "fr": "Ambre", "bn": "অ্যাম্বার", "pt-BR": "Âmbar", "ru": "Янтарный", "id": "Kuning sawo", "de": "Bernstein", "tr": "Kehribar", "ko": "호박색", "ja": "アンバー"
+    },
+    "Yellow": {
+      "zh-Hans": "黄色", "hi": "पीला", "es": "Amarillo", "ar": "أصفر", "fr": "Jaune", "bn": "হলুদ", "pt-BR": "Amarelo", "ru": "Жёлтый", "id": "Kuning", "de": "Gelb", "tr": "Sarı", "ko": "노란색", "ja": "イエロー"
+    },
+    "Green": {
+      "zh-Hans": "绿色", "hi": "हरा", "es": "Verde", "ar": "أخضر", "fr": "Vert", "bn": "সবুজ", "pt-BR": "Verde", "ru": "Зелёный", "id": "Hijau", "de": "Grün", "tr": "Yeşil", "ko": "초록색", "ja": "グリーン"
+    },
+    "Teal": {
+      "zh-Hans": "青绿色", "hi": "टील", "es": "Verde azulado", "ar": "أزرق مخضر", "fr": "Bleu sarcelle", "bn": "টিল", "pt-BR": "Verde-azulado", "ru": "Бирюзовый", "id": "Hijau kebiruan", "de": "Blaugrün", "tr": "Deniz mavisi", "ko": "청록색", "ja": "ティール"
+    },
+    "Sky Blue": {
+      "zh-Hans": "天蓝色", "hi": "आसमानी नीला", "es": "Azul cielo", "ar": "أزرق سماوي", "fr": "Bleu ciel", "bn": "আকাশি নীল", "pt-BR": "Azul-celeste", "ru": "Небесно-голубой", "id": "Biru langit", "de": "Himmelblau", "tr": "Gök mavisi", "ko": "하늘색", "ja": "スカイブルー"
+    },
+    "Indigo": {
+      "zh-Hans": "靛蓝色", "hi": "इंडिगो", "es": "Índigo", "ar": "نيلي", "fr": "Indigo", "bn": "ইন্ডিগো", "pt-BR": "Índigo", "ru": "Индиго", "id": "Nila", "de": "Indigo", "tr": "Çivit mavisi", "ko": "남색", "ja": "インディゴ"
+    },
+    "Purple": {
+      "zh-Hans": "紫色", "hi": "बैंगनी", "es": "Morado", "ar": "أرجواني", "fr": "Violet", "bn": "বেগুনি", "pt-BR": "Roxo", "ru": "Фиолетовый", "id": "Ungu", "de": "Lila", "tr": "Mor", "ko": "보라색", "ja": "パープル"
+    },
+    "Magenta": {
+      "zh-Hans": "洋红色", "hi": "मैजेंटा", "es": "Magenta", "ar": "أرجواني فاقع", "fr": "Magenta", "bn": "ম্যাজেন্টা", "pt-BR": "Magenta", "ru": "Пурпурный", "id": "Magenta", "de": "Magenta", "tr": "Macenta", "ko": "마젠타", "ja": "マゼンタ"
     }
   }
 }
