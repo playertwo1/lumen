@@ -2970,8 +2970,8 @@ export class Island {
 
   private syncDom() {
     const expanded = State.mode === "expanded";
-    // A fala lida em voz alta para quando a vista fala sai (fechada, trocada ou a ilha recolhida).
-    if (!expanded || State.view !== "fala") Falas.pararVoz();
+    // Ao sair da vista fala (fechada, trocada ou recolhida), para a voz e registra dispensa se pendente.
+    if (!expanded || State.view !== "fala") Falas.aoSair();
     const greetingActive = expanded && State.view === "greeting";
 
     const live = expanded && !greetingActive;
