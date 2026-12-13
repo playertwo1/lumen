@@ -1,10 +1,19 @@
 #!/usr/bin/env python3
-"""Native pre-commit and CI validation checks for Lumen (Python 3 stdlib only).
+"""Native pre-commit, pre-push, and CI validation checks for Lumen (Python 3 stdlib only).
 
 Modes:
-  default       Inspect staged git changes (diffs, paths, version files, TS files).
+  default       Inspect staged git changes (diffs, paths, version files, Biome,
+                TypeScript, and Rust formatting).
   --all-files   Inspect all tracked repository files, Windows version alignment,
-                What's new metadata, and available TypeScript projects.
+                What's new metadata, Biome, TypeScript, and Rust formatting.
+  --pre-push    Inspect pushed git commit ranges from stdin and run strict
+                `cargo clippy` in windows/ when Rust sources or Cargo manifests
+                changed.
+
+Scoping flags:
+  --project <name>              Limit project checks (windows, relay, android/relay).
+  --skip-project <name>         Exclude project(s) from project checks.
+  --only-privacy-and-versions   Run only privacy/secret scans and Windows version alignment.
 
 Exit status is non-zero whenever any violation is detected.
 """
@@ -20,6 +29,7 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TextIO
 
 try:
     import tomllib  # Python 3.11+
@@ -42,6 +52,21 @@ WHATS_NEW_TRIGGER_FILES = {
     "windows/src/whats-new/whats-new.json",
     "windows/src/whats-new/lumen-whats-new.json",
     *WINDOWS_VERSION_FILES,
+}
+
+WORKFLOW_REQUIRED_PATHS: dict[str, tuple[str, ...]] = {
+    ".github/workflows/windows-ci.yml": (
+        "biome.json",
+        "scripts/test-whats-new.py",
+    ),
+    ".github/workflows/phone-link.yml": (
+        "biome.json",
+        "windows/package.json",
+        "windows/package-lock.json",
+    ),
+    ".github/workflows/relay.yml": (
+        "biome.json",
+    ),
 }
 
 # Secret patterns (assembled in parts where needed so this file does not match itself).
@@ -133,6 +158,46 @@ TS_PROJECTS: list[tuple[str, list[str]]] = [
     ("relay", ["npm", "run", "typecheck"]),
     ("android/relay", ["npm", "run", "typecheck"]),
 ]
+
+PROJECT_NAMES: tuple[str, ...] = tuple(name for name, _ in TS_PROJECTS)
+
+BIOME_CONFIG_FILE = "biome.json"
+BIOME_EXTENSIONS = (".ts", ".mjs", ".js")
+BIOME_EXCLUDED_PARTS = frozenset({"node_modules", "dist", "target", "src-tauri"})
+BIOME_PROJECT_PREFIXES: dict[str, tuple[str, ...]] = {
+    "windows": (
+        "windows/src/",
+        "windows/tests/",
+        "windows/scripts/",
+        "windows/synthetic/",
+        "windows/dev/",
+    ),
+    "relay": ("relay/",),
+    "android/relay": ("android/relay/",),
+}
+BIOME_SCOPED_FILE_LIMIT = 200
+
+RUSTFMT_TRIGGER_FILES = frozenset(
+    {
+        "windows/Cargo.toml",
+        "windows/Cargo.lock",
+        "windows/rustfmt.toml",
+    }
+)
+CLIPPY_TRIGGER_MANIFESTS = frozenset(
+    {
+        "windows/Cargo.toml",
+        "windows/Cargo.lock",
+        "windows/src-tauri/Cargo.toml",
+        "windows/hook/Cargo.toml",
+    }
+)
+CLIPPY_WORKSPACE_PREFIXES = ("windows/src-tauri/", "windows/hook/")
+TAURI_CLIPPY_PREREQUISITES_WINDOWS = (
+    "windows/target/release/coucou-hook.exe",
+    "windows/target/release/agent-desktop.exe",
+    "windows/target/release/agent-desktop-LICENSE.txt",
+)
 
 
 @dataclass(frozen=True)
@@ -427,6 +492,187 @@ def check_windows_version_alignment(staged: bool) -> list[str]:
     return errors
 
 
+def _parse_yaml_scalar(raw: str) -> str:
+    value = raw.strip()
+    if not value:
+        return ""
+    if value[0] in ("'", '"'):
+        quote = value[0]
+        end = 1
+        while end < len(value):
+            if value[end] == quote:
+                if quote == "'" and end + 1 < len(value) and value[end + 1] == "'":
+                    end += 2
+                    continue
+                if quote == '"' and value[end - 1] == "\\":
+                    end += 1
+                    continue
+                inner = value[1:end]
+                if quote == "'":
+                    return inner.replace("''", "'")
+                return inner
+            end += 1
+        return value[1:]
+    if " #" in value:
+        value = value.split(" #", 1)[0]
+    elif "\t#" in value:
+        value = value.split("\t#", 1)[0]
+    return value.strip()
+
+
+def _parse_yaml_flow_list(raw: str) -> list[str]:
+    inner = raw.strip()
+    if inner.startswith("[") and inner.endswith("]"):
+        inner = inner[1:-1]
+    items: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        if quote is not None:
+            current.append(ch)
+            if ch == quote:
+                if quote == "'" and i + 1 < len(inner) and inner[i + 1] == "'":
+                    current.append(inner[i + 1])
+                    i += 2
+                    continue
+                if not (quote == '"' and i > 0 and inner[i - 1] == "\\"):
+                    quote = None
+        else:
+            if ch in ("'", '"'):
+                quote = ch
+                current.append(ch)
+            elif ch == ",":
+                parsed = _parse_yaml_scalar("".join(current))
+                if parsed:
+                    items.append(parsed)
+                current = []
+            else:
+                current.append(ch)
+        i += 1
+    parsed = _parse_yaml_scalar("".join(current))
+    if parsed:
+        items.append(parsed)
+    return items
+
+
+def parse_workflow_trigger_paths(text: str) -> dict[str, list[str]]:
+    """Extract on.pull_request.paths and on.push.paths from a GitHub Actions workflow."""
+    triggers: dict[str, list[str]] = {}
+    in_on = False
+    on_indent = -1
+    current_trigger: str | None = None
+    trigger_indent = -1
+    in_paths = False
+    paths_indent = -1
+
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+
+        if not in_on:
+            if indent == 0 and re.match(r"^on\s*:(?:\s*#.*)?$", stripped):
+                in_on = True
+                on_indent = indent
+            continue
+
+        if indent <= on_indent:
+            break
+
+        if in_paths:
+            if stripped.startswith("- ") or stripped.startswith("-\t"):
+                if indent >= paths_indent:
+                    item = _parse_yaml_scalar(stripped[1:])
+                    if item and current_trigger is not None:
+                        triggers.setdefault(current_trigger, []).append(item)
+                    continue
+            if indent <= paths_indent:
+                in_paths = False
+                paths_indent = -1
+            else:
+                continue
+
+        if current_trigger is not None and indent <= trigger_indent:
+            current_trigger = None
+            trigger_indent = -1
+
+        if current_trigger is None:
+            m_trigger = re.match(r"^(pull_request|push)\s*:(?:\s*#.*)?$", stripped)
+            if m_trigger:
+                current_trigger = m_trigger.group(1)
+                trigger_indent = indent
+            continue
+
+        m_paths = re.match(r"^paths\s*:(.*)$", stripped)
+        if m_paths:
+            rest = m_paths.group(1).strip()
+            if rest.startswith("#") or not rest:
+                in_paths = True
+                paths_indent = indent
+                triggers.setdefault(current_trigger, [])
+            elif rest.startswith("["):
+                if " #" in rest:
+                    rest = rest.split(" #", 1)[0].strip()
+                triggers[current_trigger] = _parse_yaml_flow_list(rest)
+
+    return triggers
+
+
+def check_workflow_path_parity(staged: bool) -> list[str]:
+    errors: list[str] = []
+    for workflow_path, required_paths in WORKFLOW_REQUIRED_PATHS.items():
+        try:
+            text = read_repo_file(workflow_path, staged=staged)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{workflow_path}: failed to read workflow ({exc})")
+            continue
+
+        triggers = parse_workflow_trigger_paths(text)
+        pr_paths = triggers.get("pull_request")
+        push_paths = triggers.get("push")
+
+        if not pr_paths:
+            errors.append(f"{workflow_path}: missing or empty on.pull_request.paths")
+        if not push_paths:
+            errors.append(f"{workflow_path}: missing or empty on.push.paths")
+        if not pr_paths or not push_paths:
+            continue
+
+        pr_set = set(pr_paths)
+        push_set = set(push_paths)
+
+        only_in_pr = sorted(pr_set - push_set)
+        only_in_push = sorted(push_set - pr_set)
+        if only_in_pr:
+            errors.append(
+                f"{workflow_path}: paths in pull_request.paths missing from push.paths: "
+                + ", ".join(only_in_pr)
+            )
+        if only_in_push:
+            errors.append(
+                f"{workflow_path}: paths in push.paths missing from pull_request.paths: "
+                + ", ".join(only_in_push)
+            )
+
+        for req in required_paths:
+            missing_triggers = [
+                name
+                for name, path_set in (("pull_request.paths", pr_set), ("push.paths", push_set))
+                if req not in path_set
+            ]
+            if missing_triggers:
+                errors.append(
+                    f"{workflow_path}: required shared input '{req}' missing from "
+                    + " and ".join(missing_triggers)
+                )
+
+    return errors
+
+
 def run_whats_new_check() -> bool:
     print("-> Running scripts/test-whats-new.py windows", flush=True)
     proc = subprocess.run(
@@ -449,6 +695,29 @@ def resolve_command(cmd: list[str]) -> list[str] | None:
     return None
 
 
+def resolve_local_bin(project_dir: Path, name: str) -> str | None:
+    bin_dir = project_dir / "node_modules" / ".bin"
+    candidates = [f"{name}.cmd", f"{name}.exe", name] if os.name == "nt" else [name]
+    for candidate in candidates:
+        candidate_path = bin_dir / candidate
+        if candidate_path.is_file():
+            return str(candidate_path)
+    return None
+
+
+def resolve_selected_projects(
+    include: list[str] | None, skip: list[str] | None
+) -> list[str]:
+    selected = list(PROJECT_NAMES)
+    if include:
+        include_set = set(include)
+        selected = [p for p in selected if p in include_set]
+    if skip:
+        skip_set = set(skip)
+        selected = [p for p in selected if p not in skip_set]
+    return selected
+
+
 def is_ts_file_in_dir(rel_path: str, directory: str) -> bool:
     prefix = f"{directory}/"
     if not rel_path.startswith(prefix):
@@ -460,9 +729,115 @@ def is_ts_file_in_dir(rel_path: str, directory: str) -> bool:
     )
 
 
-def run_scoped_typechecks(all_files: bool, changed_files: list[str]) -> list[str]:
+def is_biome_file_for_project(rel_path: str, project: str) -> bool:
+    prefixes = BIOME_PROJECT_PREFIXES.get(project, ())
+    if not rel_path.startswith(prefixes):
+        return False
+    if not rel_path.endswith(BIOME_EXTENSIONS):
+        return False
+    if any(part in BIOME_EXCLUDED_PARTS for part in Path(rel_path).parts):
+        return False
+    return True
+
+
+def is_rustfmt_trigger_file(rel_path: str) -> bool:
+    if rel_path in RUSTFMT_TRIGGER_FILES:
+        return True
+    if rel_path.startswith("windows/") and rel_path.endswith(".rs"):
+        return "target" not in Path(rel_path).parts
+    return False
+
+
+def is_clippy_trigger_file(rel_path: str) -> bool:
+    if rel_path in CLIPPY_TRIGGER_MANIFESTS:
+        return True
+    if rel_path.startswith(CLIPPY_WORKSPACE_PREFIXES):
+        parts = Path(rel_path).parts
+        if "target" in parts:
+            return False
+        name = Path(rel_path).name
+        return rel_path.endswith(".rs") or name in {"Cargo.toml", "Cargo.lock"}
+    return False
+
+
+def run_scoped_biome_checks(
+    all_files: bool,
+    changed_acmr: list[str],
+    changed_all: list[str],
+    selected_projects: list[str],
+) -> list[str]:
     errors: list[str] = []
+    biome_config_changed = BIOME_CONFIG_FILE in changed_all
+
+    for rel_dir in selected_projects:
+        matched_files = sorted(
+            f
+            for f in changed_acmr
+            if is_biome_file_for_project(f, rel_dir) and (ROOT / f).is_file()
+        )
+        run_full_project = (
+            all_files
+            or biome_config_changed
+            or len(matched_files) > BIOME_SCOPED_FILE_LIMIT
+        )
+        if not run_full_project and not matched_files:
+            continue
+
+        project_dir = ROOT / rel_dir
+        node_modules = project_dir / "node_modules"
+        if not node_modules.is_dir():
+            errors.append(
+                f"{rel_dir}: missing {rel_dir}/node_modules (run 'npm ci' in {rel_dir}/)"
+            )
+            continue
+
+        biome_bin = resolve_local_bin(project_dir, "biome")
+        if biome_bin is None:
+            errors.append(
+                f"{rel_dir}: required tool 'biome' not found in {rel_dir}/node_modules/.bin "
+                f"(run 'npm ci' in {rel_dir}/)"
+            )
+            continue
+
+        if run_full_project:
+            npm_cmd = resolve_command(["npm"])
+            if npm_cmd is None:
+                errors.append(f"{rel_dir}: required tool 'npm' not found on PATH")
+                continue
+
+            for script_name in ("lint", "format:check"):
+                cmd = [*npm_cmd, "run", script_name]
+                print(f"-> Biome {rel_dir}/ (npm run {script_name})", flush=True)
+                proc = subprocess.run(cmd, cwd=project_dir, check=False)
+                if proc.returncode != 0:
+                    errors.append(
+                        f"{rel_dir}: 'npm run {script_name}' failed with exit code {proc.returncode}"
+                    )
+        else:
+            rel_files = [Path(f).relative_to(rel_dir).as_posix() for f in matched_files]
+            for subcmd in ("lint", "format"):
+                cmd = [biome_bin, subcmd, *rel_files]
+                print(
+                    f"-> Biome {subcmd} {rel_dir}/ ({len(rel_files)} file(s))",
+                    flush=True,
+                )
+                proc = subprocess.run(cmd, cwd=project_dir, check=False)
+                if proc.returncode != 0:
+                    errors.append(
+                        f"{rel_dir}: 'biome {subcmd}' failed with exit code {proc.returncode}"
+                    )
+
+    return errors
+
+
+def run_scoped_typechecks(
+    all_files: bool, changed_files: list[str], selected_projects: list[str]
+) -> list[str]:
+    errors: list[str] = []
+    selected_set = set(selected_projects)
     for rel_dir, cmd in TS_PROJECTS:
+        if rel_dir not in selected_set:
+            continue
         should_run = all_files or any(is_ts_file_in_dir(f, rel_dir) for f in changed_files)
         if not should_run:
             continue
@@ -470,7 +845,9 @@ def run_scoped_typechecks(all_files: bool, changed_files: list[str]) -> list[str
         project_dir = ROOT / rel_dir
         node_modules = project_dir / "node_modules"
         if not node_modules.is_dir():
-            print(f"-> [skip] {rel_dir}: node_modules not installed (run 'npm ci' in {rel_dir}/)")
+            errors.append(
+                f"{rel_dir}: missing {rel_dir}/node_modules (run 'npm ci' in {rel_dir}/)"
+            )
             continue
 
         resolved = resolve_command(cmd)
@@ -486,26 +863,231 @@ def run_scoped_typechecks(all_files: bool, changed_files: list[str]) -> list[str
     return errors
 
 
+def run_scoped_rustfmt_check(
+    all_files: bool, changed_files: list[str], selected_projects: list[str]
+) -> list[str]:
+    if "windows" not in selected_projects:
+        return []
+    should_run = all_files or any(is_rustfmt_trigger_file(f) for f in changed_files)
+    if not should_run:
+        return []
+
+    cargo_cmd = resolve_command(["cargo", "fmt", "--all", "--", "--check"])
+    if cargo_cmd is None:
+        return ["windows: required tool 'cargo' not found on PATH"]
+    if resolve_command(["rustfmt"]) is None:
+        return [
+            "windows: required tool 'rustfmt' not found on PATH "
+            "(install with 'rustup component add rustfmt')"
+        ]
+
+    print("-> Rust formatting windows/ (cargo fmt --all -- --check)", flush=True)
+    proc = subprocess.run(cargo_cmd, cwd=ROOT / "windows", check=False)
+    if proc.returncode != 0:
+        return [f"windows: 'cargo fmt --all -- --check' failed with exit code {proc.returncode}"]
+    return []
+
+
+def is_zero_sha(sha: str) -> bool:
+    return bool(sha) and set(sha) == {"0"}
+
+
+def _split_nul_paths(raw_output: str) -> list[str]:
+    paths: list[str] = []
+    for entry in raw_output.split("\0"):
+        cleaned = entry.strip("\r\n")
+        if cleaned:
+            paths.append(cleaned)
+    return paths
+
+
+def collect_pre_push_changed_files(stdin_text: str) -> list[str]:
+    changed: set[str] = set()
+    for line in stdin_text.splitlines():
+        parts = line.strip().split()
+        if len(parts) < 4:
+            continue
+        _local_ref, local_sha, _remote_ref, remote_sha = parts[:4]
+        if is_zero_sha(local_sha):
+            # Deleting a remote branch/tag pushes no commits.
+            continue
+
+        remote_exists = (
+            not is_zero_sha(remote_sha)
+            and run_git("cat-file", "-e", f"{remote_sha}^{{commit}}").returncode == 0
+        )
+        if remote_exists:
+            proc = run_git("diff", "--name-only", "-z", remote_sha, local_sha)
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"git diff {remote_sha} {local_sha} failed: {proc.stderr.strip()}"
+                )
+            changed.update(_split_nul_paths(proc.stdout))
+        else:
+            proc = run_git(
+                "log", "--format=", "--name-only", "-z", "--root", "-m", local_sha, "--not", "--remotes"
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"git log {local_sha} --not --remotes failed: {proc.stderr.strip()}"
+                )
+            changed.update(_split_nul_paths(proc.stdout))
+
+    return sorted(changed)
+
+
+def find_missing_tauri_clippy_prerequisites() -> list[str]:
+    if os.name == "nt":
+        return [
+            rel_path
+            for rel_path in TAURI_CLIPPY_PREREQUISITES_WINDOWS
+            if not (ROOT / rel_path).is_file()
+        ]
+    # On non-Windows hosts, coucou-hook may be built without the .exe suffix.
+    hook_candidates = (
+        ROOT / "windows/target/release/coucou-hook.exe",
+        ROOT / "windows/target/release/coucou-hook",
+    )
+    if not any(path.is_file() for path in hook_candidates):
+        return ["windows/target/release/coucou-hook.exe"]
+    return []
+
+
+def format_tauri_prerequisite_message(missing: list[str]) -> str:
+    missing_list = "\n".join(f"  - {item}" for item in missing)
+    return (
+        "pre-push: missing Tauri build prerequisites required by windows/src-tauri/build.rs "
+        "before running cargo clippy:\n"
+        f"{missing_list}\n"
+        "Run these commands in windows/ first:\n"
+        "  cargo build --release -p coucou-hook\n"
+        "  ./scripts/fetch-agent-desktop.ps1"
+    )
+
+
+def run_pre_push_checks(all_files: bool, stdin_stream: TextIO) -> int:
+    if all_files:
+        should_run_clippy = True
+    else:
+        if stdin_stream.isatty():
+            upstream = run_git("rev-parse", "--verify", "@{u}")
+            if upstream.returncode != 0:
+                print(
+                    "pre-push: no ref updates on stdin and no upstream branch configured; "
+                    "pass --all-files to force cargo clippy."
+                )
+                return 0
+            diff_proc = run_git("diff", "--name-only", "-z", "@{u}", "HEAD")
+            if diff_proc.returncode != 0:
+                print(f"pre-push: git diff @{{u}} HEAD failed: {diff_proc.stderr.strip()}", file=sys.stderr)
+                return 1
+            changed_files = _split_nul_paths(diff_proc.stdout)
+        else:
+            stdin_text = stdin_stream.read()
+            if not stdin_text.strip():
+                print("pre-push: no ref updates to check.")
+                return 0
+            changed_files = collect_pre_push_changed_files(stdin_text)
+
+        should_run_clippy = any(is_clippy_trigger_file(f) for f in changed_files)
+
+    if not should_run_clippy:
+        print("pre-push: no Rust/Cargo changes under windows/; skipping cargo clippy.")
+        return 0
+
+    cargo_cmd = resolve_command(
+        ["cargo", "clippy", "--workspace", "--all-targets", "--locked", "--", "-D", "warnings"]
+    )
+    if cargo_cmd is None:
+        print("pre-push: required tool 'cargo' not found on PATH.", file=sys.stderr)
+        return 1
+
+    missing_prereqs = find_missing_tauri_clippy_prerequisites()
+    if missing_prereqs:
+        print(format_tauri_prerequisite_message(missing_prereqs), file=sys.stderr)
+        return 1
+
+    print(
+        "-> Rust lint windows/ (cargo clippy --workspace --all-targets --locked -- -D warnings)",
+        flush=True,
+    )
+    proc = subprocess.run(cargo_cmd, cwd=ROOT / "windows", check=False)
+    if proc.returncode != 0:
+        missing_win = [
+            rel_path
+            for rel_path in TAURI_CLIPPY_PREREQUISITES_WINDOWS
+            if not (ROOT / rel_path).is_file()
+        ]
+        if missing_win:
+            print(format_tauri_prerequisite_message(missing_win), file=sys.stderr)
+        print(
+            f"\npre-push: cargo clippy failed with exit code {proc.returncode}. "
+            "Fix the issues above before pushing.",
+            file=sys.stderr,
+        )
+        return 1
+
+    print("pre-push: cargo clippy passed.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
 
     parser = argparse.ArgumentParser(
-        description="Run Lumen pre-commit privacy, version alignment, and typecheck validations."
+        description=(
+            "Run Lumen pre-commit privacy, version alignment, Biome, TypeScript, "
+            "and Rust formatting checks (or --pre-push Clippy gate)."
+        )
     )
     parser.add_argument(
         "--all-files",
         action="store_true",
         help="Scan all tracked repository files and run full validation checks.",
     )
+    parser.add_argument(
+        "--project",
+        action="append",
+        choices=PROJECT_NAMES,
+        default=None,
+        help="Limit project-scoped checks (Biome, TypeScript, Rust fmt) to the given project(s).",
+    )
+    parser.add_argument(
+        "--skip-project",
+        action="append",
+        choices=PROJECT_NAMES,
+        default=None,
+        help="Exclude the given project(s) from project-scoped checks.",
+    )
+    parser.add_argument(
+        "--only-privacy-and-versions",
+        action="store_true",
+        help="Run only privacy/secret/path scans and Windows version alignment checks.",
+    )
+    parser.add_argument(
+        "--pre-push",
+        action="store_true",
+        help="Run pre-push Clippy gate based on git ref updates read from stdin.",
+    )
+    parser.add_argument(
+        "hook_args",
+        nargs="*",
+        help=argparse.SUPPRESS,
+    )
     args = parser.parse_args(argv)
 
+    if args.pre_push:
+        return run_pre_push_checks(all_files=args.all_files, stdin_stream=sys.stdin)
+
+    selected_projects = resolve_selected_projects(args.project, args.skip_project)
     failed = False
 
     if args.all_files:
         tracked = get_all_tracked_files()
         path_findings = check_forbidden_paths(tracked)
         content_findings = scan_all_files(tracked)
+        staged_acmr: list[str] = []
         staged_for_triggers: list[str] = []
     else:
         staged_acmr = get_staged_files("ACMR")
@@ -538,20 +1120,62 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print("-> Windows version alignment OK")
 
-    run_whats_new = args.all_files or any(
-        f in WHATS_NEW_TRIGGER_FILES for f in staged_for_triggers
+    run_workflow_parity = args.all_files or any(
+        f.startswith(".github/workflows/") or f == "scripts/pre-commit-check.py"
+        for f in staged_for_triggers
     )
-    if run_whats_new:
-        if not run_whats_new_check():
+    if run_workflow_parity:
+        workflow_errors = check_workflow_path_parity(staged=not args.all_files)
+        if workflow_errors:
             failed = True
-            print("pre-commit: scripts/test-whats-new.py windows failed.", file=sys.stderr)
+            print("pre-commit: CI workflow path-filter parity check failed:", file=sys.stderr)
+            for err in workflow_errors:
+                print(f"  - {err}", file=sys.stderr)
+        else:
+            print("-> CI workflow path-filter parity OK")
 
-    ts_errors = run_scoped_typechecks(all_files=args.all_files, changed_files=staged_for_triggers)
-    if ts_errors:
-        failed = True
-        print("pre-commit: TypeScript typecheck failed:", file=sys.stderr)
-        for err in ts_errors:
-            print(f"  - {err}", file=sys.stderr)
+    if not args.only_privacy_and_versions:
+        run_whats_new = args.all_files or any(
+            f in WHATS_NEW_TRIGGER_FILES for f in staged_for_triggers
+        )
+        if run_whats_new:
+            if not run_whats_new_check():
+                failed = True
+                print("pre-commit: scripts/test-whats-new.py windows failed.", file=sys.stderr)
+
+        biome_errors = run_scoped_biome_checks(
+            all_files=args.all_files,
+            changed_acmr=staged_acmr,
+            changed_all=staged_for_triggers,
+            selected_projects=selected_projects,
+        )
+        if biome_errors:
+            failed = True
+            print("pre-commit: Biome lint/format check failed:", file=sys.stderr)
+            for err in biome_errors:
+                print(f"  - {err}", file=sys.stderr)
+
+        ts_errors = run_scoped_typechecks(
+            all_files=args.all_files,
+            changed_files=staged_for_triggers,
+            selected_projects=selected_projects,
+        )
+        if ts_errors:
+            failed = True
+            print("pre-commit: TypeScript typecheck failed:", file=sys.stderr)
+            for err in ts_errors:
+                print(f"  - {err}", file=sys.stderr)
+
+        rustfmt_errors = run_scoped_rustfmt_check(
+            all_files=args.all_files,
+            changed_files=staged_for_triggers,
+            selected_projects=selected_projects,
+        )
+        if rustfmt_errors:
+            failed = True
+            print("pre-commit: Rust formatting check failed:", file=sys.stderr)
+            for err in rustfmt_errors:
+                print(f"  - {err}", file=sys.stderr)
 
     if failed:
         print("\npre-commit: checks failed. Fix the issues above before committing.", file=sys.stderr)

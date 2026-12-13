@@ -113,6 +113,15 @@ impl KeyLogic {
         }
     }
 
+    /// Autorepeat while the shortcut stays down: keeps `last_down` fresh without
+    /// ever starting a dictation from `Idle`.
+    pub fn key_repeat(&mut self, t: f64) -> Action {
+        if self.held {
+            self.last_down = t;
+        }
+        Action::None
+    }
+
     pub fn key_up(&mut self, t: f64) -> Action {
         self.held = false;
         let Phase::Holding { since } = self.phase else {
@@ -138,6 +147,7 @@ impl KeyLogic {
         match self.phase {
             Phase::Holding { .. } | Phase::TapWait { .. } => {
                 self.phase = Phase::Idle;
+                self.held = false;
                 Action::Cancel
             }
             Phase::Idle | Phase::Locked => Action::None,
@@ -149,6 +159,7 @@ impl KeyLogic {
             return Action::None;
         }
         self.phase = Phase::Idle;
+        self.held = false;
         Action::Cancel
     }
 
@@ -171,6 +182,7 @@ impl KeyLogic {
     /// The listen ended on its own (no microphone, nothing heard…).
     pub fn reset(&mut self) {
         self.phase = Phase::Idle;
+        self.held = false;
     }
 }
 
@@ -312,6 +324,17 @@ impl Combo {
         !self.held.is_empty() && self.held.iter().all(|&h| h)
     }
 
+    /// Reconciles cached key state against actual OS key state before applying
+    /// a press event, clearing any member whose release was lost.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn reconcile(&mut self, mut is_down: impl FnMut(usize) -> bool) {
+        for (i, held) in self.held.iter_mut().enumerate() {
+            if *held && !is_down(i) {
+                *held = false;
+            }
+        }
+    }
+
     /// Member `i` went down (`down`) or up.
     pub fn key(&mut self, i: usize, down: bool) -> ComboEdge {
         if i >= self.held.len() {
@@ -435,6 +458,37 @@ impl CancelEpoch {
     }
 }
 
+/// Whether a Ctrl, Alt (AltGr included) or Win modifier outside `watched_vks`
+/// is currently held. On PT-BR ABNT2 keyboards, Right Alt (AltGr, `0xA5`)
+/// emits a paired Left Ctrl (`0xA2`), so `0xA2` is not treated as a foreign
+/// modifier when `0xA5` is part of the watched shortcut.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn is_foreign_modifier_held(watched_vks: &[u32], is_down: impl Fn(u32) -> bool) -> bool {
+    const VK_LCONTROL: u32 = 0xA2;
+    const VK_RCONTROL: u32 = 0xA3;
+    const VK_LMENU: u32 = 0xA4;
+    const VK_RMENU: u32 = 0xA5;
+    const VK_LWIN: u32 = 0x5B;
+    const VK_RWIN: u32 = 0x5C;
+
+    let watches_altgr = watched_vks.contains(&VK_RMENU);
+    [
+        VK_LCONTROL,
+        VK_RCONTROL,
+        VK_LMENU,
+        VK_RMENU,
+        VK_LWIN,
+        VK_RWIN,
+    ]
+    .iter()
+    .any(|&vk| {
+        if watched_vks.contains(&vk) || (watches_altgr && vk == VK_LCONTROL) {
+            return false;
+        }
+        is_down(vk)
+    })
+}
+
 /// Keys that, pressed and let go alone, open a menu: the left Alt (the app's
 /// menu bar) and the Windows keys (Start). The right Alt is AltGr and does not.
 pub fn is_menu_key(vk: u32) -> bool {
@@ -450,16 +504,13 @@ pub enum MaskStep {
     /// After the key went down and reached the app (never before it: a mask
     /// ahead of the Alt would not sit between its down and its up).
     AfterDown,
-    /// Before the key's release reaches the app: the real release is held back
-    /// and sent again right after the mask.
-    BeforeUp,
 }
 
 /// `masks`: the shortcut holds Alt or Win. `vk`: the key of this event.
-pub fn mask_step(edge: ComboEdge, masks: bool, vk: u32) -> MaskStep {
+/// Real hardware key-ups are never swallowed or delayed.
+pub fn mask_step(edge: ComboEdge, masks: bool, _vk: u32) -> MaskStep {
     match edge {
         ComboEdge::Down if masks => MaskStep::AfterDown,
-        ComboEdge::Up if masks && is_menu_key(vk) => MaskStep::BeforeUp,
         _ => MaskStep::None,
     }
 }
@@ -564,17 +615,22 @@ mod tests {
     }
 
     #[test]
-    fn a_left_alt_is_masked_after_its_down_and_before_its_up() {
+    fn a_left_alt_is_masked_after_its_down_and_never_swallowed_on_up() {
         let left_alt = 0xA4;
         let right_alt = 0xA5;
         assert_eq!(
             mask_step(ComboEdge::Down, true, left_alt),
             MaskStep::AfterDown
         );
-        assert_eq!(mask_step(ComboEdge::Up, true, left_alt), MaskStep::BeforeUp);
+        // Hardware key-up always passes through without BeforeUp swallowing.
+        assert_eq!(mask_step(ComboEdge::Up, true, left_alt), MaskStep::None);
         assert_eq!(mask_step(ComboEdge::Repeat, true, left_alt), MaskStep::None);
-        // Win keys too.
-        assert_eq!(mask_step(ComboEdge::Up, true, 0x5B), MaskStep::BeforeUp);
+        // Win keys too: masked on down, never swallowed on up.
+        assert_eq!(mask_step(ComboEdge::Down, true, 0x5B), MaskStep::AfterDown);
+        assert_eq!(mask_step(ComboEdge::Up, true, 0x5B), MaskStep::None);
+        assert!(is_menu_key(left_alt));
+        assert!(is_menu_key(0x5B));
+        assert!(is_menu_key(0x5C));
         // The right Alt (AltGr) and ordinary keys alone are not masked.
         assert!(!is_menu_key(right_alt));
         let masks = false;
@@ -582,9 +638,76 @@ mod tests {
         assert_eq!(mask_step(ComboEdge::Up, masks, right_alt), MaskStep::None);
         assert_eq!(mask_step(ComboEdge::Down, masks, 0x70), MaskStep::None);
         assert_eq!(mask_step(ComboEdge::Up, masks, 0x70), MaskStep::None);
-        // Alt + F: the letter's release is not held back.
         assert_eq!(mask_step(ComboEdge::Up, true, 0x46), MaskStep::None);
         assert_eq!(mask_step(ComboEdge::Part, true, left_alt), MaskStep::None);
+    }
+
+    #[test]
+    fn altgr_paired_left_ctrl_is_not_treated_as_foreign_modifier() {
+        let vk_lcontrol = 0xA2;
+        let vk_lmenu = 0xA4;
+        let vk_rmenu = 0xA5;
+        let vk_lwin = 0x5B;
+
+        // Watching Right Alt (AltGr): both VK_RMENU and paired VK_LCONTROL are held.
+        assert!(!is_foreign_modifier_held(&[vk_rmenu], |vk| {
+            vk == vk_rmenu || vk == vk_lcontrol
+        }));
+        // Custom cancel key (e.g. F8) fires while AltGr + paired VK_LCONTROL are down.
+        let foreign =
+            is_foreign_modifier_held(&[vk_rmenu], |vk| vk == vk_rmenu || vk == vk_lcontrol);
+        assert!(cancel_should_fire("F8", foreign));
+
+        // Another real foreign modifier (e.g. Left Win) still blocks custom cancel.
+        assert!(is_foreign_modifier_held(&[vk_rmenu], |vk| {
+            vk == vk_rmenu || vk == vk_lcontrol || vk == vk_lwin
+        }));
+
+        // Watching Left Alt: VK_LCONTROL is NOT paired and IS treated as foreign.
+        assert!(is_foreign_modifier_held(&[vk_lmenu], |vk| {
+            vk == vk_lmenu || vk == vk_lcontrol
+        }));
+    }
+
+    #[test]
+    fn cancel_or_reset_clears_held_so_next_press_starts_immediately() {
+        // Cancel via other_key without a key_up, then press again within STUCK_GAP (1.5s).
+        let mut k = KeyLogic::default();
+        assert_eq!(k.key_down(0.0), Action::Start);
+        assert_eq!(k.other_key(), Action::Cancel);
+        assert_eq!(k.key_down(0.5), Action::Start);
+
+        // Cancel via escape without a key_up, then press again within STUCK_GAP.
+        assert_eq!(k.escape(), Action::Cancel);
+        assert_eq!(k.key_down(1.0), Action::Start);
+
+        // Reset without a key_up, then press again within STUCK_GAP.
+        k.reset();
+        assert_eq!(k.key_down(1.4), Action::Start);
+    }
+
+    #[test]
+    fn combo_reconcile_recovers_from_lost_key_release() {
+        // Single-key shortcut: lost release is reconciled to a fresh Down, not Repeat.
+        let mut single = Combo::new(1);
+        assert_eq!(single.key(0, true), ComboEdge::Down);
+        // Real autorepeat while key is still physically down stays Repeat.
+        single.reconcile(|_| true);
+        assert_eq!(single.key(0, true), ComboEdge::Repeat);
+        // Lost release: OS reports key is physically up before new press.
+        single.reconcile(|_| false);
+        assert_eq!(single.key(0, true), ComboEdge::Down);
+
+        // Multi-key shortcut (e.g. Ctrl+Alt): lost release of Ctrl prevents Alt alone from triggering Down.
+        let mut pair = Combo::new(2);
+        assert_eq!(pair.key(0, true), ComboEdge::Part); // Ctrl down
+                                                        // Ctrl up was lost; OS reports Ctrl is up when Alt goes down.
+        pair.reconcile(|i| match i {
+            0 => false,
+            _ => false,
+        });
+        assert_eq!(pair.key(1, true), ComboEdge::Part);
+        assert!(!pair.all_held());
     }
 
     #[test]
