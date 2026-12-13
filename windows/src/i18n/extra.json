@@ -10809,6 +10809,9 @@
     "Replacement for {0}": { "pt-BR": "Substituição para {0}" },
     "Dictionary word": { "pt-BR": "Termo do dicionário" },
     "Task completed": { "pt-BR": "Concluída" },
+    "More actions": {
+      "zh-Hans": "更多操作", "hi": "अधिक क्रियाएँ", "es": "Más acciones", "ar": "مزيد من الإجراءات", "fr": "Plus d’actions", "bn": "আরও কাজ", "pt-BR": "Mais ações", "ru": "Другие действия", "id": "Tindakan lainnya", "de": "Weitere Aktionen", "tr": "Diğer işlemler", "ko": "더 많은 작업", "ja": "その他の操作"
+    },
     "Cloud White": {
       "zh-Hans": "云白色", "hi": "बादल सफ़ेद", "es": "Blanco nube", "ar": "أبيض سحابي", "fr": "Blanc nuage", "bn": "মেঘ সাদা", "pt-BR": "Branco nuvem", "ru": "Облачно-белый", "id": "Putih awan", "de": "Wolkenweiß", "tr": "Bulut beyazı", "ko": "구름 흰색", "ja": "クラウドホワイト"
     },

@@ -4,6 +4,8 @@
 
 import { call } from "./bridge";
 
+export type ClipboardKindFilter = "all" | "text" | "image";
+
 export interface ClipboardItem {
   id: number;
   kind: "text" | "image";
@@ -17,6 +19,10 @@ export interface ClipboardItem {
   height: number;
   pinned: boolean;
   atMs: number;
+  /** Trecho ao redor da busca (retornado por `clipboard_search`). */
+  snippet?: string;
+  /** Total de linhas não vazias do texto inteiro (retornado por `clipboard_search`). */
+  lines?: number;
 }
 
 export interface ClipboardList {
@@ -24,14 +30,57 @@ export interface ClipboardList {
   items: ClipboardItem[];
 }
 
+export interface ClipboardSearchResult {
+  enabled: boolean;
+  items: ClipboardItem[];
+  totalMatches: number;
+  totalItems: number;
+  pinnedCount: number;
+}
+
+export interface ClipboardItemDetail {
+  id: number;
+  kind: "text" | "image";
+  text: string;
+  chars: number;
+  lines: number;
+  thumb: string;
+  width: number;
+  height: number;
+  pinned: boolean;
+  atMs: number;
+}
+
+export interface ClipboardPasteOutcome {
+  copied: boolean;
+  pasted: boolean;
+  reason: string;
+}
+
 export const ClipboardBridge = {
   list: () => call<ClipboardList>("clipboard_list"),
+  search: (opts?: {
+    query?: string;
+    kind?: ClipboardKindFilter;
+    pinnedOnly?: boolean;
+  }) =>
+    call<ClipboardSearchResult>("clipboard_search", {
+      query: opts?.query ?? "",
+      kind: opts?.kind ?? "all",
+      pinnedOnly: opts?.pinnedOnly ?? false,
+    }),
+  getItem: (id: number) =>
+    call<ClipboardItemDetail | null>("clipboard_get_item", { id }),
   /** Devolve o item à área de transferência (e ele volta ao topo). */
   copy: (id: number) => call<boolean>("clipboard_copy", { id }),
+  /** Copia o item com `mark_own`, solta o foco da ilha e cola só na janela anterior validada. */
+  paste: (id: number, shift = false) =>
+    call<ClipboardPasteOutcome>("clipboard_paste", { id, shift }),
   pin: (id: number, pinned: boolean) =>
     call<boolean>("clipboard_pin", { id, pinned }),
   remove: (id: number) => call<boolean>("clipboard_delete", { id }),
   clear: () => call<void>("clipboard_clear"),
+  clearUnpinned: () => call<number>("clipboard_clear_unpinned"),
   setEnabled: (enabled: boolean) =>
     call<boolean>("clipboard_set_enabled", { enabled }),
 };
@@ -61,7 +110,87 @@ export function detalhe(item: ClipboardItem, now = Date.now()): string {
   if (item.kind === "image")
     return `${quando} · imagem ${item.width}×${item.height}`;
   const n = item.chars;
-  const linhas = item.preview.split(/\r?\n/).filter((l) => l.trim()).length;
-  const extra = linhas > 1 ? ` · ${linhas}+ linhas` : "";
+  let extra = "";
+  if (typeof item.lines === "number") {
+    if (item.lines > 1) extra = ` · ${item.lines} linhas`;
+  } else {
+    const linhas = item.preview.split(/\r?\n/).filter((l) => l.trim()).length;
+    if (linhas > 1) extra = ` · ${linhas}+ linhas`;
+  }
   return `${quando} · ${n} ${n === 1 ? "caractere" : "caracteres"}${extra}`;
+}
+
+export type ClipboardKeyCommand =
+  | { kind: "move"; delta: 1 | -1 }
+  | { kind: "paste" }
+  | { kind: "copy" }
+  | { kind: "pin" }
+  | { kind: "remove" }
+  | { kind: "preview" }
+  | { kind: "escape" };
+
+export const CLIPBOARD_FOOTER_HINTS: readonly {
+  keys: string;
+  label: string;
+}[] = [
+  { keys: "↑↓", label: "Navegar" },
+  { keys: "Enter", label: "Colar" },
+  { keys: "Shift+Enter", label: "Copiar" },
+  { keys: "Ctrl+P", label: "Fixar" },
+];
+
+export const CLIPBOARD_CLOSE_HINT = { keys: "Esc", label: "Fechar" } as const;
+
+export function clipboardKeyCommand(
+  e: {
+    key: string;
+    code?: string;
+    ctrlKey: boolean;
+    altKey: boolean;
+    shiftKey: boolean;
+    metaKey: boolean;
+    isComposing?: boolean;
+  },
+  ctx: {
+    inSearch: boolean;
+    searchHasText: boolean;
+    isNonRowButton: boolean;
+  },
+): ClipboardKeyCommand | null {
+  if (e.isComposing) return null;
+  if (e.key === "ArrowDown" && !e.altKey && !e.metaKey) {
+    return { kind: "move", delta: 1 };
+  }
+  if (e.key === "ArrowUp" && !e.altKey && !e.metaKey) {
+    return { kind: "move", delta: -1 };
+  }
+  if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (ctx.isNonRowButton) return null;
+    return e.shiftKey ? { kind: "copy" } : { kind: "paste" };
+  }
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    !e.altKey &&
+    !e.shiftKey &&
+    e.key.toLowerCase() === "p"
+  ) {
+    return { kind: "pin" };
+  }
+  if (e.key === "Delete" && !e.altKey && !e.metaKey) {
+    if (ctx.inSearch && ctx.searchHasText && !e.ctrlKey) return null;
+    return { kind: "remove" };
+  }
+  if (
+    (e.key === " " || e.code === "Space") &&
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !ctx.inSearch
+  ) {
+    return { kind: "preview" };
+  }
+  if (e.key === "Escape") {
+    return { kind: "escape" };
+  }
+  return null;
 }
