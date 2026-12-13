@@ -51,7 +51,9 @@ function wrap(ws: WebSocket): Conn {
         setTimeout(r, 25);
       });
     }
-    return queue.shift()!;
+    const msg = queue.shift();
+    if (!msg) throw new Error("unexpected empty queue");
+    return msg;
   };
   return {
     next,
@@ -102,7 +104,8 @@ const harness = async (): Promise<Harness> => ({
   async connect(room, role, o = {}) {
     const res = await upgrade(room, role, o);
     if (res.status !== 101) return { refused: res.status };
-    const ws = res.webSocket!;
+    const ws = res.webSocket;
+    if (!ws) throw new Error("expected webSocket on 101 response");
     ws.accept();
     return wrap(ws);
   },
@@ -119,11 +122,14 @@ describe("Worker only", () => {
   it("never contacts a room for a request it refuses (a stand-in room namespace records every call)", async () => {
     const calls: string[] = [];
     const fake = {
-      idFromName: (n: string) => (calls.push(`id:${n}`), n),
-      get: (id: string) => (
-        calls.push(`get:${id}`),
-        { fetch: async () => new Response(null, { status: 200 }) }
-      ),
+      idFromName: (n: string) => {
+        calls.push(`id:${n}`);
+        return n;
+      },
+      get: (id: string) => {
+        calls.push(`get:${id}`);
+        return { fetch: async () => new Response(null, { status: 200 }) };
+      },
     };
     const base = { ROOM: fake, ACCESS_KEY: ACCESS } as never;
     const room = randomRoom();
@@ -175,9 +181,10 @@ describe("Worker only", () => {
   it("asks the rate limiter first: a limited address gets 429 before the key is even compared", async () => {
     const keys: string[] = [];
     const limited = {
-      limit: async ({ key }: { key: string }) => (
-        keys.push(key), { success: false }
-      ),
+      limit: async ({ key }: { key: string }) => {
+        keys.push(key);
+        return { success: false };
+      },
     };
     const base = {
       ROOM: {},
