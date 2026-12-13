@@ -53,12 +53,53 @@ const AGENTE: &str = "lumen-ponte-orbit/1";
 const PREFIXO_API: &str = "/api/device/";
 const MAX_PAGINAS_TAREFAS: usize = 20;
 const MAX_CORPO_RESPOSTA: usize = 60 * 1024;
+const MAX_CORPO_ORBIT: usize = 512 * 1024;
+const MAX_CORPO_FILA: usize = 256 * 1024;
 const MAX_FEITAS: usize = 128;
 
 /// Últimas ações já repetidas no Orbit, com a resposta (status e corpo). Se o relay não recebeu a
 /// resposta e a ação continua na fila, ela é só devolvida de novo, sem rodar outra vez.
 #[derive(Default)]
 struct Feitas(VecDeque<(String, u16, String)>);
+
+/// Estado observado no ciclo para registrar no log apenas transições reais, sem perder
+/// `erro_dados` nos ticks de 2 s em que `enviar_dados` não roda.
+#[derive(Default)]
+struct EstadoPonte {
+    erro_dados: Option<&'static str>,
+    ultimo_estado: String,
+}
+
+impl EstadoPonte {
+    fn resetar_dados(&mut self) {
+        self.erro_dados = None;
+    }
+
+    fn registrar(
+        &mut self,
+        erro_fila: Option<&'static str>,
+        novo_erro_dados: Option<Option<&'static str>>,
+    ) -> Option<String> {
+        if let Some(erro) = novo_erro_dados {
+            self.erro_dados = erro;
+        }
+        let fila = erro_fila.unwrap_or("ok");
+        let dados = self.erro_dados.unwrap_or("ok");
+        let estado = format!("{fila} {dados}");
+        if estado != self.ultimo_estado {
+            self.ultimo_estado = estado;
+            Some(format!("ponte orbit: fila={fila} dados={dados}"))
+        } else {
+            None
+        }
+    }
+}
+
+struct ResultadoAcao {
+    status: u16,
+    corpo: String,
+    cacheavel: bool,
+}
 
 /// Recurso do relay e a rota de leitura do Orbit que o alimenta (as mesmas que a placa usa).
 const RECURSOS: &[(&str, &str)] = &[
@@ -112,7 +153,7 @@ async fn ciclo() {
     let mut cfg: Option<Config> = None;
     let mut enviados: HashMap<&'static str, String> = HashMap::new();
     let mut proximos_dados = Instant::now();
-    let mut ultimo_estado = String::new();
+    let mut estado = EstadoPonte::default();
     let mut feitas = Feitas::default();
     let mut ler_agora = true;
     let mut falhas: u32 = 0;
@@ -131,6 +172,7 @@ async fn ciclo() {
                 .flatten();
             if nova != cfg {
                 enviados.clear();
+                estado.resetar_dados();
                 proximos_dados = Instant::now();
                 falhas = 0;
                 crate::log::line(if nova.is_some() {
@@ -150,29 +192,21 @@ async fn ciclo() {
         };
 
         let (aplicadas, erro_fila) = drenar_fila(&http, c, &mut feitas).await;
-        let mut erro_dados = None;
-        if aplicadas > 0 || Instant::now() >= proximos_dados {
-            erro_dados = enviar_dados(&http, c, &mut enviados).await;
+        let novo_erro_dados = if aplicadas > 0 || Instant::now() >= proximos_dados {
+            let erro = enviar_dados(&http, c, &mut enviados).await;
             proximos_dados = Instant::now() + INTERVALO_DADOS;
-        }
-        let houve_erro = erro_fila.is_some() || erro_dados.is_some();
+            Some(erro)
+        } else {
+            None
+        };
+        let houve_erro = erro_fila.is_some() || novo_erro_dados.flatten().is_some();
         if houve_erro {
             falhas = falhas.saturating_add(1);
         } else {
             falhas = 0;
         }
-        let estado = format!(
-            "{} {}",
-            erro_fila.unwrap_or("ok"),
-            erro_dados.unwrap_or("ok")
-        );
-        if estado != ultimo_estado {
-            crate::log::line(format!(
-                "ponte orbit: fila={} dados={}",
-                erro_fila.unwrap_or("ok"),
-                erro_dados.unwrap_or("ok")
-            ));
-            ultimo_estado = estado;
+        if let Some(linha) = estado.registrar(erro_fila, novo_erro_dados) {
+            crate::log::line(linha);
         }
 
         let espera = proximo_intervalo(falhas);
@@ -243,7 +277,10 @@ async fn ler_orbit(http: &reqwest::Client, c: &Config, rota: &str) -> Result<Str
     if r.status() != reqwest::StatusCode::OK {
         return Err("orbit-status");
     }
-    r.text().await.map_err(|_| "orbit")
+    let bytes = crate::net::read_capped(r, MAX_CORPO_ORBIT)
+        .await
+        .map_err(|_| "orbit")?;
+    String::from_utf8(bytes).map_err(|_| "orbit")
 }
 
 /// O Orbit pagina as tarefas de 20 em 20; o relay quer a lista inteira e pagina sozinho.
@@ -326,10 +363,16 @@ async fn drenar_fila(
         .send()
         .await
     {
-        Ok(r) if r.status().is_success() => match r.json().await {
-            Ok(v) => v,
-            Err(_) => return (0, Some("relay-json")),
-        },
+        Ok(r) if r.status().is_success() => {
+            let bytes = match crate::net::read_capped(r, MAX_CORPO_FILA).await {
+                Ok(b) => b,
+                Err(_) => return (0, Some("relay")),
+            };
+            match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(_) => return (0, Some("relay-json")),
+            }
+        }
         _ => return (0, Some("relay")),
     };
     let acoes = fila
@@ -358,16 +401,24 @@ async fn drenar_fila(
             if let Some((_, status, resposta)) = feitas.0.iter().find(|f| f.0 == chave) {
                 (*status, resposta.clone())
             } else {
-                let (status, resposta) = if !rota_permitida(rota) {
-                    (400, r#"{"error":"rota não permitida"}"#.to_string())
+                let resultado = if !rota_permitida(rota) {
+                    ResultadoAcao {
+                        status: 400,
+                        corpo: r#"{"error":"rota não permitida"}"#.to_string(),
+                        cacheavel: true,
+                    }
                 } else {
                     repetir_no_orbit(http, c, metodo, rota, corpo).await
                 };
-                if feitas.0.len() == MAX_FEITAS {
-                    feitas.0.pop_front();
+                if resultado.cacheavel {
+                    if feitas.0.len() == MAX_FEITAS {
+                        feitas.0.pop_front();
+                    }
+                    feitas
+                        .0
+                        .push_back((chave, resultado.status, resultado.corpo.clone()));
                 }
-                feitas.0.push_back((chave, status, resposta.clone()));
-                (status, resposta)
+                (resultado.status, resultado.corpo)
             };
         let ok = http
             .put(format!("{}/fila/{id}", c.relay))
@@ -389,13 +440,19 @@ async fn repetir_no_orbit(
     metodo: &str,
     rota: &str,
     corpo: String,
-) -> (u16, String) {
+) -> ResultadoAcao {
     let metodo = match metodo {
         "GET" => reqwest::Method::GET,
         "POST" => reqwest::Method::POST,
         "PUT" => reqwest::Method::PUT,
         "DELETE" => reqwest::Method::DELETE,
-        _ => return (405, r#"{"error":"Method Not Allowed"}"#.to_string()),
+        _ => {
+            return ResultadoAcao {
+                status: 405,
+                corpo: r#"{"error":"Method Not Allowed"}"#.to_string(),
+                cacheavel: true,
+            };
+        }
     };
     let mut req = http
         .request(metodo, format!("{}{rota}", c.orbit))
@@ -406,13 +463,32 @@ async fn repetir_no_orbit(
     match req.send().await {
         Ok(r) => {
             let status = r.status().as_u16();
-            let mut texto = r.text().await.unwrap_or_default();
-            if texto.len() > MAX_CORPO_RESPOSTA {
-                texto = r#"{"error":"resposta grande demais"}"#.to_string();
+            match crate::net::read_capped(r, MAX_CORPO_RESPOSTA).await {
+                Ok(bytes) => ResultadoAcao {
+                    status,
+                    corpo: String::from_utf8(bytes)
+                        .unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()),
+                    cacheavel: true,
+                },
+                Err(e) if e == crate::i18n::t("The server's answer is too large.") => {
+                    ResultadoAcao {
+                        status: 502,
+                        corpo: r#"{"error":"resposta grande demais"}"#.to_string(),
+                        cacheavel: true,
+                    }
+                }
+                Err(_) => ResultadoAcao {
+                    status: 502,
+                    corpo: r#"{"error":"falha ao ler resposta do Orbit"}"#.to_string(),
+                    cacheavel: true,
+                },
             }
-            (status, texto)
         }
-        Err(_) => (503, r#"{"error":"Orbit fora do ar"}"#.to_string()),
+        Err(_) => ResultadoAcao {
+            status: 503,
+            corpo: r#"{"error":"Orbit fora do ar"}"#.to_string(),
+            cacheavel: false,
+        },
     }
 }
 
@@ -555,5 +631,243 @@ mod tests {
         assert_eq!(proximo_intervalo(4), Duration::from_secs(60));
         assert_eq!(proximo_intervalo(5), Duration::from_secs(120));
         assert_eq!(proximo_intervalo(99), Duration::from_secs(120));
+    }
+
+    #[test]
+    fn ticks_sem_enviar_dados_preservam_erro_dados_sem_duplicar_log() {
+        let mut estado = EstadoPonte::default();
+        // Primeiro snapshot falha: registra uma transição.
+        assert_eq!(
+            estado.registrar(None, Some(Some("orbit"))),
+            Some("ponte orbit: fila=ok dados=orbit".to_string())
+        );
+        // Ticks intermediários de 2 s (sem enviar_dados) preservam erro_dados e não repetem log.
+        assert_eq!(estado.registrar(None, None), None);
+        assert_eq!(estado.registrar(None, None), None);
+        // Próximo snapshot continua falhando: ainda sem duplicar.
+        assert_eq!(estado.registrar(None, Some(Some("orbit"))), None);
+        // Recuperação do Orbit emite transição única de volta para ok.
+        assert_eq!(
+            estado.registrar(None, Some(None)),
+            Some("ponte orbit: fila=ok dados=ok".to_string())
+        );
+        assert_eq!(estado.registrar(None, None), None);
+        // Novo erro seguido de troca de configuração limpa erro_dados.
+        assert_eq!(
+            estado.registrar(None, Some(Some("orbit"))),
+            Some("ponte orbit: fila=ok dados=orbit".to_string())
+        );
+        estado.resetar_dados();
+        assert_eq!(
+            estado.registrar(None, None),
+            Some("ponte orbit: fila=ok dados=ok".to_string())
+        );
+    }
+
+    #[test]
+    fn falha_503_de_transporte_nao_entra_em_feitas_e_recupera_quando_orbit_volta() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, Mutex};
+
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        let tentativas_orbit = Arc::new(AtomicUsize::new(0));
+        let respostas_relay: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let tentativas_srv = tentativas_orbit.clone();
+        let respostas_srv = respostas_relay.clone();
+
+        std::thread::spawn(move || {
+            for conexao in ouvinte.incoming() {
+                let mut conexao = conexao.unwrap();
+                let mut buf = [0u8; 4096];
+                let mut total = conexao.read(&mut buf).unwrap_or(0);
+                let mut pedido = String::from_utf8_lossy(&buf[..total]).into_owned();
+                if pedido.starts_with("GET /fila ") {
+                    let corpo = r#"{"acoes":[{"id":"ab-2","metodo":"POST","rota":"/api/device/tasks/9/done"}]}"#;
+                    let _ = write!(
+                        conexao,
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                        corpo.len()
+                    );
+                } else if pedido.starts_with("POST /api/device/") {
+                    let vez = tentativas_srv.fetch_add(1, Ordering::SeqCst);
+                    if vez == 0 {
+                        // Fecha a conexão sem responder para simular Orbit fora do ar (erro de transporte).
+                        drop(conexao);
+                    } else {
+                        let corpo = r#"{"ok":true}"#;
+                        let _ = write!(
+                            conexao,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{corpo}",
+                            corpo.len()
+                        );
+                    }
+                } else if pedido.starts_with("PUT /fila/ab-2 ") {
+                    let content_len = pedido
+                        .lines()
+                        .find_map(|l| {
+                            let (k, v) = l.split_once(':')?;
+                            if k.eq_ignore_ascii_case("content-length") {
+                                v.trim().parse::<usize>().ok()
+                            } else {
+                                None
+                            }
+                        })
+                        .unwrap_or(0);
+                    while let Some(pos) = pedido.find("\r\n\r\n") {
+                        if pedido.len() - (pos + 4) >= content_len {
+                            break;
+                        }
+                        let n = conexao.read(&mut buf[total..]).unwrap_or(0);
+                        if n == 0 {
+                            break;
+                        }
+                        total += n;
+                        pedido = String::from_utf8_lossy(&buf[..total]).into_owned();
+                    }
+                    let corpo_req = pedido
+                        .split_once("\r\n\r\n")
+                        .map(|(_, b)| b.to_string())
+                        .unwrap_or_default();
+                    respostas_srv.lock().unwrap().push(corpo_req);
+                    // Relay devolve 500 para manter a ação na fila nas chamadas seguintes.
+                    let _ = write!(
+                        conexao,
+                        "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    );
+                }
+            }
+        });
+
+        let c = Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let mut feitas = Feitas::default();
+        tauri::async_runtime::block_on(async {
+            // 1a chamada: Orbit derruba a conexão -> 503, NÃO deve ir para `feitas`.
+            drenar_fila(&http, &c, &mut feitas).await;
+            assert!(feitas.0.is_empty());
+            // 2a chamada: Orbit voltou -> executa de fato e grava 200 em `feitas`.
+            drenar_fila(&http, &c, &mut feitas).await;
+            assert_eq!(feitas.0.len(), 1);
+            // 3a chamada: já está em `feitas` -> não executa novamente no Orbit.
+            drenar_fila(&http, &c, &mut feitas).await;
+        });
+
+        assert_eq!(tentativas_orbit.load(Ordering::SeqCst), 2);
+        let respostas = respostas_relay.lock().unwrap();
+        assert_eq!(respostas.len(), 3);
+        let r0: Value = serde_json::from_str(&respostas[0]).unwrap();
+        let r1: Value = serde_json::from_str(&respostas[1]).unwrap();
+        let r2: Value = serde_json::from_str(&respostas[2]).unwrap();
+        assert_eq!(r0["status"], 503);
+        assert_eq!(r1["status"], 200);
+        assert_eq!(r1["corpo"], r#"{"ok":true}"#);
+        assert_eq!(r2["status"], 200);
+    }
+
+    #[test]
+    fn resposta_maior_que_limite_retorna_502_sem_ler_alem_do_teto() {
+        use std::io::{Read, Write};
+
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        // Caso 1: Content-Length declarado acima de MAX_CORPO_RESPOSTA é recusado de imediato.
+        let ouvinte_len = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_len = format!("http://{}", ouvinte_len.local_addr().unwrap());
+        let tamanho_grande = MAX_CORPO_RESPOSTA + 1024;
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = ouvinte_len.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = conn.read(&mut buf);
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {tamanho_grande}\r\nConnection: close\r\n\r\n"
+                );
+                // Não envia o corpo inteiro: read_capped deve recusar pelo cabeçalho.
+            }
+        });
+        let c_len = Config {
+            relay: base_len.clone(),
+            relay_key: "r".into(),
+            orbit: base_len,
+            orbit_key: "o".into(),
+        };
+        let res_len = tauri::async_runtime::block_on(repetir_no_orbit(
+            &http,
+            &c_len,
+            "GET",
+            "/api/device/summary",
+            String::new(),
+        ));
+        assert_eq!(res_len.status, 502);
+        assert_eq!(res_len.corpo, r#"{"error":"resposta grande demais"}"#);
+        assert!(res_len.cacheavel);
+
+        // Caso 2: sem Content-Length, read_capped aborta assim que passa de MAX_CORPO_RESPOSTA.
+        let ouvinte_stream = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base_stream = format!("http://{}", ouvinte_stream.local_addr().unwrap());
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = ouvinte_stream.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = conn.read(&mut buf);
+                let _ = write!(conn, "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n");
+                let bloco = vec![b'a'; 8192];
+                for _ in 0..16 {
+                    if conn.write_all(&bloco).is_err() {
+                        break;
+                    }
+                }
+            }
+        });
+        let c_stream = Config {
+            relay: base_stream.clone(),
+            relay_key: "r".into(),
+            orbit: base_stream,
+            orbit_key: "o".into(),
+        };
+        let res_stream = tauri::async_runtime::block_on(repetir_no_orbit(
+            &http,
+            &c_stream,
+            "GET",
+            "/api/device/summary",
+            String::new(),
+        ));
+        assert_eq!(res_stream.status, 502);
+        assert_eq!(res_stream.corpo, r#"{"error":"resposta grande demais"}"#);
+        assert!(res_stream.cacheavel);
+    }
+
+    #[test]
+    fn ler_orbit_recusa_resposta_acima_do_limite() {
+        use std::io::{Read, Write};
+
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let ouvinte = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", ouvinte.local_addr().unwrap());
+        let tamanho_excedido = MAX_CORPO_ORBIT + 1;
+        std::thread::spawn(move || {
+            if let Ok((mut conn, _)) = ouvinte.accept() {
+                let mut buf = [0u8; 4096];
+                let _ = conn.read(&mut buf);
+                let _ = write!(
+                    conn,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {tamanho_excedido}\r\nConnection: close\r\n\r\n"
+                );
+            }
+        });
+        let c = Config {
+            relay: base.clone(),
+            relay_key: "r".into(),
+            orbit: base,
+            orbit_key: "o".into(),
+        };
+        let res = tauri::async_runtime::block_on(ler_orbit(&http, &c, "/api/device/summary"));
+        assert_eq!(res, Err("orbit"));
     }
 }
