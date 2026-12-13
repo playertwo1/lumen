@@ -10564,6 +10564,39 @@
     "Could not resume the session: {error}": {
       "zh-Hans": "无法恢复会话：{error}", "hi": "सत्र फिर से शुरू नहीं हो सका: {error}", "es": "No se pudo reanudar la sesión: {error}", "ar": "تعذر استئناف الجلسة: {error}", "fr": "Impossible de reprendre la session : {error}", "bn": "সেশন পুনরায় শুরু করা যায়নি: {error}", "pt-BR": "Não foi possível retomar a sessão: {error}", "ru": "Не удалось возобновить сессию: {error}", "id": "Tidak dapat melanjutkan sesi: {error}", "de": "Sitzung konnte nicht fortgesetzt werden: {error}", "tr": "Oturum sürdürülemedi: {error}", "ko": "세션을 재개할 수 없습니다: {error}", "ja": "セッションを再開できませんでした: {error}"
     },
+    "Dictation toolbar": {
+      "zh-Hans": "听写工具栏", "hi": "डिक्टेशन टूलबार", "es": "Barra de herramientas de dictado", "ar": "شريط أدوات الإملاء", "fr": "Barre d'outils de dictée", "bn": "ডিকটেশন টুলবার", "pt-BR": "Barra de ferramentas do ditado", "ru": "Панель диктовки", "id": "Bilah alat dikte", "de": "Diktier-Symbolleiste", "tr": "Dikte araç çubuğu", "ko": "받아쓰기 도구 모음", "ja": "音声入力ツールバー"
+    },
+    "Dictate": {
+      "zh-Hans": "听写", "hi": "डिक्टेट करें", "es": "Dictar", "ar": "إملاء", "fr": "Dicter", "bn": "ডিকটেট করুন", "pt-BR": "Ditar", "ru": "Диктовать", "id": "Dikte", "de": "Diktieren", "tr": "Dikte et", "ko": "받아쓰기", "ja": "音声入力"
+    },
+    "Move pill": {
+      "zh-Hans": "移动悬浮条", "hi": "पिल को स्थानांतरित करें", "es": "Mover la píldora", "ar": "نقل الشريط", "fr": "Déplacer la pilule", "bn": "পিল সরান", "pt-BR": "Mover a pílula", "ru": "Переместить панель", "id": "Pindahkan pil", "de": "Leiste verschieben", "tr": "Hapı taşı", "ko": "필 이동", "ja": "ピルを移動"
+    },
+    "Top": {
+      "zh-Hans": "顶部", "hi": "शीर्ष", "es": "Arriba", "ar": "الأعلى", "fr": "Haut", "bn": "উপরে", "pt-BR": "Em cima", "ru": "Сверху", "id": "Atas", "de": "Oben", "tr": "Üst", "ko": "위쪽", "ja": "上"
+    },
+    "Toolbar opened": {
+      "zh-Hans": "工具栏已打开", "hi": "टूलबार खुल गया", "es": "Barra de herramientas abierta", "ar": "تم فتح شريط الأدوات", "fr": "Barre d'outils ouverte", "bn": "টুলবার খোলা হয়েছে", "pt-BR": "Barra de ferramentas aberta", "ru": "Панель инструментов открыта", "id": "Bilah alat dibuka", "de": "Symbolleiste geöffnet", "tr": "Araç çubuğu açıldı", "ko": "도구 모음이 열렸습니다", "ja": "ツールバーを開きました"
+    },
+    "Commands opened": {
+      "zh-Hans": "命令栏已打开", "hi": "कमांड खुल गए", "es": "Comandos abiertos", "ar": "تم فتح الأوامر", "fr": "Commandes ouvertes", "bn": "কমান্ড খোলা হয়েছে", "pt-BR": "Comandos abertos", "ru": "Команды открыты", "id": "Perintah dibuka", "de": "Befehle geöffnet", "tr": "Komutlar açıldı", "ko": "명령이 열렸습니다", "ja": "コマンドを開きました"
+    },
+    "Move pill menu opened": {
+      "zh-Hans": "移动悬浮条菜单已打开", "hi": "पिल स्थानांतरित करें मेनू खुल गया", "es": "Menú para mover la píldora abierto", "ar": "تم فتح قائمة نقل الشريط", "fr": "Menu de déplacement de la pilule ouvert", "bn": "পিল সরানোর মেনু খোলা হয়েছে", "pt-BR": "Menu de mover a pílula aberto", "ru": "Меню перемещения панели открыто", "id": "Menu pindah pil dibuka", "de": "Menü zum Verschieben der Leiste geöffnet", "tr": "Hapı taşı menüsü açıldı", "ko": "필 이동 메뉴가 열렸습니다", "ja": "ピル移動メニューを開きました"
+    },
+    "Pill moved to {0}": {
+      "zh-Hans": "悬浮条已移至{0}", "hi": "पिल को {0} पर ले जाया गया", "es": "Píldora movida a {0}", "ar": "تم نقل الشريط إلى {0}", "fr": "Pilule déplacée vers {0}", "bn": "পিল {0}-এ সরানো হয়েছে", "pt-BR": "Pílula movida para {0}", "ru": "Панель перемещена: {0}", "id": "Pil dipindahkan ke {0}", "de": "Leiste verschoben nach {0}", "tr": "Hap {0} konumuna taşındı", "ko": "필이 {0}(으)로 이동되었습니다", "ja": "ピルを{0}に移動しました"
+    },
+    "Focus dictation pill": {
+      "zh-Hans": "聚焦听写悬浮条", "hi": "डिक्टेशन पिल पर फ़ोकस करें", "es": "Enfocar la píldora de dictado", "ar": "التركيز على شريط الإملاء", "fr": "Donner le focus à la pilule de dictée", "bn": "ডিকটেশন পিলে ফোকাস করুন", "pt-BR": "Focar a pílula de ditado", "ru": "Фокус на панели диктовки", "id": "Fokuskan pil dikte", "de": "Diktierleiste fokussieren", "tr": "Dikte hapına odaklan", "ko": "받아쓰기 필에 포커스", "ja": "音声入力ピルにフォーカス"
+    },
+    "Hands-free dictation": {
+      "zh-Hans": "免提听写", "hi": "हैंड्स-फ़्री डिक्टेशन", "es": "Dictado manos libres", "ar": "الإملاء بدون استخدام اليدين", "fr": "Dictée mains libres", "bn": "হ্যান্ডস-ফ্রি ডিকটেশন", "pt-BR": "Ditado mãos livres", "ru": "Диктовка без рук", "id": "Dikte bebas genggam", "de": "Freihändiges Diktieren", "tr": "Eller serbest dikte", "ko": "핸즈프리 받아쓰기", "ja": "ハンズフリー音声入力"
+    },
+    "Call recording": {
+      "zh-Hans": "通话录音", "hi": "कॉल रिकॉर्डिंग", "es": "Grabación de llamada", "ar": "تسجيل المكالمة", "fr": "Enregistrement d'appel", "bn": "কল রেকর্ডিং", "pt-BR": "Gravação de chamada", "ru": "Запись звонка", "id": "Perekaman panggilan", "de": "Anrufaufnahme", "tr": "Arama kaydı", "ko": "통화 녹음", "ja": "通話録音"
+    },
     "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.": {
       "pt-BR": "O Windows bloqueou a colagem automática nesta janela elevada: o texto foi copiado, pressione Ctrl+V."
     },
