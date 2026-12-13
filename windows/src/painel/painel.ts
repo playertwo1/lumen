@@ -162,13 +162,14 @@ import {
   entradaDaProposta,
   pendencias,
   precisaDeVoce,
-  propostaAmbigua,
+  propostaPronta,
   remetentesMais,
   SNOOZE_MINUTES,
   tarefasDeHoje,
   textoDaConversa,
   textoDoEmail,
   type AgendaState,
+  type ProposalOverrides,
   type Remetente,
 } from "../core/aba-dia";
 import {
@@ -665,14 +666,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const active = document.activeElement as HTMLElement | null;
     return (
       !!active &&
-      (active.tagName === "TEXTAREA" ||
-        (active.tagName === "INPUT" &&
-          (active.classList.contains("pn-search") ||
-            active.classList.contains("pn-dia-input") ||
-            active.classList.contains("task-edit-input") ||
-            active.classList.contains("task-native-picker"))) ||
-        (active.tagName === "SELECT" &&
-          active.classList.contains("task-select"))) &&
+      (active.tagName === "INPUT" ||
+        active.tagName === "TEXTAREA" ||
+        active.tagName === "SELECT") &&
       body.contains(active)
     );
   }
@@ -3035,7 +3031,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.diaText = text;
       },
       propose: () => void proposeTask(st.diaText, "dia"),
-      create: () => void createTask(),
+      create: (overrides) => void createTask(overrides),
       onEdit: () => {
         st.diaEditing = true;
         draw();
@@ -3948,17 +3944,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
   }
 
-  /** "Criar" do cartão: a segunda confirmação. Proposta ambígua nunca grava (o cartão não tem o botão). */
-  async function createTask() {
+  /** "Criar" / "Confirmar" do cartão: a segunda confirmação. Proposta ambígua só grava após escolha explícita. */
+  async function createTask(overrides?: ProposalOverrides) {
     const proposal = st.diaProposal;
-    if (!proposal || st.diaBusy || propostaAmbigua(proposal)) return;
+    if (!proposal || st.diaBusy || !propostaPronta(proposal, overrides)) return;
     st.diaBusy = true;
     st.diaError = "";
     draw();
     let error = "";
     try {
       await TasksBridge.confirmProposal(
-        entradaDaProposta(proposal, st.tasksShortcuts),
+        entradaDaProposta(proposal, st.tasksShortcuts, overrides),
       );
     } catch (err) {
       error = failureText(err);
@@ -4028,7 +4024,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.diaEditing = true;
             draw();
           },
-          create: () => void createTask(),
+          create: (overrides) => void createTask(overrides),
           onConfirmed: () => void proposalConfirmed(),
           discard: discardProposal,
         }),
@@ -4135,6 +4131,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       e.stopImmediatePropagation();
       e.preventDefault();
       if (chatOpen) return closeChat();
+      if (st.diaProposal) {
+        discardProposal();
+        const input = body.querySelector(
+          ".pn-dia-input",
+        ) as HTMLInputElement | null;
+        input?.focus();
+        return;
+      }
       if (area === "agentes" && st.launchOpen) {
         if (bigLaunch?.closeMenu()) return;
         st.launchOpen = false;
@@ -4156,7 +4160,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   IlhaInfo.onChange(() => {
     if (!shown) return;
     drawToday();
-    if (area === "dia") draw();
+    if (area === "dia" && !typing()) draw();
   });
 
   return {

@@ -2073,11 +2073,12 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin: 2px 2px 0;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.05);
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #18191c;
+  border: 1px solid rgba(243, 238, 230, 0.1);
 }
 
 /* Editor embutido de proposta (ambígua ou em edição): escopado em .pn para nunca afetar a Ilha. */

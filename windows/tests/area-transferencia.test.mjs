@@ -1,10 +1,107 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { detalhe, idade, umaLinha } from "../src/core/area-transferencia.ts";
-import { VIEW_LAYOUTS } from "../src/core/layout.ts";
-import { SHORTCUTS, effective } from "../src/core/shortcuts.ts";
+import { installFakeDom } from "./fakedom.mjs";
+import { calls, internals, resetCalls } from "./tauri.mjs";
+
+installFakeDom();
+window.__TAURI_INTERNALS__ = internals;
+
+const { detalhe, idade, umaLinha } = await import(
+  "../src/core/area-transferencia.ts"
+);
+const { VIEW_LAYOUTS } = await import("../src/core/layout.ts");
+const { SHORTCUTS, effective, islandKeyAction } = await import(
+  "../src/core/shortcuts.ts"
+);
+const { runGlobalShortcut } = await import("../src/island/shortcuts.ts");
+const { State } = await import("../src/core/state.ts");
+const { buildClipboardView, buildOcrView } = await import(
+  "../src/views/area-transferencia.ts"
+);
 
 const NOW = 1_000_000_000_000;
+
+function flush() {
+  return new Promise((r) => setTimeout(r, 0));
+}
+
+function makeActions() {
+  const events = [];
+  return {
+    events,
+    actions: {
+      setView: (v) => events.push(["setView", v]),
+      cancelDrop: () => {},
+      draftDroppedFile: async () => {},
+      collapse: () => events.push(["collapse"]),
+      foldApproval: () => {},
+      setFocus: () => {},
+      openTerminal: () => {},
+      openTarget: () => {},
+      openUrl: () => {},
+      decide: () => {},
+      answer: () => {},
+      answerInTerminal: () => {},
+      toggleSound: () => {},
+      setVolume: () => {},
+      setAutoClose: () => {},
+      openSettingsWindow: () => {},
+      blip: () => events.push(["blip"]),
+      chooseOutfit: () => {},
+      previewOutfit: () => {},
+      keyboard: () => {},
+      holdOpen: () => {},
+      launched: () => {},
+      closePainel: () => {},
+      showCardFor: () => {},
+      openChat: () => {},
+      openPainelAt: () => {},
+    },
+  };
+}
+
+function withInvoke(handler, fn) {
+  const prev = internals.invoke;
+  resetCalls();
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return prev(cmd, args);
+    calls.push([cmd, args]);
+    return handler(cmd, args);
+  };
+  return Promise.resolve()
+    .then(fn)
+    .finally(() => {
+      internals.invoke = prev;
+    });
+}
+
+function keyEvent(props) {
+  let prevented = false;
+  let stopped = false;
+  return {
+    key: "",
+    code: "",
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    isComposing: false,
+    target: null,
+    preventDefault() {
+      prevented = true;
+    },
+    stopPropagation() {
+      stopped = true;
+    },
+    get prevented() {
+      return prevented;
+    },
+    get stopped() {
+      return stopped;
+    },
+    ...props,
+  };
+}
 
 test("a idade de um item em português curto", () => {
   assert.equal(idade(NOW - 5_000, NOW), "agora");
@@ -40,6 +137,10 @@ test("a linha de baixo diz o que o item é", () => {
     detalhe({ ...texto, preview: "a", chars: 1 }, NOW),
     "há 2 min · 1 caractere",
   );
+  assert.equal(
+    detalhe({ ...texto, lines: 18 }, NOW),
+    "há 2 min · 3 caracteres · 18 linhas",
+  );
   const imagem = {
     ...texto,
     kind: "image",
@@ -61,4 +162,274 @@ test("as duas telas novas têm geometria e os dois atalhos vêm ligados", () => 
     assert.ok(def, id);
     assert.equal(effective(def, {}).enabled, true, id);
   }
+});
+
+test("Ctrl+Alt+H chama takeKeyboard e Ctrl+P na view clipboard fica para o item", () => {
+  const seen = [];
+  const host = {
+    alert: (v) => seen.push(["alert", v]),
+    setView: () => {},
+    collapse: () => {},
+    emote: () => {},
+    setPinned: () => {},
+    takeKeyboard: () => seen.push(["takeKeyboard"]),
+    wardrobeAnywhere: () => {},
+    canLeaveIsland: () => true,
+    flyOutOrHome: () => {},
+    viewCommand: () => {},
+  };
+  runGlobalShortcut(host, "clipboardHistory", () => seen.push(["resume"]));
+  assert.deepEqual(seen, [
+    ["resume"],
+    ["alert", "clipboard"],
+    ["takeKeyboard"],
+  ]);
+
+  const ctrlP = {
+    key: "p",
+    code: "KeyP",
+    ctrlKey: true,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+  };
+  assert.equal(
+    islandKeyAction(ctrlP, { view: "clipboard", inTextField: true }),
+    null,
+  );
+  assert.deepEqual(
+    islandKeyAction(ctrlP, { view: "overview", inTextField: false }),
+    { kind: "pin" },
+  );
+});
+
+test("falha ao buscar histórico mostra erro pt-BR e botão Tentar novamente", async () => {
+  let fail = true;
+  await withInvoke(
+    (cmd) => {
+      if (cmd === "clipboard_search") {
+        if (fail) return null;
+        return {
+          enabled: true,
+          totalMatches: 1,
+          totalItems: 1,
+          pinnedCount: 0,
+          items: [
+            {
+              id: 10,
+              kind: "text",
+              preview: "recuperado",
+              snippet: "recuperado",
+              chars: 10,
+              lines: 1,
+              thumb: "",
+              width: 0,
+              height: 0,
+              pinned: false,
+              atMs: NOW,
+            },
+          ],
+        };
+      }
+      return null;
+    },
+    async () => {
+      const { actions } = makeActions();
+      const view = buildClipboardView(actions);
+      view.sync();
+      await flush();
+
+      const err = view.el.find(".cb-error")[0];
+      assert.ok(err, "deve renderizar banner de erro");
+      assert.match(err.textContent, /Não consegui carregar o histórico/);
+
+      const retry = view.el.find(".cb-retry")[0];
+      assert.equal(retry.textContent, "Tentar novamente");
+
+      fail = false;
+      retry.fire("click");
+      await flush();
+
+      assert.equal(view.el.find(".cb-error").length, 0);
+      assert.equal(view.el.find(".cb-row").length, 1);
+    },
+  );
+});
+
+test("navegação por teclado, colar seguro com fallback, prévia completa e limpeza segura", async () => {
+  const fullText = `${"a".repeat(360)}deploy_prod_token`;
+  let pasteOutcome = { copied: true, pasted: false, reason: "window_changed" };
+
+  await withInvoke(
+    (cmd, args) => {
+      if (cmd === "clipboard_search") {
+        return {
+          enabled: true,
+          totalMatches: 2,
+          totalItems: 2,
+          pinnedCount: 1,
+          items: [
+            {
+              id: 1,
+              kind: "text",
+              preview: "fixo",
+              snippet: "…deploy_prod_token",
+              chars: fullText.length,
+              lines: 4,
+              thumb: "",
+              width: 0,
+              height: 0,
+              pinned: true,
+              atMs: NOW - 60_000,
+            },
+            {
+              id: 2,
+              kind: "text",
+              preview: "solto",
+              snippet: "solto",
+              chars: 5,
+              lines: 1,
+              thumb: "",
+              width: 0,
+              height: 0,
+              pinned: false,
+              atMs: NOW - 120_000,
+            },
+          ],
+        };
+      }
+      if (cmd === "clipboard_get_item") {
+        return {
+          id: args.id,
+          kind: "text",
+          text: fullText,
+          chars: fullText.length,
+          lines: 4,
+          thumb: "",
+          width: 0,
+          height: 0,
+          pinned: true,
+          atMs: NOW - 60_000,
+        };
+      }
+      if (cmd === "clipboard_paste") return pasteOutcome;
+      if (cmd === "clipboard_copy") return true;
+      if (cmd === "clipboard_pin") return true;
+      if (cmd === "clipboard_delete") return true;
+      if (cmd === "clipboard_clear_unpinned") return 1;
+      if (cmd === "clipboard_clear") return undefined;
+      return null;
+    },
+    async () => {
+      const { actions, events } = makeActions();
+      const view = buildClipboardView(actions);
+      view.sync();
+      await flush();
+
+      // ArrowDown seleciona o segundo item
+      view.el.fire("keydown", keyEvent({ key: "ArrowDown" }));
+      const rows = view.el.find(".cb-row");
+      assert.equal(rows[0].getAttribute("aria-selected"), "false");
+      assert.equal(rows[1].getAttribute("aria-selected"), "true");
+
+      // Enter com fallback seguro mostra "Copiado. Cole com Ctrl+V" e não colapsa
+      view.el.fire("keydown", keyEvent({ key: "Enter" }));
+      await flush();
+      assert.ok(calls.some(([c, a]) => c === "clipboard_paste" && a.id === 2));
+      assert.equal(
+        view.el.find(".cb-note")[0].textContent,
+        "Copiado. Cole com Ctrl+V",
+      );
+      assert.equal(events.filter(([e]) => e === "collapse").length, 0);
+
+      // Shift+Enter copia sem colar
+      view.el.fire("keydown", keyEvent({ key: "Enter", shiftKey: true }));
+      await flush();
+      assert.ok(calls.some(([c, a]) => c === "clipboard_copy" && a.id === 2));
+
+      // Ctrl+P alterna fixação do item selecionado
+      view.el.fire("keydown", keyEvent({ key: "p", ctrlKey: true }));
+      await flush();
+      assert.ok(
+        calls.some(
+          ([c, a]) => c === "clipboard_pin" && a.id === 2 && a.pinned === true,
+        ),
+      );
+
+      // Space fora do campo de busca abre a prévia completa via clipboard_get_item
+      view.el.fire("keydown", keyEvent({ key: " ", code: "Space" }));
+      await flush();
+      assert.ok(
+        calls.some(([c, a]) => c === "clipboard_get_item" && a.id === 2),
+      );
+      const pre = view.el.find(".cb-preview-pre")[0];
+      assert.ok(pre, "prévia completa deve renderizar o texto inteiro");
+      assert.equal(pre.textContent, fullText);
+
+      // Escape fecha a prévia antes de fechar a ilha
+      view.el.fire("keydown", keyEvent({ key: "Escape" }));
+      assert.equal(events.filter(([e]) => e === "collapse").length, 0);
+
+      // Enter com paste bem-sucedido fecha a ilha
+      pasteOutcome = { copied: true, pasted: true, reason: "pasted" };
+      view.el.fire("keydown", keyEvent({ key: "Enter" }));
+      await flush();
+      assert.equal(events.filter(([e]) => e === "collapse").length, 1);
+
+      // Limpar histórico em 2 cliques chama clipboard_clear_unpinned e oferece "Apagar fixados também"
+      const buttons = view.el.find("BUTTON");
+      const clearBtn = buttons.find(
+        (b) => b.textContent === "Limpar histórico",
+      );
+      clearBtn.fire("click");
+      assert.equal(clearBtn.textContent, "Confirmar limpeza");
+      const clearAllBtn = buttons.find(
+        (b) => b.textContent === "Apagar fixados também",
+      );
+      assert.equal(clearAllBtn.style.display, "");
+      clearBtn.fire("click");
+      await flush();
+      assert.ok(calls.some(([c]) => c === "clipboard_clear_unpinned"));
+
+      // Delete remove item selecionado
+      view.el.fire("keydown", keyEvent({ key: "Delete" }));
+      await flush();
+      assert.ok(calls.some(([c, a]) => c === "clipboard_delete" && a.id === 2));
+    },
+  );
+});
+
+test("buildOcrView exibe erro de cópia quando ok=true e error preenchido e permite tentar novamente", async () => {
+  await withInvoke(
+    (cmd) => {
+      if (cmd === "ocr_copy") return true;
+      return null;
+    },
+    async () => {
+      const { actions } = makeActions();
+      const view = buildOcrView(actions);
+      const errMsg = "Li o texto, mas não consegui copiar. Use o botão Copiar.";
+      State.ocrResult = { ok: true, text: "nota fiscal 123", error: errMsg };
+      view.sync();
+
+      const note = view.el.find(".cb-note")[0];
+      assert.equal(note.textContent, errMsg);
+      assert.ok(note.classList.contains("cb-note-warn"));
+
+      const copyBtn = view.el
+        .find("BUTTON")
+        .find((b) => b.textContent === "Copiar");
+      assert.equal(copyBtn.style.display, "");
+      copyBtn.fire("click");
+      await flush();
+
+      assert.ok(
+        calls.some(
+          ([c, a]) => c === "ocr_copy" && a.text === "nota fiscal 123",
+        ),
+      );
+      assert.equal(note.textContent, "Copiado");
+      assert.ok(!note.classList.contains("cb-note-warn"));
+    },
+  );
 });
