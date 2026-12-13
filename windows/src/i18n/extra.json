@@ -9265,6 +9265,21 @@
     "No notices right now.": {
       "pt-BR": "Nenhum aviso no momento."
     },
+    "Held notices": {
+      "pt-BR": "Avisos segurados"
+    },
+    "Notify now": {
+      "pt-BR": "Avisar agora"
+    },
+    "Proactive notices paused": {
+      "pt-BR": "Avisos pausados"
+    },
+    "I stopped notifying because nothing was opened for 5 days. Turn back on?": {
+      "pt-BR": "Parei de avisar porque nada foi aberto nos últimos 5 dias. Religar?"
+    },
+    "Turn back on": {
+      "pt-BR": "Religar"
+    },
     "Your promises": {
       "pt-BR": "Suas promessas"
     },
@@ -10527,6 +10542,42 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Search conversations…": {
+      "zh-Hans": "搜索对话…", "hi": "बातचीत खोजें…", "es": "Buscar conversaciones…", "ar": "ابحث في المحادثات…", "fr": "Rechercher des conversations…", "bn": "কথোপকথন খুঁজুন…", "pt-BR": "Buscar conversas…", "ru": "Поиск переписок…", "id": "Cari percakapan…", "de": "Unterhaltungen durchsuchen…", "tr": "Konuşmalarda ara…", "ko": "대화 검색…", "ja": "会話を検索…"
+    },
+    "Filter by source": {
+      "zh-Hans": "按来源筛选", "hi": "स्रोत के अनुसार फ़िल्टर करें", "es": "Filtrar por origen", "ar": "تصفية حسب المصدر", "fr": "Filtrer par source", "bn": "উৎস অনুযায়ী ফিল্টার করুন", "pt-BR": "Filtrar por origem", "ru": "Фильтр по источнику", "id": "Filter menurut sumber", "de": "Nach Quelle filtern", "tr": "Kaynağa göre filtrele", "ko": "출처별 필터", "ja": "ソースで絞り込み"
+    },
+    "All items": {
+      "zh-Hans": "全部", "hi": "सभी", "es": "Todos", "ar": "الكل", "fr": "Tous", "bn": "সব", "pt-BR": "Todos", "ru": "Все", "id": "Semua", "de": "Alle", "tr": "Tümü", "ko": "전체", "ja": "すべて"
+    },
+    "Cleanup ({count})": {
+      "zh-Hans": "清理 ({count})", "hi": "सफ़ाई ({count})", "es": "Limpieza ({count})", "ar": "تنظيف ({count})", "fr": "Nettoyage ({count})", "bn": "পরিষ্কার ({count})", "pt-BR": "Limpeza ({count})", "ru": "Очистка ({count})", "id": "Pembersihan ({count})", "de": "Aufräumen ({count})", "tr": "Temizlik ({count})", "ko": "정리 ({count})", "ja": "整理 ({count})"
+    },
+    "Mail · setup": {
+      "zh-Hans": "邮件 · 设置", "hi": "मेल · सेटअप", "es": "Correo · configurar", "ar": "البريد · إعداد", "fr": "E-mail · configurer", "bn": "মেইল · সেটআপ", "pt-BR": "E-mail · configurar", "ru": "Почта · настроить", "id": "E-mail · atur", "de": "E-Mail · einrichten", "tr": "E-posta · kurulum", "ko": "이메일 · 설정", "ja": "メール · 設定"
+    },
+    "Orbit · New pendency": {
+      "zh-Hans": "Orbit · 新待办", "hi": "Orbit · नया कार्य", "es": "Orbit · Nuevo pendiente", "ar": "Orbit · مهمة جديدة", "fr": "Orbit · Nouvelle tâche", "bn": "Orbit · নতুন কাজ", "pt-BR": "Orbit · Nova pendência", "ru": "Orbit · Новая задача", "id": "Orbit · Tugas baru", "de": "Orbit · Neue Aufgabe", "tr": "Orbit · Yeni iş", "ko": "Orbit · 새 할 일", "ja": "Orbit · 新規タスク"
+    },
+    "Orbit · Disconnected": {
+      "zh-Hans": "Orbit · 未连接", "hi": "Orbit · डिस्कनेक्ट", "es": "Orbit · Desconectado", "ar": "Orbit · غير متصل", "fr": "Orbit · Déconnecté", "bn": "Orbit · সংযুক্ত নয়", "pt-BR": "Orbit · Desconectado", "ru": "Orbit · Не подключён", "id": "Orbit · Terputus", "de": "Orbit · Getrennt", "tr": "Orbit · Bağlı değil", "ko": "Orbit · 연결 끊김", "ja": "Orbit · 未接続"
+    },
+    "Resume this session": {
+      "zh-Hans": "恢复会话", "hi": "सत्र फिर से शुरू करें", "es": "Reanudar sesión", "ar": "استئناف الجلسة", "fr": "Reprendre la session", "bn": "সেশন পুনরায় শুরু করুন", "pt-BR": "Retomar sessão", "ru": "Возобновить сессию", "id": "Lanjutkan sesi", "de": "Sitzung fortsetzen", "tr": "Oturumu sürdür", "ko": "세션 재개", "ja": "セッションを再開"
+    },
+    "Edit draft": {
+      "zh-Hans": "编辑草稿", "hi": "ड्राफ़्ट संपादित करें", "es": "Editar borrador", "ar": "تعديل المسودة", "fr": "Modifier le brouillon", "bn": "খসড়া সম্পাদনা করুন", "pt-BR": "Editar rascunho", "ru": "Редактировать черновик", "id": "Edit draf", "de": "Entwurf bearbeiten", "tr": "Taslağı düzenle", "ko": "초안 편집", "ja": "下書きを編集"
+    },
+    "Hide draft": {
+      "zh-Hans": "收起草稿", "hi": "ड्राफ़्ट छिपाएँ", "es": "Ocultar borrador", "ar": "إخفاء المسودة", "fr": "Masquer le brouillon", "bn": "খসড়া লুকান", "pt-BR": "Ocultar rascunho", "ru": "Скрыть черновик", "id": "Sembunyikan draf", "de": "Entwurf ausblenden", "tr": "Taslağı gizle", "ko": "초안 숨기기", "ja": "下書きを隠す"
+    },
+    "Session window opened.": {
+      "zh-Hans": "已打开会话窗口。", "hi": "सत्र विंडो खुल गई।", "es": "Ventana de sesión abierta.", "ar": "تم فتح نافذة الجلسة.", "fr": "Fenêtre de session ouverte.", "bn": "সেশন উইন্ডো খোলা হয়েছে।", "pt-BR": "Janela da sessão aberta.", "ru": "Окно сессии открыто.", "id": "Jendela sesi dibuka.", "de": "Sitzungsfenster geöffnet.", "tr": "Oturum penceresi açıldı.", "ko": "세션 창을 열었습니다.", "ja": "セッションウィンドウを開きました。"
+    },
+    "Could not resume the session: {error}": {
+      "zh-Hans": "无法恢复会话：{error}", "hi": "सत्र फिर से शुरू नहीं हो सका: {error}", "es": "No se pudo reanudar la sesión: {error}", "ar": "تعذر استئناف الجلسة: {error}", "fr": "Impossible de reprendre la session : {error}", "bn": "সেশন পুনরায় শুরু করা যায়নি: {error}", "pt-BR": "Não foi possível retomar a sessão: {error}", "ru": "Не удалось возобновить сессию: {error}", "id": "Tidak dapat melanjutkan sesi: {error}", "de": "Sitzung konnte nicht fortgesetzt werden: {error}", "tr": "Oturum sürdürülemedi: {error}", "ko": "세션을 재개할 수 없습니다: {error}", "ja": "セッションを再開できませんでした: {error}"
     },
     "Dictation toolbar": {
       "zh-Hans": "听写工具栏", "hi": "डिक्टेशन टूलबार", "es": "Barra de herramientas de dictado", "ar": "شريط أدوات الإملاء", "fr": "Barre d'outils de dictée", "bn": "ডিকটেশন টুলবার", "pt-BR": "Barra de ferramentas do ditado", "ru": "Панель диктовки", "id": "Bilah alat dikte", "de": "Diktier-Symbolleiste", "tr": "Dikte araç çubuğu", "ko": "받아쓰기 도구 모음", "ja": "音声入力ツールバー"
