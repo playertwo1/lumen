@@ -7,10 +7,13 @@ import { Island } from "../src/island/island";
 import { Recap } from "../src/recap/recap";
 import { renderShareImage } from "../src/recap/share";
 
-const island = new Island(document.getElementById("root")!);
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing #root element");
+const island = new Island(root);
 await Recap.open(island);
 
-const images = document.getElementById("images")!;
+const images = document.getElementById("images");
+if (!images) throw new Error("Missing #images element");
 const summary = Recap.summary;
 if (summary) {
   for (const [hide, caption] of [
