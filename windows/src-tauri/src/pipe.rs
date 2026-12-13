@@ -325,6 +325,15 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
         return;
     }
 
+    // Codex sends PermissionRequest even with full access (MCP tool calls under a granular
+    // policy). Holding it for a click froze Codex: nothing is written, so it goes on by
+    // its own permission setting at once, exactly as if Lumen were closed.
+    if !island_answers(&payload) {
+        log::line(format!("hook {event} not held (Codex decides)"));
+        pipe.finish();
+        return;
+    }
+
     let id = format!(
         "{}-{}",
         std::process::id(),
@@ -510,6 +519,12 @@ fn agy_settled(app: &AppHandle, id: &str, why: &str) {
     }
     crate::recap::forget_request(app, id);
     let _ = app.emit_to(WINDOW_LABEL, "approval-expired", id);
+}
+
+/// Whether a PermissionRequest waits for a click in the island. Not Codex's: see
+/// `takes_decisions` in hook/src/reply.rs.
+fn island_answers(payload: &Value) -> bool {
+    payload.get("coucou_agent").and_then(Value::as_str) != Some("codex")
 }
 
 async fn reply_line(pipe: &mut impl Relay, word: &str) {
@@ -1066,6 +1081,15 @@ mod tests {
             "terminationReason": "NO_TOOL_CALL", "fullyIdle": true
         });
         assert!(hook(&stale_r1_stop, "Stop", now + 300));
+    }
+
+    #[test]
+    fn codex_permission_requests_are_never_held() {
+        assert!(!island_answers(&json!({"coucou_agent": "codex"})));
+        assert!(island_answers(&json!({"session_id": "claude-sess"})));
+        for agent in ["copilot", "muse", "opencode", "claude-desktop"] {
+            assert!(island_answers(&json!({"coucou_agent": agent})), "{agent}");
+        }
     }
 
     #[test]

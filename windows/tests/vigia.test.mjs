@@ -50,6 +50,9 @@ const view = (extra = {}) => ({
   vigias: [watcher()],
   chats: [{ chatId: "c1", name: "Ana Sintetica" }],
   recent: [],
+  latestSummary: null,
+  recentAlerts: [],
+  recentBefores: [],
   maxVigias: 12,
   minInterval: 1,
   maxInterval: 1440,
@@ -122,6 +125,76 @@ test("a página abre só lendo, mostra o commit e o workflow, e o histórico tra
   internals.invoke = originalInvoke;
 });
 
+test("falha inicial em vigia_view mostra errorState no hub-state-slot e recupera ao tentar de novo", async () => {
+  const calls = [];
+  let attempt = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push(cmd);
+    attempt++;
+    if (attempt === 1) throw "Banco de vigias indisponível";
+    return view();
+  };
+  const page = root();
+  await vigiaPage(page, makeCtx());
+  await flush();
+  assert.deepEqual(calls, ["vigia_view"]);
+  const slot = page.find(".hub-state-slot")[0];
+  assert.ok(slot, "hub-state-slot presente");
+  const errCard = slot.find(".hub-state-error")[0];
+  assert.ok(errCard, "errorState renderizado na falha inicial");
+  assert.match(errCard.textContent, /Não foi possível carregar os vigias/);
+  assert.match(errCard.textContent, /Banco de vigias indisponível/);
+  const retryBtn = errCard
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(retryBtn, "botão Tentar de novo presente");
+  retryBtn.fire("click");
+  await flush();
+  assert.deepEqual(calls, ["vigia_view", "vigia_view"]);
+  assert.equal(slot.find(".hub-state-error").length, 0);
+  assert.match(page.textContent, /Resumo do dia/);
+  internals.invoke = originalInvoke;
+});
+
+test("vigia desligado por falhas mostra botão Reativar vigia que chama vigia_set_enabled", async () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_set_enabled") {
+      return view({
+        vigias: [watcher({ enabled: true, offByFailures: false, failures: 0 })],
+      });
+    }
+    return view({
+      vigias: [watcher({ enabled: false, offByFailures: true, failures: 10 })],
+    });
+  };
+  const page = root();
+  await vigiaPage(page, makeCtx());
+  await flush();
+  const reenable = page
+    .find("button")
+    .find((b) => b.textContent === "Reativar vigia");
+  assert.ok(
+    reenable,
+    "botão Reativar vigia aparece quando offByFailures é true",
+  );
+  reenable.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "vigia_set_enabled",
+    { id: "v1", enabled: true },
+  ]);
+  assert.equal(
+    page.find("button").find((b) => b.textContent === "Reativar vigia"),
+    undefined,
+    "botão some após reativar",
+  );
+  internals.invoke = originalInvoke;
+});
+
 test("não há timer na página nem no módulo puro (D10: 0 % de CPU sem vigia ligado)", () => {
   for (const file of ["../src/hub/pages/vigia.ts", "../src/core/vigia.ts"]) {
     const src = readFileSync(new URL(file, import.meta.url), "utf8");
@@ -131,4 +204,139 @@ test("não há timer na página nem no módulo puro (D10: 0 % de CPU sem vigia l
       file,
     );
   }
+});
+
+test("com chat próprio desligado, o Hub exibe o resumo, avisos antes do compromisso e alertas em memória", async () => {
+  const summaryNowPayload = {
+    atMs: Date.UTC(2026, 11, 13, 11, 0),
+    counts: {
+      waiting: 2,
+      tasksToday: 4,
+      eventsToday: 3,
+      mailUnread: 7,
+      orbitOpen: 1,
+      claudePct: 64,
+      codexPct: 82,
+      ciTotal: 2,
+      ciFailed: 1,
+      ciUnknown: 0,
+      buildsOk: 5,
+      buildsFailed: 1,
+    },
+  };
+  let returnedSummary = null;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_summary_now") returnedSummary = summaryNowPayload;
+    return view({
+      ownChat: false,
+      latestSummary: returnedSummary,
+      recentBefores: [
+        {
+          atMs: Date.UTC(2026, 11, 13, 13, 30),
+          title: "Q3 budget review <script>alert(1)</script>",
+          minutes: 30,
+          chats: [],
+          tasks: ["Finalize Q3 forecast sheet", "Review vendor renewal"],
+          mails: [
+            { sender: "Ana Silva", subject: "Updated Q3 budget numbers" },
+          ],
+          promises: 1,
+        },
+      ],
+      recentAlerts: [
+        {
+          atMs: Date.UTC(2026, 11, 13, 14, 12),
+          kind: "ci",
+          repo: "playertwo1/lumen",
+          sha: "a4c91e2",
+          workflow: "CI",
+        },
+      ],
+    });
+  };
+  const page = root();
+  await vigiaPage(page, makeCtx());
+  await flush();
+
+  let text = page.textContent;
+  assert.match(text, /Os resumos e avisos aparecem aqui no Hub/);
+  assert.match(
+    text,
+    /Em 30 min: Q3 budget review <script>alert\(1\)<\/script>/,
+  );
+  assert.match(text, /Finalize Q3 forecast sheet/);
+  assert.match(text, /Ana Silva · Updated Q3 budget numbers/);
+  assert.match(
+    text,
+    /O CI falhou em playertwo1\/lumen \(commit a4c91e2, workflow CI\)/,
+  );
+  assert.equal(page.find("script").length, 0, "conteúdo nunca entra como HTML");
+
+  page
+    .find("button")
+    .find((b) => b.textContent === "Mandar o resumo agora")
+    .fire("click");
+  await flush();
+
+  text = page.textContent;
+  assert.match(text, /Resumo do dia ·/);
+  assert.match(text, /Claude 64% \/ ChatGPT 82%/);
+  assert.match(text, /1 com falha de 2/);
+  assert.match(text, /5 passaram \/ 1 falharam/);
+  internals.invoke = originalInvoke;
+});
+
+test("formatadores puros do resumo e alertas preservam fontes indisponíveis", () => {
+  assert.equal(vigia.countValue(null), "Indisponível");
+  assert.equal(vigia.countValue(0), "0");
+  assert.equal(vigia.quotaSummaryValue(64.4, null), "Claude 64% / ChatGPT —");
+  assert.equal(
+    vigia.ciSummaryValue({
+      waiting: null,
+      tasksToday: null,
+      eventsToday: null,
+      mailUnread: null,
+      orbitOpen: null,
+      claudePct: null,
+      codexPct: null,
+      ciTotal: 2,
+      ciFailed: 1,
+      ciUnknown: 0,
+      buildsOk: 0,
+      buildsFailed: 0,
+    }),
+    "1 com falha de 2",
+  );
+  assert.equal(
+    vigia.alertBriefText({
+      atMs: 0,
+      kind: "quota",
+      repo: "",
+      sha: "",
+      workflow: "",
+    }),
+    "Cota abaixo de 20%",
+  );
+});
+
+test("a ilha liga o aviso de vigia à página vigia do Hub", () => {
+  const mainSrc = readFileSync(
+    new URL("../src/main.ts", import.meta.url),
+    "utf8",
+  );
+  const bomDiaSrc = readFileSync(
+    new URL("../src/core/bom-dia.ts", import.meta.url),
+    "utf8",
+  );
+  const islandSrc = readFileSync(
+    new URL("../src/island/island.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(mainSrc, /handleProativoAviso\(/);
+  assert.match(bomDiaSrc, /kind:\s*"hubPage",\s*page:\s*"vigia"/);
+  assert.match(
+    islandSrc,
+    /case "hubPage":[\s\S]*openSettingsWindow\(action\.page\)/,
+  );
 });

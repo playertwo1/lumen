@@ -3,8 +3,17 @@
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
 import { Falas, handleProativoAviso } from "./core/bom-dia";
+import { falaAutoPausa } from "./core/falas";
 import { Sound } from "./core/sound";
-import { State, type MochiRunStatePayload, type Settings } from "./core/state";
+import {
+  ISLAND_ZOOM_MIN,
+  State,
+  clampIslandZoom,
+  stepIslandZoom,
+  type MochiRunStatePayload,
+  type Settings,
+} from "./core/state";
+import { createWheelZoomAccumulator, createZoomChecker } from "./core/zoom";
 import { Island } from "./island/island";
 import { IlhaInfo } from "./core/ilha-info";
 import { registerHookHandlers } from "./island/hooks";
@@ -143,9 +152,23 @@ async function main() {
     }
   });
 
-  const checkZoom = async () => {
-    const dpr = window.devicePixelRatio || 1;
-    await Bridge.fitZoom(dpr);
+  const checkZoom = createZoomChecker({
+    getDpr: () => window.devicePixelRatio || 1,
+    fitZoom: (dpr) => Bridge.fitZoom(dpr),
+    onSettled: () => island.syncZoom(),
+  });
+
+  const applyIslandZoom = (nextZoom: number) => {
+    const clamped = clampIslandZoom(nextZoom);
+    if (Math.abs(clampIslandZoom(State.settings.islandZoom) - clamped) < 1e-6) {
+      return;
+    }
+    State.settings.islandZoom = clamped;
+    void Bridge.saveSettings(State.settings).then(() => {
+      void checkZoom();
+      island.syncZoom();
+      void island.refreshPainelSize();
+    });
   };
 
   await onEvent<null>("screen-changed", async () => {
@@ -166,6 +189,7 @@ async function main() {
         () => {
           watchRatio();
           void checkZoom();
+          island.syncZoom();
           island.ensureRunning();
         },
         { once: true },
@@ -173,19 +197,29 @@ async function main() {
   };
   watchRatio();
 
+  const consumeWheelZoom = createWheelZoomAccumulator();
   window.addEventListener(
     "wheel",
     (e) => {
-      if (e.ctrlKey) e.preventDefault();
+      if (!e.ctrlKey) return;
+      e.preventDefault();
+      const step = consumeWheelZoom(e.deltaY);
+      if (step === 0) return;
+      applyIslandZoom(stepIslandZoom(State.settings.islandZoom, step));
     },
     { passive: false },
   );
   window.addEventListener("keydown", (e) => {
-    if (
-      e.ctrlKey &&
-      (e.key === "+" || e.key === "-" || e.key === "=" || e.key === "0")
-    ) {
+    if (!e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.key === "+" || e.key === "=" || e.code === "NumpadAdd") {
       e.preventDefault();
+      applyIslandZoom(stepIslandZoom(State.settings.islandZoom, 1));
+    } else if (e.key === "-" || e.key === "_" || e.code === "NumpadSubtract") {
+      e.preventDefault();
+      applyIslandZoom(stepIslandZoom(State.settings.islandZoom, -1));
+    } else if (e.key === "0" || e.code === "Numpad0") {
+      e.preventDefault();
+      applyIslandZoom(ISLAND_ZOOM_MIN);
     }
   });
 
@@ -197,9 +231,17 @@ async function main() {
   // The settings window writes preferences; apply them here without a restart.
   await onEvent<Settings>("settings-changed", (s) => {
     const previousMain = State.mainPillId;
+    const previousZoom = clampIslandZoom(State.settings.islandZoom);
     State.settings = { ...State.settings, ...s };
+    const nextZoom = clampIslandZoom(State.settings.islandZoom);
+    State.settings.islandZoom = nextZoom;
     applyLanguage();
     island.applySettings();
+    if (Math.abs(nextZoom - previousZoom) > 1e-6) {
+      void checkZoom();
+      island.syncZoom();
+      void island.refreshPainelSize();
+    }
     State.loadIntegrationTasks();
     // A new main tool comes to the front, as on macOS.
     if (State.mainPillId !== previousMain) State.setFocus(State.mainPillId);
@@ -311,6 +353,10 @@ async function main() {
   // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
   await onEvent<IslandNotice>("proativo-aviso", async (notice) => {
     await handleProativoAviso(island, notice);
+  });
+
+  await onEvent("proativo-pausa", () => {
+    if (!State.paused) Falas.show(island, falaAutoPausa());
   });
 
   island.launch();
