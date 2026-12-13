@@ -19,8 +19,11 @@ import {
   timeChipLabel,
 } from "../src/core/tasks.ts";
 import {
+  buildTaskCaptureView,
+  buildTaskConfirmView,
   buildTaskReminderView,
   chatTodoProposalCard,
+  createProposalEditor,
   setActiveTaskReminder,
 } from "../src/views/tasks.ts";
 import { PANEL_H, VIEW_LAYOUTS } from "../src/core/layout.ts";
@@ -1253,6 +1256,189 @@ test("J10.8: a busca do anexo ignora acento e caixa e separa tarefas de notas", 
     ["n1"],
   );
   assert.equal(filterAttachables(items, "").tarefas.length, 2);
+});
+
+test("Ilha createProposalEditor: Escape em chip para propagação e chama onDiscard; Ctrl+Enter e Enter em chip ativo confirmam quando válido", async () => {
+  let discarded = 0;
+  let confirmed = 0;
+  let bubbledEscapes = 0;
+
+  customInvoke = (cmd, args) => {
+    if (cmd !== "tasks_confirm_proposal") return undefined;
+    return fakeTodo({
+      id: "saved-kb",
+      text: args.input.text,
+      due_date: args.input.due_date,
+      due_time: args.input.due_time,
+    });
+  };
+
+  const wrapper = initialDom.root();
+  wrapper.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") bubbledEscapes += 1;
+  });
+
+  const editor = createProposalEditor({
+    proposal: {
+      id: "prop-kb-1",
+      title: "Enviar relatório",
+      date_state: "ambiguous",
+      due_date: null,
+      date_phrase: "sexta que vem",
+      time_state: "unspecified",
+      due_time: null,
+      time_phrase: null,
+      priority: "normal",
+    },
+    compact: true,
+    onConfirmed: () => {
+      confirmed += 1;
+    },
+    onDiscard: () => {
+      discarded += 1;
+    },
+  });
+  wrapper.append(editor.el);
+
+  const confirmBtn = editor.el
+    .find("BUTTON")
+    .find((b) => b.textContent === "Confirmar tarefa");
+  assert.equal(
+    confirmBtn.disabled,
+    true,
+    "Confirmar desativado enquanto data ambígua não foi resolvida",
+  );
+
+  // Ctrl+Enter enquanto ambíguo não grava
+  editor.el
+    .find(".task-edit-input")[0]
+    .fire("keydown", { key: "Enter", ctrlKey: true });
+  await flush();
+  assert.equal(confirmed, 0);
+  assert.equal(sent("tasks_confirm_proposal").length, 0);
+
+  // Escape em um chip de data descarta sem borbulhar para o wrapper/ilha
+  const chips = editor.el.find(".task-chip");
+  const amanha = chips.find((b) => b.textContent === "Amanhã");
+  amanha.fire("keydown", { key: "Escape" });
+  assert.equal(discarded, 1, "Escape no chip chama onDiscard");
+  assert.equal(
+    bubbledEscapes,
+    0,
+    "Escape no chip chama stopPropagation e não colapsa a Ilha",
+  );
+
+  // Selecionar chip de data e apertar Enter no chip selecionado confirma
+  amanha.fire("click");
+  assert.equal(confirmBtn.disabled, false);
+  amanha.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.equal(confirmed, 1, "Enter em chip já selecionado confirma");
+  assert.equal(sent("tasks_confirm_proposal").length, 1);
+  assert.equal(
+    sent("tasks_confirm_proposal")[0].input.due_date,
+    dateForShortcut("tomorrow"),
+  );
+
+  // Ctrl+Enter de qualquer controle (ex.: chip de hora) também confirma
+  const h14 = chips.find((b) => b.textContent === "14h");
+  h14.fire("click");
+  h14.fire("keydown", { key: "Enter", ctrlKey: true });
+  await flush();
+  assert.equal(confirmed, 2, "Ctrl+Enter de qualquer controle confirma");
+  assert.equal(sent("tasks_confirm_proposal")[1].input.due_time, "14:00");
+});
+
+test("Ilha taskCapture/taskConfirm: preserva e restaura rascunho ao descartar; só limpa ao confirmar", async () => {
+  let currentView = "taskCapture";
+  let collapsed = 0;
+
+  customInvoke = (cmd, args) => {
+    if (cmd === "tasks_propose_from_text") {
+      return {
+        id: "prop-draft-1",
+        title: "Revisar orçamento",
+        date_state: "ambiguous",
+        due_date: null,
+        date_phrase: "sexta que vem",
+        time_state: "unspecified",
+        due_time: null,
+        time_phrase: null,
+        priority: "normal",
+      };
+    }
+    if (cmd === "tasks_state") return makeSnapshot();
+    if (cmd === "tasks_confirm_proposal") {
+      return fakeTodo({
+        id: "saved-draft",
+        text: args.input.text,
+        due_date: args.input.due_date,
+      });
+    }
+    return undefined;
+  };
+
+  const actions = {
+    setView(v) {
+      currentView = v;
+    },
+    collapse() {
+      collapsed += 1;
+    },
+    holdOpen() {},
+    notify() {},
+    setHeight() {},
+    openSettings() {},
+    openPainel() {},
+  };
+
+  const capture = buildTaskCaptureView(actions);
+  const confirm = buildTaskConfirmView(actions);
+
+  const input = capture.el.find(".task-capture-input")[0];
+  let selectedCount = 0;
+  input.select = () => {
+    selectedCount += 1;
+  };
+
+  input.value = "Revisar orçamento sexta que vem";
+  input.fire("input");
+  input.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.equal(currentView, "taskConfirm");
+  assert.equal(
+    input.value,
+    "Revisar orçamento sexta que vem",
+    "não limpa o rascunho antes da confirmação",
+  );
+
+  // Abre confirm e descarta com Escape em um chip de data: volta para taskCapture sem colapsar
+  confirm.focus();
+  const chip = confirm.el.find(".task-chip")[0];
+  chip.fire("keydown", { key: "Escape" });
+  assert.equal(currentView, "taskCapture");
+  assert.equal(collapsed, 0, "Escape no editor não colapsa a Ilha");
+
+  // Voltar o foco para taskCapture mantém e seleciona o rascunho
+  capture.focus();
+  assert.equal(input.value, "Revisar orçamento sexta que vem");
+  assert.ok(selectedCount >= 1, "seleciona o rascunho restaurado");
+
+  // Agora reenvia, escolhe Sem data e confirma: rascunho é limpo e Ilha colapsa
+  input.fire("keydown", { key: "Enter" });
+  await flush();
+  confirm.focus();
+  confirm.el
+    .find(".task-chip")
+    .find((b) => b.textContent === "Sem data")
+    .fire("click");
+  confirm.el
+    .find("BUTTON")
+    .find((b) => b.textContent === "Confirmar tarefa")
+    .fire("click");
+  await flush();
+  assert.equal(collapsed, 1);
+  assert.equal(input.value, "", "rascunho é limpo somente após confirmar");
 });
 
 test("Hub Tarefas: concluir tarefa recorrente mostra barra Desfazer com Ctrl+Z e chama tasks_undo_complete atomicamente (ignora Ctrl+Z dentro de input)", async () => {
