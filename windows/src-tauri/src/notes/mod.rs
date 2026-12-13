@@ -2254,9 +2254,7 @@ pub async fn notes_export(
     taker: State<'_, Arc<NoteTaker>>,
     id: String,
 ) -> Result<Option<String>, String> {
-    if window.label() != crate::HUB_LABEL {
-        return Err("Open the note in Coucou to export it.".into());
-    }
+    crate::window_guard::only_hub_with_error(&window, "Open the note in Coucou to export it.")?;
     let note = taker.note(&id).ok_or("no such note")?;
     let safe: String = note
         .title

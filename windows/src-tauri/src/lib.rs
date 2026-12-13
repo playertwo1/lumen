@@ -100,6 +100,7 @@ mod webview_drop;
 mod webview_memory;
 mod whatsapp;
 mod window_context;
+mod window_guard;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
