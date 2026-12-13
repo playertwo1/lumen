@@ -125,3 +125,44 @@ test("erro do Rust aparece em português simples", async () => {
   assert.match(page.textContent, /não está logado/);
   internals.invoke = originalInvoke;
 });
+
+test("falha inicial mostra errorState com Tentar de novo e recupera ao clicar", async () => {
+  const calls = [];
+  let attempt = 0;
+  let resolveSecond;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push(cmd);
+    attempt++;
+    if (attempt === 1) throw "Falha ao executar o GitHub CLI.";
+    if (attempt === 2) {
+      return await new Promise((resolve) => {
+        resolveSecond = resolve;
+      });
+    }
+    return conta({ gh: "logado", login: "octocat" });
+  };
+  const page = root();
+  page.append(githubContaSection());
+  await flush();
+  assert.equal(calls.length, 1);
+  const errCard = page.find(".hub-state-error")[0];
+  assert.ok(errCard, "renderiza errorState na falha inicial");
+  assert.equal(errCard.getAttribute("role"), "alert");
+  assert.match(errCard.textContent, /Não foi possível verificar o GitHub CLI/);
+  assert.match(errCard.textContent, /Falha ao executar o GitHub CLI\./);
+
+  const retryBtn = errCard
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(retryBtn, "botão Tentar de novo presente");
+  // Cliques rápidos não disparam chamadas duplicadas enquanto a requisição está em andamento.
+  retryBtn.fire("click");
+  retryBtn.fire("click");
+  assert.equal(calls.length, 2, "apenas uma tentativa em andamento");
+  resolveSecond(conta({ gh: "logado", login: "octocat" }));
+  await flush();
+  assert.equal(page.find(".hub-state-error").length, 0);
+  assert.match(page.textContent, /Conta encontrada: octocat/);
+  internals.invoke = originalInvoke;
+});

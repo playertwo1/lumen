@@ -477,7 +477,7 @@ pub(crate) fn todo_cards() -> Vec<(String, String)> {
 
 #[tauri::command]
 pub fn kanban_board(window: WebviewWindow) -> Result<Board, String> {
-    pessoal::only_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(board())
 }
 
@@ -489,7 +489,7 @@ pub fn kanban_move(
     token: String,
     to: Column,
 ) -> Result<Board, String> {
-    pessoal::only_hub(&window)?;
+    crate::only_hub(&window)?;
     move_any(&id, &token, to)
 }
 
@@ -548,7 +548,7 @@ pub async fn kanban_approve(
     token: String,
     text: String,
 ) -> Result<Board, String> {
-    pessoal::only_hub(&window)?;
+    crate::only_hub(&window)?;
     if id.len() > 64 || token.len() > 128 || text.len() > aprovar::MAX_SEND_CHARS * 4 {
         return Err("pedido inválido".into());
     }
