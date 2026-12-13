@@ -85,9 +85,16 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
         row(
           s.name,
           null,
-          select(styleOptions(), s.style, (style) => {
-            void save(styles.map((x) => (x.id === s.id ? { ...x, style } : x)));
-          }),
+          select(
+            styleOptions(),
+            s.style,
+            (style) => {
+              void save(
+                styles.map((x) => (x.id === s.id ? { ...x, style } : x)),
+              );
+            },
+            { labelledByRow: true },
+          ),
           iconButton("x", t("Delete"), () => {
             void save(styles.filter((x) => x.id !== s.id));
           }),
@@ -132,6 +139,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
       styleOptions(),
       status.prefs.defaultStyle,
       (style) => void ctx.setPrefs((p) => (p.defaultStyle = style)),
+      { labelledByRow: true },
     ),
   );
   const stylesCard = card(
@@ -148,10 +156,15 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
     row(
       "Quem faz a limpeza",
       null,
-      select(cleanupOptions, engine, (next) => {
-        drawEngine(next);
-        void ctx.setPrefs((p) => (p.cleanupEngine = next));
-      }),
+      select(
+        cleanupOptions,
+        engine,
+        (next) => {
+          drawEngine(next);
+          void ctx.setPrefs((p) => (p.cleanupEngine = next));
+        },
+        { labelledByRow: true },
+      ),
     ),
     keyNote,
     divider(),

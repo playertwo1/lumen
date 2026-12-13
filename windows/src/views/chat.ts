@@ -7,7 +7,12 @@
 // models of the chosen provider, asked for only once it is picked.
 
 import { h, svg, clear, scrollableRegion } from "./dom";
-import { alertBanner, announce, statusBanner } from "../core/live-region";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../core/live-region";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
@@ -123,13 +128,11 @@ function bubble(message: ChatMessage): HTMLElement {
 }
 
 function typingDots(): HTMLElement {
-  return h(
-    "div",
+  return statusBanner(
     {
       class: "chat-row",
-      role: "status",
-      "aria-live": "polite",
       "aria-label": t(MOCHI_RUN_LABEL_KEY[MOCHI_RUN_THINKING_PHASE]),
+      silent: true,
     },
     h("div", { class: "typing" }, h("i"), h("i"), h("i")),
   );
@@ -445,10 +448,10 @@ export function buildPrompt(
       : null;
   if (fazer) modelRow.prepend(fazer.button);
 
-  const runStatus = h("span", {
+  const runStatus = liveBannerSlot({
+    tag: "span",
     class: "mochi-run-status",
-    role: "status",
-    "aria-live": "polite",
+    politeness: "polite",
   });
   const cancelBtn = h("button", {
     class: "mochi-cancel-btn",
@@ -469,7 +472,7 @@ export function buildPrompt(
   const statusRow = h(
     "div",
     { class: "mochi-status-row" },
-    runStatus,
+    runStatus.el,
     statusActions,
   );
   const errorBanner = alertBanner({
@@ -511,19 +514,18 @@ export function buildPrompt(
     if (run) {
       const label = t(MOCHI_RUN_LABEL_KEY[run.state]);
       const statusText = run.tool ? `${label} (${run.tool})` : label;
-      runStatus.textContent = statusText;
-      runStatus.dataset.phase = run.state;
-      runStatus.className = `mochi-run-status phase-${run.state}`;
-      runStatus.style.display = "inline-flex";
+      runStatus.el.dataset.phase = run.state;
+      runStatus.el.className = `mochi-run-status phase-${run.state}`;
+      runStatus.el.style.display = "inline-flex";
+      runStatus.show(statusText, { silent: statusText === lastRunStatus });
       if (statusText !== lastRunStatus) {
         lastRunStatus = statusText;
-        announce(statusText, { politeness: "polite" });
       }
     } else {
-      runStatus.textContent = "";
-      delete runStatus.dataset.phase;
-      runStatus.className = "mochi-run-status";
-      runStatus.style.display = "none";
+      runStatus.clear();
+      delete runStatus.el.dataset.phase;
+      runStatus.el.className = "mochi-run-status";
+      runStatus.el.style.display = "none";
       lastRunStatus = "";
     }
 
@@ -733,6 +735,10 @@ export function buildPrompt(
     } else if (key === "Escape" && picker.isOpen) {
       e.preventDefault();
       picker.close();
+      e.stopPropagation();
+      return;
+    } else if (key === "Tab" || (key === "Escape" && options.embedded)) {
+      return;
     }
     e.stopPropagation(); // Escape closes the island, not the chat
   });
