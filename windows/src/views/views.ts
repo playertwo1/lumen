@@ -369,6 +369,7 @@ export function buildHeader(
     tabLaunch,
     tabTasks,
     tabAgenda,
+    tabClipboard,
   );
   const headerActions = h(
     "div",
@@ -388,7 +389,6 @@ export function buildHeader(
       tabListEl,
       tabNotes,
       tabMail,
-      tabClipboard,
       tabOcr,
     ),
     headerActions,
