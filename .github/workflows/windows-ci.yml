@@ -22,6 +22,7 @@ on:
       - '.githooks/**'
       - 'scripts/install-hooks.py'
       - 'scripts/pre-commit-check.py'
+      - 'scripts/test-whats-new.py'
       - '.github/workflows/windows-ci.yml'
 
 permissions:

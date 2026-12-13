@@ -240,7 +240,24 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
   );
 
   // Big Panel tabs & body tablist ARIA + Home/End navigation
+  const tablist = painel.el.querySelector(".pn-tabs");
+  assert.ok(tablist, "Big Panel renders .pn-tabs tablist");
+  assert.equal(tablist.getAttribute("role"), "tablist");
+  assert.ok(
+    (tablist.getAttribute("aria-label") || "").trim().length > 0,
+    ".pn-tabs tablist has a non-empty localized aria-label",
+  );
+  const main = painel.el.querySelector(".pn-main");
+  assert.ok(main, 'Big Panel renders <main class="pn-main"> landmark');
+  assert.equal(main.tagName, "MAIN");
+  assert.notEqual(
+    main.getAttribute("role"),
+    "tabpanel",
+    "<main> landmark must not be overwritten with role=tabpanel",
+  );
   const body = painel.el.querySelector(".pn-body");
+  assert.ok(main.contains(body), "<main> wraps #pn-body tabpanel");
+  assert.equal(body.tagName, "DIV");
   assert.equal(body.getAttribute("role"), "tabpanel");
   assert.equal(body.getAttribute("aria-labelledby"), activeTab.id);
   assert.equal(activeTab.getAttribute("aria-controls"), "pn-body");
