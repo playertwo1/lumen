@@ -275,6 +275,7 @@ fn brand_text(text: &str, lumen_windows: bool) -> String {
         .replace("Coucou para Android", "Segunda Mente")
         .replace("Open the wardrobe", "Abrir detalhes da bússola")
         .replace("Abrir o guarda-roupa", "Abrir detalhes da bússola")
+        .replace("Notch → Chat", "Agentes e conexões → Chat")
         .replace("Coucoudoro", "Foco")
         .replace("coucoudoro", "Foco")
         .replace("Coucou", "Lumen")
@@ -344,6 +345,10 @@ mod tests {
             "coucou-hook.exe e “coucou”"
         );
         assert_eq!(brand_text("Coucou for Android", true), "Segunda Mente");
+        assert_eq!(
+            brand_text("Adicione em Notch → Chat.", true),
+            "Adicione em Agentes e conexões → Chat."
+        );
     }
 
     #[test]
@@ -597,7 +602,7 @@ mod tests {
             "{count} blocks added to your calendar",
             "{count} created; stopped: {error}",
             "{count} min",
-            "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.",
+            "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your explicit approval.",
             "Summary on the way",
             "A newer message arrived; the draft stays hidden until the summary is redone",
             "No quota: both subscriptions are under 10%",
@@ -663,7 +668,7 @@ mod tests {
             "This item changed in Orbit and is no longer on the board. Nothing was written.",
             "Complete in Orbit",
             "Reply to PJ client",
-            "Opens Orbit. Nothing is sent from here; PJ messages go only through Orbit's Approval Gate.",
+            "Opens Orbit. Nothing is sent from here; PJ messages are only sent after your approval in Orbit.",
             "Orbit opened. Nothing was sent.",
             "Completing…",
             "Pendency completed in Orbit.",
@@ -680,7 +685,7 @@ mod tests {
             "Time (optional)",
             "Create in Orbit",
             "New pendency in Orbit",
-            "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
+            "Created directly in Orbit, which logs it in its history. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
             "{count} h",
             "A conversation",
             "{name} is waiting for your reply",
@@ -903,7 +908,7 @@ mod tests {
             "Could not read",
             "Counts of what needs you: conversations, tasks, appointments, e-mails, Orbit, quota, CI and local builds. If the computer was off, it goes out the first time Lumen opens after the chosen time.",
             "Daily summary",
-            "Every {count} min",
+            "Every",
             "Interval in minutes",
             "It goes to the island and to the “Message yourself” chat.",
             "Last run cancelled, skipped or none",
@@ -928,8 +933,8 @@ mod tests {
             "Summary minute",
             "The limit of watchers was reached.",
             "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.",
-            "Latest briefs (in memory)",
-            "No briefs in memory yet",
+            "Latest briefs",
+            "No briefs yet",
             "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.",
             "In {min} min: {title}",
             "Linked tasks",
@@ -1157,6 +1162,11 @@ mod tests {
             "Replacement for {0}",
             "Dictionary word",
             "Task completed",
+            "Open Chat",
+            "{badge} unread in the Island (inbox: {inbox})",
+            "Clear unread notification from the Island",
+            "Connect your account in Hub → Mail → Connected accounts.",
+            "Connect MailCraft in Hub → Mail.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

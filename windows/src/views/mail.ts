@@ -319,19 +319,23 @@ export function buildMailCard(host: MailCardHost): MailCard {
       if (restoreSearchFocus) field.focus();
     } else {
       head.append(h("span", { class: "mail-inbox-label", text: t("Inbox") }));
-      // Mostra a contagem de avisos pendentes no notch + botão Limpar para silenciar o acumulado sem alterar a caixa.
+      // Mostra a contagem de avisos pendentes na Ilha + botão Limpar para silenciar o acumulado sem alterar a caixa.
       unreadTag.textContent =
         badgeUnread > 9999 ? "9999+" : String(badgeUnread);
-      unreadTag.title = `${badgeUnread} não lidos no notch (caixa: ${d.unread})`;
+      unreadTag.title = t("{badge} unread in the Island (inbox: {inbox})", {
+        badge: badgeUnread,
+        inbox: d.unread,
+      });
       unreadTag.style.display = badgeUnread > 0 ? "" : "none";
+      const clearUnreadLabel = t("Clear unread notification from the Island");
       const clearBtn =
         badgeUnread > 0
           ? h(
               "button",
               {
                 class: "mail-clear-btn",
-                title: "Limpar notificação de não lidos do notch",
-                "aria-label": "Limpar notificação de não lidos do notch",
+                title: clearUnreadLabel,
+                "aria-label": clearUnreadLabel,
                 onclick: () => State.dismissMailUnread(d.unread),
               },
               svg(ICONS.bellSlash, 10, { stroke: 2 }),
@@ -485,10 +489,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
     if (!d.running) {
       const msg = isNativo
         ? d.error?.trim() ||
-          "Conecte sua conta em Central → E-mail → Contas conectadas."
+          t("Connect your account in Hub → Mail → Connected accounts.")
         : isMailCraft
-          ? d.error?.trim() ||
-            "Conecte o MailCraft (--control 7991 ou MCP local) em Central → E-mail."
+          ? d.error?.trim() || t("Connect MailCraft in Hub → Mail.")
           : t("Open Outlook (the classic one) to see your mail here.");
       listBody.append(h("div", { class: "mail-empty", text: msg }));
       return;
@@ -676,6 +679,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
       if (menuOpen) moreMenu.open({ focus: !restoreFocus });
       actions.append(h("span", { class: "mail-dots-wrap" }, dots, more));
     }
+    const clearDetailLabel = t("Clear unread notification from the Island");
     const clearDetailBtn =
       badgeUnread > 0
         ? h(
@@ -683,8 +687,8 @@ export function buildMailCard(host: MailCardHost): MailCard {
             {
               id: "mail-detail-clear",
               class: "mail-clear-btn detail",
-              title: "Limpar notificação de não lidos do notch",
-              "aria-label": "Limpar notificação de não lidos do notch",
+              title: clearDetailLabel,
+              "aria-label": clearDetailLabel,
               onclick: () => {
                 State.dismissMailUnread(d.unread);
                 drawDetail();

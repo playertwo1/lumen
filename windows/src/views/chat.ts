@@ -51,7 +51,7 @@ import { mailPlanCard } from "./mailplan";
 import { splitReceipt, splitTodoProposal } from "../core/tasks";
 import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
-import { fazerPorMim } from "./fazer-por-mim";
+import { fazerPorMim, type MensagemFazerPorMim } from "./fazer-por-mim";
 
 /** Remove blocos intermediários `<mochi_tool_call>` e `<mochi_tool_result>` da interface. */
 export function stripMochiToolMarkup(raw: string): string {
@@ -620,9 +620,14 @@ export function buildPrompt(
   let sentCapture: string | null = null;
 
   /** `texto` vem do "Fazer por mim": vai como se o dono tivesse digitado, sem tocar no que ele já escrevia. */
-  async function submit(texto?: string) {
-    const query = (texto ?? input.value).trim();
-    if (!query || sending) return;
+  async function submit(texto?: string | MensagemFazerPorMim) {
+    const display = (
+      typeof texto === "string" ? texto : texto ? texto.display : input.value
+    ).trim();
+    const prompt = (
+      typeof texto === "string" ? texto : texto ? texto.prompt : input.value
+    ).trim();
+    if (!display || !prompt || sending) return;
     if (picker.isOpen) picker.close();
     fazer?.close();
     if (texto === undefined) input.value = "";
@@ -631,7 +636,11 @@ export function buildPrompt(
     drawModelButton();
     Sound.play("send");
 
-    const userMsg: ChatMessage = { id: nextId++, role: "user", content: query };
+    const userMsg: ChatMessage = {
+      id: nextId++,
+      role: "user",
+      content: display,
+    };
     State.chatHistory.push(userMsg);
     State.applyMochiRunState({
       state: MOCHI_RUN_THINKING_PHASE,
@@ -654,7 +663,7 @@ export function buildPrompt(
     let completedReply = "";
     try {
       const reply = await Bridge.chatSend(
-        query,
+        prompt,
         context,
         MailChat.on && HOST_OS === "windows",
         anexo,
