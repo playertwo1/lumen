@@ -727,6 +727,19 @@ button.hub-icon:focus-visible,
   color: var(--hub-secondary);
 }
 
+.hub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hub-field-label {
+  font-size: 12px;
+  color: var(--hub-secondary);
+  cursor: pointer;
+}
+
 .hub-divider {
   height: 1px;
   background: var(--hub-line);
@@ -1356,7 +1369,7 @@ input.hub-input:disabled,
   display: flex;
   gap: 6px;
   align-self: flex-start;
-  opacity: 0.65;
+  opacity: 0.75;
   transition: opacity 120ms ease-out;
 }
 
@@ -1690,12 +1703,18 @@ button.hub-correct-chip:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr) auto;
   gap: 10px;
-  align-items: center;
+  align-items: end;
 }
 
 .hub-pair .arrow {
   color: var(--hub-muted);
   text-align: center;
+  align-self: center;
+}
+
+.hub-pair .hub-field + .arrow {
+  align-self: end;
+  padding-bottom: 8px;
 }
 
 .hub-list-row {
@@ -5124,6 +5143,10 @@ button.hub-icon.tasks-cal-close {
 
 .hub-page #settings-root button:active:not(:disabled) {
   transform: translateY(1px);
+}
+
+.hub-page #settings-root button.keycap:not(.recording) {
+  border-color: var(--control-border);
 }
 
 .hub-page #settings-root button.primary {

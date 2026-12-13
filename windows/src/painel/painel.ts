@@ -17,7 +17,7 @@
 
 import "./painel.css";
 import { clear, h, scrollableRegion, svg } from "../views/dom";
-import { wireTablist, type TabItem } from "../views/a11y";
+import { trapFocus, wireTablist, type TabItem } from "../views/a11y";
 import { buildPill } from "../views/pills";
 import { pruneMiniBots } from "../mochi/minibots";
 import { renderMarkdown } from "../views/markdown";
@@ -533,6 +533,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   const chatDrawer = h("div", {
     class: "pn-chat-drawer",
     role: "dialog",
+    "aria-modal": "true",
     "aria-label": t("Ask Lumen"),
   });
   /** A foto ampliada mora fora de `body`, em um <dialog> nativo, para refreshes não fecharem nem perderem o foco. */
@@ -544,17 +545,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let priorFocus: HTMLElement | null = null;
   let chat: ViewHost | null = null;
   let chatOpen = false;
+  let chatTrigger: HTMLElement | null = null;
+  let releaseChatTrap: ((opts?: { restoreFocus?: boolean }) => void) | null =
+    null;
+  const header = h(
+    "header",
+    { class: "pn-top" },
+    h("div", { class: "pn-bot" }),
+    h("div", { class: "pn-center" }, today, tabs, hint),
+    pills,
+  );
   const pn = h(
     "div",
     { class: "pn", role: "region", "aria-label": tl("Big panel") },
     heading,
-    h(
-      "header",
-      { class: "pn-top" },
-      h("div", { class: "pn-bot" }),
-      h("div", { class: "pn-center" }, today, tabs, hint),
-      pills,
-    ),
+    header,
     flash,
     h(
       "div",
@@ -1243,6 +1248,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
     ask.classList.add("pn-ask");
     ask.setAttribute("aria-label", t("Ask Lumen"));
+    ask.setAttribute("aria-haspopup", "dialog");
+    ask.setAttribute("aria-expanded", chatOpen ? "true" : "false");
     ask.title = t("Ask Lumen");
     line.append(ask);
     today.append(line);
@@ -3257,6 +3264,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** "Pergunte ao Lumen": o chat abre dentro do painel, com o foco no campo. O mesmo histórico do chat da ilha. */
   function openChat() {
     if (!shown) return;
+    if (chatOpen) {
+      chat?.sync();
+      chat?.focus?.();
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    chatTrigger =
+      active && pn.contains(active) && !chatDrawer.contains(active)
+        ? active
+        : today.querySelector<HTMLElement>(".pn-ask");
     if (!chat) {
       chat = buildPrompt(() => chat?.sync(), {
         active: () => shown && chatOpen,
@@ -3270,7 +3287,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           class: "pn-chat-close",
           "aria-label": t("Close"),
           title: t("Close"),
-          onclick: closeChat,
+          onclick: () => closeChat(),
         },
         svg(ICONS.xmark, 12),
       );
@@ -3278,14 +3295,36 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     chatOpen = true;
     chatDrawer.classList.add("on");
+    releaseChatTrap?.({ restoreFocus: false });
+    releaseChatTrap = trapFocus(chatDrawer, {
+      autoFocus: false,
+      onEscape: () => closeChat(),
+      shouldHandleEscape: () => !chatDrawer.querySelector(".chat-body.picking"),
+      trigger: () => today.querySelector<HTMLElement>(".pn-ask"),
+      inertTargets: [body, header],
+      restoreFocus: () => {
+        if (
+          chatTrigger &&
+          chatTrigger.isConnected !== false &&
+          pn.contains(chatTrigger)
+        ) {
+          return chatTrigger;
+        }
+        return today.querySelector<HTMLElement>(".pn-ask");
+      },
+    });
     chat.sync();
     chat.focus?.();
   }
 
-  function closeChat() {
+  function closeChat(restoreFocus = true) {
     if (!chatOpen) return;
     chatOpen = false;
     chatDrawer.classList.remove("on");
+    const release = releaseChatTrap;
+    releaseChatTrap = null;
+    release?.({ restoreFocus });
+    chatTrigger = null;
     chat?.sync();
   }
 
@@ -4213,7 +4252,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // abertura começa em Meu dia, a aba padrão, e não na última usada.
     area = "dia";
     closeZoom(false);
-    closeChat();
+    closeChat(false);
     stopTimer();
     syncLiveTimer();
     clearBoardHighlight();
