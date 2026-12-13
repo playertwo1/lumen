@@ -18,6 +18,7 @@ import {
   bomDiaDevido,
   calada,
   calar,
+  chaveCaladaInstrucao,
   contarCutucada,
   cutucadaConversa,
   falaAutoPausa,
@@ -253,6 +254,7 @@ class FalasController {
       now,
       ultimasInstrucoes(),
       tentativas,
+      State.settings.falaCaladas,
     )[0];
     if (
       this.checking ||
@@ -290,7 +292,7 @@ class FalasController {
       guardarTentativa(devida.id, proxima);
       if (!proxima) marcarInstrucao(devida.id, dayKey(now));
       if (r?.fim !== "avisou" || !r.texto) return;
-      const fala = falaDaInstrucao(r.texto);
+      const fala = falaDaInstrucao(r.texto, devida.id);
       if (this.quiet()) this.show(host, fala);
       else this.pendente = fala;
     } finally {
@@ -536,17 +538,21 @@ class FalasController {
     return decision.allowed;
   }
 
-  /** "Menos disso": o tipo da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
+  /** "Menos disso": o tipo ou a checagem da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
   menosDisso() {
-    const kind = this.current?.kind;
-    if (!kind || !isFalaSilenciavel(kind)) return;
+    const current = this.current;
+    if (!current || !isFalaSilenciavel(current.kind)) return;
+    const key =
+      current.kind === "instrucao" && current.instrucaoId
+        ? chaveCaladaInstrucao(current.instrucaoId)
+        : current.kind;
     State.settings.falaCaladas = calar(
       State.settings.falaCaladas,
-      kind,
+      key,
       Date.now(),
     );
     void Bridge.saveSettings(State.settings);
-    void Bridge.proativoRegistrar(kind, "calou");
+    void Bridge.proativoRegistrar(current.kind, "calou");
   }
 
   /** "Religar": encerra a pausa automática global e restaura os avisos. */
