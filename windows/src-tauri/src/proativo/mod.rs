@@ -19,6 +19,7 @@ pub mod broker;
 pub mod dose;
 pub mod estado;
 pub mod motor;
+pub mod politica;
 pub mod promessa;
 pub mod sugestao;
 
@@ -89,6 +90,14 @@ fn only_hub(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
+fn hub_or_island(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
+}
+
 fn persist(state: &State) {
     if !estado::save_to(&estado::dir(), state) {
         crate::log::line("proativo: não foi possível gravar o estado");
@@ -101,6 +110,10 @@ fn persist(state: &State) {
 /// nada. Não cria timer nem tarefa de fundo.
 pub fn after_cycle(app: &AppHandle) {
     let now = SystemClock.now_ms();
+    if politica::evaluate_auto_pause_now(now) {
+        let _ = app.emit_to("island", "proativo-pausa", ());
+        let _ = app.emit("proativo-changed", ());
+    }
     let want = motor::wants_suggestions(&runtime().state, now);
     // As propostas da J4 abrem a cópia por conta própria: lidas antes de pegar a cópia aqui.
     let proposals = want.then(crate::agenda::pending_proposal_ids);
@@ -114,7 +127,40 @@ pub fn after_cycle(app: &AppHandle) {
             quota,
             proposals: proposals.as_deref(),
         };
-        let out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
+        let mut out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
+        let mut blocked_keys: Vec<(String, politica::AlertType, String)> = Vec::new();
+        out.urgent.retain(|a| {
+            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
+                return true;
+            };
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            if politica::is_blocked_now(alert_type, target, now) {
+                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        out.group.retain(|a| {
+            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
+                return true;
+            };
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            if politica::is_blocked_now(alert_type, target, now) {
+                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        for (key, alert_type, chat_id) in &blocked_keys {
+            if let Some(a) = rt.state.avisos.iter_mut().find(|a| a.key == *key) {
+                a.state = AState::Dismissed;
+                out.changed = true;
+            }
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            politica::record_now(*alert_type, target, politica::Outcome::Pulou);
+        }
         if out.changed {
             persist(&rt.state);
         }
@@ -123,6 +169,12 @@ pub fn after_cycle(app: &AppHandle) {
         out
     });
     if let Some(out) = released.filter(|o| o.count() > 0) {
+        for a in out.urgent.iter().chain(out.group.iter()) {
+            if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+                let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+                politica::record_now(alert_type, target, politica::Outcome::Mostrou);
+            }
+        }
         broker::deliver_proativo(app, &out, now);
     } else if held_changed {
         let _ = app.emit("proativo-changed", ());
@@ -438,7 +490,8 @@ pub fn build_view(
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
-    crate::whatsapp::pessoal::with_store(|store| {
+    let politica_paused = politica::is_auto_paused_now();
+    let mut view = crate::whatsapp::pessoal::with_store(|store| {
         let rt = runtime();
         build_view(store, &rt.state, &rt.held, now, brain)
     })
@@ -476,7 +529,9 @@ fn current_view() -> View {
             group_hours: dose::GROUP_MS / 3_600_000,
             brain: "idle",
         }
-    })
+    });
+    view.auto_paused = view.auto_paused || politica_paused;
+    view
 }
 
 /// Muda o estado e grava. Cada comando abaixo é um clique do dono; nenhum fala com ninguém.
@@ -510,15 +565,80 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
     only_hub(&window)?;
-    change(|state| {
+    let mut dismissed: Option<(Kind, String)> = None;
+    let res = change(|state| {
         let aviso = state
             .avisos
             .iter_mut()
             .find(|a| a.key == id)
             .ok_or("aviso não encontrado")?;
         aviso.state = AState::Dismissed;
+        dismissed = Some((aviso.kind, aviso.chat_id.clone()));
         Ok(())
-    })
+    });
+    if let Some((kind, chat_id)) = dismissed {
+        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            politica::record_now(alert_type, target, politica::Outcome::Dispensou);
+        }
+    }
+    res
+}
+
+/// Registra um resultado opaco vindo da ilha ou do Hub.
+#[tauri::command]
+pub fn proativo_registrar(
+    window: WebviewWindow,
+    alert_type: politica::AlertType,
+    outcome: politica::Outcome,
+    target_hash: Option<String>,
+) -> Result<(), String> {
+    hub_or_island(&window)?;
+    politica::record_now(alert_type, target_hash.as_deref(), outcome);
+    Ok(())
+}
+
+/// Confere se um tipo de fala pode sair agora e se a pausa automática deve mostrar o aviso único de "Religar".
+#[tauri::command]
+pub fn proativo_pode_avisar(
+    window: WebviewWindow,
+    alert_type: politica::AlertType,
+) -> Result<politica::DeliveryDecision, String> {
+    hub_or_island(&window)?;
+    Ok(politica::check_delivery_now(alert_type, None))
+}
+
+/// Lista todas as regras ativas (manuais e aprendidas) como frases simples para Ajustes.
+#[tauri::command]
+pub fn proativo_regras(window: WebviewWindow) -> Result<Vec<politica::RuleView>, String> {
+    only_hub(&window)?;
+    Ok(politica::active_rules_now())
+}
+
+/// Apaga uma regra ativa em Ajustes e restaura a entrega na hora.
+#[tauri::command]
+pub fn proativo_apagar_regra(
+    window: WebviewWindow,
+    id: String,
+) -> Result<Vec<politica::RuleView>, String> {
+    only_hub(&window)?;
+    Ok(politica::delete_rule_now(&id))
+}
+
+/// "Religar": encerra a pausa automática global e restaura os avisos proativos.
+#[tauri::command]
+pub fn proativo_religar(window: WebviewWindow) -> Result<View, String> {
+    hub_or_island(&window)?;
+    politica::resume_auto_pause_now();
+    let now = SystemClock.now_ms();
+    {
+        let mut rt = runtime();
+        if rt.state.auto_paused {
+            motor::resume(&mut rt.state, now);
+            persist(&rt.state);
+        }
+    }
+    Ok(current_view())
 }
 
 /// "Avisar agora" (O3): libera na hora um aviso que a dose segurou e grava a chave no estado.
@@ -528,7 +648,7 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
     let now = SystemClock.now_ms();
     {
         let mut rt = runtime();
-        let Runtime { state, held, .. } = &mut *rt;
+        let Runtime { state, held } = &mut *rt;
         motor::release_held(state, held, &id, now).map_err(String::from)?;
         persist(state);
     }
@@ -539,6 +659,7 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
 #[tauri::command]
 pub fn proativo_resume(window: WebviewWindow) -> Result<View, String> {
     only_hub(&window)?;
+    politica::resume_auto_pause_now();
     let now = SystemClock.now_ms();
     change(|state| {
         motor::resume(state, now);
@@ -715,7 +836,25 @@ pub fn proativo_feedback(
 ) -> Result<View, String> {
     only_hub(&window)?;
     let now = SystemClock.now_ms();
-    change(|state| apply_feedback(state, &id, &action, now).map_err(String::from))
+    let mut target_info: Option<(Kind, String)> = None;
+    let res = change(|state| {
+        if let Some(a) = state.avisos.iter().find(|a| a.key == id) {
+            target_info = Some((a.kind, a.chat_id.clone()));
+        }
+        apply_feedback(state, &id, &action, now).map_err(String::from)
+    });
+    if let Some((kind, chat_id)) = target_info {
+        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            let outcome = match action.as_str() {
+                "useful" => politica::Outcome::Clicou,
+                "muteChat" | "muteSuggestion" => politica::Outcome::Calou,
+                _ => politica::Outcome::Dispensou,
+            };
+            politica::record_now(alert_type, target, outcome);
+        }
+    }
+    res
 }
 
 /// Apaga uma regra da lista "O que o Lumen aprendeu".
@@ -817,6 +956,7 @@ mod tests {
             ("dose", include_str!("dose.rs")),
             ("estado", include_str!("estado.rs")),
             ("motor", include_str!("motor.rs")),
+            ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
             ("sugestao", include_str!("sugestao.rs")),
         ] {
