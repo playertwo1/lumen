@@ -292,6 +292,20 @@ pub trait Env {
     fn front_window(&mut self) -> Option<u64> {
         None
     }
+    /// Transient `(app_id, window_id)` in front, read atomically (never stored or logged).
+    fn front_target(&mut self) -> (Option<String>, Option<u64>) {
+        (self.front_id(), self.front_window())
+    }
+    /// Whether delivery requires a known target (`app` or `window`).
+    /// `true` on Windows and X11; `false` on Wayland where the desktop hides the active window.
+    fn requires_target(&self) -> bool {
+        true
+    }
+    /// `true` when the foreground thread is in a menu mode (menu bar, popup menu,
+    /// or system menu) where Ctrl+V would be swallowed.
+    fn in_menu_mode(&mut self) -> bool {
+        false
+    }
     fn send_paste(&mut self, shift: bool) -> Result<(), String>;
     /// The dictation was cancelled: nothing more may be delivered.
     fn cancelled(&mut self) -> bool {
@@ -321,6 +335,8 @@ pub enum Delivery {
     ModifierHeld,
     /// Another app came to the front: nothing pasted there.
     WindowChanged,
+    /// Foreground thread is in menu mode: no Ctrl+V injected.
+    MenuActive,
     /// Windows refused the keystrokes.
     KeystrokeFailed,
     ClipboardFailed,
@@ -429,7 +445,11 @@ pub fn deliver_ex<E: Env>(
         return (Delivery::Cancelled, Restore::NotApplicable);
     }
     env.begin_delivery();
-    let target_kind = if target.is_some() { "some" } else { "none" };
+    let target_kind = match (target.is_some(), window.is_some()) {
+        (true, _) => "some",
+        (false, true) => "window_only",
+        (false, false) => "none",
+    };
     let (saved, seq_after_write, released_after, front_changed) = {
         let scope = SuppressScope::enter(env);
         let saved = scope.env.save_clipboard();
@@ -443,18 +463,21 @@ pub fn deliver_ex<E: Env>(
             return (Delivery::ModifierHeld, Restore::NotApplicable);
         }
         let released_after = waited.elapsed().as_millis();
-        let mut front_changed = false;
-        if let Some(target) = target {
-            // Re-checked right before sending; the old window is never brought back.
-            // Same program is not enough: the window (and so the field) must be the same too.
-            front_changed = scope.env.front_id().as_deref() != Some(target)
-                || window.is_some_and(|w| scope.env.front_window() != Some(w));
-            if front_changed {
-                scope.env.note(&format!(
-                    "paste timing: keys released after {released_after} ms, front_changed=true, target=some"
-                ));
-                return (Delivery::WindowChanged, Restore::NotApplicable);
-            }
+        // Re-checked right before sending; the old window is never brought back.
+        // Same program is not enough: the window (and so the field) must be the same too.
+        // Fail closed when both target and window are unknown on platforms that require a target.
+        let front_changed = if target.is_none() && window.is_none() {
+            scope.env.requires_target()
+        } else {
+            let (cur_id, cur_win) = scope.env.front_target();
+            target.is_some_and(|t| cur_id.as_deref() != Some(t))
+                || window.is_some_and(|w| cur_win != Some(w))
+        };
+        if front_changed {
+            scope.env.note(&format!(
+                "paste timing: keys released after {released_after} ms, front_changed=true, target={target_kind}"
+            ));
+            return (Delivery::WindowChanged, Restore::NotApplicable);
         }
         // Cancelled while the clipboard was being prepared: nothing is typed, and our own text goes away.
         if scope.env.cancelled() {
@@ -462,6 +485,12 @@ pub fn deliver_ex<E: Env>(
                 put_back(scope.env, saved);
             }
             return (Delivery::Cancelled, Restore::NotApplicable);
+        }
+        if scope.env.in_menu_mode() {
+            scope.env.note(&format!(
+                "paste timing: keys released after {released_after} ms, in_menu_mode=true, target={target_kind}"
+            ));
+            return (Delivery::MenuActive, Restore::NotApplicable);
         }
         if scope.env.send_paste(shift).is_err() {
             return (Delivery::KeystrokeFailed, Restore::NotApplicable);
@@ -642,6 +671,23 @@ impl Env for SystemEnv<'_> {
     fn front_window(&mut self) -> Option<u64> {
         super::os::foreground_window()
     }
+    fn front_target(&mut self) -> (Option<String>, Option<u64>) {
+        let (app, win) = super::os::foreground_target();
+        (app.map(|(id, _)| id), win)
+    }
+    fn requires_target(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        {
+            !super::os::is_wayland()
+        }
+        #[cfg(windows)]
+        {
+            true
+        }
+    }
+    fn in_menu_mode(&mut self) -> bool {
+        super::os::foreground_in_menu_mode()
+    }
     fn send_paste(&mut self, shift: bool) -> Result<(), String> {
         super::os::send_paste(shift)
     }
@@ -676,6 +722,8 @@ mod tests {
         released: bool,
         front: Option<String>,
         window: Option<u64>,
+        requires_target: bool,
+        menu_mode: bool,
         send_ok: bool,
         set_ok: bool,
         /// Text copied by the user while the paste was in flight.
@@ -693,6 +741,8 @@ mod tests {
                 released: true,
                 front: Some("chrome".into()),
                 window: Some(7),
+                requires_target: true,
+                menu_mode: false,
                 send_ok: true,
                 set_ok: true,
                 user_copy: None,
@@ -735,6 +785,15 @@ mod tests {
         fn front_window(&mut self) -> Option<u64> {
             self.window
         }
+        fn front_target(&mut self) -> (Option<String>, Option<u64>) {
+            (self.front.clone(), self.window)
+        }
+        fn requires_target(&self) -> bool {
+            self.requires_target
+        }
+        fn in_menu_mode(&mut self) -> bool {
+            self.menu_mode
+        }
         fn send_paste(&mut self, shift: bool) -> Result<(), String> {
             self.log.push(format!("paste:{shift}"));
             if self.send_ok {
@@ -762,7 +821,7 @@ mod tests {
         let mut f = Fake::new();
         f.cancel_from_call = Some(1); // ASR finished after the user cancelled
         assert_eq!(
-            deliver_ex(&mut f, "x", false, None, None, false),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false),
             (Delivery::Cancelled, Restore::NotApplicable)
         );
         assert!(f.log.is_empty());
@@ -774,7 +833,7 @@ mod tests {
         let mut f = Fake::new();
         f.cancel_from_call = Some(2);
         assert_eq!(
-            deliver_ex(&mut f, "x", false, None, None, false).0,
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false).0,
             Delivery::Cancelled
         );
         assert_eq!(f.log, ["set:x", "set:antigo"]);
@@ -785,7 +844,7 @@ mod tests {
     fn default_choice_restores_the_previous_text() {
         let mut f = Fake::new();
         assert_eq!(
-            deliver_ex(&mut f, "x", false, None, None, false),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false),
             (Delivery::Sent, Restore::Restored)
         );
         assert_eq!(f.clip.as_deref(), Some("antigo"));
@@ -795,7 +854,7 @@ mod tests {
     fn keeping_the_dictated_text_leaves_it_on_the_clipboard() {
         let mut f = Fake::new();
         assert_eq!(
-            deliver_ex(&mut f, "x", false, None, None, true),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), true),
             (Delivery::Sent, Restore::KeptDictated)
         );
         assert_eq!(f.log, ["set:x", "paste:false"]);
@@ -807,7 +866,7 @@ mod tests {
         let mut f = Fake::new();
         f.user_copy = Some("novo".into());
         assert_eq!(
-            deliver_ex(&mut f, "x", false, None, None, false),
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false),
             (Delivery::Sent, Restore::UserCopyKept)
         );
         assert_eq!(f.clip.as_deref(), Some("novo"));
@@ -819,7 +878,7 @@ mod tests {
             let mut f = Fake::new();
             f.other = true;
             assert_eq!(
-                deliver_ex(&mut f, "x", false, None, None, keep),
+                deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), keep),
                 (Delivery::Sent, Restore::Unsupported)
             );
         }
@@ -837,7 +896,7 @@ mod tests {
             let mut f = Fake::new();
             f.send_ok = false;
             assert_eq!(
-                deliver_ex(&mut f, "x", false, None, None, keep),
+                deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), keep),
                 (Delivery::KeystrokeFailed, Restore::NotApplicable)
             );
             assert_eq!(f.clip.as_deref(), Some("x")); // the words stay for a manual Ctrl+V
@@ -853,7 +912,15 @@ mod tests {
         assert!(!prefs.keep_dictated_copied);
         let mut f = Fake::new();
         assert_eq!(
-            deliver_ex(&mut f, "x", false, None, None, prefs.keep_dictated_copied).1,
+            deliver_ex(
+                &mut f,
+                "x",
+                false,
+                Some("chrome"),
+                Some(7),
+                prefs.keep_dictated_copied,
+            )
+            .1,
             Restore::Restored
         );
     }
@@ -873,7 +940,10 @@ mod tests {
     fn empty_clipboard_is_cleared_again() {
         let mut f = Fake::new();
         f.clip = None;
-        assert_eq!(deliver(&mut f, "x", true, None, None), Delivery::Sent);
+        assert_eq!(
+            deliver(&mut f, "x", true, Some("chrome"), Some(7)),
+            Delivery::Sent
+        );
         assert_eq!(f.log, ["set:x", "paste:true", "clear"]);
         assert_eq!(f.clip, None);
     }
@@ -882,7 +952,10 @@ mod tests {
     fn non_text_clipboard_is_not_overwritten_afterwards_by_a_guess() {
         let mut f = Fake::new();
         f.other = true;
-        assert_eq!(deliver(&mut f, "x", false, None, None), Delivery::Sent);
+        assert_eq!(
+            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            Delivery::Sent
+        );
         assert_eq!(f.log, ["set:x", "paste:false"]);
     }
 
@@ -890,7 +963,10 @@ mod tests {
     fn a_copy_made_meanwhile_is_kept() {
         let mut f = Fake::new();
         f.user_copy = Some("novo".into());
-        assert_eq!(deliver(&mut f, "x", false, None, None), Delivery::Sent);
+        assert_eq!(
+            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
+            Delivery::Sent
+        );
         assert_eq!(f.clip.as_deref(), Some("novo"));
     }
 
@@ -899,7 +975,7 @@ mod tests {
         let mut f = Fake::new();
         f.released = false;
         assert_eq!(
-            deliver(&mut f, "x", false, None, None),
+            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
             Delivery::ModifierHeld
         );
         assert_eq!(f.log, ["set:x"]);
@@ -951,10 +1027,55 @@ mod tests {
     }
 
     #[test]
-    fn without_a_target_the_window_is_not_checked() {
+    fn window_guard_still_applies_without_an_app_target() {
         let mut f = Fake::new();
-        f.window = Some(99);
+        f.front = None;
+        f.window = Some(7);
         assert_eq!(deliver(&mut f, "x", false, None, Some(7)), Delivery::Sent);
+
+        let mut f = Fake::new();
+        f.front = None;
+        f.window = Some(99);
+        assert_eq!(
+            deliver(&mut f, "x", false, None, Some(7)),
+            Delivery::WindowChanged
+        );
+        assert_eq!(f.log, ["set:x"]);
+        assert_eq!(f.clip.as_deref(), Some("x"));
+
+        let mut f = Fake::new();
+        f.front = None;
+        f.window = None;
+        assert_eq!(
+            deliver(&mut f, "x", false, None, Some(7)),
+            Delivery::WindowChanged
+        );
+    }
+
+    #[test]
+    fn missing_target_and_window_aborts_when_target_is_required() {
+        let mut f = Fake::new();
+        f.requires_target = true;
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, None, false),
+            (Delivery::WindowChanged, Restore::NotApplicable)
+        );
+        assert_eq!(f.log, ["set:x"]);
+        assert_eq!(f.clip.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn missing_target_and_window_sends_when_target_is_not_required() {
+        let mut f = Fake::new();
+        f.requires_target = false;
+        f.front = None;
+        f.window = None;
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, None, None, false),
+            (Delivery::Sent, Restore::Restored)
+        );
+        assert_eq!(f.log, ["set:x", "paste:false", "set:antigo"]);
+        assert_eq!(f.clip.as_deref(), Some("antigo"));
     }
 
     #[test]
@@ -982,10 +1103,24 @@ mod tests {
         let mut f = Fake::new();
         f.send_ok = false;
         assert_eq!(
-            deliver(&mut f, "x", false, None, None),
+            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
             Delivery::KeystrokeFailed
         );
         assert_eq!(f.clip.as_deref(), Some("x"));
+    }
+
+    #[test]
+    fn active_menu_mode_refuses_paste_and_keeps_words_on_clipboard() {
+        for keep in [false, true] {
+            let mut f = Fake::new();
+            f.menu_mode = true;
+            assert_eq!(
+                deliver_ex(&mut f, "texto ditado", false, Some("chrome"), Some(7), keep),
+                (Delivery::MenuActive, Restore::NotApplicable)
+            );
+            assert_eq!(f.log, ["set:texto ditado"]);
+            assert_eq!(f.clip.as_deref(), Some("texto ditado"));
+        }
     }
 
     #[test]
@@ -993,7 +1128,7 @@ mod tests {
         let mut f = Fake::new();
         f.set_ok = false;
         assert_eq!(
-            deliver(&mut f, "x", false, None, None),
+            deliver(&mut f, "x", false, Some("chrome"), Some(7)),
             Delivery::ClipboardFailed
         );
         assert!(f.log.is_empty());
