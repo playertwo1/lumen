@@ -6,11 +6,11 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { emit, internals, resetCalls } from "./tauri.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
-const { root } = installFakeDom();
+installFakeDom();
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
 document.documentElement = { lang: "pt-BR" };

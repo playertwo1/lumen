@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
-const { root } = installFakeDom();
+installFakeDom();
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
 document.documentElement = { lang: "pt-BR" };
@@ -22,27 +22,6 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
 setLanguage("pt-BR");
 
-const waConv = (over = {}) => ({
-  id: "5500000000009@s.whatsapp.net",
-  name: "Carla Sintetica",
-  isGroup: false,
-  messages: [
-    {
-      id: "w1",
-      chat: "c",
-      sender: "s",
-      senderName: "Carla Sintetica",
-      text: "Chego às 18h?",
-      media: { kind: "none" },
-      date: 1_700_000_000_000,
-      fromMe: false,
-      mentionsMe: false,
-    },
-  ],
-  unread: 1,
-  lastActivity: 1_700_000_000_000,
-  ...over,
-});
 const waView = (conversations) => ({
   on: true,
   link: { state: "connected" },
@@ -80,8 +59,6 @@ function mount() {
   mounted.push(painel);
   return { painel, page: painel.el };
 }
-const button = (page, label) =>
-  page.find("button").find((b) => b.textContent === label);
 
 function cleanup(t) {
   const before = WhatsApp.view;
