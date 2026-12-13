@@ -10597,6 +10597,9 @@
     "Lumen compass": {
       "zh-Hans": "Lumen 指南针", "hi": "Lumen कम्पास", "es": "Brújula de Lumen", "ar": "بوصلة Lumen", "fr": "Boussole Lumen", "bn": "Lumen কম্পাস", "pt-BR": "Bússola do Lumen", "ru": "Компас Lumen", "id": "Kompas Lumen", "de": "Lumen-Kompass", "tr": "Lumen pusulası", "ko": "Lumen 나침반", "ja": "Lumenコンパス"
     },
+    "Lumen companion": {
+      "zh-Hans": "Lumen 伙伴", "hi": "Lumen साथी", "es": "Compañero Lumen", "ar": "رفيق Lumen", "fr": "Compagnon Lumen", "bn": "Lumen সঙ্গী", "pt-BR": "Companheiro Lumen", "ru": "Помощник Lumen", "id": "Pendamping Lumen", "de": "Lumen-Begleiter", "tr": "Lumen yardımcısı", "ko": "Lumen 동반자", "ja": "Lumenコンパニオン"
+    },
     "Lumen greeting animation": {
       "zh-Hans": "Lumen 问候动画", "hi": "Lumen अभिवादन एनीमेशन", "es": "Animación de saludo de Lumen", "ar": "رسوم تحية Lumen", "fr": "Animation d’accueil de Lumen", "bn": "Lumen অভিবাদন অ্যানিমেশন", "pt-BR": "Animação de boas-vindas do Lumen", "ru": "Анимация приветствия Lumen", "id": "Animasi sapaan Lumen", "de": "Lumen-Begrüßungsanimation", "tr": "Lumen karşılama animasyonu", "ko": "Lumen 인사 애니메이션", "ja": "Lumenの挨拶アニメーション"
     },
@@ -10812,6 +10815,9 @@
     },
     "Propose": {
       "zh-Hans": "提议", "hi": "प्रस्ताव करें", "es": "Proponer", "ar": "اقتراح", "fr": "Proposer", "bn": "প্রস্তাব করুন", "pt-BR": "Propor", "ru": "Предложить", "id": "Usulkan", "de": "Vorschlagen", "tr": "Öner", "ko": "제안", "ja": "提案"
+    },
+    "Open or close the big panel": {
+      "zh-Hans": "打开或关闭大面板", "hi": "बड़ा पैनल खोलें या बंद करें", "es": "Abrir o cerrar el panel grande", "ar": "فتح اللوحة الكبيرة أو إغلاقها", "fr": "Ouvrir ou fermer le grand panneau", "bn": "বড় প্যানেল খুলুন বা বন্ধ করুন", "pt-BR": "Abrir ou fechar o painel grande", "ru": "Открыть или закрыть большую панель", "id": "Buka atau tutup panel besar", "de": "Großes Panel öffnen oder schließen", "tr": "Büyük paneli aç veya kapat", "ko": "큰 패널 열기 또는 닫기", "ja": "大きいパネルを開くまたは閉じる"
     },
     "Command palette": { "pt-BR": "Paleta de comandos" },
     "Search commands, tasks, notes and snippets": { "pt-BR": "Buscar comandos, tarefas, anotações e trechos" },
