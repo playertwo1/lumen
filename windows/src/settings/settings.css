@@ -460,6 +460,40 @@ html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"]
   direction: ltr;
 }
 
+@media (max-width: 720px) {
+  #settings-root .row > label {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root .row.shortcut {
+    flex-wrap: wrap;
+  }
+
+  #settings-root .shortcut-name,
+  #settings-root .hint,
+  #settings-root section > h2 {
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root .keycap {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root select,
+  #settings-root input[type="text"],
+  #settings-root input[type="password"],
+  #settings-root input[type="url"],
+  #settings-root input[type="number"] {
+    max-width: 100%;
+    min-width: 0;
+  }
+}
+
 /* Settings → Android phone: the pairing QR code (an SVG from Rust, black on white). */
 #settings-root .qr { width: 220px; max-width: 100%; background: #fff; border-radius: 8px; padding: 4px; }
 #settings-root .qr svg { display: block; width: 100%; height: auto; }

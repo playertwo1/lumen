@@ -66,6 +66,7 @@ export const HUB_ICONS: Record<string, string> = {
     "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17",
   chevronLeft: "M14.5 6l-6 6 6 6",
   chevronRight: "M9.5 6l6 6-6 6",
+  menu: "M4 6h16M4 12h16M4 18h16",
 };
 
 export function icon(name: string): SVGSVGElement {

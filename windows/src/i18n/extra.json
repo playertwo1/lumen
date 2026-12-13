@@ -10518,6 +10518,12 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Open navigation": {
+      "zh-Hans": "打开导航", "hi": "नेविगेशन खोलें", "es": "Abrir navegación", "ar": "فتح التنقل", "fr": "Ouvrir la navigation", "bn": "নেভিগেশন খুলুন", "pt-BR": "Abrir navegação", "ru": "Открыть навигацию", "id": "Buka navigasi", "de": "Navigation öffnen", "tr": "Gezinmeyi aç", "ko": "탐색 열기", "ja": "ナビゲーションを開く"
+    },
+    "Close navigation": {
+      "zh-Hans": "关闭导航", "hi": "नेविगेशन बंद करें", "es": "Cerrar navegación", "ar": "إغلاق التنقل", "fr": "Fermer la navigation", "bn": "নেভিগেশন বন্ধ করুন", "pt-BR": "Fechar navegação", "ru": "Закрыть навигацию", "id": "Tutup navigasi", "de": "Navigation schließen", "tr": "Gezinmeyi kapat", "ko": "탐색 닫기", "ja": "ナビゲーションを閉じる"
     }
   }
 }
