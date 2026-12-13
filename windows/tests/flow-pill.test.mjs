@@ -394,7 +394,7 @@ test("tooltips comply with WCAG 1.4.13: shown on focusin and pointerenter, hover
 
   const dictateBtn = root.querySelector("#pill-btn-dictate");
   dictateBtn.fire("focusin");
-  let tip = root.querySelector("#pill-tooltip");
+  const tip = root.querySelector("#pill-tooltip");
   assert.ok(tip, "tooltip renders on focusin");
   assert.equal(tip.getAttribute("role"), "tooltip");
   assert.equal(dictateBtn.getAttribute("aria-describedby"), "pill-tooltip");

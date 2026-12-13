@@ -805,7 +805,7 @@ mod wayland {
 mod tests {
     use super::*;
 
-    const MAC_IDS: [&str; 18] = [
+    const MAC_IDS: [&str; 19] = [
         "toggleIsland",
         "openChat",
         "goToAlert",

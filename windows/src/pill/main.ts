@@ -503,10 +503,15 @@ function content(l: Look): HTMLElement {
           id: "pill-btn-note",
           label: t("Record a call"),
         }),
-        pillButton("copy", "Copiar último ditado", () => runPillAction("copyLast"), {
-          id: "pill-btn-copy",
-          label: "Copiar último ditado",
-        }),
+        pillButton(
+          "copy",
+          "Copiar último ditado",
+          () => runPillAction("copyLast"),
+          {
+            id: "pill-btn-copy",
+            label: "Copiar último ditado",
+          },
+        ),
         pillButton("window", t("Open Coucou"), () => runPillAction("hub"), {
           id: "pill-btn-hub",
           label: t("Open Coucou"),
@@ -650,7 +655,9 @@ function bubble(): HTMLElement | null {
         act.setAttribute("type", "button");
         act.type = "button";
         act.setAttribute("aria-label", a.action);
-        act.addEventListener("click", () => runPillAction("announcement", a.id));
+        act.addEventListener("click", () =>
+          runPillAction("announcement", a.id),
+        );
         actions.append(act);
       }
       if (a.secondaryAction) {
