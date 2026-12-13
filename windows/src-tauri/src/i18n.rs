@@ -1157,6 +1157,8 @@ mod tests {
             "Replacement for {0}",
             "Dictionary word",
             "Task completed",
+            "Moved \"{title}\" to {column}",
+            "Restored \"{title}\" to {column}",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
