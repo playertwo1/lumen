@@ -5,7 +5,7 @@
 
 import { TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
-import { announce } from "../core/live-region";
+import { announce, statusBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
 import {
   trapFocus,
@@ -442,9 +442,11 @@ export function createCommandPalette(
     });
     resultsEl = results;
 
-    const emptyNotice = h("div", {
+    const emptyNotice = statusBanner({
       class: "hub-palette-empty",
-      role: "status",
+      silent: true,
+      hidden: true,
+      style: "display:none",
       text: t("No results found"),
     });
     emptyNotice.hidden = true;

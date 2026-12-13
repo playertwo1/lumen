@@ -4,6 +4,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 import { flush } from "./helpers.mjs";
@@ -50,6 +51,9 @@ const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
+const { createMiniBot, syncMiniBotStates, pruneMiniBots } = await import(
+  "../src/mochi/minibots.ts"
+);
 const { colorDot } = await import("../src/settings/colors.ts");
 const { PILL_PALETTE, pillColorName } = await import(
   "../src/core/pill-colors.ts"
@@ -748,16 +752,27 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
       "island-tab-overview",
     );
 
-    // 7 inline tabs have role="tab"
+    // 7 inline tabs have role="tab" and live inside role="tablist" without aria-owns
     const allTabButtons = header.el.find(".tab");
     const roleTabs = allTabButtons.filter(
       (b) => b.getAttribute("role") === "tab",
     );
     assert.equal(roleTabs.length, 7);
+    assert.equal(tablist.getAttribute("aria-owns"), null);
+    for (const tab of roleTabs) {
+      assert.equal(
+        tablist.contains(tab),
+        true,
+        `${tab.id} must be inside .tabs-list`,
+      );
+    }
+    const clipboardTab = allTabButtons[6];
+    assert.equal(clipboardTab.id, "island-tab-clipboard");
+    assert.equal(tablist.contains(clipboardTab), true);
 
     // External shortcuts (tabNotes, tabMail, tabOcr) are outside role="tablist" and are standard buttons
-    const notesBtn = allTabButtons[6];
-    const mailBtn = allTabButtons[7];
+    const notesBtn = allTabButtons[7];
+    const mailBtn = allTabButtons[8];
     const ocrBtn = allTabButtons[9];
     for (const ext of [notesBtn, mailBtn, ocrBtn]) {
       assert.equal(
@@ -803,14 +818,82 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
 
     tabChat.fire("keydown", { key: "End" });
     assert.equal(State.view, "clipboard");
-    assert.equal(allTabButtons[8].getAttribute("aria-selected"), "true");
+    assert.equal(clipboardTab.getAttribute("aria-selected"), "true");
 
-    allTabButtons[8].fire("keydown", { key: "Home" });
+    clipboardTab.fire("keydown", { key: "Home" });
     assert.equal(State.view, "overview");
     assert.equal(tabHome.getAttribute("aria-selected"), "true");
   } finally {
     State.view = prevView;
   }
+});
+
+test("Island: #views preserves role=tabpanel outside painel and #mini-grid labels compact agent indicators", () => {
+  const islandSrc = readFileSync(
+    new URL("../src/island/island.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    islandSrc,
+    /if \(State\.view === "painel"\) this\.viewsEl\.setAttribute\("role", "none"\);\s*else this\.viewsEl\.setAttribute\("role", "tabpanel"\);/,
+    "#views must restore role=tabpanel when view !== painel",
+  );
+  assert.match(
+    islandSrc,
+    /id:\s*"mini-grid"[\s\S]*?role:\s*"group"[\s\S]*?"aria-label":\s*tl\("Active agents"\)[\s\S]*?"aria-live":\s*"polite"/,
+    "#mini-grid must be a labeled polite group",
+  );
+  assert.match(
+    islandSrc,
+    /this\.miniGrid\.setAttribute\("aria-hidden", showGrid \? "false" : "true"\);/,
+    "#mini-grid must toggle aria-hidden when hidden in expanded mode",
+  );
+
+  const task = {
+    id: "agent_test_a11y",
+    name: "Claude Code",
+    color: "#d97757",
+    state: "working",
+    stepIndex: 0,
+    steps: [],
+    source: "agent",
+    isIntegration: false,
+  };
+
+  // Decorative mini-bot (pills/spotify) stays hidden from assistive tech
+  const decorative = createMiniBot(task, 24);
+  assert.equal(decorative.getAttribute("role"), null);
+  assert.equal(decorative.getAttribute("aria-label"), null);
+  assert.equal(decorative.getAttribute("aria-hidden"), "true");
+  assert.equal(
+    decorative.find("canvas")[0].getAttribute("aria-hidden"),
+    "true",
+  );
+
+  // Accessible mini-bot (#mini-grid) carries role="img", localized aria-label, and title
+  const host = root();
+  const accessible = createMiniBot(task, 13, undefined, { accessible: true });
+  host.append(accessible);
+  assert.equal(accessible.getAttribute("role"), "img");
+  assert.equal(accessible.getAttribute("aria-hidden"), null);
+  assert.equal(
+    accessible.getAttribute("aria-label"),
+    "Claude Code: Trabalhando",
+  );
+  assert.equal(accessible.title, "Claude Code: Trabalhando");
+  assert.equal(
+    accessible.find("canvas")[0].getAttribute("aria-hidden"),
+    "true",
+  );
+
+  // syncMiniBotStates updates aria-label and title when state changes
+  task.state = "finished";
+  syncMiniBotStates([task]);
+  assert.equal(accessible.getAttribute("aria-label"), "Claude Code: Feito");
+  assert.equal(accessible.title, "Claude Code: Feito");
+
+  host.replaceChildren();
+  pruneMiniBots();
 });
 
 test("trapFocus: supports restoreFocus, trigger aria-expanded, shouldHandleEscape, and inertTargets", () => {
