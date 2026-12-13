@@ -4,7 +4,12 @@
 // island's settings are drawn here, one Notch page at a time.
 
 import "./settings.css";
-import { alertBanner, announce, statusBanner } from "../core/live-region";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../core/live-region";
 import { googleWizard } from "../hub/conectar";
 import {
   Bridge,
@@ -35,6 +40,7 @@ import {
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
 import {
+  chaveCaladaInstrucao,
   horaDoBomDia,
   horaDoFecharDia,
   MAX_INSTRUCOES,
@@ -963,7 +969,7 @@ function chatLocationSection(): HTMLElement {
   input.value = settings.chatLocation;
   const saveBtn = h("button", { class: "primary", text: "Salvar" });
   const clearBtn = h("button", { text: "Apagar" }) as HTMLButtonElement;
-  const note = statusBanner({ class: "hint" });
+  const note = liveBannerSlot({ class: "hint" });
   const refresh = () => {
     clearBtn.disabled = !settings.chatLocation;
   };
@@ -971,18 +977,14 @@ function chatLocationSection(): HTMLElement {
     try {
       settings.chatLocation = value;
       await save();
-      note.className = "hint";
-      note.setAttribute("role", "status");
-      note.setAttribute("aria-live", "polite");
-      note.textContent = done;
-      announce(done, { politeness: "polite" });
+      note.show(done, { class: "hint", politeness: "polite", force: true });
     } catch (err) {
       const msg = String(err).replace(/^Error:\s*/, "");
-      note.className = "notice err";
-      note.setAttribute("role", "alert");
-      note.setAttribute("aria-live", "assertive");
-      note.textContent = msg;
-      announce(msg, { politeness: "assertive" });
+      note.show(msg, {
+        class: "notice err",
+        politeness: "assertive",
+        force: true,
+      });
     }
     refresh();
   }
@@ -1004,7 +1006,7 @@ function chatLocationSection(): HTMLElement {
       text: "Opcional. Se você preencher, a cidade é enviada ao provedor do chat junto com cada pergunta, para respostas locais como clima e lugares. Apague para parar de enviar.",
     }),
     h("div", { class: "row" }, input, saveBtn, clearBtn),
-    note,
+    note.el,
   );
 }
 
@@ -1380,9 +1382,18 @@ function localSection(customKey: boolean): HTMLElement {
       connect.disabled = false;
     });
 
-    block.append(h("div", { class: "row" }, label, input, connect));
-    if (id === "custom")
-      block.append(h("div", { class: "row" }, h("label", { text: "" }), key));
+    const inputRow = labeledRow(t(def.name), input, { extra: [connect] });
+    const inputLabel = inputRow.children[0];
+    if (inputLabel) {
+      inputLabel.prepend(
+        h("i", {
+          class: "dot",
+          style: `background:${p.accent};margin-right:8px`,
+        }),
+      );
+    }
+    block.append(inputRow);
+    if (id === "custom") block.append(labeledRow(t("API key"), key));
     block.append(status, exposure);
     showExposure();
     return block;
@@ -2995,9 +3006,10 @@ function falasRows(): HTMLElement[] {
       { describedBy: cutucadasHint },
     ),
     cutucadasHint,
-    caladasRow(),
-    ...fecharDiaRows(),
-    ...instrucoesRows(),
+    ...(() => {
+      const caladas = caladasRow();
+      return [caladas.el, ...fecharDiaRows(), ...instrucoesRows(caladas.draw)];
+    })(),
   ];
 }
 
@@ -3005,7 +3017,7 @@ function falasRows(): HTMLElement[] {
  * Checagens com instrução (L-LB3): "todo dia útil às 8h, me avise só se houver algo do banco". Cada uma com o
  * texto, a hora, só dias úteis, ligada e Apagar. Salvar aqui é a aprovação do dono: o modelo nunca cria nem muda.
  */
-function instrucoesRows(): HTMLElement[] {
+function instrucoesRows(onCaladasChange?: () => void): HTMLElement[] {
   const list = h("div", { class: "fala-instrucoes" });
   const add = h("button", { text: "Adicionar checagem" }) as HTMLButtonElement;
   const lista = () => [...(settings.falaInstrucoes ?? [])];
@@ -3026,7 +3038,7 @@ function instrucoesRows(): HTMLElement[] {
         style: "flex:1 1 auto;min-width:0",
       }) as HTMLInputElement;
       texto.value = item.texto;
-      texto.addEventListener("change", () =>
+      texto.addEventListener("change", () => {
         guardar(
           lista().map((i) =>
             i.id === item.id
@@ -3036,8 +3048,9 @@ function instrucoesRows(): HTMLElement[] {
                 }
               : i,
           ),
-        ),
-      );
+        );
+        onCaladasChange?.();
+      });
       const hora = h("input", {
         type: "time",
         "aria-label": "Horário da checagem",
@@ -3084,8 +3097,15 @@ function instrucoesRows(): HTMLElement[] {
           h("button", {
             text: "Apagar",
             onclick: () => {
+              const key = chaveCaladaInstrucao(item.id);
+              if (settings.falaCaladas && key in settings.falaCaladas) {
+                const nextCaladas = { ...settings.falaCaladas };
+                delete nextCaladas[key];
+                settings.falaCaladas = nextCaladas;
+              }
               guardar(lista().filter((i) => i.id !== item.id));
               draw();
+              onCaladasChange?.();
             },
           }),
         ),
@@ -3146,23 +3166,77 @@ function fecharDiaRows(): HTMLElement[] {
   ];
 }
 
-/** Os tipos de cutucada calados com "Menos disso", cada um com "Reativar". Nada calado: a linha some. */
-function caladasRow(): HTMLElement {
+/** Regras ativas (manuais e aprendidas): cada uma em uma frase simples, com "Apagar" ou "Reativar". */
+function caladasRow(): { el: HTMLElement; draw: () => void } {
   const box = h("div", { class: "row" });
   const NOMES: Record<string, string> = {
+    bomDia: "Bom dia",
+    fecharDia: "Fechar o dia",
+    instrucao: "Checagens com IA",
     compromisso: "Compromisso daqui a pouco",
     conversa: "Conversa esperando",
   };
+  const INSTRUCAO_PREFIX = "instrucao:";
+  let regras: {
+    id: string;
+    kind: "mute" | "backoff" | "autoPause";
+    alertType?: string;
+    untilMs?: number;
+    description: string;
+  }[] = [];
+
   const draw = () => {
     clear(box);
     const now = Date.now();
-    const vivas = Object.entries(settings.falaCaladas ?? {}).filter(
-      ([, ate]) => typeof ate === "number" && ate > now,
+    const instrucoes = settings.falaInstrucoes ?? [];
+    const cobertos = new Set(
+      regras
+        .filter((r) => r.kind === "mute" && r.alertType)
+        .map((r) => r.alertType as string),
     );
-    box.style.display = vivas.length > 0 ? "" : "none";
-    if (vivas.length === 0) return;
-    box.append(h("label", { text: "Calados por 7 dias" }));
-    for (const [kind, ate] of vivas) {
+    const vivas: { kind: string; ate: number; label: string }[] = [];
+    for (const [kind, ate] of Object.entries(settings.falaCaladas ?? {})) {
+      if (typeof ate !== "number" || ate <= now || cobertos.has(kind)) continue;
+      if (kind.startsWith(INSTRUCAO_PREFIX)) {
+        const id = kind.slice(INSTRUCAO_PREFIX.length);
+        const inst = instrucoes.find((i) => i.id === id);
+        if (!inst) continue;
+        vivas.push({
+          kind,
+          ate,
+          label: inst.texto.trim() || "Checagem com IA",
+        });
+      } else {
+        vivas.push({ kind, ate, label: NOMES[kind] ?? kind });
+      }
+    }
+    const total = regras.length + vivas.length;
+    box.style.display = total > 0 ? "" : "none";
+    if (total === 0) return;
+    box.append(h("label", { text: "O que o Lumen aprendeu" }));
+    for (const regra of regras) {
+      box.append(
+        h("span", {
+          class: "hint",
+          text: regra.description,
+        }),
+        h("button", {
+          text: regra.kind === "autoPause" ? "Reativar" : "Apagar",
+          onclick: async () => {
+            const nextRegras = await Bridge.proativoApagarRegra(regra.id);
+            regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
+            if (regra.alertType && settings.falaCaladas?.[regra.alertType]) {
+              const next = { ...(settings.falaCaladas ?? {}) };
+              delete next[regra.alertType];
+              settings.falaCaladas = next;
+              void save();
+            }
+            draw();
+          },
+        }),
+      );
+    }
+    for (const { kind, ate, label } of vivas) {
       const dia = new Date(ate).toLocaleDateString("pt-BR", {
         day: "2-digit",
         month: "2-digit",
@@ -3170,7 +3244,7 @@ function caladasRow(): HTMLElement {
       box.append(
         h("span", {
           class: "hint",
-          text: `${NOMES[kind] ?? kind} (até ${dia})`,
+          text: `${label} silenciado até ${dia}.`,
         }),
         h("button", {
           text: "Reativar",
@@ -3186,7 +3260,13 @@ function caladasRow(): HTMLElement {
     }
   };
   draw();
-  return box;
+  void Bridge.proativoRegras().then((list) => {
+    if (list) {
+      regras = list;
+      draw();
+    }
+  });
+  return { el: box, draw };
 }
 
 function recapRows(): HTMLElement[] {
@@ -3247,7 +3327,7 @@ export function mochiAuditRows(): HTMLElement[] {
     ),
   };
   const countHint = h("span", { class: "hint" });
-  const feedback = h("span", { class: "hint" });
+  const feedback = liveBannerSlot({ tag: "span", class: "hint" });
   let clearTimer: number | null = null;
   let clearedActive = false;
 
@@ -3279,34 +3359,34 @@ export function mochiAuditRows(): HTMLElement[] {
         await MochiBridge.auditClear();
         clearedActive = true;
         setCount([]);
-        feedback.className = "hint";
-        feedback.setAttribute("role", "status");
-        feedback.setAttribute("aria-live", "polite");
-        feedback.textContent = T.cleared;
-        announce(T.cleared, { politeness: "polite" });
+        feedback.show(T.cleared, {
+          class: "hint",
+          politeness: "polite",
+          force: true,
+        });
         clearTimer = window.setTimeout(() => {
           clearTimer = null;
           clearedActive = false;
           clearBtn.disabled = false;
-          feedback.textContent = "";
+          feedback.clear();
         }, 2400);
       } catch (err) {
         clearBtn.disabled = false;
         const msg = t("Could not clear tool log: {error}", {
           error: String(err).replace(/^Error:\s*/, ""),
         });
-        feedback.className = "notice err";
-        feedback.setAttribute("role", "alert");
-        feedback.setAttribute("aria-live", "assertive");
-        feedback.textContent = msg;
-        announce(msg, { politeness: "assertive" });
+        feedback.show(msg, {
+          class: "notice err",
+          politeness: "assertive",
+          force: true,
+        });
       }
     },
   }) as HTMLButtonElement;
 
   return [
     h("div", { class: "row" }, h("label", { text: T.label }), countHint),
-    h("div", { class: "row" }, h("label", {}), clearBtn, feedback),
+    h("div", { class: "row" }, h("label", {}), clearBtn, feedback.el),
     h(
       "div",
       { class: "row" },

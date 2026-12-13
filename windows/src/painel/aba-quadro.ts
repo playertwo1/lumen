@@ -5,6 +5,7 @@
 // e-mail entra como texto (textContent), nunca como HTML.
 
 import { h, scrollableRegion } from "../views/dom";
+import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { Bridge } from "../core/bridge";
 import {
   brainNote,
@@ -30,6 +31,8 @@ export interface QuadroOpts {
   busy: boolean;
   /** O motivo de um "Mover" que não saiu. */
   error: string;
+  /** Cartão destacado ao abrir a aba a partir de "Abrir no quadro" em Meu dia. */
+  highlightCardId?: string | null;
   open(card: KanbanCard, area: PainelArea): void;
   move(card: KanbanCard, to: KanbanColumn): void;
   toggleDone(): void;
@@ -116,6 +119,7 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
         body,
       )
     : h("div", { class: "pn-q-open still" }, body);
+  const highlighted = !!o.highlightCardId && card.id === o.highlightCardId;
   const done = OPEN_COLUMNS.includes(card.column)
     ? h("button", {
         type: "button",
@@ -131,7 +135,11 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
     : null;
   return h(
     "div",
-    { class: "pn-q-card", "data-status": card.status },
+    {
+      class: highlighted ? "pn-q-card pn-q-card-highlight" : "pn-q-card",
+      "data-card-id": card.id,
+      "data-status": card.status,
+    },
     main,
     h(
       "div",
@@ -147,15 +155,17 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   const cols = colunasDoQuadro(o.showDone);
   const note = o.board ? brainNote(o.board) : null;
   const doneCount = groups.feito.length;
+  if (!o.error) resetBannerDedupe("painel-quadro-err", "assertive");
   const bar = h(
     "div",
     { class: "pn-q-bar" },
     note ? h("span", { class: "pn-small", text: note }) : null,
     o.error
-      ? h("span", {
+      ? alertBanner({
+          tag: "span",
           class: "pn-small pn-q-error",
-          role: "alert",
           text: o.error,
+          dedupeKey: "painel-quadro-err",
         })
       : null,
     h(
@@ -191,6 +201,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     class: "pn-q-cols",
     style: `--cols: ${cols.length}`,
   });
+  let highlightedEl: HTMLElement | null = null;
   for (const column of cols) {
     const cards = groups[column];
     const list = scrollableRegion(
@@ -199,7 +210,13 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     );
     if (cards.length === 0)
       list.append(h("div", { class: "pn-empty", text: t("Nothing here") }));
-    for (const card of cards) list.append(cardView(card, o));
+    for (const card of cards) {
+      const el = cardView(card, o);
+      if (o.highlightCardId && card.id === o.highlightCardId) {
+        highlightedEl = el;
+      }
+      list.append(el);
+    }
     columns.append(
       h(
         "section",
@@ -217,6 +234,10 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
         list,
       ),
     );
+  }
+  if (highlightedEl) {
+    const target = highlightedEl;
+    queueMicrotask(() => target.scrollIntoView?.({ block: "nearest" }));
   }
   return h("div", { class: "pn-quadro" }, bar, columns);
 }

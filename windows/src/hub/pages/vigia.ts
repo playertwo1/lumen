@@ -1,26 +1,36 @@
 // Página "Resumo e vigias" do Hub (J9): o resumo do dia, o aviso antes do compromisso e os vigias.
 // Tudo vem desligado e só o dono liga. Os vigias nunca chamam um modelo. Não há timer: a página lê
-// quando abre e quando o Rust avisa que mudou. O nome de uma conversa entra na tela como texto
-// (textContent), nunca como HTML.
+// quando abre e quando o Rust avisa que mudou. O nome de uma conversa e qualquer conteúdo de
+// compromisso, tarefa ou e-mail entram na tela como texto (textContent), nunca como HTML.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
   KINDS,
   VigiaBridge,
+  alertBriefText,
+  buildsSummaryValue,
   ciDetail,
   ciLabel,
+  ciSummaryValue,
   clampInterval,
   clock,
+  countValue,
   failureNote,
   kindLabel,
   kindNote,
   needsTarget,
   nextLabel,
+  quotaSummaryValue,
   resultLabel,
+  shortClock,
   targetError,
   timeLabel,
+  type AlertBrief,
+  type BeforeBrief,
   type HistEntry,
+  type SummaryBrief,
   type VigiaKind,
   type VigiaResult,
   type VigiaView,
@@ -42,12 +52,25 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
-  const summaryBox = h("div", { class: "av-settings" });
-  const beforeBox = h("div", { class: "av-settings" });
-  const listBox = h("div", { class: "av-list" });
-  const addBox = h("div", { class: "av-settings" });
-  page.append(message, summaryBox, beforeBox, listBox, addBox);
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
+  const summaryBox = h("div", { class: "vg-card" });
+  const beforeBox = h("div", { class: "vg-card" });
+  const listBox = h("div", { class: "vg-card" });
+  const addBox = h("div", { class: "vg-card" });
+  const configCol = h(
+    "section",
+    { class: "vg-config" },
+    summaryBox,
+    beforeBox,
+    listBox,
+    addBox,
+  );
+  const feedCol = h("section", { class: "vg-feed" });
+  const layout = h("div", { class: "vg-layout" }, configCol, feedCol);
+  page.append(message.el, layout);
 
   let view: VigiaView | null = null;
   let left = false;
@@ -59,9 +82,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   };
 
   function show(result: VigiaResult<VigiaView>) {
-    message.textContent = "";
+    message.clear();
     if (!result.ok) {
-      message.textContent = result.error;
+      message.show(result.error, { force: true });
       return;
     }
     view = result.value;
@@ -77,7 +100,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   ): HTMLInputElement {
     const input = h("input", {
       type: "number",
-      class: "hub-input",
+      class: "hub-input vg-num",
       min: String(min),
       max: String(max),
       value: String(value),
@@ -102,7 +125,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       if (v.summaryOn) save(true);
     });
     summaryBox.append(
-      h("div", { class: "av-title", text: t("Daily summary") }),
+      h(
+        "div",
+        { class: "vg-card-head" },
+        h("h2", { class: "vg-card-title", text: t("Daily summary") }),
+        toggle(v.summaryOn, (on) => save(on), t("Daily summary")),
+      ),
       h("div", {
         class: "hub-note",
         text: t(
@@ -111,21 +139,23 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       }),
       h(
         "div",
-        { class: "av-actions" },
-        toggle(v.summaryOn, (on) => save(on), t("Daily summary")),
+        { class: "av-actions vg-summary-controls" },
         h("span", { text: t("Send the summary every day at") }),
-        hourInput,
-        h("span", { text: ":" }),
-        minuteInput,
-        h("span", { class: "hub-note", text: timeLabel(hour, minute) }),
-      ),
-      h(
-        "div",
-        { class: "av-actions" },
+        h(
+          "span",
+          { class: "vg-time-group" },
+          hourInput,
+          h("span", { text: ":" }),
+          minuteInput,
+          h("span", {
+            class: "hub-note vg-tabular",
+            text: timeLabel(hour, minute),
+          }),
+        ),
         button(
           t("Send the summary now"),
           () => void VigiaBridge.summaryNow().then(show),
-          "",
+          "primary",
           true,
         ),
       ),
@@ -134,7 +164,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         text: v.ownChat
           ? t("It goes to the island and to the “Message yourself” chat.")
           : t(
-              "The “Message yourself” chat is off: the summary only goes to the island and the notification.",
+              "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.",
             ),
       }),
       h("div", {
@@ -144,34 +174,41 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ),
       }),
     );
-    for (const entry of v.recent) summaryBox.append(historyLine(entry));
+    if (v.recent.length > 0) {
+      const histWrap = h("div", { class: "vg-history" });
+      for (const entry of v.recent) histWrap.append(historyLine(entry));
+      summaryBox.append(histWrap);
+    }
   }
 
   function drawBefore(v: VigiaView) {
     clear(beforeBox);
     beforeBox.append(
-      h("div", { class: "av-title", text: t("Notice before an appointment") }),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.",
-        ),
-      }),
       h(
         "div",
-        { class: "av-actions" },
+        { class: "vg-card-head" },
+        h("h2", {
+          class: "vg-card-title",
+          text: t("Notice before an appointment"),
+        }),
         toggle(
           v.beforeOn,
           (on) => void VigiaBridge.setBefore(on).then(show),
           t("Notice before an appointment"),
         ),
       ),
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "30 minutes before an event on your agenda, Lumen sends the latest messages with the person, the linked tasks and the open promises. It is the one notice that goes out at once, outside the quiet hours.",
+        ),
+      }),
     );
   }
 
   function historyLine(entry: HistEntry): HTMLElement {
     return h("div", {
-      class: "hub-note",
+      class: "hub-note vg-tabular",
       text: `${clock(entry.atMs)} · ${resultLabel(entry.result)}`,
     });
   }
@@ -190,43 +227,36 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       },
     );
     const card = h("div", {
-      class: "av-card",
+      class: "vg-watcher-row",
       "data-kind": w.kind,
       "data-state": w.enabled ? "on" : "off",
     });
-    card.append(h("div", { class: "av-title", text: kindLabel(w.kind) }));
-    if (w.target) card.append(h("div", { class: "av-quote", text: w.target }));
-    if (w.ci) {
-      card.append(h("div", { class: "hub-note", text: ciLabel(w.ci) }));
-      const detail = ciDetail(w.ci);
-      if (detail) card.append(h("div", { class: "hub-note", text: detail }));
-    }
-    card.append(
-      h(
-        "div",
-        { class: "av-actions" },
-        toggle(
-          w.enabled,
-          (on) => void VigiaBridge.setEnabled(w.id, on).then(show),
-          kindLabel(w.kind),
-        ),
-        h("span", { text: t("Every {count} min", { count: "" }).trim() }),
-        interval,
+    const head = h(
+      "div",
+      { class: "vg-watcher-head" },
+      h("div", { class: "av-title", text: kindLabel(w.kind) }),
+      toggle(
+        w.enabled,
+        (on) => void VigiaBridge.setEnabled(w.id, on).then(show),
+        kindLabel(w.kind),
       ),
     );
-    const next = nextLabel(w);
-    if (next) card.append(h("div", { class: "hub-note", text: next }));
-    const failures = failureNote(w);
-    if (failures)
-      card.append(h("div", { class: "hub-note ac-error", text: failures }));
-    if (w.history.length > 0) {
-      card.append(h("div", { class: "hub-note", text: t("Last runs") }));
-      for (const entry of w.history) card.append(historyLine(entry));
+    card.append(head);
+    if (w.target) card.append(h("div", { class: "av-quote", text: w.target }));
+    if (w.ci) {
+      const ciClass =
+        w.ci.state === "failed" ? "hub-note vg-val-danger" : "hub-note";
+      card.append(h("div", { class: ciClass, text: ciLabel(w.ci) }));
+      const detail = ciDetail(w.ci);
+      if (detail)
+        card.append(h("div", { class: "hub-note vg-tabular", text: detail }));
     }
     card.append(
       h(
         "div",
         { class: "av-actions" },
+        h("span", { text: t("Every {count} min", { count: "" }).trim() }),
+        interval,
         button(
           t("Remove watcher"),
           () => void VigiaBridge.remove(w.id).then(show),
@@ -235,13 +265,27 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ),
       ),
     );
+    const next = nextLabel(w);
+    if (next)
+      card.append(h("div", { class: "hub-note vg-tabular", text: next }));
+    const failures = failureNote(w);
+    if (failures)
+      card.append(h("div", { class: "hub-note ac-error", text: failures }));
+    if (w.history.length > 0) {
+      card.append(h("div", { class: "hub-note", text: t("Last runs") }));
+      for (const entry of w.history) card.append(historyLine(entry));
+    }
     return card;
   }
 
   function drawList(v: VigiaView) {
     clear(listBox);
     listBox.append(
-      h("div", { class: "av-title", text: t("Watchers") }),
+      h(
+        "div",
+        { class: "vg-card-head" },
+        h("h2", { class: "vg-card-title", text: t("Watchers") }),
+      ),
       h("div", {
         class: "hub-note",
         text: t(
@@ -270,13 +314,18 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       );
       emptyCard.classList.add("hub-state-compact");
       listBox.append(emptyCard);
+      return;
     }
-    for (const w of v.vigias) listBox.append(watcherCard(w));
+    const rows = h("div", { class: "vg-watchers" });
+    for (const w of v.vigias) rows.append(watcherCard(w));
+    listBox.append(rows);
   }
 
   function drawAdd(v: VigiaView) {
     clear(addBox);
-    addBox.append(h("div", { class: "av-title", text: t("Add a watcher") }));
+    addBox.append(
+      h("h2", { class: "vg-card-title", text: t("Add a watcher") }),
+    );
     const kinds = select(
       KINDS.map((k): [VigiaKind, string] => [k, kindLabel(k)]),
       draft.kind,
@@ -284,8 +333,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         draft = { kind: k, target: "", interval: v.defaults[k] };
         draw();
       },
+      t("Watcher type"),
     );
-    kinds.setAttribute("aria-label", t("Watcher type"));
     addBox.append(
       kinds,
       h("div", { class: "hub-note", text: kindNote(draft.kind) }),
@@ -301,8 +350,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           (id) => {
             draft.target = id;
           },
+          t("Conversation"),
         );
-        chats.setAttribute("aria-label", t("Conversation"));
         addBox.append(chats);
       } else {
         const placeholder =
@@ -337,26 +386,244 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         { class: "av-actions" },
         h("span", { text: t("Every {count} min", { count: "" }).trim() }),
         every,
-      ),
-      h(
-        "div",
-        { class: "av-actions" },
-        button(t("Add watcher"), add, "primary", true),
+        button(t("Add watcher"), add, "", true),
       ),
     );
+  }
+
+  function renderBeforeBrief(b: BeforeBrief): HTMLElement {
+    const card = h("article", { class: "vg-card vg-card-before" });
+    card.append(
+      h(
+        "header",
+        { class: "vg-card-head" },
+        h("h3", {
+          class: "vg-brief-title",
+          text: t("In {min} min: {title}", {
+            min: String(b.minutes),
+            title: b.title,
+          }),
+        }),
+        h("span", {
+          class: "vg-brief-time vg-tabular",
+          text: shortClock(b.atMs),
+        }),
+      ),
+    );
+
+    let hasContext = false;
+
+    if (b.tasks.length > 0) {
+      hasContext = true;
+      const ul = h("ul", { class: "vg-brief-list" });
+      for (const task of b.tasks) {
+        ul.append(h("li", { text: task }));
+      }
+      card.append(
+        h(
+          "div",
+          { class: "vg-brief-section" },
+          h("h4", { class: "vg-brief-subhead", text: t("Linked tasks") }),
+          ul,
+        ),
+      );
+    }
+
+    if (b.mails.length > 0) {
+      hasContext = true;
+      const ul = h("ul", { class: "vg-brief-list" });
+      for (const mail of b.mails) {
+        ul.append(
+          h("li", {
+            text: mail.sender
+              ? `${mail.sender} · ${mail.subject}`
+              : mail.subject,
+          }),
+        );
+      }
+      card.append(
+        h(
+          "div",
+          { class: "vg-brief-section" },
+          h("h4", { class: "vg-brief-subhead", text: t("Related e-mails") }),
+          ul,
+        ),
+      );
+    }
+
+    if (b.chats.length > 0) {
+      hasContext = true;
+      const chatWrap = h(
+        "div",
+        { class: "vg-brief-section" },
+        h("h4", { class: "vg-brief-subhead", text: t("Recent messages") }),
+      );
+      for (const chat of b.chats) {
+        const label = chat.waiting
+          ? `${chat.name} · ${t("Waiting for your reply")}`
+          : chat.name;
+        chatWrap.append(h("div", { class: "vg-chat-name", text: label }));
+        if (chat.messages.length > 0) {
+          const ul = h("ul", { class: "vg-brief-list" });
+          for (const msg of chat.messages) {
+            const who = msg.fromMe ? t("You") : chat.name;
+            ul.append(h("li", { text: `${who}: ${msg.text}` }));
+          }
+          chatWrap.append(ul);
+        }
+      }
+      card.append(chatWrap);
+    }
+
+    if (b.promises > 0) {
+      hasContext = true;
+      card.append(
+        h(
+          "div",
+          { class: "vg-brief-footer" },
+          h("span", { class: "vg-brief-label", text: t("Open promises") }),
+          h("span", {
+            class: "vg-brief-val vg-tabular",
+            text: String(b.promises),
+          }),
+        ),
+      );
+    }
+
+    if (!hasContext) {
+      card.append(
+        h("div", {
+          class: "hub-note",
+          text: t("No linked conversation, task, or e-mail found."),
+        }),
+      );
+    }
+
+    return card;
+  }
+
+  function renderSummaryBrief(s: SummaryBrief): HTMLElement {
+    const c = s.counts;
+    const rows: [string, string, boolean?][] = [
+      [t("Conversations waiting"), countValue(c.waiting)],
+      [t("Tasks due today"), countValue(c.tasksToday)],
+      [t("Appointments today"), countValue(c.eventsToday)],
+      [t("Unread e-mails"), countValue(c.mailUnread)],
+      [t("Orbit open items"), countValue(c.orbitOpen)],
+      [t("Quota"), quotaSummaryValue(c.claudePct, c.codexPct)],
+      [t("CI"), ciSummaryValue(c), c.ciFailed > 0],
+      [t("Local builds"), buildsSummaryValue(c)],
+    ];
+    const grid = h("div", { class: "vg-counts-grid vg-tabular" });
+    for (const [label, value, danger] of rows) {
+      grid.append(
+        h(
+          "div",
+          { class: "vg-count-row" },
+          h("span", { class: "vg-count-label", text: label }),
+          h("span", {
+            class: danger ? "vg-count-val vg-val-danger" : "vg-count-val",
+            text: value,
+          }),
+        ),
+      );
+    }
+    return h(
+      "article",
+      { class: "vg-card vg-card-summary" },
+      h("h3", {
+        class: "vg-card-title vg-tabular",
+        text: t("Daily summary · {time}", { time: clock(s.atMs) }),
+      }),
+      grid,
+    );
+  }
+
+  function renderAlertsBrief(alerts: AlertBrief[]): HTMLElement {
+    const list = h("ul", { class: "vg-alert-list vg-tabular" });
+    for (const alert of alerts) {
+      list.append(
+        h(
+          "li",
+          { class: "vg-alert-item" },
+          h("span", {
+            class: "vg-alert-time",
+            text: shortClock(alert.atMs),
+          }),
+          h("span", { class: "vg-alert-sep", text: " · " }),
+          h("span", {
+            class: "vg-alert-body",
+            text: alertBriefText(alert),
+          }),
+        ),
+      );
+    }
+    return h(
+      "article",
+      { class: "vg-card vg-card-alerts" },
+      h("h3", {
+        class: "vg-card-title",
+        text: t("Recent watcher alerts"),
+      }),
+      list,
+    );
+  }
+
+  function drawFeed(v: VigiaView) {
+    clear(feedCol);
+    feedCol.append(
+      h("div", {
+        class: "vg-eyebrow",
+        text: t("Latest briefs (in memory)"),
+      }),
+    );
+
+    const befores = v.recentBefores ?? [];
+    const alerts = v.recentAlerts ?? [];
+    const summary = v.latestSummary ?? null;
+
+    if (befores.length === 0 && !summary && alerts.length === 0) {
+      feedCol.append(
+        h(
+          "article",
+          { class: "vg-card vg-empty" },
+          h("h3", {
+            class: "vg-card-title",
+            text: t("No briefs in memory yet"),
+          }),
+          h("p", {
+            class: "hub-note",
+            text: t(
+              "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.",
+            ),
+          }),
+        ),
+      );
+      return;
+    }
+
+    for (const b of befores) {
+      feedCol.append(renderBeforeBrief(b));
+    }
+    if (summary) {
+      feedCol.append(renderSummaryBrief(summary));
+    }
+    if (alerts.length > 0) {
+      feedCol.append(renderAlertsBrief(alerts));
+    }
   }
 
   function add() {
     if (!view) return;
     if (view.vigias.length >= view.maxVigias) {
-      message.textContent = t("The limit of watchers was reached.");
+      message.show(t("The limit of watchers was reached."), { force: true });
       return;
     }
     const problem = needsTarget(draft.kind)
       ? targetError(draft.kind, draft.target)
       : null;
     if (problem) {
-      message.textContent = problem;
+      message.show(problem, { force: true });
       return;
     }
     void VigiaBridge.add(
@@ -380,6 +647,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     drawBefore(view);
     drawList(view);
     drawAdd(view);
+    drawFeed(view);
   }
 
   const reload = () => {

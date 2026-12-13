@@ -82,10 +82,17 @@ struct PlanAlertEntry {
     expires_at: Instant,
 }
 
+#[derive(Clone)]
+struct AvisoEntry {
+    page: &'static str,
+    expires_at: Instant,
+}
+
 enum Command {
     ShowAviso {
         title: String,
         body: String,
+        page: &'static str,
     },
     Show {
         request_id: String,
@@ -221,10 +228,23 @@ pub fn show_plan_alert(
 /// J6.6: o aviso pró-ativo do Lumen. O texto é sempre genérico (nunca nome nem texto de conversa);
 /// o clique abre a página "Avisos" do Hub. Um aviso novo troca o anterior na Central de Ações.
 pub fn show_aviso(toasts: &PermissionToasts, title: String, body: String) -> bool {
+    show_aviso_page(toasts, title, body, "avisos")
+}
+
+/// Aviso genérico que abre uma página específica do Hub (ex.: `"vigia"` para resumo e vigias).
+pub fn show_aviso_page(
+    toasts: &PermissionToasts,
+    title: String,
+    body: String,
+    page: &'static str,
+) -> bool {
     if !toasts.is_available() || title.trim().is_empty() || body.trim().is_empty() {
         return false;
     }
-    toasts.tx.send(Command::ShowAviso { title, body }).is_ok()
+    toasts
+        .tx
+        .send(Command::ShowAviso { title, body, page })
+        .is_ok()
 }
 
 pub fn clear(toasts: &PermissionToasts, request_id: &str) {
@@ -262,16 +282,18 @@ fn run(
     let mut active: HashMap<String, Action> = HashMap::new();
     let mut active_tasks: HashMap<String, TaskActionEntry> = HashMap::new();
     let mut active_plans: HashMap<String, PlanAlertEntry> = HashMap::new();
-    let mut active_avisos: HashMap<String, Instant> = HashMap::new();
+    let mut active_avisos: HashMap<String, AvisoEntry> = HashMap::new();
 
     let stopped = loop {
         match rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(Command::ShowAviso { title, body }) => {
+            Ok(Command::ShowAviso { title, body, page }) => {
                 let stale: Vec<_> = active_avisos.keys().cloned().collect();
                 for token in stale {
                     remove_aviso_toast(&mut active_avisos, &token);
                 }
-                if let Err(err) = show_aviso_toast(&notifier, &mut active_avisos, &title, &body) {
+                if let Err(err) =
+                    show_aviso_toast(&notifier, &mut active_avisos, &title, &body, page)
+                {
                     crate::log::line(format!("aviso toast could not be shown: {err}"));
                 }
             }
@@ -403,7 +425,7 @@ fn run(
         }
         let expired_avisos: Vec<_> = active_avisos
             .iter()
-            .filter(|(_, expires_at)| **expires_at <= Instant::now())
+            .filter(|(_, entry)| entry.expires_at <= Instant::now())
             .map(|(token, _)| token.clone())
             .collect();
         for token in expired_avisos {
@@ -596,9 +618,10 @@ fn build_aviso_toast_xml(token: &str, title: &str, body: &str) -> String {
 
 fn show_aviso_toast(
     notifier: &ToastNotifier,
-    active_avisos: &mut HashMap<String, Instant>,
+    active_avisos: &mut HashMap<String, AvisoEntry>,
     title: &str,
     body: &str,
+    page: &'static str,
 ) -> windows::core::Result<()> {
     let token = format!(
         "{:08x}{:08x}",
@@ -623,11 +646,17 @@ fn show_aviso_toast(
     toast
         .SetExpirationTime(&PropertyValue::CreateDateTime(date)?.cast::<IReference<DateTime>>()?)?;
     notifier.Show(&toast)?;
-    active_avisos.insert(token, Instant::now() + AVISO_TOAST_LIFETIME);
+    active_avisos.insert(
+        token,
+        AvisoEntry {
+            page,
+            expires_at: Instant::now() + AVISO_TOAST_LIFETIME,
+        },
+    );
     Ok(())
 }
 
-fn remove_aviso_toast(active_avisos: &mut HashMap<String, Instant>, token: &str) {
+fn remove_aviso_toast(active_avisos: &mut HashMap<String, AvisoEntry>, token: &str) {
     active_avisos.remove(token);
     remove_aviso_history(token);
 }
@@ -643,10 +672,15 @@ fn remove_aviso_history(token: &str) {
 }
 
 /// O clique no toast de aviso vale uma vez, só com o token do toast atual e dentro da validade.
-fn take_aviso(active_avisos: &mut HashMap<String, Instant>, token: &str, now: Instant) -> bool {
+fn take_aviso(
+    active_avisos: &mut HashMap<String, AvisoEntry>,
+    token: &str,
+    now: Instant,
+) -> Option<&'static str> {
     active_avisos
         .remove(token)
-        .is_some_and(|expires_at| expires_at > now)
+        .filter(|entry| entry.expires_at > now)
+        .map(|entry| entry.page)
 }
 
 fn activate(
@@ -654,15 +688,15 @@ fn activate(
     active: &mut HashMap<String, Action>,
     active_tasks: &mut HashMap<String, TaskActionEntry>,
     active_plans: &mut HashMap<String, PlanAlertEntry>,
-    active_avisos: &mut HashMap<String, Instant>,
+    active_avisos: &mut HashMap<String, AvisoEntry>,
     app_id: &str,
     args: &str,
 ) {
     if let Some(token) = parse_aviso_activation(app_id, args) {
-        let live = take_aviso(active_avisos, token, Instant::now());
+        let page = take_aviso(active_avisos, token, Instant::now());
         remove_aviso_history(token);
-        if live {
-            crate::show_hub(app, Some("avisos"));
+        if let Some(page) = page {
+            crate::show_hub(app, Some(page));
         }
         return;
     }
@@ -1278,19 +1312,36 @@ mod tests {
     fn an_aviso_click_is_taken_once_and_only_while_valid() {
         let now = Instant::now();
         let mut active = HashMap::from([
-            ("abcdef120000000b".to_owned(), now + Duration::from_secs(60)),
-            ("abcdef120000000c".to_owned(), now),
+            (
+                "abcdef120000000b".to_owned(),
+                AvisoEntry {
+                    page: "vigia",
+                    expires_at: now + Duration::from_secs(60),
+                },
+            ),
+            (
+                "abcdef120000000c".to_owned(),
+                AvisoEntry {
+                    page: "avisos",
+                    expires_at: now,
+                },
+            ),
         ]);
-        assert!(take_aviso(&mut active, "abcdef120000000b", now));
-        assert!(
-            !take_aviso(&mut active, "abcdef120000000b", now),
+        assert_eq!(
+            take_aviso(&mut active, "abcdef120000000b", now),
+            Some("vigia")
+        );
+        assert_eq!(
+            take_aviso(&mut active, "abcdef120000000b", now),
+            None,
             "uma vez só"
         );
-        assert!(
-            !take_aviso(&mut active, "abcdef120000000c", now),
+        assert_eq!(
+            take_aviso(&mut active, "abcdef120000000c", now),
+            None,
             "expirado"
         );
-        assert!(!take_aviso(&mut active, "naoexiste00000000", now));
+        assert_eq!(take_aviso(&mut active, "naoexiste00000000", now), None);
     }
 
     #[test]
