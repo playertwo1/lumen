@@ -9265,6 +9265,21 @@
     "No notices right now.": {
       "pt-BR": "Nenhum aviso no momento."
     },
+    "Held notices": {
+      "pt-BR": "Avisos segurados"
+    },
+    "Notify now": {
+      "pt-BR": "Avisar agora"
+    },
+    "Proactive notices paused": {
+      "pt-BR": "Avisos pausados"
+    },
+    "I stopped notifying because nothing was opened for 5 days. Turn back on?": {
+      "pt-BR": "Parei de avisar porque nada foi aberto nos últimos 5 dias. Religar?"
+    },
+    "Turn back on": {
+      "pt-BR": "Religar"
+    },
     "Your promises": {
       "pt-BR": "Suas promessas"
     },
