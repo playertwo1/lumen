@@ -5,6 +5,7 @@
 // Nada novo é lido daqui: links passam por `safeGitHubUrl` antes de abrir.
 
 import { t } from "../i18n/i18n";
+import { matchesSearch } from "./painel";
 import {
   alvoDaProposta,
   situacaoDaProposta,
@@ -183,6 +184,52 @@ export function githubSections(
       items: proposals.map(proposalItem),
     });
   return sections;
+}
+
+/**
+ * Quantos itens do GitHub exigem ação agora: PRs próprios com CI falhando, PRs em `toReview`,
+ * branches da main com CI falhando e propostas dos ajudantes aguardando decisão.
+ */
+export function githubAttentionCount(
+  pulse: GitHubPulse | null,
+  proposals: readonly Proposta[],
+): number {
+  let count = proposals.filter((p) => p.estado === "awaiting").length;
+  if (!pulse) return count;
+  const failingMine = new Set<string>();
+  for (const pr of pulse.myPRs) {
+    if (pr.ci === "failure") {
+      failingMine.add(pr.id);
+      count++;
+    }
+  }
+  for (const pr of pulse.toReview) {
+    if (!failingMine.has(pr.id)) count++;
+  }
+  for (const repo of pulse.mainCI) {
+    if (repo.ci === "failure") count++;
+  }
+  return count;
+}
+
+/** Filtra as seções da aba GitHub pelo termo de busca (título, subtítulo e chips). */
+export function filterGhSections(
+  sections: readonly GhSection[],
+  query: string,
+): GhSection[] {
+  if (!query.trim()) return [...sections];
+  return sections
+    .map((s) => ({
+      ...s,
+      items: s.items.filter((item) =>
+        matchesSearch(query, [
+          item.title,
+          item.sub,
+          ...item.chips.map((c) => c.text),
+        ]),
+      ),
+    }))
+    .filter((s) => s.items.length > 0);
 }
 
 /** O item escolhido, em qualquer seção; `null` quando não há (o painel mostra a atividade). */

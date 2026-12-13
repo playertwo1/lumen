@@ -258,3 +258,178 @@ test("Windows recognition settings show and save the Arara PT-BR choice", async 
   await flush();
   assert.equal(status.prefs.speechModel, "arara_pt_br");
 });
+
+test("inline history correction promotes tokens to Dictionary or Replacements without leaving the page", async (t) => {
+  calls.length = 0;
+  let storedWords = { words: ["Supabase"], replacements: [] };
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") {
+      return [
+        {
+          id: "h1",
+          text: "Vamos migrar o serviço de node js e cloud code ainda hoje.",
+          date: Date.now(),
+          app: "VS Code",
+          words: 11,
+          seconds: 4,
+        },
+      ];
+    }
+    if (cmd === "flow_words") return structuredClone(storedWords);
+    if (cmd === "flow_set_words") {
+      storedWords = structuredClone(args.words);
+      return;
+    }
+    return fallback;
+  });
+  const page = root();
+  const status = {
+    prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
+    models: { parakeet: { state: "ready" }, downloadMb: 700 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+  await flush();
+
+  button(page, "Corrigir").fire("click");
+  await flush();
+  const panel = page.querySelector(".hub-correct-panel");
+  assert.ok(panel, "inline correction panel opens under the row");
+  assert.ok(
+    panel.find(".hub-correct-chip").some((c) => c.textContent === "cloud"),
+    "extracts clickable word tokens",
+  );
+
+  // Save a Replacement rule
+  const [heard, written] = panel.find("input");
+  heard.value = "cloud code";
+  written.value = "Claude Code";
+  button(panel, "Salvar").fire("click");
+  await flush();
+  assert.equal(storedWords.replacements.length, 1);
+  assert.equal(storedWords.replacements[0].from, "cloud code");
+  assert.equal(storedWords.replacements[0].to, "Claude Code");
+  assert.equal(
+    page.querySelector(".hub-correct-panel"),
+    null,
+    "panel closes after save",
+  );
+  assert.match(
+    page.querySelector(".hub-status-ok").textContent,
+    /Substituição salva: cloud code → Claude Code/,
+  );
+
+  // Re-open, switch to Dictionary, click a token and save
+  button(page, "Corrigir").fire("click");
+  await flush();
+  const panel2 = page.querySelector(".hub-correct-panel");
+  button(panel2, "Dicionário").fire("click");
+  const nodeChip = panel2
+    .find(".hub-correct-chip")
+    .find((c) => c.textContent === "node");
+  nodeChip.fire("click");
+  const wordInput = panel2.find("input").at(-1);
+  assert.equal(wordInput.value, "node");
+  wordInput.value = "Node.js";
+  button(panel2, "Salvar").fire("click");
+  await flush();
+  assert.deepEqual(storedWords.words, ["Supabase", "Node.js"]);
+  assert.match(
+    page.querySelector(".hub-status-ok").textContent,
+    /Adicionado ao dicionário: Node\.js/,
+  );
+});
+
+test("copy action shows green check confirmation, Copiado badge, and polite live-region announcement", async (t) => {
+  const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+  const regions = ensureLiveRegions(document);
+  const f = await fixture(t, dictationPage);
+  const copyBtn = button(f.page, "Copy");
+  assert.ok(copyBtn);
+  copyBtn.fire("click");
+  await flush();
+  assert.equal(copyBtn.classList.contains("copied"), true);
+  assert.equal(copyBtn.getAttribute("aria-label"), "Copiado");
+  const badge = f.page.querySelector(".hub-copy-badge");
+  assert.ok(badge);
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, "Copiado");
+  assert.deepEqual(sent("flow_copy"), [{ text: "Saved dictation" }]);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(regions.polite.textContent, "Copiado");
+});
+
+test("history search folds accents across text and app, and paginates 100 rows at a time", async (t) => {
+  calls.length = 0;
+  const many = Array.from({ length: 142 }, (_, i) => ({
+    id: `e-${i}`,
+    text:
+      i === 120
+        ? "A revisão do módulo em C++ ficou pronta"
+        : `Ditado número ${i + 1}`,
+    date: Date.now() - i * 60_000,
+    app: i === 120 ? "Slack" : "VS Code",
+    words: 5,
+    seconds: 2,
+  }));
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_history") return many;
+    return fallback;
+  });
+  const page = root();
+  const status = {
+    prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
+    models: { parakeet: { state: "ready" }, downloadMb: 700 },
+    mics: [],
+    keys: "ok",
+    platform: "windows",
+  };
+  const ctx = {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => change(status.prefs),
+  };
+  await dictationPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+  await flush();
+
+  assert.equal(page.find(".hub-entry").length, 100);
+  assert.equal(
+    page.querySelector(".hub-history-count").textContent,
+    "Mostrando 100 de 142",
+  );
+  const more = button(page, "Mostrar mais");
+  assert.ok(more);
+  more.fire("click");
+  await flush();
+  assert.equal(page.find(".hub-entry").length, 142);
+  assert.equal(
+    page.querySelector(".hub-history-count").textContent,
+    "Mostrando 142 de 142",
+  );
+  assert.equal(button(page, "Mostrar mais"), undefined);
+
+  // Accent-insensitive search across text and app
+  const searchInput = page.find("input")[0];
+  searchInput.value = "revisao slack";
+  searchInput.fire("input");
+  await flush();
+  assert.equal(page.find(".hub-entry").length, 1);
+  assert.match(page.textContent, /revisão do módulo em C\+\+/);
+  assert.equal(
+    page.querySelector(".hub-history-count").textContent,
+    "Mostrando 1 de 1",
+  );
+});

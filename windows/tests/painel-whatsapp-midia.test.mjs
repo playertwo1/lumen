@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 
-const { root } = installFakeDom();
+installFakeDom();
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
 document.documentElement = { lang: "pt-BR" };
@@ -22,27 +22,6 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
 setLanguage("pt-BR");
 
-const waConv = (over = {}) => ({
-  id: "5500000000009@s.whatsapp.net",
-  name: "Carla Sintetica",
-  isGroup: false,
-  messages: [
-    {
-      id: "w1",
-      chat: "c",
-      sender: "s",
-      senderName: "Carla Sintetica",
-      text: "Chego às 18h?",
-      media: { kind: "none" },
-      date: 1_700_000_000_000,
-      fromMe: false,
-      mentionsMe: false,
-    },
-  ],
-  unread: 1,
-  lastActivity: 1_700_000_000_000,
-  ...over,
-});
 const waView = (conversations) => ({
   on: true,
   link: { state: "connected" },
@@ -80,8 +59,6 @@ function mount() {
   mounted.push(painel);
   return { painel, page: painel.el };
 }
-const button = (page, label) =>
-  page.find("button").find((b) => b.textContent === label);
 
 function cleanup(t) {
   const before = WhatsApp.view;
@@ -170,6 +147,7 @@ test("a foto vira <img> na bolha, o áudio vira <audio>, e a legenda fica embaix
   );
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.match(
     page.textContent,
@@ -211,6 +189,7 @@ test("no máximo 2 downloads ao mesmo tempo e a mídia já baixada não é pedid
   mock.timers.enable({ apis: ["setInterval"] });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(calls.media.length, 2, "só 2 começam");
   for (let i = 0; i < 4; i++) await release();
@@ -236,6 +215,7 @@ test("falha mantém o rótulo, e esconder o painel revoga os URLs e limpa o cach
   );
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   await release();
   await release();
@@ -251,6 +231,7 @@ test("falha mantém o rótulo, e esconder o painel revoga os URLs e limpa o cach
   assert.equal(page.find("img").length, 0);
   // Mostrar de novo recomeça: o cache foi limpo, então baixa outra vez.
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(calls.media.length, 4, "nada ficou guardado");
   painel.setShown(false);
@@ -263,6 +244,7 @@ test("uma resposta de mídia que chega depois de esconder o painel não cria URL
   }));
   const { painel } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   painel.setShown(false);
   await release();

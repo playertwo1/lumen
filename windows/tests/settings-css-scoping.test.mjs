@@ -111,8 +111,14 @@ test("settings.css scopes all element, layout, and control selectors under #sett
   }
 });
 
-test("settings.css keeps only color-scheme: dark on :root and moves legacy custom properties to #settings-root", () => {
+test("settings.css keeps only color-scheme: dark on :root and inherits color tokens from tokens.css", () => {
   const clean = stripComments(settingsCss);
+  assert.match(
+    clean,
+    /^@import\s+["']\.\.\/tokens\.css["'];/m,
+    "expected settings.css to import ../tokens.css",
+  );
+
   const rootMatch = clean.match(/:root\s*\{([^}]*)\}/);
   assert.ok(rootMatch, "expected :root block in settings.css");
   assert.match(rootMatch[1], /color-scheme\s*:\s*dark/);
@@ -127,14 +133,16 @@ test("settings.css keeps only color-scheme: dark on :root and moves legacy custo
   for (const token of [
     "--ink",
     "--dim",
+    "--dim-2",
     "--bg",
     "--card",
-    "--hairline",
     "--green",
+    "--red",
+    "--amber",
   ]) {
     assert.ok(
-      settingsRootMatch[1].includes(`${token}:`),
-      `expected ${token} to be defined on #settings-root`,
+      !settingsRootMatch[1].includes(`${token}:`),
+      `expected ${token} to be inherited from tokens.css rather than shadowed on #settings-root`,
     );
   }
 });

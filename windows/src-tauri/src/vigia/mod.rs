@@ -25,7 +25,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use self::ci::{CiInfo, CiState};
 use self::estado::{
@@ -34,9 +34,10 @@ use self::estado::{
 use self::motor::{
     Env, Evento, Fontes, Out, Reading, EVENTS_EVERY_MS, EVENTS_WINDOW_MS, MAX_SLEEP_MS,
 };
-use self::resumo::{AlertLine, ChatCtx, Context, Counts};
+use self::resumo::{AlertLine, ChatCtx, Context, Counts, MailCtx};
 use crate::agenda::plano::day_after;
-use crate::proativo::dose::{Clock, Doser, SystemClock};
+use crate::proativo::broker::{self, Surface};
+use crate::proativo::dose::{Clock, SystemClock};
 use crate::proativo::estado::hash_id;
 use crate::tasks::model::{bucket_for, TodoBucket, TODO_TIME_ZONE};
 use crate::whatsapp::kanban::{self, Column};
@@ -44,15 +45,179 @@ use crate::whatsapp::resposta::{self, Effective};
 
 const ZONE: &str = TODO_TIME_ZONE;
 const HISTORY_SHOWN: usize = 6;
+const MAX_ALERT_BRIEFS: usize = 10;
+const MAX_BEFORE_BRIEFS: usize = 5;
+const MAX_BEFORE_ITEMS: usize = 3;
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SummaryBrief {
+    pub at_ms: i64,
+    pub counts: Counts,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AlertBrief {
+    pub at_ms: i64,
+    pub kind: &'static str,
+    pub repo: String,
+    pub sha: String,
+    pub workflow: String,
+}
+
+impl AlertBrief {
+    fn from_line(at_ms: i64, line: &AlertLine) -> Self {
+        match line {
+            AlertLine::Message => Self {
+                at_ms,
+                kind: "message",
+                repo: String::new(),
+                sha: String::new(),
+                workflow: String::new(),
+            },
+            AlertLine::Mail => Self {
+                at_ms,
+                kind: "mail",
+                repo: String::new(),
+                sha: String::new(),
+                workflow: String::new(),
+            },
+            AlertLine::Ci {
+                repo,
+                sha,
+                workflow,
+            } => Self {
+                at_ms,
+                kind: "ci",
+                repo: repo.clone(),
+                sha: sha.clone(),
+                workflow: workflow.clone(),
+            },
+            AlertLine::Task => Self {
+                at_ms,
+                kind: "task",
+                repo: String::new(),
+                sha: String::new(),
+                workflow: String::new(),
+            },
+            AlertLine::Quota => Self {
+                at_ms,
+                kind: "quota",
+                repo: String::new(),
+                sha: String::new(),
+                workflow: String::new(),
+            },
+            AlertLine::Disabled => Self {
+                at_ms,
+                kind: "disabled",
+                repo: String::new(),
+                sha: String::new(),
+                workflow: String::new(),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatMessageBrief {
+    pub from_me: bool,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChatBrief {
+    pub name: String,
+    pub waiting: bool,
+    pub messages: Vec<ChatMessageBrief>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BeforeBrief {
+    pub at_ms: i64,
+    pub title: String,
+    pub minutes: i64,
+    pub chats: Vec<ChatBrief>,
+    pub tasks: Vec<String>,
+    pub mails: Vec<MailCtx>,
+    pub promises: usize,
+}
+
+impl BeforeBrief {
+    fn from_context(at_ms: i64, ctx: &Context) -> Self {
+        let chats = ctx
+            .chats
+            .iter()
+            .take(2)
+            .map(|c| {
+                let skip = c.last.len().saturating_sub(3);
+                ChatBrief {
+                    name: c.name.clone(),
+                    waiting: c.waiting,
+                    messages: c
+                        .last
+                        .iter()
+                        .skip(skip)
+                        .map(|(from_me, text)| ChatMessageBrief {
+                            from_me: *from_me,
+                            text: text.chars().take(120).collect(),
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        Self {
+            at_ms,
+            title: ctx.title.clone(),
+            minutes: ctx.minutes.max(1),
+            chats,
+            tasks: ctx.tasks.iter().take(MAX_BEFORE_ITEMS).cloned().collect(),
+            mails: ctx.mails.iter().take(MAX_BEFORE_ITEMS).cloned().collect(),
+            promises: ctx.promises,
+        }
+    }
+}
+
+/// Feed de resumos, alertas e avisos de compromisso mantido apenas em memória (nunca persiste).
+#[derive(Clone, Debug, Default)]
+pub struct BriefFeed {
+    pub latest_summary: Option<SummaryBrief>,
+    pub recent_alerts: Vec<AlertBrief>,
+    pub recent_befores: Vec<BeforeBrief>,
+}
+
+impl BriefFeed {
+    fn record_summary(&mut self, at_ms: i64, counts: Counts) {
+        self.latest_summary = Some(SummaryBrief { at_ms, counts });
+    }
+
+    fn record_alerts(&mut self, at_ms: i64, lines: &[AlertLine]) {
+        for line in lines {
+            self.recent_alerts
+                .insert(0, AlertBrief::from_line(at_ms, line));
+        }
+        self.recent_alerts.truncate(MAX_ALERT_BRIEFS);
+    }
+
+    fn record_before(&mut self, at_ms: i64, ctx: &Context) {
+        self.recent_befores
+            .insert(0, BeforeBrief::from_context(at_ms, ctx));
+        self.recent_befores.truncate(MAX_BEFORE_BRIEFS);
+    }
+}
 
 struct Runtime {
     state: State,
-    doser: Doser,
     /// Os compromissos lidos por último (só em memória; o título nunca vai ao arquivo).
     events: Vec<Evento>,
     events_ms: i64,
     /// O último resultado de CI de cada vigia (só em memória).
     ci: HashMap<String, CiInfo>,
+    /// Resumo mais recente, alertas e contextos antes do compromisso (só em memória).
+    feed: BriefFeed,
     builds_ok: u32,
     builds_failed: u32,
 }
@@ -60,17 +225,17 @@ struct Runtime {
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     Mutex::new(Runtime {
         state: estado::load_from(&estado::dir()),
-        doser: Doser::default(),
         events: Vec::new(),
         events_ms: 0,
         ci: HashMap::new(),
+        feed: BriefFeed::default(),
         builds_ok: 0,
         builds_failed: 0,
     })
 });
 
 /// Ordem dos travamentos: primeiro a cópia cifrada (`pessoal::with_store`), depois o estado do
-/// pró-ativo, por último este.
+/// pró-ativo, depois este, por último o broker compartilhado.
 fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -268,16 +433,24 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     let quiet = crate::proativo::quiet();
     let out = {
         let mut rt = runtime();
-        let Runtime {
-            state, doser, ci, ..
-        } = &mut *rt;
+        let Runtime { state, ci, .. } = &mut *rt;
         let env = Env {
             now_ms: now,
             zone: ZONE,
             quiet,
         };
-        let out = motor::tick(state, doser, &env, &gathered);
+        let out = broker::with_doser(|doser| motor::tick(state, doser, &env, &gathered));
         ci.extend(gathered.ci.clone());
+        for h in state.history.iter().rev().take_while(|h| h.at_ms == now) {
+            if let Some(outcome) = h.result.to_outcome() {
+                let alert_type = match h.id.as_str() {
+                    "resumo" => crate::proativo::politica::AlertType::Resumo,
+                    "antes" => crate::proativo::politica::AlertType::Antes,
+                    _ => crate::proativo::politica::AlertType::Vigia,
+                };
+                crate::proativo::politica::record_now(alert_type, Some(&h.id), outcome);
+            }
+        }
         if out.changed {
             persist(state);
         }
@@ -294,13 +467,6 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
 }
 
 // ── A entrega ─────────────────────────────────────────────────────────────────
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct IslandNotice {
-    waiting: usize,
-    others: usize,
-}
 
 /// Um vigia como opção do editor de rotinas (a rotina guarda só o id).
 #[derive(Serialize)]
@@ -390,93 +556,83 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     for (id, _) in &out.fired {
         crate::rotinas::disparar_por_vigia_em_segundo_plano(app, id);
     }
-    if out.changed || !out.released.is_empty() {
-        let _ = app.emit("vigia-changed", ());
-    }
     if out.released.is_empty() {
+        if out.changed {
+            let _ = app.emit("vigia-changed", ());
+        }
         return;
     }
-    let summary = out.released.iter().any(|p| p.what == What::Summary);
-    let alerts = out
-        .released
+    let plan = broker::plan_vigia_for_app(app, &out.released, now);
+    if plan.is_empty() {
+        if out.changed {
+            let _ = app.emit("vigia-changed", ());
+        }
+        return;
+    }
+    let summary_counts = if plan.deliver_summary {
+        Some(summary_counts(app, now).await)
+    } else {
+        None
+    };
+    let lines = if plan.alerts > 0 || plan.disabled > 0 {
+        alert_lines(&out.released)
+    } else {
+        Vec::new()
+    };
+    let computed_befores: Vec<Context> = plan
+        .befores
         .iter()
-        .filter(|p| p.what == What::Alert)
-        .count();
-    let disabled = out
-        .released
-        .iter()
-        .filter(|p| p.what == What::Disabled)
-        .count();
-    let befores: Vec<&Pend> = out
-        .released
-        .iter()
-        .filter(|p| p.what == What::Before)
+        .map(|p| before_context(app, p, now))
         .collect();
-    crate::log::line(format!(
-        "vigia: entregue resumo={} alertas={alerts} desligados={disabled} antes={}",
-        u8::from(summary),
-        befores.len()
-    ));
-
-    if summary {
-        let counts = summary_counts(app, now).await;
-        crate::chat_proprio::notify_text(&resumo::summary_text(&counts));
+    let needs_text = plan.surface == Some(Surface::SelfChat);
+    let summary_msg = summary_counts
+        .as_ref()
+        .filter(|_| needs_text)
+        .map(resumo::summary_text);
+    {
+        let mut rt = runtime();
+        if let Some(counts) = summary_counts {
+            rt.feed.record_summary(now, counts);
+        }
+        if !lines.is_empty() {
+            rt.feed.record_alerts(now, &lines);
+        }
+        for ctx in &computed_befores {
+            rt.feed.record_before(now, ctx);
+        }
     }
-    let lines = alert_lines(&out.released);
-    if !lines.is_empty() {
-        crate::chat_proprio::notify_text(&resumo::alerts_text(&lines));
-    }
-    for p in befores.iter().copied() {
-        crate::chat_proprio::notify_text(&resumo::before_text(&before_context(app, p, now)));
-    }
-    announce(
+    let _ = app.emit("vigia-changed", ());
+    let alerts_msg = (!lines.is_empty() && needs_text).then(|| resumo::alerts_text(&lines));
+    let before_msgs: Vec<String> = if needs_text {
+        computed_befores.iter().map(resumo::before_text).collect()
+    } else {
+        Vec::new()
+    };
+    broker::execute_vigia(
         app,
-        out.released.len(),
-        summary,
-        alerts,
-        disabled,
-        befores.len(),
+        &plan,
+        summary_msg.as_deref(),
+        alerts_msg.as_deref(),
+        &before_msgs,
     );
 }
-
-/// A ilha e o toast: só contagens e frases fixas.
-#[cfg_attr(not(windows), allow(unused_variables))]
-fn announce(
-    app: &AppHandle,
-    total: usize,
-    summary: bool,
-    alerts: usize,
-    disabled: usize,
-    before: usize,
-) {
-    let _ = app.emit_to(
-        "island",
-        "proativo-aviso",
-        IslandNotice {
-            waiting: 0,
-            others: total,
-        },
-    );
-    #[cfg(windows)]
-    if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-        let (title, body) = toast_text(summary, alerts, disabled, before);
-        crate::permission_notifications::show_aviso(&toasts, title, body);
-    }
-}
-
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let waiting = crate::whatsapp::pessoal::with_store(|store| {
-        store
+    let followup_days = crate::proativo::followup_days();
+    let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
+        let waiting = store
             .chat_ids()
             .iter()
             .filter(|c| {
                 kanban::column_of(store, c) == Some(Column::NeedsYou)
                     && resposta::effective(store, c) == Effective::Needs
             })
-            .count()
-    });
+            .count();
+        let waiting_other = crate::proativo::motor::waiting_other_count(store, now, followup_days);
+        (waiting, waiting_other)
+    })
+    .map_or((None, None), |(w, o)| (Some(w), Some(o)));
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
@@ -506,6 +662,7 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
         .count();
     let counts = Counts {
         waiting,
+        waiting_other,
         tasks_today,
         events_today,
         mail_unread: crate::mail::quadro::unread_count(),
@@ -525,6 +682,51 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
 }
 
 // ── Antes do compromisso (J9.4) ───────────────────────────────────────────────
+
+fn assemble_before_context(
+    title: String,
+    minutes: i64,
+    chats: Vec<ChatCtx>,
+    contact_words: Vec<String>,
+    open_tasks: Vec<String>,
+    personal_subjects: Vec<(String, String, String, i64)>,
+    promises: usize,
+) -> Context {
+    let mut words = resumo::words(&title);
+    for w in contact_words {
+        if !words.contains(&w) {
+            words.push(w);
+        }
+    }
+    let tasks: Vec<String> = open_tasks
+        .into_iter()
+        .filter(|text| {
+            let folded = crate::chat_proprio::comando::fold(text);
+            words.iter().any(|w| folded.contains(w.as_str()))
+        })
+        .take(MAX_BEFORE_ITEMS)
+        .collect();
+    let mails: Vec<MailCtx> = personal_subjects
+        .into_iter()
+        .filter(|(_, sender, subject, _)| {
+            let folded_subject = crate::chat_proprio::comando::fold(subject);
+            let folded_sender = crate::chat_proprio::comando::fold(sender);
+            words
+                .iter()
+                .any(|w| folded_subject.contains(w.as_str()) || folded_sender.contains(w.as_str()))
+        })
+        .map(|(_, sender, subject, _)| MailCtx { sender, subject })
+        .take(MAX_BEFORE_ITEMS)
+        .collect();
+    Context {
+        title,
+        minutes,
+        chats,
+        tasks,
+        mails,
+        promises,
+    }
+}
 
 fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
     let title = runtime()
@@ -572,28 +774,26 @@ fn before_context(app: &AppHandle, p: &Pend, now: i64) -> Context {
         (chats, ids, words)
     })
     .unwrap_or_default();
-    let tasks: Vec<String> = crate::tasks::get(app)
+    let open_tasks: Vec<String> = crate::tasks::get(app)
         .map(|mgr| {
             mgr.open_items()
                 .into_iter()
                 .filter(|i| !i.done && !i.is_tombstoned())
-                .filter(|i| {
-                    let text = crate::chat_proprio::comando::fold(&i.text);
-                    words.iter().any(|w| text.contains(w.as_str()))
-                })
                 .map(|i| i.text)
-                .take(3)
                 .collect()
         })
         .unwrap_or_default();
+    let personal_subjects = crate::mail::quadro::personal_subjects();
     let promises = crate::proativo::open_promises_of(&chat_ids);
-    Context {
+    assemble_before_context(
         title,
         minutes,
         chats,
-        tasks,
+        words,
+        open_tasks,
+        personal_subjects,
         promises,
-    }
+    )
 }
 
 // ── A visão do Hub ────────────────────────────────────────────────────────────
@@ -660,6 +860,9 @@ pub struct View {
     pub vigias: Vec<VigiaView>,
     pub chats: Vec<ChatOption>,
     pub recent: Vec<HistView>,
+    pub latest_summary: Option<SummaryBrief>,
+    pub recent_alerts: Vec<AlertBrief>,
+    pub recent_befores: Vec<BeforeBrief>,
     pub max_vigias: usize,
     pub min_interval: i64,
     pub max_interval: i64,
@@ -675,10 +878,22 @@ fn hist_view(h: &Hist) -> HistView {
 }
 
 /// A visão toda. Pura: o estado, o último CI de cada vigia e os nomes das conversas (só para a tela).
+#[allow(dead_code)]
 pub fn build_view(
     state: &State,
     ci: &HashMap<String, CiInfo>,
     names: &HashMap<String, String>,
+    own_chat: bool,
+    running: bool,
+) -> View {
+    build_view_with_feed(state, ci, names, &BriefFeed::default(), own_chat, running)
+}
+
+pub fn build_view_with_feed(
+    state: &State,
+    ci: &HashMap<String, CiInfo>,
+    names: &HashMap<String, String>,
+    feed: &BriefFeed,
     own_chat: bool,
     running: bool,
 ) -> View {
@@ -740,6 +955,9 @@ pub fn build_view(
             .take(HISTORY_SHOWN)
             .map(hist_view)
             .collect(),
+        latest_summary: feed.latest_summary.clone(),
+        recent_alerts: feed.recent_alerts.clone(),
+        recent_befores: feed.recent_befores.clone(),
         max_vigias: MAX_VIGIAS,
         min_interval: MIN_INTERVAL_MIN,
         max_interval: MAX_INTERVAL_MIN,
@@ -776,7 +994,14 @@ fn current_view() -> View {
     let names = chat_names();
     let own_chat = crate::chat_proprio::enabled();
     let rt = runtime();
-    build_view(&rt.state, &rt.ci, &names, own_chat, agendador::running())
+    build_view_with_feed(
+        &rt.state,
+        &rt.ci,
+        &names,
+        &rt.feed,
+        own_chat,
+        agendador::running(),
+    )
 }
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
@@ -958,11 +1183,12 @@ pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<
     only_hub(&window)?;
     let now = SystemClock.now_ms();
     let counts = summary_counts(&app, now).await;
-    crate::chat_proprio::notify_text(&resumo::summary_text(&counts));
+    let summary_msg = resumo::summary_text(&counts);
     crate::log::line("vigia: resumo enviado a pedido");
-    announce(&app, 1, true, 0, 0, 0);
+    broker::deliver_vigia_summary_now(&app, &summary_msg);
     {
         let mut rt = runtime();
+        rt.feed.record_summary(now, counts);
         rt.state.note("resumo", now, Res::Sent);
         persist(&rt.state);
     }
@@ -1154,5 +1380,111 @@ mod tests {
             8,
             "todo comando, menos o dos builds, só atende o Hub"
         );
+    }
+
+    #[test]
+    fn before_context_matches_open_tasks_and_personal_emails_for_topic_event_without_whatsapp_contacts(
+    ) {
+        let ctx = assemble_before_context(
+            "Q3 budget review".into(),
+            30,
+            Vec::new(),
+            Vec::new(),
+            vec![
+                "Finalize Q3 budget forecast sheet".into(),
+                "Review vendor renewal".into(),
+                "Buy groceries".into(),
+            ],
+            vec![
+                (
+                    "m1".into(),
+                    "Ana Silva".into(),
+                    "Updated Q3 budget numbers".into(),
+                    1000,
+                ),
+                (
+                    "m2".into(),
+                    "Newsletter".into(),
+                    "Weekly digest".into(),
+                    2000,
+                ),
+            ],
+            0,
+        );
+        assert!(ctx.chats.is_empty());
+        assert_eq!(
+            ctx.tasks,
+            vec!["Finalize Q3 budget forecast sheet", "Review vendor renewal",]
+        );
+        assert_eq!(
+            ctx.mails,
+            vec![MailCtx {
+                sender: "Ana Silva".into(),
+                subject: "Updated Q3 budget numbers".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn brief_feed_is_bounded_in_memory_and_never_persisted_in_state() {
+        let state = state_with_one_of_each();
+        let mut feed = BriefFeed::default();
+        feed.record_summary(
+            1_000,
+            Counts {
+                waiting: Some(2),
+                tasks_today: Some(4),
+                ..Counts::default()
+            },
+        );
+        for i in 0..12 {
+            feed.record_alerts(
+                2_000 + i,
+                &[AlertLine::Ci {
+                    repo: format!("owner/repo-{i}"),
+                    sha: format!("sha{i:04}"),
+                    workflow: "CI".into(),
+                }],
+            );
+        }
+        for i in 0..7 {
+            feed.record_before(
+                3_000 + i,
+                &Context {
+                    title: format!("Topic meeting {i}"),
+                    minutes: 30,
+                    tasks: vec![format!("Task {i}")],
+                    mails: vec![MailCtx {
+                        sender: "Ana".into(),
+                        subject: format!("Subject {i}"),
+                    }],
+                    ..Context::default()
+                },
+            );
+        }
+        assert_eq!(feed.recent_alerts.len(), MAX_ALERT_BRIEFS);
+        assert_eq!(feed.recent_alerts[0].repo, "owner/repo-11");
+        assert_eq!(feed.recent_befores.len(), MAX_BEFORE_BRIEFS);
+        assert_eq!(feed.recent_befores[0].title, "Topic meeting 6");
+
+        let view = build_view_with_feed(
+            &state,
+            &HashMap::new(),
+            &HashMap::new(),
+            &feed,
+            false,
+            false,
+        );
+        assert_eq!(
+            view.latest_summary.as_ref().unwrap().counts.waiting,
+            Some(2)
+        );
+        assert_eq!(view.recent_alerts.len(), MAX_ALERT_BRIEFS);
+        assert_eq!(view.recent_befores.len(), MAX_BEFORE_BRIEFS);
+
+        let persisted = serde_json::to_string(&state).unwrap();
+        assert!(!persisted.contains("Topic meeting"));
+        assert!(!persisted.contains("Subject 6"));
+        assert!(!persisted.contains("owner/repo-11"));
     }
 }
