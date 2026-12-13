@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
   Guided 30-phrase PT-BR Windows dictation validation harness and A/B release gate.
 
@@ -96,7 +96,7 @@ function Read-TelemetryEvents {
       # Skip malformed lines defensively.
     }
   }
-  return @($events)
+  return ,$events.ToArray()
 }
 
 function Read-YesNo {
@@ -215,7 +215,7 @@ function Invoke-AbGate {
       p95_ms                      = $p95Delta
       warm_p95_ms                 = $warmP95Delta
     }
-    failures                 = @($failures)
+    failures                 = $failures.ToArray()
   }
 
   New-Item -ItemType Directory -Path $OutDir -Force | Out-Null
@@ -449,7 +449,7 @@ $report = [ordered]@{
     }
     by_target                   = $byTarget
   }
-  attempts         = @($records)
+  attempts         = $records.ToArray()
 }
 
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
