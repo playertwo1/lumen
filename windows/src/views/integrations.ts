@@ -2,7 +2,7 @@
 // IntegrationCardView and friends from IslandViewContent.swift.
 
 import { calendarDetail } from "./calendar";
-import { h, svg, clear, dot, scrollableRegion } from "./dom";
+import { h, svg, clear, dot, iconButton, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { State, type AgentTask } from "../core/state";
 import { Bridge, type GitStatus } from "../core/bridge";
@@ -268,8 +268,8 @@ function vercelDetail(onBack: () => void): HTMLElement {
     h(
       "div",
       { class: "int-detail-head" },
-      h(
-        "button",
+      iconButton(
+        t("Back"),
         { class: "int-back", onclick: onBack },
         svg(ICONS.chevronLeft, 10, { stroke: 2.4 }),
       ),
@@ -581,8 +581,8 @@ function n8nDetail(task: AgentTask, onBack: () => void): HTMLElement {
     h(
       "div",
       { class: "int-detail-head" },
-      h(
-        "button",
+      iconButton(
+        t("Back"),
         { class: "int-back", onclick: onBack },
         svg(ICONS.chevronLeft, 10, { stroke: 2.4 }),
       ),

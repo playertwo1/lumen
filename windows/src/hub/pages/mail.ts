@@ -3,6 +3,7 @@
 // de regras, palavras proibidas, VIPs e diário de triagem.
 
 import { h, clear, scrollableRegion } from "../../views/dom";
+import { wirePopupMenu } from "../../views/a11y";
 import {
   alertBanner,
   announce,
@@ -512,6 +513,7 @@ function mailCraftTriageCard(
   const collapsedGroups = new Set<MailCategory>(["promocao", "spam"]);
   let rows = new Map<ClassifiedMail, HTMLElement>();
   let closeOpenMenu: (() => void) | null = null;
+  let rowMenuSeq = 0;
 
   // A explicação inteira antes da primeira triagem; depois, uma linha e "Saiba mais".
   const INTRO_FULL =
@@ -1044,38 +1046,25 @@ function mailCraftTriageCard(
           : [mkOpen(), mkDelete("Excluir")];
 
         // Menu secundário acessível ("⋯"): ações complementares sem poluir a linha em repouso.
+        const menuId = `mail-row-menu-${++rowMenuSeq}`;
         const menuBtn = h(
           "button",
           {
             type: "button",
             class: "hub-btn small mail-row-menu-btn",
-            "aria-haspopup": "menu",
-            "aria-expanded": "false",
             "aria-label": `Mais ações para ${m.subject}`,
             title: "Mais ações",
           },
           icon("dots"),
         ) as HTMLButtonElement;
-        const menu = h("div", { class: "mail-row-menu", role: "menu" });
+        const menu = h("div", {
+          id: menuId,
+          class: "mail-row-menu",
+          role: "menu",
+        });
         const menuWrap = h("div", { class: "mail-row-menu-wrap" }, menuBtn);
-        let onDocDown: ((ev: Event) => void) | null = null;
-        let onMenuKey: ((ev: KeyboardEvent) => void) | null = null;
-
-        const closeMenu = (restoreFocus = false) => {
-          const attached = menu.isConnected ?? Boolean(menu.parentNode);
-          if (!attached) return;
-          menu.remove();
-          row.classList.remove("is-menu-open");
-          menuBtn.setAttribute("aria-expanded", "false");
-          if (onDocDown)
-            document.removeEventListener?.("pointerdown", onDocDown, true);
-          if (onMenuKey)
-            document.removeEventListener?.("keydown", onMenuKey, true);
-          onDocDown = null;
-          onMenuKey = null;
-          if (closeOpenMenu === closeMenu) closeOpenMenu = null;
-          if (restoreFocus) menuBtn.focus();
-        };
+        let menuHandle: ReturnType<typeof wirePopupMenu> | null = null;
+        const closeSelf = () => menuHandle?.close(false);
 
         const addMenuItem = (
           labelText: string,
@@ -1092,7 +1081,7 @@ function mailCraftTriageCard(
             text: labelText,
           }) as HTMLButtonElement;
           itemBtn.addEventListener("click", () => {
-            closeMenu(false);
+            menuHandle?.close(false);
             void run();
           });
           menu.append(itemBtn);
@@ -1145,34 +1134,23 @@ function mailCraftTriageCard(
           }
         };
 
-        menuBtn.addEventListener("click", (e) => {
-          e.stopPropagation();
-          if (menu.isConnected ?? Boolean(menu.parentNode)) {
-            closeMenu(false);
-            return;
-          }
-          closeOpenMenu?.();
-          populateMenu();
-          menuWrap.append(menu);
-          row.classList.add("is-menu-open");
-          menuBtn.setAttribute("aria-expanded", "true");
-          closeOpenMenu = () => closeMenu(false);
-          onDocDown = (ev: Event) => {
-            if (!menuWrap.contains(ev.target as Node)) closeMenu(false);
-          };
-          onMenuKey = (ev: KeyboardEvent) => {
-            if (ev.key === "Escape") {
-              ev.preventDefault();
-              closeMenu(true);
-            }
-          };
-          document.addEventListener("pointerdown", onDocDown, true);
-          document.addEventListener("keydown", onMenuKey, true);
-          (
-            menu.querySelector(
-              ".mail-row-menu-item",
-            ) as HTMLButtonElement | null
-          )?.focus();
+        menuHandle = wirePopupMenu({
+          trigger: menuBtn,
+          menu,
+          id: menuId,
+          stopTriggerPropagation: true,
+          onOpen: () => {
+            closeOpenMenu?.();
+            populateMenu();
+            menuWrap.append(menu);
+            row.classList.add("is-menu-open");
+            closeOpenMenu = closeSelf;
+          },
+          onClose: () => {
+            menu.remove();
+            row.classList.remove("is-menu-open");
+            if (closeOpenMenu === closeSelf) closeOpenMenu = null;
+          },
         });
 
         const actions = h(
