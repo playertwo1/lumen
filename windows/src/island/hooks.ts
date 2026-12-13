@@ -477,7 +477,8 @@ function clearSession(id: string) {
 function trackOf(id: string): SessionTrack | null {
   const t = State.tasks.find((x) => x.id === id);
   if (!t) return null;
-  return (t.track ??= {});
+  if (!t.track) t.track = {};
+  return t.track;
 }
 
 /** A turn starts or goes on: how the last one ended is no longer true. */
@@ -696,16 +697,16 @@ function handleHook(island: Island, payload: HookPayload) {
 
   /** Ensure the agent pill exists (no-op for Claude Code). */
   const ensurePill = () => {
-    if (isExternalAgent) {
+    if (validAgent !== null) {
       State.upsertExternalAgent(
         agentId,
-        agentName(validAgent!),
-        agentColor(validAgent!),
+        agentName(validAgent),
+        agentColor(validAgent),
       );
       const t = State.tasks.find((x) => x.id === agentId);
       // The session says whose account it runs on; one without an account is the plain agent again.
       const label = agentName(
-        validAgent!,
+        validAgent,
         validAgent === "antigravity"
           ? validateAccount(payload.coucou_account)
           : null,
