@@ -79,7 +79,25 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           true,
         ),
       );
+    const utilBtn = button(
+      "Útil",
+      () => {
+        utilBtn.disabled = true;
+        utilBtn.textContent = "Útil ✓";
+        void AvisosBridge.feedback(a.id, true).then(show);
+      },
+      "",
+      true,
+    );
+    const naoUtilBtn = button(
+      "Não foi útil",
+      () => void AvisosBridge.feedback(a.id, false).then(show),
+      "",
+      true,
+    );
     actions.append(
+      utilBtn,
+      naoUtilBtn,
       button(
         t("Dismiss"),
         () => void AvisosBridge.dismiss(a.id).then(show),
@@ -293,6 +311,28 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     brain.hidden = brain.textContent === "";
     clear(noticesBox);
     noticesBox.append(h("div", { class: "av-title", text: t("Notices") }));
+    if (view.autoPaused) {
+      noticesBox.append(
+        h(
+          "div",
+          { class: "av-card", "data-kind": "autoPause" },
+          h("div", {
+            class: "av-title",
+            text: "Parei de avisar porque nada foi aberto nos últimos dias.",
+          }),
+          h(
+            "div",
+            { class: "av-actions" },
+            button(
+              "Religar",
+              () => void AvisosBridge.religar().then(show),
+              "primary",
+              true,
+            ),
+          ),
+        ),
+      );
+    }
     if (view.avisos.length === 0)
       noticesBox.append(
         h("div", { class: "hub-note", text: t("No notices right now.") }),

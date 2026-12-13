@@ -18,6 +18,7 @@
 pub mod dose;
 pub mod estado;
 pub mod motor;
+pub mod politica;
 pub mod promessa;
 pub mod sugestao;
 
@@ -82,6 +83,14 @@ fn only_hub(window: &WebviewWindow) -> Result<(), String> {
     }
 }
 
+fn hub_or_island(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
+}
+
 fn persist(state: &State) {
     if !estado::save_to(&estado::dir(), state) {
         crate::log::line("proativo: não foi possível gravar o estado");
@@ -94,6 +103,10 @@ fn persist(state: &State) {
 /// nada. Não cria timer nem tarefa de fundo.
 pub fn after_cycle(app: &AppHandle) {
     let now = SystemClock.now_ms();
+    if politica::evaluate_auto_pause_now(now) {
+        let _ = app.emit_to("island", "proativo-pausa", ());
+        let _ = app.emit("proativo-changed", ());
+    }
     let want = motor::wants_suggestions(&runtime().state, now);
     // As propostas da J4 abrem a cópia por conta própria: lidas antes de pegar a cópia aqui.
     let proposals = want.then(crate::agenda::pending_proposal_ids);
@@ -107,13 +120,44 @@ pub fn after_cycle(app: &AppHandle) {
             quota,
             proposals: proposals.as_deref(),
         };
-        let out = motor::tick(store, state, doser, &env);
+        let mut out = motor::tick(store, state, doser, &env);
+        let mut blocked_keys: Vec<(String, Kind, String)> = Vec::new();
+        out.urgent.retain(|a| {
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            if politica::is_blocked_now(a.kind.into(), target, now) {
+                blocked_keys.push((a.key.clone(), a.kind, a.chat_id.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        out.group.retain(|a| {
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            if politica::is_blocked_now(a.kind.into(), target, now) {
+                blocked_keys.push((a.key.clone(), a.kind, a.chat_id.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        for (key, kind, chat_id) in &blocked_keys {
+            if let Some(a) = state.avisos.iter_mut().find(|a| a.key == *key) {
+                a.state = AState::Dismissed;
+                out.changed = true;
+            }
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            politica::record_now((*kind).into(), target, politica::Outcome::Pulou);
+        }
         if out.changed {
             persist(state);
         }
         out
     });
     if let Some(out) = released.filter(|o| o.count() > 0) {
+        for a in out.urgent.iter().chain(out.group.iter()) {
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            politica::record_now(a.kind.into(), target, politica::Outcome::Mostrou);
+        }
         deliver(app, &out);
     }
 }
@@ -230,6 +274,8 @@ pub struct View {
     pub group_hours: i64,
     /// "ok", "noQuota", "noBrain" ou "idle": o mesmo estado do cérebro do quadro.
     pub brain: &'static str,
+    /// Pausa automática ativa após 5 dias ativos sem cliques (A3).
+    pub auto_paused: bool,
 }
 
 fn excerpt(text: &str) -> String {
@@ -407,31 +453,38 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
             Status::NoQuota => "noQuota",
             Status::NoBrain => "noBrain",
         },
+        auto_paused: false,
     }
 }
 
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
-    crate::whatsapp::pessoal::with_store(|store| build_view(store, &runtime().state, now, brain))
-        .unwrap_or_else(|| {
-            // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-            let quiet = {
-                let rt = runtime();
-                dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
-            };
-            View {
-                avisos: Vec::new(),
-                promises: Vec::new(),
-                chats: Vec::new(),
-                quiet_start: quiet.start_hour,
-                quiet_end: quiet.end_hour,
-                is_quiet: false,
-                default_hours: estado::DEFAULT_WAIT_H,
-                group_hours: dose::GROUP_MS / 3_600_000,
-                brain: "idle",
-            }
-        })
+    let auto_paused = politica::is_auto_paused_now();
+    let mut view = crate::whatsapp::pessoal::with_store(|store| {
+        build_view(store, &runtime().state, now, brain)
+    })
+    .unwrap_or_else(|| {
+        // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
+        let quiet = {
+            let rt = runtime();
+            dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+        };
+        View {
+            avisos: Vec::new(),
+            promises: Vec::new(),
+            chats: Vec::new(),
+            quiet_start: quiet.start_hour,
+            quiet_end: quiet.end_hour,
+            is_quiet: false,
+            default_hours: estado::DEFAULT_WAIT_H,
+            group_hours: dose::GROUP_MS / 3_600_000,
+            brain: "idle",
+            auto_paused,
+        }
+    });
+    view.auto_paused = auto_paused;
+    view
 }
 
 /// Muda o estado e grava. Cada comando abaixo é um clique do dono; nenhum fala com ninguém.
@@ -468,15 +521,100 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
     only_hub(&window)?;
-    change(|state| {
+    let mut dismissed: Option<(Kind, String)> = None;
+    let res = change(|state| {
         let aviso = state
             .avisos
             .iter_mut()
             .find(|a| a.key == id)
             .ok_or("aviso não encontrado")?;
         aviso.state = AState::Dismissed;
+        dismissed = Some((aviso.kind, aviso.chat_id.clone()));
         Ok(())
-    })
+    });
+    if let Some((kind, chat_id)) = dismissed {
+        let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+        politica::record_now(kind.into(), target, politica::Outcome::Dispensou);
+    }
+    res
+}
+
+/// "Útil" ou "Não foi útil" num aviso do Hub (A1): grava resultado opaco no registro local e, se
+/// não foi útil, dispensa o aviso e salva uma regra determinística (por conversa ou por 7 dias).
+#[tauri::command]
+pub fn proativo_feedback(window: WebviewWindow, id: String, useful: bool) -> Result<View, String> {
+    only_hub(&window)?;
+    let mut target_info: Option<(Kind, String)> = None;
+    let res = change(|state| {
+        let aviso = state
+            .avisos
+            .iter_mut()
+            .find(|a| a.key == id)
+            .ok_or("aviso não encontrado")?;
+        target_info = Some((aviso.kind, aviso.chat_id.clone()));
+        if !useful {
+            aviso.state = AState::Dismissed;
+        }
+        Ok(())
+    });
+    if let Some((kind, chat_id)) = target_info {
+        let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+        let outcome = if useful {
+            politica::Outcome::Clicou
+        } else {
+            politica::Outcome::Calou
+        };
+        politica::record_now(kind.into(), target, outcome);
+    }
+    res
+}
+
+/// Registra um resultado opaco vindo da ilha ou do Hub.
+#[tauri::command]
+pub fn proativo_registrar(
+    window: WebviewWindow,
+    alert_type: politica::AlertType,
+    outcome: politica::Outcome,
+    target_hash: Option<String>,
+) -> Result<(), String> {
+    hub_or_island(&window)?;
+    politica::record_now(alert_type, target_hash.as_deref(), outcome);
+    Ok(())
+}
+
+/// Confere se um tipo de fala pode sair agora e se a pausa automática deve mostrar o aviso único de "Religar".
+#[tauri::command]
+pub fn proativo_pode_avisar(
+    window: WebviewWindow,
+    alert_type: politica::AlertType,
+) -> Result<politica::DeliveryDecision, String> {
+    hub_or_island(&window)?;
+    Ok(politica::check_delivery_now(alert_type, None))
+}
+
+/// Lista todas as regras ativas (manuais e aprendidas) como frases simples para Ajustes.
+#[tauri::command]
+pub fn proativo_regras(window: WebviewWindow) -> Result<Vec<politica::RuleView>, String> {
+    only_hub(&window)?;
+    Ok(politica::active_rules_now())
+}
+
+/// Apaga uma regra ativa em Ajustes e restaura a entrega na hora.
+#[tauri::command]
+pub fn proativo_apagar_regra(
+    window: WebviewWindow,
+    id: String,
+) -> Result<Vec<politica::RuleView>, String> {
+    only_hub(&window)?;
+    Ok(politica::delete_rule_now(&id))
+}
+
+/// "Religar": encerra a pausa automática global e restaura os avisos proativos.
+#[tauri::command]
+pub fn proativo_religar(window: WebviewWindow) -> Result<View, String> {
+    hub_or_island(&window)?;
+    politica::resume_auto_pause_now();
+    Ok(current_view())
 }
 
 /// "Feita" ou "Dispensar" numa promessa.
@@ -637,6 +775,7 @@ mod tests {
             ("dose", include_str!("dose.rs")),
             ("estado", include_str!("estado.rs")),
             ("motor", include_str!("motor.rs")),
+            ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
             ("sugestao", include_str!("sugestao.rs")),
         ] {

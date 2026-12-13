@@ -250,3 +250,56 @@ test("J10.4: promessa sem data vira rascunho sem data, sem adivinhar", () => {
   });
   assert.deepEqual(draft, { title: "Cumprir promessa", date: null });
 });
+
+test("todos os 4 tipos de aviso oferecem Útil e Não foi útil, e pausa automática oferece Religar", async () => {
+  const calls = [];
+  const allFour = [
+    waiting,
+    { ...waiting, id: "promessa:p1", kind: "promise", promiseId: "p1" },
+    { ...waiting, id: "sug:agenda:e1", kind: "suggestion", sub: "agenda" },
+    { ...waiting, id: "cota", kind: "quota", name: "", text: "" },
+  ];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({ avisos: allFour, autoPaused: true });
+    if (cmd === "proativo_feedback")
+      return view({ avisos: allFour, autoPaused: true });
+    if (cmd === "proativo_religar")
+      return view({ avisos: allFour, autoPaused: false });
+    return undefined;
+  };
+  const page = root();
+  await avisosPage(page, makeCtx());
+  await flush();
+  const utilButtons = page
+    .find("button")
+    .filter((b) => b.textContent === "Útil");
+  const naoUtilButtons = page
+    .find("button")
+    .filter((b) => b.textContent === "Não foi útil");
+  assert.equal(utilButtons.length, 4, "todos os 4 tipos têm Útil");
+  assert.equal(naoUtilButtons.length, 4, "todos os 4 tipos têm Não foi útil");
+
+  utilButtons[0].fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "espera:c1:m1", useful: true },
+  ]);
+
+  naoUtilButtons[3].fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "cota", useful: false },
+  ]);
+
+  const religar = page.find("button").find((b) => b.textContent === "Religar");
+  assert.ok(religar, "banner de pausa automática mostra Religar");
+  religar.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), ["proativo_religar", {}]);
+  internals.invoke = originalInvoke;
+});

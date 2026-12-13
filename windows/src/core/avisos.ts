@@ -54,6 +54,7 @@ export interface AvisosView {
   defaultHours: number;
   groupHours: number;
   brain: "ok" | "noQuota" | "noBrain" | "idle";
+  autoPaused?: boolean;
 }
 
 /** O que a ilha recebe a cada dose: só contagens. */
@@ -67,6 +68,9 @@ export type AvisosResult<T> = AskResult<T>;
 export const AvisosBridge = {
   view: () => ask<AvisosView>("proativo_view"),
   dismiss: (id: string) => ask<AvisosView>("proativo_dismiss", { id }),
+  feedback: (id: string, useful: boolean) =>
+    ask<AvisosView>("proativo_feedback", { id, useful }),
+  religar: () => ask<AvisosView>("proativo_religar"),
   closePromise: (id: string, done: boolean) =>
     ask<AvisosView>("proativo_promise_close", { id, done }),
   setPromiseDate: (id: string, date: string) =>

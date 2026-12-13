@@ -3143,22 +3143,62 @@ function fecharDiaRows(): HTMLElement[] {
   ];
 }
 
-/** Os tipos de cutucada calados com "Menos disso", cada um com "Reativar". Nada calado: a linha some. */
+/** Regras ativas (manuais e aprendidas): cada uma em uma frase simples, com "Apagar" ou "Reativar". */
 function caladasRow(): HTMLElement {
   const box = h("div", { class: "row" });
   const NOMES: Record<string, string> = {
+    bomDia: "Bom dia",
+    fecharDia: "Fechar o dia",
+    instrucao: "Checagens com IA",
     compromisso: "Compromisso daqui a pouco",
     conversa: "Conversa esperando",
   };
+  let regras: {
+    id: string;
+    kind: "mute" | "backoff" | "autoPause";
+    alertType?: string;
+    untilMs?: number;
+    description: string;
+  }[] = [];
+
   const draw = () => {
     clear(box);
     const now = Date.now();
-    const vivas = Object.entries(settings.falaCaladas ?? {}).filter(
-      ([, ate]) => typeof ate === "number" && ate > now,
+    const cobertos = new Set(
+      regras
+        .filter((r) => r.kind === "mute" && r.alertType)
+        .map((r) => r.alertType as string),
     );
-    box.style.display = vivas.length > 0 ? "" : "none";
-    if (vivas.length === 0) return;
-    box.append(h("label", { text: "Calados por 7 dias" }));
+    const vivas = Object.entries(settings.falaCaladas ?? {}).filter(
+      ([kind, ate]) =>
+        typeof ate === "number" && ate > now && !cobertos.has(kind),
+    );
+    const total = regras.length + vivas.length;
+    box.style.display = total > 0 ? "" : "none";
+    if (total === 0) return;
+    box.append(h("label", { text: "O que o Lumen aprendeu" }));
+    for (const regra of regras) {
+      box.append(
+        h("span", {
+          class: "hint",
+          text: regra.description,
+        }),
+        h("button", {
+          text: regra.kind === "autoPause" ? "Reativar" : "Apagar",
+          onclick: async () => {
+            const nextRegras = await Bridge.proativoApagarRegra(regra.id);
+            regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
+            if (regra.alertType && settings.falaCaladas?.[regra.alertType]) {
+              const next = { ...(settings.falaCaladas ?? {}) };
+              delete next[regra.alertType];
+              settings.falaCaladas = next;
+              void save();
+            }
+            draw();
+          },
+        }),
+      );
+    }
     for (const [kind, ate] of vivas) {
       const dia = new Date(ate).toLocaleDateString("pt-BR", {
         day: "2-digit",
@@ -3167,7 +3207,7 @@ function caladasRow(): HTMLElement {
       box.append(
         h("span", {
           class: "hint",
-          text: `${NOMES[kind] ?? kind} (até ${dia})`,
+          text: `${NOMES[kind] ?? kind} silenciado até ${dia}.`,
         }),
         h("button", {
           text: "Reativar",
@@ -3183,6 +3223,12 @@ function caladasRow(): HTMLElement {
     }
   };
   draw();
+  void Bridge.proativoRegras().then((list) => {
+    if (list) {
+      regras = list;
+      draw();
+    }
+  });
   return box;
 }
 
