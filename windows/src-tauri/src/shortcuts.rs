@@ -84,8 +84,10 @@ pub const ACTIONS: &[ActionDef] = &[
     // Histórico da área de transferência e "Copiar texto da tela". H e O não são caracteres AltGr nos layouts verificados.
     action("clipboardHistory", "Ctrl+Alt+H", true, true),
     action("ocrScreen", "Ctrl+Alt+O", true, true),
-    // Focus dictation pill toolbar on demand (B is free on the checked AltGr layouts).
-    action("focusPill", "Ctrl+Alt+B", true, true),
+    // Abrir o Meu Dia diretamente no Painel Grande: B é livre nos layouts AltGr verificados.
+    action("openMeuDia", "Ctrl+Alt+B", true, true),
+    // Focus dictation pill toolbar on demand (U is free on the checked AltGr layouts).
+    action("focusPill", "Ctrl+Alt+U", true, true),
 ];
 
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -116,6 +118,7 @@ pub fn description(id: &str) -> &'static str {
         "voiceCommand" => n_("Voice command"),
         "clipboardHistory" => n_("Clipboard history"),
         "ocrScreen" => n_("Copy text from the screen"),
+        "openMeuDia" => n_("Open My Day"),
         "focusPill" => n_("Focus dictation pill"),
         _ => "Coucou",
     }
@@ -820,6 +823,7 @@ mod tests {
         "voiceCommand",
         "clipboardHistory",
         "ocrScreen",
+        "openMeuDia",
         "focusPill",
     ];
 

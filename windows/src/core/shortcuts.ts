@@ -37,6 +37,7 @@ export const SHORTCUT_TEXT = {
   // Só com texto em português (pt-BR, D-053.7), em extra.json.
   clipboardHistory: N_("Clipboard history"),
   ocrScreen: N_("Copy text from the screen"),
+  openMeuDia: N_("Open My Day"),
   focusPill: N_("Focus dictation pill"),
   island: {
     nextPrev: N_("Next or previous pill"),
@@ -44,6 +45,7 @@ export const SHORTCUT_TEXT = {
     navItems: N_("Navigate list items"),
     open: N_("Open selected item"),
     diff: N_("Open / close current diff"),
+    meuDia: N_("Open My Day"),
     send: N_("Send the message"),
     newChat: N_("Start a new chat"),
     settings: N_("Open Settings"),
@@ -73,6 +75,7 @@ export type ShortcutId =
   | "voiceCommand"
   | "clipboardHistory"
   | "ocrScreen"
+  | "openMeuDia"
   | "focusPill";
 
 export interface ShortcutDef {
@@ -115,8 +118,10 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Histórico da área de transferência e "Copiar texto da tela": H e O não são caracteres AltGr nos layouts verificados.
   def("clipboardHistory", "Ctrl+Alt+H", true, true),
   def("ocrScreen", "Ctrl+Alt+O", true, true),
-  // Focus dictation pill toolbar on demand (B is free on checked AltGr layouts).
-  def("focusPill", "Ctrl+Alt+B", true, true),
+  // Abrir o Meu Dia diretamente no Painel Grande: B é livre nos layouts AltGr verificados.
+  def("openMeuDia", "Ctrl+Alt+B", true, true),
+  // Focus dictation pill toolbar on demand (U is free on checked AltGr layouts).
+  def("focusPill", "Ctrl+Alt+U", true, true),
 ];
 
 export interface Binding {
@@ -477,7 +482,7 @@ export const ALTGR_CHARACTERS: Record<string, Record<string, string>> = {
 /** The layouts on which `keys` would type a character instead of running. */
 export function altGrClashes(keys: string): string[] {
   const c = parseKeys(keys);
-  if (!c || !c.ctrl || !c.alt || c.meta) return [];
+  if (!c?.ctrl || !c.alt || c.meta) return [];
   return Object.entries(ALTGR_CHARACTERS)
     .filter(([, chars]) => chars[c.key] != null)
     .map(([layout]) => layout);
@@ -523,6 +528,7 @@ export const ISLAND_SHORTCUTS: readonly {
   { keys: "Ctrl+↓ / Ctrl+↑", description: SHORTCUT_TEXT.island.navItems },
   { keys: "Ctrl+O", description: SHORTCUT_TEXT.island.open },
   { keys: "Ctrl+E", description: SHORTCUT_TEXT.island.diff },
+  { keys: "Ctrl+D", description: SHORTCUT_TEXT.island.meuDia },
   { keys: "Ctrl+Enter", description: SHORTCUT_TEXT.island.send },
   { keys: "Ctrl+K", description: SHORTCUT_TEXT.island.newChat },
   { keys: "Ctrl+,", description: SHORTCUT_TEXT.island.settings },
@@ -539,6 +545,8 @@ export type IslandKeyAction =
   | { kind: "openSelection" }
   /** Ctrl+E: the latest edit's diff, or closes the one open (⌘E). */
   | { kind: "diff" }
+  /** Ctrl+D: opens the Big Panel on the Meu Dia tab. */
+  | { kind: "meuDia" }
   | { kind: "newChat" }
   | { kind: "settings" }
   | { kind: "pin" };
@@ -571,6 +579,7 @@ export function islandKeyAction(
   if (letter === "o") return { kind: "openSelection" };
   // The diff lives in the overview's left card: ⌘E means something only there.
   if (letter === "e") return ctx.view === "overview" ? { kind: "diff" } : null;
+  if (letter === "d") return { kind: "meuDia" };
   if (e.key === "," || e.code === "Comma") return { kind: "settings" };
   return null;
 }

@@ -90,7 +90,9 @@ let pendingFocusId: string | null = null;
 const levels = new Array<number>(BANDS).fill(0);
 const target = new Array<number>(BANDS).fill(0);
 
-const root = document.getElementById("pill")!;
+const rootEl = document.getElementById("pill");
+if (!rootEl) throw new Error("Missing #pill element");
+const root: HTMLElement = rootEl;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -166,7 +168,8 @@ function messageText(): string | null {
 }
 
 function measure(text: string): number {
-  const c = document.createElement("canvas").getContext("2d")!;
+  const c = document.createElement("canvas").getContext("2d");
+  if (!c) return text.length * 7;
   c.font = "500 12px system-ui, 'Segoe UI', sans-serif";
   return Math.ceil(c.measureText(text).width);
 }
@@ -176,9 +179,9 @@ function openLength(l: Look): number {
     ? Date.now() - state.noteStartedAt >= 3_600_000
     : false;
   switch (l) {
-    // Mochi and `n` buttons: 60 + 30 each (the dictation toolbar is Mochi and 5: 210).
+    // Mochi and `n` buttons: 60 + 30 each (the dictation toolbar is Mochi and 6: 240).
     case "toolbar":
-      return 210;
+      return 240;
     case "commands":
       return 60 + 30 * (commandButtons.length + 1);
     case "edgeMenu":
@@ -500,6 +503,10 @@ function content(l: Look): HTMLElement {
           id: "pill-btn-note",
           label: t("Record a call"),
         }),
+        pillButton("copy", "Copiar último ditado", () => runPillAction("copyLast"), {
+          id: "pill-btn-copy",
+          label: "Copiar último ditado",
+        }),
         pillButton("window", t("Open Coucou"), () => runPillAction("hub"), {
           id: "pill-btn-hub",
           label: t("Open Coucou"),
@@ -587,8 +594,8 @@ function content(l: Look): HTMLElement {
         const icon = el("span");
         icon.append(svgIcon(state.phase === "failed" ? "mic" : "copy"));
         icon
-          .querySelector("svg")!
-          .setAttribute(
+          .querySelector("svg")
+          ?.setAttribute(
             "style",
             "width:13px;height:13px;fill:none;stroke:#e8e9ec;stroke-width:2",
           );
@@ -631,18 +638,32 @@ function bubble(): HTMLElement | null {
         clipboard: "copy",
         download: "download",
         check: "check",
-        error: "x",
+        error: "warning",
       }[a.icon] ?? "check";
     icon.append(svgIcon(name));
     icon.style.color = a.tint;
     b.append(icon, el("span", "text", a.text));
-    if (a.action) {
-      const act = el("button", "act", a.action);
-      act.setAttribute("type", "button");
-      act.type = "button";
-      act.setAttribute("aria-label", a.action);
-      act.addEventListener("click", () => runPillAction("announcement", a.id));
-      b.append(act);
+    if (a.action || a.secondaryAction) {
+      const actions = el("div", "bubble-actions");
+      if (a.action) {
+        const act = el("button", "act", a.action);
+        act.setAttribute("type", "button");
+        act.type = "button";
+        act.setAttribute("aria-label", a.action);
+        act.addEventListener("click", () => runPillAction("announcement", a.id));
+        actions.append(act);
+      }
+      if (a.secondaryAction) {
+        const sec = el("button", "act secondary", a.secondaryAction);
+        sec.setAttribute("type", "button");
+        sec.type = "button";
+        sec.setAttribute("aria-label", a.secondaryAction);
+        sec.addEventListener("click", () =>
+          runPillAction("announcementSecondary", a.id),
+        );
+        actions.append(sec);
+      }
+      b.append(actions);
     }
     const close = el("button", "close");
     close.setAttribute("type", "button");
@@ -711,7 +732,7 @@ function syncAnnouncements() {
   }
 
   const a = state.announcement;
-  if (a && a.text) {
+  if (a?.text) {
     const key = `${a.id}|${a.text}`;
     if (key !== lastAnnouncedBanner) {
       lastAnnouncedBanner = key;
@@ -819,15 +840,14 @@ function render() {
     platform === "windows"
       ? listeningMascot(state.mascot, state.phase, state.edge)
       : null;
+  const b = state.announcement || (!preview && !bird) ? bubble() : null;
   if (preview || bird) {
     const decoration = el("div", "live-decoration");
     if (bird) decoration.append(bird);
     if (preview) decoration.append(preview);
     root.prepend(decoration);
-  } else {
-    const b = bubble();
-    if (b) root.prepend(b);
   }
+  if (b) root.prepend(b);
   const previewLine = preview?.querySelector<HTMLElement>(".live-preview-line");
   if (previewLine) previewLine.scrollTop = previewLine.scrollHeight;
   if (capsule.parentNode !== root) root.append(capsule);
