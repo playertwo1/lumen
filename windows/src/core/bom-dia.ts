@@ -655,7 +655,7 @@ export async function handleProativoAviso(
   island.pushCompactNotice(
     islandText(effective),
     "#38BDF8",
-    null,
+    effective.waiting === 0 ? { kind: "hubPage", page: "vigia" } : null,
     9000,
     effective.waiting > 0,
   );
