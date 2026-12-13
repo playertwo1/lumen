@@ -157,6 +157,7 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "launch",
   "taskCapture",
   "taskConfirm",
+  "clipboard",
   // The big panel takes the keyboard too: Escape closes it, and a suggested reply can be edited.
   "painel",
 ]);

@@ -339,6 +339,9 @@ fn focus_window(app: AppHandle, focused: bool) {
     let Some(win) = island::window(&app) else {
         return;
     };
+    if focused {
+        clipboard::remember_target_window();
+    }
     platform::set_activating(&win, focused);
     if focused {
         let _ = win.set_focus();
@@ -1403,10 +1406,14 @@ pub fn run() {
             capture_copy,
             capture_paste,
             clipboard::clipboard_list,
+            clipboard::clipboard_search,
+            clipboard::clipboard_get_item,
             clipboard::clipboard_copy,
+            clipboard::clipboard_paste,
             clipboard::clipboard_pin,
             clipboard::clipboard_delete,
             clipboard::clipboard_clear,
+            clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
             ocr::ocr_begin,
             ocr::ocr_copy,
