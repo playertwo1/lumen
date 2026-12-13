@@ -1,5 +1,10 @@
 # Changelog
 
+## Windows 0.8.7 — 13 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+- **O Lumen não trava mais o Codex:** com o Lumen aberto, cada chamada de ferramenta MCP do Codex (por exemplo o `delegate_task` do T3) ficava parada até um clique em Permitir na ilha, mesmo com o Codex em acesso total. Agora o Lumen não segura os pedidos de permissão do Codex: ele segue na hora pela própria configuração de permissões, como quando o Lumen está fechado. As sessões do Codex continuam aparecendo na ilha; Claude Code, Copilot CLI, Muse Code e OpenCode continuam com Permitir / Negar na ilha.
+- **As 48 PRs integradas depois da 0.8.6:** painel e Meu dia (Quadro adaptativo, triagem em lote com Desfazer, datas ambíguas resolvidas na tela), paleta de comandos Ctrl+P / Ctrl+K no Hub, Lumen proativo (avisos segurados, cobrança de conversas sem resposta, um só entregador de avisos), ditado e área de transferência mais robustos, desempenho e CI. A lista por PR está em [windows-v0.8.7-notes.md](docs/arquivadas/releases/windows-v0.8.7-notes.md).
+
 ## Windows 0.8.6 — 12 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as 50 PRs abertas #167–#217 (exceto a #189, já integrada). A lista completa de mudanças por PR está em [windows-v0.8.6-notes.md](docs/arquivadas/releases/windows-v0.8.6-notes.md): acessibilidade, desempenho e carregamento sob demanda, busca e persistência, Outlook/MailCraft, relay, segurança e CI.

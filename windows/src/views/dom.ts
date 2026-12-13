@@ -234,6 +234,26 @@ export function companionButton(
   return { button, canvas };
 }
 
+/**
+ * Creates an icon-only `<button type="button">` with a required localized `aria-label`
+ * (WCAG 2.2 SC 4.1.2, ARIA14). Passing a `Msg` from `tl(...)` preserves live language updates.
+ */
+export function iconButton(
+  label: string | Msg,
+  attrs: Attrs = {},
+  ...children: Child[]
+): HTMLButtonElement {
+  return h(
+    "button",
+    {
+      ...attrs,
+      type: "button",
+      "aria-label": label,
+    },
+    ...children,
+  );
+}
+
 /** Card dot used in every "who" row. */
 export function dot(color: string, size = 7): HTMLElement {
   return h("i", {
