@@ -9,10 +9,12 @@
 //
 // Built once and synced in place: the search field keeps its text and the keyboard.
 
-import { h, svg, clear, dot, scrollableRegion } from "./dom";
+import { h, svg, clear, dot, iconButton, scrollableRegion } from "./dom";
+import { wirePopupMenu } from "./a11y";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
+import { liveBannerSlot, statusBanner } from "../core/live-region";
 import { effectiveMailUnread } from "../core/compact";
 import {
   MAIL_BLUE,
@@ -193,6 +195,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
   }
 
   function closeMessage() {
+    disposeMoreMenu();
     const id = open && messageId(open);
     open = null;
     listKey = "";
@@ -459,7 +462,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
     for (const f of MAIL_FILTERS) {
       filters.append(
         h("button", {
-          class: f === filter ? "mail-chip on" : "mail-chip",
+          type: "button",
+          class:
+            f === filter ? "mail-chip hit-target on" : "mail-chip hit-target",
           text: filterTitle(f),
           onclick: () => {
             filter = f;
@@ -493,10 +498,10 @@ export function buildMailCard(host: MailCardHost): MailCard {
     }
     if (searchFailed) {
       listBody.append(
-        h("div", {
+        statusBanner({
           class: "mail-empty",
-          role: "status",
           text: "Não foi possível buscar os e-mails.",
+          dedupeKey: "views:mail:search-failed",
         }),
         h("button", {
           class: "link-btn mail-retry",
@@ -532,12 +537,19 @@ export function buildMailCard(host: MailCardHost): MailCard {
   }
 
   let detailDismissedKey: number | null = State.mailUnreadDismissedAt;
+  let cleanupMoreMenu: (() => void) | null = null;
+
+  function disposeMoreMenu() {
+    cleanupMoreMenu?.();
+    cleanupMoreMenu = null;
+  }
 
   function drawDetail() {
     const focused = document.activeElement;
     const restoreFocus = focused && detailView.contains(focused);
     const focusedId = restoreFocus ? focused.id : "";
     const menuOpen = detailView.querySelector(".mail-more-menu.on") !== null;
+    disposeMoreMenu();
     clear(detailView);
     const m = open;
     if (!m) return;
@@ -566,7 +578,11 @@ export function buildMailCard(host: MailCardHost): MailCard {
           : preview.text.trim() || " ";
     const isMc = m.storeId === "mailcraft" || m.storeId === "nativo";
     const actions = h("div", { class: "mail-actions" });
-    const openError = h("span", { class: "mail-empty", role: "status" });
+    const openError = liveBannerSlot({
+      tag: "span",
+      class: "mail-empty",
+      politeness: "assertive",
+    });
     actions.append(
       h("button", {
         id: "mail-detail-open",
@@ -578,11 +594,13 @@ export function buildMailCard(host: MailCardHost): MailCard {
               ? "Abrir no MailCraft"
               : t("Open in Outlook"),
         onclick: () => {
-          openError.remove();
+          openError.clear();
+          openError.el.remove();
           void MailBridge.openChecked(m).catch(() => {
-            openError.textContent =
-              "Não foi possível abrir a mensagem no aplicativo.";
-            actions.append(openError);
+            openError.show("Não foi possível abrir a mensagem no aplicativo.", {
+              force: true,
+            });
+            actions.append(openError.el);
           });
         },
       }),
@@ -624,26 +642,47 @@ export function buildMailCard(host: MailCardHost): MailCard {
       );
       // ⋯: Always important (VIP), Always ignore this sender.
       const more = h("div", {
-        class: menuOpen ? "mail-more-menu on" : "mail-more-menu",
+        id: "mail-detail-more-menu",
+        class: "mail-more-menu",
+        role: "menu",
+        "aria-label": tl("More actions"),
       });
-      const dots = h("button", {
+      const dots = iconButton(tl("More actions"), {
         id: "mail-detail-more",
         class: "link-btn dim mail-dots",
+        title: tl("More actions"),
         text: "⋯",
       });
-      dots.addEventListener("click", () => more.classList.toggle("on"));
+      const moreMenu = wirePopupMenu({
+        trigger: dots,
+        menu: more,
+        id: "mail-detail-more-menu",
+        onOpen: () => more.classList.add("on"),
+        onClose: () => more.classList.remove("on"),
+      });
+      cleanupMoreMenu = () => moreMenu.destroy();
       more.append(
         h("button", {
+          type: "button",
           id: "mail-detail-vip",
           text: t("Always important (VIP)"),
-          onclick: () => void act(m, "vip"),
+          onclick: () => {
+            moreMenu.close(false);
+            void act(m, "vip");
+          },
         }),
         h("button", {
+          type: "button",
           id: "mail-detail-ignore",
           text: t("Always ignore this sender"),
-          onclick: () => void act(m, "ignore"),
+          onclick: () => {
+            moreMenu.close(false);
+            void act(m, "ignore");
+          },
         }),
       );
+      moreMenu.syncItems(0);
+      if (menuOpen) moreMenu.open({ focus: !restoreFocus });
       actions.append(h("span", { class: "mail-dots-wrap" }, dots, more));
     }
     const clearDetailBtn =
@@ -685,7 +724,12 @@ export function buildMailCard(host: MailCardHost): MailCard {
       h(
         "div",
         { class: "mail-detail-text" },
-        h("div", { ...(preview ? {} : { role: "status" }), text }),
+        preview
+          ? h("div", { text })
+          : statusBanner({
+              text,
+              dedupeKey: `views:mail:preview:${m.entryId}`,
+            }),
       ),
       m.subject || "Corpo do e-mail",
     );
@@ -720,12 +764,17 @@ export function buildMailCard(host: MailCardHost): MailCard {
 
   function sync() {
     el.classList.toggle("detail-open", open !== null);
-    if (open) {
+    const currentOpen = open;
+    if (!currentOpen) disposeMoreMenu();
+    if (currentOpen) {
       // The open message, kept up to date when a refresh changes it.
-      const fresh = displayed().find((x) => messageId(x) === messageId(open!));
+      const fresh = displayed().find(
+        (x) => messageId(x) === messageId(currentOpen),
+      );
       if (
         (fresh &&
-          (fresh.unread !== open.unread || fresh.flagged !== open.flagged)) ||
+          (fresh.unread !== currentOpen.unread ||
+            fresh.flagged !== currentOpen.flagged)) ||
         detailDismissedKey !== State.mailUnreadDismissedAt
       ) {
         if (fresh) open = fresh;

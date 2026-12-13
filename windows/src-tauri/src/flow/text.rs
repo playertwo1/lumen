@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 /// A word Coucou writes another way: "cloud code" → "Claude Code".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,9 +65,7 @@ pub struct Prepared {
 /// A chave de comparação do modo exato: Unicode em NFC (acentos preservados),
 /// sem caixa, sem separadores nem pontuação de fronteira.
 pub fn exact_key(s: &str) -> Vec<String> {
-    use unicode_normalization::UnicodeNormalization;
-    let nfc: String = s.nfc().collect();
-    tokens(&nfc).into_iter().map(|t| t.to_lowercase()).collect()
+    tokens(s).into_iter().map(|t| t.to_lowercase()).collect()
 }
 
 /// Valida a lista antes de gravar: gatilho vazio e colisão no modo exato são rejeitados.
@@ -140,6 +139,8 @@ pub fn prepare(
     for word in words {
         if is_plain_word(word) {
             out = replacing(word, word, &out);
+        } else if is_symbol_word(word) {
+            out = replacing_symbol_word(word, &out);
         }
     }
     Prepared {
@@ -179,11 +180,15 @@ fn is_word_char(c: char) -> bool {
     c.is_alphanumeric()
 }
 
+fn is_inline_separator(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '-' | '\'' | '’')
+}
+
 /// The letters-and-digits runs of a phrase: "Rendez-vous !" → ["Rendez", "vous"].
 pub fn tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
-    for c in s.chars() {
+    for c in s.nfc() {
         if is_word_char(c) {
             current.push(c);
         } else if !current.is_empty() {
@@ -225,9 +230,9 @@ fn runs(chars: &[char]) -> Vec<Run> {
     out
 }
 
-/// Every occurrence of `phrase`, ignoring case and what separates its words
-/// ("rendez vous", "Rendez-vous"), but only as whole words: "art" never matches
-/// in "partir".
+/// Every occurrence of `phrase`, ignoring case and inline separators between
+/// its words ("rendez vous", "Rendez-vous"), but only as whole words ("art"
+/// never matches in "partir") and never across punctuation or newlines.
 pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
     let wanted: Vec<String> = tokens(phrase)
         .into_iter()
@@ -236,7 +241,7 @@ pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
     if wanted.is_empty() {
         return text.to_string();
     }
-    let chars: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = text.nfc().collect();
     let runs = runs(&chars);
     let mut out = String::with_capacity(text.len());
     let mut copied = 0; // char index copied up to
@@ -245,7 +250,12 @@ pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
         let matches = wanted
             .iter()
             .enumerate()
-            .all(|(k, w)| runs[i + k].lower == *w);
+            .all(|(k, w)| runs[i + k].lower == *w)
+            && (0..wanted.len() - 1).all(|k| {
+                chars[runs[i + k].end..runs[i + k + 1].start]
+                    .iter()
+                    .all(|&c| is_inline_separator(c))
+            });
         if matches {
             let start = runs[i].start;
             let end = runs[i + wanted.len() - 1].end;
@@ -264,11 +274,67 @@ pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
 /// Only words made of letters, digits, spaces, hyphens and apostrophes get
 /// their spelling fixed: "C++" would match every lone "c".
 pub fn is_plain_word(word: &str) -> bool {
-    let letters = word.chars().filter(|c| c.is_alphanumeric()).count();
+    let mut letters = 0;
+    for c in word.nfc() {
+        if c.is_alphanumeric() {
+            letters += 1;
+        } else if !matches!(c, ' ' | '-' | '\'' | '’') {
+            return false;
+        }
+    }
     letters >= 2
-        && word
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’'))
+}
+
+/// Technical terms that fail `is_plain_word` but hold at least one alphanumeric
+/// character and one symbol (such as `+`, `#`, `.`, `/`, `@`), e.g. `C++`, `Node.js`, `C#`.
+pub fn is_symbol_word(word: &str) -> bool {
+    let trimmed = word.trim();
+    if trimmed.is_empty() || is_plain_word(trimmed) {
+        return false;
+    }
+    let has_alnum = trimmed.chars().any(|c| c.is_alphanumeric());
+    let has_symbol = trimmed
+        .chars()
+        .any(|c| !c.is_alphanumeric() && !c.is_whitespace() && !matches!(c, '-' | '\'' | '’'));
+    has_alnum && has_symbol
+}
+
+/// Boundary-aware, case-insensitive replacement for symbol-bearing dictionary entries
+/// (`C++`, `Node.js`, `Next.js`, `C#`, `CI/CD`, `@lumen`). Matches exact symbol sequences
+/// bounded by whitespace or non-alphanumeric delimiters so lone letters stay untouched.
+pub fn replacing_symbol_word(word: &str, text: &str) -> String {
+    let trimmed = word.trim();
+    let needle: Vec<char> = trimmed.chars().collect();
+    if needle.is_empty() {
+        return text.to_string();
+    }
+    let hay: Vec<char> = text.chars().collect();
+    let n = needle.len();
+    if hay.len() < n {
+        return text.to_string();
+    }
+    let first_is_symbol = !needle[0].is_alphanumeric();
+    let last_is_symbol = !needle[n - 1].is_alphanumeric();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i + n <= hay.len() {
+        let left_ok = i == 0
+            || (!hay[i - 1].is_alphanumeric() && !(first_is_symbol && hay[i - 1] == needle[0]));
+        let right_ok = i + n == hay.len()
+            || (!hay[i + n].is_alphanumeric() && !(last_is_symbol && hay[i + n] == needle[n - 1]));
+        let matches = left_ok
+            && right_ok
+            && (0..n).all(|k| hay[i + k].to_lowercase().eq(needle[k].to_lowercase()));
+        if matches {
+            out.push_str(trimmed);
+            i += n;
+        } else {
+            out.push(hay[i]);
+            i += 1;
+        }
+    }
+    out.extend(&hay[i..]);
+    out
 }
 
 /// Words as you would count them: "c'est" is one word, a lone "?" none.
@@ -409,6 +475,53 @@ mod tests {
     }
 
     #[test]
+    fn symbol_words_apply_offline_on_boundaries_without_touching_lone_letters() {
+        let words = vec![
+            "C++".to_string(),
+            "Node.js".to_string(),
+            "Next.js".to_string(),
+            "C#".to_string(),
+            "CI/CD".to_string(),
+            "@lumen".to_string(),
+            "c".to_string(),
+        ];
+        assert!(is_symbol_word("C++"));
+        assert!(is_symbol_word("Node.js"));
+        assert!(is_symbol_word("Next.js"));
+        assert!(is_symbol_word("C#"));
+        assert!(is_symbol_word("CI/CD"));
+        assert!(is_symbol_word("@lumen"));
+        assert!(!is_symbol_word("c"));
+        assert!(!is_symbol_word("+++"));
+        assert!(!is_symbol_word("Supabase"));
+
+        assert_eq!(
+            apply(
+                "usamos c++, node.js, next.js e c# no ci/cd com @lumen.",
+                &words,
+                &[],
+                &[]
+            ),
+            "usamos C++, Node.js, Next.js e C# no CI/CD com @lumen."
+        );
+        // Lone "c" and contractions like "c'est" remain untouched.
+        assert_eq!(
+            apply("c'est bom em c e cada vez melhor", &words, &[], &[]),
+            "c'est bom em c e cada vez melhor"
+        );
+        // Partial / embedded tokens do not match.
+        assert_eq!(
+            apply("ac++ node.jsx c+++ foo@lumen", &words, &[], &[]),
+            "ac++ node.jsx c+++ foo@lumen"
+        );
+        // Punctuation boundaries work cleanly.
+        assert_eq!(
+            apply("(c++) e \"node.js\"! c#.", &words, &[], &[]),
+            "(C++) e \"Node.js\"! C#."
+        );
+    }
+
+    #[test]
     fn snippets_are_set_aside_from_everything_else() {
         let snippets = vec![snip("ma signature", "Belle journée,\nLouis Code")];
         let reps = vec![rep("code", "CODE")];
@@ -537,6 +650,49 @@ mod tests {
         assert!(validate_snippets(&[exact("revisao", "a"), exact("revisão", "b")]).is_ok());
         assert!(validate_snippets(&[exact("oi", "a"), snip("oi", "b")]).is_ok());
         assert!(validate_snippets(&[snip("oi", "a"), snip("oi", "b")]).is_ok());
+    }
+
+    #[test]
+    fn pt_br_nfd_words_match_and_stay_plain() {
+        // NFD decomposed PT-BR diacritics: ã, ç, á, é, ó.
+        let nfd_acao = "ac\u{0327}a\u{0303}o";
+        let nfd_cafe = "cafe\u{0301}";
+        let nfd_agua = "a\u{0301}gua";
+        let nfd_pos = "po\u{0301}s";
+
+        assert!(is_plain_word(nfd_acao));
+        assert!(is_plain_word(nfd_cafe));
+        assert!(is_plain_word(nfd_agua));
+        assert!(is_plain_word(nfd_pos));
+
+        assert_eq!(tokens(nfd_acao), vec!["ação"]);
+        assert_eq!(
+            replacing("ação", "Ação", &format!("plano de {nfd_acao} hoje")),
+            "plano de Ação hoje"
+        );
+        assert_eq!(
+            replacing(nfd_cafe, "Café", "quero café agora"),
+            "quero Café agora"
+        );
+        assert_eq!(
+            replacing("água pós", "Água Pós", &format!("{nfd_agua} {nfd_pos}")),
+            "Água Pós"
+        );
+        let words = vec!["Ação".to_string(), "Café".to_string()];
+        assert_eq!(
+            apply(&format!("{nfd_acao} e {nfd_cafe}"), &words, &[], &[]),
+            "Ação e Café"
+        );
+    }
+
+    #[test]
+    fn multi_word_replacing_never_crosses_punctuation_or_newlines() {
+        assert_eq!(replacing("bom dia", "Olá", "bom. dia"), "bom. dia");
+        assert_eq!(replacing("bom dia", "Olá", "bom, dia"), "bom, dia");
+        assert_eq!(replacing("bom dia", "Olá", "bom\ndia"), "bom\ndia");
+        assert_eq!(replacing("bom dia", "Olá", "bom\tdia"), "Olá");
+        assert_eq!(replacing("bom dia", "Olá", "bom-dia"), "Olá");
+        assert_eq!(replacing("d'água", "d’água", "copo d'água"), "copo d’água");
     }
 
     #[test]

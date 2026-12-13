@@ -933,7 +933,7 @@ pub(crate) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
 }
 
 /// O mesmo, gravando o arquivo cifrado depois (fora do lock `STATE`, só quando houve mudança).
-pub(super) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+pub(crate) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
     let (out, pending) = {
         let mut s = st();
         let out = s.store.as_mut().map(f);
@@ -1439,21 +1439,9 @@ fn erase_all() {
 
 // ── Comandos ──────────────────────────────────────────────────────────────────
 
-fn hub_label(label: &str) -> Result<(), String> {
-    if label == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
-pub(super) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    hub_label(window.label())
-}
-
 #[tauri::command]
 pub fn pessoal_settings(window: WebviewWindow) -> Result<PessoalView, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(st().view())
 }
 
@@ -1466,7 +1454,7 @@ pub fn pessoal_save(
     port: u16,
     approval_port: u16,
 ) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if bridge_path.len() > 1024 {
         return Err("too long".into());
     }
@@ -1491,7 +1479,7 @@ pub fn pessoal_save(
 
 #[tauri::command]
 pub fn pessoal_set_group(window: WebviewWindow, chat: String, on: bool) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if chat.is_empty() || chat.len() > 128 {
         return Err("not a chat".into());
     }
@@ -1501,7 +1489,7 @@ pub fn pessoal_set_group(window: WebviewWindow, chat: String, on: bool) -> Resul
 
 #[tauri::command]
 pub fn pessoal_set_no_read(window: WebviewWindow, chat: String, on: bool) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if chat.is_empty() || chat.len() > 128 {
         return Err("not a chat".into());
     }
@@ -1511,14 +1499,14 @@ pub fn pessoal_set_no_read(window: WebviewWindow, chat: String, on: bool) -> Res
 
 #[tauri::command]
 pub fn pessoal_erase_all(window: WebviewWindow) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     erase_all();
     Ok(())
 }
 
 #[tauri::command]
 pub async fn pessoal_test(window: WebviewWindow) -> Result<PessoalLink, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(test_connection().await)
 }
 
@@ -1526,7 +1514,7 @@ pub async fn pessoal_test(window: WebviewWindow) -> Result<PessoalLink, String> 
 /// vinculado, e só pela ponte pessoal (nunca a do Orbit). `None` em qualquer outro caso.
 #[tauri::command]
 pub async fn pessoal_qr(window: WebviewWindow) -> Result<Option<PessoalQr>, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if !bridge_alive(&mut BRIDGE.lock().unwrap_or_else(PoisonError::into_inner)) {
         return Ok(None);
     }
@@ -1958,9 +1946,9 @@ mod tests {
         );
         assert_eq!(q(r#"{"qr_code":"a"}"#), Some(("a".into(), None)));
         assert_eq!(q(r#"{"qr_code":""}"#), None);
-        assert_eq!(hub_label(crate::HUB_LABEL), Ok(()));
+        assert_eq!(crate::check_hub_label(crate::HUB_LABEL), Ok(()));
         for other in ["island", "main", "chat", ""] {
-            assert!(hub_label(other).is_err(), "{other}");
+            assert!(crate::check_hub_label(other).is_err(), "{other}");
         }
     }
 

@@ -7,9 +7,10 @@
 // and one assertive (role="alert") — and routing dynamic announcements through
 // them with a clear-then-set cycle ensures reliable speech without stealing focus.
 
-import { h, type Attrs, type Child } from "../views/dom";
+import { clear, h, type Attrs, type Child } from "../views/dom";
 
 export type Politeness = "polite" | "assertive";
+export type BannerTag = "div" | "span" | "p" | "button";
 
 export interface AnnounceOptions {
   politeness?: Politeness;
@@ -17,6 +18,62 @@ export interface AnnounceOptions {
   throttleMs?: number;
   /** Target Document (defaults to globalThis.document). */
   doc?: Document;
+}
+
+export interface BannerAttrs extends Attrs {
+  /** Suppress speech announcement (useful on full-view redraws when text is unchanged). */
+  silent?: boolean;
+  /**
+   * Optional deduplication key scoped per Document and politeness channel.
+   * Consecutive visible banners with the same key and text do not re-announce.
+   */
+  dedupeKey?: string;
+  /** HTML tag for the banner element (defaults to "div"). */
+  tag?: BannerTag;
+}
+
+export interface LiveBannerSlotOptions {
+  /** Default politeness level (defaults to "polite"). */
+  politeness?: Politeness;
+  /** Element tag (defaults to "div"). */
+  tag?: BannerTag;
+  /** Base CSS class name(s) for the container. */
+  class?: string;
+  /** Additional attributes passed to `h()` on creation. */
+  attrs?: Attrs;
+  /** When true, hides the element initially and whenever cleared. */
+  hideWhenEmpty?: boolean;
+  /** CSS class toggled on when non-empty (e.g. "on" for `.pn-flash`). */
+  activeClass?: string;
+  /** CSS class toggled on when empty (e.g. "is-empty" for `.mail-status-line`). */
+  emptyClass?: string;
+  /** Target Document (defaults to globalThis.document). */
+  doc?: Document;
+}
+
+export interface LiveBannerShowOptions {
+  /** Override politeness for this message (updates `role` accordingly). */
+  politeness?: Politeness;
+  /** Keep the slot's default ARIA role even when politeness is overridden. */
+  keepRole?: boolean;
+  /** Override className for this message. */
+  class?: string;
+  /** Additional child nodes rendered alongside the text (e.g. Undo button). */
+  children?: Child[];
+  /** Custom spoken text when it differs from the displayed text. */
+  announcement?: string;
+  /** Suppress speech announcement for this update. */
+  silent?: boolean;
+  /** Force re-announcement even if the text and politeness are unchanged. */
+  force?: boolean;
+  /** Minimum interval in ms between announcements on this channel. */
+  throttleMs?: number;
+}
+
+export interface LiveBannerSlot {
+  readonly el: HTMLElement;
+  show(text: string, options?: LiveBannerShowOptions): void;
+  clear(options?: { class?: string }): void;
 }
 
 const VISUALLY_HIDDEN_STYLE =
@@ -34,6 +91,7 @@ interface ChannelState {
 interface DocumentLiveState {
   polite: ChannelState;
   assertive: ChannelState;
+  lastBannerText: Map<string, string>;
 }
 
 const REGIONS = new WeakMap<Document, DocumentLiveState>();
@@ -70,12 +128,13 @@ function getState(doc: Document | undefined): DocumentLiveState | null {
     (typeof globalThis.document !== "undefined"
       ? globalThis.document
       : undefined);
-  if (!target || !target.body) return null;
+  if (!target?.body) return null;
   let state = REGIONS.get(target);
   if (!state) {
     state = {
       polite: createChannel(target, "polite"),
       assertive: createChannel(target, "assertive"),
+      lastBannerText: new Map<string, string>(),
     };
     REGIONS.set(target, state);
   }
@@ -162,43 +221,191 @@ function isInitiallyHidden(attrs: Attrs): boolean {
   return false;
 }
 
+/**
+ * Clears the stored deduplication entry for a banner `dedupeKey` so a future
+ * banner with the same text will be announced again.
+ */
+export function resetBannerDedupe(
+  dedupeKey: string,
+  politeness?: Politeness,
+  doc?: Document,
+): void {
+  const state = getState(doc);
+  if (!state) return;
+  if (politeness) {
+    state.lastBannerText.delete(`${politeness}:${dedupeKey}`);
+  } else {
+    state.lastBannerText.delete(`polite:${dedupeKey}`);
+    state.lastBannerText.delete(`assertive:${dedupeKey}`);
+  }
+}
+
 function buildBanner(
   politeness: Politeness,
-  attrs: Attrs,
+  attrs: BannerAttrs,
   children: Child[],
-): HTMLDivElement {
+): HTMLElement {
+  const { silent, dedupeKey, tag = "div", ...domAttrs } = attrs;
   const role = politeness === "assertive" ? "alert" : "status";
   const merged: Attrs = {
     role,
     "aria-live": politeness,
-    ...attrs,
+    ...domAttrs,
   };
-  const el = h("div", merged, ...children);
-  if (!isInitiallyHidden(attrs)) {
+  const el = h(tag, merged, ...children);
+  if (!silent && !isInitiallyHidden(domAttrs)) {
     const text = (el.textContent ?? "").trim();
-    if (text) announce(text, { politeness });
+    if (text) {
+      if (dedupeKey) {
+        const state = getState(undefined);
+        const key = `${politeness}:${dedupeKey}`;
+        if (state && state.lastBannerText.get(key) === text) {
+          return el;
+        }
+        state?.lastBannerText.set(key, text);
+      }
+      announce(text, { politeness });
+    }
   }
   return el;
 }
 
 /**
  * Creates a polite status banner (`role="status"`, `aria-live="polite"`) built on `h()`.
- * When created visibly with text content, also routes the message through `announce()`.
+ * When created visibly with text content, also routes the message through `announce()`,
+ * unless `silent: true` or deduplicated via `dedupeKey`.
  */
 export function statusBanner(
-  attrs: Attrs = {},
+  attrs: BannerAttrs = {},
   ...children: Child[]
-): HTMLDivElement {
+): HTMLElement {
   return buildBanner("polite", attrs, children);
 }
 
 /**
  * Creates an assertive alert banner (`role="alert"`, `aria-live="assertive"`) built on `h()`.
- * When created visibly with text content, also routes the message through `announce()`.
+ * When created visibly with text content, also routes the message through `announce()`,
+ * unless `silent: true` or deduplicated via `dedupeKey`.
  */
 export function alertBanner(
-  attrs: Attrs = {},
+  attrs: BannerAttrs = {},
   ...children: Child[]
-): HTMLDivElement {
+): HTMLElement {
   return buildBanner("assertive", attrs, children);
+}
+
+/**
+ * Creates a persistent banner slot that updates in place and routes speech
+ * exclusively through `announce()` (setting `aria-live="off"` on the visible
+ * container to prevent double announcements in Chromium/WebView2 + Narrator/NVDA/JAWS).
+ */
+export function liveBannerSlot(
+  options: LiveBannerSlotOptions = {},
+): LiveBannerSlot {
+  const defaultPoliteness: Politeness = options.politeness ?? "polite";
+  const tag: BannerTag = options.tag ?? "div";
+  const defaultRole = defaultPoliteness === "assertive" ? "alert" : "status";
+  const baseClass = options.class;
+  const initialClass = [baseClass, options.emptyClass]
+    .filter(Boolean)
+    .join(" ");
+
+  const el = h(tag, {
+    ...options.attrs,
+    ...(initialClass ? { class: initialClass } : {}),
+    role: defaultRole,
+    "aria-live": "off",
+    ...(options.hideWhenEmpty ? { hidden: true } : {}),
+  });
+  if (options.hideWhenEmpty) {
+    el.hidden = true;
+    el.style.display = "none";
+  }
+
+  let lastSpoken = "";
+  let lastPoliteness: Politeness | null = null;
+
+  const clearSlot = (clearOpts?: { class?: string }) => {
+    clear(el);
+    if (clearOpts?.class !== undefined) {
+      el.className = clearOpts.class;
+    } else if (baseClass !== undefined) {
+      el.className = baseClass;
+    }
+    if (options.activeClass) el.classList.remove(options.activeClass);
+    if (options.emptyClass) el.classList.add(options.emptyClass);
+    if (options.hideWhenEmpty) {
+      el.hidden = true;
+      el.style.display = "none";
+    }
+    el.setAttribute("role", defaultRole);
+    lastSpoken = "";
+    lastPoliteness = null;
+  };
+
+  const show = (text: string, showOpts: LiveBannerShowOptions = {}) => {
+    const trimmed = text.trim();
+    if (!trimmed) {
+      clearSlot(
+        showOpts.class !== undefined ? { class: showOpts.class } : undefined,
+      );
+      return;
+    }
+    const politeness: Politeness = showOpts.politeness ?? defaultPoliteness;
+    el.setAttribute(
+      "role",
+      showOpts.keepRole
+        ? defaultRole
+        : politeness === "assertive"
+          ? "alert"
+          : "status",
+    );
+    if (showOpts.class !== undefined) {
+      el.className = showOpts.class;
+    }
+    if (options.activeClass) el.classList.add(options.activeClass);
+    if (options.emptyClass) el.classList.remove(options.emptyClass);
+    if (options.hideWhenEmpty) {
+      el.hidden = false;
+      el.style.display = "";
+    }
+    const extraChildren = showOpts.children?.filter(
+      (c): c is Exclude<Child, null | undefined | false> =>
+        c !== null && c !== undefined && c !== false,
+    );
+    if (extraChildren && extraChildren.length > 0) {
+      clear(el);
+      el.append(
+        h("span", { text }),
+        ...extraChildren.map((c) =>
+          typeof c === "string"
+            ? c
+            : typeof c === "object" && c !== null && "nodeType" in c
+              ? (c as Node)
+              : String(c),
+        ),
+      );
+    } else {
+      el.textContent = text;
+    }
+
+    const spoken = (showOpts.announcement ?? text).trim();
+    if (!showOpts.silent && spoken) {
+      if (
+        showOpts.force ||
+        spoken !== lastSpoken ||
+        politeness !== lastPoliteness
+      ) {
+        lastSpoken = spoken;
+        lastPoliteness = politeness;
+        announce(spoken, {
+          politeness,
+          throttleMs: showOpts.throttleMs,
+          doc: options.doc,
+        });
+      }
+    }
+  };
+
+  return { el, show, clear: clearSlot };
 }

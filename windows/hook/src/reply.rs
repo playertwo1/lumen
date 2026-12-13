@@ -9,12 +9,15 @@
 use serde_json::{json, Map, Value};
 
 /// The agents whose permission requests the island can answer: Claude Code
-/// (no `--agent`), Codex, Copilot CLI, Muse Code, Claude Desktop and OpenCode. Any
+/// (no `--agent`), Copilot CLI, Muse Code, Claude Desktop and OpenCode. Any
 /// decision for another agent is ignored here too, whatever the app sent.
+/// Not Codex: it sends PermissionRequest even with full access (MCP tool calls
+/// under a granular policy), and waiting for a click there held it for nothing.
+/// Codex decides by its own permission setting, as if Lumen were closed.
 pub fn takes_decisions(agent: &str) -> bool {
     matches!(
         agent,
-        "" | "codex" | "copilot" | "muse" | "claude-desktop" | "opencode"
+        "" | "copilot" | "muse" | "claude-desktop" | "opencode"
     )
 }
 
@@ -73,7 +76,7 @@ pub fn stdout(
                 None => None,
             }
         }
-        // Claude Code, Claude Desktop and Codex share the documented hookSpecificOutput.
+        // Claude Code, Claude Desktop and OpenCode share the documented hookSpecificOutput.
         // Claude Code and Claude Desktop can ask questions.
         "" | "claude-desktop" => decision.and_then(|d| decision_json(d, question)),
         _ => decision.and_then(|d| decision_json(d, None)),
@@ -262,7 +265,9 @@ mod tests {
     fn each_agent_gets_its_own_reply_shape() {
         let allow = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}"#;
         let deny = r#"{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Denied from Coucou"}}}"#;
-        for agent in ["", "codex", "claude-desktop", "opencode"] {
+        // Codex is not held for a click, so a stray decision for it is nothing.
+        assert!(stdout("codex", "PermissionRequest", Some("allow"), None).is_none());
+        for agent in ["", "claude-desktop", "opencode"] {
             assert_eq!(
                 stdout(agent, "PermissionRequest", Some("allow"), None).unwrap(),
                 allow
