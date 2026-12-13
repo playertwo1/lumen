@@ -162,6 +162,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     for (const w of filtered) {
       const remove = h("button", {
         type: "button",
+        class: "hit-target",
         title: t("Delete"),
         "aria-label": t("Delete"),
       });
