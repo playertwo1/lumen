@@ -1,6 +1,7 @@
 // Small pieces the Coucou window's pages are drawn with: icons, rows, cards,
 // switches, segmented controls. Same look as the Mac's (FlowHub.swift).
 
+import { alertBanner, statusBanner } from "../core/live-region";
 import { h, decorativeCanvas, informativeCanvas } from "../views/dom";
 export { decorativeCanvas, informativeCanvas };
 import { t, type Msg } from "../i18n/i18n";
@@ -190,12 +191,9 @@ export function button(
 
 /** Centered loading card with polite status live region. */
 export function loadingState(message = t("Loading…")): HTMLElement {
-  return h(
-    "div",
+  return statusBanner(
     {
       class: "hub-state hub-state-loading",
-      role: "status",
-      "aria-live": "polite",
     },
     h("span", { class: "hub-state-spinner", "aria-hidden": "true" }),
     h("p", { class: "hub-state-detail", text: message }),
@@ -209,12 +207,11 @@ export function errorState(
   onRetry?: () => void,
   retryLabel = t("Try again"),
 ): HTMLElement {
-  const el = h(
-    "div",
-    { class: "hub-state hub-state-error", role: "alert" },
+  const el = alertBanner(
+    { class: "hub-state hub-state-error" },
     h("h2", { class: "hub-state-title", text: title }),
+    detail ? h("p", { class: "hub-state-detail", text: detail }) : null,
   );
-  if (detail) el.append(h("p", { class: "hub-state-detail", text: detail }));
   if (onRetry) {
     el.append(
       h(

@@ -4,6 +4,7 @@
 // uma data; nada é enviado nem gravado fora do Lumen. Não há timer: a página lê quando abre e
 // quando o Rust avisa que mudou. Todo texto de conversa entra na tela como texto (textContent).
 
+import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import { TasksBridge, onEvent } from "../../core/bridge";
 import {
@@ -39,20 +40,23 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const brain = h("div", { class: "hub-note" });
   const noticesBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
   const settingsBox = h("div", { class: "av-settings" });
-  page.append(message, brain, noticesBox, promisesBox, settingsBox);
+  page.append(message.el, brain, noticesBox, promisesBox, settingsBox);
 
   let view: AvisosView | null = null;
   let left = false;
 
   function show(result: AvisosResult<AvisosView>) {
-    message.textContent = "";
+    message.clear();
     if (!result.ok) {
-      message.textContent = result.error;
+      message.show(result.error, { force: true });
       return;
     }
     view = result.value;
@@ -168,13 +172,16 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       }) as HTMLInputElement;
       title.value = draft.title;
       day.value = draft.date ?? "";
-      const status = h("div", { class: "hub-note" });
+      const status = liveBannerSlot({
+        class: "hub-note",
+        politeness: "assertive",
+      });
       const confirm = button(
         t("Confirm task"),
         () => {
           const text = title.value.trim();
           if (!text) {
-            status.textContent = t("Write the task title first.");
+            status.show(t("Write the task title first."), { force: true });
             return;
           }
           confirm.disabled = true;
@@ -182,12 +189,12 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             .then(() => {
               clear(draftSlot);
               draftSlot.append(
-                h("div", { class: "hub-note", text: t("Task saved.") }),
+                statusBanner({ class: "hub-note", text: t("Task saved.") }),
               );
             })
             .catch(() => {
               confirm.disabled = false;
-              status.textContent = t("The task was not saved.");
+              status.show(t("The task was not saved."), { force: true });
             });
         },
         "primary",
@@ -197,7 +204,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       draftSlot.append(
         h("div", { class: "av-title", text: t("Task proposal") }),
         h("div", { class: "av-actions" }, title, day),
-        status,
+        status.el,
         h("div", { class: "av-actions" }, confirm, cancel),
       );
       title.focus();

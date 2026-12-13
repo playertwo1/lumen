@@ -4,7 +4,7 @@
 
 import "./hub.css";
 import { h, clear, scrollableRegion } from "../views/dom";
-import { announce } from "../core/live-region";
+import { announce, statusBanner } from "../core/live-region";
 import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import {
@@ -406,10 +406,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let renderedSearchRows: { hit: SettingsSearchHit; el: HTMLElement }[] = [];
   let selectedSearchIndex = -1;
   const visiblePages = new Set<PageId>();
-  const statusLine = h("div", {
+  const statusLine = statusBanner({
     class: "hub-status",
-    role: "status",
-    "aria-live": "polite",
   });
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
@@ -755,7 +753,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (searchHits.length === 0) {
       const emptyMsg = t("No setting found");
       resultsContainer.append(
-        h("div", { class: "hub-search-empty", role: "status", text: emptyMsg }),
+        statusBanner({
+          class: "hub-search-empty",
+          text: emptyMsg,
+          silent: true,
+        }),
       );
       scheduleSearchAnnouncement(emptyMsg);
       return;

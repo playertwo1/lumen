@@ -3,6 +3,7 @@
 // quando abre e quando o Rust avisa que mudou. O nome de uma conversa entra na tela como texto
 // (textContent), nunca como HTML.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
@@ -42,12 +43,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const summaryBox = h("div", { class: "av-settings" });
   const beforeBox = h("div", { class: "av-settings" });
   const listBox = h("div", { class: "av-list" });
   const addBox = h("div", { class: "av-settings" });
-  page.append(message, summaryBox, beforeBox, listBox, addBox);
+  page.append(message.el, summaryBox, beforeBox, listBox, addBox);
 
   let view: VigiaView | null = null;
   let left = false;
@@ -59,9 +63,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   };
 
   function show(result: VigiaResult<VigiaView>) {
-    message.textContent = "";
+    message.clear();
     if (!result.ok) {
-      message.textContent = result.error;
+      message.show(result.error, { force: true });
       return;
     }
     view = result.value;
@@ -331,14 +335,14 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   function add() {
     if (!view) return;
     if (view.vigias.length >= view.maxVigias) {
-      message.textContent = t("The limit of watchers was reached.");
+      message.show(t("The limit of watchers was reached."), { force: true });
       return;
     }
     const problem = needsTarget(draft.kind)
       ? targetError(draft.kind, draft.target)
       : null;
     if (problem) {
-      message.textContent = problem;
+      message.show(problem, { force: true });
       return;
     }
     void VigiaBridge.add(

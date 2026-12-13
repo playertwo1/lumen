@@ -922,7 +922,12 @@ export function chatTodoListCard(proposals: TodoProposal[]): HTMLElement {
       { class: "chat-todo-done" },
       h("span", { text: savedText }),
       failed > 0
-        ? h("span", { class: "task-error", role: "alert", text: failedText })
+        ? alertBanner({
+            tag: "span",
+            class: "task-error",
+            text: failedText,
+            silent: true,
+          })
         : null,
       h("button", {
         type: "button",
