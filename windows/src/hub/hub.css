@@ -7392,8 +7392,77 @@ button.hub-icon.tasks-cal-close {
   .hub-search-kbd,
   .hub-palette-clear,
   .hub-palette-tab,
-  .hub-palette-row {
+  .hub-palette-row,
+  .hub-draft-strip-action {
     transition: none;
   }
 }
+
+/* ── Local draft recovery strips & inline dirty confirmations ─────────────── */
+
+.hub-draft-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(233, 154, 61, 0.1);
+  border: 1px solid rgba(233, 154, 61, 0.3);
+  color: var(--hub-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.hub-draft-strip-text {
+  min-width: 0;
+  color: var(--hub-text);
+}
+
+.hub-draft-strip-action {
+  flex: 0 0 auto;
+  padding: 2px 6px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--hub-accent);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.hub-draft-strip-action:hover {
+  background: rgba(233, 154, 61, 0.16);
+  text-decoration: underline;
+}
+
+.hub-draft-strip-action:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 2px;
+}
+
+.hub-draft-confirm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: rgba(255, 90, 78, 0.1);
+  border: 1px solid rgba(255, 90, 78, 0.28);
+  color: var(--hub-text);
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.hub-draft-confirm-text {
+  color: #ffb2ac;
+  font-weight: 500;
+}
+
+.hub-draft-confirm-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
 
