@@ -10522,6 +10522,24 @@
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
     },
+    "Tomorrow": {
+      "pt-BR": "Amanhã"
+    },
+    "Reschedule to today": {
+      "pt-BR": "Reagendar para hoje"
+    },
+    "Moved to tomorrow": {
+      "pt-BR": "Movida para amanhã"
+    },
+    "Overdue tasks rescheduled to today": {
+      "pt-BR": "Atrasadas reagendadas para hoje"
+    },
+    "Snooze undone": {
+      "pt-BR": "Adiamento desfeito"
+    },
+    "Reschedule undone": {
+      "pt-BR": "Reagendamento desfeito"
+    },
     "What do you need to do?": {
       "pt-BR": "O que você precisa fazer?"
     },

@@ -3956,17 +3956,56 @@ button.hub-btn.notes-todo-task:disabled {
 }
 
 .tasks-undo-bar {
-  padding: 11px 14px;
+  padding: 10px 14px;
   border-radius: 10px;
   background: var(--hub-surface);
   border: 1px solid var(--hub-line-strong);
   color: var(--hub-text);
   font-size: 13px;
+  justify-content: space-between;
 }
 
-.tasks-undo-bar span {
+.tasks-undo-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.tasks-undo-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: var(--hub-accent);
+  flex: 0 0 auto;
+}
+
+.tasks-undo-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tasks-undo-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.tasks-undo-kbd {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: var(--hub-field);
+  border: 1px solid var(--hub-line-strong);
+  color: var(--hub-secondary);
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: 11px;
+  line-height: 1.4;
 }
 
 /* Master-Detail Workspace */
@@ -4004,7 +4043,40 @@ button.hub-btn.notes-todo-task:disabled {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 2px;
+}
+
+.tasks-section-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tasks-sec-action {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--hub-secondary);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  padding: 4px 8px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.tasks-sec-action:hover,
+.tasks-sec-action:focus-visible {
+  background: rgba(243, 238, 230, 0.08);
+  color: var(--hub-text);
+}
+
+.tasks-sec-action:focus-visible {
+  border-color: var(--hub-accent);
+  box-shadow: 0 0 0 2px rgba(233, 154, 61, 0.22);
 }
 
 .tasks-sec-title {
@@ -4031,7 +4103,9 @@ button.hub-btn.notes-todo-task:disabled {
 .tasks-item {
   padding: 14px 18px;
   border-bottom: 1px solid var(--hub-line);
-  transition: background 120ms ease-out;
+  border-left: 2px solid transparent;
+  cursor: pointer;
+  transition: background 120ms ease-out, border-color 120ms ease-out;
 }
 
 .tasks-item:hover {
@@ -4045,6 +4119,7 @@ button.hub-btn.notes-todo-task:disabled {
 .tasks-item.focused,
 .tasks-item.editing {
   background: var(--hub-accent-soft);
+  border-left-color: var(--hub-accent);
 }
 
 .tasks-item.done .tasks-item-title {
