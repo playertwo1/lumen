@@ -19,7 +19,7 @@ import { cubicBezier, clamp, lerp } from "../core/anim";
 import { parseDiffStep, type DiffStep } from "../core/diff";
 import type { AgentTask } from "../core/state";
 
-const ROW_H = 22;
+const ROW_H = 24;
 /** One step transition, milliseconds. */
 const DURATION = 380;
 /** Beyond this many queued steps we stop trying to show them all. */
@@ -33,6 +33,7 @@ const DIM = "var(--dim-2)";
 
 interface Row {
   el: HTMLButtonElement;
+  content: HTMLElement;
   interactive: boolean;
   chevron: SVGElement;
   check: SVGElement;
@@ -71,6 +72,17 @@ function makeRow(interactive: boolean): Row {
   const plus = h("span", { class: "plus" });
   const minus = h("span", { class: "minus" });
   const counts = h("span", { class: "tick-count" }, plus, minus);
+  const content = h(
+    "span",
+    { class: "ticker-row-content" },
+    h(
+      "span",
+      { class: "tick-icon", style: "position:relative" },
+      chevron,
+      check,
+    ),
+    body,
+  );
   const el = h(
     "button",
     {
@@ -79,17 +91,12 @@ function makeRow(interactive: boolean): Row {
       tabindex: "-1",
       "aria-hidden": "true",
     },
-    h(
-      "span",
-      { class: "tick-icon", style: "position:relative" },
-      chevron,
-      check,
-    ),
-    body,
+    content,
   ) as HTMLButtonElement;
   el.disabled = true;
   return {
     el,
+    content,
     interactive,
     chevron,
     check,
@@ -119,7 +126,7 @@ function setText(row: Row, text: string) {
     const removed = diff.removed > 0 ? ` −${diff.removed}` : "";
     row.plus.textContent = added;
     row.minus.textContent = removed;
-    if (row.counts.parentNode !== row.el) row.el.append(row.counts);
+    if (row.counts.parentNode !== row.content) row.content.append(row.counts);
     row.el.classList.add("diff");
     if (row.interactive) {
       row.el.disabled = false;
@@ -157,7 +164,8 @@ function place(
   still: boolean,
 ) {
   const scale = 1 - phase * (1 - COMPLETED_SCALE);
-  row.el.style.transform = `translate(${-phase * 10}px, ${y}px) scale(${scale})`;
+  row.el.style.transform = `translateY(${y}px)`;
+  row.content.style.transform = `translateX(${-phase * 10}px) scale(${scale})`;
   row.el.style.opacity = String(opacity);
   if (still) {
     row.chevron.style.opacity = "0";
