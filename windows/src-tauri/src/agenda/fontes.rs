@@ -173,27 +173,27 @@ pub fn parse_rfc3339(text: &str) -> Option<(i64, Option<String>)> {
     if b.len() < 20 || b[10] != b'T' || b[13] != b':' || b[16] != b':' {
         return None;
     }
-    let (y, m, d) = parse_date(&s[..10])?;
-    let hh: i64 = s[11..13].parse().ok()?;
-    let mm: i64 = s[14..16].parse().ok()?;
-    let ss: i64 = s[17..19].parse().ok()?;
+    let (y, m, d) = parse_date(s.get(..10)?)?;
+    let hh: i64 = s.get(11..13)?.parse().ok()?;
+    let mm: i64 = s.get(14..16)?.parse().ok()?;
+    let ss: i64 = s.get(17..19)?.parse().ok()?;
     if hh > 23 || mm > 59 || ss > 60 {
         return None;
     }
-    let mut rest = &s[19..];
+    let mut rest = s.get(19..)?;
     if let Some(stripped) = rest.strip_prefix('.') {
         let digits = stripped.chars().take_while(char::is_ascii_digit).count();
-        rest = &stripped[digits..];
+        rest = stripped.get(digits..)?;
     }
     let (offset_min, tz) = if rest == "Z" || rest == "z" {
         (0, "UTC".to_string())
     } else if rest.len() == 6
         && (rest.starts_with('+') || rest.starts_with('-'))
-        && rest.as_bytes()[3] == b':'
+        && rest.get(3..4) == Some(":")
     {
         let sign = if rest.starts_with('-') { -1 } else { 1 };
-        let oh: i64 = rest[1..3].parse().ok()?;
-        let om: i64 = rest[4..6].parse().ok()?;
+        let oh: i64 = rest.get(1..3)?.parse().ok()?;
+        let om: i64 = rest.get(4..6)?.parse().ok()?;
         (sign * (oh * 60 + om), rest.to_string())
     } else {
         return None;
@@ -375,6 +375,22 @@ mod tests {
                 None
             )
         );
+    }
+
+    #[test]
+    fn rfc3339_rejects_multibyte_utf8_without_panicking() {
+        for bad in [
+            "2026-12-08T12:00:0éZ",
+            "2026-12-08T12:00:00+0é:00",
+            "2026-12-08T12:00:00+00:0é",
+            "2026-12-08T12:00:00+😀a",
+            "2026-12-0éT12:00:00Z",
+            "2026-12-08T1é:00:00Z",
+            "2026-12-08T12:0é:00Z",
+            "📅📅📅📅📅📅📅📅📅📅T12:00:00Z",
+        ] {
+            assert!(parse_rfc3339(bad).is_none(), "{bad}");
+        }
     }
 
     #[test]
