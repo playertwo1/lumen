@@ -5,6 +5,7 @@
 // confirmações; nada é publicado daqui por conta própria.
 
 import { clear, h, scrollableRegion, svg } from "../views/dom";
+import { paneHead, sectionHeading } from "./acessibilidade";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
@@ -94,13 +95,7 @@ function pane(
   icon: string,
   ...children: (HTMLElement | null)[]
 ): HTMLElement {
-  const head = h(
-    "div",
-    { class: "pn-pane-head" },
-    svg(icon, 22, { stroke: 1.7 }),
-    h("span", { text: title }),
-  );
-  const el = h("div", { class: "pn-pane pn-list" }, head);
+  const el = h("div", { class: "pn-pane pn-list" }, paneHead(title, icon));
   for (const c of children) if (c) el.append(c);
   return el;
 }
@@ -191,12 +186,7 @@ function sectionBlock(
   selected: string | null,
   select: (key: string) => void,
 ): HTMLElement[] {
-  const head = h(
-    "div",
-    { class: "pn-group" },
-    h("span", { text: section.title }),
-    h("span", { class: "pn-group-count", text: String(section.items.length) }),
-  );
+  const head = sectionHeading(section.title, section.items.length);
   if (section.items.length === 0)
     return [
       head,

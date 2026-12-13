@@ -5,6 +5,7 @@
 // e-mail entra como texto (textContent), nunca como HTML.
 
 import { h, scrollableRegion } from "../views/dom";
+import { itemActionLabel } from "./acessibilidade";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { Bridge } from "../core/bridge";
 import {
@@ -67,7 +68,7 @@ function moveMenu(
 ): HTMLElement {
   const select = h("select", {
     class: "pn-q-move",
-    "aria-label": t("Move to…"),
+    "aria-label": itemActionLabel(t("Move to…"), card.title),
   }) as HTMLSelectElement;
   select.append(h("option", { value: "", text: t("Move to…") }));
   for (const column of moveTargets(card))
@@ -124,6 +125,7 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
     ? h("button", {
         type: "button",
         class: "pn-q-done",
+        "aria-label": itemActionLabel(t("Mark done"), card.title),
         text: t("Mark done"),
         disabled: o.busy,
         onclick: (e: Event) => {
@@ -228,7 +230,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
         h(
           "div",
           { class: "pn-q-col-head" },
-          h("b", { text: columnTitle(column) }),
+          h("h2", { text: columnTitle(column) }),
           h("span", { class: "pn-q-count", text: String(cards.length) }),
         ),
         list,

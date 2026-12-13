@@ -2,7 +2,8 @@
 // sessões delegadas no quadro) e, na coluna da esquerda, as cotas dos planos lidos. Quem decide o que
 // cada bloco diz é src/core/aba-agentes-hoje.ts; aqui só se desenha, com textContent.
 
-import { h, svg } from "../views/dom";
+import { h } from "../views/dom";
+import { paneHead, sectionHeading } from "./acessibilidade";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import type { HistorySession } from "../core/agent-usage";
@@ -23,11 +24,7 @@ function block(
   title: string,
   ...children: (HTMLElement | null)[]
 ): HTMLElement {
-  const out = h(
-    "div",
-    { class: "pn-hoje-block" },
-    h("div", { class: "pn-group" }, h("span", { text: title })),
-  );
+  const out = h("div", { class: "pn-hoje-block" }, sectionHeading(title));
   for (const c of children) if (c) out.append(c);
   return out;
 }
@@ -161,7 +158,7 @@ export function todayAgentsDetail(input: {
   const onOpenRecent = input.onOpenRecent ?? defaultOpenRecent;
   const onOpenDelegated = input.onOpenDelegated ?? defaultOpenDelegated;
   return [
-    h("div", { class: "pn-title", text: t("Today in the agents") }),
+    h("h2", { class: "pn-title", text: t("Today in the agents") }),
     tokensBlock(input.today),
     recentBlock(input.history, onOpenRecent),
     delegatedBlock(input.delegated, onOpenDelegated),
@@ -199,12 +196,7 @@ export function cotasPane(cotas: readonly CotaAgente[]): HTMLElement | null {
   const out = h(
     "div",
     { class: "pn-pane pn-cotas" },
-    h(
-      "div",
-      { class: "pn-pane-head" },
-      svg(ICONS.timer, 20, { stroke: 1.7 }),
-      h("span", { text: t("Plan limits") }),
-    ),
+    paneHead(t("Plan limits"), ICONS.timer, 20),
   );
   for (const c of cotas) {
     out.append(

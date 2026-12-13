@@ -25,6 +25,10 @@ const core = await import("../src/core/painel.ts");
 const { buildPainel, REFRESH_MS, CLICK_GUARD_MS } = await import(
   "../src/painel/painel.ts"
 );
+const { filterGroup, itemActionLabel, paneHead, sectionHeading } = await import(
+  "../src/painel/acessibilidade.ts"
+);
+const { h } = await import("../src/views/dom.ts");
 const { State } = await import("../src/core/state.ts");
 const { makeDiffStep } = await import("../src/core/diff.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -2595,7 +2599,7 @@ test("E-mails: Rascunhos prontos, grupos por dia, filtros e a Caixa de entrada s
   const groups = page
     .find(".pn-rows")[0]
     .find(".pn-group")
-    .map((g) => g.find("span")[0].textContent);
+    .map((g) => g.find("h3")[0].textContent);
   assert.deepEqual(groups, [
     "Rascunhos prontos",
     "Hoje",
@@ -5977,5 +5981,243 @@ test("Triagem de E-mails: Abrir exibe mensagem no painel sem disparar mail_open 
     1,
     "ação secundária na mensagem dispara mail_open",
   );
+  painel.setShown(false);
+});
+
+test("primitivos acessíveis de acessibilidade.ts montam rótulos, headings e grupos nomeados sem HTML", () => {
+  // itemActionLabel
+  assert.equal(
+    itemActionLabel("Concluir", "  Revisar contrato  "),
+    "Concluir: Revisar contrato",
+  );
+  assert.equal(itemActionLabel("Concluir", "   "), "Concluir");
+  assert.equal(itemActionLabel("Mover para…", ""), "Mover para…");
+
+  // paneHead com e sem ícone
+  const headWithIcon = paneHead("<b>Sessões</b>", "M12 2v20", 20);
+  assert.equal(headWithIcon.className, "pn-pane-head");
+  assert.equal(headWithIcon.find("SVG").length, 1);
+  assert.equal(headWithIcon.find("SVG")[0].getAttribute("width"), "20");
+  const h2 = headWithIcon.find("H2");
+  assert.equal(h2.length, 1);
+  assert.equal(h2[0].className, "pn-pane-title");
+  assert.equal(h2[0].textContent, "<b>Sessões</b>");
+  assert.equal(h2[0].find("B").length, 0);
+
+  const headNoIcon = paneHead("Sem ícone", null);
+  assert.equal(headNoIcon.find("SVG").length, 0);
+  assert.equal(headNoIcon.find("H2")[0].textContent, "Sem ícone");
+
+  // sectionHeading com e sem contagem (incluindo 0)
+  const secWithCount = sectionHeading("Meus PRs", 0);
+  assert.equal(secWithCount.className, "pn-group");
+  assert.equal(secWithCount.find("H3").length, 1);
+  assert.equal(secWithCount.find("H3")[0].textContent, "Meus PRs");
+  assert.equal(secWithCount.find(".pn-group-count").length, 1);
+  assert.equal(secWithCount.find(".pn-group-count")[0].textContent, "0");
+
+  const secNoCount = sectionHeading("Tokens de hoje");
+  assert.equal(secNoCount.find("H3")[0].textContent, "Tokens de hoje");
+  assert.equal(secNoCount.find(".pn-group-count").length, 0);
+
+  // filterGroup com role="group" e aria-label obrigatório
+  const grp = filterGroup(
+    "Filtros da triagem",
+    "pn-chips",
+    h("button", { type: "button", text: "Todas" }),
+    null,
+    h("button", { type: "button", text: "Importantes" }),
+  );
+  assert.equal(grp.className, "pn-chips");
+  assert.equal(grp.getAttribute("role"), "group");
+  assert.equal(grp.getAttribute("aria-label"), "Filtros da triagem");
+  assert.equal(grp.find("BUTTON").length, 2);
+});
+
+test("acessibilidade nas abas Quadro, E-mails, Agentes e GitHub: headings semânticos, grupos de filtros e nomes contextuais únicos", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  const msg1 = {
+    id: "m-1",
+    senderName: "Clara Sintetica",
+    address: "clara@example.test",
+    subject: "Revisão do contrato",
+    date: now - 10_000,
+    unread: true,
+  };
+  const msg2 = {
+    id: "m-2",
+    senderName: "Diego Sintetico",
+    address: "diego@example.test",
+    subject: "Agenda da semana",
+    date: now - 20_000,
+    unread: false,
+  };
+  State.integrations.integration_mail = {
+    configured: true,
+    loaded: true,
+    error: null,
+    data: { messages: [msg1, msg2] },
+  };
+  State.integrations.integration_github = ghInfo();
+  State.planUsage = {
+    updatedAt: now,
+    fiveHour: { usedPct: 42, resetsAt: now + 7_200_000 },
+    sevenDay: { usedPct: 71, resetsAt: now + 86_400_000 },
+  };
+  fakeRust({
+    messages: { messages: [], more: "" },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({ id: "c-1", title: "Proposta Comercial", column: "precisa" }),
+        card({ id: "c-2", title: "Revisão Técnica", column: "afazer" }),
+        card({
+          id: "sess-1",
+          kind: "sessao",
+          title: "Codex · projeto-um",
+          column: "esperando",
+        }),
+      ],
+    },
+    on: {
+      mail_classify: () => ({
+        items: [
+          {
+            message: msg1,
+            category: "importante",
+            recommend: "ler",
+            reason: "Prazo hoje",
+          },
+          {
+            message: msg2,
+            category: "revisar",
+            recommend: "ler",
+            reason: "Confirmar horário",
+          },
+        ],
+        note: null,
+      }),
+      usage_today: () => ({
+        agents: [{ name: "Codex", input: 1000, output: 500, cost: 0.02 }],
+      }),
+      agent_usage_read: () => historico(),
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+
+  // 1. Quadro: colunas como <h2>, sem <b> no cabeçalho, .pn-q-done e .pn-q-move contextuais.
+  painel.select("quadro");
+  await flush();
+  const colHeads = page.find(".pn-q-col-head");
+  assert.ok(colHeads.length >= 3);
+  for (const head of colHeads) {
+    assert.equal(head.find("H2").length, 1, "cabeçalho de coluna usa <h2>");
+    assert.equal(head.find("B").length, 0, "cabeçalho de coluna não usa <b>");
+  }
+  const doneBtns = page.find(".pn-q-done");
+  assert.equal(doneBtns.length, 3);
+  assert.deepEqual(
+    doneBtns.map((b) => b.getAttribute("aria-label")),
+    [
+      "Concluir: Proposta Comercial",
+      "Concluir: Revisão Técnica",
+      "Concluir: Codex · projeto-um",
+    ],
+  );
+  const moveSelects = page.find(".pn-q-move");
+  assert.equal(moveSelects.length, 3);
+  assert.deepEqual(
+    moveSelects.map((s) => s.getAttribute("aria-label")),
+    [
+      "Mover para…: Proposta Comercial",
+      "Mover para…: Revisão Técnica",
+      "Mover para…: Codex · projeto-um",
+    ],
+  );
+
+  // 2. E-mails + Triagem: grupos de filtros com role="group" e aria-label distintos, botões contextuais.
+  painel.select("email");
+  await flush();
+  button(page, "Fazer triagem").fire("click");
+  await flush();
+  const filterGroups = page
+    .find("DIV")
+    .filter((el) => el.getAttribute("role") === "group");
+  assert.deepEqual(
+    filterGroups.map((g) => g.getAttribute("aria-label")),
+    ["Filtros da caixa de entrada", "Filtros da triagem"],
+  );
+  const triageRows = page.find(".pn-triage-row");
+  assert.equal(triageRows.length, 2);
+  const triageOpenLabels = triageRows.map((row) =>
+    row
+      .find("BUTTON")
+      .find((b) => b.textContent === "Abrir")
+      .getAttribute("aria-label"),
+  );
+  const triageDeleteLabels = triageRows.map((row) =>
+    row
+      .find("BUTTON")
+      .find((b) => b.textContent === "Excluir")
+      .getAttribute("aria-label"),
+  );
+  assert.deepEqual(triageOpenLabels, [
+    "Abrir: Clara Sintetica — Revisão do contrato",
+    "Abrir: Diego Sintetico — Agenda da semana",
+  ]);
+  assert.deepEqual(triageDeleteLabels, [
+    "Excluir: Clara Sintetica — Revisão do contrato",
+    "Excluir: Diego Sintetico — Agenda da semana",
+  ]);
+  assert.ok(
+    page.find(".pn-list")[0].find(".pn-pane-head")[0].find("H2").length === 1,
+    "cabeçalho da caixa de entrada usa <h2>",
+  );
+  assert.ok(
+    page.find(".pn-group").every((g) => g.find("H3").length === 1),
+    "seções da aba E-mails usam <h3>",
+  );
+
+  // 3. Agentes (sem sessão escolhida): Sessões, Cotas e Hoje nos agentes como <h2>, blocos internos como <h3>.
+  painel.select("agentes");
+  await flush();
+  const agentH2s = page.find("H2").map((el) => el.textContent);
+  assert.ok(agentH2s.includes("Sessões"), "Sessões renderiza como <h2>");
+  assert.ok(agentH2s.includes("Cotas"), "Cotas renderiza como <h2>");
+  assert.ok(
+    agentH2s.includes("Hoje nos agentes"),
+    "Hoje nos agentes renderiza como <h2>",
+  );
+  const agentH3s = page
+    .find(".pn-group")
+    .map((g) => g.find("H3")[0]?.textContent);
+  assert.ok(agentH3s.includes("Tokens de hoje"));
+  assert.ok(agentH3s.includes("Sessões recentes"));
+  assert.ok(agentH3s.includes("Sessões delegadas no quadro"));
+
+  // 4. GitHub: painel GitHub como <h2>, seções como <h3>, e exatamente 1 <h2> em .pn-detail.
+  painel.select("github");
+  await flush();
+  assert.equal(
+    page.find(".pn-list")[0].find(".pn-pane-head")[0].find("H2")[0]
+      ?.textContent,
+    "GitHub",
+  );
+  assert.equal(
+    page.find(".pn-detail")[0].find("H2").length,
+    1,
+    "mantém exatamente 1 <h2> em .pn-detail no GitHub",
+  );
+  const ghGroups = page.find(".pn-group");
+  assert.ok(ghGroups.length >= 3);
+  for (const g of ghGroups) {
+    assert.equal(g.find("H3").length, 1, "seção do GitHub usa <h3>");
+  }
+
   painel.setShown(false);
 });
