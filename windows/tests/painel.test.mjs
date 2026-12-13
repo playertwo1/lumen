@@ -2326,9 +2326,16 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
     0,
     "não há mais a fileira de contadores",
   );
+  assert.equal(tabs[2].getAttribute("aria-label"), null);
+  assert.equal(
+    tabs[2].find(".pn-tab-badge")[0]?.getAttribute("aria-hidden"),
+    "true",
+  );
+  const waDescId = tabs[2].getAttribute("aria-describedby");
+  assert.ok(waDescId, "o leitor de tela ouve o contador com a aba");
   assert.match(
-    tabs[2].getAttribute("aria-label"),
-    /Conversas, 1 /,
+    page.querySelector(`#${waDescId}`)?.textContent ?? "",
+    /^1 /,
     "o leitor de tela ouve o contador com a aba",
   );
   // Clicar na aba com o contador leva à aba E-mails.

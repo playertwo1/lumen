@@ -3,9 +3,15 @@
 // band. Port of FlowHub.swift.
 
 import "./hub.css";
-import { h, clear, scrollableRegion } from "../views/dom";
+import { h, clear, describeControl, scrollableRegion } from "../views/dom";
 import { announce } from "../core/live-region";
-import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
+import {
+  LUMEN_WINDOWS,
+  PRODUCT_NAME,
+  t,
+  tl,
+  onLanguageChange,
+} from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import {
   FlowBridge,
@@ -683,9 +689,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     type: "button",
     class: "hub-search-kbd",
     title: t("Open command palette (Ctrl+P)"),
-    "aria-label": t("Open command palette (Ctrl+P)"),
+    "aria-keyshortcuts": "Control+P",
     text: "Ctrl+P",
   });
+  const searchKbdDesc = describeControl(
+    searchKbd,
+    tl("Open command palette (Ctrl+P)"),
+    null,
+    "hub-kbd-desc",
+  );
 
   const searchBox = h(
     "div",
@@ -694,6 +706,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     searchInput,
     searchClear,
     searchKbd,
+    searchKbdDesc,
   );
   searchBox.querySelector("svg")?.classList.add("hub-search-icon");
   side.append(searchBox);
@@ -986,7 +999,6 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     searchInput.placeholder = t("Search settings");
     searchInput.setAttribute("aria-label", t("Search settings"));
     searchKbd.title = t("Open command palette (Ctrl+P)");
-    searchKbd.setAttribute("aria-label", t("Open command palette (Ctrl+P)"));
     if ((searchInput.value ?? "").trim()) renderSearchResults();
   });
 
