@@ -438,7 +438,7 @@ function initialState(): PainelState {
 }
 
 export function buildPainel(actions: PainelActions): PainelHandle {
-  let area: PainelArea = "whatsapp";
+  let area: PainelArea = "dia";
   let shown = false;
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
@@ -491,7 +491,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     class: "pn-hint",
     text: tl("Esc or click the character to close"),
   });
-  const tabs = h("div", { class: "pn-tabs", role: "tablist" });
+  const tabs = h("div", {
+    class: "pn-tabs",
+    role: "tablist",
+    "aria-label": tl("Big panel tabs"),
+  });
   /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
@@ -500,7 +504,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     activeClass: "on",
   });
   const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
-  const body = h("main", { id: "pn-body", class: "pn-body" });
+  const body = h("div", { id: "pn-body", class: "pn-body" });
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
   const chatDrawer = h("div", {
     class: "pn-chat-drawer",
@@ -528,7 +532,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pills,
     ),
     flash.el,
-    h("div", { class: "pn-stage" }, body, chatDrawer),
+    h(
+      "div",
+      { class: "pn-stage" },
+      h("main", { class: "pn-main" }, body),
+      chatDrawer,
+    ),
   );
   const el = h("div", { class: "view painel" }, pn);
 
@@ -1135,6 +1144,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       tabs: items,
       panel: body,
       panelId: "pn-body",
+      label: t("Big panel tabs"),
       active: area,
       onSelect: (next) => select(next),
       focusAfterSelect: focusTab,
@@ -2887,6 +2897,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
+      openBoard: () => select("quadro"),
     });
   }
 
@@ -3703,9 +3714,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next) {
       withRows(() => {
         area =
-          area === "agentes" && (roundRows ?? []).length === 0
-            ? "whatsapp"
-            : area;
+          area === "agentes" && (roundRows ?? []).length === 0 ? "dia" : area;
         st.scrollEnd = true;
         draw();
       });
@@ -3717,8 +3726,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return;
     }
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página. A próxima
-    // abertura começa em Conversas, a aba padrão, e não na última usada.
-    area = "whatsapp";
+    // abertura começa em Meu dia, a aba padrão, e não na última usada.
+    area = "dia";
     closeZoom(false);
     closeChat();
     stopTimer();
@@ -3775,6 +3784,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   State.subscribe(() => {
     setShown(State.mode === "expanded" && State.view === "painel");
   });
+  setShown(State.mode === "expanded" && State.view === "painel");
 
   // A agenda e o clima que o IlhaInfo lê (pela ilha, com o relógio dela) atualizam a faixa Hoje.
   IlhaInfo.onChange(() => {
@@ -3787,6 +3797,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     el,
     setShown,
     sync() {
+      if (!shown && State.mode === "expanded" && State.view === "painel")
+        setShown(true);
       if (!shown) return;
       drawPills();
       // As sessões (aba Agentes) acompanham o estado da ilha, sem timer: só redesenha se mudou.
