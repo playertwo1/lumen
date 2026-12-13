@@ -19,6 +19,7 @@ import {
   summaryLine,
 } from "../core/kanban";
 import { canDropCard, isEditableTarget } from "../core/kanban-triage";
+import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
 import { t } from "../i18n/i18n";
 import { h, scrollableRegion } from "../views/dom";
@@ -187,7 +188,6 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   const cols = colunasDoQuadro(o.showDone);
   const note = o.board ? brainNote(o.board) : null;
   const doneCount = groups.feito.length;
-
   let draggingCard: KanbanCard | null = null;
   let draggingEl: HTMLElement | null = null;
   const dropZones: Array<{ el: HTMLElement; col: KanbanColumn }> = [];
@@ -252,15 +252,17 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   );
   wireDrop(showDoneBtn, "feito");
 
+  if (!o.error) resetBannerDedupe("painel-quadro-err", "assertive");
   const bar = h(
     "div",
     { class: "pn-q-bar" },
     note ? h("span", { class: "pn-small", text: note }) : null,
     o.error
-      ? h("span", {
+      ? alertBanner({
+          tag: "span",
           class: "pn-small pn-q-error",
-          role: "alert",
           text: o.error,
+          dedupeKey: "painel-quadro-err",
         })
       : null,
     h(

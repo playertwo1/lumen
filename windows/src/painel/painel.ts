@@ -85,6 +85,12 @@ import {
   undoneBannerText,
 } from "../core/kanban-triage";
 import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
+import {
   type ClassifiedMail,
   type ClassifyResult,
   type InboxSummaryResult,
@@ -196,7 +202,7 @@ import {
 } from "../core/whatsapp";
 import { t, tl } from "../i18n/i18n";
 import { pruneMiniBots } from "../mochi/minibots";
-import { type TabItem, wireTablist } from "../views/a11y";
+import { type TabItem, trapFocus, wireTablist } from "../views/a11y";
 import { buildPrompt } from "../views/chat";
 import { clear, h, scrollableRegion, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
@@ -534,10 +540,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
-  const flash = h("div", {
+  const flash = liveBannerSlot({
     class: "pn-flash",
-    role: "status",
-    "aria-live": "polite",
+    activeClass: "on",
   });
   const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
   const body = h("div", { id: "pn-body", class: "pn-body" });
@@ -545,6 +550,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   const chatDrawer = h("div", {
     class: "pn-chat-drawer",
     role: "dialog",
+    "aria-modal": "true",
     "aria-label": t("Ask Lumen"),
   });
   /** A foto ampliada mora fora de `body`, em um <dialog> nativo, para refreshes não fecharem nem perderem o foco. */
@@ -558,18 +564,22 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let chatOpen = false;
   const quadroTriage = createKanbanTriageController();
   const handledQuadroKeys = new WeakSet<Event>();
+  let chatTrigger: HTMLElement | null = null;
+  let releaseChatTrap: ((opts?: { restoreFocus?: boolean }) => void) | null =
+    null;
+  const header = h(
+    "header",
+    { class: "pn-top" },
+    h("div", { class: "pn-bot" }),
+    h("div", { class: "pn-center" }, today, tabs, hint),
+    pills,
+  );
   const pn = h(
     "div",
     { class: "pn", role: "region", "aria-label": tl("Big panel") },
     heading,
-    h(
-      "header",
-      { class: "pn-top" },
-      h("div", { class: "pn-bot" }),
-      h("div", { class: "pn-center" }, today, tabs, hint),
-      pills,
-    ),
-    flash,
+    header,
+    flash.el,
     h(
       "div",
       { class: "pn-stage" },
@@ -1113,13 +1123,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function drawFlash() {
-    clear(flash);
-    flash.classList.toggle("on", st.flashText !== "");
-    if (!st.flashText) return;
-    flash.append(st.flashText);
+    if (!st.flashText) {
+      flash.clear();
+      return;
+    }
+    const extra: (HTMLElement | string)[] = [];
     if (st.flashUndo) {
       const undo = st.flashUndo;
-      flash.append(
+      extra.push(
         h("button", {
           type: "button",
           class: "pn-btn plain",
@@ -1137,8 +1148,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         undefined,
         st.restarting,
       );
-      flash.append(" ", fix);
+      extra.push(" ", fix);
     }
+    flash.show(st.flashText, {
+      children: extra.length > 0 ? extra : undefined,
+    });
   }
 
   async function restartMailCraft() {
@@ -1258,6 +1272,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
     ask.classList.add("pn-ask");
     ask.setAttribute("aria-label", t("Ask Lumen"));
+    ask.setAttribute("aria-haspopup", "dialog");
+    ask.setAttribute("aria-expanded", chatOpen ? "true" : "false");
     ask.title = t("Ask Lumen");
     line.append(ask);
     today.append(line);
@@ -1794,19 +1810,31 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? sendErrorLabel(err)
         : null
       : whatsappLinkWarning(WhatsApp.view);
+    if (!note) resetBannerDedupe("painel-wa-note");
+    if (!st.genError) resetBannerDedupe("painel-wa-gen-err", "assertive");
     return h(
       "div",
       {},
       box,
       note
-        ? h("div", {
-            class: connected ? "pn-error" : "pn-small",
-            role: connected ? "alert" : "status",
-            text: note,
-          })
+        ? connected
+          ? alertBanner({
+              class: "pn-error",
+              text: note,
+              dedupeKey: "painel-wa-note",
+            })
+          : statusBanner({
+              class: "pn-small",
+              text: note,
+              dedupeKey: "painel-wa-note",
+            })
         : null,
       st.genError
-        ? h("div", { class: "pn-error", role: "alert", text: st.genError })
+        ? alertBanner({
+            class: "pn-error",
+            text: st.genError,
+            dedupeKey: "painel-wa-gen-err",
+          })
         : null,
     );
   }
@@ -2272,12 +2300,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       svg(PATHS.search, 16, { stroke: 1.8 }),
       search,
     );
+    if (!warning) resetBannerDedupe("painel-wa-warning", "polite");
     const list = pane(
       "WhatsApp",
       ICONS.bubbleRound,
       dndBar(),
       warning
-        ? h("div", { class: "pn-small", role: "status", text: warning })
+        ? statusBanner({
+            class: "pn-small",
+            text: warning,
+            dedupeKey: "painel-wa-warning",
+          })
         : null,
       searchBox,
       rows,
@@ -2708,16 +2741,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       out.push(h("div", { class: "pn-summary", text: card.summary }));
     if (st.mailError)
       out.push(
-        h("div", { class: "pn-error", role: "alert", text: st.mailError }),
+        alertBanner({
+          class: "pn-error",
+          text: st.mailError,
+          dedupeKey: "painel-mail-err",
+        }),
       );
-    else if (st.mailBody)
-      out.push(
-        scrollableRegion(
-          h("div", { class: "pn-mail-body", text: st.mailBody.text }),
-          "Corpo do e-mail",
-        ),
-      );
-    else out.push(empty(t("Loading…")));
+    else {
+      resetBannerDedupe("painel-mail-err", "assertive");
+      if (st.mailBody)
+        out.push(
+          scrollableRegion(
+            h("div", { class: "pn-mail-body", text: st.mailBody.text }),
+            "Corpo do e-mail",
+          ),
+        );
+      else out.push(empty(t("Loading…")));
+    }
     if (st.mailBody && st.mailBody.attachments.length > 0) {
       out.push(
         h("div", {
@@ -2764,16 +2804,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     ];
     if (st.mailError)
       out.push(
-        h("div", { class: "pn-error", role: "alert", text: st.mailError }),
+        alertBanner({
+          class: "pn-error",
+          text: st.mailError,
+          dedupeKey: "painel-mail-err",
+        }),
       );
-    else if (st.mailBody)
-      out.push(
-        scrollableRegion(
-          h("div", { class: "pn-mail-body", text: st.mailBody.text }),
-          "Corpo do e-mail",
-        ),
-      );
-    else out.push(empty(t("Loading…")));
+    else {
+      resetBannerDedupe("painel-mail-err", "assertive");
+      if (st.mailBody)
+        out.push(
+          scrollableRegion(
+            h("div", { class: "pn-mail-body", text: st.mailBody.text }),
+            "Corpo do e-mail",
+          ),
+        );
+      else out.push(empty(t("Loading…")));
+    }
     if (st.mailBody && st.mailBody.attachments.length > 0) {
       out.push(
         h("div", {
@@ -2806,7 +2853,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.summaryError) {
       return [
         head,
-        h("div", { class: "pn-error", role: "alert", text: st.summaryError }),
+        alertBanner({
+          class: "pn-error",
+          text: st.summaryError,
+          dedupeKey: "painel-summary-err",
+        }),
         h(
           "div",
           { class: "pn-actions" },
@@ -2814,6 +2865,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
       ];
     }
+    resetBannerDedupe("painel-summary-err", "assertive");
     if (!st.summary) return [head, empty(t("Summarize inbox"))];
     const icons = [PATHS.flag, ICONS.taskCheck, PATHS.bell];
     const out: HTMLElement[] = [
@@ -2873,7 +2925,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.triageError) {
       return [
         head,
-        h("div", { class: "pn-error", role: "alert", text: st.triageError }),
+        alertBanner({
+          class: "pn-error",
+          text: st.triageError,
+          dedupeKey: "painel-triage-err",
+        }),
         h(
           "div",
           { class: "pn-actions" },
@@ -2881,6 +2937,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
       ];
     }
+    resetBannerDedupe("painel-triage-err", "assertive");
     if (!st.triage) return [head, empty(t("Run triage"))];
     const out: HTMLElement[] = [
       head,
@@ -3385,6 +3442,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** "Pergunte ao Lumen": o chat abre dentro do painel, com o foco no campo. O mesmo histórico do chat da ilha. */
   function openChat() {
     if (!shown) return;
+    if (chatOpen) {
+      chat?.sync();
+      chat?.focus?.();
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    chatTrigger =
+      active && pn.contains(active) && !chatDrawer.contains(active)
+        ? active
+        : today.querySelector<HTMLElement>(".pn-ask");
     if (!chat) {
       chat = buildPrompt(() => chat?.sync(), {
         active: () => shown && chatOpen,
@@ -3398,7 +3465,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           class: "pn-chat-close",
           "aria-label": t("Close"),
           title: t("Close"),
-          onclick: closeChat,
+          onclick: () => closeChat(),
         },
         svg(ICONS.xmark, 12),
       );
@@ -3406,14 +3473,36 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     chatOpen = true;
     chatDrawer.classList.add("on");
+    releaseChatTrap?.({ restoreFocus: false });
+    releaseChatTrap = trapFocus(chatDrawer, {
+      autoFocus: false,
+      onEscape: () => closeChat(),
+      shouldHandleEscape: () => !chatDrawer.querySelector(".chat-body.picking"),
+      trigger: () => today.querySelector<HTMLElement>(".pn-ask"),
+      inertTargets: [body, header],
+      restoreFocus: () => {
+        if (
+          chatTrigger &&
+          chatTrigger.isConnected !== false &&
+          pn.contains(chatTrigger)
+        ) {
+          return chatTrigger;
+        }
+        return today.querySelector<HTMLElement>(".pn-ask");
+      },
+    });
     chat.sync();
     chat.focus?.();
   }
 
-  function closeChat() {
+  function closeChat(restoreFocus = true) {
     if (!chatOpen) return;
     chatOpen = false;
     chatDrawer.classList.remove("on");
+    const release = releaseChatTrap;
+    releaseChatTrap = null;
+    release?.({ restoreFocus });
+    chatTrigger = null;
     chat?.sync();
   }
 
@@ -4341,7 +4430,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // abertura começa em Meu dia, a aba padrão, e não na última usada.
     area = "dia";
     closeZoom(false);
-    closeChat();
+    closeChat(false);
     stopTimer();
     syncLiveTimer();
     clearBoardHighlight();
@@ -4353,7 +4442,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(pills);
     clear(tabs);
     clear(today);
-    clear(flash);
+    flash.clear();
     const restore = priorFocus;
     priorFocus = null;
     if (

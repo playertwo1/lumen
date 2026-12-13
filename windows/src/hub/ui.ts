@@ -1,10 +1,15 @@
 // Small pieces the Coucou window's pages are drawn with: icons, rows, cards,
 // switches, segmented controls. Same look as the Mac's (FlowHub.swift).
 
-import { h, decorativeCanvas, informativeCanvas } from "../views/dom";
+import { alertBanner, announce, statusBanner } from "../core/live-region";
+import {
+  h,
+  decorativeCanvas,
+  informativeCanvas,
+  type Attrs,
+} from "../views/dom";
 export { decorativeCanvas, informativeCanvas };
-import { t, type Msg } from "../i18n/i18n";
-import { announce } from "../core/live-region";
+import { Msg, t } from "../i18n/i18n";
 import type { FlowKeyId } from "../core/flow";
 
 /** Stroke icons on a 24×24 grid, standing in for the Mac's SF Symbols. */
@@ -95,7 +100,7 @@ export function icon(name: string): SVGSVGElement {
 
 export function iconButton(
   name: string,
-  title: string,
+  title: string | Msg,
   onclick: () => void,
 ): HTMLElement {
   const b = h("button", {
@@ -162,6 +167,104 @@ export function copyIconButton(
 
 export function label(text: string): HTMLElement {
   return h("h2", { class: "hub-label", text });
+}
+
+let nextHeadingId = 0;
+
+/** Semantic section heading (<h2>) with optional extra classes. */
+export function sectionHeading(
+  text: string,
+  className = "",
+): HTMLHeadingElement {
+  return h("h2", {
+    class: ["hub-section-heading", className].filter(Boolean).join(" "),
+    text,
+  }) as HTMLHeadingElement;
+}
+
+/** Semantic card or sub-section heading (<h3>) with optional extra classes. */
+export function cardHeading(text: string, className = ""): HTMLHeadingElement {
+  return h("h3", {
+    class: ["hub-card-heading", className].filter(Boolean).join(" "),
+    text,
+  }) as HTMLHeadingElement;
+}
+
+/** Formats an accessible name that binds an action to its parent item context. */
+export function contextualLabel(action: string, context: string): string {
+  const act = action.trim();
+  const ctx = context.trim();
+  if (!ctx) return act;
+  if (!act) return ctx;
+  return `${act}: ${ctx}`;
+}
+
+/** Sets or updates a contextualized aria-label ("{action}: {context}") on a control. */
+export function setContextualLabel(
+  el: HTMLElement,
+  action: string,
+  context: string,
+): void {
+  const full = contextualLabel(action, context);
+  if (full) el.setAttribute("aria-label", full);
+}
+
+/** Button with visible text and contextualized aria-label ("{action}: {context}"). */
+export function contextualButton(
+  text: string,
+  context: string,
+  onclick: () => void,
+  kind: "" | "primary" | "danger" | "subtle" = "",
+  small = false,
+): HTMLButtonElement {
+  const b = button(text, onclick, kind, small);
+  setContextualLabel(b, text, context);
+  return b;
+}
+
+/** Select with contextualized aria-label ("{action}: {context}"). */
+export function contextualSelect<T extends string>(
+  options: [T, string][],
+  value: T,
+  onChange: (v: T) => void,
+  actionLabel: string,
+  context: string,
+  className = "hub-select",
+): HTMLSelectElement {
+  const el = select(
+    options,
+    value,
+    onChange,
+    contextualLabel(actionLabel, context),
+  );
+  if (className !== "hub-select") el.className = className;
+  return el;
+}
+
+export interface AssistantCardOptions {
+  className?: string;
+  headingClassName?: string;
+  attrs?: Record<string, string>;
+}
+
+/**
+ * Assistant card container with a linked <h3> heading via aria-labelledby.
+ * Returns the container element and its heading so callers can append badges or body nodes.
+ */
+export function assistantCard(
+  title: string,
+  opts: AssistantCardOptions = {},
+): { el: HTMLElement; heading: HTMLHeadingElement; titleId: string } {
+  const titleId = `hub-card-title-${++nextHeadingId}`;
+  const heading = cardHeading(title, opts.headingClassName ?? "");
+  heading.id = titleId;
+  const el = h("div", {
+    class: opts.className ?? "av-card",
+    role: "group",
+    "aria-labelledby": titleId,
+    ...(opts.attrs ?? {}),
+  });
+  return { el, heading, titleId };
 }
 
 export function card(...children: (HTMLElement | null | false)[]): HTMLElement {
@@ -257,12 +360,9 @@ export function button(
 
 /** Centered loading card with polite status live region. */
 export function loadingState(message = t("Loading…")): HTMLElement {
-  return h(
-    "div",
+  return statusBanner(
     {
       class: "hub-state hub-state-loading",
-      role: "status",
-      "aria-live": "polite",
     },
     h("span", { class: "hub-state-spinner", "aria-hidden": "true" }),
     h("p", { class: "hub-state-detail", text: message }),
@@ -276,12 +376,11 @@ export function errorState(
   onRetry?: () => void,
   retryLabel = t("Try again"),
 ): HTMLElement {
-  const el = h(
-    "div",
-    { class: "hub-state hub-state-error", role: "alert" },
+  const el = alertBanner(
+    { class: "hub-state hub-state-error" },
     h("h2", { class: "hub-state-title", text: title }),
+    detail ? h("p", { class: "hub-state-detail", text: detail }) : null,
   );
-  if (detail) el.append(h("p", { class: "hub-state-detail", text: detail }));
   if (onRetry) {
     el.append(
       h(
@@ -334,6 +433,100 @@ export function toggle(
   return el;
 }
 
+export interface ConfirmSwitchCardOptions {
+  title: string;
+  detail: string;
+  confirmText: string;
+  on: boolean;
+  asking: boolean;
+  onAsk: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+  onTurnOff: () => void;
+}
+
+/** Master switch card with a two-step confirmation before turning on. */
+export function confirmSwitchCard(opts: ConfirmSwitchCardOptions): HTMLElement {
+  if (opts.asking && !opts.on) {
+    return card(
+      h("div", { class: "hub-note", text: opts.confirmText }),
+      h(
+        "div",
+        { class: "av-actions" },
+        button(t("Yes, turn on"), opts.onConfirm, "primary", true),
+        button(t("Cancel"), opts.onCancel, "", true),
+      ),
+    );
+  }
+  return card(
+    row(
+      opts.title,
+      opts.detail,
+      toggle(opts.on, (next) => {
+        if (next) opts.onAsk();
+        else opts.onTurnOff();
+      }),
+    ),
+  );
+}
+
+export interface AllowListCardOptions {
+  title: string;
+  intro: string;
+  emptyText: string;
+  items: readonly string[];
+  placeholder: string;
+  value: string;
+  onInput: (value: string) => void;
+  onAdd: () => void;
+  onRemove: (item: string) => void;
+  footer: string;
+}
+
+/** Editable allow-list card with empty state, remove rows, input + Add, and footer note. */
+export function allowListCard(opts: AllowListCardOptions): HTMLElement {
+  const c = card(
+    h("div", { class: "av-title", text: opts.title }),
+    h("div", { class: "hub-note", text: opts.intro }),
+  );
+  if (opts.items.length === 0)
+    c.append(h("div", { class: "hub-note", text: opts.emptyText }));
+  for (const item of opts.items) {
+    c.append(
+      divider(),
+      row(
+        item,
+        null,
+        button(t("Remove"), () => opts.onRemove(item), "danger", true),
+      ),
+    );
+  }
+  const input = h("input", {
+    type: "text",
+    class: "hub-input",
+    placeholder: opts.placeholder,
+    "aria-label": opts.placeholder,
+    value: opts.value,
+  }) as HTMLInputElement;
+  input.addEventListener("input", () => {
+    opts.onInput(input.value);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") opts.onAdd();
+  });
+  c.append(
+    divider(),
+    h(
+      "div",
+      { class: "av-actions" },
+      input,
+      button(t("Add"), opts.onAdd, "primary", true),
+    ),
+  );
+  c.append(divider(), h("div", { class: "hub-note", text: opts.footer }));
+  return c;
+}
+
 export function segmented<T extends string>(
   options: [T, string][],
   value: T,
@@ -366,20 +559,239 @@ export function segmented<T extends string>(
   return el;
 }
 
+export type SelectLabel =
+  | string
+  | Msg
+  | { label: string | Msg }
+  | { labelledByRow: true };
+
+let nextControlId = 0;
+
+function uniqueControlId(prefix: string): string {
+  return `${prefix}-${++nextControlId}`;
+}
+
+function isNativeLabelable(el: Element): boolean {
+  return (
+    el.tagName === "INPUT" ||
+    el.tagName === "SELECT" ||
+    el.tagName === "TEXTAREA"
+  );
+}
+
 export function select<T extends string>(
   options: [T, string][],
   value: T,
   onChange: (v: T) => void,
-  label?: string | Msg,
+  label: SelectLabel,
 ): HTMLSelectElement {
+  const ariaLabel =
+    typeof label === "string" || label instanceof Msg
+      ? label
+      : "label" in label
+        ? label.label
+        : undefined;
   const el = h("select", {
     class: "hub-select",
-    ...(label ? { "aria-label": label } : {}),
+    ...(ariaLabel !== undefined ? { "aria-label": ariaLabel } : {}),
   }) as HTMLSelectElement;
   for (const [id, text] of options) el.append(h("option", { value: id, text }));
   el.value = value;
   el.addEventListener("change", () => onChange(el.value as T));
   return el;
+}
+
+export interface FieldRowOptions {
+  labelClass?: string;
+  labelStyle?: string;
+  visuallyHiddenLabel?: boolean;
+  rowClass?: string;
+  rowStyle?: string;
+  describedBy?: HTMLElement | null;
+  extra?: (HTMLElement | null | false)[];
+}
+
+export function fieldRow(
+  labelText: string | Msg,
+  control: HTMLElement,
+  opts: FieldRowOptions = {},
+): HTMLElement {
+  const labelId = uniqueControlId("hub-label");
+  const labelClasses = [
+    opts.labelClass ?? "hub-field-label",
+    opts.visuallyHiddenLabel ? "sr-only" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelAttrs: Attrs = {
+    id: labelId,
+    class: labelClasses,
+    text: labelText,
+  };
+  if (opts.labelStyle) labelAttrs.style = opts.labelStyle;
+  const labelEl = h("label", labelAttrs);
+
+  const wireDescribedBy = (target: HTMLElement) => {
+    const desc = opts.describedBy;
+    if (!desc) return;
+    if (!desc.id) desc.id = uniqueControlId("hub-desc");
+    if (!target.getAttribute("aria-describedby")) {
+      target.setAttribute("aria-describedby", desc.id);
+    }
+  };
+
+  if (isNativeLabelable(control)) {
+    if (!control.id) control.id = uniqueControlId("hub-field");
+    labelEl.setAttribute("for", control.id);
+    wireDescribedBy(control);
+  } else {
+    if (
+      !control.getAttribute("aria-label") &&
+      !control.getAttribute("aria-labelledby")
+    ) {
+      control.setAttribute("aria-labelledby", labelId);
+    }
+    wireDescribedBy(control);
+  }
+
+  const rowAttrs: Attrs = { class: opts.rowClass ?? "hub-row" };
+  if (opts.rowStyle) rowAttrs.style = opts.rowStyle;
+  const el = h("div", rowAttrs, labelEl, control);
+  if (opts.extra) for (const item of opts.extra) if (item) el.append(item);
+  return el;
+}
+
+export interface TextInputOptions {
+  type?: string;
+  placeholder?: string | Msg;
+  value?: string;
+  autocomplete?: string;
+  spellcheck?: boolean;
+  inputClass?: string;
+  inputStyle?: string;
+  fieldClass?: string;
+  fieldStyle?: string;
+  labelClass?: string;
+  labelStyle?: string;
+  visuallyHiddenLabel?: boolean;
+  onEnter?: () => void;
+  onInput?: (value: string) => void;
+}
+
+export interface TextInputField {
+  el: HTMLElement;
+  label: HTMLLabelElement;
+  input: HTMLInputElement;
+}
+
+export function textInput(
+  labelText: string | Msg,
+  opts: TextInputOptions = {},
+): TextInputField {
+  const id = uniqueControlId("hub-input");
+  const inputAttrs: Attrs = {
+    id,
+    class: opts.inputClass ? `hub-input ${opts.inputClass}` : "hub-input",
+    type: opts.type ?? "text",
+  };
+  if (opts.placeholder !== undefined) inputAttrs.placeholder = opts.placeholder;
+  if (opts.value !== undefined) inputAttrs.value = opts.value;
+  if (opts.autocomplete !== undefined)
+    inputAttrs.autocomplete = opts.autocomplete;
+  if (opts.spellcheck !== undefined)
+    inputAttrs.spellcheck = String(opts.spellcheck);
+  if (opts.inputStyle) inputAttrs.style = opts.inputStyle;
+
+  const input = h("input", inputAttrs) as HTMLInputElement;
+  if (opts.value !== undefined) input.value = opts.value;
+  if (opts.onEnter) {
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") opts.onEnter?.();
+    });
+  }
+  if (opts.onInput) {
+    input.addEventListener("input", () => opts.onInput?.(input.value));
+  }
+
+  const labelClasses = [
+    opts.labelClass ?? "hub-field-label",
+    opts.visuallyHiddenLabel ? "sr-only" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelAttrs: Attrs = {
+    for: id,
+    class: labelClasses,
+    text: labelText,
+  };
+  if (opts.labelStyle) labelAttrs.style = opts.labelStyle;
+  const labelEl = h("label", labelAttrs) as HTMLLabelElement;
+
+  const fieldAttrs: Attrs = { class: opts.fieldClass ?? "hub-field" };
+  if (opts.fieldStyle) fieldAttrs.style = opts.fieldStyle;
+  const el = h("div", fieldAttrs, labelEl, input);
+  return { el, label: labelEl, input };
+}
+
+export interface TextAreaOptions {
+  placeholder?: string | Msg;
+  value?: string;
+  rows?: number;
+  textareaClass?: string;
+  textareaStyle?: string;
+  fieldClass?: string;
+  fieldStyle?: string;
+  labelClass?: string;
+  labelStyle?: string;
+  visuallyHiddenLabel?: boolean;
+  onInput?: (value: string) => void;
+}
+
+export interface TextAreaField {
+  el: HTMLElement;
+  label: HTMLLabelElement;
+  textarea: HTMLTextAreaElement;
+}
+
+export function textArea(
+  labelText: string | Msg,
+  opts: TextAreaOptions = {},
+): TextAreaField {
+  const id = uniqueControlId("hub-textarea");
+  const areaAttrs: Attrs = {
+    id,
+    class: opts.textareaClass
+      ? `hub-textarea ${opts.textareaClass}`
+      : "hub-textarea",
+  };
+  if (opts.placeholder !== undefined) areaAttrs.placeholder = opts.placeholder;
+  if (opts.rows !== undefined) areaAttrs.rows = String(opts.rows);
+  if (opts.textareaStyle) areaAttrs.style = opts.textareaStyle;
+
+  const textarea = h("textarea", areaAttrs) as HTMLTextAreaElement;
+  if (opts.value !== undefined) textarea.value = opts.value;
+  if (opts.onInput) {
+    textarea.addEventListener("input", () => opts.onInput?.(textarea.value));
+  }
+
+  const labelClasses = [
+    opts.labelClass ?? "hub-field-label",
+    opts.visuallyHiddenLabel ? "sr-only" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelAttrs: Attrs = {
+    for: id,
+    class: labelClasses,
+    text: labelText,
+  };
+  if (opts.labelStyle) labelAttrs.style = opts.labelStyle;
+  const labelEl = h("label", labelAttrs) as HTMLLabelElement;
+
+  const fieldAttrs: Attrs = { class: opts.fieldClass ?? "hub-field" };
+  if (opts.fieldStyle) fieldAttrs.style = opts.fieldStyle;
+  const el = h("div", fieldAttrs, labelEl, textarea);
+  return { el, label: labelEl, textarea };
 }
 
 /** One key of a shortcut, as it is printed on the keyboard. */

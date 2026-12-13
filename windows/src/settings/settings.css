@@ -81,6 +81,10 @@ body.settings-window {
   font-size: 12.5px;
 }
 
+#settings-root .row > label.sr-only {
+  min-width: 0;
+}
+
 #settings-root .spacer {
   flex: 1 1 auto;
 }
@@ -113,12 +117,14 @@ body.settings-window {
 }
 
 #settings-root button.primary {
-  background: var(--ink);
-  color: #0b0c0e;
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  font-weight: 600;
 }
 
 #settings-root button.primary:hover:not(:disabled) {
-  background: #fff;
+  background: var(--hub-accent);
+  filter: brightness(1.06);
 }
 
 #settings-root button.danger {
@@ -235,8 +241,8 @@ body.settings-window {
 
 #settings-root .diff:focus-visible,
 #settings-root [role="region"][tabindex="0"]:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 #settings-root .diff .add {
@@ -307,8 +313,8 @@ body.settings-window {
 }
 
 #settings-root .color-dot:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 body.settings-window .palette {
@@ -347,7 +353,8 @@ body.settings-window .palette .swatch::before {
 
 #settings-root .switch:focus-visible,
 body.settings-window .palette .swatch:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 body.settings-window .palette .swatch.on {

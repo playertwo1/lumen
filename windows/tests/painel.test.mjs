@@ -3957,7 +3957,7 @@ test("aba Quadro: arrastar-e-soltar, atalhos de teclado e Desfazer via flash usa
   const flash = page.querySelector(".pn-flash");
   assert.ok(flash);
   assert.equal(flash.getAttribute("role"), "status");
-  assert.equal(flash.getAttribute("aria-live"), "polite");
+  assert.equal(flash.getAttribute("aria-live"), "off");
   assert.match(flash.textContent, /Movido "Ana Sintetica" para A fazer/);
 
   // 3. Clicar em Desfazer no flash restaura usando o moveToken renovado.
