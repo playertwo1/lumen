@@ -3,6 +3,7 @@
 // isolado e só quando o chat pede. Sem timer: lê quando abre e redesenha depois de cada clique. O domínio
 // entra na tela como texto (textContent), nunca como HTML.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   WebBridge,
@@ -31,9 +32,12 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const box = h("div", { class: "av-list" });
-  page.append(message, box);
+  page.append(message.el, box);
 
   let config: WebConfig = { ligado: false, dominios: [] };
   let navegador: NavegadorView | null = null;
@@ -41,8 +45,8 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   let typed = "";
 
   function show(result: WebResult<WebConfig>) {
-    message.textContent = result.ok ? "" : result.error;
     if (result.ok) {
+      message.clear();
       config = {
         ligado: result.value.ligado === true,
         dominios: Array.isArray(result.value.dominios)
@@ -50,6 +54,8 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           : [],
       };
       asking = false;
+    } else {
+      message.show(result.error, { force: true });
     }
     draw();
   }
@@ -159,7 +165,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     const add = () => {
       const r = comDominio(config.dominios, typed);
       if ("error" in r) {
-        message.textContent = r.error;
+        message.show(r.error, { force: true });
         return;
       }
       typed = "";
