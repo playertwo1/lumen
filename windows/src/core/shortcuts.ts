@@ -38,6 +38,7 @@ export const SHORTCUT_TEXT = {
   clipboardHistory: N_("Clipboard history"),
   ocrScreen: N_("Copy text from the screen"),
   openMeuDia: N_("Open My Day"),
+  focusPill: N_("Focus dictation pill"),
   togglePainel: N_("Open or close the big panel"),
   island: {
     nextPrev: N_("Next or previous pill"),
@@ -77,6 +78,7 @@ export type ShortcutId =
   | "clipboardHistory"
   | "ocrScreen"
   | "openMeuDia"
+  | "focusPill"
   | "togglePainel";
 
 export interface ShortcutDef {
@@ -121,6 +123,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   def("ocrScreen", "Ctrl+Alt+O", true, true),
   // Abrir o Meu Dia diretamente no Painel Grande: B é livre nos layouts AltGr verificados.
   def("openMeuDia", "Ctrl+Alt+B", true, true),
+  // Focus dictation pill toolbar on demand (U is free on checked AltGr layouts).
+  def("focusPill", "Ctrl+Alt+U", true, true),
   // Painel grande: J não é caractere AltGr nos layouts verificados.
   def("togglePainel", "Ctrl+Alt+J", true, true),
 ];

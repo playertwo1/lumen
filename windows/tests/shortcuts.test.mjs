@@ -53,6 +53,7 @@ const MAC_IDS = [
   "clipboardHistory",
   "ocrScreen",
   "openMeuDia",
+  "focusPill",
   "togglePainel",
 ];
 
@@ -184,6 +185,7 @@ test("only the island toggle is off by default, and every action is ported", () 
       "clipboardHistory",
       "ocrScreen",
       "openMeuDia",
+      "focusPill",
       "togglePainel",
     ],
   );
