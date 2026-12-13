@@ -6,7 +6,7 @@
 import { TasksBridge } from "../core/bridge";
 import {
   FlowBridge,
-  type Note,
+  type NoteSummary,
   type Replacement,
   type Snippet,
 } from "../core/flow";
@@ -61,7 +61,7 @@ export interface PaletteGroup {
 
 export interface PaletteLocalData {
   tasks: TodoItem[];
-  notes: Note[];
+  notes: NoteSummary[];
   snippets: Snippet[];
   words: string[];
   replacements: Replacement[];
@@ -140,7 +140,7 @@ function emptyLocalData(): PaletteLocalData {
 async function defaultLoadLocalData(): Promise<PaletteLocalData> {
   const [tasksRes, notesRes, snippetsRes, wordsRes] = await Promise.allSettled([
     TasksBridge.state(),
-    FlowBridge.notes(),
+    FlowBridge.notesList(),
     FlowBridge.snippets(),
     FlowBridge.words(),
   ]);
@@ -196,7 +196,7 @@ function saveRecentsToStorage(items: PaletteItem[]) {
   }
 }
 
-function formatNoteSubtitle(note: Note): string {
+function formatNoteSubtitle(note: NoteSummary): string {
   const pageLabel = t("Notes");
   if (note.startLocal && note.startLocal.trim().length > 0) {
     return `${note.startLocal.trim()} · ${pageLabel}`;
