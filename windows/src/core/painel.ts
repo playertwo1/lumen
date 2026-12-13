@@ -159,18 +159,61 @@ export function sortChats(rows: readonly PanelChatRow[]): PanelChatRow[] {
   );
 }
 
-/** A busca do topo da lista: filtra pelo nome (sem acento nem maiúsculas) ou pelos dígitos do número. */
+/** Verifica se o termo de busca aparece em algum campo de texto (sem acento nem maiúsculas) ou nos dígitos de um identificador. */
+export function matchesSearch(
+  query: string,
+  fields: readonly (string | null | undefined)[],
+  digitsTarget?: string,
+): boolean {
+  const q = foldSearch(query);
+  if (!q) return true;
+  for (const field of fields) {
+    if (field && foldSearch(field).includes(q)) return true;
+  }
+  if (digitsTarget) {
+    const digits = q.replace(/\D/g, "");
+    if (digits.length >= 3 && digitsTarget.split("@")[0].includes(digits))
+      return true;
+  }
+  return false;
+}
+
+/** A busca do topo da lista: filtra pelo nome, pela última mensagem ou pelos dígitos do número. */
 export function filterChats(
   rows: readonly PanelChatRow[],
   query: string,
 ): PanelChatRow[] {
-  const q = foldSearch(query);
-  if (!q) return [...rows];
-  const digits = q.replace(/\D/g, "");
-  return rows.filter(
-    (r) =>
-      foldSearch(r.name).includes(q) ||
-      (digits.length >= 3 && r.id.split("@")[0].includes(digits)),
+  if (!foldSearch(query)) return [...rows];
+  return rows.filter((r) => matchesSearch(query, [r.name, r.last?.text], r.id));
+}
+
+/** Filtra cartões de conversa do quadro por título, resumo e rascunho. */
+export function filterCards(
+  cards: readonly KanbanCard[],
+  query: string,
+): KanbanCard[] {
+  if (!foldSearch(query)) return [...cards];
+  return cards.filter((c) =>
+    matchesSearch(query, [c.title, c.summary, c.draft]),
+  );
+}
+
+/** Filtra itens de e-mail por remetente, assunto e etiqueta da triagem. */
+export function filterMailItems<
+  T extends { sender: string; subject: string; tag: TriageTag | null },
+>(
+  items: readonly T[],
+  query: string,
+  tagLabel: (tag: TriageTag) => string,
+): T[] {
+  if (!foldSearch(query)) return [...items];
+  return items.filter((x) =>
+    matchesSearch(query, [
+      x.sender,
+      x.subject,
+      x.tag ? tagLabel(x.tag) : null,
+      x.tag,
+    ]),
   );
 }
 
@@ -962,8 +1005,8 @@ export function tabRenderSignature(
 }
 
 /** Assinatura dos contadores das abas no cabeçalho: quando só ela muda, basta redesenhar as abas. */
-export function headerBadgeSignature(counts: HojeCounts): string {
-  return `${counts.tarefas}|${counts.conversas}|${counts.emails}|${counts.agentes}`;
+export function headerBadgeSignature(counts: HojeCounts, github = 0): string {
+  return `${counts.tarefas}|${counts.conversas}|${counts.emails}|${counts.agentes}|${github}`;
 }
 
 /** Rótulo acessível do contador da aba Agentes: informa quantos aguardam e quantos trabalham. */

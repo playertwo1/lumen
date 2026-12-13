@@ -4932,3 +4932,457 @@ test("benchmark de regressão: contagem de IPCs e reconstruções de DOM por tic
     );
   }
 });
+
+test("Conversas: busca filtra Esperando você, Em andamento e Recentes (título, resumo e última mensagem) e exibe .pn-nomatch quando zera", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    messages: { messages: [], more: "" },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "w-1",
+          title: "Clara Sintetica",
+          column: "precisa",
+          summary: "Cobrança do aluguel de março",
+        }),
+        card({
+          id: "w-2",
+          title: "Pedro Sintetico",
+          column: "afazer",
+          summary: "Orçamento da reforma da cozinha",
+        }),
+      ],
+    },
+    on: {
+      painel_wa_chats: () => [
+        {
+          id: "lucia-sintetica@c.us",
+          name: "Lucia Sintetica",
+          isGroup: false,
+          lastActivity: Date.now() - 60_000,
+          unread: 1,
+          last: {
+            id: "m1",
+            chat: "lucia-sintetica@c.us",
+            sender: "lucia-sintetica@c.us",
+            senderName: "Lucia",
+            text: "Levei o bolo de cenoura",
+            media: { kind: "none" },
+            date: Date.now() - 60_000,
+            fromMe: false,
+            mentionsMe: false,
+          },
+        },
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  const search = page.find(".pn-search")[0];
+  assert.ok(search, "campo de busca visível em Conversas");
+  assert.equal(page.find(".pn-row").length, 3);
+
+  // Filtra por resumo do cartão em Esperando você
+  search.value = "aluguel";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 1);
+  assert.match(page.find(".pn-row")[0].textContent, /Clara Sintetica/);
+
+  // Filtra por resumo do cartão em Em andamento
+  search.value = "reforma";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 1);
+  assert.match(page.find(".pn-row")[0].textContent, /Pedro Sintetico/);
+
+  // Filtra por última mensagem de Recentes
+  search.value = "cenoura";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 1);
+  assert.match(page.find(".pn-row")[0].textContent, /Lucia Sintetica/);
+
+  // Termo inexistente zera todas as seções e exibe .pn-nomatch
+  search.value = "termo-inexistente-xyz";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 0);
+  assert.equal(page.find(".pn-nomatch").length, 1);
+  painel.setShown(false);
+});
+
+test("Conversas sem Recentes: busca inexistente filtra cartões e exibe .pn-nomatch", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    messages: { messages: [], more: "" },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "w-only",
+          title: "Bruno Sintetico",
+          column: "precisa",
+          summary: "Resumo único",
+        }),
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  const search = page.find(".pn-search")[0];
+  search.value = "nada-bate";
+  search.fire("input");
+  assert.equal(page.find(".pn-row").length, 0);
+  assert.equal(page.find(".pn-nomatch").length, 1);
+  painel.setShown(false);
+});
+
+test("E-mails: busca acima dos chips filtra remetente, assunto e etiqueta junto com filtros e exibe .pn-nomatch", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  State.integrations.integration_mail = {
+    configured: true,
+    loaded: true,
+    error: null,
+    data: {
+      messages: [
+        {
+          id: "m-1",
+          senderName: "Carla Sintetica",
+          address: "carla@example.test",
+          subject: "Fatura de energia",
+          date: now - 10_000,
+          unread: true,
+        },
+        {
+          id: "m-2",
+          senderName: "Diego Sintetico",
+          address: "diego@example.test",
+          subject: "Convite de almoço",
+          date: now - 20_000,
+          unread: true,
+        },
+      ],
+    },
+  };
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        mailCard({
+          id: "mc-1",
+          title: "Elena Sintetica",
+          draft: "Rascunho pronto de resposta",
+          mail: { sender: "Elena Sintetica", subject: "Contrato anual" },
+        }),
+      ],
+    },
+    on: {
+      mail_classify: () => ({
+        items: [
+          {
+            message: {
+              id: "m-1",
+              senderName: "Carla Sintetica",
+              address: "carla@example.test",
+              subject: "Fatura de energia",
+              date: now - 10_000,
+              unread: true,
+            },
+            category: "importante",
+            recommend: "ler",
+            reason: "Vence amanhã",
+          },
+        ],
+        note: null,
+      }),
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+
+  // Campo de busca aparece acima dos chips de filtro na lista esquerda.
+  const listPane = page.find(".pn-list")[0];
+  const children = listPane.children;
+  const searchIdx = children.findIndex((el) =>
+    el.classList.contains("pn-search-wrap"),
+  );
+  const chipsIdx = children.findIndex((el) =>
+    el.classList.contains("pn-mail-filters"),
+  );
+  assert.ok(searchIdx >= 0 && chipsIdx > searchIdx, "busca acima dos chips");
+
+  // Rodar triagem para ter etiquetas disponíveis na lista.
+  button(page, "Fazer triagem").fire("click");
+  await flush();
+
+  const search = page.find(".pn-search")[0];
+  // Filtra por remetente
+  search.value = "Elena";
+  search.fire("input");
+  assert.equal(page.find(".pn-mail").length, 1);
+  assert.match(page.find(".pn-mail")[0].textContent, /Contrato anual/);
+
+  // Filtra por assunto
+  search.value = "almoço";
+  search.fire("input");
+  assert.equal(page.find(".pn-mail").length, 1);
+  assert.match(page.find(".pn-mail")[0].textContent, /Diego Sintetico/);
+
+  // Filtra por etiqueta da triagem ("Importante")
+  search.value = "Importante";
+  search.fire("input");
+  assert.equal(page.find(".pn-mail").length, 1);
+  assert.match(page.find(".pn-mail")[0].textContent, /Fatura de energia/);
+
+  // Termo inexistente zera a lista e mostra .pn-nomatch
+  search.value = "inexistente-xyz";
+  search.fire("input");
+  assert.equal(page.find(".pn-mail").length, 0);
+  assert.equal(page.find(".pn-nomatch").length, 1);
+  painel.setShown(false);
+});
+
+test("GitHub: contador na aba reflete pendências, detalhe usa h2 único, perfil tem botão único e Ver atividade volta", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const proposta = {
+    id: "p-1",
+    ajudante: "revisor",
+    acaoId: "comentar_pr",
+    repo: "sint/app",
+    numero: 12,
+    titulo: "Revisão do PR 12",
+    corpo: "Sugestão sintética",
+    diff: "",
+    podeAbrirPr: false,
+    aviso: "",
+    terminou: true,
+    agente: "codex",
+    estado: "awaiting",
+    criadoMs: 1,
+    prazoMs: 2,
+    recibo: null,
+  };
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: { ajudantes_propostas: () => [proposta] },
+  });
+  State.integrations.integration_github = ghInfo();
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+
+  // Badge da aba GitHub: 1 PR falhando + 1 toReview + 1 mainCI falhando + 1 proposta awaiting = 4.
+  const ghTab = page
+    .find(".pn-tab")
+    .find((b) => b.textContent.includes("GitHub"));
+  assert.equal(
+    ghTab.find(".pn-tab-badge")[0]?.textContent,
+    "4",
+    "badge da aba GitHub soma falhas de CI, toReview e propostas pendentes",
+  );
+
+  painel.select("github");
+  await flush();
+
+  // Atividade: exatamente 1 <h2> no detalhe e apenas 1 botão de perfil com login + rótulo.
+  const detail = () => page.find(".pn-detail")[0];
+  assert.equal(detail().find("h2").length, 1);
+  assert.equal(detail().find("h2")[0].textContent, "Sua atividade");
+  const profileButtons = detail().find(".pn-gh-profile")[0].find("button");
+  assert.equal(profileButtons.length, 1, "apenas um botão de perfil");
+  assert.match(profileButtons[0].textContent, /dona-sintetica/);
+  assert.match(profileButtons[0].textContent, /Perfil no GitHub/);
+
+  // Selecionar PR: exatamente 1 <h2>, aria-current="true" na linha ativa e chip ci-failure.
+  const prRow = page
+    .find(".pn-row")
+    .find((b) => b.textContent.includes("Ajusta o cadastro sintético"));
+  prRow.fire("click");
+  await flush();
+  assert.equal(detail().find("h2").length, 1);
+  assert.equal(
+    detail().find("h2")[0].textContent,
+    "Ajusta o cadastro sintético",
+  );
+  const activePrRow = page
+    .find(".pn-row")
+    .find((el) => el.classList.contains("on"));
+  assert.equal(activePrRow.getAttribute("aria-current"), "true");
+  assert.equal(
+    activePrRow
+      .find(".pn-gh-chip")
+      .filter((el) => el.classList.contains("ci-failure")).length,
+    1,
+  );
+
+  // Botão Ver atividade volta para Sua atividade.
+  button(page, "Ver atividade").fire("click");
+  await flush();
+  assert.equal(detail().find("h2")[0].textContent, "Sua atividade");
+
+  // Selecionar repo: exatamente 1 <h2>.
+  const repoRow = page
+    .find(".pn-row")
+    .find(
+      (b) => b.textContent.includes("app") && b.textContent.includes("main"),
+    );
+  repoRow.fire("click");
+  await flush();
+  assert.equal(detail().find("h2").length, 1);
+
+  // Busca no GitHub filtra e mostra .pn-nomatch quando nada bate.
+  const ghSearch = page.find(".pn-search")[0];
+  ghSearch.value = "nada-no-github";
+  ghSearch.fire("input");
+  assert.equal(page.find(".pn-row").length, 0);
+  assert.equal(page.find(".pn-nomatch").length, 1);
+
+  // Desconectado: exatamente 1 <h2> e nenhum input.
+  delete State.integrations.integration_github;
+  painel.sync();
+  await flush();
+  assert.equal(page.find(".pn-detail")[0].find("h2").length, 1);
+  assert.equal(page.find("input").length, 0);
+  assert.ok(!sent.some(([c]) => c === "open_url"));
+  painel.setShown(false);
+});
+
+test("Triagem de E-mails: Abrir exibe mensagem no painel sem disparar mail_open e chips/linhas expõem ARIA válido", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  const msg = {
+    id: "tri-1",
+    senderName: "Marina Sintetica",
+    address: "marina@example.test",
+    subject: "Aprovação do cronograma",
+    date: now - 5_000,
+    unread: true,
+  };
+  State.integrations.integration_mail = {
+    configured: true,
+    loaded: true,
+    error: null,
+    data: { messages: [msg] },
+  };
+  const sent = fakeRust({
+    messages: { messages: [], more: "" },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({ id: "wa-1", title: "Lucas Sintetico", column: "precisa" }),
+      ],
+    },
+    on: {
+      mail_classify: () => ({
+        items: [
+          {
+            message: msg,
+            category: "importante",
+            recommend: "ler",
+            reason: "Precisa de retorno hoje",
+          },
+        ],
+        note: null,
+      }),
+      mail_detail: () => ({
+        text: "Corpo completo carregado no painel.",
+        attachments: [],
+      }),
+      mail_open: () => true,
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  // Em Conversas, linha selecionada (cardRow) tem aria-current="true".
+  const cardBtn = page.find(".pn-row")[0];
+  cardBtn.fire("click");
+  await flush();
+  assert.equal(
+    page
+      .find(".pn-row")
+      .find((el) => el.classList.contains("on"))
+      .getAttribute("aria-current"),
+    "true",
+  );
+
+  // Em E-mails -> inboxView: chips de remetentes têm aria-pressed.
+  painel.select("email");
+  await flush();
+  const senderChips = page.find(".pn-senders")[0].find(".pn-chip");
+  assert.ok(senderChips.length > 0);
+  assert.equal(senderChips[0].getAttribute("aria-pressed"), "false");
+  senderChips[0].fire("click");
+  await flush();
+  const activeSenderChip = page
+    .find(".pn-senders")[0]
+    .find(".pn-chip")
+    .find((el) => el.classList.contains("on"));
+  assert.equal(activeSenderChip.getAttribute("aria-pressed"), "true");
+  // Desmarca o filtro de remetente.
+  activeSenderChip.fire("click");
+  await flush();
+
+  // Em E-mails -> triageView: todos os chips têm aria-pressed.
+  button(page, "Fazer triagem").fire("click");
+  await flush();
+  const triageChips = page.find(".pn-detail")[0].find(".pn-chip");
+  assert.equal(triageChips.length, 3);
+  assert.equal(triageChips[0].getAttribute("aria-pressed"), "true");
+  assert.equal(triageChips[1].getAttribute("aria-pressed"), "false");
+  assert.equal(triageChips[2].getAttribute("aria-pressed"), "false");
+
+  // Clicar em Abrir na triagem abre a mensagem no painel SEM chamar mail_open.
+  const openBtn = page
+    .find(".pn-triage-row")[0]
+    .find("button")
+    .find((b) => b.textContent === "Abrir");
+  openBtn.fire("click");
+  await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "mail_open").length,
+    0,
+    "Abrir na triagem não dispara mail_open externo",
+  );
+  assert.match(page.textContent, /Corpo completo carregado no painel\./);
+  assert.equal(
+    page
+      .find(".pn-mail")
+      .find((el) => el.classList.contains("on"))
+      .getAttribute("aria-current"),
+    "true",
+    "mailRow ativa define aria-current=true",
+  );
+
+  // Botão secundário Abrir na visão da mensagem continua abrindo externamente.
+  const externalOpen = page
+    .find(".pn-detail")[0]
+    .find("button")
+    .find((b) => b.textContent === "Abrir");
+  externalOpen.fire("click");
+  await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "mail_open").length,
+    1,
+    "ação secundária na mensagem dispara mail_open",
+  );
+  painel.setShown(false);
+});
