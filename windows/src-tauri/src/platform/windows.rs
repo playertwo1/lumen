@@ -596,6 +596,16 @@ pub fn set_activating(win: &WebviewWindow, activating: bool) {
     }
 }
 
+/// The native HWND of a Tauri window, as an opaque u64 matching `flow::os::foreground_window`.
+pub fn window_hwnd(win: &WebviewWindow) -> Option<u64> {
+    hwnd_of(win).map(|h| h.0 as usize as u64)
+}
+
+/// Restores foreground focus to a previously captured HWND.
+pub fn focus_hwnd(raw: u64) -> bool {
+    bring_forward(raw as isize)
+}
+
 /// An overlay, not an app: a tool window without WS_EX_APPWINDOW, so no taskbar
 /// (Windows' own, or a replacement like Bloom) and no Alt+Tab lists it.
 fn overlay_bits(ex: isize) -> isize {
