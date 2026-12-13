@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { calls, internals, sent } from "./tauri.mjs";
 
 const { Falas } = await import("../src/core/bom-dia.ts");
+const { CALAR_MS, chaveCaladaInstrucao } = await import("../src/core/falas.ts");
 const { State } = await import("../src/core/state.ts");
 const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 
@@ -35,6 +36,7 @@ Object.defineProperty(globalThis, "localStorage", {
 
 const original = internals.invoke;
 let respostas;
+let silencio;
 const host = { alert: () => true };
 
 beforeEach(() => {
@@ -42,7 +44,13 @@ beforeEach(() => {
   calls.length = 0;
   store.clear();
   respostas = [];
+  silencio = false;
+  Falas.current = null;
   internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") {
+      if (silencio instanceof Error) throw silencio;
+      return silencio;
+    }
     if (cmd === "falas_instrucao_rodar") {
       calls.push([cmd, args]);
       return respostas.shift() ?? { fim: "pulou", texto: null };
@@ -56,6 +64,7 @@ beforeEach(() => {
   State.paused = false;
   State.pendingApproval = null;
   State.settings.falaInstrucoes = [instrucao("a"), instrucao("b")];
+  State.settings.falaCaladas = {};
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [];
   IlhaInfo.events = [];
@@ -141,4 +150,94 @@ test("sem armazenamento, a tentativa que falhou vale nesta sessão: o mesmo disp
       value: armazenamento,
     });
   }
+});
+
+test("checagem avisada traz Abrir no chat e Menos disso, que cala só ela por 7 dias sem chamar o modelo", async () => {
+  respostas.push({ fim: "avisou", texto: "Boleto vence hoje." });
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(Falas.current.kind, "instrucao");
+  assert.equal(Falas.current.instrucaoId, "a");
+  assert.deepEqual(Falas.current.actions, [
+    "abrirChat",
+    "depois",
+    "menosDisso",
+  ]);
+
+  Falas.menosDisso();
+  const keyA = chaveCaladaInstrucao("a");
+  assert.equal(State.settings.falaCaladas[keyA], NOW.getTime() + CALAR_MS);
+  const salvas = sent("save_settings");
+  assert.equal(salvas.length, 1);
+  assert.equal(salvas[0].settings.falaCaladas[keyA], NOW.getTime() + CALAR_MS);
+
+  // No dia seguinte, "a" continua calada (nenhuma chamada ao modelo para ela); só "b" roda.
+  const amanha = new Date(2026, 11, 11, 9, 5);
+  State.settings.falaInstrucoes = [instrucao("a")];
+  calls.length = 0;
+  await Falas.checkInstrucoes(host, amanha);
+  assert.deepEqual(
+    sent("falas_instrucao_rodar"),
+    [],
+    "checagem calada não chama o modelo",
+  );
+
+  // Com "a" calada e "b" ativa, só "b" é chamada.
+  State.settings.falaInstrucoes = [instrucao("a"), instrucao("b")];
+  respostas.push({ fim: "pulou", texto: null });
+  await Falas.checkInstrucoes(host, amanha);
+  assert.deepEqual(
+    sent("falas_instrucao_rodar").map((x) => x.id),
+    ["b"],
+  );
+
+  // Depois de 7 dias, "a" volta a chamar o modelo.
+  const depoisDe7Dias = new Date(2026, 11, 17, 9, 5);
+  State.settings.falaInstrucoes = [instrucao("a")];
+  calls.length = 0;
+  respostas.push({ fim: "avisou", texto: "Voltou depois dos 7 dias." });
+  await Falas.checkInstrucoes(host, depoisDe7Dias);
+  assert.deepEqual(
+    sent("falas_instrucao_rodar").map((x) => x.id),
+    ["a"],
+  );
+  assert.match(Falas.current.lines.join(" "), /Voltou depois dos 7 dias/);
+});
+
+test("no silêncio configurado ou erro da ponte nenhuma instrução é chamada", async () => {
+  respostas.push({ fim: "avisou", texto: "Não deve sair no silêncio" });
+  silencio = true;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.deepEqual(sent("falas_instrucao_rodar"), []);
+  assert.equal(Falas.current, null);
+
+  silencio = null;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.deepEqual(sent("falas_instrucao_rodar"), []);
+
+  silencio = new Error("falha da ponte");
+  await Falas.checkInstrucoes(host, NOW);
+  assert.deepEqual(sent("falas_instrucao_rodar"), []);
+});
+
+test("uma fala pendente gerada antes do silêncio fica suprimida enquanto o silêncio vale", async () => {
+  State.mode = "expanded";
+  State.view = "chat";
+  respostas.push({ fim: "avisou", texto: "Aviso pendente" });
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(sent("falas_instrucao_rodar").length, 1);
+  assert.equal(Falas.current, null);
+
+  State.mode = "hidden";
+  State.view = "overview";
+  silencio = true;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(Falas.current, null, "suprimida durante o silêncio");
+
+  silencio = null;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(Falas.current, null, "sem resposta da ponte continua suprimida");
+
+  silencio = false;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.match(Falas.current.lines.join(" "), /Aviso pendente/);
 });

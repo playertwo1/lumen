@@ -30,16 +30,19 @@ export interface QuadroOpts {
   busy: boolean;
   /** O motivo de um "Mover" que não saiu. */
   error: string;
+  /** Cartão destacado ao abrir a aba a partir de "Abrir no quadro" em Meu dia. */
+  highlightCardId?: string | null;
   open(card: KanbanCard, area: PainelArea): void;
   move(card: KanbanCard, to: KanbanColumn): void;
   toggleDone(): void;
 }
 
-/** A aba em que o cartão abre no painel; `null` para tarefa e promessa (que só o Hub mostra por inteiro). */
+/** A aba em que o cartão abre no painel; tarefa e promessa abrem em Meu dia. */
 export function areaDoCartao(card: KanbanCard): PainelArea | null {
   if (isMailCard(card)) return card.mail ? "email" : null;
   if (isSessionCard(card)) return "agentes";
   if (card.kind === "conversa") return "whatsapp";
+  if (card.kind === "tarefa" || card.kind === "promessa") return "dia";
   return null;
 }
 
@@ -115,13 +118,32 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
         body,
       )
     : h("div", { class: "pn-q-open still" }, body);
+  const highlighted = !!o.highlightCardId && card.id === o.highlightCardId;
+  const done = OPEN_COLUMNS.includes(card.column)
+    ? h("button", {
+        type: "button",
+        class: "pn-q-done",
+        text: t("Mark done"),
+        disabled: o.busy,
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          o.move(card, "feito");
+        },
+        onkeydown: (e: Event) => e.stopPropagation(),
+      })
+    : null;
   return h(
     "div",
-    { class: "pn-q-card", "data-status": card.status },
+    {
+      class: highlighted ? "pn-q-card pn-q-card-highlight" : "pn-q-card",
+      "data-card-id": card.id,
+      "data-status": card.status,
+    },
     main,
     h(
       "div",
       { class: "pn-q-foot" },
+      done,
       moveMenu(card, o.busy, (to) => o.move(card, to)),
     ),
   );
@@ -176,6 +198,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     class: "pn-q-cols",
     style: `--cols: ${cols.length}`,
   });
+  let highlightedEl: HTMLElement | null = null;
   for (const column of cols) {
     const cards = groups[column];
     const list = scrollableRegion(
@@ -184,7 +207,13 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     );
     if (cards.length === 0)
       list.append(h("div", { class: "pn-empty", text: t("Nothing here") }));
-    for (const card of cards) list.append(cardView(card, o));
+    for (const card of cards) {
+      const el = cardView(card, o);
+      if (o.highlightCardId && card.id === o.highlightCardId) {
+        highlightedEl = el;
+      }
+      list.append(el);
+    }
     columns.append(
       h(
         "section",
@@ -202,6 +231,10 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
         list,
       ),
     );
+  }
+  if (highlightedEl) {
+    const target = highlightedEl;
+    queueMicrotask(() => target.scrollIntoView?.({ block: "nearest" }));
   }
   return h("div", { class: "pn-quadro" }, bar, columns);
 }

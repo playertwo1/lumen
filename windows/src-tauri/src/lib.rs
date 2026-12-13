@@ -339,6 +339,9 @@ fn focus_window(app: AppHandle, focused: bool) {
     let Some(win) = island::window(&app) else {
         return;
     };
+    if focused {
+        clipboard::remember_target_window();
+    }
     platform::set_activating(&win, focused);
     if focused {
         let _ = win.set_focus();
@@ -471,12 +474,10 @@ fn open_in_vscode(path: Option<String>) -> bool {
     false
 }
 
-/// "Open terminal": brings forward the terminal or editor window the session
-/// runs in, when it was found (see session_window.rs); otherwise opens the
-/// folder in VS Code, as before. A session in herdr also gets its pane selected,
-/// and never falls back to VS Code.
-#[tauri::command]
-async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+pub(crate) async fn focus_or_open_session(
+    session_id: Option<String>,
+    path: Option<String>,
+) -> bool {
     let in_herdr = session_id.as_deref().is_some_and(herdr::focus);
     let Some(owners) = session_id.as_deref().and_then(session_window::lookup) else {
         return in_herdr || open_in_vscode(path);
@@ -511,6 +512,15 @@ async fn open_session(session_id: Option<String>, path: Option<String>) -> bool 
         });
         true
     }
+}
+
+/// "Open terminal": brings forward the terminal or editor window the session
+/// runs in, when it was found (see session_window.rs); otherwise opens the
+/// folder in VS Code, as before. A session in herdr also gets its pane selected,
+/// and never falls back to VS Code.
+#[tauri::command]
+async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+    focus_or_open_session(session_id, path).await
 }
 
 /// The Claude Desktop pill's target: the Claude app (Windows, and Linux with
@@ -1284,6 +1294,11 @@ static HUB_SHOWN: AtomicBool = AtomicBool::new(false);
 
 fn set_hub_shown(win: &tauri::WebviewWindow, shown: bool) {
     if HUB_SHOWN.swap(shown, Ordering::Relaxed) != shown {
+        if !shown {
+            if let Some(f) = flow::get(win.app_handle()) {
+                flow::stop_mic_test(win.app_handle(), &f);
+            }
+        }
         let _ = win.emit_to(HUB_LABEL, "hub-visible", shown);
     }
 }
@@ -1403,10 +1418,14 @@ pub fn run() {
             capture_copy,
             capture_paste,
             clipboard::clipboard_list,
+            clipboard::clipboard_search,
+            clipboard::clipboard_get_item,
             clipboard::clipboard_copy,
+            clipboard::clipboard_paste,
             clipboard::clipboard_pin,
             clipboard::clipboard_delete,
             clipboard::clipboard_clear,
+            clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
             ocr::ocr_begin,
             ocr::ocr_copy,
@@ -1691,11 +1710,27 @@ pub fn run() {
             orbit::orbit_create,
             proativo::proativo_view,
             proativo::proativo_em_silencio,
+            proativo::broker::proativo_briefing_entregue,
+            proativo::broker::proativo_marcar_briefing,
+            proativo::broker::proativo_compromisso_entregue,
+            proativo::broker::proativo_marcar_compromisso,
             proativo::proativo_dismiss,
+            proativo::proativo_followup_draft,
+            proativo::proativo_propose_routine,
+            proativo::proativo_registrar,
+            proativo::proativo_pode_avisar,
+            proativo::proativo_regras,
+            proativo::proativo_apagar_regra,
+            proativo::proativo_religar,
+            proativo::proativo_release_held,
+            proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
+            proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
+            proativo::proativo_feedback,
+            proativo::proativo_delete_rule,
             vigia::vigia_view,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
@@ -1715,6 +1750,7 @@ pub fn run() {
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
+            delegar_quadro::kanban_open_session,
             painel::painel_expandir,
             painel::painel_tamanho,
             painel::painel_recolher,
@@ -1755,15 +1791,20 @@ pub fn run() {
             flow::flow_copy,
             flow::flow_paste_again,
             flow::flow_check_cancel_key,
+            flow::flow_mic_test_start,
+            flow::flow_mic_test_stop,
             flow::flow_models_download,
             flow::flow_models_remove,
             flow::flow_models_cancel,
             flow::flow_models_diagnostic,
+            flow::flow_dictation_diagnostic,
             flow::pill_state,
             flow::pill_hot,
             flow::pill_hover,
             flow::pill_drag_start,
             flow::pill_drag_end,
+            flow::pill_set_edge,
+            flow::pill_focus,
             flow::pill_action,
             notes::notes_state,
             notes::notes_get,
@@ -1805,6 +1846,10 @@ pub fn run() {
             tasks::tasks_snooze,
             tasks::tasks_delete,
             tasks::tasks_restore,
+            tasks::tasks_bulk_reschedule,
+            tasks::tasks_bulk_delete,
+            tasks::tasks_bulk_restore,
+            tasks::tasks_undo_complete,
             tasks::tasks_add_subtask,
             tasks::tasks_toggle_subtask,
             tasks::tasks_remove_subtask,

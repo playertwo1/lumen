@@ -29,7 +29,10 @@ import {
   recurrenceLabel,
   searchTodos,
   timeChipLabel,
+  todayIsoLocal,
+  type BulkRescheduleEntry,
   type TaskSyncState,
+  type TaskUndoAction,
   type TasksSnapshot,
   type TodoBucket,
   type TodoDateShortcut,
@@ -39,12 +42,63 @@ import {
   type TodoShortcutSettings,
 } from "../../core/tasks";
 import type { HubContext } from "../shell";
-import { button, icon, segmented } from "../ui";
+import { button, emptyState, icon, segmented } from "../ui";
 import { createCalendarPopover, createClockPopover } from "../schedule-picker";
 
 type FilterKind = "all" | TodoBucket;
 
 let activeCleanup: (() => void) | null = null;
+
+function isInteractiveRowTarget(
+  target: EventTarget | null,
+  stopAt: HTMLElement,
+): boolean {
+  let cur = target as HTMLElement | null;
+  while (cur && cur !== stopAt) {
+    const tag = (cur.tagName ?? "").toUpperCase();
+    if (
+      tag === "BUTTON" ||
+      tag === "INPUT" ||
+      tag === "LABEL" ||
+      tag === "SELECT" ||
+      tag === "TEXTAREA" ||
+      tag === "A" ||
+      cur.classList?.contains("tasks-subtasks") ||
+      cur.classList?.contains("tasks-conflict-card")
+    ) {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function isEditableFocusTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el) return false;
+  const tag = (el.tagName ?? "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") {
+    return true;
+  }
+  if (el.isContentEditable || el.getAttribute?.("contenteditable") === "true") {
+    return true;
+  }
+  return false;
+}
+
+function undoMessage(action: TaskUndoAction): string {
+  switch (action.kind) {
+    case "complete":
+      return `Tarefa concluída: "${action.title}"`;
+    case "delete":
+      return `Tarefa removida: "${action.title}"`;
+    case "snooze":
+      return `Tarefa adiada: "${action.title}"`;
+    case "bulk_reschedule":
+    case "bulk_delete":
+      return action.label;
+  }
+}
 
 function formatSyncTimestamp(iso: string | null | undefined): string {
   if (!iso) return "";
@@ -583,12 +637,13 @@ export async function tasksPage(
   activeCleanup?.();
   activeCleanup = null;
 
+  const navTarget = _ctx?.consumeNavigationTarget?.() ?? null;
   let snap: TasksSnapshot = (await TasksBridge.state()) ?? emptySnapshot();
   let filter: FilterKind = "all";
   let query = "";
   let draftProposal: TodoProposal | null = null;
   let editingId: string | null = null;
-  let focusTaskId: string | null = null;
+  let focusTaskId: string | null = navTarget?.taskId ?? null;
   let draftTargetKey: string | null = null;
   let activeDraft: ScheduleFieldValues | null = null;
   let activeFieldsHandle: ScheduleFieldsHandle | null = null;
@@ -597,7 +652,7 @@ export async function tasksPage(
     | { kind: "capture" }
     | { kind: "edit"; taskId: string }
     | null = null;
-  let undoItem: TodoItem | null = null;
+  let undoAction: TaskUndoAction | null = null;
   let statusError = "";
   let busy = false;
   let syncing = false;
@@ -1031,27 +1086,38 @@ export async function tasksPage(
 
   function renderUndo() {
     clear(undoSlot);
-    if (!undoItem) return;
-    const removed = undoItem;
+    if (!undoAction) return;
+    const current = undoAction;
     undoSlot.append(
       h(
         "div",
         { class: "tasks-undo-bar" },
-        h("span", { text: `Tarefa removida: "${removed.text}"` }),
-        button(
-          "Desfazer",
-          () => void restoreRemoved(removed.id),
-          "primary",
-          true,
+        h(
+          "div",
+          { class: "tasks-undo-copy" },
+          h("span", {
+            class: "tasks-undo-dot",
+            "aria-hidden": "true",
+          }),
+          h("span", {
+            class: "tasks-undo-text",
+            text: undoMessage(current),
+          }),
         ),
-        button(
-          "Fechar",
-          () => {
-            undoItem = null;
-            renderUndo();
-          },
-          "",
-          true,
+        h(
+          "div",
+          { class: "tasks-undo-actions" },
+          h("kbd", { class: "tasks-undo-kbd", text: "Ctrl+Z" }),
+          button("Desfazer", () => void executeUndo(), "primary", true),
+          button(
+            "Fechar",
+            () => {
+              undoAction = null;
+              renderUndo();
+            },
+            "",
+            true,
+          ),
         ),
       ),
     );
@@ -1620,7 +1686,9 @@ export async function tasksPage(
 
     const children = draftProposal
       ? buildProposalInspector(draftProposal, `proposal:${draftProposal.id}`)
-      : buildEditInspector(editingItem!, `edit:${editingItem!.id}`);
+      : editingItem
+        ? buildEditInspector(editingItem, `edit:${editingItem.id}`)
+        : [];
     inspectorSlot.append(...children);
 
     if (focusField) {
@@ -1631,14 +1699,21 @@ export async function tasksPage(
     }
   }
 
+  function openTaskInspector(taskId: string) {
+    draftProposal = null;
+    editingId = taskId;
+    lastInvokerKey = { kind: "edit", taskId };
+    renderInspector(true);
+    renderList();
+  }
+
   function renderTaskCard(item: TodoItem): HTMLElement {
     const isEditing = !draftProposal && editingId === item.id;
     const check = h("input", {
       type: "checkbox",
       class: "tasks-checkbox",
       "aria-label": `Concluir ${item.text}`,
-      onchange: () =>
-        void runMutation(() => TasksBridge.toggleDone(item.id, !item.done)),
+      onchange: () => void handleToggleDone(item),
     }) as HTMLInputElement;
     check.checked = item.done;
 
@@ -1692,10 +1767,7 @@ export async function tasksPage(
           closeInspector(true);
           return;
         }
-        editingId = item.id;
-        lastInvokerKey = { kind: "edit", taskId: item.id };
-        renderInspector(true);
-        renderList();
+        openTaskInspector(item.id);
       },
       "",
       true,
@@ -1706,12 +1778,7 @@ export async function tasksPage(
       "div",
       { class: "tasks-item-actions" },
       !item.done && item.due_date
-        ? button(
-            "+10m",
-            () => void runMutation(() => TasksBridge.snooze(item.id, 10)),
-            "",
-            true,
-          )
+        ? button("+10m", () => void handleSnooze(item), "", true)
         : null,
       editBtn,
       button("Excluir", () => void handleDelete(item.id), "danger", true),
@@ -1822,6 +1889,10 @@ export async function tasksPage(
           .filter(Boolean)
           .join(" "),
         "data-task-id": item.id,
+        onclick: (e: Event) => {
+          if (isInteractiveRowTarget(e.target, row)) return;
+          openTaskInspector(item.id);
+        },
       },
       h(
         "div",
@@ -1862,22 +1933,150 @@ export async function tasksPage(
       visibleSections.length === 0 ||
       visibleSections.every((s) => s.items.length === 0)
     ) {
-      listSlot.append(
-        h(
-          "div",
-          { class: "hub-card hub-empty" },
-          h("div", {
-            text: query.trim()
-              ? "Nenhuma tarefa encontrada para essa busca."
-              : "Nenhuma tarefa por aqui ainda. Digite acima ou pressione Ctrl+Alt+K.",
-          }),
-        ),
-      );
+      const trimmed = query.trim();
+      if (trimmed) {
+        const actions: HTMLElement[] = [
+          button(
+            "Limpar busca",
+            () => {
+              searchInput.value = "";
+              query = "";
+              renderList();
+            },
+            "primary",
+            true,
+          ),
+        ];
+        if (filter !== "all") {
+          actions.push(
+            button(
+              "Ver todas as tarefas",
+              () => {
+                filter = "all";
+                renderFilters();
+                renderList();
+              },
+              "",
+              true,
+            ),
+          );
+        }
+        listSlot.append(
+          emptyState(
+            "Nenhuma tarefa encontrada",
+            `Nenhuma tarefa corresponde à busca “${trimmed}”.`,
+            actions,
+          ),
+        );
+      } else if (filter !== "all") {
+        const bucketCopy: Record<
+          TodoBucket,
+          { title: string; detail: string }
+        > = {
+          overdue: {
+            title: "Nenhuma tarefa atrasada",
+            detail: "Você está em dia. Nenhuma tarefa passou do prazo.",
+          },
+          today: {
+            title: "Nenhuma tarefa para hoje",
+            detail: "Seu dia está livre ou tudo de hoje já foi concluído.",
+          },
+          upcoming: {
+            title: "Nenhuma tarefa próxima",
+            detail: "Não há tarefas agendadas para os próximos dias.",
+          },
+          unscheduled: {
+            title: "Nenhuma tarefa sem data",
+            detail: "Todas as suas tarefas já têm prazo definido.",
+          },
+          done: {
+            title: "Nenhuma tarefa concluída",
+            detail:
+              "As tarefas que você marcar como concluídas aparecerão aqui.",
+          },
+        };
+        const copy = bucketCopy[filter];
+        listSlot.append(
+          emptyState(copy.title, copy.detail, [
+            button(
+              "Ver todas as tarefas",
+              () => {
+                filter = "all";
+                renderFilters();
+                renderList();
+              },
+              "primary",
+              true,
+            ),
+            button(
+              "Nova tarefa",
+              () => {
+                captureInput.focus?.();
+              },
+              "",
+              true,
+            ),
+          ]),
+        );
+      } else {
+        listSlot.append(
+          emptyState(
+            "Nenhuma tarefa por aqui ainda",
+            "Digite acima ou pressione Ctrl+Alt+K para capturar uma tarefa rapidamente.",
+            [
+              button(
+                "Criar primeira tarefa",
+                () => {
+                  captureInput.focus?.();
+                },
+                "primary",
+                true,
+              ),
+            ],
+          ),
+        );
+      }
       return;
     }
 
     for (const sec of visibleSections) {
       if (sec.items.length === 0) continue;
+      let secActions: HTMLElement | null = null;
+      if (sec.key === "overdue") {
+        secActions = h(
+          "div",
+          { class: "tasks-section-actions" },
+          h("button", {
+            type: "button",
+            class: "tasks-sec-action",
+            text: "Reagendar para hoje",
+            onclick: () =>
+              void handleBulkReschedule(sec.items, todayIsoLocal(), "hoje"),
+          }),
+          h("button", {
+            type: "button",
+            class: "tasks-sec-action",
+            text: "Reagendar para amanhã",
+            onclick: () =>
+              void handleBulkReschedule(
+                sec.items,
+                dateForShortcut("tomorrow"),
+                "amanhã",
+              ),
+          }),
+        );
+      } else if (sec.key === "done") {
+        secActions = h(
+          "div",
+          { class: "tasks-section-actions" },
+          h("button", {
+            type: "button",
+            class: "tasks-sec-action",
+            text: "Limpar concluídas",
+            onclick: () => void handleBulkClearDone(sec.items),
+          }),
+        );
+      }
       listSlot.append(
         h(
           "section",
@@ -1889,6 +2088,7 @@ export async function tasksPage(
               class: `hub-label tasks-sec-title ${sec.key}`,
               text: `${sec.title} (${sec.items.length})`,
             }),
+            secActions,
           ),
           h(
             "div",
@@ -1965,7 +2165,84 @@ export async function tasksPage(
     } catch (err) {
       statusError = String(err).replace(/^Error:\s*/, "");
       updateCaptureButtons();
+      renderList();
+      renderInspector();
     }
+  }
+
+  async function handleToggleDone(item: TodoItem) {
+    const nextDone = !item.done;
+    await runMutation(async () => {
+      const outcome = await TasksBridge.toggleDone(item.id, nextDone);
+      if (nextDone) {
+        undoAction = {
+          kind: "complete",
+          taskId: item.id,
+          title: item.text,
+          spawnedOccurrenceId: outcome?.next_occurrence?.id ?? null,
+        };
+      }
+    });
+  }
+
+  async function handleSnooze(item: TodoItem) {
+    await runMutation(async () => {
+      await TasksBridge.snooze(item.id, 10);
+      undoAction = {
+        kind: "snooze",
+        taskId: item.id,
+        title: item.text,
+      };
+    });
+  }
+
+  async function handleBulkReschedule(
+    items: TodoItem[],
+    targetDate: string,
+    targetLabel: string,
+  ) {
+    if (items.length === 0) return;
+    const previous: BulkRescheduleEntry[] = items.map((item) => ({
+      id: item.id,
+      due_date: item.due_date,
+      due_time: item.due_time,
+      clear_snooze: false,
+    }));
+    const entries: BulkRescheduleEntry[] = items.map((item) => ({
+      id: item.id,
+      due_date: targetDate,
+      clear_snooze: true,
+    }));
+    await runMutation(async () => {
+      await TasksBridge.bulkReschedule(entries);
+      const count = items.length;
+      undoAction = {
+        kind: "bulk_reschedule",
+        label:
+          count === 1
+            ? `1 tarefa reagendada para ${targetLabel}`
+            : `${count} tarefas reagendadas para ${targetLabel}`,
+        previous,
+      };
+    });
+  }
+
+  async function handleBulkClearDone(items: TodoItem[]) {
+    if (items.length === 0) return;
+    const ids = items.map((item) => item.id);
+    await runMutation(async () => {
+      await TasksBridge.bulkDelete(ids);
+      if (editingId && ids.includes(editingId)) editingId = null;
+      const count = ids.length;
+      undoAction = {
+        kind: "bulk_delete",
+        label:
+          count === 1
+            ? "1 tarefa concluída removida"
+            : `${count} tarefas concluídas removidas`,
+        taskIds: ids,
+      };
+    });
   }
 
   async function handleSyncNow() {
@@ -1983,20 +2260,47 @@ export async function tasksPage(
   }
 
   async function handleDelete(id: string) {
-    statusError = "";
-    try {
-      undoItem = await TasksBridge.delete(id);
+    await runMutation(async () => {
+      const removed = await TasksBridge.delete(id);
       if (editingId === id) editingId = null;
-      await reload();
-    } catch (err) {
-      statusError = String(err).replace(/^Error:\s*/, "");
-      updateCaptureButtons();
-    }
+      undoAction = {
+        kind: "delete",
+        taskId: removed.id,
+        title: removed.text,
+      };
+    });
   }
 
-  async function restoreRemoved(id: string) {
-    undoItem = null;
-    await runMutation(() => TasksBridge.restore(id));
+  async function executeUndo() {
+    const action = undoAction;
+    if (!action) return;
+    undoAction = null;
+    renderUndo();
+    await runMutation(async () => {
+      switch (action.kind) {
+        case "complete":
+          await TasksBridge.undoComplete(
+            action.taskId,
+            action.spawnedOccurrenceId ?? null,
+          );
+          break;
+        case "delete":
+          await TasksBridge.restore(action.taskId);
+          break;
+        case "snooze":
+          await TasksBridge.update({
+            id: action.taskId,
+            clear_snooze: true,
+          });
+          break;
+        case "bulk_reschedule":
+          await TasksBridge.bulkReschedule(action.previous);
+          break;
+        case "bulk_delete":
+          await TasksBridge.bulkRestore(action.taskIds);
+          break;
+      }
+    });
   }
 
   async function handleProposeText() {
@@ -2142,6 +2446,43 @@ export async function tasksPage(
   renderFilters();
   renderList();
 
+  if (navTarget?.captureText !== undefined) {
+    captureInput.value = navTarget.captureText;
+    updateCaptureButtons();
+    captureInput.focus();
+  }
+
+  const onDocumentKeydown = (e: KeyboardEvent) => {
+    if (!undoAction) return;
+    if (
+      !(e.ctrlKey || e.metaKey) ||
+      e.shiftKey ||
+      e.altKey ||
+      e.key.toLowerCase() !== "z"
+    ) {
+      return;
+    }
+    if (
+      isEditableFocusTarget(e.target) ||
+      isEditableFocusTarget(
+        typeof document !== "undefined" ? document.activeElement : null,
+      )
+    ) {
+      return;
+    }
+    e.preventDefault();
+    void executeUndo();
+  };
+  const keyTarget =
+    typeof window !== "undefined" &&
+    typeof window.addEventListener === "function"
+      ? window
+      : typeof document !== "undefined" &&
+          typeof document.addEventListener === "function"
+        ? document
+        : null;
+  keyTarget?.addEventListener("keydown", onDocumentKeydown as EventListener);
+
   const offChanged = await onEvent("tasks-changed", () => void reload());
   const offVoice = await onEvent<boolean>("tasks-voice-state", (on) => {
     recording = Boolean(on);
@@ -2162,6 +2503,10 @@ export async function tasksPage(
   );
   void refreshGoogleState();
   activeCleanup = () => {
+    keyTarget?.removeEventListener?.(
+      "keydown",
+      onDocumentKeydown as EventListener,
+    );
     offChanged();
     offVoice();
     offFocus();
