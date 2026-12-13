@@ -6,7 +6,7 @@ import { calls, internals, resetCalls } from "./tauri.mjs";
 installFakeDom();
 window.__TAURI_INTERNALS__ = internals;
 
-const { detalhe, idade, umaLinha } = await import(
+const { detalhe, idade, resumoArquivos, umaLinha } = await import(
   "../src/core/area-transferencia.ts"
 );
 const { VIEW_LAYOUTS } = await import("../src/core/layout.ts");
@@ -150,6 +150,197 @@ test("a linha de baixo diz o que o item é", () => {
     height: 600,
   };
   assert.equal(detalhe(imagem, NOW), "há 2 min · imagem 800×600");
+  assert.equal(
+    detalhe({ ...imagem, sourceApp: "Figma", width: 1280, height: 720 }, NOW),
+    "há 2 min · Figma · imagem 1280×720",
+  );
+  assert.equal(
+    detalhe({ ...texto, preview: "a", chars: 52, sourceApp: "VS Code" }, NOW),
+    "há 2 min · VS Code · 52 caracteres",
+  );
+  const arquivos = {
+    ...texto,
+    kind: "files",
+    preview: "",
+    chars: 0,
+    sourceApp: "Explorer",
+    files: [
+      "C:\\Users\\Public\\relatorio-q4.pdf",
+      "C:\\Users\\Public\\resumo.xlsx",
+      "C:\\Users\\Public\\notas.txt",
+    ],
+  };
+  assert.equal(detalhe(arquivos, NOW), "há 2 min · Explorer · 3 arquivos");
+  assert.equal(
+    resumoArquivos(arquivos.files),
+    "relatorio-q4.pdf (+2 arquivos)",
+  );
+  assert.equal(resumoArquivos(["C:\\solo.txt"]), "solo.txt");
+});
+
+test("Ajustes abre painel inline, altera limite e apps ignorados, e prévia oferece Ignorar app", async () => {
+  const prefs = {
+    enabled: true,
+    maxItems: 50,
+    excludedApps: ["keepassxc"],
+  };
+  let pinnedImg = false;
+
+  await withInvoke(
+    (cmd, args) => {
+      if (cmd === "clipboard_get_prefs") return { ...prefs };
+      if (cmd === "clipboard_set_prefs") {
+        if (typeof args.maxItems === "number") prefs.maxItems = args.maxItems;
+        if (Array.isArray(args.excludedApps))
+          prefs.excludedApps = args.excludedApps;
+        return { ...prefs };
+      }
+      if (cmd === "clipboard_pin") {
+        pinnedImg = args.pinned;
+        return true;
+      }
+      if (cmd === "clipboard_search") {
+        return {
+          enabled: true,
+          totalMatches: 2,
+          totalItems: 2,
+          pinnedCount: pinnedImg ? 1 : 0,
+          maxItems: prefs.maxItems,
+          items: [
+            {
+              id: 1,
+              kind: "image",
+              preview: "",
+              snippet: "",
+              chars: 0,
+              lines: 0,
+              thumb: "data:image/png;base64,AA==",
+              width: 1280,
+              height: 720,
+              pinned: pinnedImg,
+              atMs: NOW - 60_000,
+              sourceApp: "Figma",
+              sourceAppId: "figma",
+              files: [],
+              persisted: false,
+            },
+            {
+              id: 2,
+              kind: "files",
+              preview: "",
+              snippet: "",
+              chars: 0,
+              lines: 0,
+              thumb: "",
+              width: 0,
+              height: 0,
+              pinned: false,
+              atMs: NOW - 120_000,
+              sourceApp: "Explorer",
+              sourceAppId: "explorer",
+              files: [
+                "C:\\Docs\\relatorio-q4.pdf",
+                "C:\\Docs\\anexo.pdf",
+                "C:\\Docs\\planilha.xlsx",
+              ],
+              persisted: true,
+            },
+          ],
+        };
+      }
+      if (cmd === "clipboard_get_item") {
+        return {
+          id: 1,
+          kind: "image",
+          text: "",
+          chars: 0,
+          lines: 0,
+          thumb: "data:image/png;base64,AA==",
+          width: 1280,
+          height: 720,
+          pinned: pinnedImg,
+          atMs: NOW - 60_000,
+          sourceApp: "Figma",
+          sourceAppId: "figma",
+          files: [],
+          persisted: false,
+        };
+      }
+      return null;
+    },
+    async () => {
+      const { actions } = makeActions();
+      const view = buildClipboardView(actions);
+      view.sync();
+      await flush();
+
+      // Linha de arquivos exibe resumo + sourceApp no detalhe
+      const lines = view.el.find(".cb-line").map((n) => n.textContent);
+      assert.ok(lines.includes("relatorio-q4.pdf (+2 arquivos)"));
+      const metas = view.el.find(".cb-meta").map((n) => n.textContent);
+      assert.ok(metas.some((m) => m.includes("Figma · imagem 1280×720")));
+      assert.ok(metas.some((m) => m.includes("Explorer · 3 arquivos")));
+
+      // Abrir Ajustes carrega prefs e exibe chip inicial
+      const settingsBtn = view.el.find(".cb-settings-btn")[0];
+      settingsBtn.fire("click");
+      await flush();
+      assert.equal(settingsBtn.getAttribute("aria-expanded"), "true");
+      assert.ok(calls.some(([c]) => c === "clipboard_get_prefs"));
+      assert.equal(view.el.find(".cb-chip").length, 1);
+
+      // Alterar limite para 200
+      const btn200 = view.el
+        .find(".cb-limit-btn")
+        .find((b) => b.textContent === "200");
+      btn200.fire("click");
+      await flush();
+      assert.ok(
+        calls.some(
+          ([c, a]) => c === "clipboard_set_prefs" && a.maxItems === 200,
+        ),
+      );
+
+      // Adicionar app ignorado pelo input
+      const input = view.el.find(".cb-exclude-input")[0];
+      input.value = "1Password.exe";
+      view.el.find(".cb-exclude-add")[0].fire("click");
+      await flush();
+      assert.ok(
+        calls.some(
+          ([c, a]) =>
+            c === "clipboard_set_prefs" &&
+            Array.isArray(a.excludedApps) &&
+            a.excludedApps.includes("1password"),
+        ),
+      );
+
+      // Abrir prévia e clicar em "Ignorar app" exclui o sourceAppId ("figma")
+      view.el.fire("keydown", keyEvent({ key: " ", code: "Space" }));
+      await flush();
+      const ignoreBtn = view.el.find(".cb-ignore-app")[0];
+      assert.equal(ignoreBtn.style.display, "");
+      ignoreBtn.fire("click");
+      await flush();
+      assert.ok(
+        calls.some(
+          ([c, a]) =>
+            c === "clipboard_set_prefs" &&
+            Array.isArray(a.excludedApps) &&
+            a.excludedApps.includes("figma"),
+        ),
+      );
+
+      // Fixar imagem com persisted=false mostra nota de sessão
+      view.el.fire("keydown", keyEvent({ key: "p", ctrlKey: true }));
+      await flush();
+      await flush();
+      assert.equal(
+        view.el.find(".cb-note")[0].textContent,
+        "Imagem fixada só nesta sessão",
+      );
+    },
+  );
 });
 
 test("as duas telas novas têm geometria e os dois atalhos vêm ligados", () => {
