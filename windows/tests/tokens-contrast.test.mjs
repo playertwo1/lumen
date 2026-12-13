@@ -235,3 +235,37 @@ test("ticker uses accessible palette tokens instead of low-contrast hardcoded he
   assert.doesNotMatch(tickerTs, /#6b7079/i);
   assert.doesNotMatch(tickerTs, /#454850/i);
 });
+
+test("painel .pn-row.on uses soft amber and GitHub CI chips meet WCAG 2.2 AA (>= 4.5:1)", () => {
+  const rowOnBlock = painelCss.match(/\.pn-row\.on\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(
+    rowOnBlock,
+    /background:\s*var\(--hub-accent-soft\)/,
+    ".pn-row.on must use var(--hub-accent-soft)",
+  );
+  assert.doesNotMatch(
+    rowOnBlock,
+    /rgba\(\s*34\s*,\s*197\s*,\s*94/,
+    ".pn-row.on must not use legacy green selection tint",
+  );
+
+  const ciChipPairs = [
+    [".pn-gh-chip.ci.ci-failure", "#fda4af", "#4c0f15"],
+    [".pn-gh-chip.ci.ci-success", "#4ade80", "#0d2f1e"],
+    [".pn-gh-chip.ci.ci-pending", "#fcd34d", "#3b2608"],
+    [".pn-gh-chip.ci.ci-unknown", "#d1d5db", "#262930"],
+  ];
+
+  for (const [selector, fgHex, bgHex] of ciChipPairs) {
+    const escaped = selector.replace(/\./g, "\\.");
+    const block =
+      painelCss.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`))?.[0] ?? "";
+    assert.match(block, new RegExp(`color:\\s*${fgHex}`, "i"), selector);
+    assert.match(block, new RegExp(`background:\\s*${bgHex}`, "i"), selector);
+    const ratio = contrastRatio(hexToRgb(fgHex), hexToRgb(bgHex));
+    assert.ok(
+      ratio >= 4.5,
+      `${selector} (${fgHex} on ${bgHex}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+});
