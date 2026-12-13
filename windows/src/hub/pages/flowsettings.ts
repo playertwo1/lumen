@@ -140,15 +140,6 @@ function copyDiagnosticButton(
   return copy;
 }
 
-const otherModelDownloading = (
-  models: ModelsStatus,
-  which: SpeechModelWeights,
-): boolean => {
-  const other: SpeechModelWeights =
-    which === "parakeet" ? "whisper" : "parakeet";
-  return modelState(models, other).state === "downloading";
-};
-
 /** Download / progress / installed, for a voice model. Redraws itself. */
 export function modelsControl(
   ctx: HubContext,
@@ -165,25 +156,10 @@ export function modelsControl(
     clear(el);
     const drawn = ++generation;
     const m = modelState(models, which);
-    const busyElsewhere = otherModelDownloading(models, which);
     if (m.state === "missing") {
-      const dlBtn = button(
-        t("Download"),
-        () => void FlowBridge.download(which),
-        "primary",
+      el.append(
+        button(t("Download"), () => void FlowBridge.download(which), "primary"),
       );
-      if (busyElsewhere) {
-        dlBtn.disabled = true;
-        el.append(
-          dlBtn,
-          h("span", {
-            class: "hub-note",
-            text: "Aguarde o outro download terminar.",
-          }),
-        );
-      } else {
-        el.append(dlBtn);
-      }
     } else if (m.state === "downloading") {
       const bar = h(
         "div",
@@ -210,20 +186,11 @@ export function modelsControl(
         t("Retry"),
         () => void FlowBridge.download(which),
       );
-      if (busyElsewhere) retryBtn.disabled = true;
       const actions = h(
         "div",
         { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
         retryBtn,
       );
-      if (busyElsewhere) {
-        actions.append(
-          h("span", {
-            class: "hub-note",
-            text: "Aguarde o outro download terminar.",
-          }),
-        );
-      }
       el.append(
         alertBanner({
           class: "hub-note ac-error",

@@ -131,8 +131,8 @@ test("failed model error renders full unwrapped text in role=alert without 220px
     "Não foi possível baixar o modelo de ditado porque a conexão foi encerrada antes do fim da transferência (verifique firewall ou proxy local).";
   const { el } = await mount(t, {
     models: {
-      parakeet: { state: "failed", error: longError },
-      downloadMb: 600,
+      whisper: { state: "failed", error: longError },
+      whisperMb: 1066,
     },
     diagnostic: DIAGNOSTIC,
   });
@@ -148,36 +148,4 @@ test("failed model error renders full unwrapped text in role=alert without 220px
   assert.doesNotMatch(style, /white-space:\s*nowrap/);
   assert.ok(button(el, "Retry"));
   assert.ok(button(el, "Copiar diagnóstico"));
-});
-
-test("idle model disables Download with pt-BR note while another model is downloading", async (t) => {
-  const { el } = await mount(t, {
-    models: {
-      parakeet: { state: "missing" },
-      whisper: { state: "downloading", fraction: 0.35 },
-      downloadMb: 600,
-    },
-  });
-  await settle();
-  const dlBtn = button(el, "Download");
-  assert.ok(dlBtn, "Download button still visible");
-  assert.equal(
-    dlBtn.disabled,
-    true,
-    "Download disabled while other model downloads",
-  );
-  assert.match(el.textContent, /Aguarde o outro download terminar\./);
-
-  emit("speech-models", {
-    parakeet: { state: "missing" },
-    whisper: { state: "ready" },
-    downloadMb: 600,
-  });
-  await settle();
-  const enabledBtn = button(el, "Download");
-  assert.equal(
-    Boolean(enabledBtn.disabled),
-    false,
-    "Download re-enables once other finishes",
-  );
 });
