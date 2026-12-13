@@ -10807,6 +10807,12 @@
     "See activity": {
       "zh-Hans": "查看活动", "hi": "गतिविधि देखें", "es": "Ver actividad", "ar": "عرض النشاط", "fr": "Voir l’activité", "bn": "কার্যকলাপ দেখুন", "pt-BR": "Ver atividade", "ru": "Показать активность", "id": "Lihat aktivitas", "de": "Aktivität ansehen", "tr": "Etkinliği gör", "ko": "활동 보기", "ja": "アクティビティを見る"
     },
+    "Open navigation": {
+      "zh-Hans": "打开导航", "hi": "नेविगेशन खोलें", "es": "Abrir navegación", "ar": "فتح التنقل", "fr": "Ouvrir la navigation", "bn": "নেভিগেশন খুলুন", "pt-BR": "Abrir navegação", "ru": "Открыть навигацию", "id": "Buka navigasi", "de": "Navigation öffnen", "tr": "Gezinmeyi aç", "ko": "탐색 열기", "ja": "ナビゲーションを開く"
+    },
+    "Close navigation": {
+      "zh-Hans": "关闭导航", "hi": "नेविगेशन बंद करें", "es": "Cerrar navegación", "ar": "إغلاق التنقل", "fr": "Fermer la navigation", "bn": "নেভিগেশন বন্ধ করুন", "pt-BR": "Fechar navegação", "ru": "Закрыть навигацию", "id": "Tutup navigasi", "de": "Navigation schließen", "tr": "Gezinmeyi kapat", "ko": "탐색 닫기", "ja": "ナビゲーションを閉じる"
+    },
     "Skip to main content": {
       "zh-Hans": "跳至主要内容", "hi": "मुख्य सामग्री पर जाएं", "es": "Ir al contenido principal", "ar": "تخطي إلى المحتوى الرئيسي", "fr": "Aller au contenu principal", "bn": "মূল বিষয়বস্তুতে যান", "pt-BR": "Pular para o conteúdo principal", "ru": "Перейти к основному содержимому", "id": "Lewati ke konten utama", "de": "Zum Hauptinhalt springen", "tr": "Ana içeriğe atla", "ko": "본문으로 건너뛰기", "ja": "メインコンテンツへスキップ"
     },
