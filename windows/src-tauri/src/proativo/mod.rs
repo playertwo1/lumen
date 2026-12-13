@@ -838,7 +838,7 @@ fn routine_proposal_for_aviso(
 /// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
 #[tauri::command]
 pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let chat_id = {
         let rt = runtime();
         let aviso = rt
@@ -863,7 +863,7 @@ pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View
 /// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).
 #[tauri::command]
 pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let aviso = {
         let rt = runtime();
         let aviso = rt
@@ -888,7 +888,7 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
 /// O limite de "esperando resposta do outro", em dias (1 a 30; padrão 3).
 #[tauri::command]
 pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     change(|state| {
         let clamped = estado::clamp_followup_days(days);
         state.followup_days = if clamped == estado::DEFAULT_FOLLOWUP_DAYS {
