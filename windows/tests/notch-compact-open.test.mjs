@@ -267,11 +267,14 @@ test("header do Notch aberto tem 10 abas somente icônicas incluindo tarefas, Ag
   assert.deepEqual(actionsDone, ["taskCapture", "agenda"]);
   State.view = "taskCapture";
 
-  const notesTab = tabs[6];
+  const clipboardTab = tabs[6];
+  assert.equal(clipboardTab.getAttribute("title"), "Área de transferência");
+
+  const notesTab = tabs[7];
   assert.equal(notesTab.getAttribute("title"), "Abrir Anotador");
   notesTab.fire("click");
 
-  const mailTab = tabs[7];
+  const mailTab = tabs[8];
   assert.equal(mailTab.getAttribute("title"), "Abrir E-mail (Visão geral)");
   mailTab.fire("click");
   assert.deepEqual(hubPages, ["notes", "mailOverview"]);
@@ -288,8 +291,6 @@ test("header do Notch aberto tem 10 abas somente icônicas incluindo tarefas, Ag
   assert.equal(tasksTab.classList.contains("on"), false);
   assert.equal(tabs[0].classList.contains("on"), true);
 
-  const clipboardTab = tabs[8];
-  assert.equal(clipboardTab.getAttribute("title"), "Área de transferência");
   clipboardTab.fire("click");
   assert.equal(State.view, "clipboard");
   assert.equal(tabs[9].getAttribute("title"), "Copiar texto da tela");
