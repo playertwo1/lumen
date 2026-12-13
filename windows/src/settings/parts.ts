@@ -196,7 +196,7 @@ export function errorText(err: unknown): string {
 export interface ReviewDiffOptions {
   container: HTMLElement;
   preview: () => Promise<DiffPlan | null>;
-  apply: (fingerprint: string) => Promise<string | null | void>;
+  apply: (fingerprint: string) => Promise<string | null> | Promise<void>;
   onCancel: () => void;
   onApplied: () => void | Promise<void>;
   backupText: (backup: string) => string;

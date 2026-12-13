@@ -139,7 +139,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     let groupDay = "";
     for (const e of shown.slice(0, 300)) {
       const d = dayKey(e.date);
-      if (d !== groupDay) {
+      if (!group || d !== groupDay) {
         groupDay = d;
         list.append(h("div", { class: "hub-day", text: dayTitle(e.date) }));
         group = h("div", { class: "hub-entries" });
@@ -164,7 +164,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
           });
         }),
       );
-      group!.append(
+      group.append(
         h(
           "div",
           { class: "hub-entry" },
@@ -215,7 +215,7 @@ function numbers(stats: FlowStats | null): HTMLElement {
     );
   const ok = h("div", { class: "hub-ok" });
   ok.append(icon("check"), h("span", { text: t("Unlimited and free") }));
-  ok.querySelector("svg")!.setAttribute(
+  ok.querySelector("svg")?.setAttribute(
     "style",
     "width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.2",
   );

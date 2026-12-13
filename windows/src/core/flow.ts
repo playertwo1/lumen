@@ -419,6 +419,8 @@ export const FlowBridge = {
   cancelDownload: () => call<void>("flow_models_cancel"),
   /** Copyable text about the last failed download (no secrets, no paths); null when there is none. */
   modelsDiagnostic: () => call<string | null>("flow_models_diagnostic"),
+  /** Privacy-safe numeric dictation telemetry summary for clipboard sharing. */
+  dictationDiagnostic: () => call<string | null>("flow_dictation_diagnostic"),
 
   notes: () => call<NotesState>("notes_state"),
   note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
