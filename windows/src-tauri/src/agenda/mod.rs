@@ -62,7 +62,7 @@ fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
 
 /// J9: os compromissos entre dois instantes, de todas as fontes conectadas. Só leitura.
 pub(crate) async fn upcoming_events(app: &AppHandle, from_ms: i64, to_ms: i64) -> Vec<AgendaEvent> {
-    let reports = fontes::read_all(&sources(app), from_ms, to_ms).await;
+    let reports = fontes::read_all(sources(app), from_ms, to_ms).await;
     fontes::merge(reports, from_ms, to_ms).events
 }
 
@@ -85,7 +85,7 @@ pub async fn agenda_view(
 ) -> Result<AgendaView, String> {
     crate::window_guard::only_hub(&window)?;
     let (from, to) = fontes::range_for(&view, date.as_deref(), now_utc_ms(), ZONE)?;
-    let reports = fontes::read_all(&sources(&app), from, to).await;
+    let reports = fontes::read_all(sources(&app), from, to).await;
     Ok(fontes::merge(reports, from, to))
 }
 
@@ -115,7 +115,7 @@ pub async fn agenda_island(
     if to_ms <= from_ms || to_ms - from_ms > ISLAND_MAX_SPAN_MS {
         return Err("Janela de datas inválida.".into());
     }
-    let reports = fontes::read_all(&sources(&app), from_ms, to_ms).await;
+    let reports = fontes::read_all(sources(&app), from_ms, to_ms).await;
     Ok(fontes::merge(reports, from_ms, to_ms))
 }
 
@@ -354,7 +354,7 @@ pub async fn agenda_plan(
     };
     let date = date_text(day);
     let (from, to) = fontes::range_for("day", Some(&date), now, ZONE)?;
-    let view = fontes::merge(fontes::read_all(&sources(&app), from, to).await, from, to);
+    let view = fontes::merge(fontes::read_all(sources(&app), from, to).await, from, to);
     let todo = crate::whatsapp::kanban::todo_cards();
     let tasks: Vec<PlanTask> = todo
         .iter()
@@ -421,7 +421,7 @@ pub async fn agenda_plan_accept(
     let day = parse_date(input.date.trim()).ok_or("Data inválida.")?;
     let now = now_utc_ms();
     let (from, to) = fontes::range_for("day", Some(&date_text(day)), now, ZONE)?;
-    let view = fontes::merge(fontes::read_all(&sources(&app), from, to).await, from, to);
+    let view = fontes::merge(fontes::read_all(sources(&app), from, to).await, from, to);
     let events: Vec<AgendaEvent> = view.events;
     Ok(criar::accept_plan(
         &GoogleCreator,
