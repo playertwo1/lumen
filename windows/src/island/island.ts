@@ -12,6 +12,7 @@ import {
 } from "../core/bridge";
 import {
   compactCenter,
+  countOverdueTodos,
   effectiveMailUnread,
   type CompactCenterAction,
   type CompactCenterItem,
@@ -220,6 +221,7 @@ export class Island {
   private viewsEl!: HTMLElement;
   private viewHeading!: HTMLHeadingElement;
   private botCanvas!: HTMLCanvasElement;
+  private botFocusRing!: HTMLElement;
   private botGlow!: HTMLElement;
   private greetingCanvas!: HTMLCanvasElement;
   private miniGrid!: HTMLElement;
@@ -593,8 +595,28 @@ export class Island {
       this.closedText,
     );
     this.botGlow = h("div", { id: "bot-glow" });
-    this.botCanvas = informativeCanvas(tl("Lumen companion"), {
+    this.botFocusRing = h("div", {
+      id: "bot-focus-ring",
+      "aria-hidden": "true",
+    });
+    this.botCanvas = informativeCanvas(tl("Open My Day"), {
       id: "bot-canvas",
+      role: "button",
+      tabindex: 0,
+      title: tl("Open My Day · Ctrl+Alt+B"),
+      onkeydown: (e) => {
+        const ke = e as KeyboardEvent;
+        if (ke.key === "Enter" || ke.key === " ") {
+          ke.preventDefault();
+          ke.stopPropagation();
+          Sound.resume();
+          if (State.mode === "expanded" && State.view === "painel") {
+            this.closePainel();
+          } else {
+            void this.openPainelAt("dia");
+          }
+        }
+      },
     });
     this.greetingCanvas = informativeCanvas(tl("Lumen greeting animation"), {
       id: "greeting-canvas",
@@ -706,6 +728,7 @@ export class Island {
       this.clipEl,
       this.botGlow,
       this.botCanvas,
+      this.botFocusRing,
       this.miniGrid,
       this.compactCenterEl,
       this.compactPlan,
@@ -1146,7 +1169,11 @@ export class Island {
 
   setCompactTodos(items: TodoItem[]) {
     this.compactTodos = items;
+    const overdue = countOverdueTodos(items, new Date());
+    const changed = State.overdueTaskCount !== overdue;
+    State.overdueTaskCount = overdue;
     this.dirty = true;
+    if (changed) State.notify();
     this.ensureRunning();
   }
 
@@ -1626,8 +1653,7 @@ export class Island {
         break;
       }
       case "task":
-        void TasksBridge.openPage(action.taskId);
-        this.collapse();
+        void this.openPainelAt("dia");
         break;
       case "view":
         this.fsm.forceHome();
@@ -1660,12 +1686,15 @@ export class Island {
    */
   async openPainel() {
     if (
-      State.mode !== "expanded" ||
-      State.view === "greeting" ||
-      State.view === "painel" ||
+      (State.mode === "expanded" &&
+        (State.view === "greeting" || State.view === "painel")) ||
       this.uploadActive
     )
       return;
+    if (State.mode !== "expanded") {
+      this.fsm.forceHome();
+      this.expand(State.defaultView());
+    }
     Sound.resume();
     // Reopening within PAINEL_SHRINK_MS of a close: the shrink timer must not fire while Rust grows the window.
     if (this.painelRestoreTimer != null) {
@@ -2219,6 +2248,13 @@ export class Island {
     State.mouse = { x, y };
     const rect = this.islandRect();
     State.mouseInIsland = { x: x - rect.x, y: y - rect.y };
+    this.islandEl.classList.toggle(
+      "bot-hover",
+      State.mode === "expanded" &&
+        State.view !== "greeting" &&
+        !this.uploadActive &&
+        this.isBotHit(x, y),
+    );
 
     // Windows sends no cursor position with an OLE drag, so the drop sequence is
     // fed from the Win32 cursor poll instead — it runs throughout the drag.
@@ -2605,6 +2641,16 @@ export class Island {
     const visible =
       p.opacity > 0 && !greetingActive && !this.uploadActive && !away;
     this.botCanvas.style.opacity = visible ? "1" : "0";
+    const interactive = visible && State.mode === "expanded";
+    this.botCanvas.classList.toggle("is-interactive", interactive);
+    this.botCanvas.setAttribute("tabindex", interactive ? "0" : "-1");
+
+    const ringW = Math.round(p.diameter + 24);
+    const ringH = Math.round(p.diameter + 16);
+    this.botFocusRing.style.width = `${ringW}px`;
+    this.botFocusRing.style.height = `${ringH}px`;
+    this.botFocusRing.style.left = `${this.botCx.value - ringW / 2}px`;
+    this.botFocusRing.style.top = `${this.botCy.value - ringH / 2}px`;
 
     if (
       State.mode === "expanded" &&
