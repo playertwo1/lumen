@@ -21,7 +21,9 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const vigia = await import("../src/core/vigia.ts");
-const { vigiaPage } = await import("../src/hub/pages/vigia.ts");
+const { resetSeenBriefs, vigiaPage } = await import(
+  "../src/hub/pages/vigia.ts"
+);
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
 const makeCtx = makeCtxFor(root);
@@ -269,4 +271,94 @@ test("a ilha liga o aviso de vigia à página vigia do Hub", () => {
     islandSrc,
     /case "hubPage":[\s\S]*openSettingsWindow\(action\.page\)/,
   );
+});
+
+test("abrir o Hub com resumos, compromissos e alertas não vistos registra clicou uma vez por timestamp", async () => {
+  resetSeenBriefs();
+  const recorded = [];
+  let currentView = view({
+    latestSummary: {
+      atMs: 1_000,
+      counts: {
+        waiting: 1,
+        tasksToday: 2,
+        eventsToday: 1,
+        mailUnread: 0,
+        orbitOpen: 0,
+        claudePct: 80,
+        codexPct: 90,
+        ciTotal: 1,
+        ciFailed: 0,
+        ciUnknown: 0,
+        buildsOk: 1,
+        buildsFailed: 0,
+      },
+    },
+    recentBefores: [
+      {
+        atMs: 2_000,
+        title: "Reunião sintética",
+        minutes: 30,
+        chats: [],
+        tasks: [],
+        mails: [],
+        promises: 0,
+      },
+    ],
+    recentAlerts: [
+      {
+        atMs: 3_000,
+        kind: "quota",
+        repo: "",
+        sha: "",
+        workflow: "",
+      },
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_registrar") {
+      recorded.push(args);
+      return null;
+    }
+    return currentView;
+  };
+
+  // First open: records clicou once for each unseen brief type.
+  await vigiaPage(root(), makeCtx());
+  await flush();
+  assert.deepEqual(recorded, [
+    { alertType: "resumo", outcome: "clicou", targetHash: null },
+    { alertType: "antes", outcome: "clicou", targetHash: null },
+    { alertType: "vigia", outcome: "clicou", targetHash: null },
+  ]);
+
+  // Re-opening with the exact same timestamps does not record again.
+  recorded.length = 0;
+  await vigiaPage(root(), makeCtx());
+  await flush();
+  assert.deepEqual(recorded, []);
+
+  // A newer watcher alert timestamp records only "vigia" again.
+  currentView = {
+    ...currentView,
+    recentAlerts: [
+      ...currentView.recentAlerts,
+      {
+        atMs: 4_000,
+        kind: "task",
+        repo: "",
+        sha: "",
+        workflow: "",
+      },
+    ],
+  };
+  await vigiaPage(root(), makeCtx());
+  await flush();
+  assert.deepEqual(recorded, [
+    { alertType: "vigia", outcome: "clicou", targetHash: null },
+  ]);
+
+  internals.invoke = originalInvoke;
 });

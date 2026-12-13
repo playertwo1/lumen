@@ -182,17 +182,6 @@ pub enum Res {
     Disabled,
 }
 
-impl Res {
-    /// Projeta o resultado de um vigia para o registro local opaco de resultados.
-    pub fn to_outcome(self) -> Option<crate::proativo::politica::Outcome> {
-        match self {
-            Res::Alert | Res::Sent => Some(crate::proativo::politica::Outcome::Mostrou),
-            Res::Skipped => Some(crate::proativo::politica::Outcome::Pulou),
-            Res::Ok | Res::Failed | Res::Unknown | Res::Disabled => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Hist {

@@ -4,7 +4,7 @@
 // compromisso, tarefa ou e-mail entram na tela como texto (textContent), nunca como HTML.
 
 import { clear, h } from "../../views/dom";
-import { onEvent } from "../../core/bridge";
+import { Bridge, onEvent } from "../../core/bridge";
 import {
   KINDS,
   VigiaBridge,
@@ -38,6 +38,42 @@ import {
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
 import { button, emptyState, select, toggle } from "../ui";
+
+const seenBriefs = {
+  resumo: 0,
+  antes: 0,
+  vigia: 0,
+};
+
+/** @internal Reinicia o rastreamento de resumos/alertas já vistos na sessão (uso em testes). */
+export function resetSeenBriefs() {
+  seenBriefs.resumo = 0;
+  seenBriefs.antes = 0;
+  seenBriefs.vigia = 0;
+}
+
+function recordUnseenBriefs(v: VigiaView) {
+  if (v.latestSummary && v.latestSummary.atMs > seenBriefs.resumo) {
+    seenBriefs.resumo = v.latestSummary.atMs;
+    void Bridge.proativoRegistrar("resumo", "clicou");
+  }
+  let maxBefore = 0;
+  for (const b of v.recentBefores ?? []) {
+    if (b.atMs > maxBefore) maxBefore = b.atMs;
+  }
+  if (maxBefore > seenBriefs.antes) {
+    seenBriefs.antes = maxBefore;
+    void Bridge.proativoRegistrar("antes", "clicou");
+  }
+  let maxAlert = 0;
+  for (const a of v.recentAlerts ?? []) {
+    if (a.atMs > maxAlert) maxAlert = a.atMs;
+  }
+  if (maxAlert > seenBriefs.vigia) {
+    seenBriefs.vigia = maxAlert;
+    void Bridge.proativoRegistrar("vigia", "clicou");
+  }
+}
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -84,6 +120,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     view = result.value;
+    recordUnseenBriefs(view);
     draw();
   }
 

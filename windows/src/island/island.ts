@@ -1745,6 +1745,9 @@ export class Island {
         void this.openPainelAt("dia");
         break;
       case "hubPage":
+        if (action.page === "vigia") {
+          void Bridge.proativoRegistrar("vigia", "clicou");
+        }
         void Bridge.openSettingsWindow(action.page);
         this.collapse();
         break;
