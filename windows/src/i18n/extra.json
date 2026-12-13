@@ -9232,6 +9232,33 @@
     "Open the Agenda": {
       "pt-BR": "Abrir a Agenda"
     },
+    "Follow up": {
+      "pt-BR": "Cobrar"
+    },
+    "Create routine": {
+      "pt-BR": "Criar rotina"
+    },
+    "{name} has not replied yet": {
+      "pt-BR": "{name} ainda não respondeu"
+    },
+    "Prepare a follow-up draft on the board. Nothing is sent without your click.": {
+      "pt-BR": "Prepare um rascunho de cobrança no quadro. Nada é enviado sem o seu clique."
+    },
+    "A follow-up draft is ready on the board. Nothing is sent without your click.": {
+      "pt-BR": "Há um rascunho de cobrança pronto no quadro. Nada é enviado sem o seu clique."
+    },
+    "Follow-up limit (days)": {
+      "pt-BR": "Limite para cobrar resposta (dias)"
+    },
+    "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.": {
+      "pt-BR": "Conversas em que você falou por último viram aviso de cobrança depois destes dias. O padrão é {days}."
+    },
+    "1 day": {
+      "pt-BR": "1 dia"
+    },
+    "{count} days": {
+      "pt-BR": "{count} dias"
+    },
     "Save date": {
       "pt-BR": "Salvar data"
     },
@@ -9724,8 +9751,95 @@
     "The limit of watchers was reached.": {
       "pt-BR": "O limite de vigias foi atingido."
     },
-    "The “Message yourself” chat is off: the summary only goes to the island and the notification.": {
-      "pt-BR": "O chat “Mensagem para você” está desligado: o resumo só vai para a ilha e a notificação."
+    "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.": {
+      "pt-BR": "O chat “Mensagem para você” está desligado. Os resumos e avisos aparecem aqui no Hub."
+    },
+    "Latest briefs (in memory)": {
+      "pt-BR": "Últimos resumos (em memória)"
+    },
+    "No briefs in memory yet": {
+      "pt-BR": "Nenhum resumo em memória ainda"
+    },
+    "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.": {
+      "pt-BR": "Resumos do dia, avisos de 30 minutos antes de compromissos e alertas de vigias aparecem aqui conforme rodam, mesmo com o chat “Mensagem para você” desligado."
+    },
+    "In {min} min: {title}": {
+      "pt-BR": "Em {min} min: {title}"
+    },
+    "Linked tasks": {
+      "pt-BR": "Tarefas ligadas"
+    },
+    "Related e-mails": {
+      "pt-BR": "E-mails relacionados"
+    },
+    "Recent messages": {
+      "pt-BR": "Mensagens recentes"
+    },
+    "Waiting for your reply": {
+      "pt-BR": "Espera resposta sua"
+    },
+    "Open promises": {
+      "pt-BR": "Promessas em aberto"
+    },
+    "No linked conversation, task, or e-mail found.": {
+      "pt-BR": "Nenhuma conversa, tarefa ou e-mail relacionado encontrado."
+    },
+    "Daily summary · {time}": {
+      "pt-BR": "Resumo do dia · {time}"
+    },
+    "Conversations waiting": {
+      "pt-BR": "Conversas esperando"
+    },
+    "Tasks due today": {
+      "pt-BR": "Tarefas para hoje"
+    },
+    "Appointments today": {
+      "pt-BR": "Compromissos hoje"
+    },
+    "Orbit open items": {
+      "pt-BR": "Pendências do Orbit"
+    },
+    "Quota": {
+      "pt-BR": "Cota"
+    },
+    "CI": {
+      "pt-BR": "CI"
+    },
+    "Local builds": {
+      "pt-BR": "Builds locais"
+    },
+    "Recent watcher alerts": {
+      "pt-BR": "Alertas recentes dos vigias"
+    },
+    "{failed} failed of {total}": {
+      "pt-BR": "{failed} com falha de {total}"
+    },
+    "{unknown} unknown of {total}": {
+      "pt-BR": "{unknown} sem leitura de {total}"
+    },
+    "{total} passed": {
+      "pt-BR": "{total} passaram"
+    },
+    "{ok} passed / {failed} failed": {
+      "pt-BR": "{ok} passaram / {failed} falharam"
+    },
+    "New message from a watched person": {
+      "pt-BR": "Mensagem nova de uma pessoa vigiada"
+    },
+    "New e-mail from a watched sender": {
+      "pt-BR": "E-mail novo de um remetente vigiado"
+    },
+    "A watcher was turned off after 10 failures in a row": {
+      "pt-BR": "Um vigia foi desligado depois de 10 falhas seguidas"
+    },
+    "CI failed in {repo}": {
+      "pt-BR": "O CI falhou em {repo}"
+    },
+    "commit {sha}, workflow {workflow}": {
+      "pt-BR": "commit {sha}, workflow {workflow}"
+    },
+    "commit {sha}": {
+      "pt-BR": "commit {sha}"
     },
     "Turned off after 10 failures in a row. Turn it on to try again.": {
       "pt-BR": "Desligado depois de 10 falhas seguidas. Ligue para tentar de novo."
@@ -10408,14 +10522,23 @@
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
     },
-    "The date or time is unclear, so nothing was saved. Set it in Tasks.": {
-      "pt-BR": "A data ou a hora não ficou clara, então nada foi gravado. Escolha em Tarefas."
+    "Tomorrow": {
+      "pt-BR": "Amanhã"
     },
-    "Open in Tasks": {
-      "pt-BR": "Abrir em Tarefas"
+    "Reschedule to today": {
+      "pt-BR": "Reagendar para hoje"
     },
-    "Create": {
-      "pt-BR": "Criar"
+    "Moved to tomorrow": {
+      "pt-BR": "Movida para amanhã"
+    },
+    "Overdue tasks rescheduled to today": {
+      "pt-BR": "Atrasadas reagendadas para hoje"
+    },
+    "Snooze undone": {
+      "pt-BR": "Adiamento desfeito"
+    },
+    "Reschedule undone": {
+      "pt-BR": "Reagendamento desfeito"
     },
     "What do you need to do?": {
       "pt-BR": "O que você precisa fazer?"
@@ -10650,6 +10773,41 @@
     },
     "See activity": {
       "zh-Hans": "查看活动", "hi": "गतिविधि देखें", "es": "Ver actividad", "ar": "عرض النشاط", "fr": "Voir l’activité", "bn": "কার্যকলাপ দেখুন", "pt-BR": "Ver atividade", "ru": "Показать активность", "id": "Lihat aktivitas", "de": "Aktivität ansehen", "tr": "Etkinliği gör", "ko": "활동 보기", "ja": "アクティビティを見る"
-    }
+    },
+    "Propose": {
+      "zh-Hans": "提议", "hi": "प्रस्ताव करें", "es": "Proponer", "ar": "اقتراح", "fr": "Proposer", "bn": "প্রস্তাব করুন", "pt-BR": "Propor", "ru": "Предложить", "id": "Usulkan", "de": "Vorschlagen", "tr": "Öner", "ko": "제안", "ja": "提案"
+    },
+    "Command palette": { "pt-BR": "Paleta de comandos" },
+    "Search commands, tasks, notes and snippets": { "pt-BR": "Buscar comandos, tarefas, anotações e trechos" },
+    "Filter results by category": { "pt-BR": "Filtrar resultados por categoria" },
+    "Search results": { "pt-BR": "Resultados da busca" },
+    "Clear search": { "pt-BR": "Limpar busca" },
+    "Actions": { "pt-BR": "Ações" },
+    "Annotations": { "pt-BR": "Anotações" },
+    "Navigate": { "pt-BR": "Navegar" },
+    "Execute": { "pt-BR": "Executar" },
+    "No results found": { "pt-BR": "Nenhum resultado encontrado" },
+    "New task: {0}": { "pt-BR": "Nova tarefa: {0}" },
+    "Open capture in Tasks": { "pt-BR": "Abrir captura em Tarefas" },
+    "Start voice note": { "pt-BR": "Iniciar anotação por voz" },
+    "Open Notetaker and start recording": { "pt-BR": "Abrir Anotador e iniciar gravação" },
+    "Voice note started": { "pt-BR": "Anotação por voz iniciada" },
+    "Could not start voice note": { "pt-BR": "Não foi possível iniciar a anotação por voz" },
+    "Sync tasks": { "pt-BR": "Sincronizar tarefas" },
+    "Sync tasks now": { "pt-BR": "Sincronizar tarefas agora" },
+    "Tasks synced": { "pt-BR": "Tarefas sincronizadas" },
+    "Could not sync tasks": { "pt-BR": "Não foi possível sincronizar as tarefas" },
+    "Enable dictation": { "pt-BR": "Ativar ditado" },
+    "Disable dictation": { "pt-BR": "Desativar ditado" },
+    "Toggle voice dictation in the Hub": { "pt-BR": "Alternar ditado por voz no Hub" },
+    "Dictation enabled": { "pt-BR": "Ditado ativado" },
+    "Dictation disabled": { "pt-BR": "Ditado desativado" },
+    "Copy snippet to clipboard": { "pt-BR": "Copiar trecho para a área de transferência" },
+    "Snippet copied to clipboard": { "pt-BR": "Trecho copiado para a área de transferência" },
+    "Could not copy snippet": { "pt-BR": "Não foi possível copiar o trecho" },
+    "Open command palette (Ctrl+P)": { "pt-BR": "Abrir paleta de comandos (Ctrl+P)" },
+    "Replacement for {0}": { "pt-BR": "Substituição para {0}" },
+    "Dictionary word": { "pt-BR": "Termo do dicionário" },
+    "Task completed": { "pt-BR": "Concluída" }
   }
 }
