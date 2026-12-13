@@ -10518,6 +10518,15 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Stored": {
+      "zh-Hans": "已保存", "hi": "सहेजा गया", "es": "Guardado", "ar": "محفوظ", "fr": "Enregistré", "bn": "সংরক্ষিত", "pt-BR": "Salvo", "ru": "Сохранено", "id": "Tersimpan", "de": "Gespeichert", "tr": "Kaydedildi", "ko": "저장됨", "ja": "保存済み"
+    },
+    "Not stored": {
+      "zh-Hans": "未保存", "hi": "सहेजा नहीं गया", "es": "No guardado", "ar": "غير محفوظ", "fr": "Non enregistré", "bn": "সংরক্ষিত নয়", "pt-BR": "Não salvo", "ru": "Не сохранено", "id": "Belum tersimpan", "de": "Nicht gespeichert", "tr": "Kaydedilmedi", "ko": "저장되지 않음", "ja": "未保存"
+    },
+    "Save failed": {
+      "zh-Hans": "保存失败", "hi": "सहेजना विफल रहा", "es": "Error al guardar", "ar": "فشل الحفظ", "fr": "Échec de l'enregistrement", "bn": "সংরক্ষণ ব্যর্থ হয়েছে", "pt-BR": "Falha ao salvar", "ru": "Ошибка сохранения", "id": "Gagal menyimpan", "de": "Speichern fehlgeschlagen", "tr": "Kaydetme başarısız", "ko": "저장 실패", "ja": "保存に失敗しました"
     }
   }
 }

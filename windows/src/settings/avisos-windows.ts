@@ -11,8 +11,9 @@ import {
   type AppAvisos,
   type AvisosSettingsView,
 } from "../core/avisos-windows";
-import { h } from "../views/dom";
-import { labeledRow, setSwitch } from "./parts";
+import { alertBanner } from "../core/live-region";
+import { clear, h } from "../views/dom";
+import { errorText, labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -38,6 +39,7 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
     true,
     (on) => void setOptions({ skipCovered: on }),
   );
+  const feedback = h("div", {});
   const apps = h("div", {
     style: "display:flex;flex-direction:column;gap:6px",
   });
@@ -50,13 +52,22 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
   ) {
     const v = view;
     if (!v) return;
+    clear(feedback);
     const next = { enabled: v.enabled, skipCovered: v.skipCovered, ...change };
     try {
       await Bridge.avisosWindowsSetOptions(next.enabled, next.skipCovered);
-    } catch {
-      // O próximo relato põe as chaves como estão.
+      view = { ...v, enabled: next.enabled, skipCovered: next.skipCovered };
+      if (change.enabled !== undefined) host.setPill(change.enabled);
+    } catch (err) {
+      setSwitch(enableSwitch, v.enabled);
+      setSwitch(skipSwitch, v.skipCovered);
+      feedback.append(
+        alertBanner({
+          class: "notice err",
+          text: `Não foi possível salvar: ${errorText(err)}`,
+        }),
+      );
     }
-    if (change.enabled !== undefined) host.setPill(change.enabled);
   }
 
   allowBtn.addEventListener("click", () => {
@@ -115,6 +126,7 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
       "Pular os apps que o Lumen já cobre (WhatsApp e Outlook)",
       skipSwitch,
     ),
+    feedback,
     h("div", { class: "subhead", text: "Apps" }),
     apps,
     h("div", {
