@@ -3,6 +3,8 @@
 // every default; the `pillColors` preference holds only what the user changed,
 // by pill ID, so an empty one paints the island exactly as the catalog says.
 
+import { N_, t } from "../i18n/i18n";
+
 /**
  * What the palette offers, in the order it is shown. Every colour is one the
  * catalog already uses, and all of them stay readable on the island's black
@@ -21,6 +23,27 @@ export const PILL_PALETTE: readonly string[] = [
   "#C084FC",
   "#E879F9",
 ];
+
+/** English i18n keys for each palette hex colour. */
+export const PILL_COLOR_NAMES: Readonly<Record<string, string>> = {
+  "#F5F6F8": N_("Cloud White"),
+  "#F4505E": N_("Coral Red"),
+  "#F29B38": N_("Amber"),
+  "#FACC15": N_("Yellow"),
+  "#4ADE80": N_("Green"),
+  "#2DD4BF": N_("Teal"),
+  "#38BDF8": N_("Sky Blue"),
+  "#818CF8": N_("Indigo"),
+  "#C084FC": N_("Purple"),
+  "#E879F9": N_("Magenta"),
+};
+
+/** Localized human-readable colour name for a palette hex code. */
+export function pillColorName(hex: string): string {
+  const normalized = normalizeHex(hex);
+  const key = normalized ? PILL_COLOR_NAMES[normalized] : undefined;
+  return key ? t(key) : hex;
+}
 
 /** "#RRGGBB" in upper case, or null for anything that is not six hex digits. */
 export function normalizeHex(raw: unknown): string | null {
