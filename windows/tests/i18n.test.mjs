@@ -74,6 +74,9 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Waiting conversations",
   "Unread e-mails",
   "Agents waiting",
+  "Agents working",
+  "{waiting} waiting, {working} working",
+  "Resume session",
   "No e-mail matches this filter.",
   "Connect GitHub to see your PRs and CI",
   "Connect GitHub",
@@ -98,6 +101,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Plan limits",
   "Delegated sessions on the board",
   "My day",
+  "Nothing needs you right now.",
+  "Helper",
   "Board",
   "Show finished",
   "Full board",
@@ -620,6 +625,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "{n} conversations are waiting for your reply.",
   "{n} new notices: promises and suggestions.",
   "Big panel",
+  "Big panel tabs",
   "No conversation is waiting for you.",
   "No e-mail is waiting for you.",
   "Edited {file}",
@@ -672,8 +678,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Connect your calendar to see today's events.",
   "Connect agenda",
   "Nothing on the agenda today.",
-  "Pending on the board",
-  "Nothing pending on the board.",
   "Open on the board",
   "No tasks to show right now.",
   "Nothing late or due today.",
@@ -700,6 +704,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Back to inbox",
   "Today: {usage}",
   "From: {name}",
+  "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
