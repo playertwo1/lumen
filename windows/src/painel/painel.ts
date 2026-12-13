@@ -162,20 +162,24 @@ import {
   entradaDaProposta,
   pendencias,
   precisaDeVoce,
-  propostaAmbigua,
+  propostaPronta,
   remetentesMais,
   SNOOZE_MINUTES,
   tarefasDeHoje,
   textoDaConversa,
   textoDoEmail,
   type AgendaState,
+  type ProposalOverrides,
   type Remetente,
 } from "../core/aba-dia";
 import {
+  dateForShortcut,
   todayIsoLocal,
+  type BulkRescheduleEntry,
   type TodoItem,
   type TodoProposal,
   type TodoShortcutSettings,
+  type ToggleDoneOutcome,
 } from "../core/tasks";
 import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
 import type { HistorySession } from "../core/agent-usage";
@@ -667,14 +671,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const active = document.activeElement as HTMLElement | null;
     return (
       !!active &&
-      (active.tagName === "TEXTAREA" ||
-        (active.tagName === "INPUT" &&
-          (active.classList.contains("pn-search") ||
-            active.classList.contains("pn-dia-input") ||
-            active.classList.contains("task-edit-input") ||
-            active.classList.contains("task-native-picker"))) ||
-        (active.tagName === "SELECT" &&
-          active.classList.contains("task-select"))) &&
+      (active.tagName === "INPUT" ||
+        active.tagName === "TEXTAREA" ||
+        active.tagName === "SELECT") &&
       body.contains(active)
     );
   }
@@ -3004,6 +3003,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       : nothingConnected(IlhaInfo.sources)
         ? "desligada"
         : "ligada";
+    const tarefas =
+      st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal());
     const rows = roundRows ?? currentRows();
     const precisa = precisaDeVoce({
       rows,
@@ -3025,8 +3026,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         : null,
       precisa: precisa.itens,
       agentes,
-      tarefas:
-        st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
+      tarefas,
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -3038,7 +3038,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.diaText = text;
       },
       propose: () => void proposeTask(st.diaText, "dia"),
-      create: () => void createTask(),
+      create: (overrides) => void createTask(overrides),
       onEdit: () => {
         st.diaEditing = true;
         draw();
@@ -3047,6 +3047,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
+      tomorrow: (item) => void rescheduleTaskTomorrow(item),
+      openTask: (item) => void TasksBridge.openPage(item.id),
+      rescheduleOverdue: () =>
+        void rescheduleOverdueTasks(tarefas?.atrasadas ?? []),
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -3824,21 +3828,31 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
-  /** "Concluir": o aviso traz "Desfazer", que manda de volta para pendente (o mesmo comando com done falso). */
+  /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
   async function finishTask(item: TodoItem) {
+    let outcome: ToggleDoneOutcome | undefined;
     try {
-      await TasksBridge.toggleDone(item.id, true);
+      outcome = await TasksBridge.toggleDone(item.id, true);
     } catch (err) {
       return setFlash(failureText(err));
     }
     if (!shown) return;
-    setFlash(t("Task done"), () => void reopenTask(item.id), t("Undo"));
+    const spawnedId = outcome?.next_occurrence?.id ?? null;
+    setFlash(
+      t("Task done"),
+      () => void reopenTask(item.id, spawnedId),
+      t("Undo"),
+    );
     await loadTasks();
   }
 
-  async function reopenTask(id: string) {
+  async function reopenTask(id: string, spawnedOccurrenceId?: string | null) {
     try {
-      await TasksBridge.toggleDone(id, false);
+      if (spawnedOccurrenceId) {
+        await TasksBridge.undoComplete(id, spawnedOccurrenceId);
+      } else {
+        await TasksBridge.toggleDone(id, false);
+      }
     } catch (err) {
       return setFlash(failureText(err));
     }
@@ -3854,7 +3868,91 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return setFlash(failureText(err));
     }
     if (!shown) return;
-    setFlash(t("Task postponed 1 h"));
+    setFlash(
+      t("Task postponed 1 h"),
+      () => void undoSnoozeTask(item.id),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function undoSnoozeTask(id: string) {
+    try {
+      await TasksBridge.update({ id, clear_snooze: true });
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Snooze undone"));
+    await loadTasks();
+  }
+
+  async function rescheduleTaskTomorrow(item: TodoItem) {
+    const previous: BulkRescheduleEntry[] = [
+      {
+        id: item.id,
+        due_date: item.due_date,
+        due_time: item.due_time,
+        clear_snooze: false,
+      },
+    ];
+    try {
+      await TasksBridge.bulkReschedule([
+        {
+          id: item.id,
+          due_date: dateForShortcut("tomorrow"),
+          clear_snooze: true,
+        },
+      ]);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(
+      t("Moved to tomorrow"),
+      () => void undoRescheduleTasks(previous),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function rescheduleOverdueTasks(items: TodoItem[]) {
+    if (items.length === 0) return;
+    const previous: BulkRescheduleEntry[] = items.map((item) => ({
+      id: item.id,
+      due_date: item.due_date,
+      due_time: item.due_time,
+      clear_snooze: false,
+    }));
+    const today = todayIsoLocal();
+    try {
+      await TasksBridge.bulkReschedule(
+        items.map((item) => ({
+          id: item.id,
+          due_date: today,
+          clear_snooze: true,
+        })),
+      );
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(
+      t("Overdue tasks rescheduled to today"),
+      () => void undoRescheduleTasks(previous),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function undoRescheduleTasks(previous: BulkRescheduleEntry[]) {
+    try {
+      await TasksBridge.bulkReschedule(previous);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Reschedule undone"));
     await loadTasks();
   }
 
@@ -3885,17 +3983,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
   }
 
-  /** "Criar" do cartão: a segunda confirmação. Proposta ambígua nunca grava (o cartão não tem o botão). */
-  async function createTask() {
+  /** "Criar" / "Confirmar" do cartão: a segunda confirmação. Proposta ambígua só grava após escolha explícita. */
+  async function createTask(overrides?: ProposalOverrides) {
     const proposal = st.diaProposal;
-    if (!proposal || st.diaBusy || propostaAmbigua(proposal)) return;
+    if (!proposal || st.diaBusy || !propostaPronta(proposal, overrides)) return;
     st.diaBusy = true;
     st.diaError = "";
     draw();
     let error = "";
     try {
       await TasksBridge.confirmProposal(
-        entradaDaProposta(proposal, st.tasksShortcuts),
+        entradaDaProposta(proposal, st.tasksShortcuts, overrides),
       );
     } catch (err) {
       error = failureText(err);
@@ -3965,7 +4063,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.diaEditing = true;
             draw();
           },
-          create: () => void createTask(),
+          create: (overrides) => void createTask(overrides),
           onConfirmed: () => void proposalConfirmed(),
           discard: discardProposal,
         }),
@@ -4072,6 +4170,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       e.stopImmediatePropagation();
       e.preventDefault();
       if (chatOpen) return closeChat();
+      if (st.diaProposal) {
+        discardProposal();
+        const input = body.querySelector(
+          ".pn-dia-input",
+        ) as HTMLInputElement | null;
+        input?.focus();
+        return;
+      }
       if (area === "agentes" && st.launchOpen) {
         if (bigLaunch?.closeMenu()) return;
         st.launchOpen = false;
@@ -4093,7 +4199,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   IlhaInfo.onChange(() => {
     if (!shown) return;
     drawToday();
-    if (area === "dia") draw();
+    if (area === "dia" && !typing()) draw();
   });
 
   return {

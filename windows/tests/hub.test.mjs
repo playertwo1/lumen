@@ -29,7 +29,31 @@ const dom = installFakeDom();
 document.visibilityState = "hidden";
 document.addEventListener = () => {};
 document.documentElement = { dataset: {} };
-window.addEventListener = () => {};
+const windowListeners = new Map();
+window.addEventListener = (type, fn) => {
+  windowListeners.set(type, [...(windowListeners.get(type) ?? []), fn]);
+};
+window.removeEventListener = (type, fn) => {
+  const list = windowListeners.get(type);
+  if (!list) return;
+  windowListeners.set(
+    type,
+    list.filter((f) => f !== fn),
+  );
+};
+function fireWindow(type, init = {}) {
+  const event = {
+    type,
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {},
+    ...init,
+  };
+  for (const fn of [...(windowListeners.get(type) ?? [])]) fn(event);
+  return event;
+}
 
 const { h } = await import("../src/views/dom.ts");
 const { PRODUCT_NAME, onLanguageChange, setLanguage, t } = await import(
@@ -634,4 +658,284 @@ test("shell error boundary ignores stale renderer errors after rapid sidebar nav
     "stale error must not overwrite newer page",
   );
   assert.equal(root.find("H1")[0].textContent, "Dictionary ok");
+});
+
+test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps focus, and restores focus on Escape", async () => {
+  setLanguage("pt-BR");
+  const { root, off, buttons } = await openHub();
+  try {
+    // Sidebar shows visible Ctrl+P hint badge.
+    const kbdBadge = root.find(".hub-search-kbd")[0];
+    assert.ok(kbdBadge, "sidebar search box must display Ctrl+P badge");
+    assert.equal(kbdBadge.textContent, "Ctrl+P");
+
+    // Focus a page/sidebar element before opening so we can verify restoration.
+    const priorBtn = buttons[0];
+    priorBtn.focus();
+    assert.equal(document.activeElement, priorBtn);
+
+    // Ctrl+P opens modal dialog and focuses the combobox input.
+    const openEvt = fireWindow("keydown", { key: "p", ctrlKey: true });
+    assert.equal(openEvt.defaultPrevented, true);
+    const dialog = document.body.find(".hub-palette-scrim")[0];
+    assert.ok(dialog, "command palette dialog must mount on Ctrl+P");
+    assert.equal(dialog.getAttribute("role"), "dialog");
+    assert.equal(dialog.getAttribute("aria-modal"), "true");
+
+    const paletteInput = dialog.find(".hub-palette-input")[0];
+    assert.equal(
+      document.activeElement,
+      paletteInput,
+      "search input must receive focus on open",
+    );
+
+    // Tab wraps within the dialog (trapFocus).
+    const tabs = dialog.find(".hub-palette-tab");
+    const lastTab = tabs[tabs.length - 1];
+    lastTab.focus();
+    const tabEvt = dialog.fire("keydown", { key: "Tab" });
+    assert.equal(tabEvt.defaultPrevented, true);
+    assert.equal(
+      document.activeElement,
+      paletteInput,
+      "Tab from last focusable control wraps to first focusable control",
+    );
+
+    // Escape closes the dialog and restores prior focus.
+    paletteInput.fire("keydown", { key: "Escape" });
+    assert.equal(
+      document.body.find(".hub-palette-scrim").length,
+      0,
+      "Escape must close the palette",
+    );
+    assert.equal(
+      document.activeElement,
+      priorBtn,
+      "closing the palette must restore focus to prior element",
+    );
+
+    // Ctrl+K toggles open and closed.
+    fireWindow("keydown", { key: "k", ctrlKey: true });
+    assert.equal(document.body.find(".hub-palette-scrim").length, 1);
+    fireWindow("keydown", { key: "k", ctrlKey: true });
+    assert.equal(document.body.find(".hub-palette-scrim").length, 0);
+
+    // Clicking the sidebar Ctrl+P badge opens the palette; clicking backdrop closes it.
+    kbdBadge.fire("click");
+    const scrim = document.body.find(".hub-palette-scrim")[0];
+    assert.ok(scrim);
+    scrim.fire("click");
+    assert.equal(document.body.find(".hub-palette-scrim").length, 0);
+  } finally {
+    off();
+  }
+});
+
+test("command palette keyboard navigation executes actions, copies snippets with announcement, and deep-links tasks/notes", async () => {
+  setLanguage("pt-BR");
+  const originalInvoke = internals.invoke;
+  let lastTaskTarget = null;
+  let lastNoteTarget = null;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "tasks_state") {
+      calls.push([cmd, args]);
+      return {
+        items: [
+          {
+            id: "task-42",
+            text: "Enviar proposta do trimestre",
+            due: "Hoje · 16:00",
+            due_date: "2026-12-13",
+            due_time: "16:00",
+            time_zone: "America/Sao_Paulo",
+            alert_minutes: 0,
+            priority: "normal",
+            subtasks: [],
+            recurrence: null,
+            series_id: null,
+            done: false,
+            created_at: "2026-12-13T10:00:00Z",
+            done_at: null,
+            snoozed_until: null,
+            version: 1,
+            deleted_at: null,
+          },
+        ],
+        shortcuts: {
+          enabled_date_shortcuts: ["today"],
+          time_shortcuts_minutes: [540],
+          default_alert_minutes: 0,
+        },
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+        sync: {
+          state: "local_only",
+          paired: false,
+          device_id: "",
+          pending_outbox: 0,
+          pending_peer: null,
+          last_synced_at: null,
+          last_error: null,
+          quarantined_count: 0,
+          poison_count: 0,
+          revoked: false,
+          conflicts: [],
+          unsynced_item_ids: [],
+        },
+      };
+    }
+    if (cmd === "notes_state") {
+      calls.push([cmd, args]);
+      return {
+        notes: [
+          {
+            id: "note-99",
+            title: "Revisão da proposta comercial",
+            titleEdited: true,
+            start: Date.UTC(2026, 11, 12, 14, 0),
+            status: "ready",
+            speakers: [],
+            lines: [],
+            summary: "",
+            keyPoints: [],
+            todos: [],
+            startLocal: "Ontem",
+          },
+        ],
+        recording: null,
+        working: [],
+      };
+    }
+    if (cmd === "flow_snippets") {
+      calls.push([cmd, args]);
+      return [
+        {
+          id: "snip-1",
+          trigger: "/proposta",
+          text: "Olá, segue a proposta comercial.",
+        },
+      ];
+    }
+    if (cmd === "flow_words") {
+      calls.push([cmd, args]);
+      return { words: ["LumenHub"], replacements: [] };
+    }
+    if (cmd === "flow_copy") {
+      calls.push([cmd, args]);
+      return true;
+    }
+    if (cmd === "tasks_sync_now") {
+      calls.push([cmd, args]);
+      return { items: [] };
+    }
+    return originalInvoke(cmd, args);
+  };
+
+  try {
+    const root = dom.root();
+    const hub = await startHub(root, {
+      version: "test",
+      flowPages: {
+        ...Object.fromEntries(
+          FLOW_PAGES.map((page) => [
+            page.id,
+            (container, ctx) => {
+              if (page.id === "tasks") {
+                lastTaskTarget = ctx.consumeNavigationTarget?.() ?? null;
+              }
+              if (page.id === "notes") {
+                lastNoteTarget = ctx.consumeNavigationTarget?.() ?? null;
+              }
+              container.append(h("h1", { text: page.title() }));
+            },
+          ]),
+        ),
+      },
+      renderNotch: async () => {},
+    });
+
+    // 1. Open palette, wait for local records, filter snippets with "/", execute via Enter.
+    fireWindow("keydown", { key: "p", ctrlKey: true });
+    await settle();
+    const dialog = document.body.find(".hub-palette-scrim")[0];
+    const input = dialog.find(".hub-palette-input")[0];
+    input.value = "/proposta";
+    input.fire("input");
+
+    const rows = dialog.find(".hub-palette-row");
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].getAttribute("aria-selected"), "true");
+    input.fire("keydown", { key: "Enter" });
+    await settle();
+
+    assert.deepEqual(sent("flow_copy"), [
+      { text: "Olá, segue a proposta comercial." },
+    ]);
+    const liveRegion = document.body.querySelector(
+      '[data-live-region="polite"]',
+    );
+    assert.ok(liveRegion, "live region must exist after snippet copy");
+
+    // 2. Navigate to a task via # prefix and ArrowDown/Home/End/Enter.
+    fireWindow("keydown", { key: "p", ctrlKey: true });
+    await settle();
+    const taskDialog = document.body.find(".hub-palette-scrim")[0];
+    const taskInput = taskDialog.find(".hub-palette-input")[0];
+    taskInput.value = "#proposta";
+    taskInput.fire("input");
+    taskInput.fire("keydown", { key: "End" });
+    taskInput.fire("keydown", { key: "Home" });
+    taskInput.fire("keydown", { key: "Enter" });
+    await settle();
+
+    assert.equal(hub.current(), "tasks");
+    assert.deepEqual(lastTaskTarget, { taskId: "task-42" });
+
+    // 3. Navigate to a note via @ prefix.
+    fireWindow("keydown", { key: "k", ctrlKey: true });
+    await settle();
+    const noteDialog = document.body.find(".hub-palette-scrim")[0];
+    const noteInput = noteDialog.find(".hub-palette-input")[0];
+    noteInput.value = "@revisao";
+    noteInput.fire("input");
+    noteInput.fire("keydown", { key: "Enter" });
+    await settle();
+
+    assert.equal(hub.current(), "notes");
+    assert.deepEqual(lastNoteTarget, { noteId: "note-99" });
+
+    // 4. Execute quick action ">sincronizar" -> TasksBridge.syncNow().
+    fireWindow("keydown", { key: "p", ctrlKey: true });
+    await settle();
+    const actDialog = document.body.find(".hub-palette-scrim")[0];
+    const actInput = actDialog.find(".hub-palette-input")[0];
+    actInput.value = ">sincronizar";
+    actInput.fire("input");
+    // Row 0 is contextual "Nova tarefa: sincronizar", Row 1 is "Sincronizar tarefas".
+    actInput.fire("keydown", { key: "ArrowDown" });
+    actInput.fire("keydown", { key: "Enter" });
+    await settle();
+
+    assert.equal(sent("tasks_sync_now").length, 1);
+
+    // 5. Execute quick action ">ativar ditado" -> ctx.setPrefs({ enabled: true }).
+    fireWindow("keydown", { key: "p", ctrlKey: true });
+    await settle();
+    const dictDialog = document.body.find(".hub-palette-scrim")[0];
+    const dictInput = dictDialog.find(".hub-palette-input")[0];
+    dictInput.value = ">ativar ditado";
+    dictInput.fire("input");
+    dictInput.fire("keydown", { key: "ArrowDown" });
+    dictInput.fire("keydown", { key: "Enter" });
+    await settle();
+
+    const prefCalls = sent("flow_set_prefs");
+    assert.equal(prefCalls.length, 1);
+    assert.equal(prefCalls[0].prefs.enabled, true);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });

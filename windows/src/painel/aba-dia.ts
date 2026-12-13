@@ -26,6 +26,7 @@ import {
   type AgendaHoje,
   type AgendaState,
   type ItemPrecisa,
+  type ProposalOverrides,
 } from "../core/aba-dia";
 import { t } from "../i18n/i18n";
 
@@ -58,12 +59,15 @@ export interface DiaTabOptions {
   erro: string;
   typed(text: string): void;
   propose(): void;
-  create(): void;
+  create(overrides?: ProposalOverrides): void;
   onEdit?: () => void;
   onConfirmed?: (item: TodoItem) => void;
   discard(): void;
   done(item: TodoItem): void;
   snooze(item: TodoItem): void;
+  tomorrow(item: TodoItem): void;
+  openTask(item: TodoItem): void;
+  rescheduleOverdue(): void;
   openPrecisa(item: ItemPrecisa): void;
   openAgente(row: AgentRow): void;
 }
@@ -77,7 +81,7 @@ export interface PropostaOpts {
   shortcuts?: TodoShortcutSettings | null;
   editing?: boolean;
   onEdit?: () => void;
-  create(): void;
+  create(overrides?: ProposalOverrides): void;
   onConfirmed?: (item: TodoItem) => void;
   discard(): void;
 }
@@ -114,8 +118,10 @@ function button(
   ) as HTMLButtonElement;
 }
 
-function group(title: string): HTMLElement {
-  return h("h3", { class: "pn-group", text: title });
+function group(title: string, action?: HTMLElement | null): HTMLElement {
+  const heading = h("h3", { class: "pn-group", text: title });
+  if (!action) return heading;
+  return h("div", { class: "pn-dia-group-head" }, heading, action);
 }
 
 function pane(
@@ -303,7 +309,7 @@ function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
   ) as HTMLButtonElement;
 }
 
-/** Uma tarefa: o círculo de concluir, o texto com o prazo e a prioridade, e o "Adiar 1 h" discreto. */
+/** Uma tarefa: o círculo de concluir, o título clicável (abre em Tarefas) e as ações discretas. */
 function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   const l = linhaDaTarefa(item, o.now);
   const snoozeText = t("Postpone 1 h");
@@ -314,7 +320,15 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
     h(
       "div",
       { class: "pn-row-text" },
-      h("div", { class: "pn-row-title", text: l.title }),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "pn-row-title pn-dia-task-link",
+          onclick: () => o.openTask(item),
+        },
+        h("span", { text: l.title }),
+      ),
       h("div", { class: "pn-row-sub", text: l.sub }),
     ),
     h(
@@ -329,6 +343,16 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
           onclick: () => o.snooze(item),
         },
         h("span", { text: snoozeText }),
+      ),
+      h(
+        "button",
+        {
+          type: "button",
+          class: "pn-btn plain pn-dia-tomorrow",
+          "aria-label": itemActionLabel(t("Tomorrow"), l.title),
+          onclick: () => o.tomorrow(item),
+        },
+        h("span", { text: t("Tomorrow") }),
       ),
     ),
   );
@@ -348,8 +372,12 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
     lista.append(empty(t("Nothing late or due today.")));
   } else {
     if (o.tarefas.atrasadas.length > 0) {
+      const rescheduleBtn = button(t("Reschedule to today"), () =>
+        o.rescheduleOverdue(),
+      );
+      rescheduleBtn.classList.add("pn-dia-group-act");
       lista.append(
-        group(t("Overdue tasks")),
+        group(t("Overdue tasks"), rescheduleBtn),
         ...o.tarefas.atrasadas.map((item) => taskRow(item, o)),
       );
     }

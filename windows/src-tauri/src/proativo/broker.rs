@@ -331,8 +331,18 @@ fn emit_toast(app: &AppHandle, title: String, msg: String) {
     }
 }
 
+#[cfg(windows)]
+fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static str) {
+    if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
+        crate::permission_notifications::show_aviso_page(&toasts, title, msg, page);
+    }
+}
+
 #[cfg(not(windows))]
 fn emit_toast(_app: &AppHandle, _title: String, _msg: String) {}
+
+#[cfg(not(windows))]
+fn emit_toast_page(_app: &AppHandle, _title: String, _msg: String, _page: &'static str) {}
 
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície.
 pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) {
@@ -425,7 +435,7 @@ pub(crate) fn execute_vigia(
                 plan.disabled,
                 plan.befores.len(),
             );
-            emit_toast(app, title, msg);
+            emit_toast_page(app, title, msg, "vigia");
         }
         None => {}
     }
@@ -450,7 +460,7 @@ pub(crate) fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str) {
         }
         Some(Surface::Toast) => {
             let (title, msg) = crate::vigia::toast_text(true, 0, 0, 0);
-            emit_toast(app, title, msg);
+            emit_toast_page(app, title, msg, "vigia");
         }
         None => {}
     }
