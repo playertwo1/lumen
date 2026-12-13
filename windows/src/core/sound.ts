@@ -180,8 +180,7 @@ class SoundEngine {
    * would clip it — and `play()` resumes the context on its own.
    */
   idle() {
-    if (!this.ctx || this.ctx.state !== "running" || this.idleTimer != null)
-      return;
+    if (this.ctx?.state !== "running" || this.idleTimer != null) return;
     this.idleTimer = window.setTimeout(() => {
       this.idleTimer = null;
       void this.ctx?.suspend();
@@ -229,7 +228,10 @@ class SoundEngine {
   ) {
     const voice = { src, gain };
     let voices = this.playing.get(name);
-    if (!voices) this.playing.set(name, (voices = new Set()));
+    if (!voices) {
+      voices = new Set();
+      this.playing.set(name, voices);
+    }
     voices.add(voice);
     src.onended = () => {
       voices.delete(voice);

@@ -403,14 +403,13 @@ test("depois de adiar: quantas foram, com Desfazer, e as que falharam", () => {
   assert.deepEqual(adiadas(0, 2).actions, ["verDia", "depois"]);
 });
 
-test("ler em voz alta: só ligado, das 7h às 22h, e nunca o Até amanhã", () => {
+test("ler em voz alta: só ligado, fora do silêncio configurado, e nunca o Até amanhã", () => {
   const f = bomDia({ ...base, events: [ev("a", "Revisão", 90)] });
   assert.equal(textoParaFalar(f), "Bom dia! Às 10:00, Revisão.");
-  assert.equal(podeFalar(false, f, NOW), false);
-  assert.equal(podeFalar(true, f, NOW), true);
-  assert.equal(podeFalar(true, f, new Date(2026, 11, 10, 6, 59)), false);
-  assert.equal(podeFalar(true, f, new Date(2026, 11, 10, 22, 0)), false);
-  assert.equal(podeFalar(true, adiadas(2, 0), NOW), false);
+  assert.equal(podeFalar(false, f, false), false);
+  assert.equal(podeFalar(true, f, false), true);
+  assert.equal(podeFalar(true, f, true), false);
+  assert.equal(podeFalar(true, adiadas(2, 0), false), false);
 });
 
 test("checagem com instrução: ligada, no dia certo, na janela de 1 h e uma vez por dia", () => {
@@ -523,6 +522,7 @@ test("checagem que falhou tenta de novo aos 15 e 30 min, dentro da janela, e o f
     "desligada",
     "sem_cota",
     "pausada",
+    "silencio",
     "sem_registro",
   ]) {
     assert.equal(depoisDaTentativa(fim, undefined, t0), null, fim);

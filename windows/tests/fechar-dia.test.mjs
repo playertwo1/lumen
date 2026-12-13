@@ -40,6 +40,7 @@ const original = internals.invoke;
 let shown;
 let items;
 let lido;
+let silencio;
 const host = { alert: (view) => shown.push(view) };
 
 beforeEach(() => {
@@ -49,7 +50,12 @@ beforeEach(() => {
   shown = [];
   items = [];
   lido = true;
+  silencio = false;
   internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") {
+      if (silencio instanceof Error) throw silencio;
+      return silencio;
+    }
     if (cmd === "tasks_state") {
       if (!lido) return null;
       return { items };
@@ -114,4 +120,31 @@ test("sem conseguir ler as tarefas, adiar tudo diz isso, em vez de '0 tarefas fo
     "Não deu para ler as tarefas agora; nada foi adiado.",
   ]);
   assert.deepEqual(sent("tasks_update"), []);
+});
+
+test("no silêncio configurado (ou se a ponte falhar) o fechar o dia não sai e não marca o dia", async () => {
+  items = [tarefa("1")];
+  silencio = true;
+  await Falas.checkFecharDia(host, SIX_THIRTY);
+  mock.timers.tick(5000);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_CLOSE_KEY), false);
+
+  silencio = null;
+  await Falas.checkFecharDia(host, SIX_THIRTY);
+  mock.timers.tick(5000);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_CLOSE_KEY), false);
+
+  silencio = new Error("ponte falhou");
+  await Falas.checkFecharDia(host, SIX_THIRTY);
+  mock.timers.tick(5000);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(LAST_CLOSE_KEY), false);
+
+  silencio = false;
+  await Falas.checkFecharDia(host, SIX_THIRTY);
+  mock.timers.tick(1500);
+  assert.deepEqual(shown, ["fala"]);
+  assert.equal(store.get(LAST_CLOSE_KEY), "2026-12-10");
 });
