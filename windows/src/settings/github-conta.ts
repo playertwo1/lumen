@@ -3,6 +3,7 @@
 
 import { alertBanner } from "../core/live-region";
 import { h, clear } from "../views/dom";
+import { errorState } from "../hub/ui";
 import {
   AVANCADO,
   GithubContaBridge,
@@ -29,6 +30,7 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
   let ocupado = false;
 
   async function rodar(acao: AcaoConta) {
+    if (ocupado) return;
     ocupado = true;
     aviso = "";
     draw();
@@ -58,9 +60,20 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
   function draw() {
     clear(body);
     if (!conta) {
-      body.append(
-        h("div", { class: "hint", text: aviso || "Procurando o GitHub CLI…" }),
-      );
+      if (aviso) {
+        body.append(
+          errorState(
+            "Não foi possível verificar o GitHub CLI",
+            aviso,
+            () => void rodar("verificar"),
+            "Tentar de novo",
+          ),
+        );
+      } else {
+        body.append(
+          h("div", { class: "hint", text: "Procurando o GitHub CLI…" }),
+        );
+      }
       return;
     }
     const tela = telaDaConta(conta);
@@ -96,11 +109,6 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
     body.append(h("div", { class: "hint", text: AVANCADO }));
   }
 
-  draw();
-  void GithubContaBridge.estado().then((r) => {
-    if (r.ok) conta = r.value;
-    else aviso = r.error;
-    draw();
-  });
+  void rodar("verificar");
   return card;
 }

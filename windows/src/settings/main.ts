@@ -4,45 +4,21 @@
 // island's settings are drawn here, one Notch page at a time.
 
 import "./settings.css";
-import {
-  alertBanner,
-  announce,
-  liveBannerSlot,
-  statusBanner,
-} from "../core/live-region";
-import { googleWizard } from "../hub/conectar";
+import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
 import {
   Bridge,
-  GoogleBridge,
-  MochiBridge,
-  onEvent,
   type ChatGptAccountStatus,
+  GoogleBridge,
   type GoogleStatus,
   type HookPreview,
   type HookStatus,
   type MochiAuditEntry,
+  MochiBridge,
   type OrcaState,
+  onEvent,
   type ShortcutsReport,
   type SubscriptionStatus,
 } from "../core/bridge";
-import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
-import {
-  ISLAND_SHORTCUTS,
-  SHORTCUTS,
-  SHORTCUT_TEXT,
-  activeKeys,
-  displayKeys,
-  duplicates,
-  effective,
-  recordPress,
-  type Binding,
-} from "../core/shortcuts";
-import {
-  DEFAULT_SETTINGS,
-  ISLAND_ZOOM_MIN,
-  clampIslandZoom,
-  type Settings,
-} from "../core/state";
 import { closedIsland } from "../core/closed";
 import {
   chaveCaladaInstrucao,
@@ -51,26 +27,62 @@ import {
   MAX_INSTRUCOES,
   MAX_TEXTO_INSTRUCAO,
 } from "../core/falas";
-import type { UpdateStatus } from "../core/update";
-import { SOUND_NAMES } from "../core/sound";
 import {
-  HOST_OS,
-  MAX_DECLARED,
-  PILL_CATEGORIES,
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../core/live-region";
+import {
   availablePills,
   chooseMainPill,
+  HOST_OS,
   isComingSoon,
+  MAX_DECLARED,
   mainPillChoices,
+  PILL_CATEGORIES,
+  type PillDefinition,
   sanitizeDeclared,
   toggleDeclared,
-  type PillDefinition,
 } from "../core/pills";
-import { h, clear, scrollableRegion } from "../views/dom";
-import { startHub, type PageId } from "../hub/shell";
-import { FLOW_PAGE_RENDERERS } from "../hub/pages";
+import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
+import {
+  activeKeys,
+  type Binding,
+  displayKeys,
+  duplicates,
+  effective,
+  ISLAND_SHORTCUTS,
+  recordPress,
+  SHORTCUT_TEXT,
+  SHORTCUTS,
+} from "../core/shortcuts";
+import { SOUND_NAMES } from "../core/sound";
+import {
+  clampIslandZoom,
+  DEFAULT_SETTINGS,
+  ISLAND_ZOOM_MIN,
+  type Settings,
+} from "../core/state";
+import type { UpdateStatus } from "../core/update";
 import { WHATSAPP_ID } from "../core/whatsapp";
-import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
-import { notifyUpdatesListener } from "./update-slot";
+import { googleWizard } from "../hub/conectar";
+import { FLOW_PAGE_RENDERERS } from "../hub/pages";
+import { type PageId, startHub } from "../hub/shell";
+import {
+  isRtl,
+  LANGUAGES,
+  LUMEN_WINDOWS,
+  N_,
+  onLanguageChange,
+  PRODUCT_NAME,
+  resolveLanguage,
+  setLanguage,
+  systemLanguages,
+  t,
+  tn,
+} from "../i18n/i18n";
+import { clear, h, scrollableRegion } from "../views/dom";
 import { colorDot } from "./colors";
 import {
   errorText,
@@ -80,19 +92,7 @@ import {
   setSwitch,
   statusDot,
 } from "./parts";
-import {
-  LANGUAGES,
-  LUMEN_WINDOWS,
-  N_,
-  PRODUCT_NAME,
-  isRtl,
-  onLanguageChange,
-  resolveLanguage,
-  setLanguage,
-  systemLanguages,
-  t,
-  tn,
-} from "../i18n/i18n";
+import { notifyUpdatesListener } from "./update-slot";
 
 /** Where secrets.rs keeps the keys on this OS. */
 const KEY_STORE = navigator.userAgent.includes("Windows")
@@ -303,7 +303,7 @@ function claudeDiffOptions(change: Change, install: boolean) {
 
 // ── Claude Code section ───────────────────────────────────────────────────────
 
-function claudeSection(status: HookStatus): HTMLElement {
+export function claudeSection(status: HookStatus): HTMLElement {
   const body = h("div", {
     style: "display:flex;flex-direction:column;gap:12px",
   });
@@ -319,21 +319,31 @@ function claudeSection(status: HookStatus): HTMLElement {
     body,
   );
 
+  let checking = false;
+
   const redraw = () => {
     clear(body);
     draw();
   };
   const rebuild = async () => {
-    const fresh = await Bridge.hooksStatus();
-    if (fresh) Object.assign(status, fresh);
+    if (checking) return;
+    checking = true;
     redraw();
-    const head = section.querySelector("h2");
-    if (!head) return;
-    clear(head);
-    head.append(
-      statusDot(status.installed),
-      h("span", { text: "Claude Code" }),
-    );
+    try {
+      const fresh = await Bridge.hooksStatus();
+      if (fresh) Object.assign(status, fresh);
+    } finally {
+      checking = false;
+      redraw();
+      const head = section.querySelector("h2");
+      if (head) {
+        clear(head);
+        head.append(
+          statusDot(status.installed),
+          h("span", { text: "Claude Code" }),
+        );
+      }
+    }
   };
 
   function draw() {
@@ -341,9 +351,7 @@ function claudeSection(status: HookStatus): HTMLElement {
       h("div", {
         class: "hint",
         text: status.installed
-          ? t(
-              "Coucou is hooked into your Claude Code sessions. Tool calls, questions and permission requests show up in the island, and you can answer them there.",
-            )
+          ? "O Lumen está conectado às suas sessões do Claude Code. Chamadas de ferramenta, perguntas e pedidos de permissão aparecem na ilha, e você pode responder por lá."
           : t(
               "Install the hooks to see your Claude Code sessions in the island and approve permissions without leaving what you are doing.",
             ),
@@ -367,9 +375,7 @@ function claudeSection(status: HookStatus): HTMLElement {
       body.append(
         statusBanner({
           class: "notice warn",
-          text: t(
-            "coucou-hook.exe is not in place yet. Restart Coucou; if it still fails, build it with `cargo build -p coucou-hook`.",
-          ),
+          text: "O relay de hooks ainda não está pronto. Reinicie o Lumen e clique em Verificar novamente.",
         }),
       );
     }
@@ -377,10 +383,7 @@ function claudeSection(status: HookStatus): HTMLElement {
       body.append(
         statusBanner({
           class: "notice warn",
-          text: t(
-            "The hook relay could not start ({error}). Hooks will not reach Coucou.",
-            { error: status.relayError },
-          ),
+          text: `O relay de hooks não conseguiu iniciar (${status.relayError}). Os hooks não chegam ao Lumen.`,
         }),
       );
     }
@@ -404,6 +407,14 @@ function claudeSection(status: HookStatus): HTMLElement {
       install.title = t("The relay isn't installed yet.");
     }
     actions.append(install);
+    if (!status.hookReady || status.relayError) {
+      const recheck = h("button", {
+        text: "Verificar novamente",
+        onclick: () => void rebuild(),
+      });
+      recheck.disabled = checking;
+      actions.append(recheck);
+    }
     if (status.installed) {
       actions.append(
         h("button", {
@@ -2062,51 +2073,8 @@ export function integrationsSection(
         "display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-width:0",
     });
     for (const field of def.fields) {
-      const input = h("input", {
-        type: field.secret ? "password" : "text",
-        placeholder: present[field.key]
-          ? CHAT_STRINGS.stored
-          : field.placeholder,
-        autocomplete: "off",
-        spellcheck: "false",
-        style: "flex:1 1 auto;min-width:0",
-      }) as HTMLInputElement;
-      const saveBtn = h("button", { text: t("Save") });
-      const dotEl = statusDot(present[field.key] ?? false);
-      const feedback = h("div", {});
-      saveBtn.addEventListener("click", async () => {
-        const value = input.value.trim();
-        clear(feedback);
-        try {
-          await Bridge.secretSet(field.key, value);
-          present[field.key] = value.length > 0;
-          input.value = "";
-          input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
-          setStatusDot(dotEl, value.length > 0);
-          feedback.append(
-            statusBanner({
-              class: "notice ok",
-              text: value
-                ? t("Saved. It never touches disk.")
-                : t("Key removed."),
-            }),
-          );
-        } catch (err) {
-          setStatusDot(dotEl, "error");
-          feedback.append(
-            alertBanner({
-              class: "notice err",
-              text: t("Could not save: {error}", { error: errorText(err) }),
-            }),
-          );
-        }
-      });
       rows.append(
-        labeledRow(t(field.label), input, {
-          labelStyle: "min-width:104px",
-          extra: [saveBtn, dotEl],
-        }),
-        feedback,
+        secretFieldRow({ ...field, label: t(field.label) }, present, t("Save")),
       );
     }
 
@@ -2199,6 +2167,79 @@ const PONTE_ORBIT_FIELDS: IntegrationDef["fields"] = [
   },
 ];
 
+export function secretFieldRow(
+  field: IntegrationDef["fields"][number],
+  present: Record<string, boolean>,
+  saveLabel = "Salvar",
+): HTMLElement {
+  const input = h("input", {
+    type: field.secret ? "password" : "text",
+    placeholder: present[field.key] ? CHAT_STRINGS.stored : field.placeholder,
+    autocomplete: "off",
+    spellcheck: "false",
+    style: "flex:1 1 auto;min-width:0",
+  }) as HTMLInputElement;
+  const saveBtn = h("button", { text: saveLabel });
+  const dotEl = statusDot(present[field.key] ?? false);
+  const errorSlot = h("div", { style: "display:flex;flex-direction:column" });
+  let saving = false;
+
+  const saveSecret = async () => {
+    if (saving) return;
+    saving = true;
+    saveBtn.disabled = true;
+    clear(errorSlot);
+    const value = input.value.trim();
+    try {
+      await Bridge.secretSet(field.key, value);
+      present[field.key] = value.length > 0;
+      input.value = "";
+      input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
+      setStatusDot(dotEl, value.length > 0);
+      errorSlot.append(
+        statusBanner({
+          class: "notice ok",
+          text: value ? t("Saved. It never touches disk.") : t("Key removed."),
+        }),
+      );
+    } catch (err) {
+      setStatusDot(dotEl, "error");
+      const detail = errorText(err);
+      const message = detail
+        ? `Não foi possível salvar no cofre do sistema: ${detail}`
+        : "Não foi possível salvar no cofre do sistema. Tente novamente.";
+      errorSlot.append(
+        alertBanner(
+          {
+            class: "notice err",
+            style:
+              "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
+          },
+          h("span", { text: message }),
+          h("button", {
+            text: "Tentar de novo",
+            onclick: () => void saveSecret(),
+          }),
+        ),
+      );
+    } finally {
+      saving = false;
+      saveBtn.disabled = false;
+    }
+  };
+
+  saveBtn.addEventListener("click", () => void saveSecret());
+  return h(
+    "div",
+    { style: "display:flex;flex-direction:column;gap:6px" },
+    labeledRow(field.label, input, {
+      labelStyle: "min-width:104px",
+      extra: [saveBtn, dotEl],
+    }),
+    errorSlot,
+  );
+}
+
 export function ponteOrbitSection(
   present: Record<string, boolean>,
 ): HTMLElement {
@@ -2206,50 +2247,7 @@ export function ponteOrbitSection(
     style: "display:flex;flex-direction:column;gap:6px",
   });
   for (const field of PONTE_ORBIT_FIELDS) {
-    const input = h("input", {
-      type: field.secret ? "password" : "text",
-      placeholder: present[field.key] ? CHAT_STRINGS.stored : field.placeholder,
-      autocomplete: "off",
-      spellcheck: "false",
-      style: "flex:1 1 auto;min-width:0",
-    }) as HTMLInputElement;
-    const saveBtn = h("button", { text: "Salvar" });
-    const dotEl = statusDot(present[field.key] ?? false);
-    const feedback = h("div", {});
-    saveBtn.addEventListener("click", async () => {
-      const value = input.value.trim();
-      clear(feedback);
-      try {
-        await Bridge.secretSet(field.key, value);
-        present[field.key] = value.length > 0;
-        input.value = "";
-        input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
-        setStatusDot(dotEl, value.length > 0);
-        feedback.append(
-          statusBanner({
-            class: "notice ok",
-            text: value
-              ? t("Saved. It never touches disk.")
-              : t("Key removed."),
-          }),
-        );
-      } catch (err) {
-        setStatusDot(dotEl, "error");
-        feedback.append(
-          alertBanner({
-            class: "notice err",
-            text: t("Could not save: {error}", { error: errorText(err) }),
-          }),
-        );
-      }
-    });
-    rows.append(
-      labeledRow(field.label, input, {
-        labelStyle: "min-width:104px",
-        extra: [saveBtn, dotEl],
-      }),
-      feedback,
-    );
+    rows.append(secretFieldRow(field, present, "Salvar"));
   }
   const hint = h("div", {
     class: "hint",
