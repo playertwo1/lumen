@@ -1,7 +1,7 @@
 // Small pieces every settings section draws with.
 
-import { clear, h, scrollableRegion } from "../views/dom";
-import { t } from "../i18n/i18n";
+import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
+import { type Msg, t } from "../i18n/i18n";
 
 let nextFieldId = 0;
 
@@ -23,21 +23,33 @@ function isNativeLabelable(el: HTMLElement): boolean {
 }
 
 export interface LabeledRowOptions {
+  labelClass?: string;
   labelStyle?: string;
+  visuallyHiddenLabel?: boolean;
+  rowClass?: string;
+  rowStyle?: string;
+  controlRowClass?: string;
   describedBy?: HTMLElement | null;
   extra?: (HTMLElement | null | false)[];
 }
 
 export function labeledRow(
-  labelText: string,
+  labelText: string | Msg,
   control: HTMLElement,
   opts: LabeledRowOptions = {},
 ): HTMLElement {
   const labelId = uniqueId("settings-label");
-  const labelAttrs: Record<string, string | undefined> = {
+  const labelClasses = [
+    opts.labelClass ?? "",
+    opts.visuallyHiddenLabel ? "sr-only" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelAttrs: Attrs = {
     id: labelId,
     text: labelText,
   };
+  if (labelClasses) labelAttrs.class = labelClasses;
   if (opts.labelStyle) labelAttrs.style = opts.labelStyle;
   const labelEl = h("label", labelAttrs);
 
@@ -63,9 +75,112 @@ export function labeledRow(
     wireDescribedBy(control);
   }
 
-  const row = h("div", { class: "row" }, labelEl, control);
-  if (opts.extra) for (const item of opts.extra) if (item) row.append(item);
+  const rowAttrs: Attrs = { class: opts.rowClass ?? "row" };
+  if (opts.rowStyle) rowAttrs.style = opts.rowStyle;
+  const extras = (opts.extra ?? []).filter((item): item is HTMLElement =>
+    Boolean(item),
+  );
+  if (opts.controlRowClass) {
+    const controlRow = h(
+      "div",
+      { class: opts.controlRowClass },
+      control,
+      ...extras,
+    );
+    return h("div", rowAttrs, labelEl, controlRow);
+  }
+  const row = h("div", rowAttrs, labelEl, control);
+  for (const item of extras) row.append(item);
   return row;
+}
+
+export interface SelectFieldOptions<T extends string>
+  extends LabeledRowOptions {
+  selectClass?: string;
+  selectStyle?: string;
+  onChange?: (value: T) => void;
+}
+
+export interface SelectField {
+  row: HTMLElement;
+  label: HTMLLabelElement;
+  select: HTMLSelectElement;
+}
+
+export function selectField<T extends string>(
+  labelText: string | Msg,
+  options: [T, string][],
+  value: T,
+  opts: SelectFieldOptions<T> = {},
+): SelectField {
+  const selectAttrs: Attrs = {};
+  if (opts.selectClass) selectAttrs.class = opts.selectClass;
+  if (opts.selectStyle) selectAttrs.style = opts.selectStyle;
+  const selectEl = h("select", selectAttrs) as HTMLSelectElement;
+  for (const [id, text] of options) {
+    selectEl.append(h("option", { value: id, text }));
+  }
+  selectEl.value = value;
+  if (opts.onChange) {
+    selectEl.addEventListener("change", () =>
+      opts.onChange?.(selectEl.value as T),
+    );
+  }
+  const row = labeledRow(labelText, selectEl, opts);
+  const label = row.children[0] as HTMLLabelElement;
+  return { row, label, select: selectEl };
+}
+
+export interface TextFieldOptions extends LabeledRowOptions {
+  type?: string;
+  placeholder?: string | Msg;
+  value?: string;
+  autocomplete?: string;
+  spellcheck?: boolean;
+  min?: string | number;
+  max?: string | number;
+  inputClass?: string;
+  inputStyle?: string;
+  onEnter?: () => void;
+  onInput?: (value: string) => void;
+}
+
+export interface TextField {
+  row: HTMLElement;
+  label: HTMLLabelElement;
+  input: HTMLInputElement;
+}
+
+export function textField(
+  labelText: string | Msg,
+  opts: TextFieldOptions = {},
+): TextField {
+  const inputAttrs: Attrs = {
+    type: opts.type ?? "text",
+  };
+  if (opts.placeholder !== undefined) inputAttrs.placeholder = opts.placeholder;
+  if (opts.value !== undefined) inputAttrs.value = opts.value;
+  if (opts.autocomplete !== undefined)
+    inputAttrs.autocomplete = opts.autocomplete;
+  if (opts.spellcheck !== undefined)
+    inputAttrs.spellcheck = String(opts.spellcheck);
+  if (opts.min !== undefined) inputAttrs.min = String(opts.min);
+  if (opts.max !== undefined) inputAttrs.max = String(opts.max);
+  if (opts.inputClass) inputAttrs.class = opts.inputClass;
+  if (opts.inputStyle) inputAttrs.style = opts.inputStyle;
+
+  const inputEl = h("input", inputAttrs) as HTMLInputElement;
+  if (opts.onEnter) {
+    inputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") opts.onEnter?.();
+    });
+  }
+  if (opts.onInput) {
+    inputEl.addEventListener("input", () => opts.onInput?.(inputEl.value));
+  }
+  const row = labeledRow(labelText, inputEl, opts);
+  const label = row.children[0] as HTMLLabelElement;
+  return { row, label, input: inputEl };
 }
 
 export interface DiffPlan {
