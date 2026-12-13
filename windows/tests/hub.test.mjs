@@ -678,6 +678,83 @@ test("shell error boundary ignores stale renderer errors after rapid sidebar nav
   assert.equal(root.find("H1")[0].textContent, "Dictionary ok");
 });
 
+test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dismisses via Escape, scrim, close button, and page selection", async () => {
+  const { root, off, buttons } = await openHub();
+  try {
+    const side = root.querySelector("#hub-side");
+    const panel = root.find(".hub-panel")[0];
+    const toggle = root.find(".hub-nav-toggle")[0];
+    const close = root.find(".hub-nav-close")[0];
+    const scrim = root.find(".hub-drawer-scrim")[0];
+    const topbarTitle = root.find(".hub-topbar-title")[0];
+    const paletteTrigger = root.find(".hub-palette-trigger")[0];
+
+    assert.ok(side, "sidebar has id=hub-side");
+    assert.ok(paletteTrigger, "sidebar has unified command palette trigger");
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(toggle.getAttribute("aria-controls"), "hub-side");
+    assert.equal(toggle.getAttribute("aria-label"), t("Open navigation"));
+    assert.equal(close.getAttribute("aria-label"), t("Close navigation"));
+    assert.equal(topbarTitle.textContent, t("Dictation"));
+    assert.equal(panel.hasAttribute("inert"), false);
+
+    // Open drawer
+    toggle.fire("click");
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(side.classList.contains("drawer-open"), true);
+    assert.equal(side.getAttribute("aria-modal"), "true");
+    assert.equal(scrim.classList.contains("drawer-open"), true);
+    assert.equal(panel.hasAttribute("inert"), true);
+    assert.equal(
+      document.activeElement,
+      close,
+      "initial focus moves to drawer close button",
+    );
+
+    // Escape closes drawer and restores focus to toggle
+    side.fire("keydown", { key: "Escape" });
+    assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, toggle);
+
+    // Close via scrim click
+    toggle.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), true);
+    scrim.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, toggle);
+
+    // Close via close button click
+    toggle.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), true);
+    close.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(document.activeElement, toggle);
+
+    // Close via page selection and update topbar title
+    toggle.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), true);
+    buttons[general].fire("click");
+    await settle();
+    assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, toggle);
+    assert.equal(topbarTitle.textContent, t("General"));
+
+    // Language change updates drawer toggle and close button labels
+    setLanguage("pt-BR");
+    await settle();
+    assert.equal(toggle.getAttribute("aria-label"), "Abrir navegação");
+    assert.equal(close.getAttribute("aria-label"), "Fechar navegação");
+    assert.equal(topbarTitle.textContent, t("General"));
+  } finally {
+    off();
+  }
+});
+
 test("command palette opens via Ctrl+P, Ctrl+K, hub-open-palette event, and sidebar Ctrl+K trigger, traps focus, and restores focus on Escape", async () => {
   setLanguage("pt-BR");
   const { root, off, buttons } = await openHub();
@@ -757,6 +834,39 @@ test("command palette opens via Ctrl+P, Ctrl+K, hub-open-palette event, and side
     assert.equal(document.body.find(".hub-palette-scrim").length, 0);
   } finally {
     off();
+  }
+});
+
+test("resizing above 720px via matchMedia automatically closes drawer and clears inert", async () => {
+  const listeners = [];
+  const prevMatchMedia = window.matchMedia;
+  window.matchMedia = (query) => ({
+    matches: query === "(max-width: 720px)",
+    media: query,
+    addEventListener: (_type, fn) => listeners.push(fn),
+    removeEventListener: () => {},
+  });
+  try {
+    const { root, off } = await openHub();
+    try {
+      const side = root.querySelector("#hub-side");
+      const panel = root.find(".hub-panel")[0];
+      const toggle = root.find(".hub-nav-toggle")[0];
+
+      toggle.fire("click");
+      assert.equal(side.classList.contains("drawer-open"), true);
+      assert.equal(panel.hasAttribute("inert"), true);
+
+      // Simulate widening viewport above 720px
+      for (const fn of listeners) fn({ matches: false });
+      assert.equal(side.classList.contains("drawer-open"), false);
+      assert.equal(toggle.getAttribute("aria-expanded"), "false");
+      assert.equal(panel.hasAttribute("inert"), false);
+    } finally {
+      off();
+    }
+  } finally {
+    window.matchMedia = prevMatchMedia;
   }
 });
 
