@@ -175,6 +175,7 @@ test("escolher 1 hora envia o silêncio até daqui a uma hora, avisa e o Desfaze
 
 test("com o silêncio ligado a barra mostra até quando, e o Desligar envia até 0", async (t) => {
   const sent = setup(t, { painel_wa_chats: () => CHATS });
+  mock.timers.enable({ apis: ["Date"], now: at(0, 14, 0) });
   WhatsApp.view = waView([], {
     silencedUntil: Date.now() + 2 * 60 * 60 * 1000,
   });
