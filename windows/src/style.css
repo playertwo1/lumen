@@ -951,7 +951,7 @@ body {
 
 .diff-line .sym {
   flex: 0 0 12px;
-  color: #454850;
+  color: var(--dim-4);
 }
 
 .diff-line .txt {
@@ -1535,7 +1535,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 0;
   border-radius: 999px;
   background: rgba(255, 255, 255, 0.06);
-  color: #5c6370;
+  color: var(--dim-3);
   cursor: default;
 }
 
@@ -2614,7 +2614,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 0;
   background: transparent;
   font: 400 10px var(--mono);
-  color: #7c5cffd9;
+  color: var(--indigo);
   text-align: left;
   cursor: default;
   white-space: nowrap;
@@ -4220,7 +4220,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   white-space: nowrap;
   flex: 0 0 auto;
   font: 400 9.5px var(--font);
-  color: #6b7079;
+  color: var(--dim-2);
   cursor: default;
 }
 
