@@ -225,3 +225,226 @@ test("each chosen bird shows while dictating even with live text off and without
   });
   hidden();
 });
+
+function assertAllButtonsAccessible(container, label) {
+  const buttons = container.querySelectorAll("button");
+  assert.ok(buttons.length > 0, `expected at least one button in ${label}`);
+  for (const btn of buttons) {
+    assert.equal(
+      btn.getAttribute("type"),
+      "button",
+      `button in ${label} must have type="button"`,
+    );
+    const name =
+      (btn.getAttribute("aria-label") ?? "").trim() ||
+      (btn.textContent ?? "").trim();
+    assert.ok(
+      name.length > 0,
+      `button in ${label} must have a non-empty accessible name`,
+    );
+  }
+}
+
+test("every rendered button across resting, toolbar, commands, edge menu, note, hands-free, announcement, and voice states has type='button' and an accessible name", async (context) => {
+  const originalInvoke = internals.invoke;
+  await boot(context, { ...idle, enabled: true });
+  context.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "mochi_buttons") {
+      return [
+        {
+          id: "vol-up",
+          icon: "volumeUp",
+          label: "Volume up",
+          available: true,
+          reason: null,
+        },
+        {
+          id: "media-next",
+          icon: "next",
+          label: "Next track",
+          available: false,
+          reason: "No media playing",
+        },
+      ];
+    }
+    return originalInvoke(cmd, args);
+  });
+
+  // Resting pill trigger
+  const trigger = root.querySelector("#pill-trigger");
+  assert.ok(trigger, "resting pill renders a focusable trigger button");
+  assert.equal(trigger.tagName, "BUTTON");
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assertAllButtonsAccessible(root, "resting");
+
+  // Expanded toolbar via pill-focus
+  emit("pill-focus", true);
+  assertAllButtonsAccessible(root, "toolbar");
+  const toolbar = root.querySelector('[role="toolbar"]');
+  assert.ok(toolbar, "expanded capsule exposes role=toolbar");
+  assert.equal(toolbar.getAttribute("aria-orientation"), "horizontal");
+  assert.ok((toolbar.getAttribute("aria-label") ?? "").length > 0);
+
+  // Commands submenu (including disabled command with aria-description)
+  root.querySelector("#pill-btn-commands").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  assertAllButtonsAccessible(root, "commands");
+  const disabledCmd = root.querySelector("#pill-cmd-media-next");
+  assert.ok(disabledCmd);
+  assert.equal(disabledCmd.getAttribute("aria-disabled"), "true");
+  assert.equal(
+    disabledCmd.getAttribute("aria-description"),
+    "No media playing",
+  );
+
+  // Back to toolbar, then Move pill edge menu
+  root.querySelector("#pill-btn-back").fire("click");
+  root.querySelector("#pill-btn-move").fire("click");
+  assertAllButtonsAccessible(root, "edgeMenu");
+
+  // Hands-free state
+  emit("pill-state", { ...idle, enabled: true, phase: "locked" });
+  assertAllButtonsAccessible(root, "handsFree");
+
+  // Note recording state
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    noteStartedAt: Date.now() - 5000,
+  });
+  assertAllButtonsAccessible(root, "note");
+
+  // Announcement with action + close buttons
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    announcement: {
+      id: 7,
+      icon: "check",
+      tint: "green",
+      text: "Ready",
+      action: "Open",
+    },
+  });
+  assertAllButtonsAccessible(root, "announcement");
+
+  // Voice bubble with Stop button
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "listening", heard: "Hi", answer: "" },
+  });
+  assertAllButtonsAccessible(root, "voice");
+});
+
+test("keyboard navigation, roving tabindex, focus preservation across render(), and on-demand focus handoff work on horizontal and vertical edges", async (context) => {
+  await boot(context, { ...idle, enabled: true, edge: "bottom" });
+
+  // Focus shortcut activates pill, expands toolbar, focuses first action button
+  emit("pill-focus", true);
+  assert.deepEqual(sent("pill_focus").at(-1), {
+    focused: true,
+    restorePrior: true,
+  });
+  const dictateBtn = root.querySelector("#pill-btn-dictate");
+  assert.equal(document.activeElement, dictateBtn);
+
+  // ArrowRight moves to Record a call
+  dictateBtn.fire("keydown", { key: "ArrowRight", bubbles: true });
+  const noteBtn = root.querySelector("#pill-btn-note");
+  assert.equal(document.activeElement, noteBtn);
+
+  // State update triggering render() preserves focus on the same button ID
+  emit("pill-state", { ...idle, enabled: true, edge: "bottom", micOpen: true });
+  assert.equal(document.activeElement?.id, "pill-btn-note");
+
+  // Switch to vertical edge: aria-orientation becomes vertical and ArrowDown navigates
+  emit("pill-state", { ...idle, enabled: true, edge: "left", micOpen: true });
+  const vToolbar = root.querySelector('[role="toolbar"]');
+  assert.equal(vToolbar.getAttribute("aria-orientation"), "vertical");
+  assert.equal(document.activeElement?.id, "pill-btn-note");
+  document.activeElement.fire("keydown", { key: "ArrowDown", bubbles: true });
+  assert.equal(document.activeElement?.id, "pill-btn-hub");
+
+  // Running dictate releases focus (restoring prior window) and dispatches action
+  document.activeElement.fire("keydown", { key: "Home", bubbles: true });
+  assert.equal(document.activeElement?.id, "pill-btn-dictate");
+  document.activeElement.fire("click");
+  assert.deepEqual(sent("pill_focus").at(-1), {
+    focused: false,
+    restorePrior: true,
+  });
+  assert.deepEqual(sent("pill_action").at(-1), {
+    action: "dictate",
+    id: null,
+  });
+});
+
+test("tooltips comply with WCAG 1.4.13: shown on focusin and pointerenter, hoverable on .bubble, linked via aria-describedby, and dismissible on Escape without moving focus", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+  emit("pill-focus", true);
+
+  const dictateBtn = root.querySelector("#pill-btn-dictate");
+  dictateBtn.fire("focusin");
+  let tip = root.querySelector("#pill-tooltip");
+  assert.ok(tip, "tooltip renders on focusin");
+  assert.equal(tip.getAttribute("role"), "tooltip");
+  assert.equal(dictateBtn.getAttribute("aria-describedby"), "pill-tooltip");
+
+  // Hovering onto .bubble keeps the tooltip open even after pointerleave on button
+  dictateBtn.fire("pointerenter");
+  dictateBtn.fire("pointerleave");
+  tip.fire("pointerenter");
+  mock.timers.tick(200);
+  assert.ok(
+    root.querySelector("#pill-tooltip"),
+    "tooltip stays visible while pointer is over .bubble",
+  );
+
+  // First Escape dismisses tooltip without moving focus or collapsing toolbar
+  dictateBtn.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(root.querySelector("#pill-tooltip"), null);
+  assert.equal(dictateBtn.getAttribute("aria-describedby"), null);
+  assert.equal(document.activeElement, dictateBtn);
+  assert.ok(root.querySelector('[role="toolbar"]'), "toolbar remains open");
+
+  // Second Escape collapses toolbar and returns OS focus
+  dictateBtn.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(root.querySelector('[role="toolbar"]'), null);
+  assert.ok(root.querySelector("#pill-trigger"), "returns to resting pill");
+  assert.deepEqual(sent("pill_focus").at(-1), {
+    focused: false,
+    restorePrior: true,
+  });
+});
+
+test("Move pill edge menu repositions via pill_set_edge without dragging and announces the new edge", async (context) => {
+  await boot(context, { ...idle, enabled: true, edge: "bottom" });
+  emit("pill-focus", true);
+
+  root.querySelector("#pill-btn-move").fire("click");
+  for (const edge of [
+    "bottom",
+    "bottom-left",
+    "bottom-right",
+    "left",
+    "right",
+    "top",
+  ]) {
+    assert.ok(
+      root.querySelector(`#pill-edge-${edge}`),
+      `edge preset ${edge} should be rendered`,
+    );
+  }
+  assert.equal(
+    root.querySelector("#pill-edge-bottom").getAttribute("aria-pressed"),
+    "true",
+  );
+
+  root.querySelector("#pill-edge-top").fire("click");
+  assert.deepEqual(sent("pill_set_edge").at(-1), { edge: "top" });
+  mock.timers.tick(10);
+  const polite = document.body.querySelector('[data-live-region="polite"]');
+  assert.ok(polite, "polite live region is mounted");
+  assert.match(polite.textContent, /Top/i);
+});

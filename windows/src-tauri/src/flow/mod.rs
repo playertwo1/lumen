@@ -1090,8 +1090,37 @@ pub fn pill_drag_end(app: AppHandle, flow: State<Arc<Flow>>) {
     let _ = app.emit("flow-prefs", &prefs);
 }
 
+/// Moves the pill to a preset screen edge without pointer dragging (WCAG 2.2 SC 2.5.7).
+#[tauri::command]
+pub fn pill_set_edge(app: AppHandle, flow: State<Arc<Flow>>, edge: store::Edge) {
+    if edge == store::Edge::Hidden {
+        return;
+    }
+    let offset = 0.5;
+    let prefs = {
+        let mut store = flow.store.lock_or_recover();
+        store.prefs.edge = edge;
+        store.prefs.pill_offset = offset;
+        store.save_prefs();
+        store.prefs.clone()
+    };
+    pill::update(&app, |s| {
+        s.edge = pill::edge_name(edge).into();
+        s.offset = offset;
+    });
+    pill::reposition(&app);
+    let _ = app.emit("flow-prefs", &prefs);
+}
+
+/// Enables or disables on-demand keyboard activation on the pill window.
+#[tauri::command]
+pub fn pill_focus(app: AppHandle, focused: bool, restore_prior: Option<bool>) {
+    pill::set_focus(&app, focused, restore_prior.unwrap_or(true));
+}
+
 #[tauri::command]
 pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: Option<u64>) {
+    pill::set_focus(&app, false, action != "hub");
     let flow = flow.inner().clone();
     match action.as_str() {
         "dictate" => {

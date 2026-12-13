@@ -589,6 +589,7 @@ fn layer_shell_wanted() -> bool {
 
 /// True once the island window is a layer-shell surface.
 static LAYER_SURFACE: AtomicBool = AtomicBool::new(false);
+static PILL_LAYER_SURFACE: AtomicBool = AtomicBool::new(false);
 
 /// The input region last asked for, re-applied whenever the window is mapped:
 /// GTK resets it to the whole window on map. Until the page reports the island
@@ -789,10 +790,10 @@ pub fn pin_to_monitor(win: &WebviewWindow, x: i32, y: i32) {
 /// typed in.
 pub fn set_activating(win: &WebviewWindow, activating: bool) {
     let Ok(gw) = win.gtk_window() else { return };
-    // The island is created `focusable: false` (tauri.linux.conf.json), so GTK
+    // The island and pill are created `focusable: false`, so GTK
     // refuses focus until we say otherwise — on a layer surface too.
     gw.set_accept_focus(activating);
-    if LAYER_SURFACE.load(Ordering::Relaxed) {
+    if LAYER_SURFACE.load(Ordering::Relaxed) || PILL_LAYER_SURFACE.load(Ordering::Relaxed) {
         let mode = if activating {
             layer::KEYBOARD_ON_DEMAND
         } else {
@@ -800,6 +801,14 @@ pub fn set_activating(win: &WebviewWindow, activating: bool) {
         };
         unsafe { layer::gtk_layer_set_keyboard_mode(gtk_window_ptr(&gw), mode) };
     }
+}
+
+pub fn window_hwnd(_win: &WebviewWindow) -> Option<u64> {
+    None
+}
+
+pub fn focus_hwnd(_raw: u64) -> bool {
+    false
 }
 
 /// Only this rectangle (window-logical pixels) takes the mouse; `None` means
@@ -1195,6 +1204,7 @@ pub fn prepare_pill_window(win: &WebviewWindow, mode: super::DesktopMode) -> boo
                 layer::gtk_layer_set_exclusive_zone(ptr, 0);
                 layer::gtk_layer_set_keyboard_mode(ptr, layer::KEYBOARD_NONE);
             }
+            PILL_LAYER_SURFACE.store(true, Ordering::Relaxed);
             let remapped = std::cell::Cell::new(false);
             gw.connect_map_event(move |w, _| {
                 reapply(w);

@@ -37,6 +37,7 @@ export const SHORTCUT_TEXT = {
   // Só com texto em português (pt-BR, D-053.7), em extra.json.
   clipboardHistory: N_("Clipboard history"),
   ocrScreen: N_("Copy text from the screen"),
+  focusPill: N_("Focus dictation pill"),
   island: {
     nextPrev: N_("Next or previous pill"),
     byNumber: N_("Go to pill 1 to 9"),
@@ -71,7 +72,8 @@ export type ShortcutId =
   | "captureScreen"
   | "voiceCommand"
   | "clipboardHistory"
-  | "ocrScreen";
+  | "ocrScreen"
+  | "focusPill";
 
 export interface ShortcutDef {
   id: ShortcutId;
@@ -113,6 +115,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Histórico da área de transferência e "Copiar texto da tela": H e O não são caracteres AltGr nos layouts verificados.
   def("clipboardHistory", "Ctrl+Alt+H", true, true),
   def("ocrScreen", "Ctrl+Alt+O", true, true),
+  // Focus dictation pill toolbar on demand (B is free on checked AltGr layouts).
+  def("focusPill", "Ctrl+Alt+B", true, true),
 ];
 
 export interface Binding {

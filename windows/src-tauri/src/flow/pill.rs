@@ -85,6 +85,10 @@ pub struct Pill {
     shown: AtomicBool,
     /// The pointer is on the pill or its bubble: a message waits for it to leave.
     pub hovered: AtomicBool,
+    /// The pill window is currently accepting keyboard focus on demand.
+    focused: AtomicBool,
+    /// Prior foreground window handle saved before activating the pill (Windows).
+    prior_foreground: Mutex<Option<u64>>,
     #[cfg(target_os = "linux")]
     pointer_watch: AtomicBool,
     /// Parks the Windows cursor poll while the pill is hidden.
@@ -168,6 +172,8 @@ pub fn setup(app: &AppHandle) {
         hot: Mutex::new(Vec::new()),
         shown: AtomicBool::new(false),
         hovered: AtomicBool::new(false),
+        focused: AtomicBool::new(false),
+        prior_foreground: Mutex::new(None),
         #[cfg(target_os = "linux")]
         pointer_watch: AtomicBool::new(false),
         poll: (Mutex::new(false), Condvar::new()),
@@ -193,6 +199,43 @@ pub fn dictating(app: &AppHandle) -> bool {
 
 pub fn get(app: &AppHandle) -> Option<Arc<Pill>> {
     app.try_state::<Arc<Pill>>().map(|s| s.inner().clone())
+}
+
+/// Enables or disables on-demand keyboard focus on the pill window.
+/// On Windows, saves the prior foreground HWND before activation and restores it
+/// when releasing focus (`restore_prior == true`) so dictation paste targets the
+/// user's active application.
+pub fn set_focus(app: &AppHandle, activating: bool, restore_prior: bool) {
+    let Some(pill) = get(app) else { return };
+    let Some(win) = window(app) else { return };
+    if activating {
+        if !pill.shown.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(fg) = super::os::foreground_window() {
+            if platform::window_hwnd(&win) != Some(fg) {
+                *pill.prior_foreground.lock().unwrap() = Some(fg);
+            }
+        }
+        pill.focused.store(true, Ordering::Relaxed);
+        let w = win.clone();
+        let _ = app.run_on_main_thread(move || {
+            platform::set_activating(&w, true);
+            let _ = w.set_focus();
+        });
+    } else {
+        let was = pill.focused.swap(false, Ordering::Relaxed);
+        let prior = pill.prior_foreground.lock().unwrap().take();
+        let w = win.clone();
+        let _ = app.run_on_main_thread(move || {
+            platform::set_activating(&w, false);
+        });
+        if restore_prior && was {
+            if let Some(hwnd) = prior {
+                let _ = platform::focus_hwnd(hwnd);
+            }
+        }
+    }
 }
 
 /// WebKitGTK can miss pointerleave when the window's input region changes.
@@ -369,6 +412,14 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
 
 fn show(app: &AppHandle, pill: &Pill, visible: bool) {
     let Some(win) = window(app) else { return };
+    if !visible {
+        pill.focused.store(false, Ordering::Relaxed);
+        *pill.prior_foreground.lock().unwrap() = None;
+        let w = win.clone();
+        let _ = app.run_on_main_thread(move || {
+            platform::set_activating(&w, false);
+        });
+    }
     crate::webview_memory::set_low(&win, !visible);
     match pill.mode {
         DesktopMode::Poll => {
