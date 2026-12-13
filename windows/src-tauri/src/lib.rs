@@ -471,12 +471,10 @@ fn open_in_vscode(path: Option<String>) -> bool {
     false
 }
 
-/// "Open terminal": brings forward the terminal or editor window the session
-/// runs in, when it was found (see session_window.rs); otherwise opens the
-/// folder in VS Code, as before. A session in herdr also gets its pane selected,
-/// and never falls back to VS Code.
-#[tauri::command]
-pub(crate) async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+pub(crate) async fn focus_or_open_session(
+    session_id: Option<String>,
+    path: Option<String>,
+) -> bool {
     let in_herdr = session_id.as_deref().is_some_and(herdr::focus);
     let Some(owners) = session_id.as_deref().and_then(session_window::lookup) else {
         return in_herdr || open_in_vscode(path);
@@ -511,6 +509,15 @@ pub(crate) async fn open_session(session_id: Option<String>, path: Option<String
         });
         true
     }
+}
+
+/// "Open terminal": brings forward the terminal or editor window the session
+/// runs in, when it was found (see session_window.rs); otherwise opens the
+/// folder in VS Code, as before. A session in herdr also gets its pane selected,
+/// and never falls back to VS Code.
+#[tauri::command]
+async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+    focus_or_open_session(session_id, path).await
 }
 
 /// The Claude Desktop pill's target: the Claude app (Windows, and Linux with
