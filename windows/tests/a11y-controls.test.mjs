@@ -452,7 +452,7 @@ test("words.ts dictionaryPage, snippetsPage, and settings/whatsapp.ts pair nativ
   await dictionaryPage(dictPage, stubCtx);
   const dictLabels = dictPage.find("LABEL");
   const dictInputs = dictPage.find("INPUT");
-  assert.equal(dictInputs.length, 3);
+  assert.equal(dictInputs.length, 5);
   for (const inp of dictInputs) {
     assert.ok(inp.id, "dictionary input has an id");
     const paired = dictLabels.find((l) => l.getAttribute("for") === inp.id);

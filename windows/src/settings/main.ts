@@ -3476,11 +3476,7 @@ async function main() {
   hub = await startHub(windowRoot, {
     version,
     flowPages: FLOW_PAGE_RENDERERS,
-    renderNotch: async (page, container) => {
-      notchPage = page;
-      root = container;
-      await render();
-    },
+    renderNotch,
   });
   onLanguageChange(() => {
     applyDirection();
@@ -3508,6 +3504,13 @@ async function main() {
 /** The Notch page being shown. */
 let notchPage: PageId = "general";
 
+/** Renders a Notch settings page into `container`. Exported for unit tests. */
+export async function renderNotch(page: PageId, container: HTMLElement) {
+  notchPage = page;
+  root = container;
+  await render();
+}
+
 /**
  * Orca answers through its command line, which takes seconds: the page is drawn
  * with `placeholder` in place, and the answer takes its place when it arrives.
@@ -3523,100 +3526,14 @@ function whenOrcaAnswers(
 
 /** Reads what the sections of the Notch page show and draws them. */
 async function render() {
+  const page = notchPage;
   const container = root;
-  const status = (await Bridge.hooksStatus()) ?? {
-    installed: false,
-    planRelayInstalled: false,
-    settingsPath: "",
-    hookPath: "",
-    hookReady: false,
-  };
-  const [agents, mcpAgents] = await Promise.all([
-    Bridge.agentHooksList(),
-    MochiBridge.mcpStatus().catch(() => []),
-  ]);
-
-  const hasKey = (await Bridge.secretPresent("anthropic-api-key")) ?? false;
-  const claudeRelay = !hasKey && ((await Bridge.claudeReady()) ?? false);
-  const shortcutReport = await Bridge.shortcutsStatus();
-
-  const keys = [
-    "stripe-api-key",
-    "github-token",
-    "github-pr-token",
-    "gitlab-url",
-    "gitlab-token",
-    "gitea-url",
-    "gitea-token",
-    "vercel-token",
-    "n8n-url",
-    "n8n-api-key",
-    "resend-api-key",
-    "notion-api-key",
-    "calcom-api-key",
-    ...PONTE_ORBIT_FIELDS.map((f) => f.key),
-  ];
-  const present: Record<string, boolean> = {};
-  for (const k of keys) present[k] = (await Bridge.secretPresent(k)) ?? false;
 
   // A main pill this build can run, and no pill declared twice.
   settings = { ...settings, ...sanitizeDeclared(settings) };
-  const connected: Record<string, boolean> = {
-    ...((await Bridge.agentHooksStatus()) ?? {}),
-  };
-  for (const def of availablePills()) {
-    if (def.connect.kind === "key") {
-      connected[def.id] =
-        present[def.connect.key] ??
-        (await Bridge.keyReady(def.connect.key)) ??
-        false;
-    }
-  }
-  /** A chat provider's key was saved or removed: its pill's row says so at once. */
-  const keyChanged = (key: string, on: boolean) => {
-    for (const def of availablePills()) {
-      if (def.connect.kind === "key" && def.connect.key === key)
-        connected[def.id] = on;
-    }
-    for (const redraw of declaredViews) redraw();
-  };
-  const chatKeys: Record<string, boolean> = {};
-  for (const def of CLOUD) {
-    const key = providerDef(def.id).key;
-    if (!key) continue;
-    chatKeys[key] = (await Bridge.secretPresent(key)) ?? false;
-  }
-  const customKey = (await Bridge.secretPresent(CUSTOM_SERVER_KEY)) ?? false;
-  let chatGptStatus: ChatGptAccountStatus | null = null;
-  let chatGptError: string | null = null;
-  if (LUMEN_WINDOWS && notchPage === "chat") {
-    try {
-      chatGptStatus = await Bridge.chatGptStatus();
-    } catch (err) {
-      chatGptError = String(err).replace(/^Error:\s*/, "");
-    }
-  }
-  let googleStatus: GoogleStatus | null = null;
-  let googleError: string | null = null;
-  if (LUMEN_WINDOWS && notchPage === "integrations") {
-    try {
-      googleStatus = await GoogleBridge.status();
-    } catch (err) {
-      googleError = String(err).replace(/^Error:\s*/, "");
-    }
-  }
-
-  // Another page was asked for while this one was reading: that one draws.
-  if (root !== container) return;
-
-  // Only the two pages that show Orca ask for it.
-  const orca =
-    notchPage === "pills" || notchPage === "agents"
-      ? Bridge.orcaState()
-      : Promise.resolve(null);
 
   let buildSections: () => HTMLElement[] = () => [];
-  if (notchPage === "general") {
+  if (page === "general") {
     const [updatesMod, backupMod] = await Promise.all([
       import("./updates"),
       LUMEN_WINDOWS ? import("./backup") : Promise.resolve(null),
@@ -3628,21 +3545,59 @@ async function render() {
         backupMod ? backupMod.backupRows() : [],
       ),
     ];
-  } else if (notchPage === "pills") {
-    const { orcaTabsSections } = await import("./orca");
+  } else if (page === "pills") {
+    const keyPills = availablePills().filter(
+      (
+        def,
+      ): def is PillDefinition & { connect: { kind: "key"; key: string } } =>
+        def.connect.kind === "key",
+    );
+    const uniqueKeys = [...new Set(keyPills.map((def) => def.connect.key))];
+    const [agentHooks, keyEntries, { orcaTabsSections }] = await Promise.all([
+      Bridge.agentHooksStatus(),
+      Promise.all(
+        uniqueKeys.map(
+          async (key) => [key, (await Bridge.keyReady(key)) ?? false] as const,
+        ),
+      ),
+      import("./orca"),
+    ]);
     if (root !== container) return;
+    const keyReadyMap = Object.fromEntries(keyEntries);
+    const connected: Record<string, boolean> = { ...(agentHooks ?? {}) };
+    for (const def of keyPills) {
+      connected[def.id] = keyReadyMap[def.connect.key] ?? false;
+    }
+    const orca = Bridge.orcaState();
     buildSections = () => [
       activePillsSection(connected),
       whenOrcaAnswers(orca, h("div"), orcaTabsSections),
     ];
-  } else if (notchPage === "agents") {
-    const [{ agentsSection }, { orcaAgentSection }, { mcpSection }] =
-      await Promise.all([
-        import("./agents"),
-        import("./orca"),
-        import("./mcp"),
-      ]);
+  } else if (page === "agents") {
+    const [
+      rawStatus,
+      agents,
+      mcpAgents,
+      { agentsSection },
+      { orcaAgentSection },
+      { mcpSection },
+    ] = await Promise.all([
+      Bridge.hooksStatus(),
+      Bridge.agentHooksList(),
+      MochiBridge.mcpStatus().catch(() => []),
+      import("./agents"),
+      import("./orca"),
+      import("./mcp"),
+    ]);
     if (root !== container) return;
+    const status = rawStatus ?? {
+      installed: false,
+      planRelayInstalled: false,
+      settingsPath: "",
+      hookPath: "",
+      hookReady: false,
+    };
+    const orca = Bridge.orcaState();
     buildSections = () => [
       claudeSection(status),
       agentsSection(agents),
@@ -3659,18 +3614,60 @@ async function render() {
       mcpSection(mcpAgents, status.hookReady),
       planSection(status),
     ];
-  } else if (notchPage === "chat") {
-    const [{ claudeModelControl }, chatGptMod] = await Promise.all([
+  } else if (page === "chat") {
+    const [
+      { hasKey, claudeRelay },
+      chatKeyEntries,
+      customKey,
+      chatGpt,
+      { claudeModelControl },
+      chatGptMod,
+    ] = await Promise.all([
+      (async () => {
+        const present =
+          (await Bridge.secretPresent("anthropic-api-key")) ?? false;
+        const relay = !present && ((await Bridge.claudeReady()) ?? false);
+        return { hasKey: present, claudeRelay: relay };
+      })(),
+      Promise.all(
+        CLOUD.flatMap((def) => {
+          const key = providerDef(def.id).key;
+          if (!key) return [];
+          return [
+            Bridge.secretPresent(key).then((v) => [key, v ?? false] as const),
+          ];
+        }),
+      ),
+      Bridge.secretPresent(CUSTOM_SERVER_KEY).then((v) => v ?? false),
+      LUMEN_WINDOWS
+        ? Bridge.chatGptStatus()
+            .then((status) => ({
+              status,
+              error: null as string | null,
+            }))
+            .catch((err) => ({
+              status: null as ChatGptAccountStatus | null,
+              error: String(err).replace(/^Error:\s*/, ""),
+            }))
+        : Promise.resolve({
+            status: null as ChatGptAccountStatus | null,
+            error: null as string | null,
+          }),
       import("./claude-models"),
       LUMEN_WINDOWS ? import("./chatgpt") : Promise.resolve(null),
     ]);
     if (root !== container) return;
+    const chatKeys: Record<string, boolean> =
+      Object.fromEntries(chatKeyEntries);
+    const keyChanged = () => {
+      for (const redraw of declaredViews) redraw();
+    };
     buildSections = () => [
       subscriptionsSection(),
       apiSection(hasKey, claudeRelay, claudeModelControl),
       ...(chatGptMod
         ? [
-            chatGptMod.chatGptAccountSection(chatGptStatus, chatGptError, {
+            chatGptMod.chatGptAccountSection(chatGpt.status, chatGpt.error, {
               settings,
               save,
               onUpdated: () => localRedraw?.(),
@@ -3682,21 +3679,63 @@ async function render() {
       chatProvidersSection(chatKeys, keyChanged),
       localSection(customKey),
     ];
-  } else if (notchPage === "integrations") {
+  } else if (page === "integrations") {
+    const keys = [
+      "stripe-api-key",
+      "github-token",
+      "github-pr-token",
+      "gitlab-url",
+      "gitlab-token",
+      "gitea-url",
+      "gitea-token",
+      "vercel-token",
+      "n8n-url",
+      "n8n-api-key",
+      "resend-api-key",
+      "notion-api-key",
+      "calcom-api-key",
+      ...PONTE_ORBIT_FIELDS.map((f) => f.key),
+    ];
     const hasWhatsAppPill = availablePills().some((p) => p.id === WHATSAPP_ID);
     const hasAvisosPill = availablePills().some(
       (p) => p.id === AVISOS_WINDOWS_ID,
     );
-    const [githubMod, whatsappMod, whatsappPessoalMod, avisosMod] =
-      await Promise.all([
-        LUMEN_WINDOWS ? import("./github-conta") : Promise.resolve(null),
-        hasWhatsAppPill ? import("./whatsapp") : Promise.resolve(null),
-        import("./whatsapp-pessoal"),
-        hasAvisosPill ? import("./avisos-windows") : Promise.resolve(null),
-      ]);
+    const [
+      presentEntries,
+      google,
+      githubMod,
+      whatsappMod,
+      whatsappPessoalMod,
+      avisosMod,
+    ] = await Promise.all([
+      Promise.all(
+        keys.map(
+          async (k) => [k, (await Bridge.secretPresent(k)) ?? false] as const,
+        ),
+      ),
+      LUMEN_WINDOWS
+        ? GoogleBridge.status()
+            .then((status) => ({
+              status,
+              error: null as string | null,
+            }))
+            .catch((err) => ({
+              status: null as GoogleStatus | null,
+              error: String(err).replace(/^Error:\s*/, ""),
+            }))
+        : Promise.resolve({
+            status: null as GoogleStatus | null,
+            error: null as string | null,
+          }),
+      LUMEN_WINDOWS ? import("./github-conta") : Promise.resolve(null),
+      hasWhatsAppPill ? import("./whatsapp") : Promise.resolve(null),
+      import("./whatsapp-pessoal"),
+      hasAvisosPill ? import("./avisos-windows") : Promise.resolve(null),
+    ]);
     if (root !== container) return;
+    const present: Record<string, boolean> = Object.fromEntries(presentEntries);
     buildSections = () => [
-      ...(LUMEN_WINDOWS ? [googleSection(googleStatus, googleError)] : []),
+      ...(LUMEN_WINDOWS ? [googleSection(google.status, google.error)] : []),
       ...(githubMod ? [githubMod.githubContaSection()] : []),
       integrationsSection(present),
       ponteOrbitSection(present),
@@ -3706,13 +3745,15 @@ async function render() {
       ),
       ...avisosWindowsSections(avisosMod?.avisosWindowsSection ?? null),
     ];
-  } else if (notchPage === "phone") {
+  } else if (page === "phone") {
     const { phoneSection } = await import("./phone");
     if (root !== container) return;
     buildSections = () => [
       phoneSection(settings.phoneLink ?? false, toggle, settings),
     ];
-  } else if (notchPage === "shortcuts") {
+  } else if (page === "shortcuts") {
+    const shortcutReport = await Bridge.shortcutsStatus();
+    if (root !== container) return;
     buildSections = () => [shortcutsSection(shortcutReport)];
   }
 
@@ -3722,7 +3763,7 @@ async function render() {
   generalSync = null;
   clear(root);
   root.append(...buildSections());
-  if (notchPage === "general") {
+  if (page === "general") {
     root.append(
       h("div", {
         class: "hint",

@@ -18,8 +18,15 @@ import {
   type HistoryState,
 } from "../../core/agent-usage";
 import type { HubContext } from "../shell";
-import { emptyState } from "../hero";
-import { button, number, row, segmented, select, shortCount } from "../ui";
+import {
+  button,
+  emptyState,
+  number,
+  row,
+  segmented,
+  select,
+  shortCount,
+} from "../ui";
 
 type Period = "week" | "month" | "all";
 
@@ -141,9 +148,20 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
       }),
     );
     if (apps.length === 0) {
-      appsCard.append(
-        emptyState(t("Dictate in an app and it shows here."), "idle"),
+      const emptyCard = emptyState(
+        "Nenhum app registrado ainda",
+        t("Dictate in an app and it shows here."),
+        [
+          button(
+            "Abrir Ditado",
+            () => ctx.navigate("dictation"),
+            "primary",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      appsCard.append(emptyCard);
     } else {
       for (const [name, words] of apps) {
         const share = total > 0 ? words / total : 0;
@@ -167,7 +185,7 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
       }
     }
     body.append(h("div", { class: "hub-chart-row" }, chart, appsCard));
-    body.append(agentUsageCard(agentUsage));
+    body.append(agentUsageCard(agentUsage, () => ctx.navigate("agents")));
     body.append(
       h("div", {
         class: "hub-note",
@@ -178,7 +196,10 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
   draw();
 }
 
-export function agentUsageCard(usage: AgentUsageSnapshot | null): HTMLElement {
+export function agentUsageCard(
+  usage: AgentUsageSnapshot | null,
+  onOpenAgents?: () => void,
+): HTMLElement {
   const card = h(
     "div",
     { class: "hub-card" },
@@ -197,7 +218,15 @@ export function agentUsageCard(usage: AgentUsageSnapshot | null): HTMLElement {
       }),
     );
   if (!usage?.sourceAvailable || usage.sessions.length === 0) {
-    card.append(emptyState(t("No Codex usage records found."), "idle"));
+    const emptyCard = emptyState(
+      "Sem registros de uso",
+      t("No Codex usage records found."),
+      onOpenAgents
+        ? [button("Configurar agentes", onOpenAgents, "primary", true)]
+        : [],
+    );
+    emptyCard.classList.add("hub-state-compact");
+    card.append(emptyCard);
   } else {
     const row = (label: string, value: string) =>
       h(
