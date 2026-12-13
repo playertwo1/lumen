@@ -13,7 +13,7 @@ export function buildPill(
 ): HTMLButtonElement {
   const label =
     task.id === "integration_claude"
-      ? pillDefinition(task.id)!.name
+      ? (pillDefinition(task.id)?.name ?? task.name)
       : task.name;
   const canvas = createMiniBot(task, 24);
   const pill = h(
