@@ -350,7 +350,7 @@ test("propor, permitir uma vez e ver o recibo; o clique manda o token e o alvo q
 });
 
 test("sair da página com o cartão aguardando cancela, e o erro do Rust aparece como erro", async () => {
-  const { container, ctx, restore } = await openPage({
+  const { container, restore } = await openPage({
     action_cards_ci: () => snapshot({ runs: [] }),
     action_cards_demo_propose: () => card({ deadlineMs: Date.now() + 60_000 }),
     action_cards_decide: () =>

@@ -35,8 +35,7 @@ export function coveringSyntheticMonitors(
   monitors: readonly SyntheticMonitor[],
 ): string[] {
   if (
-    !window ||
-    window.kind !== "application" ||
+    window?.kind !== "application" ||
     !window.visible ||
     window.minimized ||
     !validRect(window.bounds)
