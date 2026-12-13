@@ -191,8 +191,8 @@
         // A aba leva o contador ao lado do nome ("Conversas 6"): compara só o nome.
         const click = (txt) => [...document.querySelectorAll("button")].find((b) => (b.getAttribute("role") === "tab" ? b.querySelector("span")?.textContent : b.textContent.trim()) === txt)?.click();
         const row = (txt) => [...document.querySelectorAll(".pn-row")].find((b) => b.textContent.includes(txt))?.click();
-        if (c !== "conversas") {
-          if (c === "dia") click("Meu dia");
+        if (c !== "dia") {
+          if (c === "conversas") click("Conversas");
           else if (c === "quadro" || c === "quadro-feito") click("Quadro");
           else if (c === "chat") { click("Meu dia"); }
           else if (c === "github") click("GitHub");

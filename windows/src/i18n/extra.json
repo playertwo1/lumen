@@ -9340,6 +9340,9 @@
     "Big panel": {
       "pt-BR": "Painel grande"
     },
+    "Big panel tabs": {
+      "pt-BR": "Abas do painel grande"
+    },
     "No conversation is waiting for you.": {
       "pt-BR": "Nenhuma conversa está esperando você."
     },
@@ -9426,6 +9429,15 @@
     },
     "Agents waiting": {
       "pt-BR": "Agentes aguardando"
+    },
+    "Agents working": {
+      "pt-BR": "Agentes trabalhando"
+    },
+    "{waiting} waiting, {working} working": {
+      "pt-BR": "{waiting} aguardando, {working} trabalhando"
+    },
+    "Resume session": {
+      "pt-BR": "Retomar"
     },
     "No e-mail matches this filter.": {
       "pt-BR": "Nenhum e-mail com este filtro."
@@ -10354,11 +10366,11 @@
     "Nothing on the agenda today.": {
       "pt-BR": "Nada na agenda hoje."
     },
-    "Pending on the board": {
-      "pt-BR": "Pendências no quadro"
+    "Nothing needs you right now.": {
+      "pt-BR": "Nada precisa de você agora."
     },
-    "Nothing pending on the board.": {
-      "pt-BR": "Nada pendente no quadro."
+    "Helper": {
+      "pt-BR": "Ajudante"
     },
     "Open on the board": {
       "pt-BR": "Abrir no quadro"
@@ -10447,9 +10459,6 @@
     "Lumen compass": {
       "zh-Hans": "Lumen 指南针", "hi": "Lumen कम्पास", "es": "Brújula de Lumen", "ar": "بوصلة Lumen", "fr": "Boussole Lumen", "bn": "Lumen কম্পাস", "pt-BR": "Bússola do Lumen", "ru": "Компас Lumen", "id": "Kompas Lumen", "de": "Lumen-Kompass", "tr": "Lumen pusulası", "ko": "Lumen 나침반", "ja": "Lumenコンパス"
     },
-    "Lumen companion": {
-      "zh-Hans": "Lumen 伙伴", "hi": "Lumen साथी", "es": "Compañero Lumen", "ar": "رفيق Lumen", "fr": "Compagnon Lumen", "bn": "Lumen সঙ্গী", "pt-BR": "Companheiro Lumen", "ru": "Помощник Lumen", "id": "Pendamping Lumen", "de": "Lumen-Begleiter", "tr": "Lumen yardımcısı", "ko": "Lumen 동반자", "ja": "Lumenコンパニオン"
-    },
     "Lumen greeting animation": {
       "zh-Hans": "Lumen 问候动画", "hi": "Lumen अभिवादन एनीमेशन", "es": "Animación de saludo de Lumen", "ar": "رسوم تحية Lumen", "fr": "Animation d’accueil de Lumen", "bn": "Lumen অভিবাদন অ্যানিমেশন", "pt-BR": "Animação de boas-vindas do Lumen", "ru": "Анимация приветствия Lumen", "id": "Animasi sapaan Lumen", "de": "Lumen-Begrüßungsanimation", "tr": "Lumen karşılama animasyonu", "ko": "Lumen 인사 애니메이션", "ja": "Lumenの挨拶アニメーション"
     },
@@ -10518,6 +10527,78 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Dictation toolbar": {
+      "zh-Hans": "听写工具栏", "hi": "डिक्टेशन टूलबार", "es": "Barra de herramientas de dictado", "ar": "شريط أدوات الإملاء", "fr": "Barre d'outils de dictée", "bn": "ডিকটেশন টুলবার", "pt-BR": "Barra de ferramentas do ditado", "ru": "Панель диктовки", "id": "Bilah alat dikte", "de": "Diktier-Symbolleiste", "tr": "Dikte araç çubuğu", "ko": "받아쓰기 도구 모음", "ja": "音声入力ツールバー"
+    },
+    "Dictate": {
+      "zh-Hans": "听写", "hi": "डिक्टेट करें", "es": "Dictar", "ar": "إملاء", "fr": "Dicter", "bn": "ডিকটেট করুন", "pt-BR": "Ditar", "ru": "Диктовать", "id": "Dikte", "de": "Diktieren", "tr": "Dikte et", "ko": "받아쓰기", "ja": "音声入力"
+    },
+    "Move pill": {
+      "zh-Hans": "移动悬浮条", "hi": "पिल को स्थानांतरित करें", "es": "Mover la píldora", "ar": "نقل الشريط", "fr": "Déplacer la pilule", "bn": "পিল সরান", "pt-BR": "Mover a pílula", "ru": "Переместить панель", "id": "Pindahkan pil", "de": "Leiste verschieben", "tr": "Hapı taşı", "ko": "필 이동", "ja": "ピルを移動"
+    },
+    "Top": {
+      "zh-Hans": "顶部", "hi": "शीर्ष", "es": "Arriba", "ar": "الأعلى", "fr": "Haut", "bn": "উপরে", "pt-BR": "Em cima", "ru": "Сверху", "id": "Atas", "de": "Oben", "tr": "Üst", "ko": "위쪽", "ja": "上"
+    },
+    "Toolbar opened": {
+      "zh-Hans": "工具栏已打开", "hi": "टूलबार खुल गया", "es": "Barra de herramientas abierta", "ar": "تم فتح شريط الأدوات", "fr": "Barre d'outils ouverte", "bn": "টুলবার খোলা হয়েছে", "pt-BR": "Barra de ferramentas aberta", "ru": "Панель инструментов открыта", "id": "Bilah alat dibuka", "de": "Symbolleiste geöffnet", "tr": "Araç çubuğu açıldı", "ko": "도구 모음이 열렸습니다", "ja": "ツールバーを開きました"
+    },
+    "Commands opened": {
+      "zh-Hans": "命令栏已打开", "hi": "कमांड खुल गए", "es": "Comandos abiertos", "ar": "تم فتح الأوامر", "fr": "Commandes ouvertes", "bn": "কমান্ড খোলা হয়েছে", "pt-BR": "Comandos abertos", "ru": "Команды открыты", "id": "Perintah dibuka", "de": "Befehle geöffnet", "tr": "Komutlar açıldı", "ko": "명령이 열렸습니다", "ja": "コマンドを開きました"
+    },
+    "Move pill menu opened": {
+      "zh-Hans": "移动悬浮条菜单已打开", "hi": "पिल स्थानांतरित करें मेनू खुल गया", "es": "Menú para mover la píldora abierto", "ar": "تم فتح قائمة نقل الشريط", "fr": "Menu de déplacement de la pilule ouvert", "bn": "পিল সরানোর মেনু খোলা হয়েছে", "pt-BR": "Menu de mover a pílula aberto", "ru": "Меню перемещения панели открыто", "id": "Menu pindah pil dibuka", "de": "Menü zum Verschieben der Leiste geöffnet", "tr": "Hapı taşı menüsü açıldı", "ko": "필 이동 메뉴가 열렸습니다", "ja": "ピル移動メニューを開きました"
+    },
+    "Pill moved to {0}": {
+      "zh-Hans": "悬浮条已移至{0}", "hi": "पिल को {0} पर ले जाया गया", "es": "Píldora movida a {0}", "ar": "تم نقل الشريط إلى {0}", "fr": "Pilule déplacée vers {0}", "bn": "পিল {0}-এ সরানো হয়েছে", "pt-BR": "Pílula movida para {0}", "ru": "Панель перемещена: {0}", "id": "Pil dipindahkan ke {0}", "de": "Leiste verschoben nach {0}", "tr": "Hap {0} konumuna taşındı", "ko": "필이 {0}(으)로 이동되었습니다", "ja": "ピルを{0}に移動しました"
+    },
+    "Focus dictation pill": {
+      "zh-Hans": "聚焦听写悬浮条", "hi": "डिक्टेशन पिल पर फ़ोकस करें", "es": "Enfocar la píldora de dictado", "ar": "التركيز على شريط الإملاء", "fr": "Donner le focus à la pilule de dictée", "bn": "ডিকটেশন পিলে ফোকাস করুন", "pt-BR": "Focar a pílula de ditado", "ru": "Фокус на панели диктовки", "id": "Fokuskan pil dikte", "de": "Diktierleiste fokussieren", "tr": "Dikte hapına odaklan", "ko": "받아쓰기 필에 포커스", "ja": "音声入力ピルにフォーカス"
+    },
+    "Hands-free dictation": {
+      "zh-Hans": "免提听写", "hi": "हैंड्स-फ़्री डिक्टेशन", "es": "Dictado manos libres", "ar": "الإملاء بدون استخدام اليدين", "fr": "Dictée mains libres", "bn": "হ্যান্ডস-ফ্রি ডিকটেশন", "pt-BR": "Ditado mãos livres", "ru": "Диктовка без рук", "id": "Dikte bebas genggam", "de": "Freihändiges Diktieren", "tr": "Eller serbest dikte", "ko": "핸즈프리 받아쓰기", "ja": "ハンズフリー音声入力"
+    },
+    "Call recording": {
+      "zh-Hans": "通话录音", "hi": "कॉल रिकॉर्डिंग", "es": "Grabación de llamada", "ar": "تسجيل المكالمة", "fr": "Enregistrement d'appel", "bn": "কল রেকর্ডিং", "pt-BR": "Gravação de chamada", "ru": "Запись звонка", "id": "Perekaman panggilan", "de": "Anrufaufnahme", "tr": "Arama kaydı", "ko": "통화 녹음", "ja": "通話録音"
+    },
+    "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.": {
+      "pt-BR": "O Windows bloqueou a colagem automática nesta janela elevada: o texto foi copiado, pressione Ctrl+V."
+    },
+    "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.": {
+      "pt-BR": "Copia o último ditado para a área de transferência: clique onde quiser e aperte Ctrl+V."
+    },
+    "My Day": {
+      "pt-BR": "Meu Dia"
+    },
+    "Open My Day": {
+      "pt-BR": "Abrir Meu Dia"
+    },
+    "Open My Day · Ctrl+Alt+B": {
+      "pt-BR": "Abrir Meu Dia · Ctrl+Alt+B"
+    },
+    "Open My Day — 1 overdue task": {
+      "pt-BR": "Abrir Meu Dia — 1 tarefa atrasada"
+    },
+    "Open My Day — {count} overdue tasks": {
+      "pt-BR": "Abrir Meu Dia — {count} tarefas atrasadas"
+    },
+    "Could not access the clipboard: another app is using it. Try dictating again.": {
+      "zh-Hans": "无法访问剪贴板：另一个应用正在使用它。请再试一次听写。", "hi": "क्लिपबोर्ड एक्सेस नहीं हो सका: कोई दूसरा ऐप इसका उपयोग कर रहा है। फिर से डिक्टेट करने की कोशिश करें।", "es": "No se pudo acceder al portapapeles: otra aplicación lo está usando. Intenta dictar de nuevo.", "ar": "تعذر الوصول إلى الحافظة: تطبيق آخر يستخدمها الآن. جرّب الإملاء مرة أخرى.", "fr": "Impossible d'accéder au presse-papiers : une autre application l'utilise. Essayez de dicter à nouveau.", "bn": "ক্লিপবোর্ড অ্যাক্সেস করা যায়নি: অন্য একটি অ্যাপ এটি ব্যবহার করছে। আবার ডিক্টেট করার চেষ্টা করুন।", "pt-BR": "Não foi possível acessar a área de transferência: outro app está usando. Tente ditar novamente.", "ru": "Не удалось получить доступ к буферу обмена: его использует другое приложение. Попробуйте продиктовать снова.", "id": "Tidak dapat mengakses papan klip: aplikasi lain sedang menggunakannya. Coba dikte lagi.", "de": "Zugriff auf die Zwischenablage nicht möglich: Eine andere App verwendet sie gerade. Versuche es noch einmal mit dem Diktat.", "tr": "Panoya erişilemedi: Başka bir uygulama kullanıyor. Yeniden dikte etmeyi deneyin.", "ko": "클립보드에 접근할 수 없습니다. 다른 앱이 사용 중입니다. 다시 받아쓰기를 시도해 주세요.", "ja": "クリップボードにアクセスできませんでした。別のアプリが使用中です。もう一度音声入力を試してください。"
+    },
+    "Search e-mails": {
+      "zh-Hans": "搜索邮件", "hi": "ई-मेल खोजें", "es": "Buscar correos", "ar": "البحث في البريد الإلكتروني", "fr": "Rechercher des e-mails", "bn": "ই-মেইল খুঁজুন", "pt-BR": "Buscar e-mails", "ru": "Поиск писем", "id": "Cari e-mail", "de": "E-Mails durchsuchen", "tr": "E-postalarda ara", "ko": "이메일 검색", "ja": "メールを検索"
+    },
+    "Search GitHub": {
+      "zh-Hans": "在 GitHub 中搜索", "hi": "GitHub में खोजें", "es": "Buscar en GitHub", "ar": "البحث في GitHub", "fr": "Rechercher dans GitHub", "bn": "GitHub-এ খুঁজুন", "pt-BR": "Buscar no GitHub", "ru": "Поиск в GitHub", "id": "Cari di GitHub", "de": "In GitHub suchen", "tr": "GitHub'da ara", "ko": "GitHub 검색", "ja": "GitHub を検索"
+    },
+    "No GitHub item matches your search.": {
+      "zh-Hans": "没有与搜索匹配的 GitHub 项目。", "hi": "आपकी खोज से कोई GitHub आइटम मेल नहीं खाता।", "es": "Ningún elemento de GitHub coincide con tu búsqueda.", "ar": "لا يطابق أي عنصر في GitHub بحثك.", "fr": "Aucun élément GitHub ne correspond à votre recherche.", "bn": "আপনার অনুসন্ধানের সাথে কোনো GitHub আইটেম মেলেনি।", "pt-BR": "Nenhum item do GitHub corresponde à busca.", "ru": "Ни один элемент GitHub не соответствует вашему запросу.", "id": "Tidak ada item GitHub yang cocok dengan pencarian Anda.", "de": "Kein GitHub-Element entspricht deiner Suche.", "tr": "Aramanızla eşleşen GitHub öğesi yok.", "ko": "검색어와 일치하는 GitHub 항목이 없습니다.", "ja": "検索に一致する GitHub 項目はありません。"
+    },
+    "GitHub pending items": {
+      "zh-Hans": "GitHub 待处理项", "hi": "GitHub लंबित आइटम", "es": "pendientes de GitHub", "ar": "عناصر GitHub المعلقة", "fr": "éléments GitHub en attente", "bn": "GitHub অমীমাংসিত আইটেম", "pt-BR": "pendências no GitHub", "ru": "ожидающих элементов GitHub", "id": "item GitHub tertunda", "de": "offene GitHub-Einträge", "tr": "bekleyen GitHub öğeleri", "ko": "GitHub 대기 항목", "ja": "GitHub の保留項目"
+    },
+    "See activity": {
+      "zh-Hans": "查看活动", "hi": "गतिविधि देखें", "es": "Ver actividad", "ar": "عرض النشاط", "fr": "Voir l’activité", "bn": "কার্যকলাপ দেখুন", "pt-BR": "Ver atividade", "ru": "Показать активность", "id": "Lihat aktivitas", "de": "Aktivität ansehen", "tr": "Etkinliği gör", "ko": "활동 보기", "ja": "アクティビティを見る"
     },
     "Cloud White": {
       "zh-Hans": "云白色", "hi": "बादल सफ़ेद", "es": "Blanco nube", "ar": "أبيض سحابي", "fr": "Blanc nuage", "bn": "মেঘ সাদা", "pt-BR": "Branco nuvem", "ru": "Облачно-белый", "id": "Putih awan", "de": "Wolkenweiß", "tr": "Bulut beyazı", "ko": "구름 흰색", "ja": "クラウドホワイト"

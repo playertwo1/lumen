@@ -72,15 +72,18 @@ export type ComputadorResult<T> = AskResult<T>;
 export const MAX_APPS = 20;
 export const MAX_NOME = 64;
 
+function hasControlChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c <= 0x1f || c === 0x7f) return true;
+  }
+  return false;
+}
+
 /** O nome como a lista guarda; `null` se o Rust o recusaria (vazio, longo, com controle, começando com `-`). */
 export function nomeDeApp(raw: string): string | null {
   const v = raw.trim();
-  if (
-    !v ||
-    [...v].length > MAX_NOME ||
-    v.startsWith("-") ||
-    /[\u0000-\u001f\u007f]/.test(v)
-  )
+  if (!v || [...v].length > MAX_NOME || v.startsWith("-") || hasControlChar(v))
     return null;
   return v;
 }

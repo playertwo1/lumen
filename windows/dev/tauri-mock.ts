@@ -2,24 +2,46 @@
 // answers from `answers` (or null), events can be fired with window.__emit.
 // Not shipped in the app.
 export {};
-const listeners = new Map<string, (e: unknown) => void>();
-const answers: Record<string, unknown> = (window as any).__answers ?? {};
+type TauriCallback = (e: unknown) => void;
+interface MockWindow {
+  __answers?: Record<string, unknown>;
+  __TAURI_INTERNALS__?: {
+    transformCallback: (callback: TauriCallback) => number;
+    invoke: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>;
+    metadata: {
+      currentWindow: { label: string };
+      currentWebview: { label: string; windowLabel: string };
+    };
+  };
+  __emit?: (event: string, payload: unknown) => void;
+  [key: `_${number}`]: TauriCallback | undefined;
+}
+const mockWindow = window as unknown as MockWindow;
+const listeners = new Map<string, TauriCallback>();
+const answers: Record<string, unknown> = mockWindow.__answers ?? {};
 let cb = 0;
-(window as any).__TAURI_INTERNALS__ = {
-  transformCallback: (callback: (e: unknown) => void) => {
+mockWindow.__TAURI_INTERNALS__ = {
+  transformCallback: (callback: TauriCallback) => {
     const id = ++cb;
-    (window as any)[`_${id}`] = callback;
+    mockWindow[`_${id}`] = callback;
     return id;
   },
-  invoke: async (cmd: string, args: any) => {
-    if (cmd === "plugin:event|listen") {
-      const fn = (window as any)[`_${args.handler}`] ?? args.handler;
-      listeners.set(args.event, fn);
+  invoke: async (cmd: string, args?: Record<string, unknown>) => {
+    if (cmd === "plugin:event|listen" && args) {
+      const handler = args.handler;
+      const fn =
+        (typeof handler === "number" ? mockWindow[`_${handler}`] : undefined) ??
+        (handler as TauriCallback);
+      if (typeof args.event === "string" && typeof fn === "function") {
+        listeners.set(args.event, fn);
+      }
       return listeners.size;
     }
     if (cmd === "plugin:event|unlisten") return null;
     const a = answers[cmd];
-    if (typeof a === "function") return (a as any)(args);
+    if (typeof a === "function") {
+      return (a as (arg: unknown) => unknown)(args);
+    }
     return a ?? null;
   },
   metadata: {
@@ -27,5 +49,5 @@ let cb = 0;
     currentWebview: { label: "hub", windowLabel: "hub" },
   },
 };
-(window as any).__emit = (event: string, payload: unknown) =>
+mockWindow.__emit = (event: string, payload: unknown) =>
   listeners.get(event)?.({ event, id: 0, payload });

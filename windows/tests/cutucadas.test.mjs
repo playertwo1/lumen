@@ -29,6 +29,7 @@ Object.defineProperty(globalThis, "localStorage", {
 const original = internals.invoke;
 let shown;
 let board;
+let silencio;
 const host = { alert: (view) => shown.push(view) };
 const conversa = (id) => ({
   id,
@@ -43,7 +44,12 @@ beforeEach(() => {
   store.clear();
   shown = [];
   board = { cards: [] };
+  silencio = false;
   internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") {
+      if (silencio instanceof Error) throw silencio;
+      return silencio;
+    }
     if (cmd === "painel_board") {
       if (board === null) throw "não deu para ler o quadro";
       return board;
@@ -64,14 +70,14 @@ afterEach(() => {
   mock.timers.reset();
 });
 
-test("com 'só avisos importantes' a cutucada não conta e devolve false, para o aviso curto sair", () => {
+test("com 'só avisos importantes' a cutucada não conta e devolve false, para o aviso curto sair", async () => {
   State.quietApp = true;
-  assert.equal(Falas.cutucar(host, cutucadaConversa(1), NOW), false);
+  assert.equal(await Falas.cutucar(host, cutucadaConversa(1), NOW), false);
   assert.deepEqual(shown, []);
   assert.equal(store.has(COUNT_KEY), false, "a contagem do teto não anda");
 
   State.quietApp = false;
-  assert.equal(Falas.cutucar(host, cutucadaConversa(1), NOW), true);
+  assert.equal(await Falas.cutucar(host, cutucadaConversa(1), NOW), true);
   assert.deepEqual(shown, ["fala"]);
   assert.equal(JSON.parse(store.get(COUNT_KEY)).n, 1);
 });
@@ -94,7 +100,7 @@ test("sem o quadro lido, a cutucada de conversa vale o que saiu no ciclo", async
   );
 });
 
-test("a cutucada de compromisso abre a fala, e o teto do dia vale para as duas", () => {
+test("a cutucada de compromisso abre a fala, e o teto do dia vale para as duas", async () => {
   const compromisso = cutucadaCompromisso(
     {
       id: "e",
@@ -109,11 +115,28 @@ test("a cutucada de compromisso abre a fala, e o teto do dia vale para as duas",
     NOW.getTime(),
   );
   for (let i = 0; i < 3; i++)
-    assert.equal(Falas.cutucar(host, cutucadaConversa(1), NOW), true);
+    assert.equal(await Falas.cutucar(host, cutucadaConversa(1), NOW), true);
   assert.equal(
-    Falas.cutucar(host, compromisso, NOW),
+    await Falas.cutucar(host, compromisso, NOW),
     false,
     "o quarto aviso do dia sai como aviso curto",
   );
   assert.deepEqual(shown, ["fala", "fala", "fala"]);
+});
+
+test("no silêncio configurado ou erro da ponte a cutucada devolve false e não conta no teto", async () => {
+  silencio = true;
+  assert.equal(await Falas.cutucar(host, cutucadaConversa(1), NOW), false);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(COUNT_KEY), false);
+
+  silencio = null;
+  assert.equal(await Falas.cutucar(host, cutucadaConversa(1), NOW), false);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(COUNT_KEY), false);
+
+  silencio = new Error("ponte indisponível");
+  assert.equal(await Falas.cutucar(host, cutucadaConversa(1), NOW), false);
+  assert.deepEqual(shown, []);
+  assert.equal(store.has(COUNT_KEY), false);
 });

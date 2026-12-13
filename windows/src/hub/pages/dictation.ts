@@ -5,29 +5,67 @@
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
+import { announce } from "../../core/live-region";
 import {
   FlowBridge,
   type FlowEntry,
   type FlowStats,
+  canMatchOffline,
   dictationModel,
   flowKeyId,
+  matchesSearch,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { emptyState, glowCard } from "../hero";
+import { glowCard } from "../hero";
+import {
+  createDictationTestBox,
+  createMicTestControl,
+  focusDictationTestBox,
+} from "../mic-sandbox";
 import {
   button,
   card,
+  copyIconButton,
+  emptyState,
   icon,
   iconButton,
   keyLabel,
   label,
   number,
   row,
+  segmented,
+  select,
   shortCount,
   toggle,
 } from "../ui";
 import { modelsControl } from "./flowsettings";
 import { pageSave } from "../save";
+
+const PAGE_SIZE = 100;
+
+function newCorrectionId(): string {
+  return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`;
+}
+
+/** Extract clickable unique word tokens from a dictation entry, preserving technical symbols like C++, Node.js, C#. */
+function extractTokens(text: string): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of text.split(/\s+/)) {
+    const cleaned = raw
+      .replace(/^[\s([{"'«“”]+/, "")
+      .replace(/[\s)\]}"'»“”,;:!?]+$/, "")
+      .replace(/\.+$/, "");
+    if (!cleaned || cleaned.length < 2) continue;
+    if (!/[\p{L}\p{N}]/u.test(cleaned)) continue;
+    const key = cleaned.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(cleaned);
+    if (out.length >= 12) break;
+  }
+  return out;
+}
 
 function dayKey(ms: number): string {
   const d = new Date(ms);
@@ -58,8 +96,6 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
     status.platform,
   );
-  const ready =
-    status.prefs.enabled && dictationModel(status).state === "ready";
 
   const record = button(
     t("Record a call"),
@@ -88,7 +124,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   );
   page.append(alertLine);
 
-  if (!ready) page.append(setup(ctx));
+  page.append(setup(ctx, key));
 
   const [history, stats] = await Promise.all([
     FlowBridge.history(),
@@ -96,80 +132,450 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   ]);
   let entries: FlowEntry[] = history ?? [];
   let query = "";
+  let visibleLimit = PAGE_SIZE;
+  let correctingId: string | null = null;
+  let correctionMode: "dictionary" | "replacement" = "replacement";
+  let correctionDraft = { word: "", from: "", to: "", token: "" };
 
   const list = h("div", {
     style: "display:flex;flex-direction:column;gap:10px",
   });
+  const countLabel = h("span", { class: "hub-history-count" });
+  const feedback = h("div", {
+    class: "hub-status-ok",
+    role: "status",
+    "aria-live": "polite",
+  });
+  feedback.hidden = true;
+  const showFeedback = (msg: string) => {
+    feedback.textContent = msg;
+    feedback.hidden = !msg;
+    if (msg) announce(msg, { politeness: "polite" });
+  };
+
   const search = h("input", {
     class: "hub-input",
-    placeholder: t("Search dictations"),
+    placeholder: "Buscar ditados ou app",
+    "aria-label": "Buscar ditados ou app",
     type: "search",
   }) as HTMLInputElement;
   search.addEventListener("input", () => {
-    query = search.value.trim().toLowerCase();
+    query = (search.value ?? "").trim();
+    visibleLimit = PAGE_SIZE;
     draw();
   });
+
+  function openCorrection(e: FlowEntry) {
+    if (correctingId === e.id) {
+      correctingId = null;
+      draw();
+      return;
+    }
+    correctingId = e.id;
+    correctionMode = "replacement";
+    correctionDraft = { word: "", from: "", to: "", token: "" };
+    showFeedback("");
+    draw();
+  }
+
+  function buildCorrectionPanel(e: FlowEntry): HTMLElement {
+    const tokens = extractTokens(e.text);
+    const panelErr = h("div", { class: "hub-warn", role: "alert" });
+    panelErr.hidden = true;
+    const hint = h("p", {
+      class: "hub-correct-note",
+      text: "Aplicado offline em todos os ditados.",
+    });
+
+    const heardId = `hub-correct-heard-${e.id}`;
+    const writtenId = `hub-correct-written-${e.id}`;
+    const wordId = `hub-correct-word-${e.id}`;
+
+    const heardInput = h("input", {
+      id: heardId,
+      class: "hub-input",
+      type: "text",
+      placeholder: "Ex.: cloud code",
+    }) as HTMLInputElement;
+    heardInput.value = correctionDraft.from;
+    heardInput.addEventListener("input", () => {
+      correctionDraft.from = heardInput.value;
+    });
+
+    const writtenInput = h("input", {
+      id: writtenId,
+      class: "hub-input",
+      type: "text",
+      placeholder: "Ex.: Claude Code",
+    }) as HTMLInputElement;
+    writtenInput.value = correctionDraft.to;
+    writtenInput.addEventListener("input", () => {
+      correctionDraft.to = writtenInput.value;
+    });
+
+    const wordInput = h("input", {
+      id: wordId,
+      class: "hub-input",
+      type: "text",
+      placeholder: "Ex.: Node.js",
+    }) as HTMLInputElement;
+    wordInput.value = correctionDraft.word;
+
+    const updateHint = () => {
+      const val = (wordInput.value ?? "").trim();
+      if (correctionMode === "dictionary" && val && !canMatchOffline(val)) {
+        hint.textContent =
+          "Termos de um único caractere ou só símbolos não se aplicam offline. Use Substituição.";
+      } else {
+        hint.textContent = "Aplicado offline em todos os ditados.";
+      }
+    };
+    wordInput.addEventListener("input", () => {
+      correctionDraft.word = wordInput.value;
+      updateHint();
+    });
+
+    const replacementFields = h(
+      "div",
+      { class: "hub-correct-pair" },
+      h(
+        "div",
+        { class: "hub-correct-field" },
+        h("label", { for: heardId, text: "Ouvido" }),
+        heardInput,
+      ),
+      h("span", {
+        class: "hub-correct-arrow",
+        "aria-hidden": "true",
+        text: "→",
+      }),
+      h(
+        "div",
+        { class: "hub-correct-field" },
+        h("label", { for: writtenId, text: "Escrito" }),
+        writtenInput,
+      ),
+    );
+
+    const dictionaryFields = h(
+      "div",
+      { class: "hub-correct-single" },
+      h(
+        "div",
+        { class: "hub-correct-field" },
+        h("label", { for: wordId, text: "Palavra" }),
+        wordInput,
+      ),
+    );
+
+    const syncMode = () => {
+      replacementFields.hidden = correctionMode !== "replacement";
+      dictionaryFields.hidden = correctionMode !== "dictionary";
+      panelErr.hidden = true;
+      updateHint();
+    };
+
+    const modeSwitch = segmented<"dictionary" | "replacement">(
+      [
+        ["dictionary", "Dicionário"],
+        ["replacement", "Substituição"],
+      ],
+      correctionMode,
+      (next) => {
+        correctionMode = next;
+        if (next === "dictionary" && !wordInput.value && heardInput.value) {
+          wordInput.value = heardInput.value;
+          correctionDraft.word = heardInput.value;
+        } else if (
+          next === "replacement" &&
+          !heardInput.value &&
+          wordInput.value
+        ) {
+          heardInput.value = wordInput.value;
+          correctionDraft.from = wordInput.value;
+        }
+        syncMode();
+      },
+      "Modo de correção",
+    );
+
+    const tokenBar = h("div", { class: "hub-correct-tokens" });
+    if (tokens.length > 0) {
+      tokenBar.append(
+        h("span", { class: "hub-correct-tokens-label", text: "Termos:" }),
+      );
+      const chipButtons: HTMLElement[] = [];
+      for (const tok of tokens) {
+        const chip = h("button", {
+          type: "button",
+          class:
+            correctionDraft.token === tok
+              ? "hub-correct-chip on"
+              : "hub-correct-chip",
+          text: tok,
+        });
+        chip.addEventListener("click", () => {
+          correctionDraft.token = tok;
+          for (const other of chipButtons) {
+            other.classList.toggle("on", other === chip);
+          }
+          if (correctionMode === "dictionary") {
+            wordInput.value = tok;
+            correctionDraft.word = tok;
+            updateHint();
+            wordInput.focus();
+          } else {
+            heardInput.value = tok;
+            correctionDraft.from = tok;
+            writtenInput.focus();
+          }
+        });
+        chipButtons.push(chip);
+        tokenBar.append(chip);
+      }
+    }
+
+    const doSave = async () => {
+      panelErr.hidden = true;
+      panelErr.textContent = "";
+      if (correctionMode === "dictionary") {
+        const w = (wordInput.value ?? "").trim();
+        if (!w) {
+          panelErr.textContent =
+            "Escreva uma palavra para salvar no dicionário.";
+          panelErr.hidden = false;
+          return;
+        }
+        const res = await saveHistory(async () => {
+          const current = (await FlowBridge.words()) ?? {
+            words: [],
+            replacements: [],
+          };
+          if (current.words.some((x) => x.toLowerCase() === w.toLowerCase())) {
+            throw new Error(`A palavra «${w}» já está no dicionário.`);
+          }
+          await FlowBridge.setWords({
+            words: [...current.words, w],
+            replacements: current.replacements,
+          });
+        });
+        if (res === "saved") {
+          correctingId = null;
+          draw();
+          showFeedback(`Adicionado ao dicionário: ${w}`);
+        }
+      } else {
+        const f = (heardInput.value ?? "").trim();
+        const w = (writtenInput.value ?? "").trim();
+        if (!f || !w) {
+          panelErr.textContent = "Preencha os campos Ouvido e Escrito.";
+          panelErr.hidden = false;
+          return;
+        }
+        const res = await saveHistory(async () => {
+          const current = (await FlowBridge.words()) ?? {
+            words: [],
+            replacements: [],
+          };
+          const nextReps = [
+            ...current.replacements.filter(
+              (r) => r.from.toLowerCase() !== f.toLowerCase(),
+            ),
+            { id: newCorrectionId(), from: f, to: w },
+          ];
+          await FlowBridge.setWords({
+            words: current.words,
+            replacements: nextReps,
+          });
+        });
+        if (res === "saved") {
+          correctingId = null;
+          draw();
+          showFeedback(`Substituição salva: ${f} → ${w}`);
+        }
+      }
+    };
+
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") {
+        correctingId = null;
+        draw();
+      } else if (ev.key === "Enter") {
+        void doSave();
+      }
+    };
+    heardInput.addEventListener("keydown", onKey);
+    writtenInput.addEventListener("keydown", onKey);
+    wordInput.addEventListener("keydown", onKey);
+
+    syncMode();
+
+    return h(
+      "div",
+      { class: "hub-correct-panel", "data-purpose": "inline-correction-panel" },
+      h("div", { class: "hub-correct-top" }, modeSwitch, tokenBar),
+      replacementFields,
+      dictionaryFields,
+      panelErr,
+      h(
+        "div",
+        { class: "hub-correct-foot" },
+        hint,
+        h(
+          "div",
+          { class: "hub-inline-actions" },
+          button(
+            "Cancelar",
+            () => {
+              correctingId = null;
+              draw();
+            },
+            "subtle",
+            true,
+          ),
+          button("Salvar", () => void doSave(), "primary", true),
+        ),
+      ),
+    );
+  }
 
   function draw() {
     clear(list);
     if (status.prefs.keepDays === 0) {
-      list.append(
-        emptyState(t("The history is off. Turn it on in Settings → Privacy.")),
-      );
-      return;
-    }
-    const shown = query
-      ? entries.filter((e) => e.text.toLowerCase().includes(query))
-      : entries;
-    if (shown.length === 0) {
+      countLabel.textContent = "";
       list.append(
         emptyState(
-          query
-            ? t("No dictation matches.")
-            : t(
-                "Your dictations will show here. Hold {0} in any app and speak.",
-                { 0: key },
-              ),
+          "Histórico de ditados desligado",
+          t("The history is off. Turn it on in Settings → Privacy."),
+          [
+            button(
+              "Ajustes de voz",
+              () => ctx.navigate("flowsettings"),
+              "primary",
+              true,
+            ),
+          ],
         ),
       );
       return;
     }
+    const shown = query
+      ? entries.filter((e) => matchesSearch(`${e.text} ${e.app ?? ""}`, query))
+      : entries;
+    const pageEntries = shown.slice(0, visibleLimit);
+    countLabel.textContent =
+      entries.length > 0
+        ? `Mostrando ${number(pageEntries.length)} de ${number(shown.length)}`
+        : "";
+    if (shown.length === 0) {
+      if (query) {
+        list.append(
+          emptyState("Nenhum ditado encontrado", t("No dictation matches."), [
+            button(
+              "Limpar busca",
+              () => {
+                search.value = "";
+                query = "";
+                draw();
+              },
+              "primary",
+              true,
+            ),
+          ]),
+        );
+      } else {
+        list.append(
+          emptyState(
+            "Nenhuma transcrição ainda",
+            `Segure ${key} em qualquer app ou use a caixa de teste acima.`,
+            [
+              button(
+                "Testar ditado agora",
+                () => {
+                  focusDictationTestBox(page);
+                },
+                "primary",
+                true,
+              ),
+              button(
+                "Ajustes de voz",
+                () => ctx.navigate("flowsettings"),
+                "",
+                true,
+              ),
+            ],
+          ),
+        );
+      }
+      return;
+    }
     let group: HTMLElement | null = null;
     let groupDay = "";
-    for (const e of shown.slice(0, 300)) {
+    for (const e of pageEntries) {
       const d = dayKey(e.date);
-      if (d !== groupDay) {
+      if (!group || d !== groupDay) {
         groupDay = d;
         list.append(h("div", { class: "hub-day", text: dayTitle(e.date) }));
         group = h("div", { class: "hub-entries" });
         list.append(group);
       }
+      const isCorrecting = correctingId === e.id;
       const when = h(
         "div",
         { class: "when" },
-        h("span", { text: time(e.date) }),
+        h("span", { class: "hub-time", text: time(e.date) }),
       );
       if (e.app)
         when.append(h("span", { class: "hub-tag", text: e.app, title: e.app }));
+      const correctBtn = iconButton("pencil", "Corrigir", () =>
+        openCorrection(e),
+      );
+      correctBtn.setAttribute("aria-expanded", String(isCorrecting));
+      if (isCorrecting) correctBtn.classList.add("active");
       const tools = h(
         "div",
         { class: "tools" },
-        iconButton("copy", t("Copy"), () => void FlowBridge.copy(e.text)),
+        correctBtn,
+        copyIconButton(t("Copy"), () => void FlowBridge.copy(e.text)),
         iconButton("trash", t("Delete"), () => {
           void saveHistory(async () => {
             await FlowBridge.deleteEntry(e.id);
             entries = entries.filter((x) => x.id !== e.id);
+            if (correctingId === e.id) correctingId = null;
             draw();
           });
         }),
       );
-      group!.append(
+      const entryRow = h(
+        "div",
+        { class: "hub-entry" },
+        when,
+        h("div", { class: "words", text: e.text }),
+        tools,
+      );
+      const wrap = h(
+        "div",
+        {
+          class: isCorrecting
+            ? "hub-entry-wrap is-correcting"
+            : "hub-entry-wrap",
+        },
+        entryRow,
+      );
+      if (isCorrecting) {
+        wrap.append(buildCorrectionPanel(e));
+      }
+      group.append(wrap);
+    }
+    if (shown.length > visibleLimit) {
+      list.append(
         h(
           "div",
-          { class: "hub-entry" },
-          when,
-          h("div", { class: "words", text: e.text }),
-          tools,
+          { class: "hub-load-more" },
+          button("Mostrar mais", () => {
+            visibleLimit += PAGE_SIZE;
+            draw();
+          }),
         ),
       );
     }
@@ -178,7 +584,13 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   const left = h(
     "div",
     { style: "display:flex;flex-direction:column;gap:10px;min-width:0" },
-    h("div", { class: "hub-history-head" }, label(t("History")), search),
+    h(
+      "div",
+      { class: "hub-history-head" },
+      h("div", { class: "hub-history-title" }, label(t("History")), countLabel),
+      search,
+    ),
+    feedback,
   );
   left.dataset.anchor = "flow.history";
   const saveHistory = pageSave(left);
@@ -200,7 +612,11 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       right.firstElementChild?.replaceWith(numbers(s)),
     );
   });
-  ctx.onLeave = () => unlisten();
+  const prevLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    unlisten();
+    prevLeave?.();
+  };
 }
 
 function numbers(stats: FlowStats | null): HTMLElement {
@@ -214,7 +630,7 @@ function numbers(stats: FlowStats | null): HTMLElement {
     );
   const ok = h("div", { class: "hub-ok" });
   ok.append(icon("check"), h("span", { text: t("Unlimited and free") }));
-  ok.querySelector("svg")!.setAttribute(
+  ok.querySelector("svg")?.setAttribute(
     "style",
     "width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:2.2",
   );
@@ -246,63 +662,83 @@ function promo(ctx: HubContext): HTMLElement {
   );
 }
 
-/** Until dictation works: turn it on, download the model. */
-function setup(ctx: HubContext): HTMLElement {
+/** Local dictation setup, live microphone meter, and inline dictation sandbox. */
+function setup(ctx: HubContext, key: string): HTMLElement {
   const status = ctx.status;
-  const key = keyLabel(
-    status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
-    status.platform,
+  const mics: [string, string][] = [
+    ["", t("System default")],
+    ...status.mics.map((m): [string, string] => [m.name, m.name]),
+  ];
+  if (status.prefs.mic && !mics.some(([id]) => id === status.prefs.mic)) {
+    mics.push([status.prefs.mic, status.prefs.mic]);
+  }
+  let selectedMic = status.prefs.mic;
+  const micTest = createMicTestControl(ctx, () => selectedMic);
+  const micSelect = select(
+    mics,
+    status.prefs.mic,
+    (mic) => {
+      selectedMic = mic;
+      void ctx
+        .setPrefs((p) => (p.mic = mic))
+        .then(() => micTest.restartIfTesting(mic));
+    },
+    t("Microphone"),
   );
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:12px",
-  });
-  body.append(
-    h("div", {
-      style: "font:700 17px var(--font)",
-      text: t("Dictate anywhere on your computer"),
-    }),
-    h("div", {
-      class: "hub-note",
-      style: "color:#b7bbc2;font-size:13px",
-      text: t(
-        "Hold {0} in any app, speak, let go: your words are pasted where you type.",
-        { 0: key },
-      ),
-    }),
-  );
-  body.append(
-    row(
-      t("Turn on dictation"),
-      null,
-      toggle(status.prefs.enabled, (on) => {
-        void ctx
-          .setPrefs((p) => (p.enabled = on))
-          .then(() => ctx.navigate("dictation"));
-      }),
-    ),
-  );
+
   // Arara needs the shared Whisper download even when it is not yet installed.
   const arara =
     status.platform === "windows" && status.prefs.speechModel === "arara_pt_br";
-  if (arara || dictationModel(status) === status.models.whisper) {
-    body.append(
+  const modelRow =
+    arara || dictationModel(status) === status.models.whisper
+      ? row(
+          "Whisper Large v3 Turbo",
+          null,
+          modelsControl(ctx, () => ctx.navigate("dictation"), "whisper"),
+        )
+      : row(
+          "Parakeet offline",
+          null,
+          modelsControl(ctx, () => ctx.navigate("dictation")),
+        );
+
+  const leftCol = h(
+    "div",
+    { class: "hub-setup-col" },
+    h(
+      "div",
+      { class: "hub-setup-row" },
       row(
-        "Whisper Large v3 Turbo, no seu computador",
-        "O modelo do ditado, offline. Troque em Ditado → Ajustes → Reconhecimento.",
-        modelsControl(ctx, () => ctx.navigate("dictation"), "whisper"),
-      ),
-    );
-  } else {
-    body.append(
-      row(
-        t("Parakeet, on your computer"),
-        t(
-          "The most accurate, offline, 25 languages. Downloaded once (about {0} MB).",
-          { 0: number(status.models.downloadMb) },
+        "Ativar ditado",
+        null,
+        toggle(
+          status.prefs.enabled,
+          (on) => {
+            void ctx
+              .setPrefs((p) => (p.enabled = on))
+              .then(() => ctx.navigate("dictation"));
+          },
+          "Ativar ditado",
         ),
-        modelsControl(ctx, () => ctx.navigate("dictation")),
       ),
-    );
-  }
-  return glowCard("#FB923C", body);
+    ),
+    h("div", { class: "hub-setup-row" }, row(t("Microphone"), null, micSelect)),
+    h("div", { class: "hub-setup-row" }, modelRow),
+  );
+
+  const testBox = createDictationTestBox(key);
+  const rightCol = h(
+    "div",
+    { class: "hub-mic-sandbox" },
+    micTest.el,
+    testBox.el,
+  );
+
+  const section = card(
+    h("h2", { class: "hub-setup-title", text: "Configurar ditado local" }),
+    h("div", { class: "hub-setup-grid" }, leftCol, rightCol),
+  );
+  section.classList.add("hub-setup-card");
+  section.setAttribute("aria-label", t("Dictate anywhere on your computer"));
+  return section;
 }
