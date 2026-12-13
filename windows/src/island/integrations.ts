@@ -22,6 +22,9 @@ export function registerIntegrationHandlers(island: Island) {
     handle(island, update),
   );
   void onEvent<GitHubEvent[]>("github-alerts", handleGitHubAlerts);
+  void onEvent<null>("github-account-changed", () => {
+    void refreshConfigured();
+  });
   void refreshConfigured();
   State.subscribe(refreshGitHubWhenShown);
 }
@@ -121,11 +124,15 @@ function handle(island: Island, update: IntegrationUpdate) {
   if (State.paused) return;
 
   const previous = State.integrations[update.id];
+  const hasGitHubData =
+    update.id === GITHUB &&
+    !update.error &&
+    (update.data.pulse != null || update.data.totalRepos != null);
   State.integrations[update.id] = {
     data: update.error ? (previous?.data ?? {}) : update.data,
     error: update.error,
     loaded: update.error ? (previous?.loaded ?? false) : true,
-    configured: previous?.configured ?? true,
+    configured: hasGitHubData ? true : (previous?.configured ?? true),
   };
 
   const event = update.event;

@@ -1185,8 +1185,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  function isGithubEnabled(): boolean {
+    return State.settings.activeIntegrations.includes("integration_github");
+  }
+
   function currentGithubPending(): number {
-    const ghConn = githubConnection(State.integrations["integration_github"]);
+    const ghConn = githubConnection(
+      State.integrations["integration_github"],
+      isGithubEnabled(),
+    );
     return githubAttentionCount(
       ghConn.kind === "ready" ? ghConn.pulse : null,
       st.proposals,
@@ -3125,6 +3132,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawGithub(): HTMLElement {
     return githubTab({
       info: State.integrations["integration_github"],
+      enabled: isGithubEnabled(),
       proposals: st.proposals,
       selected: st.githubSelected,
       select: (key) => {
@@ -3381,7 +3389,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
   function ghKey(): string {
     const info = State.integrations["integration_github"];
-    const conn = githubConnection(info);
+    const enabled = isGithubEnabled();
+    const conn = githubConnection(info, enabled);
     const data =
       conn.kind === "ready"
         ? [
@@ -3393,6 +3402,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           ]
         : conn.kind;
     return JSON.stringify([
+      enabled,
       info?.configured ?? false,
       info?.error ?? null,
       data,

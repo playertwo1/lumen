@@ -699,3 +699,68 @@ test("GitHub activity heatmap supports spatial pointer mapping, click toggle, an
   // Restore default section
   card.find(".gh-stat")[0].fire("click");
 });
+
+test("refreshConfigured recognizes gh CLI account from the island", async () => {
+  const { internals } = await import("./tauri.mjs");
+  const { refreshConfigured } = await import("../src/island/integrations.ts");
+  const prevInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "agent_hooks_status") return {};
+    if (cmd === "key_ready") return false;
+    if (cmd === "github_conta_estado")
+      return { fonte: "gh", gh: "logado", login: "octocat", erro: null };
+    return prevInvoke(cmd, args);
+  };
+  try {
+    await refreshConfigured();
+    assert.equal(State.integrations[GITHUB]?.configured, true);
+  } finally {
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("githubTab shows clear disabled notice and error banner instead of connect/loading", async (t) => {
+  const { installFakeDom } = await import("./fakedom.mjs");
+  installFakeDom();
+  const { setLanguage } = await import("../src/i18n/i18n.ts");
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const { githubTab } = await import("../src/painel/aba-github.ts");
+
+  let openedSettings = 0;
+  const disabledView = githubTab({
+    info: { configured: true, error: null, loaded: false, data: {} },
+    enabled: false,
+    proposals: [],
+    selected: null,
+    select: () => {},
+    connect: () => {
+      openedSettings++;
+    },
+    proposalDetail: () => [],
+    copyLink: () => {},
+  });
+  assert.match(disabledView.textContent, /desativada em Ajustes/);
+  disabledView.find("button")[0].fire("click");
+  assert.equal(openedSettings, 1);
+
+  const errorView = githubTab({
+    info: {
+      configured: false,
+      error: "O GitHub exige autorização SSO para uma organização.",
+      loaded: false,
+      data: {},
+    },
+    enabled: true,
+    proposals: [],
+    selected: null,
+    select: () => {},
+    connect: () => {
+      openedSettings++;
+    },
+    proposalDetail: () => [],
+    copyLink: () => {},
+  });
+  assert.match(errorView.textContent, /autorização SSO/);
+  assert.doesNotMatch(errorView.textContent, /Conecte o GitHub para ver/);
+});
