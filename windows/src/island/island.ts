@@ -1239,8 +1239,11 @@ export class Island {
       // ("Nota salva") had replaced the quota alert that was showing.
       if (this.planAlertQueue.length > 0) {
         if (!State.paused) {
-          this.showPlanAlertNow(this.planAlertQueue.shift()!);
-          return;
+          const next = this.planAlertQueue.shift();
+          if (next) {
+            this.showPlanAlertNow(next);
+            return;
+          }
         }
         this.planAlertQueue.length = 0; // paused: island quota alerts are muted, as in pushPlanAlert
       }
@@ -1748,7 +1751,7 @@ export class Island {
       this.painelRestoreTimer = null;
     }
     this.painelOpening = true;
-    let grown;
+    let grown: Awaited<ReturnType<typeof PainelBridge.expand>>;
     try {
       grown = await PainelBridge.expand();
     } finally {
