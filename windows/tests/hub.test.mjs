@@ -532,11 +532,15 @@ test("unified sidebar search trigger opens Command Palette while keeping navigat
     await settle();
     assert.equal(hub.current(), "agents");
 
-    // Live language switch updates trigger aria-label and label text.
+    // Live language switch updates trigger title and live aria-describedby text.
     setLanguage("pt-BR");
     await settle();
+    assert.equal(trigger.getAttribute("aria-label"), null);
+    assert.equal(trigger.title, t("Open command palette (Ctrl+P)"));
+    const triggerDescId = trigger.getAttribute("aria-describedby");
+    assert.ok(triggerDescId);
     assert.equal(
-      trigger.getAttribute("aria-label"),
+      root.querySelector(`#${triggerDescId}`)?.textContent,
       t("Open command palette (Ctrl+P)"),
     );
   } finally {
@@ -851,12 +855,25 @@ test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps 
   setLanguage("pt-BR");
   const { root, off, buttons } = await openHub();
   try {
-    // Sidebar shows unified trigger button with visible Ctrl+P hint badge.
+    // Sidebar shows unified trigger button with visible Ctrl+P hint badge, accessible shortcut, and live description.
     const searchTrigger = root.find(".hub-search-trigger")[0];
     const kbdBadge = root.find(".hub-search-kbd")[0];
     assert.ok(searchTrigger, "sidebar must display unified search trigger");
     assert.ok(kbdBadge, "sidebar search trigger must display Ctrl+P badge");
     assert.equal(kbdBadge.textContent, "Ctrl+P");
+    assert.equal(searchTrigger.getAttribute("aria-label"), null);
+    assert.equal(searchTrigger.getAttribute("aria-keyshortcuts"), "Control+P");
+    const triggerDescId = searchTrigger.getAttribute("aria-describedby");
+    assert.ok(
+      triggerDescId,
+      "search trigger must reference description via aria-describedby",
+    );
+    const triggerDesc = root.querySelector(`#${triggerDescId}`);
+    assert.equal(triggerDesc?.textContent, "Abrir paleta de comandos (Ctrl+P)");
+    setLanguage("en");
+    assert.equal(triggerDesc?.textContent, "Open command palette (Ctrl+P)");
+    setLanguage("pt-BR");
+    assert.equal(triggerDesc?.textContent, "Abrir paleta de comandos (Ctrl+P)");
 
     // Focus a page/sidebar element before opening so we can verify restoration.
     const priorBtn = buttons[0];

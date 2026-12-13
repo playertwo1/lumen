@@ -215,8 +215,12 @@ test("shell.ts exposes command palette search trigger, skip link to #hub-main, f
   assert.equal(searchTrigger.tagName, "BUTTON");
   assert.equal(searchTrigger.getAttribute("type"), "button");
   assert.equal(searchTrigger.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(searchTrigger.getAttribute("aria-label"), null);
+  assert.equal(searchTrigger.getAttribute("aria-keyshortcuts"), "Control+P");
+  const triggerDescId = searchTrigger.getAttribute("aria-describedby");
+  assert.ok(triggerDescId, "search trigger must reference aria-describedby");
   assert.equal(
-    searchTrigger.getAttribute("aria-label"),
+    root.querySelector(`#${triggerDescId}`)?.textContent,
     t("Open command palette (Ctrl+P)"),
   );
   assert.equal(root.querySelector(".hub-search-input"), null);
@@ -242,8 +246,10 @@ test("shell.ts exposes command palette search trigger, skip link to #hub-main, f
   // Language switch updates skip link and search trigger labels
   setLanguage("pt-BR");
   assert.equal(skip.textContent, t("Skip to main content"));
+  assert.equal(searchTrigger.getAttribute("aria-label"), null);
+  assert.equal(searchTrigger.title, t("Open command palette (Ctrl+P)"));
   assert.equal(
-    searchTrigger.getAttribute("aria-label"),
+    root.querySelector(`#${triggerDescId}`)?.textContent,
     t("Open command palette (Ctrl+P)"),
   );
 });

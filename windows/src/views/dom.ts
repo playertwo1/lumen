@@ -282,6 +282,91 @@ export function scrollableRegion<T extends HTMLElement>(
   return el;
 }
 
+let descSeq = 0;
+
+/**
+ * Attaches supplemental accessible context to a control using a visually hidden
+ * `.sr-only` description node and `aria-describedby` without setting an overriding
+ * `aria-label` (WCAG 2.2 SC 2.5.3 Label in Name, ARIA1).
+ * Passing a `Msg` from `tl(...)` preserves live language updates via `relabel()`.
+ */
+export function describeControl(
+  control: Element,
+  description: string | Msg,
+  container?: Element | null,
+  idPrefix = "a11y-desc",
+): HTMLSpanElement {
+  const id = `${idPrefix}-${++descSeq}`;
+  const desc = h("span", { id, class: "sr-only", text: description });
+  const existing = control.getAttribute("aria-describedby")?.trim();
+  const ids = existing ? existing.split(/\s+/) : [];
+  if (!ids.includes(id)) ids.push(id);
+  control.setAttribute("aria-describedby", ids.join(" "));
+  if (container) container.append(desc);
+  return desc;
+}
+
+export interface BadgedControlOptions {
+  attrs?: Attrs;
+  label: string | Msg | HTMLElement;
+  badge?: string | number | HTMLElement | null;
+  badgeClass?: string;
+  description?: string | Msg | null;
+  descriptionContainer?: Element | null;
+  idPrefix?: string;
+}
+
+export interface BadgedControlResult {
+  el: HTMLButtonElement;
+  badge: HTMLElement | null;
+  description: HTMLSpanElement | null;
+}
+
+/**
+ * Creates a `<button type="button">` whose accessible name comes from its visible
+ * label rather than an overriding `aria-label` (WCAG 2.2 SC 2.5.3, G211).
+ * When `description` is provided, it is linked via `aria-describedby` and the
+ * numeric badge is marked `aria-hidden="true"` so counts do not concatenate onto
+ * the visible label. Without `description`, an explicit space separates label and badge.
+ */
+export function badgedControl(opts: BadgedControlOptions): BadgedControlResult {
+  const el = h("button", { type: "button", ...opts.attrs });
+  const labelEl =
+    typeof opts.label === "string" || opts.label instanceof Msg
+      ? h("span", { text: opts.label })
+      : opts.label;
+
+  let badgeEl: HTMLElement | null = null;
+  if (opts.badge != null && opts.badge !== "") {
+    badgeEl =
+      typeof opts.badge === "string" || typeof opts.badge === "number"
+        ? h("span", {
+            class: opts.badgeClass ?? "badge",
+            text: String(opts.badge),
+          })
+        : opts.badge;
+  }
+
+  let descEl: HTMLSpanElement | null = null;
+  if (opts.description != null && String(opts.description) !== "") {
+    descEl = describeControl(
+      el,
+      opts.description,
+      opts.descriptionContainer,
+      opts.idPrefix,
+    );
+    if (badgeEl) badgeEl.setAttribute("aria-hidden", "true");
+  }
+
+  el.append(labelEl);
+  if (badgeEl) {
+    if (!descEl) el.append(document.createTextNode(" "));
+    el.append(badgeEl);
+  }
+
+  return { el, badge: badgeEl, description: descEl };
+}
+
 // ── Keyboard list rows (Ctrl+↓ Ctrl+↑ Ctrl+O) ─────────────────────────────────
 
 const rowOpens = new WeakMap<Element, () => void>();

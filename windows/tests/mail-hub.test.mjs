@@ -364,7 +364,19 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
     .find("button")
     .find((b) => b.textContent === "Menos")
     .fire("click");
-  assert.match(page.textContent, /2prioritários/);
+  assert.match(page.textContent, /2 prioritários/);
+  const filterTiles = page.find(".mail-filter-tile");
+  assert.ok(filterTiles.length >= 2);
+  for (const ft of filterTiles) {
+    assert.equal(ft.getAttribute("aria-label"), null);
+  }
+  assert.equal(filterTiles[0].textContent, "3 todas");
+  const allDescId = filterTiles[0].getAttribute("aria-describedby");
+  assert.ok(allDescId, "allTile must expose aria-describedby");
+  assert.equal(
+    page.querySelector(`#${allDescId}`)?.textContent,
+    "todas as mensagens",
+  );
 
   // Promoções inicia recolhida na visão "todas"; expandir mostra o item e o menu secundário "⋯".
   const promoToggle = page

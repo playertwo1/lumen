@@ -3,10 +3,16 @@
 // band. Port of FlowHub.swift.
 
 import "./hub.css";
-import { h, clear, scrollableRegion } from "../views/dom";
+import { h, clear, describeControl, scrollableRegion } from "../views/dom";
 import { trapFocus } from "../views/a11y";
 import { announce, statusBanner } from "../core/live-region";
-import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
+import {
+  LUMEN_WINDOWS,
+  PRODUCT_NAME,
+  t,
+  tl,
+  onLanguageChange,
+} from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import {
   FlowBridge,
@@ -850,16 +856,27 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       type: "button",
       class: "hub-search-trigger",
       title: t("Open command palette (Ctrl+P)"),
-      "aria-label": t("Open command palette (Ctrl+P)"),
       "aria-haspopup": "dialog",
+      "aria-keyshortcuts": "Control+P",
     },
     icon("search"),
     searchLabel,
     searchKbd,
   ) as HTMLButtonElement;
   searchTrigger.querySelector("svg")?.classList.add("hub-search-icon");
+  const searchTriggerDesc = describeControl(
+    searchTrigger,
+    tl("Open command palette (Ctrl+P)"),
+    null,
+    "hub-kbd-desc",
+  );
 
-  const searchBox = h("div", { class: "hub-search" }, searchTrigger);
+  const searchBox = h(
+    "div",
+    { class: "hub-search" },
+    searchTrigger,
+    searchTriggerDesc,
+  );
   side.append(searchBox);
 
   const groupsContainer = h("div", { class: "hub-groups" });
@@ -967,10 +984,6 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     skipLink.textContent = t("Skip to main content");
     searchLabel.textContent = searchLabelText();
     searchTrigger.title = t("Open command palette (Ctrl+P)");
-    searchTrigger.setAttribute(
-      "aria-label",
-      t("Open command palette (Ctrl+P)"),
-    );
     navToggle.setAttribute("aria-label", t("Open navigation"));
     navToggle.title = t("Open navigation");
     navClose.setAttribute("aria-label", t("Close navigation"));
