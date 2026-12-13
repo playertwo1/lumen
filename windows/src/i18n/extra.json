@@ -9340,6 +9340,9 @@
     "Big panel": {
       "pt-BR": "Painel grande"
     },
+    "Big panel tabs": {
+      "pt-BR": "Abas do painel grande"
+    },
     "No conversation is waiting for you.": {
       "pt-BR": "Nenhuma conversa está esperando você."
     },
@@ -9426,6 +9429,15 @@
     },
     "Agents waiting": {
       "pt-BR": "Agentes aguardando"
+    },
+    "Agents working": {
+      "pt-BR": "Agentes trabalhando"
+    },
+    "{waiting} waiting, {working} working": {
+      "pt-BR": "{waiting} aguardando, {working} trabalhando"
+    },
+    "Resume session": {
+      "pt-BR": "Retomar"
     },
     "No e-mail matches this filter.": {
       "pt-BR": "Nenhum e-mail com este filtro."
@@ -10354,11 +10366,11 @@
     "Nothing on the agenda today.": {
       "pt-BR": "Nada na agenda hoje."
     },
-    "Pending on the board": {
-      "pt-BR": "Pendências no quadro"
+    "Nothing needs you right now.": {
+      "pt-BR": "Nada precisa de você agora."
     },
-    "Nothing pending on the board.": {
-      "pt-BR": "Nada pendente no quadro."
+    "Helper": {
+      "pt-BR": "Ajudante"
     },
     "Open on the board": {
       "pt-BR": "Abrir no quadro"
@@ -10540,7 +10552,7 @@
     "Orbit · Disconnected": {
       "zh-Hans": "Orbit · 未连接", "hi": "Orbit · डिस्कनेक्ट", "es": "Orbit · Desconectado", "ar": "Orbit · غير متصل", "fr": "Orbit · Déconnecté", "bn": "Orbit · সংযুক্ত নয়", "pt-BR": "Orbit · Desconectado", "ru": "Orbit · Не подключён", "id": "Orbit · Terputus", "de": "Orbit · Getrennt", "tr": "Orbit · Bağlı değil", "ko": "Orbit · 연결 끊김", "ja": "Orbit · 未接続"
     },
-    "Resume session": {
+    "Resume this session": {
       "zh-Hans": "恢复会话", "hi": "सत्र फिर से शुरू करें", "es": "Reanudar sesión", "ar": "استئناف الجلسة", "fr": "Reprendre la session", "bn": "সেশন পুনরায় শুরু করুন", "pt-BR": "Retomar sessão", "ru": "Возобновить сессию", "id": "Lanjutkan sesi", "de": "Sitzung fortsetzen", "tr": "Oturumu sürdür", "ko": "세션 재개", "ja": "セッションを再開"
     },
     "Edit draft": {
@@ -10554,6 +10566,9 @@
     },
     "Could not resume the session: {error}": {
       "zh-Hans": "无法恢复会话：{error}", "hi": "सत्र फिर से शुरू नहीं हो सका: {error}", "es": "No se pudo reanudar la sesión: {error}", "ar": "تعذر استئناف الجلسة: {error}", "fr": "Impossible de reprendre la session : {error}", "bn": "সেশন পুনরায় শুরু করা যায়নি: {error}", "pt-BR": "Não foi possível retomar a sessão: {error}", "ru": "Не удалось возобновить сессию: {error}", "id": "Tidak dapat melanjutkan sesi: {error}", "de": "Sitzung konnte nicht fortgesetzt werden: {error}", "tr": "Oturum sürdürülemedi: {error}", "ko": "세션을 재개할 수 없습니다: {error}", "ja": "セッションを再開できませんでした: {error}"
+    },
+    "Could not access the clipboard: another app is using it. Try dictating again.": {
+      "zh-Hans": "无法访问剪贴板：另一个应用正在使用它。请再试一次听写。", "hi": "क्लिपबोर्ड एक्सेस नहीं हो सका: कोई दूसरा ऐप इसका उपयोग कर रहा है। फिर से डिक्टेट करने की कोशिश करें।", "es": "No se pudo acceder al portapapeles: otra aplicación lo está usando. Intenta dictar de nuevo.", "ar": "تعذر الوصول إلى الحافظة: تطبيق آخر يستخدمها الآن. جرّب الإملاء مرة أخرى.", "fr": "Impossible d'accéder au presse-papiers : une autre application l'utilise. Essayez de dicter à nouveau.", "bn": "ক্লিপবোর্ড অ্যাক্সেস করা যায়নি: অন্য একটি অ্যাপ এটি ব্যবহার করছে। আবার ডিক্টেট করার চেষ্টা করুন।", "pt-BR": "Não foi possível acessar a área de transferência: outro app está usando. Tente ditar novamente.", "ru": "Не удалось получить доступ к буферу обмена: его использует другое приложение. Попробуйте продиктовать снова.", "id": "Tidak dapat mengakses papan klip: aplikasi lain sedang menggunakannya. Coba dikte lagi.", "de": "Zugriff auf die Zwischenablage nicht möglich: Eine andere App verwendet sie gerade. Versuche es noch einmal mit dem Diktat.", "tr": "Panoya erişilemedi: Başka bir uygulama kullanıyor. Yeniden dikte etmeyi deneyin.", "ko": "클립보드에 접근할 수 없습니다. 다른 앱이 사용 중입니다. 다시 받아쓰기를 시도해 주세요.", "ja": "クリップボードにアクセスできませんでした。別のアプリが使用中です。もう一度音声入力を試してください。"
     }
   }
 }

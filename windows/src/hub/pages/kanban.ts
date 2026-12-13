@@ -250,7 +250,7 @@ function sessionCardView(card: KanbanCard, actions: CardActions): HTMLElement {
   if (state)
     box.append(h("div", { class: "hub-note kb-summary", text: state }));
   const resume = button(
-    t("Resume session"),
+    t("Resume this session"),
     () => {
       if (actions.busy()) return;
       actions.onResume();
