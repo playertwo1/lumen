@@ -4476,6 +4476,9 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   });
   const now = Date.now();
   const hoje = todayIsoLocal();
+  const endOfToday = new Date(now);
+  endOfToday.setHours(23, 59, 0, 0);
+  const evStart = Math.min(now + 30 * 60e3, endOfToday.getTime() - 30 * 60e3);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -4483,8 +4486,8 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
       id: "ev-dia",
       source: "google",
       title: "Café com Nina",
-      startMs: now + 30 * 60e3,
-      endMs: now + 60 * 60e3,
+      startMs: evStart,
+      endMs: evStart + 30 * 60e3,
       allDay: false,
       tz: null,
     },

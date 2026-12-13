@@ -213,8 +213,15 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
   const trigger = root.querySelector(".hub-palette-trigger");
   assert.ok(trigger, "unified command palette trigger must exist");
   assert.equal(trigger.getAttribute("type"), "button");
+  assert.equal(trigger.getAttribute("aria-label"), null);
+  assert.equal(trigger.getAttribute("aria-keyshortcuts"), "Control+K");
+  const triggerDescId = trigger.getAttribute("aria-describedby");
+  assert.ok(
+    triggerDescId,
+    "palette trigger must reference localized description via aria-describedby",
+  );
   assert.equal(
-    trigger.getAttribute("aria-label"),
+    root.querySelector(`#${triggerDescId}`)?.textContent,
     t("Open command palette (Ctrl+K)"),
   );
   trigger.fire("click");
@@ -285,8 +292,10 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
   // Language switch updates skip link and palette trigger labels
   setLanguage("pt-BR");
   assert.equal(skip.textContent, t("Skip to main content"));
+  assert.equal(trigger.getAttribute("aria-label"), null);
+  assert.equal(trigger.title, t("Open command palette (Ctrl+K)"));
   assert.equal(
-    trigger.getAttribute("aria-label"),
+    root.querySelector(`#${triggerDescId}`)?.textContent,
     t("Open command palette (Ctrl+K)"),
   );
 });
