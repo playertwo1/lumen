@@ -1093,7 +1093,7 @@
     justify-content: center;
   }
 
-  .pn-body {
+  .pn-split {
     grid-template-columns: minmax(170px, 36%) minmax(0, 1fr);
   }
 }

@@ -2249,11 +2249,35 @@ export function generalSection(
     zoomValue.textContent = `${clampedPct}%`;
   };
   syncZoomDisplay(zoomPercent(settings.islandZoom));
+  let zoomSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearZoomSaveTimer = () => {
+    if (zoomSaveTimer !== null) {
+      clearTimeout(zoomSaveTimer);
+      zoomSaveTimer = null;
+    }
+  };
+  const flushZoomSave = () => {
+    clearZoomSaveTimer();
+    void save();
+  };
+  const scheduleZoomSave = () => {
+    clearZoomSaveTimer();
+    zoomSaveTimer = setTimeout(() => {
+      zoomSaveTimer = null;
+      void save();
+    }, 100);
+  };
   zoomSlider.addEventListener("input", () => {
     const pct = Number(zoomSlider.value) || 100;
     syncZoomDisplay(pct);
     settings.islandZoom = clampIslandZoom(pct / 100);
-    void save();
+    scheduleZoomSave();
+  });
+  zoomSlider.addEventListener("change", () => {
+    const pct = Number(zoomSlider.value) || 100;
+    syncZoomDisplay(pct);
+    settings.islandZoom = clampIslandZoom(pct / 100);
+    flushZoomSave();
   });
   const zoomReset = h("button", {
     type: "button",
@@ -2262,7 +2286,7 @@ export function generalSection(
     onclick: () => {
       settings.islandZoom = ISLAND_ZOOM_MIN;
       syncZoomDisplay(100);
-      void save();
+      flushZoomSave();
     },
   });
   const zoomHint = h("div", {

@@ -12,6 +12,7 @@ import {
   type MochiRunStatePayload,
   type Settings,
 } from "./core/state";
+import { createWheelZoomAccumulator, createZoomChecker } from "./core/zoom";
 import { Island } from "./island/island";
 import { IlhaInfo } from "./core/ilha-info";
 import { registerHookHandlers } from "./island/hooks";
@@ -145,16 +146,11 @@ async function main() {
     }
   });
 
-  const checkZoom = async () => {
-    const dpr = window.devicePixelRatio || 1;
-    const changed = await Bridge.fitZoom(dpr);
-    if (changed) {
-      for (let i = 0; i < 20 && window.devicePixelRatio === dpr; i++) {
-        await new Promise((r) => setTimeout(r, 25));
-      }
-      island.syncZoom();
-    }
-  };
+  const checkZoom = createZoomChecker({
+    getDpr: () => window.devicePixelRatio || 1,
+    fitZoom: (dpr) => Bridge.fitZoom(dpr),
+    onSettled: () => island.syncZoom(),
+  });
 
   const applyIslandZoom = (nextZoom: number) => {
     const clamped = clampIslandZoom(nextZoom);
@@ -195,13 +191,14 @@ async function main() {
   };
   watchRatio();
 
+  const consumeWheelZoom = createWheelZoomAccumulator();
   window.addEventListener(
     "wheel",
     (e) => {
       if (!e.ctrlKey) return;
       e.preventDefault();
-      if (e.deltaY === 0) return;
-      const step = e.deltaY < 0 ? 1 : -1;
+      const step = consumeWheelZoom(e.deltaY);
+      if (step === 0) return;
       applyIslandZoom(stepIslandZoom(State.settings.islandZoom, step));
     },
     { passive: false },
