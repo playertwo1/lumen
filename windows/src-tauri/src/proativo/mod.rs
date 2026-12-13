@@ -72,8 +72,11 @@ pub(crate) fn is_quiet_now() -> bool {
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
 pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
-    runtime()
-        .state
+    open_promises_in(&runtime().state, chat_ids)
+}
+
+fn open_promises_in(state: &State, chat_ids: &[String]) -> usize {
+    state
         .promises
         .iter()
         .filter(|p| {
@@ -936,6 +939,79 @@ mod tests {
         // O estado em disco não leva o texto.
         let json = serde_json::to_string(&state).unwrap();
         assert!(!json.contains("contrato") && !json.contains("Ana"));
+    }
+
+    #[test]
+    fn auto_completed_promises_are_excluded_from_view_and_open_promises_count() {
+        let clock = FakeClock::at(2026, 12, 2, 10, 0);
+        let said = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", true, "te envio o contrato dia 4", said)],
+        );
+        let mut state = State::default();
+        let mut doser = dose::Doser::default();
+        let chat_ids = vec![kanban::card_id(A)];
+
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: said,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 1);
+        assert_eq!(
+            build_view(&store, &state, &[], said, Status::Ok)
+                .promises
+                .len(),
+            1
+        );
+
+        // Sexta: lembrete sai.
+        clock.advance_min(48 * 60);
+        let fri = clock.now_ms();
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: fri,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 1);
+        let before_done = build_view(&store, &state, &[], fri, Status::Ok);
+        assert_eq!(before_done.promises.len(), 1);
+        assert_eq!(before_done.avisos.len(), 1);
+
+        // Dono cumpre depois: sai da contagem de briefing e da visão do Hub.
+        clock.advance_min(15);
+        let done_ts = clock.now_ms();
+        store.upsert(A, "", vec![msg("a2", true, "Pronto, enviei!", done_ts)]);
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: done_ts,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 0);
+        let after_done = build_view(&store, &state, &[], done_ts, Status::Ok);
+        assert!(after_done.promises.is_empty());
+        assert!(after_done.avisos.is_empty());
     }
 
     #[test]
