@@ -343,8 +343,8 @@ impl PolicyState {
                 self.resume_notice_sent = false;
             }
             Outcome::Calou => {
-                if let Some(tg) =
-                    target.filter(|_| matches!(alert_type, AlertType::Waiting | AlertType::FollowUp))
+                if let Some(tg) = target
+                    .filter(|_| matches!(alert_type, AlertType::Waiting | AlertType::FollowUp))
                 {
                     let id = format!("mute:{}:{tg}", alert_type.key());
                     self.upsert_rule(Rule {
