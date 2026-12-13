@@ -7,6 +7,9 @@ name: Phone link
 on:
   pull_request:
     paths:
+      - 'biome.json'
+      - 'windows/package.json'
+      - 'windows/package-lock.json'
       - 'windows/src-tauri/src/phone_link/**'
       - 'android/app/src/**'
       - 'android/relay/**'
@@ -16,6 +19,9 @@ on:
   push:
     branches: [main]
     paths:
+      - 'biome.json'
+      - 'windows/package.json'
+      - 'windows/package-lock.json'
       - 'windows/src-tauri/src/phone_link/**'
       - 'android/app/src/**'
       - 'android/relay/**'

@@ -186,8 +186,9 @@ export function pickModel(
 ): string | null {
   if (offered.length === 0) return null;
   if (offered.includes(current)) return current;
-  const preferred = provider.prefer
-    ? offered.find((id) => id.includes(provider.prefer!))
+  const prefer = provider.prefer;
+  const preferred = prefer
+    ? offered.find((id) => id.includes(prefer))
     : undefined;
   if (preferred) return preferred;
   return offered.includes(provider.defaultModel)

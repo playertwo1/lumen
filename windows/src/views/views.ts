@@ -104,7 +104,7 @@ export interface ViewHost {
   /** Called when the view becomes active, for views with a text field. */
   focus?(): void;
   /** Called every frame while the view is on screen. True = needs another frame. */
-  tick?(nowMs: number): boolean | void;
+  tick?(nowMs: number): boolean | undefined;
   /** Ctrl+O / Ctrl+E while the view is on screen (island/shortcuts.ts). */
   command?(command: ViewCommand): void;
 }
@@ -1158,8 +1158,9 @@ function buildQuestion(actions: ViewActions): ViewHost {
         return;
       }
 
-      if (State.pendingApproval!.requestId !== requestId) {
-        requestId = State.pendingApproval!.requestId;
+      const pending = State.pendingApproval;
+      if (pending && pending.requestId !== requestId) {
+        requestId = pending.requestId;
         index = 0;
         answers = {};
         picked = new Set();

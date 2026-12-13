@@ -75,18 +75,20 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | Mudança | Comando |
 |---|---|
 | TypeScript e testes Windows | em `windows/`: `npx tsc --noEmit` e `npm test` |
+| Lint e formatação JS/TS (Biome) | em `windows/`, `relay/` ou `android/relay/`: `npm run lint`, `npm run format:check` e `npm run format` (configuração na raiz em `biome.json`) |
 | UI e build | em `windows/`: `npm run build` e `npm run synthetic:build` |
 | Agent Desktop (recurso Windows) | em `windows/`: `pwsh -File scripts/fetch-agent-desktop.ps1` (baixa e verifica o SHA-256 do pacote, do `agent-desktop.exe` e da licença) |
 | Empacotamento (instaladores) | em `windows/`: `npm run pack` (limpa `target/release/bundle/`, gera os instaladores com Tauri e copia para `windows/release/`) |
 | Rust do app | em `windows/src-tauri/`: `cargo test --lib` |
 | Hook | em `windows/hook/`: `cargo test` |
 | Formatação e lint Rust | em `windows/`: `cargo fmt --all -- --check` e `cargo clippy --workspace --all-targets --locked -- -D warnings` |
-| Relay | em `relay/`: `npm ci`, `npm run typecheck`, `npx wrangler deploy --dry-run`; em `android/relay/`: `npm ci`, `npm run typecheck`, `npm test`, `npm run vectors`, `npx wrangler deploy --dry-run` |
+| Relay | em `relay/`: `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npx wrangler deploy --dry-run`; em `android/relay/`: `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run vectors`, `npx wrangler deploy --dry-run` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
 | macOS (`NotchBuddy/`, `tests/`, `scripts/`) | `cd NotchBuddy && xcodegen` e `scripts/test-*.sh` (no CI, `.github/workflows/build.yml` roda apenas para mudanças em `NotchBuddy/**`, `tests/**`, `scripts/**` e `.github/workflows/build.yml`, ou sob demanda via `workflow_dispatch`) |
-
-| Hooks locais (instalação) | na raiz: `python3 scripts/install-hooks.py` (configura `core.hooksPath` sem sobrescrever hooks existentes) |
-| Verificação pré-commit completa | na raiz: `python3 scripts/pre-commit-check.py --all-files` |
+| Hooks locais (instalação) | na raiz: `python3 scripts/install-hooks.py` (configura `core.hooksPath = .githooks` para `pre-commit` e `pre-push` sem sobrescrever hooks existentes) |
+| Verificação pré-commit | `.githooks/pre-commit` / `python3 scripts/pre-commit-check.py` (roda privacidade, versões, paridade de workflows CI, What's new, Biome, `tsc` e `cargo fmt` nos projetos alterados; falha de forma estrita se `node_modules` ou ferramentas exigidas estiverem ausentes). Completa: `python3 scripts/pre-commit-check.py --all-files` (aceita `--project`, `--skip-project` e `--only-privacy-and-versions`) |
+| Verificação pré-push (Clippy) | `.githooks/pre-push` / `python3 scripts/pre-commit-check.py --pre-push` (roda `cargo clippy --workspace --all-targets --locked -- -D warnings` em `windows/` quando há mudanças Rust/Cargo nos commits enviados; requer `cargo build --release -p coucou-hook` e `./scripts/fetch-agent-desktop.ps1` em `windows/`) |
+| Paridade de filtros de workflows CI | na raiz: `python3 scripts/pre-commit-check.py --all-files` (valida `pull_request.paths` vs `push.paths` e entradas obrigatórias em `windows-ci.yml`, `phone-link.yml` e `relay.yml`; também roda no pré-commit quando arquivos em `.github/workflows/` estão em stage) |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 
 ## Git e releases
