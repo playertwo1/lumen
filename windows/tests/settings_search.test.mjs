@@ -15,6 +15,7 @@ import {
   parsePaletteQuery,
   RECENT_ITEMS_KEY,
 } from "../src/hub/command-index.ts";
+import { createCommandPalette } from "../src/hub/command-palette.ts";
 import { setLanguage, t } from "../src/i18n/i18n.ts";
 
 installFakeDom();
@@ -600,6 +601,318 @@ test("CommandIndex - falls back gracefully when Tauri bridges return null in bro
     assert.deepEqual(index.query("#qualquer", "all"), []);
   } finally {
     setLanguage("en");
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
+});
+
+test("CommandIndex - indexes Open My Day, open Board cards (ACTIVE_COLUMNS only), and recent agent sessions", async () => {
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  try {
+    setLanguage("pt-BR");
+    const winPages = visibleSearchPages("windows", false);
+    const visible = new Set(winPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => winPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => false,
+      loadLocalData: async () => ({
+        tasks: [],
+        notes: [],
+        snippets: [],
+        words: [],
+        replacements: [],
+        boardCards: [
+          {
+            id: "card-open-1",
+            kind: "conversa",
+            column: "precisa",
+            title: "Aprovar cronograma com Marina",
+            group: false,
+            summary: "Aguardando retorno sobre prazos",
+            summaryParts: [],
+            sources: [],
+            draft: null,
+            draftExpiresAt: null,
+            receipt: null,
+            lastTs: Date.now(),
+            status: "ready",
+            moveToken: "tok-1",
+            mail: null,
+          },
+          {
+            id: "card-session-1",
+            kind: "sessao",
+            column: "afazer",
+            title: "Codex · lumen-palette",
+            group: false,
+            summary: "Ajuste de acessibilidade na paleta",
+            summaryParts: [],
+            sources: [],
+            draft: null,
+            draftExpiresAt: null,
+            receipt: null,
+            lastTs: Date.now(),
+            status: "ready",
+            moveToken: "tok-2",
+            mail: null,
+          },
+          {
+            id: "card-done-1",
+            kind: "conversa",
+            column: "feito",
+            title: "Aprovar cronograma arquivado",
+            group: false,
+            summary: "Ja finalizado",
+            summaryParts: [],
+            sources: [],
+            draft: null,
+            draftExpiresAt: null,
+            receipt: null,
+            lastTs: Date.now(),
+            status: "ready",
+            moveToken: "tok-3",
+            mail: null,
+          },
+        ],
+        sessions: [
+          {
+            sessionId: "sess-older",
+            date: "2026-12-12",
+            project: "lumen-docs",
+            agent: "codex",
+            state: "done",
+            lastActiveAt: "2026-12-12T10:00:00Z",
+          },
+          {
+            sessionId: "sess-newer",
+            date: "2026-12-13",
+            project: "lumen-hub",
+            agent: "codex",
+            state: "active",
+            lastActiveAt: "2026-12-13T11:30:00Z",
+          },
+        ],
+      }),
+    });
+
+    await index.ensureLoaded();
+
+    // "meu dia" surfaces the Open My Day action.
+    const myDayGroups = index.query("meu dia", "all");
+    const actionsGroup = myDayGroups.find((g) => g.id === "actions");
+    assert.ok(actionsGroup, 'query "meu dia" should return actions group');
+    assert.ok(
+      actionsGroup.items.some((i) => i.actionId === "open-my-day"),
+      'query "meu dia" should include open-my-day action',
+    );
+
+    // Open board cards match; terminal "feito" cards are excluded.
+    const boardGroups = index.query("cronograma", "all");
+    const boardGroup = boardGroups.find((g) => g.id === "board");
+    assert.ok(boardGroup, 'query "cronograma" should return board group');
+    assert.deepEqual(
+      boardGroup.items.map((i) => i.itemId),
+      ["card-open-1"],
+    );
+
+    // "quadro" matches both open board cards (and not the finished one).
+    const allBoard = index.query("quadro", "all").find((g) => g.id === "board");
+    assert.ok(allBoard);
+    assert.deepEqual(
+      allBoard.items.map((i) => i.itemId),
+      ["card-open-1", "card-session-1"],
+    );
+
+    // Recent sessions match "sessao" / project name and sort most recent first.
+    const sessionGroups = index.query("sessao", "all");
+    const sessionsGroup = sessionGroups.find((g) => g.id === "sessions");
+    assert.ok(sessionsGroup, 'query "sessao" should return sessions group');
+    assert.deepEqual(
+      sessionsGroup.items.map((i) => i.itemId),
+      ["sess-newer", "sess-older"],
+    );
+  } finally {
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, arrow navigation, and executes new items", async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  globalThis.__TAURI_INTERNALS__ = undefined;
+
+  const navigations = [];
+  const mount = document.createElement("div");
+  document.body.append(mount);
+
+  setLanguage("pt-BR");
+  const winPages = visibleSearchPages("windows", false);
+  const visible = new Set(winPages.map((p) => p.id));
+  const index = createCommandIndex({
+    getPages: () => winPages,
+    getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+    getPageIcon: (id) => ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+    getVisiblePages: () => visible,
+    getPlatform: () => "windows",
+    getDictationEnabled: () => false,
+    loadLocalData: async () => ({
+      tasks: [],
+      notes: [],
+      snippets: [],
+      words: [],
+      replacements: [],
+      boardCards: [
+        {
+          id: "card-42",
+          kind: "conversa",
+          column: "precisa",
+          title: "Responder cliente Beta",
+          group: false,
+          summary: "Resumo",
+          summaryParts: [],
+          sources: [],
+          draft: null,
+          draftExpiresAt: null,
+          receipt: null,
+          lastTs: Date.now(),
+          status: "ready",
+          moveToken: "tok",
+          mail: null,
+        },
+      ],
+      sessions: [
+        {
+          sessionId: "sess-99",
+          date: "2026-12-13",
+          project: "orbit-sync",
+          agent: "codex",
+          state: "active",
+          lastActiveAt: "2026-12-13T12:00:00Z",
+        },
+      ],
+    }),
+  });
+
+  const palette = createCommandPalette({
+    index,
+    navigate: (page, anchor, target) => {
+      navigations.push({ page, anchor, target });
+    },
+    setPrefs: async () => {},
+    getDictationEnabled: () => false,
+    mountTarget: mount,
+  });
+
+  try {
+    palette.open();
+    await index.ensureLoaded();
+
+    const tablist = mount.querySelector('[role="tablist"]');
+    assert.ok(tablist, "palette must render role=tablist");
+
+    const results = mount.querySelector("#hub-palette-results");
+    assert.ok(results, "palette must render #hub-palette-results");
+    assert.equal(
+      results.getAttribute("role"),
+      "listbox",
+      "#hub-palette-results must preserve role=listbox",
+    );
+
+    const tabs = mount.querySelectorAll('[role="tab"]');
+    assert.equal(tabs.length, 5);
+    assert.equal(tabs[0].id, "hub-palette-tab-all");
+    assert.equal(tabs[1].id, "hub-palette-tab-actions");
+    for (const tab of tabs) {
+      assert.equal(tab.getAttribute("aria-controls"), "hub-palette-results");
+    }
+    assert.equal(tabs[0].getAttribute("tabindex"), "0");
+    assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[1].getAttribute("tabindex"), "-1");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "false");
+
+    // ArrowRight moves selection & roving tabindex from "all" to "actions".
+    tabs[0].fire("keydown", { key: "ArrowRight" });
+    assert.equal(tabs[0].getAttribute("tabindex"), "-1");
+    assert.equal(tabs[0].getAttribute("aria-selected"), "false");
+    assert.equal(tabs[1].getAttribute("tabindex"), "0");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+
+    // End jumps to the last tab ("snippets"); Home jumps back to "all".
+    tabs[1].fire("keydown", { key: "End" });
+    assert.equal(tabs[4].getAttribute("tabindex"), "0");
+    assert.equal(tabs[4].getAttribute("aria-selected"), "true");
+
+    tabs[4].fire("keydown", { key: "Home" });
+    assert.equal(tabs[0].getAttribute("tabindex"), "0");
+    assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+
+    // Typing ">" syncs tablist to "actions".
+    const input = mount.querySelector(".hub-palette-input");
+    input.value = ">meu dia";
+    input.fire("input");
+    assert.equal(tabs[1].getAttribute("tabindex"), "0");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+
+    // Executing "open-my-day" closes palette without throwing outside Tauri.
+    const rows = mount.querySelectorAll(".hub-palette-row");
+    const myDayRow = rows.find((r) => r.textContent.includes(t("Open My Day")));
+    assert.ok(myDayRow, "Open My Day row should be rendered");
+    myDayRow.fire("click");
+    assert.equal(palette.isOpen(), false);
+
+    // Reopen and click board-card -> navigates to kanban with { cardId }.
+    palette.open();
+    await index.ensureLoaded();
+    const input2 = mount.querySelector(".hub-palette-input");
+    input2.value = "Responder cliente Beta";
+    input2.fire("input");
+    const cardRow = mount
+      .querySelectorAll(".hub-palette-row")
+      .find(
+        (r) =>
+          r.querySelector(".hub-palette-row-title")?.textContent ===
+          "Responder cliente Beta",
+      );
+    assert.ok(cardRow, "board card row should be rendered");
+    cardRow.fire("click");
+    assert.deepEqual(navigations[0], {
+      page: "kanban",
+      anchor: undefined,
+      target: { cardId: "card-42" },
+    });
+
+    // Reopen and click recent session -> navigates to insights.
+    palette.open();
+    await index.ensureLoaded();
+    const input3 = mount.querySelector(".hub-palette-input");
+    input3.value = "orbit-sync";
+    input3.fire("input");
+    const sessRow = mount
+      .querySelectorAll(".hub-palette-row")
+      .find(
+        (r) =>
+          r.querySelector(".hub-palette-row-title")?.textContent ===
+          "orbit-sync",
+      );
+    assert.ok(sessRow, "recent session row should be rendered");
+    sessRow.fire("click");
+    assert.deepEqual(navigations[1], {
+      page: "insights",
+      anchor: undefined,
+      target: undefined,
+    });
+  } finally {
+    palette.destroy();
+    mount.remove();
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
     globalThis.__TAURI_INTERNALS__ = prevTauri;
   }
 });

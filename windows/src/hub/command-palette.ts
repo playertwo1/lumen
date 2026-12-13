@@ -3,11 +3,12 @@
 // accessibility: role="dialog", aria-modal="true", focus trapping (trapFocus),
 // focus restoration on close, and screen-reader announcements (announce).
 
-import { TasksBridge } from "../core/bridge";
+import { emitToWindow, TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
+import { KanbanBridge, type KanbanCard } from "../core/kanban";
 import { announce, statusBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
-import { trapFocus } from "../views/a11y";
+import { trapFocus, wireTablist, type TablistHandle } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import {
   parsePaletteQuery,
@@ -61,6 +62,7 @@ export function createCommandPalette(
   let clearBtnEl: HTMLButtonElement | null = null;
   let resultsEl: HTMLElement | null = null;
   let tabButtons = new Map<PaletteScope, HTMLButtonElement>();
+  let tablistHandle: TablistHandle<PaletteScope> | null = null;
   let announceTimer: ReturnType<typeof setTimeout> | null = null;
 
   function clearAnnounceTimer() {
@@ -90,10 +92,9 @@ export function createCommandPalette(
   }
 
   function updateTabStates(effectiveScope: PaletteScope) {
+    tablistHandle?.sync(effectiveScope);
     for (const [scopeId, btn] of tabButtons) {
-      const selected = scopeId === effectiveScope;
-      btn.setAttribute("aria-selected", String(selected));
-      btn.classList.toggle("active", selected);
+      btn.classList.toggle("active", scopeId === effectiveScope);
     }
   }
 
@@ -144,6 +145,29 @@ export function createCommandPalette(
 
     if (item.kind === "note") {
       opts.navigate("notes", undefined, { noteId: item.itemId });
+      return;
+    }
+
+    if (item.kind === "board-card") {
+      if (item.boardCardKind === "sessao" && item.itemId) {
+        try {
+          const res = await KanbanBridge.openSession({
+            id: item.itemId,
+          } as KanbanCard);
+          if (res.ok) {
+            announce(t("Session window opened."), { politeness: "polite" });
+            return;
+          }
+        } catch {
+          // Fall back to opening the board page if resuming the session fails.
+        }
+      }
+      opts.navigate("kanban", undefined, { cardId: item.itemId });
+      return;
+    }
+
+    if (item.kind === "session") {
+      opts.navigate("insights");
       return;
     }
 
@@ -219,6 +243,10 @@ export function createCommandPalette(
             nextEnabled ? t("Dictation enabled") : t("Dictation disabled"),
             { politeness: "polite" },
           );
+          break;
+        }
+        case "open-my-day": {
+          await emitToWindow("island", "tray", "meu-dia");
           break;
         }
       }
@@ -379,32 +407,53 @@ export function createCommandPalette(
 
     const tabsEl = h("div", {
       class: "hub-palette-tabs",
-      role: "tablist",
-      "aria-label": t("Filter results by category"),
     });
     tabButtons = new Map();
+    const selectScope = (scope: PaletteScope, focusInput: boolean) => {
+      activeScope = scope;
+      // Strip leading scope prefix if user switches tabs explicitly.
+      const parsed = parsePaletteQuery(input.value ?? "", activeScope);
+      if (parsed.prefix !== null) {
+        input.value = parsed.term;
+      }
+      renderResults(true);
+      if (focusInput) {
+        input.focus();
+      }
+    };
+    const wiredTabs: {
+      key: PaletteScope;
+      id: string;
+      tab: HTMLButtonElement;
+    }[] = [];
     for (const tabDef of SCOPE_TABS) {
       const btn = h("button", {
         type: "button",
-        role: "tab",
         class:
           tabDef.id === "all" ? "hub-palette-tab active" : "hub-palette-tab",
-        "aria-selected": String(tabDef.id === "all"),
         text: tabDef.label(),
       }) as HTMLButtonElement;
       btn.addEventListener("click", () => {
-        activeScope = tabDef.id;
-        // Strip leading scope prefix if user clicks a different tab explicitly.
-        const parsed = parsePaletteQuery(input.value ?? "", activeScope);
-        if (parsed.prefix !== null) {
-          input.value = parsed.term;
-        }
-        renderResults(true);
-        input.focus();
+        selectScope(tabDef.id, true);
       });
       tabButtons.set(tabDef.id, btn);
+      wiredTabs.push({
+        key: tabDef.id,
+        id: `hub-palette-tab-${tabDef.id}`,
+        tab: btn,
+      });
       tabsEl.append(btn);
     }
+    tablistHandle = wireTablist<PaletteScope>({
+      tablist: tabsEl,
+      label: t("Filter results by category"),
+      panelId: "hub-palette-results",
+      active: activeScope,
+      tabs: wiredTabs,
+      onSelect: (scope) => {
+        selectScope(scope, false);
+      },
+    });
 
     const headerEl = h(
       "div",
@@ -537,6 +586,7 @@ export function createCommandPalette(
     resultsEl = null;
     renderedRows = [];
     tabButtons.clear();
+    tablistHandle = null;
 
     const target = previousFocus;
     previousFocus = null;

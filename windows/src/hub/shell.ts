@@ -299,6 +299,7 @@ export interface HubNavigationTarget {
   taskId?: string;
   captureText?: string;
   noteId?: string;
+  cardId?: string;
 }
 
 /** What a page gets to draw itself and reach the rest of the window. */

@@ -1117,6 +1117,7 @@ mod tests {
             "{count} days",
             "My Day",
             "Open My Day",
+            "Open the My Day panel",
             "Open My Day · Ctrl+Alt+B",
             "Open My Day — 1 overdue task",
             "Open My Day — {count} overdue tasks",

@@ -7214,6 +7214,8 @@ button.hub-icon.tasks-cal-close {
 
 /* ── WCAG 2.2 SC 2.5.8 hit-target expansion (shared --target-min from core/targets.css) ── */
 .hub-search-clear::before,
+.hub-search-kbd::before,
+.hub-palette-clear::before,
 .hub-todo input[type="checkbox"]::before,
 .notes-checkbox::before,
 .tasks-checkbox::before,
@@ -7245,6 +7247,7 @@ button.hub-icon.tasks-cal-close {
 
 /* ── Sidebar Ctrl+P hint badge ────────────────────────────────────────────── */
 .hub-search-kbd {
+  position: relative;
   flex-shrink: 0;
   padding: 2px 6px;
   border-radius: 5px;
@@ -7313,7 +7316,7 @@ button.hub-icon.tasks-cal-close {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 8px 14px;
   border-radius: 12px;
   border: 1px solid var(--hub-line-strong);
   background: var(--hub-field);
@@ -7339,6 +7342,7 @@ button.hub-icon.tasks-cal-close {
 .hub-palette-input {
   flex: 1;
   min-width: 0;
+  min-height: var(--target-min);
   border: 0;
   background: transparent;
   color: var(--hub-text);
@@ -7360,6 +7364,7 @@ button.hub-icon.tasks-cal-close {
 }
 
 .hub-palette-clear {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;

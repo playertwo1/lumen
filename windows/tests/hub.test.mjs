@@ -689,10 +689,13 @@ test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps 
       "search input must receive focus on open",
     );
 
-    // Tab wraps within the dialog (trapFocus).
+    // Tab wraps within the dialog (trapFocus). With roving tabindex on the
+    // tablist, the active tab (tabs[0], tabindex="0") is the last focusable control.
     const tabs = dialog.find(".hub-palette-tab");
-    const lastTab = tabs[tabs.length - 1];
-    lastTab.focus();
+    const activeTab = tabs[0];
+    assert.equal(activeTab.getAttribute("tabindex"), "0");
+    assert.equal(tabs[tabs.length - 1].getAttribute("tabindex"), "-1");
+    activeTab.focus();
     const tabEvt = dialog.fire("keydown", { key: "Tab" });
     assert.equal(tabEvt.defaultPrevented, true);
     assert.equal(
