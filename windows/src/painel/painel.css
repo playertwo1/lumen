@@ -119,6 +119,11 @@
   height: 38px;
 }
 
+.pn-pills .pill.focused {
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(52, 211, 153, 0.42);
+}
+
 .pn-pills .pill .lbl {
   font-size: 12px;
   color: #c4c8cf;
@@ -180,6 +185,11 @@
   /* Uma linha do tamanho do corpo: a coluna que é maior rola dentro dela, em vez de esticar a linha. */
   grid-template-rows: minmax(0, 1fr);
   gap: 16px;
+}
+
+/* Meu dia usa proporção equilibrada (42% / 58%) para dar largura legível às pendências sem alterar as outras abas. */
+.pn-split.pn-dia {
+  grid-template-columns: minmax(340px, 42%) minmax(0, 1fr);
 }
 
 .pn-pane {
@@ -1046,7 +1056,14 @@
 
   .pn-today .pn-btn {
     padding: 2px 10px;
+    min-height: var(--target-min);
     font-size: 12px;
+  }
+
+  .pn-today .pn-ask {
+    padding: 4px 8px;
+    min-width: var(--target-min);
+    min-height: var(--target-min);
   }
 
   .pn-today-title {
@@ -1616,6 +1633,46 @@ dialog.pn-zoom::backdrop {
   border: 1px solid rgba(255, 255, 255, 0.06);
 }
 
+button.pn-hoje-row.pn-hoje-btn {
+  all: unset;
+  box-sizing: border-box;
+  width: 100%;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 14px;
+  border-radius: 14px;
+  background: #14161a;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  text-align: left;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+button.pn-hoje-row.pn-hoje-btn:hover,
+button.pn-hoje-row.pn-hoje-btn:focus-visible {
+  background: rgba(255, 255, 255, 0.07);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.pn-hoje-act {
+  flex: none;
+  padding: 4px 12px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--ink);
+  font: 600 12px var(--font);
+  white-space: nowrap;
+}
+
+.pn-hoje-act.primary {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: #0b0c0e;
+}
+
 .pn-hoje-side {
   flex: none;
   font: 500 13px var(--font);
@@ -1645,8 +1702,8 @@ dialog.pn-zoom::backdrop {
   display: flex;
   align-items: center;
   justify-content: center;
-  flex-wrap: wrap;
-  gap: 8px 16px;
+  flex-wrap: nowrap;
+  gap: 8px 12px;
   max-width: 100%;
 }
 
@@ -1654,6 +1711,7 @@ dialog.pn-zoom::backdrop {
   display: flex;
   align-items: center;
   gap: 10px;
+  flex: 0 1 auto;
   min-width: 0;
   max-width: 100%;
 }
@@ -1780,6 +1838,8 @@ dialog.pn-zoom::backdrop {
 .pn-dia-row > .pn-btn {
   flex: none;
   padding: 6px 12px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
 }
 
 /* O título e o subtítulo quebram em linhas em vez de cortar (o compromisso, o prazo, a coluna). */
@@ -1789,17 +1849,25 @@ dialog.pn-zoom::backdrop {
   overflow-wrap: break-word;
 }
 
-/* A coluna da direita: a Nova tarefa com o tamanho do que tem; a lista de tarefas toma o resto e rola. */
-.pn-dia .pn-col > .pn-dia-nova {
-  flex: none;
+/* Em Pendências no quadro, o subtítulo limita a duas linhas com reticências para manter os itens legíveis. */
+.pn-dia-pendencias .pn-row-sub {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+/* A coluna da direita: o cartão Tarefas ocupa toda a altura com o campo inline fixo no topo e a lista rolando. */
+.pn-dia .pn-col > .pn-dia-tarefas {
+  flex: 1 1 0;
+  min-height: 0;
   padding: 14px 16px;
 }
 
-.pn-dia .pn-col > .pn-dia-tarefas {
-  flex: 1 1 0;
-  /* Com a coluna rolada, a lista tem de mostrar umas três tarefas (a Nova tarefa pode passar da altura). */
-  min-height: 200px;
-  padding: 14px 16px;
+.pn-dia-tarefas > .pn-small,
+.pn-dia-tarefas > .pn-error {
+  flex: none;
+  padding: 0 4px;
 }
 
 /* A regra das colunas (.pn-col > .pn-list .pn-rows) deixa a lista visível; aqui ela tem de rolar. */
@@ -1807,6 +1875,19 @@ dialog.pn-zoom::backdrop {
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+}
+
+.pn-dia-lista .pn-group {
+  padding: 4px 8px 2px;
+  font-size: 12px;
+}
+
+.pn-dia-lista .pn-group:first-child {
+  padding-top: 0;
+}
+
+.pn-dia-lista .pn-dia-row {
+  padding: 4px 8px;
 }
 
 .pn-task-create {
@@ -1831,21 +1912,29 @@ dialog.pn-zoom::backdrop {
 }
 
 .pn-dia-new {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 8px;
+  padding: 0 2px;
+}
+
+.pn-dia-new > .pn-btn {
+  flex: none;
+  padding: 6px 14px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
 }
 
 .pn-dia-input {
   flex: 1;
   min-width: 0;
-  padding: 8px 12px;
+  padding: 6px 12px;
   border-radius: 12px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   background: rgba(255, 255, 255, 0.06);
   color: var(--ink);
-  font: 400 15px var(--font);
+  font: 400 13.5px var(--font);
 }
 
 .pn-dia-input::placeholder {
@@ -1854,11 +1943,12 @@ dialog.pn-zoom::backdrop {
 }
 
 .pn-dia-prop {
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin: 4px 8px 0;
-  padding: 12px 14px;
+  margin: 2px 2px 0;
+  padding: 10px 12px;
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.05);
 }
@@ -1914,6 +2004,8 @@ dialog.pn-zoom::backdrop {
   background: transparent;
   border-color: transparent;
   padding: 4px 8px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   font-size: 13px;
 }
 
@@ -1926,6 +2018,10 @@ dialog.pn-zoom::backdrop {
 /* O "Ver todas" das tarefas, à direita do título. */
 .pn-dia .pn-pane-head .pn-pane-head-act {
   margin-left: auto;
+  padding: 4px 12px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  font-size: 12.5px;
 }
 
 /* ── O chat do Lumen dentro do painel: o mesmo cartão do chat da ilha, à direita, por cima do corpo ── */
@@ -1981,7 +2077,10 @@ dialog.pn-zoom::backdrop {
 }
 
 .pn-today .pn-ask {
+  flex: none;
   margin-left: 4px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
 }
 
 /* ── Aba Quadro: as colunas abertas do quadro (e a Feito, se pedida), cada cartão leva à sua aba ── */
@@ -2157,8 +2256,35 @@ button.pn-q-open:focus-visible {
 
 .pn-q-foot {
   display: flex;
+  align-items: center;
   justify-content: flex-end;
+  gap: 6px;
   padding: 2px 10px 8px;
+}
+
+.pn-q-done {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  background: rgba(52, 211, 153, 0.12);
+  color: var(--green-2);
+  font: 500 12px var(--font);
+  white-space: nowrap;
+  transition: background 0.12s, border-color 0.12s;
+}
+
+.pn-q-done:hover,
+.pn-q-done:focus-visible {
+  background: rgba(52, 211, 153, 0.22);
+  border-color: rgba(52, 211, 153, 0.55);
+}
+
+.pn-q-done:disabled {
+  opacity: 0.45;
+  pointer-events: none;
 }
 
 .pn-q-move {
