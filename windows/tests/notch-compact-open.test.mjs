@@ -925,34 +925,30 @@ test("#bot-canvas é acessível por teclado, openPainel expande do modo compacto
     State.view = "overview";
     island = new Island(root);
 
+    const botBtn = root.querySelector("#bot-btn");
     const botCanvas = root.querySelector("#bot-canvas");
+    assert.ok(botBtn);
     assert.ok(botCanvas);
-    assert.equal(botCanvas.getAttribute("role"), "button");
-    assert.equal(botCanvas.getAttribute("tabindex"), "0");
-    assert.ok(botCanvas.getAttribute("aria-label"));
-    assert.ok(botCanvas.getAttribute("title"));
+    assert.equal(botBtn.tagName, "BUTTON");
+    assert.equal(botCanvas.getAttribute("aria-hidden"), "true");
+    assert.ok(botBtn.getAttribute("aria-label"));
+    assert.ok(botBtn.getAttribute("title"));
 
     // openPainelAt('dia') a partir do modo compacto expande e abre o painel
     await island.openPainelAt("dia");
     assert.equal(State.mode, "expanded");
     assert.equal(State.view, "painel");
 
-    // Fechar e testar ativação via teclado (Enter) no #bot-canvas
+    // Fechar e testar ativação via botão nativo #bot-btn
     island.closePainel();
     State.mode = "expanded";
     State.view = "overview";
-    let prevented = false;
     let stopped = false;
-    botCanvas.fire("keydown", {
-      key: "Enter",
-      preventDefault: () => {
-        prevented = true;
-      },
+    botBtn.fire("click", {
       stopPropagation: () => {
         stopped = true;
       },
     });
-    assert.equal(prevented, true);
     assert.equal(stopped, true);
     await flush();
     assert.equal(State.view, "painel");

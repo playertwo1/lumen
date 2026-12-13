@@ -2562,32 +2562,6 @@ Reaja ao conteúdo, concorde, discorde, provoque, questione ou responda diretame
     system
 }
 
-#[allow(dead_code)]
-pub fn build_comment_prompt(
-    persona: &PersonaProfile,
-    note_title: &str,
-    note_body: &str,
-    summary: Option<&str>,
-    trigger_user_comment: Option<&str>,
-    existing_comments: &[NoteComment],
-    force_reply: bool,
-) -> (String, String) {
-    let agents_md = render_persona_agents_md(persona);
-    build_comment_prompt_from_docs(
-        persona,
-        &agents_md,
-        None,
-        &[persona],
-        note_title,
-        note_body,
-        summary,
-        trigger_user_comment,
-        existing_comments,
-        force_reply,
-        None,
-    )
-}
-
 #[allow(clippy::too_many_arguments)]
 pub fn build_comment_prompt_live(
     dir: &Path,
@@ -2765,11 +2739,6 @@ pub fn parse_group_comment_output(
         reply_to_id: valid_explicit_reply.or(auto_mention_reply),
         memory_note,
     })
-}
-
-#[allow(dead_code)]
-pub fn parse_comment_output(raw: &str, force_reply: bool) -> Option<String> {
-    parse_group_comment_output(raw, &[], &[], force_reply).map(|parsed| parsed.content)
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {
@@ -3239,9 +3208,11 @@ mod tests {
             state.settings.max_comment_characters,
             MAX_COMMENT_CHARACTERS_LIMIT
         );
-        assert_eq!(parse_comment_output("[SKIP]", false), None);
+        assert!(parse_group_comment_output("[SKIP]", &[], &[], false).is_none());
         assert_eq!(
-            parse_comment_output("[SKIP]", true).as_deref(),
+            parse_group_comment_output("[SKIP]", &[], &[], true)
+                .map(|parsed| parsed.content)
+                .as_deref(),
             Some("[SKIP]")
         );
         let _ = std::fs::remove_dir_all(&dir);
@@ -3451,8 +3422,20 @@ enabled: false
         let mut custom = synthetic_persona("ada", "Ada", false, &[], None);
         custom.identity = "Ajude {{USER}} a revisar o texto de {{Char}}.".into();
         custom.post_history_instructions = Some("Fale direto com {{uSeR}} como {{CHAR}}.".into());
-        let (sys_prompt, usr_prompt) =
-            build_comment_prompt(&custom, "Nota", "Corpo", None, None, &[], false);
+        let agents_md = render_persona_agents_md(&custom);
+        let (sys_prompt, usr_prompt) = build_comment_prompt_from_docs(
+            &custom,
+            &agents_md,
+            None,
+            &[&custom],
+            "Nota",
+            "Corpo",
+            None,
+            None,
+            &[],
+            false,
+            None,
+        );
         assert!(sys_prompt.contains("Ajude Usuário a revisar o texto de Ada."));
         assert!(usr_prompt.contains("Fale direto com Usuário como Ada."));
     }
