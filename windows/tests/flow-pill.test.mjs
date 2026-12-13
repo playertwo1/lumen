@@ -35,6 +35,7 @@ const idle = {
 const invoke = internals.invoke;
 let root;
 let loads = 0;
+let docListeners;
 
 beforeEach(() => {
   mock.timers.enable({ apis: ["setTimeout"] });
@@ -42,7 +43,12 @@ beforeEach(() => {
   root = dom.root();
   root.querySelectorAll = (selector) => root.find(selector);
   document.getElementById = (id) => (id === "pill" ? root : null);
-  document.addEventListener = () => {};
+  docListeners = new Map();
+  document.addEventListener = (type, fn) => {
+    const list = docListeners.get(type) ?? [];
+    list.push(fn);
+    docListeners.set(type, list);
+  };
   document.documentElement = { dataset: {} };
   const createElement = document.createElement;
   document.createElement = (tag) => {
@@ -55,7 +61,7 @@ beforeEach(() => {
   };
   // Painting is outside this test: keep animation frames queued, like a webview
   // awaiting its next frame, rather than recursing through the animation loop.
-  requestAnimationFrame = () => 1;
+  globalThis.requestAnimationFrame = () => 1;
   window.innerWidth = 320;
   window.innerHeight = 120;
   calls.length = 0;
@@ -224,4 +230,90 @@ test("each chosen bird shows while dictating even with live text off and without
     edge: "hidden",
   });
   hidden();
+});
+
+test("live preview stays visible during thinking with Transcrevendo label", async (context) => {
+  await boot(context, {
+    ...idle,
+    phase: "thinking",
+    livePreview: {
+      confirmed: "Enviar o relatório atualizado",
+      provisional: "",
+    },
+  });
+  shown();
+  assert.equal(root.find(".live-preview").length, 1);
+  assert.equal(
+    root.find(".live-preview-label")[0].textContent,
+    "Transcrevendo",
+  );
+  assert.equal(
+    root.find(".confirmed")[0].textContent,
+    "Enviar o relatório atualizado",
+  );
+});
+
+test("recovery banner renders with both actions even when live preview and mascot are active and registers its hitbox", async (context) => {
+  await boot(context, { ...idle, phase: "listening" });
+  shown();
+  const baseRects = sent("pill_hot").at(-1).rects.length;
+  emit("pill-state", {
+    ...idle,
+    phase: "listening",
+    mascot: "caninde",
+    livePreview: {
+      confirmed: "Enviar o relatório atualizado",
+      provisional: "",
+    },
+    announcement: {
+      id: 42,
+      icon: "error",
+      tint: "#FF6B6B",
+      text: "Não foi possível transcrever o áudio.",
+      action: "Tentar de novo",
+      actionId: "retryLast",
+      secondaryAction: "Abrir ajustes",
+      secondaryActionId: "openSettings",
+    },
+  });
+  assert.equal(root.find(".pill-mascot").length, 1);
+  assert.equal(root.find(".live-preview").length, 1);
+  assert.equal(root.find(".bubble").length, 1);
+  mock.timers.tick(420);
+  assert.ok(
+    sent("pill_hot").at(-1).rects.length > baseRects,
+    "banner rectangle is registered for mouse clicks",
+  );
+
+  const buttons = root.find(".act");
+  assert.equal(buttons.length, 2);
+  assert.equal(buttons[0].textContent, "Tentar de novo");
+  assert.equal(buttons[1].textContent, "Abrir ajustes");
+
+  calls.length = 0;
+  buttons[0].fire("click");
+  buttons[1].fire("click");
+  root.find(".close")[0].fire("click");
+  assert.deepEqual(sent("pill_action"), [
+    { action: "announcement", id: 42 },
+    { action: "announcementSecondary", id: 42 },
+    { action: "dismiss", id: 42 },
+  ]);
+});
+
+test("hovering the resting pill shows Copiar último ditado and dispatches copyLast", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+  shown();
+  const capsule = root.find(".capsule")[0];
+  capsule.contains = (node) => node === capsule;
+  for (const fn of docListeners.get("pointermove") ?? []) {
+    fn({ target: capsule, clientX: 160, clientY: 110 });
+  }
+  const copyBtn = root
+    .find(".pbtn")
+    .find((b) => b.getAttribute("aria-label") === "Copiar último ditado");
+  assert.ok(copyBtn, "Copiar último ditado button is present in hover toolbar");
+  calls.length = 0;
+  copyBtn.fire("click", { stopPropagation() {} });
+  assert.deepEqual(sent("pill_action"), [{ action: "copyLast", id: null }]);
 });
