@@ -39,6 +39,7 @@ const waiting = {
 };
 const view = (extra = {}) => ({
   avisos: [waiting],
+  held: [],
   promises: [
     {
       id: "pr-1",
@@ -72,6 +73,7 @@ const view = (extra = {}) => ({
   quietStart: 22,
   quietEnd: 7,
   isQuiet: false,
+  autoPaused: false,
   defaultHours: 4,
   groupHours: 2,
   brain: "ok",
@@ -251,7 +253,7 @@ test("J10.4: promessa sem data vira rascunho sem data, sem adivinhar", () => {
   assert.deepEqual(draft, { title: "Cumprir promessa", date: null });
 });
 
-test("todos os 4 tipos de aviso oferecem Útil e Não foi útil, e pausa automática oferece Religar", async () => {
+test("todos os 4 tipos de aviso oferecem Útil e Não foi útil", async () => {
   const calls = [];
   const allFour = [
     waiting,
@@ -266,8 +268,6 @@ test("todos os 4 tipos de aviso oferecem Útil e Não foi útil, e pausa automá
       return view({ avisos: allFour, autoPaused: true });
     if (cmd === "proativo_feedback")
       return view({ avisos: allFour, autoPaused: true });
-    if (cmd === "proativo_religar")
-      return view({ avisos: allFour, autoPaused: false });
     return undefined;
   };
   const page = root();
@@ -286,20 +286,303 @@ test("todos os 4 tipos de aviso oferecem Útil e Não foi útil, e pausa automá
   await flush();
   assert.deepEqual(calls.at(-1), [
     "proativo_feedback",
-    { id: "espera:c1:m1", useful: true },
+    { id: "espera:c1:m1", action: "useful" },
   ]);
 
   naoUtilButtons[3].fire("click");
   await flush();
   assert.deepEqual(calls.at(-1), [
     "proativo_feedback",
-    { id: "cota", useful: false },
+    { id: "cota", action: "notUseful" },
+  ]);
+  internals.invoke = originalInvoke;
+});
+
+test("O3 e O4: rótulos de pausa automática, lista de segurados com Avisar agora e faixa pausada com Religar", async () => {
+  const pausedAviso = {
+    id: "pausa-auto",
+    kind: "autoPaused",
+    sub: "",
+    atMs: 2,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  assert.equal(avisos.avisoTitle(pausedAviso), "Avisos pausados");
+  assert.equal(
+    avisos.avisoNote(pausedAviso),
+    "Parei de avisar porque nada foi aberto nos últimos 5 dias. Religar?",
+  );
+
+  const heldItem = {
+    id: "sug:agenda:ev-7",
+    kind: "suggestion",
+    sub: "agenda",
+    atMs: 3,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({
+        avisos: [pausedAviso],
+        held: [heldItem],
+        autoPaused: true,
+      });
+    if (cmd === "proativo_release_held")
+      return view({
+        avisos: [pausedAviso, heldItem],
+        held: [],
+        autoPaused: true,
+      });
+    if (cmd === "proativo_resume")
+      return view({ avisos: [heldItem], held: [], autoPaused: false });
+    return undefined;
+  };
+  const page = root();
+  await avisosPage(page, makeCtx());
+  await flush();
+  assert.match(page.textContent, /Avisos segurados/);
+  assert.match(page.textContent, /Avisos pausados/);
+  assert.match(
+    page.textContent,
+    /Parei de avisar porque nada foi aberto nos últimos 5 dias\. Religar\?/,
+  );
+
+  const notifyNow = page
+    .find("button")
+    .find((b) => b.textContent === "Avisar agora");
+  assert.ok(notifyNow, "botão Avisar agora presente");
+  notifyNow.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_release_held",
+    { id: "sug:agenda:ev-7" },
   ]);
 
-  const religar = page.find("button").find((b) => b.textContent === "Religar");
-  assert.ok(religar, "banner de pausa automática mostra Religar");
-  religar.fire("click");
+  const resumeBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Religar");
+  assert.ok(resumeBtn, "botão Religar presente");
+  resumeBtn.fire("click");
   await flush();
-  assert.deepEqual(calls.at(-1), ["proativo_religar", {}]);
+  assert.deepEqual(calls.at(-1), ["proativo_resume", {}]);
+  assert.ok(
+    !page.find("button").some((b) => b.textContent === "Religar"),
+    "faixa de pausa some após religar",
+  );
+  internals.invoke = originalInvoke;
+});
+
+test("ruleSentence gera frases em pt-BR para cada tipo de regra aprendida", () => {
+  assert.equal(
+    avisos.ruleSentence({
+      id: "rl-1",
+      kind: "muteChat",
+      name: "Ana Sintetica",
+    }),
+    "Não avisar mais sobre a conversa com Ana Sintetica",
+  );
+  assert.equal(
+    avisos.ruleSentence({ id: "rl-2", kind: "muteChat", name: "" }),
+    "Não avisar mais sobre uma conversa silenciada",
+  );
+  assert.equal(
+    avisos.ruleSentence({
+      id: "rl-3",
+      kind: "muteSuggestionAgenda",
+      name: "",
+    }),
+    "Não avisar mais sobre sugestões de agenda",
+  );
+  assert.equal(
+    avisos.ruleSentence({
+      id: "rl-4",
+      kind: "muteSuggestionRotina",
+      name: "",
+    }),
+    "Não avisar mais sobre sugestões de rotina",
+  );
+});
+
+test("botões Útil e Não foi útil enviam feedback, abrem escolhas inline e não mostram painel de números", async () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view") return view({ rules: [] });
+    if (cmd === "proativo_feedback" && args.action === "useful")
+      return view({ avisos: [], rules: [] });
+    if (cmd === "proativo_feedback" && args.action === "muteChat")
+      return view({
+        avisos: [],
+        rules: [{ id: "rl-1", kind: "muteChat", name: "Ana Sintetica" }],
+      });
+    if (cmd === "proativo_feedback" && args.action === "waitMore")
+      return view({
+        avisos: [],
+        chats: [{ chatId: "c1", name: "Ana Sintetica", hours: 8 }],
+        rules: [],
+      });
+    return view();
+  };
+
+  // Cenário 1: clicar em "Útil" dispensa sem criar regra e sem exibir estatísticas.
+  const page1 = root();
+  await avisosPage(page1, makeCtx());
+  await flush();
+  page1
+    .find("button")
+    .find((b) => b.textContent === "Útil")
+    .fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "espera:c1:m1", action: "useful" },
+  ]);
+  assert.match(page1.textContent, /Nenhuma regra aprendida ainda\./);
+
+  // Cenário 2: clicar em "Não foi útil" num aviso waiting mostra as duas escolhas inline.
+  const page2 = root();
+  await avisosPage(page2, makeCtx());
+  await flush();
+  page2
+    .find("button")
+    .find((b) => b.textContent === "Não foi útil")
+    .fire("click");
+  await flush();
+  const muteBtn = page2
+    .find("button")
+    .find((b) => b.textContent === "Não avisar mais sobre esta conversa");
+  const waitBtn = page2
+    .find("button")
+    .find((b) => b.textContent === "Esperar mais antes de avisar");
+  assert.ok(muteBtn, "mostra opção de silenciar a conversa");
+  assert.ok(waitBtn, "mostra opção de esperar mais");
+  muteBtn.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "espera:c1:m1", action: "muteChat" },
+  ]);
+  assert.match(
+    page2.textContent,
+    /Não avisar mais sobre a conversa com Ana Sintetica/,
+  );
+
+  // Cenário 3: "Esperar mais antes de avisar" envia waitMore e atualiza o limite em Ajustes.
+  const page3 = root();
+  await avisosPage(page3, makeCtx());
+  await flush();
+  page3
+    .find("button")
+    .find((b) => b.textContent === "Não foi útil")
+    .fire("click");
+  await flush();
+  page3
+    .find("button")
+    .find((b) => b.textContent === "Esperar mais antes de avisar")
+    .fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "espera:c1:m1", action: "waitMore" },
+  ]);
+  const limitInput = page3
+    .find("input")
+    .find((n) => n.getAttribute("type") === "number");
+  assert.equal(limitInput.getAttribute("value"), "8");
+  internals.invoke = originalInvoke;
+});
+
+test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e Apagar remove regra aprendida", async () => {
+  const calls = [];
+  const agendaSug = {
+    id: "sug:agenda:ev-1",
+    kind: "suggestion",
+    sub: "agenda",
+    atMs: 2,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  const rotinaSug = {
+    id: "sug:rep:abc",
+    kind: "suggestion",
+    sub: "rotina",
+    atMs: 1,
+    name: "Ana Sintetica",
+    text: "Bom dia! Segue o link da reunião semanal.",
+    hasDraft: false,
+    promiseId: "",
+  };
+  const learnedRules = [
+    { id: "rl-chat", kind: "muteChat", name: "Ana Sintetica" },
+    { id: "rl-agenda", kind: "muteSuggestionAgenda", name: "" },
+  ];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({
+        avisos: [agendaSug, rotinaSug],
+        rules: learnedRules,
+      });
+    if (cmd === "proativo_feedback")
+      return view({ avisos: [rotinaSug], rules: learnedRules });
+    if (cmd === "proativo_delete_rule")
+      return view({
+        avisos: [rotinaSug],
+        rules: learnedRules.filter((r) => r.id !== args.id),
+      });
+    return view();
+  };
+
+  const page = root();
+  await avisosPage(page, makeCtx());
+  await flush();
+  assert.match(page.textContent, /O que o Lumen aprendeu/);
+  assert.match(
+    page.textContent,
+    /Não avisar mais sobre a conversa com Ana Sintetica/,
+  );
+  assert.match(page.textContent, /Não avisar mais sobre sugestões de agenda/);
+
+  // Clica em "Não foi útil" na sugestão de agenda e escolhe suprimir agenda.
+  const notUsefulButtons = page
+    .find("button")
+    .filter((b) => b.textContent === "Não foi útil");
+  notUsefulButtons[0].fire("click");
+  await flush();
+  const muteAgenda = page
+    .find("button")
+    .find((b) => b.textContent === "Não avisar mais sobre sugestões de agenda");
+  assert.ok(muteAgenda);
+  muteAgenda.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "sug:agenda:ev-1", action: "muteSuggestion" },
+  ]);
+
+  // Clica em "Apagar" na primeira regra aprendida.
+  const deleteButtons = page
+    .find("button")
+    .filter((b) => b.textContent === "Apagar");
+  assert.equal(deleteButtons.length, 2);
+  deleteButtons[0].fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), ["proativo_delete_rule", { id: "rl-chat" }]);
+  assert.doesNotMatch(
+    page.textContent,
+    /Não avisar mais sobre a conversa com Ana Sintetica/,
+  );
   internals.invoke = originalInvoke;
 });

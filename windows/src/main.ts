@@ -2,7 +2,7 @@
 
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
-import { Falas } from "./core/bom-dia";
+import { Falas, handleProativoAviso } from "./core/bom-dia";
 import { falaAutoPausa } from "./core/falas";
 import { Sound } from "./core/sound";
 import { State, type MochiRunStatePayload, type Settings } from "./core/state";
@@ -26,7 +26,7 @@ import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
 import type { PlanProvider } from "./core/plan-alerts";
-import { islandText, type IslandNotice } from "./core/avisos";
+import type { IslandNotice } from "./core/avisos";
 import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
 import { Recap } from "./recap/recap";
 import { Updates } from "./island/update";
@@ -311,21 +311,7 @@ async function main() {
   });
   // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
   await onEvent<IslandNotice>("proativo-aviso", async (notice) => {
-    if (State.paused) return;
-    // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
-    if (
-      notice.waiting > 0 &&
-      notice.others === 0 &&
-      (await Falas.cutucarConversa(island, notice.waiting))
-    )
-      return;
-    island.pushCompactNotice(
-      islandText(notice),
-      "#38BDF8",
-      null,
-      9000,
-      notice.waiting > 0,
-    );
+    await handleProativoAviso(island, notice);
   });
 
   await onEvent("proativo-pausa", () => {

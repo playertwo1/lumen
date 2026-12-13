@@ -18,6 +18,7 @@ import {
   openPromises,
   promiseTaskDraft,
   promiseWhen,
+  ruleSentence,
   type Aviso,
   type AvisosResult,
   type AvisosView,
@@ -41,10 +42,20 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   );
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
   const brain = h("div", { class: "hub-note" });
+  const pausedBox = h("div", { class: "av-list" });
   const noticesBox = h("div", { class: "av-list" });
+  const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
   const settingsBox = h("div", { class: "av-settings" });
-  page.append(message, brain, noticesBox, promisesBox, settingsBox);
+  page.append(
+    message,
+    brain,
+    pausedBox,
+    noticesBox,
+    heldBox,
+    promisesBox,
+    settingsBox,
+  );
 
   let view: AvisosView | null = null;
   let left = false;
@@ -61,6 +72,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
 
   function noticeCard(a: Aviso): HTMLElement {
     const actions = h("div", { class: "av-actions" });
+    const feedbackSlot = h("div", { class: "av-feedback" });
     if (a.kind === "waiting")
       actions.append(
         button(
@@ -79,25 +91,86 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           true,
         ),
       );
-    const utilBtn = button(
-      "Útil",
-      () => {
-        utilBtn.disabled = true;
-        utilBtn.textContent = "Útil ✓";
-        void AvisosBridge.feedback(a.id, true).then(show);
-      },
-      "",
-      true,
-    );
-    const naoUtilBtn = button(
-      "Não foi útil",
-      () => void AvisosBridge.feedback(a.id, false).then(show),
-      "",
-      true,
-    );
     actions.append(
-      utilBtn,
-      naoUtilBtn,
+      button(
+        "Útil",
+        () => void AvisosBridge.feedback(a.id, "useful").then(show),
+        "",
+        true,
+      ),
+      button(
+        "Não foi útil",
+        () => {
+          if (feedbackSlot.childNodes.length > 0) {
+            clear(feedbackSlot);
+            return;
+          }
+          if (a.kind === "waiting") {
+            feedbackSlot.append(
+              h(
+                "div",
+                { class: "av-actions" },
+                button(
+                  "Não avisar mais sobre esta conversa",
+                  () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
+                  "",
+                  true,
+                ),
+                button(
+                  "Esperar mais antes de avisar",
+                  () => void AvisosBridge.feedback(a.id, "waitMore").then(show),
+                  "",
+                  true,
+                ),
+                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+              ),
+            );
+            return;
+          }
+          if (a.kind === "suggestion") {
+            const label =
+              a.sub === "agenda"
+                ? "Não avisar mais sobre sugestões de agenda"
+                : "Não avisar mais sobre sugestões de rotina";
+            feedbackSlot.append(
+              h(
+                "div",
+                { class: "av-actions" },
+                button(
+                  label,
+                  () =>
+                    void AvisosBridge.feedback(a.id, "muteSuggestion").then(
+                      show,
+                    ),
+                  "",
+                  true,
+                ),
+                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+              ),
+            );
+            return;
+          }
+          if (a.kind === "promise") {
+            feedbackSlot.append(
+              h(
+                "div",
+                { class: "av-actions" },
+                button(
+                  "Não avisar mais sobre esta conversa",
+                  () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
+                  "",
+                  true,
+                ),
+                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+              ),
+            );
+            return;
+          }
+          void AvisosBridge.feedback(a.id, "notUseful").then(show);
+        },
+        "",
+        true,
+      ),
       button(
         t("Dismiss"),
         () => void AvisosBridge.dismiss(a.id).then(show),
@@ -108,6 +181,31 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     const card = h(
       "div",
       { class: "av-card", "data-kind": a.kind },
+      h("div", { class: "av-title", text: avisoTitle(a) }),
+    );
+    if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
+    card.append(
+      h("div", { class: "hub-note", text: avisoNote(a) }),
+      actions,
+      feedbackSlot,
+    );
+    return card;
+  }
+
+  function heldCard(a: Aviso): HTMLElement {
+    const actions = h(
+      "div",
+      { class: "av-actions" },
+      button(
+        t("Notify now"),
+        () => void AvisosBridge.releaseHeld(a.id).then(show),
+        "primary",
+        true,
+      ),
+    );
+    const card = h(
+      "div",
+      { class: "av-card", "data-kind": a.kind, "data-held": "true" },
       h("div", { class: "av-title", text: avisoTitle(a) }),
     );
     if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
@@ -298,6 +396,36 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         limits,
       );
     }
+    const rules = v.rules ?? [];
+    settingsBox.append(
+      h("div", { class: "av-title", text: "O que o Lumen aprendeu" }),
+    );
+    if (rules.length === 0) {
+      settingsBox.append(
+        h("div", {
+          class: "hub-note",
+          text: "Nenhuma regra aprendida ainda.",
+        }),
+      );
+    } else {
+      const rulesBox = h("div", { class: "av-rules" });
+      for (const r of rules) {
+        rulesBox.append(
+          h(
+            "div",
+            { class: "av-rule" },
+            h("span", { class: "av-rule-text", text: ruleSentence(r) }),
+            button(
+              "Apagar",
+              () => void AvisosBridge.deleteRule(r.id).then(show),
+              "",
+              true,
+            ),
+          ),
+        );
+      }
+      settingsBox.append(rulesBox);
+    }
   }
 
   function draw() {
@@ -309,23 +437,29 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           ? t("Quiet hours now: notices wait.")
           : "";
     brain.hidden = brain.textContent === "";
-    clear(noticesBox);
-    noticesBox.append(h("div", { class: "av-title", text: t("Notices") }));
+    clear(pausedBox);
+    pausedBox.hidden = !view.autoPaused;
     if (view.autoPaused) {
-      noticesBox.append(
+      pausedBox.append(
         h(
           "div",
-          { class: "av-card", "data-kind": "autoPause" },
+          { class: "av-card", "data-kind": "autoPaused" },
           h("div", {
             class: "av-title",
-            text: "Parei de avisar porque nada foi aberto nos últimos dias.",
+            text: t("Proactive notices paused"),
+          }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "I stopped notifying because nothing was opened for 5 days. Turn back on?",
+            ),
           }),
           h(
             "div",
             { class: "av-actions" },
             button(
-              "Religar",
-              () => void AvisosBridge.religar().then(show),
+              t("Turn back on"),
+              () => void AvisosBridge.resume().then(show),
               "primary",
               true,
             ),
@@ -333,11 +467,19 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
+    clear(noticesBox);
+    noticesBox.append(h("div", { class: "av-title", text: t("Notices") }));
     if (view.avisos.length === 0)
       noticesBox.append(
         h("div", { class: "hub-note", text: t("No notices right now.") }),
       );
     for (const a of view.avisos) noticesBox.append(noticeCard(a));
+    clear(heldBox);
+    heldBox.hidden = view.held.length === 0;
+    if (view.held.length > 0) {
+      heldBox.append(h("div", { class: "av-title", text: t("Held notices") }));
+      for (const a of view.held) heldBox.append(heldCard(a));
+    }
     clear(promisesBox);
     const promises = openPromises(view.promises);
     promisesBox.append(
