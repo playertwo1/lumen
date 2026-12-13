@@ -606,8 +606,10 @@ test("o cartão de e-mail mostra remetente, assunto, resumo e hora, e só tem Re
     !/Ligue “Ler meu WhatsApp/.test(text),
     "só e-mail: o aviso do WhatsApp não aparece enquanto há cartões",
   );
+  const mailEl = page.find(".kb-mail-card")[0];
+  assert.ok(mailEl, "o cartão de e-mail está no quadro");
   assert.deepEqual(
-    page
+    mailEl
       .find("button")
       .map((b) => b.textContent)
       .sort(),
@@ -623,7 +625,7 @@ test("o cartão de e-mail mostra remetente, assunto, resumo e hora, e só tem Re
     "nenhum comando de envio ou de apagar é chamado",
   );
   // Responder pede o rascunho do MailCraft com o id do cartão, sem token nem texto.
-  page.find("button")[0].fire("click");
+  mailEl.find("button")[0].fire("click");
   await flush();
   assert.deepEqual(
     sent.filter((c) => c.cmd === "kanban_mail_reply"),
@@ -1059,7 +1061,8 @@ test("quadro vazio mostra cartão guiado de boas-vindas com navegação para E-m
   integrationsBtn.fire("click");
   assert.deepEqual(navigated, ["mailOverview", "integrations"]);
 
-  // Clicking Check again reloads and switches to the 5-column board when cards arrive.
+  // Clicking Check again reloads and switches to the adaptive board with 3 active columns
+  // (empty terminal columns Finished and Won't do stay collapsed until toggled).
   sendCard = true;
   const before = boardCalls;
   retryBtn.fire("click");
@@ -1068,7 +1071,277 @@ test("quadro vazio mostra cartão guiado de boas-vindas com navegação para E-m
   assert.equal(page.find(".hub-state-empty").length, 0);
   assert.equal(
     page.find(".kb-column").length,
-    5,
-    "populated board renders all 5 columns",
+    3,
+    "populated board renders the 3 active columns by default",
   );
+  const doneToggle = page
+    .find("button")
+    .find((b) => b.getAttribute("data-toggle-column") === "feito");
+  assert.ok(doneToggle, "collapsed Finished column has a toolbar toggle");
+  doneToggle.fire("click");
+  assert.equal(
+    page.find(".kb-column").length,
+    4,
+    "clicking the Finished toggle expands the column",
+  );
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-toggle-column") === "feito")
+    .fire("click");
+  assert.equal(
+    page.find(".kb-column").length,
+    3,
+    "clicking again collapses Finished back",
+  );
+});
+
+test("filtros de origem e busca textual atualizam cartões e contadores localmente sem novas chamadas IPC", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  let boardCalls = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      boardCalls += 1;
+      return {
+        available: true,
+        brain: "ok",
+        mailPersonal: true,
+        cards: [
+          card({
+            id: "wa-1",
+            title: "Mariana Silva",
+            summary: "Confirmar reunião de amanhã.",
+          }),
+          mailCard({
+            id: "mail-1",
+            mail: {
+              sender: "Banco Exemplo",
+              subject: "Fatura mensal disponível",
+            },
+            summary: "Fatura fechada",
+          }),
+          sessionCard({
+            id: "sessao-1",
+            title: "Claude Code · lumen",
+            column: "afazer",
+          }),
+        ],
+      };
+    }
+    if (cmd === "orbit_board") {
+      return {
+        state: "ok",
+        createToken: "tok-c",
+        root: "C:\\orbit",
+        cards: [
+          {
+            id: "orbit-1",
+            orbitId: 1,
+            column: "afazer",
+            title: "Revisar proposta trimestral",
+            clientId: "c1",
+            clientName: "Beta SA",
+            dueOn: "2026-12-16",
+            dueTime: null,
+            priority: null,
+            overdue: false,
+            daysOverdue: 0,
+            done: false,
+            canComplete: true,
+            moveToken: "tok-o",
+          },
+        ],
+      };
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const initialCalls = boardCalls;
+
+  const precisaCount = () =>
+    page
+      .find("section")
+      .find((s) => s.getAttribute("data-column") === "precisa")
+      .find(".kb-count")[0].textContent;
+  const afazerCount = () =>
+    page
+      .find("section")
+      .find((s) => s.getAttribute("data-column") === "afazer")
+      .find(".kb-count")[0].textContent;
+
+  assert.equal(precisaCount(), "2");
+  assert.equal(afazerCount(), "2");
+
+  // Filtrar por Sessões mostra só o cartão de sessão delegada.
+  const sessionsPill = page
+    .find("button")
+    .find((b) => b.getAttribute("data-filter") === "sessao");
+  sessionsPill.fire("click");
+  assert.equal(precisaCount(), "0");
+  assert.equal(afazerCount(), "1");
+  assert.match(page.find(".kb-board")[0].textContent, /Claude Code · lumen/);
+  assert.ok(!page.find(".kb-board")[0].textContent.includes("Mariana Silva"));
+
+  // Voltar para Todos e filtrar por texto (nome do cliente Orbit).
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-filter") === "all")
+    .fire("click");
+  const search = page.find(".kb-search")[0];
+  search.value = "Beta SA";
+  search.fire("input");
+  assert.equal(precisaCount(), "0");
+  assert.equal(afazerCount(), "1");
+  assert.match(
+    page.find(".kb-board")[0].textContent,
+    /Revisar proposta trimestral/,
+  );
+  assert.equal(
+    boardCalls,
+    initialCalls,
+    "filtragem local não faz novas chamadas IPC",
+  );
+});
+
+test("gavetas de Limpeza e Orbit começam recolhidas, abrem sob demanda sem recarregar o quadro e Desfazer fica visível", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  let boardCalls = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      boardCalls += 1;
+      return {
+        available: true,
+        brain: "ok",
+        mailPersonal: true,
+        cards: [card()],
+      };
+    }
+    if (cmd === "kanban_mail_accounts") return accountsView();
+    if (cmd === "kanban_mail_cleanup") {
+      return {
+        state: "ok",
+        groups: [groupOf("promocoes", 3)],
+        undo: { batch: "lote-undo", count: 2, ts: 1_700_000_100_000 },
+      };
+    }
+    if (cmd === "orbit_board") {
+      return {
+        state: "ok",
+        createToken: "tok-c",
+        root: "C:\\orbit",
+        cards: [],
+      };
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const callsAfterLoad = boardCalls;
+
+  const mailDrawer = page.find(".kb-drawer")[0];
+  const orbitDrawer = page.find(".kb-drawer")[1];
+  assert.equal(mailDrawer.hidden, true, "gaveta de e-mail começa recolhida");
+  assert.equal(orbitDrawer.hidden, true, "gaveta do Orbit começa recolhida");
+
+  // Faixa de Desfazer fica fora da gaveta recolhida, visível acima do quadro.
+  const undoSlot = page.find(".kb-undo-slot")[0];
+  assert.match(undoSlot.textContent, /2 mensagens arquivadas/);
+  assert.ok(undoSlot.find("button").some((b) => b.textContent === "Desfazer"));
+
+  const mailBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-drawer") === "mail");
+  const orbitBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-drawer") === "orbit");
+  assert.equal(mailBtn.textContent, "Limpeza (3)");
+  assert.equal(orbitBtn.textContent, "Orbit · Nova pendência");
+
+  mailBtn.fire("click");
+  assert.equal(mailDrawer.hidden, false);
+  assert.equal(orbitDrawer.hidden, true);
+  orbitBtn.fire("click");
+  assert.equal(mailDrawer.hidden, true);
+  assert.equal(orbitDrawer.hidden, false);
+  assert.equal(
+    boardCalls,
+    callsAfterLoad,
+    "abrir gavetas não recarrega o quadro",
+  );
+});
+
+test("Retomar sessão chama kanban_open_session com o id do cartão e informa erro claro quando indisponível", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const opened = [];
+  let fail = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [sessionCard({ id: "sessao-abc123" })],
+      };
+    }
+    if (cmd === "kanban_open_session") {
+      opened.push(args);
+      if (fail) throw "Não há terminal ou pasta vinculada para esta sessão.";
+      return undefined;
+    }
+    return undefined;
+  };
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const resumeBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Retomar sessão");
+  assert.ok(resumeBtn, "cartão de sessão exibe Retomar sessão");
+  resumeBtn.fire("click");
+  await flush();
+  assert.deepEqual(opened, [{ id: "sessao-abc123" }]);
+  assert.match(page.textContent, /Janela da sessão aberta\./);
+
+  fail = true;
+  resumeBtn.fire("click");
+  await flush();
+  assert.match(
+    page.textContent,
+    /Não foi possível retomar a sessão: Não há terminal ou pasta vinculada/,
+  );
+});
+
+test("editor de rascunho começa recolhido sob Editar rascunho e expande ao clicar", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) =>
+    cmd === "kanban_board"
+      ? { available: true, brain: "ok", cards: [card()] }
+      : undefined;
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  const editor = page.find(".kb-draft-editor")[0];
+  const preview = page.find(".kb-draft-preview")[0];
+  const editBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Editar rascunho");
+  assert.ok(editor && preview && editBtn);
+  assert.equal(editor.hidden, true, "editor começa recolhido");
+  assert.notEqual(preview.hidden, true, "prévia do rascunho fica visível");
+  editBtn.fire("click");
+  assert.equal(editor.hidden, false, "editor expande ao clicar");
+  assert.equal(editBtn.textContent, "Ocultar rascunho");
 });
