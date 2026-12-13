@@ -201,6 +201,7 @@ export interface DraftResult {
   composeId: number | null;
   openedWindow: boolean;
   note: string;
+  webUrl?: string;
 }
 
 /** What the card shows, as Rust sends it in the pill's `integration` data. */
