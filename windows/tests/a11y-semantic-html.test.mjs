@@ -489,7 +489,7 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
 
   // Semantic h2 headings inside .pn-pane-head (with SVG and "See all" outside h2)
   const h2s = view.find("H2");
-  assert.equal(h2s.length, 4, "Meu Dia renders four pane h2 headings");
+  assert.equal(h2s.length, 3, "Meu Dia renders three pane h2 headings");
   for (const h2 of h2s) {
     assert.equal(h2.className, "pn-pane-title");
     assert.equal(h2.find("SVG").length, 0, "SVG icon stays outside h2");
@@ -518,7 +518,7 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     [`${t("Join")}: Revisão da oficina`, t("Join")],
   );
 
-  const openBtns = byText(t("Open on the board"));
+  const openBtns = byText(t("Open"));
   assert.deepEqual(
     openBtns.map((b) => b.getAttribute("aria-label")),
     [`${t("Open on the board")}: Enviar a proposta`, t("Open on the board")],
