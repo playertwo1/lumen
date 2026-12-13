@@ -9340,6 +9340,9 @@
     "Big panel": {
       "pt-BR": "Painel grande"
     },
+    "Big panel tabs": {
+      "pt-BR": "Abas do painel grande"
+    },
     "No conversation is waiting for you.": {
       "pt-BR": "Nenhuma conversa está esperando você."
     },
@@ -9426,6 +9429,15 @@
     },
     "Agents waiting": {
       "pt-BR": "Agentes aguardando"
+    },
+    "Agents working": {
+      "pt-BR": "Agentes trabalhando"
+    },
+    "{waiting} waiting, {working} working": {
+      "pt-BR": "{waiting} aguardando, {working} trabalhando"
+    },
+    "Resume session": {
+      "pt-BR": "Retomar"
     },
     "No e-mail matches this filter.": {
       "pt-BR": "Nenhum e-mail com este filtro."

@@ -219,8 +219,11 @@ fn run(
             let now = Instant::now();
             if let Some(i) = member(code) {
                 match combo.key(i, down) {
-                    ComboEdge::Down | ComboEdge::Repeat => {
+                    ComboEdge::Down => {
                         let _ = tx.send((KeyEvent::Down, now));
+                    }
+                    ComboEdge::Repeat => {
+                        let _ = tx.send((KeyEvent::Repeat, now));
                     }
                     ComboEdge::Up => {
                         let _ = tx.send((KeyEvent::Up, now));
@@ -321,6 +324,11 @@ pub fn foreground_window() -> Option<u64> {
 
 /// No Windows UIPI elevation boundary on Linux.
 pub fn foreground_is_elevated() -> bool {
+    false
+}
+
+/// Menu-mode detection is Windows-specific; Linux always reports false.
+pub fn foreground_in_menu_mode() -> bool {
     false
 }
 
