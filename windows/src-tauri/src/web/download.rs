@@ -20,7 +20,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 
-use super::acao::{conferir_href, disponivel};
+use super::acao::{conferir_href, CAPABILITY};
 use super::adaptador::{self, LocalizadorReal};
 use super::autorizacao::{self, Alvo as AlvoWeb, Config};
 use super::leitura::{abrir_permitida, destino_permitido, erro as erro_tool, limpo, Vez};
@@ -379,7 +379,7 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::High,
         timeout: PRAZO_FERRAMENTA,
-        check_availability: disponivel,
+        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run,
         execute: exec,
         verify: verificar,
