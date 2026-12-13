@@ -39,6 +39,7 @@ export const SHORTCUT_TEXT = {
   ocrScreen: N_("Copy text from the screen"),
   openMeuDia: N_("Open My Day"),
   focusPill: N_("Focus dictation pill"),
+  togglePainel: N_("Open or close the big panel"),
   openPalette: N_("Open command palette"),
   island: {
     nextPrev: N_("Next or previous pill"),
@@ -52,6 +53,7 @@ export const SHORTCUT_TEXT = {
     newChat: N_("Start a new chat"),
     settings: N_("Open Settings"),
     pin: N_("Keep the island open"),
+    painel: N_("Open or close the big panel"),
     close: N_("Close the island"),
   },
 } as const;
@@ -79,6 +81,7 @@ export type ShortcutId =
   | "ocrScreen"
   | "openMeuDia"
   | "focusPill"
+  | "togglePainel"
   | "openPalette";
 
 export interface ShortcutDef {
@@ -125,8 +128,10 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   def("openMeuDia", "Ctrl+Alt+B", true, true),
   // Focus dictation pill toolbar on demand (U is free on checked AltGr layouts).
   def("focusPill", "Ctrl+Alt+U", true, true),
-  // Open the unified Hub command palette from any app (J is free on checked AltGr layouts).
-  def("openPalette", "Ctrl+Alt+J", true, true),
+  // Painel grande: J não é caractere AltGr nos layouts verificados.
+  def("togglePainel", "Ctrl+Alt+J", true, true),
+  // Open the unified Hub command palette from any app (R is free on checked AltGr layouts).
+  def("openPalette", "Ctrl+Alt+R", true, true),
 ];
 
 export interface Binding {
@@ -539,6 +544,7 @@ export const ISLAND_SHORTCUTS: readonly {
   { keys: "Ctrl+Shift+N", description: SHORTCUT_TEXT.island.newChat },
   { keys: "Ctrl+,", description: SHORTCUT_TEXT.island.settings },
   { keys: "Ctrl+Shift+P", description: SHORTCUT_TEXT.island.pin },
+  { keys: "Ctrl+B", description: SHORTCUT_TEXT.island.painel },
   { keys: "Esc", description: SHORTCUT_TEXT.island.close },
 ];
 
@@ -557,7 +563,8 @@ export type IslandKeyAction =
   | { kind: "palette" }
   | { kind: "newChat" }
   | { kind: "settings" }
-  | { kind: "pin" };
+  | { kind: "pin" }
+  | { kind: "togglePainel" };
 
 /**
  * A key pressed while the island has the keyboard → what it does, or null to
@@ -590,6 +597,7 @@ export function islandKeyAction(
   const digit = /^Digit([1-9])$/.exec(e.code);
   if (digit) return { kind: "pill", number: Number(digit[1]) };
   if (letter === "k") return { kind: "palette" };
+  if (letter === "b") return { kind: "togglePainel" };
   if (letter === "o") return { kind: "openSelection" };
   // The diff lives in the overview's left card: ⌘E means something only there.
   if (letter === "e") return ctx.view === "overview" ? { kind: "diff" } : null;

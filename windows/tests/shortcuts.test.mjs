@@ -54,6 +54,7 @@ const MAC_IDS = [
   "ocrScreen",
   "openMeuDia",
   "focusPill",
+  "togglePainel",
   "openPalette",
 ];
 
@@ -186,12 +187,13 @@ test("only the island toggle is off by default, and every action is ported", () 
       "ocrScreen",
       "openMeuDia",
       "focusPill",
+      "togglePainel",
       "openPalette",
     ],
   );
   assert.equal(
     SHORTCUTS.find((d) => d.id === "openPalette")?.defaultKeys,
-    "Ctrl+Alt+J",
+    "Ctrl+Alt+R",
   );
   // The Mac's ⌃⌥D, on the same letter.
   assert.equal(

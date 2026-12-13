@@ -88,8 +88,10 @@ pub const ACTIONS: &[ActionDef] = &[
     action("openMeuDia", "Ctrl+Alt+B", true, true),
     // Focus dictation pill toolbar on demand (U is free on the checked AltGr layouts).
     action("focusPill", "Ctrl+Alt+U", true, true),
-    // Open the unified Hub command palette from any app (J is free on the checked AltGr layouts).
-    action("openPalette", "Ctrl+Alt+J", true, true),
+    // Painel grande: J não é caractere AltGr nos layouts verificados.
+    action("togglePainel", "Ctrl+Alt+J", true, true),
+    // Open the unified Hub command palette from any app (R is free on the checked AltGr layouts).
+    action("openPalette", "Ctrl+Alt+R", true, true),
 ];
 
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -122,6 +124,7 @@ pub fn description(id: &str) -> &'static str {
         "ocrScreen" => n_("Copy text from the screen"),
         "openMeuDia" => n_("Open My Day"),
         "focusPill" => n_("Focus dictation pill"),
+        "togglePainel" => n_("Open or close the big panel"),
         "openPalette" => n_("Open command palette"),
         _ => "Coucou",
     }
@@ -814,7 +817,7 @@ mod wayland {
 mod tests {
     use super::*;
 
-    const MAC_IDS: [&str; 20] = [
+    const MAC_IDS: [&str; 21] = [
         "toggleIsland",
         "openChat",
         "goToAlert",
@@ -834,6 +837,7 @@ mod tests {
         "ocrScreen",
         "openMeuDia",
         "focusPill",
+        "togglePainel",
         "openPalette",
     ];
 
