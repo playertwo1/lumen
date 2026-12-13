@@ -7,6 +7,7 @@ import { setupDom } from "./helpers.mjs";
 import { internals } from "./tauri.mjs";
 import {
   compactCenter,
+  countOverdueTodos,
   effectiveMailUnread,
   focusTargetLabel,
 } from "../src/core/compact.ts";
@@ -66,6 +67,7 @@ function resetRuntimeState() {
   State.view = "overview";
   State.pendingApproval = null;
   State.mailUnreadDismissedAt = null;
+  State.overdueTaskCount = 0;
   State.integrations = {};
   State.settings.showClock = false;
   State.settings.openOnHover = false;
@@ -813,6 +815,161 @@ test("fila de alertas de cota retoma depois de um aviso comum e mantém a ordem"
   } finally {
     State.paused = false;
     island?.fsm.cancelTimers();
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test("compactCenter promove tarefa atrasada acima de WhatsApp, e-mail e compromisso não urgentes", () => {
+  const now = new Date(2026, 10, 15, 14, 0, 0);
+  const res = compactCenter({
+    now,
+    pendingApproval: null,
+    notice: null,
+    whatsapp: { unread: 3, conversations: [{ name: "Ana", unread: 3 }] },
+    mailUnread: 5,
+    event: { text: "15:00 · Daily", soon: false },
+    todos: [makeTodo({ id: "t-late", due_time: "13:30", text: "Enviar nota" })],
+    music: null,
+  });
+  assert.equal(res?.kind, "task");
+  assert.equal(res?.urgent, true);
+  assert.equal(res?.text, "Atrasada · Enviar nota");
+  assert.deepEqual(res?.action, { kind: "task", taskId: "t-late" });
+
+  assert.equal(
+    countOverdueTodos(
+      [
+        makeTodo({ id: "t-late", due_time: "13:30" }),
+        makeTodo({ id: "t-yesterday", due_date: "2026-11-14", due_time: null }),
+        makeTodo({ id: "t-future", due_time: "16:00" }),
+        makeTodo({ id: "t-done", due_time: "12:00", done: true }),
+      ],
+      now,
+    ),
+    2,
+  );
+});
+
+test("botão Meu Dia no cabeçalho chama openPainelAt('dia') e só mostra selo quando há atrasadas", () => {
+  const opened = [];
+  const header = buildHeader({
+    setView: () => {},
+    cancelDrop: () => {},
+    draftDroppedFile: async () => {},
+    collapse: () => {},
+    foldApproval: () => {},
+    setFocus: () => {},
+    openTerminal: () => {},
+    openTarget: () => {},
+    openUrl: () => {},
+    decide: () => {},
+    answer: () => {},
+    answerInTerminal: () => {},
+    toggleSound: () => {},
+    setVolume: () => {},
+    setAutoClose: () => {},
+    openSettingsWindow: () => {},
+    blip: () => {},
+    chooseOutfit: () => {},
+    previewOutfit: () => {},
+    keyboard: () => {},
+    holdOpen: () => {},
+    launched: () => {},
+    closePainel: () => {},
+    showCardFor: () => {},
+    openChat: () => {},
+    openPainelAt: (area) => opened.push(area),
+  });
+
+  const btn = header.el.querySelector(".header-meu-dia");
+  assert.ok(btn, "botão Meu Dia deve existir no cabeçalho");
+  const badge = btn.querySelector(".header-meu-dia-badge");
+  assert.ok(badge);
+
+  State.overdueTaskCount = 0;
+  header.sync();
+  assert.equal(badge.style.display, "none");
+  assert.equal(badge.textContent, "");
+
+  State.overdueTaskCount = 2;
+  header.sync();
+  assert.equal(badge.style.display, "");
+  assert.equal(badge.textContent, "2");
+
+  btn.fire("click");
+  assert.deepEqual(opened, ["dia"]);
+});
+
+test("#bot-canvas é acessível por teclado, openPainel expande do modo compacto e clique em tarefa compacta abre Meu Dia", async ({
+  mock,
+}) => {
+  const root = initialDom.root();
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  let island;
+  internals.invoke = async (cmd) => {
+    if (cmd === "painel_expandir") return { width: 900, height: 600 };
+    return null;
+  };
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+  try {
+    State.mode = "compact";
+    State.view = "overview";
+    island = new Island(root);
+
+    const botCanvas = root.querySelector("#bot-canvas");
+    assert.ok(botCanvas);
+    assert.equal(botCanvas.getAttribute("role"), "button");
+    assert.equal(botCanvas.getAttribute("tabindex"), "0");
+    assert.ok(botCanvas.getAttribute("aria-label"));
+    assert.ok(botCanvas.getAttribute("title"));
+
+    // openPainelAt('dia') a partir do modo compacto expande e abre o painel
+    await island.openPainelAt("dia");
+    assert.equal(State.mode, "expanded");
+    assert.equal(State.view, "painel");
+
+    // Fechar e testar ativação via teclado (Enter) no #bot-canvas
+    island.closePainel();
+    State.mode = "expanded";
+    State.view = "overview";
+    let prevented = false;
+    let stopped = false;
+    botCanvas.fire("keydown", {
+      key: "Enter",
+      preventDefault: () => {
+        prevented = true;
+      },
+      stopPropagation: () => {
+        stopped = true;
+      },
+    });
+    assert.equal(prevented, true);
+    assert.equal(stopped, true);
+    await flush();
+    assert.equal(State.view, "painel");
+
+    // Clique em tarefa atrasada no modo compacto abre Meu Dia em vez de chamar TasksBridge.openPage
+    island.closePainel();
+    State.mode = "compact";
+    State.view = "overview";
+    let openedArea = null;
+    const origOpenPainelAt = island.openPainelAt.bind(island);
+    island.openPainelAt = async (area) => {
+      openedArea = area;
+      return origOpenPainelAt(area);
+    };
+    island.compactCenterAction = { kind: "task", taskId: "todo-1" };
+    island.activateCompactCenter();
+    await flush();
+    assert.equal(openedArea, "dia");
+  } finally {
+    island?.closePainel();
+    island?.fsm.cancelTimers();
+    mock.timers.reset();
     globalThis.requestAnimationFrame = prevRaf;
   }
 });

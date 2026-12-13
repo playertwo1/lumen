@@ -1621,7 +1621,9 @@ export async function tasksPage(
 
     const children = draftProposal
       ? buildProposalInspector(draftProposal, `proposal:${draftProposal.id}`)
-      : buildEditInspector(editingItem!, `edit:${editingItem!.id}`);
+      : editingItem
+        ? buildEditInspector(editingItem, `edit:${editingItem.id}`)
+        : [];
     inspectorSlot.append(...children);
 
     if (focusField) {

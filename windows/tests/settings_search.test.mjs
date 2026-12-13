@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
 import {
-  normalize,
   words,
   match,
   searchSettings,
@@ -47,7 +46,6 @@ const {
   MAIL_PAGES,
   NOTCH_PAGES,
   PILOT_PAGES,
-  SIDEBAR_GROUPS,
   visibleSearchPages,
 } = await import("../src/hub/shell.ts");
 const ALL_PAGES = [

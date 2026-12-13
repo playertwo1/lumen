@@ -295,7 +295,9 @@ test("groups open and close, remember it, and the arrow keys walk only what is o
         root
           .find(".hub-groups")[0]
           .listeners.get("keydown")
-          .forEach((listener) => listener({ key, preventDefault() {} }));
+          .forEach((listener) => {
+            listener({ key, preventDefault() {} });
+          });
       press("ArrowDown");
       assert.equal(focused, buttons[0], "first page of the open group");
       press("End");
@@ -487,14 +489,14 @@ test("sidebar search renders grouped Pages and Settings with arrow-key navigatio
     };
     const keydown = (el, key) => {
       let prevented = false;
-      el.listeners.get("keydown")?.forEach((fn) =>
+      el.listeners.get("keydown")?.forEach((fn) => {
         fn({
           key,
           preventDefault() {
             prevented = true;
           },
-        }),
-      );
+        });
+      });
       return prevented;
     };
 

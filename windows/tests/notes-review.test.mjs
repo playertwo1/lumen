@@ -2,8 +2,8 @@ import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { calls, emit, internals, sent, resetCalls } from "./tauri.mjs";
-import { FlowBridge, notesForView, reviewCount } from "../src/core/flow.ts";
+import { internals, resetCalls } from "./tauri.mjs";
+import { notesForView, reviewCount } from "../src/core/flow.ts";
 
 beforeEach(resetCalls);
 
@@ -92,7 +92,7 @@ test("Manter chama o comando e a nota sai de Revisar; erro de gravação aparece
   let fail = true;
   const notes = [mk("a", "pending")];
   const { page, seen, btn } = await openPage(t, notes, {
-    notes_set_review: ({ id, action }) => {
+    notes_set_review: ({ action }) => {
       if (fail) throw new Error("Não foi possível gravar (disco cheio)");
       return { ...notes[0], review: action === "keep" ? "kept" : "archived" };
     },
