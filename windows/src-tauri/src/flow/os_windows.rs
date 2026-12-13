@@ -243,7 +243,8 @@ fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> (bool, bool) {
         drop(guard);
         let step = mask_step(edge, masks, vk);
         match edge {
-            ComboEdge::Down | ComboEdge::Repeat => send(slot, KeyEvent::Down),
+            ComboEdge::Down => send(slot, KeyEvent::Down),
+            ComboEdge::Repeat => send(slot, KeyEvent::Repeat),
             ComboEdge::Up => send(slot, KeyEvent::Up),
             ComboEdge::Part | ComboEdge::Outside => {}
         }

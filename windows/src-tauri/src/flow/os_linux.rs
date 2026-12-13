@@ -219,8 +219,11 @@ fn run(
             let now = Instant::now();
             if let Some(i) = member(code) {
                 match combo.key(i, down) {
-                    ComboEdge::Down | ComboEdge::Repeat => {
+                    ComboEdge::Down => {
                         let _ = tx.send((KeyEvent::Down, now));
+                    }
+                    ComboEdge::Repeat => {
+                        let _ = tx.send((KeyEvent::Repeat, now));
                     }
                     ComboEdge::Up => {
                         let _ = tx.send((KeyEvent::Up, now));

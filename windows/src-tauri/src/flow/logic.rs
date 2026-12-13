@@ -113,6 +113,15 @@ impl KeyLogic {
         }
     }
 
+    /// Autorepeat while the shortcut stays down: keeps `last_down` fresh without
+    /// ever starting a dictation from `Idle`.
+    pub fn key_repeat(&mut self, t: f64) -> Action {
+        if self.held {
+            self.last_down = t;
+        }
+        Action::None
+    }
+
     pub fn key_up(&mut self, t: f64) -> Action {
         self.held = false;
         let Phase::Holding { since } = self.phase else {
