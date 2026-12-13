@@ -4,6 +4,7 @@
 import { h, decorativeCanvas, informativeCanvas } from "../views/dom";
 export { decorativeCanvas, informativeCanvas };
 import { t, type Msg } from "../i18n/i18n";
+import { announce } from "../core/live-region";
 import type { FlowKeyId } from "../core/flow";
 
 /** Stroke icons on a 24×24 grid, standing in for the Mac's SF Symbols. */
@@ -41,6 +42,7 @@ export const HUB_ICONS: Record<string, string> = {
   copy: "M8.5 8.5h11v11.5h-11zM5 15.5V4h11",
   trash: "M5 7h14M10 4h4M7 7l1 13h8l1-13M10 11v6M14 11v6",
   x: "M6.5 6.5l11 11M17.5 6.5l-11 11",
+  warning: "M12 4 3 19.5h18L12 4zM12 10v4.5M12 17.2h.01",
   plus: "M12 5v14M5 12h14",
   pencil: "M4.5 19.5l4-1 10.5-10.5-3-3L5.5 15.5l-1 4z",
   download: "M12 4v11M7 10l5 5 5-5M5 20h14",
@@ -66,6 +68,19 @@ export const HUB_ICONS: Record<string, string> = {
     "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17",
   chevronLeft: "M14.5 6l-6 6 6 6",
   chevronRight: "M9.5 6l6 6-6 6",
+  move: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
+  edgeBottom:
+    "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5zM8 15.5h8",
+  edgeBottomLeft:
+    "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5zM5.5 15.5h6",
+  edgeBottomRight:
+    "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5zM12.5 15.5h6",
+  edgeLeft:
+    "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5zM5.5 8.5v7",
+  edgeRight:
+    "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5zM18.5 8.5v7",
+  edgeTop:
+    "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5zM8 8.5h8",
 };
 
 export function icon(name: string): SVGSVGElement {
@@ -84,6 +99,7 @@ export function iconButton(
   onclick: () => void,
 ): HTMLElement {
   const b = h("button", {
+    type: "button",
     class: "hub-icon",
     title,
     "aria-label": title,
@@ -91,6 +107,57 @@ export function iconButton(
   });
   b.append(icon(name));
   return b;
+}
+
+/** Copy icon button that swaps to a green check for 1.5s and announces "Copiado" politely. */
+export function copyIconButton(
+  title: string,
+  onCopy: () => void,
+  copiedLabel = "Copiado",
+  durationMs = 1500,
+): HTMLElement {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const badge = h("span", {
+    class: "hub-copy-badge",
+    "aria-hidden": "true",
+    text: copiedLabel,
+  });
+  badge.hidden = true;
+  const btn = h("button", {
+    type: "button",
+    class: "hub-icon",
+    title,
+    "aria-label": title,
+  });
+  btn.append(icon("copy"));
+
+  const reset = () => {
+    timer = null;
+    btn.classList.remove("copied");
+    btn.title = title;
+    btn.setAttribute("title", title);
+    btn.setAttribute("aria-label", title);
+    btn.replaceChildren(icon("copy"));
+    badge.hidden = true;
+  };
+
+  btn.addEventListener("click", () => {
+    onCopy();
+    if (timer !== null) clearTimeout(timer);
+    btn.classList.add("copied");
+    btn.title = copiedLabel;
+    btn.setAttribute("title", copiedLabel);
+    btn.setAttribute("aria-label", copiedLabel);
+    btn.replaceChildren(icon("check"));
+    badge.hidden = false;
+    announce(copiedLabel, { politeness: "polite" });
+    timer = setTimeout(reset, durationMs);
+    if (typeof timer === "object" && timer && "unref" in timer) {
+      (timer as { unref?: () => void }).unref?.();
+    }
+  });
+
+  return h("span", { class: "hub-copy-wrap" }, badge, btn);
 }
 
 export function label(text: string): HTMLElement {
