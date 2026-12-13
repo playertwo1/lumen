@@ -575,7 +575,7 @@ export function islandKeyAction(
     ? e.key.toLowerCase()
     : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
   if (letter === "k") return ctx.view === "prompt" ? { kind: "newChat" } : null;
-  if (letter === "p") return { kind: "pin" };
+  if (letter === "p") return ctx.view === "clipboard" ? null : { kind: "pin" };
   if (letter === "o") return { kind: "openSelection" };
   // The diff lives in the overview's left card: ⌘E means something only there.
   if (letter === "e") return ctx.view === "overview" ? { kind: "diff" } : null;

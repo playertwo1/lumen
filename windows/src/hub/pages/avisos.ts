@@ -8,11 +8,16 @@ import { clear, h } from "../../views/dom";
 import { TasksBridge, onEvent } from "../../core/bridge";
 import {
   AvisosBridge,
+  DEFAULT_FOLLOWUP_DAYS,
+  MAX_FOLLOWUP_DAYS,
   MAX_HOURS,
+  MIN_FOLLOWUP_DAYS,
   MIN_HOURS,
   avisoNote,
   avisoTitle,
+  clampFollowupDays,
   clampHours,
+  daysLabel,
   hourLabel,
   hoursLabel,
   openPromises,
@@ -91,12 +96,38 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           true,
         ),
       );
+    if (a.kind === "followUp")
+      actions.append(
+        button(
+          t("Follow up"),
+          () =>
+            void AvisosBridge.followUpDraft(a.id).then((res) => {
+              show(res);
+              if (res.ok) ctx.navigate("kanban");
+            }),
+          "primary",
+          true,
+        ),
+      );
     if (a.kind === "suggestion" && a.sub === "agenda")
       actions.append(
         contextualButton(
           t("Open the Agenda"),
           context,
           () => ctx.navigate("agenda"),
+          "primary",
+          true,
+        ),
+      );
+    if (a.kind === "suggestion" && a.sub === "rotina")
+      actions.append(
+        button(
+          t("Create routine"),
+          () =>
+            void AvisosBridge.proposeRoutine(a.id).then((res) => {
+              show(res);
+              if (res.ok) ctx.navigate("rotinas");
+            }),
           "primary",
           true,
         ),
@@ -451,6 +482,32 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         limits,
       );
     }
+    const followupInput = h("input", {
+      type: "number",
+      class: "hub-input",
+      min: String(MIN_FOLLOWUP_DAYS),
+      max: String(MAX_FOLLOWUP_DAYS),
+      value: String(v.followupDays ?? DEFAULT_FOLLOWUP_DAYS),
+      "aria-label": t("Follow-up limit (days)"),
+    }) as HTMLInputElement;
+    followupInput.addEventListener(
+      "change",
+      () =>
+        void AvisosBridge.setFollowupDays(
+          clampFollowupDays(Number(followupInput.value)),
+        ).then(show),
+    );
+    settingsBox.append(
+      sectionHeading(t("Follow-up limit (days)"), "av-title"),
+      h("div", {
+        class: "hub-note",
+        text: t(
+          "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.",
+          { days: daysLabel(v.defaultFollowupDays ?? DEFAULT_FOLLOWUP_DAYS) },
+        ),
+      }),
+      h("div", { class: "av-actions" }, followupInput),
+    );
     const rules = v.rules ?? [];
     settingsBox.append(sectionHeading("O que o Lumen aprendeu", "av-title"));
     if (rules.length === 0) {
