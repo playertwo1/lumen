@@ -6053,6 +6053,6 @@ input[type="range"]:focus-visible,
 .np-icon:focus-visible,
 .np-play:focus-visible,
 .wa-send:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.55);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
