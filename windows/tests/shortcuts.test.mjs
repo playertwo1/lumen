@@ -53,6 +53,7 @@ const MAC_IDS = [
   "clipboardHistory",
   "ocrScreen",
   "openMeuDia",
+  "focusPill",
 ];
 
 // ── Defaults (testDefaultsExhaustive, testAllDefaultsHaveModifier, testNoDefaultDuplicates) ──
@@ -183,6 +184,7 @@ test("only the island toggle is off by default, and every action is ported", () 
       "clipboardHistory",
       "ocrScreen",
       "openMeuDia",
+      "focusPill",
     ],
   );
   // The Mac's ⌃⌥D, on the same letter.

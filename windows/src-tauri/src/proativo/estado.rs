@@ -63,6 +63,30 @@ pub struct Aviso {
     pub state: AState,
 }
 
+#[allow(clippy::enum_variant_names)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RuleKind {
+    /// Não avisar mais sobre esta conversa (silencia espera e promessas para o `chat_id`).
+    MuteChat,
+    /// Não avisar mais sobre sugestões de compromisso da agenda.
+    MuteSuggestionAgenda,
+    /// Não avisar mais sobre sugestões de rotina repetida.
+    MuteSuggestionRotina,
+}
+
+/// Regra local aprendida pelo feedback do dono: só ids opacos e tipo, nunca texto nem nome.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SuppressionRule {
+    pub id: String,
+    pub kind: RuleKind,
+    /// Id opaco do cartão da conversa (`kanban::card_id`), só em `MuteChat`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub chat_id: String,
+    pub at_ms: i64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct State {
@@ -72,6 +96,11 @@ pub struct State {
     pub limits: BTreeMap<String, i64>,
     pub promises: Vec<Promise>,
     pub avisos: Vec<Aviso>,
+    /// Regras ativas de supressão (silenciar conversa ou tipo de sugestão).
+    pub rules: Vec<SuppressionRule>,
+    /// Contagens locais de feedback (D26: nunca viram painel de números no app).
+    pub useful_count: u64,
+    pub not_useful_count: u64,
     /// Mensagens do dono mais velhas que isto já foram lidas em busca de promessa.
     pub scan_ms: i64,
     /// A última varredura de sugestões (no máximo a cada 30 min).
@@ -95,6 +124,11 @@ pub fn hash_id(prefix: &str, seed: &str) -> String {
 
 pub fn clamp_hours(hours: i64) -> i64 {
     hours.clamp(MIN_WAIT_H, MAX_WAIT_H)
+}
+
+/// Sobe o limite de espera de uma conversa (dobra e limita em 1–72 h).
+pub fn step_up_hours(current: i64) -> i64 {
+    clamp_hours(clamp_hours(current).saturating_mul(2))
 }
 
 impl State {
@@ -130,6 +164,36 @@ impl State {
 
     pub fn promise_mut(&mut self, id: &str) -> Option<&mut Promise> {
         self.promises.iter_mut().find(|p| p.id == id)
+    }
+
+    pub fn push_rule(&mut self, rule: SuppressionRule) {
+        if self.rules.iter().any(|r| r.id == rule.id) {
+            return;
+        }
+        self.rules.push(rule);
+    }
+
+    pub fn remove_rule(&mut self, id: &str) -> bool {
+        let before = self.rules.len();
+        self.rules.retain(|r| r.id != id);
+        self.rules.len() < before
+    }
+
+    pub fn is_chat_muted(&self, chat_id: &str) -> bool {
+        !chat_id.is_empty()
+            && self
+                .rules
+                .iter()
+                .any(|r| r.kind == RuleKind::MuteChat && r.chat_id == chat_id)
+    }
+
+    pub fn is_suggestion_muted(&self, sub: &str) -> bool {
+        let target = match sub {
+            "agenda" => RuleKind::MuteSuggestionAgenda,
+            "rotina" => RuleKind::MuteSuggestionRotina,
+            _ => return false,
+        };
+        self.rules.iter().any(|r| r.kind == target)
     }
 }
 
@@ -228,5 +292,57 @@ mod tests {
         let s: State = serde_json::from_str(raw).unwrap();
         assert_eq!(s.last_interaction_ms, None);
         assert!(!s.auto_paused);
+    }
+
+    #[test]
+    fn suppression_rules_persist_deduplicate_delete_and_keep_no_plaintext() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-proativo-estado-rules-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State::default();
+        let chat_rule = SuppressionRule {
+            id: hash_id("rl", "mute-chat:c1"),
+            kind: RuleKind::MuteChat,
+            chat_id: "c1".into(),
+            at_ms: 100,
+        };
+        s.push_rule(chat_rule.clone());
+        s.push_rule(chat_rule.clone());
+        assert_eq!(s.rules.len(), 1);
+        assert!(s.is_chat_muted("c1"));
+        assert!(!s.is_chat_muted("c2"));
+
+        let agenda_rule = SuppressionRule {
+            id: hash_id("rl", "mute-sug:agenda"),
+            kind: RuleKind::MuteSuggestionAgenda,
+            chat_id: String::new(),
+            at_ms: 200,
+        };
+        s.push_rule(agenda_rule.clone());
+        assert!(s.is_suggestion_muted("agenda"));
+        assert!(!s.is_suggestion_muted("rotina"));
+
+        assert!(save_to(&dir, &s));
+        let raw = std::fs::read_to_string(dir.join("proativo.json")).unwrap();
+        assert!(!raw.contains("Ana") && !raw.contains("contrato"));
+        let mut back = load_from(&dir);
+        assert_eq!(back.rules, s.rules);
+        assert!(back.remove_rule(&chat_rule.id));
+        assert!(!back.remove_rule(&chat_rule.id));
+        assert!(!back.is_chat_muted("c1"));
+        assert!(back.is_suggestion_muted("agenda"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn step_up_hours_doubles_and_clamps_between_1_and_72() {
+        assert_eq!(step_up_hours(1), 2);
+        assert_eq!(step_up_hours(4), 8);
+        assert_eq!(step_up_hours(8), 16);
+        assert_eq!(step_up_hours(40), 72);
+        assert_eq!(step_up_hours(72), 72);
+        assert_eq!(step_up_hours(0), 2);
     }
 }

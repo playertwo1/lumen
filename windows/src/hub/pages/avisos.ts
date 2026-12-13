@@ -18,6 +18,7 @@ import {
   openPromises,
   promiseTaskDraft,
   promiseWhen,
+  ruleSentence,
   type Aviso,
   type AvisosResult,
   type AvisosView,
@@ -71,6 +72,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
 
   function noticeCard(a: Aviso): HTMLElement {
     const actions = h("div", { class: "av-actions" });
+    const feedbackSlot = h("div", { class: "av-feedback" });
     if (a.kind === "waiting")
       actions.append(
         button(
@@ -91,6 +93,85 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       );
     actions.append(
       button(
+        "Útil",
+        () => void AvisosBridge.feedback(a.id, "useful").then(show),
+        "",
+        true,
+      ),
+      button(
+        "Não foi útil",
+        () => {
+          if (feedbackSlot.childNodes.length > 0) {
+            clear(feedbackSlot);
+            return;
+          }
+          if (a.kind === "waiting") {
+            feedbackSlot.append(
+              h(
+                "div",
+                { class: "av-actions" },
+                button(
+                  "Não avisar mais sobre esta conversa",
+                  () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
+                  "",
+                  true,
+                ),
+                button(
+                  "Esperar mais antes de avisar",
+                  () => void AvisosBridge.feedback(a.id, "waitMore").then(show),
+                  "",
+                  true,
+                ),
+                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+              ),
+            );
+            return;
+          }
+          if (a.kind === "suggestion") {
+            const label =
+              a.sub === "agenda"
+                ? "Não avisar mais sobre sugestões de agenda"
+                : "Não avisar mais sobre sugestões de rotina";
+            feedbackSlot.append(
+              h(
+                "div",
+                { class: "av-actions" },
+                button(
+                  label,
+                  () =>
+                    void AvisosBridge.feedback(a.id, "muteSuggestion").then(
+                      show,
+                    ),
+                  "",
+                  true,
+                ),
+                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+              ),
+            );
+            return;
+          }
+          if (a.kind === "promise") {
+            feedbackSlot.append(
+              h(
+                "div",
+                { class: "av-actions" },
+                button(
+                  "Não avisar mais sobre esta conversa",
+                  () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
+                  "",
+                  true,
+                ),
+                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+              ),
+            );
+            return;
+          }
+          void AvisosBridge.feedback(a.id, "notUseful").then(show);
+        },
+        "",
+        true,
+      ),
+      button(
         t("Dismiss"),
         () => void AvisosBridge.dismiss(a.id).then(show),
         "",
@@ -103,7 +184,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "av-title", text: avisoTitle(a) }),
     );
     if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
-    card.append(h("div", { class: "hub-note", text: avisoNote(a) }), actions);
+    card.append(
+      h("div", { class: "hub-note", text: avisoNote(a) }),
+      actions,
+      feedbackSlot,
+    );
     return card;
   }
 
@@ -310,6 +395,36 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         }),
         limits,
       );
+    }
+    const rules = v.rules ?? [];
+    settingsBox.append(
+      h("div", { class: "av-title", text: "O que o Lumen aprendeu" }),
+    );
+    if (rules.length === 0) {
+      settingsBox.append(
+        h("div", {
+          class: "hub-note",
+          text: "Nenhuma regra aprendida ainda.",
+        }),
+      );
+    } else {
+      const rulesBox = h("div", { class: "av-rules" });
+      for (const r of rules) {
+        rulesBox.append(
+          h(
+            "div",
+            { class: "av-rule" },
+            h("span", { class: "av-rule-text", text: ruleSentence(r) }),
+            button(
+              "Apagar",
+              () => void AvisosBridge.deleteRule(r.id).then(show),
+              "",
+              true,
+            ),
+          ),
+        );
+      }
+      settingsBox.append(rulesBox);
     }
   }
 
