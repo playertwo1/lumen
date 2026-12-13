@@ -107,6 +107,10 @@ pub struct State {
     pub suggest_ms: i64,
     /// O aviso de cota baixa já saiu neste período sem cota.
     pub quota_told: bool,
+    /// Último clique do dono em qualquer ação dos avisos (ms UTC); nunca texto.
+    pub last_interaction_ms: Option<i64>,
+    /// Avisos pausados automaticamente depois de dias sem clique (O4).
+    pub auto_paused: bool,
 }
 
 pub fn hash_id(prefix: &str, seed: &str) -> String {
@@ -280,6 +284,14 @@ mod tests {
         }
         assert_eq!(s.promises.len(), MAX_PROMISES);
         assert!(s.promises.iter().all(|x| x.id != "a"));
+    }
+
+    #[test]
+    fn legacy_state_without_pause_fields_loads_with_defaults() {
+        let raw = r#"{"quietStart":22,"quietEnd":7,"limits":{},"promises":[],"avisos":[],"scanMs":10,"suggestMs":20,"quotaTold":false}"#;
+        let s: State = serde_json::from_str(raw).unwrap();
+        assert_eq!(s.last_interaction_ms, None);
+        assert!(!s.auto_paused);
     }
 
     #[test]

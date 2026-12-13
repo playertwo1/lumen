@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
@@ -42,11 +42,13 @@ const EXCERPT_CHARS: usize = 200;
 
 struct Runtime {
     state: State,
+    held: Vec<Aviso>,
 }
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     Mutex::new(Runtime {
         state: estado::load_from(&estado::dir()),
+        held: Vec::new(),
     })
 });
 
@@ -103,6 +105,7 @@ pub fn after_cycle(app: &AppHandle) {
     // As propostas da J4 abrem a cópia por conta própria: lidas antes de pegar a cópia aqui.
     let proposals = want.then(crate::agenda::pending_proposal_ids);
     let quota = resposta::status();
+    let mut held_changed = false;
     let released = crate::whatsapp::pessoal::with_store(|store| {
         let mut rt = runtime();
         let env = Env {
@@ -115,10 +118,14 @@ pub fn after_cycle(app: &AppHandle) {
         if out.changed {
             persist(&rt.state);
         }
+        held_changed = rt.held != out.held;
+        rt.held = out.held.clone();
         out
     });
     if let Some(out) = released.filter(|o| o.count() > 0) {
         broker::deliver_proativo(app, &out, now);
+    } else if held_changed {
+        let _ = app.emit("proativo-changed", ());
     }
 }
 
@@ -209,12 +216,14 @@ pub struct RuleView {
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub avisos: Vec<AvisoView>,
+    pub held: Vec<AvisoView>,
     pub promises: Vec<PromiseView>,
     pub chats: Vec<ChatView>,
     pub rules: Vec<RuleView>,
     pub quiet_start: i64,
     pub quiet_end: i64,
     pub is_quiet: bool,
+    pub auto_paused: bool,
     pub default_hours: i64,
     pub group_hours: i64,
     /// "ok", "noQuota", "noBrain" ou "idle": o mesmo estado do cérebro do quadro.
@@ -327,7 +336,7 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
                     .unwrap_or_default();
             }
         }
-        Kind::Quota => {}
+        Kind::Quota | Kind::AutoPaused => {}
     }
     AvisoView {
         id: a.key.clone(),
@@ -341,8 +350,14 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
     }
 }
 
-/// A visão toda. Pura: o que entra é a cópia, o estado e o relógio.
-pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View {
+/// A visão toda. Pura: o que entra é a cópia, o estado, os segurados e o relógio.
+pub fn build_view(
+    store: &Store,
+    state: &State,
+    held_raw: &[Aviso],
+    now: i64,
+    brain: Status,
+) -> View {
     let mut avisos: Vec<AvisoView> = state
         .avisos
         .iter()
@@ -350,6 +365,11 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
         .map(|a| aviso_view(store, state, a, now))
         .collect();
     avisos.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
+    let held: Vec<AvisoView> = held_raw
+        .iter()
+        .filter(|a| !state.has_key(&a.key))
+        .map(|a| aviso_view(store, state, a, now))
+        .collect();
     let mut promises: Vec<PromiseView> = state
         .promises
         .iter()
@@ -396,12 +416,14 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
     let quiet = dose::quiet_of(state.quiet_start, state.quiet_end);
     View {
         avisos,
+        held,
         promises,
         chats,
         rules,
         quiet_start: quiet.start_hour,
         quiet_end: quiet.end_hour,
         is_quiet: motor::is_quiet(state, now, ZONE),
+        auto_paused: state.auto_paused,
         default_hours: estado::DEFAULT_WAIT_H,
         group_hours: dose::GROUP_MS / 3_600_000,
         brain: match brain {
@@ -416,39 +438,45 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
-    crate::whatsapp::pessoal::with_store(|store| build_view(store, &runtime().state, now, brain))
-        .unwrap_or_else(|| {
-            // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-            let (quiet, rules) = {
-                let rt = runtime();
-                let rules = rt
-                    .state
-                    .rules
-                    .iter()
-                    .map(|r| RuleView {
-                        id: r.id.clone(),
-                        kind: r.kind,
-                        name: String::new(),
-                    })
-                    .collect();
-                (
-                    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
-                    rules,
-                )
-            };
-            View {
-                avisos: Vec::new(),
-                promises: Vec::new(),
-                chats: Vec::new(),
+    crate::whatsapp::pessoal::with_store(|store| {
+        let rt = runtime();
+        build_view(store, &rt.state, &rt.held, now, brain)
+    })
+    .unwrap_or_else(|| {
+        // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
+        let (quiet, auto_paused, rules) = {
+            let rt = runtime();
+            let rules = rt
+                .state
+                .rules
+                .iter()
+                .map(|r| RuleView {
+                    id: r.id.clone(),
+                    kind: r.kind,
+                    name: String::new(),
+                })
+                .collect();
+            (
+                dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
+                rt.state.auto_paused,
                 rules,
-                quiet_start: quiet.start_hour,
-                quiet_end: quiet.end_hour,
-                is_quiet: false,
-                default_hours: estado::DEFAULT_WAIT_H,
-                group_hours: dose::GROUP_MS / 3_600_000,
-                brain: "idle",
-            }
-        })
+            )
+        };
+        View {
+            avisos: Vec::new(),
+            held: Vec::new(),
+            promises: Vec::new(),
+            chats: Vec::new(),
+            rules,
+            quiet_start: quiet.start_hour,
+            quiet_end: quiet.end_hour,
+            is_quiet: false,
+            auto_paused,
+            default_hours: estado::DEFAULT_WAIT_H,
+            group_hours: dose::GROUP_MS / 3_600_000,
+            brain: "idle",
+        }
+    })
 }
 
 /// Muda o estado e grava. Cada comando abaixo é um clique do dono; nenhum fala com ninguém.
@@ -456,6 +484,7 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
     {
         let mut rt = runtime();
         f(&mut rt.state)?;
+        rt.state.last_interaction_ms = Some(SystemClock.now_ms());
         persist(&rt.state);
     }
     Ok(current_view())
@@ -488,6 +517,31 @@ pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, Strin
             .find(|a| a.key == id)
             .ok_or("aviso não encontrado")?;
         aviso.state = AState::Dismissed;
+        Ok(())
+    })
+}
+
+/// "Avisar agora" (O3): libera na hora um aviso que a dose segurou e grava a chave no estado.
+#[tauri::command]
+pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    let now = SystemClock.now_ms();
+    {
+        let mut rt = runtime();
+        let Runtime { state, held, .. } = &mut *rt;
+        motor::release_held(state, held, &id, now).map_err(String::from)?;
+        persist(state);
+    }
+    Ok(current_view())
+}
+
+/// "Religar" (O4): sai da pausa automática, zera a contagem de inatividade e limpa chaves antigas.
+#[tauri::command]
+pub fn proativo_resume(window: WebviewWindow) -> Result<View, String> {
+    only_hub(&window)?;
+    let now = SystemClock.now_ms();
+    change(|state| {
+        motor::resume(state, now);
         Ok(())
     })
 }
@@ -720,8 +774,10 @@ mod tests {
             quota: Status::Ok,
             proposals: None,
         };
-        motor::tick(&store, &mut state, &mut doser, &env);
-        let view = build_view(&store, &state, now, Status::Ok);
+        let out = motor::tick(&store, &mut state, &mut doser, &env);
+        let view = build_view(&store, &state, &out.held, now, Status::Ok);
+        assert!(view.held.is_empty());
+        assert!(!view.auto_paused);
         assert_eq!(view.promises.len(), 1);
         assert_eq!(view.promises[0].name, "Ana Sintetica");
         assert_eq!(view.promises[0].said, "te envio o contrato dia 11");
@@ -883,7 +939,7 @@ mod tests {
         assert!(!json.contains("Ana") && !json.contains("contrato"));
 
         // A visão do Hub resolve o nome da conversa silenciada em tempo de leitura.
-        let view = build_view(&store, &state, now + 10, Status::Ok);
+        let view = build_view(&store, &state, &[], now + 10, Status::Ok);
         assert_eq!(view.rules.len(), 3);
         assert_eq!(view.rules[0].kind, RuleKind::MuteChat);
         assert_eq!(view.rules[0].name, "Ana Sintetica");

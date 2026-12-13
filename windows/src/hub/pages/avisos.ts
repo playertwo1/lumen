@@ -42,10 +42,20 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   );
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
   const brain = h("div", { class: "hub-note" });
+  const pausedBox = h("div", { class: "av-list" });
   const noticesBox = h("div", { class: "av-list" });
+  const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
   const settingsBox = h("div", { class: "av-settings" });
-  page.append(message, brain, noticesBox, promisesBox, settingsBox);
+  page.append(
+    message,
+    brain,
+    pausedBox,
+    noticesBox,
+    heldBox,
+    promisesBox,
+    settingsBox,
+  );
 
   let view: AvisosView | null = null;
   let left = false;
@@ -179,6 +189,27 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       actions,
       feedbackSlot,
     );
+    return card;
+  }
+
+  function heldCard(a: Aviso): HTMLElement {
+    const actions = h(
+      "div",
+      { class: "av-actions" },
+      button(
+        t("Notify now"),
+        () => void AvisosBridge.releaseHeld(a.id).then(show),
+        "primary",
+        true,
+      ),
+    );
+    const card = h(
+      "div",
+      { class: "av-card", "data-kind": a.kind, "data-held": "true" },
+      h("div", { class: "av-title", text: avisoTitle(a) }),
+    );
+    if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
+    card.append(h("div", { class: "hub-note", text: avisoNote(a) }), actions);
     return card;
   }
 
@@ -406,6 +437,36 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           ? t("Quiet hours now: notices wait.")
           : "";
     brain.hidden = brain.textContent === "";
+    clear(pausedBox);
+    pausedBox.hidden = !view.autoPaused;
+    if (view.autoPaused) {
+      pausedBox.append(
+        h(
+          "div",
+          { class: "av-card", "data-kind": "autoPaused" },
+          h("div", {
+            class: "av-title",
+            text: t("Proactive notices paused"),
+          }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "I stopped notifying because nothing was opened for 5 days. Turn back on?",
+            ),
+          }),
+          h(
+            "div",
+            { class: "av-actions" },
+            button(
+              t("Turn back on"),
+              () => void AvisosBridge.resume().then(show),
+              "primary",
+              true,
+            ),
+          ),
+        ),
+      );
+    }
     clear(noticesBox);
     noticesBox.append(h("div", { class: "av-title", text: t("Notices") }));
     if (view.avisos.length === 0)
@@ -413,6 +474,12 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         h("div", { class: "hub-note", text: t("No notices right now.") }),
       );
     for (const a of view.avisos) noticesBox.append(noticeCard(a));
+    clear(heldBox);
+    heldBox.hidden = view.held.length === 0;
+    if (view.held.length > 0) {
+      heldBox.append(h("div", { class: "av-title", text: t("Held notices") }));
+      for (const a of view.held) heldBox.append(heldCard(a));
+    }
     clear(promisesBox);
     const promises = openPromises(view.promises);
     promisesBox.append(

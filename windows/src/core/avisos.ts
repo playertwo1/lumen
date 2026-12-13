@@ -7,7 +7,12 @@
 import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 
-export type AvisoKind = "waiting" | "promise" | "suggestion" | "quota";
+export type AvisoKind =
+  | "waiting"
+  | "promise"
+  | "suggestion"
+  | "quota"
+  | "autoPaused";
 export type PromiseState = "open" | "reminded" | "done" | "dismissed";
 export type FeedbackAction =
   | "useful"
@@ -62,12 +67,14 @@ export interface ChatLimit {
 
 export interface AvisosView {
   avisos: Aviso[];
+  held: Aviso[];
   promises: PromiseCard[];
   chats: ChatLimit[];
   rules?: LearnedRule[];
   quietStart: number;
   quietEnd: number;
   isQuiet: boolean;
+  autoPaused: boolean;
   defaultHours: number;
   groupHours: number;
   brain: "ok" | "noQuota" | "noBrain" | "idle";
@@ -84,6 +91,8 @@ export type AvisosResult<T> = AskResult<T>;
 export const AvisosBridge = {
   view: () => ask<AvisosView>("proativo_view"),
   dismiss: (id: string) => ask<AvisosView>("proativo_dismiss", { id }),
+  releaseHeld: (id: string) => ask<AvisosView>("proativo_release_held", { id }),
+  resume: () => ask<AvisosView>("proativo_resume"),
   closePromise: (id: string, done: boolean) =>
     ask<AvisosView>("proativo_promise_close", { id, done }),
   setPromiseDate: (id: string, date: string) =>
@@ -125,6 +134,8 @@ export function avisoTitle(a: Aviso): string {
         : t("You send this same reply every week");
     case "quota":
       return t("Low quota: Lumen stopped analysing");
+    case "autoPaused":
+      return t("Proactive notices paused");
   }
 }
 
@@ -146,6 +157,10 @@ export function avisoNote(a: Aviso): string {
     case "quota":
       return t(
         "Both subscriptions are under 10%. Analyses resume when the quota returns.",
+      );
+    case "autoPaused":
+      return t(
+        "I stopped notifying because nothing was opened for 5 days. Turn back on?",
       );
   }
 }
