@@ -152,3 +152,55 @@ test("Settings, Painel, and Pill controls expand via ::before without clipping",
     "open .capsule must not clip hit targets",
   );
 });
+
+test("Hub sidebar scroll-padding, Hub chips, and Mail filter chips reuse .hit-target and --target-min", () => {
+  const hubCss = read("hub/hub.css");
+  assert.match(
+    hubCss,
+    /\.hub-groups\s*\{[^}]*scroll-padding-top:\s*36px\s*;/s,
+    ".hub-groups must offset scrolled focus targets below sticky .hub-group headers",
+  );
+  assert.match(
+    hubCss,
+    /\.hub-chip\s+button:focus-visible\b/,
+    ".hub-chip button must have an explicit :focus-visible outline",
+  );
+
+  const styleCss = read("style.css");
+  assert.match(
+    styleCss,
+    /\.mail-filters\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".mail-filters must reserve at least --target-min height so overflow-x: auto does not clip ::before targets",
+  );
+  assert.match(
+    styleCss,
+    /\.mail-chip\s*\{[^}]*min-width:\s*var\(--target-min\)/s,
+    ".mail-chip must enforce at least --target-min width",
+  );
+  assert.doesNotMatch(
+    styleCss,
+    /button\.gh-cell\b/,
+    "style.css should no longer style individual button.gh-cell targets",
+  );
+  assert.match(
+    styleCss,
+    /\.gh-cell\.active\s*\{/,
+    "style.css should highlight the active heatmap day",
+  );
+
+  assert.match(
+    read("hub/pages/words.ts"),
+    /class:\s*["']hit-target["']/,
+    "words.ts chip remove buttons should reuse .hit-target",
+  );
+  assert.match(
+    read("hub/pages/mail.ts"),
+    /class:\s*["']hit-target["']/,
+    "hub/pages/mail.ts chip remove buttons should reuse .hit-target",
+  );
+  assert.match(
+    read("views/mail.ts"),
+    /mail-chip hit-target/,
+    "views/mail.ts filter chips should reuse .hit-target",
+  );
+});

@@ -17,6 +17,11 @@
 // no Orbit, nada é gravado e a tela mostra o estado atual. Sem o Orbit, o quadro segue sem esses
 // cartões e diz "Orbit não conectado".
 
+import {
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import { orbitConnector } from "../conectar";
@@ -471,10 +476,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   );
   const toolbar = h("div", { class: "kb-toolbar" });
   const undoSlot = h("div", { class: "kb-undo-slot" });
-  const note = h("div", { class: "hub-note kb-note", role: "status" });
-  const message = h("div", {
+  const note = liveBannerSlot({ class: "hub-note kb-note" });
+  const message = liveBannerSlot({
     class: "hub-note ac-error kb-message",
-    role: "alert",
+    politeness: "assertive",
   });
   const mailBox = h("div", { class: "kb-mail kb-drawer" });
   mailBox.hidden = true;
@@ -485,8 +490,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     toolbar,
     undoSlot,
-    note,
-    message,
+    note.el,
+    message.el,
     mailBox,
     orbitBox,
     stateBox,
@@ -631,12 +636,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   function drawUndoBanner() {
     clear(undoSlot);
-    if (!cleanup?.undo) return;
+    if (!cleanup?.undo) {
+      resetBannerDedupe("kanban-mail-undo", "polite");
+      return;
+    }
     const { batch, count } = cleanup.undo;
     undoSlot.append(
-      h(
-        "div",
-        { class: "kb-undo", role: "status" },
+      statusBanner(
+        { class: "kb-undo", dedupeKey: "kanban-mail-undo" },
         h("span", {
           class: "kb-time",
           text: t("{count} messages archived", { count: String(count) }),
@@ -674,8 +681,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     clear(columns);
     syncDrawers();
     const brain = board ? (brainNote(board) ?? "") : "";
-    note.textContent =
+    const noteText =
       brain || (openDrawer !== "orbit" && orbitMessage ? orbitMessage : "");
+    if (noteText) note.show(noteText);
+    else note.clear();
     const boardCards = Array.isArray(board?.cards) ? board.cards : [];
     const orbitCardsAll = Array.isArray(orbit?.cards) ? orbit.cards : [];
     if (!loaded) {
@@ -741,7 +750,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         body.append(
           cardView(card, {
             onMove: (to) => void move(card, to),
-            onCopied: (text) => (message.textContent = text),
+            onCopied: (text) =>
+              message.show(text, { politeness: "polite", force: true }),
             onApprove: (text) => void approve(card, text),
             onReply: () => void reply(card),
             onResume: () => void resumeSession(card),
@@ -786,7 +796,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   async function load(showLoading = false) {
     if (showLoading) {
-      message.textContent = "";
+      message.clear();
       const hasCards =
         (board?.cards?.length ?? 0) + (orbit?.cards?.length ?? 0) > 0;
       if (!hasCards) {
@@ -797,7 +807,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const r = await KanbanBridge.board();
     if (left) return;
     if (r.ok) board = r.value;
-    else message.textContent = r.error;
+    else message.show(r.error, { politeness: "assertive", force: true });
     loaded = true;
     draw();
     await Promise.all([loadMail(), loadOrbit()]);
@@ -881,10 +891,17 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     syncDrawers();
     // Sem resposta do Rust (fora do aplicativo) a área nem aparece; só o erro, se houver.
     if (!orbit) {
-      if (orbitMessage)
+      if (orbitMessage) {
         orbitBox.append(
-          h("div", { class: "hub-note", role: "status", text: orbitMessage }),
+          statusBanner({
+            class: "hub-note",
+            text: orbitMessage,
+            dedupeKey: "kanban-orbit-msg",
+          }),
         );
+      } else {
+        resetBannerDedupe("kanban-orbit-msg", "polite");
+      }
       return;
     }
     const head = h(
@@ -912,18 +929,28 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     orbitBox.append(head, orbitConnect.el);
     void orbitConnect.update(orbit);
     const why = orbitNote(orbit);
-    if (why)
+    if (why) {
       orbitBox.append(
-        h("div", {
+        statusBanner({
           class: "hub-note kb-orbit-note",
-          role: "status",
           text: why,
+          dedupeKey: "kanban-orbit-note",
         }),
       );
-    if (orbitMessage)
+    } else {
+      resetBannerDedupe("kanban-orbit-note", "polite");
+    }
+    if (orbitMessage) {
       orbitBox.append(
-        h("div", { class: "hub-note", role: "status", text: orbitMessage }),
+        statusBanner({
+          class: "hub-note",
+          text: orbitMessage,
+          dedupeKey: "kanban-orbit-msg",
+        }),
       );
+    } else {
+      resetBannerDedupe("kanban-orbit-msg", "polite");
+    }
     if (!connected(orbit)) return;
     orbitBox.append(orbitForm());
   }
@@ -1176,39 +1203,48 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   async function choosePersonal(account: string | null) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.setPersonal(account);
     busy = false;
     if (!r.ok)
-      message.textContent = t("Could not save the account: {error}", {
-        error: r.error,
-      });
+      message.show(
+        t("Could not save the account: {error}", {
+          error: r.error,
+        }),
+        { politeness: "assertive", force: true },
+      );
     await load();
   }
 
   async function reply(card: KanbanCard) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.reply(card);
     busy = false;
-    message.textContent = r.ok
-      ? t("Reply draft opened. Nothing was sent.")
-      : t("Could not open the reply: {error}", { error: r.error });
+    message.show(
+      r.ok
+        ? t("Reply draft opened. Nothing was sent.")
+        : t("Could not open the reply: {error}", { error: r.error }),
+      { politeness: r.ok ? "polite" : "assertive", force: true },
+    );
   }
 
   async function resumeSession(card: KanbanCard) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.openSession(card);
     busy = false;
     if (r.ok) {
-      note.textContent = t("Session window opened.");
+      note.show(t("Session window opened."), { force: true });
     } else {
-      message.textContent = t("Could not resume the session: {error}", {
-        error: r.error,
-      });
+      message.show(
+        t("Could not resume the session: {error}", {
+          error: r.error,
+        }),
+        { politeness: "assertive", force: true },
+      );
     }
   }
 
@@ -1218,21 +1254,30 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const ids = checkedIds(group.items, off);
     if (ids.length === 0) return;
     busy = true;
-    message.textContent = t("Archiving…");
+    message.show(t("Archiving…"), { politeness: "polite", force: true });
     const keep = group.items.filter((i) => off.has(i.id)).map((i) => i.id);
     const r = await KanbanBridge.archive(group, ids, keep);
     busy = false;
     if (!r.ok) {
-      message.textContent = t("Could not archive: {error}", { error: r.error });
+      message.show(t("Could not archive: {error}", { error: r.error }), {
+        politeness: "assertive",
+        force: true,
+      });
     } else if (r.value?.error) {
-      message.textContent = t("{count} archived; stopped: {error}", {
-        count: String(r.value.archived),
-        error: r.value.error,
-      });
+      message.show(
+        t("{count} archived; stopped: {error}", {
+          count: String(r.value.archived),
+          error: r.value.error,
+        }),
+        { politeness: "assertive", force: true },
+      );
     } else {
-      message.textContent = t("{count} messages archived", {
-        count: String(r.value?.archived ?? 0),
-      });
+      message.show(
+        t("{count} messages archived", {
+          count: String(r.value?.archived ?? 0),
+        }),
+        { politeness: "polite", force: true },
+      );
     }
     unchecked.delete(group.id);
     await load();
@@ -1241,19 +1286,25 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   async function undo(batch: string) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.undo(batch);
     busy = false;
     if (!r.ok) {
-      message.textContent = t("Could not undo: {error}", { error: r.error });
+      message.show(t("Could not undo: {error}", { error: r.error }), {
+        politeness: "assertive",
+        force: true,
+      });
     } else {
       const back = t("{count} messages back in the inbox", {
         count: String(r.value?.restored ?? 0),
       });
-      message.textContent =
-        r.value && r.value.failed > 0
-          ? `${back}. ${t("{count} could not be returned; try again.", { count: String(r.value.failed) })}`
-          : back;
+      const failed = Boolean(r.value && r.value.failed > 0);
+      message.show(
+        failed
+          ? `${back}. ${t("{count} could not be returned; try again.", { count: String(r.value?.failed ?? 0) })}`
+          : back,
+        { politeness: failed ? "assertive" : "polite", force: true },
+      );
     }
     await load();
   }
@@ -1261,16 +1312,19 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   async function move(card: KanbanCard, to: KanbanColumn) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.move(card, to);
     busy = false;
     if (r.ok) {
       board = r.value;
       draw();
     } else {
-      message.textContent = t("Could not move the card: {error}", {
-        error: r.error,
-      });
+      message.show(
+        t("Could not move the card: {error}", {
+          error: r.error,
+        }),
+        { politeness: "assertive", force: true },
+      );
       await load();
     }
   }
@@ -1278,17 +1332,21 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   async function approve(card: KanbanCard, text: string) {
     if (busy) return;
     busy = true;
-    message.textContent = t("Approving…");
+    message.show(t("Approving…"), { politeness: "polite", force: true });
     const r = await KanbanBridge.approve(card, text);
     busy = false;
     if (r.ok) {
       board = r.value;
-      message.textContent = t(
-        "Confirmation window opened. Confirm the sending there.",
+      message.show(
+        t("Confirmation window opened. Confirm the sending there."),
+        { politeness: "polite", force: true },
       );
       draw();
     } else {
-      message.textContent = t("Could not approve: {error}", { error: r.error });
+      message.show(t("Could not approve: {error}", { error: r.error }), {
+        politeness: "assertive",
+        force: true,
+      });
       await load();
     }
   }

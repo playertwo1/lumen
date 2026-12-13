@@ -140,7 +140,7 @@ export const CI_COLORS: Record<CIState, string> = {
   failure: "#F4505E",
   pending: "#F5A524",
   success: "#22C55E",
-  unknown: "#6B7079",
+  unknown: "#9CA1AA",
 };
 
 /** contributionColor() — GitHub's dark-theme greens, empty days barely visible. */

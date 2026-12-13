@@ -29,7 +29,7 @@ const EASE = cubicBezier(0.4, 0, 0.2, 1);
 
 /** The current row's text once the turn is over (TickerRowView staticColor). */
 const STILL_CURRENT = "#c9cdd4";
-const DIM = "var(--dim-5)";
+const DIM = "var(--dim-2)";
 
 interface Row {
   el: HTMLButtonElement;
@@ -52,7 +52,7 @@ interface Row {
 function makeRow(interactive: boolean): Row {
   const chevron = svg(ICONS.chevronRight, 9, { stroke: 2.4 });
   const check = svg(ICONS.check, 8, { stroke: 2.2 });
-  check.style.color = "var(--control-border)"; // accessible completed tick (>= 3:1)
+  check.style.color = "var(--dim-4)"; // the completed tick is dimmer than the chevron
   check.style.position = "absolute";
   chevron.style.position = "absolute";
   const shimmer = h("span", { class: "tick-text shimmer" });
