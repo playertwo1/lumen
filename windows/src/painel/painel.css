@@ -1072,6 +1072,32 @@
   }
 }
 
+@media (max-width: 820px) {
+  .pn {
+    padding: 8px 12px 12px;
+    gap: 8px;
+  }
+
+  .pn-top {
+    grid-template-columns: 64px minmax(0, 1fr);
+    row-gap: 6px;
+  }
+
+  .pn-pills {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  }
+
+  .pn-tabs {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .pn-body {
+    grid-template-columns: minmax(170px, 36%) minmax(0, 1fr);
+  }
+}
+
 /* Foto e áudio dentro da bolha do WhatsApp (só leitura, carregados sob demanda). */
 .pn-media-bubble {
   display: flex;

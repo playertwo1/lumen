@@ -194,6 +194,33 @@ body.settings-window {
   background: #fff;
 }
 
+#settings-root input[type="range"].zoom-slider {
+  width: 128px;
+}
+
+#settings-root input[type="range"].zoom-slider::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--hub-accent, #e99a3d) 0%,
+    var(--hub-accent, #e99a3d) var(--zoom-pct, 0%),
+    var(--control-track-off, rgba(255, 255, 255, 0.22)) var(--zoom-pct, 0%),
+    var(--control-track-off, rgba(255, 255, 255, 0.22)) 100%
+  );
+}
+
+#settings-root .zoom-value {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--hub-text, var(--ink));
+  min-width: 42px;
+  text-align: right;
+}
+
+#settings-root .zoom-reset {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
 #settings-root input[type="number"],
 #settings-root input[type="text"],
 #settings-root input[type="password"],

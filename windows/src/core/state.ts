@@ -181,6 +181,24 @@ export interface InstrucaoFala {
   ligada: boolean;
 }
 
+export const ISLAND_ZOOM_MIN = 1;
+export const ISLAND_ZOOM_MAX = 2;
+export const ISLAND_ZOOM_STEP = 0.1;
+
+/** Clamps the Island/Big Panel zoom multiplier to `1.0..=2.0`, rounded to 2 decimal places. */
+export function clampIslandZoom(value: number): number {
+  if (!Number.isFinite(value)) return ISLAND_ZOOM_MIN;
+  const clamped = Math.min(ISLAND_ZOOM_MAX, Math.max(ISLAND_ZOOM_MIN, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+/** Steps the Island/Big Panel zoom multiplier by `deltaSteps * 0.1` within `1.0..=2.0`. */
+export function stepIslandZoom(current: number, deltaSteps: number): number {
+  const base = clampIslandZoom(current);
+  const next = base + deltaSteps * ISLAND_ZOOM_STEP;
+  return clampIslandZoom(Math.round(next * 10) / 10);
+}
+
 export interface Settings {
   soundEnabled: boolean;
   soundVolume: number;
@@ -199,6 +217,8 @@ export interface Settings {
   closedIsland: string;
   /** Where the island sits: "top" (the notch) or topLeft, topRight, bottomLeft, bottomRight. */
   islandCorner: string;
+  /** WebView2 zoom multiplier for the Island and Big Panel (`1.0..=2.0`). */
+  islandZoom: number;
   absenceInterval: number;
   /** Declared pills next to the main one (at most MAX_DECLARED), in the order they were added. */
   activeIntegrations: string[];
@@ -305,6 +325,7 @@ export const DEFAULT_SETTINGS: Settings = {
   clickOpensWindow: false,
   closedIsland: "mochi",
   islandCorner: "top",
+  islandZoom: ISLAND_ZOOM_MIN,
   absenceInterval: 180,
   activeIntegrations: [
     "integration_resend",

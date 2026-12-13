@@ -158,14 +158,16 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
-    let (settings, screen_changed, autostart_changed, shortcuts_changed) = {
+    let (settings, screen_changed, zoom_changed, autostart_changed, shortcuts_changed) = {
         let mut current = shared.settings.lock().unwrap();
+        let mut settings = settings.clone();
+        settings.island_zoom = settings::clamp_island_zoom(settings.island_zoom);
         let screen_changed =
             current.screen != settings.screen || current.island_corner != settings.island_corner;
+        let zoom_changed = (current.island_zoom - settings.island_zoom).abs() > f64::EPSILON;
         let autostart_changed = current.autostart != settings.autostart;
         let shortcuts_changed = current.shortcuts != settings.shortcuts;
         // Where Mochi sits on the desktop is desktop.rs's to say, not a webview's.
-        let mut settings = settings.clone();
         settings.desktop_mochi = current.desktop_mochi.clone();
         // Same for the phone link: only its own commands turn it on or off.
         settings.phone_link = current.phone_link;
@@ -187,10 +189,14 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         (
             current.clone(),
             screen_changed,
+            zoom_changed,
             autostart_changed,
             shortcuts_changed,
         )
     };
+    if zoom_changed {
+        shared.gate.set_zoom(settings.island_zoom);
+    }
     if let Err(err) = settings::save(&settings) {
         log::line(format!("could not save settings: {err}"));
     }
@@ -205,10 +211,11 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
             eprintln!("[coucou] autostart: {err}");
         }
     }
-    if screen_changed {
+    if screen_changed || zoom_changed {
         let collapsed = shared.gate.collapsed.load(Ordering::Relaxed);
         let size = *shared.gate.collapsed_size.lock().unwrap();
         island::apply_geometry(&app, &settings.screen, collapsed.then_some(size));
+        island::refresh_click_through(&app, &shared.gate);
     }
     integrations::settings_saved(&app, &settings.active_integrations);
     spotify::sync(&app, &settings.active_integrations);
@@ -319,14 +326,17 @@ fn fullscreen_set_pending(pending: bool) {
     let _ = pending;
 }
 
-/// The front end pushes the island shape; Rust decides click-through from it.
+/// The front end pushes the island shape (in window-logical px); Rust decides click-through from it.
 #[tauri::command]
 fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64) {
+    if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+        return;
+    }
     shared.gate.set_rect(island::IslandRect {
         x,
         y,
-        w: width,
-        h: height,
+        w: width.max(0.0),
+        h: height.max(0.0),
     });
     // Without the cursor poll the input region is the click-through: it follows the island.
     if !platform::CURSOR_POLL {
@@ -353,21 +363,24 @@ fn reposition(app: AppHandle, shared: State<Shared>) {
     island::apply_geometry(&app, &pref, collapsed.then_some(size));
 }
 
-/// The panel is laid out in CSS px against the window's own scale. If the webview
-/// reports a different devicePixelRatio (it ends up bigger than the window and gets
-/// cut), correct its zoom so one CSS px is one logical px again.
+/// The panel is laid out in CSS px against `scale * island_zoom`. If the webview
+/// reports a different devicePixelRatio (system text scaling, multi-monitor DPI
+/// mismatch, or a changed `island_zoom`), adjust its zoom so 1 CSS px matches
+/// `island_zoom` logical px on the active monitor.
 #[tauri::command]
-fn fit_zoom(app: AppHandle, dpr: f64) -> bool {
+fn fit_zoom(app: AppHandle, shared: State<Shared>, dpr: f64) -> bool {
     let Some(win) = island::window(&app) else {
         return false;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
+    let island_zoom = settings::clamp_island_zoom(shared.settings.lock().unwrap().island_zoom);
     static ZOOM: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
     let mut zoom = ZOOM.lock().unwrap();
-    if let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr) {
+    if let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr, island_zoom) {
         *zoom = new_zoom;
         log::line(format!(
-            "webview dpr {dpr} != window scale {scale} — setting zoom {new_zoom:.3}"
+            "webview dpr {dpr} != target {:.3} (scale {scale} * zoom {island_zoom:.2}) — setting zoom {new_zoom:.3}",
+            scale * island_zoom
         ));
         let _ = win.set_zoom(new_zoom);
         true
@@ -1362,6 +1375,7 @@ pub fn run() {
     let loaded = settings::load();
     i18n::set_picked(&loaded.language);
     let gate = Arc::new(PollGate::new());
+    gate.set_zoom(loaded.island_zoom);
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {

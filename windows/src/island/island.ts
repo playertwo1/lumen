@@ -47,7 +47,7 @@ import {
   type IslandViewName,
 } from "../core/layout";
 import { Sound } from "../core/sound";
-import { State, type AgentTask } from "../core/state";
+import { State, clampIslandZoom, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { popAllowed } from "../core/music";
 import { MAIL_ID, type MailCardData } from "../core/mail";
@@ -723,6 +723,7 @@ export class Island {
 
     this.root.append(this.wakeStrip, this.islandEl);
     this.applyGeometry();
+    window.addEventListener("resize", () => this.applyGeometry());
   }
 
   // ── FSM ─────────────────────────────────────────────────────────────────────
@@ -1876,7 +1877,13 @@ export class Island {
     this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
 
     const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
-    const rect = { x: (viewportW - w) / 2, y: 0, w, h: hh };
+    const zoom = clampIslandZoom(State.settings.islandZoom);
+    const rect = {
+      x: ((viewportW - w) / 2) * zoom,
+      y: 0,
+      w: w * zoom,
+      h: hh * zoom,
+    };
     const p = this.pushedRect;
     if (
       Math.abs(p.x - rect.x) > 0.5 ||
@@ -1886,6 +1893,13 @@ export class Island {
       this.pushedRect = rect;
       void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
     }
+  }
+
+  /** Re-syncs hit-testing bounds and canvas sharpness after a WebView2 zoom change. */
+  syncZoom() {
+    this.applyGeometry();
+    if (this.collapsed) this.sendCollapsedSize(true);
+    this.ensureRunning();
   }
 
   /** Island rect in window coordinates (origin top-left of the 720×320 window). */

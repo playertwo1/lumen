@@ -32,7 +32,12 @@ import {
   recordPress,
   type Binding,
 } from "../core/shortcuts";
-import { DEFAULT_SETTINGS, type Settings } from "../core/state";
+import {
+  DEFAULT_SETTINGS,
+  ISLAND_ZOOM_MIN,
+  clampIslandZoom,
+  type Settings,
+} from "../core/state";
 import { closedIsland } from "../core/closed";
 import {
   horaDoBomDia,
@@ -2223,6 +2228,48 @@ export function generalSection(
       ),
   });
 
+  const zoomPercent = (zoom: number) => Math.round(clampIslandZoom(zoom) * 100);
+  const zoomSlider = h("input", {
+    type: "range",
+    class: "zoom-slider",
+    min: "100",
+    max: "200",
+    step: "5",
+    value: String(zoomPercent(settings.islandZoom)),
+    "aria-label": "Zoom da Ilha e do Painel",
+  }) as HTMLInputElement;
+  const zoomValue = h("span", {
+    class: "zoom-value",
+    text: `${zoomPercent(settings.islandZoom)}%`,
+  });
+  const syncZoomDisplay = (pct: number) => {
+    const clampedPct = Math.max(100, Math.min(200, Math.round(pct)));
+    zoomSlider.value = String(clampedPct);
+    zoomSlider.style.setProperty("--zoom-pct", `${clampedPct - 100}%`);
+    zoomValue.textContent = `${clampedPct}%`;
+  };
+  syncZoomDisplay(zoomPercent(settings.islandZoom));
+  zoomSlider.addEventListener("input", () => {
+    const pct = Number(zoomSlider.value) || 100;
+    syncZoomDisplay(pct);
+    settings.islandZoom = clampIslandZoom(pct / 100);
+    void save();
+  });
+  const zoomReset = h("button", {
+    type: "button",
+    class: "zoom-reset",
+    text: "Redefinir",
+    onclick: () => {
+      settings.islandZoom = ISLAND_ZOOM_MIN;
+      syncZoomDisplay(100);
+      void save();
+    },
+  });
+  const zoomHint = h("div", {
+    class: "hint",
+    text: "Amplia a Ilha e o Painel até 200%. Atalhos: Ctrl +, Ctrl - e Ctrl 0.",
+  });
+
   const autoClose = h("input", {
     type: "number",
     min: "5",
@@ -2338,11 +2385,14 @@ export function generalSection(
     // A field being edited keeps what is in it; it catches up when it is left.
     if (document.activeElement !== volume)
       volume.value = String(settings.soundVolume);
+    if (document.activeElement !== zoomSlider)
+      syncZoomDisplay(zoomPercent(settings.islandZoom));
     if (document.activeElement !== autoClose) {
       autoClose.value = String(Math.round(settings.autoCloseInterval));
     }
   };
   volume.addEventListener("blur", () => generalSync?.());
+  zoomSlider.addEventListener("blur", () => generalSync?.());
   autoClose.addEventListener("blur", () => generalSync?.());
 
   const openOnHoverHint = h("div", {
@@ -2402,6 +2452,11 @@ export function generalSection(
         "Drop a file named like one of Mochi's sounds (finish.wav, approval.mp3, greet.m4a…) in the sounds folder to replace it, then Reload.",
       ),
     }),
+    labeledRow("Zoom da Ilha e do Painel", zoomSlider, {
+      describedBy: zoomHint,
+      extra: [zoomValue, zoomReset],
+    }),
+    zoomHint,
     labeledRow(t("Open on hover"), openOnHover, {
       describedBy: openOnHoverHint,
     }),
