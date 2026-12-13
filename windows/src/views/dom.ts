@@ -145,12 +145,12 @@ export function clear(el: Element) {
   while (el.firstChild) el.removeChild(el.firstChild);
 }
 
-/** Creates an informative <canvas> with role="img" and a localized aria-label. */
+/** Creates an informative <canvas> with role="img" (or caller-supplied role) and a localized aria-label. */
 export function informativeCanvas(
   label: string | Msg,
   attrs: Attrs = {},
 ): HTMLCanvasElement {
-  return h("canvas", { ...attrs, role: "img", "aria-label": label });
+  return h("canvas", { role: "img", ...attrs, "aria-label": label });
 }
 
 /** Applies role="img" and a localized aria-label to an existing informative <canvas>. */

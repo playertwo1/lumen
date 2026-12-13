@@ -750,13 +750,17 @@ export function buildMailCard(host: MailCardHost): MailCard {
 
   function sync() {
     el.classList.toggle("detail-open", open !== null);
-    if (!open) disposeMoreMenu();
-    if (open) {
+    const currentOpen = open;
+    if (!currentOpen) disposeMoreMenu();
+    if (currentOpen) {
       // The open message, kept up to date when a refresh changes it.
-      const fresh = displayed().find((x) => messageId(x) === messageId(open!));
+      const fresh = displayed().find(
+        (x) => messageId(x) === messageId(currentOpen),
+      );
       if (
         (fresh &&
-          (fresh.unread !== open.unread || fresh.flagged !== open.flagged)) ||
+          (fresh.unread !== currentOpen.unread ||
+            fresh.flagged !== currentOpen.flagged)) ||
         detailDismissedKey !== State.mailUnreadDismissedAt
       ) {
         if (fresh) open = fresh;
