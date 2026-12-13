@@ -339,6 +339,9 @@ fn focus_window(app: AppHandle, focused: bool) {
     let Some(win) = island::window(&app) else {
         return;
     };
+    if focused {
+        clipboard::remember_target_window();
+    }
     platform::set_activating(&win, focused);
     if focused {
         let _ = win.set_focus();
@@ -1415,10 +1418,14 @@ pub fn run() {
             capture_copy,
             capture_paste,
             clipboard::clipboard_list,
+            clipboard::clipboard_search,
+            clipboard::clipboard_get_item,
             clipboard::clipboard_copy,
+            clipboard::clipboard_paste,
             clipboard::clipboard_pin,
             clipboard::clipboard_delete,
             clipboard::clipboard_clear,
+            clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
             ocr::ocr_begin,
             ocr::ocr_copy,
@@ -1708,11 +1715,19 @@ pub fn run() {
             proativo::broker::proativo_compromisso_entregue,
             proativo::broker::proativo_marcar_compromisso,
             proativo::proativo_dismiss,
+            proativo::proativo_followup_draft,
+            proativo::proativo_propose_routine,
+            proativo::proativo_registrar,
+            proativo::proativo_pode_avisar,
+            proativo::proativo_regras,
+            proativo::proativo_apagar_regra,
+            proativo::proativo_religar,
             proativo::proativo_release_held,
             proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
+            proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
             proativo::proativo_feedback,
             proativo::proativo_delete_rule,
@@ -1831,6 +1846,10 @@ pub fn run() {
             tasks::tasks_snooze,
             tasks::tasks_delete,
             tasks::tasks_restore,
+            tasks::tasks_bulk_reschedule,
+            tasks::tasks_bulk_delete,
+            tasks::tasks_bulk_restore,
+            tasks::tasks_undo_complete,
             tasks::tasks_add_subtask,
             tasks::tasks_toggle_subtask,
             tasks::tasks_remove_subtask,
