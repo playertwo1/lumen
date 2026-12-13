@@ -968,7 +968,9 @@ mod tests {
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 1);
         assert_eq!(
-            build_view(&store, &state, said, Status::Ok).promises.len(),
+            build_view(&store, &state, &[], said, Status::Ok)
+                .promises
+                .len(),
             1
         );
 
@@ -987,7 +989,7 @@ mod tests {
             },
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 1);
-        let before_done = build_view(&store, &state, fri, Status::Ok);
+        let before_done = build_view(&store, &state, &[], fri, Status::Ok);
         assert_eq!(before_done.promises.len(), 1);
         assert_eq!(before_done.avisos.len(), 1);
 
@@ -1007,7 +1009,7 @@ mod tests {
             },
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 0);
-        let after_done = build_view(&store, &state, done_ts, Status::Ok);
+        let after_done = build_view(&store, &state, &[], done_ts, Status::Ok);
         assert!(after_done.promises.is_empty());
         assert!(after_done.avisos.is_empty());
     }
