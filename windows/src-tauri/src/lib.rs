@@ -82,6 +82,7 @@ mod secrets;
 mod session_window;
 mod settings;
 mod shortcuts;
+mod smtc;
 mod sounds;
 mod speech;
 mod spotify;
