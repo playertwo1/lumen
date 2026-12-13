@@ -1,4 +1,5 @@
 @import "../focus-tokens.css";
+@import "../tokens.css";
 @import "../core/targets.css";
 
 /* O painel grande, dentro da própria ilha: o personagem no canto de cima à esquerda (desenhado pela
@@ -2073,11 +2074,12 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   flex: none;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 8px;
   margin: 2px 2px 0;
-  padding: 10px 12px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.05);
+  padding: 14px 16px;
+  border-radius: 14px;
+  background: #18191c;
+  border: 1px solid rgba(243, 238, 230, 0.1);
 }
 
 /* Editor embutido de proposta (ambígua ou em edição): escopado em .pn para nunca afetar a Ilha. */
@@ -2280,8 +2282,14 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   opacity: 1;
 }
 
-/* "Adiar 1 h": discreto em repouso (--dim-2 >= 4,5:1) e mais nítido ao passar o mouse ou focar. */
-.pn-dia-snooze {
+.pn-check:focus-visible {
+  outline: 2px solid var(--green-2);
+  outline-offset: 2px;
+}
+
+/* "Adiar 1 h" e "Amanhã": discretos em repouso (--dim-2 >= 4,5:1) e mais nítidos ao passar o mouse ou focar. */
+.pn-dia-snooze,
+.pn-dia-tomorrow {
   color: var(--dim-2);
   background: transparent;
   border-color: transparent;
@@ -2292,8 +2300,53 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 .pn-dia-row:hover .pn-dia-snooze,
+.pn-dia-row:hover .pn-dia-tomorrow,
 .pn-dia-snooze:hover,
-.pn-dia-snooze:focus-visible {
+.pn-dia-tomorrow:hover,
+.pn-dia-snooze:focus-visible,
+.pn-dia-tomorrow:focus-visible {
+  color: var(--ink);
+}
+
+.pn-dia-task-link {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  padding: 0;
+  margin: 0;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+}
+
+.pn-dia-task-link:hover,
+.pn-dia-task-link:focus-visible {
+  color: #e99a3d;
+}
+
+.pn-dia-task-link:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.pn-dia-group-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pn-dia-group-act {
+  font-size: 12px;
+  padding: 3px 8px;
+  color: var(--dim-2);
+}
+
+.pn-dia-group-act:hover,
+.pn-dia-group-act:focus-visible {
   color: var(--ink);
 }
 

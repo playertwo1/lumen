@@ -115,13 +115,16 @@ import {
   groupByDayAt,
   groupMails,
   agentsTabLabel,
+  headerBadgeSignature,
   hojeCounts,
   keepMail,
   mailGroupLabel,
   mailKey,
   matchSessionCard,
+  tabRenderSignature,
   tagsByMail,
   MAIL_FILTERS,
+  type HojeCounts,
   type MailFilter,
   showsAuthor,
   sortChats,
@@ -162,20 +165,24 @@ import {
   entradaDaProposta,
   pendencias,
   precisaDeVoce,
-  propostaAmbigua,
+  propostaPronta,
   remetentesMais,
   SNOOZE_MINUTES,
   tarefasDeHoje,
   textoDaConversa,
   textoDoEmail,
   type AgendaState,
+  type ProposalOverrides,
   type Remetente,
 } from "../core/aba-dia";
 import {
+  dateForShortcut,
   todayIsoLocal,
+  type BulkRescheduleEntry,
   type TodoItem,
   type TodoProposal,
   type TodoShortcutSettings,
+  type ToggleDoneOutcome,
 } from "../core/tasks";
 import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
 import type { HistorySession } from "../core/agent-usage";
@@ -346,7 +353,8 @@ interface PainelState {
   /** O envio de uma resposta da ligação em andamento (o segundo clique rápido não envia de novo). */
   sendingLive: boolean;
   liveSendBtn: HTMLButtonElement | null;
-  refreshKey: string;
+  tabSignature: string;
+  badgeSignature: string;
   /** A chave das mensagens da conversa aberta: só redesenha (e rola) quando chega mensagem nova. */
   messagesKey: string;
   /** A chave da lista de conversas lida do gateway. */
@@ -433,7 +441,8 @@ function initialState(): PainelState {
     waDirty: false,
     sendingLive: false,
     liveSendBtn: null,
-    refreshKey: "",
+    tabSignature: "",
+    badgeSignature: "",
     messagesKey: "",
     chatsKey: "",
     media: new Map<string, MediaEntry>(),
@@ -558,18 +567,85 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // ── Leitura ──
 
+  function currentTabSignature(): string {
+    return tabRenderSignature(area, {
+      board: st.board,
+      mailState: st.mailState,
+      proposals: st.proposals,
+    });
+  }
+
+  function syncHeaderTabs() {
+    const active = document.activeElement as HTMLElement | null;
+    const keepTabFocus = Boolean(active && tabs.contains(active));
+    drawTabs();
+    if (keepTabFocus) focusTab();
+  }
+
+  function applyRefreshDraw(force: boolean) {
+    const nextTabSig = currentTabSignature();
+    const nextBadgeSig = headerBadgeSignature(
+      currentHojeCounts(),
+      currentGithubPending(),
+    );
+    const tabChanged = force || nextTabSig !== st.tabSignature;
+    const badgeChanged = force || nextBadgeSig !== st.badgeSignature;
+    if (tabChanged) {
+      if (!typing()) draw();
+      else if (badgeChanged) syncHeaderTabs();
+    } else if (badgeChanged) {
+      syncHeaderTabs();
+    }
+  }
+
+  async function loadMailState() {
+    if (!shown || area !== "email") return;
+    const mine = st;
+    const ms = await PainelBridge.mailState();
+    if (!shown || st !== mine) return;
+    st.mailState = ms.ok ? ms.value : null;
+    if (area === "email") withRows(() => applyRefreshDraw(false));
+  }
+
+  async function loadProposals() {
+    if (!shown || (area !== "github" && area !== "dia")) return;
+    const mine = st;
+    const pr = await AjudantesBridge.propostas();
+    if (!shown || st !== mine) return;
+    st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
+    if (area === "github" || area === "dia")
+      withRows(() => applyRefreshDraw(false));
+  }
+
   async function refresh() {
     if (!shown) return;
+    const activeArea = area;
     const seq = ++refreshSeq;
-    const [b, ms, pr] = await Promise.all([
-      PainelBridge.board(),
-      PainelBridge.mailState(),
-      AjudantesBridge.propostas(),
-    ]);
-    if (!shown || seq !== refreshSeq) return;
-    if (b.ok) st.board = b.value;
-    st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
-    st.mailState = ms.ok ? ms.value : null;
+    if (activeArea === "dia") {
+      const [b, pr] = await Promise.all([
+        PainelBridge.board(),
+        AjudantesBridge.propostas(),
+      ]);
+      if (!shown || seq !== refreshSeq) return;
+      if (b.ok) st.board = b.value;
+      st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
+    } else if (activeArea === "email") {
+      const [b, ms] = await Promise.all([
+        PainelBridge.board(),
+        PainelBridge.mailState(),
+      ]);
+      if (!shown || seq !== refreshSeq) return;
+      if (b.ok) st.board = b.value;
+      st.mailState = ms.ok ? ms.value : null;
+    } else if (activeArea === "github") {
+      const pr = await AjudantesBridge.propostas();
+      if (!shown || seq !== refreshSeq) return;
+      st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
+    } else {
+      const b = await PainelBridge.board();
+      if (!shown || seq !== refreshSeq) return;
+      if (b.ok) st.board = b.value;
+    }
     const first = !st.loadedOnce;
     st.loadedOnce = true;
     if (first) {
@@ -579,15 +655,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       // Uma leitura da agenda e do clima ao abrir (o IlhaInfo tem o próprio intervalo de 5 min).
       void IlhaInfo.refresh();
     }
-    withRows(keepSelection);
-    drawToday();
-    // Só redesenha se os dados mudaram; quem está digitando a resposta não perde o cursor com a leitura de fundo.
-    const key = JSON.stringify([st.board, st.mailState, st.proposals]);
-    const changed = first || key !== st.refreshKey;
-    st.refreshKey = key;
-    if (changed && !typing()) draw();
-    await Promise.all([loadMessages(), loadMailBody(), loadChats()]);
-    void loadLive();
+    withRows(() => {
+      keepSelection();
+      drawToday();
+      // Só redesenha o corpo se os dados da aba ativa mudaram; se só o contador de aba mudou, atualiza só as abas.
+      applyRefreshDraw(first);
+    });
+    if (area === "whatsapp") {
+      await Promise.all([loadMessages(), loadChats()]);
+      // Ao abrir o painel na aba Conversas, lê a conversa ao vivo uma vez; no ciclo seguinte quem manda é o syncLiveTimer().
+      if (first && shown && area === "whatsapp") void loadLive();
+    } else if (area === "email") {
+      await loadMailBody();
+    }
   }
 
   /** O que estava escolhido continua escolhido se ainda existe; senão vai para o primeiro. */
@@ -662,23 +742,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const active = document.activeElement as HTMLElement | null;
     return (
       !!active &&
-      (active.tagName === "TEXTAREA" ||
-        (active.tagName === "INPUT" &&
-          (active.classList.contains("pn-search") ||
-            active.classList.contains("pn-dia-input") ||
-            active.classList.contains("task-edit-input") ||
-            active.classList.contains("task-native-picker"))) ||
-        (active.tagName === "SELECT" &&
-          active.classList.contains("task-select"))) &&
+      (active.tagName === "INPUT" ||
+        active.tagName === "TEXTAREA" ||
+        active.tagName === "SELECT") &&
       body.contains(active)
     );
   }
 
   async function loadMessages() {
+    if (!shown || area !== "whatsapp") return;
     const card = whatsappCards(st.board).find((c) => c.id === st.waSelected);
     if (!card) return;
     const r = await PainelBridge.messages(card);
-    if (!shown || st.waSelected !== card.id) return;
+    if (!shown || area !== "whatsapp" || st.waSelected !== card.id) return;
     const key = r.ok ? JSON.stringify(r.value) : "";
     const same = st.waMessages !== null && r.ok && key === st.messagesKey;
     st.waMessages = r.ok ? r.value : null;
@@ -761,11 +837,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.waSelected === owner && !typing()) draw();
   }
 
-  /** Todas as conversas do WhatsApp (até 100): lidas ao abrir o painel e a cada leitura de fundo. */
+  /** Todas as conversas do WhatsApp (até 100): lidas ao abrir a aba Conversas e a cada leitura de fundo nela. */
   async function loadChats() {
+    if (!shown || area !== "whatsapp") return;
     const mine = st;
     const r = await PainelBridge.waChats();
-    if (!shown || st !== mine || !r.ok || !isChatList(r.value)) return;
+    if (
+      !shown ||
+      st !== mine ||
+      area !== "whatsapp" ||
+      !r.ok ||
+      !isChatList(r.value)
+    )
+      return;
     const key = JSON.stringify(
       r.value.map((c) => [
         c.id,
@@ -879,12 +963,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Lê de novo a conversa ao vivo aberta (o que chegou e o que o dono mandou pelo celular). */
   async function loadLive() {
     const chat = selectedLiveChat();
-    if (!shown || chat === null) return;
+    if (!shown || area !== "whatsapp" || chat === null) return;
     const mine = st;
     const r = await PainelBridge.waConversation(chat);
     if (
       !shown ||
       st !== mine ||
+      area !== "whatsapp" ||
       selectedLiveChat() !== chat ||
       !r.ok ||
       !isConversation(r.value)
@@ -920,7 +1005,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function loadMailBody() {
-    if (st.mailBody) return;
+    if (!shown || area !== "email" || st.mailBody) return;
     const card = mailCards(st.board).find((c) => c.id === st.mailSelected);
     if (!card) return loadLiveMailBody();
     if (st.mailFailed === card.id) return;
@@ -1061,19 +1146,22 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     await refresh();
   }
 
-  /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando/trabalhando, tarefas de hoje). */
-  function tabCounts(): Partial<
-    Record<PainelArea, { n: number; label: string; ariaLabel?: string }>
-  > {
+  function agentMoodCounts(): { needing: number; working: number } {
+    const rows = roundRows ?? currentRows();
+    return {
+      needing: rows.filter((r) => r.mood === "needs").length,
+      working: rows.filter((r) => r.mood === "working").length,
+    };
+  }
+
+  function currentHojeCounts(): HojeCounts {
     const waiting = whatsappCards(st.board).filter(
       (c) => c.column === "precisa",
     ).length;
     const unreadChats = liveRows().filter((r) => r.unread > 0).length;
     const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
-    const rows = roundRows ?? currentRows();
-    const needing = rows.filter((r) => r.mood === "needs").length;
-    const working = rows.filter((r) => r.mood === "working").length;
-    const counts = hojeCounts(
+    const { needing, working } = agentMoodCounts();
+    return hojeCounts(
       waiting,
       unreadChats,
       liveMail().length,
@@ -1081,11 +1169,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       tasksToday,
       working,
     );
+  }
+
+  function currentGithubPending(): number {
     const ghConn = githubConnection(State.integrations["integration_github"]);
-    const ghPending = githubAttentionCount(
+    return githubAttentionCount(
       ghConn.kind === "ready" ? ghConn.pulse : null,
       st.proposals,
     );
+  }
+
+  /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando/trabalhando, GitHub pendente, tarefas de hoje). */
+  function tabCounts(): Partial<
+    Record<PainelArea, { n: number; label: string; ariaLabel?: string }>
+  > {
+    const counts = currentHojeCounts();
+    const { needing, working } = agentMoodCounts();
+    const ghPending = currentGithubPending();
     return {
       whatsapp: { n: counts.conversas, label: t("Waiting conversations") },
       email: { n: counts.emails, label: t("Unread e-mails") },
@@ -1151,6 +1251,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawTabs() {
     clear(tabs);
     const counts = shown ? tabCounts() : {};
+    if (shown)
+      st.badgeSignature = headerBadgeSignature(
+        currentHojeCounts(),
+        currentGithubPending(),
+      );
     const items: TabItem<PainelArea>[] = [];
     for (const a of AREAS) {
       const count = counts[a];
@@ -2997,6 +3102,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       : nothingConnected(IlhaInfo.sources)
         ? "desligada"
         : "ligada";
+    const tarefas =
+      st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal());
     const rows = roundRows ?? currentRows();
     const precisa = precisaDeVoce({
       rows,
@@ -3018,8 +3125,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         : null,
       precisa: precisa.itens,
       agentes,
-      tarefas:
-        st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
+      tarefas,
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -3031,7 +3137,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.diaText = text;
       },
       propose: () => void proposeTask(st.diaText, "dia"),
-      create: () => void createTask(),
+      create: (overrides) => void createTask(overrides),
       onEdit: () => {
         st.diaEditing = true;
         draw();
@@ -3040,6 +3146,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
+      tomorrow: (item) => void rescheduleTaskTomorrow(item),
+      openTask: (item) => void TasksBridge.openPage(item.id),
+      rescheduleOverdue: () =>
+        void rescheduleOverdueTasks(tarefas?.atrasadas ?? []),
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -3478,6 +3588,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function draw() {
     st.waDirty = false;
+    st.tabSignature = currentTabSignature();
     const before =
       (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ??
       0;
@@ -3529,14 +3640,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.mailFailed = null;
     st.scrollEnd = true;
     draw();
-    if (next === "email") void loadMailBody();
-    if (next === "github" && !st.githubAsked) {
-      st.githubAsked = true;
-      void Bridge.githubRefresh("pulse");
+    if (!shown) return;
+    if (next === "dia") {
+      void loadProposals();
+    }
+    if (next === "email") {
+      void loadMailState();
+      void loadMailBody();
+    }
+    if (next === "github") {
+      if (!st.githubAsked) {
+        st.githubAsked = true;
+        void Bridge.githubRefresh("pulse");
+      }
+      void loadProposals();
     }
     if (next === "whatsapp") {
       void loadMessages();
-      void loadLive();
+      const liveBefore = selectedLiveChat();
+      if (liveBefore) void loadLive();
+      void loadChats().then(() => {
+        if (!shown || area !== "whatsapp") return;
+        const liveAfter = selectedLiveChat();
+        if (liveAfter && liveAfter !== liveBefore) void loadLive();
+      });
       void loadIgnored();
     }
   }
@@ -3785,21 +3912,31 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
-  /** "Concluir": o aviso traz "Desfazer", que manda de volta para pendente (o mesmo comando com done falso). */
+  /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
   async function finishTask(item: TodoItem) {
+    let outcome: ToggleDoneOutcome | undefined;
     try {
-      await TasksBridge.toggleDone(item.id, true);
+      outcome = await TasksBridge.toggleDone(item.id, true);
     } catch (err) {
       return setFlash(failureText(err));
     }
     if (!shown) return;
-    setFlash(t("Task done"), () => void reopenTask(item.id), t("Undo"));
+    const spawnedId = outcome?.next_occurrence?.id ?? null;
+    setFlash(
+      t("Task done"),
+      () => void reopenTask(item.id, spawnedId),
+      t("Undo"),
+    );
     await loadTasks();
   }
 
-  async function reopenTask(id: string) {
+  async function reopenTask(id: string, spawnedOccurrenceId?: string | null) {
     try {
-      await TasksBridge.toggleDone(id, false);
+      if (spawnedOccurrenceId) {
+        await TasksBridge.undoComplete(id, spawnedOccurrenceId);
+      } else {
+        await TasksBridge.toggleDone(id, false);
+      }
     } catch (err) {
       return setFlash(failureText(err));
     }
@@ -3815,7 +3952,91 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return setFlash(failureText(err));
     }
     if (!shown) return;
-    setFlash(t("Task postponed 1 h"));
+    setFlash(
+      t("Task postponed 1 h"),
+      () => void undoSnoozeTask(item.id),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function undoSnoozeTask(id: string) {
+    try {
+      await TasksBridge.update({ id, clear_snooze: true });
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Snooze undone"));
+    await loadTasks();
+  }
+
+  async function rescheduleTaskTomorrow(item: TodoItem) {
+    const previous: BulkRescheduleEntry[] = [
+      {
+        id: item.id,
+        due_date: item.due_date,
+        due_time: item.due_time,
+        clear_snooze: false,
+      },
+    ];
+    try {
+      await TasksBridge.bulkReschedule([
+        {
+          id: item.id,
+          due_date: dateForShortcut("tomorrow"),
+          clear_snooze: true,
+        },
+      ]);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(
+      t("Moved to tomorrow"),
+      () => void undoRescheduleTasks(previous),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function rescheduleOverdueTasks(items: TodoItem[]) {
+    if (items.length === 0) return;
+    const previous: BulkRescheduleEntry[] = items.map((item) => ({
+      id: item.id,
+      due_date: item.due_date,
+      due_time: item.due_time,
+      clear_snooze: false,
+    }));
+    const today = todayIsoLocal();
+    try {
+      await TasksBridge.bulkReschedule(
+        items.map((item) => ({
+          id: item.id,
+          due_date: today,
+          clear_snooze: true,
+        })),
+      );
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(
+      t("Overdue tasks rescheduled to today"),
+      () => void undoRescheduleTasks(previous),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function undoRescheduleTasks(previous: BulkRescheduleEntry[]) {
+    try {
+      await TasksBridge.bulkReschedule(previous);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Reschedule undone"));
     await loadTasks();
   }
 
@@ -3846,17 +4067,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
   }
 
-  /** "Criar" do cartão: a segunda confirmação. Proposta ambígua nunca grava (o cartão não tem o botão). */
-  async function createTask() {
+  /** "Criar" / "Confirmar" do cartão: a segunda confirmação. Proposta ambígua só grava após escolha explícita. */
+  async function createTask(overrides?: ProposalOverrides) {
     const proposal = st.diaProposal;
-    if (!proposal || st.diaBusy || propostaAmbigua(proposal)) return;
+    if (!proposal || st.diaBusy || !propostaPronta(proposal, overrides)) return;
     st.diaBusy = true;
     st.diaError = "";
     draw();
     let error = "";
     try {
       await TasksBridge.confirmProposal(
-        entradaDaProposta(proposal, st.tasksShortcuts),
+        entradaDaProposta(proposal, st.tasksShortcuts, overrides),
       );
     } catch (err) {
       error = failureText(err);
@@ -3926,7 +4147,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.diaEditing = true;
             draw();
           },
-          create: () => void createTask(),
+          create: (overrides) => void createTask(overrides),
           onConfirmed: () => void proposalConfirmed(),
           discard: discardProposal,
         }),
@@ -4033,6 +4254,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       e.stopImmediatePropagation();
       e.preventDefault();
       if (chatOpen) return closeChat();
+      if (st.diaProposal) {
+        discardProposal();
+        const input = body.querySelector(
+          ".pn-dia-input",
+        ) as HTMLInputElement | null;
+        input?.focus();
+        return;
+      }
       if (area === "agentes" && st.launchOpen) {
         if (bigLaunch?.closeMenu()) return;
         st.launchOpen = false;
@@ -4054,7 +4283,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   IlhaInfo.onChange(() => {
     if (!shown) return;
     drawToday();
-    if (area === "dia") draw();
+    if (area === "dia" && !typing()) draw();
   });
 
   return {
