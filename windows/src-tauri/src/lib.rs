@@ -907,12 +907,16 @@ fn permission_toast_show(
 #[cfg(windows)]
 #[tauri::command]
 fn plan_alert_toast_show(
+    app: AppHandle,
     toasts: State<'_, permission_notifications::PermissionToasts>,
     provider: String,
     window_key: String,
     title: String,
     body: String,
 ) -> bool {
+    if proativo::broker::direct_surface_for_app(&app) != Some(proativo::broker::Surface::Toast) {
+        return false;
+    }
     permission_notifications::show_plan_alert(&toasts, provider, window_key, title, body)
 }
 

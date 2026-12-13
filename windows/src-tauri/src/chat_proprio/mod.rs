@@ -190,8 +190,14 @@ pub fn notify_avisos(waiting: usize, others: usize) {
 }
 
 /// J9: um texto do resumo ou dos vigias para o chat, pelo mesmo envio (só o próprio número do dono,
-/// marcador, teto por hora). Sem o chat próprio ligado não faz nada.
-pub fn notify_text(body: &str) {
+/// marcador, teto por hora). Retorna `true` apenas quando o envio foi realmente confirmado pela
+/// ponte (evitando marcar entrega quando o Wi-Fi estiver offline ou a ponte indisponível).
+pub async fn notify_text(body: &str) -> bool {
+    send(body).await
+}
+
+/// Envio em segundo plano para chamadores síncronos que não precisam aguardar confirmação.
+pub fn notify_text_background(body: &str) {
     if enabled() {
         spawn_send(body.to_string());
     }
@@ -598,6 +604,16 @@ pub fn chat_proprio_unlock(window: WebviewWindow) -> Result<ChatProprioView, Str
 mod tests {
     use super::*;
     use crate::whatsapp::store::StoredMessage;
+
+    #[test]
+    fn notify_text_returns_false_when_disabled_or_offline() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let ok = rt.block_on(notify_text("teste offline"));
+        assert!(!ok, "sem chat próprio habilitado/conectado, retorna false");
+    }
 
     #[test]
     fn every_message_carries_the_fixed_marker() {

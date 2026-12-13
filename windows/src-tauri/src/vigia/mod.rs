@@ -608,13 +608,15 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
-    broker::execute_vigia(
+    let _ = broker::execute_vigia(
         app,
         &plan,
+        now,
         summary_msg.as_deref(),
         alerts_msg.as_deref(),
         &before_msgs,
-    );
+    )
+    .await;
 }
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
@@ -1177,7 +1179,7 @@ pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<
     let counts = summary_counts(&app, now).await;
     let summary_msg = resumo::summary_text(&counts);
     crate::log::line("vigia: resumo enviado a pedido");
-    broker::deliver_vigia_summary_now(&app, &summary_msg);
+    let _ = broker::deliver_vigia_summary_now(&app, &summary_msg).await;
     {
         let mut rt = runtime();
         rt.feed.record_summary(now, counts);

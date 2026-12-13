@@ -579,43 +579,90 @@ pub fn rearmar(app: &AppHandle) {
     tauri::async_runtime::spawn(async move { laco(app, minha).await });
 }
 
+/// Só grava `ultimo_dia` quando a rotina agendada realmente concluiu com sucesso.
+fn deve_marcar_ultimo_dia(fim: &executor::Fim) -> bool {
+    matches!(fim, executor::Fim::Concluida)
+}
+
+/// Falhas reais de rotina agendada (exceto pausa) devem ser notificadas ao dono.
+fn deve_notificar_falha(fim: &executor::Fim) -> bool {
+    !matches!(fim, executor::Fim::Concluida | executor::Fim::Pausada)
+}
+
 async fn laco(app: AppHandle, minha: u64) {
+    let mut falhas_hoje: std::collections::HashSet<(String, String)> =
+        std::collections::HashSet::new();
+    let mut dia_falhas = String::new();
     loop {
         if GERACAO.load(Ordering::SeqCst) != minha {
             return;
         }
-        let devidas = agendador::devidas(&loja(), now_ms());
-        for id in devidas {
+        let agora = now_ms();
+        let hoje = modelo::dia_de(agora);
+        if dia_falhas != hoje {
+            falhas_hoje.clear();
+            dia_falhas = hoje.clone();
+        }
+        let devidas = agendador::devidas(&loja(), agora);
+        let mut rodou_ou_pendente = false;
+        for id in &devidas {
             if GERACAO.load(Ordering::SeqCst) != minha {
                 return;
             }
-            rodar_agendada(&app, &id).await;
+            if falhas_hoje.contains(&(id.clone(), hoje.clone())) {
+                continue;
+            }
+            rodou_ou_pendente = true;
+            if rodar_agendada(&app, id, &hoje).await == ResultadoAgendada::Falhou {
+                falhas_hoje.insert((id.clone(), hoje.clone()));
+            }
         }
         let espera = agendador::dormir(&loja(), now_ms());
         match espera {
-            Some(duracao) => tokio::time::sleep(duracao).await,
+            Some(duracao) => {
+                // Se só restam rotinas que já falharam hoje dentro da janela de 5 min, não gira a cada 1 s.
+                let dormir = if !devidas.is_empty() && !rodou_ou_pendente {
+                    duracao.max(agendador::FATIA_MAX)
+                } else {
+                    duracao
+                };
+                tokio::time::sleep(dormir).await;
+            }
             None => return,
         }
     }
 }
 
-async fn rodar_agendada(app: &AppHandle, id: &str) {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ResultadoAgendada {
+    Concluida,
+    Adiada,
+    Falhou,
+}
+
+async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgendada {
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
-        return;
+        return ResultadoAgendada::Adiada;
     };
     // Outra execução em andamento ou a pausa rápida: não atropela; a janela de 5 minutos segue valendo.
     if runtime.has_active_run() || crate::integrations::PAUSED.load(Ordering::Relaxed) {
-        return;
+        return ResultadoAgendada::Adiada;
     }
-    {
+    let (nome, relato) = rodar_rotina(app, &runtime, id).await;
+    if deve_marcar_ultimo_dia(&relato.fim) {
         let mut l = loja();
-        let hoje = modelo::dia_de(now_ms());
         if let Some(r) = l.achar_mut(id) {
-            r.ultimo_dia = Some(hoje);
+            r.ultimo_dia = Some(hoje.to_string());
         }
         persistir(&l);
+        return ResultadoAgendada::Concluida;
     }
-    rodar_rotina(app, &runtime, id).await;
+    if deve_notificar_falha(&relato.fim) {
+        let msg = relato.texto(&nome);
+        let _ = crate::proativo::broker::deliver_routine_failure(app, &msg).await;
+        return ResultadoAgendada::Falhou;
+    }
+    ResultadoAgendada::Adiada
 }
 
 #[cfg(test)]
@@ -690,6 +737,27 @@ mod tests {
             let frase = frase_de_log(codigo);
             assert!(frase.starts_with("rotinas: "));
             assert!(!frase.contains('{'));
+        }
+    }
+
+    #[test]
+    fn scheduled_routine_marks_ultimo_dia_only_on_success_and_notifies_on_failure() {
+        assert!(deve_marcar_ultimo_dia(&executor::Fim::Concluida));
+        assert!(!deve_notificar_falha(&executor::Fim::Concluida));
+
+        assert!(!deve_marcar_ultimo_dia(&executor::Fim::Pausada));
+        assert!(!deve_notificar_falha(&executor::Fim::Pausada));
+
+        for falha in [
+            executor::Fim::Falhou(1),
+            executor::Fim::Cancelada,
+            executor::Fim::Prazo,
+            executor::Fim::Iguais,
+            executor::Fim::Teto,
+            executor::Fim::NaoRodou,
+        ] {
+            assert!(!deve_marcar_ultimo_dia(&falha), "{falha:?}");
+            assert!(deve_notificar_falha(&falha), "{falha:?}");
         }
     }
 
