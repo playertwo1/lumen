@@ -94,6 +94,10 @@ body.hub-window ::selection {
   padding-right: 2px;
 }
 
+.hub-groups {
+  scroll-padding-top: 36px;
+}
+
 .hub-brand {
   flex-shrink: 0;
   display: flex;
@@ -126,7 +130,9 @@ body.hub-window ::selection {
 
 .hub-search:focus-within {
   border-color: var(--hub-accent);
-  box-shadow: 0 0 0 2px rgba(233, 154, 61, 0.22);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
 }
 
 .hub-search svg.hub-search-icon {
@@ -147,7 +153,6 @@ body.hub-window ::selection {
   background: transparent;
   color: var(--hub-text);
   font: 400 13px var(--font);
-  outline: none;
   padding: 0;
 }
 
@@ -768,6 +773,19 @@ button.hub-icon:focus-visible,
 .hub-note {
   font-size: 12px;
   color: var(--hub-secondary);
+}
+
+.hub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hub-field-label {
+  font-size: 12px;
+  color: var(--hub-secondary);
+  cursor: pointer;
 }
 
 .hub-divider {
@@ -1399,7 +1417,7 @@ input.hub-input:disabled,
   display: flex;
   gap: 6px;
   align-self: flex-start;
-  opacity: 0.65;
+  opacity: 0.75;
   transition: opacity 120ms ease-out;
 }
 
@@ -1733,12 +1751,18 @@ button.hub-correct-chip:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr) auto;
   gap: 10px;
-  align-items: center;
+  align-items: end;
 }
 
 .hub-pair .arrow {
   color: var(--hub-muted);
   text-align: center;
+  align-self: center;
+}
+
+.hub-pair .hub-field + .arrow {
+  align-self: end;
+  padding-bottom: 8px;
 }
 
 .hub-list-row {
@@ -4359,7 +4383,6 @@ button.hub-btn.notes-todo-task:disabled {
   top: 0;
   max-height: min(585px, calc(100vh - 36px));
   overflow: hidden;
-  outline: none;
   animation: tasks-inspector-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -5198,6 +5221,10 @@ button.hub-icon.tasks-cal-close {
 
 .hub-page #settings-root button:active:not(:disabled) {
   transform: translateY(1px);
+}
+
+.hub-page #settings-root button.keycap:not(.recording) {
+  border-color: var(--control-border);
 }
 
 .hub-page #settings-root button.primary {
@@ -6594,7 +6621,11 @@ button.hub-icon.tasks-cal-close {
   outline-offset: 1px;
 }
 .kb-cite {
-  all: unset;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  margin: 0;
   cursor: pointer;
   color: var(--hub-accent);
   font-weight: 600;
@@ -7021,6 +7052,7 @@ button.hub-icon.tasks-cal-close {
 .hub-search-clear:focus-visible,
 .hub-search-kbd:focus-visible,
 .tasks-preset-remove:focus-visible,
+.hub-chip button:focus-visible,
 .hub-page button.switch:focus-visible,
 .hub-page #settings-root button.switch:focus-visible {
   outline: 2px solid var(--hub-accent);
