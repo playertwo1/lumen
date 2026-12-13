@@ -39,7 +39,7 @@ import {
   type TodoShortcutSettings,
 } from "../../core/tasks";
 import type { HubContext } from "../shell";
-import { button, icon, segmented } from "../ui";
+import { button, emptyState, icon, segmented } from "../ui";
 import { createCalendarPopover, createClockPopover } from "../schedule-picker";
 
 type FilterKind = "all" | TodoBucket;
@@ -1864,17 +1864,109 @@ export async function tasksPage(
       visibleSections.length === 0 ||
       visibleSections.every((s) => s.items.length === 0)
     ) {
-      listSlot.append(
-        h(
-          "div",
-          { class: "hub-card hub-empty" },
-          h("div", {
-            text: query.trim()
-              ? "Nenhuma tarefa encontrada para essa busca."
-              : "Nenhuma tarefa por aqui ainda. Digite acima ou pressione Ctrl+Alt+K.",
-          }),
-        ),
-      );
+      const trimmed = query.trim();
+      if (trimmed) {
+        const actions: HTMLElement[] = [
+          button(
+            "Limpar busca",
+            () => {
+              searchInput.value = "";
+              query = "";
+              renderList();
+            },
+            "primary",
+            true,
+          ),
+        ];
+        if (filter !== "all") {
+          actions.push(
+            button(
+              "Ver todas as tarefas",
+              () => {
+                filter = "all";
+                renderFilters();
+                renderList();
+              },
+              "",
+              true,
+            ),
+          );
+        }
+        listSlot.append(
+          emptyState(
+            "Nenhuma tarefa encontrada",
+            `Nenhuma tarefa corresponde à busca “${trimmed}”.`,
+            actions,
+          ),
+        );
+      } else if (filter !== "all") {
+        const bucketCopy: Record<
+          TodoBucket,
+          { title: string; detail: string }
+        > = {
+          overdue: {
+            title: "Nenhuma tarefa atrasada",
+            detail: "Você está em dia. Nenhuma tarefa passou do prazo.",
+          },
+          today: {
+            title: "Nenhuma tarefa para hoje",
+            detail: "Seu dia está livre ou tudo de hoje já foi concluído.",
+          },
+          upcoming: {
+            title: "Nenhuma tarefa próxima",
+            detail: "Não há tarefas agendadas para os próximos dias.",
+          },
+          unscheduled: {
+            title: "Nenhuma tarefa sem data",
+            detail: "Todas as suas tarefas já têm prazo definido.",
+          },
+          done: {
+            title: "Nenhuma tarefa concluída",
+            detail:
+              "As tarefas que você marcar como concluídas aparecerão aqui.",
+          },
+        };
+        const copy = bucketCopy[filter];
+        listSlot.append(
+          emptyState(copy.title, copy.detail, [
+            button(
+              "Ver todas as tarefas",
+              () => {
+                filter = "all";
+                renderFilters();
+                renderList();
+              },
+              "primary",
+              true,
+            ),
+            button(
+              "Nova tarefa",
+              () => {
+                captureInput.focus?.();
+              },
+              "",
+              true,
+            ),
+          ]),
+        );
+      } else {
+        listSlot.append(
+          emptyState(
+            "Nenhuma tarefa por aqui ainda",
+            "Digite acima ou pressione Ctrl+Alt+K para capturar uma tarefa rapidamente.",
+            [
+              button(
+                "Criar primeira tarefa",
+                () => {
+                  captureInput.focus?.();
+                },
+                "primary",
+                true,
+              ),
+            ],
+          ),
+        );
+      }
       return;
     }
 
