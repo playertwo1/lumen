@@ -3,6 +3,7 @@
 // Ctrl+P fixa, Delete apaga, Espaço abre prévia completa, Esc limpa/fecha) e limpeza que preserva fixados.
 // Textos só em português (o Lumen é pt-BR).
 
+import { wireListbox, wireToolbar } from "./a11y";
 import { h, svg, clear, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge, onEvent } from "../core/bridge";
@@ -132,8 +133,71 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
 
   const list = h("div", {
     class: "picker-list cb-list",
+    id: "cb-list",
     role: "listbox",
     "aria-label": "Itens da área de transferência",
+  });
+  const listbox = wireListbox({
+    input: searchInput,
+    listbox: list,
+    id: "cb-list",
+    label: "Itens da área de transferência",
+    autocomplete: "list",
+    expanded: false,
+    optionIdPrefix: "cb-opt",
+  });
+
+  const statusRegion = h("div", { class: "cb-status-region" });
+  statusRegion.hidden = true;
+  statusRegion.style.display = "none";
+
+  const activePinBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "cb-icon",
+      title: "Fixar (Ctrl+P)",
+      "aria-label": "Fixar",
+      "aria-pressed": "false",
+    },
+    svg(ICONS.pin, 13),
+  ) as HTMLButtonElement;
+  const activePreviewBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "cb-icon",
+      title: "Prévia completa (Espaço)",
+      "aria-label": "Prévia completa",
+      "aria-pressed": "false",
+    },
+    svg(ICONS.eye, 13, { stroke: 1.7 }),
+  ) as HTMLButtonElement;
+  const activeDeleteBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "cb-icon cb-icon-del",
+      title: "Remover (Delete)",
+      "aria-label": "Remover",
+    },
+    svg(ICONS.trash, 13, { stroke: 1.7 }),
+  ) as HTMLButtonElement;
+
+  const activeActions = h(
+    "div",
+    { class: "cb-active-actions" },
+    activePinBtn,
+    activePreviewBtn,
+    activeDeleteBtn,
+  );
+  activeActions.hidden = true;
+  activeActions.style.display = "none";
+  const activeActionsToolbar = wireToolbar({
+    toolbar: activeActions,
+    label: "Ações do item selecionado",
+    orientation: "horizontal",
+    items: [activePinBtn, activePreviewBtn, activeDeleteBtn],
   });
 
   const previewTitle = h("span", {
@@ -182,7 +246,9 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     { class: "cb-wrap" },
     head,
     toolbar,
+    statusRegion,
     list,
+    activeActions,
     previewPanel,
     footer,
   );
@@ -241,16 +307,47 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     return data.items[0] ?? null;
   }
 
+  function syncActiveActions() {
+    const item = loadError ? null : selectedItem();
+    const visible = item !== null;
+    activeActions.hidden = !visible;
+    activeActions.style.display = visible ? "" : "none";
+    activePinBtn.disabled = !visible;
+    activePreviewBtn.disabled = !visible;
+    activeDeleteBtn.disabled = !visible;
+    if (!item) return;
+
+    activePinBtn.classList.toggle("on", item.pinned);
+    activePinBtn.title = item.pinned ? "Desafixar (Ctrl+P)" : "Fixar (Ctrl+P)";
+    activePinBtn.setAttribute(
+      "aria-label",
+      item.pinned ? "Desafixar" : "Fixar",
+    );
+    activePinBtn.setAttribute("aria-pressed", item.pinned ? "true" : "false");
+
+    activePreviewBtn.classList.toggle("on", previewOpen);
+    activePreviewBtn.setAttribute(
+      "aria-pressed",
+      previewOpen ? "true" : "false",
+    );
+    activeActionsToolbar.sync("horizontal");
+  }
+
   function selectItem(id: number | null, scroll = false) {
     selectedId = id;
+    let activeRow: HTMLElement | null = null;
     for (const [rowId, rowEl] of rowEls) {
       const on = rowId === selectedId;
       rowEl.classList.toggle("selected", on);
-      rowEl.setAttribute("aria-selected", on ? "true" : "false");
-      if (on && scroll) {
-        rowEl.scrollIntoView?.({ block: "nearest" });
+      if (on) {
+        activeRow = rowEl;
+        if (scroll) {
+          rowEl.scrollIntoView?.({ block: "nearest" });
+        }
       }
     }
+    listbox.setActiveOption(activeRow);
+    syncActiveActions();
     if (previewOpen) {
       void loadPreviewForSelection();
     }
@@ -451,11 +548,9 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
         : umaLinha(item.snippet || item.preview) || "(só espaços)";
 
     const main = h(
-      "button",
+      "div",
       {
-        type: "button",
         class: "cb-main",
-        title: "Colar (Enter) · Shift+Enter só copia",
       },
       lead,
       h(
@@ -465,7 +560,19 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
         h("span", { class: "cb-meta", text: detalhe(item) }),
       ),
     );
-    main.addEventListener("click", (e) => {
+
+    const rowEl = h(
+      "div",
+      {
+        id: `cb-opt-${item.id}`,
+        class: `cb-row${item.pinned ? " pinned" : ""}${isSelected ? " selected" : ""}`,
+        role: "option",
+        "aria-selected": isSelected ? "true" : "false",
+        title: "Colar (Enter) · Shift+Enter só copia",
+      },
+      main,
+    );
+    rowEl.addEventListener("click", (e) => {
       selectItem(item.id);
       if ((e as MouseEvent).shiftKey) {
         void copyItem(item);
@@ -473,68 +580,13 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
         void pasteItem(item);
       }
     });
-
-    const pin = h(
-      "button",
-      {
-        type: "button",
-        class: item.pinned ? "cb-icon on" : "cb-icon",
-        title: item.pinned ? "Desafixar (Ctrl+P)" : "Fixar (Ctrl+P)",
-        "aria-label": item.pinned ? "Desafixar" : "Fixar",
-      },
-      svg(ICONS.pin, 13),
-    );
-    pin.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void togglePin(item);
-    });
-
-    const previewBtn = h(
-      "button",
-      {
-        type: "button",
-        class: previewOpen && isSelected ? "cb-icon on" : "cb-icon",
-        title: "Prévia completa (Espaço)",
-        "aria-label": "Prévia completa",
-      },
-      svg(ICONS.eye, 13, { stroke: 1.7 }),
-    );
-    previewBtn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      togglePreview(item.id);
-    });
-
-    const del = h(
-      "button",
-      {
-        type: "button",
-        class: "cb-icon cb-icon-del",
-        title: "Remover (Delete)",
-        "aria-label": "Remover",
-      },
-      svg(ICONS.trash, 13, { stroke: 1.7 }),
-    );
-    del.addEventListener("click", (e) => {
-      e.stopPropagation();
-      void removeItem(item);
-    });
-
-    const rowEl = h(
-      "div",
-      {
-        class: `cb-row${item.pinned ? " pinned" : ""}${isSelected ? " selected" : ""}`,
-        role: "option",
-        "aria-selected": isSelected ? "true" : "false",
-      },
-      main,
-      h("div", { class: "cb-row-actions" }, pin, previewBtn, del),
-    );
     rowEls.set(item.id, rowEl);
     return rowEl;
   }
 
   function draw() {
     clear(list);
+    clear(statusRegion);
     rowEls.clear();
 
     if (loadError) {
@@ -547,7 +599,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
         text: "Tentar novamente",
       }) as HTMLButtonElement;
       retry.addEventListener("click", () => void refresh(true));
-      list.append(
+      statusRegion.append(
         h(
           "div",
           { class: "cb-error", role: "alert" },
@@ -558,10 +610,26 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
           retry,
         ),
       );
+      statusRegion.hidden = false;
+      statusRegion.style.display = "";
+      list.hidden = true;
+      list.style.display = "none";
+      listbox.setExpanded(false);
+      listbox.setActiveOption(null);
+      syncActiveActions();
       return;
     }
 
-    if (!data) return;
+    if (!data) {
+      statusRegion.hidden = true;
+      statusRegion.style.display = "none";
+      list.hidden = true;
+      list.style.display = "none";
+      listbox.setExpanded(false);
+      listbox.setActiveOption(null);
+      syncActiveActions();
+      return;
+    }
 
     toggle.textContent = data.enabled ? "Pausar histórico" : "Ligar histórico";
     toggle.title = data.enabled
@@ -591,18 +659,20 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       confirmClear && data.pinnedCount > 0 && hasUnpinned ? "" : "none";
 
     if (!data.enabled) {
-      list.append(
+      statusRegion.append(
         h("div", {
           class: "cb-empty",
+          role: "status",
           text: "O histórico está desligado: nada do que você copia é guardado. Use o botão acima para ligar.",
         }),
       );
     }
 
     if (data.items.length === 0 && data.enabled) {
-      list.append(
+      statusRegion.append(
         h("div", {
           class: "cb-empty",
+          role: "status",
           text: filtered
             ? "Nenhum item encontrado para essa busca."
             : "Nada por aqui ainda. O que você copiar aparece nesta lista, e senhas de gerenciadores de senha ficam de fora.",
@@ -610,7 +680,25 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       );
     }
 
-    for (const item of data.items) list.append(row(item));
+    const hasStatus = statusRegion.children.length > 0;
+    statusRegion.hidden = !hasStatus;
+    statusRegion.style.display = hasStatus ? "" : "none";
+
+    if (data.items.length === 0) {
+      list.hidden = true;
+      list.style.display = "none";
+      listbox.setExpanded(false);
+      listbox.setActiveOption(null);
+    } else {
+      list.hidden = false;
+      list.style.display = "";
+      for (const item of data.items) list.append(row(item));
+      listbox.setExpanded(true);
+      listbox.setActiveOption(
+        selectedId != null ? (rowEls.get(selectedId) ?? null) : null,
+      );
+    }
+    syncActiveActions();
     if (!previewOpen) previewPanel.style.display = "none";
   }
 
@@ -621,6 +709,21 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       () => void refresh(true),
       SEARCH_DEBOUNCE_MS,
     );
+  });
+
+  activePinBtn.addEventListener("click", () => {
+    const item = selectedItem();
+    if (item) void togglePin(item);
+  });
+
+  activePreviewBtn.addEventListener("click", () => {
+    const item = selectedItem();
+    if (item) togglePreview(item.id);
+  });
+
+  activeDeleteBtn.addEventListener("click", () => {
+    const item = selectedItem();
+    if (item) void removeItem(item);
   });
 
   previewClose.addEventListener("click", () => {
@@ -676,8 +779,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     const cmd = clipboardKeyCommand(e, {
       inSearch,
       searchHasText: (searchInput.value?.length ?? 0) > 0,
-      isNonRowButton:
-        target?.tagName === "BUTTON" && !target.classList.contains("cb-main"),
+      isNonRowButton: target?.tagName === "BUTTON",
     });
     if (!cmd) return;
 

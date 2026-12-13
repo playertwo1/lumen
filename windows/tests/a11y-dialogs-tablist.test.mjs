@@ -40,9 +40,8 @@ window.removeEventListener = (type, fn) => {
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { h } = await import("../src/views/dom.ts");
-const { getFocusable, trapFocus, wireTablist, wireToolbar } = await import(
-  "../src/views/a11y.ts"
-);
+const { getFocusable, trapFocus, wireListbox, wireTablist, wireToolbar } =
+  await import("../src/views/a11y.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildWhatsNew } = await import("../src/views/whatsnew.ts");
@@ -232,6 +231,69 @@ test("wireTablist: manages ARIA attributes, roving tabindex, and ArrowLeft/Arrow
   tabC.fire("keydown", { key: "Home" });
   assert.equal(active, "a");
   assert.equal(document.activeElement, tabA);
+});
+
+test("wireListbox: combobox mode wires ARIA attributes, aria-activedescendant, and aria-selected without roving tabindex on options", () => {
+  const host = root();
+  const input = h("input", { type: "text" });
+  const opt1 = h("div", { id: "cbx-1", text: "Alpha" });
+  const opt2 = h("div", { id: "cbx-2", text: "Beta" });
+  const group = h(
+    "div",
+    { role: "group", "aria-labelledby": "cbx-grp" },
+    h("div", { id: "cbx-grp", text: "Group" }),
+    opt1,
+    opt2,
+  );
+  const listbox = h("div", {}, group);
+  host.append(input, listbox);
+
+  const handle = wireListbox({
+    input,
+    listbox,
+    id: "cbx-list",
+    label: "Demo results",
+    autocomplete: "list",
+    expanded: true,
+  });
+
+  assert.equal(input.getAttribute("role"), "combobox");
+  assert.equal(input.getAttribute("aria-controls"), "cbx-list");
+  assert.equal(input.getAttribute("aria-expanded"), "true");
+  assert.equal(input.getAttribute("aria-autocomplete"), "list");
+  assert.equal(listbox.id, "cbx-list");
+  assert.equal(listbox.getAttribute("role"), "listbox");
+  assert.equal(listbox.getAttribute("aria-label"), "Demo results");
+
+  // Options need role="option" to be collected by defaultPopupItems
+  opt1.setAttribute("role", "option");
+  opt2.setAttribute("role", "option");
+  const synced = handle.syncOptions(0);
+  assert.equal(synced.length, 2);
+  assert.equal(opt1.getAttribute("aria-selected"), "true");
+  assert.equal(opt2.getAttribute("aria-selected"), "false");
+  assert.equal(input.getAttribute("aria-activedescendant"), "cbx-1");
+  assert.equal(
+    opt1.getAttribute("tabindex"),
+    null,
+    "combobox options stay out of Tab order",
+  );
+
+  handle.setActiveOption(opt2);
+  assert.equal(opt1.getAttribute("aria-selected"), "false");
+  assert.equal(opt2.getAttribute("aria-selected"), "true");
+  assert.equal(input.getAttribute("aria-activedescendant"), "cbx-2");
+
+  handle.setActiveOption(null);
+  assert.equal(opt2.getAttribute("aria-selected"), "false");
+  assert.equal(input.getAttribute("aria-activedescendant"), null);
+
+  handle.setExpanded(false);
+  assert.equal(input.getAttribute("aria-expanded"), "false");
+
+  handle.setActiveOption(opt1);
+  handle.destroy();
+  assert.equal(input.getAttribute("aria-activedescendant"), null);
 });
 
 test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives draw(), and setShown() manages focus", async (t) => {

@@ -7231,10 +7231,13 @@ button.hub-icon.tasks-cal-close {
   outline-offset: 2px;
 }
 
+.hub-palette-panel {
+  border-top: 1px solid var(--hub-line);
+}
+
 .hub-palette-results {
   max-height: 400px;
   overflow-y: auto;
-  border-top: 1px solid var(--hub-line);
   padding: 10px;
   display: flex;
   flex-direction: column;

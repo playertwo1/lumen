@@ -7,7 +7,13 @@ import { TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
 import { announce } from "../core/live-region";
 import { t } from "../i18n/i18n";
-import { trapFocus } from "../views/a11y";
+import {
+  trapFocus,
+  wireListbox,
+  wireTablist,
+  type ListboxHandle,
+  type TablistHandle,
+} from "../views/a11y";
 import { clear, h } from "../views/dom";
 import {
   parsePaletteQuery,
@@ -60,6 +66,9 @@ export function createCommandPalette(
   let inputEl: HTMLInputElement | null = null;
   let clearBtnEl: HTMLButtonElement | null = null;
   let resultsEl: HTMLElement | null = null;
+  let emptyEl: HTMLElement | null = null;
+  let listboxHandle: ListboxHandle | null = null;
+  let tablistHandle: TablistHandle<PaletteScope> | null = null;
   let tabButtons = new Map<PaletteScope, HTMLButtonElement>();
   let announceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -90,9 +99,9 @@ export function createCommandPalette(
   }
 
   function updateTabStates(effectiveScope: PaletteScope) {
+    tablistHandle?.sync(effectiveScope);
     for (const [scopeId, btn] of tabButtons) {
       const selected = scopeId === effectiveScope;
-      btn.setAttribute("aria-selected", String(selected));
       btn.classList.toggle("active", selected);
     }
   }
@@ -101,19 +110,12 @@ export function createCommandPalette(
     for (let i = 0; i < renderedRows.length; i++) {
       const isSelected = i === selectedIndex;
       const row = renderedRows[i].el;
-      row.setAttribute("aria-selected", String(isSelected));
       row.classList.toggle("active", isSelected);
       const kbd = row.querySelector(".hub-palette-enter") as HTMLElement | null;
       if (kbd) kbd.style.display = isSelected ? "" : "none";
     }
-    if (inputEl) {
-      const activeRow = renderedRows[selectedIndex]?.el;
-      if (activeRow?.id) {
-        inputEl.setAttribute("aria-activedescendant", activeRow.id);
-      } else {
-        inputEl.removeAttribute("aria-activedescendant");
-      }
-    }
+    const activeRow = renderedRows[selectedIndex]?.el ?? null;
+    listboxHandle?.setActiveOption(activeRow);
   }
 
   function moveSelection(nextIndex: number) {
@@ -241,23 +243,40 @@ export function createCommandPalette(
 
     if (groups.length === 0) {
       selectedIndex = -1;
-      resultsEl.append(
-        h("div", {
-          class: "hub-palette-empty",
-          role: "status",
-          text: t("No results found"),
-        }),
-      );
-      inputEl.removeAttribute("aria-activedescendant");
+      resultsEl.hidden = true;
+      resultsEl.style.display = "none";
+      if (emptyEl) {
+        emptyEl.textContent = t("No results found");
+        emptyEl.hidden = false;
+        emptyEl.style.display = "";
+      }
+      listboxHandle?.setExpanded(false);
+      listboxHandle?.setActiveOption(null);
       if (announceCount) scheduleResultAnnouncement(0);
       return;
     }
 
-    for (const group of groups) {
+    resultsEl.hidden = false;
+    resultsEl.style.display = "";
+    if (emptyEl) {
+      emptyEl.hidden = true;
+      emptyEl.style.display = "none";
+    }
+
+    groups.forEach((group, groupIndex) => {
+      const groupTitleId = `hub-palette-group-${groupIndex}`;
       const groupEl = h(
         "div",
-        { class: "hub-palette-group" },
-        h("div", { class: "hub-palette-group-title", text: group.title }),
+        {
+          class: "hub-palette-group",
+          role: "group",
+          "aria-labelledby": groupTitleId,
+        },
+        h("div", {
+          class: "hub-palette-group-title",
+          id: groupTitleId,
+          text: group.title,
+        }),
       );
 
       for (const item of group.items) {
@@ -316,9 +335,10 @@ export function createCommandPalette(
         renderedRows.push({ item, el: rowEl });
         groupEl.append(rowEl);
       }
-      resultsEl.append(groupEl);
-    }
+      resultsEl?.append(groupEl);
+    });
 
+    listboxHandle?.setExpanded(true);
     selectedIndex = 0;
     updateSelection();
     if (announceCount) scheduleResultAnnouncement(renderedRows.length);
@@ -336,10 +356,6 @@ export function createCommandPalette(
     const input = h("input", {
       type: "text",
       class: "hub-palette-input",
-      role: "combobox",
-      "aria-expanded": "true",
-      "aria-controls": "hub-palette-results",
-      "aria-autocomplete": "list",
       "aria-label": t("Search commands, tasks, notes and snippets"),
       placeholder: t("Search commands, tasks, notes and snippets"),
       spellcheck: "false",
@@ -377,34 +393,41 @@ export function createCommandPalette(
       escKbd,
     );
 
+    const selectScope = (scope: PaletteScope, focusInput: boolean) => {
+      activeScope = scope;
+      // Strip leading scope prefix if user switches tab explicitly.
+      const parsed = parsePaletteQuery(input.value ?? "", activeScope);
+      if (parsed.prefix !== null) {
+        input.value = parsed.term;
+      }
+      renderResults(true);
+      if (focusInput) {
+        input.focus();
+      }
+    };
+
     const tabsEl = h("div", {
       class: "hub-palette-tabs",
-      role: "tablist",
-      "aria-label": t("Filter results by category"),
     });
     tabButtons = new Map();
-    for (const tabDef of SCOPE_TABS) {
+    const tabItems = SCOPE_TABS.map((tabDef) => {
       const btn = h("button", {
         type: "button",
-        role: "tab",
         class:
           tabDef.id === "all" ? "hub-palette-tab active" : "hub-palette-tab",
-        "aria-selected": String(tabDef.id === "all"),
         text: tabDef.label(),
       }) as HTMLButtonElement;
       btn.addEventListener("click", () => {
-        activeScope = tabDef.id;
-        // Strip leading scope prefix if user clicks a different tab explicitly.
-        const parsed = parsePaletteQuery(input.value ?? "", activeScope);
-        if (parsed.prefix !== null) {
-          input.value = parsed.term;
-        }
-        renderResults(true);
-        input.focus();
+        selectScope(tabDef.id, true);
       });
       tabButtons.set(tabDef.id, btn);
       tabsEl.append(btn);
-    }
+      return {
+        key: tabDef.id,
+        tab: btn,
+        id: `hub-palette-tab-${tabDef.id}`,
+      };
+    });
 
     const headerEl = h(
       "div",
@@ -416,10 +439,49 @@ export function createCommandPalette(
     const results = h("div", {
       class: "hub-palette-results",
       id: "hub-palette-results",
-      role: "listbox",
-      "aria-label": t("Search results"),
     });
     resultsEl = results;
+
+    const emptyNotice = h("div", {
+      class: "hub-palette-empty",
+      role: "status",
+      text: t("No results found"),
+    });
+    emptyNotice.hidden = true;
+    emptyNotice.style.display = "none";
+    emptyEl = emptyNotice;
+
+    const panelEl = h(
+      "div",
+      {
+        class: "hub-palette-panel",
+        id: "hub-palette-panel",
+      },
+      results,
+      emptyNotice,
+    );
+
+    listboxHandle = wireListbox({
+      input,
+      listbox: results,
+      id: "hub-palette-results",
+      label: t("Search results"),
+      autocomplete: "list",
+      expanded: true,
+      optionIdPrefix: "hub-palette-opt",
+    });
+
+    tablistHandle = wireTablist({
+      tablist: tabsEl,
+      panel: panelEl,
+      panelId: "hub-palette-panel",
+      label: t("Filter results by category"),
+      tabs: tabItems,
+      active: activeScope,
+      onSelect: (scope) => {
+        selectScope(scope, false);
+      },
+    });
 
     const footerEl = h(
       "footer",
@@ -452,7 +514,7 @@ export function createCommandPalette(
       "div",
       { class: "hub-palette-modal" },
       headerEl,
-      results,
+      panelEl,
       footerEl,
     );
 
@@ -485,12 +547,6 @@ export function createCommandPalette(
       } else if (e.key === "ArrowUp") {
         e.preventDefault();
         moveSelection(selectedIndex - 1);
-      } else if (e.key === "Home") {
-        e.preventDefault();
-        moveSelection(0);
-      } else if (e.key === "End") {
-        e.preventDefault();
-        moveSelection(renderedRows.length - 1);
       } else if (e.key === "Enter") {
         const active = renderedRows[selectedIndex];
         if (active) {
@@ -530,11 +586,15 @@ export function createCommandPalette(
     clearAnnounceTimer();
     untrap?.();
     untrap = null;
+    listboxHandle?.destroy();
+    listboxHandle = null;
+    tablistHandle = null;
     scrimEl?.remove();
     scrimEl = null;
     inputEl = null;
     clearBtnEl = null;
     resultsEl = null;
+    emptyEl = null;
     renderedRows = [];
     tabButtons.clear();
 

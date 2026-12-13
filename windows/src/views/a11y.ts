@@ -716,6 +716,14 @@ export function wirePopupMenu(opts: WirePopupMenuOptions): PopupMenuHandle {
 
 export interface WireListboxOptions {
   listbox: HTMLElement;
+  /** Optional combobox input element wired via `aria-activedescendant`. */
+  input?: HTMLElement;
+  /** Value for `aria-autocomplete` when `input` is provided (default: `"list"`). */
+  autocomplete?: "list" | "both" | "inline" | "none";
+  /** Initial `aria-expanded` state when `input` is provided (default: `true`). */
+  expanded?: boolean;
+  /** Optional ID prefix for options missing an `id` in combobox mode. */
+  optionIdPrefix?: string;
   /** Single trigger or multiple triggers that control the same popup listbox. */
   trigger?: HTMLElement;
   triggers?: HTMLElement[];
@@ -742,19 +750,21 @@ export interface ListboxHandle {
   close(restoreFocus?: boolean): void;
   isOpen(): boolean;
   setLabel(label: string): void;
+  setExpanded(expanded: boolean): void;
+  setActiveOption(option: HTMLElement | null): void;
   syncOptions(activeIndex?: number): HTMLElement[];
   destroy(): void;
 }
 
 /**
- * Wires a popup `role="listbox"` and one or more trigger buttons with
- * `aria-haspopup="listbox"`, `aria-expanded`, `aria-controls`, `aria-label`,
- * `role="option"`, `aria-selected`, roving tabindex, initial focus on the
- * selected or first option, ArrowDown/ArrowUp/Home/End navigation,
- * Escape focus restoration, and Tab dismissal (WCAG 2.2 SC 2.1.1, SC 4.1.2).
+ * Wires a `role="listbox"` either with a combobox `input` (`role="combobox"`,
+ * `aria-controls`, `aria-expanded`, `aria-autocomplete`, `aria-activedescendant`)
+ * or with one or more popup trigger buttons (`aria-haspopup="listbox"`,
+ * `aria-expanded`, `aria-controls`, roving tabindex, Arrow/Home/End/Escape/Tab)
+ * per WCAG 2.2 SC 2.1.1 and SC 4.1.2 (Techniques G108 & G135).
  */
 export function wireListbox(opts: WireListboxOptions): ListboxHandle {
-  const { listbox } = opts;
+  const { listbox, input } = opts;
   const triggers: HTMLElement[] = [];
   if (opts.trigger) triggers.push(opts.trigger);
   if (opts.triggers) {
@@ -764,8 +774,17 @@ export function wireListbox(opts: WireListboxOptions): ListboxHandle {
   }
 
   const listboxId = ensureId(listbox, "a11y-listbox", opts.id);
+  const optionIdPrefix = opts.optionIdPrefix ?? `${listboxId}-opt`;
   listbox.setAttribute("role", "listbox");
   if (opts.label) listbox.setAttribute("aria-label", opts.label);
+
+  let opened = input ? opts.expanded !== false : false;
+  if (input) {
+    input.setAttribute("role", "combobox");
+    input.setAttribute("aria-controls", listboxId);
+    input.setAttribute("aria-expanded", opened ? "true" : "false");
+    input.setAttribute("aria-autocomplete", opts.autocomplete ?? "list");
+  }
 
   for (const tr of triggers) {
     tr.setAttribute("aria-haspopup", "listbox");
@@ -773,12 +792,37 @@ export function wireListbox(opts: WireListboxOptions): ListboxHandle {
     tr.setAttribute("aria-controls", listboxId);
   }
 
-  let opened = false;
   let activeTrigger: HTMLElement | null = triggers[0] ?? null;
   let docListenersAttached = false;
 
   const collectOptions = (): HTMLElement[] =>
     opts.getOptions ? opts.getOptions() : defaultPopupItems(listbox, "option");
+
+  function setExpanded(expanded: boolean) {
+    opened = expanded;
+    if (input) {
+      input.setAttribute("aria-expanded", expanded ? "true" : "false");
+    }
+    syncExpanded();
+  }
+
+  function setActiveOption(option: HTMLElement | null) {
+    const all = collectOptions();
+    for (const el of all) {
+      el.setAttribute("role", "option");
+      el.setAttribute("aria-selected", el === option ? "true" : "false");
+    }
+    if (option) {
+      option.setAttribute("role", "option");
+      option.setAttribute("aria-selected", "true");
+      if (input) {
+        const optId = ensureId(option, optionIdPrefix);
+        input.setAttribute("aria-activedescendant", optId);
+      }
+    } else if (input) {
+      input.removeAttribute("aria-activedescendant");
+    }
+  }
 
   function syncOptions(activeIndex?: number): HTMLElement[] {
     const all = collectOptions();
@@ -788,13 +832,42 @@ export function wireListbox(opts: WireListboxOptions): ListboxHandle {
       if (option.getAttribute("aria-selected") === null) {
         option.setAttribute("aria-selected", "false");
       }
-      if (isEnabledPopupItem(option)) {
+      if (input) {
+        ensureId(option, optionIdPrefix);
+        if (isEnabledPopupItem(option)) {
+          enabled.push(option);
+        }
+      } else if (isEnabledPopupItem(option)) {
         enabled.push(option);
       } else {
         option.setAttribute("tabindex", "-1");
         option.tabIndex = -1;
       }
     }
+
+    if (input) {
+      if (activeIndex !== undefined) {
+        const target =
+          activeIndex >= 0 && activeIndex < enabled.length
+            ? enabled[activeIndex]
+            : null;
+        setActiveOption(target);
+      } else {
+        const selected =
+          enabled.find((el) => el.getAttribute("aria-selected") === "true") ??
+          null;
+        if (selected) {
+          input.setAttribute(
+            "aria-activedescendant",
+            ensureId(selected, optionIdPrefix),
+          );
+        } else {
+          input.removeAttribute("aria-activedescendant");
+        }
+      }
+      return enabled;
+    }
+
     if (enabled.length > 0) {
       const selectedIdx = enabled.findIndex(
         (el) => el.getAttribute("aria-selected") === "true",
@@ -948,17 +1021,25 @@ export function wireListbox(opts: WireListboxOptions): ListboxHandle {
     triggerToFocus?.focus();
   }
 
-  listbox.addEventListener("keydown", onListboxKeyDown);
+  if (!input) {
+    listbox.addEventListener("keydown", onListboxKeyDown);
+  }
 
   return {
     open,
     close,
     isOpen: () => opened,
     setLabel,
+    setExpanded,
+    setActiveOption,
     syncOptions,
     destroy() {
       close(false);
-      listbox.removeEventListener?.("keydown", onListboxKeyDown);
+      if (input) {
+        input.removeAttribute("aria-activedescendant");
+      } else {
+        listbox.removeEventListener?.("keydown", onListboxKeyDown);
+      }
     },
   };
 }
