@@ -31,7 +31,7 @@ use self::modelo::{Entrada, Horario, Loja, Passo, UltimaExecucao};
 use crate::mochi::approval_bridge::TauriApprovalRequester;
 use crate::mochi::chat_bridge::ASK_CAPABILITY;
 use crate::mochi::guardas::PRAZO_TURNO;
-use crate::mochi::registry::{Availability, RiskLevel, ToolDefinition, ToolError, ToolRegistry};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError, ToolRegistry};
 use crate::mochi::MochiRuntime;
 use crate::whatsapp::gateway::now_ms;
 
@@ -126,13 +126,7 @@ pub fn propor_tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: std::time::Duration::from_secs(5),
-        check_availability: |ctx| {
-            if ctx.has_capability(ASK_CAPABILITY) {
-                Availability::Available
-            } else {
-                Availability::Unavailable { reason: "só no chat do Lumen".into() }
-            }
-        },
+        check_availability: |ctx| ctx.require_lumen_chat_capability(ASK_CAPABILITY),
         dry_run: |_| Ok("Propor uma rotina ao dono (nada é salvo sem a aprovação dele).".to_string()),
         execute: exec,
         verify: |_, out| {
@@ -325,20 +319,12 @@ async fn montar_view(runtime: &MochiRuntime) -> View {
     }
 }
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 #[tauri::command]
 pub async fn rotinas_view(
     window: WebviewWindow,
     runtime: tauri::State<'_, MochiRuntime>,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(montar_view(&runtime).await)
 }
 
@@ -350,7 +336,7 @@ pub async fn rotinas_salvar(
     runtime: tauri::State<'_, MochiRuntime>,
     entrada: Entrada,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     {
         let mut l = loja();
         l.salvar(entrada, &runtime.registry, now_ms())?;
@@ -369,7 +355,7 @@ pub async fn rotinas_aprovar(
     id: String,
     impressao: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     {
         let mut l = loja();
         l.aprovar(&id, &impressao, &runtime.registry, now_ms())?;
@@ -386,7 +372,7 @@ pub async fn rotinas_apagar(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     {
         let mut l = loja();
         l.apagar(&id);
@@ -404,7 +390,7 @@ pub async fn rotinas_proposta_aprovar(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let proposta = propostas()
         .iter()
         .find(|p| p.id == id)
@@ -432,7 +418,7 @@ pub async fn rotinas_proposta_descartar(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     propostas().retain(|p| p.id != id);
     Ok(montar_view(&runtime).await)
 }
@@ -445,7 +431,7 @@ pub async fn rotinas_rodar(
     runtime: tauri::State<'_, MochiRuntime>,
     id: String,
 ) -> Result<String, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let (nome, relato) = rodar_rotina(&app, &runtime, &id).await;
     Ok(relato.texto(&nome))
 }
@@ -629,6 +615,7 @@ async fn rodar_agendada(app: &AppHandle, id: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mochi::registry::Availability;
 
     #[test]
     fn the_proposal_tool_is_hidden_outside_the_lumen_chat_and_never_saves() {

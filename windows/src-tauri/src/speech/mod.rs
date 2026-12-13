@@ -322,6 +322,8 @@ pub fn download(app: AppHandle, which: &str) {
     {
         let mut d = downloads().lock().unwrap();
         if d.running.is_some() {
+            drop(d);
+            emit_status(&app);
             return;
         }
         d.running = Some(which);
