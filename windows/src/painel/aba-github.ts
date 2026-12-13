@@ -44,6 +44,7 @@ import {
   type GhSection,
 } from "../core/aba-github";
 import { t } from "../i18n/i18n";
+import { paneErrorView } from "./pane-error";
 
 const SEARCH_PATH =
   "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20";
@@ -61,6 +62,8 @@ export interface GitHubTabOptions {
   onQuery?(query: string): void;
   /** Abre a página do GitHub em Configurações (o token fica lá, nunca na tela). */
   connect(): void;
+  /** Tenta atualizar o pulso do GitHub novamente quando a leitura falhou. */
+  retry(): void;
   /** O cartão de uma proposta, o mesmo de antes (texto, Publicar, Abrir PR em rascunho, Descartar). */
   proposalDetail(p: Proposta): HTMLElement[];
   /** "Copiar link" de um PR: o link vai para a área de transferência e avisa. */
@@ -124,7 +127,16 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
       ),
     );
   } else if (conn.kind === "error") {
-    out.append(h("div", { class: "pn-error", role: "alert", text: conn.text }));
+    out.append(
+      paneErrorView({
+        message: conn.text,
+        onRetry: o.retry,
+        secondary: {
+          label: t("Settings"),
+          onClick: o.connect,
+        },
+      }),
+    );
   } else if (conn.kind === "loading") {
     out.append(empty(GH_STRINGS.loading));
   }

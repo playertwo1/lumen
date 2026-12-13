@@ -33,6 +33,7 @@ const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
+const { paneReady } = await import("../src/core/async-pane.ts");
 const { emptyState, glowCard, hero } = await import("../src/hub/hero.ts");
 const { buildWardrobe } = await import("../src/views/wardrobe.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
@@ -458,10 +459,10 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
       },
     ],
     agentes: [],
-    tarefas: {
+    tarefas: paneReady({
       atrasadas: [makeTask("t1", "Pagar o boleto", "2026-12-11")],
       hoje: [makeTask("t2", "   ", "2026-12-12")],
-    },
+    }),
     texto: "",
     pensando: false,
     proposta: null,

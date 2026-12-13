@@ -22,7 +22,15 @@ import { buildPill } from "../views/pills";
 import { pruneMiniBots } from "../mochi/minibots";
 import { renderMarkdown } from "../views/markdown";
 import { ICONS } from "../views/icons";
-import { Bridge, TasksBridge } from "../core/bridge";
+import { Bridge, IS_TAURI, TasksBridge } from "../core/bridge";
+import {
+  mapPaneState,
+  paneData,
+  paneError,
+  paneLoading,
+  paneReady,
+  type AsyncPaneState,
+} from "../core/async-pane";
 import { MOOD_LABEL } from "../core/session-mood";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import {
@@ -190,6 +198,7 @@ import { ageLabel } from "../core/plan";
 import { githubTab } from "./aba-github";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { abaQuadro } from "./aba-quadro";
+import { paneErrorView } from "./pane-error";
 import { buildPrompt } from "../views/chat";
 import { cotasPane, isCodexAgent, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
@@ -275,7 +284,7 @@ interface PainelState {
   quadroDone: boolean;
   quadroHighlight: string | null;
   quadroError: string;
-  waMessages: PanelMessages | null;
+  waMessages: AsyncPaneState<PanelMessages>;
   waDraft: string;
   /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
   waReply: string;
@@ -294,8 +303,7 @@ interface PainelState {
   mailQuery: string;
   /** O que o dono digitou na busca da aba GitHub. */
   githubQuery: string;
-  mailBody: MailBody | null;
-  mailError: string | null;
+  mailBody: AsyncPaneState<MailBody>;
   /** O e-mail cujo corpo falhou ao carregar: não se tenta de novo a cada leitura de fundo. */
   mailFailed: string | null;
   /** Os e-mails da caixa que o dono excluiu daqui: saem da lista até a próxima leitura da ilha. */
@@ -328,8 +336,8 @@ interface PainelState {
   flashUndo: (() => void) | null;
   /** O rótulo do botão de desfazer do aviso ("Restaurar" nos e-mails, "Desfazer" nas tarefas). */
   flashUndoLabel: string;
-  /** As tarefas do Lumen (lidas ao abrir o painel e depois de cada comando; `null` sem leitura) e o padrão de aviso. */
-  tasks: TodoItem[] | null;
+  /** As tarefas do Lumen (lidas ao abrir o painel e depois de cada comando) e o padrão de aviso. */
+  tasks: AsyncPaneState<TodoItem[]>;
   tasksShortcuts: TodoShortcutSettings | null;
   /** Meu dia: o texto do campo "Nova tarefa", se o modelo ainda pensa, a proposta na tela e o motivo de uma que falhou. */
   diaText: string;
@@ -389,7 +397,7 @@ function initialState(): PainelState {
     quadroDone: false,
     quadroHighlight: null,
     quadroError: "",
-    waMessages: null,
+    waMessages: paneLoading(),
     waDraft: "",
     waReply: "",
     waIgnoreArmed: false,
@@ -401,8 +409,7 @@ function initialState(): PainelState {
     mailFilter: "todas",
     mailQuery: "",
     githubQuery: "",
-    mailBody: null,
-    mailError: null,
+    mailBody: paneLoading(),
     mailFailed: null,
     deletedLive: new Set<string>(),
     mailMode: "message",
@@ -424,7 +431,7 @@ function initialState(): PainelState {
     flashText: "",
     flashUndo: null,
     flashUndoLabel: "Restaurar",
-    tasks: null,
+    tasks: paneLoading(),
     tasksShortcuts: null,
     diaText: "",
     diaBusy: false,
@@ -689,7 +696,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.waSelected = wa[0] ?? null;
       st.scrollEnd = true;
       st.messagesKey = "";
-      st.waMessages = null;
+      st.waMessages = paneLoading();
       st.waDraft = "";
       st.waReply = "";
       st.waIgnoreArmed = false;
@@ -704,8 +711,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!mail.some((id) => id === st.mailSelected)) {
       // Sem e-mail escolhido, o painel mostra a Caixa de entrada (nada é escolhido sozinho).
       st.mailSelected = null;
-      st.mailBody = null;
-      st.mailError = null;
+      st.mailBody = paneLoading();
+      st.mailFailed = null;
     }
     const rows = roundRows ?? currentRows();
     if (st.agentToday) st.agentSelected = null;
@@ -755,16 +762,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!card) return;
     const r = await PainelBridge.messages(card);
     if (!shown || area !== "whatsapp" || st.waSelected !== card.id) return;
-    const key = r.ok ? JSON.stringify(r.value) : "";
-    const same = st.waMessages !== null && r.ok && key === st.messagesKey;
-    st.waMessages = r.ok ? r.value : null;
-    st.messagesKey = key;
-    if (!r.ok) setFlash(r.error);
-    if (r.ok) loadMedia(card, r.value);
-    if (same) return;
-    // A conversa só rola para o fim quando chega mensagem nova.
-    st.scrollEnd = true;
-    if (!typing()) draw();
+    if (r.ok) {
+      if (!r.value) return;
+      const key = JSON.stringify(r.value);
+      const same = st.waMessages.status === "ready" && key === st.messagesKey;
+      st.waMessages = paneReady(r.value);
+      st.messagesKey = key;
+      loadMedia(card, r.value);
+      if (same) return;
+      // A conversa só rola para o fim quando chega mensagem nova.
+      st.scrollEnd = true;
+      if (!typing()) draw();
+    } else {
+      const sameError =
+        st.waMessages.status === "error" && st.waMessages.message === r.error;
+      st.waMessages = paneError(r.error);
+      st.messagesKey = "";
+      setFlash(r.error);
+      if (!sameError && !typing()) draw();
+    }
+  }
+
+  function retryMessages() {
+    st.waMessages = paneLoading();
+    st.messagesKey = "";
+    setFlash("");
+    draw();
+    void loadMessages();
   }
 
   /** Baixa, no máximo 2 por vez, a foto e o áudio das mensagens abertas que ainda não estão no cache. */
@@ -1005,19 +1029,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function loadMailBody() {
-    if (!shown || area !== "email" || st.mailBody) return;
+    if (!shown || area !== "email" || st.mailBody.status === "ready") return;
     const card = mailCards(st.board).find((c) => c.id === st.mailSelected);
     if (!card) return loadLiveMailBody();
     if (st.mailFailed === card.id) return;
     const r = await PainelBridge.mailDetail(card);
     if (!shown || st.mailSelected !== card.id) return;
     if (r.ok) {
-      st.mailBody = r.value;
-      st.mailError = null;
-      st.mailFailed = null;
+      if (r.value) {
+        st.mailBody = paneReady(r.value);
+        st.mailFailed = null;
+      } else {
+        st.mailBody = paneLoading();
+      }
     } else {
-      st.mailBody = null;
-      st.mailError = r.error;
+      st.mailBody = paneError(r.error);
       st.mailFailed = card.id;
     }
     if (area === "email" && !typing()) draw();
@@ -1030,13 +1056,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.triage?.items.find((x) => mailLiveId(x.message) === st.mailSelected)
         ?.message;
     if (!m) return;
-    if (st.mailFailed === mailLiveId(m)) return;
+    const liveId = mailLiveId(m);
+    if (st.mailFailed === liveId) return;
     const r = await MailBridge.detail(m);
-    if (!shown || st.mailSelected !== mailLiveId(m)) return;
-    st.mailBody = r;
-    st.mailError = r ? null : "Não foi possível ler este e-mail.";
-    st.mailFailed = r ? null : mailLiveId(m);
+    if (!shown || st.mailSelected !== liveId) return;
+    if (r) {
+      st.mailBody = paneReady(r);
+      st.mailFailed = null;
+    } else {
+      st.mailBody = paneError("Não foi possível ler este e-mail.");
+      st.mailFailed = liveId;
+    }
     if (area === "email" && !typing()) draw();
+  }
+
+  function retryMailBody() {
+    st.mailFailed = null;
+    st.mailBody = paneLoading();
+    draw();
+    void loadMailBody();
   }
 
   // ── O que a pílula conta e o quadro ainda não tem ──
@@ -1159,7 +1197,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       (c) => c.column === "precisa",
     ).length;
     const unreadChats = liveRows().filter((r) => r.unread > 0).length;
-    const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
+    const tasksToday = contadorTarefas(paneData(st.tasks), todayIsoLocal());
     const { needing, working } = agentMoodCounts();
     return hojeCounts(
       waiting,
@@ -1425,13 +1463,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-messages", "aria-live": "polite" }),
       "Mensagens da conversa",
     );
-    if (!st.waMessages) {
+    if (st.waMessages.status === "loading") {
       list.append(empty(t("Loading…")));
       return list;
     }
-    if (st.waMessages.more)
-      list.append(h("div", { class: "pn-more", text: st.waMessages.more }));
-    for (const group of groupByDayAt(st.waMessages.messages, (m) => m.ts)) {
+    if (st.waMessages.status === "error") {
+      list.append(
+        paneErrorView({
+          message: st.waMessages.message,
+          onRetry: retryMessages,
+        }),
+      );
+      return list;
+    }
+    const messagesData = st.waMessages.data;
+    if (messagesData.more)
+      list.append(h("div", { class: "pn-more", text: messagesData.more }));
+    for (const group of groupByDayAt(messagesData.messages, (m) => m.ts)) {
       list.append(
         h("div", { class: "pn-daysep" }, h("span", { text: group.label })),
       );
@@ -1866,7 +1914,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pickLive(r: PanelChatRow) {
     st.waSelected = LIVE_PREFIX + r.id;
-    st.waMessages = null;
+    st.waMessages = paneLoading();
     st.waDraft = "";
     st.waReply = "";
     st.waIgnoreArmed = false;
@@ -1962,7 +2010,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pickCard(c: KanbanCard) {
     st.waSelected = c.id;
-    st.waMessages = null;
+    st.waMessages = paneLoading();
+    st.messagesKey = "";
     st.waDraft = "";
     st.waReply = "";
     st.waIgnoreArmed = false;
@@ -2059,7 +2108,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Silencia uma conversa (já confirmada): sai da lista e da ilha; o aviso traz o Desfazer. */
   async function silenceChat(id: string) {
     st.waSelected = null;
-    st.waMessages = null;
+    st.waMessages = paneLoading();
     st.waDraft = "";
     st.waReply = "";
     st.waSilenceOpen = false;
@@ -2279,7 +2328,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       detail.append(
         ...criarTarefaView(
           `conversa:${card.id}`,
-          textoDaConversa(card.title, st.waMessages?.messages ?? []),
+          textoDaConversa(card.title, paneData(st.waMessages)?.messages ?? []),
         ),
       );
     } else if (conv) {
@@ -2355,8 +2404,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pickMail(x: MailItem) {
     st.mailSelected = x.id;
-    st.mailBody = null;
-    st.mailError = null;
+    st.mailBody = paneLoading();
+    st.mailFailed = null;
     st.mailMode = "message";
     draw();
     void loadMailBody();
@@ -2482,8 +2531,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       actionButton(t("Back to inbox"), () => {
         st.mailMode = "message";
         st.mailSelected = null;
-        st.mailBody = null;
-        st.mailError = null;
+        st.mailBody = paneLoading();
+        st.mailFailed = null;
         st.summaryError = "";
         st.triageError = "";
         draw();
@@ -2499,7 +2548,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   ): HTMLElement[] {
     return criarTarefaView(
       `email:${id}`,
-      textoDoEmail(assunto, remetente, st.mailBody?.text ?? null),
+      textoDoEmail(assunto, remetente, paneData(st.mailBody)?.text ?? null),
     );
   }
 
@@ -2691,25 +2740,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     ];
     if (card.summary)
       out.push(h("div", { class: "pn-summary", text: card.summary }));
-    if (st.mailError)
+    if (st.mailBody.status === "error") {
       out.push(
-        h("div", { class: "pn-error", role: "alert", text: st.mailError }),
+        paneErrorView({
+          message: st.mailBody.message,
+          onRetry: retryMailBody,
+        }),
       );
-    else if (st.mailBody)
+    } else if (st.mailBody.status === "ready") {
       out.push(
         scrollableRegion(
-          h("div", { class: "pn-mail-body", text: st.mailBody.text }),
+          h("div", { class: "pn-mail-body", text: st.mailBody.data.text }),
           "Corpo do e-mail",
         ),
       );
-    else out.push(empty(t("Loading…")));
-    if (st.mailBody && st.mailBody.attachments.length > 0) {
-      out.push(
-        h("div", {
-          class: "pn-small",
-          text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}`,
-        }),
-      );
+      if (st.mailBody.data.attachments.length > 0) {
+        out.push(
+          h("div", {
+            class: "pn-small",
+            text: `${t("Attachments")}: ${st.mailBody.data.attachments.join(", ")}`,
+          }),
+        );
+      }
+    } else {
+      out.push(empty(t("Loading…")));
     }
     out.push(
       h(
@@ -2747,25 +2801,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
       ),
     ];
-    if (st.mailError)
+    if (st.mailBody.status === "error") {
       out.push(
-        h("div", { class: "pn-error", role: "alert", text: st.mailError }),
+        paneErrorView({
+          message: st.mailBody.message,
+          onRetry: retryMailBody,
+        }),
       );
-    else if (st.mailBody)
+    } else if (st.mailBody.status === "ready") {
       out.push(
         scrollableRegion(
-          h("div", { class: "pn-mail-body", text: st.mailBody.text }),
+          h("div", { class: "pn-mail-body", text: st.mailBody.data.text }),
           "Corpo do e-mail",
         ),
       );
-    else out.push(empty(t("Loading…")));
-    if (st.mailBody && st.mailBody.attachments.length > 0) {
-      out.push(
-        h("div", {
-          class: "pn-small",
-          text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}`,
-        }),
-      );
+      if (st.mailBody.data.attachments.length > 0) {
+        out.push(
+          h("div", {
+            class: "pn-small",
+            text: `${t("Attachments")}: ${st.mailBody.data.attachments.join(", ")}`,
+          }),
+        );
+      }
+    } else {
+      out.push(empty(t("Loading…")));
     }
     out.push(
       h(
@@ -2791,12 +2850,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.summaryError) {
       return [
         head,
-        h("div", { class: "pn-error", role: "alert", text: st.summaryError }),
-        h(
-          "div",
-          { class: "pn-actions" },
-          actionButton(t("Retry"), () => void summarizeInbox(), "primary"),
-        ),
+        paneErrorView({
+          message: st.summaryError,
+          onRetry: () => void summarizeInbox(),
+        }),
       ];
     }
     if (!st.summary) return [head, empty(t("Summarize inbox"))];
@@ -2858,12 +2915,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.triageError) {
       return [
         head,
-        h("div", { class: "pn-error", role: "alert", text: st.triageError }),
-        h(
-          "div",
-          { class: "pn-actions" },
-          actionButton(t("Retry"), () => void runTriage(), "primary"),
-        ),
+        paneErrorView({
+          message: st.triageError,
+          onRetry: () => void runTriage(),
+        }),
       ];
     }
     if (!st.triage) return [head, empty(t("Run triage"))];
@@ -3079,6 +3134,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.githubQuery = query;
       },
       connect: () => void Bridge.openSettingsWindow("integrations"),
+      retry: () => void Bridge.githubRefresh("pulse"),
       proposalDetail,
       copyLink: copyPrLink,
     });
@@ -3102,8 +3158,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       : nothingConnected(IlhaInfo.sources)
         ? "desligada"
         : "ligada";
-    const tarefas =
-      st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal());
+    const tarefas = mapPaneState(st.tasks, (items) =>
+      tarefasDeHoje(items, todayIsoLocal()),
+    );
     const rows = roundRows ?? currentRows();
     const precisa = precisaDeVoce({
       rows,
@@ -3126,6 +3183,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       precisa: precisa.itens,
       agentes,
       tarefas,
+      retryTasks,
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -3149,7 +3207,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       tomorrow: (item) => void rescheduleTaskTomorrow(item),
       openTask: (item) => void TasksBridge.openPage(item.id),
       rescheduleOverdue: () =>
-        void rescheduleOverdueTasks(tarefas?.atrasadas ?? []),
+        void rescheduleOverdueTasks(paneData(tarefas)?.atrasadas ?? []),
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -3726,7 +3784,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown) return;
     if (!r.ok) return setFlash(r.error);
     st.mailSelected = null;
-    st.mailBody = null;
+    st.mailBody = paneLoading();
+    st.mailFailed = null;
     setFlash(t("Moved to Deleted items."), () => void undeleteMail());
     await refresh();
   }
@@ -3742,7 +3801,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const id = mailLiveId(m);
     st.deletedLive.add(id);
     st.mailSelected = null;
-    st.mailBody = null;
+    st.mailBody = paneLoading();
+    st.mailFailed = null;
     keepSelection();
     setFlash(t("Moved to Deleted items."), () => void undeleteLiveMail(m));
     draw();
@@ -3896,12 +3956,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Lê as tarefas de novo: ao abrir o painel e depois de concluir, adiar ou criar uma. */
   async function loadTasks() {
-    const snap = await TasksBridge.state();
-    if (!shown) return;
-    st.tasks = snap?.items ?? null;
-    st.tasksShortcuts = snap?.shortcuts ?? null;
+    if (!IS_TAURI) {
+      st.tasks = paneReady([]);
+      st.tasksShortcuts = null;
+      drawToday();
+      if (area === "dia") draw();
+      return;
+    }
+    try {
+      const snap = await TasksBridge.stateOrThrow();
+      if (!shown) return;
+      st.tasks = paneReady(snap?.items ?? []);
+      st.tasksShortcuts = snap?.shortcuts ?? null;
+    } catch (err) {
+      if (!shown) return;
+      st.tasks = paneError(failureText(err));
+    }
     drawToday();
     if (area === "dia") draw();
+  }
+
+  function retryTasks() {
+    st.tasks = paneLoading();
+    draw();
+    void loadTasks();
   }
 
   /** Uma falha do comando, em palavras (o Rust já diz o motivo). */
