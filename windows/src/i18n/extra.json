@@ -10450,9 +10450,6 @@
     "Lumen compass": {
       "zh-Hans": "Lumen 指南针", "hi": "Lumen कम्पास", "es": "Brújula de Lumen", "ar": "بوصلة Lumen", "fr": "Boussole Lumen", "bn": "Lumen কম্পাস", "pt-BR": "Bússola do Lumen", "ru": "Компас Lumen", "id": "Kompas Lumen", "de": "Lumen-Kompass", "tr": "Lumen pusulası", "ko": "Lumen 나침반", "ja": "Lumenコンパス"
     },
-    "Lumen companion": {
-      "zh-Hans": "Lumen 伙伴", "hi": "Lumen साथी", "es": "Compañero Lumen", "ar": "رفيق Lumen", "fr": "Compagnon Lumen", "bn": "Lumen সঙ্গী", "pt-BR": "Companheiro Lumen", "ru": "Помощник Lumen", "id": "Pendamping Lumen", "de": "Lumen-Begleiter", "tr": "Lumen yardımcısı", "ko": "Lumen 동반자", "ja": "Lumenコンパニオン"
-    },
     "Lumen greeting animation": {
       "zh-Hans": "Lumen 问候动画", "hi": "Lumen अभिवादन एनीमेशन", "es": "Animación de saludo de Lumen", "ar": "رسوم تحية Lumen", "fr": "Animation d’accueil de Lumen", "bn": "Lumen অভিবাদন অ্যানিমেশন", "pt-BR": "Animação de boas-vindas do Lumen", "ru": "Анимация приветствия Lumen", "id": "Animasi sapaan Lumen", "de": "Lumen-Begrüßungsanimation", "tr": "Lumen karşılama animasyonu", "ko": "Lumen 인사 애니메이션", "ja": "Lumenの挨拶アニメーション"
     },
@@ -10521,6 +10518,30 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.": {
+      "pt-BR": "O Windows bloqueou a colagem automática nesta janela elevada: o texto foi copiado, pressione Ctrl+V."
+    },
+    "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.": {
+      "pt-BR": "Copia o último ditado para a área de transferência: clique onde quiser e aperte Ctrl+V."
+    },
+    "My Day": {
+      "pt-BR": "Meu Dia"
+    },
+    "Open My Day": {
+      "pt-BR": "Abrir Meu Dia"
+    },
+    "Open My Day · Ctrl+Alt+B": {
+      "pt-BR": "Abrir Meu Dia · Ctrl+Alt+B"
+    },
+    "Open My Day — 1 overdue task": {
+      "pt-BR": "Abrir Meu Dia — 1 tarefa atrasada"
+    },
+    "Open My Day — {count} overdue tasks": {
+      "pt-BR": "Abrir Meu Dia — {count} tarefas atrasadas"
+    },
+    "Could not access the clipboard: another app is using it. Try dictating again.": {
+      "zh-Hans": "无法访问剪贴板：另一个应用正在使用它。请再试一次听写。", "hi": "क्लिपबोर्ड एक्सेस नहीं हो सका: कोई दूसरा ऐप इसका उपयोग कर रहा है। फिर से डिक्टेट करने की कोशिश करें।", "es": "No se pudo acceder al portapapeles: otra aplicación lo está usando. Intenta dictar de nuevo.", "ar": "تعذر الوصول إلى الحافظة: تطبيق آخر يستخدمها الآن. جرّب الإملاء مرة أخرى.", "fr": "Impossible d'accéder au presse-papiers : une autre application l'utilise. Essayez de dicter à nouveau.", "bn": "ক্লিপবোর্ড অ্যাক্সেস করা যায়নি: অন্য একটি অ্যাপ এটি ব্যবহার করছে। আবার ডিক্টেট করার চেষ্টা করুন।", "pt-BR": "Não foi possível acessar a área de transferência: outro app está usando. Tente ditar novamente.", "ru": "Не удалось получить доступ к буферу обмена: его использует другое приложение. Попробуйте продиктовать снова.", "id": "Tidak dapat mengakses papan klip: aplikasi lain sedang menggunakannya. Coba dikte lagi.", "de": "Zugriff auf die Zwischenablage nicht möglich: Eine andere App verwendet sie gerade. Versuche es noch einmal mit dem Diktat.", "tr": "Panoya erişilemedi: Başka bir uygulama kullanıyor. Yeniden dikte etmeyi deneyin.", "ko": "클립보드에 접근할 수 없습니다. 다른 앱이 사용 중입니다. 다시 받아쓰기를 시도해 주세요.", "ja": "クリップボードにアクセスできませんでした。別のアプリが使用中です。もう一度音声入力を試してください。"
     },
     "Propose": {
       "zh-Hans": "提议", "hi": "प्रस्ताव करें", "es": "Proponer", "ar": "اقتراح", "fr": "Proposer", "bn": "প্রস্তাব করুন", "pt-BR": "Propor", "ru": "Предложить", "id": "Usulkan", "de": "Vorschlagen", "tr": "Öner", "ko": "제안", "ja": "提案"
