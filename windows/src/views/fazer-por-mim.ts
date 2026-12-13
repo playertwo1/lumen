@@ -5,6 +5,7 @@
 // cartão de aprovação. Sem timer: lê ao escolher "No PC" ou "Na web" e no botão "Atualizar".
 
 import { clear, h } from "./dom";
+import { alertBanner } from "../core/live-region";
 import {
   ComputadorBridge,
   nomeDeApp,
@@ -233,7 +234,11 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
     }
     if (aviso)
       panel.append(
-        h("div", { class: "chat-attach-group", role: "alert", text: aviso }),
+        alertBanner({
+          class: "chat-attach-group",
+          text: aviso,
+          dedupeKey: `fazer-por-mim:aviso:${m}`,
+        }),
       );
     clear(listaBox);
     listaBox.append(nota(tx.lista));

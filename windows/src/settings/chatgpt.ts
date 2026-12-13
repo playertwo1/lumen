@@ -2,6 +2,7 @@
 // pelo navegador, alternar entre contas salvas no cofre do sistema e encerrar sessão.
 
 import { Bridge, type ChatGptAccountStatus } from "../core/bridge";
+import { alertBanner, statusBanner } from "../core/live-region";
 import type { Settings } from "../core/state";
 import { clear, h } from "../views/dom";
 
@@ -46,6 +47,8 @@ export function chatGptAccountSection(
   let error = initialError;
   let notice = "";
   let busy = false;
+  let lastAnnouncedError = "";
+  let lastAnnouncedNotice = "";
 
   add.addEventListener("click", () => void signIn());
 
@@ -55,8 +58,26 @@ export function chatGptAccountSection(
     add.textContent = busy
       ? "Aguardando o navegador…"
       : "Continuar com ChatGPT";
-    if (error) body.append(h("div", { class: "notice err", text: error }));
-    if (notice) body.append(h("div", { class: "notice ok", text: notice }));
+    if (error) {
+      body.append(
+        alertBanner({
+          class: "notice err",
+          text: error,
+          silent: error === lastAnnouncedError,
+        }),
+      );
+    }
+    lastAnnouncedError = error ?? "";
+    if (notice) {
+      body.append(
+        statusBanner({
+          class: "notice ok",
+          text: notice,
+          silent: notice === lastAnnouncedNotice,
+        }),
+      );
+    }
+    lastAnnouncedNotice = notice;
     const accounts = status?.accounts ?? [];
     if (accounts.length > 0) {
       const list = h("div", { class: "chatgpt-accounts" });

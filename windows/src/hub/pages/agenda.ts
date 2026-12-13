@@ -5,6 +5,12 @@
 // O cartão de proposta (`proposalCard`) é o mesmo que o "Virar evento" do Anotador abre (J4.6).
 // Todo texto de conversa, e-mail e evento entra na tela como texto (textContent), nunca como HTML.
 
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   AgendaBridge,
@@ -101,7 +107,10 @@ export function proposalCard(
   date.value = proposal.date ?? "";
   time.value = proposal.time ?? "";
   guests.value = "";
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const invite = h("label", { class: "ag-invite" });
   const inviteBox = h("input", { type: "checkbox" }) as HTMLInputElement;
   invite.append(
@@ -148,7 +157,7 @@ export function proposalCard(
       return;
     busy = true;
     sync();
-    message.textContent = t("Creating…");
+    message.show(t("Creating…"), { politeness: "polite", force: true });
     const r = await AgendaBridge.create({
       id: proposal.id,
       token: proposal.token,
@@ -163,14 +172,13 @@ export function proposalCard(
     });
     busy = false;
     if (!r.ok) {
-      message.textContent = r.error;
+      message.show(r.error, { politeness: "assertive", force: true });
     } else if (r.value.created) {
       clear(box);
       box.append(
         ...some(
-          h("div", {
+          statusBanner({
             class: "hub-note",
-            role: "status",
             text: t("Event created in Google Calendar."),
           }),
           r.value.created.link
@@ -187,7 +195,10 @@ export function proposalCard(
       onDone(true);
       return;
     } else {
-      message.textContent = r.value.error ?? t("Could not create the event.");
+      message.show(r.value.error ?? t("Could not create the event."), {
+        politeness: "assertive",
+        force: true,
+      });
       // O token foi gasto numa tentativa que falhou: o Rust devolve um novo.
       if (r.value.token) proposal = { ...proposal, token: r.value.token };
     }
@@ -200,7 +211,7 @@ export function proposalCard(
     const r = await AgendaBridge.dismiss(proposal);
     busy = false;
     if (!r.ok) {
-      message.textContent = r.error;
+      message.show(r.error, { politeness: "assertive", force: true });
       sync();
       return;
     }
@@ -224,7 +235,7 @@ export function proposalCard(
       zoneNote ? h("div", { class: "hub-note", text: zoneNote }) : null,
       guests,
       invite,
-      message,
+      message.el,
       h("div", { class: "ag-actions" }, create, dismiss),
       h("div", {
         class: "hub-note",
@@ -248,7 +259,10 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const sourcesBox = h("div", { class: "ag-sources" });
   const connectBox = h("div", { class: "ag-connect" });
   const bar = h("div", { class: "ag-bar" });
@@ -256,7 +270,7 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   const proposalsBox = h("div", { class: "ag-proposals" });
   const planBox = h("div", { class: "ag-plan" });
   page.append(
-    message,
+    message.el,
     bar,
     sourcesBox,
     connectBox,
@@ -448,9 +462,9 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     if (left) return;
     if (r.ok) {
       view = r.value;
-      message.textContent = "";
+      message.clear();
     } else {
-      message.textContent = r.error;
+      message.show(r.error, { politeness: "assertive", force: true });
     }
     drawDays();
   }
@@ -483,15 +497,15 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   async function loadPlan() {
     if (busy) return;
     busy = true;
-    message.textContent = t("Planning…");
+    message.show(t("Planning…"), { politeness: "polite", force: true });
     const r = await AgendaBridge.plan(null);
     busy = false;
     if (left) return;
     if (!r.ok) {
-      message.textContent = r.error;
+      message.show(r.error, { politeness: "assertive", force: true });
       return;
     }
-    message.textContent = "";
+    message.clear();
     plan = r.value;
     blocks = r.value.blocks.map((b) => ({ ...b }));
     drawPlan();
@@ -521,14 +535,16 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     }
     if (!p.complete) {
       planBox.append(
-        h("div", {
+        alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: t(
             "A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.",
           ),
+          dedupeKey: "agenda-plan-incomplete",
         }),
       );
+    } else {
+      resetBannerDedupe("agenda-plan-incomplete", "assertive");
     }
     const list = h("div", { class: "ag-blocks" });
     blocks.forEach((b, i) => {
@@ -564,14 +580,17 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
       );
     }
     const fits = blocksFit(p, blocks, []);
-    if (blocks.length > 0 && !fits)
+    if (blocks.length > 0 && !fits) {
       planBox.append(
-        h("div", {
+        alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: t("Blocks must stay inside the working hours and not overlap."),
+          dedupeKey: "agenda-plan-fits",
         }),
       );
+    } else {
+      resetBannerDedupe("agenda-plan-fits", "assertive");
+    }
     const accept = button(
       t("Accept plan"),
       () => void acceptPlan(),
@@ -597,10 +616,17 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         ),
       ),
     );
-    if (outcome)
+    if (outcome) {
       planBox.append(
-        h("div", { class: "hub-note", role: "status", text: outcome }),
+        statusBanner({
+          class: "hub-note",
+          text: outcome,
+          dedupeKey: "agenda-plan-outcome",
+        }),
       );
+    } else {
+      resetBannerDedupe("agenda-plan-outcome", "polite");
+    }
   }
 
   function move(i: number, steps: number) {
@@ -627,9 +653,12 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     } else {
       plan = null;
       drawPlan();
-      message.textContent = t("{count} blocks added to your calendar", {
-        count: String(r.value.created),
-      });
+      message.show(
+        t("{count} blocks added to your calendar", {
+          count: String(r.value.created),
+        }),
+        { politeness: "polite", force: true },
+      );
       await load();
       return;
     }

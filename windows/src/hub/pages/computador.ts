@@ -5,6 +5,11 @@
 // escolhas mais livres pedem uma confirmação curta com o risco. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
 // aplicativo entra na tela como texto (textContent), nunca como HTML.
 
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   ComputadorBridge,
@@ -46,9 +51,12 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const box = h("div", { class: "av-list" });
-  page.append(message, box);
+  page.append(message.el, box);
 
   let config: Required<ComputadorConfig> = configCompleta(null);
   /** Uma escolha livre à espera da confirmação curta. */
@@ -58,10 +66,12 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   let typed = "";
 
   function show(result: ComputadorResult<ComputadorConfig>) {
-    message.textContent = result.ok ? "" : result.error;
     if (result.ok) {
+      message.clear();
       config = configCompleta(result.value);
       asking = false;
+    } else {
+      message.show(result.error, { force: true });
     }
     draw();
   }
@@ -122,6 +132,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           ],
           config.todosApps ? "todos" : "lista",
           (v) => pedir({ tipo: "todos", valor: v === "todos" }),
+          { labelledByRow: true },
         ),
       ),
       divider(),
@@ -130,8 +141,11 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         t(
           'How much you approve before Lumen acts. "Never" runs straight away and the Esc key stops it between steps.',
         ),
-        select<Aprovacao>(opcoesDeAprovacao(), config.aprovacao, (v) =>
-          pedir({ tipo: "aprovacao", valor: v }),
+        select<Aprovacao>(
+          opcoesDeAprovacao(),
+          config.aprovacao,
+          (v) => pedir({ tipo: "aprovacao", valor: v }),
+          { labelledByRow: true },
         ),
       ),
       divider(),
@@ -149,7 +163,11 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     if (confirmando && risco) {
       c.append(
         divider(),
-        h("div", { class: "hub-note", role: "alert", text: risco }),
+        alertBanner({
+          class: "hub-note",
+          text: risco,
+          dedupeKey: "computador-risco",
+        }),
         h(
           "div",
           { class: "av-actions" },
@@ -172,6 +190,8 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           ),
         ),
       );
+    } else {
+      resetBannerDedupe("computador-risco", "assertive");
     }
     return c;
   }
@@ -192,7 +212,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       onAdd: () => {
         const r = comApp(config.apps, typed);
         if ("error" in r) {
-          message.textContent = r.error;
+          message.show(r.error, { force: true });
           return;
         }
         typed = "";
