@@ -10,7 +10,7 @@
 import { clear, h, type Attrs, type Child } from "../views/dom";
 
 export type Politeness = "polite" | "assertive";
-export type BannerTag = "div" | "span" | "p";
+export type BannerTag = "div" | "span" | "p" | "button";
 
 export interface AnnounceOptions {
   politeness?: Politeness;

@@ -13,9 +13,16 @@ import {
   matchesSearch,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { emptyState } from "../hero";
 import { pageSave } from "../save";
-import { button, card, icon, iconButton, label, select } from "../ui";
+import {
+  button,
+  card,
+  emptyState,
+  icon,
+  iconButton,
+  label,
+  select,
+} from "../ui";
 
 const OFFLINE_HINT =
   "Termos de um único caractere ou só símbolos não se aplicam offline no dicionário. Use uma regra de Substituição.";
@@ -500,15 +507,25 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   const draw = () => {
     clear(list);
     if (snippets.length === 0) {
-      list.append(
-        emptyState(
-          t(
-            "No snippet yet. Your booking link, your signature, your address: say a few words, get the whole text.",
-          ),
-          "idle",
-          "#F7B32B",
+      const emptyCard = emptyState(
+        "Nenhum trecho criado ainda",
+        t(
+          "No snippet yet. Your booking link, your signature, your address: say a few words, get the whole text.",
         ),
+        [
+          button(
+            "Criar primeiro trecho",
+            () => {
+              edit(null);
+              trigger.focus?.();
+            },
+            "primary",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      list.append(emptyCard);
       return;
     }
     for (const s of snippets) {

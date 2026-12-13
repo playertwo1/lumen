@@ -16,6 +16,7 @@ import {
   flowKeyId,
 } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
+import { focusDictationTestBox } from "./mic-sandbox";
 import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
 import {
   searchSettings,
@@ -407,8 +408,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let selectedSearchIndex = -1;
   const visiblePages = new Set<PageId>();
   const statusLine = statusBanner({
+    tag: "button",
+    type: "button",
     class: "hub-status",
-  });
+  }) as HTMLButtonElement;
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
@@ -437,22 +440,59 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       hero(page, title, subtitle, actions, compact),
   };
 
+  async function activateStatus() {
+    const models = dictationModel(status).state;
+    if (!status.prefs.enabled || models !== "ready") {
+      await show("dictation");
+      return;
+    }
+    const missingSelectedMic =
+      status.mics.length > 0 &&
+      Boolean(status.prefs.mic) &&
+      !status.mics.some((m) => m.name === status.prefs.mic);
+    if (
+      (status.keys !== "ok" && status.keys !== "wayland") ||
+      missingSelectedMic
+    ) {
+      await show("flowsettings", "flow.permission");
+      return;
+    }
+    if (current !== "dictation") {
+      await show("dictation");
+    }
+    focusDictationTestBox(scroll);
+  }
+
+  statusLine.addEventListener("click", () => {
+    void activateStatus();
+  });
+  statusLine.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      void activateStatus();
+    }
+  });
+
   function drawStatus() {
     clear(statusLine);
     const models = dictationModel(status).state;
     let color = "#6b7079";
     let text: string;
+    let title: string;
     if (!status.prefs.enabled) {
       text = t("Dictation is off");
+      title = "Abrir configuração de ditado";
     } else if (models !== "ready") {
       color = "#f7b32b";
       text =
         models === "downloading"
           ? t("Downloading the voice model…")
           : t("Download the voice model to dictate");
+      title = "Abrir configuração de ditado";
     } else if (status.keys !== "ok" && status.keys !== "wayland") {
       color = "#f7b32b";
       text = t("Use the pill's microphone to dictate");
+      title = "Abrir ajustes de microfone e atalho";
     } else {
       color = "#34d399";
       text = t("Ready · hold {0}", {
@@ -461,10 +501,23 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
           status.platform,
         ),
       });
+      title = "Testar ditado agora";
     }
+    statusLine.title = title;
+    const chevron = icon("chevronRight");
+    chevron.classList.add("hub-status-chevron");
     statusLine.append(
-      h("i", { class: "dot", style: `background:${color}` }),
-      h("span", { text }),
+      h("i", {
+        class: "dot",
+        style: `background:${color}`,
+        "aria-hidden": "true",
+      }),
+      h("span", {
+        class: "hub-status-text",
+        "aria-live": "polite",
+        text,
+      }),
+      chevron,
     );
   }
 
