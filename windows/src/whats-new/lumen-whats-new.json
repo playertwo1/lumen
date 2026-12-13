@@ -1,6 +1,16 @@
 {
   "releases": [
     {
+      "version": "0.8.7",
+      "items": [
+        {
+          "icon": "bolt",
+          "title": { "pt-BR": "O Lumen não trava mais o Codex" },
+          "detail": { "pt-BR": "Pedidos de permissão do Codex seguem pela configuração dele, sem esperar um clique na ilha." }
+        }
+      ]
+    },
+    {
       "version": "0.8.6",
       "items": [
         {
