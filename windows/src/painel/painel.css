@@ -162,6 +162,13 @@
   flex-direction: column;
 }
 
+.pn-main {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
 .pn-body {
   flex: 1;
   min-height: 0;
@@ -241,6 +248,12 @@
   padding: 0 8px 4px;
   font: 600 20px var(--font);
   color: var(--ink);
+}
+
+.pn-pane-head h2 {
+  margin: 0;
+  font: inherit;
+  color: inherit;
 }
 
 .pn-pane-head svg {
@@ -1476,6 +1489,7 @@ dialog.pn-zoom::backdrop {
 
 /* Os cabeçalhos das seções (com a contagem) e o "Nada aqui" de cada uma. */
 .pn-group {
+  margin: 0;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1835,9 +1849,9 @@ dialog.pn-zoom::backdrop {
   font: 400 15px var(--font);
 }
 
-.pn-dia-input:focus-visible {
-  outline: 2px solid var(--green-2);
-  outline-offset: 2px;
+.pn-dia-input::placeholder {
+  color: var(--dim-2);
+  opacity: 1;
 }
 
 .pn-dia-prop {
@@ -1850,18 +1864,18 @@ dialog.pn-zoom::backdrop {
   background: rgba(255, 255, 255, 0.05);
 }
 
-/* O círculo de concluir: 20 px, borda de 1,5 px; o ✓ verde só aparece ao passar o mouse (ou focar). */
+/* O círculo de concluir: alvo DOM de 24×24 px (--target-min) com círculo visual de 20 px em ::before; o ✓ verde só aparece ao passar o mouse (ou focar). */
 .pn-check {
   position: relative;
   flex: none;
   box-sizing: border-box;
-  width: 20px;
-  height: 20px;
+  width: var(--target-min);
+  height: var(--target-min);
   padding: 0;
   display: grid;
   place-items: center;
   border-radius: 50%;
-  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  border: none;
   background: transparent;
   color: var(--green-2);
   cursor: pointer;
@@ -1872,19 +1886,21 @@ dialog.pn-zoom::backdrop {
   position: absolute;
   top: 50%;
   left: 50%;
-  min-width: var(--target-min);
-  min-height: var(--target-min);
-  width: max(100%, var(--target-min));
-  height: max(100%, var(--target-min));
+  box-sizing: border-box;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
   transform: translate(-50%, -50%);
+  pointer-events: none;
 }
 
 .pn-check svg {
   opacity: 0;
 }
 
-.pn-check:hover,
-.pn-check:focus-visible {
+.pn-check:hover::before,
+.pn-check:focus-visible::before {
   border-color: var(--green-2);
 }
 
@@ -1893,14 +1909,9 @@ dialog.pn-zoom::backdrop {
   opacity: 1;
 }
 
-.pn-check:focus-visible {
-  outline: 2px solid var(--green-2);
-  outline-offset: 2px;
-}
-
-/* "Adiar 1 h": discreto e transparente; só fica nítido ao passar o mouse sobre a linha ou focar o botão. */
+/* "Adiar 1 h": discreto em repouso (--dim-2 >= 4,5:1) e mais nítido ao passar o mouse ou focar. */
 .pn-dia-snooze {
-  opacity: 0.35;
+  color: var(--dim-2);
   background: transparent;
   border-color: transparent;
   padding: 4px 8px;
@@ -1908,8 +1919,9 @@ dialog.pn-zoom::backdrop {
 }
 
 .pn-dia-row:hover .pn-dia-snooze,
+.pn-dia-snooze:hover,
 .pn-dia-snooze:focus-visible {
-  opacity: 1;
+  color: var(--ink);
 }
 
 /* O "Ver todas" das tarefas, à direita do título. */
