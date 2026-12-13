@@ -1,0 +1,210 @@
+// Outcome ledger instrumentation and adaptive policy checks on island speeches (bom-dia.ts + views/fala.ts).
+
+globalThis.__LUMEN_WINDOWS__ = true;
+
+import { afterEach, beforeEach, mock, test } from "node:test";
+import assert from "node:assert/strict";
+import { installFakeDom } from "./fakedom.mjs";
+import { calls, internals, sent } from "./tauri.mjs";
+
+installFakeDom();
+
+const { Falas } = await import("../src/core/bom-dia.ts");
+const {
+  bomDia,
+  cutucadaCompromisso,
+  cutucadaConversa,
+  falaDaInstrucao,
+  fecharDia,
+} = await import("../src/core/falas.ts");
+const { buildFalaView } = await import("../src/views/fala.ts");
+const { State } = await import("../src/core/state.ts");
+const { IlhaInfo } = await import("../src/core/ilha-info.ts");
+
+const NOW = new Date(2026, 11, 10, 9, 0);
+const store = new Map();
+Object.defineProperty(globalThis, "localStorage", {
+  configurable: true,
+  value: {
+    getItem: (k) => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  },
+});
+
+const original = internals.invoke;
+let shown;
+let decision;
+let silencio;
+const host = {
+  alert: (view) => {
+    shown.push(view);
+    return true;
+  },
+};
+
+beforeEach(() => {
+  mock.timers.enable({ apis: ["setTimeout"] });
+  calls.length = 0;
+  store.clear();
+  shown = [];
+  silencio = false;
+  decision = { allowed: true, resumeNotice: false };
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") return silencio;
+    if (cmd === "proativo_pode_avisar") return decision;
+    if (cmd === "tasks_state")
+      return {
+        items: [
+          {
+            id: "1",
+            text: "Tarefa 1",
+            done: false,
+            due_date: "2026-12-10",
+            due_time: null,
+            priority: "normal",
+            alert_minutes: 20,
+            created_at: "2026-12-01T00:00:00Z",
+          },
+        ],
+      };
+    if (cmd === "painel_board") return { cards: [] };
+    return original(cmd, args);
+  };
+  State.mode = "hidden";
+  State.view = "overview";
+  State.paused = false;
+  State.pendingApproval = null;
+  State.quietApp = false;
+  State.settings.falaBomDia = true;
+  State.settings.falaBomDiaHora = 8;
+  State.settings.falaFecharDia = true;
+  State.settings.falaFecharDiaHora = 18;
+  State.settings.falaCutucadas = true;
+  State.settings.falaCaladas = {};
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [];
+  IlhaInfo.events = [];
+});
+
+afterEach(() => {
+  internals.invoke = original;
+  mock.timers.reset();
+});
+
+test("todas as 5 falas proativas têm Menos disso e registram mostrou, clicou, dispensou e calou", () => {
+  const falas = [
+    bomDia({
+      now: NOW,
+      events: [],
+      tasks: [],
+      waiting: [],
+      unreadMail: 0,
+      showNames: false,
+    }),
+    fecharDia(
+      [
+        {
+          id: "t1",
+          text: "Revisar",
+          done: false,
+          due_date: "2026-12-10",
+          due_time: null,
+          priority: "normal",
+          alert_minutes: 20,
+          created_at: "2026-12-01T00:00:00Z",
+        },
+      ],
+      NOW,
+    ),
+    falaDaInstrucao("Alerta da instrução."),
+    cutucadaCompromisso(
+      {
+        id: "e1",
+        title: "Reunião",
+        startMs: NOW.getTime() + 10 * 60_000,
+        endMs: NOW.getTime() + 40 * 60_000,
+        source: "google",
+        allDay: false,
+        tz: null,
+        link: null,
+      },
+      NOW.getTime(),
+    ),
+    cutucadaConversa(1),
+  ];
+
+  const view = buildFalaView({
+    setView: () => {},
+    collapse: () => {},
+    openPainelAt: () => {},
+    openSettingsWindow: () => {},
+  });
+
+  for (const fala of falas) {
+    assert.ok(
+      fala.actions.includes("menosDisso"),
+      `${fala.kind} deve ter menosDisso`,
+    );
+    calls.length = 0;
+    Falas.show(host, fala);
+    view.sync();
+    assert.deepEqual(sent("proativo_registrar"), [
+      { alertType: fala.kind, outcome: "mostrou", targetHash: null },
+    ]);
+
+    const btns = view.el.find("button");
+    btns[0].fire("click");
+    assert.deepEqual(sent("proativo_registrar").at(-1), {
+      alertType: fala.kind,
+      outcome: "clicou",
+      targetHash: null,
+    });
+
+    const depois = btns.find((b) => b.textContent === "Depois");
+    if (depois) {
+      depois.fire("click");
+      assert.deepEqual(sent("proativo_registrar").at(-1), {
+        alertType: fala.kind,
+        outcome: "dispensou",
+        targetHash: null,
+      });
+    }
+
+    const menos = btns.find((b) => b.textContent === "Menos disso");
+    menos.fire("click");
+    assert.deepEqual(sent("proativo_registrar").at(-1), {
+      alertType: fala.kind,
+      outcome: "calou",
+      targetHash: null,
+    });
+  }
+});
+
+test("silêncio e teto de cutucadas registram pulou; pausa automática mostra Religar", async () => {
+  silencio = true;
+  await Falas.checkBomDia(host, NOW);
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "bomDia", outcome: "pulou", targetHash: null },
+  ]);
+
+  calls.length = 0;
+  silencio = false;
+  decision = { allowed: false, resumeNotice: true };
+  await Falas.checkBomDia(host, NOW);
+  assert.equal(Falas.current.kind, "autoPausa");
+  assert.deepEqual(Falas.current.actions, ["religar", "depois"]);
+
+  const view = buildFalaView({
+    setView: () => {},
+    collapse: () => {},
+    openPainelAt: () => {},
+    openSettingsWindow: () => {},
+  });
+  view.sync();
+  view.el
+    .find("button")
+    .find((b) => b.textContent === "Religar")
+    .fire("click");
+  assert.equal(sent("proativo_religar").length, 1);
+});

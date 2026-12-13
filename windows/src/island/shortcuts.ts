@@ -9,6 +9,7 @@
 
 import { Bridge, onEvent, type OcrResult } from "../core/bridge";
 import type { BotEmoteName, IslandViewName } from "../core/layout";
+import type { PainelArea } from "../core/painel";
 import {
   cyclePill,
   islandKeyAction,
@@ -38,6 +39,8 @@ export interface ShortcutHost {
   flyOutOrHome(): void;
   /** Hands Ctrl+O / Ctrl+E to the view on screen (the Mac posts notifications). */
   viewCommand(command: ViewCommand): void;
+  /** Opens the big panel on a specific tab (e.g. "dia" for Meu Dia). */
+  openPainelAt(area: PainelArea): void;
 }
 
 /** What the open view is asked to do: open the highlighted item, toggle the diff. */
@@ -187,6 +190,12 @@ export function runGlobalShortcut(
       void Bridge.captureBegin();
       break;
 
+    case "openMeuDia":
+      resume();
+      host.openPainelAt("dia");
+      host.takeKeyboard();
+      break;
+
     // wardrobeToggle and attachFrontWindow never come this way (Rust sends
     // `open-wardrobe` and `window-context`).
     default:
@@ -224,6 +233,9 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
       break;
     case "diff":
       host.viewCommand("toggleDiff");
+      break;
+    case "meuDia":
+      host.openPainelAt("dia");
       break;
     case "newChat":
       // Not while an answer is on its way: it would land in the new chat.

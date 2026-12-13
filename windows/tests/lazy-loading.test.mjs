@@ -358,6 +358,18 @@ test("views.ts and settings/main.ts have no static imports of code-split feature
     "./area-transferencia",
     "./agenda-ilha",
     "./tasks",
+    "./integrations",
+    "./github",
+    "./calendar",
+    "./diff",
+    "./plan-card",
+    "./spotify",
+    "./music",
+    "./coucoudoro",
+    "./mail",
+    "./whatsapp",
+    "./avisos-windows",
+    "./now-playing",
   ];
   for (const mod of splitViews) {
     const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -367,6 +379,29 @@ test("views.ts and settings/main.ts have no static imports of code-split feature
       `views.ts must not statically import ${mod}`,
     );
   }
+
+  const islandSrc = readFileSync(
+    resolve(windowsRoot, "src/island/island.ts"),
+    "utf8",
+  );
+  for (const mod of ["../upload/canvas", "../upload/sequence"]) {
+    const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.doesNotMatch(
+      islandSrc,
+      new RegExp(`^import\\s+(?!type\\b).*from\\s+["']${escaped}["']`, "m"),
+      `island/island.ts must not statically import ${mod}`,
+    );
+  }
+
+  const islandMusicSrc = readFileSync(
+    resolve(windowsRoot, "src/island/music.ts"),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    islandMusicSrc,
+    /^import\s+(?!type\b).*from\s+["']\.\.\/views\/music["']/m,
+    "island/music.ts must not statically import ../views/music",
+  );
 
   const settingsSrc = readFileSync(
     resolve(windowsRoot, "src/settings/main.ts"),
@@ -440,4 +475,259 @@ test("hub/search.ts searches across pages without importing page modules", () =>
     hits.length > 0,
     "searchSettings returns matches across unvisited pages",
   );
+});
+
+test("overview does not register Mail or WhatsApp State.subscribe listeners until focused", async () => {
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevMode = State.mode;
+  const prevView = State.view;
+  const prevTasks = State.tasks;
+  const prevFocusId = State.focusId;
+  const prevInvoke = internals.invoke;
+  const origSubscribe = State.subscribe.bind(State);
+  const unsubs = [];
+  let subscribeCalls = 0;
+
+  State.subscribe = (fn) => {
+    subscribeCalls++;
+    const unsub = origSubscribe(fn);
+    unsubs.push(unsub);
+    return unsub;
+  };
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
+  internals.invoke = () => Promise.resolve(null);
+  const stepFrame = makeFrameDriver();
+
+  try {
+    const sessionTask = {
+      id: "agent_claude",
+      name: "Claude",
+      color: "#D97757",
+      source: "agent",
+      isIntegration: false,
+      state: "active",
+      steps: ["Working"],
+      stepIndex: 0,
+    };
+    State.tasks = [sessionTask];
+    State.focusId = sessionTask.id;
+
+    const root = dom.root();
+    const island = new Island(root);
+    State.mode = "expanded";
+    island.setView("overview");
+    stepFrame();
+    await flush(20);
+    await new Promise((r) => setImmediate(r));
+    await flush(20);
+    stepFrame();
+
+    // Overview is mounted, but neither UploadCanvas nor Mail/WhatsApp cards are created at startup.
+    assert.ok(
+      root.querySelector(".left-body"),
+      "overview .left-body must be mounted",
+    );
+    const clipEl = root.querySelector("#island-clip");
+    assert.ok(clipEl, "#island-clip must exist");
+    assert.equal(
+      clipEl.querySelector("#upload-canvas"),
+      null,
+      "UploadCanvas must not be mounted before a file drag",
+    );
+
+    const subsBeforeFocus = subscribeCalls;
+
+    // Focus Mail: lazy-loads buildMailCard and registers its State.subscribe listener.
+    const mailTask = {
+      id: "integration_mail",
+      name: "Mail",
+      color: "#0A84FF",
+      source: "integration",
+      isIntegration: true,
+      state: "idle",
+      steps: [],
+      stepIndex: 0,
+    };
+    State.tasks = [sessionTask, mailTask];
+    State.focusId = mailTask.id;
+    State.notify();
+    stepFrame();
+    await flush(20);
+    await new Promise((r) => setImmediate(r));
+    await flush(20);
+    stepFrame();
+
+    assert.equal(
+      subscribeCalls,
+      subsBeforeFocus + 1,
+      "focusing Mail must register buildMailCard's State.subscribe listener",
+    );
+
+    // Focus WhatsApp: lazy-loads buildWhatsAppCard and registers its State.subscribe listener.
+    const waTask = {
+      id: "integration_whatsapp",
+      name: "WhatsApp",
+      color: "#25D366",
+      source: "integration",
+      isIntegration: true,
+      state: "idle",
+      steps: [],
+      stepIndex: 0,
+    };
+    State.tasks = [sessionTask, mailTask, waTask];
+    State.focusId = waTask.id;
+    State.notify();
+    stepFrame();
+    await flush(20);
+    await new Promise((r) => setImmediate(r));
+    await flush(20);
+    stepFrame();
+
+    assert.equal(
+      subscribeCalls,
+      subsBeforeFocus + 2,
+      "focusing WhatsApp must register buildWhatsAppCard's State.subscribe listener",
+    );
+  } finally {
+    for (const unsub of unsubs) unsub();
+    State.subscribe = origSubscribe;
+    globalThis.requestAnimationFrame = prevRaf;
+    internals.invoke = prevInvoke;
+    delete internals.metadata;
+    State.tasks = prevTasks;
+    State.focusId = prevFocusId;
+    State.mode = prevMode;
+    State.view = prevView;
+  }
+});
+
+test("lazy overview card loads once, caches instance on revisit, and drops stale loads on rapid focus switch", async () => {
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevMode = State.mode;
+  const prevView = State.view;
+  const prevTasks = State.tasks;
+  const prevFocusId = State.focusId;
+  const prevInvoke = internals.invoke;
+  const origSubscribe = State.subscribe.bind(State);
+  const unsubs = [];
+
+  State.subscribe = (fn) => {
+    const unsub = origSubscribe(fn);
+    unsubs.push(unsub);
+    return unsub;
+  };
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
+  internals.invoke = () => Promise.resolve(null);
+  const stepFrame = makeFrameDriver();
+
+  try {
+    const sessionTask = {
+      id: "agent_claude",
+      name: "Claude",
+      color: "#D97757",
+      source: "agent",
+      isIntegration: false,
+      state: "active",
+      steps: ["Working"],
+      stepIndex: 0,
+    };
+    const spotifyTask = {
+      id: "integration_spotify",
+      name: "Spotify",
+      color: "#1DB954",
+      source: "integration",
+      isIntegration: true,
+      state: "idle",
+      steps: [],
+      stepIndex: 0,
+    };
+    const coucoudoroTask = {
+      id: "integration_coucoudoro",
+      name: "Pomodoro",
+      color: "#EF4444",
+      source: "integration",
+      isIntegration: true,
+      state: "idle",
+      steps: [],
+      stepIndex: 0,
+    };
+
+    State.tasks = [sessionTask, spotifyTask, coucoudoroTask];
+    State.focusId = sessionTask.id;
+
+    const root = dom.root();
+    const island = new Island(root);
+    State.mode = "expanded";
+    island.setView("overview");
+    stepFrame();
+
+    const leftBody = root.querySelector(".left-body");
+    assert.ok(leftBody, ".left-body must exist");
+
+    // Rapid focus switch: focus Coucoudoro (starts async import), then switch back
+    // to sessionTask before the import settles. The stale load must be dropped.
+    State.focusId = coucoudoroTask.id;
+    State.notify();
+    stepFrame();
+
+    State.focusId = sessionTask.id;
+    State.notify();
+    stepFrame();
+
+    await flush(20);
+    await new Promise((r) => setImmediate(r));
+    await flush(20);
+    stepFrame();
+
+    assert.ok(
+      leftBody.firstChild?.classList.contains("card-body"),
+      "stale Coucoudoro load must not overwrite ticker after focus moved away",
+    );
+
+    // Focus Spotify: loads and mounts once.
+    State.focusId = spotifyTask.id;
+    State.notify();
+    stepFrame();
+    await flush(20);
+    await new Promise((r) => setImmediate(r));
+    await flush(20);
+    stepFrame();
+
+    const firstSpotifyEl = leftBody.firstChild;
+    assert.ok(
+      firstSpotifyEl?.classList.contains("np-root"),
+      "Spotify card must mount lazily on first focus",
+    );
+
+    // Switch away and return: cached instance is reused synchronously.
+    State.focusId = sessionTask.id;
+    State.notify();
+    stepFrame();
+    assert.notEqual(leftBody.firstChild, firstSpotifyEl);
+
+    State.focusId = spotifyTask.id;
+    State.notify();
+    stepFrame();
+    assert.equal(
+      leftBody.firstChild,
+      firstSpotifyEl,
+      "revisiting Spotify must reuse the cached card instance synchronously",
+    );
+  } finally {
+    for (const unsub of unsubs) unsub();
+    State.subscribe = origSubscribe;
+    globalThis.requestAnimationFrame = prevRaf;
+    internals.invoke = prevInvoke;
+    delete internals.metadata;
+    State.tasks = prevTasks;
+    State.focusId = prevFocusId;
+    State.mode = prevMode;
+    State.view = prevView;
+  }
 });

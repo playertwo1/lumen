@@ -113,7 +113,9 @@ test("dictionary deletion and replacement failures keep the saved values and unf
   button(f.page, "Delete").fire("click");
   await flush();
   assert.match(f.page.querySelector(".hub-chips").textContent, /Coucou/);
-  const [, from, to] = f.page.find("input");
+  const [, from, to] = f.page
+    .find("input")
+    .filter((el) => el.getAttribute("type") !== "search");
   from.value = "cloud code";
   to.value = "Claude Code";
   const add = f.page.find("button").filter((b) => b.textContent === "Add")[1];
@@ -379,5 +381,110 @@ test("S01: rejeição do backend (colisão ou gatilho vazio) mostra a mensagem e
   button(f.page, "Save").fire("click");
   await flush();
   assert.match(error(f.page).textContent, /Escreva a frase/);
+  assert.equal(f.data.snippets.length, 1);
+});
+
+test("dictionary and replacements support accent-insensitive search, inline edit, validation, and offline hints", async (t) => {
+  const f = await fixture(t, dictionaryPage, {
+    words: {
+      words: ["Revisão", "Node.js", "C++"],
+      replacements: [
+        { id: "r1", from: "cloud code", to: "Claude Code" },
+        { id: "r2", from: "revisão", to: "Revisão Geral" },
+      ],
+    },
+  });
+
+  // Duplicate word surfaces clear pt-BR error via pageSave
+  const [wordInput, fromInput, toInput] = f.page
+    .find("input")
+    .filter((el) => el.getAttribute("type") !== "search");
+  const [wordSearch, repSearch] = f.page
+    .find("input")
+    .filter((el) => el.getAttribute("type") === "search");
+
+  wordInput.value = "node.js";
+  button(f.page, "Add").fire("click");
+  await flush();
+  assert.equal(error(f.page).hidden, false);
+  assert.match(error(f.page).textContent, /já está no dicionário/);
+
+  // Single-char word triggers offline hint
+  wordInput.value = "x";
+  wordInput.fire("input");
+  const hint = f.page.querySelector(".hub-offline-hint");
+  assert.ok(hint);
+  assert.equal(hint.hidden, false);
+  assert.match(hint.textContent, /Substituição/);
+  wordInput.value = "";
+  wordInput.fire("input");
+  assert.equal(hint.hidden, true);
+
+  // Accent-insensitive filter for words
+  wordSearch.value = "revisao";
+  wordSearch.fire("input");
+  assert.equal(f.page.find(".hub-chip").length, 1);
+  assert.match(f.page.querySelector(".hub-chips").textContent, /Revisão/);
+  wordSearch.value = "";
+  wordSearch.fire("input");
+  assert.equal(f.page.find(".hub-chip").length, 3);
+
+  // Empty replacement fields surface clear pt-BR error
+  fromInput.value = "apenas ouvido";
+  toInput.value = "   ";
+  const addRep = f.page
+    .find("button")
+    .filter((b) => b.textContent === "Add")[1];
+  addRep.fire("click");
+  await flush();
+  assert.equal(error(f.page).hidden, false);
+  assert.match(
+    error(f.page).textContent,
+    /Preencha os campos Ouvido e Escrito/,
+  );
+
+  // Overwriting an existing replacement updates it and shows pt-BR feedback
+  fromInput.value = "cloud code";
+  toInput.value = "Claude Code CLI";
+  addRep.fire("click");
+  await flush();
+  assert.match(
+    f.page.querySelector(".hub-status-ok").textContent,
+    /atualizada para «Claude Code CLI»/,
+  );
+
+  // Accent-insensitive filter for replacements
+  repSearch.value = "revisao";
+  repSearch.fire("input");
+  assert.equal(f.page.find(".hub-list-row").length, 1);
+  assert.match(
+    f.page.querySelector(".hub-list-row").textContent,
+    /Revisão Geral/,
+  );
+
+  // Inline Edit on a replacement row
+  button(f.page, "Edit").fire("click");
+  const editRow = f.page.querySelector(".hub-replacement-edit");
+  assert.ok(editRow);
+  const [editFrom, editTo] = editRow.find("input");
+  assert.equal(editFrom.value, "revisão");
+  assert.equal(editTo.value, "Revisão Geral");
+  editTo.value = "Revisão Técnica";
+  button(editRow, "Save").fire("click");
+  await flush();
+  assert.equal(f.page.querySelector(".hub-replacement-edit"), null);
+  assert.ok(f.data.words.replacements.some((r) => r.to === "Revisão Técnica"));
+});
+
+test("empty snippet body surfaces clear pt-BR validation message via pageSave", async (t) => {
+  const f = await fixture(t, snippetsPage);
+  const [trigger] = f.page.find("input");
+  const [text] = f.page.find("textarea");
+  trigger.value = "minha frase";
+  text.value = "   ";
+  button(f.page, "Save").fire("click");
+  await flush();
+  assert.equal(error(f.page).hidden, false);
+  assert.match(error(f.page).textContent, /Escreva o texto que será colado/);
   assert.equal(f.data.snippets.length, 1);
 });
