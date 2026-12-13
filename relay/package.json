@@ -7,7 +7,7 @@
     "deploy": "wrangler deploy",
     "typecheck": "tsc --noEmit",
     "test": "node --test tests/index.test.ts",
-    "lint": "biome lint .",
+    "lint": "biome lint --error-on-warnings .",
     "format:check": "biome format .",
     "format": "biome format --write ."
   },
