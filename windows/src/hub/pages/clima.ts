@@ -4,6 +4,7 @@
 // A rede só roda na busca (o que o dono digitou) e, depois da escolha, na previsão (cache de 30 min).
 // Frases em português puro, escritas direto (sem passar por `t`).
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   IlhaBridge,
@@ -33,7 +34,7 @@ export async function climaPage(
       ),
     );
   }
-  const status = h("div", { class: "hub-note", role: "status" });
+  const status = liveBannerSlot({ class: "hub-note" });
   const current = h("div", { class: "hub-card" });
   const results = h("div", { class: "hub-card" });
   results.hidden = true;
@@ -50,7 +51,7 @@ export async function climaPage(
     row("Cidade", "Digite o nome e clique na cidade certa na lista.", input),
   );
   page.append(
-    status,
+    status.el,
     current,
     searchCard,
     results,
@@ -94,7 +95,7 @@ export async function climaPage(
       () => {
         void IlhaBridge.weatherOff().then((result) => {
           if (result.ok) config = result.value;
-          status.textContent = "Clima desligado.";
+          status.show("Clima desligado.", { force: true });
           void drawCurrent();
         });
       },
@@ -138,11 +139,17 @@ export async function climaPage(
               void IlhaBridge.weatherChoose(city, config.unit).then(
                 (result) => {
                   if (!result.ok) {
-                    status.textContent = result.error;
+                    status.show(result.error, {
+                      politeness: "assertive",
+                      force: true,
+                    });
                     return;
                   }
                   config = result.value;
-                  status.textContent = `Clima ligado para ${city.name}.`;
+                  status.show(`Clima ligado para ${city.name}.`, {
+                    politeness: "polite",
+                    force: true,
+                  });
                   results.hidden = true;
                   input.value = "";
                   void drawCurrent();
@@ -169,10 +176,10 @@ export async function climaPage(
       void IlhaBridge.weatherSearch(query).then((result) => {
         if (mine !== token) return;
         if (!result.ok) {
-          status.textContent = result.error;
+          status.show(result.error, { politeness: "assertive", force: true });
           return;
         }
-        status.textContent = "";
+        status.clear();
         drawResults(result.value);
       });
     }, SEARCH_DELAY_MS);

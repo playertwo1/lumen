@@ -1,5 +1,6 @@
 // Small pieces every settings section draws with.
 
+import { alertBanner, statusBanner } from "../core/live-region";
 import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
 import { type Msg, t } from "../i18n/i18n";
 
@@ -210,11 +211,40 @@ export interface ReviewDiffOptions {
   refreshDelayMs?: number;
 }
 
-export function statusDot(ok: boolean): HTMLElement {
-  return h("i", {
-    class: "dot",
-    style: `background:${ok ? "#22c55e" : "#f4505e"}`,
-  });
+export type StatusDotState = "ok" | "missing" | "error";
+
+const STATUS_DOT_COLOR: Record<StatusDotState, string> = {
+  ok: "#22c55e",
+  missing: "#f4505e",
+  error: "var(--hub-red, #f4505e)",
+};
+
+function defaultStatusDotLabel(state: StatusDotState): string {
+  if (state === "ok") return t("Stored");
+  if (state === "error") return t("Save failed");
+  return t("Not stored");
+}
+
+export function setStatusDot(
+  el: HTMLElement,
+  state: boolean | StatusDotState,
+  label?: string,
+): void {
+  const resolved: StatusDotState =
+    typeof state === "boolean" ? (state ? "ok" : "missing") : state;
+  el.style.background = STATUS_DOT_COLOR[resolved];
+  el.setAttribute("role", "img");
+  el.setAttribute("aria-label", label ?? defaultStatusDotLabel(resolved));
+  el.dataset.status = resolved;
+}
+
+export function statusDot(
+  ok: boolean | StatusDotState,
+  label?: string,
+): HTMLElement {
+  const el = h("i", { class: "dot" });
+  setStatusDot(el, ok, label);
+  return el;
 }
 
 export function renderDiff(text: string): HTMLElement {
@@ -263,7 +293,7 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     // empty and written over.
     clear(container);
     container.append(
-      h("div", { class: "notice err", text: errorText(err) }),
+      alertBanner({ class: "notice err", text: errorText(err) }),
       h(
         "div",
         { class: "row" },
@@ -293,7 +323,7 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
       if (doneText) {
         clear(container);
         container.append(
-          h("div", { class: "notice ok", text: doneText(backups ?? "") }),
+          statusBanner({ class: "notice ok", text: doneText(backups ?? "") }),
         );
         globalThis.setTimeout(() => void onApplied(), refreshDelayMs);
       } else {
@@ -302,7 +332,7 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     } catch (err) {
       confirm.disabled = false;
       container.append(
-        h("div", { class: "notice err", text: formatApplyError(err) }),
+        alertBanner({ class: "notice err", text: formatApplyError(err) }),
       );
     }
   });

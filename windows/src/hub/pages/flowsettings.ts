@@ -2,6 +2,7 @@
 // model, the Notetaker's summaries, the window and the history. Port of
 // FlowHubSettings.swift.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { h, clear } from "../../views/dom";
 import { PRODUCT_NAME, t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
@@ -341,12 +342,13 @@ export async function flowSettingsPage(
   ];
   const cancelKeyPicker = (): HTMLElement => {
     const current = prefs.cancelKey ?? "Escape";
-    const message = h("span", {
+    const message = liveBannerSlot({
+      tag: "span",
       class: "hub-note",
-      role: "alert",
-      style: "color:#F7B32B",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+      attrs: { style: "color:#F7B32B" },
     });
-    message.hidden = true;
     const pick = select(
       cancelKeys.map(([id, text]) => [id, text] as [string, string]),
       current,
@@ -354,17 +356,16 @@ export async function flowSettingsPage(
         void FlowBridge.checkCancelKey(code).then((problem) => {
           if (problem) {
             pick.value = current;
-            message.textContent = problem;
-            message.hidden = false;
+            message.show(problem, { force: true });
             return;
           }
-          message.hidden = true;
+          message.clear();
           void ctx.setPrefs((p) => (p.cancelKey = code));
         });
       },
       "Tecla para cancelar o ditado",
     );
-    return h("span", { class: "mascot-setting" }, pick, message);
+    return h("span", { class: "mascot-setting" }, pick, message.el);
   };
   page.append(label(t("Keys")));
   const keysCard = card(

@@ -29,6 +29,7 @@ test("all five window stylesheets import core/targets.css", () => {
 test("Island controls expand via ::before, range sliders are 24px tall, and tight clusters keep >= 24px spacing", () => {
   const css = read("style.css");
   for (const sel of [
+    ".header-actions button::before",
     ".icon-btn::before",
     ".diff-head .icon-btn::before",
     ".switch::before",
@@ -39,6 +40,37 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
+  assert.ok(
+    css.includes(".header-actions button:focus-visible"),
+    "style.css should style .header-actions button:focus-visible",
+  );
+  assert.match(
+    css,
+    /\.tab\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".tab must meet 24px minimum height via --target-min",
+  );
+  assert.match(
+    css,
+    /\.ticker\s*\{[^}]*height:\s*48px/s,
+    ".ticker must accommodate two 24px rows",
+  );
+  assert.match(
+    css,
+    /\.ticker-row\s*\{[^}]*height:\s*var\(--target-min\)/s,
+    ".ticker-row must be 24px tall via --target-min",
+  );
+  const tickerTs = read("views/ticker.ts");
+  assert.match(tickerTs, /const ROW_H = 24;/);
+  assert.match(
+    tickerTs,
+    /row\.el\.style\.transform = `translateY\(\$\{y\}px\)`;/,
+    ".ticker-row button itself must not be scaled below 24px",
+  );
+  assert.match(
+    tickerTs,
+    /row\.content\.style\.transform = `translateX\(\$\{-phase \* 10\}px\) scale\(\$\{scale\}\)`;/,
+    "COMPLETED_SCALE must apply only to inner ticker content",
+  );
   assert.match(
     css,
     /\.switch::after\s*\{/,
@@ -117,5 +149,57 @@ test("Settings, Painel, and Pill controls expand via ::before without clipping",
     pill,
     /\.capsule\.open\s*\{[^}]*overflow:\s*visible\s*;/s,
     "open .capsule must not clip hit targets",
+  );
+});
+
+test("Hub sidebar scroll-padding, Hub chips, and Mail filter chips reuse .hit-target and --target-min", () => {
+  const hubCss = read("hub/hub.css");
+  assert.match(
+    hubCss,
+    /\.hub-groups\s*\{[^}]*scroll-padding-top:\s*36px\s*;/s,
+    ".hub-groups must offset scrolled focus targets below sticky .hub-group headers",
+  );
+  assert.match(
+    hubCss,
+    /\.hub-chip\s+button:focus-visible\b/,
+    ".hub-chip button must have an explicit :focus-visible outline",
+  );
+
+  const styleCss = read("style.css");
+  assert.match(
+    styleCss,
+    /\.mail-filters\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".mail-filters must reserve at least --target-min height so overflow-x: auto does not clip ::before targets",
+  );
+  assert.match(
+    styleCss,
+    /\.mail-chip\s*\{[^}]*min-width:\s*var\(--target-min\)/s,
+    ".mail-chip must enforce at least --target-min width",
+  );
+  assert.doesNotMatch(
+    styleCss,
+    /button\.gh-cell\b/,
+    "style.css should no longer style individual button.gh-cell targets",
+  );
+  assert.match(
+    styleCss,
+    /\.gh-cell\.active\s*\{/,
+    "style.css should highlight the active heatmap day",
+  );
+
+  assert.match(
+    read("hub/pages/words.ts"),
+    /class:\s*["']hit-target["']/,
+    "words.ts chip remove buttons should reuse .hit-target",
+  );
+  assert.match(
+    read("hub/pages/mail.ts"),
+    /class:\s*["']hit-target["']/,
+    "hub/pages/mail.ts chip remove buttons should reuse .hit-target",
+  );
+  assert.match(
+    read("views/mail.ts"),
+    /mail-chip hit-target/,
+    "views/mail.ts filter chips should reuse .hit-target",
   );
 });
