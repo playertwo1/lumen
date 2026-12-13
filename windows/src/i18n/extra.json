@@ -7915,9 +7915,6 @@
     "Delegated session": {
       "pt-BR": "Sessão delegada"
     },
-    "Session completed": {
-      "pt-BR": "Concluído"
-    },
     "Ended with an error": {
       "pt-BR": "Com erro"
     },
@@ -9693,9 +9690,6 @@
     },
     "Remove watcher": {
       "pt-BR": "Remover vigia"
-    },
-    "Repository (owner/name)": {
-      "pt-BR": "Repositório (dono/nome)"
     },
     "Send the summary every day at": {
       "pt-BR": "Mandar o resumo todo dia às"
