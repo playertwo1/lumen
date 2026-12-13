@@ -1,6 +1,7 @@
 @import "./focus-tokens.css";
 @import "./tokens.css";
 @import "./core/targets.css";
+@import "./views/companion-popover.css";
 
 /* Coucou for Windows — same palette, sizes and type scale as the macOS island.
    Every colour below is copied from the Swift views. */
@@ -64,6 +65,14 @@ body {
   inset: 0;
   overflow: hidden;
   border-radius: inherit;
+}
+
+#bot-btn {
+  position: absolute;
+  z-index: 6;
+  border-radius: 999px;
+  overflow: visible;
+  cursor: pointer;
 }
 
 #bot-canvas,
@@ -472,17 +481,26 @@ body {
 .header-actions {
   margin-left: auto;
   display: flex;
-  gap: 14px;
+  align-items: center;
+  gap: 10px;
   padding-right: 16px;
 }
 
 .header-actions button {
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--dim-2);
   display: grid;
   place-items: center;
-  cursor: default;
+  min-width: 24px;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.header-actions button:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ink);
 }
 
 .header-actions button.on {

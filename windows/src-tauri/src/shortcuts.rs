@@ -84,6 +84,8 @@ pub const ACTIONS: &[ActionDef] = &[
     // Histórico da área de transferência e "Copiar texto da tela". H e O não são caracteres AltGr nos layouts verificados.
     action("clipboardHistory", "Ctrl+Alt+H", true, true),
     action("ocrScreen", "Ctrl+Alt+O", true, true),
+    // Painel grande: B não é caractere AltGr nos layouts verificados.
+    action("togglePainel", "Ctrl+Alt+B", true, true),
 ];
 
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -114,6 +116,7 @@ pub fn description(id: &str) -> &'static str {
         "voiceCommand" => n_("Voice command"),
         "clipboardHistory" => n_("Clipboard history"),
         "ocrScreen" => n_("Copy text from the screen"),
+        "togglePainel" => n_("Open or close the big panel"),
         _ => "Coucou",
     }
 }

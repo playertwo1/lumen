@@ -139,3 +139,24 @@ test("no interactive control has unguarded outline: none or outline: 0 across th
     }
   }
 });
+
+test("lumen.html and mochi.html import focus-tokens.css and targets.css without outline suppression", () => {
+  for (const htmlFile of ["../lumen.html", "../mochi.html"]) {
+    const html = readCss(htmlFile);
+    assert.match(
+      html,
+      /<link\s+rel="stylesheet"\s+href="\/src\/focus-tokens\.css"\s*\/?>/,
+      `${htmlFile} should import /src/focus-tokens.css`,
+    );
+    assert.match(
+      html,
+      /<link\s+rel="stylesheet"\s+href="\/src\/core\/targets\.css"\s*\/?>/,
+      `${htmlFile} should import /src/core/targets.css`,
+    );
+    assert.doesNotMatch(
+      html,
+      /outline\s*:\s*(none|0)\b/i,
+      `${htmlFile} must not suppress focus outlines`,
+    );
+  }
+});

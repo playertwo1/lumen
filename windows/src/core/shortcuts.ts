@@ -37,6 +37,7 @@ export const SHORTCUT_TEXT = {
   // Só com texto em português (pt-BR, D-053.7), em extra.json.
   clipboardHistory: N_("Clipboard history"),
   ocrScreen: N_("Copy text from the screen"),
+  togglePainel: N_("Open or close the big panel"),
   island: {
     nextPrev: N_("Next or previous pill"),
     byNumber: N_("Go to pill 1 to 9"),
@@ -47,6 +48,7 @@ export const SHORTCUT_TEXT = {
     newChat: N_("Start a new chat"),
     settings: N_("Open Settings"),
     pin: N_("Keep the island open"),
+    painel: N_("Open or close the big panel"),
     close: N_("Close the island"),
   },
 } as const;
@@ -71,7 +73,8 @@ export type ShortcutId =
   | "captureScreen"
   | "voiceCommand"
   | "clipboardHistory"
-  | "ocrScreen";
+  | "ocrScreen"
+  | "togglePainel";
 
 export interface ShortcutDef {
   id: ShortcutId;
@@ -113,6 +116,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Histórico da área de transferência e "Copiar texto da tela": H e O não são caracteres AltGr nos layouts verificados.
   def("clipboardHistory", "Ctrl+Alt+H", true, true),
   def("ocrScreen", "Ctrl+Alt+O", true, true),
+  // Painel grande: B não é caractere AltGr nos layouts verificados.
+  def("togglePainel", "Ctrl+Alt+B", true, true),
 ];
 
 export interface Binding {
@@ -523,6 +528,7 @@ export const ISLAND_SHORTCUTS: readonly {
   { keys: "Ctrl+K", description: SHORTCUT_TEXT.island.newChat },
   { keys: "Ctrl+,", description: SHORTCUT_TEXT.island.settings },
   { keys: "Ctrl+P", description: SHORTCUT_TEXT.island.pin },
+  { keys: "Ctrl+B", description: SHORTCUT_TEXT.island.painel },
   { keys: "Esc", description: SHORTCUT_TEXT.island.close },
 ];
 
@@ -537,7 +543,8 @@ export type IslandKeyAction =
   | { kind: "diff" }
   | { kind: "newChat" }
   | { kind: "settings" }
-  | { kind: "pin" };
+  | { kind: "pin" }
+  | { kind: "togglePainel" };
 
 /**
  * A key pressed while the island has the keyboard → what it does, or null to
@@ -564,6 +571,7 @@ export function islandKeyAction(
     : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
   if (letter === "k") return ctx.view === "prompt" ? { kind: "newChat" } : null;
   if (letter === "p") return { kind: "pin" };
+  if (letter === "b") return { kind: "togglePainel" };
   if (letter === "o") return { kind: "openSelection" };
   // The diff lives in the overview's left card: ⌘E means something only there.
   if (letter === "e") return ctx.view === "overview" ? { kind: "diff" } : null;

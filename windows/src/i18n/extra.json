@@ -10518,6 +10518,9 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Open or close the big panel": {
+      "zh-Hans": "打开或关闭大面板", "hi": "बड़ा पैनल खोलें या बंद करें", "es": "Abrir o cerrar el panel grande", "ar": "فتح اللوحة الكبيرة أو إغلاقها", "fr": "Ouvrir ou fermer le grand panneau", "bn": "বড় প্যানেল খুলুন বা বন্ধ করুন", "pt-BR": "Abrir ou fechar o painel grande", "ru": "Открыть или закрыть большую панель", "id": "Buka atau tutup panel besar", "de": "Großes Panel öffnen oder schließen", "tr": "Büyük paneli aç veya kapat", "ko": "큰 패널 열기 또는 닫기", "ja": "大きいパネルを開くまたは閉じる"
     }
   }
 }

@@ -95,7 +95,8 @@ import {
   type ViewHost,
   type ViewRegistry,
 } from "../views/views";
-import { h, informativeCanvas, svg } from "../views/dom";
+import { companionButton, h, informativeCanvas, svg } from "../views/dom";
+import { CompanionActionPopover } from "../views/companion-popover";
 import { ICONS } from "../views/icons";
 import {
   buildSessionDropList,
@@ -219,8 +220,12 @@ export class Island {
   private contentEl!: HTMLElement;
   private viewsEl!: HTMLElement;
   private viewHeading!: HTMLHeadingElement;
+  private botButton!: HTMLButtonElement;
   private botCanvas!: HTMLCanvasElement;
   private botGlow!: HTMLElement;
+  private companionPopover!: CompanionActionPopover;
+  private botMouseClickHandled = false;
+  private botBtnSize = 0;
   private greetingCanvas!: HTMLCanvasElement;
   private miniGrid!: HTMLElement;
   private clockEl!: HTMLElement;
@@ -559,6 +564,8 @@ export class Island {
         this.collapse();
       },
       closePainel: () => this.closePainel(),
+      togglePainel: () => void this.togglePainel(),
+      toggleCompanionMenu: (trigger) => this.toggleCompanionMenu(trigger),
       showCardFor: (pillId) => this.showCardFor(pillId),
       openChat: () => this.openChatFromPainel(),
       openPainelAt: (area) => void this.openPainelAt(area),
@@ -593,8 +600,78 @@ export class Island {
       this.closedText,
     );
     this.botGlow = h("div", { id: "bot-glow" });
-    this.botCanvas = informativeCanvas(tl("Lumen companion"), {
-      id: "bot-canvas",
+    const companion = companionButton({
+      id: "bot-btn",
+      canvasId: "bot-canvas",
+      label: tl("Lumen companion"),
+      title: "Painel grande do Lumen",
+      onClick: (e) => {
+        e.stopPropagation();
+        if (this.botMouseClickHandled) {
+          this.botMouseClickHandled = false;
+          return;
+        }
+        Sound.resume();
+        this.fsm.userInteracted();
+        if (State.mode !== "expanded") {
+          this.fsm.click();
+          return;
+        }
+        void this.togglePainel();
+      },
+      onKeyDown: (e) => {
+        const ke = e as KeyboardEvent;
+        if ((ke.shiftKey && ke.key === "F10") || ke.key === "ContextMenu") {
+          ke.preventDefault();
+          ke.stopPropagation();
+          this.toggleCompanionMenu(this.botButton);
+        }
+      },
+    });
+    this.botButton = companion.button;
+    this.botCanvas = companion.canvas;
+    this.companionPopover = new CompanionActionPopover({
+      label: "Ações do Lumen",
+      title: "Ações do Lumen",
+      variant: "island",
+      actions: [
+        {
+          id: "painel",
+          label: "Painel grande",
+          icon: "expand",
+          onSelect: () => void this.togglePainel(),
+        },
+        {
+          id: "wardrobe",
+          label: "Guarda-roupa",
+          icon: "wardrobe",
+          onSelect: () => this.toggleWardrobe(),
+        },
+        {
+          id: "desktop",
+          label: "Enviar para área de trabalho",
+          icon: "desktop",
+          onSelect: () => this.flyOutOrHome(),
+        },
+      ],
+      islandPosition: {
+        getCorner: () => State.settings.islandCorner || "top",
+        onSelect: (corner) => {
+          State.settings.islandCorner = corner;
+          void Bridge.saveSettings(State.settings);
+          State.notify();
+        },
+      },
+      onOpenChange: (open) => {
+        if (open) {
+          this.fsm.pinned = true;
+          this.fsm.cancelTimers();
+          void Bridge.focusWindow(true);
+        } else {
+          this.fsm.pinned =
+            this.holdingOpen || State.isPinned || State.pendingApproval != null;
+        }
+      },
     });
     this.greetingCanvas = informativeCanvas(tl("Lumen greeting animation"), {
       id: "greeting-canvas",
@@ -705,7 +782,8 @@ export class Island {
       { id: "island" },
       this.clipEl,
       this.botGlow,
-      this.botCanvas,
+      this.botButton,
+      this.companionPopover.el,
       this.miniGrid,
       this.compactCenterEl,
       this.compactPlan,
@@ -900,6 +978,7 @@ export class Island {
   }
 
   collapse() {
+    if (this.companionPopover?.open) this.companionPopover.close(false);
     // A waiting card is only ever folded, never dropped by a close.
     if (State.pendingApproval) {
       this.foldApproval();
@@ -1650,6 +1729,16 @@ export class Island {
     else await this.openPainel();
   }
 
+  toggleCompanionMenu(trigger: HTMLElement) {
+    this.companionPopover.updateAction("desktop", {
+      label: State.mochiOnDesktop
+        ? "Voltar para a Ilha"
+        : "Enviar para área de trabalho",
+      disabled: !this.canLeaveIsland(),
+    });
+    this.companionPopover.toggle(trigger);
+  }
+
   /**
    * Rust first makes the window the big panel's (hung from the top of the display, centred), then
    * the island's own shape springs open inside it. Only from the open island: the greeting and the
@@ -2135,7 +2224,13 @@ export class Island {
         !this.desktop.carrying;
       this.botPressOnOpenIsland = false;
       this.botPress = null;
-      if (clickedBot) void this.togglePainel();
+      if (clickedBot) {
+        this.botMouseClickHandled = true;
+        setTimeout(() => {
+          this.botMouseClickHandled = false;
+        }, 0);
+        void this.togglePainel();
+      }
       this.islandPress = null;
       if (this.islandDragging) {
         this.islandDragging = false;
@@ -2164,7 +2259,9 @@ export class Island {
     // does on macOS.
     window.addEventListener("keydown", (e) => {
       if (e.key === "Escape" && State.mode === "expanded") {
-        if (State.pendingApproval) this.foldApproval();
+        if (this.companionPopover.open) {
+          this.companionPopover.close(true);
+        } else if (State.pendingApproval) this.foldApproval();
         else if (!State.isPinned) this.collapse();
       }
       State.lastActivity = performance.now();
@@ -2602,6 +2699,10 @@ export class Island {
     const visible =
       p.opacity > 0 && !greetingActive && !this.uploadActive && !away;
     this.botCanvas.style.opacity = visible ? "1" : "0";
+    this.botButton.style.opacity = visible ? "1" : "0";
+    const interactive = visible && State.mode !== "hidden";
+    this.botButton.tabIndex = interactive ? 0 : -1;
+    this.botButton.setAttribute("aria-hidden", interactive ? "false" : "true");
 
     if (
       State.mode === "expanded" &&
@@ -2640,8 +2741,16 @@ export class Island {
       this.botCanvas.style.width = `${wCss}px`;
       this.botCanvas.style.height = `${hCss}px`;
     }
-    this.botCanvas.style.left = `${this.botCx.value - wCss / 2}px`;
-    this.botCanvas.style.top = `${this.botCy.value - BOT_OVERHANG / 2 - hCss / 2}px`;
+    const btnSize = Math.max(24, Math.round(size * 0.68));
+    if (this.botBtnSize !== btnSize) {
+      this.botBtnSize = btnSize;
+      this.botButton.style.width = `${btnSize}px`;
+      this.botButton.style.height = `${btnSize}px`;
+    }
+    this.botButton.style.left = `${this.botCx.value - btnSize / 2}px`;
+    this.botButton.style.top = `${this.botCy.value - btnSize / 2}px`;
+    this.botCanvas.style.left = `${(btnSize - wCss) / 2}px`;
+    this.botCanvas.style.top = `${(btnSize - BOT_OVERHANG - hCss) / 2}px`;
 
     const ctx = this.botCanvas.getContext("2d");
     if (!ctx) return;

@@ -781,6 +781,20 @@ export const Bridge = {
   /** Asleep, the cursor poll stops. */
   desktopSetAsleep: (asleep: boolean) =>
     call<void>("desktop_mochi_set_asleep", { asleep }),
+  /** Keyboard / single-pointer step or corner move for the desktop companion. */
+  desktopMoveStep: (dx: number, dy: number, corner?: string) =>
+    call<[number, number] | null>("desktop_mochi_move_step", {
+      dx,
+      dy,
+      corner: corner ?? null,
+    }),
+  /** Expands or restores the desktop companion window bounds for its action popover. */
+  desktopSetPopoverOpen: (open: boolean) =>
+    call<{
+      companionX: number;
+      companionY: number;
+      popoverSide: "left" | "right";
+    } | null>("desktop_mochi_set_popover_open", { open }),
 
   // ── Spotify (src-tauri/src/spotify.rs) ────────────────────────────────────
   /** Reads the player again (the card came on screen) and reports it. */
