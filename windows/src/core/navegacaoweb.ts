@@ -27,10 +27,17 @@ export const MAX_DOMINIO = 253;
  * sem esquema, porta nem caminho. `null` para outro esquema, usuário e senha, nome sem ponto (uma sigla
  * como `com` liberaria tudo) e caracteres que um servidor não tem. `localhost` e IP só se o dono digitar.
  */
+function hasInvalidDomainChar(s: string): boolean {
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c <= 0x20 || c === 0x7f || c === 0x5c) return true;
+  }
+  return false;
+}
+
 export function dominioDe(raw: string): string | null {
   let v = raw.trim();
-  if (!v || v.length > MAX_DOMINIO + 60 || /[\u0000-\u0020\u007f\\]/.test(v))
-    return null;
+  if (!v || v.length > MAX_DOMINIO + 60 || hasInvalidDomainChar(v)) return null;
   if (v.startsWith("*.")) v = v.slice(2);
   const m = /^([a-zA-Z][a-zA-Z0-9+.-]*):\/\/(.*)$/.exec(v);
   if (m && !/^https?$/i.test(m[1])) return null;

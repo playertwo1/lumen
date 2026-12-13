@@ -8,6 +8,7 @@
 
 import { h, clear, informativeCanvas } from "./dom";
 import { Bridge } from "../core/bridge";
+import { liveBannerSlot, type Politeness } from "../core/live-region";
 import { washRGBA } from "../core/layout";
 import { Recap } from "../recap/recap";
 import { renderShareImage, toPngBlob, toPngDataUrl } from "../recap/share";
@@ -234,7 +235,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
     const thumb = informativeCanvas(tl("Weekly recap preview"), {
       class: "recap-thumb",
     });
-    const status = h("div", { class: "recap-status" });
+    const status = liveBannerSlot({ class: "recap-status" });
     const sw = h("button", {
       type: "button",
       role: "switch",
@@ -255,10 +256,16 @@ export function buildRecap(actions: ViewActions): ViewHost {
       }
     };
 
-    const say = (text: string, extra?: HTMLElement) => {
-      clear(status);
-      status.append(h("span", { text }));
-      if (extra) status.append(extra);
+    const say = (
+      text: string,
+      extra?: HTMLElement,
+      politeness: Politeness = "polite",
+    ) => {
+      status.show(text, {
+        politeness,
+        children: extra ? [extra] : undefined,
+        force: true,
+      });
     };
 
     sw.addEventListener("click", () => {
@@ -267,7 +274,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
       sw.setAttribute("aria-checked", String(next));
       void Recap.setHideProjects(next);
       draw();
-      clear(status);
+      status.clear();
     });
 
     const save = btn(tl("Save image"), "primary", async () => {
@@ -289,7 +296,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
           }),
         );
       } catch (err) {
-        say(String(err).replace(/^Error:\s*/, ""));
+        say(String(err).replace(/^Error:\s*/, ""), undefined, "assertive");
       } finally {
         save.disabled = false;
       }
@@ -297,7 +304,12 @@ export function buildRecap(actions: ViewActions): ViewHost {
 
     const copy = btn(tl("Copy"), "secondary", async () => {
       if (!shareCanvas) return;
-      say((await copyImage(shareCanvas)) ? T.copied : T.copyUnavailable);
+      const ok = await copyImage(shareCanvas);
+      say(
+        ok ? T.copied : T.copyUnavailable,
+        undefined,
+        ok ? "polite" : "assertive",
+      );
     });
 
     clear(card);
@@ -323,7 +335,7 @@ export function buildRecap(actions: ViewActions): ViewHost {
             copy,
             btn(tl("Back"), "secondary", showSummary),
           ),
-          status,
+          status.el,
         ),
       ),
     );

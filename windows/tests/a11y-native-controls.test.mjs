@@ -5,9 +5,7 @@ import { sent } from "./tauri.mjs";
 
 installFakeDom();
 
-const { AccessibleSlider, h, scrollableRegion } = await import(
-  "../src/views/dom.ts"
-);
+const { h, scrollableRegion } = await import("../src/views/dom.ts");
 const { buildPill } = await import("../src/views/pills.ts");
 const { buildSpotifyCard, buildSpotifyPill } = await import(
   "../src/views/spotify.ts"
@@ -23,7 +21,6 @@ const { renderDiff } = await import("../src/settings/parts.ts");
 const { Spotify } = await import("../src/core/spotify.ts");
 const { Music } = await import("../src/core/music.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
-const { State } = await import("../src/core/state.ts");
 const { DIFF_STEP_MARKER } = await import("../src/core/diff.ts");
 const { setLanguage, tl } = await import("../src/i18n/i18n.ts");
 
@@ -123,56 +120,7 @@ test("buildSpotifyPill uses sibling buttons (no nesting) and reveals controls on
   assert.equal(pill.el.classList.contains("controls"), false);
 });
 
-test("AccessibleSlider exposes ARIA slider semantics and responds to Arrow, Page, Home, and End keys", () => {
-  const changes = [];
-  const commits = [];
-  const slider = new AccessibleSlider({
-    accent: "#1DB954",
-    label: "Volume",
-    min: 0,
-    max: 100,
-    step: 0.05,
-    largeStep: 0.1,
-    formatValue: (_f, v) => `${v}%`,
-    onChange: (f) => changes.push(Math.round(f * 100)),
-    onCommit: (f) => commits.push(Math.round(f * 100)),
-  });
-  slider.set(0.5);
-  assert.equal(slider.el.getAttribute("role"), "slider");
-  assert.equal(slider.el.getAttribute("tabindex"), "0");
-  assert.equal(slider.el.getAttribute("aria-label"), "Volume");
-  assert.equal(slider.el.getAttribute("aria-valuemin"), "0");
-  assert.equal(slider.el.getAttribute("aria-valuemax"), "100");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  assert.equal(slider.el.getAttribute("aria-valuetext"), "50%");
-
-  const press = (key) => slider.el.fire("keydown", { key });
-  press("ArrowRight");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "55");
-  press("ArrowUp");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "60");
-  press("ArrowLeft");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "55");
-  press("ArrowDown");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  press("PageUp");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "60");
-  press("PageDown");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  press("Home");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "0");
-  press("End");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "100");
-  assert.deepEqual(commits, [55, 60, 55, 50, 60, 50, 0, 100]);
-
-  slider.enabled = false;
-  assert.equal(slider.el.getAttribute("tabindex"), "-1");
-  assert.equal(slider.el.getAttribute("aria-disabled"), "true");
-  press("Home");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "100");
-});
-
-test("Spotify and Music cards use AccessibleSlider and native artwork button", () => {
+test("Spotify and Music cards use NowPlayingBar and native artwork button", () => {
   const openBefore = sent("spotify_open").length;
   Spotify.state = {
     installed: true,
@@ -273,7 +221,7 @@ test("WhatsApp ignore button is an un-nested sibling button and scrollable regio
   assert.equal(document.activeElement, ignoreBtn);
 });
 
-test("GitHub heatmap cells are native buttons with accessible names", () => {
+test("GitHub heatmap uses a single focusable spatial widget with polite live updates", () => {
   const pulse = { login: "alice", myPRs: [], toReview: [], mainCI: [] };
   const activity = {
     total: 3,
@@ -283,17 +231,40 @@ test("GitHub heatmap cells are native buttons with accessible names", () => {
   const card = githubPulseCard(pulse, null, activity, () => {});
   card.querySelector(".gh-spark").fire("click");
   const detail = githubDetail(pulse, null, activity, () => {});
-  const cells = detail
+  const buttonCells = detail
     .find("BUTTON")
     .filter((b) => b.classList.contains("gh-cell"));
-  assert.equal(cells.length, 1);
-  assert.equal(cells[0].getAttribute("type"), "button");
-  assert.ok(cells[0].getAttribute("aria-label")?.includes("3"));
+  assert.equal(buttonCells.length, 0);
+  const grid = detail.querySelector(".gh-grid");
+  assert.equal(grid.getAttribute("tabindex"), "0");
+  assert.ok(grid.getAttribute("aria-label"));
+  const liveHeader = detail.querySelector(".gh-head-right");
+  assert.equal(liveHeader.getAttribute("aria-live"), "polite");
+  grid.fire("focus");
+  assert.ok(liveHeader.textContent.includes("3"));
 });
 
 test("Ticker diff rows are native buttons enabled only when showing a diff", () => {
   const tapped = [];
   const ticker = new Ticker((id) => tapped.push(id));
+  const rows = ticker.el.find(".ticker-row");
+  assert.equal(rows.length, 3);
+  for (const r of rows) {
+    assert.equal(r.tagName, "BUTTON");
+    assert.equal(r.getAttribute("type"), "button");
+    // Before sync(), all rows are empty and hidden from assistive technology.
+    assert.equal(r.getAttribute("aria-hidden"), "true");
+    // Only the shimmer span supplies accessible text; the dim overlay is hidden.
+    const textSpans = r.find(".tick-text");
+    assert.equal(textSpans.length, 2);
+    const shimmerSpan = textSpans.find((s) => s.classList.contains("shimmer"));
+    const dimSpan = textSpans.find((s) => !s.classList.contains("shimmer"));
+    assert.ok(shimmerSpan);
+    assert.ok(dimSpan);
+    assert.equal(shimmerSpan.getAttribute("aria-hidden"), null);
+    assert.equal(dimSpan.getAttribute("aria-hidden"), "true");
+  }
+
   ticker.sync({
     id: "agent_claude",
     name: "Claude",
@@ -304,21 +275,56 @@ test("Ticker diff rows are native buttons enabled only when showing a diff", () 
     steps: ["Reading file", `${DIFF_STEP_MARKER}app.ts\t4:2:7`],
     stepSeq: 1,
   });
-  const rows = ticker.el.find(".ticker-row");
-  assert.equal(rows.length, 3);
-  for (const r of rows) {
-    assert.equal(r.tagName, "BUTTON");
-    assert.equal(r.getAttribute("type"), "button");
-  }
-  // Row A: plain step -> disabled and tabindex -1
+  // Row A: plain step -> disabled, tabindex -1, exposed to AT
   assert.equal(rows[0].disabled, true);
   assert.equal(rows[0].tabIndex, -1);
-  // Row B: diff step -> enabled and tabindex 0
+  assert.equal(rows[0].getAttribute("aria-hidden"), null);
+  // Row B: diff step -> enabled, tabindex 0, exposed to AT
   assert.equal(rows[1].disabled, false);
   assert.equal(rows[1].tabIndex, 0);
+  assert.equal(rows[1].getAttribute("aria-hidden"), null);
   assert.ok(rows[1].getAttribute("aria-label")?.includes("app.ts"));
+  // Row C: permanent animation buffer -> always hidden from AT
+  assert.equal(rows[2].disabled, true);
+  assert.equal(rows[2].getAttribute("tabindex"), "-1");
+  assert.equal(rows[2].getAttribute("aria-hidden"), "true");
   rows[1].fire("click");
   assert.deepEqual(tapped, [7]);
+
+  // Mid-slide incoming step on Row C keeps Row C hidden from AT.
+  ticker.sync({
+    id: "agent_claude",
+    name: "Claude",
+    color: "#E07A5F",
+    state: "working",
+    source: "agent",
+    isIntegration: false,
+    steps: [
+      "Reading file",
+      `${DIFF_STEP_MARKER}app.ts\t4:2:7`,
+      "Running tests",
+    ],
+    stepSeq: 2,
+  });
+  ticker.tick(100);
+  assert.equal(rows[2].getAttribute("aria-hidden"), "true");
+
+  // Empty/whitespace step restores disabled state and aria-hidden="true".
+  ticker.sync({
+    id: "agent_claude",
+    name: "Claude",
+    color: "#E07A5F",
+    state: "working",
+    source: "agent",
+    isIntegration: false,
+    steps: ["Reading file", "   "],
+    stepSeq: 1,
+  });
+  assert.equal(rows[0].getAttribute("aria-hidden"), null);
+  assert.equal(rows[1].disabled, true);
+  assert.equal(rows[1].tabIndex, -1);
+  assert.equal(rows[1].getAttribute("aria-hidden"), "true");
+  assert.equal(rows[2].getAttribute("aria-hidden"), "true");
 });
 
 test("scrollableRegion sets tabindex, role, and live aria-label across views and settings", () => {

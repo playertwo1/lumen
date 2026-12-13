@@ -2,6 +2,7 @@
 // model, the Notetaker's summaries, the window and the history. Port of
 // FlowHubSettings.swift.
 
+import { alertBanner, liveBannerSlot } from "../../core/live-region";
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
@@ -19,6 +20,7 @@ import {
   type SummaryEngine,
 } from "../../core/flow";
 import { comboFromKeys } from "../keys";
+import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
 import {
@@ -106,19 +108,34 @@ function listenModels(
   shared.subs.add(sub);
 }
 
-/** Copies the failed download's diagnostic text; the label says how it went. */
-function copyDiagnosticButton(text: string): HTMLButtonElement {
+/** Copies privacy-safe diagnostic text (static or fetched on click); the label says how it went. */
+function copyDiagnosticButton(
+  textOrLoader: string | (() => Promise<string | null>),
+): HTMLButtonElement {
   const copy: HTMLButtonElement = button(
     "Copiar diagnóstico",
     () => {
-      navigator.clipboard?.writeText(text).then(
-        () => {
-          copy.textContent = "Diagnóstico copiado";
-        },
-        () => {
+      const write = (text: string | null) => {
+        if (!text) {
           copy.textContent = "Não foi possível copiar";
-        },
-      );
+          return;
+        }
+        navigator.clipboard?.writeText(text).then(
+          () => {
+            copy.textContent = "Diagnóstico copiado";
+          },
+          () => {
+            copy.textContent = "Não foi possível copiar";
+          },
+        );
+      };
+      if (typeof textOrLoader === "string") {
+        write(textOrLoader);
+      } else {
+        void textOrLoader().then(write, () => {
+          copy.textContent = "Não foi possível copiar";
+        });
+      }
     },
     "",
     true,
@@ -126,13 +143,24 @@ function copyDiagnosticButton(text: string): HTMLButtonElement {
   return copy;
 }
 
+const otherModelDownloading = (
+  models: ModelsStatus,
+  which: SpeechModelWeights,
+): boolean => {
+  const other: SpeechModelWeights =
+    which === "parakeet" ? "whisper" : "parakeet";
+  return modelState(models, other).state === "downloading";
+};
+
 /** Download / progress / installed, for a voice model. Redraws itself. */
 export function modelsControl(
   ctx: HubContext,
   onReady?: () => void,
   which: SpeechModelWeights = "parakeet",
 ): HTMLElement {
-  const el = h("div", { style: "display:flex;align-items:center;gap:8px" });
+  const el = h("div", {
+    style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap",
+  });
   let confirming = false;
   // Each redraw takes a new number: a diagnostic fetched for an earlier state is dropped.
   let generation = 0;
@@ -140,10 +168,25 @@ export function modelsControl(
     clear(el);
     const drawn = ++generation;
     const m = modelState(models, which);
+    const busyElsewhere = otherModelDownloading(models, which);
     if (m.state === "missing") {
-      el.append(
-        button(t("Download"), () => void FlowBridge.download(which), "primary"),
+      const dlBtn = button(
+        t("Download"),
+        () => void FlowBridge.download(which),
+        "primary",
       );
+      if (busyElsewhere) {
+        dlBtn.disabled = true;
+        el.append(
+          dlBtn,
+          h("span", {
+            class: "hub-note",
+            text: "Aguarde o outro download terminar.",
+          }),
+        );
+      } else {
+        el.append(dlBtn);
+      }
     } else if (m.state === "downloading") {
       const bar = h(
         "div",
@@ -166,19 +209,37 @@ export function modelsControl(
         ),
       );
     } else if (m.state === "failed") {
-      el.append(
-        h("span", {
-          class: "hub-note",
-          text: m.error,
-          title: m.error,
-          style:
-            "max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap",
-        }),
+      const retryBtn = button(
+        t("Retry"),
+        () => void FlowBridge.download(which),
       );
-      el.append(button(t("Retry"), () => void FlowBridge.download(which)));
+      if (busyElsewhere) retryBtn.disabled = true;
+      const actions = h(
+        "div",
+        { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+        retryBtn,
+      );
+      if (busyElsewhere) {
+        actions.append(
+          h("span", {
+            class: "hub-note",
+            text: "Aguarde o outro download terminar.",
+          }),
+        );
+      }
+      el.append(
+        alertBanner({
+          class: "hub-note ac-error",
+          dedupeKey: `flow-model-error:${which}`,
+          text: m.error,
+          style:
+            "flex:1 1 220px;min-width:0;overflow-wrap:anywhere;white-space:normal",
+        }),
+        actions,
+      );
       void FlowBridge.modelsDiagnostic().then((text) => {
         if (!text || drawn !== generation) return;
-        el.append(copyDiagnosticButton(text));
+        actions.append(copyDiagnosticButton(text));
       });
     } else if (confirming) {
       el.append(
@@ -294,12 +355,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   ];
   const cancelKeyPicker = (): HTMLElement => {
     const current = prefs.cancelKey ?? "Escape";
-    const message = h("span", {
+    const message = liveBannerSlot({
+      tag: "span",
       class: "hub-note",
-      role: "alert",
-      style: "color:#F7B32B",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+      attrs: { style: "color:#F7B32B" },
     });
-    message.hidden = true;
     const pick = select(
       cancelKeys.map(([id, text]) => [id, text] as [string, string]),
       current,
@@ -307,17 +369,16 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         void FlowBridge.checkCancelKey(code).then((problem) => {
           if (problem) {
             pick.value = current;
-            message.textContent = problem;
-            message.hidden = false;
+            message.show(problem, { force: true });
             return;
           }
-          message.hidden = true;
+          message.clear();
           void ctx.setPrefs((p) => (p.cancelKey = code));
         });
       },
+      "Tecla para cancelar o ditado",
     );
-    pick.setAttribute("aria-label", "Tecla para cancelar o ditado");
-    return h("span", { class: "mascot-setting" }, pick, message);
+    return h("span", { class: "mascot-setting" }, pick, message.el);
   };
   page.append(label(t("Keys")));
   const keysCard = card(
@@ -343,6 +404,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
               void ctx
                 .setPrefs((p) => (p.key = key))
                 .then(() => ctx.navigate("flowsettings")),
+            { labelledByRow: true },
           ),
         ),
     ...recordRow,
@@ -399,7 +461,9 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     divider(),
     row(
       t("Paste the last dictation again"),
-      t("When the words went to the wrong place."),
+      t(
+        "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
+      ),
       button(t("Paste again"), () => void FlowBridge.pasteAgain(), "", true),
     ),
     divider(),
@@ -475,7 +539,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     const rows: HTMLElement[] = [
       ...shown.map((id, i) =>
         row(
-          t(byId.get(id)!.label),
+          t(byId.get(id)?.label ?? ""),
           null,
           arrow("↑", t("Move up"), i === 0, () => move(i, -1)),
           arrow("↓", t("Move down"), i === shown.length - 1, () => move(i, 1)),
@@ -484,7 +548,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       ),
       ...hidden.map((id) =>
         row(
-          t(byId.get(id)!.label),
+          t(byId.get(id)?.label ?? ""),
           null,
           toggle(false, () => save([...shown, id])),
         ),
@@ -515,12 +579,31 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   ];
   if (prefs.mic && !mics.some(([id]) => id === prefs.mic))
     mics.push([prefs.mic, prefs.mic]);
+  let selectedMic = prefs.mic;
+  const micTest = createMicTestControl(ctx, () => selectedMic);
+  const micKey = keyLabel(
+    status.keys === "wayland" ? "wayland" : flowKeyId(prefs),
+    status.platform,
+  );
+  const dictationTest = createDictationTestBox(micKey);
   const micCard = card(
     row(
       t("Microphone"),
       t("The one Coucou listens to for dictation and calls."),
-      select(mics, prefs.mic, (mic) => void ctx.setPrefs((p) => (p.mic = mic))),
+      select(
+        mics,
+        prefs.mic,
+        (mic) => {
+          selectedMic = mic;
+          void ctx
+            .setPrefs((p) => (p.mic = mic))
+            .then(() => micTest.restartIfTesting(mic));
+        },
+        { labelledByRow: true },
+      ),
     ),
+    divider(),
+    h("div", { class: "hub-mic-sandbox-inline" }, micTest.el, dictationTest.el),
   );
   // Silence while you speak (flow/hush.rs): Windows mutes each app on its own.
   if (status.platform === "windows") {
@@ -569,8 +652,8 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       showMascot(id);
       void ctx.setPrefs((p) => (p.pillMascot = id));
     },
+    "Mascote da pílula",
   );
-  mascotSelect.setAttribute("aria-label", "Mascote da pílula");
   showMascot(prefs.pillMascot);
   const previewSetting =
     status.platform === "windows"
@@ -630,6 +713,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
             speechModels,
             selectedModel,
             (model) => void ctx.setPrefs((p) => (p.speechModel = model)),
+            { labelledByRow: true },
           ),
         ),
         ...previewSetting,
@@ -685,10 +769,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         row(
           t("Summaries"),
           null,
-          select(summaryOptions, currentSummaryEngine, (engine) => {
-            renderSummaryDetails(engine, ctx.status.summaryBackends);
-            void ctx.setPrefs((p) => (p.summaryEngine = engine));
-          }),
+          select(
+            summaryOptions,
+            currentSummaryEngine,
+            (engine) => {
+              renderSummaryDetails(engine, ctx.status.summaryBackends);
+              void ctx.setPrefs((p) => (p.summaryEngine = engine));
+            },
+            { labelledByRow: true },
+          ),
         ),
         summaryNote,
         summaryStatus,
@@ -739,7 +828,14 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         keep,
         String(prefs.keepDays),
         (v) => void ctx.setPrefs((p) => (p.keepDays = Number(v))),
+        { labelledByRow: true },
       ),
+    ),
+    divider(),
+    row(
+      "Diagnóstico do ditado",
+      "Totais e latências locais, sem texto ditado.",
+      copyDiagnosticButton(() => FlowBridge.dictationDiagnostic()),
     ),
     divider(),
     confirmRow,

@@ -11,7 +11,7 @@ pub mod audio;
 mod fetch;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -172,7 +172,7 @@ impl DictationProfile {
         self != Self::AraraPtBr
     }
 
-    fn uses_whisper(self) -> bool {
+    pub fn uses_whisper(self) -> bool {
         self != Self::Parakeet
     }
 
@@ -322,6 +322,8 @@ pub fn download(app: AppHandle, which: &str) {
     {
         let mut d = downloads().lock().unwrap();
         if d.running.is_some() {
+            drop(d);
+            emit_status(&app);
             return;
         }
         d.running = Some(which);
@@ -447,6 +449,25 @@ fn recognizer_slot() -> &'static Mutex<Option<Arc<OfflineRecognizer>>> {
 fn load_lock() -> &'static Mutex<()> {
     static L: OnceLock<Mutex<()>> = OnceLock::new();
     L.get_or_init(|| Mutex::new(()))
+}
+
+/// True while a speech model is cold-loading behind `load_lock()`.
+pub fn is_loading() -> bool {
+    matches!(
+        load_lock().try_lock(),
+        Err(std::sync::TryLockError::WouldBlock)
+    )
+}
+
+#[cfg(test)]
+pub(crate) fn test_global_lock() -> &'static Mutex<()> {
+    static TEST_LOCK: OnceLock<Mutex<()>> = OnceLock::new();
+    TEST_LOCK.get_or_init(|| Mutex::new(()))
+}
+
+#[cfg(test)]
+pub(crate) fn load_lock_guard_for_test() -> std::sync::MutexGuard<'static, ()> {
+    load_lock().lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn threads() -> i32 {
@@ -575,6 +596,20 @@ pub fn profile_ready(profile: DictationProfile) -> bool {
         || (!profile.requires_whisper() && PARAKEET.is_present())
 }
 
+/// Whether the recognizer for this profile is already loaded in memory (warm vs cold).
+pub fn profile_is_warm(profile: DictationProfile) -> bool {
+    if profile.uses_whisper() {
+        let language = profile_language(profile);
+        if cached_whisper(&language).is_some() {
+            return true;
+        }
+        if profile.requires_whisper() || WHISPER.is_present() {
+            return false;
+        }
+    }
+    recognizer_slot().lock().unwrap().is_some()
+}
+
 pub fn preload() {
     preload_profile(shared_profile());
 }
@@ -604,7 +639,7 @@ pub fn preload_profile(profile: DictationProfile) {
 
 /// A model nobody asked for in this long is freed (about 2 s to load again): the recognizers hold
 /// hundreds of MB, and dictation is used in bursts.
-const IDLE_UNLOAD: Duration = Duration::from_secs(120);
+const IDLE_UNLOAD: Duration = Duration::from_secs(300);
 
 fn last_use() -> &'static Mutex<Instant> {
     static T: OnceLock<Mutex<Instant>> = OnceLock::new();
@@ -669,36 +704,104 @@ pub fn unload() {
     *whisper_slot().lock().unwrap() = None;
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DecodePriority {
+    Final,
+    Preview,
+}
+
+/// Coordinates final vs. preview transcriptions and serializes ONNX recognizer decodes.
+struct DecodeGate {
+    final_pending: AtomicUsize,
+    decode_lock: Mutex<()>,
+}
+
+impl DecodeGate {
+    fn new() -> Self {
+        Self {
+            final_pending: AtomicUsize::new(0),
+            decode_lock: Mutex::new(()),
+        }
+    }
+
+    fn begin_final(&self) -> FinalGuard<'_> {
+        self.final_pending.fetch_add(1, Ordering::SeqCst);
+        FinalGuard { gate: self }
+    }
+
+    fn has_final_pending(&self) -> bool {
+        self.final_pending.load(Ordering::Acquire) > 0
+    }
+
+    fn acquire_decode(&self, priority: DecodePriority) -> Option<std::sync::MutexGuard<'_, ()>> {
+        if priority == DecodePriority::Preview && self.has_final_pending() {
+            return None;
+        }
+        let guard = self.decode_lock.lock().unwrap_or_else(|e| e.into_inner());
+        if priority == DecodePriority::Preview && self.has_final_pending() {
+            return None;
+        }
+        Some(guard)
+    }
+}
+
+pub(crate) struct FinalGuard<'a> {
+    gate: &'a DecodeGate,
+}
+
+impl Drop for FinalGuard<'_> {
+    fn drop(&mut self) {
+        self.gate.final_pending.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+fn decode_gate() -> &'static DecodeGate {
+    static GATE: OnceLock<DecodeGate> = OnceLock::new();
+    GATE.get_or_init(DecodeGate::new)
+}
+
+/// True while at least one high-priority final transcription is pending or decoding.
+pub fn is_final_pending() -> bool {
+    decode_gate().has_final_pending()
+}
+
+#[cfg(test)]
+pub(crate) fn final_guard_for_test() -> FinalGuard<'static> {
+    decode_gate().begin_final()
+}
+
 /// A dictation into text, with the model picked for dictation.
 pub fn transcribe_dictation(samples: &[f32]) -> Option<Transcript> {
     transcribe_profile(shared_profile(), samples)
 }
 
 pub fn transcribe_profile(profile: DictationProfile, samples: &[f32]) -> Option<Transcript> {
+    let _final = decode_gate().begin_final();
     if profile.uses_whisper() {
         if let Some(rec) = whisper_recognizer(profile_language(profile)) {
-            return Some(transcribe_with(&rec, samples));
+            return transcribe_with(&rec, samples, DecodePriority::Final);
         }
     }
     if profile.requires_whisper() {
         None
     } else {
-        transcribe(samples)
+        let rec = recognizer()?;
+        transcribe_with(&rec, samples, DecodePriority::Final)
     }
 }
 
 /// Like `transcribe_profile`, but never swaps the engine: None when the
-/// profile's own model is missing or fails to load (used by the live preview).
+/// profile's own model is missing, fails to load, or yields to pending final
+/// dictation (used by the live preview).
 pub fn transcribe_profile_exact(profile: DictationProfile, samples: &[f32]) -> Option<Transcript> {
-    if !profile_ready(profile) {
+    if decode_gate().has_final_pending() || !profile_ready(profile) {
         return None;
     }
-    match profile.exact_engine() {
-        Engine::Whisper => {
-            whisper_recognizer(profile_language(profile)).map(|rec| transcribe_with(&rec, samples))
-        }
-        Engine::Parakeet => transcribe(samples),
-    }
+    let rec = match profile.exact_engine() {
+        Engine::Whisper => whisper_recognizer(profile_language(profile))?,
+        Engine::Parakeet => recognizer()?,
+    };
+    transcribe_with(&rec, samples, DecodePriority::Preview)
 }
 
 /// What was said, and each word with its place in the audio.
@@ -735,27 +838,66 @@ pub fn padded(chunk: &[f32]) -> Vec<f32> {
 /// Transcribes 16 kHz mono audio.
 pub fn transcribe(samples: &[f32]) -> Option<Transcript> {
     let rec = recognizer()?;
-    Some(transcribe_with(&rec, samples))
+    transcribe_with(&rec, samples, DecodePriority::Final)
 }
 
-fn transcribe_with(rec: &OfflineRecognizer, samples: &[f32]) -> Transcript {
+/// Minimum chunk length worth sending to the model (50 ms; `padded` adds 0.8 s of silence).
+const MIN_CHUNK_SAMPLES: usize = (SAMPLE_RATE as usize) / 20;
+
+struct ChunkResult {
+    text: String,
+    tokens: Vec<String>,
+    timestamps: Vec<f32>,
+}
+
+fn transcribe_with(
+    rec: &OfflineRecognizer,
+    samples: &[f32],
+    priority: DecodePriority,
+) -> Option<Transcript> {
+    transcribe_chunks(samples, decode_gate(), priority, |audio| {
+        let stream = rec.create_stream();
+        stream.accept_waveform(SAMPLE_RATE as i32, audio);
+        rec.decode(&stream);
+        let result = stream.get_result()?;
+        Some(ChunkResult {
+            text: result.text,
+            tokens: result.tokens,
+            timestamps: result.timestamps.unwrap_or_default(),
+        })
+    })
+}
+
+fn transcribe_chunks<F>(
+    samples: &[f32],
+    gate: &DecodeGate,
+    priority: DecodePriority,
+    mut decode_chunk: F,
+) -> Option<Transcript>
+where
+    F: FnMut(&[f32]) -> Option<ChunkResult>,
+{
+    if priority == DecodePriority::Preview && gate.has_final_pending() {
+        return None;
+    }
     let mut out = Transcript::default();
     for (offset, chunk) in audio::split_for_model(samples, SAMPLE_RATE, MAX_CHUNK_SECONDS) {
-        if chunk.len() < (SAMPLE_RATE as usize) / 4 {
+        if chunk.len() < MIN_CHUNK_SAMPLES {
             continue;
         }
-        let stream = rec.create_stream();
         let audio = padded(chunk);
-        stream.accept_waveform(SAMPLE_RATE as i32, &audio);
-        rec.decode(&stream);
-        let Some(result) = stream.get_result() else {
+        let result = {
+            let _decode_guard = gate.acquire_decode(priority)?;
+            decode_chunk(&audio)
+        };
+        let Some(result) = result else {
             continue;
         };
         // The words' times count from the start of the silence: take it off.
         let start = (offset as f64 - LEAD_SILENCE as f64) / SAMPLE_RATE as f64;
         let mut words = words_from_tokens(
             &result.tokens,
-            result.timestamps.as_deref().unwrap_or(&[]),
+            &result.timestamps,
             start,
             audio.len() as f64 / SAMPLE_RATE as f64,
         );
@@ -774,7 +916,8 @@ fn transcribe_with(rec: &OfflineRecognizer, samples: &[f32]) -> Transcript {
         }
         out.words.extend(words);
     }
-    out
+    touch();
+    Some(out)
 }
 
 /// Parakeet's tokens (" Ne", " vous", " dem", "ande", "z") → words with times.
@@ -885,6 +1028,31 @@ mod tests {
         assert_eq!(DictationProfile::AraraPtBr.exact_engine(), Engine::Whisper);
     }
 
+    #[test]
+    fn switching_between_whisper_and_arara_retains_shared_whisper_state() {
+        let prev = DICTATE_WITH_WHISPER.load(Ordering::Relaxed);
+        assert!(!DictationProfile::Parakeet.uses_whisper());
+        assert!(DictationProfile::Whisper.uses_whisper());
+        assert!(DictationProfile::AraraPtBr.uses_whisper());
+
+        set_dictation_model(DictationProfile::Whisper.uses_whisper());
+        assert!(DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
+
+        set_dictation_model(DictationProfile::AraraPtBr.uses_whisper());
+        assert!(DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
+
+        set_dictation_model(DictationProfile::Parakeet.uses_whisper());
+        assert!(!DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
+
+        DICTATE_WITH_WHISPER.store(prev, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn min_chunk_samples_keeps_short_trailing_chunks() {
+        assert_eq!(MIN_CHUNK_SAMPLES, (SAMPLE_RATE as usize) / 20);
+        assert!(MIN_CHUNK_SAMPLES < (SAMPLE_RATE as usize) / 4);
+    }
+
     fn toks(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
     }
@@ -920,6 +1088,110 @@ mod tests {
                 assert!(f.url.starts_with("https://huggingface.co/"), "{}", f.name);
             }
         }
+    }
+
+    #[test]
+    fn preview_decode_yields_immediately_when_final_work_is_pending() {
+        let gate = DecodeGate::new();
+        let samples = vec![0.1f32; SAMPLE_RATE as usize];
+
+        let guard_a = gate.begin_final();
+        let guard_b = gate.begin_final();
+        assert!(gate.has_final_pending());
+
+        let mut called = false;
+        let preview = transcribe_chunks(&samples, &gate, DecodePriority::Preview, |_| {
+            called = true;
+            Some(ChunkResult {
+                text: "olá".into(),
+                tokens: vec!["olá".into()],
+                timestamps: vec![0.0],
+            })
+        });
+        assert!(preview.is_none());
+        assert!(!called);
+
+        // Still blocked until every pending final request completes.
+        drop(guard_a);
+        assert!(gate.has_final_pending());
+        assert!(gate.acquire_decode(DecodePriority::Preview).is_none());
+
+        // Once all final work finishes, preview decodes proceed normally.
+        drop(guard_b);
+        assert!(!gate.has_final_pending());
+        let preview = transcribe_chunks(&samples, &gate, DecodePriority::Preview, |_| {
+            called = true;
+            Some(ChunkResult {
+                text: "olá".into(),
+                tokens: vec!["olá".into()],
+                timestamps: vec![0.0],
+            })
+        });
+        assert!(called);
+        assert_eq!(preview.unwrap().text, "olá");
+    }
+
+    #[test]
+    fn decode_gate_serializes_concurrent_decodes() {
+        use std::sync::Barrier;
+
+        let gate = Arc::new(DecodeGate::new());
+        let in_flight = Arc::new(AtomicUsize::new(0));
+        let max_concurrent = Arc::new(AtomicUsize::new(0));
+        let barrier = Arc::new(Barrier::new(2));
+
+        let mut handles = Vec::new();
+        for _ in 0..2 {
+            let gate = Arc::clone(&gate);
+            let in_flight = Arc::clone(&in_flight);
+            let max_concurrent = Arc::clone(&max_concurrent);
+            let barrier = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                let samples = vec![0.1f32; SAMPLE_RATE as usize];
+                barrier.wait();
+                transcribe_chunks(&samples, &gate, DecodePriority::Final, |_| {
+                    let active = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
+                    max_concurrent.fetch_max(active, Ordering::SeqCst);
+                    std::thread::sleep(Duration::from_millis(25));
+                    in_flight.fetch_sub(1, Ordering::SeqCst);
+                    Some(ChunkResult {
+                        text: "ok".into(),
+                        tokens: vec!["ok".into()],
+                        timestamps: vec![0.0],
+                    })
+                })
+            }));
+        }
+        for handle in handles {
+            assert_eq!(handle.join().unwrap().unwrap().text, "ok");
+        }
+        assert_eq!(max_concurrent.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn touch_updates_last_use_after_transcribe_finishes() {
+        let _global = test_global_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let gate = DecodeGate::new();
+        let samples = vec![0.1f32; SAMPLE_RATE as usize];
+        let stale = Instant::now() - Duration::from_secs(60);
+        *last_use().lock().unwrap() = stale;
+
+        let mut finished_at = None;
+        let transcript = transcribe_chunks(&samples, &gate, DecodePriority::Final, |_| {
+            std::thread::sleep(Duration::from_millis(15));
+            finished_at = Some(Instant::now());
+            Some(ChunkResult {
+                text: "teste".into(),
+                tokens: vec!["teste".into()],
+                timestamps: vec![0.0],
+            })
+        });
+
+        assert_eq!(transcript.unwrap().text, "teste");
+        let updated = *last_use().lock().unwrap();
+        assert!(updated > stale);
+        assert!(updated >= finished_at.unwrap());
+        assert_eq!(IDLE_UNLOAD, Duration::from_secs(300));
     }
 }
 

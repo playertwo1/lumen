@@ -26,6 +26,15 @@ pub enum Kind {
     Image,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum KindFilter {
+    #[default]
+    All,
+    Text,
+    Image,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub id: u64,
@@ -230,6 +239,48 @@ impl History {
         self.items.clear();
     }
 
+    /// Removes all unpinned items while preserving every pinned item in order.
+    /// Returns how many items were removed.
+    pub fn clear_unpinned(&mut self) -> usize {
+        let before = self.items.len();
+        self.items.retain(|i| i.pinned);
+        before - self.items.len()
+    }
+
+    /// Searches all stored items (full in-memory text up to `MAX_TEXT_CHARS`) in display order
+    /// (pinned first, then newest), filtered by `kind` and `pinned_only`.
+    pub fn search(&self, query: &str, kind: KindFilter, pinned_only: bool) -> Vec<&Item> {
+        let needle = query.trim().to_lowercase();
+        self.display_order()
+            .into_iter()
+            .filter(|item| {
+                if pinned_only && !item.pinned {
+                    return false;
+                }
+                match kind {
+                    KindFilter::All => true,
+                    KindFilter::Text => item.kind == Kind::Text,
+                    KindFilter::Image => item.kind == Kind::Image,
+                }
+            })
+            .filter(|item| {
+                if needle.is_empty() {
+                    return true;
+                }
+                match item.kind {
+                    Kind::Text => item.text.to_lowercase().contains(&needle),
+                    Kind::Image => {
+                        let meta = format!(
+                            "imagem {}x{} {}×{}",
+                            item.width, item.height, item.width, item.height
+                        );
+                        meta.contains(&needle)
+                    }
+                }
+            })
+            .collect()
+    }
+
     pub fn images_total(&self) -> usize {
         self.items.iter().map(|i| i.bytes).sum()
     }
@@ -294,6 +345,63 @@ pub struct StoredText {
     pub pinned: bool,
     #[serde(default)]
     pub at_ms: u64,
+}
+
+/// Counts non-empty lines in `text`.
+pub fn text_lines(text: &str) -> usize {
+    text.lines().filter(|line| !line.trim().is_empty()).count()
+}
+
+/// Builds a UTF-8-safe preview snippet of at most `max_chars` characters (plus optional `…`
+/// markers), centered around the first case-insensitive occurrence of `query` when it falls past
+/// the beginning of `text`.
+pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let total = chars.len();
+    let needle_chars: Vec<char> = query.trim().to_lowercase().chars().collect();
+    if needle_chars.is_empty() || total <= max_chars {
+        let mut out: String = chars.iter().take(max_chars).collect();
+        if total > max_chars {
+            out.push('…');
+        }
+        return out;
+    }
+
+    // Map each lowercased char back to its originating char index in `chars` so Unicode case
+    // expansion (e.g. 'İ' -> "i\u{307}") never panics or misaligns boundaries.
+    let mut lower_chars: Vec<char> = Vec::with_capacity(total);
+    let mut orig_idx: Vec<usize> = Vec::with_capacity(total);
+    for (idx, &ch) in chars.iter().enumerate() {
+        for lc in ch.to_lowercase() {
+            lower_chars.push(lc);
+            orig_idx.push(idx);
+        }
+    }
+
+    let match_start_char = lower_chars
+        .windows(needle_chars.len())
+        .position(|w| w == needle_chars.as_slice())
+        .map(|pos| orig_idx[pos]);
+
+    let start = match match_start_char {
+        Some(pos) if pos + needle_chars.len() > max_chars => {
+            let lead = max_chars / 3;
+            pos.saturating_sub(lead)
+                .min(total.saturating_sub(max_chars))
+        }
+        _ => 0,
+    };
+    let end = (start + max_chars).min(total);
+
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&chars[start..end]);
+    if end < total {
+        out.push('…');
+    }
+    out
 }
 
 #[cfg(test)]
@@ -497,5 +605,64 @@ mod tests {
             })
             .collect();
         assert_eq!(History::from_stored(many).items().len(), MAX_ITEMS);
+    }
+
+    #[test]
+    fn clear_unpinned_keeps_pinned_items_and_removes_rest() {
+        let mut h = History::new();
+        let a = h.add_text("fixo um", 1).unwrap();
+        h.add_text("temporario", 2);
+        let b = h.add_text("fixo dois", 3).unwrap();
+        h.add_image(42, 100, 10, 10, "t".into(), 4);
+        assert!(h.set_pinned(a, true));
+        assert!(h.set_pinned(b, true));
+
+        let removed = h.clear_unpinned();
+        assert_eq!(removed, 2);
+        assert_eq!(texts(&h), ["fixo dois", "fixo um"]);
+        assert!(h.get(a).unwrap().pinned);
+        assert!(h.get(b).unwrap().pinned);
+    }
+
+    #[test]
+    fn search_matches_past_preview_limit_and_respects_filters() {
+        let mut h = History::new();
+        let long = format!("{}deploy_prod_token{}", "x".repeat(400), "y".repeat(40));
+        let long_id = h.add_text(&long, 1).unwrap();
+        let pinned_id = h.add_text("SELECT * FROM deploy_prod", 2).unwrap();
+        assert!(h.set_pinned(pinned_id, true));
+        let img_id = h.add_image(9, 100, 1280, 720, "thumb".into(), 3).unwrap();
+
+        let hits = h.search("DEPLOY_PROD", KindFilter::All, false);
+        let ids: Vec<u64> = hits.iter().map(|i| i.id).collect();
+        assert_eq!(ids, vec![pinned_id, long_id]);
+
+        let pinned_hits = h.search("deploy_prod", KindFilter::All, true);
+        assert_eq!(pinned_hits.len(), 1);
+        assert_eq!(pinned_hits[0].id, pinned_id);
+
+        let img_hits = h.search("", KindFilter::Image, false);
+        assert_eq!(img_hits.len(), 1);
+        assert_eq!(img_hits[0].id, img_id);
+
+        let img_query = h.search("1280", KindFilter::All, false);
+        assert_eq!(img_query.len(), 1);
+        assert_eq!(img_query[0].id, img_id);
+    }
+
+    #[test]
+    fn match_snippet_centers_around_match_past_preview_limit() {
+        let long = format!("{}deploy_prod{}", "a".repeat(500), "b".repeat(80));
+        let snip = match_snippet(&long, "deploy_prod", 120);
+        assert!(snip.starts_with('…'));
+        assert!(snip.contains("deploy_prod"));
+        assert!(snip.chars().count() <= 122);
+    }
+
+    #[test]
+    fn text_lines_counts_non_empty_lines() {
+        assert_eq!(text_lines(""), 0);
+        assert_eq!(text_lines("uma linha"), 1);
+        assert_eq!(text_lines("a\n\nb\r\nc"), 3);
     }
 }
