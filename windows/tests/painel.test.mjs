@@ -4478,14 +4478,17 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   const hoje = todayIsoLocal();
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
+  // Evento de dia inteiro: um compromisso em "now + 30 min" some do Meu dia depois das 23:30 local (cruza a meia-noite).
+  const inicioDoDia = new Date(now);
+  inicioDoDia.setHours(0, 0, 0, 0);
   IlhaInfo.events = [
     {
       id: "ev-dia",
       source: "google",
       title: "Café com Nina",
-      startMs: now + 30 * 60e3,
-      endMs: now + 60 * 60e3,
-      allDay: false,
+      startMs: inicioDoDia.getTime(),
+      endMs: inicioDoDia.getTime() + 24 * 60 * 60e3,
+      allDay: true,
       tz: null,
     },
   ];
