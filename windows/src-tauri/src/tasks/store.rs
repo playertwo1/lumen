@@ -102,6 +102,13 @@ pub struct UndoCompleteOutcome {
     pub removed_occurrence: Option<TodoItem>,
 }
 
+#[derive(Debug, Clone)]
+pub struct UndoCompleteRecord {
+    pub prev_version: u32,
+    pub item: TodoItem,
+    pub removed_occurrence: Option<(u32, TodoItem)>,
+}
+
 pub struct TaskStore {
     dir: PathBuf,
     items: Vec<TodoItem>,
@@ -697,7 +704,7 @@ impl TaskStore {
         id: &str,
         spawned_occurrence_id: Option<&str>,
         now_ms: i64,
-    ) -> Result<(u32, TodoItem, Option<(u32, TodoItem)>), String> {
+    ) -> Result<UndoCompleteRecord, String> {
         let Some(idx) = self
             .items
             .iter()
@@ -739,7 +746,11 @@ impl TaskStore {
             self.persist_items()?;
         }
 
-        Ok((prev_version, item, removed_occurrence))
+        Ok(UndoCompleteRecord {
+            prev_version,
+            item,
+            removed_occurrence,
+        })
     }
 
     pub fn add_subtask(&mut self, task_id: &str, text: &str) -> Result<TodoItem, String> {
@@ -1351,12 +1362,12 @@ mod tests {
         let outcome = store.toggle_done(&t2.id, Some(true), now).unwrap();
         let next = outcome.next_occurrence.expect("spawned occurrence");
         let before_undo = store.persist_count();
-        let (_prev, reopened, removed) = store
+        let undone = store
             .undo_complete(&t2.id, Some(&next.id), now + 1000)
             .unwrap();
         assert_eq!(store.persist_count(), before_undo + 1);
-        assert!(!reopened.done);
-        assert!(removed.is_some());
+        assert!(!undone.item.done);
+        assert!(undone.removed_occurrence.is_some());
         assert!(store.get(&next.id).is_none());
 
         // Bulk delete and bulk restore each persist once.

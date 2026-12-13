@@ -215,21 +215,23 @@ impl LocalState {
         spawned_occurrence_id: Option<&str>,
         now_ms: i64,
     ) -> Result<UndoCompleteOutcome, String> {
-        let (prev_version, item, removed) =
-            self.store
-                .undo_complete(id, spawned_occurrence_id, now_ms)?;
+        let undone = self
+            .store
+            .undo_complete(id, spawned_occurrence_id, now_ms)?;
         let mut mutations: Vec<(u32, TodoItem)> = Vec::new();
-        if item.version != prev_version {
-            mutations.push((prev_version, item.clone()));
+        if undone.item.version != undone.prev_version {
+            mutations.push((undone.prev_version, undone.item.clone()));
         }
-        let removed_occurrence = removed.map(|(next_prev_version, next_item)| {
-            self.sync.clear_conflicts_for_entity(&next_item.id);
-            mutations.push((next_prev_version, next_item.clone()));
-            next_item
-        });
+        let removed_occurrence = undone
+            .removed_occurrence
+            .map(|(next_prev_version, next_item)| {
+                self.sync.clear_conflicts_for_entity(&next_item.id);
+                mutations.push((next_prev_version, next_item.clone()));
+                next_item
+            });
         self.sync.enqueue_local_mutations(&mutations, now_ms)?;
         Ok(UndoCompleteOutcome {
-            item,
+            item: undone.item,
             removed_occurrence,
         })
     }
