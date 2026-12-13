@@ -278,6 +278,20 @@ body.settings-window {
   color: #fbc06a;
 }
 
+#settings-root .save-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#settings-root .save-error-banner button {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  flex: 0 0 auto;
+}
+
 /* Active pills — one group per catalog category, one row per pill. */
 
 #settings-root .pill-group {
@@ -464,6 +478,40 @@ body.settings-window .palette .reset:hover:not(:disabled) {
    diffs, paths, keys and addresses stay left to right. */
 html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"], input[type="text"]) {
   direction: ltr;
+}
+
+@media (max-width: 720px) {
+  #settings-root .row > label {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root .row.shortcut {
+    flex-wrap: wrap;
+  }
+
+  #settings-root .shortcut-name,
+  #settings-root .hint,
+  #settings-root section > h2 {
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root .keycap {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root select,
+  #settings-root input[type="text"],
+  #settings-root input[type="password"],
+  #settings-root input[type="url"],
+  #settings-root input[type="number"] {
+    max-width: 100%;
+    min-width: 0;
+  }
 }
 
 /* Settings → Android phone: the pairing QR code (an SVG from Rust, black on white). */
