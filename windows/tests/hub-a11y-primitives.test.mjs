@@ -455,6 +455,7 @@ test("all five assistant pages render valid h1->h2->h3 hierarchy, zero <b>/div.a
       return {
         brain: "ok",
         isQuiet: false,
+        autoPaused: true,
         quietStart: 22,
         quietEnd: 8,
         groupHours: 2,
@@ -476,6 +477,32 @@ test("all five assistant pages render valid h1->h2->h3 hierarchy, zero <b>/div.a
             text: "Tudo bem?",
             atMs: 1700000000000,
           },
+        ],
+        held: [
+          {
+            id: "h1",
+            kind: "suggestion",
+            sub: "agenda",
+            name: "Ana",
+            text: "Reuniao quinta",
+            atMs: 1700000000000,
+            hasDraft: false,
+            promiseId: "",
+          },
+          {
+            id: "h2",
+            kind: "suggestion",
+            sub: "rotina",
+            name: "Bruno",
+            text: "Resumo semanal",
+            atMs: 1700000000000,
+            hasDraft: false,
+            promiseId: "",
+          },
+        ],
+        rules: [
+          { id: "r1", kind: "muteChat", name: "Ana" },
+          { id: "r2", kind: "muteSuggestionAgenda", name: "" },
         ],
         promises: [
           {

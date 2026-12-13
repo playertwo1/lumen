@@ -33,6 +33,7 @@ import {
   button,
   contextualButton,
   contextualLabel,
+  emptyState,
   sectionHeading,
   select,
   toggle,
@@ -263,10 +264,28 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ),
       }),
     );
-    if (v.vigias.length === 0)
-      listBox.append(
-        h("div", { class: "hub-note", text: t("No watchers yet.") }),
+    if (v.vigias.length === 0) {
+      const emptyCard = emptyState(
+        t("No watchers yet."),
+        "Crie um vigia para acompanhar conversas, e-mails, CI ou tarefas sem usar nenhum modelo de IA.",
+        [
+          button(
+            t("Add a watcher"),
+            () => {
+              addBox.scrollIntoView?.({ behavior: "smooth", block: "center" });
+              const firstControl = addBox.querySelector?.(
+                "select, input",
+              ) as HTMLElement | null;
+              firstControl?.focus?.();
+            },
+            "primary",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      listBox.append(emptyCard);
+    }
     for (const w of v.vigias) listBox.append(watcherCard(w));
   }
 

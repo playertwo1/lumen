@@ -52,6 +52,7 @@ import {
   button,
   cardHeading,
   contextualButton,
+  emptyState,
   errorState,
   icon,
   loadingState,
@@ -288,9 +289,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     return card;
   }
 
-  function drawForm(r: RotinaView | null) {
+  function drawForm(r: RotinaView | null, inicial?: Rascunho) {
     if (!view) return;
-    desenharConstrutor(r ? rascunhoDe(r) : rascunhoVazio());
+    desenharConstrutor(inicial ?? (r ? rascunhoDe(r) : rascunhoVazio()));
   }
 
   /** O construtor: o rascunho é a fonte; digitar só o muda, e o que muda a forma da tela redesenha. */
@@ -785,13 +786,33 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     for (const p of view.propostas) proposalsBox.append(proposalCard(p));
     clear(listBox);
     listBox.append(sectionHeading(t("Your routines"), "av-title"));
-    if (view.rotinas.length === 0)
-      listBox.append(
-        h("div", {
-          class: "hub-note",
-          text: t("No routines yet. Nothing runs by itself."),
-        }),
+    if (view.rotinas.length === 0) {
+      const modelos = modelosDisponiveis(view.ferramentas);
+      const actions: HTMLElement[] = [
+        button(t("New routine"), () => drawForm(null), "primary", true),
+        ...modelos.map((m) =>
+          h("button", {
+            type: "button",
+            class: "hub-btn small hub-template-chip",
+            title: m.descricao,
+            text: m.nome,
+            onclick: () => drawForm(null, aplicarModelo(m)),
+          }),
+        ),
+      ];
+      const detail =
+        modelos.length > 0
+          ? "Comece do zero ou abra um modelo pronto para revisar antes de salvar."
+          : "Crie uma rotina para revisar cada passo antes de aprovar.";
+      const emptyCard = emptyState(
+        t("No routines yet. Nothing runs by itself."),
+        detail,
+        actions,
       );
+      emptyCard.classList.add("hub-state-compact");
+      listBox.append(emptyCard);
+      return;
+    }
     for (const r of view.rotinas) listBox.append(routineCard(r));
     listBox.append(
       h(
