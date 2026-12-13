@@ -434,42 +434,30 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
         },
       ],
     },
-    pendencias: [
+    permissaoCard: null,
+    precisa: [
       {
-        id: "p1",
-        kind: "promessa",
-        column: "afazer",
+        id: "quadro:p1",
+        kind: "quadro",
         title: "Enviar a proposta",
-        group: false,
-        summary: "Resumo",
-        summaryParts: [],
-        sources: [],
-        draft: null,
-        draftExpiresAt: null,
-        receipt: null,
-        lastTs: now,
-        status: "ready",
-        moveToken: "tok-1",
-        mail: null,
+        sub: "Quadro · A fazer",
+        actionLabel: t("Board"),
+        target: { area: "quadro", id: "p1" },
+        priority: 30,
+        ts: now,
       },
       {
-        id: "p2",
-        kind: "tarefa",
-        column: "precisa",
+        id: "quadro:p2",
+        kind: "quadro",
         title: "",
-        group: false,
-        summary: null,
-        summaryParts: [],
-        sources: [],
-        draft: null,
-        draftExpiresAt: null,
-        receipt: null,
-        lastTs: now,
-        status: "ready",
-        moveToken: "tok-2",
-        mail: null,
+        sub: "Quadro · Precisa de você",
+        actionLabel: t("Board"),
+        target: { area: "quadro", id: "p2" },
+        priority: 35,
+        ts: now,
       },
     ],
+    agentes: [],
     tarefas: {
       atrasadas: [makeTask("t1", "Pagar o boleto", "2026-12-11")],
       hoje: [makeTask("t2", "   ", "2026-12-12")],
@@ -484,7 +472,8 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     discard() {},
     done() {},
     snooze() {},
-    openBoard() {},
+    openPrecisa() {},
+    openAgente() {},
   });
 
   // Semantic h2 headings inside .pn-pane-head (with SVG and "See all" outside h2)
@@ -518,7 +507,7 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     [`${t("Join")}: Revisão da oficina`, t("Join")],
   );
 
-  const openBtns = byText(t("Open"));
+  const openBtns = byText(t("Board"));
   assert.deepEqual(
     openBtns.map((b) => b.getAttribute("aria-label")),
     [`${t("Open on the board")}: Enviar a proposta`, t("Open on the board")],
