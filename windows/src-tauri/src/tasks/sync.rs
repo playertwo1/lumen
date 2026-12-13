@@ -369,6 +369,22 @@ impl SyncStore {
         self.persist()
     }
 
+    /// Enfileira várias mutações locais na outbox e persiste `sync.json` uma única vez.
+    pub fn enqueue_local_mutations(
+        &mut self,
+        mutations: &[(u32, TodoItem)],
+        now_ms: i64,
+    ) -> Result<(), String> {
+        if mutations.is_empty() {
+            return Ok(());
+        }
+        for (base_version, item) in mutations {
+            self.push_outbox_entry(item, *base_version, now_ms);
+        }
+        self.state.pending_peer = None;
+        self.persist()
+    }
+
     pub fn remove_conflict(&mut self, conflict_id: &str) -> Result<bool, String> {
         let removed = self.state.conflicts.remove(conflict_id).is_some();
         if removed {

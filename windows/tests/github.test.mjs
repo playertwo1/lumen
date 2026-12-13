@@ -165,12 +165,12 @@ test("My PRs counts, then says how many fail or that some still run", () => {
 test("default branch CI sums up the recent repos", () => {
   assert.deepEqual(mainCISummary([]), {
     failing: false,
-    color: "#6B7079",
+    color: "#9CA1AA",
     value: "no repos",
   });
   assert.deepEqual(mainCISummary([repo("a/b", "unknown")]), {
     failing: false,
-    color: "#6B7079",
+    color: "#9CA1AA",
     value: "unknown",
   });
   assert.deepEqual(mainCISummary([repo("a/b", "success")]), {
