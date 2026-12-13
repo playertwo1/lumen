@@ -233,6 +233,27 @@ pub fn deliver_ex<E: Env>(
     (Delivery::Sent, restore)
 }
 
+/// Focus-guarded "Paste again": skips keystroke injection when Lumen itself
+/// (`front_id() == None`), Wayland (`None`), or a desktop shell holds focus,
+/// copying `text` to the clipboard for a manual Ctrl+V instead. When an
+/// external app is active, delegates to `deliver_ex` with its window guard.
+pub fn deliver_again<E: Env>(
+    env: &mut E,
+    text: &str,
+    shift: bool,
+    keep_dictated: bool,
+) -> (Delivery, Restore) {
+    let front = env.front_id();
+    let Some(target) = front.filter(|id| !super::is_shell(id)) else {
+        if !env.set_text(text) {
+            return (Delivery::ClipboardFailed, Restore::NotApplicable);
+        }
+        return (Delivery::WindowChanged, Restore::NotApplicable);
+    };
+    let window = env.front_window();
+    deliver_ex(env, text, shift, Some(&target), window, keep_dictated)
+}
+
 fn put_back<E: Env>(env: &mut E, saved: Saved) {
     match saved {
         Saved::Text(prev) => {
@@ -644,6 +665,80 @@ mod tests {
             Delivery::ClipboardFailed
         );
         assert!(f.log.is_empty());
+    }
+
+    // ── deliver_again (focus-guarded "Paste again") ──────────────────────────
+    #[test]
+    fn deliver_again_copies_without_pasting_when_front_is_none() {
+        for keep in [false, true] {
+            let mut f = Fake::new();
+            f.front = None;
+            assert_eq!(
+                deliver_again(&mut f, "último ditado", false, keep),
+                (Delivery::WindowChanged, Restore::NotApplicable)
+            );
+            assert_eq!(f.log, ["set:último ditado"]);
+            assert_eq!(f.clip.as_deref(), Some("último ditado"));
+        }
+    }
+
+    #[test]
+    fn deliver_again_copies_without_pasting_when_front_is_shell() {
+        for shell in ["explorer", "coucou", "gnome-shell", "searchhost"] {
+            let mut f = Fake::new();
+            f.front = Some(shell.into());
+            assert_eq!(
+                deliver_again(&mut f, "último ditado", false, false),
+                (Delivery::WindowChanged, Restore::NotApplicable)
+            );
+            assert_eq!(f.log, ["set:último ditado"]);
+            assert_eq!(f.clip.as_deref(), Some("último ditado"));
+        }
+    }
+
+    #[test]
+    fn deliver_again_delegates_to_deliver_ex_for_external_app() {
+        let mut f = Fake::new();
+        assert_eq!(
+            deliver_again(&mut f, "último ditado", false, false),
+            (Delivery::Sent, Restore::Restored)
+        );
+        assert_eq!(f.log, ["set:último ditado", "paste:false", "set:antigo"]);
+        assert_eq!(f.clip.as_deref(), Some("antigo"));
+
+        let mut f = Fake::new();
+        assert_eq!(
+            deliver_again(&mut f, "último ditado", true, true),
+            (Delivery::Sent, Restore::KeptDictated)
+        );
+        assert_eq!(f.log, ["set:último ditado", "paste:true"]);
+        assert_eq!(f.clip.as_deref(), Some("último ditado"));
+    }
+
+    #[test]
+    fn deliver_again_respects_modifier_guard_for_external_app() {
+        let mut f = Fake::new();
+        f.released = false;
+        assert_eq!(
+            deliver_again(&mut f, "último ditado", false, false),
+            (Delivery::ModifierHeld, Restore::NotApplicable)
+        );
+        assert_eq!(f.log, ["set:último ditado"]);
+        assert_eq!(f.clip.as_deref(), Some("último ditado"));
+    }
+
+    #[test]
+    fn deliver_again_reports_clipboard_failure_for_none_shell_and_external() {
+        for front in [None, Some("explorer".into()), Some("chrome".into())] {
+            let mut f = Fake::new();
+            f.front = front;
+            f.set_ok = false;
+            assert_eq!(
+                deliver_again(&mut f, "último ditado", false, false),
+                (Delivery::ClipboardFailed, Restore::NotApplicable)
+            );
+            assert!(f.log.is_empty());
+        }
     }
 
     #[test]

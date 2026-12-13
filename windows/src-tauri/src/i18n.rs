@@ -1068,6 +1068,7 @@ mod tests {
             "Full board",
             "Task",
             "Promise",
+            "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

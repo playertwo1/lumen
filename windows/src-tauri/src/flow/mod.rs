@@ -775,16 +775,64 @@ fn process(
     Ok(())
 }
 
-/// "Paste again": the last dictation, in the app in front now.
+/// "Paste again": the last dictation, in the app in front now — or copied for manual Ctrl+V
+/// when Lumen itself or a desktop shell holds focus.
 fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
-    let Some(text) = flow.store.lock_or_recover().last_text() else {
-        return;
+    let (text, key, keep_dictated) = {
+        let store = flow.store.lock_or_recover();
+        let Some(text) = store.last_text() else {
+            return;
+        };
+        (
+            text,
+            store.prefs.key.codes(&store.prefs.key_combo),
+            store.prefs.keep_dictated_copied,
+        )
     };
-    let front = os::foreground_app();
-    let terminal = front.as_ref().is_some_and(|(id, _)| is_terminal(id));
-    if paste::paste(&text, terminal) == paste::Outcome::Pasted {
-        pill::update(app, |s| s.phase = "pastedAgain".into());
-        pill::rest_after(app, "pastedAgain", 1600);
+    let terminal = os::foreground_app()
+        .as_ref()
+        .is_some_and(|(id, _)| is_terminal(id));
+    let (delivery, restore) = paste::deliver_again(
+        &mut paste::SystemEnv {
+            keys: &key,
+            cancelled: None,
+        },
+        &text,
+        terminal,
+        keep_dictated,
+    );
+    // Phase codes only: no text, title or clipboard content in the log.
+    crate::log::line(format!("flow: paste_again {delivery:?} {restore:?}"));
+    match delivery {
+        paste::Delivery::Sent => {
+            pill::update(app, |s| s.phase = "pastedAgain".into());
+            pill::rest_after(app, "pastedAgain", 1600);
+            if restore == paste::Restore::Unsupported {
+                pill::announce(
+                    app,
+                    "clipboard",
+                    "#F7B32B",
+                    "O que estava copiado antes (imagem ou arquivos) não pôde ser restaurado: o texto ditado ficou na área de transferência.".into(),
+                    None,
+                    8,
+                );
+            }
+        }
+        paste::Delivery::WindowChanged
+        | paste::Delivery::ModifierHeld
+        | paste::Delivery::KeystrokeFailed => {
+            pill::update(app, |s| s.phase = "copied".into());
+            pill::rest_after(app, "copied", 1800);
+            pill::announce(
+                app,
+                "clipboard",
+                "#F7B32B",
+                t("Your words are copied: click where you want them and press Ctrl+V."),
+                None,
+                8,
+            );
+        }
+        paste::Delivery::ClipboardFailed | paste::Delivery::Cancelled => {}
     }
 }
 

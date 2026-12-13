@@ -695,6 +695,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Back to inbox",
   "Today: {usage}",
   "From: {name}",
+  "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
