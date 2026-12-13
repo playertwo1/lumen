@@ -44,7 +44,7 @@ const { togglePlay, seek } = createNowPlayingActions({
 });
 
 export function buildMusicCard(): MusicCardHost {
-  const accent = pillDefinition(PLAYER_ID)?.color ?? "#8B5CF6";
+  const accent = pillDefinition(PLAYER_ID)?.color ?? "#E99A3D";
   const el = h("div", { class: "np-root" });
   let showing: "playing" | "idle" | null = null;
   let shownKey = "";

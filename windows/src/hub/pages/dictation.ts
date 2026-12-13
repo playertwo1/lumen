@@ -3,9 +3,9 @@
 // Port of FlowHubHome.swift.
 
 import { h, clear } from "../../views/dom";
-import { t } from "../../i18n/i18n";
+import { t, tl } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
-import { announce } from "../../core/live-region";
+import { liveBannerSlot } from "../../core/live-region";
 import {
   FlowBridge,
   type FlowEntry,
@@ -145,22 +145,19 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     style: "display:flex;flex-direction:column;gap:10px",
   });
   const countLabel = h("span", { class: "hub-history-count" });
-  const feedback = h("div", {
+  const feedback = liveBannerSlot({
     class: "hub-status-ok",
-    role: "status",
-    "aria-live": "polite",
+    hideWhenEmpty: true,
   });
-  feedback.hidden = true;
   const showFeedback = (msg: string) => {
-    feedback.textContent = msg;
-    feedback.hidden = !msg;
-    if (msg) announce(msg, { politeness: "polite" });
+    if (msg) feedback.show(msg);
+    else feedback.clear();
   };
 
   const search = h("input", {
     class: "hub-input",
-    placeholder: "Buscar ditados ou app",
-    "aria-label": "Buscar ditados ou app",
+    placeholder: tl("Search dictations"),
+    "aria-label": tl("Search dictations"),
     type: "search",
   }) as HTMLInputElement;
   search.addEventListener("input", () => {
@@ -184,8 +181,11 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
 
   function buildCorrectionPanel(e: FlowEntry): HTMLElement {
     const tokens = extractTokens(e.text);
-    const panelErr = h("div", { class: "hub-warn", role: "alert" });
-    panelErr.hidden = true;
+    const panelErr = liveBannerSlot({
+      class: "hub-warn",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+    });
     const hint = h("p", {
       class: "hub-correct-note",
       text: "Aplicado offline em todos os ditados.",
@@ -275,7 +275,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     const syncMode = () => {
       replacementFields.hidden = correctionMode !== "replacement";
       dictionaryFields.hidden = correctionMode !== "dictionary";
-      panelErr.hidden = true;
+      panelErr.clear();
       updateHint();
     };
 
@@ -340,14 +340,11 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     }
 
     const doSave = async () => {
-      panelErr.hidden = true;
-      panelErr.textContent = "";
+      panelErr.clear();
       if (correctionMode === "dictionary") {
         const w = (wordInput.value ?? "").trim();
         if (!w) {
-          panelErr.textContent =
-            "Escreva uma palavra para salvar no dicionário.";
-          panelErr.hidden = false;
+          panelErr.show("Escreva uma palavra para salvar no dicionário.");
           return;
         }
         const res = await saveHistory(async () => {
@@ -372,8 +369,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         const f = (heardInput.value ?? "").trim();
         const w = (writtenInput.value ?? "").trim();
         if (!f || !w) {
-          panelErr.textContent = "Preencha os campos Ouvido e Escrito.";
-          panelErr.hidden = false;
+          panelErr.show("Preencha os campos Ouvido e Escrito.");
           return;
         }
         const res = await saveHistory(async () => {
@@ -420,7 +416,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "hub-correct-top" }, modeSwitch, tokenBar),
       replacementFields,
       dictionaryFields,
-      panelErr,
+      panelErr.el,
       h(
         "div",
         { class: "hub-correct-foot" },
@@ -594,7 +590,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "hub-history-title" }, label(t("History")), countLabel),
       search,
     ),
-    feedback,
+    feedback.el,
   );
   left.dataset.anchor = "flow.history";
   const saveHistory = pageSave(left);

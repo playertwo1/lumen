@@ -54,6 +54,7 @@ const MAC_IDS = [
   "ocrScreen",
   "openMeuDia",
   "focusPill",
+  "togglePainel",
 ];
 
 // ── Defaults (testDefaultsExhaustive, testAllDefaultsHaveModifier, testNoDefaultDuplicates) ──
@@ -185,6 +186,7 @@ test("only the island toggle is off by default, and every action is ported", () 
       "ocrScreen",
       "openMeuDia",
       "focusPill",
+      "togglePainel",
     ],
   );
   // The Mac's ⌃⌥D, on the same letter.

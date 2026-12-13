@@ -14,6 +14,7 @@ import { wirePopupMenu } from "./a11y";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
+import { liveBannerSlot, statusBanner } from "../core/live-region";
 import { effectiveMailUnread } from "../core/compact";
 import {
   MAIL_BLUE,
@@ -461,7 +462,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
     for (const f of MAIL_FILTERS) {
       filters.append(
         h("button", {
-          class: f === filter ? "mail-chip on" : "mail-chip",
+          type: "button",
+          class:
+            f === filter ? "mail-chip hit-target on" : "mail-chip hit-target",
           text: filterTitle(f),
           onclick: () => {
             filter = f;
@@ -495,10 +498,10 @@ export function buildMailCard(host: MailCardHost): MailCard {
     }
     if (searchFailed) {
       listBody.append(
-        h("div", {
+        statusBanner({
           class: "mail-empty",
-          role: "status",
           text: "Não foi possível buscar os e-mails.",
+          dedupeKey: "views:mail:search-failed",
         }),
         h("button", {
           class: "link-btn mail-retry",
@@ -575,7 +578,11 @@ export function buildMailCard(host: MailCardHost): MailCard {
           : preview.text.trim() || " ";
     const isMc = m.storeId === "mailcraft" || m.storeId === "nativo";
     const actions = h("div", { class: "mail-actions" });
-    const openError = h("span", { class: "mail-empty", role: "status" });
+    const openError = liveBannerSlot({
+      tag: "span",
+      class: "mail-empty",
+      politeness: "assertive",
+    });
     actions.append(
       h("button", {
         id: "mail-detail-open",
@@ -587,11 +594,13 @@ export function buildMailCard(host: MailCardHost): MailCard {
               ? "Abrir no MailCraft"
               : t("Open in Outlook"),
         onclick: () => {
-          openError.remove();
+          openError.clear();
+          openError.el.remove();
           void MailBridge.openChecked(m).catch(() => {
-            openError.textContent =
-              "Não foi possível abrir a mensagem no aplicativo.";
-            actions.append(openError);
+            openError.show("Não foi possível abrir a mensagem no aplicativo.", {
+              force: true,
+            });
+            actions.append(openError.el);
           });
         },
       }),
@@ -715,7 +724,12 @@ export function buildMailCard(host: MailCardHost): MailCard {
       h(
         "div",
         { class: "mail-detail-text" },
-        h("div", { ...(preview ? {} : { role: "status" }), text }),
+        preview
+          ? h("div", { text })
+          : statusBanner({
+              text,
+              dedupeKey: `views:mail:preview:${m.entryId}`,
+            }),
       ),
       m.subject || "Corpo do e-mail",
     );
