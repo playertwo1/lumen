@@ -819,6 +819,18 @@ export const Bridge = {
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
   proativoEmSilencio: () => call<boolean>("proativo_em_silencio"),
+  /** O resumo/bom-dia já foi entregue neste dia (`aaaa-mm-dd`) pelo broker Rust? */
+  proativoBriefingEntregue: (day: string) =>
+    call<boolean>("proativo_briefing_entregue", { day }),
+  /** Registra no broker Rust que o bom-dia foi exibido neste dia (`aaaa-mm-dd`). */
+  proativoMarcarBriefing: (day: string) =>
+    call<void>("proativo_marcar_briefing", { day }),
+  /** Este compromisso já recebeu aviso (30 min no vigia ou 10 min na ilha)? */
+  proativoCompromissoEntregue: (eventId: string) =>
+    call<boolean>("proativo_compromisso_entregue", { eventId }),
+  /** Registra no broker Rust que este compromisso já foi avisado (só hash opaco em disco). */
+  proativoMarcarCompromisso: (eventId: string) =>
+    call<void>("proativo_marcar_compromisso", { eventId }),
   // ── Player de música de qualquer app (src-tauri/src/music.rs) ──────────────
   /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
   musicRefresh: () => call<MusicState | null>("music_refresh"),

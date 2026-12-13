@@ -289,14 +289,62 @@ export function notesForView(notes: Note[], view: NotesView): Note[] {
   }
 }
 
+/** Fold accents and case for local search (NFD normalization). */
+export function foldSearch(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+}
+
+/** True when every whitespace-separated word of `query` appears in `haystack` (accent- and case-insensitive). */
+export function matchesSearch(haystack: string, query: string): boolean {
+  const words = foldSearch(query).split(/\s+/).filter(Boolean);
+  if (words.length === 0) return true;
+  const text = foldSearch(haystack);
+  return words.every((w) => text.includes(w));
+}
+
+/** Mirrors Rust `flow::text::is_plain_word`: at least 2 alphanumerics, only letters/digits/spaces/hyphens/apostrophes. */
+export function isPlainWord(word: string): boolean {
+  const chars = [...word];
+  let alnum = 0;
+  for (const c of chars) {
+    if (/[\p{L}\p{N}]/u.test(c)) {
+      alnum++;
+    } else if (!/^[ \-'’]$/.test(c)) {
+      return false;
+    }
+  }
+  return alnum >= 2;
+}
+
+/** Mirrors Rust `flow::text::is_symbol_word`: non-plain entry with at least 1 alphanumeric and 1 symbol (e.g. C++, Node.js, C#). */
+export function isSymbolWord(word: string): boolean {
+  const trimmed = word.trim();
+  if (!trimmed || isPlainWord(trimmed)) return false;
+  let hasAlnum = false;
+  let hasSymbol = false;
+  for (const c of trimmed) {
+    if (/[\p{L}\p{N}]/u.test(c)) {
+      hasAlnum = true;
+    } else if (!/^\s$/.test(c) && !/^[\-'’]$/.test(c)) {
+      hasSymbol = true;
+    }
+  }
+  return hasAlnum && hasSymbol;
+}
+
+/** True when a dictionary word can be applied safely offline by `flow::text::prepare`. */
+export function canMatchOffline(word: string): boolean {
+  const trimmed = word.trim();
+  return isPlainWord(trimmed) || isSymbolWord(trimmed);
+}
+
 /** Every word of `query` (case and accents ignored) is in the note: its title, summary, key points,
  *  to-dos, speakers' names, comments or what was said. An empty query matches every note. */
 export function noteMatches(note: Note, query: string): boolean {
-  const fold = (s: string) =>
-    s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
-  const words = fold(query).split(/\s+/).filter(Boolean);
-  if (words.length === 0) return true;
-  const text = fold(
+  return matchesSearch(
     [
       note.title,
       note.summary ?? "",
@@ -306,8 +354,8 @@ export function noteMatches(note: Note, query: string): boolean {
       ...note.lines.map((l) => l.text),
       ...(note.comments ?? []).map((c) => `${c.characterName} ${c.content}`),
     ].join("\n"),
+    query,
   );
-  return words.every((w) => text.includes(w));
 }
 
 export interface NotesState {
@@ -413,6 +461,11 @@ export const FlowBridge = {
   /** The message to show when this cancel key clashes with another shortcut; null when it is fine. */
   checkCancelKey: (code: string) =>
     call<string | null>("flow_check_cancel_key", { code }),
+  /** Starts a local-only microphone level test streaming `flow-bands` to the Hub. */
+  startMicTest: (mic?: string | null) =>
+    callOrThrow<void>("flow_mic_test_start", { mic: mic ?? null }),
+  /** Stops any active microphone level test. */
+  stopMicTest: () => call<void>("flow_mic_test_stop"),
   download: (model: SpeechModelWeights = "parakeet") =>
     call<void>("flow_models_download", { model }),
   removeModels: (model: SpeechModelWeights = "parakeet") =>
@@ -486,6 +539,11 @@ export const FlowBridge = {
     call<void>("pill_drag_start", { grabX, grabY }),
   /** …until it is let go: then it sticks to the nearest edge of the screen. */
   pillDragEnd: () => call<void>("pill_drag_end"),
+  /** Moves the pill to a preset screen edge without dragging (WCAG 2.2 SC 2.5.7). */
+  pillSetEdge: (edge: Edge) => call<void>("pill_set_edge", { edge }),
+  /** Toggles on-demand keyboard activation on the pill window. */
+  pillFocus: (focused: boolean, restorePrior = true) =>
+    call<void>("pill_focus", { focused, restorePrior }),
   pillAction: (action: string, id?: number) =>
     call<void>("pill_action", { action, id: id ?? null }),
   /** The pill has said what « OK Coucou » answered. */

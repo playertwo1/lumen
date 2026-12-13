@@ -76,8 +76,7 @@ import {
   tickMiniBots,
 } from "../mochi/minibots";
 import { SeasonCache, parseOutfit } from "../mochi/wardrobe";
-import { UploadCanvas } from "../upload/canvas";
-import { USC, UploadSeq, uploadProgressCurve } from "../upload/sequence";
+import type { UploadCanvas } from "../upload/canvas";
 import { dominantPct, planColor } from "../core/plan";
 import type { PlanProvider, PlanThresholdAlert } from "../core/plan-alerts";
 import { language, N_, t, tl } from "../i18n/i18n";
@@ -168,9 +167,6 @@ const UPLOAD_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "uploading",
   "choose",
 ]);
-
-/** Seconds between the drop and the moment the progress bar starts filling. */
-const PRE_PROGRESS = USC.T_PROG_START - USC.T_DROP;
 
 const modeOrder = (m: IslandMode) =>
   m === "hidden" ? 0 : m === "compact" ? 1 : 2;
@@ -276,7 +272,12 @@ export class Island {
   private mountedViews = new WeakSet<ViewHost>();
   private viewRequestToken = 0;
   private pendingView: IslandViewName | null = null;
-  private uploadCanvas!: UploadCanvas;
+  private uploadCanvas: UploadCanvas | null = null;
+  private uploadSeqMod: typeof import("../upload/sequence") | null = null;
+  private uploadLoadPromise: Promise<{
+    canvas: UploadCanvas;
+    seq: typeof import("../upload/sequence");
+  }> | null = null;
   /** The sessions listed on the drop card while a file is over it. */
   private sessionDrop!: SessionDropList;
 
@@ -692,25 +693,57 @@ export class Island {
     this.viewsEl.append(this.viewHeading);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
 
-    // The drop sequence draws the card, the bar and its own Mochi. It sits under
-    // the header, which stays visible on top of it exactly as on macOS.
-    this.uploadCanvas = new UploadCanvas({
-      ask: () => {
-        if (!State.droppedFileReady) return;
-        State.promptContext = State.droppedFile
-          ? {
-              kind: "file",
-              name: State.droppedFile.name,
-              path: State.droppedFile.path,
-            }
-          : null;
-        this.setView("prompt");
-      },
-      cancel: () => this.discardDrop(),
-      draft: () => this.draftDroppedFile(),
-    });
     this.sessionDrop = buildSessionDropList();
-    this.uploadCanvas.el.append(this.sessionDrop.el);
+  }
+
+  /** Lazily loads UploadCanvas and UploadSeq on the first file drag or drop. */
+  private ensureUploadCanvas(): Promise<{
+    canvas: UploadCanvas;
+    seq: typeof import("../upload/sequence");
+  }> {
+    if (this.uploadCanvas && this.uploadSeqMod) {
+      return Promise.resolve({
+        canvas: this.uploadCanvas,
+        seq: this.uploadSeqMod,
+      });
+    }
+    if (this.uploadLoadPromise) return this.uploadLoadPromise;
+    this.uploadLoadPromise = Promise.all([
+      import("../upload/canvas"),
+      import("../upload/sequence"),
+    ])
+      .then(([canvasMod, seqMod]) => {
+        this.uploadSeqMod = seqMod;
+        if (!this.uploadCanvas) {
+          // The drop sequence draws the card, the bar and its own Mochi. It sits under
+          // the header, which stays visible on top of it exactly as on macOS.
+          const canvas = new canvasMod.UploadCanvas({
+            ask: () => {
+              if (!State.droppedFileReady) return;
+              State.promptContext = State.droppedFile
+                ? {
+                    kind: "file",
+                    name: State.droppedFile.name,
+                    path: State.droppedFile.path,
+                  }
+                : null;
+              this.setView("prompt");
+            },
+            cancel: () => this.discardDrop(),
+            draft: () => this.draftDroppedFile(),
+          });
+          canvas.el.append(this.sessionDrop.el);
+          canvas.el.style.left = `${(this.width.value - EXPANDED_W) / 2}px`;
+          this.clipEl.insertBefore(canvas.el, this.contentEl);
+          this.uploadCanvas = canvas;
+        }
+        return { canvas: this.uploadCanvas, seq: seqMod };
+      })
+      .catch((err) => {
+        this.uploadLoadPromise = null;
+        throw err;
+      });
+    return this.uploadLoadPromise;
   }
 
   /** Monta a ilha com as peças prontas e põe na raiz. */
@@ -719,7 +752,6 @@ export class Island {
       "div",
       { id: "island-clip" },
       this.greetingCanvas,
-      this.uploadCanvas.el,
       this.contentEl,
     );
     this.islandEl = h(
@@ -814,7 +846,7 @@ export class Island {
       // Nothing can be seen of the sequence once the island is shut, and leaving
       // it running would keep the frame loop awake — the island must cost
       // nothing while hidden.
-      UploadSeq.deactivate();
+      this.uploadSeqMod?.UploadSeq.deactivate();
     }
     // Folding all the way: the closed island's width for what it will show.
     if (mode === "hidden") this.updateClosed();
@@ -833,14 +865,16 @@ export class Island {
   private get uploadActive(): boolean {
     return (
       State.mode === "expanded" &&
-      UploadSeq.isActive &&
+      this.uploadCanvas != null &&
+      this.uploadSeqMod?.UploadSeq.isActive === true &&
       UPLOAD_VIEWS.has(State.view)
     );
   }
 
   /** Navigating out of the drop flow ends the sequence, as on macOS. */
   private stopSequenceIfLeaving(view: IslandViewName) {
-    if (UploadSeq.isActive && !UPLOAD_VIEWS.has(view)) UploadSeq.deactivate();
+    if (this.uploadSeqMod?.UploadSeq.isActive && !UPLOAD_VIEWS.has(view))
+      this.uploadSeqMod.UploadSeq.deactivate();
   }
 
   /** Click on compact plan gauge: opens the Claude plan card on the overview. */
@@ -1141,18 +1175,28 @@ export class Island {
    * O aviso gentil de 10 minutos: uma linha no compacto, sem som e sem notificação (o aviso de
    * 30 min dos vigias, se ligado, é outro canal). Só avisa uma vez por compromisso.
    */
-  eventHeadsUp(event: IslandEvent) {
+  async eventHeadsUp(event: IslandEvent) {
     if (State.paused || State.pendingApproval) return;
-    // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso);
-    // passado o teto do dia ou calada, o aviso de sempre.
-    this.silentReveal = true;
-    let abriu = false;
     try {
-      abriu = Falas.cutucar(this, cutucadaCompromisso(event, Date.now()));
+      if ((await Bridge.proativoEmSilencio()) !== false) return;
+    } catch {
+      return;
+    }
+    // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).
+    // Se "compromisso" foi calado com "Menos disso", fica em silêncio e a ilha escondida continua dormindo.
+    // Passado o teto do dia ou com a ilha ocupada, cai no aviso curto de sempre.
+    this.silentReveal = true;
+    let outcome: "shown" | "muted" | "fallback" = "fallback";
+    try {
+      outcome = await Falas.cutucarResultado(
+        this,
+        cutucadaCompromisso(event, Date.now()),
+      );
     } finally {
       this.silentReveal = false;
     }
-    if (abriu) return;
+    if (outcome === "shown" || outcome === "muted") return;
+    if (State.paused || State.pendingApproval) return;
     const minutes = Math.max(
       1,
       Math.ceil((event.startMs - Date.now()) / 60_000),
@@ -1315,10 +1359,32 @@ export class Island {
         if (State.fileDragOver) return;
         State.fileDragOver = true;
         this.engine.animateMorph(1);
-        // enterZone must run before the island expands, so the sequence is
-        // already active by the time the view becomes `upload`.
-        UploadSeq.enterZone(State.mouseInIsland.x, State.mouseInIsland.y);
-        this.alert("upload");
+        if (this.uploadSeqMod) {
+          // enterZone must run before the island expands, so the sequence is
+          // already active by the time the view becomes `upload`.
+          this.uploadSeqMod.UploadSeq.enterZone(
+            State.mouseInIsland.x,
+            State.mouseInIsland.y,
+          );
+          this.alert("upload");
+        } else {
+          this.alert("upload");
+          void this.ensureUploadCanvas()
+            .then(({ seq }) => {
+              if (
+                State.fileDragOver &&
+                State.view === "upload" &&
+                !seq.UploadSeq.dropped
+              ) {
+                seq.UploadSeq.enterZone(
+                  State.mouseInIsland.x,
+                  State.mouseInIsland.y,
+                );
+                this.ensureRunning();
+              }
+            })
+            .catch(() => {});
+        }
         break;
       }
       case "leave": {
@@ -1328,7 +1394,7 @@ export class Island {
         this.engine.animateMorph(0);
         // The island stays open briefly for recovery, but auto-exits upload mode
         // if the drop occurred outside or the drag was aborted.
-        UploadSeq.exitZone();
+        this.uploadSeqMod?.UploadSeq.exitZone();
         State.notify();
         if (this.dragLeaveTimer != null)
           window.clearTimeout(this.dragLeaveTimer);
@@ -1368,7 +1434,9 @@ export class Island {
   /** The session pill under the pointer on the drop card (island points), if any. */
   private updateDropTarget(x: number, y: number) {
     const targets =
-      State.view === "upload" && State.fileDragOver && !UploadSeq.dropped
+      State.view === "upload" &&
+      State.fileDragOver &&
+      !this.uploadSeqMod?.UploadSeq.dropped
         ? dropTargets(State.tasks)
         : [];
     const i = targets.length > 0 ? dropTargetAt(x, y, targets.length) : null;
@@ -1382,7 +1450,7 @@ export class Island {
    */
   private dropIntoSession(taskId: string, paths: string[]) {
     const task = State.tasks.find((x) => x.id === taskId);
-    UploadSeq.deactivate();
+    this.uploadSeqMod?.UploadSeq.deactivate();
     this.engine.animateMorph(0);
     this.setView(State.defaultView());
     this.collapse();
@@ -1422,7 +1490,24 @@ export class Island {
     State.chatHistory = [];
     void Bridge.chatReset();
 
-    UploadSeq.performDrop(State.uploadDuration);
+    if (this.uploadSeqMod) {
+      this.uploadSeqMod.UploadSeq.performDrop(State.uploadDuration);
+    } else {
+      void this.ensureUploadCanvas()
+        .then(({ seq }) => {
+          if (State.droppedFile?.path !== path || State.view !== "uploading")
+            return;
+          if (!seq.UploadSeq.isActive) {
+            seq.UploadSeq.enterZone(
+              State.mouseInIsland.x,
+              State.mouseInIsland.y,
+            );
+          }
+          seq.UploadSeq.performDrop(State.uploadDuration);
+          this.ensureRunning();
+        })
+        .catch(() => {});
+    }
     this.uploadTens = 0;
     this.uploadDone = false;
 
@@ -1451,7 +1536,7 @@ export class Island {
       .catch((err) => {
         if (State.droppedFile?.path !== path) return;
         State.droppedFileReady = false;
-        UploadSeq.deactivate();
+        this.uploadSeqMod?.UploadSeq.deactivate();
         this.engine.animateMorph(0);
         this.showNote(String(err).replace(/^Error:\s*/, ""), 2400, "view", () =>
           this.setView(State.defaultView()),
@@ -1515,13 +1600,16 @@ export class Island {
    * the ✓ chime when the bar completes, then `choose` once Mochi has grown back.
    */
   private stepSequence() {
-    const since = UploadSeq.sinceDrop();
+    const seqMod = this.uploadSeqMod;
+    if (!seqMod) return;
+    const since = seqMod.UploadSeq.sinceDrop();
     if (since == null) return;
+    const preProgress = seqMod.USC.T_PROG_START - seqMod.USC.T_DROP;
     const dur = State.uploadDuration;
-    const p = Math.max(0, Math.min(1, (since - PRE_PROGRESS) / dur));
+    const p = Math.max(0, Math.min(1, (since - preProgress) / dur));
 
     // The bar and the percentage follow the same eased curve as Mochi.
-    State.uploadProgress = uploadProgressCurve(p);
+    State.uploadProgress = seqMod.uploadProgressCurve(p);
     if (State.view === "uploading") this.views.get("uploading")?.sync();
 
     const tens = Math.floor(p * 10);
@@ -1530,13 +1618,13 @@ export class Island {
       Sound.play("tick");
     }
 
-    if (!this.uploadDone && since >= PRE_PROGRESS + dur) {
+    if (!this.uploadDone && since >= preProgress + dur) {
       this.uploadDone = true;
       Sound.play("approve");
       this.engine.triggerEmote("happy");
     }
     // The extra second is the grow-back, after which the choose card is up.
-    if (since >= PRE_PROGRESS + dur + 1 && State.view === "uploading") {
+    if (since >= preProgress + dur + 1 && State.view === "uploading") {
       this.setView("choose");
     }
   }
@@ -1905,7 +1993,9 @@ export class Island {
     this.clockEl.style.height = `${hh}px`;
     this.positionCompactCenter(hh);
     this.greetingCanvas.style.left = `${(w - EXPANDED_W) / 2}px`;
-    this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
+    if (this.uploadCanvas) {
+      this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
+    }
 
     const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
     const rect = { x: (viewportW - w) / 2, y: 0, w, h: hh };
@@ -2258,8 +2348,14 @@ export class Island {
 
     // Windows sends no cursor position with an OLE drag, so the drop sequence is
     // fed from the Win32 cursor poll instead — it runs throughout the drag.
-    if (UploadSeq.isActive && !UploadSeq.dropped) {
-      UploadSeq.updateCursor(State.mouseInIsland.x, State.mouseInIsland.y);
+    if (
+      this.uploadSeqMod?.UploadSeq.isActive &&
+      !this.uploadSeqMod.UploadSeq.dropped
+    ) {
+      this.uploadSeqMod.UploadSeq.updateCursor(
+        State.mouseInIsland.x,
+        State.mouseInIsland.y,
+      );
       this.updateDropTarget(State.mouseInIsland.x, State.mouseInIsland.y);
     }
 
@@ -2536,26 +2632,30 @@ export class Island {
       this.drawBot(dt);
     }
 
+    const uploadSeq = this.uploadSeqMod?.UploadSeq ?? null;
     const uploadActive = this.uploadActive;
     // A file over the drop card: the sessions it could go to, on the right.
     const listing =
       uploadActive &&
       State.view === "upload" &&
       State.fileDragOver &&
-      !UploadSeq.dropped;
-    this.sessionDrop.sync(listing);
-    this.uploadCanvas.textRight =
-      listing && dropTargets(State.tasks).length > 0
-        ? DROP_TEXT_RIGHT_WITH_LIST
-        : this.uploadCanvas.defaultTextRight;
-    if (uploadActive) this.uploadCanvas.draw(UploadSeq.frame(), nowMs / 1000);
-    this.uploadCanvas.el.classList.toggle("on", uploadActive);
+      !uploadSeq?.dropped;
+    if (this.uploadCanvas) {
+      this.sessionDrop.sync(listing);
+      this.uploadCanvas.textRight =
+        listing && dropTargets(State.tasks).length > 0
+          ? DROP_TEXT_RIGHT_WITH_LIST
+          : this.uploadCanvas.defaultTextRight;
+      if (uploadActive && uploadSeq)
+        this.uploadCanvas.draw(uploadSeq.frame(), nowMs / 1000);
+      this.uploadCanvas.el.classList.toggle("on", uploadActive);
+    }
     this.viewsEl.classList.toggle("hidden-by-upload", uploadActive);
 
     tickMiniBots(dt);
     // A ticker scroll that loses its frames freezes mid-way, rows overlapping.
     const viewAnimating = this.views.get(State.view)?.tick?.(nowMs) === true;
-    if (UploadSeq.isActive) this.stepSequence();
+    if (uploadSeq?.isActive) this.stepSequence();
     this.updateCountdown(nowMs);
 
     // Nothing is drawn while the island is hidden, so nothing may keep the loop
@@ -2577,7 +2677,7 @@ export class Island {
         !this.botSize.settled ||
         greetingActive ||
         this.engine.busy ||
-        UploadSeq.isActive ||
+        uploadSeq?.isActive === true ||
         viewAnimating);
     const idlePending =
       State.mode !== "hidden" &&
