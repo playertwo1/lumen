@@ -26,6 +26,7 @@ import {
   type AgendaHoje,
   type AgendaState,
   type ItemPrecisa,
+  type ProposalOverrides,
 } from "../core/aba-dia";
 import { t } from "../i18n/i18n";
 
@@ -58,7 +59,7 @@ export interface DiaTabOptions {
   erro: string;
   typed(text: string): void;
   propose(): void;
-  create(): void;
+  create(overrides?: ProposalOverrides): void;
   onEdit?: () => void;
   onConfirmed?: (item: TodoItem) => void;
   discard(): void;
@@ -80,7 +81,7 @@ export interface PropostaOpts {
   shortcuts?: TodoShortcutSettings | null;
   editing?: boolean;
   onEdit?: () => void;
-  create(): void;
+  create(overrides?: ProposalOverrides): void;
   onConfirmed?: (item: TodoItem) => void;
   discard(): void;
 }
