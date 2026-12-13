@@ -2,9 +2,9 @@
 """Native pre-commit and CI validation checks for Lumen (Python 3 stdlib only).
 
 Modes:
-  default       Inspect staged git changes (diffs, paths, version files, TS files).
-  --all-files   Inspect all tracked repository files, Windows version alignment,
-                What's new metadata, and available TypeScript projects.
+  default       Inspect staged git changes (diffs, paths, version files, workflow pins, TS files).
+  --all-files   Inspect all tracked repository files, GitHub Actions SHA pinning,
+                Windows version alignment, What's new metadata, and available TypeScript projects.
 
 Exit status is non-zero whenever any violation is detected.
 """
@@ -127,6 +127,10 @@ UPSTREAM_MAC_PATH_COMMENT_FILES = {
 }
 
 HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+WORKFLOW_USES_RE = re.compile(r"^(\s*)(?:-\s+)?uses\s*:\s*(.+)$")
+BLOCK_SCALAR_HEADER_RE = re.compile(r":\s*[|>](?:\d+[+-]?|[+-]?\d+)?(?:\s+#.*)?$")
+FULL_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 TS_PROJECTS: list[tuple[str, list[str]]] = [
     ("windows", ["npx", "tsc", "--noEmit"]),
@@ -316,6 +320,119 @@ def read_repo_file(rel_path: str, staged: bool) -> str:
     return (ROOT / rel_path).read_text(encoding="utf-8")
 
 
+def is_workflow_file(rel_path: str) -> bool:
+    normalized = rel_path.replace("\\", "/")
+    return normalized.startswith(".github/workflows/") and normalized.endswith((".yml", ".yaml"))
+
+
+def get_all_workflow_files() -> list[str]:
+    workflows_dir = ROOT / ".github" / "workflows"
+    if not workflows_dir.is_dir():
+        return []
+    files: list[str] = []
+    for path in sorted(workflows_dir.iterdir()):
+        if path.is_file() and path.suffix in {".yml", ".yaml"}:
+            files.append(path.relative_to(ROOT).as_posix())
+    return files
+
+
+def extract_uses_value(raw_value: str) -> str:
+    value = raw_value.strip()
+    if not value:
+        return ""
+    if value[0] in {"'", '"'}:
+        quote = value[0]
+        end = value.find(quote, 1)
+        if end != -1:
+            return value[1:end].strip()
+        return value[1:].strip()
+    return re.sub(r"\s+#.*$", "", value).strip()
+
+
+def scan_workflow_uses(rel_path: str, text: str) -> list[Finding]:
+    findings: list[Finding] = []
+    block_indent: int | None = None
+
+    for line_no, raw_line in enumerate(text.splitlines(), 1):
+        stripped = raw_line.strip()
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+
+        if block_indent is not None:
+            if not stripped or indent > block_indent:
+                continue
+            block_indent = None
+
+        if not stripped or stripped.startswith("#"):
+            continue
+
+        if BLOCK_SCALAR_HEADER_RE.search(raw_line):
+            block_indent = indent
+            continue
+
+        m = WORKFLOW_USES_RE.match(raw_line)
+        if not m:
+            continue
+
+        ref_str = extract_uses_value(m.group(2))
+        if not ref_str:
+            findings.append(
+                Finding(
+                    path=rel_path,
+                    line=line_no,
+                    category="unpinned action",
+                    detail="empty 'uses:' reference",
+                )
+            )
+            continue
+
+        # Allow local composite actions and same-repository reusable workflows, plus docker:// refs.
+        if ref_str.startswith("./") or ref_str.startswith("docker://"):
+            continue
+
+        if "@" not in ref_str:
+            findings.append(
+                Finding(
+                    path=rel_path,
+                    line=line_no,
+                    category="unpinned action",
+                    detail=f"'{ref_str}' is missing '@<40-char-sha>'",
+                )
+            )
+            continue
+
+        _, ref = ref_str.split("@", 1)
+        if not FULL_COMMIT_SHA_RE.fullmatch(ref):
+            findings.append(
+                Finding(
+                    path=rel_path,
+                    line=line_no,
+                    category="unpinned action",
+                    detail=f"'{ref_str}' must be pinned to a 40-character hexadecimal commit SHA",
+                )
+            )
+
+    return findings
+
+
+def check_workflow_action_pins(workflow_paths: list[str], staged: bool) -> list[Finding]:
+    findings: list[Finding] = []
+    for rel_path in workflow_paths:
+        try:
+            text = read_repo_file(rel_path, staged=staged)
+        except OSError as exc:
+            findings.append(
+                Finding(
+                    path=rel_path,
+                    line=None,
+                    category="unpinned action",
+                    detail=f"failed to read workflow file ({exc})",
+                )
+            )
+            continue
+        findings.extend(scan_workflow_uses(rel_path, text))
+    return findings
+
+
 def parse_cargo_toml_version(text: str) -> str | None:
     if tomllib is not None:
         data = tomllib.loads(text)
@@ -491,7 +608,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.reconfigure(encoding="utf-8")
 
     parser = argparse.ArgumentParser(
-        description="Run Lumen pre-commit privacy, version alignment, and typecheck validations."
+        description="Run Lumen pre-commit privacy, workflow SHA pinning, version alignment, and typecheck validations."
     )
     parser.add_argument(
         "--all-files",
@@ -506,6 +623,7 @@ def main(argv: list[str] | None = None) -> int:
         tracked = get_all_tracked_files()
         path_findings = check_forbidden_paths(tracked)
         content_findings = scan_all_files(tracked)
+        workflow_paths = get_all_workflow_files()
         staged_for_triggers: list[str] = []
     else:
         staged_acmr = get_staged_files("ACMR")
@@ -515,6 +633,7 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         path_findings = check_forbidden_paths(staged_acmr)
         content_findings = scan_staged_diffs()
+        workflow_paths = [p for p in staged_acmr if is_workflow_file(p)]
         staged_for_triggers = staged_all
 
     all_findings = [*path_findings, *content_findings]
@@ -524,6 +643,17 @@ def main(argv: list[str] | None = None) -> int:
         for finding in all_findings:
             loc = f"{finding.path}:{finding.line}" if finding.line is not None else finding.path
             print(f"  - {loc} [{finding.category}]: {finding.detail}", file=sys.stderr)
+
+    if workflow_paths:
+        workflow_findings = check_workflow_action_pins(workflow_paths, staged=not args.all_files)
+        if workflow_findings:
+            failed = True
+            print("pre-commit: GitHub Actions SHA pinning check failed:", file=sys.stderr)
+            for finding in workflow_findings:
+                loc = f"{finding.path}:{finding.line}" if finding.line is not None else finding.path
+                print(f"  - {loc} [{finding.category}]: {finding.detail}", file=sys.stderr)
+        else:
+            print(f"-> GitHub Actions SHA pinning OK ({len(workflow_paths)} workflow file(s))")
 
     run_version_check = args.all_files or any(
         f in WINDOWS_VERSION_FILES for f in staged_for_triggers

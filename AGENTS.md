@@ -84,7 +84,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | macOS (`NotchBuddy/`, `tests/`, `scripts/`) | `cd NotchBuddy && xcodegen` e `scripts/test-*.sh` (no CI, `.github/workflows/build.yml` roda apenas para mudanças em `NotchBuddy/**`, `tests/**`, `scripts/**` e `.github/workflows/build.yml`, ou sob demanda via `workflow_dispatch`) |
 
 | Hooks locais (instalação) | na raiz: `python3 scripts/install-hooks.py` (configura `core.hooksPath` sem sobrescrever hooks existentes) |
-| Verificação pré-commit completa | na raiz: `python3 scripts/pre-commit-check.py --all-files` |
+| Verificação pré-commit completa | na raiz: `python3 scripts/pre-commit-check.py --all-files` (também valida a pinagem por SHA das GitHub Actions em `.github/workflows/`) |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 
 ## Git e releases
