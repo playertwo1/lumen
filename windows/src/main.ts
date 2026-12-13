@@ -3,6 +3,7 @@
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
 import { Falas, handleProativoAviso } from "./core/bom-dia";
+import { falaAutoPausa } from "./core/falas";
 import { Sound } from "./core/sound";
 import { State, type MochiRunStatePayload, type Settings } from "./core/state";
 import { Island } from "./island/island";
@@ -311,6 +312,10 @@ async function main() {
   // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
   await onEvent<IslandNotice>("proativo-aviso", async (notice) => {
     await handleProativoAviso(island, notice);
+  });
+
+  await onEvent("proativo-pausa", () => {
+    if (!State.paused) Falas.show(island, falaAutoPausa());
   });
 
   island.launch();

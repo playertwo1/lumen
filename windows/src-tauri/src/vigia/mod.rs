@@ -275,6 +275,16 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
         };
         let out = broker::with_doser(|doser| motor::tick(state, doser, &env, &gathered));
         ci.extend(gathered.ci.clone());
+        for h in state.history.iter().rev().take_while(|h| h.at_ms == now) {
+            if let Some(outcome) = h.result.to_outcome() {
+                let alert_type = match h.id.as_str() {
+                    "resumo" => crate::proativo::politica::AlertType::Resumo,
+                    "antes" => crate::proativo::politica::AlertType::Antes,
+                    _ => crate::proativo::politica::AlertType::Vigia,
+                };
+                crate::proativo::politica::record_now(alert_type, Some(&h.id), outcome);
+            }
+        }
         if out.changed {
             persist(state);
         }

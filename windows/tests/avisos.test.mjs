@@ -39,6 +39,7 @@ const waiting = {
 };
 const view = (extra = {}) => ({
   avisos: [waiting],
+  held: [],
   promises: [
     {
       id: "pr-1",
@@ -72,6 +73,7 @@ const view = (extra = {}) => ({
   quietStart: 22,
   quietEnd: 7,
   isQuiet: false,
+  autoPaused: false,
   defaultHours: 4,
   groupHours: 2,
   brain: "ok",
@@ -249,6 +251,133 @@ test("J10.4: promessa sem data vira rascunho sem data, sem adivinhar", () => {
     context: [],
   });
   assert.deepEqual(draft, { title: "Cumprir promessa", date: null });
+});
+
+test("todos os 4 tipos de aviso oferecem Útil e Não foi útil", async () => {
+  const calls = [];
+  const allFour = [
+    waiting,
+    { ...waiting, id: "promessa:p1", kind: "promise", promiseId: "p1" },
+    { ...waiting, id: "sug:agenda:e1", kind: "suggestion", sub: "agenda" },
+    { ...waiting, id: "cota", kind: "quota", name: "", text: "" },
+  ];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({ avisos: allFour, autoPaused: true });
+    if (cmd === "proativo_feedback")
+      return view({ avisos: allFour, autoPaused: true });
+    return undefined;
+  };
+  const page = root();
+  await avisosPage(page, makeCtx());
+  await flush();
+  const utilButtons = page
+    .find("button")
+    .filter((b) => b.textContent === "Útil");
+  const naoUtilButtons = page
+    .find("button")
+    .filter((b) => b.textContent === "Não foi útil");
+  assert.equal(utilButtons.length, 4, "todos os 4 tipos têm Útil");
+  assert.equal(naoUtilButtons.length, 4, "todos os 4 tipos têm Não foi útil");
+
+  utilButtons[0].fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "espera:c1:m1", action: "useful" },
+  ]);
+
+  naoUtilButtons[3].fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "cota", action: "notUseful" },
+  ]);
+  internals.invoke = originalInvoke;
+});
+
+test("O3 e O4: rótulos de pausa automática, lista de segurados com Avisar agora e faixa pausada com Religar", async () => {
+  const pausedAviso = {
+    id: "pausa-auto",
+    kind: "autoPaused",
+    sub: "",
+    atMs: 2,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  assert.equal(avisos.avisoTitle(pausedAviso), "Avisos pausados");
+  assert.equal(
+    avisos.avisoNote(pausedAviso),
+    "Parei de avisar porque nada foi aberto nos últimos 5 dias. Religar?",
+  );
+
+  const heldItem = {
+    id: "sug:agenda:ev-7",
+    kind: "suggestion",
+    sub: "agenda",
+    atMs: 3,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({
+        avisos: [pausedAviso],
+        held: [heldItem],
+        autoPaused: true,
+      });
+    if (cmd === "proativo_release_held")
+      return view({
+        avisos: [pausedAviso, heldItem],
+        held: [],
+        autoPaused: true,
+      });
+    if (cmd === "proativo_resume")
+      return view({ avisos: [heldItem], held: [], autoPaused: false });
+    return undefined;
+  };
+  const page = root();
+  await avisosPage(page, makeCtx());
+  await flush();
+  assert.match(page.textContent, /Avisos segurados/);
+  assert.match(page.textContent, /Avisos pausados/);
+  assert.match(
+    page.textContent,
+    /Parei de avisar porque nada foi aberto nos últimos 5 dias\. Religar\?/,
+  );
+
+  const notifyNow = page
+    .find("button")
+    .find((b) => b.textContent === "Avisar agora");
+  assert.ok(notifyNow, "botão Avisar agora presente");
+  notifyNow.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_release_held",
+    { id: "sug:agenda:ev-7" },
+  ]);
+
+  const resumeBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Religar");
+  assert.ok(resumeBtn, "botão Religar presente");
+  resumeBtn.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), ["proativo_resume", {}]);
+  assert.ok(
+    !page.find("button").some((b) => b.textContent === "Religar"),
+    "faixa de pausa some após religar",
+  );
+  internals.invoke = originalInvoke;
 });
 
 test("ruleSentence gera frases em pt-BR para cada tipo de regra aprendida", () => {
