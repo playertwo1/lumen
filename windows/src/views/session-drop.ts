@@ -35,7 +35,9 @@ export function buildSessionDropList(): SessionDropList {
         .join("\u0001");
       if (nextKey !== key) {
         key = nextKey;
-        rows.forEach((r) => r.remove());
+        rows.forEach((r) => {
+          r.remove();
+        });
         rows = targets.map((task, i) => {
           const r = layout.rows[i];
           const row = h(
@@ -51,12 +53,12 @@ export function buildSessionDropList(): SessionDropList {
         const t = layout.title;
         title.style.cssText = `left:${t.x}px;top:${t.y}px;width:${t.w}px;height:${t.h}px`;
       }
-      rows.forEach((row, i) =>
+      rows.forEach((row, i) => {
         row.classList.toggle(
           "over",
           State.dropSessionTarget === targets[i]?.id,
-        ),
-      );
+        );
+      });
     },
   };
 }

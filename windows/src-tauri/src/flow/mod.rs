@@ -905,6 +905,16 @@ fn delivery_feedback(delivery: paste::Delivery, restore: paste::Restore) -> Deli
                 seconds: 8,
             }),
         },
+        paste::Delivery::ElevatedTarget => DeliveryFeedback {
+            phase: Some("copied"),
+            rest_after_ms: Some(1800),
+            announcement: Some(DeliveryAnnouncement {
+                icon: "clipboard",
+                tint: "#F7B32B",
+                text: t("Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V."),
+                seconds: 8,
+            }),
+        },
         paste::Delivery::Cancelled => DeliveryFeedback {
             phase: None,
             rest_after_ms: None,
@@ -923,16 +933,43 @@ fn delivery_feedback(delivery: paste::Delivery, restore: paste::Restore) -> Deli
     }
 }
 
-/// "Paste again": the last dictation, in the app in front now.
+/// "Paste again": the last dictation, in the app in front now — or copied for manual Ctrl+V
+/// when Lumen itself or a desktop shell holds focus.
 fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
-    let Some(text) = flow.store.lock_or_recover().last_text() else {
-        return;
+    let (text, key, keep_dictated) = {
+        let store = flow.store.lock_or_recover();
+        let Some(text) = store.last_text() else {
+            return;
+        };
+        (
+            text,
+            store.prefs.key.codes(&store.prefs.key_combo),
+            store.prefs.keep_dictated_copied,
+        )
     };
-    let front = os::foreground_app();
-    let terminal = front.as_ref().is_some_and(|(id, _)| is_terminal(id));
-    if paste::paste(&text, terminal) == paste::Outcome::Pasted {
+    let terminal = os::foreground_app()
+        .as_ref()
+        .is_some_and(|(id, _)| is_terminal(id));
+    let (delivery, restore) = paste::deliver_again(
+        &mut paste::SystemEnv::new(&key, None),
+        &text,
+        terminal,
+        keep_dictated,
+    );
+    // Phase codes only: no text, title or clipboard content in the log.
+    crate::log::line(format!("flow: paste_again {delivery:?} {restore:?}"));
+    let feedback = delivery_feedback(delivery, restore);
+    if delivery == paste::Delivery::Sent {
         pill::update(app, |s| s.phase = "pastedAgain".into());
         pill::rest_after(app, "pastedAgain", 1600);
+    } else if let Some(phase) = feedback.phase {
+        pill::update(app, |s| s.phase = phase.into());
+        if let Some(ms) = feedback.rest_after_ms {
+            pill::rest_after(app, phase, ms);
+        }
+    }
+    if let Some(alert) = feedback.announcement {
+        pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
     }
 }
 
