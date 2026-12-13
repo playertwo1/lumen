@@ -278,6 +278,20 @@ body.settings-window {
   color: #fbc06a;
 }
 
+#settings-root .save-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#settings-root .save-error-banner button {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  flex: 0 0 auto;
+}
+
 /* Active pills — one group per catalog category, one row per pill. */
 
 #settings-root .pill-group {
