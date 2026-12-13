@@ -170,6 +170,7 @@ test("a foto vira <img> na bolha, o áudio vira <audio>, e a legenda fica embaix
   );
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.match(
     page.textContent,
@@ -211,6 +212,7 @@ test("no máximo 2 downloads ao mesmo tempo e a mídia já baixada não é pedid
   mock.timers.enable({ apis: ["setInterval"] });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(calls.media.length, 2, "só 2 começam");
   for (let i = 0; i < 4; i++) await release();
@@ -236,6 +238,7 @@ test("falha mantém o rótulo, e esconder o painel revoga os URLs e limpa o cach
   );
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   await release();
   await release();
@@ -251,6 +254,7 @@ test("falha mantém o rótulo, e esconder o painel revoga os URLs e limpa o cach
   assert.equal(page.find("img").length, 0);
   // Mostrar de novo recomeça: o cache foi limpo, então baixa outra vez.
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(calls.media.length, 4, "nada ficou guardado");
   painel.setShown(false);
@@ -263,6 +267,7 @@ test("uma resposta de mídia que chega depois de esconder o painel não cria URL
   }));
   const { painel } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   painel.setShown(false);
   await release();
