@@ -347,25 +347,30 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           if (typeof atual === "string" && !opcoes.some(([id]) => id === atual))
             opcoes.push([atual, atual]);
           wrap.append(
-            select(opcoes, String(atual ?? opcoes[0]?.[0] ?? ""), (valor) => {
-              passo.argumentos = { ...passo.argumentos, [c.chave]: valor };
-              const esquema = v.ferramentas.find(
-                (x) => x.id === passo.ferramenta,
-              )?.esquema;
-              // Os campos que a nova ação usa e são obrigatórios entram com o valor de partida.
-              for (const extra of camposVisiveis(
-                passo.ferramenta,
-                esquema,
-                passo.argumentos,
-              )) {
-                if (extra.obrigatorio && !(extra.chave in passo.argumentos))
-                  passo.argumentos[extra.chave] = valorInicial(
-                    passo.ferramenta,
-                    extra,
-                  );
-              }
-              desenharCorpo();
-            }),
+            select(
+              opcoes,
+              String(atual ?? opcoes[0]?.[0] ?? ""),
+              (valor) => {
+                passo.argumentos = { ...passo.argumentos, [c.chave]: valor };
+                const esquema = v.ferramentas.find(
+                  (x) => x.id === passo.ferramenta,
+                )?.esquema;
+                // Os campos que a nova ação usa e são obrigatórios entram com o valor de partida.
+                for (const extra of camposVisiveis(
+                  passo.ferramenta,
+                  esquema,
+                  passo.argumentos,
+                )) {
+                  if (extra.obrigatorio && !(extra.chave in passo.argumentos))
+                    passo.argumentos[extra.chave] = valorInicial(
+                      passo.ferramenta,
+                      extra,
+                    );
+                }
+                desenharCorpo();
+              },
+              c.rotulo,
+            ),
           );
           break;
         }
@@ -620,10 +625,15 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         if (draft.vigia && !v.vigias.some((o) => o.id === draft.vigia))
           opcoesVigia.push([draft.vigia, "Um vigia que não existe mais"]);
         sec.append(
-          select(opcoesVigia, draft.vigia, (id) => {
-            draft.vigia = id;
-            updatePreview();
-          }),
+          select(
+            opcoesVigia,
+            draft.vigia,
+            (id) => {
+              draft.vigia = id;
+              updatePreview();
+            },
+            "Vigia",
+          ),
         );
         if (v.vigias.length === 0)
           sec.append(

@@ -144,6 +144,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           ],
           config.todosApps ? "todos" : "lista",
           (v) => pedir({ tipo: "todos", valor: v === "todos" }),
+          { labelledByRow: true },
         ),
       ),
       divider(),
@@ -152,8 +153,11 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         t(
           'How much you approve before Lumen acts. "Never" runs straight away and the Esc key stops it between steps.',
         ),
-        select<Aprovacao>(opcoesDeAprovacao(), config.aprovacao, (v) =>
-          pedir({ tipo: "aprovacao", valor: v }),
+        select<Aprovacao>(
+          opcoesDeAprovacao(),
+          config.aprovacao,
+          (v) => pedir({ tipo: "aprovacao", valor: v }),
+          { labelledByRow: true },
         ),
       ),
       divider(),

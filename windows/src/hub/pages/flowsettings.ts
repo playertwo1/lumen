@@ -332,8 +332,8 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           void ctx.setPrefs((p) => (p.cancelKey = code));
         });
       },
+      "Tecla para cancelar o ditado",
     );
-    pick.setAttribute("aria-label", "Tecla para cancelar o ditado");
     return h("span", { class: "mascot-setting" }, pick, message.el);
   };
   page.append(label(t("Keys")));
@@ -360,6 +360,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
               void ctx
                 .setPrefs((p) => (p.key = key))
                 .then(() => ctx.navigate("flowsettings")),
+            { labelledByRow: true },
           ),
         ),
     ...recordRow,
@@ -545,12 +546,17 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     row(
       t("Microphone"),
       t("The one Coucou listens to for dictation and calls."),
-      select(mics, prefs.mic, (mic) => {
-        selectedMic = mic;
-        void ctx
-          .setPrefs((p) => (p.mic = mic))
-          .then(() => micTest.restartIfTesting(mic));
-      }),
+      select(
+        mics,
+        prefs.mic,
+        (mic) => {
+          selectedMic = mic;
+          void ctx
+            .setPrefs((p) => (p.mic = mic))
+            .then(() => micTest.restartIfTesting(mic));
+        },
+        { labelledByRow: true },
+      ),
     ),
     divider(),
     h("div", { class: "hub-mic-sandbox-inline" }, micTest.el, dictationTest.el),
@@ -602,8 +608,8 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       showMascot(id);
       void ctx.setPrefs((p) => (p.pillMascot = id));
     },
+    "Mascote da pílula",
   );
-  mascotSelect.setAttribute("aria-label", "Mascote da pílula");
   showMascot(prefs.pillMascot);
   const previewSetting =
     status.platform === "windows"
@@ -663,6 +669,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
             speechModels,
             selectedModel,
             (model) => void ctx.setPrefs((p) => (p.speechModel = model)),
+            { labelledByRow: true },
           ),
         ),
         ...previewSetting,
@@ -718,10 +725,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         row(
           t("Summaries"),
           null,
-          select(summaryOptions, currentSummaryEngine, (engine) => {
-            renderSummaryDetails(engine, ctx.status.summaryBackends);
-            void ctx.setPrefs((p) => (p.summaryEngine = engine));
-          }),
+          select(
+            summaryOptions,
+            currentSummaryEngine,
+            (engine) => {
+              renderSummaryDetails(engine, ctx.status.summaryBackends);
+              void ctx.setPrefs((p) => (p.summaryEngine = engine));
+            },
+            { labelledByRow: true },
+          ),
         ),
         summaryNote,
         summaryStatus,
@@ -772,6 +784,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         keep,
         String(prefs.keepDays),
         (v) => void ctx.setPrefs((p) => (p.keepDays = Number(v))),
+        { labelledByRow: true },
       ),
     ),
     divider(),

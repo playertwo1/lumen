@@ -1578,9 +1578,9 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     (b) => {
       void persistCfg({ ...cfg, backend: b }).then(redraw);
     },
+    "Provedor ativo de e-mail",
   );
   backendSel.classList.add("mail-config-select");
-  backendSel.setAttribute("aria-label", "Provedor ativo de e-mail");
 
   const modeSel = select<MailCraftMode>(
     [
@@ -1594,9 +1594,9 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
         m === "mcp" ? "MCP local" : `${cfg.host}:${cfg.port}`;
       void persistCfg({ ...cfg, mode: m });
     },
+    "Transporte local do MailCraft",
   );
   modeSel.classList.add("mail-config-select");
-  modeSel.setAttribute("aria-label", "Transporte local do MailCraft");
 
   let testingConn = false;
   const renderConnectionResult = (st: MailCraftStatus | null) => {
@@ -2377,9 +2377,9 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     MAIL_FIELDS.map((f) => [f, fieldTitle(f)] as [MailField, string]),
     field,
     (f) => (field = f),
+    t("If"),
   );
   fields.classList.add("mail-rule-select");
-  fields.setAttribute("aria-label", t("If"));
 
   const kinds = select<Kind>(
     [
@@ -2393,9 +2393,9 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
       kind = k;
       mailbox.style.display = k === "move" ? "" : "none";
     },
+    t("Then"),
   );
   kinds.classList.add("mail-rule-select");
-  kinds.setAttribute("aria-label", t("Then"));
 
   const builderCard = card(
     h(
@@ -2617,6 +2617,7 @@ function chipsPage(
     for (const w of list) {
       const remove = h("button", {
         type: "button",
+        class: "hit-target",
         title: `${t("Delete")} ${w}`,
         "aria-label": `${t("Delete")} ${w}`,
       });

@@ -5,7 +5,13 @@
 import "./hub.css";
 import { h, clear, scrollableRegion } from "../views/dom";
 import { announce, statusBanner } from "../core/live-region";
-import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
+import {
+  LUMEN_WINDOWS,
+  PRODUCT_NAME,
+  t,
+  tl,
+  onLanguageChange,
+} from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import {
   FlowBridge,
@@ -17,7 +23,7 @@ import {
 } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
-import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
+import { errorState, decorativeCanvas, icon, iconButton, keyLabel } from "./ui";
 import {
   searchSettings,
   type PageSearchDescriptor,
@@ -668,15 +674,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     spellcheck: "false",
   }) as HTMLInputElement;
 
-  const searchClear = h(
-    "button",
-    {
-      class: "hub-search-clear",
-      title: t("Close"),
-      style: "display:none",
-    },
-    icon("x"),
-  );
+  const searchClear = iconButton("x", tl("Clear search"), () => {
+    searchInput.value = "";
+    renderSearchResults();
+    searchInput.focus();
+  });
+  searchClear.className = "hub-search-clear";
+  searchClear.style.display = "none";
 
   const searchKbd = h("button", {
     type: "button",
@@ -977,12 +981,6 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       renderSearchResults();
       searchInput.focus?.();
     }
-  });
-
-  searchClear.addEventListener("click", () => {
-    searchInput.value = "";
-    renderSearchResults();
-    searchInput.focus();
   });
 
   onLanguageChange(() => {

@@ -726,6 +726,10 @@ export function buildPrompt(
     } else if (key === "Escape" && picker.isOpen) {
       e.preventDefault();
       picker.close();
+      e.stopPropagation();
+      return;
+    } else if (key === "Tab" || (key === "Escape" && options.embedded)) {
+      return;
     }
     e.stopPropagation(); // Escape closes the island, not the chat
   });

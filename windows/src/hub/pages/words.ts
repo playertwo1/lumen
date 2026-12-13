@@ -2,7 +2,7 @@
 // Snippets (say a short phrase, paste a whole text). Port of FlowHubWords.swift.
 
 import { h, clear } from "../../views/dom";
-import { t } from "../../i18n/i18n";
+import { t, tl } from "../../i18n/i18n";
 import { liveBannerSlot } from "../../core/live-region";
 import {
   FlowBridge,
@@ -18,10 +18,13 @@ import {
   button,
   card,
   emptyState,
+  fieldRow,
   icon,
   iconButton,
   label,
   select,
+  textArea,
+  textInput,
 } from "../ui";
 
 const OFFLINE_HINT =
@@ -29,16 +32,6 @@ const OFFLINE_HINT =
 
 function newId(): string {
   return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`;
-}
-
-function input(placeholder: string, onEnter?: () => void): HTMLInputElement {
-  const el = h("input", {
-    class: "hub-input",
-    placeholder,
-  }) as HTMLInputElement;
-  if (onEnter)
-    el.addEventListener("keydown", (e) => e.key === "Enter" && onEnter());
-  return el;
 }
 
 export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
@@ -91,8 +84,12 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   const chips = h("div", { class: "hub-chips" });
   const wordHint = h("div", { class: "hub-note hub-offline-hint" });
   wordHint.hidden = true;
-  const wordInput = input(t("Add a word, e.g. Supabase"), () => addWord());
-  wordInput.setAttribute("aria-label", t("Add a word, e.g. Supabase"));
+  const wordField = textInput(tl("Add a word"), {
+    placeholder: tl("Add a word, e.g. Supabase"),
+    fieldStyle: "flex:1",
+    onEnter: () => void addWord(),
+  });
+  const wordInput = wordField.input;
   const updateWordHint = () => {
     const val = (wordInput.value ?? "").trim();
     const showInputHint = Boolean(val) && !canMatchOffline(val);
@@ -107,17 +104,17 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   };
   wordInput.addEventListener("input", updateWordHint);
 
-  const wordSearch = h("input", {
-    class: "hub-input hub-filter-input",
+  const wordSearchField = textInput("Filtrar palavras", {
     type: "search",
     placeholder: "Filtrar palavras",
-    "aria-label": "Filtrar palavras",
-  }) as HTMLInputElement;
-  wordSearch.addEventListener("input", () => {
-    wordQuery = (wordSearch.value ?? "").trim();
-    drawWords();
+    inputClass: "hub-input hub-filter-input",
+    fieldStyle: "flex:1",
+    visuallyHiddenLabel: true,
+    onInput: () => {
+      wordQuery = (wordSearchField.input.value ?? "").trim();
+      drawWords();
+    },
   });
-
   const addWord = async () => {
     const w = (wordInput.value ?? "").trim();
     if (!w) {
@@ -162,6 +159,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     for (const w of filtered) {
       const remove = h("button", {
         type: "button",
+        class: "hit-target",
         title: t("Delete"),
         "aria-label": t("Delete"),
       });
@@ -183,15 +181,14 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       );
     }
   };
-  wordInput.style.flex = "1";
   const wordsCard = card(
     h(
       "div",
-      { class: "hub-row" },
-      wordInput,
+      { class: "hub-row", style: "align-items:flex-end" },
+      wordField.el,
       button(t("Add"), addWord, "primary"),
     ),
-    h("div", { class: "hub-filter-row" }, wordSearch),
+    h("div", { class: "hub-filter-row" }, wordSearchField.el),
     wordHint,
     chips,
   );
@@ -211,21 +208,26 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     }),
   );
   const list = h("div", {});
-  const from = input(t("Heard, e.g. cloud code"));
-  from.setAttribute("aria-label", t("Heard, e.g. cloud code"));
-  const to = input(t("Written, e.g. Claude Code"), () => addReplacement());
-  to.setAttribute("aria-label", t("Written, e.g. Claude Code"));
-  const replacementSearch = h("input", {
-    class: "hub-input hub-filter-input",
+  const fromField = textInput(tl("Heard"), {
+    placeholder: tl("Heard, e.g. cloud code"),
+  });
+  const toField = textInput(tl("Written"), {
+    placeholder: tl("Written, e.g. Claude Code"),
+    onEnter: () => void addReplacement(),
+  });
+  const from = fromField.input;
+  const to = toField.input;
+  const replacementSearchField = textInput("Filtrar substituições", {
     type: "search",
     placeholder: "Filtrar substituições",
-    "aria-label": "Filtrar substituições",
-  }) as HTMLInputElement;
-  replacementSearch.addEventListener("input", () => {
-    replacementQuery = (replacementSearch.value ?? "").trim();
-    drawReplacements();
+    inputClass: "hub-input hub-filter-input",
+    fieldStyle: "flex:1",
+    visuallyHiddenLabel: true,
+    onInput: () => {
+      replacementQuery = (replacementSearchField.input.value ?? "").trim();
+      drawReplacements();
+    },
   });
-
   const addReplacement = async () => {
     const f = (from.value ?? "").trim();
     const w = (to.value ?? "").trim();
@@ -276,9 +278,12 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     }
     for (const r of filtered) {
       if (editingReplacementId === r.id) {
-        const editFrom = input("Ouvido");
-        editFrom.value = r.from;
-        editFrom.setAttribute("aria-label", "Ouvido");
+        const editFromField = textInput(tl("Heard"), {
+          placeholder: tl("Heard"),
+          value: r.from,
+          visuallyHiddenLabel: true,
+        });
+        const editFrom = editFromField.input;
         const saveEdit = async () => {
           const f = (editFrom.value ?? "").trim();
           const w = (editTo.value ?? "").trim();
@@ -300,9 +305,13 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
             drawReplacements();
           }
         };
-        const editTo = input("Escrito", () => void saveEdit());
-        editTo.value = r.to;
-        editTo.setAttribute("aria-label", "Escrito");
+        const editToField = textInput(tl("Written"), {
+          placeholder: tl("Written"),
+          value: r.to,
+          visuallyHiddenLabel: true,
+          onEnter: () => void saveEdit(),
+        });
+        const editTo = editToField.input;
         const onKey = (e: KeyboardEvent) => {
           if (e.key === "Escape") {
             editingReplacementId = null;
@@ -318,9 +327,9 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
             h(
               "div",
               { class: "grow hub-pair" },
-              editFrom,
+              editFromField.el,
               h("span", { class: "arrow", text: "→" }),
-              editTo,
+              editToField.el,
               h(
                 "div",
                 { class: "hub-inline-actions" },
@@ -378,12 +387,12 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "hub-pair" },
-        from,
+        fromField.el,
         h("span", { class: "arrow", text: "→" }),
-        to,
+        toField.el,
         button(t("Add"), addReplacement),
       ),
-      h("div", { class: "hub-filter-row" }, replacementSearch),
+      h("div", { class: "hub-filter-row" }, replacementSearchField.el),
       list,
     ),
   );
@@ -414,20 +423,26 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   const formTitle = h("div", { style: "font:700 14px var(--font)" });
   const trigger = h("input", {
     class: "hub-input",
-    placeholder: t("What you say, e.g. my signature"),
+    placeholder: tl("What you say, e.g. my signature"),
+    style: "flex:1",
   }) as HTMLInputElement;
-  const text = h("textarea", {
-    class: "hub-textarea",
-    placeholder: t("The text Coucou pastes"),
-  }) as HTMLTextAreaElement;
+  const textField = textArea(tl("The text Coucou pastes"), {
+    placeholder: tl("The text Coucou pastes"),
+  });
+  const text = textField.textarea;
   const modeLabels: [SnippetMode, string][] = [
     ["inside", "Dentro do ditado"],
     ["exact", "Só quando for a frase inteira"],
   ];
   let mode: SnippetMode = "inside";
-  const modeSelect = select(modeLabels, mode, (v) => {
-    mode = v;
-  });
+  const modeSelect = select(
+    modeLabels,
+    mode,
+    (v) => {
+      mode = v;
+    },
+    { labelledByRow: true },
+  );
   const cancel = button(t("Cancel"), () => edit(null));
   const saveButton = button(
     t("Save"),
@@ -472,23 +487,15 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     card(
       formTitle,
-      h(
-        "div",
-        { class: "hub-row" },
-        h("span", {
-          class: "hub-note",
-          style: "width:80px",
-          text: t("You say"),
-        }),
-        trigger,
-      ),
-      h(
-        "div",
-        { class: "hub-row" },
-        h("span", { class: "hub-note", style: "width:80px", text: "Disparar" }),
-        modeSelect,
-      ),
-      text,
+      fieldRow(tl("You say"), trigger, {
+        labelClass: "hub-note",
+        labelStyle: "width:80px",
+      }),
+      fieldRow("Disparar", modeSelect, {
+        labelClass: "hub-note",
+        labelStyle: "width:80px",
+      }),
+      textField.el,
       h(
         "div",
         { class: "hub-row", style: "justify-content:flex-end" },
@@ -497,7 +504,6 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
       ),
     ),
   );
-  trigger.style.flex = "1";
   edit(null);
 
   const list = h("div", {});
