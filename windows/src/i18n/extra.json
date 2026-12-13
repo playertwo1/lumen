@@ -10435,15 +10435,6 @@
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
     },
-    "The date or time is unclear, so nothing was saved. Set it in Tasks.": {
-      "pt-BR": "A data ou a hora não ficou clara, então nada foi gravado. Escolha em Tarefas."
-    },
-    "Open in Tasks": {
-      "pt-BR": "Abrir em Tarefas"
-    },
-    "Create": {
-      "pt-BR": "Criar"
-    },
     "What do you need to do?": {
       "pt-BR": "O que você precisa fazer?"
     },
@@ -10677,6 +10668,9 @@
     },
     "See activity": {
       "zh-Hans": "查看活动", "hi": "गतिविधि देखें", "es": "Ver actividad", "ar": "عرض النشاط", "fr": "Voir l’activité", "bn": "কার্যকলাপ দেখুন", "pt-BR": "Ver atividade", "ru": "Показать активность", "id": "Lihat aktivitas", "de": "Aktivität ansehen", "tr": "Etkinliği gör", "ko": "활동 보기", "ja": "アクティビティを見る"
+    },
+    "Propose": {
+      "zh-Hans": "提议", "hi": "प्रस्ताव करें", "es": "Proponer", "ar": "اقتراح", "fr": "Proposer", "bn": "প্রস্তাব করুন", "pt-BR": "Propor", "ru": "Предложить", "id": "Usulkan", "de": "Vorschlagen", "tr": "Öner", "ko": "제안", "ja": "提案"
     }
   }
 }
