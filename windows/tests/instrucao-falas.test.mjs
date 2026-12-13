@@ -35,6 +35,7 @@ Object.defineProperty(globalThis, "localStorage", {
 
 const original = internals.invoke;
 let respostas;
+let silencio;
 const host = { alert: () => true };
 
 beforeEach(() => {
@@ -42,7 +43,13 @@ beforeEach(() => {
   calls.length = 0;
   store.clear();
   respostas = [];
+  silencio = false;
+  Falas.current = null;
   internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") {
+      if (silencio instanceof Error) throw silencio;
+      return silencio;
+    }
     if (cmd === "falas_instrucao_rodar") {
       calls.push([cmd, args]);
       return respostas.shift() ?? { fim: "pulou", texto: null };
@@ -141,4 +148,43 @@ test("sem armazenamento, a tentativa que falhou vale nesta sessão: o mesmo disp
       value: armazenamento,
     });
   }
+});
+
+test("no silêncio configurado ou erro da ponte nenhuma instrução é chamada", async () => {
+  respostas.push({ fim: "avisou", texto: "Não deve sair no silêncio" });
+  silencio = true;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.deepEqual(sent("falas_instrucao_rodar"), []);
+  assert.equal(Falas.current, null);
+
+  silencio = null;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.deepEqual(sent("falas_instrucao_rodar"), []);
+
+  silencio = new Error("falha da ponte");
+  await Falas.checkInstrucoes(host, NOW);
+  assert.deepEqual(sent("falas_instrucao_rodar"), []);
+});
+
+test("uma fala pendente gerada antes do silêncio fica suprimida enquanto o silêncio vale", async () => {
+  State.mode = "expanded";
+  State.view = "chat";
+  respostas.push({ fim: "avisou", texto: "Aviso pendente" });
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(sent("falas_instrucao_rodar").length, 1);
+  assert.equal(Falas.current, null);
+
+  State.mode = "hidden";
+  State.view = "overview";
+  silencio = true;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(Falas.current, null, "suprimida durante o silêncio");
+
+  silencio = null;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(Falas.current, null, "sem resposta da ponte continua suprimida");
+
+  silencio = false;
+  await Falas.checkInstrucoes(host, NOW);
+  assert.match(Falas.current.lines.join(" "), /Aviso pendente/);
 });
