@@ -232,7 +232,6 @@ test("Big Panel renders header, main, labeled aside, h1, and h2 section titles",
     const main = panel.el.querySelector(".pn-main");
     const body = panel.el.querySelector(".pn-body");
     const tablist = panel.el.querySelector(".pn-tabs");
-    const aside = panel.el.querySelector(".pn-list");
     const h1 = panel.el.find("H1")[0];
 
     assert.equal(header.tagName, "HEADER");
@@ -252,9 +251,14 @@ test("Big Panel renders header, main, labeled aside, h1, and h2 section titles",
     assert.ok(main.contains(body), "<main> should wrap #pn-body tabpanel");
     assert.equal(tablist.getAttribute("role"), "tablist");
     assert.equal(tablist.getAttribute("aria-label"), t("Big panel tabs"));
+    assert.ok(h1, "Big Panel should expose an h1 heading");
+    assert.equal(h1.textContent, t("My day"));
+
+    panel.select("whatsapp");
+    await flush();
+    const aside = panel.el.querySelector(".pn-list");
     assert.equal(aside.tagName, "ASIDE");
     assert.equal(aside.getAttribute("aria-label"), "WhatsApp");
-    assert.ok(h1, "Big Panel should expose an h1 heading");
     assert.equal(h1.textContent, t("Conversations"));
 
     panel.select("email");
@@ -480,6 +484,7 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     discard() {},
     done() {},
     snooze() {},
+    openBoard() {},
   });
 
   // Semantic h2 headings inside .pn-pane-head (with SVG and "See all" outside h2)
