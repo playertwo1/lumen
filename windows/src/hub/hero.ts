@@ -76,7 +76,8 @@ function loop(now: number) {
   for (const a of live) {
     if (!a.el.isConnected) {
       // Built but not shown yet: wait for it (a few seconds at most).
-      if (a.shown || now - (a.born ??= now) > 5000) live.delete(a);
+      if (a.born == null) a.born = now;
+      if (a.shown || now - a.born > 5000) live.delete(a);
       continue;
     }
     a.shown = true;

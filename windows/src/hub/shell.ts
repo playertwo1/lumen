@@ -720,7 +720,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     groups.push(entry);
     groupsContainer.append(section);
     for (const id of pages) {
-      const p = ALL.find((def) => def.id === id)!;
+      const p = ALL.find((def) => def.id === id);
+      if (!p) continue;
       const b = h("button", {
         type: "button",
         class: "hub-item",
@@ -748,7 +749,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const list = groups.flatMap((group) => [
       group.heading,
       ...(group.section.classList.contains("open")
-        ? group.pages.map((id) => items.get(id)!)
+        ? group.pages.flatMap((id) => {
+            const item = items.get(id);
+            return item ? [item] : [];
+          })
         : []),
     ]);
     const at = list.indexOf(document.activeElement as HTMLElement);
