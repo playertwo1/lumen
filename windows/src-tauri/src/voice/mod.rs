@@ -767,7 +767,7 @@ fn open_app(name: &str) -> (String, bool) {
 }
 
 /// The Start menu folders: the user's and the all-users one.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub(crate) fn start_menu_roots() -> Vec<std::path::PathBuf> {
     let mut roots = Vec::new();
     if let Some(p) = std::env::var_os("APPDATA") {
@@ -780,7 +780,7 @@ pub(crate) fn start_menu_roots() -> Vec<std::path::PathBuf> {
 }
 
 /// Every `.lnk` under the Start menu folders, in the order the scan finds them.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub(crate) fn start_menu_shortcuts() -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     let mut stack = start_menu_roots();
