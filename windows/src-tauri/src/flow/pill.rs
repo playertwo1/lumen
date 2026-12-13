@@ -385,7 +385,7 @@ fn show(app: &AppHandle, pill: &Pill, visible: bool) {
         DesktopMode::Poll => {
             if !visible {
                 let _ = win.set_position(PhysicalPosition::new(PARKED.0, PARKED.1));
-                let _ = win.set_ignore_cursor_events(true);
+                platform::set_click_through(&win, true);
             }
             let (lock, cv) = &pill.poll;
             *lock.lock().unwrap() = visible;
@@ -516,7 +516,7 @@ fn spawn_poll(app: AppHandle, pill: Arc<Pill>) {
                     if ignoring != Some(true) {
                         ignoring = Some(true);
                         if let Some(win) = window(&app) {
-                            let _ = win.set_ignore_cursor_events(true);
+                            platform::set_click_through(&win, true);
                         }
                     }
                     on = cv.wait(on).unwrap();
@@ -541,7 +541,7 @@ fn spawn_poll(app: AppHandle, pill: Arc<Pill>) {
                 .any(|&(rx, ry, rw, rh)| x >= rx && x <= rx + rw && y >= ry && y <= ry + rh);
             if ignoring != Some(!over) {
                 ignoring = Some(!over);
-                let _ = win.set_ignore_cursor_events(!over);
+                platform::set_click_through(&win, !over);
                 let _ = win.emit("pill-pointer", over);
             }
         }
