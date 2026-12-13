@@ -16,7 +16,7 @@ import {
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
-import { button, card, divider, label, row, toggle } from "../ui";
+import { allowListCard, card, confirmSwitchCard, label } from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
@@ -55,124 +55,57 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function master(): HTMLElement {
-    if (asking && !config.ligado) {
-      return card(
-        h("div", {
-          class: "hub-note",
-          text: t(
-            'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
-          ),
-        }),
-        h(
-          "div",
-          { class: "av-actions" },
-          button(
-            t("Yes, turn on"),
-            () => void WebBridge.ligar(true).then(show),
-            "primary",
-            true,
-          ),
-          button(
-            t("Cancel"),
-            () => {
-              asking = false;
-              draw();
-            },
-            "",
-            true,
-          ),
-        ),
-      );
-    }
-    return card(
-      row(
-        t("Can browse the web"),
-        t(
-          "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
-        ),
-        toggle(config.ligado, (on) => {
-          if (on) {
-            asking = true;
-            draw();
-          } else void WebBridge.ligar(false).then(show);
-        }),
+    return confirmSwitchCard({
+      title: t("Can browse the web"),
+      detail: t(
+        "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
       ),
-    );
+      confirmText: t(
+        'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
+      ),
+      on: config.ligado,
+      asking,
+      onAsk: () => {
+        asking = true;
+        draw();
+      },
+      onConfirm: () => void WebBridge.ligar(true).then(show),
+      onCancel: () => {
+        asking = false;
+        draw();
+      },
+      onTurnOff: () => void WebBridge.ligar(false).then(show),
+    });
   }
 
   function dominiosCard(): HTMLElement {
-    const c = card(
-      h("div", { class: "av-title", text: t("Allowed domains") }),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Lumen only opens pages on the domains in this list, which starts empty. Subdomains are included. A page outside the list is refused, and so is one that redirects outside it: add the domain here yourself.",
-        ),
-      }),
-    );
-    if (config.dominios.length === 0)
-      c.append(
-        h("div", { class: "hub-note", text: t("No domain allowed yet.") }),
-      );
-    for (const d of config.dominios) {
-      c.append(
-        divider(),
-        row(
-          d,
-          null,
-          button(
-            t("Remove"),
-            () =>
-              void WebBridge.dominios(semDominio(config.dominios, d)).then(
-                show,
-              ),
-            "danger",
-            true,
-          ),
-        ),
-      );
-    }
-    const input = h("input", {
-      type: "text",
-      class: "hub-input",
-      placeholder: t("Domain"),
-      "aria-label": t("Domain"),
-      value: typed,
-    }) as HTMLInputElement;
-    input.addEventListener("input", () => {
-      typed = input.value;
-    });
-    const add = () => {
-      const r = comDominio(config.dominios, typed);
-      if ("error" in r) {
-        message.textContent = r.error;
-        return;
-      }
-      typed = "";
-      void WebBridge.dominios(r.dominios).then(show);
-    };
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") add();
-    });
-    c.append(
-      divider(),
-      h(
-        "div",
-        { class: "av-actions" },
-        input,
-        button(t("Add"), add, "primary", true),
+    return allowListCard({
+      title: t("Allowed domains"),
+      intro: t(
+        "Lumen only opens pages on the domains in this list, which starts empty. Subdomains are included. A page outside the list is refused, and so is one that redirects outside it: add the domain here yourself.",
       ),
-    );
-    c.append(
-      divider(),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Lumen uses your own browser, so it can see what you are logged in to on the allowed domains. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.",
-        ),
-      }),
-    );
-    return c;
+      emptyText: t("No domain allowed yet."),
+      items: config.dominios,
+      placeholder: t("Domain"),
+      value: typed,
+      onInput: (value) => {
+        typed = value;
+      },
+      onAdd: () => {
+        const r = comDominio(config.dominios, typed);
+        if ("error" in r) {
+          message.textContent = r.error;
+          return;
+        }
+        typed = "";
+        void WebBridge.dominios(r.dominios).then(show);
+      },
+      onRemove: (d) =>
+        void WebBridge.dominios(semDominio(config.dominios, d)).then(show),
+      footer: t(
+        "Lumen uses your own browser, so it can see what you are logged in to on the allowed domains. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.",
+      ),
+    });
   }
 
   function donoCard(): HTMLElement {
