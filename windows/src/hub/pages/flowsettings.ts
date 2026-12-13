@@ -106,19 +106,34 @@ function listenModels(
   shared.subs.add(sub);
 }
 
-/** Copies the failed download's diagnostic text; the label says how it went. */
-function copyDiagnosticButton(text: string): HTMLButtonElement {
+/** Copies privacy-safe diagnostic text (static or fetched on click); the label says how it went. */
+function copyDiagnosticButton(
+  textOrLoader: string | (() => Promise<string | null>),
+): HTMLButtonElement {
   const copy: HTMLButtonElement = button(
     "Copiar diagnóstico",
     () => {
-      navigator.clipboard?.writeText(text).then(
-        () => {
-          copy.textContent = "Diagnóstico copiado";
-        },
-        () => {
+      const write = (text: string | null) => {
+        if (!text) {
           copy.textContent = "Não foi possível copiar";
-        },
-      );
+          return;
+        }
+        navigator.clipboard?.writeText(text).then(
+          () => {
+            copy.textContent = "Diagnóstico copiado";
+          },
+          () => {
+            copy.textContent = "Não foi possível copiar";
+          },
+        );
+      };
+      if (typeof textOrLoader === "string") {
+        write(textOrLoader);
+      } else {
+        void textOrLoader().then(write, () => {
+          copy.textContent = "Não foi possível copiar";
+        });
+      }
     },
     "",
     true,
@@ -399,7 +414,9 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     divider(),
     row(
       t("Paste the last dictation again"),
-      t("When the words went to the wrong place."),
+      t(
+        "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
+      ),
       button(t("Paste again"), () => void FlowBridge.pasteAgain(), "", true),
     ),
     divider(),
@@ -475,7 +492,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     const rows: HTMLElement[] = [
       ...shown.map((id, i) =>
         row(
-          t(byId.get(id)!.label),
+          t(byId.get(id)?.label ?? ""),
           null,
           arrow("↑", t("Move up"), i === 0, () => move(i, -1)),
           arrow("↓", t("Move down"), i === shown.length - 1, () => move(i, 1)),
@@ -484,7 +501,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       ),
       ...hidden.map((id) =>
         row(
-          t(byId.get(id)!.label),
+          t(byId.get(id)?.label ?? ""),
           null,
           toggle(false, () => save([...shown, id])),
         ),
@@ -740,6 +757,12 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         String(prefs.keepDays),
         (v) => void ctx.setPrefs((p) => (p.keepDays = Number(v))),
       ),
+    ),
+    divider(),
+    row(
+      "Diagnóstico do ditado",
+      "Totais e latências locais, sem texto ditado.",
+      copyDiagnosticButton(() => FlowBridge.dictationDiagnostic()),
     ),
     divider(),
     confirmRow,

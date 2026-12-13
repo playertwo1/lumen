@@ -1,0 +1,188 @@
+{
+  "schema_version": 1,
+  "battery_id": "pt-br-30-phrases-v1",
+  "language": "pt-BR",
+  "description": "Bateria fixa de 30 frases ficticias em portugues do Brasil para validacao de ditado no Windows (10 ChatGPT, 10 Word, 10 VS Code).",
+  "phrases": [
+    {
+      "id": "chatgpt-01",
+      "target": "chatgpt",
+      "category": "curta",
+      "text": "Resuma em três tópicos as diferenças entre memória volátil e armazenamento em disco."
+    },
+    {
+      "id": "chatgpt-02",
+      "target": "chatgpt",
+      "category": "acentuacao",
+      "text": "Explique por que a programação assíncrona evita travamentos na interface do usuário."
+    },
+    {
+      "id": "chatgpt-03",
+      "target": "chatgpt",
+      "category": "lista",
+      "text": "Sugira cinco nomes fictícios para uma cafeteria especializada em grãos orgânicos."
+    },
+    {
+      "id": "chatgpt-04",
+      "target": "chatgpt",
+      "category": "numeros",
+      "text": "Converta duzentos e quarenta minutos em horas e mostre o cálculo passo a passo."
+    },
+    {
+      "id": "chatgpt-05",
+      "target": "chatgpt",
+      "category": "pontuacao",
+      "text": "Qual é a forma mais clara de estruturar uma pauta de reunião de quinze minutos?"
+    },
+    {
+      "id": "chatgpt-06",
+      "target": "chatgpt",
+      "category": "media",
+      "text": "Crie um exemplo didático de tabela comparando formatos JSON, YAML e TOML para configuração."
+    },
+    {
+      "id": "chatgpt-07",
+      "target": "chatgpt",
+      "category": "revisao",
+      "text": "Reescreva este aviso fictício em tom cordial: a biblioteca municipal abrirá às nove horas."
+    },
+    {
+      "id": "chatgpt-08",
+      "target": "chatgpt",
+      "category": "tecnica",
+      "text": "Liste três causas comuns de latência alta em consultas de banco de dados relacional."
+    },
+    {
+      "id": "chatgpt-09",
+      "target": "chatgpt",
+      "category": "cedilha",
+      "text": "Descreva a função da validação de entrada na prevenção de falhas silenciosas."
+    },
+    {
+      "id": "chatgpt-10",
+      "target": "chatgpt",
+      "category": "longa",
+      "text": "Monte um roteiro curto de revisão pré-lançamento cobrindo instalação limpa, atualização e verificação de regressão."
+    },
+    {
+      "id": "word-01",
+      "target": "word",
+      "category": "paragrafo",
+      "text": "O relatório trimestral fictício aponta melhora constante no tempo médio de resposta do atendimento."
+    },
+    {
+      "id": "word-02",
+      "target": "word",
+      "category": "acentuacao",
+      "text": "Durante a apresentação de terça-feira, revisaremos o cronograma de entregas e os próximos marcos."
+    },
+    {
+      "id": "word-03",
+      "target": "word",
+      "category": "formal",
+      "text": "Solicitamos a confirmação da participação até sexta-feira às dezoito horas para organização da sala."
+    },
+    {
+      "id": "word-04",
+      "target": "word",
+      "category": "numeros",
+      "text": "A amostra sintética contém trinta frases distribuídas igualmente entre três aplicativos de escrita."
+    },
+    {
+      "id": "word-05",
+      "target": "word",
+      "category": "pontuacao",
+      "text": "Em resumo, a solução proposta reduz etapas manuais, mantém os dados locais e simplifica o diagnóstico."
+    },
+    {
+      "id": "word-06",
+      "target": "word",
+      "category": "cedilha",
+      "text": "A atualização preserva preferências antigas, histórico salvo e configurações de microfone do sistema."
+    },
+    {
+      "id": "word-07",
+      "target": "word",
+      "category": "curta",
+      "text": "Segue abaixo a síntese objetiva dos resultados observados na rodada de testes."
+    },
+    {
+      "id": "word-08",
+      "target": "word",
+      "category": "media",
+      "text": "Caso ocorra mudança de janela antes da colagem, o texto permanece protegido contra envio indevido."
+    },
+    {
+      "id": "word-09",
+      "target": "word",
+      "category": "revisao",
+      "text": "Antes de encerrar o documento, verifique ortografia, acentuação e consistência dos títulos."
+    },
+    {
+      "id": "word-10",
+      "target": "word",
+      "category": "longa",
+      "text": "A avaliação comparativa exige o mesmo computador, o mesmo motor de reconhecimento e exatamente o mesmo conjunto de frases."
+    },
+    {
+      "id": "vscode-01",
+      "target": "vscode",
+      "category": "comentario",
+      "text": "Validar se o temporizador mede o intervalo desde a liberação da tecla até o envio da colagem."
+    },
+    {
+      "id": "vscode-02",
+      "target": "vscode",
+      "category": "commit",
+      "text": "Registrar falhas de foco, transcrição e colagem em códigos separados no arquivo JSONL local."
+    },
+    {
+      "id": "vscode-03",
+      "target": "vscode",
+      "category": "tecnica",
+      "text": "Quando o tamanho do arquivo ultrapassar o limite configurado, rotacionar sem apagar o histórico recente."
+    },
+    {
+      "id": "vscode-04",
+      "target": "vscode",
+      "category": "privacidade",
+      "text": "Nunca gravar áudio, texto ditado, título de janela ou conteúdo da área de transferência no log."
+    },
+    {
+      "id": "vscode-05",
+      "target": "vscode",
+      "category": "teste",
+      "text": "Adicionar teste unitário cobrindo áudio silencioso, gravação curta demais e transcrição vazia."
+    },
+    {
+      "id": "vscode-06",
+      "target": "vscode",
+      "category": "curta",
+      "text": "Separar partida fria e modelo aquecido ao calcular mediana e percentil noventa e cinco."
+    },
+    {
+      "id": "vscode-07",
+      "target": "vscode",
+      "category": "revisao",
+      "text": "Confirmar que limpar tudo remove o arquivo de telemetria junto com histórico e estatísticas."
+    },
+    {
+      "id": "vscode-08",
+      "target": "vscode",
+      "category": "erro",
+      "text": "Se a tecla modificadora continuar pressionada, abortar a injeção de Ctrl+V e sinalizar falha de colagem."
+    },
+    {
+      "id": "vscode-09",
+      "target": "vscode",
+      "category": "ui",
+      "text": "Reaproveitar o botão existente de copiar diagnóstico sem criar nova tela ou painel de gráficos."
+    },
+    {
+      "id": "vscode-10",
+      "target": "vscode",
+      "category": "gate",
+      "text": "Reprovar a comparação A/B se a taxa verificada cair, se a latência regredir ou se houver envio automático."
+    }
+  ]
+}

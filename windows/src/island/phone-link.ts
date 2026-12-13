@@ -181,7 +181,7 @@ export function linkSnapshot(): LinkSnapshot {
         }
       : null;
   const question =
-    a && a.questions && a.questions.length > 0 && a.requestId
+    a?.questions && a.questions.length > 0 && a.requestId
       ? {
           requestId: a.requestId,
           sessionId: a.sessionId,

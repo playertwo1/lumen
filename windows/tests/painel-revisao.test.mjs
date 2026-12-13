@@ -118,6 +118,7 @@ test("o segundo clique rápido em Enviar não manda a mensagem duas vezes e o bo
   };
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const field = page.find("textarea")[0];
   field.value = "Chego às 18h.";
@@ -173,6 +174,7 @@ test("a leitura de fundo sem mudança não redesenha, e uma resposta velha não 
   };
   const { painel, page } = mount();
   painel.setShown(true); // leitura 1 (pendente)
+  painel.select("whatsapp");
   await flush();
   mock.timers.tick(REFRESH_MS); // leitura 2
   await flush();

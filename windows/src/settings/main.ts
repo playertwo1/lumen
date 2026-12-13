@@ -246,7 +246,8 @@ function claudeSection(status: HookStatus): HTMLElement {
     const fresh = await Bridge.hooksStatus();
     if (fresh) Object.assign(status, fresh);
     redraw();
-    const head = section.querySelector("h2")!;
+    const head = section.querySelector("h2");
+    if (!head) return;
     clear(head);
     head.append(
       statusDot(status.installed),
@@ -1113,7 +1114,8 @@ function chatProvidersSection(
   });
   for (const def of CLOUD) {
     const p = providerDef(def.id);
-    const key = p.key!;
+    const key = p.key;
+    if (!key) continue;
     const input = h("input", {
       type: "password",
       placeholder: present[key] ? CHAT_STRINGS.stored : def.placeholder,
@@ -1244,7 +1246,8 @@ function localSection(customKey: boolean): HTMLElement {
   function serverBlock(id: LocalId): HTMLElement {
     const def = LOCAL[id];
     const p = providerDef(id);
-    const field = p.urlField!;
+    const field = p.urlField;
+    if (!field) throw new Error(`Missing urlField for provider ${id}`);
     const connected = settings[field] !== "";
     const status = h("div", {});
     const exposure = h("div", {});
@@ -3595,7 +3598,8 @@ async function render() {
   };
   const chatKeys: Record<string, boolean> = {};
   for (const def of CLOUD) {
-    const key = providerDef(def.id).key!;
+    const key = providerDef(def.id).key;
+    if (!key) continue;
     chatKeys[key] = (await Bridge.secretPresent(key)) ?? false;
   }
   const customKey = (await Bridge.secretPresent(CUSTOM_SERVER_KEY)) ?? false;
