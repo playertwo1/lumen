@@ -43,18 +43,17 @@ pub enum AlertType {
     Antes,
 }
 
-impl From<Kind> for AlertType {
-    fn from(kind: Kind) -> Self {
+impl AlertType {
+    pub fn from_kind(kind: Kind) -> Option<Self> {
         match kind {
-            Kind::Waiting => AlertType::Waiting,
-            Kind::Promise => AlertType::Promise,
-            Kind::Suggestion => AlertType::Suggestion,
-            Kind::Quota => AlertType::Quota,
+            Kind::Waiting => Some(AlertType::Waiting),
+            Kind::Promise => Some(AlertType::Promise),
+            Kind::Suggestion => Some(AlertType::Suggestion),
+            Kind::Quota => Some(AlertType::Quota),
+            Kind::AutoPaused => None,
         }
     }
-}
 
-impl AlertType {
     pub fn key(self) -> &'static str {
         match self {
             AlertType::BomDia => "bomDia",

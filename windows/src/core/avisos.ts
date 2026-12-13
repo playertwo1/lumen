@@ -78,7 +78,6 @@ export interface AvisosView {
   defaultHours: number;
   groupHours: number;
   brain: "ok" | "noQuota" | "noBrain" | "idle";
-  autoPaused?: boolean;
 }
 
 /** O que a ilha recebe a cada dose: só contagens. */

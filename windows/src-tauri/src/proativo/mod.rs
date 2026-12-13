@@ -128,32 +128,38 @@ pub fn after_cycle(app: &AppHandle) {
             proposals: proposals.as_deref(),
         };
         let mut out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
-        let mut blocked_keys: Vec<(String, Kind, String)> = Vec::new();
+        let mut blocked_keys: Vec<(String, politica::AlertType, String)> = Vec::new();
         out.urgent.retain(|a| {
+            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
+                return true;
+            };
             let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-            if politica::is_blocked_now(a.kind.into(), target, now) {
-                blocked_keys.push((a.key.clone(), a.kind, a.chat_id.clone()));
+            if politica::is_blocked_now(alert_type, target, now) {
+                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
                 false
             } else {
                 true
             }
         });
         out.group.retain(|a| {
+            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
+                return true;
+            };
             let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-            if politica::is_blocked_now(a.kind.into(), target, now) {
-                blocked_keys.push((a.key.clone(), a.kind, a.chat_id.clone()));
+            if politica::is_blocked_now(alert_type, target, now) {
+                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
                 false
             } else {
                 true
             }
         });
-        for (key, kind, chat_id) in &blocked_keys {
+        for (key, alert_type, chat_id) in &blocked_keys {
             if let Some(a) = rt.state.avisos.iter_mut().find(|a| a.key == *key) {
                 a.state = AState::Dismissed;
                 out.changed = true;
             }
             let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
-            politica::record_now((*kind).into(), target, politica::Outcome::Pulou);
+            politica::record_now(*alert_type, target, politica::Outcome::Pulou);
         }
         if out.changed {
             persist(&rt.state);
@@ -164,8 +170,10 @@ pub fn after_cycle(app: &AppHandle) {
     });
     if let Some(out) = released.filter(|o| o.count() > 0) {
         for a in out.urgent.iter().chain(out.group.iter()) {
-            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-            politica::record_now(a.kind.into(), target, politica::Outcome::Mostrou);
+            if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+                let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+                politica::record_now(alert_type, target, politica::Outcome::Mostrou);
+            }
         }
         broker::deliver_proativo(app, &out, now);
     } else if held_changed {
@@ -272,8 +280,6 @@ pub struct View {
     pub group_hours: i64,
     /// "ok", "noQuota", "noBrain" ou "idle": o mesmo estado do cérebro do quadro.
     pub brain: &'static str,
-    /// Pausa automática ativa após 5 dias ativos sem cliques (A3).
-    pub auto_paused: bool,
 }
 
 fn excerpt(text: &str) -> String {
@@ -478,7 +484,6 @@ pub fn build_view(
             Status::NoQuota => "noQuota",
             Status::NoBrain => "noBrain",
         },
-        auto_paused: false,
     }
 }
 
@@ -572,8 +577,10 @@ pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, Strin
         Ok(())
     });
     if let Some((kind, chat_id)) = dismissed {
-        let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
-        politica::record_now(kind.into(), target, politica::Outcome::Dispensou);
+        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            politica::record_now(alert_type, target, politica::Outcome::Dispensou);
+        }
     }
     res
 }
@@ -837,13 +844,15 @@ pub fn proativo_feedback(
         apply_feedback(state, &id, &action, now).map_err(String::from)
     });
     if let Some((kind, chat_id)) = target_info {
-        let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
-        let outcome = match action.as_str() {
-            "useful" => politica::Outcome::Clicou,
-            "muteChat" | "muteSuggestion" => politica::Outcome::Calou,
-            _ => politica::Outcome::Dispensou,
-        };
-        politica::record_now(kind.into(), target, outcome);
+        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            let outcome = match action.as_str() {
+                "useful" => politica::Outcome::Clicou,
+                "muteChat" | "muteSuggestion" => politica::Outcome::Calou,
+                _ => politica::Outcome::Dispensou,
+            };
+            politica::record_now(alert_type, target, outcome);
+        }
     }
     res
 }
