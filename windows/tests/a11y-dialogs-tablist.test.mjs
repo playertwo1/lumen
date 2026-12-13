@@ -4,18 +4,39 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
 import { flush } from "./helpers.mjs";
 
 const { root } = installFakeDom();
-document.addEventListener = () => {};
-document.removeEventListener ??= () => {};
+const docMouseHandlers = [];
+document.addEventListener = (type, fn) => {
+  if (type === "mousedown") docMouseHandlers.push(fn);
+};
+document.removeEventListener = (type, fn) => {
+  if (type === "mousedown") {
+    const idx = docMouseHandlers.indexOf(fn);
+    if (idx !== -1) docMouseHandlers.splice(idx, 1);
+  }
+};
 document.documentElement = { lang: "pt-BR" };
 document.visibilityState = "hidden";
 const winKeyHandlers = [];
+const winResizeHandlers = [];
 window.addEventListener = (type, fn) => {
   if (type === "keydown") winKeyHandlers.push(fn);
+  if (type === "resize") winResizeHandlers.push(fn);
+};
+window.removeEventListener = (type, fn) => {
+  if (type === "keydown") {
+    const idx = winKeyHandlers.indexOf(fn);
+    if (idx !== -1) winKeyHandlers.splice(idx, 1);
+  }
+  if (type === "resize") {
+    const idx = winResizeHandlers.indexOf(fn);
+    if (idx !== -1) winResizeHandlers.splice(idx, 1);
+  }
 };
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
@@ -28,8 +49,16 @@ const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildWhatsNew } = await import("../src/views/whatsnew.ts");
 const { State } = await import("../src/core/state.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
+const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
+const { createMiniBot, syncMiniBotStates, pruneMiniBots } = await import(
+  "../src/mochi/minibots.ts"
+);
+const { colorDot } = await import("../src/settings/colors.ts");
+const { PILL_PALETTE, pillColorName } = await import(
+  "../src/core/pill-colors.ts"
+);
 
 setLanguage("pt-BR");
 const originalInvoke = internals.invoke;
@@ -661,16 +690,27 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
       "island-tab-overview",
     );
 
-    // 7 inline tabs have role="tab"
+    // 7 inline tabs have role="tab" and live inside role="tablist" without aria-owns
     const allTabButtons = header.el.find(".tab");
     const roleTabs = allTabButtons.filter(
       (b) => b.getAttribute("role") === "tab",
     );
     assert.equal(roleTabs.length, 7);
+    assert.equal(tablist.getAttribute("aria-owns"), null);
+    for (const tab of roleTabs) {
+      assert.equal(
+        tablist.contains(tab),
+        true,
+        `${tab.id} must be inside .tabs-list`,
+      );
+    }
+    const clipboardTab = allTabButtons[6];
+    assert.equal(clipboardTab.id, "island-tab-clipboard");
+    assert.equal(tablist.contains(clipboardTab), true);
 
     // External shortcuts (tabNotes, tabMail, tabOcr) are outside role="tablist" and are standard buttons
-    const notesBtn = allTabButtons[6];
-    const mailBtn = allTabButtons[7];
+    const notesBtn = allTabButtons[7];
+    const mailBtn = allTabButtons[8];
     const ocrBtn = allTabButtons[9];
     for (const ext of [notesBtn, mailBtn, ocrBtn]) {
       assert.equal(
@@ -716,12 +756,437 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
 
     tabChat.fire("keydown", { key: "End" });
     assert.equal(State.view, "clipboard");
-    assert.equal(allTabButtons[8].getAttribute("aria-selected"), "true");
+    assert.equal(clipboardTab.getAttribute("aria-selected"), "true");
 
-    allTabButtons[8].fire("keydown", { key: "Home" });
+    clipboardTab.fire("keydown", { key: "Home" });
     assert.equal(State.view, "overview");
     assert.equal(tabHome.getAttribute("aria-selected"), "true");
   } finally {
     State.view = prevView;
   }
+});
+
+test("Island: #views preserves role=tabpanel outside painel and #mini-grid labels compact agent indicators", () => {
+  const islandSrc = readFileSync(
+    new URL("../src/island/island.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    islandSrc,
+    /if \(State\.view === "painel"\) this\.viewsEl\.setAttribute\("role", "none"\);\s*else this\.viewsEl\.setAttribute\("role", "tabpanel"\);/,
+    "#views must restore role=tabpanel when view !== painel",
+  );
+  assert.match(
+    islandSrc,
+    /id:\s*"mini-grid"[\s\S]*?role:\s*"group"[\s\S]*?"aria-label":\s*tl\("Active agents"\)[\s\S]*?"aria-live":\s*"polite"/,
+    "#mini-grid must be a labeled polite group",
+  );
+  assert.match(
+    islandSrc,
+    /this\.miniGrid\.setAttribute\("aria-hidden", showGrid \? "false" : "true"\);/,
+    "#mini-grid must toggle aria-hidden when hidden in expanded mode",
+  );
+
+  const task = {
+    id: "agent_test_a11y",
+    name: "Claude Code",
+    color: "#d97757",
+    state: "working",
+    stepIndex: 0,
+    steps: [],
+    source: "agent",
+    isIntegration: false,
+  };
+
+  // Decorative mini-bot (pills/spotify) stays hidden from assistive tech
+  const decorative = createMiniBot(task, 24);
+  assert.equal(decorative.getAttribute("role"), null);
+  assert.equal(decorative.getAttribute("aria-label"), null);
+  assert.equal(decorative.getAttribute("aria-hidden"), "true");
+  assert.equal(
+    decorative.find("canvas")[0].getAttribute("aria-hidden"),
+    "true",
+  );
+
+  // Accessible mini-bot (#mini-grid) carries role="img", localized aria-label, and title
+  const host = root();
+  const accessible = createMiniBot(task, 13, undefined, { accessible: true });
+  host.append(accessible);
+  assert.equal(accessible.getAttribute("role"), "img");
+  assert.equal(accessible.getAttribute("aria-hidden"), null);
+  assert.equal(
+    accessible.getAttribute("aria-label"),
+    "Claude Code: Trabalhando",
+  );
+  assert.equal(accessible.title, "Claude Code: Trabalhando");
+  assert.equal(
+    accessible.find("canvas")[0].getAttribute("aria-hidden"),
+    "true",
+  );
+
+  // syncMiniBotStates updates aria-label and title when state changes
+  task.state = "finished";
+  syncMiniBotStates([task]);
+  assert.equal(accessible.getAttribute("aria-label"), "Claude Code: Feito");
+  assert.equal(accessible.title, "Claude Code: Feito");
+
+  host.replaceChildren();
+  pruneMiniBots();
+});
+
+test("trapFocus: supports restoreFocus, trigger aria-expanded, shouldHandleEscape, and inertTargets", () => {
+  const host = root();
+  const trigger = h("button", {
+    type: "button",
+    "aria-expanded": "false",
+    text: "Open",
+  });
+  const bgMain = h("main", {}, trigger);
+  const bgAlreadyHidden = h("aside", { "aria-hidden": "false" });
+  const bgAlreadyInert = h("section", { inert: "" });
+  const b1 = h("button", { type: "button", text: "Inside 1" });
+  const b2 = h("button", { type: "button", text: "Inside 2" });
+  const overlay = h("div", { role: "dialog", "aria-modal": "true" }, b1, b2);
+  host.append(bgMain, bgAlreadyHidden, bgAlreadyInert, overlay);
+
+  trigger.focus();
+  let allowEscape = false;
+  let escaped = 0;
+  const release = trapFocus(overlay, {
+    trigger,
+    restoreFocus: true,
+    onEscape: () => escaped++,
+    shouldHandleEscape: () => allowEscape,
+    inertTargets: [bgMain, bgAlreadyHidden, bgAlreadyInert, host, overlay],
+  });
+
+  // Activation updates trigger, moves focus, and isolates siblings (not self or ancestor)
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  assert.equal(document.activeElement, b1);
+  assert.equal(bgMain.hasAttribute("inert"), true);
+  assert.equal(bgMain.getAttribute("aria-hidden"), "true");
+  assert.equal(bgAlreadyHidden.getAttribute("aria-hidden"), "true");
+  assert.equal(host.hasAttribute("inert"), false, "ancestor is never inerted");
+  assert.equal(
+    overlay.hasAttribute("inert"),
+    false,
+    "overlay itself is never inerted",
+  );
+
+  // shouldHandleEscape=false yields Escape to nested widgets
+  const evBlocked = b1.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(evBlocked.defaultPrevented, false);
+  assert.equal(escaped, 0);
+
+  // shouldHandleEscape=true invokes onEscape
+  allowEscape = true;
+  const evAllowed = b2.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(evAllowed.defaultPrevented, true);
+  assert.equal(escaped, 1);
+
+  // Release restores inert/aria-hidden, resets aria-expanded, and restores prior focus
+  release();
+  assert.equal(bgMain.hasAttribute("inert"), false);
+  assert.equal(bgMain.getAttribute("aria-hidden"), null);
+  assert.equal(
+    bgAlreadyHidden.getAttribute("aria-hidden"),
+    "false",
+    "prior aria-hidden value is restored",
+  );
+  assert.equal(
+    bgAlreadyInert.hasAttribute("inert"),
+    true,
+    "prior inert attribute is preserved",
+  );
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, trigger);
+
+  // Release with restoreFocus: false suppresses focus restoration and supports resolver
+  const fallback = h("button", { type: "button", text: "Fallback" });
+  host.append(fallback);
+  const release2 = trapFocus(overlay, {
+    restoreFocus: () => fallback,
+    trigger,
+    inertTargets: [bgMain],
+  });
+  assert.equal(document.activeElement, b1);
+  release2({ restoreFocus: false });
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(bgMain.hasAttribute("inert"), false);
+  assert.equal(
+    document.activeElement,
+    b1,
+    "restoreFocus: false does not steal focus",
+  );
+});
+
+test("Big Panel: chatDrawer has aria-modal, traps focus, isolates background inert, guards picking Escape, survives drawToday(), and cleans up on setShown(false)", async (t) => {
+  const beforeWa = WhatsApp.view;
+  const beforeWeatherOn = IlhaInfo.weatherOn;
+  t.after(() => {
+    WhatsApp.view = beforeWa;
+    IlhaInfo.weatherOn = beforeWeatherOn;
+    internals.invoke = originalInvoke;
+  });
+
+  WhatsApp.view = {
+    on: false,
+    link: { state: "idle" },
+    conversations: [],
+    unread: 0,
+    sending: false,
+    sendError: null,
+    down: false,
+  };
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "painel_board") {
+      return { available: true, brain: "ok", cards: [] };
+    }
+    if (cmd === "painel_mail_state") return "ok";
+    return undefined;
+  };
+
+  const beforeTrigger = h("button", { type: "button", text: "Island trigger" });
+  beforeTrigger.focus();
+
+  const painel = buildPainel({
+    closePainel: () => {},
+    decide: () => {},
+    showCardFor: () => {},
+  });
+  t.after(() => painel.setShown(false));
+
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const chatDrawer = painel.el.querySelector(".pn-chat-drawer");
+  const body = painel.el.querySelector(".pn-body");
+  const header = painel.el.querySelector(".pn-top");
+  const askBtn = painel.el.querySelector(".pn-ask");
+  assert.ok(chatDrawer && body && header && askBtn);
+  assert.equal(chatDrawer.getAttribute("role"), "dialog");
+  assert.equal(chatDrawer.getAttribute("aria-modal"), "true");
+  assert.ok(chatDrawer.getAttribute("aria-label")?.trim());
+  assert.equal(askBtn.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(askBtn.getAttribute("aria-expanded"), "false");
+
+  // Open chatDrawer from .pn-ask
+  askBtn.focus();
+  askBtn.fire("click");
+  assert.equal(chatDrawer.classList.contains("on"), true);
+  assert.equal(askBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(body.hasAttribute("inert"), true);
+  assert.equal(body.getAttribute("aria-hidden"), "true");
+  assert.equal(header.hasAttribute("inert"), true);
+  assert.equal(header.getAttribute("aria-hidden"), "true");
+
+  const focusables = getFocusable(chatDrawer);
+  assert.ok(focusables.length >= 2, "chatDrawer has focusable controls");
+  const chatInput = chatDrawer.querySelector(".chat-input");
+  assert.ok(chatInput);
+  assert.equal(
+    document.activeElement,
+    chatInput,
+    "chat input receives focus on open",
+  );
+
+  // Tab wraps from last focusable to first, Shift+Tab wraps from first to last
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  last.focus();
+  const evFwd = last.fire("keydown", {
+    key: "Tab",
+    shiftKey: false,
+    bubbles: true,
+  });
+  assert.equal(evFwd.defaultPrevented, true);
+  assert.equal(document.activeElement, first);
+
+  first.focus();
+  const evBack = first.fire("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+  });
+  assert.equal(evBack.defaultPrevented, true);
+  assert.equal(document.activeElement, last);
+
+  // While .chat-body.picking is open, Escape closes only the model picker
+  const chatBody = chatDrawer.querySelector(".chat-body");
+  assert.ok(chatBody);
+  chatBody.classList.add("picking");
+  chatInput.focus();
+  const evPickEsc = chatInput.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(
+    chatDrawer.classList.contains("on"),
+    true,
+    "Escape does not close chatDrawer while .chat-body.picking is active",
+  );
+  assert.equal(evPickEsc.defaultPrevented, false);
+
+  // Background drawToday() rebuilds .pn-ask while chatDrawer is open
+  chatBody.classList.remove("picking");
+  IlhaInfo.emit();
+  const currentAsk = painel.el.querySelector(".pn-ask");
+  assert.ok(currentAsk);
+  assert.notEqual(
+    currentAsk,
+    askBtn,
+    "drawToday() rebuilt .pn-ask in the header",
+  );
+  assert.equal(currentAsk.getAttribute("aria-expanded"), "true");
+
+  // Pressing Escape again closes chatDrawer, clears inert, and restores focus to current .pn-ask
+  chatInput.focus();
+  const evCloseEsc = chatInput.fire("keydown", {
+    key: "Escape",
+    bubbles: true,
+  });
+  assert.equal(evCloseEsc.defaultPrevented, true);
+  assert.equal(chatDrawer.classList.contains("on"), false);
+  assert.equal(body.hasAttribute("inert"), false);
+  assert.equal(body.getAttribute("aria-hidden"), null);
+  assert.equal(header.hasAttribute("inert"), false);
+  assert.equal(header.getAttribute("aria-hidden"), null);
+  assert.equal(currentAsk.getAttribute("aria-expanded"), "false");
+  assert.equal(
+    document.activeElement,
+    currentAsk,
+    "focus returns to current .pn-ask after drawToday()",
+  );
+
+  // Reopen chatDrawer, then hide Painel via setShown(false): clears inert and restores beforeTrigger (not .pn-ask)
+  currentAsk.fire("click");
+  assert.equal(chatDrawer.classList.contains("on"), true);
+  assert.equal(body.hasAttribute("inert"), true);
+  painel.setShown(false);
+  assert.equal(chatDrawer.classList.contains("on"), false);
+  assert.equal(body.hasAttribute("inert"), false);
+  assert.equal(header.hasAttribute("inert"), false);
+  assert.equal(
+    document.activeElement,
+    beforeTrigger,
+    "setShown(false) does not steal focus back to .pn-ask",
+  );
+});
+
+test("Settings color palette: dialog semantics, aria-expanded, Tab trap, localized swatch names, and all close paths", (t) => {
+  t.after(() => {
+    setLanguage("pt-BR");
+    for (const child of [...document.body.children]) child.remove();
+  });
+
+  const appShell = h("div", { id: "settings-shell" });
+  let stored = {};
+  const dot = colorDot(
+    { id: "agent_claude", name: "Claude", color: "#F29B38" },
+    "width:10px;height:10px",
+    () => stored,
+    (next) => {
+      stored = next;
+    },
+  );
+  appShell.append(dot);
+  document.body.append(appShell);
+
+  assert.equal(dot.getAttribute("aria-haspopup"), "dialog");
+  assert.equal(dot.getAttribute("aria-expanded"), "false");
+
+  // Open via Enter key
+  dot.focus();
+  const enterEv = dot.fire("keydown", { key: "Enter" });
+  assert.equal(enterEv.defaultPrevented, true);
+  assert.equal(dot.getAttribute("aria-expanded"), "true");
+
+  const palette = document.body.querySelector(".palette");
+  assert.ok(palette, "palette appended to document.body");
+  assert.equal(palette.getAttribute("role"), "dialog");
+  assert.equal(palette.getAttribute("aria-modal"), "true");
+  assert.ok(palette.getAttribute("aria-label")?.trim());
+  assert.equal(appShell.hasAttribute("inert"), true);
+  assert.equal(appShell.getAttribute("aria-hidden"), "true");
+
+  // Swatches have localized human-readable names (not raw hex) and synced aria-pressed
+  const swatches = palette.find(".swatch");
+  assert.equal(swatches.length, PILL_PALETTE.length);
+  const activeSwatch = palette.querySelector(".swatch.on");
+  assert.ok(activeSwatch);
+  assert.equal(
+    document.activeElement,
+    activeSwatch,
+    "active swatch receives initial focus",
+  );
+  for (let i = 0; i < PILL_PALETTE.length; i++) {
+    const hex = PILL_PALETTE[i];
+    const label = swatches[i].getAttribute("aria-label");
+    assert.ok(label && !label.startsWith("#"), `expected name, got ${label}`);
+    assert.equal(label, pillColorName(hex));
+    assert.equal(swatches[i].getAttribute("title"), label);
+    assert.equal(
+      swatches[i].getAttribute("aria-pressed"),
+      hex === "#F29B38" ? "true" : "false",
+    );
+  }
+
+  // Tab and Shift+Tab wrap inside .palette
+  const lastSwatch = swatches[swatches.length - 1];
+  lastSwatch.focus();
+  const tabFwd = lastSwatch.fire("keydown", {
+    key: "Tab",
+    shiftKey: false,
+    bubbles: true,
+  });
+  assert.equal(tabFwd.defaultPrevented, true);
+  assert.equal(document.activeElement, swatches[0]);
+
+  const tabBack = swatches[0].fire("keydown", {
+    key: "Tab",
+    shiftKey: true,
+    bubbles: true,
+  });
+  assert.equal(tabBack.defaultPrevented, true);
+  assert.equal(document.activeElement, lastSwatch);
+
+  // Escape closes palette, releases inert, resets aria-expanded, and restores focus to .color-dot
+  const escEv = lastSwatch.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(escEv.defaultPrevented, true);
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(dot.getAttribute("aria-expanded"), "false");
+  assert.equal(appShell.hasAttribute("inert"), false);
+  assert.equal(appShell.getAttribute("aria-hidden"), null);
+  assert.equal(document.activeElement, dot);
+
+  // Open via Space key and select a new swatch -> updates color, closes, restores focus to dot
+  const spaceEv = dot.fire("keydown", { key: " " });
+  assert.equal(spaceEv.defaultPrevented, true);
+  const palette2 = document.body.querySelector(".palette");
+  assert.ok(palette2);
+  const tealSwatch = palette2.find(".swatch")[5]; // #2DD4BF
+  tealSwatch.fire("click");
+  assert.equal(stored.agent_claude, "#2DD4BF");
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(dot.getAttribute("aria-expanded"), "false");
+  assert.equal(document.activeElement, dot);
+
+  // Open via click, then click outside -> closes without stealing focus
+  dot.fire("click");
+  assert.ok(document.body.querySelector(".palette"));
+  const otherEl = h("button", { type: "button", text: "Other" });
+  appShell.append(otherEl);
+  otherEl.focus();
+  for (const fn of [...docMouseHandlers]) fn({ target: otherEl });
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(dot.getAttribute("aria-expanded"), "false");
+  assert.equal(appShell.hasAttribute("inert"), false);
+  assert.equal(document.activeElement, otherEl);
+
+  // Open via click, then window resize -> closes cleanly
+  dot.fire("click");
+  assert.ok(document.body.querySelector(".palette"));
+  for (const fn of [...winResizeHandlers]) fn({});
+  assert.equal(document.body.querySelector(".palette"), null);
+  assert.equal(dot.getAttribute("aria-expanded"), "false");
+  assert.equal(appShell.hasAttribute("inert"), false);
 });
