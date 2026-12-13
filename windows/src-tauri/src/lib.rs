@@ -1705,6 +1705,8 @@ pub fn run() {
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
             proativo::proativo_set_quiet,
+            proativo::proativo_feedback,
+            proativo::proativo_delete_rule,
             vigia::vigia_view,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
