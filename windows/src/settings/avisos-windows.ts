@@ -4,6 +4,7 @@
 // na memória; aqui só se vê o nome dos apps e as chaves.
 
 import { Bridge, onEvent } from "../core/bridge";
+import { liveBannerSlot } from "../core/live-region";
 import {
   AVISOS_WINDOWS_COLOR,
   acessoRotulo,
@@ -27,7 +28,7 @@ export interface AvisosSettingsHost {
 export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
   let view: AvisosSettingsView | null = null;
 
-  const status = h("div", { class: "hint", role: "status" });
+  const status = liveBannerSlot({ class: "hint" });
   const allowBtn = h("button", { class: "primary", text: "Permitir" });
   const privacyBtn = h("button", { text: "Abrir a privacidade do Windows" });
   const enableSwitch = host.toggle(
@@ -60,7 +61,7 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
   }
 
   allowBtn.addEventListener("click", () => {
-    status.textContent = "Aguardando a resposta do Windows…";
+    status.show("Aguardando a resposta do Windows…");
     void Bridge.avisosWindowsRequestAccess();
   });
   privacyBtn.addEventListener(
@@ -87,7 +88,7 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
   function draw() {
     const v = view;
     if (!v) return;
-    status.textContent = acessoRotulo(v.access);
+    status.show(acessoRotulo(v.access));
     const allowed = v.access === "allowed";
     allowBtn.style.display = podePermitir(v.access) ? "" : "none";
     privacyBtn.style.display = v.access === "denied" ? "" : "none";
@@ -136,7 +137,7 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
       class: "hint",
       text: "Veja na ilha as notificações do Telegram, Teams, Discord, do banco e de qualquer app, e copie um código de verificação com um clique.",
     }),
-    status,
+    status.el,
     h("div", { class: "row" }, allowBtn, privacyBtn),
     body,
   );
