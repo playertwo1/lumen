@@ -682,10 +682,14 @@ mod zoom_tests {
 
     #[test]
     fn zoom_correction_handles_invalid_inputs() {
-        assert_eq!(calculate_zoom_correction(1.0, 0.0, 1.0), None);
-        assert_eq!(calculate_zoom_correction(1.0, 1.0, -1.0), None);
-        assert_eq!(calculate_zoom_correction(1.0, f64::NAN, 1.0), None);
-        assert_eq!(calculate_zoom_correction(1.0, 1.0, f64::INFINITY), None);
+        assert_eq!(calculate_zoom_correction(1.0, 0.0, 1.0, 1.0), None);
+        assert_eq!(calculate_zoom_correction(1.0, 1.0, -1.0, 1.0), None);
+        assert_eq!(calculate_zoom_correction(1.0, f64::NAN, 1.0, 1.0), None);
+        assert_eq!(
+            calculate_zoom_correction(1.0, 1.0, f64::INFINITY, 1.0),
+            None
+        );
+        assert_eq!(calculate_zoom_correction(1.0, 1.0, 1.0, f64::NAN), None);
     }
 
     #[test]

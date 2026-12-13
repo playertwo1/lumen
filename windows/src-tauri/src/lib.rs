@@ -160,7 +160,7 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
 fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     let (settings, screen_changed, zoom_changed, autostart_changed, shortcuts_changed) = {
         let mut current = shared.settings.lock().unwrap();
-        let mut settings = settings.clone();
+        let mut settings = settings;
         settings.island_zoom = settings::clamp_island_zoom(settings.island_zoom);
         let screen_changed =
             current.screen != settings.screen || current.island_corner != settings.island_corner;
