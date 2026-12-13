@@ -360,28 +360,14 @@ mod win {
     use std::sync::mpsc::{self, Receiver, Sender};
     use std::sync::{LazyLock, Mutex};
 
-    use windows::Foundation::TypedEventHandler;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
-        GlobalSystemMediaTransportControlsSessionManager as Manager,
         GlobalSystemMediaTransportControlsSessionMediaProperties as MediaProperties,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     };
-    use windows::Storage::Streams::DataReader;
-    use windows::Win32::System::Com::{CoInitializeEx, COINIT_MULTITHREADED};
 
+    use crate::smtc::{self, Wake};
     use crate::spotify::{data_url, ticks_to_secs, windows_time_to_unix_ms};
-
-    /// Uma capa maior que isto não é lida.
-    const ART_LIMIT: u64 = 3 * 1024 * 1024;
-
-    enum Wake {
-        /// Faixa, estado ou linha do tempo mudaram.
-        Changed,
-        /// Entrou ou saiu uma sessão, ou a atual trocou: achar a sessão de novo.
-        Sessions,
-        Stop,
-    }
 
     struct Shared {
         generation: u64,
@@ -407,19 +393,6 @@ mod win {
     struct Artwork {
         art_key: String,
         data_url: String,
-    }
-
-    fn com() {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-    }
-
-    fn now_ms() -> f64 {
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs_f64() * 1000.0)
-            .unwrap_or(0.0)
     }
 
     fn emit_state(app: &AppHandle, state: &MusicState) {
@@ -467,114 +440,14 @@ mod win {
 
     /// Espera os eventos da sessão atual e avisa a ilha. Entre eles, nada roda.
     fn listen(app: AppHandle, generation: u64, tx: Sender<Wake>, rx: Receiver<Wake>) {
-        com();
-        let manager = match Manager::RequestAsync().and_then(|op| op.get()) {
-            Ok(m) => m,
-            Err(err) => {
-                crate::log::line(format!("music: sem sessões de mídia: {err}"));
-                return;
-            }
-        };
-        let sessions_token = {
-            let tx = tx.clone();
-            manager
-                .SessionsChanged(&TypedEventHandler::new(move |_, _| {
-                    let _ = tx.send(Wake::Sessions);
-                    Ok(())
-                }))
-                .ok()
-        };
-        let current_token = {
-            let tx = tx.clone();
-            manager
-                .CurrentSessionChanged(&TypedEventHandler::new(move |_, _| {
-                    let _ = tx.send(Wake::Sessions);
-                    Ok(())
-                }))
-                .ok()
-        };
-
-        let mut bound: Option<Bound> = None;
-        let mut rebind = true;
-        while current(generation) {
-            if rebind {
-                if let Some(b) = bound.take() {
-                    b.unbind();
-                }
-                bound = manager
-                    .GetCurrentSession()
-                    .ok()
-                    .map(|s| Bound::bind(s, &tx));
-                rebind = false;
-            }
-            read_and_emit(&app, generation, bound.as_ref().map(|b| &b.session));
-
-            let mut stop = false;
-            match rx.recv() {
-                Ok(Wake::Changed) => {}
-                Ok(Wake::Sessions) => rebind = true,
-                Ok(Wake::Stop) | Err(_) => stop = true,
-            }
-            // Os eventos vêm em rajada (uma faixa nova mexe em tudo): uma leitura só.
-            while let Ok(more) = rx.try_recv() {
-                match more {
-                    Wake::Changed => {}
-                    Wake::Sessions => rebind = true,
-                    Wake::Stop => stop = true,
-                }
-            }
-            if stop {
-                break;
-            }
-        }
-        if let Some(b) = bound {
-            b.unbind();
-        }
-        if let Some(t) = sessions_token {
-            let _ = manager.RemoveSessionsChanged(t);
-        }
-        if let Some(t) = current_token {
-            let _ = manager.RemoveCurrentSessionChanged(t);
-        }
-    }
-
-    struct Bound {
-        session: Session,
-        tokens: [Option<i64>; 3],
-    }
-
-    impl Bound {
-        fn bind(session: Session, tx: &Sender<Wake>) -> Bound {
-            let tokens = [
-                session.MediaPropertiesChanged(&wake_on(tx)).ok(),
-                session.PlaybackInfoChanged(&wake_on(tx)).ok(),
-                session.TimelinePropertiesChanged(&wake_on(tx)).ok(),
-            ];
-            Bound { session, tokens }
-        }
-
-        fn unbind(self) {
-            let [media, playback, timeline] = self.tokens;
-            if let Some(t) = media {
-                let _ = self.session.RemoveMediaPropertiesChanged(t);
-            }
-            if let Some(t) = playback {
-                let _ = self.session.RemovePlaybackInfoChanged(t);
-            }
-            if let Some(t) = timeline {
-                let _ = self.session.RemoveTimelinePropertiesChanged(t);
-            }
-        }
-    }
-
-    fn wake_on<A: windows::core::RuntimeType + 'static>(
-        tx: &Sender<Wake>,
-    ) -> TypedEventHandler<Session, A> {
-        let tx = tx.clone();
-        TypedEventHandler::new(move |_, _| {
-            let _ = tx.send(Wake::Changed);
-            Ok(())
-        })
+        smtc::run_listener(
+            "music: sem sessões de mídia",
+            true,
+            (tx, rx),
+            || current(generation),
+            |manager| manager.GetCurrentSession().ok(),
+            |session| read_and_emit(&app, generation, session),
+        );
     }
 
     fn art_key(artist: &str, album: &str, title: &str) -> String {
@@ -593,7 +466,7 @@ mod win {
         let artist = props.Artist()?.to_string_lossy();
         let album = props.AlbumTitle()?.to_string_lossy();
         let info = session.GetPlaybackInfo()?;
-        let now = now_ms();
+        let now = smtc::now_ms();
         let updated = windows_time_to_unix_ms(timeline.LastUpdatedTime()?.UniversalTime);
         let has_track = !title.trim().is_empty();
         let state = MusicState {
@@ -645,7 +518,7 @@ mod win {
     /// título, o próximo evento a traz.
     fn artwork(app: &AppHandle, generation: u64, state: &MusicState, props: &MediaProperties) {
         use tauri::Emitter;
-        let Some(data) = thumbnail(props).as_deref().and_then(data_url) else {
+        let Some(data) = smtc::thumbnail(props).as_deref().and_then(data_url) else {
             return;
         };
         {
@@ -665,26 +538,8 @@ mod win {
         );
     }
 
-    fn thumbnail(props: &MediaProperties) -> Option<Vec<u8>> {
-        let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
-        let size = stream.Size().ok()?;
-        if size == 0 || size > ART_LIMIT {
-            return None;
-        }
-        let reader = DataReader::CreateDataReader(&stream).ok()?;
-        let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()?;
-        let mut bytes = vec![0u8; loaded as usize];
-        reader.ReadBytes(&mut bytes).ok()?;
-        Some(bytes)
-    }
-
     fn current_session() -> Option<Session> {
-        com();
-        Manager::RequestAsync()
-            .and_then(|op| op.get())
-            .ok()?
-            .GetCurrentSession()
-            .ok()
+        smtc::request_manager().ok()?.GetCurrentSession().ok()
     }
 
     pub fn refresh(app: &AppHandle) -> Option<MusicState> {
@@ -712,29 +567,13 @@ mod win {
         let Some(session) = current_session() else {
             return false;
         };
-        macro_rules! asked {
-            ($op:expr) => {
-                $op.and_then(|op| op.get()).unwrap_or(false)
-            };
-        }
-        let target = value.unwrap_or(0.0).clamp(0.0, (duration - 1.0).max(0.0));
-        let done = match action {
-            "playPause" => asked!(session.TryTogglePlayPauseAsync()),
-            "next" => asked!(session.TrySkipNextAsync()),
-            "previous" => asked!(session.TrySkipPreviousAsync()),
-            "seek" => match session.GetTimelineProperties().and_then(|t| t.StartTime()) {
-                Ok(start) => asked!(session.TryChangePlaybackPositionAsync(
-                    start.Duration + (target * 10_000_000.0) as i64
-                )),
-                Err(_) => false,
-            },
-            _ => false,
-        };
+        let target = smtc::clamp_seek_target(value.unwrap_or(0.0), duration);
+        let done = smtc::dispatch_transport(&session, action, Some(target)).unwrap_or(false);
         if done && action == "seek" {
             let state = {
                 let mut s = SHARED.lock().unwrap();
                 s.state.position = target;
-                s.state.position_at = now_ms();
+                s.state.position_at = smtc::now_ms();
                 s.state.clone()
             };
             emit_state(app, &state);

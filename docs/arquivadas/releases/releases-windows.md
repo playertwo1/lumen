@@ -2,6 +2,18 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.7 — Codex sem travar e as PRs integradas depois da 0.8.6
+
+- [x] Pedido do dono em 2026-12-13: corrigir o Lumen travando o Codex e publicar; depois, publicar a release com tudo o que está na `main`. Notas por PR: [windows-v0.8.7-notes.md](windows-v0.8.7-notes.md). Tag `windows-v0.8.7`.
+- [x] Integração pelo PR #300 (correção, merge `72eefe31`) e pelo PR #301 (notas, merge `081aee98`). A tag leva também as 48 PRs integradas na `main` depois da 0.8.6.
+- [x] Validações locais: pre-commit, `tsc`, 1345 testes JS, 2181 testes Rust (15 ignorados), testes do `coucou-hook`, `cargo fmt`, `cargo clippy -D warnings` e `test-whats-new`.
+- [x] Checks verdes dos PRs #300 e #301.
+- [x] O primeiro build da tag (run `49139031837`) foi cancelado antes de publicar, porque a tag levava as 48 PRs ainda sem notas. A tag foi recriada no merge do #301 (`081aee98`).
+- [x] [Workflow da tag `49141480516`](https://github.com/playertwo1/lumen/actions/runs/49141480516) (evento push em `windows-v0.8.7`) verde, com build e publish. Release publicada em 2026-12-13T18:12:23Z; `windows-latest` com os instaladores 0.8.7 e o `SHA256SUMS`. Hashes conferidos com o `SHA256SUMS`; `gh attestation verify` aprovado nos dois instaladores; Defender (assinaturas `1.465.72.0`) sem ameaças.
+  - EXE `Lumen-Windows-0.8.7-setup.exe` (23282644 bytes): `f9f23a440d5358674041feeef8b1278ee520e5537bdfd392f3a5d787ebb62cfe`
+  - MSI `Lumen-Windows-0.8.7.msi` (28180480 bytes): `64a6332adaef1b101be179df9e39d316c3c5c081227ed9385ea020a92ea5fd66`
+- [ ] **NOT_RUN:** validação real no PC do dono: o Codex com o Lumen aberto não para mais nas chamadas MCP; as 48 PRs no uso real.
+
 ### Windows 0.8.6 — integração das PRs #167–#217
 
 - [x] Pedido do dono em 2026-12-12: auditar e integrar as PRs abertas de `playertwo1/lumen`, gerar o `.exe` e publicar a release. Plano único: [spec e ordem da integração UI](../../superpowers/specs/2026-12-12-integracao-ui-acessibilidade-painel.md) e [plano de execução](../../superpowers/plans/2026-12-12-integracao-ui-acessibilidade-painel.md). Notas completas por PR: [windows-v0.8.6-notes.md](windows-v0.8.6-notes.md). Versão assumida pelo padrão: `windows-v0.8.6`.

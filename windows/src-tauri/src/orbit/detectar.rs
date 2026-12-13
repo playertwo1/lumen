@@ -75,15 +75,25 @@ pub fn find(home: &Path, cmdlines: &[String]) -> Option<PathBuf> {
         .find_map(|dir| check_root(&dir.to_string_lossy()).ok())
 }
 
+#[cfg(any(windows, test))]
+fn powershell_run_options() -> crate::platform::subprocess::RunOptions {
+    crate::platform::subprocess::RunOptions {
+        timeout: std::time::Duration::from_secs(5),
+        poll_interval: std::time::Duration::from_millis(50),
+        stdin: None,
+        capture_stderr: false,
+        max_output_bytes: Some(256 * 1024),
+        adopt_job: true,
+    }
+}
+
 /// As linhas de comando dos `deno.exe` rodando agora. Só no Windows; falha vira lista vazia.
 #[cfg(windows)]
 pub fn running_deno_cmdlines() -> Vec<String> {
-    use std::os::windows::process::CommandExt;
     let script = "Get-CimInstance Win32_Process -Filter \"Name='deno.exe'\" | ForEach-Object { $_.CommandLine }";
     let mut cmd = std::process::Command::new("powershell");
-    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script])
-        .creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-    match cmd.output() {
+    cmd.args(["-NoProfile", "-NonInteractive", "-Command", script]);
+    match crate::platform::subprocess::run(cmd, powershell_run_options()) {
         Ok(out) => String::from_utf8_lossy(&out.stdout)
             .lines()
             .map(str::trim)
@@ -164,5 +174,16 @@ mod tests {
         let line = "deno task --config=/exemplo/orbit-pj/deno.json start";
         let dirs = dirs_from_cmdline(line);
         assert!(dirs.iter().any(|d| d.ends_with("orbit-pj")), "{dirs:?}");
+    }
+
+    #[test]
+    fn powershell_options_enforce_timeout_cap_and_job_adoption() {
+        let opts = powershell_run_options();
+        assert_eq!(opts.timeout, std::time::Duration::from_secs(5));
+        assert_eq!(opts.poll_interval, std::time::Duration::from_millis(50));
+        assert!(opts.stdin.is_none());
+        assert!(!opts.capture_stderr);
+        assert_eq!(opts.max_output_bytes, Some(256 * 1024));
+        assert!(opts.adopt_job);
     }
 }

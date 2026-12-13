@@ -35,6 +35,9 @@ pub const LABEL: &str = "mochi";
 
 /// Side of the square window, logical pixels (DesktopMochiLogic.panelSize).
 pub const SIZE: f64 = 120.0;
+/// Expanded window size when the desktop companion action popover is open (logical pixels).
+pub const POPOVER_W: f64 = 354.0;
+pub const POPOVER_H: f64 = 300.0;
 /// Kept between him and the edges of the work area (DesktopMochiLogic.clampMargin).
 const MARGIN: f64 = 24.0;
 /// To and from the island (DesktopMochi.swift: 0.45 s, ease in-out).
@@ -203,6 +206,75 @@ pub mod logic {
     pub fn lerp(a: (f64, f64), b: (f64, f64), t: f64) -> (f64, f64) {
         (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t)
     }
+
+    /// Corner preset inside `d.work` with `margin` from each edge.
+    pub fn corner_spot(d: &Display, corner: &str, size: f64, margin: f64) -> Option<(f64, f64)> {
+        let s = size * d.scale;
+        let m = margin * d.scale;
+        let left = d.work.x + m;
+        let right = d.work.x + d.work.w - s - m;
+        let top = d.work.y + m;
+        let bottom = d.work.y + d.work.h - s - m;
+        match corner {
+            "topLeft" => Some((left, top)),
+            "topRight" => Some((right, top)),
+            "bottomLeft" => Some((left, bottom)),
+            "bottomRight" => Some((right, bottom)),
+            _ => None,
+        }
+    }
+
+    /// Nudges `origin` by `(dx, dy)` logical pixels and clamps inside the nearest display work area.
+    pub fn step_origin(
+        origin: (f64, f64),
+        delta: (f64, f64),
+        displays: &[Display],
+        size: f64,
+        margin: f64,
+    ) -> (f64, f64) {
+        let Some(first) = displays.first() else {
+            return (origin.0 + delta.0, origin.1 + delta.1);
+        };
+        let half = size * first.scale / 2.0;
+        let Some(d) = display_near((origin.0 + half, origin.1 + half), displays) else {
+            return (origin.0 + delta.0, origin.1 + delta.1);
+        };
+        let next = (origin.0 + delta.0 * d.scale, origin.1 + delta.1 * d.scale);
+        clamp_origin(next, size * d.scale, d.work, margin * d.scale)
+    }
+
+    /// Computes the expanded window top-left, logical companion offset, and popover side
+    /// ("left" or "right") so the popover fits inside `d.work` without clipping.
+    pub fn popover_window_frame(
+        origin: (f64, f64),
+        d: &Display,
+        size: f64,
+        menu_w: f64,
+        menu_h: f64,
+    ) -> ((f64, f64), f64, f64, &'static str) {
+        let scale = d.scale.max(1.0);
+        let s = size * scale;
+        let mw = menu_w * scale;
+        let mh = menu_h * scale;
+        let center_x = origin.0 + s / 2.0;
+        let popover_left = center_x >= d.work.x + d.work.w / 2.0;
+        let raw_x = if popover_left {
+            origin.0 - (mw - s)
+        } else {
+            origin.0
+        };
+        let raw_y = origin.1 - (mh - s);
+        let wx = raw_x
+            .max(d.work.x)
+            .min((d.work.x + d.work.w - mw).max(d.work.x));
+        let wy = raw_y
+            .max(d.work.y)
+            .min((d.work.y + d.work.h - mh).max(d.work.y));
+        let companion_x = if popover_left { menu_w - size } else { 0.0 };
+        let companion_y = ((origin.1 - wy) / scale).clamp(0.0, (menu_h - size).max(0.0));
+        let side = if popover_left { "left" } else { "right" };
+        ((wx, wy), companion_x, companion_y, side)
+    }
 }
 
 use logic::{Display, Rect};
@@ -235,6 +307,8 @@ struct Inner {
     carry: Option<Carry>,
     /// Layer mode: the surface covers the display while it is dragged.
     overlay: bool,
+    /// Action popover is open: window bounds are expanded and click-through is disabled.
+    menu_open: bool,
     /// Top-left corner, in the mode's space.
     pos: (f64, f64),
     /// Where a drag from the desktop began: dropped on a window, he goes back there.
@@ -286,6 +360,14 @@ pub struct DesktopInfo {
     mode: &'static str,
     /// He was on the desktop when the app last quit.
     on_desktop: bool,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PopoverLayout {
+    pub companion_x: f64,
+    pub companion_y: f64,
+    pub popover_side: &'static str,
 }
 
 pub fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -530,12 +612,20 @@ fn show(app: &AppHandle, d: &Desktop, at: (f64, f64)) {
 }
 
 fn hide(app: &AppHandle, d: &Desktop) {
-    {
+    let was_menu_open = {
         let mut i = d.inner.lock_or_recover();
+        let open = i.menu_open;
         i.shown = false;
         i.landed = false;
         i.carry = None;
         i.asleep = false;
+        i.menu_open = false;
+        open
+    };
+    if was_menu_open {
+        if let Some(win) = window(app) {
+            let _ = win.set_size(tauri::LogicalSize::new(SIZE, SIZE));
+        }
     }
     refresh(app, d);
     if let Some(win) = window(app) {
@@ -557,6 +647,8 @@ fn refresh(app: &AppHandle, d: &Desktop) {
         // Poll mode: Some(flag) is decided here; None leaves it to the poll.
         let ignore = if !i.shown || (!i.landed && i.carry.is_none()) {
             Some(true)
+        } else if i.menu_open {
+            Some(false)
         } else if let Some(c) = i.carry {
             Some(c.from == Source::Island)
         } else if i.asleep {
@@ -572,7 +664,7 @@ fn refresh(app: &AppHandle, d: &Desktop) {
         }
         let shape = if !i.shown || (!i.landed && i.carry.is_none()) {
             MouseShape::Empty
-        } else if i.overlay {
+        } else if i.overlay || i.menu_open {
             MouseShape::Whole
         } else if matches!(
             i.carry,
@@ -950,6 +1042,120 @@ pub async fn desktop_mochi_drag_end(app: AppHandle, x: f64, y: f64) {
     finish_drop(&app, &d, (x, y), Source::Desktop).await;
 }
 
+fn position_window_only(app: &AppHandle, d: &Desktop, pos: (f64, f64)) {
+    let Some(win) = window(app) else { return };
+    match d.mode {
+        DesktopMode::Poll | DesktopMode::Window => {
+            let _ = win.set_position(PhysicalPosition::new(
+                pos.0.round() as i32,
+                pos.1.round() as i32,
+            ));
+        }
+        DesktopMode::Layer => {
+            let _ = app.run_on_main_thread(move || platform::set_layer_margins(&win, pos.0, pos.1));
+        }
+        DesktopMode::Off => {}
+    }
+}
+
+/// Moves the desktop companion by a logical `(dx, dy)` step or to a named corner
+/// preset ("topLeft", "topRight", "bottomLeft", "bottomRight"), clamped to the
+/// display work area, and saves the new spot (WCAG 2.2 SC 2.5.7 / SC 2.1.1).
+#[tauri::command]
+pub async fn desktop_mochi_move_step(
+    app: AppHandle,
+    dx: f64,
+    dy: f64,
+    corner: Option<String>,
+) -> Option<(f64, f64)> {
+    let d = app.state::<Arc<Desktop>>().inner().clone();
+    if d.mode == DesktopMode::Off {
+        return None;
+    }
+    refresh_layer_display(&app, &d);
+    let (current, menu_open) = {
+        let i = d.inner.lock_or_recover();
+        if !i.landed {
+            return None;
+        }
+        (i.pos, i.menu_open)
+    };
+    let all = displays(&app, &d);
+    let next = if let Some(ref c) = corner {
+        let s = side(&app, &d);
+        let center = (current.0 + s / 2.0, current.1 + s / 2.0);
+        let disp = logic::display_near(center, &all)?;
+        logic::corner_spot(&disp, c, SIZE, MARGIN)?
+    } else {
+        logic::step_origin(current, (dx, dy), &all, SIZE, MARGIN)
+    };
+    d.inner.lock_or_recover().pos = next;
+    remember_spot(&app, &d, next, true);
+    if menu_open {
+        let s = side(&app, &d);
+        let center = (next.0 + s / 2.0, next.1 + s / 2.0);
+        if let Some(disp) = logic::display_near(center, &all) {
+            let (win_pos, _, _, _) =
+                logic::popover_window_frame(next, &disp, SIZE, POPOVER_W, POPOVER_H);
+            position_window_only(&app, &d, win_pos);
+        }
+    } else {
+        position_window_only(&app, &d, next);
+    }
+    Some(next)
+}
+
+/// Expands the desktop companion window bounds when its action popover opens so
+/// the popover never clips, and restores 120x120 px bounds when closed.
+#[tauri::command]
+pub async fn desktop_mochi_set_popover_open(app: AppHandle, open: bool) -> Option<PopoverLayout> {
+    let d = app.state::<Arc<Desktop>>().inner().clone();
+    if d.mode == DesktopMode::Off {
+        return None;
+    }
+    refresh_layer_display(&app, &d);
+    let win = window(&app)?;
+    let pos = {
+        let mut i = d.inner.lock_or_recover();
+        if open && !i.landed {
+            return None;
+        }
+        i.menu_open = open;
+        i.pos
+    };
+    if open {
+        let all = displays(&app, &d);
+        let s = side(&app, &d);
+        let center = (pos.0 + s / 2.0, pos.1 + s / 2.0);
+        let layout = if let Some(disp) = logic::display_near(center, &all) {
+            let (win_pos, companion_x, companion_y, popover_side) =
+                logic::popover_window_frame(pos, &disp, SIZE, POPOVER_W, POPOVER_H);
+            let _ = win.set_size(tauri::LogicalSize::new(POPOVER_W, POPOVER_H));
+            position_window_only(&app, &d, win_pos);
+            PopoverLayout {
+                companion_x,
+                companion_y,
+                popover_side,
+            }
+        } else {
+            let _ = win.set_size(tauri::LogicalSize::new(POPOVER_W, POPOVER_H));
+            PopoverLayout {
+                companion_x: POPOVER_W - SIZE,
+                companion_y: POPOVER_H - SIZE,
+                popover_side: "left",
+            }
+        };
+        refresh(&app, &d);
+        let _ = win.set_focus();
+        Some(layout)
+    } else {
+        let _ = win.set_size(tauri::LogicalSize::new(SIZE, SIZE));
+        position_window_only(&app, &d, pos);
+        refresh(&app, &d);
+        None
+    }
+}
+
 /// Launch or the end of an alert: from the island to his spot. False when the
 /// spot is on a display that is gone — he then stays home, and is forgotten
 /// there so the next launch doesn't try again. `anywhere` (the desktop
@@ -1239,5 +1445,58 @@ mod tests {
         }
         assert!(ease_out_back(0.7) > 1.0, "the landing overshoots a little");
         assert_eq!(lerp((0.0, 10.0), (100.0, 20.0), 0.5), (50.0, 15.0));
+    }
+
+    #[test]
+    fn step_origin_moves_and_clamps_to_work_area() {
+        let d = two_displays();
+        assert_eq!(
+            step_origin((500.0, 400.0), (32.0, -32.0), &d, 120.0, 24.0),
+            (532.0, 368.0)
+        );
+        // Clamps against the top-left margin.
+        assert_eq!(
+            step_origin((30.0, 30.0), (-64.0, -64.0), &d, 120.0, 24.0),
+            (24.0, 24.0)
+        );
+    }
+
+    #[test]
+    fn corner_spot_places_in_all_four_corners() {
+        let d = two_displays()[0];
+        assert_eq!(corner_spot(&d, "topLeft", 120.0, 24.0), Some((24.0, 24.0)));
+        assert_eq!(
+            corner_spot(&d, "topRight", 120.0, 24.0),
+            Some((1920.0 - 144.0, 24.0))
+        );
+        assert_eq!(
+            corner_spot(&d, "bottomLeft", 120.0, 24.0),
+            Some((24.0, 1032.0 - 144.0))
+        );
+        assert_eq!(
+            corner_spot(&d, "bottomRight", 120.0, 24.0),
+            Some((1920.0 - 144.0, 1032.0 - 144.0))
+        );
+        assert_eq!(corner_spot(&d, "unknown", 120.0, 24.0), None);
+    }
+
+    #[test]
+    fn popover_window_frame_flips_side_and_stays_in_work_area() {
+        let d = two_displays()[0];
+        // Bottom-right companion: popover opens to the left.
+        let (win_pos, cx, cy, side) =
+            popover_window_frame((1776.0, 888.0), &d, 120.0, 354.0, 300.0);
+        assert_eq!(side, "left");
+        assert_eq!(cx, 234.0);
+        assert_eq!(cy, 180.0);
+        assert!(win_pos.0 >= d.work.x && win_pos.0 + 354.0 <= d.work.x + d.work.w);
+        assert!(win_pos.1 >= d.work.y && win_pos.1 + 300.0 <= d.work.y + d.work.h);
+
+        // Top-left companion: popover opens to the right and window clamps to top edge.
+        let (win_pos2, cx2, _cy2, side2) =
+            popover_window_frame((24.0, 24.0), &d, 120.0, 354.0, 300.0);
+        assert_eq!(side2, "right");
+        assert_eq!(cx2, 0.0);
+        assert_eq!(win_pos2.1, d.work.y);
     }
 }
