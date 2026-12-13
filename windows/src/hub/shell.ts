@@ -1112,7 +1112,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   searchInput.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       if (searchInput.value) {
-        e.stopPropagation();
+        e.stopPropagation?.();
         searchInput.value = "";
         renderSearchResults();
       }
