@@ -905,6 +905,16 @@ fn delivery_feedback(delivery: paste::Delivery, restore: paste::Restore) -> Deli
                 seconds: 8,
             }),
         },
+        paste::Delivery::ElevatedTarget => DeliveryFeedback {
+            phase: Some("copied"),
+            rest_after_ms: Some(1800),
+            announcement: Some(DeliveryAnnouncement {
+                icon: "clipboard",
+                tint: "#F7B32B",
+                text: t("Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V."),
+                seconds: 8,
+            }),
+        },
         paste::Delivery::Cancelled => DeliveryFeedback {
             phase: None,
             rest_after_ms: None,

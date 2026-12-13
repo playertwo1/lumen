@@ -1072,6 +1072,7 @@ mod tests {
             "Full board",
             "Task",
             "Promise",
+            "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.",
             "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
         ];
         for (key, entry) in strings {

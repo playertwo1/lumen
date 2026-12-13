@@ -10531,6 +10531,9 @@
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
     },
+    "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.": {
+      "pt-BR": "O Windows bloqueou a colagem automática nesta janela elevada: o texto foi copiado, pressione Ctrl+V."
+    },
     "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.": {
       "pt-BR": "Copia o último ditado para a área de transferência: clique onde quiser e aperte Ctrl+V."
     },
