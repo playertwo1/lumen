@@ -617,14 +617,17 @@ pub fn quiet_voice_gain(samples: &[f32]) -> Option<f32> {
     if rms.len() < BOOST_MIN_VOICE_FRAMES {
         return None;
     }
-    rms.sort_by(|a, b| a.total_cmp(b));
-    peaks.sort_by(|a, b| a.total_cmp(b));
-    let voice = rms[(rms.len() - 1) * 95 / 100];
+    let voice_idx = (rms.len() - 1) * 95 / 100;
+    let voice = *rms.select_nth_unstable_by(voice_idx, f32::total_cmp).1;
     if voice >= BOOST_LOUD_RMS {
         return None;
     }
     // O pico robusto (percentil 99,9) da voz limita o ganho antes do limitador.
-    let peak = peaks[(peaks.len() - 1) * 999 / 1000].max(1e-6);
+    let peak_idx = (peaks.len() - 1) * 999 / 1000;
+    let peak = peaks
+        .select_nth_unstable_by(peak_idx, f32::total_cmp)
+        .1
+        .max(1e-6);
     let gain = (BOOST_TARGET_RMS / voice)
         .min(BOOST_MAX_GAIN)
         .min(BOOST_CEILING / peak);
@@ -731,6 +734,57 @@ mod tests {
         let a = quiet_voice_gain(&quiet_tone(0.02, 1.0)).unwrap();
         let b = quiet_voice_gain(&quiet_tone(0.02, 2.0)).unwrap();
         assert!((a - b).abs() / a < 0.02);
+    }
+
+    #[test]
+    fn select_nth_percentile_matches_full_sort_reference() {
+        fn reference_gain(samples: &[f32]) -> Option<f32> {
+            if samples.len() < BOOST_FRAME || samples.iter().any(|s| !s.is_finite()) {
+                return None;
+            }
+            let mut rms = Vec::new();
+            let mut peaks = Vec::new();
+            for frame in samples.as_chunks::<BOOST_FRAME>().0 {
+                let level = (frame.iter().map(|s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
+                if level >= BOOST_FLOOR_RMS {
+                    rms.push(level);
+                    peaks.extend(frame.iter().map(|s| s.abs()));
+                }
+            }
+            if rms.len() < BOOST_MIN_VOICE_FRAMES {
+                return None;
+            }
+            rms.sort_by(f32::total_cmp);
+            peaks.sort_by(f32::total_cmp);
+            let voice = rms[(rms.len() - 1) * 95 / 100];
+            if voice >= BOOST_LOUD_RMS {
+                return None;
+            }
+            let peak = peaks[(peaks.len() - 1) * 999 / 1000].max(1e-6);
+            let gain = (BOOST_TARGET_RMS / voice)
+                .min(BOOST_MAX_GAIN)
+                .min(BOOST_CEILING / peak);
+            (gain >= BOOST_MIN_GAIN).then_some(gain)
+        }
+
+        let mut spiky = quiet_tone(0.02, 1.5);
+        spiky[4_000] = 0.45;
+        spiky[9_000] = -0.82;
+        spiky[15_000] = 0.61;
+
+        let mut mixed = quiet_tone(0.015, 0.5);
+        mixed.extend(vec![0.0; 4_000]);
+        mixed.extend(quiet_tone(0.03, 0.5));
+
+        for case in [
+            quiet_tone(0.02, 1.0),
+            quiet_tone(0.01, 2.0),
+            quiet_tone(0.5, 1.0),
+            spiky,
+            mixed,
+        ] {
+            assert_eq!(quiet_voice_gain(&case), reference_gain(&case));
+        }
     }
 
     #[test]
