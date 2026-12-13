@@ -28,7 +28,7 @@ import {
 } from "../../core/vigia";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button, select, toggle } from "../ui";
+import { button, errorState, select, toggle } from "../ui";
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -43,14 +43,16 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     ),
   );
   const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const stateBox = h("div", { class: "hub-state-slot" });
   const summaryBox = h("div", { class: "av-settings" });
   const beforeBox = h("div", { class: "av-settings" });
   const listBox = h("div", { class: "av-list" });
   const addBox = h("div", { class: "av-settings" });
-  page.append(message, summaryBox, beforeBox, listBox, addBox);
+  page.append(message, stateBox, summaryBox, beforeBox, listBox, addBox);
 
   let view: VigiaView | null = null;
   let left = false;
+  let loading = false;
   // O que o dono está escrevendo no formulário de novo vigia; não se perde ao redesenhar.
   let draft: { kind: VigiaKind; target: string; interval: number } = {
     kind: "message",
@@ -59,11 +61,30 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   };
 
   function show(result: VigiaResult<VigiaView>) {
+    if (left) return;
     message.textContent = "";
     if (!result.ok) {
-      message.textContent = result.error;
+      if (!view) {
+        clear(summaryBox);
+        clear(beforeBox);
+        clear(listBox);
+        clear(addBox);
+        clear(stateBox);
+        stateBox.append(
+          errorState(
+            "Não foi possível carregar os vigias",
+            result.error ||
+              "Não foi possível carregar o resumo e os vigias agora. Tente novamente em instantes.",
+            () => reload(),
+            "Tentar de novo",
+          ),
+        );
+      } else {
+        message.textContent = result.error;
+      }
       return;
     }
+    clear(stateBox);
     view = result.value;
     draw();
   }
@@ -223,18 +244,26 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       card.append(h("div", { class: "hub-note", text: t("Last runs") }));
       for (const entry of w.history) card.append(historyLine(entry));
     }
-    card.append(
-      h(
-        "div",
-        { class: "av-actions" },
+    const actions = h("div", { class: "av-actions" });
+    if (w.offByFailures) {
+      actions.append(
         button(
-          t("Remove watcher"),
-          () => void VigiaBridge.remove(w.id).then(show),
-          "danger",
+          "Reativar vigia",
+          () => void VigiaBridge.setEnabled(w.id, true).then(show),
+          "primary",
           true,
         ),
+      );
+    }
+    actions.append(
+      button(
+        t("Remove watcher"),
+        () => void VigiaBridge.remove(w.id).then(show),
+        "danger",
+        true,
       ),
     );
+    card.append(actions);
     return card;
   }
 
@@ -365,12 +394,17 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   const reload = () => {
-    if (!left)
-      void VigiaBridge.view().then((r) => {
+    if (left || loading) return;
+    loading = true;
+    void VigiaBridge.view()
+      .then((r) => {
         // Uma leitura nova não apaga o que o dono estava escrevendo no formulário.
         if (r.ok && !view)
           draft = { ...draft, interval: r.value.defaults[draft.kind] };
         show(r);
+      })
+      .finally(() => {
+        loading = false;
       });
   };
   const unlisten = await onEvent("vigia-changed", reload);

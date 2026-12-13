@@ -221,7 +221,7 @@ function claudeDiffOptions(change: Change, install: boolean) {
 
 // ── Claude Code section ───────────────────────────────────────────────────────
 
-function claudeSection(status: HookStatus): HTMLElement {
+export function claudeSection(status: HookStatus): HTMLElement {
   const body = h("div", {
     style: "display:flex;flex-direction:column;gap:12px",
   });
@@ -237,20 +237,31 @@ function claudeSection(status: HookStatus): HTMLElement {
     body,
   );
 
+  let checking = false;
+
   const redraw = () => {
     clear(body);
     draw();
   };
   const rebuild = async () => {
-    const fresh = await Bridge.hooksStatus();
-    if (fresh) Object.assign(status, fresh);
+    if (checking) return;
+    checking = true;
     redraw();
-    const head = section.querySelector("h2")!;
-    clear(head);
-    head.append(
-      statusDot(status.installed),
-      h("span", { text: "Claude Code" }),
-    );
+    try {
+      const fresh = await Bridge.hooksStatus();
+      if (fresh) Object.assign(status, fresh);
+    } finally {
+      checking = false;
+      redraw();
+      const head = section.querySelector("h2");
+      if (head) {
+        clear(head);
+        head.append(
+          statusDot(status.installed),
+          h("span", { text: "Claude Code" }),
+        );
+      }
+    }
   };
 
   function draw() {
@@ -258,9 +269,7 @@ function claudeSection(status: HookStatus): HTMLElement {
       h("div", {
         class: "hint",
         text: status.installed
-          ? t(
-              "Coucou is hooked into your Claude Code sessions. Tool calls, questions and permission requests show up in the island, and you can answer them there.",
-            )
+          ? "O Lumen está conectado às suas sessões do Claude Code. Chamadas de ferramenta, perguntas e pedidos de permissão aparecem na ilha, e você pode responder por lá."
           : t(
               "Install the hooks to see your Claude Code sessions in the island and approve permissions without leaving what you are doing.",
             ),
@@ -284,9 +293,7 @@ function claudeSection(status: HookStatus): HTMLElement {
       body.append(
         statusBanner({
           class: "notice warn",
-          text: t(
-            "coucou-hook.exe is not in place yet. Restart Coucou; if it still fails, build it with `cargo build -p coucou-hook`.",
-          ),
+          text: "O relay de hooks ainda não está pronto. Reinicie o Lumen e clique em Verificar novamente.",
         }),
       );
     }
@@ -294,10 +301,7 @@ function claudeSection(status: HookStatus): HTMLElement {
       body.append(
         statusBanner({
           class: "notice warn",
-          text: t(
-            "The hook relay could not start ({error}). Hooks will not reach Coucou.",
-            { error: status.relayError },
-          ),
+          text: `O relay de hooks não conseguiu iniciar (${status.relayError}). Os hooks não chegam ao Lumen.`,
         }),
       );
     }
@@ -321,6 +325,14 @@ function claudeSection(status: HookStatus): HTMLElement {
       install.title = t("The relay isn't installed yet.");
     }
     actions.append(install);
+    if (!status.hookReady || status.relayError) {
+      const recheck = h("button", {
+        text: "Verificar novamente",
+        onclick: () => void rebuild(),
+      });
+      recheck.disabled = checking;
+      actions.append(recheck);
+    }
     if (status.installed) {
       actions.append(
         h("button", {
@@ -1944,34 +1956,8 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
         "display:flex;flex-direction:column;gap:6px;flex:1 1 auto;min-width:0",
     });
     for (const field of def.fields) {
-      const input = h("input", {
-        type: field.secret ? "password" : "text",
-        placeholder: present[field.key]
-          ? CHAT_STRINGS.stored
-          : field.placeholder,
-        autocomplete: "off",
-        spellcheck: "false",
-        style: "flex:1 1 auto;min-width:0",
-      }) as HTMLInputElement;
-      const saveBtn = h("button", { text: t("Save") });
-      const dotEl = statusDot(present[field.key] ?? false);
-      saveBtn.addEventListener("click", async () => {
-        const value = input.value.trim();
-        try {
-          await Bridge.secretSet(field.key, value);
-          present[field.key] = value.length > 0;
-          input.value = "";
-          input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
-          dotEl.style.background = value ? "#22c55e" : "#f4505e";
-        } catch {
-          dotEl.style.background = "#f5a524";
-        }
-      });
       rows.append(
-        labeledRow(t(field.label), input, {
-          labelStyle: "min-width:104px",
-          extra: [saveBtn, dotEl],
-        }),
+        secretFieldRow({ ...field, label: t(field.label) }, present, t("Save")),
       );
     }
 
@@ -2064,38 +2050,79 @@ const PONTE_ORBIT_FIELDS: IntegrationDef["fields"] = [
   },
 ];
 
+export function secretFieldRow(
+  field: IntegrationDef["fields"][number],
+  present: Record<string, boolean>,
+  saveLabel = "Salvar",
+): HTMLElement {
+  const input = h("input", {
+    type: field.secret ? "password" : "text",
+    placeholder: present[field.key] ? CHAT_STRINGS.stored : field.placeholder,
+    autocomplete: "off",
+    spellcheck: "false",
+    style: "flex:1 1 auto;min-width:0",
+  }) as HTMLInputElement;
+  const saveBtn = h("button", { text: saveLabel });
+  const dotEl = statusDot(present[field.key] ?? false);
+  const errorSlot = h("div", { style: "display:flex;flex-direction:column" });
+  let saving = false;
+
+  const saveSecret = async () => {
+    if (saving) return;
+    saving = true;
+    saveBtn.disabled = true;
+    clear(errorSlot);
+    const value = input.value.trim();
+    try {
+      await Bridge.secretSet(field.key, value);
+      present[field.key] = value.length > 0;
+      input.value = "";
+      input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
+      dotEl.style.background = value ? "#22c55e" : "#f4505e";
+    } catch (err) {
+      dotEl.style.background = "#f5a524";
+      const detail = errorText(err);
+      const message = detail
+        ? `Não foi possível salvar no cofre do sistema: ${detail}`
+        : "Não foi possível salvar no cofre do sistema. Tente novamente.";
+      errorSlot.append(
+        alertBanner(
+          {
+            class: "notice err",
+            style:
+              "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
+          },
+          h("span", { text: message }),
+          h("button", {
+            text: "Tentar de novo",
+            onclick: () => void saveSecret(),
+          }),
+        ),
+      );
+    } finally {
+      saving = false;
+      saveBtn.disabled = false;
+    }
+  };
+
+  saveBtn.addEventListener("click", () => void saveSecret());
+  return h(
+    "div",
+    { style: "display:flex;flex-direction:column;gap:6px" },
+    labeledRow(field.label, input, {
+      labelStyle: "min-width:104px",
+      extra: [saveBtn, dotEl],
+    }),
+    errorSlot,
+  );
+}
+
 function ponteOrbitSection(present: Record<string, boolean>): HTMLElement {
   const rows = h("div", {
     style: "display:flex;flex-direction:column;gap:6px",
   });
   for (const field of PONTE_ORBIT_FIELDS) {
-    const input = h("input", {
-      type: field.secret ? "password" : "text",
-      placeholder: present[field.key] ? CHAT_STRINGS.stored : field.placeholder,
-      autocomplete: "off",
-      spellcheck: "false",
-      style: "flex:1 1 auto;min-width:0",
-    }) as HTMLInputElement;
-    const saveBtn = h("button", { text: "Salvar" });
-    const dotEl = statusDot(present[field.key] ?? false);
-    saveBtn.addEventListener("click", async () => {
-      const value = input.value.trim();
-      try {
-        await Bridge.secretSet(field.key, value);
-        present[field.key] = value.length > 0;
-        input.value = "";
-        input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
-        dotEl.style.background = value ? "#22c55e" : "#f4505e";
-      } catch {
-        dotEl.style.background = "#f5a524";
-      }
-    });
-    rows.append(
-      labeledRow(field.label, input, {
-        labelStyle: "min-width:104px",
-        extra: [saveBtn, dotEl],
-      }),
-    );
+    rows.append(secretFieldRow(field, present, "Salvar"));
   }
   const hint = h("div", {
     class: "hint",

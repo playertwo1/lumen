@@ -22,7 +22,8 @@ import {
   type WaPrefs,
   type WaSettingsView,
 } from "../core/whatsapp";
-import { h } from "../views/dom";
+import { clear, h } from "../views/dom";
+import { errorState } from "../hub/ui";
 import { alertBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
 import { labeledRow, setSwitch } from "./parts";
@@ -442,7 +443,20 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
           ),
         );
       } else {
-        out.push(h("div", { class: "hint", text: "…" }));
+        out.push(
+          h(
+            "div",
+            { class: "row", style: "gap:8px" },
+            h("span", {
+              class: "hint",
+              text: "Gerando código QR do WhatsApp…",
+            }),
+            h("button", {
+              text: "Atualizar QR",
+              onclick: () => void loadSettings(),
+            }),
+          ),
+        );
       }
     }
     return out;
@@ -545,6 +559,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     advanced,
   );
 
+  const stateBox = h("div", { class: "hub-state-slot" });
+  const enableRow = labeledRow(t("Show my WhatsApp messages"), enableSwitch);
   const section = h(
     "section",
     {},
@@ -561,18 +577,55 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
         "Unofficial integration: it goes through a gateway you run on this computer. Use it on your own account only. WhatsApp may restrict accounts that abuse it.",
       ),
     }),
-    labeledRow(t("Show my WhatsApp messages"), enableSwitch),
+    stateBox,
+    enableRow,
     body,
   );
   body.style.display = "none";
   advanced.style.display = "none";
 
+  let loadingSettings = false;
+
+  const showLoadError = () => {
+    if (view) return;
+    enableRow.style.display = "none";
+    body.style.display = "none";
+    clear(stateBox);
+    stateBox.append(
+      errorState(
+        "Não foi possível carregar o WhatsApp",
+        "Não foi possível ler as configurações do WhatsApp agora. Tente novamente.",
+        () => void loadSettings(),
+        "Tentar de novo",
+      ),
+    );
+  };
+
   const apply = (v: WaSettingsView | null) => {
-    if (!v) return;
+    if (!v) {
+      showLoadError();
+      return;
+    }
+    clear(stateBox);
+    enableRow.style.display = "";
     view = v;
     draw();
   };
-  void Bridge.whatsappSettings().then(apply);
+
+  const loadSettings = async () => {
+    if (loadingSettings) return;
+    loadingSettings = true;
+    try {
+      const v = await Bridge.whatsappSettings();
+      apply(v);
+    } catch {
+      showLoadError();
+    } finally {
+      loadingSettings = false;
+    }
+  };
+
+  void loadSettings();
   let off: (() => void) | null = null;
   void onEvent<WaSettingsView>("whatsapp-settings", (v) => {
     // A section drawn again (another page, a language change) leaves this one behind.

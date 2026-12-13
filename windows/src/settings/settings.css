@@ -273,6 +273,65 @@ body.settings-window {
   color: #fbc06a;
 }
 
+#settings-root .hub-state-slot:empty {
+  display: none;
+}
+
+#settings-root .hub-state {
+  width: 100%;
+  margin: 4px auto 0;
+  padding: 24px 20px;
+  border-radius: 12px;
+  background: var(--hub-surface, var(--card));
+  border: 1px solid var(--hub-line, var(--hairline));
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+#settings-root .hub-state-error {
+  border-color: rgba(255, 90, 78, 0.35);
+  background: rgba(255, 90, 78, 0.07);
+}
+
+#settings-root .hub-state-title {
+  margin: 0;
+  font: 600 15px/1.35 var(--font);
+  color: var(--hub-text, var(--ink));
+  letter-spacing: -0.01em;
+}
+
+#settings-root .hub-state-detail {
+  margin: 0;
+  max-width: 44ch;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--hub-secondary, var(--dim));
+}
+
+#settings-root .hub-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#settings-root .hub-state .hub-btn.primary {
+  background: var(--hub-accent, #e99a3d);
+  color: var(--hub-on-accent, #160d02);
+  font-weight: 600;
+}
+
+#settings-root .hub-state .hub-btn.primary:hover:not(:disabled) {
+  background: var(--hub-accent, #e99a3d);
+  filter: brightness(1.06);
+}
+
 /* Active pills — one group per catalog category, one row per pill. */
 
 #settings-root .pill-group {
