@@ -1761,6 +1761,7 @@ pub fn run() {
             flow::flow_models_remove,
             flow::flow_models_cancel,
             flow::flow_models_diagnostic,
+            flow::flow_dictation_diagnostic,
             flow::pill_state,
             flow::pill_hot,
             flow::pill_hover,

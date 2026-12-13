@@ -84,8 +84,10 @@ pub const ACTIONS: &[ActionDef] = &[
     // Histórico da área de transferência e "Copiar texto da tela". H e O não são caracteres AltGr nos layouts verificados.
     action("clipboardHistory", "Ctrl+Alt+H", true, true),
     action("ocrScreen", "Ctrl+Alt+O", true, true),
-    // Painel grande: B não é caractere AltGr nos layouts verificados.
-    action("togglePainel", "Ctrl+Alt+B", true, true),
+    // Abrir o Meu Dia diretamente no Painel Grande: B é livre nos layouts AltGr verificados.
+    action("openMeuDia", "Ctrl+Alt+B", true, true),
+    // Painel grande: J não é caractere AltGr nos layouts verificados.
+    action("togglePainel", "Ctrl+Alt+J", true, true),
 ];
 
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -116,6 +118,7 @@ pub fn description(id: &str) -> &'static str {
         "voiceCommand" => n_("Voice command"),
         "clipboardHistory" => n_("Clipboard history"),
         "ocrScreen" => n_("Copy text from the screen"),
+        "openMeuDia" => n_("Open My Day"),
         "togglePainel" => n_("Open or close the big panel"),
         _ => "Coucou",
     }
@@ -818,6 +821,7 @@ mod tests {
         "voiceCommand",
         "clipboardHistory",
         "ocrScreen",
+        "openMeuDia",
         "togglePainel",
     ];
 

@@ -108,7 +108,7 @@ export interface ViewHost {
   /** Called when the view becomes active, for views with a text field. */
   focus?(): void;
   /** Called every frame while the view is on screen. True = needs another frame. */
-  tick?(nowMs: number): boolean | void;
+  tick?(nowMs: number): boolean | undefined;
   /** Ctrl+O / Ctrl+E while the view is on screen (island/shortcuts.ts). */
   command?(command: ViewCommand): void;
 }
@@ -281,6 +281,27 @@ export function buildHeader(
     svg(ICONS.envelope, 17, { stroke: 1.7 }),
   );
 
+  const meuDiaBadge = h("span", {
+    class: "header-meu-dia-badge",
+    "aria-hidden": "true",
+  });
+  const meuDiaBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "header-meu-dia",
+      title: tl("Open My Day · Ctrl+Alt+B"),
+      "aria-label": tl("Open My Day"),
+      onclick: () => {
+        actions.blip();
+        actions.openPainelAt("dia");
+      },
+    },
+    svg(ICONS.sun, 13, { stroke: 2.1 }),
+    h("span", { class: "header-meu-dia-label", text: tl("My Day") }),
+    meuDiaBadge,
+  );
+
   const painelBtn = h(
     "button",
     {
@@ -405,6 +426,7 @@ export function buildHeader(
     "div",
     { class: "header-actions" },
     planPills,
+    meuDiaBtn,
     painelBtn,
     companionMenuBtn,
     gearBtn,
@@ -479,6 +501,17 @@ export function buildHeader(
         ),
       );
       closeBtn.style.display = State.pendingApproval ? "none" : "";
+      const overdue = Math.max(0, Math.floor(State.overdueTaskCount || 0));
+      meuDiaBadge.textContent = overdue > 0 ? String(overdue) : "";
+      meuDiaBadge.style.display = overdue > 0 ? "" : "none";
+      meuDiaBtn.setAttribute(
+        "aria-label",
+        overdue === 1
+          ? t("Open My Day — 1 overdue task")
+          : overdue > 1
+            ? t("Open My Day — {count} overdue tasks", { count: overdue })
+            : t("Open My Day"),
+      );
       syncPlanPills();
       el.style.opacity = v === "confused" ? "0" : "1";
       // The big panel has its own top: the character, the tabs and the pills.
@@ -1199,8 +1232,9 @@ function buildQuestion(actions: ViewActions): ViewHost {
         return;
       }
 
-      if (State.pendingApproval!.requestId !== requestId) {
-        requestId = State.pendingApproval!.requestId;
+      const pending = State.pendingApproval;
+      if (pending && pending.requestId !== requestId) {
+        requestId = pending.requestId;
         index = 0;
         answers = {};
         picked = new Set();

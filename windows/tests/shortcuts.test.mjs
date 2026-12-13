@@ -52,6 +52,7 @@ const MAC_IDS = [
   "voiceCommand",
   "clipboardHistory",
   "ocrScreen",
+  "openMeuDia",
   "togglePainel",
 ];
 
@@ -182,6 +183,7 @@ test("only the island toggle is off by default, and every action is ported", () 
       "voiceCommand",
       "clipboardHistory",
       "ocrScreen",
+      "openMeuDia",
       "togglePainel",
     ],
   );
@@ -561,6 +563,7 @@ const host = {
   canLeaveIsland: () => desktopSupported,
   flyOutOrHome: () => did.push("desktop"),
   viewCommand: (c) => did.push(`view:${c}`),
+  openPainelAt: (area) => did.push(`painel:${area}`),
 };
 let desktopSupported = true;
 const resume = () => did.push("resume");
@@ -968,4 +971,33 @@ test("island keys: the highlight walks the list on screen, Ctrl+O opens it, Ctrl
   did = [];
   runIslandKey(host, { kind: "diff" });
   assert.deepEqual(did, ["view:toggleDiff"]);
+});
+
+test("openMeuDia global shortcut (Ctrl+Alt+B) and Ctrl+D local shortcut open Meu Dia", () => {
+  const def = SHORTCUTS.find((d) => d.id === "openMeuDia");
+  assert.ok(def);
+  assert.equal(def.defaultKeys, "Ctrl+Alt+B");
+  assert.deepEqual(altGrClashes(def.defaultKeys), []);
+  assert.ok(ISLAND_SHORTCUTS.some((s) => s.keys === "Ctrl+D"));
+
+  runGlobalShortcut(host, "openMeuDia", resume);
+  assert.deepEqual(did, ["resume", "painel:dia", "keyboard"]);
+
+  did = [];
+  assert.deepEqual(
+    islandKeyAction(
+      {
+        key: "d",
+        code: "KeyD",
+        ctrlKey: true,
+        altKey: false,
+        shiftKey: false,
+        metaKey: false,
+      },
+      { view: "overview", inTextField: false },
+    ),
+    { kind: "meuDia" },
+  );
+  runIslandKey(host, { kind: "meuDia" });
+  assert.deepEqual(did, ["painel:dia"]);
 });

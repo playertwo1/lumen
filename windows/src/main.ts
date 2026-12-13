@@ -117,6 +117,11 @@ async function main() {
         setPaused(false);
         island.alert(State.defaultView());
         break;
+      case "meu-dia":
+        setPaused(false);
+        void island.openPainelAt("dia");
+        island.takeKeyboard();
+        break;
       case "recap":
         setPaused(false);
         void Recap.open(island);

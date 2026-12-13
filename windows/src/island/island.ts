@@ -12,6 +12,7 @@ import {
 } from "../core/bridge";
 import {
   compactCenter,
+  countOverdueTodos,
   effectiveMailUnread,
   type CompactCenterAction,
   type CompactCenterItem,
@@ -1225,7 +1226,11 @@ export class Island {
 
   setCompactTodos(items: TodoItem[]) {
     this.compactTodos = items;
+    const overdue = countOverdueTodos(items, new Date());
+    const changed = State.overdueTaskCount !== overdue;
+    State.overdueTaskCount = overdue;
     this.dirty = true;
+    if (changed) State.notify();
     this.ensureRunning();
   }
 
@@ -1284,8 +1289,11 @@ export class Island {
       // ("Nota salva") had replaced the quota alert that was showing.
       if (this.planAlertQueue.length > 0) {
         if (!State.paused) {
-          this.showPlanAlertNow(this.planAlertQueue.shift()!);
-          return;
+          const next = this.planAlertQueue.shift();
+          if (next) {
+            this.showPlanAlertNow(next);
+            return;
+          }
         }
         this.planAlertQueue.length = 0; // paused: island quota alerts are muted, as in pushPlanAlert
       }
@@ -1702,8 +1710,7 @@ export class Island {
         break;
       }
       case "task":
-        void TasksBridge.openPage(action.taskId);
-        this.collapse();
+        void this.openPainelAt("dia");
         break;
       case "view":
         this.fsm.forceHome();
@@ -1746,12 +1753,15 @@ export class Island {
    */
   async openPainel() {
     if (
-      State.mode !== "expanded" ||
-      State.view === "greeting" ||
-      State.view === "painel" ||
+      (State.mode === "expanded" &&
+        (State.view === "greeting" || State.view === "painel")) ||
       this.uploadActive
     )
       return;
+    if (State.mode !== "expanded") {
+      this.fsm.forceHome();
+      this.expand(State.defaultView());
+    }
     Sound.resume();
     // Reopening within PAINEL_SHRINK_MS of a close: the shrink timer must not fire while Rust grows the window.
     if (this.painelRestoreTimer != null) {
@@ -1759,7 +1769,7 @@ export class Island {
       this.painelRestoreTimer = null;
     }
     this.painelOpening = true;
-    let grown;
+    let grown: Awaited<ReturnType<typeof PainelBridge.expand>>;
     try {
       grown = await PainelBridge.expand();
     } finally {
@@ -2313,6 +2323,13 @@ export class Island {
     State.mouse = { x, y };
     const rect = this.islandRect();
     State.mouseInIsland = { x: x - rect.x, y: y - rect.y };
+    this.islandEl.classList.toggle(
+      "bot-hover",
+      State.mode === "expanded" &&
+        State.view !== "greeting" &&
+        !this.uploadActive &&
+        this.isBotHit(x, y),
+    );
 
     // Windows sends no cursor position with an OLE drag, so the drop sequence is
     // fed from the Win32 cursor poll instead — it runs throughout the drag.
