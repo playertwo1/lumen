@@ -37,6 +37,7 @@ import {
   button,
   contextualButton,
   contextualLabel,
+  createInlineConfirmScope,
   sectionHeading,
 } from "../ui";
 
@@ -58,6 +59,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   });
   const brain = h("div", { class: "hub-note" });
   const pausedBox = h("div", { class: "av-list" });
+  const ruleDeleteConfirm = createInlineConfirmScope();
   const noticesBox = h("div", { class: "av-list" });
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
@@ -418,6 +420,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawSettings(v: AvisosView) {
+    ruleDeleteConfirm.close(false);
     clear(settingsBox);
     const quiet = (id: "start" | "end") => {
       const select = h("select", {
@@ -528,18 +531,28 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       const rulesBox = h("div", { class: "av-rules" });
       for (const r of rules) {
         const sentence = ruleSentence(r);
+        const confirmSlot = h("div", { class: "hub-confirm-slot" });
+        const deleteBtn = contextualButton(
+          "Apagar",
+          sentence,
+          () => {
+            ruleDeleteConfirm.open({
+              message: t("Delete learned rule “{name}”?", { name: sentence }),
+              trigger: deleteBtn,
+              host: confirmSlot,
+              onConfirm: () => void AvisosBridge.deleteRule(r.id).then(show),
+            });
+          },
+          "",
+          true,
+        );
         rulesBox.append(
           h(
             "div",
             { class: "av-rule" },
             h("span", { class: "av-rule-text", text: sentence }),
-            contextualButton(
-              "Apagar",
-              sentence,
-              () => void AvisosBridge.deleteRule(r.id).then(show),
-              "",
-              true,
-            ),
+            deleteBtn,
+            confirmSlot,
           ),
         );
       }

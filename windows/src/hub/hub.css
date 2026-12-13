@@ -1353,6 +1353,30 @@ input.hub-input:disabled,
   font-size: 12.5px;
 }
 
+.hub-confirm-slot:empty {
+  display: none;
+}
+
+.hub-confirm-banner {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.hub-confirm-text {
+  flex: 1 1 180px;
+  color: var(--hub-text);
+  overflow-wrap: anywhere;
+}
+
+.hub-confirm-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .hub-status-ok {
   border-radius: 10px;
   padding: 9px 12px;
@@ -6972,8 +6996,9 @@ button.hub-icon.tasks-cal-close {
 .av-limit .hub-input { width: 84px; }
 .av-feedback:empty { display: none; }
 .av-rules { display: flex; flex-direction: column; gap: 6px; }
-.av-rule { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-surface); }
-.av-rule-text { flex: 1 1 auto; overflow-wrap: anywhere; }
+.av-rule { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-surface); }
+.av-rule-text { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.av-rule > .hub-confirm-slot { flex: 1 0 100%; }
 
 /* Resumo e vigias (J9): layout Master-Detail de duas colunas com feed de briefs em memória. */
 .vg-layout {
