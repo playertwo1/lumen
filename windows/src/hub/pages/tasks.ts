@@ -4,6 +4,12 @@
 // edição completa de tarefas sem vazar controles comprimidos da Ilha.
 
 import { clear, h, scrollableRegion } from "../../views/dom";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
 import { trapFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import {
@@ -687,23 +693,19 @@ export async function tasksPage(
     () => void handleToggleVoice(),
   );
 
-  const syncBar = h("div", {
+  const syncBar = statusBanner({
     class: "tasks-sync-bar",
-    role: "status",
-    "aria-live": "polite",
   });
-  const errorBanner = h("div", {
+  const errorBanner = liveBannerSlot({
     class: "tasks-banner warn",
-    role: "alert",
-    hidden: true,
+    politeness: "assertive",
+    hideWhenEmpty: true,
   });
-  const statusBanner = h("div", {
+  const pageStatusBanner = liveBannerSlot({
     class: "tasks-banner info",
-    role: "status",
-    "aria-live": "polite",
-    hidden: true,
+    hideWhenEmpty: true,
   });
-  const undoSlot = h("div", { role: "status", "aria-live": "polite" });
+  const undoSlot = h("div");
   const filterSlot = h("div");
   const listSlot = h("div", { class: "tasks-sections" });
   const inspectorSlot = h("aside", {
@@ -923,11 +925,21 @@ export async function tasksPage(
     }
 
     const noticeEl = googleNotice
-      ? h("div", { class: "tasks-banner info", text: googleNotice })
+      ? statusBanner({
+          class: "tasks-banner info",
+          text: googleNotice,
+          dedupeKey: "tasks-google-notice",
+        })
       : null;
+    if (!googleNotice) resetBannerDedupe("tasks-google-notice", "polite");
     const errEl = googleErr
-      ? h("div", { class: "tasks-banner warn", text: googleErr })
+      ? alertBanner({
+          class: "tasks-banner warn",
+          text: googleErr,
+          dedupeKey: "tasks-google-err",
+        })
       : null;
+    if (!googleErr) resetBannerDedupe("tasks-google-err", "assertive");
     googleSlot.append(head, metaRow, eventsWrap);
     if (confirmRestoreBox) googleSlot.append(confirmRestoreBox);
     if (noticeEl) googleSlot.append(noticeEl);
@@ -977,8 +989,8 @@ export async function tasksPage(
     micBtn.disabled = busy;
     captureInput.disabled = busy || recording;
     if (syncNowBtn) syncNowBtn.disabled = syncing || busy;
-    errorBanner.textContent = statusError;
-    setElementHidden(errorBanner, !statusError);
+    if (statusError) errorBanner.show(statusError);
+    else errorBanner.clear();
   }
 
   function renderSyncBar() {
@@ -1062,7 +1074,11 @@ export async function tasksPage(
     }
     if (notices.length > 0) {
       syncBar.append(
-        h("div", { class: "tasks-sync-notice", text: notices.join(" · ") }),
+        statusBanner({
+          class: "tasks-sync-notice",
+          text: notices.join(" · "),
+          dedupeKey: "tasks:sync-notice",
+        }),
       );
     }
   }
@@ -1080,18 +1096,20 @@ export async function tasksPage(
         "Notificações nativas do Windows indisponíveis nesta sessão — avisos abrem direto na Ilha.",
       );
     }
-    statusBanner.textContent = notes.join(" ");
-    setElementHidden(statusBanner, notes.length === 0);
+    if (notes.length > 0) pageStatusBanner.show(notes.join(" "));
+    else pageStatusBanner.clear();
   }
 
   function renderUndo() {
     clear(undoSlot);
-    if (!undoAction) return;
+    if (!undoAction) {
+      resetBannerDedupe("tasks-undo", "polite");
+      return;
+    }
     const current = undoAction;
     undoSlot.append(
-      h(
-        "div",
-        { class: "tasks-undo-bar" },
+      statusBanner(
+        { class: "tasks-undo-bar", dedupeKey: "tasks-undo" },
         h(
           "div",
           { class: "tasks-undo-copy" },
@@ -1195,12 +1213,11 @@ export async function tasksPage(
       );
     }
 
-    const errBox = h("div", {
+    const errBox = liveBannerSlot({
       class: "tasks-banner warn",
-      role: "alert",
-      hidden: true,
+      politeness: "assertive",
+      hideWhenEmpty: true,
     });
-    setElementHidden(errBox, true);
 
     const confirmBtn = button(
       "Confirmar tarefa",
@@ -1248,7 +1265,7 @@ export async function tasksPage(
       const vals = fields.getValues();
       if (!vals.title || saving) return;
       saving = true;
-      setElementHidden(errBox, true);
+      errBox.clear();
       syncSubmitState(vals.title);
       try {
         const item = await TasksBridge.confirmProposal({
@@ -1269,8 +1286,7 @@ export async function tasksPage(
         focusTaskId = item.id;
         await reload();
       } catch (err) {
-        errBox.textContent = String(err).replace(/^Error:\s*/, "");
-        setElementHidden(errBox, false);
+        errBox.show(String(err).replace(/^Error:\s*/, ""), { force: true });
         Sound.play("error");
       } finally {
         saving = false;
@@ -1306,7 +1322,7 @@ export async function tasksPage(
               text: "Revise dia, horário e prioridade antes de gravar.",
             }),
         fields.el,
-        errBox,
+        errBox.el,
       ),
       "Detalhes da proposta",
     );
@@ -1325,12 +1341,11 @@ export async function tasksPage(
 
   function buildEditInspector(item: TodoItem, key: string): HTMLElement[] {
     let saving = false;
-    const errBox = h("div", {
+    const errBox = liveBannerSlot({
       class: "tasks-banner warn",
-      role: "alert",
-      hidden: true,
+      politeness: "assertive",
+      hideWhenEmpty: true,
     });
-    setElementHidden(errBox, true);
 
     const saveBtn = button(
       "Salvar alterações",
@@ -1390,7 +1405,7 @@ export async function tasksPage(
       const vals = fields.getValues();
       if (!vals.title || saving) return;
       saving = true;
-      setElementHidden(errBox, true);
+      errBox.clear();
       syncSaveState(vals.title);
       try {
         await TasksBridge.update({
@@ -1412,8 +1427,7 @@ export async function tasksPage(
         focusTaskId = item.id;
         await reload();
       } catch (err) {
-        errBox.textContent = String(err).replace(/^Error:\s*/, "");
-        setElementHidden(errBox, false);
+        errBox.show(String(err).replace(/^Error:\s*/, ""), { force: true });
       } finally {
         saving = false;
         syncSaveState(fields.titleInput.value);
@@ -1503,11 +1517,11 @@ export async function tasksPage(
       icon("x"),
     );
 
-    const calStatusMsg = h("div", {
+    const calStatusMsg = liveBannerSlot({
       class: "tasks-privacy-caption",
-      hidden: true,
+      politeness: "polite",
+      hideWhenEmpty: true,
     });
-    setElementHidden(calStatusMsg, true);
     const calConfirmHost = h("div", {
       class: "tasks-calendar-confirm-host",
       hidden: true,
@@ -1517,12 +1531,13 @@ export async function tasksPage(
     const openCalPreviewBtn = googleStatus?.connected
       ? button("Agendar no Google Calendar", () => {
           clear(calConfirmHost);
-          setElementHidden(errBox, true);
+          errBox.clear();
           const live = fields.getValues();
           if (!live.dueDate) {
-            errBox.textContent =
-              "Defina uma data acima antes de enviar ao Google Calendar.";
-            setElementHidden(errBox, false);
+            errBox.show(
+              "Defina uma data acima antes de enviar ao Google Calendar.",
+              { force: true },
+            );
             return;
           }
           const durationSelect = select(
@@ -1544,7 +1559,7 @@ export async function tasksPage(
               void (async () => {
                 confirmBtn.disabled = true;
                 cancelBtn.disabled = true;
-                setElementHidden(errBox, true);
+                errBox.clear();
                 try {
                   const ev = await GoogleBridge.createEventFromTask({
                     taskId: item.id,
@@ -1555,12 +1570,15 @@ export async function tasksPage(
                   });
                   calConfirmHost.hidden = true;
                   clear(calConfirmHost);
-                  calStatusMsg.textContent = `Evento criado no Calendar: ${ev.summary}.`;
-                  setElementHidden(calStatusMsg, false);
+                  calStatusMsg.show(
+                    `Evento criado no Calendar: ${ev.summary}.`,
+                    { force: true },
+                  );
                   void refreshGoogleState();
                 } catch (err) {
-                  errBox.textContent = String(err).replace(/^Error:\s*/, "");
-                  setElementHidden(errBox, false);
+                  errBox.show(String(err).replace(/^Error:\s*/, ""), {
+                    force: true,
+                  });
                   confirmBtn.disabled = false;
                   cancelBtn.disabled = false;
                 }
@@ -1610,7 +1628,7 @@ export async function tasksPage(
                 text: "Conecte sua conta Google em Ajustes → Integrações para enviar tarefas ao Calendar.",
               }),
           calConfirmHost,
-          calStatusMsg,
+          calStatusMsg.el,
         )
       : null;
 
@@ -1638,7 +1656,7 @@ export async function tasksPage(
           h("div", { class: "tasks-subtask-add" }, subInput, addSubBtn),
         ),
         calendarSection,
-        errBox,
+        errBox.el,
       ),
       "Detalhes da tarefa",
     );
@@ -2432,8 +2450,8 @@ export async function tasksPage(
           }),
           syncBar,
         ),
-        errorBanner,
-        statusBanner,
+        errorBanner.el,
+        pageStatusBanner.el,
       ),
       workspaceEl,
     ),

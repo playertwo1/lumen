@@ -1,4 +1,5 @@
 import { Bridge, type ModelInfo } from "../core/bridge";
+import { liveBannerSlot } from "../core/live-region";
 import { h, clear } from "../views/dom";
 import { t } from "../i18n/i18n";
 
@@ -17,7 +18,7 @@ export function claudeModelControl(
 ) {
   const select = h("select", { "aria-label": t("Model") }) as HTMLSelectElement;
   const refresh = h("button", { text: t("Refresh") }) as HTMLButtonElement;
-  const feedback = h("div", { class: "hint", role: "status" });
+  const feedback = liveBannerSlot({ class: "hint" });
   const element = h(
     "div",
     {},
@@ -28,7 +29,7 @@ export function claudeModelControl(
       select,
       refresh,
     ),
-    feedback,
+    feedback.el,
   );
   let models = CLAUDE_MODELS;
   let hasKey = false,
@@ -41,8 +42,14 @@ export function claudeModelControl(
   function controls() {
     select.disabled = saving;
     refresh.disabled = !hasKey || loading || saving;
-    feedback.textContent =
-      saveError || loadError || (loading ? t("Loading models…") : "");
+    const err = saveError || loadError;
+    if (err) {
+      feedback.show(err, { politeness: "assertive" });
+    } else if (loading) {
+      feedback.show(t("Loading models…"), { politeness: "polite" });
+    } else {
+      feedback.clear();
+    }
   }
   function render() {
     clear(select);
