@@ -123,4 +123,19 @@ export const ICONS = {
     "M3 6.6a2 2 0 0 1 2-2h4.3l2 2.2H19a2 2 0 0 1 2 2v8.6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6.6z",
   // chevron.down (stroked)
   chevronDown: "M5.5 9 12 15.5 18.5 9",
+  // sun.max (stroked): botão Meu Dia no cabeçalho
+  sun: "M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM12 2.5v2M12 19.5v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2.5 12h2M19.5 12h2M4.93 19.07l1.41-1.41M17.66 6.34l1.41-1.41",
+  // open_in_full (stroked): expandir para o Painel grande
+  expand:
+    "M14.5 4.5H19.5V9.5M19.5 4.5L13.5 10.5M9.5 19.5H4.5V14.5M4.5 19.5L10.5 13.5",
+  // checkroom / hanger (stroked): Guarda-roupa
+  wardrobe:
+    "M12 6a2 2 0 1 1 2 2c0 1-2 1.2-2 2.5v.5l7.5 4.8a1.2 1.2 0 0 1-.65 2.2H5.15a1.2 1.2 0 0 1-.65-2.2L12 11",
+  // desktop_windows (stroked): Enviar para área de trabalho
+  desktop:
+    "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v9a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 16V7A1.5 1.5 0 0 1 4 5.5zM8.5 20.5h7M12 17.5v3",
+  // touch_app / poke (stroked): Cutucar
+  poke: "M12 11V5.5a1.5 1.5 0 0 1 3 0V11m0-1.5a1.5 1.5 0 0 1 3 0V14a5.5 5.5 0 0 1-5.5 5.5h-1.2A5.3 5.3 0 0 1 6.5 16l-1.4-2.6a1.3 1.3 0 0 1 2-1.6L9 13.2V8.5a1.5 1.5 0 0 1 3 0",
+  // keyboard_return (stroked): Voltar para a Ilha
+  returnHome: "M19 7v5a2 2 0 0 1-2 2H6m0 0 4-4m-4 4 4 4",
 } as const;

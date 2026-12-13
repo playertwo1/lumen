@@ -749,7 +749,9 @@ export class Greeting {
   }
 
   private cancelTimers() {
-    this.timers.forEach((id) => window.clearTimeout(id));
+    this.timers.forEach((id) => {
+      window.clearTimeout(id);
+    });
     this.timers = [];
   }
 

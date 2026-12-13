@@ -7,6 +7,7 @@ name: Windows CI
 on:
   pull_request:
     paths:
+      - 'biome.json'
       - 'windows/**'
       - '.githooks/**'
       - 'scripts/install-hooks.py'
@@ -16,10 +17,12 @@ on:
   push:
     branches: [main]
     paths:
+      - 'biome.json'
       - 'windows/**'
       - '.githooks/**'
       - 'scripts/install-hooks.py'
       - 'scripts/pre-commit-check.py'
+      - 'scripts/test-whats-new.py'
       - '.github/workflows/windows-ci.yml'
 
 permissions:
@@ -37,30 +40,29 @@ jobs:
         working-directory: windows
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Rust formatting
         run: cargo fmt --all -- --check
 
+      - name: Synthetic host Rust formatting
+        run: cargo fmt --manifest-path synthetic/host/Cargo.toml -- --check
+
       # The tests run the TypeScript sources directly, which needs Node 22.18
       # or newer; 24 is the version they are run with locally.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: windows/package-lock.json
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            windows/target
-          key: windows-ci-cargo-${{ hashFiles('windows/Cargo.lock') }}
-          restore-keys: windows-ci-cargo-
+          workspaces: windows
+          shared-key: windows-ci
 
       - name: Install dependencies
         run: npm ci
@@ -72,7 +74,7 @@ jobs:
         run: npm run format:check
 
       - name: Pre-commit validation checks
-        run: python ../scripts/pre-commit-check.py --all-files
+        run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Type check
         run: npx tsc --noEmit
@@ -105,5 +107,11 @@ jobs:
       - name: Rust lint (clippy)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Synthetic host Rust lint (clippy)
+        run: cargo clippy --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --all-targets --locked -- -D warnings
+
       - name: Rust tests
         run: cargo test --workspace --locked
+
+      - name: Synthetic host Rust tests
+        run: cargo test --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --locked

@@ -26,9 +26,6 @@ use crate::whatsapp::resposta::{
     Brain, Engine, EngineState, Engines, NoBrain, SystemBrain, LOW_QUOTA_PCT,
 };
 
-/// Quantas instruções o dono pode guardar.
-#[allow(dead_code)]
-pub const MAX_INSTRUCOES: usize = 5;
 /// O tamanho de uma instrução.
 pub const MAX_TEXTO: usize = 300;
 /// Chamadas ao modelo por dia, somando todas as instruções.
@@ -306,16 +303,21 @@ impl Drop for Vez {
     }
 }
 
-/// A ordem em que a checagem para antes de qualquer chamada ao modelo: o Lumen pausado, a instrução
-/// desligada (ou sem texto) e o teto do dia. `None` segue para a cota e para o modelo.
+/// A ordem em que a checagem para antes de qualquer chamada ao modelo: o Lumen pausado, o silêncio
+/// configurado pelo dono, a instrução desligada (ou sem texto) e o teto do dia. `None` segue para a
+/// cota e para o modelo.
 pub fn parar_antes_da_cota(
     pausado: bool,
+    silencio: bool,
     instrucao_ligada: bool,
     uso: &Uso,
     dia: &str,
 ) -> Option<&'static str> {
     if pausado {
         return Some("pausada");
+    }
+    if silencio {
+        return Some("silencio");
     }
     if !instrucao_ligada {
         return Some("desligada");
@@ -387,7 +389,8 @@ pub async fn falas_instrucao_rodar(
         },
     };
     let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
-    if let Some(fim) = parar_antes_da_cota(pausado, ligada, &uso, &dia) {
+    let silencio = crate::proativo::is_quiet_now();
+    if let Some(fim) = parar_antes_da_cota(pausado, silencio, ligada, &uso, &dia) {
         return Resultado::fim(fim);
     }
     let Some(instrucao) = instrucao else {
@@ -435,6 +438,18 @@ pub async fn falas_instrucao_rodar(
             .map(|i| i.id.as_str())
             .collect();
         gravar_uso(&path, &contado.lembrar(&instrucao.id, &r, &ids));
+    }
+    let outcome = match fim.fim {
+        "avisou" => Some(crate::proativo::politica::Outcome::Mostrou),
+        "pulou" => Some(crate::proativo::politica::Outcome::Pulou),
+        _ => None,
+    };
+    if let Some(outcome) = outcome {
+        crate::proativo::politica::record_now(
+            crate::proativo::politica::AlertType::Instrucao,
+            Some(&instrucao.id),
+            outcome,
+        );
     }
     crate::log::line(format!("falas: instrucao fim={}", fim.fim));
     fim
@@ -598,26 +613,44 @@ mod tests {
             ..Uso::default()
         };
         assert_eq!(
-            parar_antes_da_cota(true, true, &Uso::default(), hoje),
+            parar_antes_da_cota(true, false, true, &Uso::default(), hoje),
             Some("pausada"),
             "pausado sempre vence"
         );
         assert_eq!(
-            parar_antes_da_cota(true, false, &Uso::default(), hoje),
+            parar_antes_da_cota(true, true, true, &Uso::default(), hoje),
+            Some("pausada"),
+            "pausado vence até o silêncio"
+        );
+        assert_eq!(
+            parar_antes_da_cota(true, false, false, &Uso::default(), hoje),
             Some("pausada")
         );
         assert_eq!(
-            parar_antes_da_cota(false, false, &Uso::default(), hoje),
+            parar_antes_da_cota(false, true, true, &Uso::default(), hoje),
+            Some("silencio"),
+            "no silêncio configurado não chama o modelo"
+        );
+        assert_eq!(
+            parar_antes_da_cota(false, true, false, &cheio, hoje),
+            Some("silencio"),
+            "o silêncio para antes da instrução desligada e do teto"
+        );
+        assert_eq!(
+            parar_antes_da_cota(false, false, false, &Uso::default(), hoje),
             Some("desligada")
         );
-        assert_eq!(parar_antes_da_cota(false, true, &cheio, hoje), Some("teto"));
         assert_eq!(
-            parar_antes_da_cota(false, true, &Uso::default(), hoje),
+            parar_antes_da_cota(false, false, true, &cheio, hoje),
+            Some("teto")
+        );
+        assert_eq!(
+            parar_antes_da_cota(false, false, true, &Uso::default(), hoje),
             None,
             "só então vai para a cota e o modelo"
         );
         assert_eq!(
-            parar_antes_da_cota(false, true, &cheio, "2026-12-11"),
+            parar_antes_da_cota(false, false, true, &cheio, "2026-12-11"),
             None,
             "o teto recomeça no dia seguinte"
         );
@@ -642,12 +675,12 @@ mod tests {
             })
         );
         assert_eq!(
-            parar_antes_da_cota(false, true, &cheio, hoje),
+            parar_antes_da_cota(false, false, true, &cheio, hoje),
             Some("teto"),
             "hoje não chama o modelo"
         );
         assert_eq!(
-            parar_antes_da_cota(false, true, &cheio, "2026-12-11"),
+            parar_antes_da_cota(false, false, true, &cheio, "2026-12-11"),
             None,
             "amanhã o mesmo registro libera a chamada"
         );
@@ -666,15 +699,18 @@ mod tests {
         let hoje = "2026-12-10";
         let cheio =
             teto_do_corrompido(hoje, |u| gravar_uso(&path, u)).expect("gravou o teto cheio");
-        assert_eq!(parar_antes_da_cota(false, true, &cheio, hoje), Some("teto"));
+        assert_eq!(
+            parar_antes_da_cota(false, false, true, &cheio, hoje),
+            Some("teto")
+        );
         let lido = ler_uso(&path).expect("o arquivo voltou a ser legível");
         assert_eq!(
-            parar_antes_da_cota(false, true, &lido, hoje),
+            parar_antes_da_cota(false, false, true, &lido, hoje),
             Some("teto"),
             "o mesmo registro hoje segue cheio"
         );
         assert_eq!(
-            parar_antes_da_cota(false, true, &lido, "2026-12-11"),
+            parar_antes_da_cota(false, false, true, &lido, "2026-12-11"),
             None,
             "o mesmo registro amanhã libera"
         );

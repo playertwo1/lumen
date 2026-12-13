@@ -1,10 +1,11 @@
 // Windows: Win32 for the island window and the cursor, %APPDATA% for files.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::os::windows::io::RawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
 
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -546,29 +547,63 @@ unsafe extern "system" fn revoke_render_widget(hwnd: HWND, _: LPARAM) -> BOOL {
     true.into()
 }
 
+/// Window labels that are currently allowed to activate (e.g. when typing in
+/// an island text input via `focus_window(true)`).
+static ACTIVATING_WINDOWS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+
+fn activating_windows() -> &'static Mutex<HashSet<String>> {
+    ACTIVATING_WINDOWS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+fn set_window_activating_state(label: &str, activating: bool) {
+    let mut set = activating_windows()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if activating {
+        set.insert(label.to_string());
+    } else {
+        set.remove(label);
+    }
+}
+
+fn is_window_activating(label: &str) -> bool {
+    activating_windows()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(label)
+}
+
 /// WS_EX_NOACTIVATE keeps clicks from stealing focus; WS_EX_TOOLWINDOW keeps the
 /// island out of Alt-Tab.
 pub fn make_non_activating(win: &WebviewWindow) {
+    set_window_activating_state(win.label(), false);
     let Some(hwnd) = hwnd_of(win) else { return };
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let want = overlay_bits(ex | WS_EX_NOACTIVATE.0 as isize);
+        let want = overlay_ex_style(ex, false);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
     }
 }
 
 /// Temporarily allow activation so a text field inside the island can be typed in.
 pub fn set_activating(win: &WebviewWindow, activating: bool) {
+    set_window_activating_state(win.label(), activating);
     let Some(hwnd) = hwnd_of(win) else { return };
     unsafe {
         let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-        let want = overlay_bits(if activating {
-            ex & !(WS_EX_NOACTIVATE.0 as isize)
-        } else {
-            ex | WS_EX_NOACTIVATE.0 as isize
-        });
+        let want = overlay_ex_style(ex, activating);
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
     }
+}
+
+/// The native HWND of a Tauri window, as an opaque u64 matching `flow::os::foreground_window`.
+pub fn window_hwnd(win: &WebviewWindow) -> Option<u64> {
+    hwnd_of(win).map(|h| h.0 as usize as u64)
+}
+
+/// Restores foreground focus to a previously captured HWND.
+pub fn focus_hwnd(raw: u64) -> bool {
+    bring_forward(raw as isize)
 }
 
 /// An overlay, not an app: a tool window without WS_EX_APPWINDOW, so no taskbar
@@ -577,18 +612,30 @@ fn overlay_bits(ex: isize) -> isize {
     (ex | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize)
 }
 
+/// Overlay extended style: always keeps `WS_EX_TOOLWINDOW` (without `WS_EX_APPWINDOW`),
+/// and preserves `WS_EX_NOACTIVATE` unless the window was explicitly marked activating.
+fn overlay_ex_style(ex: isize, activating: bool) -> isize {
+    let styled = if activating {
+        ex & !(WS_EX_NOACTIVATE.0 as isize)
+    } else {
+        ex | WS_EX_NOACTIVATE.0 as isize
+    };
+    overlay_bits(styled)
+}
+
 /// Click-through on or off. The windowing layer rebuilds the extended style
-/// from its own flags when it does this, dropping the overlay bits, so they are
-/// put back right after, queued on the UI thread behind that change (the cursor
-/// polls call this from their own threads).
+/// from its own flags when it does this, dropping `WS_EX_TOOLWINDOW` and
+/// `WS_EX_NOACTIVATE`, so both the toggle and the style restore run together on
+/// the UI thread in one closure.
 pub fn set_click_through(win: &WebviewWindow, ignore: bool) {
-    let _ = win.set_ignore_cursor_events(ignore);
     let w = win.clone();
     let _ = win.run_on_main_thread(move || {
+        let _ = w.set_ignore_cursor_events(ignore);
         let Some(hwnd) = hwnd_of(&w) else { return };
+        let activating = is_window_activating(w.label());
         unsafe {
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            let want = overlay_bits(ex);
+            let want = overlay_ex_style(ex, activating);
             if want != ex {
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, want);
             }
@@ -1521,7 +1568,7 @@ pub fn layer_display(_island: &WebviewWindow, _mochi: &WebviewWindow) -> Option<
 
 pub fn prepare_pill_window(win: &WebviewWindow, _mode: super::DesktopMode) -> bool {
     make_non_activating(win);
-    let _ = win.set_ignore_cursor_events(true);
+    set_click_through(win, true);
     true
 }
 
@@ -1585,5 +1632,32 @@ mod tests {
         assert!(pipe_client_is_same_user(server.as_raw_handle()));
         drop(client);
         drop(server);
+    }
+
+    #[test]
+    fn overlay_ex_style_preserves_noactivate_unless_activating() {
+        let base = WS_EX_APPWINDOW.0 as isize;
+
+        let non_activating = overlay_ex_style(base, false);
+        assert_ne!(non_activating & WS_EX_TOOLWINDOW.0 as isize, 0);
+        assert_ne!(non_activating & WS_EX_NOACTIVATE.0 as isize, 0);
+        assert_eq!(non_activating & WS_EX_APPWINDOW.0 as isize, 0);
+
+        let activating = overlay_ex_style(non_activating, true);
+        assert_ne!(activating & WS_EX_TOOLWINDOW.0 as isize, 0);
+        assert_eq!(activating & WS_EX_NOACTIVATE.0 as isize, 0);
+        assert_eq!(activating & WS_EX_APPWINDOW.0 as isize, 0);
+    }
+
+    #[test]
+    fn activation_state_is_tracked_per_window_label() {
+        let label = format!("test-overlay-{}", std::process::id());
+        assert!(!is_window_activating(&label));
+
+        set_window_activating_state(&label, true);
+        assert!(is_window_activating(&label));
+
+        set_window_activating_state(&label, false);
+        assert!(!is_window_activating(&label));
     }
 }
