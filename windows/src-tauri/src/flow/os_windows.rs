@@ -4,15 +4,21 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::mpsc::Sender;
-use std::sync::Mutex;
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use windows::core::PWSTR;
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
+use windows::Win32::Foundation::{
+    CloseHandle, ERROR_ACCESS_DENIED, HANDLE, HWND, LPARAM, LRESULT, WPARAM,
+};
+use windows::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenElevation,
+    TokenIntegrityLevel, TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
-    GetCurrentThreadId, OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
-    PROCESS_QUERY_LIMITED_INFORMATION,
+    GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
+    QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
@@ -553,6 +559,150 @@ pub fn foreground_window() -> Option<u64> {
     (!hwnd.0.is_null()).then_some(hwnd.0 as usize as u64)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct TokenPrivilege {
+    integrity_rid: Option<u32>,
+    elevated: Option<bool>,
+}
+
+struct OwnedHandle(HANDLE);
+
+impl Drop for OwnedHandle {
+    fn drop(&mut self) {
+        if !self.0.is_invalid() {
+            unsafe {
+                let _ = CloseHandle(self.0);
+            }
+        }
+    }
+}
+
+fn is_access_denied(err: &windows::core::Error) -> bool {
+    err.code() == ERROR_ACCESS_DENIED.to_hresult()
+}
+
+fn is_target_higher_privilege(self_priv: TokenPrivilege, target_priv: TokenPrivilege) -> bool {
+    if let (Some(self_rid), Some(target_rid)) = (self_priv.integrity_rid, target_priv.integrity_rid)
+    {
+        if target_rid > self_rid {
+            return true;
+        }
+    }
+    matches!(
+        (self_priv.elevated, target_priv.elevated),
+        (Some(false), Some(true))
+    )
+}
+
+unsafe fn query_token_integrity_rid(token: HANDLE) -> Result<Option<u32>, windows::core::Error> {
+    let mut needed = 0u32;
+    if let Err(err) = GetTokenInformation(token, TokenIntegrityLevel, None, 0, &mut needed) {
+        if is_access_denied(&err) {
+            return Err(err);
+        }
+    }
+    if needed == 0 {
+        return Ok(None);
+    }
+    let mut buf = vec![0u8; needed as usize];
+    if let Err(err) = GetTokenInformation(
+        token,
+        TokenIntegrityLevel,
+        Some(buf.as_mut_ptr().cast()),
+        needed,
+        &mut needed,
+    ) {
+        return if is_access_denied(&err) {
+            Err(err)
+        } else {
+            Ok(None)
+        };
+    }
+    if (needed as usize) < std::mem::size_of::<TOKEN_MANDATORY_LABEL>() {
+        return Ok(None);
+    }
+    let label = &*(buf.as_ptr() as *const TOKEN_MANDATORY_LABEL);
+    let sid = label.Label.Sid;
+    if sid.is_invalid() {
+        return Ok(None);
+    }
+    let count_ptr = GetSidSubAuthorityCount(sid);
+    if count_ptr.is_null() || *count_ptr == 0 {
+        return Ok(None);
+    }
+    let rid_ptr = GetSidSubAuthority(sid, (*count_ptr - 1) as u32);
+    if rid_ptr.is_null() {
+        return Ok(None);
+    }
+    Ok(Some(*rid_ptr))
+}
+
+unsafe fn query_token_elevated(token: HANDLE) -> Result<Option<bool>, windows::core::Error> {
+    let mut elevation = TOKEN_ELEVATION::default();
+    let mut returned = 0u32;
+    if let Err(err) = GetTokenInformation(
+        token,
+        TokenElevation,
+        Some((&mut elevation as *mut TOKEN_ELEVATION).cast()),
+        std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+        &mut returned,
+    ) {
+        return if is_access_denied(&err) {
+            Err(err)
+        } else {
+            Ok(None)
+        };
+    }
+    Ok(Some(elevation.TokenIsElevated != 0))
+}
+
+unsafe fn process_token_privilege(process: HANDLE) -> Result<TokenPrivilege, windows::core::Error> {
+    let mut raw_token = HANDLE::default();
+    OpenProcessToken(process, TOKEN_QUERY, &mut raw_token)?;
+    let token = OwnedHandle(raw_token);
+    let integrity_rid = query_token_integrity_rid(token.0)?;
+    let elevated = query_token_elevated(token.0)?;
+    Ok(TokenPrivilege {
+        integrity_rid,
+        elevated,
+    })
+}
+
+fn current_process_privilege() -> TokenPrivilege {
+    static SELF_PRIV: OnceLock<TokenPrivilege> = OnceLock::new();
+    *SELF_PRIV.get_or_init(|| {
+        unsafe { process_token_privilege(GetCurrentProcess()) }.unwrap_or(TokenPrivilege {
+            integrity_rid: None,
+            elevated: None,
+        })
+    })
+}
+
+/// Whether the foreground window runs at a higher integrity level or elevated
+/// relative to Lumen, where Windows UIPI silently drops `SendInput`.
+pub fn foreground_is_elevated() -> bool {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return false;
+        }
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
+        if pid == 0 || pid == std::process::id() {
+            return false;
+        }
+        let process = match OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            Ok(handle) => OwnedHandle(handle),
+            Err(err) => return is_access_denied(&err),
+        };
+        let target_priv = match process_token_privilege(process.0) {
+            Ok(privs) => privs,
+            Err(err) => return is_access_denied(&err),
+        };
+        is_target_higher_privilege(current_process_privilege(), target_priv)
+    }
+}
+
 /// The app and window in front, captured atomically from a single `GetForegroundWindow` call.
 /// Returns `(None, None)` when the foreground HWND is null or belongs to Coucou's own PID.
 /// Returns `(program_of(hwnd), Some(hwnd))` for all other windows so UWP and elevated windows
@@ -619,4 +769,40 @@ pub fn running_apps() -> Vec<(String, String)> {
 /// Whether the platform can listen for the key at all.
 pub fn keys_supported() -> Result<(), &'static str> {
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn target_higher_privilege_detects_higher_integrity_or_elevation() {
+        let medium = TokenPrivilege {
+            integrity_rid: Some(0x2000),
+            elevated: Some(false),
+        };
+        let high = TokenPrivilege {
+            integrity_rid: Some(0x3000),
+            elevated: Some(true),
+        };
+        let low = TokenPrivilege {
+            integrity_rid: Some(0x1000),
+            elevated: Some(false),
+        };
+        let system = TokenPrivilege {
+            integrity_rid: Some(0x4000),
+            elevated: Some(true),
+        };
+        let elevated_medium = TokenPrivilege {
+            integrity_rid: Some(0x2000),
+            elevated: Some(true),
+        };
+
+        assert!(is_target_higher_privilege(medium, high));
+        assert!(is_target_higher_privilege(medium, elevated_medium));
+        assert!(!is_target_higher_privilege(medium, medium));
+        assert!(!is_target_higher_privilege(medium, low));
+        assert!(!is_target_higher_privilege(high, high));
+        assert!(is_target_higher_privilege(high, system));
+    }
 }

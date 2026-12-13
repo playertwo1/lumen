@@ -1072,6 +1072,7 @@ mod tests {
             "Full board",
             "Task",
             "Promise",
+            "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.",
             "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
             "Follow up",
             "Create routine",
@@ -1082,6 +1083,11 @@ mod tests {
             "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.",
             "1 day",
             "{count} days",
+            "My Day",
+            "Open My Day",
+            "Open My Day · Ctrl+Alt+B",
+            "Open My Day — 1 overdue task",
+            "Open My Day — {count} overdue tasks",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
