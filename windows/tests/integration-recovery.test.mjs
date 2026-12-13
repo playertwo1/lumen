@@ -33,7 +33,6 @@ document.addEventListener = () => {};
 window.addEventListener = () => {};
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
-const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { claudeSection, secretFieldRow } = await import(
   "../src/settings/main.ts"
 );
@@ -42,7 +41,6 @@ const originalInvoke = internals.invoke;
 beforeEach(() => {
   resetCalls();
   internals.invoke = originalInvoke;
-  setLanguage("pt-BR");
 });
 
 test("secretFieldRow: mantém valor digitado, exibe alertBanner e recupera ao clicar em Tentar de novo", async () => {
@@ -87,7 +85,10 @@ test("secretFieldRow: mantém valor digitado, exibe alertBanner e recupera ao cl
   const banner = row.find(".notice")[0];
   assert.ok(banner, "alertBanner exibido na falha");
   assert.equal(banner.getAttribute("role"), "alert");
-  assert.match(banner.textContent, /Não foi possível salvar/);
+  assert.match(
+    banner.textContent,
+    /Não foi possível salvar no cofre do sistema/,
+  );
   assert.match(banner.textContent, /acesso negado/);
 
   const retryBtn = banner
@@ -104,8 +105,15 @@ test("secretFieldRow: mantém valor digitado, exibe alertBanner e recupera ao cl
   });
   assert.equal(present["orbit-ponte-orbit-key"], true);
   assert.equal(input.value, "", "campo é limpo após salvar com sucesso");
-  assert.equal(row.find(".err").length, 0, "banner de erro é limpo");
-  assert.equal(row.find(".ok").length, 1, "confirma o salvamento");
+  assert.equal(
+    row.querySelectorAll('[role="alert"]').length,
+    0,
+    "banner de erro é limpo",
+  );
+  assert.ok(
+    row.querySelector('[role="status"]')?.classList.contains("ok"),
+    "confirmação de salvamento é exibida",
+  );
 });
 
 test("secretFieldRow: salvar vazio remove segredo e limpa erro anterior", async () => {
@@ -149,8 +157,8 @@ test("secretFieldRow: salvar vazio remove segredo e limpa erro anterior", async 
   await flush();
   assert.deepEqual(calls.at(-1), { key: "github-token", value: "" });
   assert.equal(present["github-token"], false);
-  assert.equal(row.find(".err").length, 0);
-  assert.equal(row.find(".ok").length, 1);
+  assert.equal(row.querySelectorAll('[role="alert"]').length, 0);
+  assert.ok(row.querySelector('[role="status"]')?.classList.contains("ok"));
 });
 
 test("claudeSection: sem texto Coucou ou cargo build e oferece Verificar novamente", async () => {

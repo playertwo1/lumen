@@ -2181,14 +2181,14 @@ export function secretFieldRow(
   }) as HTMLInputElement;
   const saveBtn = h("button", { text: saveLabel });
   const dotEl = statusDot(present[field.key] ?? false);
-  const feedback = h("div", { style: "display:flex;flex-direction:column" });
+  const errorSlot = h("div", { style: "display:flex;flex-direction:column" });
   let saving = false;
 
   const saveSecret = async () => {
     if (saving) return;
     saving = true;
     saveBtn.disabled = true;
-    clear(feedback);
+    clear(errorSlot);
     const value = input.value.trim();
     try {
       await Bridge.secretSet(field.key, value);
@@ -2196,7 +2196,7 @@ export function secretFieldRow(
       input.value = "";
       input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
       setStatusDot(dotEl, value.length > 0);
-      feedback.append(
+      errorSlot.append(
         statusBanner({
           class: "notice ok",
           text: value ? t("Saved. It never touches disk.") : t("Key removed."),
@@ -2204,16 +2204,18 @@ export function secretFieldRow(
       );
     } catch (err) {
       setStatusDot(dotEl, "error");
-      feedback.append(
+      const detail = errorText(err);
+      const message = detail
+        ? `Não foi possível salvar no cofre do sistema: ${detail}`
+        : "Não foi possível salvar no cofre do sistema. Tente novamente.";
+      errorSlot.append(
         alertBanner(
           {
             class: "notice err",
             style:
               "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
           },
-          h("span", {
-            text: t("Could not save: {error}", { error: errorText(err) }),
-          }),
+          h("span", { text: message }),
           h("button", {
             text: "Tentar de novo",
             onclick: () => void saveSecret(),
@@ -2234,7 +2236,7 @@ export function secretFieldRow(
       labelStyle: "min-width:104px",
       extra: [saveBtn, dotEl],
     }),
-    feedback,
+    errorSlot,
   );
 }
 
