@@ -33,8 +33,7 @@ use crate::computer_use::bloqueio::{self, Cofre, CofreReal};
 pub use crate::computer_use::comum::Fim;
 use crate::computer_use::comum::{self, texto_a_digitar, texto_curto};
 use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-    ToolRegistry,
+    ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
 };
 
 pub const ID: &str = "agir_na_pagina";
@@ -830,16 +829,6 @@ fn exec_envio(args: Value, ctx: ExecutionContext) -> ToolFuture {
     })
 }
 
-pub(super) fn disponivel(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability(CAPABILITY) {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: "só no chat do Lumen".into(),
-        }
-    }
-}
-
 fn schema_elemento() -> Value {
     json!({
         "type": "object",
@@ -893,7 +882,7 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Medium,
         timeout: PRAZO_FERRAMENTA,
-        check_availability: disponivel,
+        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run,
         execute: exec,
         verify: comum::verificar,
@@ -931,7 +920,7 @@ pub fn tool_envio() -> ToolDefinition {
         }),
         risk: RiskLevel::High,
         timeout: PRAZO_FERRAMENTA,
-        check_availability: disponivel,
+        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run: dry_run_envio,
         execute: exec_envio,
         verify: verificar_envio,
@@ -1067,6 +1056,7 @@ mod tests {
     use super::falsa::*;
     use super::*;
     use crate::computer_use::comum::verificar;
+    use crate::mochi::registry::ToolContext;
     use std::cell::Cell;
 
     const SEGREDO: &str = "SEGREDO-SINTETICO-4242";
