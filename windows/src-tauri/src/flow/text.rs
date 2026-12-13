@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use unicode_normalization::UnicodeNormalization;
 
 /// A word Coucou writes another way: "cloud code" → "Claude Code".
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,9 +65,7 @@ pub struct Prepared {
 /// A chave de comparação do modo exato: Unicode em NFC (acentos preservados),
 /// sem caixa, sem separadores nem pontuação de fronteira.
 pub fn exact_key(s: &str) -> Vec<String> {
-    use unicode_normalization::UnicodeNormalization;
-    let nfc: String = s.nfc().collect();
-    tokens(&nfc).into_iter().map(|t| t.to_lowercase()).collect()
+    tokens(s).into_iter().map(|t| t.to_lowercase()).collect()
 }
 
 /// Valida a lista antes de gravar: gatilho vazio e colisão no modo exato são rejeitados.
@@ -179,11 +178,15 @@ fn is_word_char(c: char) -> bool {
     c.is_alphanumeric()
 }
 
+fn is_inline_separator(c: char) -> bool {
+    matches!(c, ' ' | '\t' | '-' | '\'' | '’')
+}
+
 /// The letters-and-digits runs of a phrase: "Rendez-vous !" → ["Rendez", "vous"].
 pub fn tokens(s: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut current = String::new();
-    for c in s.chars() {
+    for c in s.nfc() {
         if is_word_char(c) {
             current.push(c);
         } else if !current.is_empty() {
@@ -225,9 +228,9 @@ fn runs(chars: &[char]) -> Vec<Run> {
     out
 }
 
-/// Every occurrence of `phrase`, ignoring case and what separates its words
-/// ("rendez vous", "Rendez-vous"), but only as whole words: "art" never matches
-/// in "partir".
+/// Every occurrence of `phrase`, ignoring case and inline separators between
+/// its words ("rendez vous", "Rendez-vous"), but only as whole words ("art"
+/// never matches in "partir") and never across punctuation or newlines.
 pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
     let wanted: Vec<String> = tokens(phrase)
         .into_iter()
@@ -236,7 +239,7 @@ pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
     if wanted.is_empty() {
         return text.to_string();
     }
-    let chars: Vec<char> = text.chars().collect();
+    let chars: Vec<char> = text.nfc().collect();
     let runs = runs(&chars);
     let mut out = String::with_capacity(text.len());
     let mut copied = 0; // char index copied up to
@@ -245,7 +248,12 @@ pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
         let matches = wanted
             .iter()
             .enumerate()
-            .all(|(k, w)| runs[i + k].lower == *w);
+            .all(|(k, w)| runs[i + k].lower == *w)
+            && (0..wanted.len() - 1).all(|k| {
+                chars[runs[i + k].end..runs[i + k + 1].start]
+                    .iter()
+                    .all(|&c| is_inline_separator(c))
+            });
         if matches {
             let start = runs[i].start;
             let end = runs[i + wanted.len() - 1].end;
@@ -264,11 +272,15 @@ pub fn replacing(phrase: &str, replacement: &str, text: &str) -> String {
 /// Only words made of letters, digits, spaces, hyphens and apostrophes get
 /// their spelling fixed: "C++" would match every lone "c".
 pub fn is_plain_word(word: &str) -> bool {
-    let letters = word.chars().filter(|c| c.is_alphanumeric()).count();
+    let mut letters = 0;
+    for c in word.nfc() {
+        if c.is_alphanumeric() {
+            letters += 1;
+        } else if !matches!(c, ' ' | '-' | '\'' | '’') {
+            return false;
+        }
+    }
     letters >= 2
-        && word
-            .chars()
-            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’'))
 }
 
 /// Words as you would count them: "c'est" is one word, a lone "?" none.
@@ -537,6 +549,49 @@ mod tests {
         assert!(validate_snippets(&[exact("revisao", "a"), exact("revisão", "b")]).is_ok());
         assert!(validate_snippets(&[exact("oi", "a"), snip("oi", "b")]).is_ok());
         assert!(validate_snippets(&[snip("oi", "a"), snip("oi", "b")]).is_ok());
+    }
+
+    #[test]
+    fn pt_br_nfd_words_match_and_stay_plain() {
+        // NFD decomposed PT-BR diacritics: ã, ç, á, é, ó.
+        let nfd_acao = "ac\u{0327}a\u{0303}o";
+        let nfd_cafe = "cafe\u{0301}";
+        let nfd_agua = "a\u{0301}gua";
+        let nfd_pos = "po\u{0301}s";
+
+        assert!(is_plain_word(nfd_acao));
+        assert!(is_plain_word(nfd_cafe));
+        assert!(is_plain_word(nfd_agua));
+        assert!(is_plain_word(nfd_pos));
+
+        assert_eq!(tokens(nfd_acao), vec!["ação"]);
+        assert_eq!(
+            replacing("ação", "Ação", &format!("plano de {nfd_acao} hoje")),
+            "plano de Ação hoje"
+        );
+        assert_eq!(
+            replacing(nfd_cafe, "Café", "quero café agora"),
+            "quero Café agora"
+        );
+        assert_eq!(
+            replacing("água pós", "Água Pós", &format!("{nfd_agua} {nfd_pos}")),
+            "Água Pós"
+        );
+        let words = vec!["Ação".to_string(), "Café".to_string()];
+        assert_eq!(
+            apply(&format!("{nfd_acao} e {nfd_cafe}"), &words, &[], &[]),
+            "Ação e Café"
+        );
+    }
+
+    #[test]
+    fn multi_word_replacing_never_crosses_punctuation_or_newlines() {
+        assert_eq!(replacing("bom dia", "Olá", "bom. dia"), "bom. dia");
+        assert_eq!(replacing("bom dia", "Olá", "bom, dia"), "bom, dia");
+        assert_eq!(replacing("bom dia", "Olá", "bom\ndia"), "bom\ndia");
+        assert_eq!(replacing("bom dia", "Olá", "bom\tdia"), "Olá");
+        assert_eq!(replacing("bom dia", "Olá", "bom-dia"), "Olá");
+        assert_eq!(replacing("d'água", "d’água", "copo d'água"), "copo d’água");
     }
 
     #[test]

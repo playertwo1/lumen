@@ -404,18 +404,34 @@ pub fn cancel_should_fire(cancel_code: &str, foreign_modifier_held: bool) -> boo
 /// taken before it, so a slow transcription that finishes afterwards finds its
 /// token stale and delivers nothing.
 #[derive(Debug, Default)]
-pub struct CancelEpoch(std::sync::atomic::AtomicU64);
+pub struct CancelEpoch {
+    epoch: std::sync::atomic::AtomicU64,
+    notify: tokio::sync::Notify,
+}
 
 impl CancelEpoch {
     /// The token of a dictation that starts being written out now.
     pub fn token(&self) -> u64 {
-        self.0.load(std::sync::atomic::Ordering::SeqCst)
+        self.epoch.load(std::sync::atomic::Ordering::SeqCst)
     }
     pub fn cancel_all(&self) {
-        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.epoch.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.notify.notify_waiters();
     }
     pub fn is_live(&self, token: u64) -> bool {
         self.token() == token
+    }
+    /// Resolves as soon as `token` is no longer live.
+    pub async fn cancelled(&self, token: u64) {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if !self.is_live(token) {
+                return;
+            }
+            notified.await;
+        }
     }
 }
 
@@ -802,6 +818,37 @@ mod tests {
         assert!(!epoch.is_live(first)); // its late result is dropped
         let second = epoch.token(); // a new dictation after the cancel is fine
         assert!(epoch.is_live(second));
+    }
+
+    #[test]
+    fn cancel_epoch_wakes_waiters_immediately() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let epoch = std::sync::Arc::new(CancelEpoch::default());
+            let already_stale = epoch.token();
+            epoch.cancel_all();
+            tokio::time::timeout(
+                std::time::Duration::from_millis(50),
+                epoch.cancelled(already_stale),
+            )
+            .await
+            .expect("already-cancelled token resolves immediately");
+
+            let live = epoch.token();
+            let trigger = std::sync::Arc::clone(&epoch);
+            let waiter = tokio::spawn(async move {
+                epoch.cancelled(live).await;
+            });
+            tokio::task::yield_now().await;
+            trigger.cancel_all();
+            tokio::time::timeout(std::time::Duration::from_millis(200), waiter)
+                .await
+                .expect("waiter wakes promptly on cancel_all")
+                .unwrap();
+        });
     }
 
     #[test]
