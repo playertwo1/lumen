@@ -177,6 +177,7 @@ export function runGlobalShortcut(
     case "clipboardHistory":
       resume();
       host.alert("clipboard");
+      host.takeKeyboard();
       break;
 
     case "ocrScreen":

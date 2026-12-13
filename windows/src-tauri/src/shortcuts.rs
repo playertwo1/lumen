@@ -382,6 +382,9 @@ pub fn dispatch<R: Runtime>(app: &AppHandle<R>, action: &str) {
                 crate::window_context::front(),
             );
         });
+    } else if action == "clipboardHistory" {
+        crate::clipboard::remember_target_window();
+        let _ = app.emit_to(WINDOW_LABEL, "shortcut", action.to_string());
     } else {
         let _ = app.emit_to(WINDOW_LABEL, "shortcut", action.to_string());
     }
