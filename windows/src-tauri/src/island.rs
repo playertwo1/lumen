@@ -5,7 +5,7 @@
 // centre of the main display inside a borderless, transparent, always-on-top
 // window that never takes focus.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 
@@ -80,14 +80,22 @@ pub fn is_big() -> bool {
     BIG.load(Ordering::Acquire)
 }
 
-/// The grown island's size on the display the island lives on.
+/// Reads the active `island_zoom` multiplier from app state, clamped to `1.0..=2.0`.
+fn active_zoom(app: &AppHandle) -> f64 {
+    app.try_state::<crate::Shared>()
+        .map(|s| crate::settings::clamp_island_zoom(s.settings.lock().unwrap().island_zoom))
+        .unwrap_or(crate::settings::ISLAND_ZOOM_MIN)
+}
+
+/// The grown island's size on the display the island lives on, in CSS px for the active zoom.
 pub fn big_size_for(app: &AppHandle, pref: &str) -> BigSize {
+    let zoom = active_zoom(app);
     match target_monitor(app, pref) {
         Some(m) => {
             let wa = m.work_area();
-            big_size((wa.size.width, wa.size.height), m.scale_factor())
+            big_size((wa.size.width, wa.size.height), m.scale_factor() * zoom)
         }
-        None => big_size((1920, 1032), 1.0),
+        None => big_size((1920, 1032), zoom),
     }
 }
 
@@ -147,6 +155,9 @@ pub struct PollGate {
     ignoring: AtomicBool,
     /// Ctrl+Alt held ("clicar através da ilha", click_hold.rs): the window lets every click through.
     pub click_through_hold: AtomicBool,
+    /// Active WebView2 zoom multiplier (`f64::to_bits`), used to keep cursor coordinates and
+    /// click-through hit margins synchronized with the zoomed webview.
+    zoom: AtomicU64,
 }
 
 impl PollGate {
@@ -159,7 +170,19 @@ impl PollGate {
             rect: Mutex::new(IslandRect::default()),
             ignoring: AtomicBool::new(false),
             click_through_hold: AtomicBool::new(false),
+            zoom: AtomicU64::new(crate::settings::ISLAND_ZOOM_MIN.to_bits()),
         }
+    }
+
+    pub fn set_zoom(&self, zoom: f64) {
+        self.zoom.store(
+            crate::settings::clamp_island_zoom(zoom).to_bits(),
+            Ordering::Relaxed,
+        );
+    }
+
+    pub fn zoom(&self) -> f64 {
+        crate::settings::clamp_island_zoom(f64::from_bits(self.zoom.load(Ordering::Relaxed)))
     }
 
     pub fn set_rect(&self, rect: IslandRect) {
@@ -413,19 +436,46 @@ mod display_tests {
     }
 }
 
-/// Calculates the zoom correction factor so that 1 CSS pixel equals 1 window logical pixel.
-/// If WebView2's devicePixelRatio differs from the window's scale factor (e.g. system text
-/// scaling or multi-monitor DPI mismatch), adjusting the webview zoom ensures the island
-/// canvas (PANEL_W / EXPANDED_W) fits within the window without clipping.
-pub fn calculate_zoom_correction(current_zoom: f64, scale: f64, dpr: f64) -> Option<f64> {
+/// Calculates the zoom correction factor so that WebView2's `devicePixelRatio` matches
+/// `scale * island_zoom`. This preserves multi-monitor DPI mismatch correction while applying
+/// the user's persisted zoom multiplier (`1.0..=2.0`), guarded by a 2% tolerance to avoid
+/// feedback loops when `watchRatio` fires after `set_zoom`.
+pub fn calculate_zoom_correction(
+    current_zoom: f64,
+    scale: f64,
+    dpr: f64,
+    island_zoom: f64,
+) -> Option<f64> {
     if dpr <= 0.0 || !dpr.is_finite() || scale <= 0.0 || !scale.is_finite() {
         return None;
     }
-    if (dpr - scale).abs() / scale < 0.02 {
+    let target = scale * crate::settings::clamp_island_zoom(island_zoom);
+    if (dpr - target).abs() / target < 0.02 {
         return None;
     }
-    let new_zoom = (current_zoom * (scale / dpr)).clamp(0.25, 4.0);
+    let new_zoom = (current_zoom * (target / dpr)).clamp(0.25, 4.0);
     Some(new_zoom)
+}
+
+/// Computes the physical window size for a base CSS size `(lw, lh)` scaled by `island_zoom`,
+/// clamped to the active monitor's physical work area so zoomed windows never overflow off-screen.
+pub fn zoomed_window_size(
+    base: (f64, f64),
+    work_area: (u32, u32),
+    scale: f64,
+    island_zoom: f64,
+) -> (u32, u32) {
+    let scale = if scale.is_finite() && scale > 0.0 {
+        scale
+    } else {
+        1.0
+    };
+    let zoom = crate::settings::clamp_island_zoom(island_zoom);
+    let max_w = work_area.0.max(1);
+    let max_h = work_area.1.max(1);
+    let pw = ((base.0 * zoom * scale).round().max(1.0) as u32).min(max_w);
+    let ph = ((base.1 * zoom * scale).round().max(1.0) as u32).min(max_h);
+    (pw, ph)
 }
 
 #[cfg(test)]
@@ -469,25 +519,64 @@ mod zoom_tests {
 
     #[test]
     fn zoom_correction_is_none_when_dpr_matches_window_scale() {
-        assert_eq!(calculate_zoom_correction(1.0, 1.0, 1.0), None);
-        assert_eq!(calculate_zoom_correction(1.0, 1.25, 1.25), None);
+        assert_eq!(calculate_zoom_correction(1.0, 1.0, 1.0, 1.0), None);
+        assert_eq!(calculate_zoom_correction(1.0, 1.25, 1.25, 1.0), None);
         // Within 2% threshold
-        assert_eq!(calculate_zoom_correction(1.0, 1.0, 1.01), None);
+        assert_eq!(calculate_zoom_correction(1.0, 1.0, 1.01, 1.0), None);
+        // Zoomed to 150% on 125% display: target dpr = 1.875, within 2% -> no-op
+        assert_eq!(calculate_zoom_correction(1.5, 1.25, 1.875, 1.5), None);
+        assert_eq!(calculate_zoom_correction(1.5, 1.25, 1.89, 1.5), None);
     }
 
     #[test]
     fn zoom_correction_adjusts_for_dpi_mismatch() {
         // Issue #346: 100% scale display (scale 1.0) but WebView2 dpr = 1.25
-        let zoom = calculate_zoom_correction(1.0, 1.0, 1.25);
+        let zoom = calculate_zoom_correction(1.0, 1.0, 1.25, 1.0);
         assert_eq!(zoom, Some(0.8));
 
         // 125% display with 125% text scale (dpr 1.5625 vs scale 1.25)
-        let zoom = calculate_zoom_correction(1.0, 1.25, 1.5625);
+        let zoom = calculate_zoom_correction(1.0, 1.25, 1.5625, 1.0);
         assert_eq!(zoom, Some(0.8));
 
         // 150% display with 100% webview dpr
-        let zoom = calculate_zoom_correction(1.0, 1.5, 1.0);
+        let zoom = calculate_zoom_correction(1.0, 1.5, 1.0, 1.0);
         assert_eq!(zoom, Some(1.5));
+    }
+
+    #[test]
+    fn zoom_correction_applies_user_zoom_multiplier_across_dpi_changes() {
+        // User sets 150% zoom on a 100% display
+        let zoom = calculate_zoom_correction(1.0, 1.0, 1.0, 1.5).unwrap();
+        assert!((zoom - 1.5).abs() < 1e-6);
+
+        // User sets 200% zoom on a 125% display with 125% system text scale (base dpr 1.5625)
+        let zoom = calculate_zoom_correction(1.0, 1.25, 1.5625, 2.0).unwrap();
+        assert!((zoom - 1.6).abs() < 1e-6);
+
+        // Moving to a 150% monitor while zoomed to 150% (target 2.25): if dpr already updated to 2.25, no loop
+        assert_eq!(calculate_zoom_correction(1.5, 1.5, 2.25, 1.5), None);
+        // If dpr lagged at 1.5 on the 150% monitor, corrects to 2.25
+        let zoom = calculate_zoom_correction(1.5, 1.5, 1.5, 1.5).unwrap();
+        assert!((zoom - 2.25).abs() < 1e-6);
+    }
+
+    #[test]
+    fn zoomed_window_size_scales_and_clamps_to_work_area() {
+        // Unzoomed 100%: exact 720x320
+        assert_eq!(
+            zoomed_window_size((PANEL_W, PANEL_H), (1920, 1040), 1.0, 1.0),
+            (720, 320)
+        );
+        // 200% on 1920x1040: full 1440x640 fits without clipping
+        assert_eq!(
+            zoomed_window_size((PANEL_W, PANEL_H), (1920, 1040), 1.0, 2.0),
+            (1440, 640)
+        );
+        // 200% on 1366x728: width clamped to 1366, height 640 fits
+        assert_eq!(
+            zoomed_window_size((PANEL_W, PANEL_H), (1366, 728), 1.0, 2.0),
+            (1366, 640)
+        );
     }
 
     #[test]
@@ -593,10 +682,14 @@ mod zoom_tests {
 
     #[test]
     fn zoom_correction_handles_invalid_inputs() {
-        assert_eq!(calculate_zoom_correction(1.0, 0.0, 1.0), None);
-        assert_eq!(calculate_zoom_correction(1.0, 1.0, -1.0), None);
-        assert_eq!(calculate_zoom_correction(1.0, f64::NAN, 1.0), None);
-        assert_eq!(calculate_zoom_correction(1.0, 1.0, f64::INFINITY), None);
+        assert_eq!(calculate_zoom_correction(1.0, 0.0, 1.0, 1.0), None);
+        assert_eq!(calculate_zoom_correction(1.0, 1.0, -1.0, 1.0), None);
+        assert_eq!(calculate_zoom_correction(1.0, f64::NAN, 1.0, 1.0), None);
+        assert_eq!(
+            calculate_zoom_correction(1.0, 1.0, f64::INFINITY, 1.0),
+            None
+        );
+        assert_eq!(calculate_zoom_correction(1.0, 1.0, 1.0, f64::NAN), None);
     }
 
     #[test]
@@ -777,18 +870,19 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     let scale = m.scale_factor();
     let mp = *m.position();
     let ms = *m.size();
+    let wa = m.work_area();
+    let zoom = active_zoom(app);
 
     // The big panel is only ever the unfolded window; a folded island never keeps it.
     let big = is_big() && collapsed.is_none();
     let (lw, lh) = if big {
-        let area = m.work_area().size;
-        let b = big_size((area.width, area.height), scale);
+        let area = wa.size;
+        let b = big_size((area.width, area.height), scale * zoom);
         (b.window_width, b.window_height)
     } else {
         collapsed.map(clamp_collapsed).unwrap_or((PANEL_W, PANEL_H))
     };
-    let pw = (lw * scale).round().max(1.0) as u32;
-    let ph = (lh * scale).round().max(1.0) as u32;
+    let (pw, ph) = zoomed_window_size((lw, lh), (wa.size.width, wa.size.height), scale, zoom);
     // Mid-drag the pointer places the island (it is placed again when let go): only the size changes.
     if DRAGGING.load(Ordering::Acquire) {
         let _ = win.set_size(PhysicalSize::new(pw, ph));
@@ -802,7 +896,6 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
             .map(|s| s.settings.lock().unwrap().island_corner.clone())
             .unwrap_or_default()
     };
-    let wa = m.work_area();
     let (x, y) = dragged_origin(
         &corner,
         (
@@ -964,12 +1057,14 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 // Click-through: the window only takes the mouse over the island
                 // shape. A small entry margin means the flag is already off by the
                 // time a moving cursor reaches a button.
+                let zoom = gate.zoom();
+                let hit_margin = HIT_MARGIN * zoom;
                 let r = *gate.rect.lock().unwrap();
                 let on_island = r.w > 0.0
-                    && x >= r.x - HIT_MARGIN
-                    && x <= r.x + r.w + HIT_MARGIN
-                    && y >= r.y - HIT_MARGIN
-                    && y <= r.y + r.h + HIT_MARGIN;
+                    && x >= r.x - hit_margin
+                    && x <= r.x + r.w + hit_margin
+                    && y >= r.y - hit_margin
+                    && y <= r.y + r.h + hit_margin;
 
                 // A file being dragged has to be able to find us. WS_EX_TRANSPARENT
                 // — what click-through is on Windows — hides the window from
@@ -1011,7 +1106,13 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                     continue;
                 }
                 far = !near;
-                let _ = win.emit("cursor", CursorPayload { x, y });
+                let _ = win.emit(
+                    "cursor",
+                    CursorPayload {
+                        x: x / zoom,
+                        y: y / zoom,
+                    },
+                );
             }
         }
     });
@@ -1050,22 +1151,24 @@ pub fn refresh_click_through(app: &AppHandle, gate: &PollGate) {
         return;
     }
     let Some(win) = window(app) else { return };
+    let zoom = gate.zoom();
     let region = if gate.collapsed.load(Ordering::Relaxed) {
         // The closed island (or the wake strip) itself, never "the whole
         // window": if the window ever fails to shrink, the rest of it must not
         // swallow clicks meant for whatever sits under the top of the screen.
         let (w, h) = clamp_collapsed(*gate.collapsed_size.lock().unwrap());
-        Some((0.0, 0.0, w, h))
+        Some((0.0, 0.0, w * zoom, h * zoom))
     } else {
         let r = *gate.rect.lock().unwrap();
         if r.w <= 0.0 {
             // Nothing drawn yet: nothing takes the mouse.
             Some((0.0, 0.0, 0.0, 0.0))
         } else {
-            let x0 = (r.x - HIT_MARGIN).max(0.0);
-            let y0 = (r.y - HIT_MARGIN).max(0.0);
-            let x1 = r.x + r.w + HIT_MARGIN;
-            let y1 = r.y + r.h + HIT_MARGIN;
+            let hit_margin = HIT_MARGIN * zoom;
+            let x0 = (r.x - hit_margin).max(0.0);
+            let y0 = (r.y - hit_margin).max(0.0);
+            let x1 = r.x + r.w + hit_margin;
+            let y1 = r.y + r.h + hit_margin;
             Some((x0, y0, x1 - x0, y1 - y0))
         }
     };
