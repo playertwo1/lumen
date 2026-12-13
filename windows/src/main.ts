@@ -268,7 +268,9 @@ async function main() {
     island.infoChanged();
     checkBomDia();
   });
-  IlhaInfo.headsUp = (event) => island.eventHeadsUp(event);
+  IlhaInfo.headsUp = (event) => {
+    void island.eventHeadsUp(event);
+  };
   window.setTimeout(() => void IlhaInfo.refresh(), 3000);
   void island.refreshTasks();
   await onEvent<TaskReminderPayload>("task-reminder", (payload) =>
