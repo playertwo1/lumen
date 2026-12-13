@@ -1447,6 +1447,7 @@ pub fn setup(app: &AppHandle) {
 /// Esc ou "Parar": o mesmo cancelamento do botão Cancelar do chat (a tarefa inteira, não só a sequência).
 pub fn cancelar_tarefa() {
     use tauri::Manager;
+    esquecer_plano();
     if let Some(app) = APP.get() {
         if let Some(runtime) = app.try_state::<crate::mochi::MochiRuntime>() {
             let _ = runtime.cancel_execution(Some(app));
@@ -1603,8 +1604,18 @@ pub fn rodar_com(
     let rel = executar_sequencia(&env, pedido);
     if sem_cartao {
         livre.terminar(&rel);
-        // O plano aprovado uma vez continua valendo a partir desta ação.
-        marcar_se_uma_vez(&config());
+    }
+    match rel.fim {
+        Fim::Concluida => {
+            if sem_cartao {
+                // O plano aprovado uma vez continua valendo a partir desta ação concluída.
+                marcar_se_uma_vez(&config());
+            }
+        }
+        Fim::Interrompida | Fim::Recusada | Fim::Falhou => {
+            // Cancelamento, recusa ou falha revogam imediatamente a janela "aprovar uma vez".
+            esquecer_plano();
+        }
     }
     desfecho_da_ferramenta(rel)
 }
@@ -3470,6 +3481,61 @@ mod tests {
         let log = ["log", "::", "line"].concat();
         assert!(
             !include_str!("acao.rs").contains(&log) && !include_str!("bloqueio.rs").contains(&log)
+        );
+    }
+
+    #[test]
+    fn cancelar_ou_falhar_revoga_janela_uma_vez() {
+        let uma_vez_cfg = || Config {
+            aprovacao: Aprovacao::UmaVez,
+            ..livre()
+        };
+        let ped = Pedido {
+            app: "Firefox".into(),
+            janela: None,
+            passos: vec![digitar("Editor", "oi")],
+        };
+        let f = LivreFalso {
+            dispensa: true,
+            log: RefCell::new(vec![]),
+        };
+
+        // Interrompida: revoga a janela UmaVez e não a renova.
+        marcar_plano_aprovado();
+        assert!(PLANO_APROVADO
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some());
+        let p_cancel = Fake::novo(vec![versao("1.3.1")]);
+        let r = rodar_com(
+            &ped,
+            &uma_vez_cfg,
+            &exe(),
+            &p_cancel,
+            &sem_cofre(),
+            &Trava::nova(),
+            &Falhas::nova(),
+            &|| true,
+            &f,
+        );
+        assert!(matches!(r, Err(ToolError::Cancelled)), "{r:?}");
+        assert!(
+            PLANO_APROVADO
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "cancelamento deve revogar a janela UmaVez"
+        );
+
+        // Esc: revoga a janela UmaVez imediatamente.
+        marcar_plano_aprovado();
+        super::esc::parar_execucao();
+        assert!(
+            PLANO_APROVADO
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "Esc deve revogar a janela UmaVez"
         );
     }
 }

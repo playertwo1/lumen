@@ -347,6 +347,8 @@ pub(crate) async fn step(
     .await
 }
 
+const DEFAULT_STREAM_TIMEOUT: Duration = Duration::from_secs(300);
+
 async fn step_with(
     server: &Server,
     model: &str,
@@ -389,7 +391,7 @@ pub async fn complete(
     system: &str,
     user: &str,
     max_tokens: u32,
-    _timeout: Duration,
+    timeout: Duration,
 ) -> Result<String, String> {
     let base = base_url(server)?;
     if model.is_empty() {
@@ -397,7 +399,8 @@ pub async fn complete(
     }
     let user_val = json!({ "role": "user", "content": user });
     let body = request_body(model, system, &[], &user_val, max_tokens);
-    let answer = stream(&base, server.key.as_deref(), model, &body, |_| {}).await?;
+    let answer =
+        stream_with_timeout(&base, server.key.as_deref(), model, &body, timeout, |_| {}).await?;
     if answer.is_empty() {
         return Err(t("No response text."));
     }
@@ -487,67 +490,83 @@ async fn stream(
     key: Option<&str>,
     model: &str,
     body: &Value,
+    on_delta: impl FnMut(String),
+) -> Result<String, String> {
+    stream_with_timeout(base, key, model, body, DEFAULT_STREAM_TIMEOUT, on_delta).await
+}
+
+async fn stream_with_timeout(
+    base: &Url,
+    key: Option<&str>,
+    model: &str,
+    body: &Value,
+    timeout: Duration,
     mut on_delta: impl FnMut(String),
 ) -> Result<String, String> {
-    let mut reply = net::client(base, Duration::from_secs(300))?
-        .post(net::join(base, "v1/chat/completions"))
-        .header("Authorization", bearer(key))
-        .json(body)
-        .send()
-        .await
-        .map_err(|_| unreachable(base))?;
-
-    let status = reply.status();
-    if status.as_u16() == 404 {
-        return Err(tf(
-            "{model} isn't installed. Pick another model above the chat box.",
-            &[("model", model)],
-        ));
-    }
-    if !status.is_success() {
-        let body = net::read_capped(reply, net::MAX_ERROR_BODY)
+    let client = net::client(base, timeout)?;
+    tokio::time::timeout(timeout, async {
+        let mut reply = client
+            .post(net::join(base, "v1/chat/completions"))
+            .header("Authorization", bearer(key))
+            .json(body)
+            .send()
             .await
-            .unwrap_or_default();
-        let detail = net::error_detail(&body);
-        return Err(if detail.is_empty() {
-            format!("HTTP {}", status.as_u16())
-        } else {
-            detail
-        });
-    }
+            .map_err(|_| unreachable(base))?;
 
-    let mut accumulated = String::new();
-    let mut pending = Vec::<u8>::new();
-    let mut last = Instant::now()
-        .checked_sub(DELTA_INTERVAL)
-        .unwrap_or_else(Instant::now);
-    while let Some(chunk) = reply.chunk().await.map_err(|_| unreachable(base))? {
-        pending.extend_from_slice(&chunk);
-        // Whole lines only: a chunk may end in the middle of one, or of a character.
-        while let Some(end) = pending.iter().position(|b| *b == b'\n') {
-            let line: Vec<u8> = pending.drain(..=end).collect();
-            let line = String::from_utf8_lossy(&line);
-            match parse_sse_line(line.trim_end()) {
-                Some(Ok(delta)) => accumulated.push_str(&delta),
-                Some(Err(message)) => return Err(message),
-                None => {}
+        let status = reply.status();
+        if status.as_u16() == 404 {
+            return Err(tf(
+                "{model} isn't installed. Pick another model above the chat box.",
+                &[("model", model)],
+            ));
+        }
+        if !status.is_success() {
+            let body = net::read_capped(reply, net::MAX_ERROR_BODY)
+                .await
+                .unwrap_or_default();
+            let detail = net::error_detail(&body);
+            return Err(if detail.is_empty() {
+                format!("HTTP {}", status.as_u16())
+            } else {
+                detail
+            });
+        }
+
+        let mut accumulated = String::new();
+        let mut pending = Vec::<u8>::new();
+        let mut last = Instant::now()
+            .checked_sub(DELTA_INTERVAL)
+            .unwrap_or_else(Instant::now);
+        while let Some(chunk) = reply.chunk().await.map_err(|_| unreachable(base))? {
+            pending.extend_from_slice(&chunk);
+            // Whole lines only: a chunk may end in the middle of one, or of a character.
+            while let Some(end) = pending.iter().position(|b| *b == b'\n') {
+                let line: Vec<u8> = pending.drain(..=end).collect();
+                let line = String::from_utf8_lossy(&line);
+                match parse_sse_line(line.trim_end()) {
+                    Some(Ok(delta)) => accumulated.push_str(&delta),
+                    Some(Err(message)) => return Err(message),
+                    None => {}
+                }
+            }
+            if pending.len() > MAX_LINE || accumulated.len() > MAX_ANSWER {
+                return Err(t("The server's answer is too large."));
+            }
+            if last.elapsed() >= DELTA_INTERVAL {
+                last = Instant::now();
+                on_delta(progressive_filter(&accumulated));
             }
         }
-        if pending.len() > MAX_LINE || accumulated.len() > MAX_ANSWER {
-            return Err(t("The server's answer is too large."));
+        // A last line without its newline.
+        if let Some(Ok(delta)) = parse_sse_line(String::from_utf8_lossy(&pending).trim_end()) {
+            accumulated.push_str(&delta);
         }
-        if last.elapsed() >= DELTA_INTERVAL {
-            last = Instant::now();
-            on_delta(progressive_filter(&accumulated));
-        }
-    }
-    // A last line without its newline.
-    if let Some(Ok(delta)) = parse_sse_line(String::from_utf8_lossy(&pending).trim_end()) {
-        accumulated.push_str(&delta);
-    }
-    // The last state always goes out, whatever the throttle skipped.
-    on_delta(progressive_filter(&accumulated));
-    Ok(filter_thinking_blocks(&accumulated))
+        // The last state always goes out, whatever the throttle skipped.
+        on_delta(progressive_filter(&accumulated));
+        Ok(filter_thinking_blocks(&accumulated))
+    })
+    .await
+    .map_err(|_| unreachable(base))?
 }
 
 #[cfg(test)]
@@ -795,6 +814,39 @@ mod tests {
         let u = serve_once("200 OK", "", vec![b'x'; MAX_LINE + 10]);
         let err = block_on(stream(&url(&u), None, "m", &json!({}), |_| {})).unwrap_err();
         assert_eq!(err, "The server's answer is too large.");
+    }
+
+    #[test]
+    fn complete_respects_timeout_against_a_stalled_server() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let handle = std::thread::spawn(move || {
+            if let Ok((_sock, _)) = listener.accept() {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+        let server = Server {
+            id: "custom",
+            name: "Custom",
+            url: format!("http://{addr}"),
+            key: None,
+        };
+        let started = Instant::now();
+        let res = block_on(complete(
+            &server,
+            "m",
+            "sys",
+            "hi",
+            64,
+            Duration::from_millis(120),
+        ));
+        assert!(res.is_err(), "deveria expirar por timeout: {res:?}");
+        assert!(
+            started.elapsed() < Duration::from_secs(1),
+            "timeout demorou demais: {:?}",
+            started.elapsed()
+        );
+        let _ = handle.join();
     }
 
     #[test]

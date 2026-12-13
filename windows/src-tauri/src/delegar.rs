@@ -620,10 +620,19 @@ fn plano_da_execucao(args: &Value) -> Result<Plano, ToolError> {
     planejar(args, &entradas_para(args, true))
 }
 
-fn exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
+fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
     Box::pin(async move {
+        if ctx.is_cancelled() {
+            return Err(ToolError::Cancelled);
+        }
         tokio::task::spawn_blocking(move || {
+            if ctx.is_cancelled() {
+                return Err(ToolError::Cancelled);
+            }
             let plano = plano_da_execucao(&args)?;
+            if ctx.is_cancelled() {
+                return Err(ToolError::Cancelled);
+            }
             let saida = executar(&plano, &|pasta, pedido, agente| {
                 launch::launch_session(pasta.to_string(), pedido.to_string(), agente)
             })?;

@@ -279,6 +279,7 @@ impl MochiRuntime {
 
     /// Cancela imediatamente a execução ativa (espera de modelo, espera de clique ou ferramenta).
     pub fn cancel_execution(&self, app: Option<&AppHandle>) -> bool {
+        crate::computer_use::acao::esquecer_plano();
         let taken = {
             let mut guard = self
                 .active_run
@@ -407,8 +408,31 @@ impl MochiRuntime {
             return Err(err);
         }
 
-        let dry_run_summary = match (tool.dry_run)(&arguments) {
+        let dry_run_fn = tool.dry_run;
+        let dry_run_args = arguments.clone();
+        let mut cancel_watch_dry_run = cancel_rx.clone();
+        let dry_run_res = tokio::select! {
+            biased;
+            _ = wait_for_cancel(&mut cancel_watch_dry_run) => Err(ToolError::Cancelled),
+            joined = tokio::task::spawn_blocking(move || (dry_run_fn)(&dry_run_args)) => {
+                match joined {
+                    Ok(res) => res,
+                    Err(_) => Err(ToolError::ExecutionFailed("simulação interrompida".into())),
+                }
+            }
+        };
+        let dry_run_summary = match dry_run_res {
             Ok(summary) => summary,
+            Err(ToolError::Cancelled) => {
+                self.record_audit(
+                    tool.id,
+                    tool.risk,
+                    AuditDecision::Cancelled,
+                    AuditResult::Cancelled,
+                    &ToolError::Cancelled.to_string(),
+                );
+                return Err(ToolError::Cancelled);
+            }
             Err(err) => {
                 let result = match &err {
                     ToolError::InvalidInput(_) => AuditResult::Blocked,
@@ -695,6 +719,7 @@ pub(crate) fn emit_run_state(
 pub fn set_paused(app: &AppHandle, paused: bool) {
     crate::integrations::set_paused(paused);
     if paused {
+        crate::computer_use::acao::esquecer_plano();
         if let Some(runtime) = app.try_state::<MochiRuntime>() {
             let _ = runtime.cancel_execution(Some(app));
         }
