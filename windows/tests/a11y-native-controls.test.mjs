@@ -5,9 +5,7 @@ import { sent } from "./tauri.mjs";
 
 installFakeDom();
 
-const { AccessibleSlider, h, scrollableRegion } = await import(
-  "../src/views/dom.ts"
-);
+const { h, scrollableRegion } = await import("../src/views/dom.ts");
 const { buildPill } = await import("../src/views/pills.ts");
 const { buildSpotifyCard, buildSpotifyPill } = await import(
   "../src/views/spotify.ts"
@@ -122,56 +120,7 @@ test("buildSpotifyPill uses sibling buttons (no nesting) and reveals controls on
   assert.equal(pill.el.classList.contains("controls"), false);
 });
 
-test("AccessibleSlider exposes ARIA slider semantics and responds to Arrow, Page, Home, and End keys", () => {
-  const changes = [];
-  const commits = [];
-  const slider = new AccessibleSlider({
-    accent: "#1DB954",
-    label: "Volume",
-    min: 0,
-    max: 100,
-    step: 0.05,
-    largeStep: 0.1,
-    formatValue: (_f, v) => `${v}%`,
-    onChange: (f) => changes.push(Math.round(f * 100)),
-    onCommit: (f) => commits.push(Math.round(f * 100)),
-  });
-  slider.set(0.5);
-  assert.equal(slider.el.getAttribute("role"), "slider");
-  assert.equal(slider.el.getAttribute("tabindex"), "0");
-  assert.equal(slider.el.getAttribute("aria-label"), "Volume");
-  assert.equal(slider.el.getAttribute("aria-valuemin"), "0");
-  assert.equal(slider.el.getAttribute("aria-valuemax"), "100");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  assert.equal(slider.el.getAttribute("aria-valuetext"), "50%");
-
-  const press = (key) => slider.el.fire("keydown", { key });
-  press("ArrowRight");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "55");
-  press("ArrowUp");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "60");
-  press("ArrowLeft");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "55");
-  press("ArrowDown");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  press("PageUp");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "60");
-  press("PageDown");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  press("Home");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "0");
-  press("End");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "100");
-  assert.deepEqual(commits, [55, 60, 55, 50, 60, 50, 0, 100]);
-
-  slider.enabled = false;
-  assert.equal(slider.el.getAttribute("tabindex"), "-1");
-  assert.equal(slider.el.getAttribute("aria-disabled"), "true");
-  press("Home");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "100");
-});
-
-test("Spotify and Music cards use AccessibleSlider and native artwork button", () => {
+test("Spotify and Music cards use NowPlayingBar and native artwork button", () => {
   const openBefore = sent("spotify_open").length;
   Spotify.state = {
     installed: true,
