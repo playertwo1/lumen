@@ -1377,9 +1377,18 @@ function localSection(customKey: boolean): HTMLElement {
       connect.disabled = false;
     });
 
-    block.append(h("div", { class: "row" }, label, input, connect));
-    if (id === "custom")
-      block.append(h("div", { class: "row" }, h("label", { text: "" }), key));
+    const inputRow = labeledRow(t(def.name), input, { extra: [connect] });
+    const inputLabel = inputRow.children[0];
+    if (inputLabel) {
+      inputLabel.prepend(
+        h("i", {
+          class: "dot",
+          style: `background:${p.accent};margin-right:8px`,
+        }),
+      );
+    }
+    block.append(inputRow);
+    if (id === "custom") block.append(labeledRow(t("API key"), key));
     block.append(status, exposure);
     showExposure();
     return block;

@@ -22,6 +22,12 @@ registerHooks({
 });
 
 installFakeDom();
+const baseCreateElement = document.createElement;
+document.createElement = (tag) => {
+  const el = baseCreateElement(tag);
+  if (tag === "canvas") el.getContext = () => null;
+  return el;
+};
 document.getElementById = () => null;
 document.documentElement = { dataset: {}, lang: "en" };
 document.visibilityState = "hidden";
@@ -33,6 +39,10 @@ const { setLanguage, tl, t } = await import("../src/i18n/i18n.ts");
 const hubUi = await import("../src/hub/ui.ts");
 const settingsParts = await import("../src/settings/parts.ts");
 const settingsMain = await import("../src/settings/main.ts");
+const { dictionaryPage, snippetsPage } = await import(
+  "../src/hub/pages/words.ts"
+);
+const { whatsappSection } = await import("../src/settings/whatsapp.ts");
 const { buildClipboardView } = await import(
   "../src/views/area-transferencia.ts"
 );
@@ -43,6 +53,7 @@ const { MailChat } = await import("../src/core/mail.ts");
 const { Recap } = await import("../src/recap/recap.ts");
 
 beforeEach(() => {
+  Recap.summary = null;
   setLanguage("en");
   calls.length = 0;
   State.settings = { ...DEFAULT_SETTINGS };
@@ -106,6 +117,7 @@ test("hub/ui.ts toggle, segmented, select, and row wire ARIA roles, states, and 
     ],
     "a",
     () => {},
+    { labelledByRow: true },
   );
   const r2 = hubUi.row("Mode", null, sel);
   const title2 = r2.querySelector(".title");
@@ -338,5 +350,147 @@ test("standalone Island controls expose accessible names, roles, and live ARIA s
     assert.equal(recapSw.getAttribute("aria-checked"), "true");
   } finally {
     document.createElement = origCreate;
+  }
+});
+
+test("hub/ui.ts typed native label helpers generate unique IDs, pair <label for>, and relabel() on language switch", () => {
+  const inputA = hubUi.textInput(tl("Add a word"), {
+    placeholder: tl("Add a word, e.g. Supabase"),
+  });
+  const inputB = hubUi.textInput(tl("Heard"), { visuallyHiddenLabel: true });
+  assert.ok(inputA.input.id);
+  assert.ok(inputB.input.id);
+  assert.notEqual(inputA.input.id, inputB.input.id);
+  assert.equal(inputA.label.getAttribute("for"), inputA.input.id);
+  assert.equal(inputB.label.getAttribute("for"), inputB.input.id);
+  assert.equal(inputB.label.classList.contains("sr-only"), true);
+  assert.equal(inputA.label.textContent, t("Add a word"));
+
+  const area = hubUi.textArea(tl("The text Coucou pastes"), {
+    placeholder: tl("The text Coucou pastes"),
+  });
+  assert.ok(area.textarea.id);
+  assert.equal(area.label.getAttribute("for"), area.textarea.id);
+  assert.equal(area.label.textContent, t("The text Coucou pastes"));
+
+  const sel = hubUi.select(
+    [
+      ["inside", "Inside"],
+      ["exact", "Exact"],
+    ],
+    "inside",
+    () => {},
+    { labelledByRow: true },
+  );
+  assert.equal(sel.getAttribute("aria-label"), null);
+  const fRow = hubUi.fieldRow(tl("You say"), sel);
+  const fLabel = fRow.find("LABEL")[0];
+  assert.ok(sel.id);
+  assert.equal(fLabel.getAttribute("for"), sel.id);
+  assert.equal(fLabel.textContent, t("You say"));
+
+  const msgSel = hubUi.select([["a", "A"]], "a", () => {}, tl("Conversation"));
+  assert.equal(msgSel.getAttribute("aria-label"), t("Conversation"));
+
+  const clearBtn = hubUi.iconButton("x", tl("Clear search"), () => {});
+  assert.equal(clearBtn.getAttribute("type"), "button");
+  assert.equal(clearBtn.getAttribute("aria-label"), t("Clear search"));
+
+  setLanguage("fr");
+  relabel();
+  assert.equal(inputA.label.textContent, t("Add a word"));
+  assert.equal(area.label.textContent, t("The text Coucou pastes"));
+  assert.equal(fLabel.textContent, t("You say"));
+  assert.equal(msgSel.getAttribute("aria-label"), t("Conversation"));
+  assert.equal(clearBtn.getAttribute("aria-label"), t("Clear search"));
+});
+
+test("settings/parts.ts selectField, textField, and labeledRow pair <label for>, support visuallyHiddenLabel, and relabel()", () => {
+  const sf = settingsParts.selectField(
+    tl("Gateway"),
+    [
+      ["gowa", "GOWA"],
+      ["orbit", "Orbit"],
+    ],
+    "gowa",
+  );
+  assert.ok(sf.select.id);
+  assert.equal(sf.label.getAttribute("for"), sf.select.id);
+  assert.equal(sf.label.textContent, t("Gateway"));
+
+  const tf1 = settingsParts.textField(tl("Relay address"), {
+    placeholder: "wss://",
+  });
+  const tf2 = settingsParts.textField(tl("Relay access key"), {
+    type: "password",
+    visuallyHiddenLabel: true,
+  });
+  assert.ok(tf1.input.id);
+  assert.ok(tf2.input.id);
+  assert.notEqual(tf1.input.id, tf2.input.id);
+  assert.equal(tf1.label.getAttribute("for"), tf1.input.id);
+  assert.equal(tf2.label.getAttribute("for"), tf2.input.id);
+  assert.equal(tf2.label.classList.contains("sr-only"), true);
+
+  setLanguage("fr");
+  relabel();
+  assert.equal(sf.label.textContent, t("Gateway"));
+  assert.equal(tf1.label.textContent, t("Relay address"));
+  assert.equal(tf2.label.textContent, t("Relay access key"));
+});
+
+test("words.ts dictionaryPage, snippetsPage, and settings/whatsapp.ts pair native <label for> on all form controls", async () => {
+  const stubCtx = {
+    hero: (_id, title) => h("header", { text: title }),
+    navigate: () => {},
+    refresh: async () => ({}),
+    setPrefs: async () => {},
+    status: { platform: "windows", prefs: {} },
+  };
+
+  const dictPage = h("div", {});
+  await dictionaryPage(dictPage, stubCtx);
+  const dictLabels = dictPage.find("LABEL");
+  const dictInputs = dictPage.find("INPUT");
+  assert.equal(dictInputs.length, 3);
+  for (const inp of dictInputs) {
+    assert.ok(inp.id, "dictionary input has an id");
+    const paired = dictLabels.find((l) => l.getAttribute("for") === inp.id);
+    assert.ok(paired, "dictionary input is paired with a <label for>");
+    assert.ok(paired.textContent.trim().length > 0);
+  }
+
+  const snipPage = h("div", {});
+  await snippetsPage(snipPage, stubCtx);
+  const snipLabels = snipPage.find("LABEL");
+  const snipControls = [
+    ...snipPage.find("INPUT"),
+    ...snipPage.find("SELECT"),
+    ...snipPage.find("TEXTAREA"),
+  ];
+  assert.equal(snipControls.length, 3);
+  for (const ctrl of snipControls) {
+    assert.ok(ctrl.id, "snippet control has an id");
+    const paired = snipLabels.find((l) => l.getAttribute("for") === ctrl.id);
+    assert.ok(paired, "snippet control is paired with a <label for>");
+    assert.ok(paired.textContent.trim().length > 0);
+  }
+
+  const waHost = {
+    toggle: (on, cb) => settingsMain.toggle(on, cb),
+    setPill: () => {},
+  };
+  const waSec = whatsappSection(waHost);
+  const waLabels = waSec.find("LABEL");
+  for (const lbl of waLabels) {
+    assert.ok(
+      lbl.textContent.trim().length > 0,
+      "no empty <label> stubs remain in whatsappSection",
+    );
+  }
+  for (const ctrl of [...waSec.find("SELECT"), ...waSec.find("INPUT")]) {
+    assert.ok(ctrl.id, "whatsapp control has an id");
+    const paired = waLabels.find((l) => l.getAttribute("for") === ctrl.id);
+    assert.ok(paired, "whatsapp control is paired with a <label for>");
   }
 });

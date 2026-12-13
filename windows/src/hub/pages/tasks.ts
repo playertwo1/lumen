@@ -39,7 +39,7 @@ import {
   type TodoShortcutSettings,
 } from "../../core/tasks";
 import type { HubContext } from "../shell";
-import { button, icon, segmented } from "../ui";
+import { button, fieldRow, icon, segmented, select } from "../ui";
 import { createCalendarPopover, createClockPopover } from "../schedule-picker";
 
 type FilterKind = "all" | TodoBucket;
@@ -1459,15 +1459,16 @@ export async function tasksPage(
             setElementHidden(errBox, false);
             return;
           }
-          const durationSelect = h("select", {
-            class: "hub-input tasks-cal-duration",
-          }) as HTMLSelectElement;
-          for (const mins of [15, 30, 60, 90]) {
-            durationSelect.append(
-              h("option", { value: String(mins), text: `${mins} min` }),
-            );
-          }
-          durationSelect.value = "30";
+          const durationSelect = select(
+            [15, 30, 60, 90].map((mins): [string, string] => [
+              String(mins),
+              `${mins} min`,
+            ]),
+            "30",
+            () => {},
+            { labelledByRow: true },
+          );
+          durationSelect.className = "hub-input tasks-cal-duration";
 
           const titlePreview = fields.titleInput.value.trim() || item.text;
           const timeLabel = live.dueTime ? `${live.dueTime}` : "Dia inteiro";
@@ -1514,12 +1515,10 @@ export async function tasksPage(
           );
           if (live.dueTime) {
             calConfirmHost.append(
-              h(
-                "div",
-                { class: "tasks-google-actions" },
-                h("span", { class: "tasks-field-label", text: "Duração" }),
-                durationSelect,
-              ),
+              fieldRow("Duração", durationSelect, {
+                rowClass: "tasks-google-actions",
+                labelClass: "tasks-field-label",
+              }),
             );
           }
           calConfirmHost.append(

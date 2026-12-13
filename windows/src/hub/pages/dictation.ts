@@ -3,7 +3,7 @@
 // Port of FlowHubHome.swift.
 
 import { h, clear } from "../../views/dom";
-import { t } from "../../i18n/i18n";
+import { t, tl } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import {
   FlowBridge,
@@ -102,7 +102,8 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   });
   const search = h("input", {
     class: "hub-input",
-    placeholder: t("Search dictations"),
+    placeholder: tl("Search dictations"),
+    "aria-label": tl("Search dictations"),
     type: "search",
   }) as HTMLInputElement;
   search.addEventListener("input", () => {

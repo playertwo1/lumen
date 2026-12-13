@@ -357,11 +357,15 @@ export function sessionHistoryCard(
         t("{agent} · no local history", { agent: name }),
       ]),
     ];
-    const agent = select<string>(agentOptions, filter.agent, (value) => {
-      filter.agent = value;
-      draw();
-    });
-    agent.setAttribute("aria-label", t("Filter by agent"));
+    const agent = select<string>(
+      agentOptions,
+      filter.agent,
+      (value) => {
+        filter.agent = value;
+        draw();
+      },
+      t("Filter by agent"),
+    );
     const stateOptions: [string, string][] = [
       ["all", t("All states")],
       ...HISTORY_STATES.map((state): [string, string] => [
@@ -369,11 +373,15 @@ export function sessionHistoryCard(
         STATE_LABELS[state](),
       ]),
     ];
-    const state = select<string>(stateOptions, filter.state, (value) => {
-      filter.state = value as HistoryFilter["state"];
-      draw();
-    });
-    state.setAttribute("aria-label", t("Filter by state"));
+    const state = select<string>(
+      stateOptions,
+      filter.state,
+      (value) => {
+        filter.state = value as HistoryFilter["state"];
+        draw();
+      },
+      t("Filter by state"),
+    );
     const windowPicker = segmented<HistoryFilter["window"]>(
       [
         ["day", t("Last 24 h")],
