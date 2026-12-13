@@ -789,14 +789,24 @@ fn process(
             .settings
             .lock_or_recover()
             .clone();
-        let cleaned = tauri::async_runtime::block_on(cleanup::clean(
-            &prepared.text,
-            style,
-            app_name.as_deref(),
-            &words,
-            engine,
-            &settings,
-        ));
+        let cleaned = tauri::async_runtime::block_on(async {
+            tokio::select! {
+                biased;
+                _ = flow.epoch.cancelled(token) => None,
+                cleaned = cleanup::clean(
+                    &prepared.text,
+                    style,
+                    app_name.as_deref(),
+                    &words,
+                    engine,
+                    &settings,
+                ) => Some(cleaned),
+            }
+        });
+        let Some(cleaned) = cleaned else {
+            crate::log::line("flow: cancelled during clean-up");
+            return Ok(());
+        };
         if text::keeps_marks(&cleaned, &prepared.snippets) {
             written = cleaned;
         }
