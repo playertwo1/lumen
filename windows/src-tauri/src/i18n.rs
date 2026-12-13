@@ -1068,6 +1068,15 @@ mod tests {
             "Full board",
             "Task",
             "Promise",
+            "Follow up",
+            "Create routine",
+            "{name} has not replied yet",
+            "Prepare a follow-up draft on the board. Nothing is sent without your click.",
+            "A follow-up draft is ready on the board. Nothing is sent without your click.",
+            "Follow-up limit (days)",
+            "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.",
+            "1 day",
+            "{count} days",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
