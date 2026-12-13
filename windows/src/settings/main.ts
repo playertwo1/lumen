@@ -1566,7 +1566,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_player",
     name: "Player de música",
-    color: "#8B5CF6",
+    color: "#E99A3D",
     fields: [],
   },
 ];

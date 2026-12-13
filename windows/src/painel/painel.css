@@ -73,10 +73,11 @@
   gap: 7px;
   padding: 8px 18px;
   border-radius: 999px;
+  border: 1px solid transparent;
   background: #17191d;
   color: var(--ink-2);
   font: 500 14px var(--font);
-  transition: background 0.15s, color 0.15s;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
 
 .pn-tab:hover,
@@ -85,8 +86,9 @@
 }
 
 .pn-tab.on {
-  background: var(--ink);
-  color: #0b0c0e;
+  background: var(--hub-accent-soft);
+  border-color: rgba(233, 154, 61, 0.4);
+  color: var(--hub-text);
 }
 
 /* O contador da aba (conversas esperando, e-mails não lidos, agentes, tarefas de hoje): zerado, some. */
@@ -103,7 +105,8 @@
 }
 
 .pn-tab.on .pn-tab-badge {
-  background: #0b0c0e;
+  background: rgba(233, 154, 61, 0.24);
+  color: var(--hub-accent);
 }
 
 .pn-pills {
@@ -273,9 +276,9 @@
 }
 
 .pn-launch-toggle.on {
-  background: rgba(129, 140, 248, 0.2);
-  border-color: rgba(129, 140, 248, 0.45);
-  color: #e0e7ff;
+  background: var(--hub-accent-soft);
+  border-color: rgba(233, 154, 61, 0.4);
+  color: var(--hub-accent);
 }
 
 .pn-rows {
@@ -462,14 +465,15 @@
 }
 
 .pn-btn.primary {
-  background: var(--ink);
-  border-color: var(--ink);
-  color: #0b0c0e;
+  background: var(--hub-accent);
+  border-color: var(--hub-accent);
+  color: var(--hub-on-accent);
 }
 
 .pn-btn.primary:hover,
 .pn-btn.primary:focus-visible {
-  background: #fff;
+  background: var(--hub-accent);
+  filter: brightness(1.06);
 }
 
 .pn-btn.danger {
@@ -478,8 +482,9 @@
 }
 
 .pn-btn.on {
-  border-color: #2dd4bf;
-  color: #5eead4;
+  background: var(--hub-accent-soft);
+  border-color: var(--hub-accent);
+  color: var(--hub-accent);
 }
 
 .pn-btn:disabled {
@@ -673,7 +678,7 @@
 }
 
 .pn-section:nth-child(1) svg {
-  color: #2dd4bf;
+  color: var(--hub-accent);
 }
 
 .pn-section:nth-child(2) svg {
@@ -681,7 +686,7 @@
 }
 
 .pn-section:nth-child(3) svg {
-  color: #c084fc;
+  color: var(--hub-secondary);
 }
 
 .pn-section svg {
@@ -1088,8 +1093,8 @@
 }
 
 .pn-photo-btn:focus-visible {
-  outline: 2px solid #60a5fa;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .pn-photo {
@@ -1160,8 +1165,8 @@ dialog.pn-zoom::backdrop {
 }
 
 .pn-zoom-close:focus-visible {
-  outline: 2px solid #60a5fa;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .pn-zoom-img {
@@ -2112,13 +2117,13 @@ button.pn-q-open:focus-visible {
 }
 
 .pn-q-tag[data-kind="email"] {
-  color: #93c5fd;
-  background: rgba(96, 165, 250, 0.16);
+  color: var(--hub-secondary);
+  background: rgba(255, 255, 255, 0.08);
 }
 
 .pn-q-tag[data-kind="sessao"] {
-  color: #c4b5fd;
-  background: rgba(167, 139, 250, 0.16);
+  color: var(--hub-accent);
+  background: var(--hub-accent-soft);
 }
 
 .pn-q-when {
@@ -2185,7 +2190,7 @@ button.pn-q-open:focus-visible {
 }
 
 .pn-wa-dnd.on .pn-wa-dnd-title {
-  color: #5eead4;
+  color: var(--hub-accent);
 }
 
 .pn-wa-dnd-label {
@@ -2235,8 +2240,8 @@ button.pn-q-open:focus-visible {
 }
 
 .pn-wa-ignored-head.on {
-  border-color: #2dd4bf;
-  color: #5eead4;
+  border-color: var(--hub-accent);
+  color: var(--hub-accent);
 }
 
 .pn-wa-ignored-list {

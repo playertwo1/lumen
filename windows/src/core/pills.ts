@@ -395,7 +395,7 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
   {
     id: "integration_player",
     name: "Player de música",
-    color: "#8B5CF6",
+    color: "#E99A3D",
     category: "service",
     subtitle: N_("Integration"),
     source: "n8n",
