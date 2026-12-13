@@ -329,8 +329,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         draft = { kind: k, target: "", interval: v.defaults[k] };
         draw();
       },
+      t("Watcher type"),
     );
-    kinds.setAttribute("aria-label", t("Watcher type"));
     addBox.append(
       kinds,
       h("div", { class: "hub-note", text: kindNote(draft.kind) }),
@@ -346,8 +346,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           (id) => {
             draft.target = id;
           },
+          t("Conversation"),
         );
-        chats.setAttribute("aria-label", t("Conversation"));
         addBox.append(chats);
       } else {
         const placeholder =

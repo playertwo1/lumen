@@ -1,9 +1,14 @@
 // Small pieces the Coucou window's pages are drawn with: icons, rows, cards,
 // switches, segmented controls. Same look as the Mac's (FlowHub.swift).
 
-import { h, decorativeCanvas, informativeCanvas } from "../views/dom";
+import {
+  h,
+  decorativeCanvas,
+  informativeCanvas,
+  type Attrs,
+} from "../views/dom";
 export { decorativeCanvas, informativeCanvas };
-import { t, type Msg } from "../i18n/i18n";
+import { Msg, t } from "../i18n/i18n";
 import { announce } from "../core/live-region";
 import type { FlowKeyId } from "../core/flow";
 
@@ -95,7 +100,7 @@ export function icon(name: string): SVGSVGElement {
 
 export function iconButton(
   name: string,
-  title: string,
+  title: string | Msg,
   onclick: () => void,
 ): HTMLElement {
   const b = h("button", {
@@ -366,20 +371,239 @@ export function segmented<T extends string>(
   return el;
 }
 
+export type SelectLabel =
+  | string
+  | Msg
+  | { label: string | Msg }
+  | { labelledByRow: true };
+
+let nextControlId = 0;
+
+function uniqueControlId(prefix: string): string {
+  return `${prefix}-${++nextControlId}`;
+}
+
+function isNativeLabelable(el: Element): boolean {
+  return (
+    el.tagName === "INPUT" ||
+    el.tagName === "SELECT" ||
+    el.tagName === "TEXTAREA"
+  );
+}
+
 export function select<T extends string>(
   options: [T, string][],
   value: T,
   onChange: (v: T) => void,
-  label?: string | Msg,
+  label: SelectLabel,
 ): HTMLSelectElement {
+  const ariaLabel =
+    typeof label === "string" || label instanceof Msg
+      ? label
+      : "label" in label
+        ? label.label
+        : undefined;
   const el = h("select", {
     class: "hub-select",
-    ...(label ? { "aria-label": label } : {}),
+    ...(ariaLabel !== undefined ? { "aria-label": ariaLabel } : {}),
   }) as HTMLSelectElement;
   for (const [id, text] of options) el.append(h("option", { value: id, text }));
   el.value = value;
   el.addEventListener("change", () => onChange(el.value as T));
   return el;
+}
+
+export interface FieldRowOptions {
+  labelClass?: string;
+  labelStyle?: string;
+  visuallyHiddenLabel?: boolean;
+  rowClass?: string;
+  rowStyle?: string;
+  describedBy?: HTMLElement | null;
+  extra?: (HTMLElement | null | false)[];
+}
+
+export function fieldRow(
+  labelText: string | Msg,
+  control: HTMLElement,
+  opts: FieldRowOptions = {},
+): HTMLElement {
+  const labelId = uniqueControlId("hub-label");
+  const labelClasses = [
+    opts.labelClass ?? "hub-field-label",
+    opts.visuallyHiddenLabel ? "sr-only" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelAttrs: Attrs = {
+    id: labelId,
+    class: labelClasses,
+    text: labelText,
+  };
+  if (opts.labelStyle) labelAttrs.style = opts.labelStyle;
+  const labelEl = h("label", labelAttrs);
+
+  const wireDescribedBy = (target: HTMLElement) => {
+    const desc = opts.describedBy;
+    if (!desc) return;
+    if (!desc.id) desc.id = uniqueControlId("hub-desc");
+    if (!target.getAttribute("aria-describedby")) {
+      target.setAttribute("aria-describedby", desc.id);
+    }
+  };
+
+  if (isNativeLabelable(control)) {
+    if (!control.id) control.id = uniqueControlId("hub-field");
+    labelEl.setAttribute("for", control.id);
+    wireDescribedBy(control);
+  } else {
+    if (
+      !control.getAttribute("aria-label") &&
+      !control.getAttribute("aria-labelledby")
+    ) {
+      control.setAttribute("aria-labelledby", labelId);
+    }
+    wireDescribedBy(control);
+  }
+
+  const rowAttrs: Attrs = { class: opts.rowClass ?? "hub-row" };
+  if (opts.rowStyle) rowAttrs.style = opts.rowStyle;
+  const el = h("div", rowAttrs, labelEl, control);
+  if (opts.extra) for (const item of opts.extra) if (item) el.append(item);
+  return el;
+}
+
+export interface TextInputOptions {
+  type?: string;
+  placeholder?: string | Msg;
+  value?: string;
+  autocomplete?: string;
+  spellcheck?: boolean;
+  inputClass?: string;
+  inputStyle?: string;
+  fieldClass?: string;
+  fieldStyle?: string;
+  labelClass?: string;
+  labelStyle?: string;
+  visuallyHiddenLabel?: boolean;
+  onEnter?: () => void;
+  onInput?: (value: string) => void;
+}
+
+export interface TextInputField {
+  el: HTMLElement;
+  label: HTMLLabelElement;
+  input: HTMLInputElement;
+}
+
+export function textInput(
+  labelText: string | Msg,
+  opts: TextInputOptions = {},
+): TextInputField {
+  const id = uniqueControlId("hub-input");
+  const inputAttrs: Attrs = {
+    id,
+    class: opts.inputClass ? `hub-input ${opts.inputClass}` : "hub-input",
+    type: opts.type ?? "text",
+  };
+  if (opts.placeholder !== undefined) inputAttrs.placeholder = opts.placeholder;
+  if (opts.value !== undefined) inputAttrs.value = opts.value;
+  if (opts.autocomplete !== undefined)
+    inputAttrs.autocomplete = opts.autocomplete;
+  if (opts.spellcheck !== undefined)
+    inputAttrs.spellcheck = String(opts.spellcheck);
+  if (opts.inputStyle) inputAttrs.style = opts.inputStyle;
+
+  const input = h("input", inputAttrs) as HTMLInputElement;
+  if (opts.value !== undefined) input.value = opts.value;
+  if (opts.onEnter) {
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") opts.onEnter?.();
+    });
+  }
+  if (opts.onInput) {
+    input.addEventListener("input", () => opts.onInput?.(input.value));
+  }
+
+  const labelClasses = [
+    opts.labelClass ?? "hub-field-label",
+    opts.visuallyHiddenLabel ? "sr-only" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelAttrs: Attrs = {
+    for: id,
+    class: labelClasses,
+    text: labelText,
+  };
+  if (opts.labelStyle) labelAttrs.style = opts.labelStyle;
+  const labelEl = h("label", labelAttrs) as HTMLLabelElement;
+
+  const fieldAttrs: Attrs = { class: opts.fieldClass ?? "hub-field" };
+  if (opts.fieldStyle) fieldAttrs.style = opts.fieldStyle;
+  const el = h("div", fieldAttrs, labelEl, input);
+  return { el, label: labelEl, input };
+}
+
+export interface TextAreaOptions {
+  placeholder?: string | Msg;
+  value?: string;
+  rows?: number;
+  textareaClass?: string;
+  textareaStyle?: string;
+  fieldClass?: string;
+  fieldStyle?: string;
+  labelClass?: string;
+  labelStyle?: string;
+  visuallyHiddenLabel?: boolean;
+  onInput?: (value: string) => void;
+}
+
+export interface TextAreaField {
+  el: HTMLElement;
+  label: HTMLLabelElement;
+  textarea: HTMLTextAreaElement;
+}
+
+export function textArea(
+  labelText: string | Msg,
+  opts: TextAreaOptions = {},
+): TextAreaField {
+  const id = uniqueControlId("hub-textarea");
+  const areaAttrs: Attrs = {
+    id,
+    class: opts.textareaClass
+      ? `hub-textarea ${opts.textareaClass}`
+      : "hub-textarea",
+  };
+  if (opts.placeholder !== undefined) areaAttrs.placeholder = opts.placeholder;
+  if (opts.rows !== undefined) areaAttrs.rows = String(opts.rows);
+  if (opts.textareaStyle) areaAttrs.style = opts.textareaStyle;
+
+  const textarea = h("textarea", areaAttrs) as HTMLTextAreaElement;
+  if (opts.value !== undefined) textarea.value = opts.value;
+  if (opts.onInput) {
+    textarea.addEventListener("input", () => opts.onInput?.(textarea.value));
+  }
+
+  const labelClasses = [
+    opts.labelClass ?? "hub-field-label",
+    opts.visuallyHiddenLabel ? "sr-only" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelAttrs: Attrs = {
+    for: id,
+    class: labelClasses,
+    text: labelText,
+  };
+  if (opts.labelStyle) labelAttrs.style = opts.labelStyle;
+  const labelEl = h("label", labelAttrs) as HTMLLabelElement;
+
+  const fieldAttrs: Attrs = { class: opts.fieldClass ?? "hub-field" };
+  if (opts.fieldStyle) fieldAttrs.style = opts.fieldStyle;
+  const el = h("div", fieldAttrs, labelEl, textarea);
+  return { el, label: labelEl, textarea };
 }
 
 /** One key of a shortcut, as it is printed on the keyboard. */
