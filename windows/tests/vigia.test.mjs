@@ -31,6 +31,7 @@ const watcher = (extra = {}) => ({
   id: "v1",
   kind: "ci",
   target: "dono/repo",
+  targetId: "dono/repo",
   intervalMin: 10,
   enabled: true,
   offByFailures: false,
@@ -269,4 +270,222 @@ test("a ilha liga o aviso de vigia à página vigia do Hub", () => {
     islandSrc,
     /case "hubPage":[\s\S]*openSettingsWindow\(action\.page\)/,
   );
+});
+
+test("edição inline preserva o id, valida alvo, usa targetId em message e oculta Editar em cota", async () => {
+  const calls = [];
+  let current = view({
+    vigias: [
+      watcher({
+        id: "v-ci",
+        kind: "ci",
+        target: "dono/repo",
+        targetId: "dono/repo",
+      }),
+      watcher({
+        id: "v-msg",
+        kind: "message",
+        target: "Ana Sintetica",
+        targetId: "0123456789abcdef",
+        ci: null,
+      }),
+      watcher({
+        id: "v-quota",
+        kind: "quota",
+        target: "",
+        targetId: "",
+        ci: null,
+      }),
+    ],
+    chats: [
+      { chatId: "0123456789abcdef", name: "Ana Sintetica" },
+      { chatId: "fedcba9876543210", name: "Bruno Sintetico" },
+    ],
+  });
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_update") {
+      current = view({
+        ...current,
+        vigias: current.vigias.map((w) =>
+          w.id === args.id
+            ? {
+                ...w,
+                target:
+                  w.kind === "message"
+                    ? (current.chats.find((c) => c.chatId === args.target)
+                        ?.name ?? args.target)
+                    : args.target,
+                targetId: args.target,
+              }
+            : w,
+        ),
+      });
+    }
+    return current;
+  };
+
+  const page = root();
+  await vigiaPage(page, makeCtx());
+  await flush();
+
+  const rows = page.find(".vg-watcher-row");
+  assert.equal(rows.length, 3);
+  // Quota não precisa de alvo: não mostra botão Editar, mas mostra Verificar agora.
+  const quotaButtons = rows[2].find("button").map((b) => b.textContent);
+  assert.ok(!quotaButtons.includes("Editar"));
+  assert.ok(quotaButtons.includes("Verificar agora"));
+
+  // Abre edição inline no vigia de CI.
+  rows[0]
+    .find("button")
+    .find((b) => b.textContent === "Editar")
+    .fire("click");
+  await flush();
+
+  const ciRow = page.find(".vg-watcher-row")[0];
+  const input = ciRow.find(".vg-edit-input")[0];
+  assert.equal(input.value, "dono/repo");
+
+  // Alvo inválido mostra erro sem chamar o backend.
+  input.value = "sem-barra";
+  input.fire("input");
+  ciRow
+    .find("button")
+    .find((b) => b.textContent === "Salvar")
+    .fire("click");
+  await flush();
+  assert.equal(
+    calls.filter((c) => c[0] === "vigia_update").length,
+    0,
+    "alvo inválido não chama vigia_update",
+  );
+  assert.match(page.find(".ac-error")[0].textContent, /dono\/repositório/i);
+
+  // Salva alvo válido no lugar.
+  input.value = "playertwo1/lumen";
+  input.fire("input");
+  ciRow
+    .find("button")
+    .find((b) => b.textContent === "Salvar")
+    .fire("click");
+  await flush();
+
+  const updateCall = calls.find((c) => c[0] === "vigia_update");
+  assert.deepEqual(updateCall, [
+    "vigia_update",
+    { id: "v-ci", target: "playertwo1/lumen" },
+  ]);
+  assert.equal(page.find(".vg-edit-row").length, 0);
+  assert.match(
+    page.find(".vg-watcher-row")[0].textContent,
+    /playertwo1\/lumen/,
+  );
+
+  // Vigia de mensagem abre o select já no targetId (chat_id) e salva o novo chatId.
+  page
+    .find(".vg-watcher-row")[1]
+    .find("button")
+    .find((b) => b.textContent === "Editar")
+    .fire("click");
+  await flush();
+
+  const msgSelect = page.find(".vg-watcher-row")[1].find("select")[0];
+  assert.equal(msgSelect.value, "0123456789abcdef");
+  msgSelect.value = "fedcba9876543210";
+  msgSelect.fire("change");
+  page
+    .find(".vg-watcher-row")[1]
+    .find("button")
+    .find((b) => b.textContent === "Salvar")
+    .fire("click");
+  await flush();
+
+  assert.deepEqual(calls.at(-1), [
+    "vigia_update",
+    { id: "v-msg", target: "fedcba9876543210" },
+  ]);
+  assert.match(page.find(".vg-watcher-row")[1].textContent, /Bruno Sintetico/);
+
+  // Cancelar fecha a edição inline sem chamar o backend.
+  page
+    .find(".vg-watcher-row")[0]
+    .find("button")
+    .find((b) => b.textContent === "Editar")
+    .fire("click");
+  await flush();
+  assert.equal(page.find(".vg-edit-row").length, 1);
+  page
+    .find(".vg-watcher-row")[0]
+    .find("button")
+    .find((b) => b.textContent === "Cancelar")
+    .fire("click");
+  await flush();
+  assert.equal(page.find(".vg-edit-row").length, 0);
+
+  internals.invoke = originalInvoke;
+});
+
+test("checagem manual chama vigia_check_now, desabilita o botão em voo e recupera após erro", async () => {
+  const calls = [];
+  let resolveCheck;
+  let shouldFail = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_check_now") {
+      return await new Promise((resolve, reject) => {
+        resolveCheck = () => {
+          if (shouldFail) reject("integrações pausadas");
+          else
+            resolve(
+              view({
+                vigias: [
+                  watcher({
+                    history: [{ atMs: 2000, result: "ok" }],
+                  }),
+                ],
+              }),
+            );
+        };
+      });
+    }
+    return view();
+  };
+
+  const page = root();
+  await vigiaPage(page, makeCtx());
+  await flush();
+
+  const checkBtn = () =>
+    page
+      .find(".vg-watcher-row")[0]
+      .find("button")
+      .find((b) => b.textContent === "Verificar agora");
+
+  checkBtn().fire("click");
+  await flush();
+  assert.equal(checkBtn().disabled, true);
+  assert.equal(checkBtn().getAttribute("aria-busy"), "true");
+  // Segundo clique enquanto em voo não dispara outra chamada.
+  checkBtn().fire("click");
+  assert.equal(calls.filter((c) => c[0] === "vigia_check_now").length, 1);
+
+  resolveCheck();
+  await flush();
+  assert.equal(checkBtn().disabled, false);
+  assert.match(page.textContent, /Conferido: nada de novo/);
+
+  // Erro na checagem reabilita o botão e exibe o erro.
+  shouldFail = true;
+  checkBtn().fire("click");
+  await flush();
+  assert.equal(checkBtn().disabled, true);
+  resolveCheck();
+  await flush();
+  assert.equal(checkBtn().disabled, false);
+  assert.match(page.find(".ac-error")[0].textContent, /integrações pausadas/);
+
+  internals.invoke = originalInvoke;
 });
