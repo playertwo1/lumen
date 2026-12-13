@@ -144,9 +144,9 @@ function openLength(l: Look): number {
     ? Date.now() - state.noteStartedAt >= 3_600_000
     : false;
   switch (l) {
-    // Mochi and `n` buttons: 60 + 30 each (the dictation toolbar is Mochi and 3: 150).
+    // Mochi and `n` buttons: 60 + 30 each (the dictation toolbar is Mochi and 5: 210).
     case "toolbar":
-      return 180;
+      return 210;
     case "commands":
       return 60 + 30 * (commandButtons.length + 1);
     case "note":
@@ -174,6 +174,7 @@ function pillButton(
       .filter(Boolean)
       .join(" "),
   );
+  b.setAttribute("aria-label", tip);
   b.append(svgIcon(icon));
   b.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -272,6 +273,11 @@ function content(l: Look): HTMLElement {
           () => void FlowBridge.pillAction("note"),
         ),
         pillButton(
+          "copy",
+          "Copiar último ditado",
+          () => void FlowBridge.pillAction("copyLast"),
+        ),
+        pillButton(
           "window",
           t("Open Coucou"),
           () => void FlowBridge.pillAction("hub"),
@@ -353,21 +359,34 @@ function bubble(): HTMLElement | null {
         clipboard: "copy",
         download: "download",
         check: "check",
-        error: "x",
+        error: "warning",
       }[a.icon] ?? "check";
     icon.append(svgIcon(name));
     icon.style.color = a.tint;
     b.append(icon, el("span", "text", a.text));
-    if (a.action) {
-      const act = el("button", "act", a.action);
-      act.addEventListener(
-        "click",
-        () => void FlowBridge.pillAction("announcement", a.id),
-      );
-      b.append(act);
+    if (a.action || a.secondaryAction) {
+      const actions = el("div", "bubble-actions");
+      if (a.action) {
+        const act = el("button", "act", a.action);
+        act.addEventListener(
+          "click",
+          () => void FlowBridge.pillAction("announcement", a.id),
+        );
+        actions.append(act);
+      }
+      if (a.secondaryAction) {
+        const sec = el("button", "act secondary", a.secondaryAction);
+        sec.addEventListener(
+          "click",
+          () => void FlowBridge.pillAction("announcementSecondary", a.id),
+        );
+        actions.append(sec);
+      }
+      b.append(actions);
     }
     const close = el("button", "close");
     close.title = t("Close");
+    close.setAttribute("aria-label", t("Close"));
     close.append(svgIcon("x"));
     close.addEventListener(
       "click",
@@ -491,15 +510,14 @@ function render() {
     platform === "windows"
       ? listeningMascot(state.mascot, state.phase, state.edge)
       : null;
+  const b = state.announcement || (!preview && !bird) ? bubble() : null;
   if (preview || bird) {
     const decoration = el("div", "live-decoration");
     if (bird) decoration.append(bird);
     if (preview) decoration.append(preview);
     root.prepend(decoration);
-  } else {
-    const b = bubble();
-    if (b) root.prepend(b);
   }
+  if (b) root.prepend(b);
   const previewLine = preview?.querySelector<HTMLElement>(".live-preview-line");
   if (previewLine) previewLine.scrollTop = previewLine.scrollHeight;
   if (capsule.parentNode !== root) root.append(capsule);
@@ -525,20 +543,20 @@ function reportHot() {
   const open = look() !== "resting";
   // The pill: a generous zone around the small resting one, the capsule once open.
   if (state.edge === "bottom" || state.edge === "top") {
-    const w = open ? 200 : 96;
+    const w = open ? 220 : 96;
     const h = open ? 46 : 26;
     rects.push([(W - w) / 2, state.edge === "top" ? 0 : H - h, w, h]);
   } else if (state.edge === "bottom-left") {
-    const w = open ? 200 : 96;
+    const w = open ? 220 : 96;
     const h = open ? 46 : 26;
     rects.push([0, H - h, w, h]);
   } else if (state.edge === "bottom-right") {
-    const w = open ? 200 : 96;
+    const w = open ? 220 : 96;
     const h = open ? 46 : 26;
     rects.push([W - w, H - h, w, h]);
   } else {
     const w = open ? 46 : 26;
-    const h = open ? 200 : 96;
+    const h = open ? 220 : 96;
     rects.push([state.edge === "left" ? 0 : W - w, (H - h) / 2, w, h]);
   }
   const b = root.querySelector<HTMLElement>(".bubble");
