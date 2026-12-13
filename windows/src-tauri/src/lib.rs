@@ -1692,6 +1692,8 @@ pub fn run() {
             proativo::proativo_view,
             proativo::proativo_em_silencio,
             proativo::proativo_dismiss,
+            proativo::proativo_release_held,
+            proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
