@@ -32,7 +32,13 @@ import {
 } from "../../core/avisos";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button } from "../ui";
+import {
+  assistantCard,
+  button,
+  contextualButton,
+  contextualLabel,
+  sectionHeading,
+} from "../ui";
 
 export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -80,12 +86,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function noticeCard(a: Aviso): HTMLElement {
+    const title = avisoTitle(a);
+    const context = a.text ? `${title} — ${a.text}` : title;
     const actions = h("div", { class: "av-actions" });
     const feedbackSlot = h("div", { class: "av-feedback" });
     if (a.kind === "waiting")
       actions.append(
-        button(
+        contextualButton(
           t("Open the board"),
+          context,
           () => ctx.navigate("kanban"),
           "primary",
           true,
@@ -106,8 +115,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       );
     if (a.kind === "suggestion" && a.sub === "agenda")
       actions.append(
-        button(
+        contextualButton(
           t("Open the Agenda"),
+          context,
           () => ctx.navigate("agenda"),
           "primary",
           true,
@@ -127,14 +137,16 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     actions.append(
-      button(
+      contextualButton(
         "Útil",
+        context,
         () => void AvisosBridge.feedback(a.id, "useful").then(show),
         "",
         true,
       ),
-      button(
+      contextualButton(
         "Não foi útil",
+        context,
         () => {
           if (feedbackSlot.childNodes.length > 0) {
             clear(feedbackSlot);
@@ -145,19 +157,27 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               h(
                 "div",
                 { class: "av-actions" },
-                button(
+                contextualButton(
                   "Não avisar mais sobre esta conversa",
+                  context,
                   () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
                   "",
                   true,
                 ),
-                button(
+                contextualButton(
                   "Esperar mais antes de avisar",
+                  context,
                   () => void AvisosBridge.feedback(a.id, "waitMore").then(show),
                   "",
                   true,
                 ),
-                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+                contextualButton(
+                  t("Cancel"),
+                  context,
+                  () => clear(feedbackSlot),
+                  "",
+                  true,
+                ),
               ),
             );
             return;
@@ -171,8 +191,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               h(
                 "div",
                 { class: "av-actions" },
-                button(
+                contextualButton(
                   label,
+                  context,
                   () =>
                     void AvisosBridge.feedback(a.id, "muteSuggestion").then(
                       show,
@@ -180,7 +201,13 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   "",
                   true,
                 ),
-                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+                contextualButton(
+                  t("Cancel"),
+                  context,
+                  () => clear(feedbackSlot),
+                  "",
+                  true,
+                ),
               ),
             );
             return;
@@ -190,13 +217,20 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               h(
                 "div",
                 { class: "av-actions" },
-                button(
+                contextualButton(
                   "Não avisar mais sobre esta conversa",
+                  context,
                   () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
                   "",
                   true,
                 ),
-                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+                contextualButton(
+                  t("Cancel"),
+                  context,
+                  () => clear(feedbackSlot),
+                  "",
+                  true,
+                ),
               ),
             );
             return;
@@ -206,18 +240,20 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         "",
         true,
       ),
-      button(
+      contextualButton(
         t("Dismiss"),
+        context,
         () => void AvisosBridge.dismiss(a.id).then(show),
         "",
         true,
       ),
     );
-    const card = h(
-      "div",
-      { class: "av-card", "data-kind": a.kind },
-      h("div", { class: "av-title", text: avisoTitle(a) }),
-    );
+    const { el: card, heading } = assistantCard(title, {
+      className: "av-card",
+      headingClassName: "av-title",
+      attrs: { "data-kind": a.kind },
+    });
+    card.append(heading);
     if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
     card.append(
       h("div", { class: "hub-note", text: avisoNote(a) }),
@@ -228,38 +264,47 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function heldCard(a: Aviso): HTMLElement {
+    const title = avisoTitle(a);
+    const context = a.text ? `${title} — ${a.text}` : title;
     const actions = h(
       "div",
       { class: "av-actions" },
-      button(
+      contextualButton(
         t("Notify now"),
+        context,
         () => void AvisosBridge.releaseHeld(a.id).then(show),
         "primary",
         true,
       ),
     );
-    const card = h(
-      "div",
-      { class: "av-card", "data-kind": a.kind, "data-held": "true" },
-      h("div", { class: "av-title", text: avisoTitle(a) }),
-    );
+    const { el: card, heading } = assistantCard(title, {
+      className: "av-card",
+      headingClassName: "av-title",
+      attrs: { "data-kind": a.kind, "data-held": "true" },
+    });
+    card.append(heading);
     if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
     card.append(h("div", { class: "hub-note", text: avisoNote(a) }), actions);
     return card;
   }
 
   function promiseCard(p: PromiseCard): HTMLElement {
+    const titleText = p.name
+      ? t("You promised {name}", { name: p.name })
+      : t("You made a promise");
+    const context = p.name ? `${p.name} — ${p.said}` : p.said || titleText;
     const date = h("input", {
       type: "date",
       class: "hub-input",
       value: p.date ?? "",
-      "aria-label": t("Date"),
+      "aria-label": contextualLabel(t("Date"), context),
     }) as HTMLInputElement;
     const actions = h("div", { class: "av-actions" });
     actions.append(
       date,
-      button(
+      contextualButton(
         t("Save date"),
+        context,
         () => {
           if (date.value)
             void AvisosBridge.setPromiseDate(p.id, date.value).then(show);
@@ -267,32 +312,35 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         "",
         true,
       ),
-      button(
+      contextualButton(
         t("Done"),
+        context,
         () => void AvisosBridge.closePromise(p.id, true).then(show),
         "primary",
         true,
       ),
-      button(
+      contextualButton(
         t("Dismiss"),
+        context,
         () => void AvisosBridge.closePromise(p.id, false).then(show),
         "",
         true,
       ),
-      button(t("Make it a task"), () => openDraft(), "", true),
+      contextualButton(
+        t("Make it a task"),
+        context,
+        () => openDraft(),
+        "",
+        true,
+      ),
     );
     const draftSlot = h("div");
-    const card = h(
-      "div",
-      { class: "av-card", "data-state": p.state },
-      h("div", {
-        class: "av-title",
-        text: p.name
-          ? t("You promised {name}", { name: p.name })
-          : t("You made a promise"),
-      }),
-      h("div", { class: "hub-note", text: promiseWhen(p) }),
-    );
+    const { el: card, heading } = assistantCard(titleText, {
+      className: "av-card",
+      headingClassName: "av-title",
+      attrs: { "data-state": p.state },
+    });
+    card.append(heading, h("div", { class: "hub-note", text: promiseWhen(p) }));
     for (const m of p.context)
       card.append(h("div", { class: "av-context", text: m.text }));
     card.append(
@@ -315,7 +363,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         type: "date",
         class: "hub-input",
         value: draft.date ?? "",
-        "aria-label": t("Date"),
+        "aria-label": contextualLabel(t("Date"), context),
       }) as HTMLInputElement;
       title.value = draft.title;
       day.value = draft.date ?? "";
@@ -323,8 +371,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         class: "hub-note",
         politeness: "assertive",
       });
-      const confirm = button(
+      const confirm = contextualButton(
         t("Confirm task"),
+        context,
         () => {
           const text = title.value.trim();
           if (!text) {
@@ -347,9 +396,18 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         "primary",
         true,
       );
-      const cancel = button(t("Cancel"), () => clear(draftSlot), "", true);
+      const cancel = contextualButton(
+        t("Cancel"),
+        context,
+        () => clear(draftSlot),
+        "",
+        true,
+      );
       draftSlot.append(
-        h("div", { class: "av-title", text: t("Task proposal") }),
+        h("h4", {
+          class: "hub-sub-heading av-title",
+          text: t("Task proposal"),
+        }),
         h("div", { class: "av-actions" }, title, day),
         status.el,
         h("div", { class: "av-actions" }, confirm, cancel),
@@ -386,7 +444,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     start.addEventListener("change", apply);
     end.addEventListener("change", apply);
     settingsBox.append(
-      h("div", { class: "av-title", text: t("Quiet hours") }),
+      sectionHeading(t("Quiet hours"), "av-title"),
       h("div", {
         class: "hub-note",
         text: t(
@@ -420,10 +478,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     }
     if (v.chats.length > 0) {
       settingsBox.append(
-        h("div", {
-          class: "av-title",
-          text: t("Waiting limit per conversation"),
-        }),
+        sectionHeading(t("Waiting limit per conversation"), "av-title"),
         h("div", {
           class: "hub-note",
           text: t(
@@ -450,7 +505,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         ).then(show),
     );
     settingsBox.append(
-      h("div", { class: "av-title", text: t("Follow-up limit (days)") }),
+      sectionHeading(t("Follow-up limit (days)"), "av-title"),
       h("div", {
         class: "hub-note",
         text: t(
@@ -461,9 +516,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "av-actions" }, followupInput),
     );
     const rules = v.rules ?? [];
-    settingsBox.append(
-      h("div", { class: "av-title", text: "O que o Lumen aprendeu" }),
-    );
+    settingsBox.append(sectionHeading("O que o Lumen aprendeu", "av-title"));
     if (rules.length === 0) {
       settingsBox.append(
         h("div", {
@@ -474,13 +527,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     } else {
       const rulesBox = h("div", { class: "av-rules" });
       for (const r of rules) {
+        const sentence = ruleSentence(r);
         rulesBox.append(
           h(
             "div",
             { class: "av-rule" },
-            h("span", { class: "av-rule-text", text: ruleSentence(r) }),
-            button(
+            h("span", { class: "av-rule-text", text: sentence }),
+            contextualButton(
               "Apagar",
+              sentence,
               () => void AvisosBridge.deleteRule(r.id).then(show),
               "",
               true,
@@ -508,10 +563,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "av-card", "data-kind": "autoPaused" },
-          h("div", {
-            class: "av-title",
-            text: t("Proactive notices paused"),
-          }),
+          sectionHeading(t("Proactive notices paused"), "av-title"),
           h("div", {
             class: "hub-note",
             text: t(
@@ -532,7 +584,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       );
     }
     clear(noticesBox);
-    noticesBox.append(h("div", { class: "av-title", text: t("Notices") }));
+    noticesBox.append(sectionHeading(t("Notices"), "av-title"));
     if (view.avisos.length === 0)
       noticesBox.append(
         h("div", { class: "hub-note", text: t("No notices right now.") }),
@@ -541,14 +593,12 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     clear(heldBox);
     heldBox.hidden = view.held.length === 0;
     if (view.held.length > 0) {
-      heldBox.append(h("div", { class: "av-title", text: t("Held notices") }));
+      heldBox.append(sectionHeading(t("Held notices"), "av-title"));
       for (const a of view.held) heldBox.append(heldCard(a));
     }
     clear(promisesBox);
     const promises = openPromises(view.promises);
-    promisesBox.append(
-      h("div", { class: "av-title", text: t("Your promises") }),
-    );
+    promisesBox.append(sectionHeading(t("Your promises"), "av-title"));
     if (promises.length === 0)
       promisesBox.append(
         h("div", {

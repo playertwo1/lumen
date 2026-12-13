@@ -267,11 +267,14 @@ test("header do Notch aberto tem 10 abas somente icônicas incluindo tarefas, Ag
   assert.deepEqual(actionsDone, ["taskCapture", "agenda"]);
   State.view = "taskCapture";
 
-  const notesTab = tabs[6];
+  const clipboardTab = tabs[6];
+  assert.equal(clipboardTab.getAttribute("title"), "Área de transferência");
+
+  const notesTab = tabs[7];
   assert.equal(notesTab.getAttribute("title"), "Abrir Anotador");
   notesTab.fire("click");
 
-  const mailTab = tabs[7];
+  const mailTab = tabs[8];
   assert.equal(mailTab.getAttribute("title"), "Abrir E-mail (Visão geral)");
   mailTab.fire("click");
   assert.deepEqual(hubPages, ["notes", "mailOverview"]);
@@ -288,8 +291,6 @@ test("header do Notch aberto tem 10 abas somente icônicas incluindo tarefas, Ag
   assert.equal(tasksTab.classList.contains("on"), false);
   assert.equal(tabs[0].classList.contains("on"), true);
 
-  const clipboardTab = tabs[8];
-  assert.equal(clipboardTab.getAttribute("title"), "Área de transferência");
   clipboardTab.fire("click");
   assert.equal(State.view, "clipboard");
   assert.equal(tabs[9].getAttribute("title"), "Copiar texto da tela");
@@ -924,34 +925,30 @@ test("#bot-canvas é acessível por teclado, openPainel expande do modo compacto
     State.view = "overview";
     island = new Island(root);
 
+    const botBtn = root.querySelector("#bot-btn");
     const botCanvas = root.querySelector("#bot-canvas");
+    assert.ok(botBtn);
     assert.ok(botCanvas);
-    assert.equal(botCanvas.getAttribute("role"), "button");
-    assert.equal(botCanvas.getAttribute("tabindex"), "0");
-    assert.ok(botCanvas.getAttribute("aria-label"));
-    assert.ok(botCanvas.getAttribute("title"));
+    assert.equal(botBtn.tagName, "BUTTON");
+    assert.equal(botCanvas.getAttribute("aria-hidden"), "true");
+    assert.ok(botBtn.getAttribute("aria-label"));
+    assert.ok(botBtn.getAttribute("title"));
 
     // openPainelAt('dia') a partir do modo compacto expande e abre o painel
     await island.openPainelAt("dia");
     assert.equal(State.mode, "expanded");
     assert.equal(State.view, "painel");
 
-    // Fechar e testar ativação via teclado (Enter) no #bot-canvas
+    // Fechar e testar ativação via botão nativo #bot-btn
     island.closePainel();
     State.mode = "expanded";
     State.view = "overview";
-    let prevented = false;
     let stopped = false;
-    botCanvas.fire("keydown", {
-      key: "Enter",
-      preventDefault: () => {
-        prevented = true;
-      },
+    botBtn.fire("click", {
       stopPropagation: () => {
         stopped = true;
       },
     });
-    assert.equal(prevented, true);
     assert.equal(stopped, true);
     await flush();
     assert.equal(State.view, "painel");

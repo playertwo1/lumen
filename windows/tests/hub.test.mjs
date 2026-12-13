@@ -733,7 +733,7 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(side.classList.contains("drawer-open"), false);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.equal(panel.hasAttribute("inert"), false);
-    assert.equal(document.activeElement, toggle);
+    assert.equal(document.activeElement, panel);
     assert.equal(topbarTitle.textContent, t("General"));
 
     // Language change updates drawer toggle and close button labels

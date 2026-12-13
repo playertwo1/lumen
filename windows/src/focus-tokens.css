@@ -3,7 +3,7 @@
    Windows High Contrast / forced-colors fallback (Technique G149). */
 
 :root {
-  --focus-ring-color: #5eead4;
+  --focus-ring-color: #E99A3D;
   --focus-ring-width: 2px;
   --focus-ring-offset: 2px;
   --focus-ring-separator: #0b0c0e;
