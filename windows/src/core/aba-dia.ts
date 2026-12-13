@@ -284,8 +284,9 @@ function mailDedupeKey(sender: string, subject: string): string {
  * Promove o item mais urgente de cada categoria para o topo, mantendo o restante ordenado abaixo.
  */
 export function precisaDeVoce(input: PrecisaEntrada): PrecisaResultado {
-  const permissaoRow = input.pendingApproval
-    ? (input.rows.find((r) => r.id === input.pendingApproval!.pillId) ?? null)
+  const pendingApproval = input.pendingApproval;
+  const permissaoRow = pendingApproval
+    ? (input.rows.find((r) => r.id === pendingApproval.pillId) ?? null)
     : null;
 
   const itens: ItemPrecisa[] = [];
@@ -384,8 +385,9 @@ export function precisaDeVoce(input: PrecisaEntrada): PrecisaResultado {
 
   let promotedMail = false;
   for (const c of precisaMails) {
-    const sender = c.mail!.sender.trim() || c.title;
-    const subject = c.mail!.subject.trim() || c.title;
+    if (!c.mail) continue;
+    const sender = c.mail.sender.trim() || c.title;
+    const subject = c.mail.subject.trim() || c.title;
     push({
       id: `mail:${c.id}`,
       kind: "email",

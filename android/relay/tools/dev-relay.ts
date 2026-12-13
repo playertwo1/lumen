@@ -319,7 +319,9 @@ export async function startRelay(
   const port = typeof address === "object" && address ? address.port : 0;
   return {
     port,
-    setAccessKey: (key) => void (accessKey = key),
+    setAccessKey: (key) => {
+      accessKey = key;
+    },
     rooms: () => rooms.size,
     close: () =>
       new Promise<void>((resolve) => {
