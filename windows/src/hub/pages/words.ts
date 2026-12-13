@@ -3,7 +3,7 @@
 
 import { h, clear } from "../../views/dom";
 import { t, tl } from "../../i18n/i18n";
-import { announce } from "../../core/live-region";
+import { liveBannerSlot } from "../../core/live-region";
 import {
   FlowBridge,
   type Replacement,
@@ -50,18 +50,15 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     ),
   );
   const write = pageSave(page);
-  const notice = h("div", {
+  const notice = liveBannerSlot({
     class: "hub-status-ok",
-    role: "status",
-    "aria-live": "polite",
+    hideWhenEmpty: true,
   });
-  notice.hidden = true;
-  page.append(notice);
+  page.append(notice.el);
 
   const showNotice = (msg: string) => {
-    notice.textContent = msg;
-    notice.hidden = !msg;
-    if (msg) announce(msg, { politeness: "polite" });
+    if (msg) notice.show(msg);
+    else notice.clear();
   };
 
   const fail = (msg: string) => {
@@ -162,6 +159,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     for (const w of filtered) {
       const remove = h("button", {
         type: "button",
+        class: "hit-target",
         title: t("Delete"),
         "aria-label": t("Delete"),
       });

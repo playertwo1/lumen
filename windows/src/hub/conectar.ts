@@ -4,6 +4,11 @@
 // pura e as pontes estão em core/conectar.ts. Segredo nenhum passa por aqui: o Rust lê o arquivo e
 // guarda no cofre do sistema. Texto de erro e de caminho entra na tela como texto.
 
+import {
+  alertBanner,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
 import { clear, h } from "../views/dom";
 import {
   ConectarBridge,
@@ -112,10 +117,17 @@ export function orbitConnector(
       );
     }
     el.append(row);
-    if (message)
+    if (message) {
       el.append(
-        h("div", { class: "hub-note gw-error", role: "alert", text: message }),
+        alertBanner({
+          class: "hub-note gw-error",
+          text: message,
+          dedupeKey: "conectar-orbit-err",
+        }),
       );
+    } else {
+      resetBannerDedupe("conectar-orbit-err", "assertive");
+    }
   }
 
   async function connect(root: string) {
@@ -265,18 +277,26 @@ export function googleWizard(
     );
     if (phase === "pronto") {
       el.append(
-        h("div", {
+        statusBanner({
           class: "hub-note",
-          role: "status",
           text: "Pronto: a Google Agenda aparece na sua Agenda.",
+          dedupeKey: "conectar-google-ready",
         }),
       );
-      if (error)
+      if (error) {
         el.append(
-          h("div", { class: "hub-note gw-error", role: "alert", text: error }),
+          alertBanner({
+            class: "hub-note gw-error",
+            text: error,
+            dedupeKey: "conectar-google-err",
+          }),
         );
+      } else {
+        resetBannerDedupe("conectar-google-err", "assertive");
+      }
       return;
     }
+    resetBannerDedupe("conectar-google-ready", "polite");
 
     // Passo 1
     el.append(
@@ -371,12 +391,28 @@ export function googleWizard(
         }),
       );
     }
-    if (notice)
-      el.append(h("div", { class: "hub-note", role: "status", text: notice }));
-    if (error)
+    if (notice) {
       el.append(
-        h("div", { class: "hub-note gw-error", role: "alert", text: error }),
+        statusBanner({
+          class: "hub-note",
+          text: notice,
+          dedupeKey: "conectar-google-notice",
+        }),
       );
+    } else {
+      resetBannerDedupe("conectar-google-notice", "polite");
+    }
+    if (error) {
+      el.append(
+        alertBanner({
+          class: "hub-note gw-error",
+          text: error,
+          dedupeKey: "conectar-google-err",
+        }),
+      );
+    } else {
+      resetBannerDedupe("conectar-google-err", "assertive");
+    }
   }
 
   async function start() {
