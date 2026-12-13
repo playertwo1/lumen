@@ -298,6 +298,13 @@ export class MemoryMailboxStorage implements MailboxStorage {
       enqueuedBytes: cur.enqueuedBytes + bytesDelta,
     };
     this.usage.set(day, next);
+    const ms = Date.parse(`${day}T00:00:00Z`);
+    if (!Number.isNaN(ms)) {
+      const cutoff = new Date(ms - 30 * 86_400_000).toISOString().slice(0, 10);
+      for (const k of this.usage.keys()) {
+        if (k < cutoff) this.usage.delete(k);
+      }
+    }
     return next;
   }
 

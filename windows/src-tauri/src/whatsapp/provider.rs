@@ -1896,17 +1896,23 @@ mod tests {
         // Out-of-order completion still yields original index order and respects cap.
         let in_flight = Arc::new(AtomicUsize::new(0));
         let max_in_flight = Arc::new(AtomicUsize::new(0));
+        // Force at least two concurrent tasks to overlap before releasing, regardless of CPU speed.
+        let overlap_barrier = Arc::new(tokio::sync::Barrier::new(2));
         let out = block_on(fetch_bounded(
             (0usize..12).collect(),
             BATCH_CONCURRENCY,
             |i| {
                 let in_flight = in_flight.clone();
                 let max_in_flight = max_in_flight.clone();
+                let overlap_barrier = overlap_barrier.clone();
                 async move {
                     let cur = in_flight.fetch_add(1, Ordering::SeqCst) + 1;
                     max_in_flight.fetch_max(cur, Ordering::SeqCst);
-                    // Earlier items finish slower than later items.
-                    tokio::time::sleep(Duration::from_millis(((12 - i) * 4) as u64)).await;
+                    if i < 2 {
+                        overlap_barrier.wait().await;
+                    } else {
+                        tokio::task::yield_now().await;
+                    }
                     in_flight.fetch_sub(1, Ordering::SeqCst);
                     if i == 5 {
                         Err(WaError::Refused("skip".into()))
@@ -1931,18 +1937,21 @@ mod tests {
 
         // Aborting error cancels remaining queued work.
         let started = Arc::new(AtomicUsize::new(0));
+        let hold = Arc::new(tokio::sync::Notify::new());
         let err = block_on(fetch_bounded(
             (0usize..20).collect(),
             BATCH_CONCURRENCY,
             |i| {
                 let started = started.clone();
+                let hold = hold.clone();
                 async move {
                     started.fetch_add(1, Ordering::SeqCst);
                     if i == 1 {
-                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        tokio::task::yield_now().await;
                         return Err(WaError::Unreachable);
                     }
-                    tokio::time::sleep(Duration::from_millis(80)).await;
+                    // Non-aborting tasks stay pending until cancelled by the abort.
+                    hold.notified().await;
                     Ok(i)
                 }
             },

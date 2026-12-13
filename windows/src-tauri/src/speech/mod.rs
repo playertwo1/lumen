@@ -1178,7 +1178,6 @@ mod tests {
 
         let mut finished_at = None;
         let transcript = transcribe_chunks(&samples, &gate, DecodePriority::Final, |_| {
-            std::thread::sleep(Duration::from_millis(15));
             finished_at = Some(Instant::now());
             Some(ChunkResult {
                 text: "teste".into(),

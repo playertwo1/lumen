@@ -39,17 +39,41 @@ interface Attachment {
 }
 
 const OPEN = 1;
+const DAILY_USAGE_RETENTION_DAYS = 30;
+
+function dailyUsageCutoff(day: string): string {
+  const ms = Date.parse(`${day}T00:00:00Z`);
+  if (Number.isNaN(ms)) return day;
+  return new Date(ms - DAILY_USAGE_RETENTION_DAYS * 86_400_000)
+    .toISOString()
+    .slice(0, 10);
+}
 
 export class Room extends DurableObject<Env> {
   /** Token buckets live in memory only: a room that hibernated has no flood in progress. */
   private readonly buckets = new Map<WebSocket, Bucket>();
+  private readonly mailboxStore: SqliteMailboxStorage;
+  private cachedAccessKey: string | undefined;
+  private cachedAccessGen: string | undefined;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.mailboxStore = new SqliteMailboxStorage(ctx.storage.sql);
     // The platform answers this itself, without waking the room: the clients' heartbeat.
     ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair("ping", "pong"),
     );
+  }
+
+  private async currentAccessGen(): Promise<string> {
+    const key = this.env.ACCESS_KEY;
+    if (this.cachedAccessGen !== undefined && key === this.cachedAccessKey) {
+      return this.cachedAccessGen;
+    }
+    const gen = await accessGeneration(key);
+    this.cachedAccessKey = key;
+    this.cachedAccessGen = gen;
+    return gen;
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -64,16 +88,21 @@ export class Room extends DurableObject<Env> {
       if (live.length > 0 && attachmentOf(live[0]).verifier !== verifier) {
         return new Response(null, { status: 403 });
       }
-      const mailboxStore = new SqliteMailboxStorage(this.ctx.storage.sql);
-      return handleMailboxHttp(request, action, verifier, mailboxStore, () => {
-        for (const ws of this.ctx.getWebSockets()) {
-          try {
-            ws.close(1008, "revoked");
-          } catch {
-            /* already closed */
+      return handleMailboxHttp(
+        request,
+        action,
+        verifier,
+        this.mailboxStore,
+        () => {
+          for (const ws of this.ctx.getWebSockets()) {
+            try {
+              ws.close(1008, "revoked");
+            } catch {
+              /* already closed */
+            }
           }
-        }
-      });
+        },
+      );
     }
 
     const target = parseRoomRequest(url);
@@ -86,8 +115,8 @@ export class Room extends DurableObject<Env> {
       return new Response(null, { status: 400 });
 
     const verifier = await joinVerifier(proof);
-    const persisted = new SqliteMailboxStorage(this.ctx.storage.sql).loadMeta();
-    const gen = await accessGeneration(this.env.ACCESS_KEY);
+    const persisted = this.mailboxStore.loadMeta();
+    const gen = await this.currentAccessGen();
     const live = this.live();
     const wrongProof =
       (live.length > 0 && attachmentOf(live[0]).verifier !== verifier) ||
@@ -130,9 +159,10 @@ export class Room extends DurableObject<Env> {
       verifier,
       gen,
     } satisfies Attachment);
-    if (this.peerOf(target.role, server)) {
+    const peer = this.peerOf(target.role, server);
+    if (peer) {
       server.send(PEER_ONLINE);
-      this.peerOf(target.role, server)?.send(PEER_ONLINE);
+      peer.send(PEER_ONLINE);
     }
     return new Response(null, {
       status: 101,
@@ -147,7 +177,7 @@ export class Room extends DurableObject<Env> {
   ): Promise<void> {
     const att = attachmentOf(ws);
     // The key the socket was admitted under must still be the configured one (rotation closes live sockets here).
-    if (!att.gen || att.gen !== (await accessGeneration(this.env.ACCESS_KEY))) {
+    if (!att.gen || att.gen !== (await this.currentAccessGen())) {
       ws.close(1008, "access key changed");
       return;
     }
@@ -242,9 +272,19 @@ function attachmentOf(ws: WebSocket): Attachment {
 
 class SqliteMailboxStorage implements MailboxStorage {
   private readonly sql: SqlStorage;
+  private lastPrunedDay: string | null = null;
 
   constructor(sql: SqlStorage) {
     this.sql = sql;
+  }
+
+  private pruneOldDailyUsage(day: string): void {
+    if (this.lastPrunedDay === day) return;
+    this.sql.exec(
+      "DELETE FROM mailbox_daily_usage WHERE day < ?",
+      dailyUsageCutoff(day),
+    );
+    this.lastPrunedDay = day;
   }
 
   private hasTables(): boolean {
@@ -303,6 +343,9 @@ class SqliteMailboxStorage implements MailboxStorage {
         reqDelta,
         bytesDelta,
       );
+      if (writesDelta > 0) {
+        this.pruneOldDailyUsage(day);
+      }
     }
     return this.getDaily(day);
   }

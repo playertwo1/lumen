@@ -1080,13 +1080,25 @@ mod tests {
         }
 
         async fn wait_state(&self, want: State) {
-            for _ in 0..200 {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while tokio::time::Instant::now() < deadline {
                 if self.handle.state() == want {
                     return;
                 }
                 tokio::time::sleep(Duration::from_millis(25)).await;
             }
             panic!("state is {:?}, wanted {:?}", self.handle.state(), want);
+        }
+
+        async fn wait_clients(&self, want: usize) {
+            let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+            while tokio::time::Instant::now() < deadline {
+                if self.hub.clients() == want {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            panic!("clients is {}, wanted {want}", self.hub.clients());
         }
     }
 
@@ -1437,12 +1449,7 @@ mod tests {
             phone.expect("pong").await;
             phone.ws.send(Message::Binary(frame.into())).await.unwrap();
             // The server connection was dropped: the slot is given back and nothing more is answered.
-            for _ in 0..100 {
-                if rig.hub.clients() == 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            rig.wait_clients(0).await;
             assert_eq!(rig.hub.clients(), 0);
             assert_eq!(rig.shared.admission_counts().0, 0, "the slot is given back");
             phone.send(json!({ "type": "ping" })).await; // the old session is dead (its counter is unexpected now)
@@ -1492,12 +1499,7 @@ mod tests {
                 .seal(json!({ "type": "ping" }).to_string().as_bytes())
                 .unwrap();
             first.ws.send(Message::Binary(frame.into())).await.unwrap();
-            for _ in 0..100 {
-                if rig.hub.clients() == 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            rig.wait_clients(0).await;
             assert_eq!(rig.hub.clients(), 0, "a fault ends the conversation");
             assert_eq!(rig.shared.admission_counts().0, 0);
             rig.handle.stop();
@@ -1517,12 +1519,7 @@ mod tests {
                 .send(Message::Text(r#"{"peer":"offline"}"#.into()))
                 .await
                 .unwrap();
-            for _ in 0..100 {
-                if rig.hub.clients() == 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            rig.wait_clients(0).await;
             assert_eq!(rig.hub.clients(), 0);
             assert_eq!(rig.shared.admission_counts().0, 0);
             rig.wait_state(State::Waiting).await;
