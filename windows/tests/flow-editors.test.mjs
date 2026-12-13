@@ -476,6 +476,56 @@ test("dictionary and replacements support accent-insensitive search, inline edit
   assert.ok(f.data.words.replacements.some((r) => r.to === "Revisão Técnica"));
 });
 
+test("stylesPage hides the Claude key warning when Claude Code CLI is available", async (t) => {
+  const status = {
+    prefs: { cleanup: true, defaultStyle: "natural", cleanupEngine: "claude" },
+    hasClaudeKey: false,
+    summaryBackends: {
+      claude: "Claude Code CLI",
+      chatgpt: null,
+      gemini: null,
+      chat: "Claude",
+    },
+  };
+  const f = await fixture(t, (page, ctx) =>
+    stylesPage(page, {
+      ...ctx,
+      status,
+      refresh: async () => status,
+      setPrefs: async (change) => {
+        change(status.prefs);
+      },
+    }),
+  );
+  assert.ok(
+    f.page
+      .find(".hub-warn")
+      .every((e) => e.style.display === "none" || e.textContent === ""),
+    "Claude Code CLI should suppress the missing Claude key warning",
+  );
+
+  // When neither API key nor Claude Code CLI is available, show the warning.
+  const unconfigured = {
+    ...status,
+    summaryBackends: { ...status.summaryBackends, claude: null },
+  };
+  const f2 = await fixture(t, (page, ctx) =>
+    stylesPage(page, {
+      ...ctx,
+      status: unconfigured,
+      refresh: async () => unconfigured,
+      setPrefs: async (change) => {
+        change(unconfigured.prefs);
+      },
+    }),
+  );
+  const visibleWarns = f2.page
+    .find(".hub-warn")
+    .filter((e) => e.style.display !== "none" && e.textContent !== "");
+  assert.equal(visibleWarns.length, 1);
+  assert.match(visibleWarns[0].textContent, /Claude Code/);
+});
+
 test("empty snippet body surfaces clear pt-BR validation message via pageSave", async (t) => {
   const f = await fixture(t, snippetsPage);
   const [trigger] = f.page.find("input");

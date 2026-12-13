@@ -104,10 +104,17 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
   // What is missing for the chosen engine, and where the text goes.
   const drawEngine = (next: SummaryEngine) => {
     if (next === "claude") {
-      keyNote.textContent = t(
-        "The clean-up uses your Claude key. Add it in Notch → Chat.",
-      );
-      keyNote.style.display = status.hasClaudeKey ? "none" : "";
+      if (status.summaryBackends) {
+        const info = summaryAvailability(next, status.summaryBackends);
+        keyNote.textContent = info.text;
+        keyNote.style.display =
+          info.ready || status.hasClaudeKey || !info.text ? "none" : "";
+      } else {
+        keyNote.textContent = t(
+          "The clean-up uses your Claude key. Add it in Notch → Chat.",
+        );
+        keyNote.style.display = status.hasClaudeKey ? "none" : "";
+      }
     } else {
       const info = summaryAvailability(next, status.summaryBackends);
       keyNote.textContent = info.text;
