@@ -38,6 +38,7 @@ pub enum AlertType {
     Promise,
     Suggestion,
     Quota,
+    FollowUp,
     Vigia,
     Resumo,
     Antes,
@@ -50,6 +51,7 @@ impl AlertType {
             Kind::Promise => Some(AlertType::Promise),
             Kind::Suggestion => Some(AlertType::Suggestion),
             Kind::Quota => Some(AlertType::Quota),
+            Kind::FollowUp => Some(AlertType::FollowUp),
             Kind::AutoPaused => None,
         }
     }
@@ -65,6 +67,7 @@ impl AlertType {
             AlertType::Promise => "promise",
             AlertType::Suggestion => "suggestion",
             AlertType::Quota => "quota",
+            AlertType::FollowUp => "followUp",
             AlertType::Vigia => "vigia",
             AlertType::Resumo => "resumo",
             AlertType::Antes => "antes",
@@ -82,6 +85,7 @@ impl AlertType {
             AlertType::Promise => "Promessas do dia",
             AlertType::Suggestion => "Sugestões",
             AlertType::Quota => "Aviso de cota baixa",
+            AlertType::FollowUp => "Cobrança de conversa",
             AlertType::Vigia => "Vigias",
             AlertType::Resumo => "Resumo do dia",
             AlertType::Antes => "Aviso antes do compromisso",
@@ -339,7 +343,9 @@ impl PolicyState {
                 self.resume_notice_sent = false;
             }
             Outcome::Calou => {
-                if let Some(tg) = target.filter(|_| matches!(alert_type, AlertType::Waiting)) {
+                if let Some(tg) = target
+                    .filter(|_| matches!(alert_type, AlertType::Waiting | AlertType::FollowUp))
+                {
                     let id = format!("mute:{}:{tg}", alert_type.key());
                     self.upsert_rule(Rule {
                         id,

@@ -157,6 +157,68 @@ fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str) -> Pending {
     }
 }
 
+/// L-DU10: a conversa em que o dono falou por último e espera resposta do outro além do limite.
+/// Pula cartões já movidos para "Feito" ou "Não vou fazer".
+pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: i64) -> bool {
+    if matches!(
+        kanban::column_of(store, chat),
+        Some(Column::Done | Column::WontDo)
+    ) {
+        return false;
+    }
+    let Some(last) = store.chat(chat).and_then(|c| c.messages.last()) else {
+        return false;
+    };
+    if !last.from_me {
+        return false;
+    }
+    let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
+    now_ms.saturating_sub(last.ts) >= limit_ms
+}
+
+/// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia).
+pub fn waiting_other_count(store: &Store, now_ms: i64, threshold_days: i64) -> usize {
+    store
+        .chat_ids()
+        .iter()
+        .filter(|chat| is_waiting_other(store, chat, now_ms, threshold_days))
+        .count()
+}
+
+/// L-DU10: conversa em que o dono falou por último e passou o limite sem resposta do outro,
+/// uma vez por mensagem enviada. Também encerra avisos abertos quando o outro responde ou o cartão
+/// vai para Feito / Não vou fazer.
+fn followups(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>) {
+    let threshold_days = state.followup_days();
+    let mut still_open_keys: Vec<String> = Vec::new();
+    for chat in store.chat_ids() {
+        if !is_waiting_other(store, &chat, env.now_ms, threshold_days) {
+            continue;
+        }
+        let Some(last) = store.chat(&chat).and_then(|c| c.messages.last()) else {
+            continue;
+        };
+        let chat_id = kanban::card_id(&chat);
+        if state.is_chat_muted(&chat_id) {
+            continue;
+        }
+        let key = format!("cobrar:{chat_id}:{}", hash_id("m", &last.id));
+        still_open_keys.push(key.clone());
+        if !state.has_key(&key) {
+            out.push(pending(Kind::FollowUp, key, &chat_id, &last.id));
+        }
+    }
+    for aviso in state
+        .avisos
+        .iter_mut()
+        .filter(|a| a.kind == Kind::FollowUp && a.state == AState::New)
+    {
+        if !still_open_keys.iter().any(|k| k == &aviso.key) {
+            aviso.state = AState::Dismissed;
+        }
+    }
+}
+
 /// J6.1: a conversa que precisa de resposta (mesma regra do quadro) e está sem resposta há mais que
 /// o limite, uma vez por mensagem.
 fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
@@ -384,6 +446,7 @@ pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> R
     reconcile_promises(store, state, env);
     let mut devidos: Vec<Pending> = Vec::new();
     waiting(store, state, env, &mut devidos);
+    followups(store, state, env, &mut devidos);
     promises_due(state, env, &mut devidos);
     if let Some(list) = env.proposals {
         suggestions(store, state, env, list, &mut devidos);
@@ -679,13 +742,20 @@ mod tests {
         let p = rig.state.promises[0].clone();
         assert!(p.date.is_none() && p.why.is_some());
         rig.clock.advance_min(7 * 24 * 60);
-        assert_eq!(rig.tick().count(), 0, "sem data nunca lembra");
+        let after_week = rig.tick();
+        assert!(
+            after_week.group.iter().all(|a| a.kind != Kind::Promise),
+            "sem data nunca lembra a promessa"
+        );
         let now = rig.clock.now_ms();
         assert!(set_promise_date(&mut rig.state, &p.id, "2020-01-01", now, ZONE).is_err());
         assert!(set_promise_date(&mut rig.state, &p.id, "amanhã", now, ZONE).is_err());
         assert!(set_promise_date(&mut rig.state, &p.id, "2026-12-09", now, ZONE).is_ok());
+        // Passa a janela de 2 h do grupo (o FollowUp da mensagem saiu no ciclo anterior).
+        rig.clock.advance_min(120);
         let out = rig.tick();
         assert_eq!(out.count(), 1, "preenchida, é lembrada no dia");
+        assert_eq!(out.group[0].kind, Kind::Promise);
     }
 
     #[test]
@@ -739,9 +809,13 @@ mod tests {
         let proposals = vec!["ev-0123".to_string()];
         assert!(wants_suggestions(&rig.state, now));
         let out = rig.tick_with(Some(&proposals));
+        let sug_count = out
+            .group
+            .iter()
+            .filter(|a| a.kind == Kind::Suggestion)
+            .count();
         assert_eq!(
-            out.group.len(),
-            2,
+            sug_count, 2,
             "uma de agenda e uma de repetição, num só grupo"
         );
         assert!(!wants_suggestions(&rig.state, now + 60_000));
@@ -953,6 +1027,152 @@ mod tests {
     }
 
     #[test]
+    fn an_unanswered_outbound_thread_emits_one_followup_after_3_days() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("o1", true, "Conseguiu revisar o orçamento?", sent)],
+        );
+        // 2 dias e 23h59m: ainda não.
+        rig.clock.advance_min(3 * 24 * 60 - 1);
+        assert_eq!(rig.tick().count(), 0, "antes de 3 dias não cobra");
+        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 0);
+        // Completa 3 dias: sai como não urgente (no grupo).
+        rig.clock.advance_min(1);
+        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 1);
+        let out = rig.tick();
+        assert_eq!((out.urgent.len(), out.group.len()), (0, 1));
+        assert_eq!(out.group[0].kind, Kind::FollowUp);
+        assert!(out.group[0]
+            .key
+            .starts_with(&format!("cobrar:{}:", kanban::card_id(A))));
+        // Deduplicado por hash da mensagem enviada: não repete mesmo depois de 2 h.
+        rig.clock.advance_min(180);
+        assert_eq!(rig.tick().count(), 0, "mesma mensagem não cobra de novo");
+        // Nova mensagem enviada pelo dono: depois de 3 dias, novo aviso.
+        let second = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "",
+            vec![msg("o2", true, "Oi Ana, só confirmando.", second)],
+        );
+        rig.clock.advance_min(3 * 24 * 60);
+        let again = rig.tick();
+        assert_eq!(again.group.len(), 1);
+        assert_eq!(again.group[0].kind, Kind::FollowUp);
+    }
+
+    #[test]
+    fn a_reply_or_moving_to_done_or_wontdo_prevents_and_stops_followup_notices() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("o1", true, "Mandei a proposta", sent)],
+        );
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", true, "Mandei o link", sent)],
+        );
+        // Bruno é movido para Feito antes dos 3 dias: nunca gera aviso.
+        resposta::put(
+            &mut rig.store,
+            KIND_COLUMN,
+            B,
+            "feito".into(),
+            rig.clock.now_ms(),
+        );
+        // Ana recebe resposta antes dos 3 dias: também nunca gera aviso.
+        rig.clock.advance_min(24 * 60);
+        rig.store.upsert(
+            A,
+            "",
+            vec![msg("a2", false, "Recebi, obrigada!", rig.clock.now_ms())],
+        );
+        rig.clock.advance_min(3 * 24 * 60);
+        assert_eq!(rig.tick().count(), 0);
+        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 0);
+
+        // Agora o dono manda outra mensagem para Ana, passa 3 dias e sai o aviso.
+        let sent2 = rig.clock.now_ms();
+        rig.store
+            .upsert(A, "", vec![msg("o3", true, "Podemos fechar hoje?", sent2)]);
+        rig.clock.advance_min(3 * 24 * 60);
+        let out = rig.tick();
+        assert_eq!(out.group.len(), 1);
+        assert_eq!(out.group[0].kind, Kind::FollowUp);
+        assert_eq!(
+            rig.state
+                .avisos
+                .iter()
+                .filter(|a| a.kind == Kind::FollowUp && a.state == AState::New)
+                .count(),
+            1
+        );
+        // Se o dono move para Não vou fazer (ou o outro responde), o aviso aberto é encerrado.
+        resposta::put(
+            &mut rig.store,
+            KIND_COLUMN,
+            A,
+            "nao".into(),
+            rig.clock.now_ms(),
+        );
+        rig.clock.advance_min(10);
+        let stopped = rig.tick();
+        assert_eq!(stopped.count(), 0);
+        assert_eq!(
+            rig.state
+                .avisos
+                .iter()
+                .filter(|a| a.kind == Kind::FollowUp && a.state == AState::New)
+                .count(),
+            0,
+            "mover para Não vou fazer encerra o aviso de cobrança"
+        );
+    }
+
+    #[test]
+    fn followup_respects_quiet_hours_and_the_2_hour_group_window() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 23, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("o1", true, "Ficou bom?", sent)],
+        );
+        // 3 dias depois, ainda às 23h (silêncio): não sai.
+        rig.clock.advance_min(3 * 24 * 60);
+        assert_eq!(rig.tick().count(), 0, "no silêncio não sai");
+        // 7h da manhã seguinte: sai no grupo.
+        rig.clock.advance_min(8 * 60);
+        let morning = rig.tick();
+        assert_eq!((morning.urgent.len(), morning.group.len()), (0, 1));
+        assert_eq!(morning.group[0].kind, Kind::FollowUp);
+
+        // Segunda conversa vence 30 min depois: espera a janela de 2 h do grupo.
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg(
+                "b1",
+                true,
+                "Tudo certo?",
+                rig.clock.now_ms() - 3 * DAY_MS,
+            )],
+        );
+        rig.clock.advance_min(30);
+        assert_eq!(rig.tick().count(), 0, "aguarda janela de 2 h");
+        rig.clock.advance_min(90);
+        let next = rig.tick();
+        assert_eq!((next.urgent.len(), next.group.len()), (0, 1));
+        assert_eq!(next.group[0].kind, Kind::FollowUp);
+    }
+
+    #[test]
     fn releasing_a_held_item_records_its_key_and_prevents_duplicate_in_next_group() {
         let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
         // Primeiro grupo sai às 9h00 e inicia a janela de 2 h.
@@ -1121,8 +1341,13 @@ mod tests {
             at_ms: now,
         });
         let first = rig.tick_with(Some(&proposals));
-        assert_eq!(first.group.len(), 1);
-        assert!(!first.group[0].key.starts_with("sug:agenda:"));
+        let first_sugs: Vec<&Aviso> = first
+            .group
+            .iter()
+            .filter(|a| a.kind == Kind::Suggestion)
+            .collect();
+        assert_eq!(first_sugs.len(), 1);
+        assert!(!first_sugs[0].key.starts_with("sug:agenda:"));
 
         // Apaga a regra de agenda e silencia rotina: agora a agenda passa.
         assert!(rig.state.remove_rule(&agenda_id));
@@ -1135,7 +1360,12 @@ mod tests {
         });
         rig.clock.advance_min(130);
         let second = rig.tick_with(Some(&proposals));
-        assert_eq!(second.group.len(), 1);
-        assert!(second.group[0].key.starts_with("sug:agenda:"));
+        let second_sugs: Vec<&Aviso> = second
+            .group
+            .iter()
+            .filter(|a| a.kind == Kind::Suggestion)
+            .collect();
+        assert_eq!(second_sugs.len(), 1);
+        assert!(second_sugs[0].key.starts_with("sug:agenda:"));
     }
 }

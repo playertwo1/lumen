@@ -253,6 +253,107 @@ test("J10.4: promessa sem data vira rascunho sem data, sem adivinhar", () => {
   assert.deepEqual(draft, { title: "Cumprir promessa", date: null });
 });
 
+test("L-DU10: aviso de cobrança abre rascunho no quadro sem enviar e limite de dias fica entre 1 e 30", async () => {
+  const followUp = {
+    id: "cobrar:c1:m-out",
+    kind: "followUp",
+    sub: "",
+    atMs: 2,
+    name: "Ana Sintetica",
+    text: "Conseguiu ver o orçamento?",
+    hasDraft: false,
+    promiseId: "",
+  };
+  assert.equal(
+    avisos.avisoTitle(followUp),
+    "Ana Sintetica ainda não respondeu",
+  );
+  assert.equal(
+    avisos.avisoNote(followUp),
+    "Prepare um rascunho de cobrança no quadro. Nada é enviado sem o seu clique.",
+  );
+  assert.equal(
+    avisos.avisoNote({ ...followUp, hasDraft: true }),
+    "Há um rascunho de cobrança pronto no quadro. Nada é enviado sem o seu clique.",
+  );
+  assert.equal(avisos.clampFollowupDays(0), 1);
+  assert.equal(avisos.clampFollowupDays(99), 30);
+  assert.equal(avisos.clampFollowupDays(Number.NaN), 3);
+
+  const calls = [];
+  const navigated = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({
+        avisos: [followUp],
+        followupDays: 3,
+        defaultFollowupDays: 3,
+      });
+    if (cmd === "proativo_followup_draft")
+      return view({ avisos: [{ ...followUp, hasDraft: true }] });
+    return view();
+  };
+  const page = root();
+  const ctx = { ...makeCtx(), navigate: (id) => navigated.push(id) };
+  await avisosPage(page, ctx);
+  await flush();
+  const cobrar = page.find("button").find((b) => b.textContent === "Cobrar");
+  assert.ok(cobrar, "botão Cobrar presente no cartão FollowUp");
+  cobrar.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_followup_draft",
+    { id: "cobrar:c1:m-out" },
+  ]);
+  assert.deepEqual(navigated, ["kanban"]);
+  assert.equal(
+    calls.some(([c]) => c.includes("approve") || c.includes("send")),
+    false,
+    "nunca envia mensagem ao clicar em Cobrar",
+  );
+  internals.invoke = originalInvoke;
+});
+
+test("sugestão de rotina cria proposta em memória e abre a página de Rotinas", async () => {
+  const rotina = {
+    id: "sug:rot-1234",
+    kind: "suggestion",
+    sub: "rotina",
+    atMs: 3,
+    name: "Ana Sintetica",
+    text: "Bom dia! Segue o link da reunião semanal.",
+    hasDraft: false,
+    promiseId: "",
+  };
+  const calls = [];
+  const navigated = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view") return view({ avisos: [rotina] });
+    if (cmd === "proativo_propose_routine") return view({ avisos: [rotina] });
+    return view();
+  };
+  const page = root();
+  const ctx = { ...makeCtx(), navigate: (id) => navigated.push(id) };
+  await avisosPage(page, ctx);
+  await flush();
+  const criar = page
+    .find("button")
+    .find((b) => b.textContent === "Criar rotina");
+  assert.ok(criar, "botão Criar rotina presente no cartão rotina");
+  criar.fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_propose_routine",
+    { id: "sug:rot-1234" },
+  ]);
+  assert.deepEqual(navigated, ["rotinas"]);
+  internals.invoke = originalInvoke;
+});
+
 test("todos os 4 tipos de aviso oferecem Útil e Não foi útil", async () => {
   const calls = [];
   const allFour = [
