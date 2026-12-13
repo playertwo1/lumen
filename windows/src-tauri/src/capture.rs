@@ -249,17 +249,10 @@ fn clipboard_set_text(text: &str) -> bool {
         .is_some()
 }
 
-#[cfg(windows)]
 fn clipboard_sequence() -> u32 {
     unsafe { windows::Win32::System::DataExchange::GetClipboardSequenceNumber() }
 }
 
-#[cfg(not(windows))]
-fn clipboard_sequence() -> u32 {
-    0
-}
-
-#[cfg(windows)]
 fn clipboard_png() -> Option<Vec<u8>> {
     use windows::core::w;
     use windows::Win32::Foundation::HGLOBAL;
@@ -288,12 +281,6 @@ fn clipboard_png() -> Option<Vec<u8>> {
     }
 }
 
-#[cfg(not(windows))]
-fn clipboard_png() -> Option<Vec<u8>> {
-    None
-}
-
-#[cfg(windows)]
 pub(crate) fn put_png(bytes: &[u8]) -> bool {
     use windows::core::w;
     use windows::Win32::Foundation::HANDLE;
@@ -321,22 +308,10 @@ pub(crate) fn put_png(bytes: &[u8]) -> bool {
     }
 }
 
-#[cfg(not(windows))]
-pub(crate) fn put_png(_bytes: &[u8]) -> bool {
-    false
-}
-
-#[cfg(windows)]
 fn foreground() -> isize {
     unsafe { windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow().0 as isize }
 }
 
-#[cfg(not(windows))]
-fn foreground() -> isize {
-    0
-}
-
-#[cfg(windows)]
 fn focus(raw: isize) {
     if raw == 0 {
         return;
@@ -347,15 +322,9 @@ fn focus(raw: isize) {
     }
 }
 
-#[cfg(not(windows))]
-fn focus(_raw: isize) {}
-
-#[cfg(windows)]
 static SNIP_PIDS: std::sync::Mutex<Vec<u32>> = std::sync::Mutex::new(Vec::new());
-#[cfg(windows)]
 static SNIP_OVERLAY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-#[cfg(windows)]
 unsafe extern "system" fn note_overlay(
     hwnd: windows::Win32::Foundation::HWND,
     _: windows::Win32::Foundation::LPARAM,
@@ -376,7 +345,6 @@ unsafe extern "system" fn note_overlay(
     windows::core::BOOL(1)
 }
 
-#[cfg(windows)]
 fn snip_overlay_open() -> bool {
     use windows::Win32::Foundation::{CloseHandle, LPARAM};
     use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -421,11 +389,6 @@ fn snip_overlay_open() -> bool {
         let _ = EnumWindows(Some(note_overlay), LPARAM(0));
         SNIP_OVERLAY.load(std::sync::atomic::Ordering::Relaxed)
     }
-}
-
-#[cfg(not(windows))]
-fn snip_overlay_open() -> bool {
-    false
 }
 
 fn prune(dir: &Path, keep: usize) {

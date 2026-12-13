@@ -431,32 +431,21 @@ pub fn ensure_hook_exe(app: &AppHandle) {
     );
 
     let mut candidates: Vec<PathBuf> = Vec::new();
-    #[cfg(windows)]
     if let Ok(p) = app.path().resolve(
         platform::HOOK_RESOURCE,
         tauri::path::BaseDirectory::Resource,
     ) {
         candidates.push(p);
     }
-    #[cfg(not(windows))]
-    if let Ok(p) = app
-        .path()
-        .resolve(platform::HOOK_EXE, tauri::path::BaseDirectory::Resource)
-    {
-        candidates.push(p);
-    }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(parent) = exe.parent() {
-            #[cfg(windows)]
             candidates.push(parent.join(platform::HOOK_RESOURCE));
             // Installed build, then `tauri dev` (target/debug) next to the
             // release hook the pre-build step produces.
             candidates.push(parent.join(platform::HOOK_EXE));
-            #[cfg(windows)]
             candidates.push(parent.join("../release").join(platform::HOOK_RESOURCE));
             candidates.push(parent.join("../release").join(platform::HOOK_EXE));
             // Belt and braces: where the old glob form used to land it.
-            #[cfg(windows)]
             candidates.push(
                 parent
                     .join("_up_/target/release")
@@ -478,7 +467,6 @@ pub fn ensure_hook_exe(app: &AppHandle) {
     install_relay(&src, &dest);
 }
 
-#[cfg(windows)]
 fn file_sha256(path: &Path) -> Option<[u8; 32]> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
@@ -496,7 +484,6 @@ fn file_sha256(path: &Path) -> Option<[u8; 32]> {
     Some(out)
 }
 
-#[cfg(windows)]
 fn install_relay(src: &Path, dest: &Path) {
     let same = matches!((file_sha256(src), file_sha256(dest)), (Some(a), Some(b)) if a == b);
     remove_old_relays(dest);
@@ -523,7 +510,6 @@ fn install_relay(src: &Path, dest: &Path) {
 }
 
 /// Relays set aside by earlier updates; one still running stays until next launch.
-#[cfg(windows)]
 fn remove_old_relays(dest: &Path) {
     let (Some(dir), Some(stem)) = (dest.parent(), dest.file_stem().and_then(|s| s.to_str())) else {
         return;
@@ -540,26 +526,6 @@ fn remove_old_relays(dest: &Path) {
         {
             let _ = std::fs::remove_file(entry.path());
         }
-    }
-}
-
-/// Linux does not keep the modification time on copy, so the contents decide.
-/// The new relay is written beside the old one and renamed over it: a hook
-/// starting at that moment runs either the old relay or the new one, never half
-/// of one, and a relay that is running right now does not block the update.
-#[cfg(unix)]
-fn install_relay(src: &Path, dest: &Path) {
-    use std::os::unix::fs::PermissionsExt;
-    if matches!((std::fs::read(src), std::fs::read(dest)), (Ok(a), Ok(b)) if a == b) {
-        return;
-    }
-    let temp = dest.with_extension(format!("new-{}", std::process::id()));
-    let result = std::fs::copy(src, &temp)
-        .and_then(|_| std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755)))
-        .and_then(|_| std::fs::rename(&temp, dest));
-    if let Err(err) = result {
-        let _ = std::fs::remove_file(&temp);
-        crate::log::line(format!("could not install {}: {err}", platform::HOOK_EXE));
     }
 }
 

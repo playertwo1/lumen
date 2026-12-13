@@ -68,13 +68,10 @@ mod openai_compat;
 mod orbit;
 mod orca;
 mod painel;
-#[cfg(windows)]
 mod permission_notifications;
 mod phone_link;
 mod pipe;
 mod platform;
-#[cfg(target_os = "linux")]
-mod portal;
 mod proativo;
 mod recap;
 mod rotinas;
@@ -96,7 +93,6 @@ mod vigia;
 mod vitals;
 mod voice;
 mod web;
-#[cfg(windows)]
 mod webview_drop;
 mod webview_memory;
 mod whatsapp;
@@ -117,11 +113,7 @@ use island::{PollGate, ScreenInfo};
 use pipe::Pending;
 use settings::Settings;
 
-pub const PRODUCT_NAME: &str = if cfg!(target_os = "windows") {
-    "Lumen"
-} else {
-    "Coucou"
-};
+pub const PRODUCT_NAME: &str = "Lumen";
 
 pub struct Shared {
     pub settings: Mutex<Settings>,
@@ -315,16 +307,9 @@ fn set_collapsed(
     }
 }
 
-#[cfg(windows)]
 #[tauri::command]
 fn fullscreen_set_pending(state: State<fullscreen::FullscreenControl>, pending: bool) {
     state.set_pending(pending);
-}
-
-#[cfg(not(windows))]
-#[tauri::command]
-fn fullscreen_set_pending(pending: bool) {
-    let _ = pending;
 }
 
 /// The front end pushes the island shape (in window-logical px); Rust decides click-through from it.
@@ -501,31 +486,16 @@ pub(crate) async fn focus_or_open_session(
         .map(session_window::folder_name)
         .unwrap_or_default()
         .to_string();
-    #[cfg(windows)]
-    {
-        let title = session_id.as_deref().and_then(session_window::title);
-        let focused = tauri::async_runtime::spawn_blocking(move || {
-            platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
-        })
-        .await
-        .unwrap_or(false);
-        if focused || in_herdr {
-            return true;
-        }
-        open_in_vscode(path)
+    let title = session_id.as_deref().and_then(session_window::title);
+    let focused = tauri::async_runtime::spawn_blocking(move || {
+        platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
+    })
+    .await
+    .unwrap_or(false);
+    if focused || in_herdr {
+        return true;
     }
-    // Linux asks the display server, KWin or the terminal, which can take a
-    // moment: never on the UI thread a sync command runs on. VS Code still
-    // opens when none of them could bring the window forward.
-    #[cfg(target_os = "linux")]
-    {
-        std::thread::spawn(move || {
-            if !platform::focus_session_window(&owners, &folder) && !in_herdr {
-                open_in_vscode(path);
-            }
-        });
-        true
-    }
+    open_in_vscode(path)
 }
 
 /// "Open terminal": brings forward the terminal or editor window the session

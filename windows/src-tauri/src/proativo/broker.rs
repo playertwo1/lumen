@@ -307,12 +307,9 @@ fn availability(app: &AppHandle) -> SurfaceAvailability {
         .get_webview_window(crate::island::WINDOW_LABEL)
         .is_some();
     let self_chat_enabled = crate::chat_proprio::enabled();
-    #[cfg(windows)]
     let toast_available = app
         .try_state::<crate::permission_notifications::PermissionToasts>()
         .is_some();
-    #[cfg(not(windows))]
-    let toast_available = false;
     SurfaceAvailability {
         island_available,
         toast_available,
@@ -324,25 +321,17 @@ fn emit_island(app: &AppHandle, notice: IslandNotice) {
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "proativo-aviso", notice);
 }
 
-#[cfg(windows)]
 fn emit_toast(app: &AppHandle, title: String, msg: String) {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::show_aviso(&toasts, title, msg);
     }
 }
 
-#[cfg(windows)]
 fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static str) {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::show_aviso_page(&toasts, title, msg, page);
     }
 }
-
-#[cfg(not(windows))]
-fn emit_toast(_app: &AppHandle, _title: String, _msg: String) {}
-
-#[cfg(not(windows))]
-fn emit_toast_page(_app: &AppHandle, _title: String, _msg: String, _page: &'static str) {}
 
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície.
 pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) {

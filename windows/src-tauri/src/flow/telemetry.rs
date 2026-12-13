@@ -266,8 +266,6 @@ pub(crate) fn record_with_limits(
     }
     let mut options = OpenOptions::new();
     options.create(true).append(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let mut file = options.open(&path)?;
     writeln!(file, "{line}")?;
     file.flush()

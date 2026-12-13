@@ -68,9 +68,7 @@ let state: PillState = {
   enabled: false,
   voice: null,
 };
-let platform: "windows" | "linux" = navigator.userAgent.includes("Windows")
-  ? "windows"
-  : "linux";
+let platform: "windows" = "windows";
 let hovered = false;
 let keyboardActive = false;
 /** The toolbar shows the command buttons instead of the dictation ones (M2b). */
@@ -843,10 +841,7 @@ function render() {
   for (const old of root.querySelectorAll(".bubble")) old.remove();
   for (const old of root.querySelectorAll(".live-decoration")) old.remove();
   const preview = livePreviewCard(state);
-  const bird =
-    platform === "windows"
-      ? listeningMascot(state.mascot, state.phase, state.edge)
-      : null;
+  const bird = listeningMascot(state.mascot, state.phase, state.edge);
   const b = state.announcement || (!preview && !bird) ? bubble() : null;
   if (preview || bird) {
     const decoration = el("div", "live-decoration");

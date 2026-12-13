@@ -43,25 +43,16 @@ fn context(app: String, title: &str, url: Option<String>) -> Option<ChatContext>
 
 /// The window under (`x`, `y`), physical screen pixels. Blocks for up to
 /// URL_TIMEOUT while a browser's address bar is read.
-#[cfg(windows)]
 pub fn at(x: f64, y: f64) -> Option<ChatContext> {
     of(os::window_at(x as i32, y as i32)?)
 }
 
 /// The window in front (the attach shortcut): none for Coucou's own, the
 /// desktop or the taskbar. Blocks like `at`.
-#[cfg(windows)]
 pub fn front() -> Option<ChatContext> {
     of(os::front_window()?)
 }
 
-// shortcut: Linux reads no window yet, so the attach shortcut only says "nothing to attach"; port with X11 when needed.
-#[cfg(not(windows))]
-pub fn front() -> Option<ChatContext> {
-    None
-}
-
-#[cfg(windows)]
 fn of(hwnd: windows::Win32::Foundation::HWND) -> Option<ChatContext> {
     let (id, name) = crate::flow::os::program_of(hwnd)?;
     describe(&os::class(hwnd), &id, name, &os::title(hwnd), || {
@@ -91,12 +82,6 @@ fn describe(
     context(app, title, url)
 }
 
-#[cfg(not(windows))]
-pub fn at(_x: f64, _y: f64) -> Option<ChatContext> {
-    None
-}
-
-#[cfg(windows)]
 mod os {
     use std::time::Duration;
 

@@ -78,7 +78,7 @@ export interface CommandIndexOptions {
   getPageTitle: (page: PageId) => string;
   getPageIcon: (page: PageId) => string;
   getVisiblePages: () => ReadonlySet<PageId>;
-  getPlatform: () => "windows" | "linux";
+  getPlatform: () => "windows";
   getDictationEnabled: () => boolean;
   ttlMs?: number;
   now?: () => number;

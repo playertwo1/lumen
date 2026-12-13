@@ -96,14 +96,12 @@ fn set_relay_error(app: &AppHandle, err: Option<String>) {
 }
 
 /// `\\.\pipe\coucou-<sid>` — must match coucou-hook's `pipe_path()` exactly.
-#[cfg(windows)]
 pub fn pipe_name() -> String {
     let key = crate::platform::current_user_sid()
         .unwrap_or_else(|| std::env::var("USERNAME").unwrap_or_else(|_| "user".into()));
     format!(r"\\.\pipe\coucou-{key}")
 }
 
-#[cfg(windows)]
 pub fn start(app: AppHandle) {
     use std::os::windows::io::AsRawHandle;
 
@@ -141,71 +139,13 @@ pub fn start(app: AppHandle) {
                 }
             };
             let connected = std::mem::replace(&mut server, next);
-            // Refuse clients that do not run under our own user SID (Linux/macOS parity).
+            // Refuse clients that do not run under our own user SID.
             if !crate::platform::pipe_client_is_same_user(connected.as_raw_handle()) {
                 log::line("refused a relay connection from another user");
                 continue;
             }
             let app = app.clone();
             tauri::async_runtime::spawn(async move { handle(app, connected).await });
-        }
-    });
-}
-
-#[cfg(target_os = "linux")]
-pub fn start(app: AppHandle) {
-    use std::os::unix::fs::PermissionsExt;
-    use tokio::net::UnixListener;
-
-    tauri::async_runtime::spawn(async move {
-        let Some(path) = crate::platform::relay_socket_path() else {
-            let msg =
-                "no private runtime directory ($XDG_RUNTIME_DIR) — Claude Code hooks are inactive"
-                    .to_string();
-            log::line(&msg);
-            set_relay_error(&app, Some(msg));
-            return;
-        };
-        // A socket file left behind by a crash answers nothing and can go. One
-        // that answers belongs to a Coucou that is still running: like
-        // first_pipe_instance on Windows, we refuse to serve on top of it.
-        if path.exists() {
-            if std::os::unix::net::UnixStream::connect(&path).is_ok() {
-                let msg = "another Coucou already serves the relay socket".to_string();
-                log::line(&msg);
-                set_relay_error(&app, Some(msg));
-                return;
-            }
-            let _ = std::fs::remove_file(&path);
-        }
-        let listener = match UnixListener::bind(&path) {
-            Ok(l) => l,
-            Err(err) => {
-                let msg = format!("cannot open the relay socket: {err}");
-                log::line(&msg);
-                set_relay_error(&app, Some(msg));
-                return;
-            }
-        };
-        set_relay_error(&app, None);
-        // The runtime directory is already 0700; this is belt and braces.
-        let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
-        let uid = unsafe { libc::getuid() };
-        loop {
-            let stream = match listener.accept().await {
-                Ok((stream, _)) => stream,
-                Err(_) => {
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                    continue;
-                }
-            };
-            // Only the relay run by our own user may drive the island.
-            if !matches!(stream.peer_cred(), Ok(c) if c.uid() == uid) {
-                log::line("refused a relay connection from another user");
-                continue;
-            }
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move { handle(app, stream).await });
         }
     });
 }
@@ -220,7 +160,6 @@ trait Relay: AsyncRead + AsyncWrite + Unpin {
     }
 }
 
-#[cfg(windows)]
 impl Relay for NamedPipeServer {
     fn finish(&mut self) {
         let _ = self.disconnect();
@@ -228,16 +167,6 @@ impl Relay for NamedPipeServer {
     fn client_pid(&self) -> Option<u32> {
         use std::os::windows::io::AsRawHandle;
         crate::platform::pipe_client_pid(self.as_raw_handle())
-    }
-}
-
-/// Dropping the stream closes it; the relay reads up to our newline first.
-#[cfg(target_os = "linux")]
-impl Relay for tokio::net::UnixStream {
-    /// SO_PEERCRED: the process that connected, as the kernel saw it.
-    fn client_pid(&self) -> Option<u32> {
-        let pid = self.peer_cred().ok()?.pid()?;
-        u32::try_from(pid).ok().filter(|pid| *pid > 1)
     }
 }
 
@@ -694,12 +623,9 @@ fn loggable(decision: &str) -> &str {
 }
 
 fn clear_toast(app: &AppHandle, request_id: &str) {
-    #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::clear(&toasts, request_id);
     }
-    #[cfg(not(windows))]
-    let _ = (app, request_id);
 }
 
 pub(crate) fn normalize_decision(kind: PendingKind, decision: &str) -> &'static str {

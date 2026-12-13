@@ -320,10 +320,6 @@ test("All changes and the coffee", () => {
     releasePage("windows", "0.7.2", true),
     "https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.2",
   );
-  assert.equal(
-    releasePage("linux", "0.5.2"),
-    "https://github.com/Louis-CFM/coucou/releases/tag/linux-v0.5.2",
-  );
   const site = readFileSync(
     new URL("../../docs/index.html", import.meta.url),
     "utf8",

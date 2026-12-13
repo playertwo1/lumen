@@ -1,6 +1,6 @@
 [package]
 name = "coucou"
-description = "Coucou for Windows and Linux — Mochi lives at the top of your screen"
+description = "Coucou for Windows — Mochi lives at the top of your screen"
 authors = ["Louis Raille"]
 version.workspace = true
 edition.workspace = true
@@ -54,7 +54,7 @@ futures-util = { version = "0.3", default-features = false, features = ["sink"] 
 # statically (onnxruntime included), the models downloaded on the user's click.
 sherpa-onnx = { version = "1.13.8", default-features = false, features = ["static"] }
 # The microphone, and the computer's own sound for the Notetaker (WASAPI
-# loopback on Windows, a PulseAudio/PipeWire monitor on Linux). Apache-2.0.
+# loopback on Windows). Apache-2.0.
 cpal = "0.18"
 # WhatsApp's "Install WhatsApp" takes GOWA's binary out of the zip GOWA publishes (whatsapp/archive.rs):
 # the raw DEFLATE decoder only, already in the tree through png (the same 0.8.9), so nothing new is
@@ -151,26 +151,6 @@ windows = { version = "0.61", features = [
 ] }
 # The clipboard for Flow dictation, kept out of the clipboard history. MIT/Apache-2.0.
 arboard = { version = "3.6", default-features = false }
-
-[target.'cfg(target_os = "linux")'.dependencies]
-# Secret Service (GNOME Keyring, KWallet) over D-Bus, encrypted in transit.
-keyring = { version = "3", features = ["sync-secret-service", "crypto-rust"] }
-libc = "0.2"
-# The GTK that Tauri already runs on, to reach its window for layer-shell and
-# the input region. libgtk-layer-shell itself is called directly (platform/linux.rs).
-gtk = "0.18"
-# libdbus, which keyring's Secret Service already links, so nothing new is
-# downloaded: Wayland global shortcuts through the XDG GlobalShortcuts portal
-# (portal.rs), the Spotify pill over MPRIS (spotify.rs) and "Open terminal"
-# through KWin's scripting (platform/linux_focus.rs).
-dbus = "0.9.12"
-# EWMH on X11 for "Open terminal", already in the tree (global-hotkey).
-x11rb = { version = "0.13", default-features = false, features = ["xinput", "xtest"] }
-# PulseAudio (or PipeWire's PulseAudio server) for the microphone list and the
-# monitor of the speakers, the Notetaker's "computer sound". Pure Rust client.
-cpal = { version = "0.18", features = ["pulseaudio"] }
-# The clipboard for Flow dictation (X11, and Wayland's data-control protocol).
-arboard = { version = "3.6", default-features = false, features = ["wayland-data-control"] }
 
 [lints]
 workspace = true

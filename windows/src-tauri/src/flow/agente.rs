@@ -102,13 +102,8 @@ pub fn aviso_desligado() -> String {
     "O Controle do PC está desligado. Ligue para o Lumen agir no computador.".into()
 }
 
-#[cfg(windows)]
 pub use real::sincronizar;
 
-#[cfg(not(windows))]
-pub fn sincronizar(_app: &tauri::AppHandle) {}
-
-#[cfg(windows)]
 mod real {
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
     use std::sync::Mutex;

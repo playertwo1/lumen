@@ -69,27 +69,9 @@ pub fn mark_own() {
     watch::mark_own();
 }
 
-/// Current OS clipboard sequence number (`GetClipboardSequenceNumber` on Windows, `None` elsewhere).
+/// Current OS clipboard sequence number (`GetClipboardSequenceNumber` on Windows).
 pub fn sequence() -> Option<u32> {
-    #[cfg(windows)]
-    {
-        Some(watch::sequence())
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
-}
-
-#[cfg(not(windows))]
-mod watch {
-    pub enum Copied {
-        Text(String),
-        Png { bytes: Vec<u8> },
-    }
-    pub fn start(_sink: impl Fn(Copied) + Send + Sync + 'static) {}
-    pub fn stop() {}
-    pub fn mark_own() {}
+    Some(watch::sequence())
 }
 
 #[derive(Default)]
@@ -648,16 +630,6 @@ pub fn clipboard_paste(
                 reason: "keystroke_failed",
             }),
         }
-    }
-
-    #[cfg(not(windows))]
-    {
-        let _ = shift;
-        Ok(PasteOutcome {
-            copied: true,
-            pasted: false,
-            reason: "unsupported",
-        })
     }
 }
 

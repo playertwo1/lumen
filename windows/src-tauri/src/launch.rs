@@ -114,7 +114,6 @@ fn resume_codex_args(session_id: &str) -> Vec<String> {
     vec!["resume".into(), session_id.into()]
 }
 
-#[cfg(windows)]
 fn npm_entrypoint(shim: &Path) -> Option<PathBuf> {
     let body = std::fs::read_to_string(shim).ok()?;
     let parent = shim.parent()?;
@@ -153,43 +152,33 @@ fn npm_entrypoint(shim: &Path) -> Option<PathBuf> {
 
 fn launch_program(agent: LaunchAgent) -> Option<LaunchProgram> {
     let candidates = platform::cli_candidates(agent.binary());
-    #[cfg(not(windows))]
-    {
+    if let Some(executable) = candidates.iter().find(|path| {
+        path.extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
+    }) {
         return Some(LaunchProgram {
-            executable: candidates.into_iter().next()?,
+            executable: executable.clone(),
             prefix_args: Vec::new(),
         });
     }
-    #[cfg(windows)]
-    {
-        if let Some(executable) = candidates.iter().find(|path| {
+    if let (Some(shim), Some(node)) = (
+        candidates.iter().find(|path| {
+            path.extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
+        }),
+        platform::cli_candidates("node").into_iter().find(|path| {
             path.extension()
                 .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-        }) {
+        }),
+    ) {
+        if let Some(entrypoint) = npm_entrypoint(shim) {
             return Some(LaunchProgram {
-                executable: executable.clone(),
-                prefix_args: Vec::new(),
+                executable: node,
+                prefix_args: vec![entrypoint.to_string_lossy().into_owned()],
             });
         }
-        if let (Some(shim), Some(node)) = (
-            candidates.iter().find(|path| {
-                path.extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("cmd"))
-            }),
-            platform::cli_candidates("node").into_iter().find(|path| {
-                path.extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-            }),
-        ) {
-            if let Some(entrypoint) = npm_entrypoint(shim) {
-                return Some(LaunchProgram {
-                    executable: node,
-                    prefix_args: vec![entrypoint.to_string_lossy().into_owned()],
-                });
-            }
-        }
-        None
     }
+    None
 }
 
 /// O programa do CLI e os argumentos que vão antes dos de quem chama (o `node` e o script, no Windows).
@@ -479,24 +468,15 @@ pub fn drop_text(paths: &[String], windows: bool) -> String {
 // ── Commands ──────────────────────────────────────────────────────────────────
 
 fn start(spawn: &Spawn, new_console: bool) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
     let mut cmd = Command::new(&spawn.program);
     cmd.args(&spawn.args).current_dir(&spawn.dir);
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        // PowerShell on its own needs a console window to show in; wt.exe
-        // opens its own window and must not flash one.
-        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        if new_console {
-            cmd.creation_flags(CREATE_NEW_CONSOLE);
-        } else {
-            platform::no_console(&mut cmd);
-        }
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = new_console;
-        // Coucou's own GDK settings stay out of the terminal (platform/linux.rs).
+    // PowerShell on its own needs a console window to show in; wt.exe
+    // opens its own window and must not flash one.
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    if new_console {
+        cmd.creation_flags(CREATE_NEW_CONSOLE);
+    } else {
         platform::no_console(&mut cmd);
     }
     for (k, v) in &spawn.env {
@@ -505,39 +485,6 @@ fn start(spawn: &Spawn, new_console: bool) -> std::io::Result<()> {
     cmd.spawn().map(|_| ())
 }
 
-#[cfg(target_os = "linux")]
-fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String, LaunchError> {
-    let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
-    let shell = std::env::var("SHELL")
-        .ok()
-        .filter(|s| Path::new(s).is_absolute())
-        .unwrap_or_else(|| "/bin/bash".into());
-    let env_terminal = std::env::var("TERMINAL").ok();
-    for candidate in linux_candidates(env_terminal.as_deref()) {
-        let Some(path) = (if Path::new(&candidate).is_absolute() {
-            Some(std::path::PathBuf::from(&candidate)).filter(|p| p.is_file())
-        } else {
-            platform::find_on_path(&candidate)
-        }) else {
-            continue;
-        };
-        let spawn = linux_agent_spawn(
-            &path.to_string_lossy(),
-            &shell,
-            folder,
-            prompt,
-            agent,
-            &program,
-        );
-        match start(&spawn, false) {
-            Ok(()) => return Ok(candidate),
-            Err(err) => crate::log::line(format!("launch: {candidate} didn't start: {err}")),
-        }
-    }
-    Err(LaunchError::TerminalStartFailed)
-}
-
-#[cfg(windows)]
 fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String, LaunchError> {
     let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
     let spawn = windows_agent_spawn(folder, agent, &program, prompt);
@@ -608,20 +555,12 @@ fn open_codex_session_sync(session_id: &str) -> bool {
         env: Vec::new(),
         dir: folder.to_string_lossy().into_owned(),
     };
-    #[cfg(windows)]
-    {
-        let opened = start(&spawn, true).is_ok();
-        crate::log::line(format!(
-            "session history: Codex resume {}",
-            if opened { "started" } else { "failed" }
-        ));
-        opened
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = spawn;
-        false
-    }
+    let opened = start(&spawn, true).is_ok();
+    crate::log::line(format!(
+        "session history: Codex resume {}",
+        if opened { "started" } else { "failed" }
+    ));
+    opened
 }
 
 /// Resume a saved local Codex conversation after an explicit history-row click.
@@ -663,7 +602,7 @@ pub async fn drop_into_session(
     if paths.is_empty() {
         return "failed".into();
     }
-    let text = drop_text(&paths, cfg!(windows));
+    let text = drop_text(&paths, true);
     let folder = path
         .as_deref()
         .map(session_window::folder_name)
@@ -672,7 +611,6 @@ pub async fn drop_into_session(
     tauri::async_runtime::spawn_blocking(move || {
         let in_herdr = herdr::focus(&session_id);
         let owners = session_window::lookup(&session_id);
-        #[cfg(windows)]
         let focused = match owners.as_deref() {
             Some(owners) => {
                 let title = session_window::title(&session_id);
@@ -686,11 +624,6 @@ pub async fn drop_into_session(
             }
             None => in_herdr,
         };
-        #[cfg(not(windows))]
-        let focused = owners
-            .as_deref()
-            .is_some_and(|owners| platform::focus_session_window(owners, &folder))
-            || in_herdr;
         crate::log::line(format!(
             "drop: {} file(s) into a session, target selected: {focused}",
             paths.len()
@@ -705,9 +638,8 @@ pub async fn drop_into_session(
         }
         // The window takes a moment to come forward and take the keyboard.
         std::thread::sleep(Duration::from_millis(250));
-        // A Linux terminal pastes with Ctrl+Shift+V (VS Code's terminal too);
-        // Windows Terminal, VS Code and the console with Ctrl+V.
-        match flow::paste::paste(&text, cfg!(target_os = "linux")) {
+        // Windows Terminal, VS Code and the console paste with Ctrl+V.
+        match flow::paste::paste(&text, false) {
             flow::paste::Outcome::Pasted => "pasted",
             flow::paste::Outcome::Copied => "copied",
             flow::paste::Outcome::Failed => "failed",

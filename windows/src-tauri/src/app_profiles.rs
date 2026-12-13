@@ -113,26 +113,14 @@ struct ProfilePayload {
     mode: Option<&'static str>,
 }
 
-#[cfg(windows)]
 pub use real::sync;
-
-#[cfg(not(windows))]
-pub fn sync(_app: &tauri::AppHandle, _profiles: &BTreeMap<String, String>) {}
 
 /// Os apps que a pessoa pode escolher: os que têm janela aberta agora e os que passaram pela frente há pouco.
 #[tauri::command]
 pub fn app_profiles_candidates() -> Vec<AppChoice> {
-    #[cfg(windows)]
-    {
-        real::candidates()
-    }
-    #[cfg(not(windows))]
-    {
-        Vec::new()
-    }
+    real::candidates()
 }
 
-#[cfg(windows)]
 mod real {
     use std::sync::atomic::Ordering;
     use std::sync::Mutex;

@@ -63,11 +63,7 @@ pub fn start(app: AppHandle, control: FullscreenControl) {
     });
 }
 
-#[cfg(not(windows))]
-pub fn start(_app: AppHandle, _control: FullscreenControl) {}
-
 // shortcut: geometry-only detection misses exclusive modes that do not expose a covering foreground window; upgrade if owner tests show misses.
-#[cfg(windows)]
 fn is_fullscreen_on_monitor(foreground: HWND, island: HWND) -> bool {
     unsafe {
         if foreground.0.is_null() {

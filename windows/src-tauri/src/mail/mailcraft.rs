@@ -192,17 +192,7 @@ pub fn is_loopback_host(host: &str) -> bool {
 }
 
 pub fn settings_dir() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join("Library/Application Support/MailCraft"))
-    } else if cfg!(windows) {
-        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("MailCraft"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .map(|c| c.join("mailcraft"))
-    }
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("MailCraft"))
 }
 
 pub fn default_mailbox_path(override_dir: Option<&Path>) -> Option<PathBuf> {
@@ -218,7 +208,6 @@ pub fn resolve_cli_binary(bin: &str) -> PathBuf {
     if p.components().count() > 1 || p.is_file() {
         return PathBuf::from(trimmed);
     }
-    #[cfg(windows)]
     if trimmed.eq_ignore_ascii_case("mailcraft-cli")
         || trimmed.eq_ignore_ascii_case("mailcraft-cli.exe")
     {
@@ -230,7 +219,6 @@ pub fn resolve_cli_binary(bin: &str) -> PathBuf {
 }
 
 /// Locais onde o instalador do MailCraft põe `file_name` no Windows (em ordem de preferência).
-#[cfg(any(windows, test))]
 pub fn mailcraft_exe_candidates(file_name: &str) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
@@ -250,28 +238,16 @@ pub fn mailcraft_exe_candidates(file_name: &str) -> Vec<PathBuf> {
     candidates
 }
 
-#[cfg(windows)]
 fn find_windows_mailcraft_cli() -> Option<PathBuf> {
     mailcraft_exe_candidates("mailcraft-cli.exe")
         .into_iter()
         .find(|p| p.is_file())
 }
 
-#[cfg(not(windows))]
-fn find_windows_mailcraft_cli() -> Option<PathBuf> {
-    None
-}
-
-#[cfg(windows)]
 fn find_windows_mailcraft_app() -> Option<PathBuf> {
     mailcraft_exe_candidates("mailcraft.exe")
         .into_iter()
         .find(|p| p.is_file())
-}
-
-#[cfg(not(windows))]
-fn find_windows_mailcraft_app() -> Option<PathBuf> {
-    None
 }
 
 fn is_read_only_command(cmd: &str) -> bool {
@@ -279,7 +255,7 @@ fn is_read_only_command(cmd: &str) -> bool {
 }
 
 fn mailcraft_gui_running() -> bool {
-    cfg!(windows) && crate::platform::process_running("mailcraft.exe")
+    crate::platform::process_running("mailcraft.exe")
 }
 
 /// Abre o MailCraft com `--control <port>` sem fechar um app que o usuário já tem aberto.

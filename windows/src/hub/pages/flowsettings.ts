@@ -303,10 +303,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["left_ctrl", t("Left {0}", { 0: "Ctrl" })],
     ["left_alt", t("Left {0}", { 0: "Alt" })],
     ["left_shift", t("Left {0}", { 0: "Shift" })],
-    [
-      "left_ctrl_super",
-      status.platform === "windows" ? "Ctrl + Win" : "Ctrl + Super",
-    ],
+    ["left_ctrl_super", "Ctrl + Win"],
     ["custom", t("A shortcut of your own…")],
   ];
   // A shortcut of one's own: its keys, and the button that records new ones.
@@ -606,21 +603,19 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     h("div", { class: "hub-mic-sandbox-inline" }, micTest.el, dictationTest.el),
   );
   // Silence while you speak (flow/hush.rs): Windows mutes each app on its own.
-  if (status.platform === "windows") {
-    micCard.append(
-      divider(),
-      row(
-        t("Mute the computer while you speak"),
-        t(
-          "Videos, music and calls go quiet while Coucou listens to you, then come back. Coucou's own sounds keep playing.",
-        ),
-        toggle(
-          prefs.muteOthers,
-          (on) => void ctx.setPrefs((p) => (p.muteOthers = on)),
-        ),
+  micCard.append(
+    divider(),
+    row(
+      t("Mute the computer while you speak"),
+      t(
+        "Videos, music and calls go quiet while Coucou listens to you, then come back. Coucou's own sounds keep playing.",
       ),
-    );
-  }
+      toggle(
+        prefs.muteOthers,
+        (on) => void ctx.setPrefs((p) => (p.muteOthers = on)),
+      ),
+    ),
+  );
   micCard.append(
     divider(),
     row(
@@ -655,33 +650,29 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     "Mascote da pílula",
   );
   showMascot(prefs.pillMascot);
-  const previewSetting =
-    status.platform === "windows"
-      ? [
-          divider(),
-          row(
-            "Texto ao vivo na pílula",
-            "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é um trecho estabilizado na prévia.",
-            toggle(
-              prefs.livePreview ?? false,
-              (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
-            ),
-          ),
-          divider(),
-          row(
-            "Mascote da pílula",
-            "A ararinha aparece só enquanto você dita, mesmo com o texto ao vivo desligado.",
-            h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
-          ),
-        ]
-      : [];
+  const previewSetting = [
+    divider(),
+    row(
+      "Texto ao vivo na pílula",
+      "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é um trecho estabilizado na prévia.",
+      toggle(
+        prefs.livePreview ?? false,
+        (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
+      ),
+    ),
+    divider(),
+    row(
+      "Mascote da pílula",
+      "A ararinha aparece só enquanto você dita, mesmo com o texto ao vivo desligado.",
+      h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
+    ),
+  ];
   const speechModels: [SpeechModel, string][] = [
     ["parakeet", "Parakeet (rápido)"],
     ["whisper", "Whisper Large v3 Turbo (mais preciso)"],
+    ["arara_pt_br", "Arara PT-BR (Whisper local)"],
   ];
-  const supportsArara = status.platform === "windows";
-  if (supportsArara)
-    speechModels.push(["arara_pt_br", "Arara PT-BR (Whisper local)"]);
+  const supportsArara = true;
   const selectedModel = speechModels.some(([id]) => id === prefs.speechModel)
     ? prefs.speechModel
     : "parakeet";
@@ -895,7 +886,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
  */
 function shortcutRecorder(
   combo: string[],
-  platform: "windows" | "linux",
+  platform: "windows",
   onDone: (combo: string[]) => void,
 ): HTMLElement {
   const cap = keycap(

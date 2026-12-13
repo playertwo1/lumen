@@ -29,10 +29,7 @@ test("a key is written the way it is printed", () => {
   setLanguage("en");
   assert.equal(keyLabel("left_alt"), "Left Alt");
   assert.equal(keyLabel("custom:AltLeft+ShiftLeft+KeyF"), "Alt + Shift + F");
-  assert.equal(
-    keyLabel("custom:ControlLeft+MetaLeft", "linux"),
-    "Ctrl + Super",
-  );
+  assert.equal(keyLabel("custom:ControlLeft+MetaLeft"), "Ctrl + Win");
   assert.equal(keyLabel("custom:AltRight"), "Right Alt");
   assert.equal(keyLabel("custom:F9"), "F9");
   assert.equal(keyLabel("custom:"), "Right Ctrl");
@@ -85,9 +82,5 @@ test("dictation is ready with Whisper chosen and downloaded, even without Parake
   assert.equal(
     dictationModel(s("arara_pt_br", ready, undefined)).state,
     "missing",
-  );
-  assert.equal(
-    dictationModel({ ...s("arara_pt_br", ready, missing), platform: "linux" }),
-    ready,
   );
 });

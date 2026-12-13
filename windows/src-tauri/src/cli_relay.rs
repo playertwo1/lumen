@@ -298,48 +298,27 @@ pub fn launch_sign_in(provider: &str) -> Result<(), String> {
     let home = platform::home_dir();
     let folder = home.to_string_lossy().to_string();
 
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        let shell = if platform::find_on_path("pwsh").is_some() {
-            "pwsh.exe"
-        } else {
-            "powershell.exe"
-        };
-        if let Some(wt) = platform::windows_terminal() {
-            let mut c = std::process::Command::new(wt);
-            c.args(["-d", &folder, shell, "-NoExit", "-Command", cmd])
-                .current_dir(&folder);
-            platform::no_console(&mut c);
-            if c.spawn().is_ok() {
-                return Ok(());
-            }
-        }
-        let mut c = std::process::Command::new(shell);
-        c.args(["-NoExit", "-Command", cmd])
-            .current_dir(&folder)
-            .creation_flags(CREATE_NEW_CONSOLE);
-        c.spawn().map(|_| ()).map_err(|e| e.to_string())
-    }
-
-    #[cfg(target_os = "linux")]
-    {
-        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/bash".into());
-        let terminal = std::env::var("TERMINAL").unwrap_or_else(|_| "x-terminal-emulator".into());
-        let mut c = std::process::Command::new(terminal);
-        c.args(["-e", &shell, "-c", &format!("{cmd}; exec {shell}")])
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+    let shell = if platform::find_on_path("pwsh").is_some() {
+        "pwsh.exe"
+    } else {
+        "powershell.exe"
+    };
+    if let Some(wt) = platform::windows_terminal() {
+        let mut c = std::process::Command::new(wt);
+        c.args(["-d", &folder, shell, "-NoExit", "-Command", cmd])
             .current_dir(&folder);
         platform::no_console(&mut c);
-        c.spawn().map(|_| ()).map_err(|e| e.to_string())
+        if c.spawn().is_ok() {
+            return Ok(());
+        }
     }
-
-    #[cfg(not(any(windows, target_os = "linux")))]
-    {
-        let _ = cmd;
-        let _ = folder;
-        Err("Unsupported platform".into())
-    }
+    let mut c = std::process::Command::new(shell);
+    c.args(["-NoExit", "-Command", cmd])
+        .current_dir(&folder)
+        .creation_flags(CREATE_NEW_CONSOLE);
+    c.spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 pub fn status(settings: &Settings) -> Vec<Status> {

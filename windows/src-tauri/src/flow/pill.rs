@@ -95,8 +95,6 @@ pub struct Pill {
     focused: AtomicBool,
     /// Prior foreground window handle saved before activating the pill (Windows).
     prior_foreground: Mutex<Option<u64>>,
-    #[cfg(target_os = "linux")]
-    pointer_watch: AtomicBool,
     /// Parks the Windows cursor poll while the pill is hidden.
     poll: (Mutex<bool>, Condvar),
     announce_seq: std::sync::atomic::AtomicU64,
@@ -127,12 +125,12 @@ pub fn setup(app: &AppHandle) {
     if mode == DesktopMode::Off {
         crate::log::line("flow pill: no way to place it on this desktop");
     } else {
-        let park = cfg!(windows);
+        let park = true;
         let mut builder = WebviewWindowBuilder::new(app, LABEL, page_url(app))
             .additional_browser_args(crate::BROWSER_ARGS)
             .title(crate::PRODUCT_NAME)
             .inner_size(BOTTOM.0, BOTTOM.1)
-            .resizable(cfg!(target_os = "linux"))
+            .resizable(false)
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -180,8 +178,6 @@ pub fn setup(app: &AppHandle) {
         hovered: AtomicBool::new(false),
         focused: AtomicBool::new(false),
         prior_foreground: Mutex::new(None),
-        #[cfg(target_os = "linux")]
-        pointer_watch: AtomicBool::new(false),
         poll: (Mutex::new(false), Condvar::new()),
         announce_seq: std::sync::atomic::AtomicU64::new(1),
         fixo: std::sync::atomic::AtomicU64::new(0),
@@ -241,57 +237,6 @@ pub fn set_focus(app: &AppHandle, activating: bool, restore_prior: bool) {
                 let _ = platform::focus_hwnd(hwnd);
             }
         }
-    }
-}
-
-/// WebKitGTK can miss pointerleave when the window's input region changes.
-/// Check GTK's pointer focus while hovered, as the island does, and park the
-/// timer as soon as the page folds the toolbar or the pill is hidden.
-#[cfg(target_os = "linux")]
-pub fn watch_pointer_leave(app: &AppHandle) {
-    use gtk::prelude::*;
-
-    let Some(pill) = get(app) else { return };
-    if pill.pointer_watch.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let app_for_watch = app.clone();
-    let watched = pill.clone();
-    if app
-        .run_on_main_thread(move || {
-            let Some(win) = window(&app_for_watch) else {
-                watched.pointer_watch.store(false, Ordering::Relaxed);
-                return;
-            };
-            let Ok(gw) = win.gtk_window() else {
-                watched.pointer_watch.store(false, Ordering::Relaxed);
-                return;
-            };
-            gtk::glib::timeout_add_local(Duration::from_millis(100), move || {
-                if !watched.shown.load(Ordering::Relaxed)
-                    || !watched.hovered.load(Ordering::Relaxed)
-                    || !gw.is_visible()
-                {
-                    watched.pointer_watch.store(false, Ordering::Relaxed);
-                    return gtk::glib::ControlFlow::Break;
-                }
-                if let (Some(ours), Some(pointer)) = (
-                    gw.window(),
-                    gtk::gdk::Display::default()
-                        .and_then(|d| d.default_seat())
-                        .and_then(|s| s.pointer()),
-                ) {
-                    let (under, _, _) = pointer.window_at_position();
-                    if !under.is_some_and(|w| w.toplevel() == ours.toplevel()) {
-                        let _ = win.emit("pill-pointer", false);
-                    }
-                }
-                gtk::glib::ControlFlow::Continue
-            });
-        })
-        .is_err()
-    {
-        pill.pointer_watch.store(false, Ordering::Relaxed);
     }
 }
 
@@ -517,8 +462,6 @@ fn place(app: &AppHandle, pill: &Pill, edge: &str, offset: f64, on_cursor: bool)
                 "bottom-right" => (ax + aw - pw - gap, ay + ah - ph - gap),
                 _ => (along(ax, aw, offset, margin) - pw / 2, ay + ah - ph - gap),
             };
-            #[cfg(target_os = "linux")]
-            let _ = win.set_resizable(true);
             let _ = win.set_size(PhysicalSize::new(pw as u32, ph as u32));
             let _ = win.set_position(PhysicalPosition::new(x, y));
         }

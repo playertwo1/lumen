@@ -193,9 +193,6 @@ fn lower_preview_thread_priority() {
     }
 }
 
-#[cfg(not(windows))]
-fn lower_preview_thread_priority() {}
-
 fn apply_preview_boost(session: &Mutex<Session>, boost: bool, pcm: Vec<f32>) -> Option<Vec<f32>> {
     if !boost {
         return Some(pcm);

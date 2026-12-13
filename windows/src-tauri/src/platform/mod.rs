@@ -9,20 +9,8 @@ use std::path::PathBuf;
 pub mod job;
 pub mod subprocess;
 
-#[cfg(windows)]
 mod windows;
-#[cfg(windows)]
 pub use self::windows::*;
-
-#[cfg(target_os = "linux")]
-mod linux;
-#[cfg(target_os = "linux")]
-pub use self::linux::*;
-// "Open terminal" on Linux: the process tree from /proc, then KWin, EWMH, kitty.
-#[cfg(target_os = "linux")]
-mod linux_focus;
-#[cfg(target_os = "linux")]
-pub use self::linux_focus::{focus_session_window, process_ancestors, window_owners};
 
 /// Wall-clock time in the user's time zone, for log lines and backup names.
 pub struct LocalTime {
@@ -32,17 +20,6 @@ pub struct LocalTime {
     pub hour: u32,
     pub minute: u32,
     pub second: u32,
-}
-
-/// No per-user sealing off Windows: the private folder (mode 0700) is what protects the file.
-#[cfg(not(windows))]
-pub fn protect_for_user(_data: &[u8]) -> Option<Vec<u8>> {
-    None
-}
-
-#[cfg(not(windows))]
-pub fn unprotect_for_user(_data: &[u8]) -> Option<Vec<u8>> {
-    None
 }
 
 /// The user's home directory, where `.claude/settings.json` lives.

@@ -798,12 +798,12 @@ export function textArea(
 /** One key of a shortcut, as it is printed on the keyboard. */
 export function codeLabel(
   code: string,
-  platform: "windows" | "linux" = "windows",
+  _platform: "windows" = "windows",
 ): string {
   if (code.startsWith("Control")) return "Ctrl";
   if (code.startsWith("Alt")) return "Alt";
   if (code.startsWith("Shift")) return "Shift";
-  if (code.startsWith("Meta")) return platform === "windows" ? "Win" : "Super";
+  if (code.startsWith("Meta")) return "Win";
   if (code.startsWith("Key")) return code.slice(3);
   if (code.startsWith("Digit")) return code.slice(5);
   const named: Record<string, string> = {
@@ -821,7 +821,7 @@ export function codeLabel(
 /** "Right Ctrl", "Ctrl + Win", "Alt + Shift + F"… */
 export function keyLabel(
   key: FlowKeyId,
-  platform: "windows" | "linux" = "windows",
+  platform: "windows" = "windows",
 ): string {
   if (key.startsWith("custom:")) {
     const codes = key.slice(7).split("+").filter(Boolean);
@@ -847,7 +847,7 @@ export function keyLabel(
     case "left_shift":
       return t("Left {0}", { 0: "Shift" });
     case "left_ctrl_super":
-      return platform === "windows" ? "Ctrl + Win" : "Ctrl + Super";
+      return "Ctrl + Win";
     case "wayland":
       // Held by the desktop (GlobalShortcuts portal): the keys Coucou suggests.
       return "Ctrl+Alt+V";
@@ -859,7 +859,7 @@ export function keyLabel(
 /** The key written as keycaps: "Right Ctrl" twice for hands-free. */
 export function keyKeycap(
   key: FlowKeyId,
-  platform: "windows" | "linux",
+  platform: "windows" = "windows",
   twice = false,
 ): HTMLElement {
   const label = keyLabel(key, platform);
