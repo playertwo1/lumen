@@ -1,11 +1,11 @@
 // Tests for inline secret-save error recovery (secretFieldRow) and Claude Code
 // relay re-check recovery (claudeSection) in windows/src/settings/main.ts.
 
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
-import { flush } from "./helpers.mjs";
+import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
+import { flush } from "./helpers.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 
 registerHooks({
@@ -33,6 +33,7 @@ document.addEventListener = () => {};
 window.addEventListener = () => {};
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
+const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { claudeSection, secretFieldRow } = await import(
   "../src/settings/main.ts"
 );
@@ -41,6 +42,7 @@ const originalInvoke = internals.invoke;
 beforeEach(() => {
   resetCalls();
   internals.invoke = originalInvoke;
+  setLanguage("pt-BR");
 });
 
 test("secretFieldRow: mantém valor digitado, exibe alertBanner e recupera ao clicar em Tentar de novo", async () => {
@@ -85,10 +87,7 @@ test("secretFieldRow: mantém valor digitado, exibe alertBanner e recupera ao cl
   const banner = row.find(".notice")[0];
   assert.ok(banner, "alertBanner exibido na falha");
   assert.equal(banner.getAttribute("role"), "alert");
-  assert.match(
-    banner.textContent,
-    /Não foi possível salvar no cofre do sistema/,
-  );
+  assert.match(banner.textContent, /Não foi possível salvar/);
   assert.match(banner.textContent, /acesso negado/);
 
   const retryBtn = banner
@@ -105,7 +104,8 @@ test("secretFieldRow: mantém valor digitado, exibe alertBanner e recupera ao cl
   });
   assert.equal(present["orbit-ponte-orbit-key"], true);
   assert.equal(input.value, "", "campo é limpo após salvar com sucesso");
-  assert.equal(row.find(".notice").length, 0, "banner de erro é limpo");
+  assert.equal(row.find(".err").length, 0, "banner de erro é limpo");
+  assert.equal(row.find(".ok").length, 1, "confirma o salvamento");
 });
 
 test("secretFieldRow: salvar vazio remove segredo e limpa erro anterior", async () => {
@@ -149,7 +149,8 @@ test("secretFieldRow: salvar vazio remove segredo e limpa erro anterior", async 
   await flush();
   assert.deepEqual(calls.at(-1), { key: "github-token", value: "" });
   assert.equal(present["github-token"], false);
-  assert.equal(row.find(".notice").length, 0);
+  assert.equal(row.find(".err").length, 0);
+  assert.equal(row.find(".ok").length, 1);
 });
 
 test("claudeSection: sem texto Coucou ou cargo build e oferece Verificar novamente", async () => {

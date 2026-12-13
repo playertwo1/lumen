@@ -4,40 +4,21 @@
 // island's settings are drawn here, one Notch page at a time.
 
 import "./settings.css";
-import {
-  alertBanner,
-  announce,
-  liveBannerSlot,
-  statusBanner,
-} from "../core/live-region";
-import { googleWizard } from "../hub/conectar";
+import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
 import {
   Bridge,
-  GoogleBridge,
-  MochiBridge,
-  onEvent,
   type ChatGptAccountStatus,
+  GoogleBridge,
   type GoogleStatus,
   type HookPreview,
   type HookStatus,
   type MochiAuditEntry,
+  MochiBridge,
   type OrcaState,
+  onEvent,
   type ShortcutsReport,
   type SubscriptionStatus,
 } from "../core/bridge";
-import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
-import {
-  ISLAND_SHORTCUTS,
-  SHORTCUTS,
-  SHORTCUT_TEXT,
-  activeKeys,
-  displayKeys,
-  duplicates,
-  effective,
-  recordPress,
-  type Binding,
-} from "../core/shortcuts";
-import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import { closedIsland } from "../core/closed";
 import {
   chaveCaladaInstrucao,
@@ -46,47 +27,72 @@ import {
   MAX_INSTRUCOES,
   MAX_TEXTO_INSTRUCAO,
 } from "../core/falas";
-import type { UpdateStatus } from "../core/update";
-import { SOUND_NAMES } from "../core/sound";
 import {
-  HOST_OS,
-  MAX_DECLARED,
-  PILL_CATEGORIES,
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../core/live-region";
+import {
   availablePills,
   chooseMainPill,
+  HOST_OS,
   isComingSoon,
+  MAX_DECLARED,
   mainPillChoices,
+  PILL_CATEGORIES,
+  type PillDefinition,
   sanitizeDeclared,
   toggleDeclared,
-  type PillDefinition,
 } from "../core/pills";
-import { h, clear, scrollableRegion } from "../views/dom";
-import { startHub, type PageId } from "../hub/shell";
-import { FLOW_PAGE_RENDERERS } from "../hub/pages";
+import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
+import {
+  activeKeys,
+  type Binding,
+  displayKeys,
+  duplicates,
+  effective,
+  ISLAND_SHORTCUTS,
+  recordPress,
+  SHORTCUT_TEXT,
+  SHORTCUTS,
+} from "../core/shortcuts";
+import { SOUND_NAMES } from "../core/sound";
+import {
+  clampIslandZoom,
+  DEFAULT_SETTINGS,
+  ISLAND_ZOOM_MIN,
+  type Settings,
+} from "../core/state";
+import type { UpdateStatus } from "../core/update";
 import { WHATSAPP_ID } from "../core/whatsapp";
-import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
-import { notifyUpdatesListener } from "./update-slot";
-import { colorDot } from "./colors";
+import { googleWizard } from "../hub/conectar";
+import { FLOW_PAGE_RENDERERS } from "../hub/pages";
+import { type PageId, startHub } from "../hub/shell";
 import {
-  errorText,
-  labeledRow,
-  reviewDiffChange,
-  setSwitch,
-  statusDot,
-} from "./parts";
-import {
+  isRtl,
   LANGUAGES,
   LUMEN_WINDOWS,
   N_,
-  PRODUCT_NAME,
-  isRtl,
   onLanguageChange,
+  PRODUCT_NAME,
   resolveLanguage,
   setLanguage,
   systemLanguages,
   t,
   tn,
 } from "../i18n/i18n";
+import { clear, h, scrollableRegion } from "../views/dom";
+import { colorDot } from "./colors";
+import {
+  errorText,
+  labeledRow,
+  reviewDiffChange,
+  setStatusDot,
+  setSwitch,
+  statusDot,
+} from "./parts";
+import { notifyUpdatesListener } from "./update-slot";
 
 /** Where secrets.rs keeps the keys on this OS. */
 const KEY_STORE = navigator.userAgent.includes("Windows")
@@ -94,15 +100,85 @@ const KEY_STORE = navigator.userAgent.includes("Windows")
   : "Secret Service (GNOME Keyring, KWallet)";
 
 let settings: Settings = { ...DEFAULT_SETTINGS };
+let lastSavedSettings: Settings = structuredClone(settings);
 let version = "";
+let saveSeq = 0;
+let saveChain: Promise<void> = Promise.resolve();
+let saveErrorText: string | null = null;
+let saveErrorBannerEl: HTMLElement | null = null;
 
 const windowRoot = document.getElementById("hub");
 /** Where the Notch page being shown draws its sections. */
 let root: HTMLElement = windowRoot ?? document.body;
 let hub: { redraw(): void; current(): PageId } | null = null;
 
-async function save() {
-  await Bridge.saveSettings(settings);
+function clearSaveError() {
+  saveErrorText = null;
+  if (saveErrorBannerEl) {
+    saveErrorBannerEl.remove();
+    saveErrorBannerEl = null;
+  }
+}
+
+function mountSaveErrorBanner(container: HTMLElement) {
+  if (saveErrorBannerEl) {
+    saveErrorBannerEl.remove();
+    saveErrorBannerEl = null;
+  }
+  if (!saveErrorText) return;
+  const dismissBtn = h("button", {
+    type: "button",
+    text: t("Dismiss"),
+    onclick: () => clearSaveError(),
+  });
+  const banner = alertBanner(
+    { class: "notice err save-error-banner" },
+    h("span", { text: saveErrorText }),
+    dismissBtn,
+  );
+  saveErrorBannerEl = banner;
+  container.prepend(banner);
+}
+
+export async function save() {
+  const seq = ++saveSeq;
+  const snapshot = structuredClone(settings);
+  clearSaveError();
+  const run = saveChain.then(async () => {
+    try {
+      await Bridge.saveSettings(snapshot);
+      lastSavedSettings = structuredClone(snapshot);
+    } catch (err) {
+      if (seq !== saveSeq) return;
+      settings = structuredClone(lastSavedSettings);
+      saveErrorText = t("Could not save: {error}", { error: errorText(err) });
+      shortcutsListener?.settingsChanged();
+      generalSync?.();
+      for (const redraw of declaredViews) redraw();
+      localRedraw?.();
+      if (root) {
+        await render();
+      }
+    }
+  });
+  saveChain = run.catch(() => {});
+  return run;
+}
+
+/** Test-only hook to configure settings state and root container in unit tests. */
+export function configureSettingsForTest(opts: {
+  initial?: Partial<Settings>;
+  container?: HTMLElement;
+  page?: PageId;
+}): { getSettings: () => Settings } {
+  clearSaveError();
+  saveSeq = 0;
+  saveChain = Promise.resolve();
+  settings = { ...DEFAULT_SETTINGS, ...(opts.initial ?? {}) };
+  lastSavedSettings = structuredClone(settings);
+  if (opts.container) root = opts.container;
+  if (opts.page) notchPage = opts.page;
+  return { getSettings: () => settings };
 }
 
 /** A colour was picked for a pill's Mochi (see ./colors.ts): the island follows. */
@@ -767,7 +843,7 @@ function apiSection(
   async function refresh() {
     const present = (await Bridge.secretPresent("anthropic-api-key")) ?? false;
     const ready = (await Bridge.claudeReady()) ?? false;
-    dot.style.background = ready ? "#22c55e" : "#f4505e";
+    setStatusDot(dot, ready);
     state.textContent = apiState(present, ready && !present);
     field.placeholder = present
       ? `••••••••••••  ${t("(stored)")}`
@@ -791,10 +867,11 @@ function apiSection(
       );
       await refresh();
     } catch (err) {
+      setStatusDot(dot, "error");
       feedback.append(
         alertBanner({
           class: "notice err",
-          text: t("Could not save: {error}", { error: String(err) }),
+          text: t("Could not save: {error}", { error: errorText(err) }),
         }),
       );
     }
@@ -809,10 +886,11 @@ function apiSection(
       );
       await refresh();
     } catch (err) {
+      setStatusDot(dot, "error");
       feedback.append(
         alertBanner({
           class: "notice err",
-          text: t("Could not remove: {error}", { error: String(err) }),
+          text: t("Could not remove: {error}", { error: errorText(err) }),
         }),
       );
     }
@@ -821,8 +899,8 @@ function apiSection(
   const model = claudeModelControl(
     () => settings.model,
     async (value) => {
-      await Bridge.saveSettings({ ...settings, model: value });
       settings.model = value;
+      await save();
     },
   );
   void model.reload(hasKey);
@@ -1117,7 +1195,7 @@ const CLOUD: CloudDef[] = [
   },
 ];
 
-function chatProvidersSection(
+export function chatProvidersSection(
   present: Record<string, boolean>,
   keyChanged: (key: string, on: boolean) => void,
 ): HTMLElement {
@@ -1141,35 +1219,57 @@ function chatProvidersSection(
       class: "danger",
       text: CHAT_STRINGS.remove,
     });
+    const feedback = h("div", {});
     const refresh = () => {
       input.placeholder = present[key] ? CHAT_STRINGS.stored : def.placeholder;
-      dotEl.style.background = present[key] ? "#22c55e" : "#f4505e";
+      setStatusDot(dotEl, present[key] ?? false);
       removeBtn.style.display = present[key] ? "" : "none";
     };
     saveBtn.addEventListener("click", async () => {
       const value = input.value.trim();
       if (!value) return;
+      clear(feedback);
       try {
         await Bridge.secretSet(key, value);
         present[key] = true;
         input.value = "";
         keyChanged(key, true);
-      } catch {
-        dotEl.style.background = "#f5a524";
-        return;
+        refresh();
+        feedback.append(
+          statusBanner({
+            class: "notice ok",
+            text: t("Saved. It never touches disk."),
+          }),
+        );
+      } catch (err) {
+        setStatusDot(dotEl, "error");
+        feedback.append(
+          alertBanner({
+            class: "notice err",
+            text: t("Could not save: {error}", { error: errorText(err) }),
+          }),
+        );
       }
-      refresh();
     });
     removeBtn.addEventListener("click", async () => {
+      clear(feedback);
       try {
         await Bridge.secretClear(key);
         present[key] = false;
         keyChanged(key, false);
-      } catch {
-        dotEl.style.background = "#f5a524";
-        return;
+        refresh();
+        feedback.append(
+          statusBanner({ class: "notice ok", text: t("Key removed.") }),
+        );
+      } catch (err) {
+        setStatusDot(dotEl, "error");
+        feedback.append(
+          alertBanner({
+            class: "notice err",
+            text: t("Could not remove: {error}", { error: errorText(err) }),
+          }),
+        );
       }
-      refresh();
     });
     refresh();
     list.append(
@@ -1181,6 +1281,7 @@ function chatProvidersSection(
           {},
           h("i", {
             class: "dot",
+            "aria-hidden": "true",
             style: `background:${p.accent};margin-right:8px`,
           }),
           h("span", { text: def.name }),
@@ -1195,6 +1296,7 @@ function chatProvidersSection(
         style: "margin:-4px 0 0 144px",
         text: t("Key from {site}", { site: def.where }),
       }),
+      feedback,
     );
   }
   return h(
@@ -1924,7 +2026,9 @@ function googleSection(
   return section;
 }
 
-function integrationsSection(present: Record<string, boolean>): HTMLElement {
+export function integrationsSection(
+  present: Record<string, boolean>,
+): HTMLElement {
   const note = h("div", { class: "hint" });
   const list = h("div", {
     style: "display:flex;flex-direction:column;gap:14px",
@@ -2077,35 +2181,39 @@ export function secretFieldRow(
   }) as HTMLInputElement;
   const saveBtn = h("button", { text: saveLabel });
   const dotEl = statusDot(present[field.key] ?? false);
-  const errorSlot = h("div", { style: "display:flex;flex-direction:column" });
+  const feedback = h("div", { style: "display:flex;flex-direction:column" });
   let saving = false;
 
   const saveSecret = async () => {
     if (saving) return;
     saving = true;
     saveBtn.disabled = true;
-    clear(errorSlot);
+    clear(feedback);
     const value = input.value.trim();
     try {
       await Bridge.secretSet(field.key, value);
       present[field.key] = value.length > 0;
       input.value = "";
       input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
-      dotEl.style.background = value ? "#22c55e" : "#f4505e";
+      setStatusDot(dotEl, value.length > 0);
+      feedback.append(
+        statusBanner({
+          class: "notice ok",
+          text: value ? t("Saved. It never touches disk.") : t("Key removed."),
+        }),
+      );
     } catch (err) {
-      dotEl.style.background = "#f5a524";
-      const detail = errorText(err);
-      const message = detail
-        ? `Não foi possível salvar no cofre do sistema: ${detail}`
-        : "Não foi possível salvar no cofre do sistema. Tente novamente.";
-      errorSlot.append(
+      setStatusDot(dotEl, "error");
+      feedback.append(
         alertBanner(
           {
             class: "notice err",
             style:
               "display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap",
           },
-          h("span", { text: message }),
+          h("span", {
+            text: t("Could not save: {error}", { error: errorText(err) }),
+          }),
           h("button", {
             text: "Tentar de novo",
             onclick: () => void saveSecret(),
@@ -2126,11 +2234,13 @@ export function secretFieldRow(
       labelStyle: "min-width:104px",
       extra: [saveBtn, dotEl],
     }),
-    errorSlot,
+    feedback,
   );
 }
 
-function ponteOrbitSection(present: Record<string, boolean>): HTMLElement {
+export function ponteOrbitSection(
+  present: Record<string, boolean>,
+): HTMLElement {
   const rows = h("div", {
     style: "display:flex;flex-direction:column;gap:6px",
   });
@@ -2263,6 +2373,72 @@ export function generalSection(
       ),
   });
 
+  const zoomPercent = (zoom: number) => Math.round(clampIslandZoom(zoom) * 100);
+  const zoomSlider = h("input", {
+    type: "range",
+    class: "zoom-slider",
+    min: "100",
+    max: "200",
+    step: "5",
+    value: String(zoomPercent(settings.islandZoom)),
+    "aria-label": "Zoom da Ilha e do Painel",
+  }) as HTMLInputElement;
+  const zoomValue = h("span", {
+    class: "zoom-value",
+    text: `${zoomPercent(settings.islandZoom)}%`,
+  });
+  const syncZoomDisplay = (pct: number) => {
+    const clampedPct = Math.max(100, Math.min(200, Math.round(pct)));
+    zoomSlider.value = String(clampedPct);
+    zoomSlider.style.setProperty("--zoom-pct", `${clampedPct - 100}%`);
+    zoomValue.textContent = `${clampedPct}%`;
+  };
+  syncZoomDisplay(zoomPercent(settings.islandZoom));
+  let zoomSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearZoomSaveTimer = () => {
+    if (zoomSaveTimer !== null) {
+      clearTimeout(zoomSaveTimer);
+      zoomSaveTimer = null;
+    }
+  };
+  const flushZoomSave = () => {
+    clearZoomSaveTimer();
+    void save();
+  };
+  const scheduleZoomSave = () => {
+    clearZoomSaveTimer();
+    zoomSaveTimer = setTimeout(() => {
+      zoomSaveTimer = null;
+      void save();
+    }, 100);
+  };
+  zoomSlider.addEventListener("input", () => {
+    const pct = Number(zoomSlider.value) || 100;
+    syncZoomDisplay(pct);
+    settings.islandZoom = clampIslandZoom(pct / 100);
+    scheduleZoomSave();
+  });
+  zoomSlider.addEventListener("change", () => {
+    const pct = Number(zoomSlider.value) || 100;
+    syncZoomDisplay(pct);
+    settings.islandZoom = clampIslandZoom(pct / 100);
+    flushZoomSave();
+  });
+  const zoomReset = h("button", {
+    type: "button",
+    class: "zoom-reset",
+    text: "Redefinir",
+    onclick: () => {
+      settings.islandZoom = ISLAND_ZOOM_MIN;
+      syncZoomDisplay(100);
+      flushZoomSave();
+    },
+  });
+  const zoomHint = h("div", {
+    class: "hint",
+    text: "Amplia a Ilha e o Painel até 200%. Atalhos: Ctrl +, Ctrl - e Ctrl 0.",
+  });
+
   const autoClose = h("input", {
     type: "number",
     min: "5",
@@ -2378,11 +2554,14 @@ export function generalSection(
     // A field being edited keeps what is in it; it catches up when it is left.
     if (document.activeElement !== volume)
       volume.value = String(settings.soundVolume);
+    if (document.activeElement !== zoomSlider)
+      syncZoomDisplay(zoomPercent(settings.islandZoom));
     if (document.activeElement !== autoClose) {
       autoClose.value = String(Math.round(settings.autoCloseInterval));
     }
   };
   volume.addEventListener("blur", () => generalSync?.());
+  zoomSlider.addEventListener("blur", () => generalSync?.());
   autoClose.addEventListener("blur", () => generalSync?.());
 
   const openOnHoverHint = h("div", {
@@ -2442,6 +2621,11 @@ export function generalSection(
         "Drop a file named like one of Mochi's sounds (finish.wav, approval.mp3, greet.m4a…) in the sounds folder to replace it, then Reload.",
       ),
     }),
+    labeledRow("Zoom da Ilha e do Painel", zoomSlider, {
+      describedBy: zoomHint,
+      extra: [zoomValue, zoomReset],
+    }),
+    zoomHint,
     labeledRow(t("Open on hover"), openOnHover, {
       describedBy: openOnHoverHint,
     }),
@@ -3566,6 +3750,7 @@ async function main() {
   const boot = await Bridge.boot();
   if (boot) {
     settings = { ...settings, ...boot.settings };
+    lastSavedSettings = structuredClone(settings);
     version = boot.version;
   }
   setLanguage(resolveLanguage(settings.language, systemLanguages()));
@@ -3589,6 +3774,7 @@ async function main() {
   void onEvent<Settings>("settings-changed", (s) => {
     const before = `${settings.chatProvider}|${settings.ollamaUrl}|${settings.lmstudioUrl}|${settings.customUrl}`;
     settings = { ...settings, ...s };
+    lastSavedSettings = structuredClone(settings);
     shortcutsListener?.settingsChanged();
     generalSync?.();
     for (const redraw of declaredViews) redraw();
@@ -3603,6 +3789,7 @@ let notchPage: PageId = "general";
 
 /** Renders a Notch settings page into `container`. Exported for unit tests. */
 export async function renderNotch(page: PageId, container: HTMLElement) {
+  if (page !== notchPage) clearSaveError();
   notchPage = page;
   root = container;
   await render();
@@ -3628,6 +3815,7 @@ async function render() {
 
   // A main pill this build can run, and no pill declared twice.
   settings = { ...settings, ...sanitizeDeclared(settings) };
+  lastSavedSettings = structuredClone(settings);
 
   let buildSections: () => HTMLElement[] = () => [];
   if (page === "general") {
@@ -3870,6 +4058,7 @@ async function render() {
       }),
     );
   }
+  mountSaveErrorBanner(root);
 }
 
 if (windowRoot) void main();
