@@ -471,12 +471,10 @@ fn open_in_vscode(path: Option<String>) -> bool {
     false
 }
 
-/// "Open terminal": brings forward the terminal or editor window the session
-/// runs in, when it was found (see session_window.rs); otherwise opens the
-/// folder in VS Code, as before. A session in herdr also gets its pane selected,
-/// and never falls back to VS Code.
-#[tauri::command]
-async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+pub(crate) async fn focus_or_open_session(
+    session_id: Option<String>,
+    path: Option<String>,
+) -> bool {
     let in_herdr = session_id.as_deref().is_some_and(herdr::focus);
     let Some(owners) = session_id.as_deref().and_then(session_window::lookup) else {
         return in_herdr || open_in_vscode(path);
@@ -511,6 +509,15 @@ async fn open_session(session_id: Option<String>, path: Option<String>) -> bool 
         });
         true
     }
+}
+
+/// "Open terminal": brings forward the terminal or editor window the session
+/// runs in, when it was found (see session_window.rs); otherwise opens the
+/// folder in VS Code, as before. A session in herdr also gets its pane selected,
+/// and never falls back to VS Code.
+#[tauri::command]
+async fn open_session(session_id: Option<String>, path: Option<String>) -> bool {
+    focus_or_open_session(session_id, path).await
 }
 
 /// The Claude Desktop pill's target: the Claude app (Windows, and Linux with
@@ -1703,9 +1710,19 @@ pub fn run() {
             proativo::broker::proativo_compromisso_entregue,
             proativo::broker::proativo_marcar_compromisso,
             proativo::proativo_dismiss,
+            proativo::proativo_followup_draft,
+            proativo::proativo_propose_routine,
+            proativo::proativo_registrar,
+            proativo::proativo_pode_avisar,
+            proativo::proativo_regras,
+            proativo::proativo_apagar_regra,
+            proativo::proativo_religar,
+            proativo::proativo_release_held,
+            proativo::proativo_resume,
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
             proativo::proativo_set_limit,
+            proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
             proativo::proativo_feedback,
             proativo::proativo_delete_rule,
@@ -1728,6 +1745,7 @@ pub fn run() {
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
+            delegar_quadro::kanban_open_session,
             painel::painel_expandir,
             painel::painel_tamanho,
             painel::painel_recolher,
@@ -1823,6 +1841,10 @@ pub fn run() {
             tasks::tasks_snooze,
             tasks::tasks_delete,
             tasks::tasks_restore,
+            tasks::tasks_bulk_reschedule,
+            tasks::tasks_bulk_delete,
+            tasks::tasks_bulk_restore,
+            tasks::tasks_undo_complete,
             tasks::tasks_add_subtask,
             tasks::tasks_toggle_subtask,
             tasks::tasks_remove_subtask,

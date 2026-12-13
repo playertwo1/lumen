@@ -17,12 +17,14 @@ import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
 import type {
+  BulkRescheduleEntry,
   ConfirmProposalInput,
   TasksSnapshot,
   TodoItem,
   TodoProposal,
   TodoShortcutSettings,
   ToggleDoneOutcome,
+  UndoCompleteOutcome,
   UpdateTaskInput,
 } from "./tasks";
 import { syntheticAgentUsage, type AgentUsageSnapshot } from "./agent-usage";
@@ -833,6 +835,46 @@ export const Bridge = {
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
   proativoEmSilencio: () => call<boolean>("proativo_em_silencio"),
+  /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
+  proativoRegistrar: (
+    alertType: string,
+    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou",
+    targetHash?: string | null,
+  ) =>
+    call<void>("proativo_registrar", {
+      alertType,
+      outcome,
+      targetHash: targetHash ?? null,
+    }),
+  /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
+  proativoPodeAvisar: (alertType: string) =>
+    call<{ allowed: boolean; resumeNotice: boolean }>("proativo_pode_avisar", {
+      alertType,
+    }),
+  /** Lista regras ativas (manuais e aprendidas) para Ajustes → Ilha. */
+  proativoRegras: () =>
+    call<
+      {
+        id: string;
+        kind: "mute" | "backoff" | "autoPause";
+        alertType?: string;
+        untilMs?: number;
+        description: string;
+      }[]
+    >("proativo_regras"),
+  /** Apaga uma regra ativa em Ajustes e devolve a lista atualizada. */
+  proativoApagarRegra: (id: string) =>
+    call<
+      {
+        id: string;
+        kind: "mute" | "backoff" | "autoPause";
+        alertType?: string;
+        untilMs?: number;
+        description: string;
+      }[]
+    >("proativo_apagar_regra", { id }),
+  /** Encerra a pausa automática global e restaura os avisos proativos. */
+  proativoReligar: () => call<unknown>("proativo_religar"),
   /** O resumo/bom-dia já foi entregue neste dia (`aaaa-mm-dd`) pelo broker Rust? */
   proativoBriefingEntregue: (day: string) =>
     call<boolean>("proativo_briefing_entregue", { day }),
@@ -992,6 +1034,17 @@ export const TasksBridge = {
     callOrThrow<TodoItem>("tasks_snooze", { id, minutes: minutes ?? null }),
   delete: (id: string) => callOrThrow<TodoItem>("tasks_delete", { id }),
   restore: (id: string) => callOrThrow<TodoItem>("tasks_restore", { id }),
+  bulkReschedule: (entries: BulkRescheduleEntry[]) =>
+    callOrThrow<TodoItem[]>("tasks_bulk_reschedule", { entries }),
+  bulkDelete: (ids: string[]) =>
+    callOrThrow<TodoItem[]>("tasks_bulk_delete", { ids }),
+  bulkRestore: (ids: string[]) =>
+    callOrThrow<TodoItem[]>("tasks_bulk_restore", { ids }),
+  undoComplete: (id: string, spawnedOccurrenceId?: string | null) =>
+    callOrThrow<UndoCompleteOutcome>("tasks_undo_complete", {
+      id,
+      spawnedOccurrenceId: spawnedOccurrenceId ?? null,
+    }),
   addSubtask: (taskId: string, text: string) =>
     callOrThrow<TodoItem>("tasks_add_subtask", { taskId, text }),
   toggleSubtask: (taskId: string, subtaskId: string) =>

@@ -172,10 +172,13 @@ import {
   type Remetente,
 } from "../core/aba-dia";
 import {
+  dateForShortcut,
   todayIsoLocal,
+  type BulkRescheduleEntry,
   type TodoItem,
   type TodoProposal,
   type TodoShortcutSettings,
+  type ToggleDoneOutcome,
 } from "../core/tasks";
 import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
 import type { HistorySession } from "../core/agent-usage";
@@ -264,8 +267,9 @@ interface PainelState {
   mailState: MailState | null;
   loadedOnce: boolean;
   waSelected: string | null;
-  /** Aba Quadro: "Mostrar concluídas" e o motivo de um "Mover" que não saiu. */
+  /** Aba Quadro: "Mostrar concluídas", cartão destacado e o motivo de um "Mover" que não saiu. */
   quadroDone: boolean;
+  quadroHighlight: string | null;
   quadroError: string;
   waMessages: PanelMessages | null;
   waDraft: string;
@@ -327,6 +331,7 @@ interface PainelState {
   diaText: string;
   diaBusy: boolean;
   diaProposal: TodoProposal | null;
+  diaEditing: boolean;
   diaError: string;
   /** De onde veio a proposta na tela: "dia" (Meu dia), "conversa:<id>" ou "email:<id>". Só o cartão de lá a mostra. */
   propostaDe: string;
@@ -377,6 +382,7 @@ function initialState(): PainelState {
     loadedOnce: false,
     waSelected: null,
     quadroDone: false,
+    quadroHighlight: null,
     quadroError: "",
     waMessages: null,
     waDraft: "",
@@ -418,6 +424,7 @@ function initialState(): PainelState {
     diaText: "",
     diaBusy: false,
     diaProposal: null,
+    diaEditing: false,
     diaError: "",
     propostaDe: "",
     mailFrom: null,
@@ -452,6 +459,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
   let liveTimer: number | null = null;
+  let highlightTimer: ReturnType<typeof setTimeout> | null = null;
   let st = initialState();
 
   /** A conversa da ligação aberta no painel (marcada como lida, como no cartão da ilha). */
@@ -660,7 +668,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       (active.tagName === "TEXTAREA" ||
         (active.tagName === "INPUT" &&
           (active.classList.contains("pn-search") ||
-            active.classList.contains("pn-dia-input")))) &&
+            active.classList.contains("pn-dia-input") ||
+            active.classList.contains("task-edit-input") ||
+            active.classList.contains("task-native-picker"))) ||
+        (active.tagName === "SELECT" &&
+          active.classList.contains("task-select"))) &&
       body.contains(active)
     );
   }
@@ -2988,6 +3000,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       : nothingConnected(IlhaInfo.sources)
         ? "desligada"
         : "ligada";
+    const tarefas =
+      st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal());
     const rows = roundRows ?? currentRows();
     const precisa = precisaDeVoce({
       rows,
@@ -3009,21 +3023,31 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         : null,
       precisa: precisa.itens,
       agentes,
-      tarefas:
-        st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
+      tarefas,
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
       proposta: st.propostaDe === "dia" ? st.diaProposal : null,
+      shortcuts: st.tasksShortcuts,
+      editing: st.propostaDe === "dia" && st.diaEditing,
       erro: st.propostaDe === "dia" ? st.diaError : "",
       typed: (text) => {
         st.diaText = text;
       },
       propose: () => void proposeTask(st.diaText, "dia"),
       create: () => void createTask(),
+      onEdit: () => {
+        st.diaEditing = true;
+        draw();
+      },
+      onConfirmed: () => void proposalConfirmed(),
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
+      tomorrow: (item) => void rescheduleTaskTomorrow(item),
+      openTask: (item) => void TasksBridge.openPage(item.id),
+      rescheduleOverdue: () =>
+        void rescheduleOverdueTasks(tarefas?.atrasadas ?? []),
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -3036,7 +3060,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           st.githubSelected = target.key;
           select("github");
         } else if (target.area === "quadro") {
-          select("quadro");
+          const card = st.board?.cards.find((c) => c.id === target.id);
+          if (card) openBoardCard(card);
+          else select("quadro");
         } else if (target.area === "agentes") {
           if (target.showCard) actions.showCardFor(target.id);
           else {
@@ -3055,12 +3081,35 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
   }
 
+  function clearBoardHighlight() {
+    if (highlightTimer !== null) {
+      clearTimeout(highlightTimer);
+      highlightTimer = null;
+    }
+    st.quadroHighlight = null;
+  }
+
+  function openBoardCard(card: KanbanCard) {
+    if (card.column === "feito") st.quadroDone = true;
+    clearBoardHighlight();
+    st.quadroHighlight = card.id;
+    highlightTimer = setTimeout(() => {
+      highlightTimer = null;
+      if (st.quadroHighlight === card.id) {
+        st.quadroHighlight = null;
+        if (shown && area === "quadro") draw();
+      }
+    }, 2600);
+    select("quadro");
+  }
+
   function drawQuadro(): HTMLElement {
     return abaQuadro({
       board: st.board,
       showDone: st.quadroDone,
       busy,
       error: st.quadroError,
+      highlightCardId: st.quadroHighlight,
       open: (card, to) => {
         if (to === "whatsapp") st.waSelected = card.id;
         if (to === "email") st.mailSelected = card.id;
@@ -3479,6 +3528,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function select(next: PainelArea) {
     area = next;
+    if (next !== "quadro") clearBoardHighlight();
     if (next !== "whatsapp") {
       closeZoom(false);
       markOpen(null);
@@ -3743,21 +3793,31 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
-  /** "Concluir": o aviso traz "Desfazer", que manda de volta para pendente (o mesmo comando com done falso). */
+  /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
   async function finishTask(item: TodoItem) {
+    let outcome: ToggleDoneOutcome | undefined;
     try {
-      await TasksBridge.toggleDone(item.id, true);
+      outcome = await TasksBridge.toggleDone(item.id, true);
     } catch (err) {
       return setFlash(failureText(err));
     }
     if (!shown) return;
-    setFlash(t("Task done"), () => void reopenTask(item.id), t("Undo"));
+    const spawnedId = outcome?.next_occurrence?.id ?? null;
+    setFlash(
+      t("Task done"),
+      () => void reopenTask(item.id, spawnedId),
+      t("Undo"),
+    );
     await loadTasks();
   }
 
-  async function reopenTask(id: string) {
+  async function reopenTask(id: string, spawnedOccurrenceId?: string | null) {
     try {
-      await TasksBridge.toggleDone(id, false);
+      if (spawnedOccurrenceId) {
+        await TasksBridge.undoComplete(id, spawnedOccurrenceId);
+      } else {
+        await TasksBridge.toggleDone(id, false);
+      }
     } catch (err) {
       return setFlash(failureText(err));
     }
@@ -3773,7 +3833,91 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return setFlash(failureText(err));
     }
     if (!shown) return;
-    setFlash(t("Task postponed 1 h"));
+    setFlash(
+      t("Task postponed 1 h"),
+      () => void undoSnoozeTask(item.id),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function undoSnoozeTask(id: string) {
+    try {
+      await TasksBridge.update({ id, clear_snooze: true });
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Snooze undone"));
+    await loadTasks();
+  }
+
+  async function rescheduleTaskTomorrow(item: TodoItem) {
+    const previous: BulkRescheduleEntry[] = [
+      {
+        id: item.id,
+        due_date: item.due_date,
+        due_time: item.due_time,
+        clear_snooze: false,
+      },
+    ];
+    try {
+      await TasksBridge.bulkReschedule([
+        {
+          id: item.id,
+          due_date: dateForShortcut("tomorrow"),
+          clear_snooze: true,
+        },
+      ]);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(
+      t("Moved to tomorrow"),
+      () => void undoRescheduleTasks(previous),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function rescheduleOverdueTasks(items: TodoItem[]) {
+    if (items.length === 0) return;
+    const previous: BulkRescheduleEntry[] = items.map((item) => ({
+      id: item.id,
+      due_date: item.due_date,
+      due_time: item.due_time,
+      clear_snooze: false,
+    }));
+    const today = todayIsoLocal();
+    try {
+      await TasksBridge.bulkReschedule(
+        items.map((item) => ({
+          id: item.id,
+          due_date: today,
+          clear_snooze: true,
+        })),
+      );
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(
+      t("Overdue tasks rescheduled to today"),
+      () => void undoRescheduleTasks(previous),
+      t("Undo"),
+    );
+    await loadTasks();
+  }
+
+  async function undoRescheduleTasks(previous: BulkRescheduleEntry[]) {
+    try {
+      await TasksBridge.bulkReschedule(previous);
+    } catch (err) {
+      return setFlash(failureText(err));
+    }
+    if (!shown) return;
+    setFlash(t("Reschedule undone"));
     await loadTasks();
   }
 
@@ -3787,6 +3931,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.diaBusy = true;
     st.diaError = "";
     st.diaProposal = null;
+    st.diaEditing = false;
     st.propostaDe = origem;
     draw();
     let proposal: TodoProposal | null = null;
@@ -3825,14 +3970,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return draw();
     }
     st.diaProposal = null;
+    st.diaEditing = false;
     st.propostaDe = "";
     st.diaText = "";
     setFlash(t("Task created"));
     await loadTasks();
   }
 
+  async function proposalConfirmed() {
+    st.diaProposal = null;
+    st.diaEditing = false;
+    st.diaError = "";
+    st.propostaDe = "";
+    st.diaText = "";
+    setFlash(t("Task created"));
+    draw();
+    await loadTasks();
+  }
+
   function discardProposal() {
     st.diaProposal = null;
+    st.diaEditing = false;
     st.diaError = "";
     st.propostaDe = "";
     draw();
@@ -3864,7 +4022,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           pensando: st.diaBusy,
           erro: st.diaError,
           proposta: st.diaProposal,
+          shortcuts: st.tasksShortcuts,
+          editing: st.diaEditing,
+          onEdit: () => {
+            st.diaEditing = true;
+            draw();
+          },
           create: () => void createTask(),
+          onConfirmed: () => void proposalConfirmed(),
           discard: discardProposal,
         }),
       );
@@ -3932,6 +4097,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     closeChat();
     stopTimer();
     syncLiveTimer();
+    clearBoardHighlight();
     markOpen(null);
     dropMedia(st.media);
     st = initialState();

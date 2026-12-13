@@ -1800,6 +1800,10 @@ export class Island {
       case "task":
         void this.openPainelAt("dia");
         break;
+      case "hubPage":
+        void Bridge.openSettingsWindow(action.page);
+        this.collapse();
+        break;
       case "view":
         this.fsm.forceHome();
         this.expand(action.view);
