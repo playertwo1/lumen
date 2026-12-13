@@ -328,7 +328,8 @@
 }
 
 .pn-row.on {
-  background: rgba(34, 197, 94, 0.2);
+  background: var(--hub-accent-soft);
+  box-shadow: inset 0 0 0 1px rgba(233, 154, 61, 0.3);
 }
 
 .pn-dot {
@@ -340,7 +341,7 @@
 }
 
 .pn-row.on .pn-dot {
-  background: var(--green-2);
+  background: var(--hub-accent);
 }
 
 .pn-row.st-working .pn-dot {
@@ -1236,7 +1237,7 @@ dialog.pn-zoom::backdrop {
 }
 
 .pn-search:focus-visible {
-  border-color: rgba(34, 197, 94, 0.55);
+  border-color: rgba(233, 154, 61, 0.45);
 }
 
 .pn-search::placeholder {
@@ -1543,6 +1544,28 @@ dialog.pn-zoom::backdrop {
   background: rgba(255, 255, 255, 0.07);
 }
 
+/* Contraste >= 4.5:1 mesmo sobre .pn-row.on (âmbar suave): fundos opacos escuros. */
+.pn-gh-chip.ci.ci-failure {
+  color: #fda4af;
+  background: #4c0f15;
+  border: 1px solid rgba(244, 80, 94, 0.3);
+}
+
+.pn-gh-chip.ci.ci-success {
+  color: #4ade80;
+  background: #0d2f1e;
+}
+
+.pn-gh-chip.ci.ci-pending {
+  color: #fcd34d;
+  background: #3b2608;
+}
+
+.pn-gh-chip.ci.ci-unknown {
+  color: #d1d5db;
+  background: #262930;
+}
+
 .pn-gh-chip.review {
   color: #8ab4f8;
   background: rgba(138, 180, 248, 0.16);
@@ -1550,6 +1573,26 @@ dialog.pn-zoom::backdrop {
 
 .pn-gh-chip.draft {
   color: var(--dim-2);
+}
+
+.pn-gh-detail-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pn-gh-detail .pn-btn.primary {
+  background: var(--hub-accent);
+  border-color: var(--hub-accent);
+  color: var(--hub-on-accent);
+  font-weight: 600;
+}
+
+.pn-gh-detail .pn-btn.primary:hover,
+.pn-gh-detail .pn-btn.primary:focus-visible {
+  background: #f0a852;
+  border-color: #f0a852;
 }
 
 .pn-gh-numbers {
