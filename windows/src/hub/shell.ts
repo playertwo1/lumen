@@ -4,6 +4,7 @@
 
 import "./hub.css";
 import { h, clear, scrollableRegion } from "../views/dom";
+import { trapFocus } from "../views/a11y";
 import { announce, statusBanner } from "../core/live-region";
 import {
   language,
@@ -448,11 +449,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
   );
-  const mainPanel = h(
-    "main",
-    { class: "hub-panel", id: "hub-main", tabindex: "-1" },
-    scroll,
-  );
+  const mainPanel = h("main", {
+    class: "hub-panel",
+    id: "hub-main",
+    tabindex: "-1",
+  });
   let rendering = 0;
   let searchAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingTarget: HubNavigationTarget | null = null;
@@ -503,6 +504,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   async function activateStatus() {
     const models = dictationModel(status).state;
     if (!status.prefs.enabled || models !== "ready") {
+      closeDrawer(true);
       await show("dictation");
       return;
     }
@@ -514,9 +516,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       (status.keys !== "ok" && status.keys !== "wayland") ||
       missingSelectedMic
     ) {
+      closeDrawer(true);
       await show("flowsettings", "flow.permission");
       return;
     }
+    closeDrawer(false);
     if (current !== "dictation") {
       await show("dictation");
     }
@@ -604,10 +608,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   }
 
   function activateSearchHit(hit: SettingsSearchHit) {
+    const fromDrawer = drawerOpen;
+    closeDrawer(true);
+    const nav = { userInitiated: !fromDrawer };
     if (hit.kind === "page") {
-      void show(hit.entry.page, undefined, { userInitiated: true });
+      void show(hit.entry.page, undefined, nav);
     } else {
-      void show(hit.entry.page, hit.entry.id, { userInitiated: true });
+      void show(hit.entry.page, hit.entry.id, nav);
     }
   }
 
@@ -621,6 +628,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     ctx.onLeave = undefined;
     pendingTarget = options.target ?? null;
     current = def.id;
+    topbarTitle.textContent = def.title();
     if (typeof document !== "undefined")
       document.title = `${def.title()} - ${PRODUCT_NAME}`;
     // The group of the shown page opens, without moving: it may have been reached from the search.
@@ -717,12 +725,111 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   });
 
   // ── The sidebar ──
-  const side = h("nav", { class: "hub-side", "aria-label": PRODUCT_NAME });
+  const side = h("nav", {
+    id: "hub-side",
+    class: "hub-side",
+    "aria-label": PRODUCT_NAME,
+  });
   const logo = decorativeCanvas();
+  const navClose = h(
+    "button",
+    {
+      type: "button",
+      class: "hub-nav-close hit-target",
+      "aria-label": t("Close navigation"),
+      title: t("Close navigation"),
+    },
+    icon("x"),
+  );
   side.append(
-    h("div", { class: "hub-brand" }, logo, h("span", { text: PRODUCT_NAME })),
+    h(
+      "div",
+      { class: "hub-brand" },
+      logo,
+      h("span", { text: PRODUCT_NAME }),
+      navClose,
+    ),
   );
   liveMochi(logo as HTMLCanvasElement);
+
+  const navToggle = h(
+    "button",
+    {
+      type: "button",
+      class: "hub-nav-toggle hit-target",
+      "aria-expanded": "false",
+      "aria-controls": "hub-side",
+      "aria-label": t("Open navigation"),
+      title: t("Open navigation"),
+    },
+    icon("menu"),
+  );
+  const topbarLogo = decorativeCanvas();
+  liveMochi(topbarLogo as HTMLCanvasElement);
+  const topbarTitle = h("span", { class: "hub-topbar-title" });
+  const topbar = h(
+    "header",
+    { class: "hub-topbar" },
+    navToggle,
+    h("div", { class: "hub-topbar-brand" }, topbarLogo, topbarTitle),
+  );
+  const scrim = h("div", {
+    class: "hub-drawer-scrim",
+    "aria-hidden": "true",
+  });
+  mainPanel.append(topbar, scroll);
+
+  let drawerOpen = false;
+  let releaseDrawerTrap: (() => void) | null = null;
+
+  function setPanelInert(inert: boolean) {
+    (mainPanel as HTMLElement & { inert?: boolean }).inert = inert;
+    if (inert) mainPanel.setAttribute("inert", "");
+    else mainPanel.removeAttribute("inert");
+  }
+
+  function closeDrawer(restoreFocus = true) {
+    if (!drawerOpen) return;
+    drawerOpen = false;
+    side.classList.remove("drawer-open");
+    scrim.classList.remove("drawer-open");
+    side.removeAttribute("aria-modal");
+    navToggle.setAttribute("aria-expanded", "false");
+    setPanelInert(false);
+    releaseDrawerTrap?.();
+    releaseDrawerTrap = null;
+    if (restoreFocus) navToggle.focus();
+  }
+
+  function openDrawer() {
+    if (drawerOpen) return;
+    drawerOpen = true;
+    side.classList.add("drawer-open");
+    scrim.classList.add("drawer-open");
+    side.setAttribute("aria-modal", "true");
+    navToggle.setAttribute("aria-expanded", "true");
+    setPanelInert(true);
+    void side.offsetWidth;
+    releaseDrawerTrap = trapFocus(side, {
+      initialFocus: navClose,
+      onEscape: () => closeDrawer(true),
+    });
+  }
+
+  navToggle.addEventListener("click", () => {
+    if (drawerOpen) closeDrawer(true);
+    else openDrawer();
+  });
+  navClose.addEventListener("click", () => closeDrawer(true));
+  scrim.addEventListener("click", () => closeDrawer(true));
+
+  const narrowQuery =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 720px)")
+      : null;
+  narrowQuery?.addEventListener?.("change", (e: MediaQueryListEvent) => {
+    if (!e.matches && drawerOpen) closeDrawer(false);
+  });
 
   // Settings search field
   const searchInput = h("input", {
@@ -821,7 +928,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       const b = h("button", {
         type: "button",
         class: "hub-item",
-        onclick: () => void show(p.id, undefined, { userInitiated: true }),
+        onclick: () => {
+          const fromDrawer = drawerOpen;
+          closeDrawer(true);
+          void show(p.id, undefined, { userInitiated: !fromDrawer });
+        },
       });
       const itemLabel = h("span", { text: p.title() });
       b.append(icon(p.icon), itemLabel);
@@ -1013,8 +1124,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   searchInput.addEventListener("input", renderSearchResults);
   searchInput.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      searchInput.value = "";
-      renderSearchResults();
+      if (searchInput.value) {
+        e.stopPropagation?.();
+        searchInput.value = "";
+        renderSearchResults();
+      }
     } else if (e.key === "ArrowDown") {
       if (renderedSearchRows.length > 0) {
         e.preventDefault();
@@ -1054,6 +1168,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       moveSearchSelection(renderedSearchRows.length - 1, true);
     } else if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation?.();
       searchInput.value = "";
       renderSearchResults();
       searchInput.focus?.();
@@ -1064,6 +1179,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     skipLink.textContent = t("Skip to main content");
     searchInput.placeholder = t("Search settings");
     searchInput.setAttribute("aria-label", t("Search settings"));
+    navToggle.setAttribute("aria-label", t("Open navigation"));
+    navToggle.title = t("Open navigation");
+    navClose.setAttribute("aria-label", t("Close navigation"));
+    navClose.title = t("Close navigation");
     searchClear.title = t("Clear search");
     searchClear.setAttribute("aria-label", t("Clear search"));
     resultsContainer.setAttribute("aria-label", t("Search results"));
@@ -1120,7 +1239,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
 
   clear(root);
-  root.append(skipLink, side, mainPanel);
+  root.append(skipLink, scrim, side, mainPanel);
   drawStatus();
   await show(current);
 
