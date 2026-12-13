@@ -764,3 +764,29 @@ test("githubTab shows clear disabled notice and error banner instead of connect/
   assert.match(errorView.textContent, /autorização SSO/);
   assert.doesNotMatch(errorView.textContent, /Conecte o GitHub para ver/);
 });
+
+test("a partial GitHub error keeps the data that arrived with it", () => {
+  const pulse = { myPRs: [], toReview: [], mainCI: [], fetchedAt: 0 };
+  emit("integration", {
+    id: GITHUB,
+    data: { pulse },
+    error: "GitHub requires SSO authorization for an organization.",
+  });
+  const info = State.integrations[GITHUB];
+  assert.deepEqual(info.data.pulse, pulse);
+  assert.equal(info.loaded, true);
+  assert.equal(info.configured, true);
+  assert.equal(info.error, "GitHub requires SSO authorization for an organization.");
+});
+
+test("a GitHub error without data still replaces the view with the error", () => {
+  delete State.integrations[GITHUB];
+  emit("integration", {
+    id: GITHUB,
+    data: {},
+    error: "GitHub returned an invalid response.",
+  });
+  const info = State.integrations[GITHUB];
+  assert.equal(info.data.pulse, undefined);
+  assert.equal(info.error, "GitHub returned an invalid response.");
+});
