@@ -152,13 +152,11 @@ export function wireTablist<K extends string>(
     if (panelId && !panel.id) panel.id = panelId;
   }
 
-  const ownedOutside: string[] = [];
   tabs.forEach((item, index) => {
     item.tab.id = item.id;
     item.tab.setAttribute("role", "tab");
     const controls = item.controls ?? panelId;
     if (controls) item.tab.setAttribute("aria-controls", controls);
-    if (!tablist.contains(item.tab)) ownedOutside.push(item.id);
 
     item.tab.addEventListener("keydown", (e: KeyboardEvent) => {
       let nextIndex = -1;
@@ -176,11 +174,7 @@ export function wireTablist<K extends string>(
     });
   });
 
-  if (ownedOutside.length > 0) {
-    tablist.setAttribute("aria-owns", ownedOutside.join(" "));
-  } else {
-    tablist.removeAttribute("aria-owns");
-  }
+  tablist.removeAttribute("aria-owns");
 
   let currentActive: K | null = opts.active;
 

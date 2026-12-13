@@ -10518,6 +10518,18 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Active agents": {
+      "zh-Hans": "活跃代理", "hi": "सक्रिय एजेंट", "es": "Agentes activos", "ar": "الوكلاء النشطون", "fr": "Agents actifs", "bn": "সক্রিয় এজেন্ট", "pt-BR": "Agentes ativos", "ru": "Активные агенты", "id": "Agen aktif", "de": "Aktive Agenten", "tr": "Etkin ajanlar", "ko": "활성 에이전트", "ja": "アクティブなエージェント"
+    },
+    "Searching": {
+      "zh-Hans": "正在搜索", "hi": "खोज रहा है", "es": "Buscando", "ar": "جارٍ البحث", "fr": "Recherche", "bn": "খোঁজা হচ্ছে", "pt-BR": "Buscando", "ru": "Поиск", "id": "Mencari", "de": "Sucht", "tr": "Aranıyor", "ko": "검색 중", "ja": "検索中"
+    },
+    "Rate limited": {
+      "zh-Hans": "已达速率限制", "hi": "दर सीमा पर पहुँचा", "es": "Límite alcanzado", "ar": "تم بلوغ الحد", "fr": "Limite atteinte", "bn": "সীমায় পৌঁছেছে", "pt-BR": "Limite atingido", "ru": "Превышен лимит", "id": "Batas tercapai", "de": "Limit erreicht", "tr": "Hız sınırına ulaşıldı", "ko": "속도 제한됨", "ja": "制限に達しました"
+    },
+    "Dizzy": {
+      "zh-Hans": "头晕", "hi": "चक्कर आ रहा है", "es": "Mareado", "ar": "دائخ", "fr": "Étourdi", "bn": "মাথা ঘুরছে", "pt-BR": "Tonto", "ru": "Головокружение", "id": "Pusing", "de": "Schwindelig", "tr": "Başı dönüyor", "ko": "어지러움", "ja": "めまい"
     }
   }
 }

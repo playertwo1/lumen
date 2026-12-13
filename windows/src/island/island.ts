@@ -599,7 +599,13 @@ export class Island {
     this.greetingCanvas = informativeCanvas(tl("Lumen greeting animation"), {
       id: "greeting-canvas",
     });
-    this.miniGrid = h("div", { id: "mini-grid" });
+    this.miniGrid = h("div", {
+      id: "mini-grid",
+      role: "group",
+      "aria-label": tl("Active agents"),
+      "aria-live": "polite",
+      "aria-hidden": "true",
+    });
     this.clockEl = h("div", { id: "island-clock" });
     this.countdown = h("div", { id: "countdown" });
     this.vitalsDot = h("span", { class: "dot" });
@@ -2839,12 +2845,13 @@ export class Island {
     this.header.sync();
     this.viewHeading.textContent = t(ISLAND_VIEW_TITLES[State.view]);
     if (State.view === "painel") this.viewsEl.setAttribute("role", "none");
-    else this.viewsEl.removeAttribute("role");
+    else this.viewsEl.setAttribute("role", "tabpanel");
     this.syncActiveView();
 
     // Compact mini grid
     const showGrid = State.mode === "compact";
     this.miniGrid.style.opacity = showGrid ? "1" : "0";
+    this.miniGrid.setAttribute("aria-hidden", showGrid ? "false" : "true");
     if (showGrid) {
       const others = State.otherTasks.slice(0, 4);
       const key = others.map((t) => t.id).join("|");
@@ -2852,7 +2859,9 @@ export class Island {
         this.miniGrid.dataset.key = key;
         this.miniGrid.replaceChildren();
         for (const t of others) {
-          this.miniGrid.append(createMiniBot(t, 13));
+          this.miniGrid.append(
+            createMiniBot(t, 13, undefined, { accessible: true }),
+          );
         }
         pruneMiniBots();
       }

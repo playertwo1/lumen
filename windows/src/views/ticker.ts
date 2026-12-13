@@ -19,7 +19,7 @@ import { cubicBezier, clamp, lerp } from "../core/anim";
 import { parseDiffStep, type DiffStep } from "../core/diff";
 import type { AgentTask } from "../core/state";
 
-const ROW_H = 22;
+const ROW_H = 24;
 /** One step transition, milliseconds. */
 const DURATION = 380;
 /** Beyond this many queued steps we stop trying to show them all. */
@@ -29,10 +29,11 @@ const EASE = cubicBezier(0.4, 0, 0.2, 1);
 
 /** The current row's text once the turn is over (TickerRowView staticColor). */
 const STILL_CURRENT = "#c9cdd4";
-const DIM = "#6b7079";
+const DIM = "var(--dim-5)";
 
 interface Row {
   el: HTMLButtonElement;
+  content: HTMLElement;
   interactive: boolean;
   chevron: SVGElement;
   check: SVGElement;
@@ -51,7 +52,7 @@ interface Row {
 function makeRow(interactive: boolean): Row {
   const chevron = svg(ICONS.chevronRight, 9, { stroke: 2.4 });
   const check = svg(ICONS.check, 8, { stroke: 2.2 });
-  check.style.color = "#454850"; // the completed tick is dimmer than the chevron
+  check.style.color = "var(--control-border)"; // accessible completed tick (>= 3:1)
   check.style.position = "absolute";
   chevron.style.position = "absolute";
   const shimmer = h("span", { class: "tick-text shimmer" });
@@ -70,9 +71,9 @@ function makeRow(interactive: boolean): Row {
   const plus = h("span", { class: "plus" });
   const minus = h("span", { class: "minus" });
   const counts = h("span", { class: "tick-count" }, plus, minus);
-  const el = h(
-    "button",
-    { type: "button", class: "ticker-row", tabindex: "-1" },
+  const content = h(
+    "span",
+    { class: "ticker-row-content" },
     h(
       "span",
       { class: "tick-icon", style: "position:relative" },
@@ -80,10 +81,16 @@ function makeRow(interactive: boolean): Row {
       check,
     ),
     body,
+  );
+  const el = h(
+    "button",
+    { type: "button", class: "ticker-row", tabindex: "-1" },
+    content,
   ) as HTMLButtonElement;
   el.disabled = true;
   return {
     el,
+    content,
     interactive,
     chevron,
     check,
@@ -113,7 +120,7 @@ function setText(row: Row, text: string) {
     const removed = diff.removed > 0 ? ` −${diff.removed}` : "";
     row.plus.textContent = added;
     row.minus.textContent = removed;
-    if (row.counts.parentNode !== row.el) row.el.append(row.counts);
+    if (row.counts.parentNode !== row.content) row.content.append(row.counts);
     row.el.classList.add("diff");
     if (row.interactive) {
       row.el.disabled = false;
@@ -146,7 +153,8 @@ function place(
   still: boolean,
 ) {
   const scale = 1 - phase * (1 - COMPLETED_SCALE);
-  row.el.style.transform = `translate(${-phase * 10}px, ${y}px) scale(${scale})`;
+  row.el.style.transform = `translateY(${y}px)`;
+  row.content.style.transform = `translateX(${-phase * 10}px) scale(${scale})`;
   row.el.style.opacity = String(opacity);
   if (still) {
     row.chevron.style.opacity = "0";

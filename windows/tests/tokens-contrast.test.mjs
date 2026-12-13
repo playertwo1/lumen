@@ -224,3 +224,14 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
     /\.pn-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
   );
 });
+
+test("ticker uses accessible palette tokens instead of low-contrast hardcoded hex colors", () => {
+  const tickerTs = readFileSync(
+    new URL("../src/views/ticker.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(tickerTs, /const DIM = "var\(--dim-5\)";/);
+  assert.match(tickerTs, /check\.style\.color = "var\(--control-border\)";/);
+  assert.doesNotMatch(tickerTs, /#6b7079/i);
+  assert.doesNotMatch(tickerTs, /#454850/i);
+});

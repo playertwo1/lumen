@@ -29,6 +29,7 @@ test("all five window stylesheets import core/targets.css", () => {
 test("Island controls expand via ::before, range sliders are 24px tall, and tight clusters keep >= 24px spacing", () => {
   const css = read("style.css");
   for (const sel of [
+    ".header-actions button::before",
     ".icon-btn::before",
     ".diff-head .icon-btn::before",
     ".switch::before",
@@ -39,6 +40,37 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
+  assert.ok(
+    css.includes(".header-actions button:focus-visible"),
+    "style.css should style .header-actions button:focus-visible",
+  );
+  assert.match(
+    css,
+    /\.tab\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".tab must meet 24px minimum height via --target-min",
+  );
+  assert.match(
+    css,
+    /\.ticker\s*\{[^}]*height:\s*48px/s,
+    ".ticker must accommodate two 24px rows",
+  );
+  assert.match(
+    css,
+    /\.ticker-row\s*\{[^}]*height:\s*var\(--target-min\)/s,
+    ".ticker-row must be 24px tall via --target-min",
+  );
+  const tickerTs = read("views/ticker.ts");
+  assert.match(tickerTs, /const ROW_H = 24;/);
+  assert.match(
+    tickerTs,
+    /row\.el\.style\.transform = `translateY\(\$\{y\}px\)`;/,
+    ".ticker-row button itself must not be scaled below 24px",
+  );
+  assert.match(
+    tickerTs,
+    /row\.content\.style\.transform = `translateX\(\$\{-phase \* 10\}px\) scale\(\$\{scale\}\)`;/,
+    "COMPLETED_SCALE must apply only to inner ticker content",
+  );
   assert.match(
     css,
     /\.switch::after\s*\{/,
