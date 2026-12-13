@@ -112,10 +112,12 @@ import {
   rowsFromView,
   groupByDayAt,
   groupMails,
+  agentsTabLabel,
   hojeCounts,
   keepMail,
   mailGroupLabel,
   mailKey,
+  matchSessionCard,
   tagsByMail,
   MAIL_FILTERS,
   type MailFilter,
@@ -154,8 +156,10 @@ import {
 import {
   agendaHoje,
   contadorTarefas,
+  emAndamento,
   entradaDaProposta,
   pendencias,
+  precisaDeVoce,
   propostaAmbigua,
   remetentesMais,
   SNOOZE_MINUTES,
@@ -178,7 +182,7 @@ import { githubTab } from "./aba-github";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { abaQuadro } from "./aba-quadro";
 import { buildPrompt } from "../views/chat";
-import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
+import { cotasPane, isCodexAgent, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
 import { buildLaunch, type LaunchHost } from "../views/launch";
 import type { ViewActions, ViewHost } from "../views/views";
@@ -291,6 +295,8 @@ interface PainelState {
   triageFilter: TriageFilter;
   mailBusy: "summary" | "triage" | null;
   agentSelected: string | null;
+  /** Aba Agentes: escolha explícita do resumo "Hoje nos agentes" (preserva null em keepSelection). */
+  agentToday: boolean;
   /** Aba Agentes: o cartão "Nova sessão" só expande sob demanda pelo botão "+ Nova sessão". */
   launchOpen: boolean;
   /** O item escolhido na aba GitHub ("pr:…", "repo:…", "prop:…"); sem ele, a atividade. */
@@ -388,6 +394,7 @@ function initialState(): PainelState {
     triageFilter: "todas",
     mailBusy: null,
     agentSelected: null,
+    agentToday: false,
     launchOpen: false,
     githubSelected: null,
     githubAsked: false,
@@ -432,7 +439,7 @@ function initialState(): PainelState {
 }
 
 export function buildPainel(actions: PainelActions): PainelHandle {
-  let area: PainelArea = "whatsapp";
+  let area: PainelArea = "dia";
   let shown = false;
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
@@ -485,7 +492,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     class: "pn-hint",
     text: tl("Esc or click the character to close"),
   });
-  const tabs = h("div", { class: "pn-tabs", role: "tablist" });
+  const tabs = h("div", {
+    class: "pn-tabs",
+    role: "tablist",
+    "aria-label": tl("Big panel tabs"),
+  });
   /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
@@ -495,7 +506,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     "aria-live": "polite",
   });
   const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
-  const body = h("main", { id: "pn-body", class: "pn-body" });
+  const body = h("div", { id: "pn-body", class: "pn-body" });
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
   const chatDrawer = h("div", {
     class: "pn-chat-drawer",
@@ -523,7 +534,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pills,
     ),
     flash,
-    h("div", { class: "pn-stage" }, body, chatDrawer),
+    h(
+      "div",
+      { class: "pn-stage" },
+      h("main", { class: "pn-main" }, body),
+      chatDrawer,
+    ),
   );
   const el = h("div", { class: "view painel" }, pn);
 
@@ -599,7 +615,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.mailError = null;
     }
     const rows = roundRows ?? currentRows();
-    if (!rows.some((r) => r.id === st.agentSelected))
+    if (st.agentToday) st.agentSelected = null;
+    else if (!rows.some((r) => r.id === st.agentSelected))
       st.agentSelected = rows[0]?.id ?? null;
   }
 
@@ -634,7 +651,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       !!active &&
       (active.tagName === "TEXTAREA" ||
         (active.tagName === "INPUT" &&
-          active.classList.contains("pn-search"))) &&
+          (active.classList.contains("pn-search") ||
+            active.classList.contains("pn-dia-input")))) &&
       body.contains(active)
     );
   }
@@ -1021,26 +1039,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     await refresh();
   }
 
-  /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando, tarefas de hoje). */
+  /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando/trabalhando, tarefas de hoje). */
   function tabCounts(): Partial<
-    Record<PainelArea, { n: number; label: string }>
+    Record<PainelArea, { n: number; label: string; ariaLabel?: string }>
   > {
     const waiting = whatsappCards(st.board).filter(
       (c) => c.column === "precisa",
     ).length;
     const unreadChats = liveRows().filter((r) => r.unread > 0).length;
     const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
+    const rows = roundRows ?? currentRows();
+    const needing = rows.filter((r) => r.mood === "needs").length;
+    const working = rows.filter((r) => r.mood === "working").length;
     const counts = hojeCounts(
       waiting,
       unreadChats,
       liveMail().length,
-      (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length,
+      needing,
       tasksToday,
+      working,
     );
     return {
       whatsapp: { n: counts.conversas, label: t("Waiting conversations") },
       email: { n: counts.emails, label: t("Unread e-mails") },
-      agentes: { n: counts.agentes, label: t("Agents waiting") },
+      agentes: {
+        n: counts.agentes,
+        label: t("Agents waiting"),
+        ariaLabel: agentsTabLabel(needing, working),
+      },
       dia: { n: counts.tarefas, label: t("Tasks today") },
     };
   }
@@ -1053,7 +1079,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(today);
     if (!shown) return;
     const now = Date.now();
-    const next = nextEvent(IlhaInfo.events, now);
+    // Na aba Meu dia o compromisso já está em destaque em Agenda de hoje; omitimos aqui para não duplicar.
+    const next = area === "dia" ? null : nextEvent(IlhaInfo.events, now);
     const line = h("div", { class: "pn-today-line" });
     if (next) {
       const link = next.link;
@@ -1105,14 +1132,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         count && count.n > 0
           ? h("span", { class: "pn-tab-badge", text: String(count.n) })
           : null;
+      const countText =
+        badge && count
+          ? count.ariaLabel || `${count.n} ${count.label}`
+          : undefined;
       const tab = h(
         "button",
         {
           type: "button",
           class: a === area ? "pn-tab on" : "pn-tab",
-          "aria-label":
-            badge && count ? `${name}, ${count.n} ${count.label}` : name,
-          title: badge && count ? `${count.n} ${count.label}` : undefined,
+          "aria-label": countText ? `${name}, ${countText}` : name,
+          title: countText,
           onclick: () => select(a),
         },
         h("span", { text: name }),
@@ -1126,6 +1156,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       tabs: items,
       panel: body,
       panelId: "pn-body",
+      label: t("Big panel tabs"),
       active: area,
       onSelect: (next) => select(next),
       focusAfterSelect: focusTab,
@@ -1136,17 +1167,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     (tabs.querySelector(".pn-tab.on") as HTMLElement | null)?.focus();
   }
 
-  /** As pílulas do canto: as mesmas da ilha, e o clique leva para a aba delas. */
+  /** As pílulas do canto: as mesmas da ilha mais o agente focado quando ativo, até 4; o clique leva para a aba delas. */
   function drawPills() {
-    const tasks = State.otherTasks.slice(0, 4);
+    const focused = State.tasks.find((x) => x.id === State.focusId) ?? null;
+    const focusedActive =
+      focused !== null &&
+      focused.source !== "n8n" &&
+      (focused.state !== "idle" ||
+        focused.steps.length > 0 ||
+        !!focused.sessionId ||
+        !!focused.finalLine ||
+        State.pendingApproval?.pillId === focused.id ||
+        State.approvalQueue.some((q) => q.pillId === focused.id));
+    const tasks = focusedActive
+      ? [...State.otherTasks.slice(0, 3), focused]
+      : State.otherTasks.slice(0, 4);
     const key = tasks
-      .map((x) => `${x.id}:${x.color}:${x.pillBadge ?? ""}`)
+      .map(
+        (x) =>
+          `${x.id}:${x.color}:${x.pillBadge ?? ""}:${x.id === State.focusId ? "1" : "0"}:${x.state}`,
+      )
       .join("|");
     if (key === st.pillsKey) return;
     st.pillsKey = key;
     clear(pills);
     for (const x of tasks) {
       const pill = buildPill(x, () => pickPill(x));
+      if (x.id === State.focusId) pill.classList.add("focused");
       pills.append(pill);
     }
     pruneMiniBots();
@@ -1158,6 +1205,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const rows = currentRows();
     if (rows.some((r) => r.id === x.id)) {
       st.agentSelected = x.id;
+      st.agentToday = false;
       select("agentes");
     }
   }
@@ -2696,35 +2744,80 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // ── Agentes ──
 
+  function openDelegatedSession(card: KanbanCard) {
+    const match = matchSessionCard(card, currentRows());
+    if (match) {
+      const x = task(match.id);
+      if (x) {
+        if (isCodexAgent(x.name) && x.sessionId)
+          void Bridge.openCodexSession(x.sessionId);
+        else if (x.id === "agent_claude-desktop")
+          void Bridge.openClaudeDesktop();
+        else void Bridge.openSession(x.sessionId ?? null, x.sessionCwd ?? null);
+        return;
+      }
+    }
+    const parts = card.title.split(" · ").map((p) => p.trim());
+    const agent = parts[0] ?? "";
+    const project = parts.length >= 2 ? parts.slice(1).join(" · ") : null;
+    if (isCodexAgent(agent)) {
+      const hist =
+        st.history?.find(
+          (s) =>
+            isCodexAgent(s.agent) &&
+            project &&
+            (s.project ?? "").trim().toLocaleLowerCase("pt-BR") ===
+              project.toLocaleLowerCase("pt-BR"),
+        ) ?? null;
+      void Bridge.openCodexSession(hist?.sessionId ?? card.id);
+    } else {
+      void Bridge.openSession(card.id, project);
+    }
+  }
+
   function drawAgents(): HTMLElement {
     const rows = roundRows ?? currentRows();
     const why = agentsNote(rows);
-    const list = rows.map((r) => {
-      const status = sessionStatus(r);
-      const li = listRow(
-        r.id === st.agentSelected,
-        () => {
-          st.agentSelected = r.id;
-          draw();
-        },
-        h("div", { class: "pn-row-title", text: r.name }),
-        h("div", {
-          class: "pn-row-sub",
-          text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state),
-        }),
-        moodTag(r),
-      );
-      li.classList.add(`st-${status}`);
-      li.append(
-        h("span", {
-          class: `pn-chip-status ${status}`,
-          text: statusLabel(status),
-        }),
-      );
-      return li;
-    });
-    if (why) list.push(empty(why));
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
+    const todayBtn = listRow(
+      row === null,
+      () => {
+        st.agentSelected = null;
+        st.agentToday = true;
+        draw();
+      },
+      h("div", { class: "pn-row-title", text: t("Today in the agents") }),
+    );
+    todayBtn.classList.add("pn-agent-today");
+    const list: HTMLElement[] = [
+      todayBtn,
+      ...rows.map((r) => {
+        const status = sessionStatus(r);
+        const li = listRow(
+          r.id === st.agentSelected,
+          () => {
+            st.agentSelected = r.id;
+            st.agentToday = false;
+            draw();
+          },
+          h("div", { class: "pn-row-title", text: r.name }),
+          h("div", {
+            class: "pn-row-sub",
+            text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state),
+          }),
+          moodTag(r),
+        );
+        li.classList.add(`st-${status}`);
+        li.append(
+          h("span", {
+            class: `pn-chip-status ${status}`,
+            text: statusLabel(status),
+          }),
+        );
+        return li;
+      }),
+    ];
+    if (why) list.push(empty(why));
     const detail = scrollableRegion(
       h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
       "Detalhes do agente",
@@ -2742,6 +2835,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           today: st.todayUsage,
           history: st.history,
           delegated: delegatedSessions(st.board?.cards ?? []),
+          onOpenDelegated: openDelegatedSession,
         }),
       );
     const sessions = pane(
@@ -2809,7 +2903,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       );
   }
 
-  /** A aba Meu dia: a agenda de hoje, as pendências do quadro, as tarefas e a proposta (só o que já está na tela). */
+  /** A aba Meu dia: central operacional com Precisa de você, Em andamento, Nova tarefa e Tarefas (só o que já está em memória). */
   function drawDia(): HTMLElement {
     const now = Date.now();
     const agendaState: AgendaState = !IlhaInfo.loaded
@@ -2817,11 +2911,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       : nothingConnected(IlhaInfo.sources)
         ? "desligada"
         : "ligada";
+    const rows = roundRows ?? currentRows();
+    const precisa = precisaDeVoce({
+      rows,
+      pendingApproval: State.pendingApproval,
+      waCards: whatsappCards(st.board),
+      liveChats: liveRows(),
+      mailCards: mailCards(st.board),
+      liveMails: liveMail(),
+      proposals: st.proposals,
+      boardPending: pendencias(st.board),
+    });
+    const agentes = emAndamento(rows);
     return diaTab({
       now,
       agenda: agendaHoje(IlhaInfo.events, now),
       agendaState,
-      pendencias: pendencias(st.board),
+      permissaoCard: precisa.permissaoRow
+        ? permissionCard(precisa.permissaoRow, true)
+        : null,
+      precisa: precisa.itens,
+      agentes,
       tarefas:
         st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal()),
       texto: st.diaText,
@@ -2837,6 +2947,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       discard: discardProposal,
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
+      openPrecisa: (item) => {
+        const target = item.target;
+        if (target.area === "whatsapp") {
+          st.waSelected = target.id;
+          select("whatsapp");
+        } else if (target.area === "email") {
+          st.mailSelected = target.id;
+          select("email");
+        } else if (target.area === "github") {
+          st.githubSelected = target.key;
+          select("github");
+        } else if (target.area === "quadro") {
+          select("quadro");
+        } else if (target.area === "agentes") {
+          if (target.showCard) actions.showCardFor(target.id);
+          else {
+            st.agentSelected = target.id;
+            select("agentes");
+          }
+        }
+      },
+      openAgente: (row) => {
+        if (row.canOpen) openAgent(row);
+        else {
+          st.agentSelected = row.id;
+          select("agentes");
+        }
+      },
     });
   }
 
@@ -2849,6 +2987,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       open: (card, to) => {
         if (to === "whatsapp") st.waSelected = card.id;
         if (to === "email") st.mailSelected = card.id;
+        if (to === "agentes") {
+          const match = matchSessionCard(card, currentRows());
+          if (match) {
+            st.agentSelected = match.id;
+            st.agentToday = false;
+          } else {
+            st.agentSelected = null;
+            st.agentToday = true;
+          }
+        }
         select(to);
       },
       move: (card, to) => void moveCard(card, to),
@@ -3009,9 +3157,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return out;
   }
 
-  function permissionCard(row: AgentRow): HTMLElement {
+  function permissionCard(row: AgentRow, compact = false): HTMLElement {
     const req = currentRequest(row);
-    const card = h("div", { class: "pn-perm" });
+    const card = h("div", {
+      class: compact ? "pn-perm pn-perm-inline" : "pn-perm",
+    });
     const askedQuestion = row.waiting === "question";
     // O cartão só tem os botões quando é a permissão que está à mostra na ilha agora: uma pergunta, a
     // fila e as ferramentas do Lumen continuam sendo respondidas no cartão da ilha.
@@ -3021,22 +3171,28 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.shownFor = req.requestId;
       shownAt = performance.now();
     }
+    const label = askedQuestion
+      ? stateLabel("question")
+      : t("Permission requested");
     card.append(
       h(
         "div",
         { class: "pn-perm-head" },
-        svg(PATHS.bolt, 20, { fill: "currentColor" }),
+        compact ? null : svg(PATHS.bolt, 20, { fill: "currentColor" }),
         h("span", {
-          text: askedQuestion
-            ? stateLabel("question")
-            : t("Permission requested"),
+          text: compact ? `${row.name} · ${label}` : label,
         }),
       ),
     );
     if (inline && req) {
-      card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
-      if (req.command)
-        card.append(h("div", { class: "pn-code", text: req.command }));
+      if (compact) {
+        const line = req.command ? `${req.tool} · ${req.command}` : req.tool;
+        card.append(h("div", { class: "pn-code", text: line }));
+      } else {
+        card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
+        if (req.command)
+          card.append(h("div", { class: "pn-code", text: req.command }));
+      }
       const guarded = (d: "allow" | "deny") => () => {
         if (State.pendingApproval?.requestId !== req.requestId) return;
         if (performance.now() - shownAt < CLICK_GUARD_MS) return;
@@ -3653,9 +3809,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next) {
       withRows(() => {
         area =
-          area === "agentes" && (roundRows ?? []).length === 0
-            ? "whatsapp"
-            : area;
+          area === "agentes" && (roundRows ?? []).length === 0 ? "dia" : area;
         st.scrollEnd = true;
         draw();
       });
@@ -3667,8 +3821,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return;
     }
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página. A próxima
-    // abertura começa em Conversas, a aba padrão, e não na última usada.
-    area = "whatsapp";
+    // abertura começa em Meu dia, a aba padrão, e não na última usada.
+    area = "dia";
     closeZoom(false);
     closeChat();
     stopTimer();
@@ -3725,6 +3879,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   State.subscribe(() => {
     setShown(State.mode === "expanded" && State.view === "painel");
   });
+  setShown(State.mode === "expanded" && State.view === "painel");
 
   // A agenda e o clima que o IlhaInfo lê (pela ilha, com o relógio dela) atualizam a faixa Hoje.
   IlhaInfo.onChange(() => {
@@ -3737,6 +3892,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     el,
     setShown,
     sync() {
+      if (!shown && State.mode === "expanded" && State.view === "painel")
+        setShown(true);
       if (!shown) return;
       drawPills();
       // As sessões (aba Agentes) acompanham o estado da ilha, sem timer: só redesenha se mudou.
@@ -3753,13 +3910,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         "\u0003" +
         (st.agentSelected ?? "") +
         "\u0003" +
+        (st.agentToday ? "1" : "0") +
+        "\u0003" +
         plans;
       if (key !== st.agentsKey) {
         st.agentsKey = key;
         roundRows = rows;
         try {
           keepSelection();
-          if (area === "agentes") draw();
+          if (area === "agentes" || (area === "dia" && !typing())) draw();
           else drawTabs();
         } finally {
           roundRows = null;
@@ -3791,7 +3950,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ]);
       if (waNow !== st.waKey) {
         st.waKey = waNow;
-        if (area === "whatsapp") {
+        if (area === "whatsapp" || area === "dia") {
           // Quem está digitando a resposta não perde o cursor: redesenha quando o campo largar o foco.
           if (typing()) st.waDirty = true;
           else {
