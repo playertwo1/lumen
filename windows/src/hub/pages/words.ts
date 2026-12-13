@@ -3,11 +3,14 @@
 
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
+import { announce } from "../../core/live-region";
 import {
   FlowBridge,
   type Replacement,
   type Snippet,
   type SnippetMode,
+  canMatchOffline,
+  matchesSearch,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
@@ -20,6 +23,9 @@ import {
   label,
   select,
 } from "../ui";
+
+const OFFLINE_HINT =
+  "Termos de um único caractere ou só símbolos não se aplicam offline no dicionário. Use uma regra de Substituição.";
 
 function newId(): string {
   return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`;
@@ -39,6 +45,10 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   const data = (await FlowBridge.words()) ?? { words: [], replacements: [] };
   let words = data.words;
   let replacements: Replacement[] = data.replacements;
+  let wordQuery = "";
+  let replacementQuery = "";
+  let editingReplacementId: string | null = null;
+
   page.append(
     ctx.hero(
       "dictionary",
@@ -47,27 +57,88 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     ),
   );
   const write = pageSave(page);
-  const save = async (next: typeof data) => {
+  const notice = h("div", {
+    class: "hub-status-ok",
+    role: "status",
+    "aria-live": "polite",
+  });
+  notice.hidden = true;
+  page.append(notice);
+
+  const showNotice = (msg: string) => {
+    notice.textContent = msg;
+    notice.hidden = !msg;
+    if (msg) announce(msg, { politeness: "polite" });
+  };
+
+  const fail = (msg: string) => {
+    showNotice("");
+    return write(async () => {
+      throw new Error(msg);
+    });
+  };
+
+  const save = async (next: typeof data, okMessage = "") => {
+    showNotice("");
     if ((await write(() => FlowBridge.setWords(next))) !== "saved")
       return false;
     words = next.words;
     replacements = next.replacements;
     drawWords();
     drawReplacements();
+    if (okMessage) showNotice(okMessage);
     return true;
   };
 
   // ── Words ──
   const chips = h("div", { class: "hub-chips" });
+  const wordHint = h("div", { class: "hub-note hub-offline-hint" });
+  wordHint.hidden = true;
   const wordInput = input(t("Add a word, e.g. Supabase"), () => addWord());
+  wordInput.setAttribute("aria-label", t("Add a word, e.g. Supabase"));
+  const updateWordHint = () => {
+    const val = (wordInput.value ?? "").trim();
+    const showInputHint = Boolean(val) && !canMatchOffline(val);
+    const hasNonOfflineSaved = words.some((w) => !canMatchOffline(w));
+    if (showInputHint || hasNonOfflineSaved) {
+      wordHint.textContent = OFFLINE_HINT;
+      wordHint.hidden = false;
+    } else {
+      wordHint.textContent = "";
+      wordHint.hidden = true;
+    }
+  };
+  wordInput.addEventListener("input", updateWordHint);
+
+  const wordSearch = h("input", {
+    class: "hub-input hub-filter-input",
+    type: "search",
+    placeholder: "Filtrar palavras",
+    "aria-label": "Filtrar palavras",
+  }) as HTMLInputElement;
+  wordSearch.addEventListener("input", () => {
+    wordQuery = (wordSearch.value ?? "").trim();
+    drawWords();
+  });
+
   const addWord = async () => {
-    const w = wordInput.value.trim();
-    if (!w || words.some((x) => x.toLowerCase() === w.toLowerCase())) return;
-    if (await save({ words: [...words, w], replacements }))
+    const w = (wordInput.value ?? "").trim();
+    if (!w) {
+      await fail("Escreva uma palavra para adicionar. Nada foi salvo.");
+      return;
+    }
+    if (words.some((x) => x.toLowerCase() === w.toLowerCase())) {
+      await fail(`A palavra «${w}» já está no dicionário. Nada foi salvo.`);
+      return;
+    }
+    if (await save({ words: [...words, w], replacements })) {
       wordInput.value = "";
+      updateWordHint();
+    }
   };
   const drawWords = () => {
     clear(chips);
+    updateWordHint();
     if (words.length === 0) {
       chips.append(
         h("div", {
@@ -79,8 +150,21 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       );
       return;
     }
-    for (const w of words) {
+    const filtered = wordQuery
+      ? words.filter((w) => matchesSearch(w, wordQuery))
+      : words;
+    if (filtered.length === 0) {
+      chips.append(
+        h("div", {
+          class: "hub-note",
+          text: "Nenhuma palavra encontrada.",
+        }),
+      );
+      return;
+    }
+    for (const w of filtered) {
       const remove = h("button", {
+        type: "button",
         title: t("Delete"),
         "aria-label": t("Delete"),
       });
@@ -88,8 +172,17 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       remove.addEventListener("click", () => {
         void save({ words: words.filter((x) => x !== w), replacements });
       });
+      const offlineOk = canMatchOffline(w);
       chips.append(
-        h("span", { class: "hub-chip" }, h("span", { text: w }), remove),
+        h(
+          "span",
+          {
+            class: offlineOk ? "hub-chip" : "hub-chip hub-chip-hint",
+            ...(offlineOk ? {} : { title: OFFLINE_HINT }),
+          },
+          h("span", { text: w }),
+          remove,
+        ),
       );
     }
   };
@@ -101,6 +194,8 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       wordInput,
       button(t("Add"), addWord, "primary"),
     ),
+    h("div", { class: "hub-filter-row" }, wordSearch),
+    wordHint,
     chips,
   );
   wordsCard.dataset.anchor = "flow.dictionary";
@@ -120,21 +215,46 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   );
   const list = h("div", {});
   const from = input(t("Heard, e.g. cloud code"));
+  from.setAttribute("aria-label", t("Heard, e.g. cloud code"));
   const to = input(t("Written, e.g. Claude Code"), () => addReplacement());
+  to.setAttribute("aria-label", t("Written, e.g. Claude Code"));
+  const replacementSearch = h("input", {
+    class: "hub-input hub-filter-input",
+    type: "search",
+    placeholder: "Filtrar substituições",
+    "aria-label": "Filtrar substituições",
+  }) as HTMLInputElement;
+  replacementSearch.addEventListener("input", () => {
+    replacementQuery = (replacementSearch.value ?? "").trim();
+    drawReplacements();
+  });
+
   const addReplacement = async () => {
-    const f = from.value.trim();
-    const w = to.value.trim();
-    if (!f || !w) return;
+    const f = (from.value ?? "").trim();
+    const w = (to.value ?? "").trim();
+    if (!f || !w) {
+      await fail("Preencha os campos Ouvido e Escrito. Nada foi salvo.");
+      return;
+    }
+    const existing = replacements.find(
+      (r) => r.from.toLowerCase() === f.toLowerCase(),
+    );
+    const overwriteMsg = existing
+      ? `Substituição anterior para «${existing.from}» foi atualizada para «${w}».`
+      : "";
     if (
-      await save({
-        words,
-        replacements: [
-          ...replacements.filter(
-            (r) => r.from.toLowerCase() !== f.toLowerCase(),
-          ),
-          { id: newId(), from: f, to: w },
-        ],
-      })
+      await save(
+        {
+          words,
+          replacements: [
+            ...replacements.filter(
+              (r) => r.from.toLowerCase() !== f.toLowerCase(),
+            ),
+            { id: newId(), from: f, to: w },
+          ],
+        },
+        overwriteMsg,
+      )
     ) {
       from.value = "";
       to.value = "";
@@ -142,7 +262,87 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   };
   const drawReplacements = () => {
     clear(list);
-    for (const r of replacements) {
+    const filtered = replacementQuery
+      ? replacements.filter((r) =>
+          matchesSearch(`${r.from} ${r.to}`, replacementQuery),
+        )
+      : replacements;
+    if (replacements.length > 0 && filtered.length === 0) {
+      list.append(
+        h("div", {
+          class: "hub-note",
+          style: "padding:8px 0",
+          text: "Nenhuma substituição encontrada.",
+        }),
+      );
+      return;
+    }
+    for (const r of filtered) {
+      if (editingReplacementId === r.id) {
+        const editFrom = input("Ouvido");
+        editFrom.value = r.from;
+        editFrom.setAttribute("aria-label", "Ouvido");
+        const saveEdit = async () => {
+          const f = (editFrom.value ?? "").trim();
+          const w = (editTo.value ?? "").trim();
+          if (!f || !w) {
+            await fail("Preencha os campos Ouvido e Escrito. Nada foi salvo.");
+            return;
+          }
+          const collision = replacements.find(
+            (x) => x.id !== r.id && x.from.toLowerCase() === f.toLowerCase(),
+          );
+          const next = replacements
+            .filter((x) => x.id !== collision?.id)
+            .map((x) => (x.id === r.id ? { ...x, from: f, to: w } : x));
+          const overwriteMsg = collision
+            ? `Substituição anterior para «${collision.from}» foi substituída por «${w}».`
+            : "";
+          if (await save({ words, replacements: next }, overwriteMsg)) {
+            editingReplacementId = null;
+            drawReplacements();
+          }
+        };
+        const editTo = input("Escrito", () => void saveEdit());
+        editTo.value = r.to;
+        editTo.setAttribute("aria-label", "Escrito");
+        const onKey = (e: KeyboardEvent) => {
+          if (e.key === "Escape") {
+            editingReplacementId = null;
+            drawReplacements();
+          }
+        };
+        editFrom.addEventListener("keydown", onKey);
+        editTo.addEventListener("keydown", onKey);
+        list.append(
+          h(
+            "div",
+            { class: "hub-list-row hub-replacement-edit" },
+            h(
+              "div",
+              { class: "grow hub-pair" },
+              editFrom,
+              h("span", { class: "arrow", text: "→" }),
+              editTo,
+              h(
+                "div",
+                { class: "hub-inline-actions" },
+                button(
+                  t("Cancel"),
+                  () => {
+                    editingReplacementId = null;
+                    drawReplacements();
+                  },
+                  "subtle",
+                  true,
+                ),
+                button(t("Save"), () => void saveEdit(), "primary", true),
+              ),
+            ),
+          ),
+        );
+        continue;
+      }
       list.append(
         h(
           "div",
@@ -153,12 +353,24 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
             h("span", { text: r.from }),
             h("span", { class: "arrow", text: "→" }),
             h("b", { text: r.to, style: "font-weight:600" }),
-            iconButton("trash", t("Delete"), () => {
-              void save({
-                words,
-                replacements: replacements.filter((x) => x.id !== r.id),
-              });
-            }),
+            h(
+              "div",
+              { class: "hub-inline-actions" },
+              iconButton("pencil", t("Edit"), () => {
+                editingReplacementId = r.id;
+                drawReplacements();
+              }),
+              iconButton("trash", t("Delete"), () => {
+                void save({
+                  words,
+                  replacements: replacements.filter((x) => x.id !== r.id),
+                }).then((ok) => {
+                  if (ok && editingReplacementId === r.id) {
+                    editingReplacementId = null;
+                  }
+                });
+              }),
+            ),
           ),
         ),
       );
@@ -174,6 +386,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
         to,
         button(t("Add"), addReplacement),
       ),
+      h("div", { class: "hub-filter-row" }, replacementSearch),
       list,
     ),
   );
@@ -232,7 +445,12 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
         });
         return;
       }
-      if (!tx.trim()) return;
+      if (!tx.trim()) {
+        await write(async () => {
+          throw new Error("Escreva o texto que será colado. Nada foi salvo.");
+        });
+        return;
+      }
       const currentEditing = editing;
       const next = currentEditing
         ? snippets.map((s) =>
