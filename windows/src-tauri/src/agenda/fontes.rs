@@ -87,15 +87,24 @@ pub struct AgendaView {
 }
 
 pub async fn read_all(
-    sources: &[Box<dyn AgendaSource>],
+    sources: Vec<Box<dyn AgendaSource>>,
     from_ms: i64,
     to_ms: i64,
 ) -> Vec<SourceReport> {
-    let mut out = Vec::with_capacity(sources.len());
-    for source in sources {
-        out.push(source.read(from_ms, to_ms).await);
+    let count = sources.len();
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, source) in sources.into_iter().enumerate() {
+        join_set.spawn(async move { (idx, source.read(from_ms, to_ms).await) });
     }
-    out
+    let mut slots: Vec<Option<SourceReport>> = vec![None; count];
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok((idx, report)) = joined {
+            if let Some(slot) = slots.get_mut(idx) {
+                *slot = Some(report);
+            }
+        }
+    }
+    slots.into_iter().flatten().collect()
 }
 
 /// Junta os relatórios: os eventos de todas as fontes por hora de início, e o estado de cada uma.
@@ -508,7 +517,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap()
-            .block_on(read_all(&sources, 0, 10_000));
+            .block_on(read_all(sources, 0, 10_000));
         let view = merge(reports, 0, 10_000);
         assert_eq!(
             view.events
@@ -527,6 +536,120 @@ mod tests {
                 ("calcom", "not_connected"),
                 ("orbit", "ok")
             ]
+        );
+    }
+
+    struct DelayedFake {
+        delay: std::time::Duration,
+        report: SourceReport,
+    }
+    impl AgendaSource for DelayedFake {
+        fn read<'a>(
+            &'a self,
+            _f: i64,
+            _t: i64,
+        ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
+            let delay = self.delay;
+            let report = self.report.clone();
+            Box::pin(async move {
+                tokio::time::sleep(delay).await;
+                report
+            })
+        }
+    }
+
+    #[test]
+    fn read_all_runs_sources_concurrently_and_preserves_order() {
+        use std::time::{Duration, Instant};
+
+        // Descending delays so tasks finish in reverse order (orbit -> calcom -> google),
+        // while their sequential sum (300 ms) exceeds the 250 ms budget.
+        let sources: Vec<Box<dyn AgendaSource>> = vec![
+            Box::new(DelayedFake {
+                delay: Duration::from_millis(120),
+                report: SourceReport {
+                    id: SOURCE_GOOGLE,
+                    label: "Google Agenda",
+                    state: "ok",
+                    events: vec![event("g", SOURCE_GOOGLE, 5_000, 6_000)],
+                },
+            }),
+            Box::new(DelayedFake {
+                delay: Duration::from_millis(100),
+                report: SourceReport {
+                    id: SOURCE_CALCOM,
+                    label: "Cal.com",
+                    state: "ok",
+                    events: vec![event("c", SOURCE_CALCOM, 3_000, 4_000)],
+                },
+            }),
+            Box::new(DelayedFake {
+                delay: Duration::from_millis(80),
+                report: SourceReport {
+                    id: SOURCE_ORBIT,
+                    label: "Orbit",
+                    state: "ok",
+                    events: vec![event("o", SOURCE_ORBIT, 1_000, 2_000)],
+                },
+            }),
+        ];
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let started = Instant::now();
+        let reports = rt.block_on(read_all(sources, 0, 10_000));
+        let elapsed = started.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(250),
+            "read_all took {elapsed:?}, expected concurrent execution under 250ms"
+        );
+        assert_eq!(
+            reports.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [SOURCE_GOOGLE, SOURCE_CALCOM, SOURCE_ORBIT]
+        );
+    }
+
+    struct PanickingFake;
+    impl AgendaSource for PanickingFake {
+        fn read<'a>(
+            &'a self,
+            _f: i64,
+            _t: i64,
+        ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
+            Box::pin(async move {
+                panic!("simulated source task failure");
+            })
+        }
+    }
+
+    #[test]
+    fn read_all_ignores_join_failures_without_dropping_other_sources() {
+        let sources: Vec<Box<dyn AgendaSource>> = vec![
+            Box::new(Fake(SourceReport {
+                id: SOURCE_GOOGLE,
+                label: "Google Agenda",
+                state: "ok",
+                events: vec![event("g", SOURCE_GOOGLE, 5_000, 6_000)],
+            })),
+            Box::new(PanickingFake),
+            Box::new(Fake(SourceReport {
+                id: SOURCE_ORBIT,
+                label: "Orbit",
+                state: "ok",
+                events: vec![event("o", SOURCE_ORBIT, 1_000, 2_000)],
+            })),
+        ];
+        let reports = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(read_all(sources, 0, 10_000));
+        assert_eq!(
+            reports.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [SOURCE_GOOGLE, SOURCE_ORBIT]
         );
     }
 }
