@@ -34,7 +34,9 @@ use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionR
 use self::motor::Env;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 use crate::whatsapp::kanban::{self, Column};
-use crate::whatsapp::resposta::{self, Status, KIND_COLUMN, KIND_DRAFT, KIND_SEEN, KIND_SUMMARY};
+use crate::whatsapp::resposta::{
+    self, Effective, Status, KIND_COLUMN, KIND_DRAFT, KIND_SEEN, KIND_SUMMARY,
+};
 use crate::whatsapp::store::Store;
 
 const ZONE: &str = TODO_TIME_ZONE;
@@ -65,9 +67,30 @@ pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
     dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
 }
 
-/// L-DU10: quantos dias sem resposta do outro disparam a cobrança (padrão 3).
-pub(crate) fn followup_days() -> i64 {
-    runtime().state.followup_days()
+/// Contagens do WhatsApp para o resumo do dia (J9.1): conversas esperando você e conversas esperando
+/// o outro, excluindo conversas silenciadas. Deve ser chamado dentro de `pessoal::with_store` para
+/// preservar a ordem de travamentos (`with_store` antes de `proativo::runtime()`).
+pub(crate) fn summary_chat_counts(store: &Store, now_ms: i64) -> (usize, usize) {
+    let rt = runtime();
+    summary_chat_counts_with_state(store, &rt.state, now_ms)
+}
+
+pub(crate) fn summary_chat_counts_with_state(
+    store: &Store,
+    state: &State,
+    now_ms: i64,
+) -> (usize, usize) {
+    let waiting = store
+        .chat_ids()
+        .iter()
+        .filter(|c| {
+            !state.is_chat_muted(&kanban::card_id(c))
+                && kanban::column_of(store, c) == Some(Column::NeedsYou)
+                && resposta::effective(store, c) == Effective::Needs
+        })
+        .count();
+    let waiting_other = motor::waiting_other_count(store, state, now_ms);
+    (waiting, waiting_other)
 }
 
 /// Se o silêncio configurado pelo dono vale agora (22h às 7h por padrão, ou o que ele escolheu).
@@ -358,18 +381,7 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
     let mut has_draft = false;
     let mut sub = "";
     match a.kind {
-        Kind::Waiting => {
-            if let Some(l) = &loc {
-                text = l
-                    .copy
-                    .messages
-                    .last()
-                    .map(|m| excerpt(&m.text))
-                    .unwrap_or_default();
-                has_draft = resposta::live_draft(store, &l.chat, now).is_some();
-            }
-        }
-        Kind::FollowUp => {
+        Kind::Waiting | Kind::FollowUp => {
             if let Some(l) = &loc {
                 text = l
                     .copy
@@ -1409,5 +1421,105 @@ mod tests {
         assert!(delete_rule(&mut state, &rule_id).is_ok());
         assert!(!state.is_chat_muted(&chat_id));
         assert!(delete_rule(&mut state, &rule_id).is_err());
+    }
+
+    #[test]
+    fn aviso_view_waiting_resolves_ref_id_and_falls_back_to_last_when_evicted() {
+        let clock = FakeClock::at(2026, 12, 7, 14, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![
+                msg(
+                    "m1",
+                    false,
+                    "Pode mandar o contrato até sexta?",
+                    now - 6 * 3_600_000,
+                ),
+                msg("m2", true, "Mando ainda hoje!", now - 1_000),
+            ],
+        );
+        let chat_id = kanban::card_id(A);
+        let state = State::default();
+
+        let matched = aviso_view(
+            &store,
+            &state,
+            &Aviso {
+                key: format!("espera:{chat_id}:m1"),
+                kind: Kind::Waiting,
+                chat_id: chat_id.clone(),
+                ref_id: "m1".into(),
+                at_ms: now,
+                state: AState::New,
+            },
+            now,
+        );
+        assert_eq!(matched.text, "Pode mandar o contrato até sexta?");
+
+        let evicted = aviso_view(
+            &store,
+            &state,
+            &Aviso {
+                key: format!("espera:{chat_id}:old"),
+                kind: Kind::Waiting,
+                chat_id,
+                ref_id: "evicted-id".into(),
+                at_ms: now,
+                state: AState::New,
+            },
+            now,
+        );
+        assert_eq!(evicted.text, "Mando ainda hoje!");
+    }
+
+    #[test]
+    fn summary_chat_counts_excludes_muted_chats() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let b = "5500000000002@s.whatsapp.net";
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Pode mandar o contrato?",
+                now - 5 * 3_600_000,
+            )],
+        );
+        store.upsert(
+            b,
+            "Bruno Sintetico",
+            vec![msg(
+                "b1",
+                true,
+                "Conseguiu revisar o orçamento?",
+                now - 4 * 86_400_000,
+            )],
+        );
+        let mut state = State::default();
+        assert_eq!(summary_chat_counts_with_state(&store, &state, now), (1, 1));
+
+        let a_id = kanban::card_id(A);
+        let b_id = kanban::card_id(b);
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{b_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id: b_id,
+            at_ms: now,
+        });
+        assert_eq!(summary_chat_counts_with_state(&store, &state, now), (1, 0));
+
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{a_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id: a_id,
+            at_ms: now,
+        });
+        assert_eq!(summary_chat_counts_with_state(&store, &state, now), (0, 0));
     }
 }

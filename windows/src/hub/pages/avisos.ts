@@ -158,6 +158,29 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             );
             return;
           }
+          if (a.kind === "followUp") {
+            feedbackSlot.append(
+              h(
+                "div",
+                { class: "av-actions" },
+                button(
+                  "Não avisar mais sobre esta conversa",
+                  () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
+                  "",
+                  true,
+                ),
+                button(
+                  "Apenas este aviso",
+                  () =>
+                    void AvisosBridge.feedback(a.id, "notUseful").then(show),
+                  "",
+                  true,
+                ),
+                button(t("Cancel"), () => clear(feedbackSlot), "", true),
+              ),
+            );
+            return;
+          }
           if (a.kind === "suggestion") {
             const label =
               a.sub === "agenda"
