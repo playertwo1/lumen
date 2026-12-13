@@ -39,6 +39,8 @@ pub enum Kind {
     Suggestion,
     /// Cota baixa: o Lumen parou de analisar (J6.5).
     Quota,
+    /// Pausa automática depois de dias sem clique em aviso (O4).
+    AutoPaused,
 }
 
 impl Kind {
@@ -55,11 +57,12 @@ pub struct Due {
     pub kind: Kind,
 }
 
-/// O que sai neste ciclo: o urgente (na hora) e o grupo.
+/// O que sai neste ciclo: o urgente (na hora), o grupo e o que a dose segurou.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Release {
     pub now: Vec<Due>,
     pub group: Vec<Due>,
+    pub held: Vec<Due>,
 }
 
 impl Release {
@@ -86,10 +89,14 @@ pub fn quiet_of(start: Option<i64>, end: Option<i64>) -> Quiet {
 }
 
 impl Doser {
-    /// Decide o que sai agora. Dentro do silêncio nada sai. O grupo sai inteiro de uma vez.
+    /// Decide o que sai agora. Dentro do silêncio nada sai (tudo fica em `held`). O grupo sai inteiro de uma vez.
     pub fn release(&mut self, due: Vec<Due>, now_ms: i64, zone: &str, quiet: Quiet) -> Release {
         let mut out = Release::default();
-        if due.is_empty() || in_quiet(now_ms, zone, quiet) {
+        if due.is_empty() {
+            return out;
+        }
+        if in_quiet(now_ms, zone, quiet) {
+            out.held = due;
             return out;
         }
         let (urgent, rest): (Vec<Due>, Vec<Due>) = due.into_iter().partition(|d| d.kind.urgent());
@@ -97,9 +104,13 @@ impl Doser {
         let open = self
             .last_group_ms
             .is_none_or(|last| now_ms.saturating_sub(last) >= GROUP_MS);
-        if !rest.is_empty() && open {
-            self.last_group_ms = Some(now_ms);
-            out.group = rest;
+        if !rest.is_empty() {
+            if open {
+                self.last_group_ms = Some(now_ms);
+                out.group = rest;
+            } else {
+                out.held = rest;
+            }
         }
         out
     }
@@ -142,7 +153,12 @@ pub mod tests {
     #[test]
     fn only_the_waiting_conversation_is_urgent() {
         assert!(Kind::Waiting.urgent());
-        assert!(!Kind::Promise.urgent() && !Kind::Suggestion.urgent() && !Kind::Quota.urgent());
+        assert!(
+            !Kind::Promise.urgent()
+                && !Kind::Suggestion.urgent()
+                && !Kind::Quota.urgent()
+                && !Kind::AutoPaused.urgent()
+        );
     }
 
     #[test]
@@ -304,5 +320,50 @@ pub mod tests {
                 .len(),
             1
         );
+    }
+
+    #[test]
+    fn quiet_hours_and_group_cooldown_surface_items_in_held() {
+        let clock = FakeClock::at(2026, 12, 7, 23, 0);
+        let mut doser = Doser::default();
+        let quiet_out = doser.release(
+            vec![
+                due("espera:a", Kind::Waiting),
+                due("sug:a", Kind::Suggestion),
+            ],
+            clock.now_ms(),
+            ZONE,
+            QUIET,
+        );
+        assert!(quiet_out.is_empty());
+        assert_eq!(quiet_out.held.len(), 2);
+
+        // Fora do silêncio: primeiro grupo sai; 30 min depois o próximo fica em `held`.
+        let day_clock = FakeClock::at(2026, 12, 8, 9, 0);
+        let first = doser.release(
+            vec![due("p1", Kind::Promise)],
+            day_clock.now_ms(),
+            ZONE,
+            QUIET,
+        );
+        assert_eq!(first.group.len(), 1);
+        assert!(first.held.is_empty());
+
+        day_clock.advance_min(30);
+        let cooldown = doser.release(
+            vec![
+                due("espera:b", Kind::Waiting),
+                due("p2", Kind::Promise),
+                due("s2", Kind::Suggestion),
+            ],
+            day_clock.now_ms(),
+            ZONE,
+            QUIET,
+        );
+        assert_eq!(cooldown.now.len(), 1);
+        assert!(cooldown.group.is_empty());
+        assert_eq!(cooldown.held.len(), 2);
+        assert_eq!(cooldown.held[0].key, "p2");
+        assert_eq!(cooldown.held[1].key, "s2");
     }
 }

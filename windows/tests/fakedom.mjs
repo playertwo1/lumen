@@ -27,6 +27,13 @@ class FakeElement {
     this.dataset = {};
     this.scrollTop = 0;
     this.scrollHeight = 0;
+    if (
+      this.tagName === "INPUT" ||
+      this.tagName === "TEXTAREA" ||
+      this.tagName === "SELECT"
+    ) {
+      this.value = "";
+    }
     this.style = { setProperty: (k, v) => (this.style[k] = v) };
     this.classList = {
       add: (c) =>
@@ -180,11 +187,16 @@ class FakeElement {
   remove() {
     this.parentNode?.removeChild(this);
   }
-  replaceWith(node) {
+  replaceWith(...nodes) {
     const parent = this.parentNode;
     if (!parent) return;
-    parent.childNodes[parent.childNodes.indexOf(this)] = node;
-    node.parentNode = parent;
+    const idx = parent.childNodes.indexOf(this);
+    if (idx === -1) return;
+    const added = nodes.map((n) =>
+      typeof n === "string" ? new FakeText(n) : n,
+    );
+    for (const node of added) node.parentNode = parent;
+    parent.childNodes.splice(idx, 1, ...added);
     this.parentNode = null;
   }
   /** ID or compound class selector. */
