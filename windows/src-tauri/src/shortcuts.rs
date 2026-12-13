@@ -88,6 +88,8 @@ pub const ACTIONS: &[ActionDef] = &[
     action("openMeuDia", "Ctrl+Alt+B", true, true),
     // Focus dictation pill toolbar on demand (U is free on the checked AltGr layouts).
     action("focusPill", "Ctrl+Alt+U", true, true),
+    // Painel grande: J não é caractere AltGr nos layouts verificados.
+    action("togglePainel", "Ctrl+Alt+J", true, true),
 ];
 
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -120,6 +122,7 @@ pub fn description(id: &str) -> &'static str {
         "ocrScreen" => n_("Copy text from the screen"),
         "openMeuDia" => n_("Open My Day"),
         "focusPill" => n_("Focus dictation pill"),
+        "togglePainel" => n_("Open or close the big panel"),
         _ => "Coucou",
     }
 }
@@ -379,6 +382,9 @@ pub fn dispatch<R: Runtime>(app: &AppHandle<R>, action: &str) {
                 crate::window_context::front(),
             );
         });
+    } else if action == "clipboardHistory" {
+        crate::clipboard::remember_target_window();
+        let _ = app.emit_to(WINDOW_LABEL, "shortcut", action.to_string());
     } else {
         let _ = app.emit_to(WINDOW_LABEL, "shortcut", action.to_string());
     }
@@ -805,7 +811,7 @@ mod wayland {
 mod tests {
     use super::*;
 
-    const MAC_IDS: [&str; 19] = [
+    const MAC_IDS: [&str; 20] = [
         "toggleIsland",
         "openChat",
         "goToAlert",
@@ -825,6 +831,7 @@ mod tests {
         "ocrScreen",
         "openMeuDia",
         "focusPill",
+        "togglePainel",
     ];
 
     fn never(_: &Shortcut) -> Option<String> {

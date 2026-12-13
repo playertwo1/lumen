@@ -4,8 +4,14 @@
 
 import "./hub.css";
 import { h, clear, scrollableRegion } from "../views/dom";
-import { announce } from "../core/live-region";
-import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
+import { announce, statusBanner } from "../core/live-region";
+import {
+  LUMEN_WINDOWS,
+  PRODUCT_NAME,
+  t,
+  tl,
+  onLanguageChange,
+} from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import {
   FlowBridge,
@@ -17,12 +23,14 @@ import {
 } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
-import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
+import { errorState, decorativeCanvas, icon, iconButton, keyLabel } from "./ui";
 import {
   searchSettings,
   type PageSearchDescriptor,
   type SettingsSearchHit,
 } from "./search";
+import { createCommandIndex } from "./command-index";
+import { createCommandPalette } from "./command-palette";
 import { ActionCardsBridge } from "../core/action-cards";
 
 export type PageId =
@@ -286,10 +294,19 @@ interface SidebarGroup {
   label: HTMLElement;
 }
 
+/** Optional record/action target passed when deep-linking to a Hub page. */
+export interface HubNavigationTarget {
+  taskId?: string;
+  captureText?: string;
+  noteId?: string;
+}
+
 /** What a page gets to draw itself and reach the rest of the window. */
 export interface HubContext {
   status: FlowStatus;
-  navigate(page: PageId): void;
+  navigate(page: PageId, target?: HubNavigationTarget): void;
+  /** Consumes any one-shot deep-link target supplied when opening this page. */
+  consumeNavigationTarget?: () => HubNavigationTarget | null;
   /** Reads the status again (prefs, models) and redraws the sidebar's line. */
   refresh(): Promise<FlowStatus>;
   /** Saves new preferences and keeps them as the window's. */
@@ -358,7 +375,11 @@ const DEFAULT_STATUS: FlowStatus = {
   autostarted: false,
 };
 
+let activeHubPaletteCleanup: (() => void) | null = null;
+
 export async function startHub(root: HTMLElement, opts: HubOptions) {
+  activeHubPaletteCleanup?.();
+  activeHubPaletteCleanup = null;
   document.body.classList.add("hub-window");
   let introPlayed = false;
   const playLumenIntro = () => {
@@ -407,24 +428,51 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let renderedSearchRows: { hit: SettingsSearchHit; el: HTMLElement }[] = [];
   let selectedSearchIndex = -1;
   const visiblePages = new Set<PageId>();
-  const statusLine = h("button", {
+  const statusLine = statusBanner({
+    tag: "button",
     type: "button",
     class: "hub-status",
-    role: "status",
-    "aria-live": "polite",
   }) as HTMLButtonElement;
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
   );
+  const mainPanel = h(
+    "main",
+    { class: "hub-panel", id: "hub-main", tabindex: "-1" },
+    scroll,
+  );
   let rendering = 0;
   let searchAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
+  let pendingTarget: HubNavigationTarget | null = null;
+
+  const prefersReducedMotion = (): boolean =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const focusElement = (el: HTMLElement) => {
+    if (
+      el !== mainPanel &&
+      !el.hasAttribute("tabindex") &&
+      !/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName)
+    ) {
+      el.setAttribute("tabindex", "-1");
+    }
+    el.focus?.({ preventScroll: true });
+  };
 
   const ctx: HubContext = {
     get status() {
       return status;
     },
-    navigate: (page) => void show(page),
+    navigate: (page, target) =>
+      void show(page, undefined, { userInitiated: true, target }),
+    consumeNavigationTarget: () => {
+      const next = pendingTarget;
+      pendingTarget = null;
+      return next;
+    },
     refresh: async () => {
       status = (await FlowBridge.status()) ?? status;
       drawStatus();
@@ -529,26 +577,38 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   }
 
   function updateSearchRowHighlights() {
+    let activeId: string | null = null;
     for (let i = 0; i < renderedSearchRows.length; i++) {
-      renderedSearchRows[i].el.classList.toggle(
-        "on",
-        i === selectedSearchIndex,
-      );
+      const active = i === selectedSearchIndex;
+      const row = renderedSearchRows[i].el;
+      row.classList.toggle("on", active);
+      row.setAttribute("aria-selected", String(active));
+      if (active && row.id) activeId = row.id;
+    }
+    if (activeId) {
+      searchInput.setAttribute("aria-activedescendant", activeId);
+    } else {
+      searchInput.removeAttribute("aria-activedescendant");
     }
   }
 
   function activateSearchHit(hit: SettingsSearchHit) {
     if (hit.kind === "page") {
-      void show(hit.entry.page);
+      void show(hit.entry.page, undefined, { userInitiated: true });
     } else {
-      void show(hit.entry.page, hit.entry.id);
+      void show(hit.entry.page, hit.entry.id, { userInitiated: true });
     }
   }
 
-  async function show(page: PageId, targetAnchor?: string) {
+  async function show(
+    page: PageId,
+    targetAnchor?: string,
+    options: { userInitiated?: boolean; target?: HubNavigationTarget } = {},
+  ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
     ctx.onLeave?.();
     ctx.onLeave = undefined;
+    pendingTarget = options.target ?? null;
     current = def.id;
     if (typeof document !== "undefined")
       document.title = `${def.title()} - ${PRODUCT_NAME}`;
@@ -609,22 +669,41 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
     clear(scroll);
     scroll.append(page_);
+    let focusTarget: HTMLElement = mainPanel;
     if (targetAnchor) {
       const el = page_.querySelector(
         `[data-anchor="${targetAnchor}"]`,
       ) as HTMLElement | null;
       if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "center",
+        });
         el.classList.remove("hub-card-glowing");
         void el.offsetWidth;
         el.classList.add("hub-card-glowing");
+        focusTarget = el;
       } else {
         scroll.scrollTop = 0;
       }
     } else {
       scroll.scrollTop = 0;
     }
+    if (options.userInitiated) {
+      announce(def.title(), { politeness: "polite" });
+      focusElement(focusTarget);
+    }
   }
+
+  const skipLink = h("a", {
+    class: "hub-skip-link",
+    href: "#hub-main",
+    text: t("Skip to main content"),
+  }) as HTMLAnchorElement;
+  skipLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    focusElement(mainPanel);
+  });
 
   // ── The sidebar ──
   const side = h("nav", { class: "hub-side", "aria-label": PRODUCT_NAME });
@@ -638,20 +717,30 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   const searchInput = h("input", {
     class: "hub-search-input",
     type: "text",
+    role: "combobox",
+    "aria-autocomplete": "list",
+    "aria-expanded": "false",
+    "aria-controls": "hub-search-results",
     placeholder: t("Search settings"),
     "aria-label": t("Search settings"),
     spellcheck: "false",
   }) as HTMLInputElement;
 
-  const searchClear = h(
-    "button",
-    {
-      class: "hub-search-clear",
-      title: t("Close"),
-      style: "display:none",
-    },
-    icon("x"),
-  );
+  const searchClear = iconButton("x", tl("Clear search"), () => {
+    searchInput.value = "";
+    renderSearchResults();
+    searchInput.focus();
+  });
+  searchClear.className = "hub-search-clear";
+  searchClear.style.display = "none";
+
+  const searchKbd = h("button", {
+    type: "button",
+    class: "hub-search-kbd",
+    title: t("Open command palette (Ctrl+P)"),
+    "aria-label": t("Open command palette (Ctrl+P)"),
+    text: "Ctrl+P",
+  });
 
   const searchBox = h(
     "div",
@@ -659,13 +748,17 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     icon("search"),
     searchInput,
     searchClear,
+    searchKbd,
   );
   searchBox.querySelector("svg")?.classList.add("hub-search-icon");
   side.append(searchBox);
 
   const groupsContainer = h("div", { class: "hub-groups" });
   const resultsContainer = h("div", {
+    id: "hub-search-results",
     class: "hub-search-results",
+    role: "listbox",
+    "aria-label": t("Search results"),
     style: "display:none",
   });
   side.append(groupsContainer, resultsContainer);
@@ -715,8 +808,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       const p = ALL.find((def) => def.id === id);
       if (!p) continue;
       const b = h("button", {
+        type: "button",
         class: "hub-item",
-        onclick: () => void show(p.id),
+        onclick: () => void show(p.id, undefined, { userInitiated: true }),
       });
       const itemLabel = h("span", { text: p.title() });
       b.append(icon(p.icon), itemLabel);
@@ -790,14 +884,20 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const query = searchInput.value.trim();
     if (!query) {
       searchClear.style.display = "none";
+      searchKbd.style.display = "";
       resultsContainer.style.display = "none";
       groupsContainer.style.display = "";
+      searchInput.setAttribute("aria-expanded", "false");
+      searchInput.removeAttribute("aria-activedescendant");
       searchHits = [];
       return;
     }
     searchClear.style.display = "";
+    searchKbd.style.display = "none";
     groupsContainer.style.display = "none";
     resultsContainer.style.display = "";
+    searchInput.setAttribute("aria-expanded", "true");
+    searchInput.removeAttribute("aria-activedescendant");
     const pageDescriptors = visibleSearchPages(status.platform, pilotOn);
     searchHits = searchSettings(
       query,
@@ -811,7 +911,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (searchHits.length === 0) {
       const emptyMsg = t("No setting found");
       resultsContainer.append(
-        h("div", { class: "hub-search-empty", role: "status", text: emptyMsg }),
+        statusBanner({
+          class: "hub-search-empty",
+          text: emptyMsg,
+          silent: true,
+        }),
       );
       scheduleSearchAnnouncement(emptyMsg);
       return;
@@ -830,7 +934,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       for (const hit of hits) {
         const pageDef = ALL.find((p) => p.id === hit.entry.page);
         const rowIndex = renderedSearchRows.length;
-        const row = h("button", { class: "hub-search-row" });
+        const row = h("button", {
+          type: "button",
+          class: "hub-search-row",
+          id: `hub-search-option-${rowIndex}`,
+          role: "option",
+          "aria-selected": "false",
+        });
         row.append(icon(pageDef?.icon ?? "sliders"));
         const textContainer = h("div", { class: "hub-search-row-text" });
         const titleText =
@@ -939,17 +1049,60 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
   });
 
-  searchClear.addEventListener("click", () => {
-    searchInput.value = "";
-    renderSearchResults();
-    searchInput.focus();
-  });
-
   onLanguageChange(() => {
+    skipLink.textContent = t("Skip to main content");
     searchInput.placeholder = t("Search settings");
     searchInput.setAttribute("aria-label", t("Search settings"));
-    if (searchInput.value.trim()) renderSearchResults();
+    searchClear.title = t("Clear search");
+    searchClear.setAttribute("aria-label", t("Clear search"));
+    resultsContainer.setAttribute("aria-label", t("Search results"));
+    searchKbd.title = t("Open command palette (Ctrl+P)");
+    searchKbd.setAttribute("aria-label", t("Open command palette (Ctrl+P)"));
+    if ((searchInput.value ?? "").trim()) renderSearchResults();
   });
+
+  const commandIndex = createCommandIndex({
+    getPages: () => visibleSearchPages(status.platform, pilotOn),
+    getPageTitle: (pageId) =>
+      ALL.find((p) => p.id === pageId)?.title() ?? pageId,
+    getPageIcon: (pageId) =>
+      ALL.find((p) => p.id === pageId)?.icon ?? "sliders",
+    getVisiblePages: () => visiblePages,
+    getPlatform: () => status.platform,
+    getDictationEnabled: () => status.prefs.enabled,
+  });
+
+  const palette = createCommandPalette({
+    index: commandIndex,
+    navigate: (page, anchor, target) =>
+      void show(page, anchor, { userInitiated: true, target }),
+    setPrefs: (change) => ctx.setPrefs(change),
+    getDictationEnabled: () => status.prefs.enabled,
+  });
+
+  searchKbd.addEventListener("click", () => {
+    palette.open();
+  });
+
+  const onWindowKeyDown = (e: KeyboardEvent) => {
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.altKey &&
+      !e.shiftKey &&
+      (e.key === "p" || e.key === "P" || e.key === "k" || e.key === "K")
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      palette.toggle();
+    }
+  };
+  window.addEventListener("keydown", onWindowKeyDown);
+  activeHubPaletteCleanup = () => {
+    palette.destroy();
+    if (typeof window.removeEventListener === "function") {
+      window.removeEventListener("keydown", onWindowKeyDown);
+    }
+  };
 
   side.append(
     h("div", { class: "spacer" }),
@@ -958,10 +1111,16 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
 
   clear(root);
-  root.append(side, h("main", { class: "hub-panel" }, scroll));
+  root.append(skipLink, side, mainPanel);
   drawStatus();
   await show(current);
 
+  void onEvent<boolean>("hub-visible", (visible) => {
+    if (visible) palette.invalidate();
+  });
+  void onEvent("tasks-changed", () => {
+    palette.invalidate();
+  });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
     if (ALL.some((p) => p.id === id)) void show(id);
@@ -988,5 +1147,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       void show(current);
     },
     current: () => current,
+    openPalette: () => palette.open(),
+    closePalette: () => palette.close(),
   };
 }

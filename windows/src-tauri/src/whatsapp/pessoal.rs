@@ -933,7 +933,7 @@ pub(crate) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
 }
 
 /// O mesmo, gravando o arquivo cifrado depois (fora do lock `STATE`, só quando houve mudança).
-pub(super) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
+pub(crate) fn with_store_saved<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
     let (out, pending) = {
         let mut s = st();
         let out = s.store.as_mut().map(f);

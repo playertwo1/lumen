@@ -58,6 +58,11 @@ test("focus-tokens.css defines shared tokens, global two-color :focus-visible, a
     /--focus-ring-separator:\s*(#[0-9a-fA-F]{6})/,
   )?.[1];
   assert.ok(ringColor && sepColor);
+  assert.equal(
+    ringColor.toUpperCase(),
+    "#E99A3D",
+    `expected --focus-ring-color to be copper-amber #E99A3D, got ${ringColor}`,
+  );
 
   // Outer ring against dark card surfaces (#141518, #18191c, #1f2024, #0b0c0e).
   for (const darkSurface of ["#0b0c0e", "#141518", "#18191c", "#1f2024"]) {
@@ -77,6 +82,32 @@ test("focus-tokens.css defines shared tokens, global two-color :focus-visible, a
     contrastRatio(ringColor, sepColor) >= 3,
     `expected ${ringColor} against ${sepColor} to meet 3:1 contrast`,
   );
+});
+
+test("no :focus-visible rule hardcodes banned teal, blue, indigo, or translucent white focus colors", () => {
+  const files = [
+    "style.css",
+    "settings/settings.css",
+    "hub/hub.css",
+    "painel/painel.css",
+  ];
+  const bannedFocusColor =
+    /(#5eead4|#2dd4bf|#60a5fa|#818cf8|#8b93ff|#6e56cf|#8b5cf6|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0?\.5\s*\))/i;
+
+  for (const file of files) {
+    const css = readCss(file).replace(/\/\*[\s\S]*?\*\//g, "");
+    const ruleRegex = /([^{}]+)\{([^{}]*)\}/g;
+    for (const match of css.matchAll(ruleRegex)) {
+      const selector = match[1].trim();
+      const body = match[2];
+      if (!selector.includes(":focus-visible")) continue;
+      assert.doesNotMatch(
+        body,
+        bannedFocusColor,
+        `Banned hardcoded focus color in ${file} on selector: ${selector}`,
+      );
+    }
+  }
 });
 
 test("all four entry stylesheets import focus-tokens.css at the top", () => {
@@ -107,19 +138,31 @@ test("painel.css .pn :focus-visible references shared focus tokens", () => {
   );
 });
 
+test("hub.css .hub-search:focus-within references shared focus tokens", () => {
+  const css = readCss("hub/hub.css");
+  assert.match(
+    css,
+    /\.hub-search:focus-within\s*\{[^}]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)/,
+  );
+  assert.match(
+    css,
+    /\.hub-search:focus-within\s*\{[^}]*outline-offset:\s*var\(--focus-ring-offset\)/,
+  );
+  assert.match(
+    css,
+    /\.hub-search:focus-within\s*\{[^}]*box-shadow:\s*0\s+0\s+0\s+var\(--focus-ring-offset\)\s+var\(--focus-ring-separator\)/,
+  );
+});
+
 test("no interactive control has unguarded outline: none or outline: 0 across the four stylesheets", () => {
-  // Only composite wrapper inputs with a compliant :focus-within ring (.hub-search-input)
-  // and non-interactive programmatic-focus containers (.tasks-inspector) may suppress outline.
+  // Only composite wrapper inputs with a compliant :focus-within ring
+  // (.hub-search-input:focus) may suppress outline.
   const allowedByFile = {
     "style.css": [],
     "settings/settings.css": [],
     "painel/painel.css": [],
     "pill/pill.css": [],
-    "hub/hub.css": [
-      ".hub-search-input",
-      ".hub-search .hub-search-input:focus",
-      ".tasks-inspector",
-    ],
+    "hub/hub.css": [".hub-search-input:focus"],
   };
 
   for (const [file, allowedSelectors] of Object.entries(allowedByFile)) {
@@ -141,6 +184,25 @@ test("no interactive control has unguarded outline: none or outline: 0 across th
   }
 });
 
+test("no stylesheet relying on global :focus-visible uses all: unset", () => {
+  // painel/painel.css defines a higher-specificity `.pn :focus-visible` rule
+  // to restore focus rings after `all: unset`. The other entry stylesheets
+  // rely on the global `:focus-visible` baseline from focus-tokens.css, which
+  // `all: unset` at equal specificity (e.g. `.kb-cite`) would override.
+  for (const file of ["style.css", "settings/settings.css", "hub/hub.css"]) {
+    const css = readCss(file);
+    const ruleRegex = /([^{}]+)\{([^{}]*)\}/g;
+    for (const match of css.matchAll(ruleRegex)) {
+      const selector = match[1].trim();
+      const body = match[2];
+      assert.ok(
+        !/\ball\s*:\s*unset\b/i.test(body),
+        `Unexpected \`all: unset\` in ${file} on selector: ${selector}`,
+      );
+    }
+  }
+});
+
 test("pill.css imports focus-tokens.css and does not override :focus-visible with custom low-contrast outlines", () => {
   const css = readCss("pill/pill.css");
   assert.ok(
@@ -152,4 +214,25 @@ test("pill.css imports focus-tokens.css and does not override :focus-visible wit
     /\.pbtn:focus-visible/,
     "pill/pill.css should inherit the shared two-color :focus-visible ring",
   );
+});
+
+test("lumen.html and mochi.html import focus-tokens.css and targets.css without outline suppression", () => {
+  for (const htmlFile of ["../lumen.html", "../mochi.html"]) {
+    const html = readCss(htmlFile);
+    assert.match(
+      html,
+      /<link\s+rel="stylesheet"\s+href="\/src\/focus-tokens\.css"\s*\/?>/,
+      `${htmlFile} should import /src/focus-tokens.css`,
+    );
+    assert.match(
+      html,
+      /<link\s+rel="stylesheet"\s+href="\/src\/core\/targets\.css"\s*\/?>/,
+      `${htmlFile} should import /src/core/targets.css`,
+    );
+    assert.doesNotMatch(
+      html,
+      /outline\s*:\s*(none|0)\b/i,
+      `${htmlFile} must not suppress focus outlines`,
+    );
+  }
 });

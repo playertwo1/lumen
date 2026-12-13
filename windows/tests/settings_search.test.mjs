@@ -10,6 +10,11 @@ import {
   PAGE_SEARCH_META,
   buildSettingsEntries,
 } from "../src/hub/search.ts";
+import {
+  createCommandIndex,
+  parsePaletteQuery,
+  RECENT_ITEMS_KEY,
+} from "../src/hub/command-index.ts";
 import { setLanguage, t } from "../src/i18n/i18n.ts";
 
 installFakeDom();
@@ -399,4 +404,202 @@ test("SettingsSearch - platform and pilot filtering hides unavailable pages and 
   );
   assert.equal(winPilot.size, 30);
   assert.ok(winPilot.has("actionCards"));
+});
+
+test("CommandIndex - parses scope prefixes (>, #, @, /) and preserves explicit scope", () => {
+  assert.deepEqual(parsePaletteQuery(">sync", "all"), {
+    effectiveScope: "actions",
+    prefix: ">",
+    term: "sync",
+  });
+  assert.deepEqual(parsePaletteQuery("#proposta", "all"), {
+    effectiveScope: "tasks",
+    prefix: "#",
+    term: "proposta",
+  });
+  assert.deepEqual(parsePaletteQuery("@reunião", "all"), {
+    effectiveScope: "notes",
+    prefix: "@",
+    term: "reunião",
+  });
+  assert.deepEqual(parsePaletteQuery("/assinatura", "all"), {
+    effectiveScope: "snippets",
+    prefix: "/",
+    term: "assinatura",
+  });
+  assert.deepEqual(parsePaletteQuery("proposta", "tasks"), {
+    effectiveScope: "tasks",
+    prefix: null,
+    term: "proposta",
+  });
+});
+
+test("CommandIndex - unified accent-insensitive search across actions, tasks, notes, snippets, pages, settings, and dictionary", async () => {
+  const stored = new Map();
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => stored.get(k) ?? null,
+    setItem: (k, v) => stored.set(k, v),
+  };
+  let clock = 1000;
+  let loadCalls = 0;
+
+  try {
+    setLanguage("pt-BR");
+    const winPages = visibleSearchPages("windows", false);
+    const visible = new Set(winPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => winPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => false,
+      ttlMs: 5000,
+      now: () => clock,
+      loadLocalData: async () => {
+        loadCalls += 1;
+        return {
+          tasks: [
+            {
+              id: "t1",
+              text: "Enviar proposta do trimestre",
+              due: "Hoje · 16:00",
+              due_date: "2026-12-13",
+              due_time: "16:00",
+              time_zone: "America/Sao_Paulo",
+              alert_minutes: 0,
+              priority: "normal",
+              subtasks: [],
+              recurrence: null,
+              series_id: null,
+              done: false,
+              created_at: "2026-12-13T10:00:00Z",
+              done_at: null,
+              snoozed_until: null,
+              version: 1,
+              deleted_at: null,
+            },
+          ],
+          notes: [
+            {
+              id: "n1",
+              title: "Revisão da proposta comercial",
+              titleEdited: true,
+              start: Date.UTC(2026, 11, 12, 14, 0),
+              status: "ready",
+              speakers: [],
+              lines: [],
+              summary: "Alinhamento de escopo",
+              keyPoints: [],
+              todos: [],
+              startLocal: "Ontem",
+            },
+          ],
+          snippets: [
+            {
+              id: "s1",
+              trigger: "/proposta",
+              text: "Segue a proposta comercial atualizada.",
+            },
+          ],
+          words: ["PropostaTecnica"],
+          replacements: [{ id: "r1", from: "prop", to: "Proposta" }],
+        };
+      },
+    });
+
+    // First frame before async load still returns static actions & pages.
+    const firstFrame = index.query("proposta", "all");
+    assert.ok(firstFrame.some((g) => g.id === "actions"));
+    assert.equal(index.isLoaded(), false);
+
+    // On-demand local load populates tasks, notes, snippets, and dictionary.
+    assert.equal(await index.ensureLoaded(), true);
+    assert.equal(loadCalls, 1);
+
+    // Repeated call within TTL reuses cache.
+    clock += 1000;
+    assert.equal(await index.ensureLoaded(), false);
+    assert.equal(loadCalls, 1);
+
+    // Accent-insensitive query ("revisao") finds note "Revisão da proposta comercial".
+    const noteGroups = index.query("revisao", "all");
+    assert.ok(
+      noteGroups.some(
+        (g) => g.id === "notes" && g.items.some((i) => i.itemId === "n1"),
+      ),
+    );
+
+    // Unified query "proposta" returns actions, tasks, notes, snippets, and dictionary.
+    const groups = index.query("proposta", "all");
+    const ids = groups.map((g) => g.id);
+    assert.ok(ids.includes("actions"));
+    assert.ok(ids.includes("tasks"));
+    assert.ok(ids.includes("notes"));
+    assert.ok(ids.includes("snippets"));
+    assert.ok(ids.includes("dictionary"));
+
+    // Prefix "#" restricts to tasks only.
+    const taskOnly = index.query("#proposta", "all");
+    assert.deepEqual(
+      taskOnly.map((g) => g.id),
+      ["tasks"],
+    );
+
+    // Prefix "/" restricts to snippets only.
+    const snippetOnly = index.query("/proposta", "all");
+    assert.deepEqual(
+      snippetOnly.map((g) => g.id),
+      ["snippets"],
+    );
+    assert.equal(snippetOnly[0].items[0].mono, true);
+
+    // Cache invalidation forces reload on next ensureLoaded().
+    index.invalidate();
+    assert.equal(await index.ensureLoaded(), true);
+    assert.equal(loadCalls, 2);
+
+    // Recent items persist to localStorage and appear on empty query.
+    index.recordRecent(snippetOnly[0].items[0]);
+    assert.equal(JSON.parse(stored.get(RECENT_ITEMS_KEY)).length, 1);
+    const emptyGroups = index.query("", "all");
+    assert.equal(emptyGroups[0].id, "recents");
+    assert.equal(emptyGroups[0].items[0].id, "snippet.s1");
+  } finally {
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test("CommandIndex - falls back gracefully when Tauri bridges return null in browser mode", async () => {
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  globalThis.__TAURI_INTERNALS__ = undefined;
+  try {
+    setLanguage("pt-BR");
+    const linuxPages = visibleSearchPages("linux", false);
+    const visible = new Set(linuxPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => linuxPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "linux",
+      getDictationEnabled: () => false,
+    });
+
+    await index.ensureLoaded();
+    assert.equal(index.isLoaded(), true);
+
+    // Static pages and actions remain searchable with zero errors.
+    const groups = index.query("ditado", "all");
+    assert.ok(groups.some((g) => g.id === "pages"));
+    assert.ok(groups.some((g) => g.id === "actions"));
+    assert.deepEqual(index.query("#qualquer", "all"), []);
+  } finally {
+    setLanguage("en");
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
 });
