@@ -34,8 +34,10 @@ export { setActiveTaskReminder };
 
 let pendingProposal: TodoProposal | null = null;
 let pendingShortcuts: TodoShortcutSettings = { ...DEFAULT_SHORTCUT_SETTINGS };
+let pendingCaptureDraft = "";
 
 const refreshConfirmCallbacks = new Set<() => void>();
+const clearCaptureDraftCallbacks = new Set<() => void>();
 
 export function setPendingTaskProposal(
   proposal: TodoProposal,
@@ -46,6 +48,11 @@ export function setPendingTaskProposal(
   refreshConfirmCallbacks.forEach((fn) => {
     fn();
   });
+}
+
+function clearPendingCaptureDraft() {
+  pendingCaptureDraft = "";
+  for (const fn of clearCaptureDraftCallbacks) fn();
 }
 
 const MIC_ICON =
@@ -66,6 +73,8 @@ export interface ProposalEditorOptions {
   proposal: TodoProposal;
   shortcuts?: TodoShortcutSettings;
   compact?: boolean;
+  confirmLabel?: string;
+  discardLabel?: string;
   onConfirmed: (item: TodoItem) => void;
   onDiscard: () => void;
   onDirty?: (dirty: boolean) => void;
@@ -86,6 +95,8 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     opts.proposal.date_state === "explicit" ? opts.proposal.due_date : null;
   let dueTime: string | null =
     opts.proposal.time_state === "explicit" ? opts.proposal.due_time : null;
+  let dateResolved = opts.proposal.date_state !== "ambiguous";
+  let timeResolved = opts.proposal.time_state !== "ambiguous";
   let priority: TodoPriority = opts.proposal.priority ?? "normal";
   let alertMinutes: number = shortcuts.default_alert_minutes;
   let recurrenceFreq = "";
@@ -150,9 +161,11 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
       text: DATE_SHORTCUT_LABELS[key],
       onclick: () => {
         dueDate = dateForShortcut(key);
+        dateResolved = true;
         dateInput.value = dueDate;
         opts.onDirty?.(true);
         syncChips();
+        syncButtons();
       },
     }) as HTMLButtonElement;
     dateButtons.set(key, b);
@@ -165,10 +178,13 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     onclick: () => {
       dueDate = null;
       dueTime = null;
+      dateResolved = true;
+      timeResolved = true;
       dateInput.value = "";
       timeInput.value = "";
       opts.onDirty?.(true);
       syncChips();
+      syncButtons();
     },
   }) as HTMLButtonElement;
   dateButtons.set("none", noDateBtn);
@@ -176,12 +192,16 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 
   dateInput.addEventListener("change", () => {
     dueDate = dateInput.value || null;
-    if (!dueDate) {
+    if (dueDate) {
+      dateResolved = true;
+    } else {
       dueTime = null;
       timeInput.value = "";
+      dateResolved = opts.proposal.date_state !== "ambiguous";
     }
     opts.onDirty?.(true);
     syncChips();
+    syncButtons();
   });
 
   const timePillsRow = h("div", { class: "task-chip-row" });
@@ -193,14 +213,17 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
       class: "task-chip",
       text: timeChipLabel(mins),
       onclick: () => {
-        if (!dueDate) {
+        if (!dueDate && opts.proposal.date_state !== "ambiguous") {
           dueDate = dateForShortcut("today");
+          dateResolved = true;
           dateInput.value = dueDate;
         }
         dueTime = hhmm;
+        timeResolved = true;
         timeInput.value = hhmm;
         opts.onDirty?.(true);
         syncChips();
+        syncButtons();
       },
     }) as HTMLButtonElement;
     timeButtons.set(hhmm, b);
@@ -212,9 +235,11 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     text: "Sem hora",
     onclick: () => {
       dueTime = null;
+      timeResolved = true;
       timeInput.value = "";
       opts.onDirty?.(true);
       syncChips();
+      syncButtons();
     },
   }) as HTMLButtonElement;
   timeButtons.set("none", noTimeBtn);
@@ -222,12 +247,19 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 
   timeInput.addEventListener("change", () => {
     dueTime = timeInput.value || null;
-    if (dueTime && !dueDate) {
-      dueDate = dateForShortcut("today");
-      dateInput.value = dueDate;
+    if (dueTime) {
+      timeResolved = true;
+      if (!dueDate && opts.proposal.date_state !== "ambiguous") {
+        dueDate = dateForShortcut("today");
+        dateResolved = true;
+        dateInput.value = dueDate;
+      }
+    } else {
+      timeResolved = opts.proposal.time_state !== "ambiguous";
     }
     opts.onDirty?.(true);
     syncChips();
+    syncButtons();
   });
 
   const prioSelect = h(
@@ -276,29 +308,34 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     recSelect,
   );
 
+  const confirmLabel = opts.confirmLabel ?? "Confirmar tarefa";
+  const discardLabel = opts.discardLabel ?? "Descartar";
   const errorEl = alertBanner({ class: "task-error", hidden: true });
   const confirmBtn = h("button", {
     type: "button",
     class: "btn primary",
-    text: "Confirmar",
+    text: confirmLabel,
     onclick: () => void submit(),
   }) as HTMLButtonElement;
   const discardBtn = h("button", {
     type: "button",
     class: "btn secondary",
-    text: "Descartar",
+    text: discardLabel,
     onclick: () => opts.onDiscard(),
   }) as HTMLButtonElement;
 
   function syncChips() {
     for (const [k, btn] of dateButtons) {
       const active =
-        k === "none" ? dueDate === null : dueDate === dateForShortcut(k);
+        k === "none"
+          ? dateResolved && dueDate === null
+          : dueDate === dateForShortcut(k);
       btn.classList.toggle("on", active);
       btn.setAttribute("aria-pressed", String(active));
     }
     for (const [k, btn] of timeButtons) {
-      const active = k === "none" ? dueTime === null : dueTime === k;
+      const active =
+        k === "none" ? timeResolved && dueTime === null : dueTime === k;
       btn.classList.toggle("on", active);
       btn.setAttribute("aria-pressed", String(active));
     }
@@ -306,13 +343,14 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
   }
 
   function syncButtons() {
-    confirmBtn.disabled = saving || title.trim().length === 0;
-    confirmBtn.textContent = saving ? "Salvando…" : "Confirmar";
+    confirmBtn.disabled =
+      saving || title.trim().length === 0 || !dateResolved || !timeResolved;
+    confirmBtn.textContent = saving ? "Salvando…" : confirmLabel;
   }
 
   async function submit() {
     const cleanTitle = title.trim();
-    if (!cleanTitle || saving) return;
+    if (!cleanTitle || saving || !dateResolved || !timeResolved) return;
     saving = true;
     errorEl.hidden = true;
     syncButtons();
@@ -320,7 +358,7 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
       const item = await TasksBridge.confirmProposal({
         text: cleanTitle,
         due_date: dueDate,
-        due_time: dueTime,
+        due_time: dueDate ? dueTime : null,
         alert_minutes: alertMinutes,
         priority,
         recurrence: buildRecurrence(recurrenceFreq, dueDate),
@@ -339,16 +377,6 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     }
   }
 
-  titleInput.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      void submit();
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      opts.onDiscard();
-    }
-  });
-
   syncChips();
   syncButtons();
 
@@ -363,6 +391,35 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     errorEl,
     h("div", { class: "actions" }, discardBtn, confirmBtn),
   );
+
+  el.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      opts.onDiscard();
+      return;
+    }
+    if (e.key === "Enter") {
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        e.stopPropagation();
+        void submit();
+        return;
+      }
+      if (e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      const isInput = target?.tagName === "INPUT";
+      const isSelectedChip =
+        target?.tagName === "BUTTON" &&
+        target.classList.contains("task-chip") &&
+        target.classList.contains("on");
+      if (isInput || isSelectedChip) {
+        e.preventDefault();
+        e.stopPropagation();
+        void submit();
+      }
+    }
+  });
 
   return {
     el,
@@ -528,7 +585,7 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
         TasksBridge.proposeFromText(raw),
         TasksBridge.state(),
       ]);
-      input.value = "";
+      pendingCaptureDraft = input.value;
       setPendingTaskProposal(proposal, snap?.shortcuts);
       actions.holdOpen(false);
       actions.setView("taskConfirm");
@@ -540,6 +597,11 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
       sync();
     }
   }
+
+  clearCaptureDraftCallbacks.add(() => {
+    input.value = "";
+    sync();
+  });
 
   input.addEventListener("input", sync);
   input.addEventListener("keydown", (e) => {
@@ -563,8 +625,12 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
     sync,
     focus() {
       statusError = "";
+      if (!input.value && pendingCaptureDraft) {
+        input.value = pendingCaptureDraft;
+      }
       sync();
       input.focus();
+      if (input.value) input.select();
     },
   };
 }
@@ -607,6 +673,7 @@ export function buildTaskConfirmView(actions: ViewActions): ViewHost {
       onDirty: (dirty) => actions.holdOpen(dirty),
       onConfirmed: (item) => {
         pendingProposal = null;
+        clearPendingCaptureDraft();
         actions.holdOpen(false);
         actions.collapse();
         void item;
