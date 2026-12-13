@@ -6,6 +6,7 @@
 // rascunho. `messages/send`, `drafts/send`, DELETE (apagar de vez), `batchDelete`, `import`,
 // `insert` e `settings` nunca são montados nem passam.
 
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use base64::engine::general_purpose::{STANDARD, URL_SAFE, URL_SAFE_NO_PAD};
@@ -528,11 +529,25 @@ pub fn link(email: &str, id: &str) -> String {
 
 // ── HTTP ──────────────────────────────────────────────────────────────────────
 
+static CLIENTE: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
+    let url = Url::parse(GMAIL).map_err(|_| "Endereço da Gmail API inválido.".to_string())?;
+    net::client(&url, TIMEOUT)
+});
+
 pub async fn executar(token: &str, c: &Chamada) -> Result<Value, String> {
+    let http = CLIENTE.as_ref().map_err(Clone::clone)?;
+    executar_em(http, GMAIL, token, c).await
+}
+
+pub(crate) async fn executar_em(
+    http: &reqwest::Client,
+    base_url: &str,
+    token: &str,
+    c: &Chamada,
+) -> Result<Value, String> {
     chamada_permitida(c)?;
-    let url = Url::parse(&format!("{GMAIL}{}", c.caminho))
+    let url = Url::parse(&format!("{}{}", base_url.trim_end_matches('/'), c.caminho))
         .map_err(|_| "Endereço da Gmail API inválido.".to_string())?;
-    let http = net::client(&url, TIMEOUT)?;
     let mut req = http.request(c.metodo.clone(), url).bearer_auth(token);
     if let Some(corpo) = &c.corpo {
         req = req.json(corpo);

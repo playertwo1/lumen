@@ -25,7 +25,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use self::ci::{CiInfo, CiState};
 use self::estado::{
@@ -36,7 +36,8 @@ use self::motor::{
 };
 use self::resumo::{AlertLine, ChatCtx, Context, Counts, MailCtx};
 use crate::agenda::plano::day_after;
-use crate::proativo::dose::{Clock, Doser, SystemClock};
+use crate::proativo::broker::{self, Surface};
+use crate::proativo::dose::{Clock, SystemClock};
 use crate::proativo::estado::hash_id;
 use crate::tasks::model::{bucket_for, TodoBucket, TODO_TIME_ZONE};
 use crate::whatsapp::kanban::{self, Column};
@@ -210,7 +211,6 @@ impl BriefFeed {
 
 struct Runtime {
     state: State,
-    doser: Doser,
     /// Os compromissos lidos por último (só em memória; o título nunca vai ao arquivo).
     events: Vec<Evento>,
     events_ms: i64,
@@ -225,7 +225,6 @@ struct Runtime {
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     Mutex::new(Runtime {
         state: estado::load_from(&estado::dir()),
-        doser: Doser::default(),
         events: Vec::new(),
         events_ms: 0,
         ci: HashMap::new(),
@@ -236,7 +235,7 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
 });
 
 /// Ordem dos travamentos: primeiro a cópia cifrada (`pessoal::with_store`), depois o estado do
-/// pró-ativo, por último este.
+/// pró-ativo, depois este, por último o broker compartilhado.
 fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -434,16 +433,24 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     let quiet = crate::proativo::quiet();
     let out = {
         let mut rt = runtime();
-        let Runtime {
-            state, doser, ci, ..
-        } = &mut *rt;
+        let Runtime { state, ci, .. } = &mut *rt;
         let env = Env {
             now_ms: now,
             zone: ZONE,
             quiet,
         };
-        let out = motor::tick(state, doser, &env, &gathered);
+        let out = broker::with_doser(|doser| motor::tick(state, doser, &env, &gathered));
         ci.extend(gathered.ci.clone());
+        for h in state.history.iter().rev().take_while(|h| h.at_ms == now) {
+            if let Some(outcome) = h.result.to_outcome() {
+                let alert_type = match h.id.as_str() {
+                    "resumo" => crate::proativo::politica::AlertType::Resumo,
+                    "antes" => crate::proativo::politica::AlertType::Antes,
+                    _ => crate::proativo::politica::AlertType::Vigia,
+                };
+                crate::proativo::politica::record_now(alert_type, Some(&h.id), outcome);
+            }
+        }
         if out.changed {
             persist(state);
         }
@@ -460,13 +467,6 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
 }
 
 // ── A entrega ─────────────────────────────────────────────────────────────────
-
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct IslandNotice {
-    waiting: usize,
-    others: usize,
-}
 
 /// Um vigia como opção do editor de rotinas (a rotina guarda só o id).
 #[derive(Serialize)]
@@ -562,48 +562,31 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
         return;
     }
-    let summary = out.released.iter().any(|p| p.what == What::Summary);
-    let alerts = out
-        .released
-        .iter()
-        .filter(|p| p.what == What::Alert)
-        .count();
-    let disabled = out
-        .released
-        .iter()
-        .filter(|p| p.what == What::Disabled)
-        .count();
-    let befores: Vec<&Pend> = out
-        .released
-        .iter()
-        .filter(|p| p.what == What::Before)
-        .collect();
-    crate::log::line(format!(
-        "vigia: entregue resumo={} alertas={alerts} desligados={disabled} antes={}",
-        u8::from(summary),
-        befores.len()
-    ));
-
-    let computed_summary = if summary {
-        let counts = summary_counts(app, now).await;
-        crate::chat_proprio::notify_text(&resumo::summary_text(&counts));
-        Some(counts)
+    let plan = broker::plan_vigia_for_app(app, &out.released, now);
+    if plan.is_empty() {
+        if out.changed {
+            let _ = app.emit("vigia-changed", ());
+        }
+        return;
+    }
+    let summary_counts = if plan.deliver_summary {
+        Some(summary_counts(app, now).await)
     } else {
         None
     };
-    let lines = alert_lines(&out.released);
-    if !lines.is_empty() {
-        crate::chat_proprio::notify_text(&resumo::alerts_text(&lines));
-    }
-    let mut computed_befores: Vec<Context> = Vec::with_capacity(befores.len());
-    for p in befores.iter().copied() {
-        let ctx = before_context(app, p, now);
-        crate::chat_proprio::notify_text(&resumo::before_text(&ctx));
-        computed_befores.push(ctx);
-    }
+    let lines = if plan.alerts > 0 || plan.disabled > 0 {
+        alert_lines(&out.released)
+    } else {
+        Vec::new()
+    };
+    let computed_befores: Vec<Context> = plan
+        .befores
+        .iter()
+        .map(|p| before_context(app, p, now))
+        .collect();
     {
         let mut rt = runtime();
-        if let Some(counts) = computed_summary {
+        if let Some(counts) = summary_counts {
             rt.feed.record_summary(now, counts);
         }
         if !lines.is_empty() {
@@ -614,54 +597,42 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
     }
     let _ = app.emit("vigia-changed", ());
-    announce(
+    let needs_text = plan.surface == Some(Surface::SelfChat);
+    let summary_msg = summary_counts
+        .as_ref()
+        .filter(|_| needs_text)
+        .map(resumo::summary_text);
+    let alerts_msg = (!lines.is_empty() && needs_text).then(|| resumo::alerts_text(&lines));
+    let before_msgs: Vec<String> = if needs_text {
+        computed_befores.iter().map(resumo::before_text).collect()
+    } else {
+        Vec::new()
+    };
+    broker::execute_vigia(
         app,
-        out.released.len(),
-        summary,
-        alerts,
-        disabled,
-        befores.len(),
+        &plan,
+        summary_msg.as_deref(),
+        alerts_msg.as_deref(),
+        &before_msgs,
     );
 }
-
-/// A ilha e o toast: só contagens e frases fixas.
-#[cfg_attr(not(windows), allow(unused_variables))]
-fn announce(
-    app: &AppHandle,
-    total: usize,
-    summary: bool,
-    alerts: usize,
-    disabled: usize,
-    before: usize,
-) {
-    let _ = app.emit_to(
-        "island",
-        "proativo-aviso",
-        IslandNotice {
-            waiting: 0,
-            others: total,
-        },
-    );
-    #[cfg(windows)]
-    if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-        let (title, body) = toast_text(summary, alerts, disabled, before);
-        crate::permission_notifications::show_aviso_page(&toasts, title, body, "vigia");
-    }
-}
-
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let waiting = crate::whatsapp::pessoal::with_store(|store| {
-        store
+    let followup_days = crate::proativo::followup_days();
+    let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
+        let waiting = store
             .chat_ids()
             .iter()
             .filter(|c| {
                 kanban::column_of(store, c) == Some(Column::NeedsYou)
                     && resposta::effective(store, c) == Effective::Needs
             })
-            .count()
-    });
+            .count();
+        let waiting_other = crate::proativo::motor::waiting_other_count(store, now, followup_days);
+        (waiting, waiting_other)
+    })
+    .map_or((None, None), |(w, o)| (Some(w), Some(o)));
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
@@ -691,6 +662,7 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
         .count();
     let counts = Counts {
         waiting,
+        waiting_other,
         tasks_today,
         events_today,
         mail_unread: crate::mail::quadro::unread_count(),
@@ -1211,9 +1183,9 @@ pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<
     only_hub(&window)?;
     let now = SystemClock.now_ms();
     let counts = summary_counts(&app, now).await;
-    crate::chat_proprio::notify_text(&resumo::summary_text(&counts));
+    let summary_msg = resumo::summary_text(&counts);
     crate::log::line("vigia: resumo enviado a pedido");
-    announce(&app, 1, true, 0, 0, 0);
+    broker::deliver_vigia_summary_now(&app, &summary_msg);
     {
         let mut rt = runtime();
         rt.feed.record_summary(now, counts);
