@@ -2,7 +2,7 @@
 // colours and wording are copied from the Swift views so both platforms read
 // identically.
 
-import { h, svg, clear, dot } from "./dom";
+import { h, svg, clear, dot, highlightRow, listRows, openRow } from "./dom";
 import { announce } from "../core/live-region";
 import { trapFocus, wireTablist } from "./a11y";
 import { ICONS } from "./icons";
@@ -13,14 +13,9 @@ import { pruneMiniBots } from "../mochi/minibots";
 import { buildPill } from "./pills";
 import { buildFalaView } from "./fala";
 import type { PainelArea } from "../core/painel";
-import {
-  renderIntegrationCard,
-  type IntegrationCardHooks,
-} from "./integrations";
-import { highlightRow, listRows, openRow } from "./github";
+import type { IntegrationCardHooks } from "./integrations";
 import { pillDefinition, sessionSubtitle } from "../core/pills";
 import {
-  PlanCard,
   agyPillVisible,
   buildPlanPill,
   claudePillVisible,
@@ -29,27 +24,17 @@ import {
   refreshAgyPlanUsage,
   refreshCodexPlanUsage,
 } from "./usage";
-import { buildDiffCard } from "./diff";
+import type { PlanCard } from "./plan-card";
 import { lastTextStep } from "../core/diff";
 import { Bridge, GoogleBridge } from "../core/bridge";
-import { googleAgendaCard } from "./calendar";
-import {
-  buildSpotifyCard,
-  buildSpotifyPill,
-  type SpotifyPillHost,
-} from "./spotify";
+import type { SpotifyPillHost } from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
 import { PLAYER_ID } from "../core/music";
-import { buildMusicCard } from "./music";
-import { bindCoucoudoroPill, buildCoucoudoroCard } from "./coucoudoro";
 import { COUCOUDORO_ID } from "../core/coucoudoro";
-import { buildWhatsAppCard } from "./whatsapp";
-import { buildAvisosWindowsCard } from "./avisos-windows";
 import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { focusTargetLabel } from "../core/compact";
-import { buildMailCard } from "./mail";
 import type { Outfit, OutfitSelection } from "../mochi/wardrobe";
 import { language, N_, t, tl, type Msg } from "../i18n/i18n";
 import type { ViewCommand } from "../island/shortcuts";
@@ -277,6 +262,27 @@ export function buildHeader(
     svg(ICONS.envelope, 17, { stroke: 1.7 }),
   );
 
+  const meuDiaBadge = h("span", {
+    class: "header-meu-dia-badge",
+    "aria-hidden": "true",
+  });
+  const meuDiaBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "header-meu-dia",
+      title: tl("Open My Day · Ctrl+Alt+B"),
+      "aria-label": tl("Open My Day"),
+      onclick: () => {
+        actions.blip();
+        actions.openPainelAt("dia");
+      },
+    },
+    svg(ICONS.sun, 13, { stroke: 2.1 }),
+    h("span", { class: "header-meu-dia-label", text: tl("My Day") }),
+    meuDiaBadge,
+  );
+
   // Direto em Ajustes → Geral: o painel rápido da ilha só repetia o caminho.
   const gearBtn = h(
     "button",
@@ -368,6 +374,7 @@ export function buildHeader(
     "div",
     { class: "header-actions" },
     planPills,
+    meuDiaBtn,
     gearBtn,
     soundBtn,
     closeBtn,
@@ -438,6 +445,17 @@ export function buildHeader(
         ),
       );
       closeBtn.style.display = State.pendingApproval ? "none" : "";
+      const overdue = Math.max(0, Math.floor(State.overdueTaskCount || 0));
+      meuDiaBadge.textContent = overdue > 0 ? String(overdue) : "";
+      meuDiaBadge.style.display = overdue > 0 ? "" : "none";
+      meuDiaBtn.setAttribute(
+        "aria-label",
+        overdue === 1
+          ? t("Open My Day — 1 overdue task")
+          : overdue > 1
+            ? t("Open My Day — {count} overdue tasks", { count: overdue })
+            : t("Open My Day"),
+      );
       syncPlanPills();
       el.style.opacity = v === "confused" ? "0" : "1";
       // The big panel has its own top: the character, the tabs and the pills.
@@ -474,14 +492,90 @@ export function buildHeader(
 
 // ── Overview ──────────────────────────────────────────────────────────────────
 
+let planCardMod: Promise<typeof import("./plan-card")> | null = null;
+const loadPlanCard = () =>
+  (planCardMod ??= import("./plan-card").catch((err) => {
+    planCardMod = null;
+    throw err;
+  }));
+
+let diffMod: Promise<typeof import("./diff")> | null = null;
+const loadDiff = () =>
+  (diffMod ??= import("./diff").catch((err) => {
+    diffMod = null;
+    throw err;
+  }));
+
+let integrationsMod: Promise<typeof import("./integrations")> | null = null;
+const loadIntegrations = () =>
+  (integrationsMod ??= import("./integrations").catch((err) => {
+    integrationsMod = null;
+    throw err;
+  }));
+
+let calendarMod: Promise<typeof import("./calendar")> | null = null;
+const loadCalendar = () =>
+  (calendarMod ??= import("./calendar").catch((err) => {
+    calendarMod = null;
+    throw err;
+  }));
+
+let spotifyMod: Promise<typeof import("./spotify")> | null = null;
+const loadSpotify = () =>
+  (spotifyMod ??= import("./spotify").catch((err) => {
+    spotifyMod = null;
+    throw err;
+  }));
+
+let musicMod: Promise<typeof import("./music")> | null = null;
+const loadMusic = () =>
+  (musicMod ??= import("./music").catch((err) => {
+    musicMod = null;
+    throw err;
+  }));
+
+let coucoudoroMod: Promise<typeof import("./coucoudoro")> | null = null;
+const loadCoucoudoro = () =>
+  (coucoudoroMod ??= import("./coucoudoro").catch((err) => {
+    coucoudoroMod = null;
+    throw err;
+  }));
+
+let mailMod: Promise<typeof import("./mail")> | null = null;
+const loadMail = () =>
+  (mailMod ??= import("./mail").catch((err) => {
+    mailMod = null;
+    throw err;
+  }));
+
+let whatsappMod: Promise<typeof import("./whatsapp")> | null = null;
+const loadWhatsApp = () =>
+  (whatsappMod ??= import("./whatsapp").catch((err) => {
+    whatsappMod = null;
+    throw err;
+  }));
+
+let avisosMod: Promise<typeof import("./avisos-windows")> | null = null;
+const loadAvisos = () =>
+  (avisosMod ??= import("./avisos-windows").catch((err) => {
+    avisosMod = null;
+    throw err;
+  }));
+
 async function paintGoogleAgenda(slot: HTMLElement): Promise<void> {
   clear(slot);
   slot.append(h("div", { class: "int-status", text: "Google Agenda" }));
+  let cal: typeof import("./calendar");
+  try {
+    cal = await loadCalendar();
+  } catch {
+    return;
+  }
   try {
     const snap = await GoogleBridge.agendaSnapshot();
     clear(slot);
     slot.append(
-      googleAgendaCard({
+      cal.googleAgendaCard({
         state: snap.state,
         accountEmail: snap.accountEmail,
         calendarName: snap.calendarName,
@@ -492,7 +586,7 @@ async function paintGoogleAgenda(slot: HTMLElement): Promise<void> {
   } catch {
     clear(slot);
     slot.append(
-      googleAgendaCard({
+      cal.googleAgendaCard({
         state: "offline",
         accountEmail: null,
         calendarName: "principal",
@@ -501,6 +595,11 @@ async function paintGoogleAgenda(slot: HTMLElement): Promise<void> {
       }),
     );
   }
+}
+
+interface CardHost {
+  el: HTMLElement;
+  sync(): void;
 }
 
 function buildOverview(
@@ -535,31 +634,28 @@ function buildOverview(
   const pills = h("div", { class: "pills" });
   const right = card(null, pills);
   // Opened from a plan pill in the header: stands in for the left card.
-  const plan = new PlanCard();
+  let plan: PlanCard | null = null;
   let planTimer: number | null = null;
-  // Spotify's card and pill are kept and updated in place: the progress bar
-  // runs on, and a slider being dragged must not be rebuilt under the pointer.
-  const spotifyCard = buildSpotifyCard();
-  // The "Player de música" card (any app's media session): same idea, its own state.
-  const musicCard = buildMusicCard();
+  // Stateful overview cards are lazily imported and constructed on first focus,
+  // then cached in place so sliders, timers, drafts, and search fields keep state.
+  let spotifyCard: CardHost | null = null;
+  let musicCard: CardHost | null = null;
   let spotifyPill: SpotifyPillHost | null = null;
-  // Coucoudoro's card and pill label too: the clock runs on, the buttons keep their hover.
-  const coucoudoroCard = buildCoucoudoroCard({
-    keyboard: (on) => actions.keyboard(on),
-  });
+  let coucoudoroCard: CardHost | null = null;
   let coucoudoroPill: { sync(): void } | null = null;
-  // WhatsApp's card too: its reply field keeps the draft and the keyboard while messages arrive.
-  // Mail's card too (classic Outlook): the search field keeps its text and the keyboard.
-  const mailCard = buildMailCard({ keyboard: (on) => actions.keyboard(on) });
-  const whatsappCard = buildWhatsAppCard({
-    openSettings: () => actions.openSettingsWindow(),
-    keyboard: (on) => actions.keyboard(on),
-    holdOpen: (on) => actions.holdOpen(on),
-  });
+  let mailCard: CardHost | null = null;
+  let whatsappCard: CardHost | null = null;
+  let avisosCard: CardHost | null = null;
 
-  const avisosCard = buildAvisosWindowsCard({
-    openSettings: () => actions.openSettingsWindow(),
-  });
+  // Resolved module caches for stateless renderers and pills.
+  let diffModLoaded: typeof import("./diff") | null = null;
+  let integrationsModLoaded: typeof import("./integrations") | null = null;
+  let spotifyModLoaded: typeof import("./spotify") | null = null;
+  let coucoudoroModLoaded: typeof import("./coucoudoro") | null = null;
+
+  let leftLoadSeq = 0;
+  let loadingCardKey: string | null = null;
+  let pillLoadSeq = 0;
 
   const el = h(
     "div",
@@ -678,7 +774,35 @@ function buildOverview(
         activeDiffId = null;
         cardKey = "";
         mode = null;
+        leftLoadSeq++;
+        loadingCardKey = null;
       }
+
+      const cancelPendingLoad = () => {
+        if (loadingCardKey != null) {
+          leftLoadSeq++;
+          loadingCardKey = null;
+        }
+      };
+
+      const startLazyLoad = (
+        key: string,
+        loader: (seq: number) => Promise<void>,
+      ) => {
+        clear(leftBody);
+        mode = null;
+        cardKey = "";
+        if (loadingCardKey === key) return;
+        loadingCardKey = key;
+        const seq = ++leftLoadSeq;
+        void loader(seq)
+          .then(() => {
+            if (loadingCardKey === key) loadingCardKey = null;
+          })
+          .catch(() => {
+            if (loadingCardKey === key) loadingCardKey = null;
+          });
+      };
 
       // A workspace or agent pill with a live session keeps the ticker; every
       // other pill shows its own card, exactly like IntegrationCardView.
@@ -699,29 +823,50 @@ function buildOverview(
       if (!diff) activeDiffId = null;
 
       if (planOpen) {
-        if (mode !== "plan") {
-          clear(leftBody);
-          leftBody.append(plan.el);
-          mode = "plan";
+        if (plan) {
+          cancelPendingLoad();
+          if (mode !== "plan") {
+            clear(leftBody);
+            leftBody.append(plan.el);
+            mode = "plan";
+          }
+          plan.sync();
+        } else {
+          startLazyLoad("plan", async (seq) => {
+            const m = await loadPlanCard();
+            if (seq !== leftLoadSeq || !planCardOpen()) return;
+            plan ??= new m.PlanCard();
+            State.notify();
+          });
         }
-        plan.sync();
       } else if (task && diff) {
         const key = `diff~${task.id}~${diff.id}`;
-        if (key !== cardKey) {
-          cardKey = key;
-          mode = "diff";
-          clear(leftBody);
-          leftBody.append(
-            buildDiffCard(diff, {
-              dismiss: () => {
-                actions.blip();
-                closeDiff();
-              },
-              open: (path) => void Bridge.openFileInVSCode(path),
-            }),
-          );
+        if (diffModLoaded) {
+          cancelPendingLoad();
+          if (key !== cardKey) {
+            cardKey = key;
+            mode = "diff";
+            clear(leftBody);
+            leftBody.append(
+              diffModLoaded.buildDiffCard(diff, {
+                dismiss: () => {
+                  actions.blip();
+                  closeDiff();
+                },
+                open: (path) => void Bridge.openFileInVSCode(path),
+              }),
+            );
+          }
+        } else {
+          startLazyLoad(key, async (seq) => {
+            const m = await loadDiff();
+            diffModLoaded = m;
+            if (seq !== leftLoadSeq) return;
+            State.notify();
+          });
         }
       } else if (task && sessionActive) {
+        cancelPendingLoad();
         if (mode !== "ticker") {
           clear(leftBody);
           leftBody.append(tickerBody);
@@ -747,57 +892,166 @@ function buildOverview(
         ticker.sync(task);
       } else if (task && MUSIC_IDS.includes(task.id)) {
         // Its own card for every state: playing, idle, not installed.
-        if (mode !== "spotify") {
-          clear(leftBody);
-          leftBody.append(spotifyCard.el);
-          mode = "spotify";
-          cardKey = "";
+        if (spotifyCard) {
+          cancelPendingLoad();
+          if (mode !== "spotify") {
+            clear(leftBody);
+            leftBody.append(spotifyCard.el);
+            mode = "spotify";
+            cardKey = "";
+          }
+          spotifyCard.sync();
+        } else {
+          startLazyLoad("spotify", async (seq) => {
+            const m = await loadSpotify();
+            spotifyModLoaded = m;
+            if (
+              seq !== leftLoadSeq ||
+              planCardOpen() ||
+              activeDiffId != null ||
+              !State.focusTask ||
+              !MUSIC_IDS.includes(State.focusTask.id)
+            )
+              return;
+            spotifyCard ??= m.buildSpotifyCard();
+            State.notify();
+          });
         }
-        spotifyCard.sync();
       } else if (task && task.id === PLAYER_ID) {
         // Any player's card: playing, or the idle one.
-        if (mode !== "music") {
-          clear(leftBody);
-          leftBody.append(musicCard.el);
-          mode = "music";
-          cardKey = "";
+        if (musicCard) {
+          cancelPendingLoad();
+          if (mode !== "music") {
+            clear(leftBody);
+            leftBody.append(musicCard.el);
+            mode = "music";
+            cardKey = "";
+          }
+          musicCard.sync();
+        } else {
+          startLazyLoad("music", async (seq) => {
+            const m = await loadMusic();
+            if (
+              seq !== leftLoadSeq ||
+              planCardOpen() ||
+              activeDiffId != null ||
+              State.focusTask?.id !== PLAYER_ID
+            )
+              return;
+            musicCard ??= m.buildMusicCard();
+            State.notify();
+          });
         }
-        musicCard.sync();
       } else if (task && task.id === COUCOUDORO_ID) {
         // Its own card for every state: ready, work, rest, paused.
-        if (mode !== "coucoudoro") {
-          clear(leftBody);
-          leftBody.append(coucoudoroCard.el);
-          mode = "coucoudoro";
-          cardKey = "";
+        if (coucoudoroCard) {
+          cancelPendingLoad();
+          if (mode !== "coucoudoro") {
+            clear(leftBody);
+            leftBody.append(coucoudoroCard.el);
+            mode = "coucoudoro";
+            cardKey = "";
+          }
+          coucoudoroCard.sync();
+        } else {
+          startLazyLoad("coucoudoro", async (seq) => {
+            const m = await loadCoucoudoro();
+            coucoudoroModLoaded = m;
+            if (
+              seq !== leftLoadSeq ||
+              planCardOpen() ||
+              activeDiffId != null ||
+              State.focusTask?.id !== COUCOUDORO_ID
+            )
+              return;
+            coucoudoroCard ??= m.buildCoucoudoroCard({
+              keyboard: (on) => actions.keyboard(on),
+            });
+            State.notify();
+          });
         }
-        coucoudoroCard.sync();
       } else if (task && task.id === MAIL_ID) {
-        if (mode !== "mail") {
-          clear(leftBody);
-          leftBody.append(mailCard.el);
-          mode = "mail";
-          cardKey = "";
+        if (mailCard) {
+          cancelPendingLoad();
+          if (mode !== "mail") {
+            clear(leftBody);
+            leftBody.append(mailCard.el);
+            mode = "mail";
+            cardKey = "";
+          }
+          mailCard.sync();
+        } else {
+          startLazyLoad("mail", async (seq) => {
+            const m = await loadMail();
+            if (
+              seq !== leftLoadSeq ||
+              planCardOpen() ||
+              activeDiffId != null ||
+              State.focusTask?.id !== MAIL_ID
+            )
+              return;
+            mailCard ??= m.buildMailCard({
+              keyboard: (on) => actions.keyboard(on),
+            });
+            State.notify();
+          });
         }
-        mailCard.sync();
       } else if (task && task.id === WHATSAPP_ID) {
         // Its own card in every state: not linked, no message, conversations, one open.
-        if (mode !== "whatsapp") {
-          clear(leftBody);
-          leftBody.append(whatsappCard.el);
-          mode = "whatsapp";
-          cardKey = "";
+        if (whatsappCard) {
+          cancelPendingLoad();
+          if (mode !== "whatsapp") {
+            clear(leftBody);
+            leftBody.append(whatsappCard.el);
+            mode = "whatsapp";
+            cardKey = "";
+          }
+          whatsappCard.sync();
+        } else {
+          startLazyLoad("whatsapp", async (seq) => {
+            const m = await loadWhatsApp();
+            if (
+              seq !== leftLoadSeq ||
+              planCardOpen() ||
+              activeDiffId != null ||
+              State.focusTask?.id !== WHATSAPP_ID
+            )
+              return;
+            whatsappCard ??= m.buildWhatsAppCard({
+              openSettings: () => actions.openSettingsWindow(),
+              keyboard: (on) => actions.keyboard(on),
+              holdOpen: (on) => actions.holdOpen(on),
+            });
+            State.notify();
+          });
         }
-        whatsappCard.sync();
       } else if (task && task.id === AVISOS_WINDOWS_ID) {
         // Its own card in every state: not allowed yet, empty, the list, the summary.
-        if (mode !== "avisos") {
-          clear(leftBody);
-          leftBody.append(avisosCard.el);
-          mode = "avisos";
-          cardKey = "";
+        if (avisosCard) {
+          cancelPendingLoad();
+          if (mode !== "avisos") {
+            clear(leftBody);
+            leftBody.append(avisosCard.el);
+            mode = "avisos";
+            cardKey = "";
+          }
+          avisosCard.sync();
+        } else {
+          startLazyLoad("avisos", async (seq) => {
+            const m = await loadAvisos();
+            if (
+              seq !== leftLoadSeq ||
+              planCardOpen() ||
+              activeDiffId != null ||
+              State.focusTask?.id !== AVISOS_WINDOWS_ID
+            )
+              return;
+            avisosCard ??= m.buildAvisosWindowsCard({
+              openSettings: () => actions.openSettingsWindow(),
+            });
+            State.notify();
+          });
         }
-        avisosCard.sync();
       } else if (task) {
         const info = State.integrations[task.id];
         const key = [
@@ -813,16 +1067,28 @@ function buildOverview(
           info?.configured,
           JSON.stringify(info?.data ?? {}),
         ].join("~");
-        if (key !== cardKey) {
-          cardKey = key;
-          mode = "card";
-          clear(leftBody);
-          leftBody.append(renderIntegrationCard(task, hooks));
-          if (task.id === "integration_calcom") {
-            const slot = h("div", { class: "google-agenda-slot" });
-            leftBody.append(slot);
-            void paintGoogleAgenda(slot);
+        if (integrationsModLoaded) {
+          cancelPendingLoad();
+          if (key !== cardKey) {
+            cardKey = key;
+            mode = "card";
+            clear(leftBody);
+            leftBody.append(
+              integrationsModLoaded.renderIntegrationCard(task, hooks),
+            );
+            if (task.id === "integration_calcom") {
+              const slot = h("div", { class: "google-agenda-slot" });
+              leftBody.append(slot);
+              void paintGoogleAgenda(slot);
+            }
           }
+        } else {
+          startLazyLoad(`int~${task.id}`, async (seq) => {
+            const m = await loadIntegrations();
+            integrationsModLoaded = m;
+            if (seq !== leftLoadSeq) return;
+            State.notify();
+          });
         }
       }
 
@@ -862,17 +1128,43 @@ function buildOverview(
         .join("|");
       if (pillKey !== pillIds) {
         pillIds = pillKey;
+        const seq = ++pillLoadSeq;
         clear(pills);
         spotifyPill = null;
         coucoudoroPill = null;
         for (const t of others) {
           if (MUSIC_IDS.includes(t.id)) {
-            spotifyPill = buildSpotifyPill(t, () => actions.setFocus(t.id));
-            pills.append(spotifyPill.el);
+            if (spotifyModLoaded) {
+              spotifyPill = spotifyModLoaded.buildSpotifyPill(t, () =>
+                actions.setFocus(t.id),
+              );
+              pills.append(spotifyPill.el);
+            } else {
+              pills.append(buildPill(t, () => actions.setFocus(t.id)));
+              void loadSpotify()
+                .then((m) => {
+                  spotifyModLoaded = m;
+                  if (seq !== pillLoadSeq) return;
+                  pillIds = "";
+                  State.notify();
+                })
+                .catch(() => {});
+            }
           } else if (t.id === COUCOUDORO_ID) {
             const pill = buildPill(t, () => actions.setFocus(t.id));
-            coucoudoroPill = bindCoucoudoroPill(pill);
             pills.append(pill);
+            if (coucoudoroModLoaded) {
+              coucoudoroPill = coucoudoroModLoaded.bindCoucoudoroPill(pill);
+            } else {
+              void loadCoucoudoro()
+                .then((m) => {
+                  coucoudoroModLoaded = m;
+                  if (seq !== pillLoadSeq) return;
+                  coucoudoroPill = m.bindCoucoudoroPill(pill);
+                  coucoudoroPill.sync();
+                })
+                .catch(() => {});
+            }
           } else {
             pills.append(buildPill(t, () => actions.setFocus(t.id)));
           }

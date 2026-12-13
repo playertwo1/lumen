@@ -455,10 +455,13 @@ export function cutucadaConversa(waiting: number): Fala & { kind: "conversa" } {
 
 // ── Ler em voz alta (fala 4) ──
 
-/** Fora das 7h às 22h (o silêncio padrão da J6) nada é dito em voz alta, mesmo com a opção ligada. */
-export function podeFalar(ligada: boolean, fala: Fala, now: Date): boolean {
-  const h = now.getHours();
-  return ligada && fala.kind !== "adiadas" && h >= 7 && h < 22;
+/** Com a opção ligada e fora do silêncio configurado pelo dono, a fala pode ser lida em voz alta (exceto "Até amanhã!"). */
+export function podeFalar(
+  ligada: boolean,
+  fala: Fala,
+  emSilencio: boolean,
+): boolean {
+  return ligada && !emSilencio && fala.kind !== "adiadas";
 }
 
 /** O que é dito: o título e as linhas, sem os botões. */
@@ -498,6 +501,7 @@ const FINS_QUE_ENCERRAM: ReadonlySet<string> = new Set([
   "desligada",
   "sem_cota",
   "pausada",
+  "silencio",
   "sem_registro",
 ]);
 

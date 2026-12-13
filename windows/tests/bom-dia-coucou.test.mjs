@@ -55,7 +55,11 @@ test("no Coucou nenhuma fala do Lumen sai: a cutucada devolve false, o fechar o 
   State.settings.falaCutucadas = true;
   State.settings.falaFecharDia = true;
   assert.equal(
-    Falas.cutucar(host, cutucadaConversa(2), new Date(2026, 11, 10, 18, 30)),
+    await Falas.cutucar(
+      host,
+      cutucadaConversa(2),
+      new Date(2026, 11, 10, 18, 30),
+    ),
     false,
     "o aviso de sempre sai",
   );
