@@ -10551,6 +10551,21 @@
     },
     "Could not access the clipboard: another app is using it. Try dictating again.": {
       "zh-Hans": "无法访问剪贴板：另一个应用正在使用它。请再试一次听写。", "hi": "क्लिपबोर्ड एक्सेस नहीं हो सका: कोई दूसरा ऐप इसका उपयोग कर रहा है। फिर से डिक्टेट करने की कोशिश करें।", "es": "No se pudo acceder al portapapeles: otra aplicación lo está usando. Intenta dictar de nuevo.", "ar": "تعذر الوصول إلى الحافظة: تطبيق آخر يستخدمها الآن. جرّب الإملاء مرة أخرى.", "fr": "Impossible d'accéder au presse-papiers : une autre application l'utilise. Essayez de dicter à nouveau.", "bn": "ক্লিপবোর্ড অ্যাক্সেস করা যায়নি: অন্য একটি অ্যাপ এটি ব্যবহার করছে। আবার ডিক্টেট করার চেষ্টা করুন।", "pt-BR": "Não foi possível acessar a área de transferência: outro app está usando. Tente ditar novamente.", "ru": "Не удалось получить доступ к буферу обмена: его использует другое приложение. Попробуйте продиктовать снова.", "id": "Tidak dapat mengakses papan klip: aplikasi lain sedang menggunakannya. Coba dikte lagi.", "de": "Zugriff auf die Zwischenablage nicht möglich: Eine andere App verwendet sie gerade. Versuche es noch einmal mit dem Diktat.", "tr": "Panoya erişilemedi: Başka bir uygulama kullanıyor. Yeniden dikte etmeyi deneyin.", "ko": "클립보드에 접근할 수 없습니다. 다른 앱이 사용 중입니다. 다시 받아쓰기를 시도해 주세요.", "ja": "クリップボードにアクセスできませんでした。別のアプリが使用中です。もう一度音声入力を試してください。"
+    },
+    "Search e-mails": {
+      "zh-Hans": "搜索邮件", "hi": "ई-मेल खोजें", "es": "Buscar correos", "ar": "البحث في البريد الإلكتروني", "fr": "Rechercher des e-mails", "bn": "ই-মেইল খুঁজুন", "pt-BR": "Buscar e-mails", "ru": "Поиск писем", "id": "Cari e-mail", "de": "E-Mails durchsuchen", "tr": "E-postalarda ara", "ko": "이메일 검색", "ja": "メールを検索"
+    },
+    "Search GitHub": {
+      "zh-Hans": "在 GitHub 中搜索", "hi": "GitHub में खोजें", "es": "Buscar en GitHub", "ar": "البحث في GitHub", "fr": "Rechercher dans GitHub", "bn": "GitHub-এ খুঁজুন", "pt-BR": "Buscar no GitHub", "ru": "Поиск в GitHub", "id": "Cari di GitHub", "de": "In GitHub suchen", "tr": "GitHub'da ara", "ko": "GitHub 검색", "ja": "GitHub を検索"
+    },
+    "No GitHub item matches your search.": {
+      "zh-Hans": "没有与搜索匹配的 GitHub 项目。", "hi": "आपकी खोज से कोई GitHub आइटम मेल नहीं खाता।", "es": "Ningún elemento de GitHub coincide con tu búsqueda.", "ar": "لا يطابق أي عنصر في GitHub بحثك.", "fr": "Aucun élément GitHub ne correspond à votre recherche.", "bn": "আপনার অনুসন্ধানের সাথে কোনো GitHub আইটেম মেলেনি।", "pt-BR": "Nenhum item do GitHub corresponde à busca.", "ru": "Ни один элемент GitHub не соответствует вашему запросу.", "id": "Tidak ada item GitHub yang cocok dengan pencarian Anda.", "de": "Kein GitHub-Element entspricht deiner Suche.", "tr": "Aramanızla eşleşen GitHub öğesi yok.", "ko": "검색어와 일치하는 GitHub 항목이 없습니다.", "ja": "検索に一致する GitHub 項目はありません。"
+    },
+    "GitHub pending items": {
+      "zh-Hans": "GitHub 待处理项", "hi": "GitHub लंबित आइटम", "es": "pendientes de GitHub", "ar": "عناصر GitHub المعلقة", "fr": "éléments GitHub en attente", "bn": "GitHub অমীমাংসিত আইটেম", "pt-BR": "pendências no GitHub", "ru": "ожидающих элементов GitHub", "id": "item GitHub tertunda", "de": "offene GitHub-Einträge", "tr": "bekleyen GitHub öğeleri", "ko": "GitHub 대기 항목", "ja": "GitHub の保留項目"
+    },
+    "See activity": {
+      "zh-Hans": "查看活动", "hi": "गतिविधि देखें", "es": "Ver actividad", "ar": "عرض النشاط", "fr": "Voir l’activité", "bn": "কার্যকলাপ দেখুন", "pt-BR": "Ver atividade", "ru": "Показать активность", "id": "Lihat aktivitas", "de": "Aktivität ansehen", "tr": "Etkinliği gör", "ko": "활동 보기", "ja": "アクティビティを見る"
     }
   }
 }

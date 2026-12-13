@@ -4,7 +4,7 @@
 // Os botões de publicar e de abrir PR são os da proposta (o `proposalDetail` do painel), com as mesmas
 // confirmações; nada é publicado daqui por conta própria.
 
-import { h, scrollableRegion, svg } from "../views/dom";
+import { clear, h, scrollableRegion, svg } from "../views/dom";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
@@ -29,6 +29,7 @@ import {
 } from "../core/github";
 import {
   ciLine,
+  filterGhSections,
   findGhItem,
   githubConnection,
   githubSections,
@@ -45,6 +46,9 @@ import {
 } from "../core/aba-github";
 import { t } from "../i18n/i18n";
 
+const SEARCH_PATH =
+  "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20";
+
 export interface GitHubTabOptions {
   /** A integração do GitHub na ilha (`State.integrations["integration_github"]`). */
   info: IntegrationInfo | undefined;
@@ -52,12 +56,15 @@ export interface GitHubTabOptions {
   proposals: readonly Proposta[];
   /** O item escolhido ("pr:…", "repo:…", "prop:…"), ou `null` para a atividade. */
   selected: string | null;
-  select(key: string): void;
+  select(key: string | null): void;
+  /** Texto atual da busca na lista do GitHub. */
+  query?: string;
+  onQuery?(query: string): void;
   /** Abre a página do GitHub em Configurações (o token fica lá, nunca na tela). */
   connect(): void;
   /** O cartão de uma proposta, o mesmo de antes (texto, Publicar, Abrir PR em rascunho, Descartar). */
   proposalDetail(p: Proposta): HTMLElement[];
-  /** "Copiar link" de um PR: o painel põe o link na área de transferência e avisa. */
+  /** "Copiar link" de um PR: o link vai para a área de transferência e avisa. */
   copyLink(url: string): void;
 }
 
@@ -102,8 +109,8 @@ function pane(
 function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
   const out = h(
     "div",
-    { class: "pn-pane pn-detail" },
-    h("div", { class: "pn-title", text: "GitHub" }),
+    { class: "pn-pane pn-detail pn-gh-detail" },
+    h("h2", { class: "pn-title", text: "GitHub" }),
   );
   if (conn.kind === "connect") {
     out.append(
@@ -131,17 +138,15 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
   return out;
 }
 
-/** Uma palavra do CI ou da revisão: a cor do CI, ou o tom neutro da revisão e do rascunho. */
+/** Uma palavra do CI ou da revisão: a classe do estado do CI (com contraste AA), ou o tom neutro da revisão e do rascunho. */
 function chip(
   text: string,
   tone: "ci" | "review" | "draft",
   ci?: GitHubPR["ci"],
 ): HTMLElement {
-  const style =
-    tone === "ci" && ci
-      ? `color:${CI_COLORS[ci]};background:${CI_COLORS[ci]}24`
-      : undefined;
-  return h("span", { class: `pn-gh-chip ${tone}`, style, text });
+  const cls =
+    tone === "ci" && ci ? `pn-gh-chip ci ci-${ci}` : `pn-gh-chip ${tone}`;
+  return h("span", { class: cls, text });
 }
 
 /** Uma linha da lista: a bolinha da cor do CI, o título, a referência e os chips. */
@@ -166,6 +171,7 @@ function itemRow(
     {
       type: "button",
       class: on ? "pn-row on" : "pn-row",
+      "aria-current": on ? "true" : undefined,
       onclick: () => select(item.key),
     },
     dot,
@@ -262,7 +268,7 @@ function activityDetail(
   activity: GitHubActivity | null,
 ): HTMLElement[] {
   const out: HTMLElement[] = [
-    h("div", { class: "pn-title", text: t("Your activity") }),
+    h("h2", { class: "pn-title", text: t("Your activity") }),
   ];
   const numbers = h("div", { class: "pn-gh-numbers" });
   if (stats) {
@@ -284,12 +290,14 @@ function activityDetail(
   out.push(numbers);
   // O perfil fica logo abaixo dos números (não no fim do painel), para não cair fora da tela em 150 % de escala.
   const link = profileLink(pulse.login);
+  const profileLabel = pulse.login
+    ? `${pulse.login} · ${t("Profile on GitHub")}`
+    : t("Profile on GitHub");
   out.push(
     h(
       "div",
       { class: "pn-gh-profile" },
-      button(pulse.login, () => open(link)),
-      button(t("Profile on GitHub"), () => open(link)),
+      button(profileLabel, () => open(link)),
     ),
   );
   if (activity) {
@@ -310,9 +318,15 @@ function activityDetail(
 function prDetail(
   pr: GitHubPR,
   copyLink: (url: string) => void,
+  showActivity: () => void,
 ): HTMLElement[] {
   const out: HTMLElement[] = [
-    h("div", { class: "pn-title", text: pr.title }),
+    h(
+      "div",
+      { class: "pn-gh-detail-head" },
+      h("h2", { class: "pn-title", text: pr.title }),
+      button(t("See activity"), showActivity),
+    ),
     h("div", { class: "pn-sub", text: `${shortRepo(pr.repo)}#${pr.number}` }),
     h("div", { class: "pn-small", text: ciLine(pr.ci) }),
   ];
@@ -337,9 +351,17 @@ function prDetail(
 }
 
 /** O detalhe de um repositório do CI da main: o estado do CI, "Abrir Actions" e o vigia de CI (página Vigia do Hub). */
-function repoDetail(repo: GitHubRepoCI): HTMLElement[] {
+function repoDetail(
+  repo: GitHubRepoCI,
+  showActivity: () => void,
+): HTMLElement[] {
   return [
-    h("div", { class: "pn-title", text: shortRepo(repo.repo) }),
+    h(
+      "div",
+      { class: "pn-gh-detail-head" },
+      h("h2", { class: "pn-title", text: shortRepo(repo.repo) }),
+      button(t("See activity"), showActivity),
+    ),
     h("div", { class: "pn-sub", text: repo.branch }),
     h("div", { class: "pn-small", text: ciLine(repo.ci) }),
     h(
@@ -361,6 +383,48 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
 
   const sections = githubSections(conn.pulse, o.proposals);
   if (!conn.error) resetBannerDedupe("painel-github-list-err", "assertive");
+  let query = o.query ?? "";
+  const search = h("input", {
+    type: "search",
+    class: "pn-search",
+    placeholder: t("Search GitHub"),
+    "aria-label": t("Search GitHub"),
+    spellcheck: false,
+    autocomplete: "off",
+  }) as HTMLInputElement;
+  search.value = query;
+  const searchBox = h(
+    "div",
+    { class: "pn-search-wrap" },
+    svg(SEARCH_PATH, 16, { stroke: 1.8 }),
+    search,
+  );
+  const rows = scrollableRegion(
+    h("div", { class: "pn-rows" }),
+    "Itens do GitHub",
+  );
+  const fill = () => {
+    clear(rows);
+    const filtered = filterGhSections(sections, query);
+    if (query.trim() && filtered.length === 0) {
+      rows.append(
+        h("div", {
+          class: "pn-small pn-nomatch",
+          text: t("No GitHub item matches your search."),
+        }),
+      );
+      return;
+    }
+    rows.append(
+      ...filtered.flatMap((s) => sectionBlock(s, o.selected, o.select)),
+    );
+  };
+  fill();
+  search.addEventListener("input", () => {
+    query = search.value;
+    o.onQuery?.(query);
+    fill();
+  });
   const list = pane(
     "GitHub",
     ICONS.pull,
@@ -371,34 +435,29 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
           dedupeKey: "painel-github-list-err",
         })
       : null,
-    scrollableRegion(
-      h(
-        "div",
-        { class: "pn-rows" },
-        ...sections.flatMap((s) => sectionBlock(s, o.selected, o.select)),
-      ),
-      "Itens do GitHub",
-    ),
+    searchBox,
+    rows,
   );
 
   const detail = scrollableRegion(
-    h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
+    h("div", { class: "pn-pane pn-detail pn-detail-scroll pn-gh-detail" }),
     "Detalhes do GitHub",
   );
   const key = o.selected ?? "";
   const picked = findGhItem(sections, o.selected);
+  const showActivity = () => o.select(null);
   if (picked && key.startsWith("pr:")) {
     const pr = prById(conn.pulse, key.slice(3));
     detail.append(
       ...(pr
-        ? prDetail(pr, o.copyLink)
+        ? prDetail(pr, o.copyLink, showActivity)
         : activityDetail(conn.pulse, conn.stats, conn.activity)),
     );
   } else if (picked && key.startsWith("repo:")) {
     const repo = repoByName(conn.pulse, key.slice(5));
     detail.append(
       ...(repo
-        ? repoDetail(repo)
+        ? repoDetail(repo, showActivity)
         : activityDetail(conn.pulse, conn.stats, conn.activity)),
     );
   } else if (picked && key.startsWith("prop:")) {
