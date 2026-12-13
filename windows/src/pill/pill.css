@@ -108,6 +108,22 @@ body {
     0 4px 10px rgba(0, 0, 0, 0.35);
 }
 
+.capsule:focus-within {
+  overflow: visible;
+}
+
+.pill-trigger {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
 /* J14.3: o microfone da voz está aberto. Um ponto estático, sem animação. */
 .capsule.mic-open::after {
   content: "";
@@ -191,6 +207,11 @@ body {
 
 .pbtn:hover {
   background: rgba(255, 255, 255, 0.14);
+}
+
+.pbtn.active {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
 }
 
 .pbtn.small {
@@ -427,13 +448,6 @@ body {
   transform: translate(-50%, -50%);
 }
 
-.pbtn:focus-visible,
-.stop:focus-visible,
-.bubble .act:focus-visible,
-.bubble .close:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.65);
-  outline-offset: 2px;
-}
 
 .bubble .close svg {
   width: 10px;
@@ -468,10 +482,14 @@ body {
   .bubble { animation: none; }
 }
 
-/* A command button that cannot run now: kept hoverable, so its tip says why. */
+/* A command button that cannot run now: kept hoverable and focusable, so its tip says why.
+   Dim the icon rather than the button itself so the :focus-visible ring stays full contrast. */
 .pbtn.off {
-  opacity: 0.35;
   cursor: default;
+}
+
+.pbtn.off svg {
+  opacity: 0.35;
 }
 
 .pbtn.busy {

@@ -7,7 +7,6 @@ import { wirePopupMenu } from "../../views/a11y";
 import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import {
-  MAIL_BLUE,
   MAIL_FIELDS,
   MailBridge,
   fieldTitle,
@@ -29,11 +28,11 @@ import {
   type TriageView,
 } from "../../core/mail";
 import type { HubContext, PageId } from "../shell";
-import { emptyState } from "../hero";
 import {
   button,
   card,
   divider,
+  emptyState,
   icon,
   iconButton,
   label,
@@ -57,7 +56,6 @@ const EMPTY: TriageView = {
   outlookOpen: false,
 };
 
-const pageAccent = () => (LUMEN_WINDOWS ? "#E99A3D" : MAIL_BLUE);
 const lang = () =>
   document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
 
@@ -2162,19 +2160,22 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   journal.classList.add("mail-card");
   journal.classList.add("mail-activity-card");
   if (view.journal.length === 0) {
-    journal.append(
-      h(
-        "div",
-        { class: "mail-empty-inline" },
-        emptyState(
-          t(
-            "Nothing sorted yet. What Coucou does to your messages shows up here, with an Undo.",
-          ),
-          "idle",
-          pageAccent(),
-        ),
+    const emptyCard = emptyState(
+      "Nenhuma atividade registrada",
+      t(
+        "Nothing sorted yet. What Coucou does to your messages shows up here, with an Undo.",
       ),
+      [
+        button(
+          "Configurar regras",
+          () => ctx.navigate("mailRules"),
+          "primary",
+          true,
+        ),
+      ],
     );
+    emptyCard.classList.add("hub-state-compact");
+    journal.append(h("div", { class: "mail-empty-inline" }, emptyCard));
   }
   view.journal.forEach((e, i) => {
     if (i > 0) journal.append(divider());
@@ -2338,15 +2339,31 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   const drawRules = () => {
     clear(list);
     if (view.settings.rules.length === 0) {
-      list.append(
-        emptyState(
-          t(
-            "No rules yet. Example: if the sender contains “newsletter”, move to Junk.",
-          ),
-          "idle",
-          "#34D399",
+      const emptyCard = emptyState(
+        "Nenhuma regra criada",
+        t(
+          "No rules yet. Example: if the sender contains “newsletter”, move to Junk.",
         ),
+        [
+          button(
+            "Criar primeira regra",
+            () => {
+              builderCard.scrollIntoView?.({
+                behavior: "smooth",
+                block: "center",
+              });
+              const firstInput = builderCard.querySelector?.(
+                "input",
+              ) as HTMLElement | null;
+              firstInput?.focus?.();
+            },
+            "primary",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      list.append(emptyCard);
       return;
     }
     const activeCount = view.settings.rules.filter((r) => r.enabled).length;
@@ -2454,7 +2471,7 @@ function chipsPage(
   key: "banned" | "vip",
   placeholder: string,
   empty: string,
-  color: string,
+  _color: string,
   asideTitle: string,
   asideTips: string[],
 ) {
@@ -2501,7 +2518,13 @@ function chipsPage(
     const list = view.settings[key];
     countEl.textContent = `${list.length} ${list.length === 1 ? "item" : "itens"}`;
     if (list.length === 0) {
-      chips.append(emptyState(empty, "idle", color));
+      const emptyCard = emptyState(
+        key === "vip" ? "Nenhum remetente VIP" : "Nenhuma palavra bloqueada",
+        empty,
+        [button(t("Add"), () => field.focus?.(), "primary", true)],
+      );
+      emptyCard.classList.add("hub-state-compact");
+      chips.append(emptyCard);
       return;
     }
     const dotTone = key === "vip" ? "accent" : "warn";
