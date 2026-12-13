@@ -901,13 +901,73 @@ export function hojeCounts(
   unreadMails: number,
   needing: number,
   tasks = 0,
+  working = 0,
 ): HojeCounts {
   return {
     conversas: waiting + unreadChats,
     emails: unreadMails,
-    agentes: needing,
+    agentes: needing + working,
     tarefas: tasks,
   };
+}
+
+/** Rótulo acessível do contador da aba Agentes: informa quantos aguardam e quantos trabalham. */
+export function agentsTabLabel(needing: number, working: number): string {
+  if (needing > 0 && working > 0)
+    return t("{waiting} waiting, {working} working", {
+      waiting: String(needing),
+      working: String(working),
+    });
+  if (needing > 0) return `${needing} ${t("Agents waiting")}`;
+  if (working > 0) return `${working} ${t("Agents working")}`;
+  return "";
+}
+
+function normAgentText(value: string | null | undefined): string {
+  return (value ?? "").trim().toLocaleLowerCase("pt-BR");
+}
+
+function sameAgentName(rowName: string, cardAgent: string): boolean {
+  const a = normAgentText(rowName);
+  const b = normAgentText(cardAgent);
+  if (!a || !b) return false;
+  return a === b || a.startsWith(b) || b.startsWith(a);
+}
+
+/** Encontra a sessão ativa correspondente a um cartão `sessao` do quadro, ou `null` se não estiver em execução. */
+export function matchSessionCard(
+  card: KanbanCard,
+  rows: readonly AgentRow[],
+): AgentRow | null {
+  const byId = rows.find((r) => r.id === card.id);
+  if (byId) return byId;
+  const parts = card.title.split(" · ").map((s) => s.trim());
+  const full = normAgentText(card.title);
+  if (parts.length >= 2) {
+    const [agentPart, ...rest] = parts;
+    const projectPart = normAgentText(rest.join(" · "));
+    const exact = rows.find(
+      (r) =>
+        sameAgentName(r.name, agentPart) &&
+        normAgentText(r.folder) === projectPart,
+    );
+    if (exact) return exact;
+    return (
+      rows.find(
+        (r) =>
+          (projectPart && normAgentText(r.folder) === projectPart) ||
+          normAgentText(r.title) === full,
+      ) ?? null
+    );
+  }
+  return (
+    rows.find(
+      (r) =>
+        normAgentText(r.title) === full ||
+        normAgentText(r.folder) === full ||
+        sameAgentName(r.name, card.title),
+    ) ?? null
+  );
 }
 
 export type PainelResult<T> = AskResult<T>;

@@ -3584,11 +3584,11 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     0,
     "o cartão separado do Lumen deixou de existir",
   );
-  // Pendências no quadro usa rótulo compacto Abrir com aria-label completo.
-  const pendencias = colunas[0].find(".pn-dia-pendencias")[0];
-  assert.ok(pendencias, "Pendências no quadro usa classe dedicada");
-  const abrirBtn = pendencias.find("button")[0];
-  assert.equal(abrirBtn.textContent, "Abrir");
+  // Pendência do quadro aparece em Precisa de você com rótulo Quadro e aria-label completo.
+  const precisa = colunas[0].find(".pn-dia-needs")[0];
+  assert.ok(precisa, "Precisa de você usa classe dedicada");
+  const abrirBtn = precisa.find("button")[0];
+  assert.equal(abrirBtn.textContent, "Quadro");
   assert.match(
     abrirBtn.getAttribute("aria-label") ?? "",
     /Abrir no quadro: Enviar a proposta/,
@@ -3730,10 +3730,10 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
     .fire("click");
   assert.deepEqual(cols(), ["precisa", "afazer", "esperando", "feito"]);
   assert.match(page.textContent, /Bia Sintetica/);
-  // Tarefa não tem aba no painel: o cartão só mostra (não é botão).
+  // Conversas e tarefas abrem sua aba no painel (são botões).
   const abrem = () =>
     page.find(".pn-q-open").filter((b) => b.getAttribute("type") === "button");
-  assert.equal(abrem().length, 2, "conversas abrem; a tarefa não");
+  assert.equal(abrem().length, 3, "conversas e tarefa abrem no painel");
   // Mover para…: o mesmo token de uso único, pelo comando da ilha.
   const select = page.find(".pn-q-col")[0].find("select")[0];
   select.value = "esperando";
@@ -3796,7 +3796,497 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
   painel.setShown(false);
 });
 
-test("Meu dia: Abrir no quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, preservando Conectar agenda", async (t) => {
+// ── Central operacional no Meu dia (precisaDeVoce, emAndamento e navegação direta) ──
+
+test("Meu dia operacional, a parte pura: ordenação por urgência, sem duplicatas e estados vazios", () => {
+  setLanguage("pt-BR");
+  // Estado vazio.
+  assert.deepEqual(
+    diaCore.precisaDeVoce({
+      rows: [],
+      pendingApproval: null,
+      waCards: [],
+      liveChats: [],
+      mailCards: [],
+      liveMails: [],
+      proposals: [],
+      boardPending: [],
+    }),
+    { permissaoRow: null, itens: [] },
+  );
+  assert.deepEqual(diaCore.emAndamento([]), []);
+
+  const rowBase = (over) => ({
+    id: "agent_x",
+    name: "Agente",
+    color: "#fff",
+    state: "idle",
+    doing: null,
+    finalLine: null,
+    waiting: null,
+    waitingTool: null,
+    canOpen: true,
+    folder: null,
+    activity: [],
+    activityTimes: [],
+    endedAt: null,
+    title: null,
+    mood: null,
+    ...over,
+  });
+
+  const rows = [
+    rowBase({
+      id: "agent_codex",
+      name: "Codex",
+      state: "approval",
+      waiting: "approval",
+      waitingTool: "Bash",
+      folder: "oficina-digital",
+    }),
+    rowBase({
+      id: "agent_q",
+      name: "Outro Agente",
+      state: "question",
+      waiting: "question",
+      folder: "repo-q",
+    }),
+    rowBase({
+      id: "agent_claude",
+      name: "Claude Code",
+      state: "working",
+      doing: "Verificando alterações",
+      folder: "revisao-da-agenda",
+    }),
+    rowBase({
+      id: "agent_gemini",
+      name: "Gemini",
+      state: "finished",
+      doing: "Resumo pronto",
+      finalLine: "3 pontos principais",
+      endedAt: 2000,
+    }),
+    rowBase({
+      id: "agent_idle",
+      name: "Parado",
+      state: "idle",
+    }),
+  ];
+
+  const pendingApproval = {
+    requestId: "req-1",
+    sessionId: "s-codex",
+    pillId: "agent_codex",
+    tool: "Bash",
+    command: "npm test",
+  };
+
+  const waCards = [
+    card({
+      id: "wa-1",
+      kind: "conversa",
+      column: "precisa",
+      title: "Lia Valverde",
+      draft: "Posso levar os materiais.",
+      lastTs: 1000,
+    }),
+    card({
+      id: "wa-2",
+      kind: "conversa",
+      column: "precisa",
+      title: "Caio Nogueira",
+      summary: "Te envio o orçamento.",
+      draft: null,
+      lastTs: 900,
+    }),
+  ];
+
+  const liveChats = [
+    // Mesmo nome de wa-1: deve ser deduplicada.
+    {
+      id: "5511999@s.whatsapp.net",
+      name: "Lia Valverde",
+      isGroup: false,
+      lastActivity: 1200,
+      unread: 2,
+      last: null,
+    },
+    // Nova conversa ao vivo não lida: deve entrar.
+    {
+      id: "5511888@s.whatsapp.net",
+      name: "Nina Prado",
+      isGroup: false,
+      lastActivity: 1100,
+      unread: 1,
+      last: null,
+    },
+    // Lida: não entra em Precisa de você.
+    {
+      id: "5511777@s.whatsapp.net",
+      name: "Ivo Teixeira",
+      isGroup: false,
+      lastActivity: 1300,
+      unread: 0,
+      last: null,
+    },
+  ];
+
+  const mailCards = [
+    card({
+      id: "em-1",
+      kind: "email",
+      column: "precisa",
+      title: "Materiais da oficina",
+      lastTs: 1500,
+      mail: { sender: "Clara Fontes", subject: "Materiais da oficina" },
+    }),
+    card({
+      id: "em-2",
+      kind: "email",
+      column: "precisa",
+      title: "Revisão da pauta",
+      lastTs: 1400,
+      mail: { sender: "Davi Ramos", subject: "Revisão da pauta" },
+    }),
+  ];
+
+  const liveMails = [
+    // Mesmo remetente e assunto de em-1: deve ser deduplicado.
+    {
+      entryId: "m-dup",
+      storeId: "mailcraft",
+      account: "a@sintetico.test",
+      senderName: "Clara Fontes",
+      address: "clara@sintetico.test",
+      subject: "Materiais da oficina",
+      date: 1600,
+      unread: true,
+      flagged: false,
+      local: "",
+    },
+    // Novo e-mail não lido: deve entrar.
+    {
+      entryId: "m-novo",
+      storeId: "mailcraft",
+      account: "a@sintetico.test",
+      senderName: "Bia Martins",
+      address: "bia@sintetico.test",
+      subject: "Reserva da sala",
+      date: 1300,
+      unread: true,
+      flagged: false,
+      local: "",
+    },
+  ];
+
+  const proposals = [
+    {
+      id: "aj-1",
+      ajudante: "revisor",
+      acaoId: "comentar_pr",
+      repo: "sintetico/app",
+      numero: 12,
+      titulo: "Revisão do cadastro",
+      corpo: "Texto",
+      diff: "",
+      podeAbrirPr: false,
+      aviso: "",
+      terminou: true,
+      agente: "Claude Code",
+      estado: "awaiting",
+      criadoMs: 1250,
+      prazoMs: 9999,
+      recibo: null,
+    },
+    // Já confirmada: não entra em Precisa de você.
+    {
+      id: "aj-2",
+      ajudante: "triagem",
+      acaoId: "comentar_issue",
+      repo: "sintetico/app",
+      numero: 5,
+      titulo: "Já publicada",
+      corpo: "Texto",
+      diff: "",
+      podeAbrirPr: false,
+      aviso: "",
+      terminou: true,
+      agente: "Codex",
+      estado: "confirmed",
+      criadoMs: 1300,
+      prazoMs: 9999,
+      recibo: null,
+    },
+  ];
+
+  const boardPending = [
+    card({
+      id: "p-1",
+      kind: "promessa",
+      column: "afazer",
+      title: "Enviar a proposta",
+      lastTs: 800,
+    }),
+  ];
+
+  const res = diaCore.precisaDeVoce({
+    rows,
+    pendingApproval,
+    waCards,
+    liveChats,
+    mailCards,
+    liveMails,
+    proposals,
+    boardPending,
+  });
+
+  assert.equal(res.permissaoRow?.id, "agent_codex");
+  // Codex não é duplicado na lista de itens.
+  assert.ok(!res.itens.some((i) => i.id === "agente:agent_codex"));
+  // Ordem de urgência no topo: outro agente esperando -> conversa com rascunho -> e-mail prioritário -> proposta -> quadro -> restantes.
+  assert.deepEqual(
+    res.itens.map((i) => i.id),
+    [
+      "agente:agent_q",
+      "wa:wa-1",
+      "mail:em-1",
+      "prop:aj-1",
+      "quadro:p-1",
+      "wa:wa-2",
+      "wa:live:5511888@s.whatsapp.net",
+      "mail:em-2",
+      "mail:live:mailcraft/m-novo",
+    ],
+  );
+  // Sem duplicatas por id.
+  assert.equal(new Set(res.itens.map((i) => i.id)).size, res.itens.length);
+
+  // Em andamento: Claude (working) antes de Gemini (finished); agentes waiting/idle ficam de fora.
+  const prog = diaCore.emAndamento(rows);
+  assert.deepEqual(
+    prog.map((a) => a.row.id),
+    ["agent_claude", "agent_gemini"],
+  );
+  assert.equal(prog[0].active, true);
+  assert.equal(prog[0].sub, "revisao-da-agenda · Verificando alterações");
+  assert.equal(prog[1].active, false);
+  assert.equal(prog[1].sub, "Resumo pronto · 3 pontos principais");
+});
+
+test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS na permissão e navega em um clique", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const { loaded, sources } = IlhaInfo;
+  t.after(() => {
+    IlhaInfo.loaded = loaded;
+    IlhaInfo.sources = sources;
+  });
+  const now = Date.now();
+  const hoje = todayIsoLocal();
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
+  IlhaInfo.events = [
+    {
+      id: "ev-dia",
+      source: "google",
+      title: "Café com Nina",
+      startMs: now + 30 * 60e3,
+      endMs: now + 60 * 60e3,
+      allDay: false,
+      tz: null,
+    },
+  ];
+  State.tasks = [
+    task({
+      id: "agent_codex",
+      name: "Codex",
+      state: "approval",
+      sessionId: "s-codex",
+      sessionCwd: "C:\\projetos\\oficina-digital",
+    }),
+    task({
+      id: "agent_claude",
+      name: "Claude Code",
+      state: "working",
+      sessionId: "s-claude",
+      sessionCwd: "C:\\projetos\\revisao-da-agenda",
+      steps: ["Verificando alterações"],
+    }),
+    task({
+      id: "agent_sem_sessao",
+      name: "Gemini",
+      state: "finished",
+      sessionId: null,
+      finalLine: "Resumo pronto",
+    }),
+  ];
+  State.pendingApproval = {
+    requestId: "req-dia-1",
+    sessionId: "s-codex",
+    pillId: "agent_codex",
+    tool: "Bash",
+    command: "npm test",
+  };
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "c-lia",
+          kind: "conversa",
+          column: "precisa",
+          title: "Lia Valverde",
+          draft: "Posso levar os materiais.",
+        }),
+        card({
+          id: "e-clara",
+          kind: "email",
+          column: "precisa",
+          title: "Materiais da oficina",
+          mail: { sender: "Clara Fontes", subject: "Materiais da oficina" },
+        }),
+        card({
+          id: "p-prop",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar a proposta",
+        }),
+      ],
+    },
+    messages: { messages: [], more: "" },
+    on: {
+      ajudantes_propostas: () => [
+        {
+          id: "aj-1",
+          ajudante: "revisor",
+          acaoId: "comentar_pr",
+          repo: "sintetico/app",
+          numero: 12,
+          titulo: "Revisão do cadastro",
+          corpo: "Pontos para ajustar.",
+          diff: "",
+          podeAbrirPr: false,
+          aviso: "",
+          terminou: true,
+          agente: "Claude Code",
+          estado: "awaiting",
+          criadoMs: now,
+          prazoMs: now + 3600e3,
+          recibo: null,
+        },
+      ],
+      tasks_state: () =>
+        snapshot([
+          tarefa({ id: "t-hoje", text: "Pagar o boleto", due_date: hoje }),
+        ]),
+    },
+  });
+
+  const { painel, page, calls } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+
+  const text = page.textContent;
+  // Todos os seis sinais diários visíveis no Meu Dia.
+  assert.match(text, /Codex · Permissão solicitada/);
+  assert.match(text, /Bash · npm test/);
+  assert.match(text, /Claude Code/);
+  assert.match(text, /Lia Valverde/);
+  assert.match(text, /Clara Fontes/);
+  assert.match(text, /Café com Nina/);
+  assert.match(text, /Pagar o boleto/);
+  assert.match(text, /Revisão do cadastro/);
+  assert.match(text, /Enviar a proposta/);
+
+  // Permissão embutida respeita CLICK_GUARD_MS e aciona actions.decide().
+  const perm = page.find(".pn-perm-inline")[0];
+  assert.ok(perm, "cartão de permissão embutido presente");
+  const approve = button(perm, "Aprovar");
+  const deny = button(perm, "Negar");
+  approve.fire("click");
+  deny.fire("click");
+  assert.deepEqual(
+    calls.decide,
+    [],
+    "cliques imediatos são bloqueados por CLICK_GUARD_MS",
+  );
+  await new Promise((r) => setTimeout(r, CLICK_GUARD_MS + 80));
+  approve.fire("click");
+  assert.deepEqual(calls.decide, ["allow"]);
+
+  // Abrir sessão ativa chama openAgent (open_session).
+  const claudeRow = page
+    .find(".pn-dia-agent")
+    .find((r) => /Claude Code/.test(r.textContent));
+  button(claudeRow, "Abrir").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(([c, a]) => c === "open_session" && a?.sessionId === "s-claude"),
+    "Abrir em sessão com canOpen chama openAgent()",
+  );
+
+  // Abrir sessão sem canOpen navega para Agentes com a sessão selecionada.
+  const geminiRow = page
+    .find(".pn-dia-agent")
+    .find((r) => /Gemini/.test(r.textContent));
+  button(geminiRow, "Abrir").fire("click");
+  await flush();
+  assert.equal(painel.area(), "agentes");
+
+  // Voltar ao Meu Dia e testar navegação direta de conversa, e-mail, proposta e quadro (sem enviar nada).
+  painel.select("dia");
+  await flush();
+  const waRow = page
+    .find(".pn-dia-row")
+    .find((r) => /Lia Valverde/.test(r.textContent));
+  button(waRow, "Abrir").fire("click");
+  await flush();
+  assert.equal(painel.area(), "whatsapp");
+  assert.match(page.textContent, /Lia Valverde/);
+
+  painel.select("dia");
+  await flush();
+  const mailRow = page
+    .find(".pn-dia-row")
+    .find((r) => /Clara Fontes/.test(r.textContent));
+  button(mailRow, "Abrir").fire("click");
+  await flush();
+  assert.equal(painel.area(), "email");
+  assert.match(page.textContent, /Materiais da oficina/);
+
+  painel.select("dia");
+  await flush();
+  const propRow = page
+    .find(".pn-dia-row")
+    .find((r) => /Revisão do cadastro/.test(r.textContent));
+  button(propRow, "Abrir").fire("click");
+  await flush();
+  assert.equal(painel.area(), "github");
+
+  painel.select("dia");
+  await flush();
+  const boardRow = page
+    .find(".pn-dia-row")
+    .find((r) => /Enviar a proposta/.test(r.textContent));
+  button(boardRow, "Quadro").fire("click");
+  await flush();
+  assert.equal(painel.area(), "quadro");
+
+  // Nenhuma mensagem ou aprovação automática foi enviada ao navegar.
+  assert.ok(
+    !sent.some(([c]) => /send|approve|publicar/.test(c)),
+    "navegação no Meu Dia nunca envia nem publica nada sozinha",
+  );
+  assert.equal(painel.timers(), 1, "nenhum timer novo foi criado");
+  painel.setShown(false);
+  assert.equal(painel.timers(), 0);
+});
+
+test("Meu dia: Quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, preservando Conectar agenda", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   const { IlhaInfo } = await import("../src/core/ilha-info.ts");
@@ -3836,7 +4326,7 @@ test("Meu dia: Abrir no quadro troca para a aba interna Quadro sem abrir Ajustes
     sent.some(([c, a]) => c === "open_settings_window" && a?.page === "agenda"),
     "Conectar agenda continua abrindo Ajustes na página agenda",
   );
-  const openBtn = button(page, "Abrir");
+  const openBtn = button(page.find(".pn-dia-needs")[0], "Quadro");
   assert.equal(
     openBtn.getAttribute("aria-label"),
     "Abrir no quadro: Enviar proposta sintética",
@@ -3848,7 +4338,7 @@ test("Meu dia: Abrir no quadro troca para a aba interna Quadro sem abrir Ajustes
     !sent.some(
       ([c, a]) => c === "open_settings_window" && a?.page === "kanban",
     ),
-    "Abrir no quadro não dispara open_settings_window para kanban",
+    "Quadro não dispara open_settings_window para kanban",
   );
   painel.setShown(false);
 });
