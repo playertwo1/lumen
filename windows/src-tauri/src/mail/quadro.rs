@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::cartoes;
 use super::limpeza::{self, Mailbox};
@@ -191,6 +191,7 @@ pub fn kanban_mail_set_personal(
         return Err("pedido inválido".into());
     }
     rt().store.set_personal(account);
+    super::emit_board_changed(window.app_handle());
     Ok(())
 }
 
@@ -331,7 +332,12 @@ pub struct ArchiveResult {
 fn forget(r: &mut super::Runtime, messages: &[super::Message]) {
     let gone: Vec<String> = messages.iter().map(super::Message::id).collect();
     r.last.retain(|m| !gone.contains(&m.id()));
+    let before = r.classified.len();
     r.classified.retain(|c| !gone.contains(&c.message.id()));
+    if r.classified.len() != before {
+        let snapshot = r.classified.clone();
+        r.store.save_classified(&snapshot);
+    }
     r.inbox_cache = None;
 }
 
@@ -389,6 +395,7 @@ pub async fn kanban_mail_archive(
         forget(&mut r, &out.done);
         drop(r);
         emit_card(&app, true);
+        super::emit_board_changed(&app);
     }
     crate::log::line(format!("[mail] limpeza: {archived} arquivadas"));
     Ok(ArchiveResult {

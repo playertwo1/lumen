@@ -28,7 +28,7 @@ import { buildPill } from "../views/pills";
 import { pruneMiniBots } from "../mochi/minibots";
 import { renderMarkdown } from "../views/markdown";
 import { ICONS } from "../views/icons";
-import { Bridge, TasksBridge } from "../core/bridge";
+import { Bridge, onEvent, TasksBridge } from "../core/bridge";
 import { MOOD_LABEL } from "../core/session-mood";
 import { State, type AgentTask, type ApprovalInfo } from "../core/state";
 import {
@@ -482,6 +482,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let shownAt = 0;
   /** A leitura de fundo mais recente: respostas de leituras antigas são descartadas. */
   let refreshSeq = 0;
+  /** A leitura mais recente de `painel_board`: descarta respostas fora de ordem. */
+  let boardSeq = 0;
+  /** Listener de atualizações em tempo real do quadro (ativo apenas com o painel aberto). */
+  let boardUnlisten: (() => void) | null = null;
+  let boardListenSeq = 0;
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
   /**
@@ -582,6 +587,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       board: st.board,
       mailState: st.mailState,
       proposals: st.proposals,
+      quadroError: st.quadroError,
     });
   }
 
@@ -627,34 +633,79 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       withRows(() => applyRefreshDraw(false));
   }
 
+  function applyBoardResult(b: AskResult<KanbanBoard>) {
+    if (b.ok) {
+      st.board = b.value;
+      st.quadroError = "";
+    } else {
+      st.quadroError = failureText(b.error);
+      if (area !== "quadro") setFlash(st.quadroError);
+    }
+  }
+
+  async function loadBoard() {
+    if (!shown) return;
+    const mine = st;
+    const seq = ++boardSeq;
+    const b = await PainelBridge.board();
+    if (!shown || st !== mine || seq !== boardSeq) return;
+    applyBoardResult(b);
+    withRows(() => {
+      keepSelection();
+      drawToday();
+      applyRefreshDraw(false);
+    });
+  }
+
+  function startBoardListener() {
+    stopBoardListener();
+    const seq = ++boardListenSeq;
+    void onEvent<unknown>("whatsapp-pessoal", () => {
+      if (!shown || busy || seq !== boardListenSeq) return;
+      void loadBoard();
+    }).then((unlisten) => {
+      if (!shown || seq !== boardListenSeq) unlisten();
+      else boardUnlisten = unlisten;
+    });
+  }
+
+  function stopBoardListener() {
+    boardListenSeq++;
+    boardUnlisten?.();
+    boardUnlisten = null;
+  }
+
   async function refresh() {
     if (!shown) return;
     const activeArea = area;
     const seq = ++refreshSeq;
     if (activeArea === "dia") {
+      const bSeq = ++boardSeq;
       const [b, pr] = await Promise.all([
         PainelBridge.board(),
         AjudantesBridge.propostas(),
       ]);
       if (!shown || seq !== refreshSeq) return;
-      if (b.ok) st.board = b.value;
+      if (bSeq === boardSeq) applyBoardResult(b);
       st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
     } else if (activeArea === "email") {
+      const bSeq = ++boardSeq;
       const [b, ms] = await Promise.all([
         PainelBridge.board(),
         PainelBridge.mailState(),
       ]);
       if (!shown || seq !== refreshSeq) return;
-      if (b.ok) st.board = b.value;
+      if (bSeq === boardSeq) applyBoardResult(b);
       st.mailState = ms.ok ? ms.value : null;
     } else if (activeArea === "github") {
       const pr = await AjudantesBridge.propostas();
       if (!shown || seq !== refreshSeq) return;
       st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
     } else {
+      const bSeq = ++boardSeq;
       const b = await PainelBridge.board();
       if (!shown || seq !== refreshSeq) return;
-      if (b.ok) st.board = b.value;
+      if (bSeq === boardSeq) applyBoardResult(b);
     }
     const first = !st.loadedOnce;
     st.loadedOnce = true;
@@ -3733,6 +3784,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next === "dia") {
       void loadProposals();
     }
+    if (next === "quadro") {
+      void loadBoard();
+    }
     if (next === "email") {
       void loadMailState();
       void loadMailBody();
@@ -4293,6 +4347,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       });
       focusTab();
       startTimer();
+      startBoardListener();
       void refresh();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
       if (area === "whatsapp") void loadIgnored();
@@ -4304,6 +4359,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     closeZoom(false);
     closeChat(false);
     stopTimer();
+    stopBoardListener();
     syncLiveTimer();
     clearBoardHighlight();
     markOpen(null);

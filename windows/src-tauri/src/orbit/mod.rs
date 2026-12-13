@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::agenda::fontes::{AgendaEvent, AgendaSource, SourceReport, SOURCE_ORBIT};
 use crate::mochi::registry::{
@@ -121,6 +121,19 @@ pub(crate) async fn open_count() -> Option<usize> {
 
 // ── O quadro (J5.2) ───────────────────────────────────────────────────────────
 
+/// As pendências do Orbit em modo somente leitura (sem tokens de escrita), para o painel da Ilha.
+pub(crate) async fn read_only_cards() -> Vec<dados::Card> {
+    let t = transport();
+    match estado::read(t.as_deref(), &STATE, now_utc_ms()).await {
+        Ok(items) => dados::cards(&items, &today(), |_| String::new()),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn notify_island(app: &AppHandle) {
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
+}
+
 async fn current_board() -> Board {
     let t = transport();
     let mut board = estado::board(t.as_deref(), &STATE, now_utc_ms(), &today()).await;
@@ -151,6 +164,7 @@ pub async fn orbit_set_root(window: WebviewWindow, root: Option<String>) -> Resu
         "orbit: desligado"
     };
     crate::log::line(what);
+    notify_island(window.app_handle());
     Ok(current_board().await)
 }
 
@@ -267,6 +281,7 @@ pub async fn orbit_complete(
         json!({ "card": id, "token": token }),
     )
     .await?;
+    notify_island(&app);
     Ok(result_of(current_board().await, &output, false))
 }
 
@@ -295,6 +310,7 @@ pub async fn orbit_create(
         input["dueTime"] = Value::String(h);
     }
     let output = invoke(&app, runtime.inner(), TOOL_CREATE, input).await?;
+    notify_island(&app);
     Ok(result_of(current_board().await, &output, true))
 }
 

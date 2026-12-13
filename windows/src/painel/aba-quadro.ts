@@ -12,6 +12,7 @@ import {
   columnTitle,
   groupByColumn,
   isMailCard,
+  isOrbitCard,
   isSessionCard,
   shortTime,
   moveTargets,
@@ -55,6 +56,7 @@ export function colunasDoQuadro(showDone: boolean): KanbanColumn[] {
 export function kindLabel(card: KanbanCard): string {
   if (isMailCard(card)) return t("E-mail");
   if (isSessionCard(card)) return t("Agent");
+  if (isOrbitCard(card)) return "Orbit";
   if (card.kind === "tarefa") return t("Task");
   if (card.kind === "promessa") return t("Promise");
   return card.group ? t("Group chat") : "WhatsApp";
@@ -120,19 +122,29 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
       )
     : h("div", { class: "pn-q-open still" }, body);
   const highlighted = !!o.highlightCardId && card.id === o.highlightCardId;
-  const done = OPEN_COLUMNS.includes(card.column)
-    ? h("button", {
-        type: "button",
-        class: "pn-q-done",
-        text: t("Mark done"),
-        disabled: o.busy,
-        onclick: (e: Event) => {
-          e.stopPropagation();
-          o.move(card, "feito");
-        },
-        onkeydown: (e: Event) => e.stopPropagation(),
-      })
-    : null;
+  const readOnly = isOrbitCard(card);
+  const done =
+    !readOnly && OPEN_COLUMNS.includes(card.column)
+      ? h("button", {
+          type: "button",
+          class: "pn-q-done",
+          text: t("Mark done"),
+          disabled: o.busy,
+          onclick: (e: Event) => {
+            e.stopPropagation();
+            o.move(card, "feito");
+          },
+          onkeydown: (e: Event) => e.stopPropagation(),
+        })
+      : null;
+  const foot = readOnly
+    ? null
+    : h(
+        "div",
+        { class: "pn-q-foot" },
+        done,
+        moveMenu(card, o.busy, (to) => o.move(card, to)),
+      );
   return h(
     "div",
     {
@@ -141,12 +153,7 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
       "data-status": card.status,
     },
     main,
-    h(
-      "div",
-      { class: "pn-q-foot" },
-      done,
-      moveMenu(card, o.busy, (to) => o.move(card, to)),
-    ),
+    foot,
   );
 }
 

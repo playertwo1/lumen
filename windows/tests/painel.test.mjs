@@ -6,7 +6,7 @@ import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -5978,4 +5978,181 @@ test("Triagem de E-mails: Abrir exibe mensagem no painel sem disparar mail_open 
     "ação secundária na mensagem dispara mail_open",
   );
   painel.setShown(false);
+});
+
+test("select('quadro') dispara painel_board imediatamente e evento whatsapp-pessoal sincroniza em tempo real", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-inicial", title: "Inicial Sintetica" })],
+  };
+  const sent = fakeRust({
+    on: {
+      painel_board: () => currentBoard,
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // Ao selecionar a aba quadro, dispara painel_board imediatamente e exibe os cartões atualizados.
+  currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-aba", title: "Atualizada ao Abrir Aba" })],
+  };
+  let mark = sent.length;
+  painel.select("quadro");
+  await flush();
+  await flush();
+  assert.ok(
+    sent.slice(mark).some(([cmd]) => cmd === "painel_board"),
+    "select('quadro') dispara painel_board imediatamente",
+  );
+  assert.match(page.textContent, /Atualizada ao Abrir Aba/);
+
+  // Evento em tempo real do Rust atualiza o quadro imediatamente sem esperar o polling de 20 s.
+  currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-rt", title: "Sincronizada Tempo Real" })],
+  };
+  mark = sent.length;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  await flush();
+  assert.ok(
+    sent.slice(mark).some(([cmd]) => cmd === "painel_board"),
+    "evento whatsapp-pessoal dispara painel_board imediatamente",
+  );
+  assert.match(page.textContent, /Sincronizada Tempo Real/);
+
+  // Com o painel fechado, o evento não dispara leitura de fundo.
+  painel.setShown(false);
+  await flush();
+  mark = sent.length;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  assert.equal(
+    sent.slice(mark).filter(([cmd]) => cmd === "painel_board").length,
+    0,
+    "com o painel escondido não dispara painel_board",
+  );
+});
+
+test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura seguinte volta a funcionar", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let failBoard = true;
+  fakeRust({
+    on: {
+      painel_board: () => {
+        if (failBoard)
+          return Promise.reject("Falha sintética ao ler o quadro.");
+        return {
+          available: true,
+          brain: "ok",
+          cards: [card({ id: "c-ok", title: "Cartão Recuperado" })],
+        };
+      },
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  await flush();
+
+  const errEl = page.find(".pn-q-error")[0];
+  assert.ok(errEl, "exibe alerta de erro na aba Quadro");
+  assert.match(errEl.textContent, /Falha sintética ao ler o quadro\./);
+
+  // Quando o quadro volta a responder, o erro some e os cartões entram na tela.
+  failBoard = false;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  await flush();
+  assert.equal(
+    page.find(".pn-q-error").length,
+    0,
+    "erro é limpo após recarga com sucesso",
+  );
+  assert.match(page.textContent, /Cartão Recuperado/);
+});
+
+test("aba Quadro: cartões do Orbit aparecem com rótulo Orbit em modo somente leitura (sem Concluir nem Mover)", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: {
+      available: false,
+      brain: "ok",
+      cards: [
+        card({
+          id: "orbit-42",
+          kind: "orbit",
+          column: "precisa",
+          title: "Revisar proposta PJ",
+          summary: "Cliente Sintético · Prazo 15/12 · Atrasada",
+          moveToken: "",
+        }),
+        card({
+          id: "c-wa",
+          kind: "conversa",
+          column: "precisa",
+          title: "Ana Sintetica",
+          moveToken: "tok-wa",
+        }),
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  await flush();
+
+  const orbitCard = page
+    .find(".pn-q-card")
+    .find((el) => el.getAttribute("data-card-id") === "orbit-42");
+  assert.ok(orbitCard, "cartão do Orbit aparece na coluna");
+  assert.match(orbitCard.textContent, /Orbit/);
+  assert.match(orbitCard.textContent, /Revisar proposta PJ/);
+  assert.match(
+    orbitCard.textContent,
+    /Cliente Sintético · Prazo 15\/12 · Atrasada/,
+  );
+  assert.equal(
+    orbitCard.find(".pn-q-done").length,
+    0,
+    "cartão Orbit não expõe botão Concluir na Ilha",
+  );
+  assert.equal(
+    orbitCard.find(".pn-q-move").length,
+    0,
+    "cartão Orbit não expõe menu Mover para na Ilha",
+  );
+  assert.equal(
+    orbitCard
+      .find(".pn-q-open")
+      .filter((b) => b.getAttribute("type") === "button").length,
+    0,
+    "cartão Orbit é somente leitura na Ilha",
+  );
+
+  // O cartão de conversa ao lado continua interativo normalmente.
+  const waCard = page
+    .find(".pn-q-card")
+    .find((el) => el.getAttribute("data-card-id") === "c-wa");
+  assert.ok(waCard);
+  assert.equal(waCard.find(".pn-q-done").length, 1);
+  assert.equal(waCard.find(".pn-q-move").length, 1);
 });
