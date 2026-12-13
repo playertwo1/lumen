@@ -3,6 +3,7 @@
 
 import { onEvent } from "../core/bridge";
 import { FlowBridge } from "../core/flow";
+import { liveBannerSlot } from "../core/live-region";
 import { h } from "../views/dom";
 import type { HubContext } from "./shell";
 
@@ -68,10 +69,10 @@ export function createMicTestControl(
     meter.append(bar);
   }
 
-  const errorLine = h("div", {
+  const errorLine = liveBannerSlot({
     class: "hub-note ac-error hub-mic-test-error",
-    role: "alert",
-    hidden: true,
+    politeness: "assertive",
+    hideWhenEmpty: true,
   });
 
   const btn = h("button", {
@@ -117,8 +118,7 @@ export function createMicTestControl(
 
   const start = async (overrideMic?: string) => {
     const seq = ++startSeq;
-    errorLine.textContent = "";
-    errorLine.hidden = true;
+    errorLine.clear();
     testing = true;
     btn.textContent = "Parar teste";
     btn.setAttribute("aria-pressed", "true");
@@ -151,9 +151,10 @@ export function createMicTestControl(
     } catch {
       if (seq !== startSeq) return;
       await stop(false);
-      errorLine.textContent =
-        "Não foi possível abrir o microfone. Confira a permissão ou escolha outro dispositivo.";
-      errorLine.hidden = false;
+      errorLine.show(
+        "Não foi possível abrir o microfone. Confira a permissão ou escolha outro dispositivo.",
+        { force: true },
+      );
     }
   };
 
@@ -173,7 +174,7 @@ export function createMicTestControl(
     "div",
     { class: "hub-mic-test" },
     h("div", { class: "hub-mic-test-row" }, btn, meter),
-    errorLine,
+    errorLine.el,
   );
 
   return {

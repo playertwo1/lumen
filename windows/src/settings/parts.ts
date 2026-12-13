@@ -1,5 +1,6 @@
 // Small pieces every settings section draws with.
 
+import { alertBanner, statusBanner } from "../core/live-region";
 import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
 import { type Msg, t } from "../i18n/i18n";
 
@@ -263,7 +264,7 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     // empty and written over.
     clear(container);
     container.append(
-      h("div", { class: "notice err", text: errorText(err) }),
+      alertBanner({ class: "notice err", text: errorText(err) }),
       h(
         "div",
         { class: "row" },
@@ -293,7 +294,7 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
       if (doneText) {
         clear(container);
         container.append(
-          h("div", { class: "notice ok", text: doneText(backups ?? "") }),
+          statusBanner({ class: "notice ok", text: doneText(backups ?? "") }),
         );
         globalThis.setTimeout(() => void onApplied(), refreshDelayMs);
       } else {
@@ -302,7 +303,7 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     } catch (err) {
       confirm.disabled = false;
       container.append(
-        h("div", { class: "notice err", text: formatApplyError(err) }),
+        alertBanner({ class: "notice err", text: formatApplyError(err) }),
       );
     }
   });
