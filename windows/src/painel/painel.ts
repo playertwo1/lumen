@@ -721,8 +721,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pumpMedia() {
     while (st.mediaActive < MAX_MEDIA_DOWNLOADS && st.mediaQueue.length > 0) {
+      const next = st.mediaQueue.shift();
+      if (!next) break;
       st.mediaActive++;
-      st.mediaQueue.shift()!();
+      next();
     }
   }
 
@@ -812,7 +814,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** O chat (jid) da conversa ao vivo escolhida, ou null quando é um cartão do quadro ou nada. */
   function selectedLiveChat(): string | null {
-    return st.waSelected !== null && st.waSelected.startsWith(LIVE_PREFIX)
+    return st.waSelected?.startsWith(LIVE_PREFIX)
       ? st.waSelected.slice(LIVE_PREFIX.length)
       : null;
   }
@@ -1347,7 +1349,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** O elemento da mídia já baixada (o mesmo nó a cada desenho, para a imagem não piscar). */
   function mediaNode(key: string, kind: string): HTMLElement | null {
     const entry = st.media.get(key);
-    if (!entry || entry.state !== "ok") return null;
+    if (entry?.state !== "ok") return null;
     if (!entry.el) {
       if (kind === "audio" || kind === "voice") {
         entry.el = h("audio", {
@@ -1422,7 +1424,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A foto em tamanho maior em <dialog> nativo: foco no botão fechar, Esc fecha só a foto. */
   function openZoom(key: string, trigger?: HTMLElement | null) {
     const entry = st.media.get(key);
-    if (!entry || entry.state !== "ok") return;
+    if (entry?.state !== "ok") return;
     zoomTrigger = trigger ?? (document.activeElement as HTMLElement | null);
     st.zoomKey = key;
     clear(zoomDialog);

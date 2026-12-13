@@ -322,6 +322,11 @@ pub fn foreground_window() -> Option<u64> {
     None
 }
 
+/// No Windows UIPI elevation boundary on Linux.
+pub fn foreground_is_elevated() -> bool {
+    false
+}
+
 /// Menu-mode detection is Windows-specific; Linux always reports false.
 pub fn foreground_in_menu_mode() -> bool {
     false

@@ -24,7 +24,9 @@ const cards = new Map<string, Set<() => void>>();
 
 void onEvent<{ id: string; run: PlanRun }>("mail-plan", ({ id, run }) => {
   runs.set(id, run);
-  cards.get(id)?.forEach((redraw) => redraw());
+  cards.get(id)?.forEach((redraw) => {
+    redraw();
+  });
 });
 
 function noteText(n: PlanRun["notes"][number]): string {
@@ -47,8 +49,12 @@ export function mailPlanCard(
   // Its own class: .plan-card and its parts are the Claude plan card's (views/usage.ts).
   const el = h("div", { class: "mail-plan" });
   const redraw = () => draw(el, id, summary);
-  if (!cards.has(id)) cards.set(id, new Set());
-  cards.get(id)!.add(redraw);
+  let set = cards.get(id);
+  if (!set) {
+    set = new Set();
+    cards.set(id, set);
+  }
+  set.add(redraw);
   if (!runs.has(id)) {
     void MailBridge.planShow(id, text).then((run) => {
       if (run && !runs.has(id)) {
