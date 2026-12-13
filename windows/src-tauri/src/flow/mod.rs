@@ -165,7 +165,7 @@ pub fn setup(app: &AppHandle) {
     app.manage(flow.clone());
     pill::setup(app);
     let prefs = flow.store.lock_or_recover().prefs.clone();
-    speech::set_dictation_model(prefs.speech_model == "whisper");
+    speech::set_dictation_model(DictationProfile::from_pref(&prefs.speech_model).uses_whisper());
     pill::update(app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
         s.offset = prefs.pill_offset;
@@ -420,6 +420,14 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 8,
             );
         }
+        // Unrecoverable audio stream error: exit listening right away, restore muted apps,
+        // and either finish valid pre-disconnect speech or notify the user in pt-BR.
+        if listening.as_ref().is_some_and(|l| l.capture.has_failed()) {
+            logic.reset();
+            if let Some(l) = listening.take() {
+                handle_capture_failure(&app, &flow, l, pending.clone());
+            }
+        }
         // The pill's dots, about 30 times a second while you speak.
         if let Some(l) = &mut listening {
             // Held past a tap, it is a dictation and not Alt+Tab: load the model (freed when idle) while the user speaks.
@@ -434,15 +442,20 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             if !preview_enabled && l.preview.take().is_some() {
                 pill::update(&app, |s| s.live_preview = None);
             }
-            let levels = {
+            let (levels, preview_window) = {
                 let take = l.take.lock_or_recover();
-                if pending.load(Ordering::Relaxed) == 0 {
-                    if let Some(preview) = &l.preview {
-                        preview.tick(&app, &take.samples);
-                    }
-                }
-                take.meter.levels
+                let window = if pending.load(Ordering::Relaxed) == 0 {
+                    l.preview
+                        .as_ref()
+                        .and_then(|preview| preview.copy_window(&take.samples))
+                } else {
+                    None
+                };
+                (take.meter.levels, window)
             };
+            if let (Some(preview), Some(window)) = (&l.preview, preview_window) {
+                preview.tick(&app, window);
+            }
             let _ = app.emit_to(pill::LABEL, "pill-bands", levels);
             // The Coucou window's bands breathe with the voice while it is on screen.
             if crate::hub_is_shown() {
@@ -551,9 +564,73 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
 
 /// Ten minutes of 16 kHz audio: what one dictation keeps.
 const MAX_TAKE_SAMPLES: usize = 16_000 * 600;
+/// Minimum captured audio length (0.25 s at 16 kHz) and peak to count as speech.
+const MIN_FINISH_SAMPLES: usize = speech::SAMPLE_RATE as usize / 4;
+const MIN_FINISH_PEAK: f32 = 0.004;
 
 fn take_is_full(samples: usize) -> bool {
     samples >= MAX_TAKE_SAMPLES
+}
+
+fn has_valid_speech(samples_len: usize, peak: f32) -> bool {
+    samples_len >= MIN_FINISH_SAMPLES && peak >= MIN_FINISH_PEAK
+}
+
+/// Applies quiet-voice boost (when enabled) and returns the effective samples and peak
+/// used by the silence gate in `finish`.
+fn prepare_finish_audio(samples: Vec<f32>, peak: f32, boost: bool) -> (Vec<f32>, f32) {
+    if !boost {
+        return (samples, peak);
+    }
+    let samples = speech::audio::boost_quiet_voice(&samples);
+    let peak = samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+    (samples, peak)
+}
+
+/// Handles an unrecoverable capture stream error during dictation: drops `hush::Guard`
+/// immediately so muted apps restore, stops capture, and either transcribes valid
+/// pre-disconnect speech or shows a pt-BR notice on the pill.
+fn handle_capture_failure(
+    app: &AppHandle,
+    flow: &Arc<Flow>,
+    mut l: Listening,
+    pending: Arc<AtomicUsize>,
+) {
+    crate::log::line("flow: capture_failed");
+    drop(l.preview.take());
+    drop(l._hush.take());
+    let (samples_len, peak) = {
+        let t = l.take.lock_or_recover();
+        (t.samples.len(), t.peak)
+    };
+    if has_valid_speech(samples_len, peak) {
+        finish(app, flow, l, pending);
+        pill::announce(
+            app,
+            "mic",
+            "#F7B32B",
+            "O microfone desconectou. Transcrevendo o que já foi gravado.".into(),
+            None,
+            6,
+        );
+    } else {
+        l.capture.stop();
+        pill::update(app, |s| {
+            if s.phase != "thinking" {
+                s.phase = "idle".into();
+            }
+            s.live_preview = None;
+        });
+        pill::announce(
+            app,
+            "mic",
+            "#FF6B6B",
+            "O microfone desconectou e não pôde ser reaberto. Confira o microfone em Configurações."
+                .into(),
+            Some(("Abrir Configurações".into(), "openSettings")),
+            8,
+        );
+    }
 }
 
 /// Stops listening and turns what was said into pasted text, on a worker
@@ -566,10 +643,11 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
         let mut t = l.take.lock_or_recover();
         (std::mem::take(&mut t.samples), t.peak)
     };
+    let (samples, peak) = prepare_finish_audio(samples, peak, l.boost);
     crate::log::line(format!("flow: heard {seconds:.2} s, peak {peak:.3}"));
     // Too short or silent: nothing to send to the model, and the pill says why.
-    if samples.len() < 16_000 / 4 || peak < 0.004 {
-        let why = if peak < 0.004 {
+    if !has_valid_speech(samples.len(), peak) {
+        let why = if peak < MIN_FINISH_PEAK {
             "Não ouvi nada. Confira o microfone escolhido em Configurações."
         } else {
             "Segure a tecla um pouco mais enquanto fala."
@@ -588,7 +666,6 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let front = l.app.clone();
     let window = l.window;
     let profile = l.profile;
-    let boost = l.boost;
     // Taken now: a cancel from here on makes this dictation stale.
     let token = flow.epoch.token();
     pending.fetch_add(1, Ordering::SeqCst);
@@ -601,7 +678,6 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
             window,
             seconds,
             profile,
-            boost,
             token,
         );
         if let Err(err) = result {
@@ -632,13 +708,9 @@ fn process(
     window: Option<u64>,
     seconds: f64,
     profile: DictationProfile,
-    boost: bool,
     token: u64,
 ) -> Result<(), String> {
     let started = Instant::now();
-    // Só com «Melhorar gravações baixas» ligada; desligada, o áudio segue exatamente como veio.
-    let boosted = boost.then(|| speech::audio::boost_quiet_voice(samples));
-    let samples = boosted.as_deref().unwrap_or(samples);
     let Some(transcript) = speech::transcribe_profile(profile, samples) else {
         pill::announce(
             app,
@@ -859,9 +931,10 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
         enable(&app, &flow);
     }
     if before.speech_model != prefs.speech_model {
-        speech::set_dictation_model(prefs.speech_model == "whisper");
+        let profile = DictationProfile::from_pref(&prefs.speech_model);
+        speech::set_dictation_model(profile.uses_whisper());
         if prefs.enabled {
-            speech::preload_profile(DictationProfile::from_pref(&prefs.speech_model));
+            speech::preload_profile(profile);
         }
     }
     if before.voice != prefs.voice || before.mic != prefs.mic {
@@ -1136,5 +1209,51 @@ mod take_tests {
     fn a_take_ends_at_ten_minutes() {
         assert!(!take_is_full(16_000 * 600 - 1));
         assert!(take_is_full(16_000 * 600));
+    }
+
+    #[test]
+    fn valid_speech_requires_minimum_length_and_peak() {
+        assert!(!has_valid_speech(MIN_FINISH_SAMPLES - 1, 0.2));
+        assert!(!has_valid_speech(MIN_FINISH_SAMPLES, 0.003));
+        assert!(has_valid_speech(MIN_FINISH_SAMPLES, MIN_FINISH_PEAK));
+    }
+
+    #[test]
+    fn resetting_key_logic_while_held_ignores_autorepeat_until_release() {
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(1.0), Action::Start);
+        assert!(logic.is_active());
+        // Simulate unrecoverable capture error while the key is still held.
+        logic.reset();
+        assert!(!logic.is_active());
+        // Autorepeat while still held must not restart listening.
+        assert_eq!(logic.key_down(1.2), Action::None);
+        assert!(!logic.is_active());
+        // Releasing the key returns cleanly to idle, and a fresh press starts again.
+        assert_eq!(logic.key_up(1.4), Action::None);
+        assert_eq!(logic.key_down(2.0), Action::Start);
+    }
+
+    #[test]
+    fn finish_boosts_quiet_speech_before_peak_gate() {
+        // Peak 0.0035 (< 0.004) with RMS 0.0035 (>= BOOST_FLOOR_RMS 0.003) for > 160 ms.
+        let quiet = vec![0.0035f32; 8_000];
+        let (_, unboosted_peak) = prepare_finish_audio(quiet.clone(), 0.0035, false);
+        assert!(unboosted_peak < MIN_FINISH_PEAK);
+
+        let (boosted, boosted_peak) = prepare_finish_audio(quiet, 0.0035, true);
+        assert_eq!(boosted.len(), 8_000);
+        assert!(boosted_peak >= MIN_FINISH_PEAK);
+    }
+
+    #[test]
+    fn finish_rejects_short_background_hum_even_with_boost() {
+        // Only 3 frames (60 ms) above BOOST_FLOOR_RMS (< BOOST_MIN_VOICE_FRAMES = 8).
+        let mut hum = vec![0.0f32; 8_000];
+        for s in &mut hum[..3 * 320] {
+            *s = 0.0035;
+        }
+        let (_, peak) = prepare_finish_audio(hum, 0.0035, true);
+        assert!(peak < MIN_FINISH_PEAK);
     }
 }
