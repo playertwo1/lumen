@@ -1753,19 +1753,105 @@ dialog.pn-zoom::backdrop {
   gap: 8px;
 }
 
-/* Meu dia (aba-dia.ts): as linhas da agenda, das pendências e das tarefas, o campo da Nova tarefa e a
-   proposta. Cada linha é um cartão baixo; o destaque da agenda é o fundo um pouco mais claro. */
+/* Meu dia (aba-dia.ts): central operacional em duas colunas com rolagem independente.
+   À esquerda: Precisa de você (permissão embutida + itens acionáveis) e Em andamento (agentes + agenda).
+   À direita: Nova tarefa (e proposta) e Tarefas. */
+.pn-split.pn-dia {
+  grid-template-columns: minmax(320px, 43%) minmax(0, 1fr);
+}
+
+.pn-dia .pn-dia-left,
+.pn-dia .pn-dia-right {
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.pn-dia .pn-col > .pn-dia-needs,
+.pn-dia .pn-col > .pn-dia-progress {
+  flex: 0 0 auto;
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+.pn-dia .pn-col > .pn-dia-needs .pn-dia-needs-list {
+  max-height: 156px;
+  overflow-y: auto;
+  gap: 2px;
+}
+
+.pn-dia .pn-col > .pn-dia-progress .pn-dia-agents-list,
+.pn-dia .pn-col > .pn-dia-progress .pn-dia-agenda-list {
+  overflow-y: visible;
+  gap: 2px;
+}
+
+.pn-perm.pn-perm-inline {
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.pn-perm.pn-perm-inline .pn-perm-head {
+  font: 600 13px var(--font);
+  color: #fde68a;
+}
+
+.pn-perm.pn-perm-inline .pn-code {
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.32);
+}
+
+.pn-perm.pn-perm-inline .pn-actions {
+  gap: 8px;
+  margin-top: 0;
+  padding-top: 2px;
+}
+
+.pn-perm.pn-perm-inline .pn-btn {
+  min-height: 26px;
+  padding: 4px 12px;
+  font-size: 12px;
+}
+
+.pn-dia-agenda-block {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.pn-dia-subhead {
+  padding: 0 8px;
+  font: 600 11px var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim-2);
+}
+
 .pn-dia-row {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  border-radius: 14px;
+  padding: 5px 8px;
+  border-radius: 12px;
+}
+
+.pn-dia-row:hover {
+  background: rgba(255, 255, 255, 0.04);
 }
 
 .pn-dia-row > .pn-btn {
   flex: none;
-  padding: 6px 12px;
+  min-height: 26px;
+  min-width: 26px;
+  padding: 4px 11px;
+  font-size: 12px;
 }
 
 /* O título e o subtítulo quebram em linhas em vez de cortar (o compromisso, o prazo, a coluna). */
