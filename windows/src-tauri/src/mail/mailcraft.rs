@@ -1683,35 +1683,6 @@ pub async fn message_detail_with_key_dir(
     Ok(parse_detail_value(&v, max_chars))
 }
 
-/// Lê os detalhes de várias mensagens em uma única sessão do canal de controle ou MCP.
-#[allow(dead_code)]
-pub async fn message_details(
-    cfg: &BackendConfig,
-    ids: &[String],
-    max_chars: usize,
-) -> Result<std::collections::HashMap<String, DetailData>, String> {
-    if cfg.is_nativo() {
-        return Ok(nativo::detalhes(ids, max_chars).await);
-    }
-    message_details_with_key_dir(cfg, ids, max_chars, None).await
-}
-
-pub async fn message_details_with_key_dir(
-    cfg: &BackendConfig,
-    ids: &[String],
-    max_chars: usize,
-    key_dir: Option<&Path>,
-) -> Result<HashMap<String, DetailData>, String> {
-    let has_valid_id = ids.iter().any(|id| id.trim().parse::<u64>().is_ok());
-    if !has_valid_id {
-        return Ok(HashMap::new());
-    }
-    let mut tr = Transport::connect(cfg, key_dir).await?;
-    let out = message_details_on_transport(&mut tr, ids, max_chars).await;
-    tr.close().await;
-    Ok(out)
-}
-
 async fn message_details_on_transport(
     tr: &mut Transport,
     ids: &[String],
@@ -2688,9 +2659,9 @@ mod tests {
             ..BackendConfig::default()
         };
         let ids = vec!["10".to_string(), "999".to_string(), "11".to_string()];
-        let details = message_details_with_key_dir(&cfg, &ids, 200, Some(&dir))
-            .await
-            .unwrap();
+        let mut tr = Transport::connect(&cfg, Some(&dir)).await.unwrap();
+        let details = message_details_on_transport(&mut tr, &ids, 200).await;
+        tr.close().await;
         assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 1);
         assert_eq!(details.len(), 2);
         assert_eq!(details["10"].text, "Corpo #10");
