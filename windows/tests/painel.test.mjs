@@ -2339,9 +2339,16 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
     0,
     "não há mais a fileira de contadores",
   );
+  assert.equal(tabs[2].getAttribute("aria-label"), null);
+  assert.equal(
+    tabs[2].find(".pn-tab-badge")[0]?.getAttribute("aria-hidden"),
+    "true",
+  );
+  const waDescId = tabs[2].getAttribute("aria-describedby");
+  assert.ok(waDescId, "o leitor de tela ouve o contador com a aba");
   assert.match(
-    tabs[2].getAttribute("aria-label"),
-    /Conversas, 1 /,
+    page.querySelector(`#${waDescId}`)?.textContent ?? "",
+    /^1 /,
     "o leitor de tela ouve o contador com a aba",
   );
   // Clicar na aba com o contador leva à aba E-mails.
@@ -4482,6 +4489,10 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   });
   const now = Date.now();
   const hoje = todayIsoLocal();
+  // O evento tem de cair no dia de hoje. Perto das 23 h (o CI roda em UTC) o "+30 min" cruzava a
+  // meia-noite e a agenda de hoje ficava vazia: o limite do dia local segura o início e o fim.
+  const fimDoDia = new Date(now);
+  fimDoDia.setHours(23, 59, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -4489,8 +4500,8 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
       id: "ev-dia",
       source: "google",
       title: "Café com Nina",
-      startMs: now + 30 * 60e3,
-      endMs: now + 60 * 60e3,
+      startMs: Math.min(now + 30 * 60e3, fimDoDia.getTime() - 60e3),
+      endMs: Math.min(now + 60 * 60e3, fimDoDia.getTime()),
       allDay: false,
       tz: null,
     },
