@@ -17,7 +17,7 @@ mod watch;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
@@ -29,6 +29,57 @@ use history::{History, Kind, StoredText};
 const SEALED: &[u8] = b"LUMEN-DPAPI-1\n";
 /// Characters of a text the list shows; the whole text is copied back.
 const PREVIEW_CHARS: usize = 320;
+
+/// Active watcher-suppression scopes (ref-counted so overlapping transactions stay suppressed).
+static WATCH_SUPPRESSED: AtomicUsize = AtomicUsize::new(0);
+
+/// Keeps the clipboard watcher from scheduling timers or calling `OpenClipboard`
+/// while Lumen is performing a coordinated clipboard transaction.
+#[must_use = "dropping WatchSuppression immediately re-enables the clipboard watcher"]
+pub struct WatchSuppression {
+    _private: (),
+}
+
+impl Drop for WatchSuppression {
+    fn drop(&mut self) {
+        WATCH_SUPPRESSED.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// Suppresses the clipboard watcher until the returned guard is dropped.
+pub fn suppress_watch() -> WatchSuppression {
+    WATCH_SUPPRESSED.fetch_add(1, Ordering::SeqCst);
+    WatchSuppression { _private: () }
+}
+
+/// Whether one or more clipboard transactions currently suppress the watcher.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub fn is_watch_suppressed() -> bool {
+    WATCH_SUPPRESSED.load(Ordering::SeqCst) > 0
+}
+
+/// Pure gate used by the watcher before scheduling a settle/retry timer or opening the clipboard.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+pub(crate) fn should_skip_watch_event(suppressed: bool, seq: u32, own: u32) -> bool {
+    suppressed || (seq != 0 && seq == own)
+}
+
+/// Marks the current clipboard sequence number as written by Lumen itself so it is not recorded in history.
+pub fn mark_own() {
+    watch::mark_own();
+}
+
+/// Current OS clipboard sequence number (`GetClipboardSequenceNumber` on Windows, `None` elsewhere).
+pub fn sequence() -> Option<u32> {
+    #[cfg(windows)]
+    {
+        Some(watch::sequence())
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
 
 #[cfg(not(windows))]
 mod watch {
@@ -202,12 +253,13 @@ fn listen(app: &AppHandle) {
 
 /// Text on the clipboard that is not recorded in the history (a copied code, a read text).
 pub fn write_text_own(text: &str) -> bool {
+    let _guard = suppress_watch();
     let ok = arboard::Clipboard::new()
         .ok()
         .and_then(|mut c| c.set_text(text).ok())
         .is_some();
     if ok {
-        watch::mark_own();
+        mark_own();
     }
     ok
 }
@@ -288,15 +340,21 @@ pub fn clipboard_copy(window: WebviewWindow, id: u64) -> Result<bool, String> {
     let Some((kind, text, png)) = found else {
         return Ok(false);
     };
-    let ok = match kind {
-        Kind::Text => arboard::Clipboard::new()
-            .ok()
-            .and_then(|mut c| c.set_text(text).ok())
-            .is_some(),
-        Kind::Image => png.is_some_and(|bytes| crate::capture::put_png(&bytes)),
+    let ok = {
+        let _guard = suppress_watch();
+        let ok = match kind {
+            Kind::Text => arboard::Clipboard::new()
+                .ok()
+                .and_then(|mut c| c.set_text(text).ok())
+                .is_some(),
+            Kind::Image => png.is_some_and(|bytes| crate::capture::put_png(&bytes)),
+        };
+        if ok {
+            mark_own();
+        }
+        ok
     };
     if ok {
-        watch::mark_own();
         with(|s| {
             s.history.touch(id, now_ms());
             save_texts(s);
@@ -406,5 +464,32 @@ mod tests {
         let shown = preview(&long);
         assert_eq!(shown.chars().count(), PREVIEW_CHARS + 1);
         assert!(shown.ends_with('…'));
+    }
+
+    #[test]
+    fn watch_suppression_guard_is_scoped_and_ref_counted() {
+        assert!(!is_watch_suppressed());
+        let first = suppress_watch();
+        assert!(is_watch_suppressed());
+        {
+            let second = suppress_watch();
+            assert!(is_watch_suppressed());
+            drop(second);
+        }
+        // Still suppressed until the outer guard drops.
+        assert!(is_watch_suppressed());
+        drop(first);
+        assert!(!is_watch_suppressed());
+    }
+
+    #[test]
+    fn watcher_gate_skips_when_suppressed_or_own_sequence() {
+        assert!(should_skip_watch_event(true, 10, 0));
+        assert!(should_skip_watch_event(true, 10, 9));
+        assert!(should_skip_watch_event(false, 42, 42));
+        // Sequence 0 (uninitialized / failed GetClipboardSequenceNumber) is not treated as own.
+        assert!(!should_skip_watch_event(false, 0, 0));
+        // A different sequence while not suppressed is handled normally.
+        assert!(!should_skip_watch_event(false, 43, 42));
     }
 }
