@@ -117,12 +117,14 @@ body.settings-window {
 }
 
 #settings-root button.primary {
-  background: var(--ink);
-  color: #0b0c0e;
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  font-weight: 600;
 }
 
 #settings-root button.primary:hover:not(:disabled) {
-  background: #fff;
+  background: var(--hub-accent);
+  filter: brightness(1.06);
 }
 
 #settings-root button.danger {
@@ -197,6 +199,33 @@ body.settings-window {
   background: #fff;
 }
 
+#settings-root input[type="range"].zoom-slider {
+  width: 128px;
+}
+
+#settings-root input[type="range"].zoom-slider::-webkit-slider-runnable-track {
+  background: linear-gradient(
+    to right,
+    var(--hub-accent, #e99a3d) 0%,
+    var(--hub-accent, #e99a3d) var(--zoom-pct, 0%),
+    var(--control-track-off, rgba(255, 255, 255, 0.22)) var(--zoom-pct, 0%),
+    var(--control-track-off, rgba(255, 255, 255, 0.22)) 100%
+  );
+}
+
+#settings-root .zoom-value {
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+  color: var(--hub-text, var(--ink));
+  min-width: 42px;
+  text-align: right;
+}
+
+#settings-root .zoom-reset {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+
 #settings-root input[type="number"],
 #settings-root input[type="text"],
 #settings-root input[type="password"],
@@ -239,8 +268,8 @@ body.settings-window {
 
 #settings-root .diff:focus-visible,
 #settings-root [role="region"][tabindex="0"]:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 #settings-root .diff .add {
@@ -274,6 +303,79 @@ body.settings-window {
 #settings-root .notice.warn {
   background: rgba(245, 165, 36, 0.13);
   color: #fbc06a;
+}
+
+#settings-root .hub-state-slot:empty {
+  display: none;
+}
+
+#settings-root .hub-state {
+  width: 100%;
+  margin: 4px auto 0;
+  padding: 24px 20px;
+  border-radius: 12px;
+  background: var(--hub-surface, var(--card));
+  border: 1px solid var(--hub-line, var(--hairline));
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+}
+
+#settings-root .hub-state-error {
+  border-color: rgba(255, 90, 78, 0.35);
+  background: rgba(255, 90, 78, 0.07);
+}
+
+#settings-root .hub-state-title {
+  margin: 0;
+  font: 600 15px/1.35 var(--font);
+  color: var(--hub-text, var(--ink));
+  letter-spacing: -0.01em;
+}
+
+#settings-root .hub-state-detail {
+  margin: 0;
+  max-width: 44ch;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--hub-secondary, var(--dim));
+}
+
+#settings-root .hub-state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+#settings-root .hub-state .hub-btn.primary {
+  background: var(--hub-accent, #e99a3d);
+  color: var(--hub-on-accent, #160d02);
+  font-weight: 600;
+}
+
+#settings-root .hub-state .hub-btn.primary:hover:not(:disabled) {
+  background: var(--hub-accent, #e99a3d);
+  filter: brightness(1.06);
+}
+
+#settings-root .save-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#settings-root .save-error-banner button {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  flex: 0 0 auto;
 }
 
 /* Active pills — one group per catalog category, one row per pill. */
@@ -311,8 +413,8 @@ body.settings-window {
 }
 
 #settings-root .color-dot:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 body.settings-window .palette {
@@ -351,7 +453,8 @@ body.settings-window .palette .swatch::before {
 
 #settings-root .switch:focus-visible,
 body.settings-window .palette .swatch:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 body.settings-window .palette .swatch.on {
@@ -461,6 +564,40 @@ body.settings-window .palette .reset:hover:not(:disabled) {
    diffs, paths, keys and addresses stay left to right. */
 html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"], input[type="text"]) {
   direction: ltr;
+}
+
+@media (max-width: 720px) {
+  #settings-root .row > label {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root .row.shortcut {
+    flex-wrap: wrap;
+  }
+
+  #settings-root .shortcut-name,
+  #settings-root .hint,
+  #settings-root section > h2 {
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root .keycap {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root select,
+  #settings-root input[type="text"],
+  #settings-root input[type="password"],
+  #settings-root input[type="url"],
+  #settings-root input[type="number"] {
+    max-width: 100%;
+    min-width: 0;
+  }
 }
 
 /* Settings → Android phone: the pairing QR code (an SVG from Rust, black on white). */

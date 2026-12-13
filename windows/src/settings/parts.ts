@@ -211,11 +211,40 @@ export interface ReviewDiffOptions {
   refreshDelayMs?: number;
 }
 
-export function statusDot(ok: boolean): HTMLElement {
-  return h("i", {
-    class: "dot",
-    style: `background:${ok ? "#22c55e" : "#f4505e"}`,
-  });
+export type StatusDotState = "ok" | "missing" | "error";
+
+const STATUS_DOT_COLOR: Record<StatusDotState, string> = {
+  ok: "#22c55e",
+  missing: "#f4505e",
+  error: "var(--hub-red, #f4505e)",
+};
+
+function defaultStatusDotLabel(state: StatusDotState): string {
+  if (state === "ok") return t("Stored");
+  if (state === "error") return t("Save failed");
+  return t("Not stored");
+}
+
+export function setStatusDot(
+  el: HTMLElement,
+  state: boolean | StatusDotState,
+  label?: string,
+): void {
+  const resolved: StatusDotState =
+    typeof state === "boolean" ? (state ? "ok" : "missing") : state;
+  el.style.background = STATUS_DOT_COLOR[resolved];
+  el.setAttribute("role", "img");
+  el.setAttribute("aria-label", label ?? defaultStatusDotLabel(resolved));
+  el.dataset.status = resolved;
+}
+
+export function statusDot(
+  ok: boolean | StatusDotState,
+  label?: string,
+): HTMLElement {
+  const el = h("i", { class: "dot" });
+  setStatusDot(el, ok, label);
+  return el;
 }
 
 export function renderDiff(text: string): HTMLElement {

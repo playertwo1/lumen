@@ -16,8 +16,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use super::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-    ToolRegistry,
+    ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
 };
 
 pub const ID: &str = "ler_mais";
@@ -252,16 +251,6 @@ fn exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
     })
 }
 
-fn disponivel(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability(CAPABILITY) {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: "só no chat do Lumen".into(),
-        }
-    }
-}
-
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
@@ -277,7 +266,7 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(5),
-        check_availability: disponivel,
+        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run,
         execute: exec,
         verify: verificar,
@@ -293,6 +282,7 @@ pub fn register(registry: &mut ToolRegistry) {
 
 #[cfg(test)]
 mod tests {
+    use super::super::registry::ToolContext;
     use super::*;
 
     /// A memória é uma só no processo: os testes que a usam rodam um de cada vez.
