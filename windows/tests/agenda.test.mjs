@@ -281,3 +281,65 @@ test("o cartão cria só no clique; data ambígua fica vazia e com convidados pe
     },
   );
 });
+
+test("ao criar evento o cartão fica visível com aviso e botão Abrir o evento via Bridge.openUrl", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const openedUrls = [];
+  let viewCalls = 0;
+  const now = Date.now();
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "agenda_view") {
+      viewCalls += 1;
+      return {
+        fromMs: now - 86_400_000,
+        toMs: now + 86_400_000,
+        sources: [{ id: "google", label: "Google Agenda", state: "ok" }],
+        events: [],
+      };
+    }
+    if (cmd === "agenda_proposals") return [proposal()];
+    if (cmd === "agenda_create") {
+      return {
+        created: { id: "g9", link: "https://calendar.google.com/event?eid=9" },
+        error: null,
+        token: null,
+      };
+    }
+    if (cmd === "open_url") {
+      openedUrls.push(args.url);
+      return null;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await agendaPage(page, makeCtx());
+  await flush();
+
+  const createBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Criar no Google Agenda");
+  assert.ok(createBtn);
+  createBtn.fire("click");
+  await flush();
+
+  assert.match(page.textContent, /Evento criado no Google Agenda\./);
+  assert.ok(viewCalls >= 2, "agenda recarrega após criar o evento");
+
+  const openBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Abrir o evento");
+  assert.ok(openBtn, "botão Abrir o evento permanece visível");
+  openBtn.fire("click");
+  await flush();
+  assert.deepEqual(openedUrls, ["https://calendar.google.com/event?eid=9"]);
+
+  const closeBtn = page.find("button").find((b) => b.textContent === "Fechar");
+  assert.ok(closeBtn, "botão Fechar permite dispensar o aviso");
+  closeBtn.fire("click");
+  assert.doesNotMatch(page.textContent, /Evento criado no Google Agenda\./);
+});

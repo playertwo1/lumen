@@ -53,6 +53,7 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
         draw();
       }
     } catch (err) {
+      setSwitch(enableSwitch, view?.enabled ?? false);
       note.append(
         alertBanner({
           class: "notice err",
@@ -127,7 +128,6 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
         "The PIN is only created or changed here, on this computer. It is kept as a salted hash in the system vault and never appears in logs or in the chat. 1 allows and 2 denies low and medium risk; high risk needs 1 and then the PIN.",
       ),
     }),
-    note,
   );
   body.style.display = "none";
   problem.style.display = "none";
@@ -144,6 +144,7 @@ export function chatProprioSection(host: { toggle: Toggle }): HTMLElement {
     }),
     labeledRow(t("Use the “Message yourself” chat"), enableSwitch),
     body,
+    note,
   );
   void Bridge.chatProprioSettings().then((v) => {
     if (v) {
