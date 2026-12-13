@@ -368,7 +368,8 @@ export class MemoryMailboxStorage implements MailboxStorage {
     roomBytes: number;
     daily: DailyCounters;
   } {
-    const seq = this.meta!.nextSeq++;
+    if (!this.meta) throw new Error("room metadata not initialized");
+    const seq = this.meta.nextSeq++;
     const copy = new Uint8Array(args.payload);
     this.messages.push({
       seq,

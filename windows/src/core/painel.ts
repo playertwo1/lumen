@@ -404,9 +404,7 @@ export function unreadMails(
   const key = (sender: string, subject: string) =>
     `${sender.trim().toLocaleLowerCase("pt-BR")}\n${subject.trim().toLocaleLowerCase("pt-BR")}`;
   const known = new Set(
-    cards
-      .filter((c) => c.mail)
-      .map((c) => key(c.mail!.sender, c.mail!.subject)),
+    cards.flatMap((c) => (c.mail ? [key(c.mail.sender, c.mail.subject)] : [])),
   );
   return messages
     .filter(

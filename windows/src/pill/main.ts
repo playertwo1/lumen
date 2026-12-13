@@ -57,7 +57,9 @@ let visible = false;
 const levels = new Array<number>(BANDS).fill(0);
 const target = new Array<number>(BANDS).fill(0);
 
-const root = document.getElementById("pill")!;
+const rootEl = document.getElementById("pill");
+if (!rootEl) throw new Error("Missing #pill element");
+const root: HTMLElement = rootEl;
 
 function el<K extends keyof HTMLElementTagNameMap>(
   tag: K,
@@ -131,7 +133,8 @@ function messageText(): string | null {
 }
 
 function measure(text: string): number {
-  const c = document.createElement("canvas").getContext("2d")!;
+  const c = document.createElement("canvas").getContext("2d");
+  if (!c) return text.length * 7;
   c.font = "500 12px system-ui, 'Segoe UI', sans-serif";
   return Math.ceil(c.measureText(text).width);
 }
@@ -316,8 +319,8 @@ function content(l: Look): HTMLElement {
         const icon = el("span");
         icon.append(svgIcon(state.phase === "failed" ? "mic" : "copy"));
         icon
-          .querySelector("svg")!
-          .setAttribute(
+          .querySelector("svg")
+          ?.setAttribute(
             "style",
             "width:13px;height:13px;fill:none;stroke:#e8e9ec;stroke-width:2",
           );
@@ -431,7 +434,7 @@ function syncAnnouncements() {
   }
 
   const a = state.announcement;
-  if (a && a.text) {
+  if (a?.text) {
     const key = `${a.id}|${a.text}`;
     if (key !== lastAnnouncedBanner) {
       lastAnnouncedBanner = key;

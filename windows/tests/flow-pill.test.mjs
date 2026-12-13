@@ -61,7 +61,7 @@ beforeEach(() => {
   };
   // Painting is outside this test: keep animation frames queued, like a webview
   // awaiting its next frame, rather than recursing through the animation loop.
-  requestAnimationFrame = () => 1;
+  globalThis.requestAnimationFrame = () => 1;
   window.innerWidth = 320;
   window.innerHeight = 120;
   calls.length = 0;

@@ -449,7 +449,8 @@ function blank(text: string): string {
   // Os índices de `[...text]` e do texto diferem só com pares substitutos, que não entram aqui.
   NOT_CODE.lastIndex = 0;
   for (const m of text.matchAll(NOT_CODE)) {
-    for (let i = m.index!; i < m.index! + m[0].length; i++) chars[i] = "·";
+    const idx = m.index ?? 0;
+    for (let i = idx; i < idx + m[0].length; i++) chars[i] = "·";
   }
   return chars.join("");
 }
@@ -541,11 +542,12 @@ function labelledBefore(
 function boundToKeyword(hay: string, start: number, end: number): boolean {
   const b = before(hay, start, 48);
   for (const m of b.matchAll(STRONG_G())) {
-    if (BOUND_BEFORE.test(b.substring(m.index! + m[0].length))) return true;
+    const idx = m.index ?? 0;
+    if (BOUND_BEFORE.test(b.substring(idx + m[0].length))) return true;
   }
   const a = after(hay, end, 48);
   for (const m of a.matchAll(STRONG_G())) {
-    const gap = a.substring(0, m.index!);
+    const gap = a.substring(0, m.index ?? 0);
     if (BOUND_AFTER.test(gap) && !LONE_NUMBER.test(gap)) return true;
   }
   return false;
@@ -556,7 +558,7 @@ function contextNear(hay: string, start: number, end: number): boolean {
   let last: RegExpMatchArray | null = null;
   for (const m of b.matchAll(new RegExp(CONTEXT_G.source, "gi"))) last = m;
   if (last) {
-    const rest = b.substring(last.index! + last[0].length);
+    const rest = b.substring((last.index ?? 0) + last[0].length);
     let ends = 0;
     for (const c of rest) if (SENTENCE_ENDS.includes(c)) ends++;
     if (ends <= 1) return true;
@@ -587,13 +589,14 @@ function alphabeticCodeAt(
   let label: RegExpMatchArray | null = null;
   for (const m of prefix.matchAll(STRONG_G())) {
     if (m[0].toLowerCase() === "code") continue;
-    if (m.index! > 0 && asciiAlnum(prefix[m.index! - 1])) continue;
-    const aft = m.index! + m[0].length;
+    const idx = m.index ?? 0;
+    if (idx > 0 && asciiAlnum(prefix[idx - 1])) continue;
+    const aft = idx + m[0].length;
     if (aft < prefix.length && asciiAlnum(prefix[aft])) continue;
     label = m;
   }
   if (!label) return false;
-  const rawGap = prefix.substring(label.index! + label[0].length);
+  const rawGap = prefix.substring((label.index ?? 0) + label[0].length);
   const gap = trimChars(trimChars(rawGap.trim(), QUOTES).trim(), [
     ":",
     "：",
@@ -852,7 +855,7 @@ function buscar(titulo: string, corpo: string): CodigoAchado | null {
   let alphabeticEnd = 0;
   let ambiguous = false;
   for (const match of hay.matchAll(new RegExp(CANDIDATE_SRC, "gi"))) {
-    const start = match.index!;
+    const start = match.index ?? 0;
     const end = start + match[0].length;
     if (sender && start < subjectEnd) continue;
     if (
@@ -888,7 +891,7 @@ function buscar(titulo: string, corpo: string): CodigoAchado | null {
       continue;
     }
     const scored = scoreAt(hay, start, end, text, sender ? 0 : subjectEnd);
-    if (!scored || !scored.strong) continue;
+    if (!scored?.strong) continue;
     const inSubject = start < subjectEnd;
     const better =
       best === null ||
