@@ -72,6 +72,30 @@ body {
   pointer-events: none;
 }
 
+#island.bot-hover,
+#bot-canvas.is-interactive {
+  cursor: pointer;
+}
+
+#bot-canvas:focus-visible {
+  outline-color: transparent;
+  box-shadow: none;
+}
+
+#bot-focus-ring {
+  position: absolute;
+  pointer-events: none;
+  border-radius: 14px;
+  border: 2px solid #E99A3D;
+  box-shadow: 0 0 0 2px #0b0c0e;
+  opacity: 0;
+  transition: opacity 0.12s ease;
+}
+
+#bot-canvas:focus-visible + #bot-focus-ring {
+  opacity: 1;
+}
+
 #vitals-line {
   position: absolute;
   z-index: 5;
@@ -472,8 +496,10 @@ body {
 .header-actions {
   margin-left: auto;
   display: flex;
-  gap: 14px;
-  padding-right: 16px;
+  align-items: center;
+  gap: 10px;
+  padding-right: 14px;
+  flex-shrink: 0;
 }
 
 .header-actions button {
@@ -487,6 +513,49 @@ body {
 
 .header-actions button.on {
   color: var(--ink);
+}
+
+.header-actions .header-meu-dia {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: #E99A3D;
+  color: #160D02;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: filter 0.12s ease;
+}
+
+.header-actions .header-meu-dia:hover {
+  filter: brightness(1.07);
+}
+
+.header-actions .header-meu-dia:focus-visible {
+  outline: 2px solid #E99A3D;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px #0b0c0e;
+}
+
+.header-actions .header-meu-dia-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: rgba(22, 13, 2, 0.16);
+  color: #160D02;
+  font-size: 10px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
 #views {

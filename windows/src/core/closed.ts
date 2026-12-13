@@ -108,7 +108,7 @@ export function closedContent(
     }
     case "music": {
       const m = input.music;
-      if (!m || !m.title) return plain(time(input.now, input.locale));
+      if (!m?.title) return plain(time(input.now, input.locale));
       return {
         text: m.artist ? `${m.title} · ${m.artist}` : m.title,
         dot: null,

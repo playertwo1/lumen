@@ -157,6 +157,10 @@ pub fn paste(text: &str, shift: bool) -> Outcome {
     }
     // Give the clipboard a moment to be announced before the app reads it.
     std::thread::sleep(Duration::from_millis(ANNOUNCE_DELAY_MS));
+    if super::os::foreground_is_elevated() {
+        crate::log::line("flow: paste skipped, target_elevated=true");
+        return Outcome::Copied;
+    }
     if let Err(err) = super::os::send_paste(shift) {
         crate::log::line(format!("flow: paste keystroke failed: {err}"));
         return Outcome::Copied;
@@ -292,6 +296,10 @@ pub trait Env {
     fn front_window(&mut self) -> Option<u64> {
         None
     }
+    /// `true` when the foreground window is elevated above Lumen (Windows UIPI).
+    fn target_elevated(&mut self) -> bool {
+        false
+    }
     /// Transient `(app_id, window_id)` in front, read atomically (never stored or logged).
     fn front_target(&mut self) -> (Option<String>, Option<u64>) {
         (self.front_id(), self.front_window())
@@ -335,6 +343,8 @@ pub enum Delivery {
     ModifierHeld,
     /// Another app came to the front: nothing pasted there.
     WindowChanged,
+    /// The foreground window is elevated: Windows UIPI would drop SendInput.
+    ElevatedTarget,
     /// Foreground thread is in menu mode: no Ctrl+V injected.
     MenuActive,
     /// Windows refused the keystrokes.
@@ -485,6 +495,12 @@ pub fn deliver_ex<E: Env>(
                 put_back(scope.env, saved);
             }
             return (Delivery::Cancelled, Restore::NotApplicable);
+        }
+        if scope.env.target_elevated() {
+            scope.env.note(&format!(
+                "paste timing: keys released after {released_after} ms, target_elevated=true, front_changed={front_changed}, target={target_kind}"
+            ));
+            return (Delivery::ElevatedTarget, Restore::NotApplicable);
         }
         if scope.env.in_menu_mode() {
             scope.env.note(&format!(
@@ -694,6 +710,9 @@ impl Env for SystemEnv<'_> {
     fn front_window(&mut self) -> Option<u64> {
         super::os::foreground_window()
     }
+    fn target_elevated(&mut self) -> bool {
+        super::os::foreground_is_elevated()
+    }
     fn front_target(&mut self) -> (Option<String>, Option<u64>) {
         let (app, win) = super::os::foreground_target();
         (app.map(|(id, _)| id), win)
@@ -745,6 +764,7 @@ mod tests {
         released: bool,
         front: Option<String>,
         window: Option<u64>,
+        elevated: bool,
         requires_target: bool,
         menu_mode: bool,
         send_ok: bool,
@@ -752,6 +772,7 @@ mod tests {
         /// Text copied by the user while the paste was in flight.
         user_copy: Option<String>,
         log: Vec<String>,
+        notes: Vec<String>,
         /// `cancelled()` answers true from this call on (1 = the first check).
         cancel_from_call: Option<u32>,
         calls: u32,
@@ -764,12 +785,14 @@ mod tests {
                 released: true,
                 front: Some("chrome".into()),
                 window: Some(7),
+                elevated: false,
                 requires_target: true,
                 menu_mode: false,
                 send_ok: true,
                 set_ok: true,
                 user_copy: None,
                 log: vec![],
+                notes: vec![],
                 cancel_from_call: None,
                 calls: 0,
             }
@@ -808,6 +831,9 @@ mod tests {
         fn front_window(&mut self) -> Option<u64> {
             self.window
         }
+        fn target_elevated(&mut self) -> bool {
+            self.elevated
+        }
         fn front_target(&mut self) -> (Option<String>, Option<u64>) {
             (self.front.clone(), self.window)
         }
@@ -835,6 +861,9 @@ mod tests {
                     self.clip = Some(c);
                 }
             }
+        }
+        fn note(&mut self, message: &str) {
+            self.notes.push(message.into());
         }
     }
 
@@ -1229,6 +1258,63 @@ mod tests {
             );
             assert!(f.log.is_empty());
         }
+    }
+
+    #[test]
+    fn elevated_target_skips_send_paste_and_keeps_dictated_text() {
+        for keep in [false, true] {
+            let mut f = Fake::new();
+            f.elevated = true;
+            assert_eq!(
+                deliver_ex(
+                    &mut f,
+                    "segredo ditado",
+                    false,
+                    Some("chrome"),
+                    Some(7),
+                    keep
+                ),
+                (Delivery::ElevatedTarget, Restore::NotApplicable)
+            );
+            assert_eq!(f.log, ["set:segredo ditado"]);
+            assert_eq!(f.clip.as_deref(), Some("segredo ditado"));
+            assert_eq!(f.notes.len(), 1);
+            assert!(f.notes[0].contains("target_elevated=true"));
+            assert!(!f.notes[0].contains("segredo ditado"));
+        }
+    }
+
+    #[test]
+    fn elevated_target_respects_prior_cancelled_and_window_changed() {
+        let mut f = Fake::new();
+        f.elevated = true;
+        f.cancel_from_call = Some(1);
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false),
+            (Delivery::Cancelled, Restore::NotApplicable)
+        );
+        assert!(f.log.is_empty());
+        assert_eq!(f.clip.as_deref(), Some("antigo"));
+
+        let mut f = Fake::new();
+        f.elevated = true;
+        f.cancel_from_call = Some(2);
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false),
+            (Delivery::Cancelled, Restore::NotApplicable)
+        );
+        assert_eq!(f.log, ["set:x", "set:antigo"]);
+        assert_eq!(f.clip.as_deref(), Some("antigo"));
+
+        let mut f = Fake::new();
+        f.elevated = true;
+        f.front = Some("notepad".into());
+        assert_eq!(
+            deliver_ex(&mut f, "x", false, Some("chrome"), Some(7), false),
+            (Delivery::WindowChanged, Restore::NotApplicable)
+        );
+        assert_eq!(f.log, ["set:x"]);
+        assert_eq!(f.clip.as_deref(), Some("x"));
     }
 
     #[test]
