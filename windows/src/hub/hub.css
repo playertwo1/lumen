@@ -5843,6 +5843,10 @@ button.hub-icon.tasks-cal-close {
 .av-limits { display: flex; flex-direction: column; gap: 6px; }
 .av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .av-limit .hub-input { width: 84px; }
+.av-feedback:empty { display: none; }
+.av-rules { display: flex; flex-direction: column; gap: 6px; }
+.av-rule { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-surface); }
+.av-rule-text { flex: 1 1 auto; overflow-wrap: anywhere; }
 
 /* ── WCAG 2.2 SC 2.5.8 hit-target expansion (shared --target-min from core/targets.css) ── */
 .hub-search-clear::before,

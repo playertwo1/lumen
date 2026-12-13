@@ -9,6 +9,22 @@ import { t } from "../i18n/i18n";
 
 export type AvisoKind = "waiting" | "promise" | "suggestion" | "quota";
 export type PromiseState = "open" | "reminded" | "done" | "dismissed";
+export type FeedbackAction =
+  | "useful"
+  | "notUseful"
+  | "muteChat"
+  | "waitMore"
+  | "muteSuggestion";
+export type SuppressionRuleKind =
+  | "muteChat"
+  | "muteSuggestionAgenda"
+  | "muteSuggestionRotina";
+
+export interface LearnedRule {
+  id: string;
+  kind: SuppressionRuleKind;
+  name: string;
+}
 
 export interface Aviso {
   id: string;
@@ -48,6 +64,7 @@ export interface AvisosView {
   avisos: Aviso[];
   promises: PromiseCard[];
   chats: ChatLimit[];
+  rules?: LearnedRule[];
   quietStart: number;
   quietEnd: number;
   isQuiet: boolean;
@@ -75,6 +92,9 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_set_limit", { chatId, hours }),
   setQuiet: (start: number, end: number) =>
     ask<AvisosView>("proativo_set_quiet", { start, end }),
+  feedback: (id: string, action: FeedbackAction) =>
+    ask<AvisosView>("proativo_feedback", { id, action }),
+  deleteRule: (id: string) => ask<AvisosView>("proativo_delete_rule", { id }),
 };
 
 /** O limite de "conversa esperando" que a tela aceita (o Rust confere de novo). */
@@ -174,4 +194,18 @@ export function islandText(n: IslandNotice): string {
 /** "7" -> "7h". */
 export function hourLabel(hour: number): string {
   return `${hour}h`;
+}
+
+/** Frase em pt-BR para a lista "O que o Lumen aprendeu" em Ajustes. */
+export function ruleSentence(rule: LearnedRule): string {
+  switch (rule.kind) {
+    case "muteChat":
+      return rule.name
+        ? `Não avisar mais sobre a conversa com ${rule.name}`
+        : "Não avisar mais sobre uma conversa silenciada";
+    case "muteSuggestionAgenda":
+      return "Não avisar mais sobre sugestões de agenda";
+    case "muteSuggestionRotina":
+      return "Não avisar mais sobre sugestões de rotina";
+  }
 }

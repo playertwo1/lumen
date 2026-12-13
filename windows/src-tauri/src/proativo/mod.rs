@@ -28,7 +28,7 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use self::dose::{Clock, Doser, Kind, SystemClock};
-use self::estado::{AState, Aviso, PState, State};
+use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
 use self::motor::{Env, Released};
 use crate::tasks::model::TODO_TIME_ZONE;
 use crate::whatsapp::kanban;
@@ -219,10 +219,20 @@ pub struct ChatView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct RuleView {
+    pub id: String,
+    pub kind: RuleKind,
+    /// Nome da conversa resolvido em tempo de leitura a partir da cópia cifrada (só em `MuteChat`).
+    pub name: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct View {
     pub avisos: Vec<AvisoView>,
     pub promises: Vec<PromiseView>,
     pub chats: Vec<ChatView>,
+    pub rules: Vec<RuleView>,
     pub quiet_start: i64,
     pub quiet_end: i64,
     pub is_quiet: bool,
@@ -382,6 +392,19 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
             (kanban::card_id(&c), name)
         })
         .collect();
+    let rules: Vec<RuleView> = state
+        .rules
+        .iter()
+        .map(|r| RuleView {
+            id: r.id.clone(),
+            kind: r.kind,
+            name: if r.kind == RuleKind::MuteChat {
+                names.get(&r.chat_id).cloned().unwrap_or_default()
+            } else {
+                String::new()
+            },
+        })
+        .collect();
     let mut chats: Vec<ChatView> = names
         .into_iter()
         .map(|(chat_id, name)| ChatView {
@@ -396,6 +419,7 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
         avisos,
         promises,
         chats,
+        rules,
         quiet_start: quiet.start_hour,
         quiet_end: quiet.end_hour,
         is_quiet: motor::is_quiet(state, now, ZONE),
@@ -416,14 +440,28 @@ fn current_view() -> View {
     crate::whatsapp::pessoal::with_store(|store| build_view(store, &runtime().state, now, brain))
         .unwrap_or_else(|| {
             // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-            let quiet = {
+            let (quiet, rules) = {
                 let rt = runtime();
-                dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+                let rules = rt
+                    .state
+                    .rules
+                    .iter()
+                    .map(|r| RuleView {
+                        id: r.id.clone(),
+                        kind: r.kind,
+                        name: String::new(),
+                    })
+                    .collect();
+                (
+                    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
+                    rules,
+                )
             };
             View {
                 avisos: Vec::new(),
                 promises: Vec::new(),
                 chats: Vec::new(),
+                rules,
                 quiet_start: quiet.start_hour,
                 quiet_end: quiet.end_hour,
                 is_quiet: false,
@@ -548,6 +586,116 @@ pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result
     })
 }
 
+/// Aplica o feedback do dono sobre um aviso no estado local (sem rede, sem modelo, sem texto).
+pub fn apply_feedback(
+    state: &mut State,
+    id: &str,
+    action: &str,
+    now_ms: i64,
+) -> Result<(), &'static str> {
+    let pos = state
+        .avisos
+        .iter()
+        .position(|a| a.key == id)
+        .ok_or("aviso não encontrado")?;
+    let kind = state.avisos[pos].kind;
+    let chat_id = state.avisos[pos].chat_id.clone();
+    let key = state.avisos[pos].key.clone();
+
+    match action {
+        "useful" => {
+            state.avisos[pos].state = AState::Dismissed;
+            state.useful_count = state.useful_count.saturating_add(1);
+            Ok(())
+        }
+        "notUseful" => {
+            state.avisos[pos].state = AState::Dismissed;
+            state.not_useful_count = state.not_useful_count.saturating_add(1);
+            Ok(())
+        }
+        "muteChat" => {
+            if chat_id.is_empty() {
+                return Err("conversa inválida");
+            }
+            state.avisos[pos].state = AState::Dismissed;
+            for other in state.avisos.iter_mut() {
+                if other.state == AState::New
+                    && other.chat_id == chat_id
+                    && matches!(other.kind, Kind::Waiting | Kind::Promise)
+                {
+                    other.state = AState::Dismissed;
+                }
+            }
+            state.push_rule(SuppressionRule {
+                id: hash_id("rl", &format!("mute-chat:{chat_id}")),
+                kind: RuleKind::MuteChat,
+                chat_id,
+                at_ms: now_ms,
+            });
+            state.not_useful_count = state.not_useful_count.saturating_add(1);
+            Ok(())
+        }
+        "waitMore" => {
+            if kind != Kind::Waiting || chat_id.is_empty() {
+                return Err("ação inválida para este aviso");
+            }
+            state.avisos[pos].state = AState::Dismissed;
+            let next = estado::step_up_hours(state.limit_hours(&chat_id));
+            state.limits.insert(chat_id, next);
+            state.not_useful_count = state.not_useful_count.saturating_add(1);
+            Ok(())
+        }
+        "muteSuggestion" => {
+            if kind != Kind::Suggestion {
+                return Err("ação inválida para este aviso");
+            }
+            let (rule_kind, seed) = if key.starts_with("sug:agenda:") {
+                (RuleKind::MuteSuggestionAgenda, "mute-sug:agenda")
+            } else {
+                (RuleKind::MuteSuggestionRotina, "mute-sug:rotina")
+            };
+            state.avisos[pos].state = AState::Dismissed;
+            state.push_rule(SuppressionRule {
+                id: hash_id("rl", seed),
+                kind: rule_kind,
+                chat_id: String::new(),
+                at_ms: now_ms,
+            });
+            state.not_useful_count = state.not_useful_count.saturating_add(1);
+            Ok(())
+        }
+        _ => Err("ação inválida"),
+    }
+}
+
+/// Remove uma regra aprendida pelo id opaco.
+pub fn delete_rule(state: &mut State, id: &str) -> Result<(), &'static str> {
+    if state.remove_rule(id) {
+        Ok(())
+    } else {
+        Err("regra não encontrada")
+    }
+}
+
+/// Feedback do dono em um aviso do Hub: "useful", "notUseful", "muteChat", "waitMore" ou "muteSuggestion".
+#[tauri::command]
+pub fn proativo_feedback(
+    window: WebviewWindow,
+    id: String,
+    action: String,
+) -> Result<View, String> {
+    only_hub(&window)?;
+    let now = SystemClock.now_ms();
+    change(|state| apply_feedback(state, &id, &action, now).map_err(String::from))
+}
+
+/// Apaga uma regra da lista "O que o Lumen aprendeu".
+#[tauri::command]
+pub fn proativo_delete_rule(window: WebviewWindow, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    change(|state| delete_rule(state, &id).map_err(String::from))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -665,5 +813,112 @@ mod tests {
         // Quem chama é o ciclo que já existia.
         let pessoal = include_str!("../whatsapp/pessoal.rs");
         assert_eq!(pessoal.matches("proativo::after_cycle").count(), 1);
+    }
+
+    #[test]
+    fn feedback_useful_mute_chat_wait_more_suggestion_and_delete_rule_work_without_plaintext() {
+        let clock = FakeClock::at(2026, 12, 7, 14, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Pode mandar o contrato hoje?",
+                now - 5 * 3_600_000,
+            )],
+        );
+        let chat_id = kanban::card_id(A);
+        let mut state = State::default();
+        state.push_aviso(Aviso {
+            key: format!("espera:{chat_id}:m1"),
+            kind: Kind::Waiting,
+            chat_id: chat_id.clone(),
+            ref_id: "a1".into(),
+            at_ms: now,
+            state: AState::New,
+        });
+        state.push_aviso(Aviso {
+            key: "sug:agenda:ev-1".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "ev-1".into(),
+            at_ms: now,
+            state: AState::New,
+        });
+        state.push_aviso(Aviso {
+            key: "sug:rep:abc".into(),
+            kind: Kind::Suggestion,
+            chat_id: chat_id.clone(),
+            ref_id: "a1".into(),
+            at_ms: now,
+            state: AState::New,
+        });
+
+        // "waitMore" dobra o limite (4 -> 8 h) e dispensa o aviso sem criar regra de silêncio.
+        let wait_key = format!("espera:{chat_id}:m1");
+        assert!(apply_feedback(&mut state, &wait_key, "waitMore", now).is_ok());
+        assert_eq!(state.limit_hours(&chat_id), 8);
+        assert!(state.rules.is_empty());
+
+        // "useful" dispensa sem criar regra de supressão.
+        state.push_aviso(Aviso {
+            key: format!("espera:{chat_id}:m2"),
+            kind: Kind::Waiting,
+            chat_id: chat_id.clone(),
+            ref_id: "a1".into(),
+            at_ms: now + 1,
+            state: AState::New,
+        });
+        assert!(apply_feedback(
+            &mut state,
+            &format!("espera:{chat_id}:m2"),
+            "useful",
+            now + 2
+        )
+        .is_ok());
+        assert_eq!(state.useful_count, 1);
+        assert!(state.rules.is_empty());
+
+        // "muteChat" cria regra opaca e build_view resolve o nome a partir da cópia cifrada.
+        state.push_aviso(Aviso {
+            key: format!("espera:{chat_id}:m3"),
+            kind: Kind::Waiting,
+            chat_id: chat_id.clone(),
+            ref_id: "a1".into(),
+            at_ms: now + 3,
+            state: AState::New,
+        });
+        assert!(apply_feedback(
+            &mut state,
+            &format!("espera:{chat_id}:m3"),
+            "muteChat",
+            now + 4
+        )
+        .is_ok());
+        assert!(apply_feedback(&mut state, "sug:agenda:ev-1", "muteSuggestion", now + 5).is_ok());
+        assert!(apply_feedback(&mut state, "sug:rep:abc", "muteSuggestion", now + 6).is_ok());
+        assert_eq!(state.rules.len(), 3);
+
+        // O estado serializado não tem nenhum nome nem texto de conversa.
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(!json.contains("Ana") && !json.contains("contrato"));
+
+        // A visão do Hub resolve o nome da conversa silenciada em tempo de leitura.
+        let view = build_view(&store, &state, now + 10, Status::Ok);
+        assert_eq!(view.rules.len(), 3);
+        assert_eq!(view.rules[0].kind, RuleKind::MuteChat);
+        assert_eq!(view.rules[0].name, "Ana Sintetica");
+        assert_eq!(view.rules[1].kind, RuleKind::MuteSuggestionAgenda);
+        assert_eq!(view.rules[2].kind, RuleKind::MuteSuggestionRotina);
+        assert_eq!(view.chats[0].hours, 8);
+
+        // Apagar uma regra remove do estado.
+        let rule_id = view.rules[0].id.clone();
+        assert!(delete_rule(&mut state, &rule_id).is_ok());
+        assert!(!state.is_chat_muted(&chat_id));
+        assert!(delete_rule(&mut state, &rule_id).is_err());
     }
 }
