@@ -70,11 +70,12 @@ export async function startRelay(
   let cachedAccessKey: string | undefined;
   let cachedAccessGen: string | undefined;
   const currentAccessGen = async (): Promise<string> => {
-    if (cachedAccessGen !== undefined && accessKey === cachedAccessKey) {
+    const key = accessKey;
+    if (cachedAccessGen !== undefined && key === cachedAccessKey) {
       return cachedAccessGen;
     }
-    const gen = await accessGeneration(accessKey);
-    cachedAccessKey = accessKey;
+    const gen = await accessGeneration(key);
+    cachedAccessKey = key;
     cachedAccessGen = gen;
     return gen;
   };
@@ -99,10 +100,14 @@ export async function startRelay(
     connects.set(ip, [...recent, now]);
     if (connects.size > maxConnectIps) {
       for (const [k, times] of connects) {
-        const fresh = times.filter((t) => now - t < 60_000);
-        if (fresh.length === 0) connects.delete(k);
-        else if (connects.size > maxConnectIps) connects.delete(k);
-        if (connects.size <= maxConnectIps) break;
+        if (times.every((t) => now - t >= 60_000)) {
+          connects.delete(k);
+        }
+      }
+      while (connects.size > maxConnectIps) {
+        const oldest = connects.keys().next().value;
+        if (oldest === undefined) break;
+        connects.delete(oldest);
       }
     }
     return true;
