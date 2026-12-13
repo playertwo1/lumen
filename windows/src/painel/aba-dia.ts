@@ -7,6 +7,7 @@
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
 import { h, scrollableRegion, svg } from "../views/dom";
+import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { createProposalEditor } from "../views/tasks";
 import { Bridge } from "../core/bridge";
@@ -459,8 +460,17 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
   const out: HTMLElement[] = [];
   if (o.pensando)
     out.push(h("div", { class: "pn-small", text: t("Thinking…") }));
-  if (o.erro)
-    out.push(h("div", { class: "pn-error", role: "alert", text: o.erro }));
+  if (o.erro) {
+    out.push(
+      alertBanner({
+        class: "pn-error",
+        text: o.erro,
+        dedupeKey: "painel-proposta-err",
+      }),
+    );
+  } else {
+    resetBannerDedupe("painel-proposta-err", "assertive");
+  }
   if (o.proposta) out.push(propostaCard(o, o.proposta));
   return out;
 }

@@ -85,6 +85,9 @@ impl fmt::Display for ToolError {
 
 impl std::error::Error for ToolError {}
 
+/// Motivo padrão quando uma ferramenta exige uma capacidade exclusiva do chat do Lumen.
+const LUMEN_CHAT_ONLY_REASON: &str = "só no chat do Lumen";
+
 /// Contexto ambiental consultado para verificar pré-requisitos e pausa rápida.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ToolContext {
@@ -113,6 +116,17 @@ impl ToolContext {
     /// Informa se uma capacidade/adaptador está disponível no contexto atual.
     pub fn has_capability(&self, capability: &str) -> bool {
         self.capabilities.contains(capability)
+    }
+
+    /// Exige uma capacidade exclusiva do chat do Lumen para disponibilizar a ferramenta.
+    pub fn require_lumen_chat_capability(&self, capability: &str) -> Availability {
+        if self.has_capability(capability) {
+            Availability::Available
+        } else {
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_ONLY_REASON.into(),
+            }
+        }
     }
 }
 
@@ -1118,5 +1132,30 @@ mod tests {
         for err in cases {
             assert!(!err.to_string().trim().is_empty());
         }
+    }
+
+    #[test]
+    fn require_lumen_chat_capability_checks_exact_capability() {
+        let with_cap = ToolContext::new().with_capability("perguntar");
+        assert_eq!(
+            with_cap.require_lumen_chat_capability("perguntar"),
+            Availability::Available
+        );
+
+        let empty = ToolContext::new();
+        assert_eq!(
+            empty.require_lumen_chat_capability("perguntar"),
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_ONLY_REASON.into(),
+            }
+        );
+
+        let unrelated = ToolContext::new().with_capability("web_leitura");
+        assert_eq!(
+            unrelated.require_lumen_chat_capability("perguntar"),
+            Availability::Unavailable {
+                reason: LUMEN_CHAT_ONLY_REASON.into(),
+            }
+        );
     }
 }

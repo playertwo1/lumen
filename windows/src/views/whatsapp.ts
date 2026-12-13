@@ -10,6 +10,7 @@
 // Built once and synced in place: the field keeps its draft and the keyboard while messages arrive.
 
 import { h, svg, clear, dot, scrollableRegion } from "./dom";
+import { liveBannerSlot } from "../core/live-region";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { Bridge } from "../core/bridge";
@@ -86,12 +87,18 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     unreadTag,
   );
   const listBody = h("div", { class: "wa-list-body" });
-  const readStatus = h("div", {
+  const readStatus = liveBannerSlot({
     class: "wa-read-status",
-    role: "status",
-    tabindex: "-1",
+    politeness: "polite",
+    attrs: { tabindex: "-1" },
   });
-  const listView = h("div", { class: "wa-list" }, head, listBody, readStatus);
+  const listView = h(
+    "div",
+    { class: "wa-list" },
+    head,
+    listBody,
+    readStatus.el,
+  );
 
   // ── The conversation ──
   const back = h(
@@ -434,16 +441,21 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
             onclick: async (event: Event) => {
               if (markingRead) return;
               markingRead = true;
-              readStatus.textContent = "Marcando mensagens como lidas…";
+              readStatus.show("Marcando mensagens como lidas…", {
+                force: true,
+              });
               const button = event.currentTarget as HTMLButtonElement | null;
               button?.setAttribute("aria-disabled", "true");
               try {
                 await Bridge.whatsappMarkAllRead();
-                readStatus.textContent =
-                  "Mensagens marcadas como lidas no Lumen.";
+                readStatus.show("Mensagens marcadas como lidas no Lumen.", {
+                  force: true,
+                });
               } catch {
-                readStatus.textContent =
-                  "Não foi possível marcar como lidas. Tente novamente.";
+                readStatus.show(
+                  "Não foi possível marcar como lidas. Tente novamente.",
+                  { politeness: "assertive", force: true },
+                );
               } finally {
                 markingRead = false;
                 const currentButton =
@@ -457,7 +469,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     }
     if (restoreReadFocus) {
       (
-        listBody.querySelector<HTMLElement>(".wa-mark-read") ?? readStatus
+        listBody.querySelector<HTMLElement>(".wa-mark-read") ?? readStatus.el
       ).focus();
     }
   }
