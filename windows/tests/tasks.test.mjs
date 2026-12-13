@@ -299,7 +299,7 @@ test("chatTodoProposalCard nunca grava sem clique explícito em Confirmar", asyn
 
   const confirmBtn = card
     .find("BUTTON")
-    .find((b) => b.textContent === "Confirmar");
+    .find((b) => b.textContent === "Confirmar tarefa");
   assert.ok(confirmBtn);
   confirmBtn.fire("click");
   await new Promise((r) => setTimeout(r, 0));

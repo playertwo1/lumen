@@ -442,6 +442,18 @@ pub async fn falas_instrucao_rodar(
             .collect();
         gravar_uso(&path, &contado.lembrar(&instrucao.id, &r, &ids));
     }
+    let outcome = match fim.fim {
+        "avisou" => Some(crate::proativo::politica::Outcome::Mostrou),
+        "pulou" => Some(crate::proativo::politica::Outcome::Pulou),
+        _ => None,
+    };
+    if let Some(outcome) = outcome {
+        crate::proativo::politica::record_now(
+            crate::proativo::politica::AlertType::Instrucao,
+            Some(&instrucao.id),
+            outcome,
+        );
+    }
     crate::log::line(format!("falas: instrucao fim={}", fim.fim));
     fim
 }
