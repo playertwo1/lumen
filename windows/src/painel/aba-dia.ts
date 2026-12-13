@@ -65,20 +65,31 @@ function empty(text: string): HTMLElement {
   return h("div", { class: "pn-empty", text });
 }
 
+function itemActionLabel(action: string, title: string): string {
+  const trimmed = title.trim();
+  return trimmed ? `${action}: ${trimmed}` : action;
+}
+
 function button(
   label: string,
   run: () => void,
   kind: "primary" | "plain" = "plain",
+  ariaLabel?: string,
 ): HTMLButtonElement {
   return h(
     "button",
-    { type: "button", class: `pn-btn ${kind}`, onclick: run },
+    {
+      type: "button",
+      class: `pn-btn ${kind}`,
+      "aria-label": ariaLabel,
+      onclick: run,
+    },
     h("span", { text: label }),
   ) as HTMLButtonElement;
 }
 
 function group(title: string): HTMLElement {
-  return h("div", { class: "pn-group" }, h("span", { text: title }));
+  return h("h3", { class: "pn-group", text: title });
 }
 
 function pane(
@@ -93,7 +104,7 @@ function pane(
       "div",
       { class: "pn-pane-head" },
       svg(icon, 22, { stroke: 1.7 }),
-      h("span", { text: title }),
+      h("h2", { class: "pn-pane-title", text: title }),
     ),
   );
   for (const c of children) if (c) el.append(c);
@@ -103,6 +114,7 @@ function pane(
 /** Um compromisso: a hora, o título e, no destaque, a contagem; "Entrar" quando tem link de reunião. */
 function eventRow(e: IslandEvent, on: boolean, now: number): HTMLElement {
   const link = e.link;
+  const joinLabel = t("Join");
   return h(
     "div",
     { class: on ? "pn-dia-row on" : "pn-dia-row" },
@@ -115,7 +127,14 @@ function eventRow(e: IslandEvent, on: boolean, now: number): HTMLElement {
         ? h("div", { class: "pn-row-sub", text: destaqueLabel(e, now) })
         : null,
     ),
-    link ? button(t("Join"), () => void IlhaBridge.join(link)) : null,
+    link
+      ? button(
+          joinLabel,
+          () => void IlhaBridge.join(link),
+          "plain",
+          itemActionLabel(joinLabel, e.title),
+        )
+      : null,
   );
 }
 
@@ -177,6 +196,7 @@ function pendenciasPane(o: DiaTabOptions): HTMLElement {
         { class: "pn-rows" },
         ...o.pendencias.map((c) => {
           const l = linhaDaPendencia(c);
+          const openLabel = t("Open on the board");
           return h(
             "div",
             { class: "pn-dia-row" },
@@ -186,7 +206,12 @@ function pendenciasPane(o: DiaTabOptions): HTMLElement {
               h("div", { class: "pn-row-title", text: l.title }),
               h("div", { class: "pn-row-sub", text: l.sub }),
             ),
-            button(t("Open on the board"), () => o.openBoard(c)),
+            button(
+              openLabel,
+              () => o.openBoard(c),
+              "plain",
+              itemActionLabel(openLabel, l.title),
+            ),
           );
         }),
       ),
@@ -196,11 +221,11 @@ function pendenciasPane(o: DiaTabOptions): HTMLElement {
 }
 
 /**
- * O círculo de concluir: 20 px, borda fina, sem texto (o nome está no aria-label e no title). O ✓ verde só
- * aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
+ * O círculo de concluir: alvo DOM de 24 px com círculo visual de 20 px, sem texto (o nome está no aria-label e no title).
+ * O ✓ verde só aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
  */
 function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
-  const label = t("Mark done");
+  const label = itemActionLabel(t("Mark done"), item.text);
   return h(
     "button",
     {
@@ -217,6 +242,7 @@ function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
 /** Uma tarefa: o círculo de concluir, o texto com o prazo e a prioridade, e o "Adiar 1 h" discreto. */
 function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   const l = linhaDaTarefa(item, o.now);
+  const snoozeText = t("Postpone 1 h");
   return h(
     "div",
     { class: "pn-dia-row" },
@@ -235,9 +261,10 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
         {
           type: "button",
           class: "pn-btn plain pn-dia-snooze",
+          "aria-label": itemActionLabel(snoozeText, l.title),
           onclick: () => o.snooze(item),
         },
-        h("span", { text: t("Postpone 1 h") }),
+        h("span", { text: snoozeText }),
       ),
     ),
   );
