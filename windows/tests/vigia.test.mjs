@@ -255,11 +255,16 @@ test("a ilha liga o aviso de vigia à página vigia do Hub", () => {
     new URL("../src/main.ts", import.meta.url),
     "utf8",
   );
+  const bomDiaSrc = readFileSync(
+    new URL("../src/core/bom-dia.ts", import.meta.url),
+    "utf8",
+  );
   const islandSrc = readFileSync(
     new URL("../src/island/island.ts", import.meta.url),
     "utf8",
   );
-  assert.match(mainSrc, /kind:\s*"hubPage",\s*page:\s*"vigia"/);
+  assert.match(mainSrc, /handleProativoAviso\(/);
+  assert.match(bomDiaSrc, /kind:\s*"hubPage",\s*page:\s*"vigia"/);
   assert.match(
     islandSrc,
     /case "hubPage":[\s\S]*openSettingsWindow\(action\.page\)/,

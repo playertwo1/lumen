@@ -326,11 +326,13 @@ fn emit_island(app: &AppHandle, notice: IslandNotice) {
 
 #[cfg(windows)]
 fn emit_toast(app: &AppHandle, title: String, msg: String) {
-    emit_toast_page(app, title, msg, "avisos");
+    if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
+        crate::permission_notifications::show_aviso(&toasts, title, msg);
+    }
 }
 
 #[cfg(windows)]
-fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &str) {
+fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static str) {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::show_aviso_page(&toasts, title, msg, page);
     }
@@ -340,7 +342,7 @@ fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &str) {
 fn emit_toast(_app: &AppHandle, _title: String, _msg: String) {}
 
 #[cfg(not(windows))]
-fn emit_toast_page(_app: &AppHandle, _title: String, _msg: String, _page: &str) {}
+fn emit_toast_page(_app: &AppHandle, _title: String, _msg: String, _page: &'static str) {}
 
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície.
 pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) {

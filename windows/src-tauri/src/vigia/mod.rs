@@ -584,6 +584,11 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         .iter()
         .map(|p| before_context(app, p, now))
         .collect();
+    let needs_text = plan.surface == Some(Surface::SelfChat);
+    let summary_msg = summary_counts
+        .as_ref()
+        .filter(|_| needs_text)
+        .map(resumo::summary_text);
     {
         let mut rt = runtime();
         if let Some(counts) = summary_counts {
@@ -597,11 +602,6 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
     }
     let _ = app.emit("vigia-changed", ());
-    let needs_text = plan.surface == Some(Surface::SelfChat);
-    let summary_msg = summary_counts
-        .as_ref()
-        .filter(|_| needs_text)
-        .map(resumo::summary_text);
     let alerts_msg = (!lines.is_empty() && needs_text).then(|| resumo::alerts_text(&lines));
     let before_msgs: Vec<String> = if needs_text {
         computed_befores.iter().map(resumo::before_text).collect()
