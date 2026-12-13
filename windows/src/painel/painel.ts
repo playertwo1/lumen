@@ -2904,7 +2904,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   };
 
   function triageView(): HTMLElement[] {
-    const head = h("h2", { class: "pn-title", text: t("MailCraft triage") });
+    const head = h("h2", { class: "pn-title", text: t("Mail triage") });
     if (st.mailBusy === "triage")
       return [head, empty(t("Running the triage…"))];
     if (st.triageError) {

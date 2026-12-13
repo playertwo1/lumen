@@ -519,6 +519,68 @@ pub fn montar_rfc822(
     s
 }
 
+/// Rascunho RFC 822 `multipart/mixed` com um arquivo anexado em base64 (nunca envia).
+pub fn montar_rfc822_com_anexo(
+    para: &str,
+    assunto: &str,
+    corpo: &str,
+    nome_anexo: &str,
+    mime: &str,
+    conteudo: &[u8],
+) -> String {
+    const BOUNDARY: &str = "----=_Lumen_Draft_7f3a9c2e";
+    let nome_limpo: String = nome_anexo
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | '"' | '\\'))
+        .collect();
+    let nome_limpo = if nome_limpo.trim().is_empty() {
+        "anexo".to_string()
+    } else {
+        nome_limpo
+    };
+    let nome_header = cabecalho_mime(&nome_limpo);
+    let mime_limpo: String = mime
+        .chars()
+        .filter(|c| !matches!(c, '\r' | '\n' | ';'))
+        .collect();
+    let mime_limpo = if mime_limpo.trim().is_empty() {
+        "application/octet-stream".to_string()
+    } else {
+        mime_limpo
+    };
+
+    let mut s = String::new();
+    if !para.trim().is_empty() {
+        s.push_str(&format!("To: {}\r\n", cabecalho_mime(para.trim())));
+    }
+    s.push_str(&format!("Subject: {}\r\n", cabecalho_mime(assunto.trim())));
+    s.push_str(&format!(
+        "MIME-Version: 1.0\r\nContent-Type: multipart/mixed; boundary=\"{BOUNDARY}\"\r\n\r\n"
+    ));
+
+    // Parte 1: texto
+    s.push_str(&format!(
+        "--{BOUNDARY}\r\nContent-Type: text/plain; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+    ));
+    let corpo_b64 = STANDARD.encode(corpo.as_bytes());
+    for linha in corpo_b64.as_bytes().chunks(76) {
+        s.push_str(std::str::from_utf8(linha).unwrap_or(""));
+        s.push_str("\r\n");
+    }
+
+    // Parte 2: anexo
+    s.push_str(&format!(
+        "--{BOUNDARY}\r\nContent-Type: {mime_limpo}; name=\"{nome_header}\"\r\nContent-Disposition: attachment; filename=\"{nome_header}\"\r\nContent-Transfer-Encoding: base64\r\n\r\n"
+    ));
+    let anexo_b64 = STANDARD.encode(conteudo);
+    for linha in anexo_b64.as_bytes().chunks(76) {
+        s.push_str(std::str::from_utf8(linha).unwrap_or(""));
+        s.push_str("\r\n");
+    }
+    s.push_str(&format!("--{BOUNDARY}--\r\n"));
+    s
+}
+
 pub fn link(email: &str, id: &str) -> String {
     format!(
         "https://mail.google.com/mail/u/{}/#all/{}",
@@ -648,6 +710,37 @@ mod tests {
         // Quebra de linha num cabeçalho não injeta outro cabeçalho.
         let injetado = montar_rfc822("ana@x\r\nBcc: b@x", "a", "b", Some("<x>\r\nBcc: c@x"));
         assert!(!injetado.contains("\r\nBcc:"));
+    }
+
+    #[test]
+    fn rascunho_com_anexo_multipart_mixed() {
+        let raw = montar_rfc822_com_anexo(
+            "",
+            "relatorio.pdf",
+            "",
+            "relatorio.pdf",
+            "application/pdf",
+            b"conteudo-pdf",
+        );
+        assert!(raw.contains("Subject: relatorio.pdf\r\n"));
+        assert!(raw.contains("Content-Type: multipart/mixed; boundary="));
+        assert!(raw.contains("Content-Type: application/pdf; name=\"relatorio.pdf\""));
+        assert!(raw.contains("Content-Disposition: attachment; filename=\"relatorio.pdf\""));
+        assert!(raw.contains(&STANDARD.encode(b"conteudo-pdf")));
+        let c = rascunho(&raw, None);
+        assert_eq!(c.caminho, "/users/me/drafts");
+        assert!(chamada_permitida(&c).is_ok());
+
+        // Nome malicioso não injeta cabeçalho MIME.
+        let ruim = montar_rfc822_com_anexo(
+            "",
+            "a.txt",
+            "",
+            "a.txt\"\r\nBcc: x@y",
+            "text/plain\r\nBcc: z@w",
+            b"ok",
+        );
+        assert!(!ruim.contains("\r\nBcc:"));
     }
 
     #[test]

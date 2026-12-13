@@ -490,7 +490,7 @@ export function mailAreaNote(
       return null;
     case "semMailCraft":
       return t(
-        "E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.",
+        "E-mail on the board and cleanups use connected accounts (Outlook/Gmail) or MailCraft: choose one of them as the active provider.",
       );
     case "semConta":
       return t(

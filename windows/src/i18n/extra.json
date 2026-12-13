@@ -8839,8 +8839,8 @@
     "{count} automatic notices: archive?": {
       "pt-BR": "{count} avisos automáticos: arquivar?"
     },
-    "E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.": {
-      "pt-BR": "O e-mail no quadro e a limpeza usam o MailCraft: escolha o MailCraft como provedor ativo."
+    "E-mail on the board and cleanups use connected accounts (Outlook/Gmail) or MailCraft: choose one of them as the active provider.": {
+      "pt-BR": "O e-mail no quadro e a limpeza usam Contas conectadas (Outlook/Gmail) ou MailCraft: escolha um deles como provedor ativo."
     },
     "Choose your personal e-mail account to bring e-mails to the board.": {
       "pt-BR": "Escolha a conta de e-mail pessoal para trazer e-mails ao quadro."
@@ -8861,7 +8861,7 @@
       "pt-BR": "Nenhuma conta escolhida"
     },
     "No e-mail account found. Open MailCraft and open the board again.": {
-      "pt-BR": "Nenhuma conta de e-mail encontrada. Abra o MailCraft e abra o quadro de novo."
+      "pt-BR": "Nenhuma conta de e-mail encontrada. Conecte o Outlook ou Gmail em E-mail → Contas conectadas (ou abra o MailCraft) e abra o quadro de novo."
     },
     "Only the account you choose shows up here. With none chosen, no e-mail enters the board.": {
       "pt-BR": "Só a conta que você escolher aparece aqui. Sem escolha, nenhum e-mail entra no quadro."
@@ -9544,8 +9544,8 @@
     "Inbox summary": {
       "pt-BR": "Resumo da caixa de entrada"
     },
-    "MailCraft triage": {
-      "pt-BR": "Triagem do MailCraft"
+    "Mail triage": {
+      "pt-BR": "Triagem de e-mail"
     },
     "Review": {
       "pt-BR": "Revisar"

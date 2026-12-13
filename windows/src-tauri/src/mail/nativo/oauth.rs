@@ -1,5 +1,6 @@
-// Login da conta pessoal Microsoft para o e-mail nativo: OAuth 2.0 com PKCE, cliente público
-// (sem segredo), retorno num endereço local de uso único. O mesmo desenho do login Google (L7.1).
+// Login de contas Microsoft (pessoais e corporativas/escolares Microsoft 365) para o e-mail nativo:
+// OAuth 2.0 com PKCE, cliente público (sem segredo), retorno num endereço local de uso único.
+// O mesmo desenho do login Google (L7.1).
 //
 // O ID do aplicativo é o do registro que o próprio dono fez no Microsoft Entra (passo a passo na
 // spec 2026-12-12-email-nativo-google.md). Tokens só no Credential Manager, por conta.
@@ -20,8 +21,8 @@ use tokio::time::{timeout_at, Instant};
 
 use crate::net;
 
-pub const AUTHORIZE_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize";
-pub const TOKEN_URL: &str = "https://login.microsoftonline.com/consumers/oauth2/v2.0/token";
+pub const AUTHORIZE_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/authorize";
+pub const TOKEN_URL: &str = "https://login.microsoftonline.com/common/oauth2/v2.0/token";
 /// Ler, marcar e mover; nunca `Mail.Send`.
 pub const ESCOPOS: &str = "offline_access User.Read Mail.ReadWrite";
 const TEMPO_LOGIN: Duration = Duration::from_secs(300);
@@ -302,14 +303,24 @@ mod tests {
     }
 
     #[test]
-    fn url_pede_so_ler_e_sem_envio() {
+    fn url_usa_common_e_pede_so_ler_sem_envio() {
+        assert_eq!(
+            AUTHORIZE_URL,
+            "https://login.microsoftonline.com/common/oauth2/v2.0/authorize"
+        );
+        assert_eq!(
+            TOKEN_URL,
+            "https://login.microsoftonline.com/common/oauth2/v2.0/token"
+        );
+        assert!(!AUTHORIZE_URL.contains("/consumers/"));
+        assert!(!TOKEN_URL.contains("/consumers/"));
         let p = Pkce {
             verifier: "v".into(),
             challenge: "c".into(),
             state: "s".into(),
         };
         let u = url_autorizacao("id", "http://localhost:5000/", &p);
-        assert!(u.starts_with(AUTHORIZE_URL));
+        assert!(u.starts_with("https://login.microsoftonline.com/common/oauth2/v2.0/authorize"));
         assert!(u.contains("scope=offline_access+User.Read+Mail.ReadWrite"));
         assert!(!u.contains("Send"));
         assert!(u.contains("code_challenge_method=S256"));

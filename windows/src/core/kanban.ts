@@ -258,7 +258,7 @@ export function mailNote(
   if (!view) return null;
   if (view.state === "semMailCraft")
     return t(
-      "E-mail on the board and cleanups use MailCraft: choose MailCraft as the active provider.",
+      "E-mail on the board and cleanups use connected accounts (Outlook/Gmail) or MailCraft: choose one of them as the active provider.",
     );
   if (!personal || view.state === "semConta")
     return t(

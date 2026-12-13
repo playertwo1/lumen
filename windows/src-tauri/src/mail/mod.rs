@@ -518,7 +518,7 @@ pub async fn mail_open(message: Message, reply: bool) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
-/// Opens a draft with a file from Coucou's inbox. Nothing is sent.
+/// Opens or saves a draft with a file from Coucou's inbox. Nothing is sent.
 #[tauri::command]
 pub async fn mail_draft(path: String) -> Result<(), String> {
     let inbox = crate::files::inbox_dir();
@@ -528,6 +528,15 @@ pub async fn mail_draft(path: String) -> Result<(), String> {
         .file_name()
         .ok_or_else(|| crate::i18n::t("Only files dropped on the island can be added."))?
         .to_string_lossy();
+    if active_backend().is_nativo() {
+        return nativo::rascunho_com_anexo(&file, &subject)
+            .await
+            .map(|_| ())
+            .map_err(|e| {
+                crate::log::line(format!("[mail] draft nativo: {e}"));
+                e
+            });
+    }
     let path = outlook::plain_path(&file.to_string_lossy());
     let (source, input) = outlook::draft_script(&path, &subject);
     outlook::run(source, input, TIMEOUT)
@@ -2007,19 +2016,44 @@ mod tests {
     }
 
     #[test]
-    fn mailcraft_is_default_primary_and_outlook_is_secondary() {
+    fn nativo_is_default_and_preserves_mailcraft_and_outlook_configs() {
         let def = mailcraft::BackendConfig::default();
+        assert!(def.is_nativo());
         assert!(def.is_mailcraft());
-        assert_eq!(def.backend, "mailcraft");
+        assert_eq!(def.backend, "nativo");
         assert_eq!(def.port, 7991);
 
-        let outlook_cfg = mailcraft::BackendConfig {
-            backend: "outlook".into(),
+        // Novo perfil / JSON sem campo backend usa "nativo"
+        let empty: mailcraft::BackendConfig = serde_json::from_str("{}").unwrap();
+        let empty = empty.normalized();
+        assert_eq!(empty.backend, "nativo");
+        assert!(empty.is_nativo());
+        assert!(empty.is_mailcraft());
+
+        // Retrocompatibilidade: quem já tinha "mailcraft" salvo continua em "mailcraft"
+        let mc: mailcraft::BackendConfig =
+            serde_json::from_str(r#"{"backend":"mailcraft","mode":"control","port":7991}"#)
+                .unwrap();
+        let mc = mc.normalized();
+        assert_eq!(mc.backend, "mailcraft");
+        assert!(!mc.is_nativo());
+        assert!(mc.is_mailcraft());
+
+        // Retrocompatibilidade: quem já tinha "outlook" salvo continua em "outlook"
+        let outlook_cfg: mailcraft::BackendConfig =
+            serde_json::from_str(r#"{"backend":"outlook"}"#).unwrap();
+        let outlook_cfg = outlook_cfg.normalized();
+        assert!(!outlook_cfg.is_nativo());
+        assert!(!outlook_cfg.is_mailcraft());
+        assert_eq!(outlook_cfg.backend, "outlook");
+
+        // Valor desconhecido cai no padrão "nativo"
+        let unknown = mailcraft::BackendConfig {
+            backend: "desconhecido".into(),
             ..def
         }
         .normalized();
-        assert!(!outlook_cfg.is_mailcraft());
-        assert_eq!(outlook_cfg.backend, "outlook");
+        assert_eq!(unknown.backend, "nativo");
     }
 
     #[test]
