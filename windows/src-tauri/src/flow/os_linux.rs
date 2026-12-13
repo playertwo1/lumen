@@ -219,8 +219,11 @@ fn run(
             let now = Instant::now();
             if let Some(i) = member(code) {
                 match combo.key(i, down) {
-                    ComboEdge::Down | ComboEdge::Repeat => {
+                    ComboEdge::Down => {
                         let _ = tx.send((KeyEvent::Down, now));
+                    }
+                    ComboEdge::Repeat => {
+                        let _ = tx.send((KeyEvent::Repeat, now));
                     }
                     ComboEdge::Up => {
                         let _ = tx.send((KeyEvent::Up, now));
@@ -317,6 +320,11 @@ fn class_of(conn: &RustConnection, window: u32) -> Option<(String, String)> {
 /// Not tracked on Linux: the paste check stays on the program only.
 pub fn foreground_window() -> Option<u64> {
     None
+}
+
+/// Menu-mode detection is Windows-specific; Linux always reports false.
+pub fn foreground_in_menu_mode() -> bool {
+    false
 }
 
 /// The app in front: (id, name). None on Wayland, where only the desktop knows.
