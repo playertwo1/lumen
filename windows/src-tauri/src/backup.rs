@@ -343,48 +343,6 @@ pub fn preview(config_dir: &Path, incoming: &Incoming) -> Vec<Item> {
         .collect()
 }
 
-/// Grava cada arquivo por um temporário e uma troca.
-#[allow(dead_code)]
-pub fn write_files(
-    config_dir: &Path,
-    files: &[(String, Value, Option<Value>)],
-) -> Result<usize, String> {
-    write_files_with(config_dir, files, |path, bytes| {
-        std::fs::write(path, bytes)?;
-        Ok(())
-    })
-}
-
-#[allow(dead_code)]
-fn write_files_with<F>(
-    config_dir: &Path,
-    files: &[(String, Value, Option<Value>)],
-    mut write: F,
-) -> Result<usize, String>
-where
-    F: FnMut(&Path, &[u8]) -> std::io::Result<()>,
-{
-    let mut written = 0;
-    for (name, value, _) in files {
-        if !is_allowed(name) {
-            continue;
-        }
-        let dest = config_dir.join(name);
-        let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-        let temp = dest.with_extension(format!("json.lumen-{}", std::process::id()));
-        crate::platform::ensure_private_dir(config_dir)
-            .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
-        write(&temp, &bytes)
-            .and_then(|()| std::fs::rename(&temp, &dest))
-            .map_err(|_| {
-                let _ = std::fs::remove_file(&temp);
-                "Não consegui gravar os arquivos.".to_string()
-            })?;
-        written += 1;
-    }
-    Ok(written)
-}
-
 type FileSnapshots = Vec<(String, Option<Vec<u8>>)>;
 
 /// Snapshot every target before writing; a failed read aborts before any mutation.
@@ -820,8 +778,7 @@ mod tests {
         let originals = snapshot_files(&dir, &files).unwrap();
         let result =
             write_files_with_rollback_using(&dir, &files, &originals, |dir, items, changed| {
-                write_files_with(dir, &items[..1], |path, bytes| std::fs::write(path, bytes))?;
-                changed.push("settings.json".into());
+                write_files_tracked(dir, &items[..1], changed)?;
                 Err("Falha simulada na segunda gravação.".into())
             });
         assert!(result.is_err());
@@ -979,7 +936,11 @@ mod tests {
         let items = preview(&config, &back);
         assert!(items.iter().all(|i| i.state == State::New));
         let planned = final_files(&config, &back);
-        assert_eq!(write_files(&config, &planned).unwrap(), 2);
+        let mut changed = Vec::new();
+        assert_eq!(
+            write_files_tracked(&config, &planned, &mut changed).unwrap(),
+            2
+        );
         assert_eq!(
             read_json(&config.join("orbit.json")).unwrap(),
             json!({ "root": "x", "webPort": 1 })
