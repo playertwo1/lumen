@@ -59,11 +59,30 @@ pub enum KeyEvent {
     Quit,
 }
 
+/// Ephemeral RAM-only buffer holding the most recent failed dictation take for local retry.
+/// Never written to disk and never logged.
+#[derive(Clone)]
+pub(crate) struct LastFailedTake {
+    pub samples: Vec<f32>,
+    #[allow(dead_code)]
+    pub profile: DictationProfile,
+    #[allow(dead_code)]
+    pub boost: bool,
+    pub seconds: f64,
+    pub preview: Option<pill::LivePreview>,
+    pub front: Option<(String, String)>,
+    pub window: Option<u64>,
+}
+
 pub struct Flow {
     pub store: Mutex<Store>,
     running: Mutex<Option<Running>>,
     /// A cancel makes every dictation still being written out stale (nothing is pasted late).
     epoch: logic::CancelEpoch,
+    /// Ephemeral RAM-only buffer of the single most recent failed take.
+    last_failed: Mutex<Option<LastFailedTake>>,
+    /// Dictations currently being written out (thinking) in worker threads.
+    pending: Arc<AtomicUsize>,
 }
 
 /// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
@@ -101,6 +120,18 @@ impl Flow {
         if let Some(r) = self.running.lock_or_recover().as_ref() {
             let _ = r.tx.send((event, Instant::now()));
         }
+    }
+
+    pub(crate) fn set_last_failed(&self, take: LastFailedTake) {
+        *self.last_failed.lock_or_recover() = Some(take);
+    }
+
+    pub(crate) fn last_failed(&self) -> Option<LastFailedTake> {
+        self.last_failed.lock_or_recover().clone()
+    }
+
+    pub(crate) fn clear_last_failed(&self) {
+        *self.last_failed.lock_or_recover() = None;
     }
 }
 
@@ -161,6 +192,8 @@ pub fn setup(app: &AppHandle) {
         store: Mutex::new(Store::load()),
         running: Mutex::new(None),
         epoch: logic::CancelEpoch::default(),
+        last_failed: Mutex::new(None),
+        pending: Arc::new(AtomicUsize::new(0)),
     });
     app.manage(flow.clone());
     pill::setup(app);
@@ -281,7 +314,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
     let mut logic = KeyLogic::default();
     let mut listening: Option<Listening> = None;
     // Dictations being written out (thinking) in worker threads.
-    let pending = Arc::new(AtomicUsize::new(0));
+    let pending = flow.pending.clone();
     loop {
         let active = listening.is_some() || logic.is_active();
         let received = if active {
@@ -559,6 +592,7 @@ fn take_is_full(samples: usize) -> bool {
 /// Stops listening and turns what was said into pasted text, on a worker
 /// thread so the key works again at once.
 fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<AtomicUsize>) {
+    let preview_snapshot = pill::get(app).and_then(|p| p.state().live_preview);
     drop(l.preview.take());
     l.capture.stop();
     let seconds = l.started.elapsed().as_secs_f64();
@@ -603,6 +637,7 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
             profile,
             boost,
             token,
+            preview_snapshot,
         );
         if let Err(err) = result {
             crate::log::line(format!("flow: {err}"));
@@ -623,6 +658,21 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
     }
 }
 
+fn is_retry_announcement(a: &pill::Announcement) -> bool {
+    a.action_id.as_deref() == Some("retryLast")
+        || a.secondary_action_id.as_deref() == Some("retryLast")
+}
+
+fn dismiss_retry_announcement(app: &AppHandle) {
+    if let Some(id) = pill::get(app)
+        .and_then(|p| p.state().announcement)
+        .filter(is_retry_announcement)
+        .map(|a| a.id)
+    {
+        pill::dismiss(app, id);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process(
     app: &AppHandle,
@@ -634,20 +684,29 @@ fn process(
     profile: DictationProfile,
     boost: bool,
     token: u64,
+    preview: Option<pill::LivePreview>,
 ) -> Result<(), String> {
     let started = Instant::now();
     // Só com «Melhorar gravações baixas» ligada; desligada, o áudio segue exatamente como veio.
     let boosted = boost.then(|| speech::audio::boost_quiet_voice(samples));
-    let samples = boosted.as_deref().unwrap_or(samples);
-    let Some(transcript) = speech::transcribe_profile(profile, samples) else {
-        pill::announce(
+    let audio_for_model = boosted.as_deref().unwrap_or(samples);
+    let Some(transcript) = speech::transcribe_profile(profile, audio_for_model) else {
+        flow.set_last_failed(LastFailedTake {
+            samples: samples.to_vec(),
+            profile,
+            boost,
+            seconds,
+            preview,
+            front: front.cloned(),
+            window,
+        });
+        pill::announce_fixo_with_actions(
             app,
-            "download",
-            "#3B9EFF",
-            "Coucou não conseguiu usar o modelo de voz. Veja Configurações → Reconhecimento."
-                .into(),
-            None,
-            8,
+            "error",
+            "#FF6B6B",
+            "Não foi possível transcrever o áudio.".into(),
+            Some(("Tentar de novo".into(), "retryLast")),
+            Some(("Abrir ajustes".into(), "openSettings")),
         );
         return Err("the voice model is not loaded".into());
     };
@@ -658,13 +717,22 @@ fn process(
     }
     let raw = transcript.text.trim().to_string();
     if raw.is_empty() {
-        pill::announce(
+        flow.set_last_failed(LastFailedTake {
+            samples: samples.to_vec(),
+            profile,
+            boost,
+            seconds,
+            preview,
+            front: front.cloned(),
+            window,
+        });
+        pill::announce_fixo_with_actions(
             app,
-            "mic",
+            "error",
             "#F7B32B",
-            "Não entendi nada. Fale mais perto do microfone.".into(),
-            None,
-            6,
+            "Não entendi nada. Fale mais perto do microfone ou tente de novo.".into(),
+            Some(("Tentar de novo".into(), "retryLast")),
+            Some(("Abrir ajustes".into(), "openSettings")),
         );
         return Ok(());
     }
@@ -743,6 +811,8 @@ fn process(
             store::now_ms(),
         )
     };
+    flow.clear_last_failed();
+    dismiss_retry_announcement(app);
     let _ = app.emit_to(crate::HUB_LABEL, "flow-history", entry);
     match outcome {
         paste::Outcome::Pasted => {
@@ -761,18 +831,143 @@ fn process(
         paste::Outcome::Copied => {
             pill::update(app, |s| s.phase = "copied".into());
             pill::rest_after(app, "copied", 1800);
-            pill::announce(
+            pill::announce_with_actions(
                 app,
                 "clipboard",
                 "#F7B32B",
                 t("Your words are copied: click where you want them and press Ctrl+V."),
-                None,
-                8,
+                Some(("Copiar de novo".into(), "copyLast")),
+                Some(("Ver histórico".into(), "openHistory")),
+                10,
             );
         }
-        paste::Outcome::Failed => return Err("the clipboard refused the text".into()),
+        paste::Outcome::Failed => {
+            crate::log::line("flow: clipboard refused the text");
+            pill::announce_fixo_with_actions(
+                app,
+                "error",
+                "#FF6B6B",
+                "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico.".into(),
+                Some(("Copiar de novo".into(), "copyLast")),
+                Some(("Ver histórico".into(), "openHistory")),
+            );
+        }
     }
     Ok(())
+}
+
+/// Retries local transcription of the RAM-buffered failed take with current settings.
+fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
+    if flow.pending.load(Ordering::SeqCst) > 0 {
+        return;
+    }
+    let Some(take) = flow.last_failed() else {
+        pill::announce(
+            app,
+            "mic",
+            "#F7B32B",
+            "Não há nenhum áudio pendente para tentar de novo.".into(),
+            None,
+            5,
+        );
+        return;
+    };
+    let (profile, boost) = {
+        let store = flow.store.lock_or_recover();
+        (
+            DictationProfile::from_pref(&store.prefs.speech_model),
+            store.prefs.boost_quiet,
+        )
+    };
+    if !speech::profile_ready(profile) {
+        pill::announce_fixo_with_actions(
+            app,
+            "error",
+            "#FF6B6B",
+            "Baixe ou selecione um modelo de voz em Configurações antes de tentar de novo.".into(),
+            Some(("Tentar de novo".into(), "retryLast")),
+            Some(("Abrir ajustes".into(), "openSettings")),
+        );
+        return;
+    }
+    pill::update(app, |s| {
+        s.phase = "thinking".into();
+        s.live_preview = take.preview.clone();
+    });
+    let app = app.clone();
+    let flow = flow.clone();
+    let pending = flow.pending.clone();
+    let token = flow.epoch.token();
+    pending.fetch_add(1, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let result = process(
+            &app,
+            &flow,
+            &take.samples,
+            take.front.as_ref(),
+            take.window,
+            take.seconds,
+            profile,
+            boost,
+            token,
+            take.preview,
+        );
+        if let Err(err) = result {
+            crate::log::line(format!("flow: {err}"));
+        }
+        settle(&app, &pending);
+    });
+}
+
+/// Copies the last recorded dictation from the local store and confirms on the pill.
+fn copy_last(app: &AppHandle, flow: &Arc<Flow>) {
+    let Some(text) = flow.store.lock_or_recover().last_text() else {
+        pill::announce(
+            app,
+            "clipboard",
+            "#F7B32B",
+            "Ainda não há nenhum ditado para copiar.".into(),
+            None,
+            4,
+        );
+        return;
+    };
+    if paste::copy(&text) {
+        pill::update(app, |s| s.phase = "copied".into());
+        pill::rest_after(app, "copied", 1800);
+        pill::announce(
+            app,
+            "check",
+            "#34D399",
+            "Último ditado copiado. Pressione Ctrl+V para colar.".into(),
+            None,
+            5,
+        );
+    } else {
+        crate::log::line("flow: clipboard copy_last failed");
+        pill::announce_fixo_with_actions(
+            app,
+            "error",
+            "#FF6B6B",
+            "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico."
+                .into(),
+            Some(("Copiar de novo".into(), "copyLast")),
+            Some(("Ver histórico".into(), "openHistory")),
+        );
+    }
+}
+
+fn run_announcement_action(app: &AppHandle, flow: &Arc<Flow>, action_id: Option<&str>) {
+    match action_id {
+        Some("openSettings") => crate::show_hub(app, Some("settings")),
+        Some("openNotes") => crate::show_hub(app, Some("notes")),
+        Some("openComputador") => crate::show_hub(app, Some("computador")),
+        Some("stopAgent") => crate::computer_use::acao::cancelar_tarefa(),
+        Some("retryLast") => retry_last(app, flow),
+        Some("copyLast") => copy_last(app, flow),
+        Some("openHistory") => crate::show_hub(app, Some("dictation")),
+        _ => {}
+    }
 }
 
 /// "Paste again": the last dictation, in the app in front now.
@@ -899,6 +1094,7 @@ pub fn flow_delete(flow: State<Arc<Flow>>, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn flow_clear(flow: State<Arc<Flow>>, everything: bool) -> Result<(), String> {
+    flow.clear_last_failed();
     let mut store = flow.store.lock_or_recover();
     if everything {
         store.clear_everything()
@@ -1106,21 +1302,23 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "note" => crate::notes::toggle(&app),
         "stopNote" => crate::notes::stop(&app),
         "hub" => crate::show_hub(&app, None),
-        "announcement" | "dismiss" => {
+        "retryLast" => retry_last(&app, &flow),
+        "copyLast" => copy_last(&app, &flow),
+        "openHistory" => crate::show_hub(&app, Some("dictation")),
+        "announcement" | "announcementSecondary" | "dismiss" => {
             let state = pill::get(&app).map(|p| p.state());
             let current = state
                 .and_then(|s| s.announcement)
                 .filter(|a| Some(a.id) == id);
             if let Some(a) = current {
                 pill::dismiss(&app, a.id);
-                if action == "announcement" {
-                    match a.action_id.as_deref() {
-                        Some("openSettings") => crate::show_hub(&app, Some("settings")),
-                        Some("openNotes") => crate::show_hub(&app, Some("notes")),
-                        Some("openComputador") => crate::show_hub(&app, Some("computador")),
-                        Some("stopAgent") => crate::computer_use::acao::cancelar_tarefa(),
-                        _ => {}
+                match action.as_str() {
+                    "announcement" => run_announcement_action(&app, &flow, a.action_id.as_deref()),
+                    "announcementSecondary" => {
+                        run_announcement_action(&app, &flow, a.secondary_action_id.as_deref())
                     }
+                    "dismiss" if is_retry_announcement(&a) => flow.clear_last_failed(),
+                    _ => {}
                 }
             }
         }
@@ -1132,9 +1330,88 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
 mod take_tests {
     use super::*;
 
+    fn test_flow() -> Flow {
+        let dir = std::env::temp_dir().join(format!("lumen-flow-test-{}", std::process::id()));
+        Flow {
+            store: Mutex::new(Store::load_from(dir)),
+            running: Mutex::new(None),
+            epoch: logic::CancelEpoch::default(),
+            last_failed: Mutex::new(None),
+            pending: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
     #[test]
     fn a_take_ends_at_ten_minutes() {
         assert!(!take_is_full(16_000 * 600 - 1));
         assert!(take_is_full(16_000 * 600));
+    }
+
+    #[test]
+    fn last_failed_take_holds_only_the_most_recent_take_and_clears_immediately() {
+        let flow = test_flow();
+        assert!(flow.last_failed().is_none());
+
+        flow.set_last_failed(LastFailedTake {
+            samples: vec![0.1, -0.2, 0.3],
+            profile: DictationProfile::Parakeet,
+            boost: false,
+            seconds: 1.5,
+            preview: Some(pill::LivePreview {
+                confirmed: "Primeiro teste".into(),
+                provisional: String::new(),
+            }),
+            front: Some(("notepad".into(), "Notepad".into())),
+            window: Some(42),
+        });
+        let first = flow.last_failed().expect("first failed take stored");
+        assert_eq!(first.samples.len(), 3);
+        assert_eq!(first.seconds, 1.5);
+        assert_eq!(first.window, Some(42));
+
+        // Replacing overwrites the single in-memory slot.
+        flow.set_last_failed(LastFailedTake {
+            samples: vec![0.5, 0.6],
+            profile: DictationProfile::Whisper,
+            boost: true,
+            seconds: 2.25,
+            preview: None,
+            front: None,
+            window: None,
+        });
+        let second = flow.last_failed().expect("second failed take stored");
+        assert_eq!(second.samples, vec![0.5, 0.6]);
+        assert!(second.boost);
+        assert!(second.preview.is_none());
+
+        flow.clear_last_failed();
+        assert!(flow.last_failed().is_none());
+    }
+
+    #[test]
+    fn retry_announcement_detection_matches_primary_or_secondary_action() {
+        let primary_retry = pill::Announcement {
+            id: 1,
+            icon: "error".into(),
+            tint: "#FF6B6B".into(),
+            text: "Não foi possível transcrever o áudio.".into(),
+            action: Some("Tentar de novo".into()),
+            action_id: Some("retryLast".into()),
+            secondary_action: Some("Abrir ajustes".into()),
+            secondary_action_id: Some("openSettings".into()),
+        };
+        assert!(is_retry_announcement(&primary_retry));
+
+        let copy_only = pill::Announcement {
+            id: 2,
+            icon: "error".into(),
+            tint: "#FF6B6B".into(),
+            text: "Não foi possível copiar.".into(),
+            action: Some("Copiar de novo".into()),
+            action_id: Some("copyLast".into()),
+            secondary_action: Some("Ver histórico".into()),
+            secondary_action_id: Some("openHistory".into()),
+        };
+        assert!(!is_retry_announcement(&copy_only));
     }
 }

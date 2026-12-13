@@ -329,6 +329,8 @@ export interface Announcement {
   text: string;
   action?: string | null;
   actionId?: string | null;
+  secondaryAction?: string | null;
+  secondaryActionId?: string | null;
 }
 
 export interface PillState {
