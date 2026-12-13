@@ -25,8 +25,8 @@ import {
 import { installFakeDom } from "./fakedom.mjs";
 import { emit, internals } from "./tauri.mjs";
 import { registerHookHandlers } from "../src/island/hooks.ts";
+import { PlanCard } from "../src/views/plan-card.ts";
 import {
-  PlanCard,
   refreshAgyPlanUsage,
   agyPillVisible,
   claudeCompactPillVisible,

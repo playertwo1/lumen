@@ -20,8 +20,15 @@ import {
   type PersonasState,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { emptyState, glowCard } from "../hero";
-import { button, icon, iconButton, segmented } from "../ui";
+import { glowCard } from "../hero";
+import {
+  button,
+  emptyState,
+  icon,
+  iconButton,
+  loadingState,
+  segmented,
+} from "../ui";
 import { modelsControl } from "./flowsettings";
 import { AgendaBridge } from "../../core/agenda";
 import { proposalCard } from "./agenda";
@@ -415,6 +422,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   });
 
+  function startVoiceRecording() {
+    startError = "";
+    FlowBridge.startNote().then(
+      (id) => {
+        selected = id;
+        showPersonas = false;
+        void reloadNote(id);
+      },
+      (err) => {
+        startError = String(err).replace(/^Error:\s*/, "");
+        drawList();
+      },
+    );
+  }
+
   function recordButton(): HTMLElement {
     if (state.recording) {
       const rec = state.notes.find((n) => n.id === state.recording);
@@ -427,24 +449,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       b.dataset.ticking = "1";
       return b;
     }
-    const b = button(
-      "Ditar ideia",
-      () => {
-        startError = "";
-        FlowBridge.startNote().then(
-          (id) => {
-            selected = id;
-            showPersonas = false;
-            void reloadNote(id);
-          },
-          (err) => {
-            startError = String(err).replace(/^Error:\s*/, "");
-            drawList();
-          },
-        );
-      },
-      "primary",
-    );
+    const b = button("Ditar ideia", startVoiceRecording, "primary");
     b.classList.add("notes-rail-primary");
     b.prepend(h("span", { class: "hub-rec on-accent" }));
     return b;
@@ -741,21 +746,90 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     renderedItemDays = [];
 
     if (state.notes.length === 0) {
-      itemsWrap.append(
-        h("div", {
-          class: "hub-note",
-          text: "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma anotação ainda",
+        "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
+        [
+          button(
+            "Nova nota em texto",
+            () => quickText.focus?.(),
+            "primary",
+            true,
+          ),
+          button("Ditar ideia", startVoiceRecording, "", true),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      itemsWrap.append(emptyCard);
     } else if (filtered.length === 0) {
-      const empty = query.trim()
-        ? "Nenhuma anotação corresponde à busca."
-        : view === "review"
-          ? "Nada para revisar. Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas."
-          : view === "archived"
-            ? "Nenhuma nota arquivada."
-            : "Nenhuma anotação.";
-      itemsWrap.append(h("div", { class: "hub-note", text: empty }));
+      let emptyCard: HTMLElement;
+      if (query.trim()) {
+        emptyCard = emptyState(
+          "Nenhuma anotação encontrada",
+          "Nenhuma anotação corresponde à busca.",
+          [
+            button(
+              "Limpar busca",
+              () => {
+                search.value = "";
+                query = "";
+                drawList(true);
+              },
+              "primary",
+              true,
+            ),
+          ],
+        );
+      } else if (view === "review") {
+        emptyCard = emptyState(
+          "Nada para revisar",
+          "Novas capturas rápidas aparecem aqui; notas antigas ficam em Todas.",
+          [
+            button(
+              "Ver todas as notas",
+              () => {
+                view = "all";
+                drawList(true);
+                drawDetail();
+              },
+              "primary",
+              true,
+            ),
+          ],
+        );
+      } else if (view === "archived") {
+        emptyCard = emptyState(
+          "Nenhuma nota arquivada",
+          "Notas que você arquivar aparecerão aqui.",
+          [
+            button(
+              "Ver todas as notas",
+              () => {
+                view = "all";
+                drawList(true);
+                drawDetail();
+              },
+              "primary",
+              true,
+            ),
+          ],
+        );
+      } else {
+        emptyCard = emptyState(
+          "Nenhuma anotação",
+          "Crie uma nota em texto ou comece uma gravação.",
+          [
+            button(
+              "Nova nota em texto",
+              () => quickText.focus?.(),
+              "primary",
+              true,
+            ),
+          ],
+        );
+      }
+      emptyCard.classList.add("hub-state-compact");
+      itemsWrap.append(emptyCard);
     } else {
       let day = "";
       for (const n of filtered) {
@@ -1375,14 +1449,39 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     clear(detail);
     const note = state.notes.find((n) => n.id === selected);
     if (!note) {
+      const actions: HTMLElement[] = [
+        button(
+          "Nova nota em texto",
+          () => quickText.focus?.(),
+          "primary",
+          true,
+        ),
+        button("Ditar ideia", startVoiceRecording, "", true),
+      ];
+      if (query.trim() || view !== "all") {
+        actions.push(
+          button(
+            "Limpar filtros",
+            () => {
+              search.value = "";
+              query = "";
+              view = "all";
+              drawList(true);
+              drawDetail();
+            },
+            "",
+            true,
+          ),
+        );
+      }
       detail.append(
         h(
           "div",
           { class: "hub-card notes-doc-sheet" },
           emptyState(
+            "Suas ideias e pensamentos",
             "Suas ideias e pensamentos aparecerão aqui. Dite pelo microfone ou registre em texto.",
-            "sleeping",
-            pageAccent(),
+            actions,
           ),
         ),
       );
@@ -1708,13 +1807,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       note.status === "processing" ||
       (state.working.includes(note.id) && note.lines.length === 0)
     ) {
-      docSheet.append(
-        emptyState(
-          "Transcrevendo e organizando sua ideia…",
-          "working",
-          pageAccent(),
-        ),
-      );
+      docSheet.append(loadingState("Transcrevendo e organizando sua ideia…"));
       return;
     }
     if (note.status === "failed") {
@@ -1734,8 +1827,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       docSheet.append(
         emptyState(
           "Nenhuma fala foi captada nesta gravação.",
-          "idle",
-          pageAccent(),
+          "Confira o microfone selecionado ou tente gravar novamente.",
+          [
+            button(
+              t("Retry"),
+              () => void FlowBridge.retryNote(note.id),
+              "primary",
+              true,
+            ),
+            button(
+              "Ajustes de voz",
+              () => ctx.navigate("flowsettings"),
+              "",
+              true,
+            ),
+          ],
         ),
       );
       return;
