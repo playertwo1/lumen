@@ -37,11 +37,12 @@ export interface QuadroOpts {
   toggleDone(): void;
 }
 
-/** A aba em que o cartão abre no painel; `null` para tarefa e promessa (que só o Hub mostra por inteiro). */
+/** A aba em que o cartão abre no painel; tarefa e promessa abrem em Meu dia. */
 export function areaDoCartao(card: KanbanCard): PainelArea | null {
   if (isMailCard(card)) return card.mail ? "email" : null;
   if (isSessionCard(card)) return "agentes";
   if (card.kind === "conversa") return "whatsapp";
+  if (card.kind === "tarefa" || card.kind === "promessa") return "dia";
   return null;
 }
 
@@ -118,6 +119,19 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
       )
     : h("div", { class: "pn-q-open still" }, body);
   const highlighted = !!o.highlightCardId && card.id === o.highlightCardId;
+  const done = OPEN_COLUMNS.includes(card.column)
+    ? h("button", {
+        type: "button",
+        class: "pn-q-done",
+        text: t("Mark done"),
+        disabled: o.busy,
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          o.move(card, "feito");
+        },
+        onkeydown: (e: Event) => e.stopPropagation(),
+      })
+    : null;
   return h(
     "div",
     {
@@ -129,6 +143,7 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
     h(
       "div",
       { class: "pn-q-foot" },
+      done,
       moveMenu(card, o.busy, (to) => o.move(card, to)),
     ),
   );
