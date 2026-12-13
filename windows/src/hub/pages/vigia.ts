@@ -3,6 +3,7 @@
 // quando abre e quando o Rust avisa que mudou. O nome de uma conversa e qualquer conteúdo de
 // compromisso, tarefa ou e-mail entram na tela como texto (textContent), nunca como HTML.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
@@ -51,7 +52,10 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const stateBox = h("div", { class: "hub-state-slot" });
   const summaryBox = h("div", { class: "vg-card" });
   const beforeBox = h("div", { class: "vg-card" });
@@ -67,7 +71,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   );
   const feedCol = h("section", { class: "vg-feed" });
   const layout = h("div", { class: "vg-layout" }, configCol, feedCol);
-  page.append(message, stateBox, layout);
+  page.append(message.el, stateBox, layout);
 
   let view: VigiaView | null = null;
   let left = false;
@@ -81,7 +85,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
   function show(result: VigiaResult<VigiaView>) {
     if (left) return;
-    message.textContent = "";
+    message.clear();
     if (!result.ok) {
       if (!view) {
         clear(summaryBox);
@@ -100,7 +104,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           ),
         );
       } else {
-        message.textContent = result.error;
+        message.show(result.error, { force: true });
       }
       return;
     }
@@ -362,8 +366,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         draft = { kind: k, target: "", interval: v.defaults[k] };
         draw();
       },
+      t("Watcher type"),
     );
-    kinds.setAttribute("aria-label", t("Watcher type"));
     addBox.append(
       kinds,
       h("div", { class: "hub-note", text: kindNote(draft.kind) }),
@@ -379,8 +383,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           (id) => {
             draft.target = id;
           },
+          t("Conversation"),
         );
-        chats.setAttribute("aria-label", t("Conversation"));
         addBox.append(chats);
       } else {
         const placeholder =
@@ -645,14 +649,14 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   function add() {
     if (!view) return;
     if (view.vigias.length >= view.maxVigias) {
-      message.textContent = t("The limit of watchers was reached.");
+      message.show(t("The limit of watchers was reached."), { force: true });
       return;
     }
     const problem = needsTarget(draft.kind)
       ? targetError(draft.kind, draft.target)
       : null;
     if (problem) {
-      message.textContent = problem;
+      message.show(problem, { force: true });
       return;
     }
     void VigiaBridge.add(

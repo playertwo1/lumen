@@ -47,25 +47,110 @@ export function getFocusable(container: HTMLElement): HTMLElement[] {
   return out;
 }
 
+export type RestoreFocusTarget =
+  | boolean
+  | HTMLElement
+  | null
+  | (() => HTMLElement | null);
+
 export interface TrapFocusOptions {
   /** Element to focus when the trap activates (defaults to first focusable child, or container). */
   initialFocus?: HTMLElement | null;
   /** Called when Escape is pressed inside the trapped container. */
   onEscape?: () => void;
+  /** Optional guard deciding whether Escape should invoke `onEscape`. */
+  shouldHandleEscape?: () => boolean;
   /** Whether to move focus immediately on activation (default: true). */
   autoFocus?: boolean;
+  /**
+   * Focus restoration target when the trap releases:
+   * - `true`: restores `document.activeElement` captured on activation
+   * - `HTMLElement`: restores focus to the given element
+   * - `() => HTMLElement | null`: resolves the element to restore focus to on release
+   */
+  restoreFocus?: RestoreFocusTarget;
+  /**
+   * Trigger control that opened the overlay (or a resolver if it may be re-rendered).
+   * Sets `aria-expanded="true"` on activation and `aria-expanded="false"` on release.
+   */
+  trigger?: HTMLElement | null | (() => HTMLElement | null);
+  /**
+   * Sibling/background containers to isolate with `inert` and `aria-hidden="true"`
+   * while the overlay is open, restoring their prior state on release.
+   */
+  inertTargets?: readonly (HTMLElement | null | undefined)[];
+}
+
+export interface ReleaseTrapOptions {
+  /** Set to false to suppress focus restoration when releasing (e.g. parent view closing). */
+  restoreFocus?: boolean;
+}
+
+interface SavedInertState {
+  el: HTMLElement;
+  hadInertAttr: boolean;
+  prevInertProp: boolean | undefined;
+  prevAriaHidden: string | null;
+}
+
+function resolveElement(
+  ref: HTMLElement | null | undefined | (() => HTMLElement | null),
+): HTMLElement | null {
+  if (typeof ref === "function") return ref();
+  return ref ?? null;
 }
 
 /**
- * Traps Tab/Shift+Tab keyboard focus inside `container` and optionally handles Escape.
- * Returns a cleanup function that removes the listener.
+ * Traps Tab/Shift+Tab keyboard focus inside `container` and optionally handles Escape,
+ * trigger `aria-expanded` synchronization, background `inert` isolation, and focus restoration.
+ * Returns an idempotent cleanup function that removes the listener and restores state.
  */
 export function trapFocus(
   container: HTMLElement,
   opts: TrapFocusOptions = {},
-): () => void {
+): (releaseOpts?: ReleaseTrapOptions) => void {
+  const capturedFocus = document.activeElement as HTMLElement | null;
+
+  const initialTrigger = resolveElement(opts.trigger);
+  if (initialTrigger) initialTrigger.setAttribute("aria-expanded", "true");
+
+  const savedInert: SavedInertState[] = [];
+  const seen = new Set<HTMLElement>();
+  for (const target of opts.inertTargets ?? []) {
+    if (
+      !target ||
+      seen.has(target) ||
+      target === container ||
+      (typeof target.contains === "function" && target.contains(container))
+    ) {
+      continue;
+    }
+    seen.add(target);
+    const inertEl = target as HTMLElement & { inert?: boolean };
+    const hadInertAttr =
+      typeof target.hasAttribute === "function"
+        ? target.hasAttribute("inert")
+        : target.getAttribute("inert") !== null;
+    const prevInertProp = inertEl.inert;
+    const prevAriaHidden = target.getAttribute("aria-hidden");
+    savedInert.push({
+      el: target,
+      hadInertAttr,
+      prevInertProp,
+      prevAriaHidden,
+    });
+    try {
+      inertEl.inert = true;
+    } catch {
+      /* read-only inert in minimal DOM mocks */
+    }
+    target.setAttribute("inert", "");
+    target.setAttribute("aria-hidden", "true");
+  }
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && opts.onEscape) {
+      if (opts.shouldHandleEscape && !opts.shouldHandleEscape()) return;
       e.preventDefault();
       e.stopPropagation();
       opts.onEscape();
@@ -104,9 +189,50 @@ export function trapFocus(
     target.focus();
   }
 
-  return () => {
+  let released = false;
+  return (releaseOpts?: ReleaseTrapOptions) => {
+    if (released) return;
+    released = true;
+
     if (typeof container.removeEventListener === "function") {
       container.removeEventListener("keydown", onKeyDown);
+    }
+
+    for (const saved of savedInert) {
+      const inertEl = saved.el as unknown as { inert?: boolean };
+      try {
+        if (saved.prevInertProp === undefined) {
+          delete inertEl.inert;
+        } else {
+          inertEl.inert = saved.prevInertProp;
+        }
+      } catch {
+        /* ignore in minimal DOM mocks */
+      }
+      if (saved.hadInertAttr) saved.el.setAttribute("inert", "");
+      else saved.el.removeAttribute("inert");
+
+      if (saved.prevAriaHidden === null)
+        saved.el.removeAttribute("aria-hidden");
+      else saved.el.setAttribute("aria-hidden", saved.prevAriaHidden);
+    }
+
+    const releaseTrigger = resolveElement(opts.trigger);
+    if (releaseTrigger) releaseTrigger.setAttribute("aria-expanded", "false");
+
+    if (releaseOpts?.restoreFocus !== false && opts.restoreFocus) {
+      const target =
+        opts.restoreFocus === true
+          ? capturedFocus
+          : resolveElement(opts.restoreFocus);
+      if (
+        target &&
+        target !== document.body &&
+        target.isConnected !== false &&
+        typeof target.focus === "function"
+      ) {
+        target.focus();
+      }
     }
   };
 }
@@ -326,6 +452,513 @@ export function wireToolbar(opts: WireToolbarOptions): ToolbarHandle {
         toolbar.removeEventListener("focusin", onFocusIn);
         toolbar.removeEventListener("keydown", onKeyDown);
       }
+    },
+  };
+}
+
+let a11yUid = 0;
+function ensureId(el: HTMLElement, prefix: string, explicit?: string): string {
+  if (explicit) {
+    el.id = explicit;
+    return explicit;
+  }
+  if (el.id) return el.id;
+  const generated = `${prefix}-${++a11yUid}`;
+  el.id = generated;
+  return generated;
+}
+
+function setRovingTabindex(items: HTMLElement[], activeIndex: number) {
+  items.forEach((item, index) => {
+    const active = index === activeIndex;
+    item.setAttribute("tabindex", active ? "0" : "-1");
+    item.tabIndex = active ? 0 : -1;
+  });
+}
+
+function defaultPopupItems(
+  container: HTMLElement,
+  role: "menuitem" | "option",
+): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  function walk(node: HTMLElement) {
+    for (const child of Array.from(node.children)) {
+      const el = child as HTMLElement;
+      if (isHiddenOrInert(el)) continue;
+      if (el.tagName === "BUTTON" || el.getAttribute("role") === role) {
+        out.push(el);
+        continue;
+      }
+      walk(el);
+    }
+  }
+  walk(container);
+  return out;
+}
+
+function isEnabledPopupItem(el: HTMLElement): boolean {
+  return (
+    !isHiddenOrInert(el) &&
+    !isDisabled(el) &&
+    el.getAttribute("aria-disabled") !== "true"
+  );
+}
+
+export interface WirePopupMenuOptions {
+  trigger: HTMLElement;
+  menu: HTMLElement;
+  /** Optional stable ID for `menu` (auto-generated when omitted and `menu.id` is empty). */
+  id?: string;
+  /** Optional accessible label for `menu`. */
+  label?: string;
+  /** Optional custom item collector (defaults to button/[role="menuitem"] descendants). */
+  getItems?: () => HTMLElement[];
+  /** Wire trigger click to toggle the menu (default: true). */
+  bindTriggerClick?: boolean;
+  /** Call stopPropagation() on trigger click (default: false). */
+  stopTriggerPropagation?: boolean;
+  /** Called before syncing items and focusing when the menu opens. */
+  onOpen?: () => void;
+  /** Called after removing global listeners when the menu closes. */
+  onClose?: () => void;
+}
+
+export interface PopupMenuHandle {
+  open(opts?: { focus?: boolean }): void;
+  close(restoreFocus?: boolean): void;
+  toggle(): void;
+  isOpen(): boolean;
+  syncItems(activeIndex?: number): HTMLElement[];
+  destroy(): void;
+}
+
+/**
+ * Wires a popup menu trigger and `role="menu"` container with ARIA attributes,
+ * roving tabindex on `role="menuitem"` children, ArrowDown/ArrowUp/Home/End
+ * navigation, Escape focus restoration, Tab dismissal, and outside pointer dismissal
+ * (WCAG 2.2 SC 2.1.1, SC 4.1.2).
+ */
+export function wirePopupMenu(opts: WirePopupMenuOptions): PopupMenuHandle {
+  const { trigger, menu } = opts;
+  const menuId = ensureId(menu, "a11y-menu", opts.id);
+  menu.setAttribute("role", "menu");
+  if (opts.label) menu.setAttribute("aria-label", opts.label);
+
+  trigger.setAttribute("aria-haspopup", "menu");
+  trigger.setAttribute("aria-expanded", "false");
+  trigger.setAttribute("aria-controls", menuId);
+
+  let opened = false;
+  let docListenersAttached = false;
+
+  const collectItems = (): HTMLElement[] =>
+    opts.getItems ? opts.getItems() : defaultPopupItems(menu, "menuitem");
+
+  function syncItems(activeIndex?: number): HTMLElement[] {
+    const all = collectItems();
+    const enabled: HTMLElement[] = [];
+    for (const item of all) {
+      item.setAttribute("role", "menuitem");
+      if (isEnabledPopupItem(item)) {
+        enabled.push(item);
+      } else {
+        item.setAttribute("tabindex", "-1");
+        item.tabIndex = -1;
+      }
+    }
+    if (enabled.length > 0) {
+      const idx =
+        activeIndex !== undefined &&
+        activeIndex >= 0 &&
+        activeIndex < enabled.length
+          ? activeIndex
+          : 0;
+      setRovingTabindex(enabled, idx);
+    }
+    return enabled;
+  }
+
+  function focusAt(items: HTMLElement[], index: number) {
+    if (items.length === 0) return;
+    const targetIndex = ((index % items.length) + items.length) % items.length;
+    setRovingTabindex(items, targetIndex);
+    items[targetIndex].focus();
+  }
+
+  const onMenuKeyDown = (e: KeyboardEvent) => {
+    if (!opened) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+      return;
+    }
+    if (e.key === "Tab") {
+      close(false);
+      return;
+    }
+    if (
+      e.key !== "ArrowDown" &&
+      e.key !== "ArrowUp" &&
+      e.key !== "Home" &&
+      e.key !== "End"
+    ) {
+      return;
+    }
+    const items = syncItems();
+    if (items.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const active = document.activeElement as HTMLElement | null;
+    const current = active ? items.indexOf(active) : -1;
+    if (e.key === "Home") {
+      focusAt(items, 0);
+    } else if (e.key === "End") {
+      focusAt(items, items.length - 1);
+    } else if (e.key === "ArrowDown") {
+      focusAt(items, current === -1 ? 0 : current + 1);
+    } else if (e.key === "ArrowUp") {
+      focusAt(items, current === -1 ? items.length - 1 : current - 1);
+    }
+  };
+
+  const onDocPointerDown = (e: Event) => {
+    if (!opened) return;
+    const target = e.target as Node | null;
+    if (target && (menu.contains(target) || trigger.contains(target))) return;
+    close(false);
+  };
+
+  const onDocKeyDown = (e: KeyboardEvent) => {
+    if (!opened) return;
+    const target = e.target as Node | null;
+    if (target && menu.contains(target)) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === "Tab") {
+      close(false);
+    }
+  };
+
+  function attachDocListeners() {
+    if (docListenersAttached) return;
+    docListenersAttached = true;
+    document.addEventListener?.("pointerdown", onDocPointerDown, true);
+    document.addEventListener?.("keydown", onDocKeyDown, true);
+  }
+
+  function detachDocListeners() {
+    if (!docListenersAttached) return;
+    docListenersAttached = false;
+    document.removeEventListener?.("pointerdown", onDocPointerDown, true);
+    document.removeEventListener?.("keydown", onDocKeyDown, true);
+  }
+
+  function open(openOpts: { focus?: boolean } = {}) {
+    if (!opened) {
+      opened = true;
+      opts.onOpen?.();
+    }
+    trigger.setAttribute("aria-expanded", "true");
+    const items = syncItems(0);
+    attachDocListeners();
+    if (openOpts.focus !== false && items.length > 0) {
+      items[0].focus();
+    }
+  }
+
+  function close(restoreFocus = false) {
+    detachDocListeners();
+    if (!opened) {
+      trigger.setAttribute("aria-expanded", "false");
+      return;
+    }
+    opened = false;
+    trigger.setAttribute("aria-expanded", "false");
+    opts.onClose?.();
+    if (restoreFocus) trigger.focus();
+  }
+
+  function toggle() {
+    if (opened) close(false);
+    else open();
+  }
+
+  const onTriggerClick = (e: Event) => {
+    if (opts.stopTriggerPropagation) e.stopPropagation();
+    toggle();
+  };
+
+  menu.addEventListener("keydown", onMenuKeyDown);
+  if (opts.bindTriggerClick !== false) {
+    trigger.addEventListener("click", onTriggerClick);
+  }
+
+  syncItems(0);
+
+  return {
+    open,
+    close,
+    toggle,
+    isOpen: () => opened,
+    syncItems,
+    destroy() {
+      close(false);
+      menu.removeEventListener?.("keydown", onMenuKeyDown);
+      if (opts.bindTriggerClick !== false) {
+        trigger.removeEventListener?.("click", onTriggerClick);
+      }
+    },
+  };
+}
+
+export interface WireListboxOptions {
+  listbox: HTMLElement;
+  /** Single trigger or multiple triggers that control the same popup listbox. */
+  trigger?: HTMLElement;
+  triggers?: HTMLElement[];
+  /** Optional stable ID for `listbox` (auto-generated when omitted and `listbox.id` is empty). */
+  id?: string;
+  /** Optional initial accessible label for `listbox`. */
+  label?: string;
+  /** Optional custom option collector (defaults to button/[role="option"] descendants). */
+  getOptions?: () => HTMLElement[];
+  /** Whether clicking outside the listbox and triggers closes it (default: false). */
+  closeOnOutsidePointer?: boolean;
+  /** Called when the listbox closes (e.g. via Escape, Tab, or close()). */
+  onClose?: (restoreFocus: boolean) => void;
+}
+
+export interface ListboxOpenOptions {
+  trigger?: HTMLElement;
+  label?: string;
+  focus?: boolean;
+}
+
+export interface ListboxHandle {
+  open(opts?: ListboxOpenOptions): void;
+  close(restoreFocus?: boolean): void;
+  isOpen(): boolean;
+  setLabel(label: string): void;
+  syncOptions(activeIndex?: number): HTMLElement[];
+  destroy(): void;
+}
+
+/**
+ * Wires a popup `role="listbox"` and one or more trigger buttons with
+ * `aria-haspopup="listbox"`, `aria-expanded`, `aria-controls`, `aria-label`,
+ * `role="option"`, `aria-selected`, roving tabindex, initial focus on the
+ * selected or first option, ArrowDown/ArrowUp/Home/End navigation,
+ * Escape focus restoration, and Tab dismissal (WCAG 2.2 SC 2.1.1, SC 4.1.2).
+ */
+export function wireListbox(opts: WireListboxOptions): ListboxHandle {
+  const { listbox } = opts;
+  const triggers: HTMLElement[] = [];
+  if (opts.trigger) triggers.push(opts.trigger);
+  if (opts.triggers) {
+    for (const tr of opts.triggers) {
+      if (!triggers.includes(tr)) triggers.push(tr);
+    }
+  }
+
+  const listboxId = ensureId(listbox, "a11y-listbox", opts.id);
+  listbox.setAttribute("role", "listbox");
+  if (opts.label) listbox.setAttribute("aria-label", opts.label);
+
+  for (const tr of triggers) {
+    tr.setAttribute("aria-haspopup", "listbox");
+    tr.setAttribute("aria-expanded", "false");
+    tr.setAttribute("aria-controls", listboxId);
+  }
+
+  let opened = false;
+  let activeTrigger: HTMLElement | null = triggers[0] ?? null;
+  let docListenersAttached = false;
+
+  const collectOptions = (): HTMLElement[] =>
+    opts.getOptions ? opts.getOptions() : defaultPopupItems(listbox, "option");
+
+  function syncOptions(activeIndex?: number): HTMLElement[] {
+    const all = collectOptions();
+    const enabled: HTMLElement[] = [];
+    for (const option of all) {
+      option.setAttribute("role", "option");
+      if (option.getAttribute("aria-selected") === null) {
+        option.setAttribute("aria-selected", "false");
+      }
+      if (isEnabledPopupItem(option)) {
+        enabled.push(option);
+      } else {
+        option.setAttribute("tabindex", "-1");
+        option.tabIndex = -1;
+      }
+    }
+    if (enabled.length > 0) {
+      const selectedIdx = enabled.findIndex(
+        (el) => el.getAttribute("aria-selected") === "true",
+      );
+      const idx =
+        activeIndex !== undefined &&
+        activeIndex >= 0 &&
+        activeIndex < enabled.length
+          ? activeIndex
+          : Math.max(selectedIdx, 0);
+      setRovingTabindex(enabled, idx);
+    }
+    return enabled;
+  }
+
+  function focusAt(options: HTMLElement[], index: number) {
+    if (options.length === 0) return;
+    const targetIndex =
+      ((index % options.length) + options.length) % options.length;
+    setRovingTabindex(options, targetIndex);
+    options[targetIndex].focus();
+  }
+
+  function syncExpanded() {
+    for (const tr of triggers) {
+      tr.setAttribute(
+        "aria-expanded",
+        opened && tr === activeTrigger ? "true" : "false",
+      );
+    }
+  }
+
+  const onListboxKeyDown = (e: KeyboardEvent) => {
+    if (!opened) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+      return;
+    }
+    if (e.key === "Tab") {
+      close(false);
+      return;
+    }
+    if (
+      e.key !== "ArrowDown" &&
+      e.key !== "ArrowUp" &&
+      e.key !== "Home" &&
+      e.key !== "End"
+    ) {
+      return;
+    }
+    const options = syncOptions();
+    if (options.length === 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const active = document.activeElement as HTMLElement | null;
+    const current = active ? options.indexOf(active) : -1;
+    if (e.key === "Home") {
+      focusAt(options, 0);
+    } else if (e.key === "End") {
+      focusAt(options, options.length - 1);
+    } else if (e.key === "ArrowDown") {
+      focusAt(options, current === -1 ? 0 : current + 1);
+    } else if (e.key === "ArrowUp") {
+      focusAt(options, current === -1 ? options.length - 1 : current - 1);
+    }
+  };
+
+  const onDocPointerDown = (e: Event) => {
+    if (!opened || !opts.closeOnOutsidePointer) return;
+    const target = e.target as Node | null;
+    if (
+      target &&
+      (listbox.contains(target) || triggers.some((tr) => tr.contains(target)))
+    ) {
+      return;
+    }
+    close(false);
+  };
+
+  const onDocKeyDown = (e: KeyboardEvent) => {
+    if (!opened) return;
+    const target = e.target as Node | null;
+    if (target && listbox.contains(target)) return;
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      close(true);
+    } else if (e.key === "Tab") {
+      close(false);
+    }
+  };
+
+  function attachDocListeners() {
+    if (docListenersAttached) return;
+    docListenersAttached = true;
+    if (opts.closeOnOutsidePointer) {
+      document.addEventListener?.("pointerdown", onDocPointerDown, true);
+    }
+    document.addEventListener?.("keydown", onDocKeyDown, true);
+  }
+
+  function detachDocListeners() {
+    if (!docListenersAttached) return;
+    docListenersAttached = false;
+    if (opts.closeOnOutsidePointer) {
+      document.removeEventListener?.("pointerdown", onDocPointerDown, true);
+    }
+    document.removeEventListener?.("keydown", onDocKeyDown, true);
+  }
+
+  function setLabel(label: string) {
+    listbox.setAttribute("aria-label", label);
+  }
+
+  function open(openOpts: ListboxOpenOptions = {}) {
+    if (openOpts.trigger) {
+      activeTrigger = openOpts.trigger;
+      if (!triggers.includes(openOpts.trigger)) {
+        triggers.push(openOpts.trigger);
+        openOpts.trigger.setAttribute("aria-haspopup", "listbox");
+        openOpts.trigger.setAttribute("aria-controls", listboxId);
+      }
+    } else if (!activeTrigger && triggers.length > 0) {
+      activeTrigger = triggers[0];
+    }
+    if (openOpts.label) setLabel(openOpts.label);
+    opened = true;
+    syncExpanded();
+    const options = syncOptions();
+    attachDocListeners();
+    if (openOpts.focus !== false && options.length > 0) {
+      const selectedIdx = options.findIndex(
+        (el) => el.getAttribute("aria-selected") === "true",
+      );
+      focusAt(options, Math.max(selectedIdx, 0));
+    }
+  }
+
+  function close(restoreFocus = false) {
+    detachDocListeners();
+    const triggerToFocus = restoreFocus ? activeTrigger : null;
+    if (!opened) {
+      syncExpanded();
+      return;
+    }
+    opened = false;
+    syncExpanded();
+    opts.onClose?.(restoreFocus);
+    triggerToFocus?.focus();
+  }
+
+  listbox.addEventListener("keydown", onListboxKeyDown);
+
+  return {
+    open,
+    close,
+    isOpen: () => opened,
+    setLabel,
+    syncOptions,
+    destroy() {
+      close(false);
+      listbox.removeEventListener?.("keydown", onListboxKeyDown);
     },
   };
 }

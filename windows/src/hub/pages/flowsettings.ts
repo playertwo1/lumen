@@ -2,6 +2,7 @@
 // model, the Notetaker's summaries, the window and the history. Port of
 // FlowHubSettings.swift.
 
+import { alertBanner, liveBannerSlot } from "../../core/live-region";
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
@@ -227,9 +228,9 @@ export function modelsControl(
         );
       }
       el.append(
-        h("div", {
+        alertBanner({
           class: "hub-note ac-error",
-          role: "alert",
+          dedupeKey: `flow-model-error:${which}`,
           text: m.error,
           style:
             "flex:1 1 220px;min-width:0;overflow-wrap:anywhere;white-space:normal",
@@ -354,12 +355,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   ];
   const cancelKeyPicker = (): HTMLElement => {
     const current = prefs.cancelKey ?? "Escape";
-    const message = h("span", {
+    const message = liveBannerSlot({
+      tag: "span",
       class: "hub-note",
-      role: "alert",
-      style: "color:#F7B32B",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+      attrs: { style: "color:#F7B32B" },
     });
-    message.hidden = true;
     const pick = select(
       cancelKeys.map(([id, text]) => [id, text] as [string, string]),
       current,
@@ -367,17 +369,16 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         void FlowBridge.checkCancelKey(code).then((problem) => {
           if (problem) {
             pick.value = current;
-            message.textContent = problem;
-            message.hidden = false;
+            message.show(problem, { force: true });
             return;
           }
-          message.hidden = true;
+          message.clear();
           void ctx.setPrefs((p) => (p.cancelKey = code));
         });
       },
+      "Tecla para cancelar o ditado",
     );
-    pick.setAttribute("aria-label", "Tecla para cancelar o ditado");
-    return h("span", { class: "mascot-setting" }, pick, message);
+    return h("span", { class: "mascot-setting" }, pick, message.el);
   };
   page.append(label(t("Keys")));
   const keysCard = card(
@@ -403,6 +404,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
               void ctx
                 .setPrefs((p) => (p.key = key))
                 .then(() => ctx.navigate("flowsettings")),
+            { labelledByRow: true },
           ),
         ),
     ...recordRow,
@@ -588,12 +590,17 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     row(
       t("Microphone"),
       t("The one Coucou listens to for dictation and calls."),
-      select(mics, prefs.mic, (mic) => {
-        selectedMic = mic;
-        void ctx
-          .setPrefs((p) => (p.mic = mic))
-          .then(() => micTest.restartIfTesting(mic));
-      }),
+      select(
+        mics,
+        prefs.mic,
+        (mic) => {
+          selectedMic = mic;
+          void ctx
+            .setPrefs((p) => (p.mic = mic))
+            .then(() => micTest.restartIfTesting(mic));
+        },
+        { labelledByRow: true },
+      ),
     ),
     divider(),
     h("div", { class: "hub-mic-sandbox-inline" }, micTest.el, dictationTest.el),
@@ -645,8 +652,8 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       showMascot(id);
       void ctx.setPrefs((p) => (p.pillMascot = id));
     },
+    "Mascote da pílula",
   );
-  mascotSelect.setAttribute("aria-label", "Mascote da pílula");
   showMascot(prefs.pillMascot);
   const previewSetting =
     status.platform === "windows"
@@ -706,6 +713,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
             speechModels,
             selectedModel,
             (model) => void ctx.setPrefs((p) => (p.speechModel = model)),
+            { labelledByRow: true },
           ),
         ),
         ...previewSetting,
@@ -761,10 +769,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         row(
           t("Summaries"),
           null,
-          select(summaryOptions, currentSummaryEngine, (engine) => {
-            renderSummaryDetails(engine, ctx.status.summaryBackends);
-            void ctx.setPrefs((p) => (p.summaryEngine = engine));
-          }),
+          select(
+            summaryOptions,
+            currentSummaryEngine,
+            (engine) => {
+              renderSummaryDetails(engine, ctx.status.summaryBackends);
+              void ctx.setPrefs((p) => (p.summaryEngine = engine));
+            },
+            { labelledByRow: true },
+          ),
         ),
         summaryNote,
         summaryStatus,
@@ -815,6 +828,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         keep,
         String(prefs.keepDays),
         (v) => void ctx.setPrefs((p) => (p.keepDays = Number(v))),
+        { labelledByRow: true },
       ),
     ),
     divider(),

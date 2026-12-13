@@ -272,7 +272,7 @@ test("WhatsApp ignore button is an un-nested sibling button and scrollable regio
   assert.equal(document.activeElement, ignoreBtn);
 });
 
-test("GitHub heatmap cells are native buttons with accessible names", () => {
+test("GitHub heatmap uses a single focusable spatial widget with polite live updates", () => {
   const pulse = { login: "alice", myPRs: [], toReview: [], mainCI: [] };
   const activity = {
     total: 3,
@@ -282,17 +282,40 @@ test("GitHub heatmap cells are native buttons with accessible names", () => {
   const card = githubPulseCard(pulse, null, activity, () => {});
   card.querySelector(".gh-spark").fire("click");
   const detail = githubDetail(pulse, null, activity, () => {});
-  const cells = detail
+  const buttonCells = detail
     .find("BUTTON")
     .filter((b) => b.classList.contains("gh-cell"));
-  assert.equal(cells.length, 1);
-  assert.equal(cells[0].getAttribute("type"), "button");
-  assert.ok(cells[0].getAttribute("aria-label")?.includes("3"));
+  assert.equal(buttonCells.length, 0);
+  const grid = detail.querySelector(".gh-grid");
+  assert.equal(grid.getAttribute("tabindex"), "0");
+  assert.ok(grid.getAttribute("aria-label"));
+  const liveHeader = detail.querySelector(".gh-head-right");
+  assert.equal(liveHeader.getAttribute("aria-live"), "polite");
+  grid.fire("focus");
+  assert.ok(liveHeader.textContent.includes("3"));
 });
 
 test("Ticker diff rows are native buttons enabled only when showing a diff", () => {
   const tapped = [];
   const ticker = new Ticker((id) => tapped.push(id));
+  const rows = ticker.el.find(".ticker-row");
+  assert.equal(rows.length, 3);
+  for (const r of rows) {
+    assert.equal(r.tagName, "BUTTON");
+    assert.equal(r.getAttribute("type"), "button");
+    // Before sync(), all rows are empty and hidden from assistive technology.
+    assert.equal(r.getAttribute("aria-hidden"), "true");
+    // Only the shimmer span supplies accessible text; the dim overlay is hidden.
+    const textSpans = r.find(".tick-text");
+    assert.equal(textSpans.length, 2);
+    const shimmerSpan = textSpans.find((s) => s.classList.contains("shimmer"));
+    const dimSpan = textSpans.find((s) => !s.classList.contains("shimmer"));
+    assert.ok(shimmerSpan);
+    assert.ok(dimSpan);
+    assert.equal(shimmerSpan.getAttribute("aria-hidden"), null);
+    assert.equal(dimSpan.getAttribute("aria-hidden"), "true");
+  }
+
   ticker.sync({
     id: "agent_claude",
     name: "Claude",
@@ -303,21 +326,56 @@ test("Ticker diff rows are native buttons enabled only when showing a diff", () 
     steps: ["Reading file", `${DIFF_STEP_MARKER}app.ts\t4:2:7`],
     stepSeq: 1,
   });
-  const rows = ticker.el.find(".ticker-row");
-  assert.equal(rows.length, 3);
-  for (const r of rows) {
-    assert.equal(r.tagName, "BUTTON");
-    assert.equal(r.getAttribute("type"), "button");
-  }
-  // Row A: plain step -> disabled and tabindex -1
+  // Row A: plain step -> disabled, tabindex -1, exposed to AT
   assert.equal(rows[0].disabled, true);
   assert.equal(rows[0].tabIndex, -1);
-  // Row B: diff step -> enabled and tabindex 0
+  assert.equal(rows[0].getAttribute("aria-hidden"), null);
+  // Row B: diff step -> enabled, tabindex 0, exposed to AT
   assert.equal(rows[1].disabled, false);
   assert.equal(rows[1].tabIndex, 0);
+  assert.equal(rows[1].getAttribute("aria-hidden"), null);
   assert.ok(rows[1].getAttribute("aria-label")?.includes("app.ts"));
+  // Row C: permanent animation buffer -> always hidden from AT
+  assert.equal(rows[2].disabled, true);
+  assert.equal(rows[2].getAttribute("tabindex"), "-1");
+  assert.equal(rows[2].getAttribute("aria-hidden"), "true");
   rows[1].fire("click");
   assert.deepEqual(tapped, [7]);
+
+  // Mid-slide incoming step on Row C keeps Row C hidden from AT.
+  ticker.sync({
+    id: "agent_claude",
+    name: "Claude",
+    color: "#E07A5F",
+    state: "working",
+    source: "agent",
+    isIntegration: false,
+    steps: [
+      "Reading file",
+      `${DIFF_STEP_MARKER}app.ts\t4:2:7`,
+      "Running tests",
+    ],
+    stepSeq: 2,
+  });
+  ticker.tick(100);
+  assert.equal(rows[2].getAttribute("aria-hidden"), "true");
+
+  // Empty/whitespace step restores disabled state and aria-hidden="true".
+  ticker.sync({
+    id: "agent_claude",
+    name: "Claude",
+    color: "#E07A5F",
+    state: "working",
+    source: "agent",
+    isIntegration: false,
+    steps: ["Reading file", "   "],
+    stepSeq: 1,
+  });
+  assert.equal(rows[0].getAttribute("aria-hidden"), null);
+  assert.equal(rows[1].disabled, true);
+  assert.equal(rows[1].tabIndex, -1);
+  assert.equal(rows[1].getAttribute("aria-hidden"), "true");
+  assert.equal(rows[2].getAttribute("aria-hidden"), "true");
 });
 
 test("scrollableRegion sets tabindex, role, and live aria-label across views and settings", () => {

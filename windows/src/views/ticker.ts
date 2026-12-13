@@ -29,7 +29,7 @@ const EASE = cubicBezier(0.4, 0, 0.2, 1);
 
 /** The current row's text once the turn is over (TickerRowView staticColor). */
 const STILL_CURRENT = "#c9cdd4";
-const DIM = "#6b7079";
+const DIM = "var(--dim-2)";
 
 interface Row {
   el: HTMLButtonElement;
@@ -51,12 +51,13 @@ interface Row {
 function makeRow(interactive: boolean): Row {
   const chevron = svg(ICONS.chevronRight, 9, { stroke: 2.4 });
   const check = svg(ICONS.check, 8, { stroke: 2.2 });
-  check.style.color = "#454850"; // the completed tick is dimmer than the chevron
+  check.style.color = "var(--dim-4)"; // the completed tick is dimmer than the chevron
   check.style.position = "absolute";
   chevron.style.position = "absolute";
   const shimmer = h("span", { class: "tick-text shimmer" });
   const dim = h("span", {
     class: "tick-text",
+    "aria-hidden": "true",
     // top:0 is where a one-line row already put it; it also keeps a text wider
     // than the row on that line instead of dropping it below the row.
     style: `position:absolute;top:0;left:0;right:0;color:${DIM}`,
@@ -72,7 +73,12 @@ function makeRow(interactive: boolean): Row {
   const counts = h("span", { class: "tick-count" }, plus, minus);
   const el = h(
     "button",
-    { type: "button", class: "ticker-row", tabindex: "-1" },
+    {
+      type: "button",
+      class: "ticker-row",
+      tabindex: "-1",
+      "aria-hidden": "true",
+    },
     h(
       "span",
       { class: "tick-icon", style: "position:relative" },
@@ -130,6 +136,11 @@ function setText(row: Row, text: string) {
     row.el.disabled = true;
     row.el.tabIndex = -1;
     row.el.removeAttribute("aria-label");
+  }
+  if (row.interactive && shown.trim().length > 0) {
+    row.el.removeAttribute("aria-hidden");
+  } else {
+    row.el.setAttribute("aria-hidden", "true");
   }
 }
 

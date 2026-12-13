@@ -1,6 +1,7 @@
 // "Conectar com o GitHub": o cartão da conta, usado em Ajustes → Integrações e na página de ajudantes de
 // repositório. Só olha o `gh` quando abre e quando o dono clica; não há timer.
 
+import { alertBanner } from "../core/live-region";
 import { h, clear } from "../views/dom";
 import { errorState } from "../hub/ui";
 import {
@@ -24,6 +25,7 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
   );
 
   let conta: ContaGithub | null = null;
+  let lastAviso = "";
   let aviso = "";
   let ocupado = false;
 
@@ -97,8 +99,13 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
     body.append(linha);
     if (aviso)
       body.append(
-        h("div", { class: "notice err", role: "alert", text: aviso }),
+        alertBanner({
+          class: "notice err",
+          text: aviso,
+          silent: aviso === lastAviso,
+        }),
       );
+    lastAviso = aviso;
     body.append(h("div", { class: "hint", text: AVANCADO }));
   }
 
