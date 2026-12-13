@@ -3,7 +3,7 @@
 // the app in front, from the foreground window's program.
 
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -15,14 +15,23 @@ use windows::Win32::Security::{
     GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenElevation,
     TokenIntegrityLevel, TOKEN_ELEVATION, TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
 };
+use windows::Win32::System::Com::{
+    CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
     QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Accessibility::{
+    CUIAutomation, IUIAutomation, UIA_ControlTypePropertyId, UIA_MenuBarControlTypeId,
+    UIA_MenuControlTypeId, UIA_MenuItemControlTypeId, UIA_TabItemControlTypeId,
+    UIA_ToolBarControlTypeId, UIA_CONTROLTYPE_ID,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, MapVirtualKeyW, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT,
-    KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY,
+    GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, MapVirtualKeyW, SendInput, ToUnicodeEx,
+    HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY,
+    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_MENU,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EnumWindows, GetForegroundWindow, GetGUIThreadInfo,
@@ -62,10 +71,18 @@ const ALL_MODIFIER_VKS: [u32; 8] = [
 /// Unassigned: pressed and released by Coucou so a held Alt or Win, once let
 /// go, opens neither the app's menu bar nor the Start menu.
 const VK_MASK: u16 = 0xE8;
-/// How long the mask waits after the Alt or Win went down, for it to reach the app.
-const MASK_DELAY_MS: u64 = 50;
+/// Minimal dispatch yield so the hardware Alt/Win press leaves the low-level
+/// hook and reaches the foreground app before `VK_MASK` is injected.
+const MASK_DISPATCH_DELAY_MS: u64 = 3;
+/// Hard bound on the paste-time UI Automation focused-control check so a slow
+/// or hung app fails open instead of blocking valid pasting.
+const UIA_MENU_TIMEOUT: Duration = Duration::from_millis(50);
 /// Pacing between modifier down, V press/release, and modifier up in `send_paste`.
 const PASTE_STEP_DELAY_MS: u64 = 12;
+/// Representative keys that produce a character or dead key under Ctrl+Alt
+/// (AltGr) on AltGr layouts (ABNT2, US-International, European layouts) and
+/// produce nothing on standard non-AltGr layouts (US QWERTY).
+const ALTGR_PROBE_VKS: [u32; 9] = [0x31, 0x32, 0x33, 0x34, 0x41, 0x43, 0x45, 0x51, 0x57];
 
 /// Modifier keys never count as "another key": AltGr even sends a fake left
 /// Ctrl with every right Alt.
@@ -117,8 +134,6 @@ struct Watch {
     vks: Vec<u32>,
     modifier: Vec<bool>,
     combo: Combo,
-    /// It holds Alt or Win: those are masked when it starts.
-    masks: bool,
 }
 
 /// One watched shortcut with its channel. All active slots share a single
@@ -187,6 +202,97 @@ fn send(slot: &Slot, event: KeyEvent) {
     }
 }
 
+/// Returns whether `hkl` maps Ctrl+Alt (AltGr) to any character or dead key,
+/// without mutating the kernel keyboard dead-key state (flag `0x4`).
+fn layout_has_altgr(hkl: HKL) -> bool {
+    let mut state = [0u8; 256];
+    state[VK_CONTROL.0 as usize] = 0x80;
+    state[VK_MENU.0 as usize] = 0x80;
+    for vk in ALTGR_PROBE_VKS {
+        let scan = unsafe { MapVirtualKeyExW(vk, MAPVK_VK_TO_VSC, Some(hkl)) };
+        let mut buf = [0u16; 8];
+        let n = unsafe { ToUnicodeEx(vk, scan, &state, &mut buf, 0x4, Some(hkl)) };
+        if n < 0 {
+            return true;
+        }
+        if n > 0 {
+            let typed = String::from_utf16_lossy(&buf[..(n as usize).min(buf.len())]);
+            if typed.chars().any(|c| !c.is_control()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Cached AltGr capability for the foreground thread's active keyboard layout.
+/// Adapts immediately on layout switches without restarting the keyboard hook.
+fn foreground_layout_has_altgr() -> bool {
+    static CACHE: Mutex<Option<(isize, bool)>> = Mutex::new(None);
+    let hwnd = unsafe { GetForegroundWindow() };
+    let tid = if hwnd.0.is_null() {
+        0
+    } else {
+        unsafe { GetWindowThreadProcessId(hwnd, None) }
+    };
+    let hkl = unsafe { GetKeyboardLayout(tid) };
+    if hkl.0.is_null() {
+        return false;
+    }
+    let raw = hkl.0 as isize;
+    if let Some((cached_raw, cached_altgr)) = *CACHE.lock().unwrap_or_else(|e| e.into_inner()) {
+        if cached_raw == raw {
+            return cached_altgr;
+        }
+    }
+    let has_altgr = layout_has_altgr(hkl);
+    *CACHE.lock().unwrap_or_else(|e| e.into_inner()) = Some((raw, has_altgr));
+    has_altgr
+}
+
+/// Returns the menu key in `vks` that needs masking on press, if any.
+/// `VK_LMENU`, `VK_LWIN`, and `VK_RWIN` always need masking; `VK_RMENU` only
+/// needs masking when it is not acting as AltGr (neither paired with
+/// `VK_LCONTROL` nor on an AltGr-capable foreground keyboard layout).
+fn menu_vk_for_shortcut(
+    vks: &[u32],
+    paired_lcontrol: bool,
+    layout_has_altgr: impl FnOnce() -> bool,
+) -> Option<u32> {
+    if let Some(vk) = vks.iter().copied().find(|&v| is_menu_key(v, true)) {
+        return Some(vk);
+    }
+    if vks.contains(&VK_RMENU) {
+        let has_altgr = (!vks.contains(&VK_LCONTROL) && paired_lcontrol) || layout_has_altgr();
+        if is_menu_key(VK_RMENU, has_altgr) {
+            return Some(VK_RMENU);
+        }
+    }
+    None
+}
+
+/// Persistent worker thread that injects `VK_MASK` after a minimal dispatch
+/// yield so `shared_hook` never spawns a thread or blocks on a keypress.
+fn mask_worker() -> &'static SyncSender<u32> {
+    static TX: OnceLock<SyncSender<u32>> = OnceLock::new();
+    TX.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel::<u32>(8);
+        let _ = std::thread::Builder::new()
+            .name("coucou-flow-mask".into())
+            .spawn(move || {
+                while let Ok(menu_vk) = rx.recv() {
+                    std::thread::sleep(Duration::from_millis(MASK_DISPATCH_DELAY_MS));
+                    mask_menu(menu_vk);
+                }
+            });
+        tx
+    })
+}
+
+fn schedule_mask(menu_vk: u32) {
+    let _ = mask_worker().try_send(menu_vk);
+}
+
 unsafe extern "system" fn shared_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
     if code >= 0 {
         let info = &*(lparam.0 as *const KBDLLHOOKSTRUCT);
@@ -195,24 +301,19 @@ unsafe extern "system" fn shared_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
             let down = matches!(wparam.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
             let up = matches!(wparam.0 as u32, WM_KEYUP | WM_SYSKEYUP);
             let mut swallow = false;
-            let mut should_mask = false;
+            let mut mask_vk = None;
             for slot in [&DICTATION, &AGENT, &CLICK_HOLD] {
                 let (own, mask) = on_key(slot, info.vkCode, down, up);
                 if own {
                     swallow = true;
                 }
-                if mask {
-                    should_mask = true;
+                if mask.is_some() {
+                    mask_vk = mask;
                 }
             }
             // Never inject from inside the hook: Windows hands it injected keys of its own.
-            if should_mask {
-                // The Alt or Win is still inside this hook: wait for it to reach the
-                // app, or the mask lands before it and the menu still opens.
-                std::thread::spawn(|| {
-                    std::thread::sleep(Duration::from_millis(MASK_DELAY_MS));
-                    mask_menu();
-                });
+            if let Some(vk) = mask_vk {
+                schedule_mask(vk);
             }
             if swallow {
                 // A shortcut's own non-modifier letter (Alt + Shift + F): the app in front
@@ -225,15 +326,15 @@ unsafe extern "system" fn shared_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
     CallNextHookEx(None, code, wparam, lparam)
 }
 
-/// One key for one slot. Returns `(swallow_non_modifier, schedule_after_down_mask)`.
-fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> (bool, bool) {
+/// One key for one slot. Returns `(swallow_non_modifier, menu_vk_to_mask)`.
+fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> (bool, Option<u32>) {
     let mut guard = slot.watch.lock().unwrap();
     let Some(w) = guard.as_mut() else {
-        return (false, false);
+        return (false, None);
     };
     if let Some(i) = w.vks.iter().position(|&k| k == vk) {
         if !down && !up {
-            return (false, false);
+            return (false, None);
         }
         if down {
             let vks = &w.vks;
@@ -241,24 +342,31 @@ fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> (bool, bool) {
         }
         let was_all = w.combo.all_held();
         let edge = w.combo.key(i, down);
-        let masks = w.masks;
         // A key that isn't a modifier is the shortcut's own while it is held:
         // its press (the one that completes it), repeats and release.
         let own = !w.modifier[i]
             && (matches!(edge, ComboEdge::Down | ComboEdge::Repeat) || (up && was_all));
+        let mask_vk = if edge == ComboEdge::Down {
+            let candidate =
+                menu_vk_for_shortcut(&w.vks, is_vk_down(VK_LCONTROL), foreground_layout_has_altgr);
+            (mask_step(edge, candidate.is_some(), vk) == MaskStep::AfterDown)
+                .then_some(candidate)
+                .flatten()
+        } else {
+            None
+        };
         drop(guard);
-        let step = mask_step(edge, masks, vk);
         match edge {
             ComboEdge::Down => send(slot, KeyEvent::Down),
             ComboEdge::Repeat => send(slot, KeyEvent::Repeat),
             ComboEdge::Up => send(slot, KeyEvent::Up),
             ComboEdge::Part | ComboEdge::Outside => {}
         }
-        return (own, step == MaskStep::AfterDown);
+        return (own, mask_vk);
     }
     drop(guard);
     if !down {
-        return (false, false);
+        return (false, None);
     }
     let cancel_vk = slot.cancel_vk.load(Ordering::SeqCst);
     if vk == cancel_vk {
@@ -283,12 +391,17 @@ fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> (bool, bool) {
     } else if !is_modifier(vk) {
         send(slot, KeyEvent::Other);
     }
-    (false, false)
+    (false, None)
 }
 
 /// A key nobody uses, pressed and released: Windows then reads the held Alt or
 /// Win as part of a shortcut, so letting it go opens no menu.
-fn mask_menu() {
+/// Checks `is_vk_down(menu_vk)` first so a stale mask is never injected after
+/// the key has already been released.
+fn mask_menu(menu_vk: u32) {
+    if !is_vk_down(menu_vk) {
+        return;
+    }
     let inputs = [key_input(VK_MASK, false), key_input(VK_MASK, true)];
     let sent = unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) };
     if sent as usize != inputs.len() {
@@ -363,12 +476,12 @@ fn listen_in(
         return Err(format!("unknown keys: {codes:?}"));
     }
     let modifier: Vec<bool> = codes.iter().map(|c| is_modifier_code(c)).collect();
-    let masks = vks.iter().any(|&v| is_menu_key(v));
+    // Ensure the persistent mask worker thread is ready before the hook runs.
+    let _ = mask_worker();
     *slot.watch.lock().unwrap() = Some(Watch {
         combo: Combo::new(vks.len()),
         vks,
         modifier,
-        masks,
     });
     *slot.sink.lock().unwrap() = Some(tx);
 
@@ -722,14 +835,56 @@ pub fn foreground_target() -> (Option<(String, String)>, Option<u64>) {
     (program_of(hwnd), Some(hwnd.0 as usize as u64))
 }
 
-/// Whether the foreground window's thread is currently in a menu loop
-/// (menu bar, popup menu, or system menu), where Ctrl+V would be swallowed.
-pub fn foreground_in_menu_mode() -> bool {
+/// Whether a UI Automation `UIA_ControlTypePropertyId` value indicates a menu,
+/// menu bar, menu item, toolbar, or ribbon tab that would swallow Ctrl+V.
+fn is_uia_menu_control_type(control_type: i32) -> bool {
+    let id = UIA_CONTROLTYPE_ID(control_type);
+    id == UIA_MenuControlTypeId
+        || id == UIA_MenuBarControlTypeId
+        || id == UIA_MenuItemControlTypeId
+        || id == UIA_ToolBarControlTypeId
+        || id == UIA_TabItemControlTypeId
+}
+
+unsafe fn focused_uia_control_type() -> Option<i32> {
+    let hr = CoInitializeEx(None, COINIT_MULTITHREADED);
+    let should_uninit = hr.is_ok();
+    let result = (|| -> Option<i32> {
+        let uia: IUIAutomation =
+            CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
+        let focused = uia.GetFocusedElement().ok()?;
+        let val = focused
+            .GetCurrentPropertyValue(UIA_ControlTypePropertyId)
+            .ok()?;
+        i32::try_from(&val).ok()
+    })();
+    if should_uninit {
+        CoUninitialize();
+    }
+    result
+}
+
+/// Runs a bounded (50 ms) UI Automation focused-element check on a worker
+/// thread, reading only numeric `UIA_ControlTypePropertyId`. Fails open
+/// (`false`) on timeout or COM error so slow apps do not block valid pasting.
+fn uia_focused_element_is_menu() -> bool {
+    let (tx, rx) = mpsc::channel();
+    let spawned = std::thread::Builder::new()
+        .name("coucou-flow-uia-menu".into())
+        .spawn(move || {
+            let _ = tx.send(unsafe { focused_uia_control_type() });
+        });
+    if spawned.is_err() {
+        return false;
+    }
+    rx.recv_timeout(UIA_MENU_TIMEOUT)
+        .ok()
+        .flatten()
+        .is_some_and(is_uia_menu_control_type)
+}
+
+fn win32_menu_mode_for(hwnd: HWND) -> bool {
     unsafe {
-        let hwnd = GetForegroundWindow();
-        if hwnd.0.is_null() {
-            return false;
-        }
         let thread_id = GetWindowThreadProcessId(hwnd, None);
         if thread_id == 0 {
             return false;
@@ -744,6 +899,20 @@ pub fn foreground_in_menu_mode() -> bool {
         let menu_flags = GUI_INMENUMODE | GUI_POPUPMENUMODE | GUI_SYSTEMMENUMODE;
         (info.flags & menu_flags).0 != 0
     }
+}
+
+/// Whether the foreground window's thread is currently in a menu loop
+/// (native Win32 menu flags) or holds UI Automation focus on a custom menu,
+/// menu bar, toolbar, or ribbon tab, where Ctrl+V would be swallowed.
+pub fn foreground_in_menu_mode() -> bool {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return false;
+    }
+    if win32_menu_mode_for(hwnd) {
+        return true;
+    }
+    uia_focused_element_is_menu()
 }
 
 /// Apps with a visible window, for "Add an app" in Styles.
@@ -804,5 +973,58 @@ mod tests {
         assert!(!is_target_higher_privilege(medium, low));
         assert!(!is_target_higher_privilege(high, high));
         assert!(is_target_higher_privilege(high, system));
+    }
+
+    #[test]
+    fn uia_menu_control_type_classifies_menus_toolbars_ribbons_and_edits() {
+        use windows::Win32::UI::Accessibility::{
+            UIA_ButtonControlTypeId, UIA_DocumentControlTypeId, UIA_EditControlTypeId,
+        };
+
+        assert!(is_uia_menu_control_type(UIA_MenuControlTypeId.0));
+        assert!(is_uia_menu_control_type(UIA_MenuBarControlTypeId.0));
+        assert!(is_uia_menu_control_type(UIA_MenuItemControlTypeId.0));
+        assert!(is_uia_menu_control_type(UIA_ToolBarControlTypeId.0));
+        assert!(is_uia_menu_control_type(UIA_TabItemControlTypeId.0));
+
+        assert!(!is_uia_menu_control_type(UIA_EditControlTypeId.0));
+        assert!(!is_uia_menu_control_type(UIA_DocumentControlTypeId.0));
+        assert!(!is_uia_menu_control_type(UIA_ButtonControlTypeId.0));
+    }
+
+    #[test]
+    fn menu_vk_for_shortcut_respects_altgr_and_paired_lcontrol() {
+        // Left Alt and Win keys always need masking without querying the layout.
+        assert_eq!(
+            menu_vk_for_shortcut(&[VK_LMENU], false, || panic!("should not query layout")),
+            Some(VK_LMENU)
+        );
+        assert_eq!(
+            menu_vk_for_shortcut(&[VK_LCONTROL, VK_LWIN], true, || panic!(
+                "should not query layout"
+            )),
+            Some(VK_LWIN)
+        );
+
+        // Right Alt on non-AltGr layout (US QWERTY): masked.
+        assert_eq!(
+            menu_vk_for_shortcut(&[VK_RMENU], false, || false),
+            Some(VK_RMENU)
+        );
+
+        // Right Alt on AltGr layout (detected via layout query): not masked.
+        assert_eq!(menu_vk_for_shortcut(&[VK_RMENU], false, || true), None);
+
+        // Right Alt with paired VK_LCONTROL (ABNT2 AltGr): not masked, no layout query needed.
+        assert_eq!(
+            menu_vk_for_shortcut(&[VK_RMENU], true, || panic!("should not query layout")),
+            None
+        );
+
+        // Non-menu shortcuts never mask.
+        assert_eq!(
+            menu_vk_for_shortcut(&[VK_RCONTROL], false, || panic!("should not query layout")),
+            None
+        );
     }
 }
