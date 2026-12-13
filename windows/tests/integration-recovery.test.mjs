@@ -105,7 +105,15 @@ test("secretFieldRow: mantém valor digitado, exibe alertBanner e recupera ao cl
   });
   assert.equal(present["orbit-ponte-orbit-key"], true);
   assert.equal(input.value, "", "campo é limpo após salvar com sucesso");
-  assert.equal(row.find(".notice").length, 0, "banner de erro é limpo");
+  assert.equal(
+    row.querySelectorAll('[role="alert"]').length,
+    0,
+    "banner de erro é limpo",
+  );
+  assert.ok(
+    row.querySelector('[role="status"]')?.classList.contains("ok"),
+    "confirmação de salvamento é exibida",
+  );
 });
 
 test("secretFieldRow: salvar vazio remove segredo e limpa erro anterior", async () => {
@@ -149,7 +157,8 @@ test("secretFieldRow: salvar vazio remove segredo e limpa erro anterior", async 
   await flush();
   assert.deepEqual(calls.at(-1), { key: "github-token", value: "" });
   assert.equal(present["github-token"], false);
-  assert.equal(row.find(".notice").length, 0);
+  assert.equal(row.querySelectorAll('[role="alert"]').length, 0);
+  assert.ok(row.querySelector('[role="status"]')?.classList.contains("ok"));
 });
 
 test("claudeSection: sem texto Coucou ou cargo build e oferece Verificar novamente", async () => {
