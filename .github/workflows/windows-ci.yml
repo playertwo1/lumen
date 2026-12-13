@@ -75,7 +75,7 @@ jobs:
         run: npm run format:check
 
       - name: Pre-commit validation checks
-        run: python ../scripts/pre-commit-check.py --all-files
+        run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Type check
         run: npx tsc --noEmit

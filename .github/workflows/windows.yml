@@ -77,7 +77,7 @@ jobs:
           python-version: "3.x"
 
       - name: Pre-commit validation checks
-        run: python ../scripts/pre-commit-check.py --all-files
+        run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Build the hook for Rust tests
         run: cargo build --release -p coucou-hook

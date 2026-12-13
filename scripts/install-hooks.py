@@ -16,6 +16,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 HOOKS_DIR_REL = ".githooks"
+HOOK_NAMES = ("pre-commit", "pre-push")
 
 
 def run_git(*args: str, check: bool = False) -> subprocess.CompletedProcess[str]:
@@ -42,10 +43,11 @@ def main() -> int:
         sys.stdout.reconfigure(encoding="utf-8")
 
     hooks_dir = ROOT / HOOKS_DIR_REL
-    pre_commit = hooks_dir / "pre-commit"
-    if not pre_commit.is_file():
-        print(f"Error: expected hook script at {pre_commit}", file=sys.stderr)
-        return 1
+    hook_paths = [hooks_dir / name for name in HOOK_NAMES]
+    for hook_path in hook_paths:
+        if not hook_path.is_file():
+            print(f"Error: expected hook script at {hook_path}", file=sys.stderr)
+            return 1
 
     # Check effective core.hooksPath (local, global, or system) so we never
     # shadow or overwrite an existing hook configuration.
@@ -55,7 +57,8 @@ def main() -> int:
     if existing:
         existing_norm = existing.rstrip("/\\")
         if existing_norm == HOOKS_DIR_REL or Path(existing).resolve() == hooks_dir.resolve():
-            ensure_executable(pre_commit)
+            for hook_path in hook_paths:
+                ensure_executable(hook_path)
             print(f"Git hooks are already configured (core.hooksPath = {existing}).")
             return 0
 
@@ -72,8 +75,9 @@ def main() -> int:
         print(f"Error: failed to set core.hooksPath: {result.stderr.strip()}", file=sys.stderr)
         return result.returncode
 
-    ensure_executable(pre_commit)
-    print(f"Configured git core.hooksPath = {HOOKS_DIR_REL}")
+    for hook_path in hook_paths:
+        ensure_executable(hook_path)
+    print(f"Configured git core.hooksPath = {HOOKS_DIR_REL} ({', '.join(HOOK_NAMES)})")
     print("Run manual full checks anytime with: python3 scripts/pre-commit-check.py --all-files")
     return 0
 
