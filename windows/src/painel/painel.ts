@@ -112,10 +112,12 @@ import {
   rowsFromView,
   groupByDayAt,
   groupMails,
+  agentsTabLabel,
   hojeCounts,
   keepMail,
   mailGroupLabel,
   mailKey,
+  matchSessionCard,
   tagsByMail,
   MAIL_FILTERS,
   type MailFilter,
@@ -178,7 +180,7 @@ import { githubTab } from "./aba-github";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { abaQuadro } from "./aba-quadro";
 import { buildPrompt } from "../views/chat";
-import { cotasPane, todayAgentsDetail } from "./aba-agentes-hoje";
+import { cotasPane, isCodexAgent, todayAgentsDetail } from "./aba-agentes-hoje";
 import { t, tl } from "../i18n/i18n";
 import { buildLaunch, type LaunchHost } from "../views/launch";
 import type { ViewActions, ViewHost } from "../views/views";
@@ -291,6 +293,8 @@ interface PainelState {
   triageFilter: TriageFilter;
   mailBusy: "summary" | "triage" | null;
   agentSelected: string | null;
+  /** Aba Agentes: escolha explícita do resumo "Hoje nos agentes" (preserva null em keepSelection). */
+  agentToday: boolean;
   /** Aba Agentes: o cartão "Nova sessão" só expande sob demanda pelo botão "+ Nova sessão". */
   launchOpen: boolean;
   /** O item escolhido na aba GitHub ("pr:…", "repo:…", "prop:…"); sem ele, a atividade. */
@@ -388,6 +392,7 @@ function initialState(): PainelState {
     triageFilter: "todas",
     mailBusy: null,
     agentSelected: null,
+    agentToday: false,
     launchOpen: false,
     githubSelected: null,
     githubAsked: false,
@@ -599,7 +604,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.mailError = null;
     }
     const rows = roundRows ?? currentRows();
-    if (!rows.some((r) => r.id === st.agentSelected))
+    if (st.agentToday) st.agentSelected = null;
+    else if (!rows.some((r) => r.id === st.agentSelected))
       st.agentSelected = rows[0]?.id ?? null;
   }
 
@@ -1021,26 +1027,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     await refresh();
   }
 
-  /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando, tarefas de hoje). */
+  /** Os contadores de cada aba (conversas esperando, e-mails não lidos, agentes aguardando/trabalhando, tarefas de hoje). */
   function tabCounts(): Partial<
-    Record<PainelArea, { n: number; label: string }>
+    Record<PainelArea, { n: number; label: string; ariaLabel?: string }>
   > {
     const waiting = whatsappCards(st.board).filter(
       (c) => c.column === "precisa",
     ).length;
     const unreadChats = liveRows().filter((r) => r.unread > 0).length;
     const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
+    const rows = roundRows ?? currentRows();
+    const needing = rows.filter((r) => r.mood === "needs").length;
+    const working = rows.filter((r) => r.mood === "working").length;
     const counts = hojeCounts(
       waiting,
       unreadChats,
       liveMail().length,
-      (roundRows ?? currentRows()).filter((r) => r.mood === "needs").length,
+      needing,
       tasksToday,
+      working,
     );
     return {
       whatsapp: { n: counts.conversas, label: t("Waiting conversations") },
       email: { n: counts.emails, label: t("Unread e-mails") },
-      agentes: { n: counts.agentes, label: t("Agents waiting") },
+      agentes: {
+        n: counts.agentes,
+        label: t("Agents waiting"),
+        ariaLabel: agentsTabLabel(needing, working),
+      },
       dia: { n: counts.tarefas, label: t("Tasks today") },
     };
   }
@@ -1105,14 +1119,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         count && count.n > 0
           ? h("span", { class: "pn-tab-badge", text: String(count.n) })
           : null;
+      const countText =
+        badge && count
+          ? count.ariaLabel || `${count.n} ${count.label}`
+          : undefined;
       const tab = h(
         "button",
         {
           type: "button",
           class: a === area ? "pn-tab on" : "pn-tab",
-          "aria-label":
-            badge && count ? `${name}, ${count.n} ${count.label}` : name,
-          title: badge && count ? `${count.n} ${count.label}` : undefined,
+          "aria-label": countText ? `${name}, ${countText}` : name,
+          title: countText,
           onclick: () => select(a),
         },
         h("span", { text: name }),
@@ -1136,17 +1153,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     (tabs.querySelector(".pn-tab.on") as HTMLElement | null)?.focus();
   }
 
-  /** As pílulas do canto: as mesmas da ilha, e o clique leva para a aba delas. */
+  /** As pílulas do canto: as mesmas da ilha mais o agente focado quando ativo, até 4; o clique leva para a aba delas. */
   function drawPills() {
-    const tasks = State.otherTasks.slice(0, 4);
+    const focused = State.tasks.find((x) => x.id === State.focusId) ?? null;
+    const focusedActive =
+      focused !== null &&
+      focused.source !== "n8n" &&
+      (focused.state !== "idle" ||
+        focused.steps.length > 0 ||
+        !!focused.sessionId ||
+        !!focused.finalLine ||
+        State.pendingApproval?.pillId === focused.id ||
+        State.approvalQueue.some((q) => q.pillId === focused.id));
+    const tasks = focusedActive
+      ? [...State.otherTasks.slice(0, 3), focused]
+      : State.otherTasks.slice(0, 4);
     const key = tasks
-      .map((x) => `${x.id}:${x.color}:${x.pillBadge ?? ""}`)
+      .map(
+        (x) =>
+          `${x.id}:${x.color}:${x.pillBadge ?? ""}:${x.id === State.focusId ? "1" : "0"}:${x.state}`,
+      )
       .join("|");
     if (key === st.pillsKey) return;
     st.pillsKey = key;
     clear(pills);
     for (const x of tasks) {
       const pill = buildPill(x, () => pickPill(x));
+      if (x.id === State.focusId) pill.classList.add("focused");
       pills.append(pill);
     }
     pruneMiniBots();
@@ -1158,6 +1191,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const rows = currentRows();
     if (rows.some((r) => r.id === x.id)) {
       st.agentSelected = x.id;
+      st.agentToday = false;
       select("agentes");
     }
   }
@@ -2696,35 +2730,80 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // ── Agentes ──
 
+  function openDelegatedSession(card: KanbanCard) {
+    const match = matchSessionCard(card, currentRows());
+    if (match) {
+      const x = task(match.id);
+      if (x) {
+        if (isCodexAgent(x.name) && x.sessionId)
+          void Bridge.openCodexSession(x.sessionId);
+        else if (x.id === "agent_claude-desktop")
+          void Bridge.openClaudeDesktop();
+        else void Bridge.openSession(x.sessionId ?? null, x.sessionCwd ?? null);
+        return;
+      }
+    }
+    const parts = card.title.split(" · ").map((p) => p.trim());
+    const agent = parts[0] ?? "";
+    const project = parts.length >= 2 ? parts.slice(1).join(" · ") : null;
+    if (isCodexAgent(agent)) {
+      const hist =
+        st.history?.find(
+          (s) =>
+            isCodexAgent(s.agent) &&
+            project &&
+            (s.project ?? "").trim().toLocaleLowerCase("pt-BR") ===
+              project.toLocaleLowerCase("pt-BR"),
+        ) ?? null;
+      void Bridge.openCodexSession(hist?.sessionId ?? card.id);
+    } else {
+      void Bridge.openSession(card.id, project);
+    }
+  }
+
   function drawAgents(): HTMLElement {
     const rows = roundRows ?? currentRows();
     const why = agentsNote(rows);
-    const list = rows.map((r) => {
-      const status = sessionStatus(r);
-      const li = listRow(
-        r.id === st.agentSelected,
-        () => {
-          st.agentSelected = r.id;
-          draw();
-        },
-        h("div", { class: "pn-row-title", text: r.name }),
-        h("div", {
-          class: "pn-row-sub",
-          text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state),
-        }),
-        moodTag(r),
-      );
-      li.classList.add(`st-${status}`);
-      li.append(
-        h("span", {
-          class: `pn-chip-status ${status}`,
-          text: statusLabel(status),
-        }),
-      );
-      return li;
-    });
-    if (why) list.push(empty(why));
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
+    const todayBtn = listRow(
+      row === null,
+      () => {
+        st.agentSelected = null;
+        st.agentToday = true;
+        draw();
+      },
+      h("div", { class: "pn-row-title", text: t("Today in the agents") }),
+    );
+    todayBtn.classList.add("pn-agent-today");
+    const list: HTMLElement[] = [
+      todayBtn,
+      ...rows.map((r) => {
+        const status = sessionStatus(r);
+        const li = listRow(
+          r.id === st.agentSelected,
+          () => {
+            st.agentSelected = r.id;
+            st.agentToday = false;
+            draw();
+          },
+          h("div", { class: "pn-row-title", text: r.name }),
+          h("div", {
+            class: "pn-row-sub",
+            text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state),
+          }),
+          moodTag(r),
+        );
+        li.classList.add(`st-${status}`);
+        li.append(
+          h("span", {
+            class: `pn-chip-status ${status}`,
+            text: statusLabel(status),
+          }),
+        );
+        return li;
+      }),
+    ];
+    if (why) list.push(empty(why));
     const detail = scrollableRegion(
       h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
       "Detalhes do agente",
@@ -2742,6 +2821,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           today: st.todayUsage,
           history: st.history,
           delegated: delegatedSessions(st.board?.cards ?? []),
+          onOpenDelegated: openDelegatedSession,
         }),
       );
     const sessions = pane(
@@ -2849,6 +2929,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       open: (card, to) => {
         if (to === "whatsapp") st.waSelected = card.id;
         if (to === "email") st.mailSelected = card.id;
+        if (to === "agentes") {
+          const match = matchSessionCard(card, currentRows());
+          if (match) {
+            st.agentSelected = match.id;
+            st.agentToday = false;
+          } else {
+            st.agentSelected = null;
+            st.agentToday = true;
+          }
+        }
         select(to);
       },
       move: (card, to) => void moveCard(card, to),
@@ -3752,6 +3842,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         (State.pendingApproval?.requestId ?? "") +
         "\u0003" +
         (st.agentSelected ?? "") +
+        "\u0003" +
+        (st.agentToday ? "1" : "0") +
         "\u0003" +
         plans;
       if (key !== st.agentsKey) {

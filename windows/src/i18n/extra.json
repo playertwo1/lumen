@@ -9427,6 +9427,15 @@
     "Agents waiting": {
       "pt-BR": "Agentes aguardando"
     },
+    "Agents working": {
+      "pt-BR": "Agentes trabalhando"
+    },
+    "{waiting} waiting, {working} working": {
+      "pt-BR": "{waiting} aguardando, {working} trabalhando"
+    },
+    "Resume session": {
+      "pt-BR": "Retomar"
+    },
     "No e-mail matches this filter.": {
       "pt-BR": "Nenhum e-mail com este filtro."
     },
