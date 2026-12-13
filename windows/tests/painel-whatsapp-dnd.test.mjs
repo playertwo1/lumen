@@ -124,6 +124,7 @@ test("a barra Não perturbe aparece desligada, e ao abrir mostra as quatro dura�
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const toggle = button(page, "Não perturbe");
   assert.ok(toggle, "botão Não perturbe");
@@ -144,6 +145,7 @@ test("sem conversa nenhuma a barra Não perturbe continua à vista", async (t) =
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.ok(button(page, "Não perturbe"), "a barra aparece mesmo sem conversa");
 });
@@ -153,6 +155,7 @@ test("escolher 1 hora envia o silêncio até daqui a uma hora, avisa e o Desfaze
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   button(page, "Não perturbe").fire("click");
   const before = Date.now();
@@ -177,6 +180,7 @@ test("com o silêncio ligado a barra mostra até quando, e o Desligar envia até
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.match(page.textContent, /Silenciado até \d{2}:\d{2}/);
   assert.equal(
@@ -200,6 +204,7 @@ test("com uma conversa silenciada aparece Silenciadas (1) e Reativar a devolve p
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const head = button(page, "Silenciadas (1)");
   assert.ok(head, "cabeçalho com a contagem");
@@ -224,6 +229,7 @@ test("com whatsapp_ignored devolvendo null nada quebra: sem o bloco de silenciad
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   assert.equal(page.find(".pn-wa-ignored").length, 0);
   assert.equal(button(page, "Silenciadas (0)"), undefined);
@@ -245,6 +251,7 @@ test("Silenciar conversa pede a confirmação, e o aviso desfaz pelo whatsapp_un
   WhatsApp.view = waView([]);
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   await flush();
   // O primeiro clique só arma (o rótulo passa a "Confirmar: silenciar"); o segundo, no mesmo botão, confirma.
