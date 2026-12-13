@@ -618,6 +618,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "{n} conversations are waiting for your reply.",
   "{n} new notices: promises and suggestions.",
   "Big panel",
+  "Big panel tabs",
   "No conversation is waiting for you.",
   "No e-mail is waiting for you.",
   "Edited {file}",
