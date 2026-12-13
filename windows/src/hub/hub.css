@@ -7058,7 +7058,7 @@ button.hub-icon.tasks-cal-close {
   outline: 2px solid var(--hub-accent);
   outline-offset: 2px;
 }
-[role="region"][tabindex="0"]:focus-visible { outline: 2px solid #5eead4; outline-offset: -2px; border-radius: 6px; }
+[role="region"][tabindex="0"]:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: -2px; border-radius: 6px; }
 
 /* ── Sidebar Ctrl+P hint badge ────────────────────────────────────────────── */
 .hub-search-kbd {
@@ -7420,4 +7420,3 @@ button.hub-icon.tasks-cal-close {
     transition: none;
   }
 }
-

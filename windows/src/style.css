@@ -838,7 +838,7 @@ body {
 }
 
 .ticker-row:focus-visible {
-  outline: 2px solid #5eead4;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 1px;
   border-radius: 4px;
 }
@@ -1047,8 +1047,8 @@ body {
 }
 
 .pill:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .pill .mini {
@@ -2051,14 +2051,14 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .launch-chip.on {
-  background: rgba(129, 140, 248, 0.22);
-  color: #e6e8ec;
+  background: var(--hub-accent-soft);
+  color: var(--hub-text);
 }
 
 .launch-chip:focus-visible,
 .launch-recent:focus-visible,
 .launch-project:focus-visible {
-  outline: 2px solid #818cf8;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 1px;
 }
 
@@ -2849,7 +2849,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .gh-cell.active {
-  outline: 1.5px solid #5eead4;
+  outline: 1.5px solid var(--focus-ring-color);
   outline-offset: 1px;
   position: relative;
   z-index: 1;
@@ -2994,8 +2994,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .gh-grid:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
   border-radius: 4px;
 }
 
@@ -3313,8 +3313,8 @@ input[type="range"]::-webkit-slider-thumb {
 
 .np-pill-main:focus-visible,
 .np-pill-btn:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .np-pill .lbl {
@@ -3401,8 +3401,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .np-art:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .np-art::after {
@@ -3494,8 +3494,8 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .np-bar:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
   border-radius: 4px;
 }
 
@@ -3785,7 +3785,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 [role="region"][tabindex="0"]:focus-visible {
-  outline: 2px solid #5eead4;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -5266,8 +5266,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .mochi-run-status.phase-executing {
-  background: rgba(59, 158, 255, 0.16);
-  color: #9ed0ff;
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
 }
 
 .mochi-run-status.phase-done {
@@ -5357,8 +5357,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 
 /* ── Avisos do Windows (views/avisos-windows.ts) ─────────────────────────── */
 .av-card .av-count {
-  color: #8b93ff;
-  background: rgba(139, 147, 255, 0.14);
+  color: var(--hub-accent);
+  background: var(--hub-accent-soft);
 }
 
 .av-row {
@@ -5371,8 +5371,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .av-avatar {
-  background: rgba(139, 147, 255, 0.22);
-  color: #c9ceff;
+  background: rgba(233, 154, 61, 0.2);
+  color: var(--hub-text);
   font-weight: 600;
 }
 
@@ -5410,13 +5410,13 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   gap: 4px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(139, 147, 255, 0.16);
-  color: #c9ceff;
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
   font: 600 10px var(--font);
 }
 
 .av-copy:hover {
-  background: rgba(139, 147, 255, 0.28);
+  background: rgba(233, 154, 61, 0.24);
 }
 
 .av-dismiss {
@@ -5434,7 +5434,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   margin-bottom: 6px;
   padding: 4px 6px;
   border-radius: 8px;
-  background: rgba(139, 147, 255, 0.1);
+  background: rgba(233, 154, 61, 0.1);
 }
 
 .av-resumo-head {
@@ -5463,7 +5463,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .av-card :focus-visible {
-  outline: 2px solid #8b93ff;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 1px;
 }
 
@@ -5473,13 +5473,13 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(139, 147, 255, 0.16);
-  color: #c9ceff;
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
   font: 600 10.5px var(--font);
 }
 
 .av-code-btn:hover {
-  background: rgba(139, 147, 255, 0.28);
+  background: rgba(233, 154, 61, 0.24);
 }
 /* ── Área de transferência e texto da tela (views/area-transferencia.ts) ───── */
 
