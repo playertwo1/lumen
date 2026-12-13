@@ -5,6 +5,8 @@
 // O que é devido é recalculado a cada ciclo; só o que **já saiu** fica no estado (a chave de cada
 // aviso). Assim, reiniciar o Lumen ou fechar o silêncio nunca repete nem perde aviso.
 
+use std::collections::HashMap;
+
 use super::dose::{Doser, Due, Kind};
 use super::estado::{hash_id, AState, Aviso, PState, Promise, State};
 use super::promessa::{self, When};
@@ -14,7 +16,7 @@ use crate::agenda::plano;
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::resposta::{self, Effective, Status};
-use crate::whatsapp::store::Store;
+use crate::whatsapp::store::{ChatCopy, Store};
 
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
@@ -241,6 +243,58 @@ fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
     }
 }
 
+/// Fecha automaticamente promessas abertas ou já lembradas quando uma mensagem posterior do dono
+/// na mesma conversa indica conclusão explícita ou (para verbos de envio) carrega mídia.
+fn reconcile_promises(store: &Store, state: &mut State, env: &Env) {
+    if !state
+        .promises
+        .iter()
+        .any(|p| matches!(p.state, PState::Open | PState::Reminded))
+    {
+        return;
+    }
+    let chats: HashMap<String, &ChatCopy> = store
+        .chat_ids()
+        .into_iter()
+        .filter_map(|chat| store.chat(&chat).map(|copy| (kanban::card_id(&chat), copy)))
+        .collect();
+
+    let mut done_ids: Vec<String> = Vec::new();
+    for p in state
+        .promises
+        .iter_mut()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+    {
+        let Some(copy) = chats.get(&p.chat_id) else {
+            continue;
+        };
+        let is_send = copy
+            .messages
+            .iter()
+            .find(|m| m.id == p.msg_id)
+            .is_some_and(|m| promessa::is_send_promise(&m.text));
+        let fulfilled = copy
+            .messages
+            .iter()
+            .filter(|m| m.from_me && m.ts > p.at_ms && m.ts <= env.now_ms)
+            .any(|m| promessa::is_completion(&m.text) || (is_send && !m.media.trim().is_empty()));
+        if fulfilled {
+            p.state = PState::Done;
+            done_ids.push(p.id.clone());
+        }
+    }
+    if !done_ids.is_empty() {
+        for aviso in state.avisos.iter_mut() {
+            if aviso.kind == Kind::Promise
+                && aviso.state == AState::New
+                && done_ids.contains(&aviso.ref_id)
+            {
+                aviso.state = AState::Dismissed;
+            }
+        }
+    }
+}
+
 fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
     let today = day_string(env.now_ms, env.zone);
     for p in state.promises.iter().filter(|p| p.state == PState::Open) {
@@ -389,6 +443,7 @@ pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> R
         return out;
     }
     scan_promises(store, state, env);
+    reconcile_promises(store, state, env);
     let mut devidos: Vec<Pending> = Vec::new();
     waiting(store, state, env, &mut devidos);
     followups(store, state, env, &mut devidos);
@@ -793,6 +848,182 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         rig.clock.advance_min(60);
         assert_eq!(rig.tick().count(), 0);
+    }
+
+    fn media_msg(id: &str, from_me: bool, text: &str, media: &str, ts: i64) -> StoredMessage {
+        StoredMessage {
+            id: id.into(),
+            sender: if from_me { "me".into() } else { "x".into() },
+            sender_name: String::new(),
+            text: text.into(),
+            ts,
+            from_me,
+            media: media.into(),
+        }
+    }
+
+    #[test]
+    fn promise_followed_by_completion_phrase_closes_before_due_date() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 2, 10, 0)); // quarta
+        let said = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", true, "te envio o contrato dia 4", said)],
+        );
+        rig.tick();
+        assert_eq!(rig.state.promises.len(), 1);
+        assert_eq!(rig.state.promises[0].state, PState::Open);
+
+        // Quinta: dono envia mensagem de conclusão.
+        rig.clock.advance_min(24 * 60);
+        let done_ts = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "",
+            vec![msg("a2", true, "Segue o contrato assinado!", done_ts)],
+        );
+        let thu = rig.tick();
+        assert!(thu.changed, "fechar a promessa marca estado alterado");
+        assert_eq!(thu.count(), 0);
+        assert_eq!(rig.state.promises[0].state, PState::Done);
+
+        // Sexta (dia do vencimento): nenhum lembrete sai.
+        rig.clock.advance_min(24 * 60);
+        let fri = rig.tick();
+        assert_eq!(fri.count(), 0);
+        assert!(rig.state.avisos.iter().all(|a| a.kind != Kind::Promise));
+    }
+
+    #[test]
+    fn send_verb_promise_followed_by_outbound_media_closes_and_non_send_does_not() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 2, 10, 0)); // quarta
+        let said = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", true, "te envio o contrato dia 4", said)],
+        );
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", true, "te ligo dia 4", said)],
+        );
+        rig.tick();
+        assert_eq!(rig.state.promises.len(), 2);
+
+        // Quinta: dono envia mídia nas duas conversas.
+        rig.clock.advance_min(24 * 60);
+        let sent_ts = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "",
+            vec![media_msg("a2", true, "[documento]", "document", sent_ts)],
+        );
+        rig.store.upsert(
+            B,
+            "",
+            vec![media_msg("b2", true, "[imagem]", "image", sent_ts)],
+        );
+        rig.tick();
+
+        let p_a = rig
+            .state
+            .promises
+            .iter()
+            .find(|p| p.chat_id == kanban::card_id(A))
+            .unwrap();
+        let p_b = rig
+            .state
+            .promises
+            .iter()
+            .find(|p| p.chat_id == kanban::card_id(B))
+            .unwrap();
+        assert_eq!(p_a.state, PState::Done, "verbo de envio fecha com mídia");
+        assert_eq!(
+            p_b.state,
+            PState::Open,
+            "verbo que não é de envio não fecha só com mídia"
+        );
+
+        // Sexta: só a promessa de ligar (B) gera lembrete.
+        rig.clock.advance_min(24 * 60);
+        let fri = rig.tick();
+        assert_eq!(fri.group.len(), 1);
+        assert_eq!(fri.group[0].kind, Kind::Promise);
+        assert_eq!(fri.group[0].chat_id, kanban::card_id(B));
+    }
+
+    #[test]
+    fn unrelated_outbound_small_talk_or_inbound_messages_do_not_close_promise() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 2, 10, 0)); // quarta
+        let said = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", true, "te mando a proposta dia 4", said)],
+        );
+        rig.tick();
+        assert_eq!(rig.state.promises[0].state, PState::Open);
+
+        // Quinta: conversa fiada do dono, negação de conclusão e mídia da outra pessoa.
+        rig.clock.advance_min(24 * 60);
+        let t = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "",
+            vec![
+                msg("a2", true, "bom dia, tudo bem?", t - 3_000),
+                msg("a3", true, "ainda não enviei, já te passo", t - 2_000),
+                msg("a4", false, "pronto, resolvido!", t - 1_000),
+                media_msg("a5", false, "[imagem]", "image", t),
+            ],
+        );
+        rig.tick();
+        assert_eq!(
+            rig.state.promises[0].state,
+            PState::Open,
+            "conversa fiada, negação e mensagens da outra pessoa não fecham a promessa"
+        );
+
+        // Sexta: lembrete sai normalmente.
+        rig.clock.advance_min(24 * 60);
+        let fri = rig.tick();
+        assert_eq!(fri.group.len(), 1);
+        assert_eq!(fri.group[0].kind, Kind::Promise);
+    }
+
+    #[test]
+    fn reminded_promise_fulfilled_later_transitions_to_done_and_dismisses_aviso() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 2, 10, 0)); // quarta
+        let said = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", true, "te envio o contrato dia 4", said)],
+        );
+        rig.tick();
+
+        // Sexta: lembrete sai, promessa fica Reminded e aviso fica New.
+        rig.clock.advance_min(48 * 60);
+        let fri = rig.tick();
+        assert_eq!(fri.group.len(), 1);
+        assert_eq!(rig.state.promises[0].state, PState::Reminded);
+        assert_eq!(rig.state.avisos[0].state, AState::New);
+
+        // Mais tarde na sexta: dono cumpre a promessa.
+        rig.clock.advance_min(30);
+        let done_ts = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "",
+            vec![msg("a2", true, "enviei agora no seu e-mail", done_ts)],
+        );
+        let after = rig.tick();
+        assert!(after.changed);
+        assert_eq!(after.count(), 0);
+        assert_eq!(rig.state.promises[0].state, PState::Done);
+        assert_eq!(rig.state.avisos[0].state, AState::Dismissed);
     }
 
     #[test]

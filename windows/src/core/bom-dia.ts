@@ -20,10 +20,12 @@ import {
   calar,
   contarCutucada,
   cutucadaConversa,
+  falaAutoPausa,
   falaDaInstrucao,
   fecharDia,
   fecharDiaDevido,
   instrucoesDevidas,
+  isFalaSilenciavel,
   planoDeAdiar,
   podeCutucar,
   podeFalar,
@@ -36,6 +38,7 @@ import {
   type ContagemDoDia,
   type Cutucada,
   type Fala,
+  type FalaSilenciavel,
   type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
@@ -178,6 +181,7 @@ class FalasController {
       this.checking ||
       !IS_TAURI ||
       !(s.falaBomDia ?? true) ||
+      calada(s.falaCaladas, "bomDia", now.getTime()) ||
       !bomDiaDevido(now, lastDay(), s.falaBomDiaHora) ||
       !this.quiet()
     )
@@ -186,7 +190,8 @@ class FalasController {
     try {
       // O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta conta como silêncio.
       // Quem fica de fora tenta de novo no próximo momento; o dia só é marcado quando a fala aparece.
-      if (await this.emSilencio()) return;
+      if (await this.emSilencio("bomDia")) return;
+      if (!(await this.permitidoPelaPolitica(host, "bomDia"))) return;
       const day = dayKey(now);
       // Se o resumo do dia já saiu pelo broker Rust (ex.: vigia), não repete o bom dia na ilha.
       if ((await Bridge.proativoBriefingEntregue(day)) === true) {
@@ -249,10 +254,17 @@ class FalasController {
       ultimasInstrucoes(),
       tentativas,
     )[0];
-    if (this.checking || !IS_TAURI || !devida) return;
+    if (
+      this.checking ||
+      !IS_TAURI ||
+      !devida ||
+      calada(State.settings.falaCaladas, "instrucao", now.getTime())
+    )
+      return;
     this.checking = true;
     try {
-      if (await this.emSilencio()) return;
+      if (await this.emSilencio("instrucao")) return;
+      if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
       let r: { fim: string; texto: string | null } | null = null;
@@ -330,13 +342,15 @@ class FalasController {
       this.checking ||
       !IS_TAURI ||
       !(s.falaFecharDia ?? true) ||
+      calada(s.falaCaladas, "fecharDia", now.getTime()) ||
       !fecharDiaDevido(now, lastDay(LAST_CLOSE_KEY), s.falaFecharDiaHora) ||
       !this.quiet()
     )
       return;
     this.checking = true;
     try {
-      if (await this.emSilencio()) return;
+      if (await this.emSilencio("fecharDia")) return;
+      if (!(await this.permitidoPelaPolitica(host, "fecharDia"))) return;
       const snap = await TasksBridge.state();
       if (!snap) return;
       const day = dayKey(now);
@@ -436,8 +450,8 @@ class FalasController {
     if (calada(s.falaCaladas, fala.kind, now.getTime())) return "muted";
     // "Só avisos importantes" barra a fala: então nada conta no teto e o aviso curto de sempre sai.
     if (!popAllowed(State.quietApp, "fala")) return "fallback";
-    // Silêncio configurado (ou ponte muda): não fala, não conta no teto e não cai no aviso curto.
-    if (await this.emSilencio()) return "muted";
+    if (await this.emSilencio(fala.kind)) return "muted";
+    if (!(await this.permitidoPelaPolitica(host, fala.kind))) return "fallback";
     const count = readCount();
     if (
       !podeCutucar(
@@ -448,8 +462,16 @@ class FalasController {
         now,
       ) ||
       !this.quiet()
-    )
+    ) {
+      if (
+        (s.falaCutucadas ?? true) &&
+        !calada(s.falaCaladas, fala.kind, now.getTime()) &&
+        this.quiet()
+      ) {
+        void Bridge.proativoRegistrar(fala.kind, "pulou");
+      }
       return "fallback";
+    }
     writeCount(contarCutucada(count, now));
     this.show(host, fala);
     return "shown";
@@ -494,21 +516,42 @@ class FalasController {
     liberadas: number,
     now = new Date(),
   ): Promise<boolean> {
+    if (!(await this.permitidoPelaPolitica(host, "conversa"))) return false;
     return (
       (await this.cutucarConversaResultado(host, liberadas, now)) === "shown"
     );
   }
 
+  /** Confere a política adaptativa do Rust. Se a pausa automática disparar, mostra o aviso único de "Religar". */
+  private async permitidoPelaPolitica(
+    host: FalaHost,
+    kind: string,
+  ): Promise<boolean> {
+    const decision = await Bridge.proativoPodeAvisar(kind);
+    if (!decision) return true;
+    if (decision.resumeNotice) {
+      this.show(host, falaAutoPausa());
+      return false;
+    }
+    return decision.allowed;
+  }
+
   /** "Menos disso": o tipo da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
   menosDisso() {
     const kind = this.current?.kind;
-    if (kind !== "compromisso" && kind !== "conversa") return;
+    if (!kind || !isFalaSilenciavel(kind)) return;
     State.settings.falaCaladas = calar(
       State.settings.falaCaladas,
       kind,
       Date.now(),
     );
     void Bridge.saveSettings(State.settings);
+    void Bridge.proativoRegistrar(kind, "calou");
+  }
+
+  /** "Religar": encerra a pausa automática global e restaura os avisos. */
+  religar() {
+    void Bridge.proativoReligar();
   }
 
   /** Abre a vista com esta fala (também usada pela prévia). */
@@ -517,6 +560,8 @@ class FalasController {
     this.current = fala;
     this.version++;
     const abriu = host.alert("fala");
+    if (abriu && isFalaSilenciavel(fala.kind))
+      void Bridge.proativoRegistrar(fala.kind, "mostrou");
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
     if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, false))
       void this.dizer(fala);
@@ -548,9 +593,13 @@ class FalasController {
   }
 
   /** O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta ou erro conta como silêncio. */
-  private async emSilencio(): Promise<boolean> {
+  private async emSilencio(kind?: FalaSilenciavel): Promise<boolean> {
     try {
-      return (await Bridge.proativoEmSilencio()) !== false;
+      const emSilencio = await Bridge.proativoEmSilencio();
+      if (emSilencio === true && kind) {
+        void Bridge.proativoRegistrar(kind, "pulou");
+      }
+      return emSilencio !== false;
     } catch {
       return true;
     }

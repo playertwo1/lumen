@@ -19,6 +19,7 @@ pub mod broker;
 pub mod dose;
 pub mod estado;
 pub mod motor;
+pub mod politica;
 pub mod promessa;
 pub mod sugestao;
 
@@ -76,8 +77,11 @@ pub(crate) fn is_quiet_now() -> bool {
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
 pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
-    runtime()
-        .state
+    open_promises_in(&runtime().state, chat_ids)
+}
+
+fn open_promises_in(state: &State, chat_ids: &[String]) -> usize {
+    state
         .promises
         .iter()
         .filter(|p| {
@@ -88,6 +92,14 @@ pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
 
 fn only_hub(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == crate::HUB_LABEL {
+        Ok(())
+    } else {
+        Err("not from this window".into())
+    }
+}
+
+fn hub_or_island(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
         Ok(())
     } else {
         Err("not from this window".into())
@@ -106,6 +118,10 @@ fn persist(state: &State) {
 /// nada. Não cria timer nem tarefa de fundo.
 pub fn after_cycle(app: &AppHandle) {
     let now = SystemClock.now_ms();
+    if politica::evaluate_auto_pause_now(now) {
+        let _ = app.emit_to("island", "proativo-pausa", ());
+        let _ = app.emit("proativo-changed", ());
+    }
     let want = motor::wants_suggestions(&runtime().state, now);
     // As propostas da J4 abrem a cópia por conta própria: lidas antes de pegar a cópia aqui.
     let proposals = want.then(crate::agenda::pending_proposal_ids);
@@ -119,7 +135,40 @@ pub fn after_cycle(app: &AppHandle) {
             quota,
             proposals: proposals.as_deref(),
         };
-        let out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
+        let mut out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
+        let mut blocked_keys: Vec<(String, politica::AlertType, String)> = Vec::new();
+        out.urgent.retain(|a| {
+            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
+                return true;
+            };
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            if politica::is_blocked_now(alert_type, target, now) {
+                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        out.group.retain(|a| {
+            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
+                return true;
+            };
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            if politica::is_blocked_now(alert_type, target, now) {
+                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
+                false
+            } else {
+                true
+            }
+        });
+        for (key, alert_type, chat_id) in &blocked_keys {
+            if let Some(a) = rt.state.avisos.iter_mut().find(|a| a.key == *key) {
+                a.state = AState::Dismissed;
+                out.changed = true;
+            }
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            politica::record_now(*alert_type, target, politica::Outcome::Pulou);
+        }
         if out.changed {
             persist(&rt.state);
         }
@@ -128,6 +177,12 @@ pub fn after_cycle(app: &AppHandle) {
         out
     });
     if let Some(out) = released.filter(|o| o.count() > 0) {
+        for a in out.urgent.iter().chain(out.group.iter()) {
+            if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+                let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+                politica::record_now(alert_type, target, politica::Outcome::Mostrou);
+            }
+        }
         broker::deliver_proativo(app, &out, now);
     } else if held_changed {
         let _ = app.emit("proativo-changed", ());
@@ -460,7 +515,8 @@ pub fn build_view(
 fn current_view() -> View {
     let now = SystemClock.now_ms();
     let brain = resposta::status();
-    crate::whatsapp::pessoal::with_store(|store| {
+    let politica_paused = politica::is_auto_paused_now();
+    let mut view = crate::whatsapp::pessoal::with_store(|store| {
         let rt = runtime();
         build_view(store, &rt.state, &rt.held, now, brain)
     })
@@ -501,7 +557,9 @@ fn current_view() -> View {
             default_followup_days: estado::DEFAULT_FOLLOWUP_DAYS,
             brain: "idle",
         }
-    })
+    });
+    view.auto_paused = view.auto_paused || politica_paused;
+    view
 }
 
 /// Muda o estado e grava. Cada comando abaixo é um clique do dono; nenhum fala com ninguém.
@@ -535,15 +593,80 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
     only_hub(&window)?;
-    change(|state| {
+    let mut dismissed: Option<(Kind, String)> = None;
+    let res = change(|state| {
         let aviso = state
             .avisos
             .iter_mut()
             .find(|a| a.key == id)
             .ok_or("aviso não encontrado")?;
         aviso.state = AState::Dismissed;
+        dismissed = Some((aviso.kind, aviso.chat_id.clone()));
         Ok(())
-    })
+    });
+    if let Some((kind, chat_id)) = dismissed {
+        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            politica::record_now(alert_type, target, politica::Outcome::Dispensou);
+        }
+    }
+    res
+}
+
+/// Registra um resultado opaco vindo da ilha ou do Hub.
+#[tauri::command]
+pub fn proativo_registrar(
+    window: WebviewWindow,
+    alert_type: politica::AlertType,
+    outcome: politica::Outcome,
+    target_hash: Option<String>,
+) -> Result<(), String> {
+    hub_or_island(&window)?;
+    politica::record_now(alert_type, target_hash.as_deref(), outcome);
+    Ok(())
+}
+
+/// Confere se um tipo de fala pode sair agora e se a pausa automática deve mostrar o aviso único de "Religar".
+#[tauri::command]
+pub fn proativo_pode_avisar(
+    window: WebviewWindow,
+    alert_type: politica::AlertType,
+) -> Result<politica::DeliveryDecision, String> {
+    hub_or_island(&window)?;
+    Ok(politica::check_delivery_now(alert_type, None))
+}
+
+/// Lista todas as regras ativas (manuais e aprendidas) como frases simples para Ajustes.
+#[tauri::command]
+pub fn proativo_regras(window: WebviewWindow) -> Result<Vec<politica::RuleView>, String> {
+    only_hub(&window)?;
+    Ok(politica::active_rules_now())
+}
+
+/// Apaga uma regra ativa em Ajustes e restaura a entrega na hora.
+#[tauri::command]
+pub fn proativo_apagar_regra(
+    window: WebviewWindow,
+    id: String,
+) -> Result<Vec<politica::RuleView>, String> {
+    only_hub(&window)?;
+    Ok(politica::delete_rule_now(&id))
+}
+
+/// "Religar": encerra a pausa automática global e restaura os avisos proativos.
+#[tauri::command]
+pub fn proativo_religar(window: WebviewWindow) -> Result<View, String> {
+    hub_or_island(&window)?;
+    politica::resume_auto_pause_now();
+    let now = SystemClock.now_ms();
+    {
+        let mut rt = runtime();
+        if rt.state.auto_paused {
+            motor::resume(&mut rt.state, now);
+            persist(&rt.state);
+        }
+    }
+    Ok(current_view())
 }
 
 /// "Avisar agora" (O3): libera na hora um aviso que a dose segurou e grava a chave no estado.
@@ -553,7 +676,7 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
     let now = SystemClock.now_ms();
     {
         let mut rt = runtime();
-        let Runtime { state, held, .. } = &mut *rt;
+        let Runtime { state, held } = &mut *rt;
         motor::release_held(state, held, &id, now).map_err(String::from)?;
         persist(state);
     }
@@ -564,6 +687,7 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
 #[tauri::command]
 pub fn proativo_resume(window: WebviewWindow) -> Result<View, String> {
     only_hub(&window)?;
+    politica::resume_auto_pause_now();
     let now = SystemClock.now_ms();
     change(|state| {
         motor::resume(state, now);
@@ -898,7 +1022,25 @@ pub fn proativo_feedback(
 ) -> Result<View, String> {
     only_hub(&window)?;
     let now = SystemClock.now_ms();
-    change(|state| apply_feedback(state, &id, &action, now).map_err(String::from))
+    let mut target_info: Option<(Kind, String)> = None;
+    let res = change(|state| {
+        if let Some(a) = state.avisos.iter().find(|a| a.key == id) {
+            target_info = Some((a.kind, a.chat_id.clone()));
+        }
+        apply_feedback(state, &id, &action, now).map_err(String::from)
+    });
+    if let Some((kind, chat_id)) = target_info {
+        if let Some(alert_type) = politica::AlertType::from_kind(kind) {
+            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
+            let outcome = match action.as_str() {
+                "useful" => politica::Outcome::Clicou,
+                "muteChat" | "muteSuggestion" => politica::Outcome::Calou,
+                _ => politica::Outcome::Dispensou,
+            };
+            politica::record_now(alert_type, target, outcome);
+        }
+    }
+    res
 }
 
 /// Apaga uma regra da lista "O que o Lumen aprendeu".
@@ -983,6 +1125,79 @@ mod tests {
     }
 
     #[test]
+    fn auto_completed_promises_are_excluded_from_view_and_open_promises_count() {
+        let clock = FakeClock::at(2026, 12, 2, 10, 0);
+        let said = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", true, "te envio o contrato dia 4", said)],
+        );
+        let mut state = State::default();
+        let mut doser = dose::Doser::default();
+        let chat_ids = vec![kanban::card_id(A)];
+
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: said,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 1);
+        assert_eq!(
+            build_view(&store, &state, &[], said, Status::Ok)
+                .promises
+                .len(),
+            1
+        );
+
+        // Sexta: lembrete sai.
+        clock.advance_min(48 * 60);
+        let fri = clock.now_ms();
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: fri,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 1);
+        let before_done = build_view(&store, &state, &[], fri, Status::Ok);
+        assert_eq!(before_done.promises.len(), 1);
+        assert_eq!(before_done.avisos.len(), 1);
+
+        // Dono cumpre depois: sai da contagem de briefing e da visão do Hub.
+        clock.advance_min(15);
+        let done_ts = clock.now_ms();
+        store.upsert(A, "", vec![msg("a2", true, "Pronto, enviei!", done_ts)]);
+        motor::tick(
+            &store,
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: done_ts,
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+            },
+        );
+        assert_eq!(open_promises_in(&state, &chat_ids), 0);
+        let after_done = build_view(&store, &state, &[], done_ts, Status::Ok);
+        assert!(after_done.promises.is_empty());
+        assert!(after_done.avisos.is_empty());
+    }
+
+    #[test]
     fn the_toast_and_the_island_are_generic() {
         let (title, body) = toast_text(2, 3);
         assert!(!title.is_empty());
@@ -1000,6 +1215,7 @@ mod tests {
             ("dose", include_str!("dose.rs")),
             ("estado", include_str!("estado.rs")),
             ("motor", include_str!("motor.rs")),
+            ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
             ("sugestao", include_str!("sugestao.rs")),
         ] {
