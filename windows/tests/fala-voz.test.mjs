@@ -17,16 +17,21 @@ const fala = {
 
 const original = internals.invoke;
 let segurar = false;
+let silencio = false;
 
 beforeEach(() => {
-  // Às 10h de uma quinta: dentro da janela em que a fala pode ser lida (7h às 22h).
   mock.timers.enable({
     apis: ["setTimeout", "Date"],
     now: new Date(2026, 11, 10, 10, 0),
   });
   calls.length = 0;
   segurar = false;
-  internals.invoke = (cmd, args) => {
+  silencio = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") {
+      if (silencio instanceof Error) throw silencio;
+      return silencio;
+    }
     if (cmd === "voice_say_fala") {
       calls.push([cmd, args]);
       // Com a leitura segurada, a voz não termina: a fala fica "em andamento".
@@ -83,4 +88,30 @@ test("sem leitura em andamento, parar não chama comando nenhum", () => {
   Falas.pararVoz();
   assert.deepEqual(sent("voice_stop"), []);
   assert.deepEqual(sent("voice_stop_fala"), []);
+});
+
+test("respeita o silêncio configurado pelo dono, inclusive janelas fora de 22h-7h e falha da ponte", async () => {
+  // Mesmo às 10h, se o silêncio configurado estiver ativo, a voz não fala.
+  silencio = true;
+  Falas.show({ alert: () => true }, fala);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent("voice_say_fala"), []);
+
+  // Sem resposta ou erro da ponte: falha fechado e não fala.
+  silencio = null;
+  Falas.show({ alert: () => true }, fala);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent("voice_say_fala"), []);
+
+  silencio = new Error("ponte falhou");
+  Falas.show({ alert: () => true }, fala);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(sent("voice_say_fala"), []);
+
+  // Às 23h, se o silêncio configurado NÃO estiver ativo (ex.: 24h às 6h), a voz fala normalmente.
+  mock.timers.setTime(new Date(2026, 11, 10, 23, 0).getTime());
+  silencio = false;
+  Falas.show({ alert: () => true }, fala);
+  await new Promise((r) => setImmediate(r));
+  assert.equal(sent("voice_say_fala").length, 1);
 });
