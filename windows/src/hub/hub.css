@@ -168,7 +168,9 @@ main#hub-main:focus-visible {
 
 .hub-search:focus-within {
   border-color: var(--hub-accent);
-  box-shadow: 0 0 0 2px rgba(233, 154, 61, 0.22);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
 }
 
 .hub-search svg.hub-search-icon {
@@ -190,7 +192,6 @@ main#hub-main:focus-visible {
   background: transparent;
   color: var(--hub-text);
   font: 400 13px var(--font);
-  outline: none;
   padding: 0;
 }
 
@@ -4455,7 +4456,6 @@ button.hub-btn.notes-todo-task:disabled {
   top: 0;
   max-height: min(585px, calc(100vh - 36px));
   overflow: hidden;
-  outline: none;
   animation: tasks-inspector-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 
@@ -6717,7 +6717,11 @@ button.hub-icon.tasks-cal-close {
   outline-offset: 1px;
 }
 .kb-cite {
-  all: unset;
+  appearance: none;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  margin: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
