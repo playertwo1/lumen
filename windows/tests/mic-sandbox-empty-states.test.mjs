@@ -462,7 +462,7 @@ test("notes.ts, vigia.ts, and rotinas.ts show actionable empty states and routin
     .find("input")
     .find((i) => i.getAttribute("aria-label") === "Nome da rotina");
   assert.ok(nameInput, "draft form opened");
-  assert.equal(nameInput.value ?? nameInput.getAttribute("value"), "Modo foco");
+  assert.equal(nameInput.value || nameInput.getAttribute("value"), "Modo foco");
   assert.deepEqual(
     invoked.map((c) => c[0]),
     ["rotinas_view"],
