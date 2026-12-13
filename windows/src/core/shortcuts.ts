@@ -39,6 +39,7 @@ export const SHORTCUT_TEXT = {
   ocrScreen: N_("Copy text from the screen"),
   openMeuDia: N_("Open My Day"),
   focusPill: N_("Focus dictation pill"),
+  openPalette: N_("Open command palette"),
   island: {
     nextPrev: N_("Next or previous pill"),
     byNumber: N_("Go to pill 1 to 9"),
@@ -46,6 +47,7 @@ export const SHORTCUT_TEXT = {
     open: N_("Open selected item"),
     diff: N_("Open / close current diff"),
     meuDia: N_("Open My Day"),
+    palette: N_("Open command palette"),
     send: N_("Send the message"),
     newChat: N_("Start a new chat"),
     settings: N_("Open Settings"),
@@ -76,7 +78,8 @@ export type ShortcutId =
   | "clipboardHistory"
   | "ocrScreen"
   | "openMeuDia"
-  | "focusPill";
+  | "focusPill"
+  | "openPalette";
 
 export interface ShortcutDef {
   id: ShortcutId;
@@ -122,6 +125,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   def("openMeuDia", "Ctrl+Alt+B", true, true),
   // Focus dictation pill toolbar on demand (U is free on checked AltGr layouts).
   def("focusPill", "Ctrl+Alt+U", true, true),
+  // Open the unified Hub command palette from any app (J is free on checked AltGr layouts).
+  def("openPalette", "Ctrl+Alt+J", true, true),
 ];
 
 export interface Binding {
@@ -529,10 +534,11 @@ export const ISLAND_SHORTCUTS: readonly {
   { keys: "Ctrl+O", description: SHORTCUT_TEXT.island.open },
   { keys: "Ctrl+E", description: SHORTCUT_TEXT.island.diff },
   { keys: "Ctrl+D", description: SHORTCUT_TEXT.island.meuDia },
+  { keys: "Ctrl+K", description: SHORTCUT_TEXT.island.palette },
   { keys: "Ctrl+Enter", description: SHORTCUT_TEXT.island.send },
-  { keys: "Ctrl+K", description: SHORTCUT_TEXT.island.newChat },
+  { keys: "Ctrl+Shift+N", description: SHORTCUT_TEXT.island.newChat },
   { keys: "Ctrl+,", description: SHORTCUT_TEXT.island.settings },
-  { keys: "Ctrl+P", description: SHORTCUT_TEXT.island.pin },
+  { keys: "Ctrl+Shift+P", description: SHORTCUT_TEXT.island.pin },
   { keys: "Esc", description: SHORTCUT_TEXT.island.close },
 ];
 
@@ -547,6 +553,8 @@ export type IslandKeyAction =
   | { kind: "diff" }
   /** Ctrl+D: opens the Big Panel on the Meu Dia tab. */
   | { kind: "meuDia" }
+  /** Ctrl+K: opens the unified Hub command palette. */
+  | { kind: "palette" }
   | { kind: "newChat" }
   | { kind: "settings" }
   | { kind: "pin" };
@@ -560,7 +568,17 @@ export function islandKeyAction(
   e: KeyPress,
   ctx: { view: string; inTextField: boolean },
 ): IslandKeyAction | null {
-  if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return null;
+  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
+  const letter = /^[a-z]$/i.test(e.key)
+    ? e.key.toLowerCase()
+    : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
+  if (e.shiftKey) {
+    if (letter === "n")
+      return ctx.view === "prompt" ? { kind: "newChat" } : null;
+    if (letter === "p")
+      return ctx.view === "clipboard" ? null : { kind: "pin" };
+    return null;
+  }
   if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
     if (ctx.inTextField) return null;
     return { kind: "cycle", delta: e.key === "ArrowRight" ? 1 : -1 };
@@ -571,11 +589,7 @@ export function islandKeyAction(
   }
   const digit = /^Digit([1-9])$/.exec(e.code);
   if (digit) return { kind: "pill", number: Number(digit[1]) };
-  const letter = /^[a-z]$/i.test(e.key)
-    ? e.key.toLowerCase()
-    : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
-  if (letter === "k") return ctx.view === "prompt" ? { kind: "newChat" } : null;
-  if (letter === "p") return ctx.view === "clipboard" ? null : { kind: "pin" };
+  if (letter === "k") return { kind: "palette" };
   if (letter === "o") return { kind: "openSelection" };
   // The diff lives in the overview's left card: ⌘E means something only there.
   if (letter === "e") return ctx.view === "overview" ? { kind: "diff" } : null;

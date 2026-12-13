@@ -3538,6 +3538,7 @@ async function main() {
     version,
     flowPages: FLOW_PAGE_RENDERERS,
     renderNotch,
+    getShortcutBindings: () => settings.shortcuts,
   });
   onLanguageChange(() => {
     applyDirection();

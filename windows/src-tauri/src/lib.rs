@@ -1361,6 +1361,21 @@ fn open_settings_window(app: AppHandle, page: Option<String>) {
     show_hub(&app, Some(page.as_deref().unwrap_or("general")));
 }
 
+#[tauri::command]
+fn open_hub_palette(app: AppHandle) {
+    shortcuts::dispatch(&app, "openPalette");
+}
+
+#[tauri::command]
+fn trigger_shortcut(app: AppHandle, action: String) {
+    if matches!(
+        action.as_str(),
+        "openMeuDia" | "clipboardHistory" | "openPalette"
+    ) {
+        shortcuts::dispatch(&app, &action);
+    }
+}
+
 pub fn run() {
     // COM may launch the registered local server for an old toast after Coucou exits.
     // The class is only available in the live process; a new process must not open the app.
@@ -1586,6 +1601,8 @@ pub fn run() {
             github_drafts::github_create_draft,
             open_n8n,
             open_settings_window,
+            open_hub_palette,
+            trigger_shortcut,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,

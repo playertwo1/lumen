@@ -10,6 +10,13 @@ import {
   type Replacement,
   type Snippet,
 } from "../core/flow";
+import {
+  SHORTCUTS,
+  displayKeys,
+  effective,
+  type Bindings,
+  type ShortcutId,
+} from "../core/shortcuts";
 import { formatDueLabel, type TodoItem } from "../core/tasks";
 import { t } from "../i18n/i18n";
 import {
@@ -34,7 +41,12 @@ export type PaletteItemKind =
 export type PaletteActionId =
   | "new-task"
   | "start-note"
+  | "open-meu-dia"
   | "sync-tasks"
+  | "open-clipboard"
+  | "open-chat"
+  | "open-mail"
+  | "open-shortcuts"
   | "toggle-dictation";
 
 export interface PaletteItem {
@@ -44,6 +56,7 @@ export interface PaletteItem {
   subtitle: string;
   icon: string;
   mono?: boolean;
+  shortcut?: string;
   page?: PageId;
   anchor?: string;
   itemId?: string;
@@ -80,6 +93,7 @@ export interface CommandIndexOptions {
   getVisiblePages: () => ReadonlySet<PageId>;
   getPlatform: () => "windows" | "linux";
   getDictationEnabled: () => boolean;
+  getShortcutBindings?: () => Bindings | undefined;
   ttlMs?: number;
   now?: () => number;
   loadLocalData?: () => Promise<PaletteLocalData>;
@@ -242,9 +256,19 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
   let inFlight: Promise<boolean> | null = null;
   let recents: PaletteItem[] = readRecentsFromStorage();
 
+  function resolveShortcut(id: ShortcutId): string | undefined {
+    const def = SHORTCUTS.find((d) => d.id === id);
+    if (!def) return undefined;
+    const binding = effective(def, opts.getShortcutBindings?.());
+    if (!binding.enabled || !binding.keys.trim()) return undefined;
+    return displayKeys(binding.keys);
+  }
+
   function buildStaticActions(term: string): PaletteItem[] {
     const dictationOn = opts.getDictationEnabled();
+    const visiblePages = opts.getVisiblePages();
     const actions: PaletteItem[] = [];
+    const newTaskShortcut = resolveShortcut("captureTask");
 
     if (term.length > 0) {
       actions.push({
@@ -254,6 +278,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         title: t("New task: {0}", { 0: term }),
         subtitle: t("Open capture in Tasks"),
         icon: "plus",
+        shortcut: newTaskShortcut,
         captureText: term,
         keywords: ["nova tarefa", "criar tarefa", "new task", "add task"],
       });
@@ -265,6 +290,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         title: t("New task"),
         subtitle: t("Open capture in Tasks"),
         icon: "plus",
+        shortcut: newTaskShortcut,
         captureText: "",
         keywords: ["nova tarefa", "criar tarefa", "captura", "new task"],
       });
@@ -278,6 +304,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         title: t("Start voice note"),
         subtitle: t("Open Notetaker and start recording"),
         icon: "record",
+        shortcut: resolveShortcut("noteIdea"),
         keywords: [
           "iniciar anotacao",
           "gravar nota",
@@ -288,6 +315,22 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         ],
       },
       {
+        id: "action.open-meu-dia",
+        kind: "action",
+        actionId: "open-meu-dia",
+        title: t("Open My Day"),
+        subtitle: t("Go to daily summary"),
+        icon: "calendar",
+        shortcut: resolveShortcut("openMeuDia"),
+        keywords: [
+          "meu dia",
+          "resumo diario",
+          "hoje",
+          "my day",
+          "daily summary",
+        ],
+      },
+      {
         id: "action.sync-tasks",
         kind: "action",
         actionId: "sync-tasks",
@@ -295,6 +338,56 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         subtitle: t("Sync tasks now"),
         icon: "check",
         keywords: ["sincronizar", "tarefas", "sync", "tasks"],
+      },
+      {
+        id: "action.open-clipboard",
+        kind: "action",
+        actionId: "open-clipboard",
+        title: t("Open clipboard history"),
+        subtitle: t("View recently copied items"),
+        icon: "copy",
+        shortcut: resolveShortcut("clipboardHistory"),
+        keywords: [
+          "historico",
+          "transferencia",
+          "copiados",
+          "clipboard",
+          "paste",
+        ],
+      },
+      {
+        id: "action.open-chat",
+        kind: "action",
+        actionId: "open-chat",
+        title: t("Open Chat"),
+        subtitle: t("Chat with the assistant in the Hub"),
+        icon: "chat",
+        shortcut: resolveShortcut("openChat"),
+        keywords: ["chat", "conversa", "assistente", "ia", "claude"],
+      },
+    );
+
+    if (visiblePages.has("mailOverview")) {
+      actions.push({
+        id: "action.open-mail",
+        kind: "action",
+        actionId: "open-mail",
+        title: t("Open Mail"),
+        subtitle: t("Open email overview"),
+        icon: "tray",
+        keywords: ["email", "e-mail", "mail", "outlook", "caixa de entrada"],
+      });
+    }
+
+    actions.push(
+      {
+        id: "action.open-shortcuts",
+        kind: "action",
+        actionId: "open-shortcuts",
+        title: t("Open Shortcuts"),
+        subtitle: t("View and configure keyboard shortcuts"),
+        icon: "keyboard",
+        keywords: ["atalhos", "teclado", "hotkeys", "shortcuts", "keys"],
       },
       {
         id: "action.toggle-dictation",
@@ -591,6 +684,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
               title: t("New task"),
               subtitle: t("Open capture in Tasks"),
               icon: "plus",
+              shortcut: resolveShortcut("captureTask"),
               captureText: "",
             }
           : {
@@ -600,6 +694,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
               subtitle: item.subtitle,
               icon: item.icon,
               mono: item.mono,
+              shortcut: item.shortcut,
               page: item.page,
               anchor: item.anchor,
               itemId: item.itemId,
