@@ -85,6 +85,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 
 | Hooks locais (instalação) | na raiz: `python3 scripts/install-hooks.py` (configura `core.hooksPath` sem sobrescrever hooks existentes) |
 | Verificação pré-commit completa | na raiz: `python3 scripts/pre-commit-check.py --all-files` (também valida a pinagem por SHA das GitHub Actions em `.github/workflows/`) |
+| Paridade de filtros de workflows CI | na raiz: `python3 scripts/pre-commit-check.py --all-files` (valida `pull_request.paths` vs `push.paths` e entradas obrigatórias em `windows-ci.yml`, `phone-link.yml` e `relay.yml`; também roda no pré-commit quando arquivos em `.github/workflows/` estão em stage) |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 
 ## Git e releases

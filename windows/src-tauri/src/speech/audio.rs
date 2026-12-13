@@ -89,6 +89,17 @@ impl Resampler {
             self.pos -= keep_from as f64;
         }
     }
+
+    /// Drains the remaining buffered samples (up to `HALF_TAPS`) with zero padding.
+    pub fn flush(&mut self, out: &mut Vec<f32>) {
+        if (self.step - 1.0).abs() < 1e-9 || self.buf.len() <= HALF_TAPS as usize {
+            return;
+        }
+        self.process(&[0.0; HALF_TAPS as usize], out);
+        self.buf.clear();
+        self.buf.resize(HALF_TAPS as usize, 0.0);
+        self.pos = HALF_TAPS as f64;
+    }
 }
 
 // ── The nine bands ────────────────────────────────────────────────────────────
@@ -306,6 +317,7 @@ impl Capture {
         let (done_tx, done_rx) = mpsc::channel::<()>();
         let sink: Arc<Mutex<Option<Sink>>> = Arc::new(Mutex::new(Some(Box::new(sink))));
         let gate = sink.clone();
+        let flush_gate = sink.clone();
         let thread = std::thread::Builder::new()
             .name("coucou-audio".into())
             .spawn(move || {
@@ -317,7 +329,7 @@ impl Capture {
                         }
                     }
                 };
-                let stream = match build_stream(&source, gated) {
+                let (stream, resampler) = match build_stream(&source, gated) {
                     Ok(s) => s,
                     Err(err) => {
                         let _ = ready_tx.send(Err(err));
@@ -331,6 +343,17 @@ impl Capture {
                 let _ = ready_tx.send(Ok(()));
                 let _ = stop_rx.recv();
                 drop(stream);
+                let mut tail = Vec::new();
+                if let Ok(mut resampler) = resampler.lock() {
+                    resampler.flush(&mut tail);
+                }
+                if !tail.is_empty() {
+                    if let Ok(mut sink) = flush_gate.lock() {
+                        if let Some(sink) = sink.as_mut() {
+                            sink(&tail);
+                        }
+                    }
+                }
             })
             .map_err(|e| e.to_string())?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
@@ -345,12 +368,9 @@ impl Capture {
         }
     }
 
-    /// Stops the sink at once, then gives the device `STOP_WAIT` to close; a
-    /// device that hangs is left to close on its own thread.
+    /// Signals the audio thread to close the device and flush buffered samples,
+    /// giving it `STOP_WAIT` before detaching and clearing the sink.
     pub fn stop(&mut self) {
-        if let Ok(mut sink) = self.sink.lock() {
-            *sink = None;
-        }
         if let Some(tx) = self.stop.take() {
             let _ = tx.send(());
         }
@@ -360,6 +380,9 @@ impl Capture {
                     "audio: the device did not close within 1 s; left to close on its own",
                 );
             }
+        }
+        if let Ok(mut sink) = self.sink.lock() {
+            *sink = None;
         }
     }
 }
@@ -389,7 +412,7 @@ impl Drop for Capture {
 fn build_stream(
     source: &Source,
     mut sink: impl FnMut(&[f32]) + Send + 'static,
-) -> Result<cpal::Stream, String> {
+) -> Result<(cpal::Stream, Arc<Mutex<Resampler>>), String> {
     let device = open_device(source).ok_or("no audio device")?;
     let supported = if *source == Source::System && cfg!(windows) {
         device.default_output_config().map_err(|e| e.to_string())?
@@ -400,7 +423,8 @@ fn build_stream(
     let rate = supported.sample_rate();
     let format = supported.sample_format();
     let config: cpal::StreamConfig = supported.into();
-    let mut resampler = Resampler::new(rate);
+    let resampler = Arc::new(Mutex::new(Resampler::new(rate)));
+    let stream_resampler = Arc::clone(&resampler);
     let mut mono: Vec<f32> = Vec::with_capacity(4096);
     let mut out: Vec<f32> = Vec::with_capacity(4096);
     let mut push = move |frame_samples: &mut dyn Iterator<Item = f32>| {
@@ -417,7 +441,9 @@ fn build_stream(
             }
         }
         out.clear();
-        resampler.process(&mono, &mut out);
+        if let Ok(mut resampler) = stream_resampler.lock() {
+            resampler.process(&mono, &mut out);
+        }
         if !out.is_empty() {
             sink(&out);
         }
@@ -458,7 +484,7 @@ fn build_stream(
         ),
         other => return Err(format!("unsupported sample format {other:?}")),
     };
-    stream.map_err(|e| e.to_string())
+    stream.map(|s| (s, resampler)).map_err(|e| e.to_string())
 }
 
 // ── A recording in memory ─────────────────────────────────────────────────────
@@ -479,6 +505,7 @@ pub struct Take {
 pub fn split_for_model(samples: &[f32], rate: u32, max_seconds: f64) -> Vec<(usize, &[f32])> {
     let max = (max_seconds * rate as f64) as usize;
     let window = (rate as usize) / 10;
+    let min_tail = (rate as usize) / 2;
     let mut out = Vec::new();
     let mut start = 0;
     while start < samples.len() {
@@ -486,12 +513,20 @@ pub fn split_for_model(samples: &[f32], rate: u32, max_seconds: f64) -> Vec<(usi
             out.push((start, &samples[start..]));
             break;
         }
-        // Look for the quietest window in the last 8 s of the stretch.
+        // Look for the quietest window in the last 8 s of the stretch, keeping
+        // at least 0.5 s in the remainder whenever the cut window allows it.
         let search_from = start + max.saturating_sub(8 * rate as usize);
-        let mut best = start + max;
+        let max_cut = (start + max).min(samples.len().saturating_sub(min_tail));
+        let use_min_tail = max_cut > start && max_cut >= search_from + window / 2;
+        let search_limit = if use_min_tail {
+            (max_cut + window / 2).min(start + max)
+        } else {
+            start + max
+        };
+        let mut best = if use_min_tail { max_cut } else { start + max };
         let mut best_energy = f64::MAX;
         let mut at = search_from;
-        while at + window <= start + max {
+        while at + window <= search_limit {
             let e: f64 = samples[at..at + window]
                 .iter()
                 .map(|&s| (s as f64) * (s as f64))
@@ -591,7 +626,7 @@ const BOOST_TARGET_RMS: f32 = 0.1;
 /// Voz que já passa deste RMS (~ -26 dBFS) não é amplificada.
 const BOOST_LOUD_RMS: f32 = 0.05;
 /// Quadro abaixo deste RMS (~ -50 dBFS) é silêncio/ruído de fundo.
-const BOOST_FLOOR_RMS: f32 = 0.003;
+pub const BOOST_FLOOR_RMS: f32 = 0.003;
 /// Quadros de 20 ms; é preciso ao menos 160 ms de voz para contar como fala.
 const BOOST_FRAME: usize = (SAMPLE_RATE as usize) / 50;
 const BOOST_MIN_VOICE_FRAMES: usize = 8;
@@ -822,6 +857,54 @@ mod tests {
             samples.len()
         );
         assert_eq!(split_for_model(&samples[..1000], rate, 28.0).len(), 1);
+    }
+
+    #[test]
+    fn resampler_flush_drains_buffered_tail_samples() {
+        let mut input = vec![0.0f32; 480];
+        input.extend(vec![0.5f32; 15]);
+        let mut r = Resampler::new(48_000);
+        let mut out = Vec::new();
+        r.process(&input, &mut out);
+        let before_flush = out.len();
+        let before_tail_peak = out[before_flush.saturating_sub(8)..]
+            .iter()
+            .fold(0.0f32, |m, &s| m.max(s.abs()));
+        r.flush(&mut out);
+        assert!(
+            out.len() > before_flush,
+            "flush should emit buffered tail samples"
+        );
+        let flushed_peak = out[before_flush..]
+            .iter()
+            .fold(0.0f32, |m, &s| m.max(s.abs()));
+        assert!(
+            flushed_peak > 0.2 && flushed_peak > before_tail_peak,
+            "flushed tail should preserve final signal (before={before_tail_peak}, flushed={flushed_peak})"
+        );
+        let after_first = out.len();
+        r.flush(&mut out);
+        assert_eq!(out.len(), after_first, "second flush should be a no-op");
+    }
+
+    #[test]
+    fn split_for_model_keeps_at_least_half_second_tail_on_28_2s_audio() {
+        let rate = 16_000;
+        let mut samples = tone(300.0, rate, 27.9);
+        samples.extend(vec![0.0; (rate as usize) / 10]); // quiet window right at 28.0 s
+        samples.extend(tone(300.0, rate, 0.2)); // 28.2 s total
+        let parts = split_for_model(&samples, rate, 28.0);
+        assert_eq!(parts.len(), 2);
+        assert!(
+            parts[1].1.len() >= (rate as usize) / 2,
+            "trailing chunk too short: {} samples",
+            parts[1].1.len()
+        );
+        assert!(parts[0].1.len() <= (28.0 * rate as f64) as usize);
+        assert_eq!(
+            parts.iter().map(|p| p.1.len()).sum::<usize>(),
+            samples.len()
+        );
     }
 
     #[test]

@@ -6,11 +6,13 @@ name: Relay
 on:
   pull_request:
     paths:
+      - 'biome.json'
       - 'relay/**'
       - '.github/workflows/relay.yml'
   push:
     branches: [main]
     paths:
+      - 'biome.json'
       - 'relay/**'
       - '.github/workflows/relay.yml'
   workflow_dispatch:

@@ -32,6 +32,7 @@ const {
 const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
+const { diaTab } = await import("../src/painel/aba-dia.ts");
 const { emptyState, glowCard, hero } = await import("../src/hub/hero.ts");
 const { buildWardrobe } = await import("../src/views/wardrobe.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
@@ -228,15 +229,36 @@ test("Big Panel renders header, main, labeled aside, h1, and h2 section titles",
     await flush();
 
     const header = panel.el.querySelector(".pn-top");
-    const main = panel.el.querySelector(".pn-body");
-    const aside = panel.el.querySelector(".pn-list");
+    const main = panel.el.querySelector(".pn-main");
+    const body = panel.el.querySelector(".pn-body");
+    const tablist = panel.el.querySelector(".pn-tabs");
     const h1 = panel.el.find("H1")[0];
 
     assert.equal(header.tagName, "HEADER");
+    assert.ok(
+      main,
+      'Big Panel should expose a <main class="pn-main"> landmark',
+    );
     assert.equal(main.tagName, "MAIN");
+    assert.notEqual(
+      main.getAttribute("role"),
+      "tabpanel",
+      "<main> landmark must not be overwritten with role=tabpanel",
+    );
+    assert.ok(body, "Big Panel should expose #pn-body tabpanel");
+    assert.equal(body.tagName, "DIV");
+    assert.equal(body.getAttribute("role"), "tabpanel");
+    assert.ok(main.contains(body), "<main> should wrap #pn-body tabpanel");
+    assert.equal(tablist.getAttribute("role"), "tablist");
+    assert.equal(tablist.getAttribute("aria-label"), t("Big panel tabs"));
+    assert.ok(h1, "Big Panel should expose an h1 heading");
+    assert.equal(h1.textContent, t("My day"));
+
+    panel.select("whatsapp");
+    await flush();
+    const aside = panel.el.querySelector(".pn-list");
     assert.equal(aside.tagName, "ASIDE");
     assert.equal(aside.getAttribute("aria-label"), "WhatsApp");
-    assert.ok(h1, "Big Panel should expose an h1 heading");
     assert.equal(h1.textContent, t("Conversations"));
 
     panel.select("email");
@@ -359,5 +381,162 @@ test("lumen.html #compass canvas has static role='img' and aria-label", () => {
   assert.match(
     html,
     /<canvas\s+id="compass"[^>]*role="img"[^>]*aria-label="[^"]+"/,
+  );
+});
+
+test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-title fallback", () => {
+  const now = new Date("2026-12-12T10:00:00Z").getTime();
+  const makeTask = (id, text, due_date) => ({
+    id,
+    text,
+    due: "",
+    due_date,
+    due_time: null,
+    time_zone: "UTC",
+    alert_minutes: 20,
+    priority: "normal",
+    subtasks: [],
+    recurrence: null,
+    series_id: null,
+    done: false,
+    created_at: "2026-12-10T08:00:00Z",
+    done_at: null,
+    snoozed_until: null,
+    version: 1,
+    deleted_at: null,
+  });
+
+  const view = diaTab({
+    now,
+    agendaState: "ligada",
+    agenda: {
+      destaque: null,
+      lista: [
+        {
+          id: "ev1",
+          source: "google",
+          title: "Revisão da oficina",
+          startMs: now + 15 * 60_000,
+          endMs: now + 45 * 60_000,
+          allDay: false,
+          tz: null,
+          link: "https://meet.example.test/oficina",
+        },
+        {
+          id: "ev2",
+          source: "google",
+          title: "   ",
+          startMs: now + 60 * 60_000,
+          endMs: now + 90 * 60_000,
+          allDay: false,
+          tz: null,
+          link: "https://meet.example.test/blank",
+        },
+      ],
+    },
+    pendencias: [
+      {
+        id: "p1",
+        kind: "promessa",
+        column: "afazer",
+        title: "Enviar a proposta",
+        group: false,
+        summary: "Resumo",
+        summaryParts: [],
+        sources: [],
+        draft: null,
+        draftExpiresAt: null,
+        receipt: null,
+        lastTs: now,
+        status: "ready",
+        moveToken: "tok-1",
+        mail: null,
+      },
+      {
+        id: "p2",
+        kind: "tarefa",
+        column: "precisa",
+        title: "",
+        group: false,
+        summary: null,
+        summaryParts: [],
+        sources: [],
+        draft: null,
+        draftExpiresAt: null,
+        receipt: null,
+        lastTs: now,
+        status: "ready",
+        moveToken: "tok-2",
+        mail: null,
+      },
+    ],
+    tarefas: {
+      atrasadas: [makeTask("t1", "Pagar o boleto", "2026-12-11")],
+      hoje: [makeTask("t2", "   ", "2026-12-12")],
+    },
+    texto: "",
+    pensando: false,
+    proposta: null,
+    erro: "",
+    typed() {},
+    propose() {},
+    create() {},
+    discard() {},
+    done() {},
+    snooze() {},
+    openBoard() {},
+  });
+
+  // Semantic h2 headings inside .pn-pane-head (with SVG and "See all" outside h2)
+  const h2s = view.find("H2");
+  assert.equal(h2s.length, 3, "Meu Dia renders three pane h2 headings");
+  for (const h2 of h2s) {
+    assert.equal(h2.className, "pn-pane-title");
+    assert.equal(h2.find("SVG").length, 0, "SVG icon stays outside h2");
+    assert.equal(h2.find("BUTTON").length, 0, "Action buttons stay outside h2");
+  }
+
+  // Semantic h3 headings for task groups
+  const h3s = view.find("H3");
+  assert.equal(
+    h3s.length,
+    2,
+    "Meu Dia renders h3 for Overdue and Today groups",
+  );
+  assert.deepEqual(
+    h3s.map((el) => el.textContent),
+    [t("Overdue tasks"), t("Today")],
+  );
+
+  // Contextual aria-labels on all four repeated button types (+ empty-title fallback)
+  const buttons = view.find("BUTTON");
+  const byText = (txt) => buttons.filter((b) => b.textContent === txt);
+
+  const joinBtns = byText(t("Join"));
+  assert.deepEqual(
+    joinBtns.map((b) => b.getAttribute("aria-label")),
+    [`${t("Join")}: Revisão da oficina`, t("Join")],
+  );
+
+  const openBtns = byText(t("Open"));
+  assert.deepEqual(
+    openBtns.map((b) => b.getAttribute("aria-label")),
+    [`${t("Open on the board")}: Enviar a proposta`, t("Open on the board")],
+  );
+
+  const checkBtns = view.find(".pn-check");
+  assert.deepEqual(
+    checkBtns.map((b) => b.getAttribute("aria-label")),
+    [`${t("Mark done")}: Pagar o boleto`, t("Mark done")],
+  );
+  assert.deepEqual(
+    checkBtns.map((b) => b.getAttribute("title")),
+    [`${t("Mark done")}: Pagar o boleto`, t("Mark done")],
+  );
+
+  const snoozeBtns = view.find(".pn-dia-snooze");
+  assert.deepEqual(
+    snoozeBtns.map((b) => b.getAttribute("aria-label")),
+    [`${t("Postpone 1 h")}: Pagar o boleto`, t("Postpone 1 h")],
   );
 });
