@@ -140,6 +140,8 @@ pub fn prepare(
     for word in words {
         if is_plain_word(word) {
             out = replacing(word, word, &out);
+        } else if is_symbol_word(word) {
+            out = replacing_symbol_word(word, &out);
         }
     }
     Prepared {
@@ -269,6 +271,58 @@ pub fn is_plain_word(word: &str) -> bool {
         && word
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '\'' | '’'))
+}
+
+/// Technical terms that fail `is_plain_word` but hold at least one alphanumeric
+/// character and one symbol (such as `+`, `#`, `.`, `/`, `@`), e.g. `C++`, `Node.js`, `C#`.
+pub fn is_symbol_word(word: &str) -> bool {
+    let trimmed = word.trim();
+    if trimmed.is_empty() || is_plain_word(trimmed) {
+        return false;
+    }
+    let has_alnum = trimmed.chars().any(|c| c.is_alphanumeric());
+    let has_symbol = trimmed
+        .chars()
+        .any(|c| !c.is_alphanumeric() && !c.is_whitespace() && !matches!(c, '-' | '\'' | '’'));
+    has_alnum && has_symbol
+}
+
+/// Boundary-aware, case-insensitive replacement for symbol-bearing dictionary entries
+/// (`C++`, `Node.js`, `Next.js`, `C#`, `CI/CD`, `@lumen`). Matches exact symbol sequences
+/// bounded by whitespace or non-alphanumeric delimiters so lone letters stay untouched.
+pub fn replacing_symbol_word(word: &str, text: &str) -> String {
+    let trimmed = word.trim();
+    let needle: Vec<char> = trimmed.chars().collect();
+    if needle.is_empty() {
+        return text.to_string();
+    }
+    let hay: Vec<char> = text.chars().collect();
+    let n = needle.len();
+    if hay.len() < n {
+        return text.to_string();
+    }
+    let first_is_symbol = !needle[0].is_alphanumeric();
+    let last_is_symbol = !needle[n - 1].is_alphanumeric();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    while i + n <= hay.len() {
+        let left_ok = i == 0
+            || (!hay[i - 1].is_alphanumeric() && !(first_is_symbol && hay[i - 1] == needle[0]));
+        let right_ok = i + n == hay.len()
+            || (!hay[i + n].is_alphanumeric() && !(last_is_symbol && hay[i + n] == needle[n - 1]));
+        let matches = left_ok
+            && right_ok
+            && (0..n).all(|k| hay[i + k].to_lowercase().eq(needle[k].to_lowercase()));
+        if matches {
+            out.push_str(trimmed);
+            i += n;
+        } else {
+            out.push(hay[i]);
+            i += 1;
+        }
+    }
+    out.extend(&hay[i..]);
+    out
 }
 
 /// Words as you would count them: "c'est" is one word, a lone "?" none.
@@ -406,6 +460,53 @@ mod tests {
         assert!(is_plain_word("aujourd'hui"));
         assert!(!is_plain_word("C++"));
         assert!(!is_plain_word("x"));
+    }
+
+    #[test]
+    fn symbol_words_apply_offline_on_boundaries_without_touching_lone_letters() {
+        let words = vec![
+            "C++".to_string(),
+            "Node.js".to_string(),
+            "Next.js".to_string(),
+            "C#".to_string(),
+            "CI/CD".to_string(),
+            "@lumen".to_string(),
+            "c".to_string(),
+        ];
+        assert!(is_symbol_word("C++"));
+        assert!(is_symbol_word("Node.js"));
+        assert!(is_symbol_word("Next.js"));
+        assert!(is_symbol_word("C#"));
+        assert!(is_symbol_word("CI/CD"));
+        assert!(is_symbol_word("@lumen"));
+        assert!(!is_symbol_word("c"));
+        assert!(!is_symbol_word("+++"));
+        assert!(!is_symbol_word("Supabase"));
+
+        assert_eq!(
+            apply(
+                "usamos c++, node.js, next.js e c# no ci/cd com @lumen.",
+                &words,
+                &[],
+                &[]
+            ),
+            "usamos C++, Node.js, Next.js e C# no CI/CD com @lumen."
+        );
+        // Lone "c" and contractions like "c'est" remain untouched.
+        assert_eq!(
+            apply("c'est bom em c e cada vez melhor", &words, &[], &[]),
+            "c'est bom em c e cada vez melhor"
+        );
+        // Partial / embedded tokens do not match.
+        assert_eq!(
+            apply("ac++ node.jsx c+++ foo@lumen", &words, &[], &[]),
+            "ac++ node.jsx c+++ foo@lumen"
+        );
+        // Punctuation boundaries work cleanly.
+        assert_eq!(
+            apply("(c++) e \"node.js\"! c#.", &words, &[], &[]),
+            "(C++) e \"Node.js\"! C#."
+        );
     }
 
     #[test]

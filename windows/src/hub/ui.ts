@@ -4,6 +4,7 @@
 import { h, decorativeCanvas, informativeCanvas } from "../views/dom";
 export { decorativeCanvas, informativeCanvas };
 import { t, type Msg } from "../i18n/i18n";
+import { announce } from "../core/live-region";
 import type { FlowKeyId } from "../core/flow";
 
 /** Stroke icons on a 24×24 grid, standing in for the Mac's SF Symbols. */
@@ -84,6 +85,7 @@ export function iconButton(
   onclick: () => void,
 ): HTMLElement {
   const b = h("button", {
+    type: "button",
     class: "hub-icon",
     title,
     "aria-label": title,
@@ -91,6 +93,57 @@ export function iconButton(
   });
   b.append(icon(name));
   return b;
+}
+
+/** Copy icon button that swaps to a green check for 1.5s and announces "Copiado" politely. */
+export function copyIconButton(
+  title: string,
+  onCopy: () => void,
+  copiedLabel = "Copiado",
+  durationMs = 1500,
+): HTMLElement {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const badge = h("span", {
+    class: "hub-copy-badge",
+    "aria-hidden": "true",
+    text: copiedLabel,
+  });
+  badge.hidden = true;
+  const btn = h("button", {
+    type: "button",
+    class: "hub-icon",
+    title,
+    "aria-label": title,
+  });
+  btn.append(icon("copy"));
+
+  const reset = () => {
+    timer = null;
+    btn.classList.remove("copied");
+    btn.title = title;
+    btn.setAttribute("title", title);
+    btn.setAttribute("aria-label", title);
+    btn.replaceChildren(icon("copy"));
+    badge.hidden = true;
+  };
+
+  btn.addEventListener("click", () => {
+    onCopy();
+    if (timer !== null) clearTimeout(timer);
+    btn.classList.add("copied");
+    btn.title = copiedLabel;
+    btn.setAttribute("title", copiedLabel);
+    btn.setAttribute("aria-label", copiedLabel);
+    btn.replaceChildren(icon("check"));
+    badge.hidden = false;
+    announce(copiedLabel, { politeness: "polite" });
+    timer = setTimeout(reset, durationMs);
+    if (typeof timer === "object" && timer && "unref" in timer) {
+      (timer as { unref?: () => void }).unref?.();
+    }
+  });
+
+  return h("span", { class: "hub-copy-wrap" }, badge, btn);
 }
 
 export function label(text: string): HTMLElement {
