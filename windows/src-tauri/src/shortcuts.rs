@@ -86,6 +86,8 @@ pub const ACTIONS: &[ActionDef] = &[
     action("ocrScreen", "Ctrl+Alt+O", true, true),
     // Abrir o Meu Dia diretamente no Painel Grande: B é livre nos layouts AltGr verificados.
     action("openMeuDia", "Ctrl+Alt+B", true, true),
+    // Focus dictation pill toolbar on demand (U is free on the checked AltGr layouts).
+    action("focusPill", "Ctrl+Alt+U", true, true),
 ];
 
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -117,6 +119,7 @@ pub fn description(id: &str) -> &'static str {
         "clipboardHistory" => n_("Clipboard history"),
         "ocrScreen" => n_("Copy text from the screen"),
         "openMeuDia" => n_("Open My Day"),
+        "focusPill" => n_("Focus dictation pill"),
         _ => "Coucou",
     }
 }
@@ -363,6 +366,8 @@ pub fn dispatch<R: Runtime>(app: &AppHandle<R>, action: &str) {
     crate::log::line(format!("shortcut {action}"));
     if action == "wardrobeToggle" {
         let _ = app.emit_to(WINDOW_LABEL, "open-wardrobe", ());
+    } else if action == "focusPill" {
+        let _ = app.emit_to(crate::flow::pill::LABEL, "pill-focus", true);
     } else if action == "attachFrontWindow" {
         // Read now, while the user's window is still in front; off this thread,
         // since a browser's address bar can take a moment.
@@ -374,6 +379,9 @@ pub fn dispatch<R: Runtime>(app: &AppHandle<R>, action: &str) {
                 crate::window_context::front(),
             );
         });
+    } else if action == "clipboardHistory" {
+        crate::clipboard::remember_target_window();
+        let _ = app.emit_to(WINDOW_LABEL, "shortcut", action.to_string());
     } else {
         let _ = app.emit_to(WINDOW_LABEL, "shortcut", action.to_string());
     }
@@ -800,7 +808,7 @@ mod wayland {
 mod tests {
     use super::*;
 
-    const MAC_IDS: [&str; 18] = [
+    const MAC_IDS: [&str; 19] = [
         "toggleIsland",
         "openChat",
         "goToAlert",
@@ -819,6 +827,7 @@ mod tests {
         "clipboardHistory",
         "ocrScreen",
         "openMeuDia",
+        "focusPill",
     ];
 
     fn never(_: &Shortcut) -> Option<String> {

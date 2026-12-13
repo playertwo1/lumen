@@ -3066,7 +3066,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   assert.equal(painel.timers(), 0);
 });
 
-test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua não grava e leva a Tarefas; falha do modelo aparece em palavras", async (t) => {
+test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua abre o editor inline sem sair do painel; falha do modelo aparece em palavras", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
@@ -3091,10 +3091,10 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
     const field = page.find("input")[0];
     field.value = text;
     field.fire("input");
-    button(page, "Criar").fire("click");
+    button(page, "Propor").fire("click");
     await flush();
   };
-  // Primeiro clique: só propõe. Nada é gravado, e o cartão traz o segundo Criar.
+  // Primeiro clique: só propõe. Nada é gravado, e o cartão traz Confirmar tarefa (distinto de Propor).
   await typeAndPropose("Mandar o orçamento amanhã às 14h30");
   assert.ok(
     sent.some(
@@ -3108,10 +3108,11 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
     "a proposta não grava sozinha",
   );
   assert.match(page.textContent, /Mandar o orçamento/);
-  const criar = page.find("button").filter((b) => b.textContent === "Criar");
-  assert.equal(criar.length, 2, "o campo e o cartão têm cada um o seu Criar");
+  assert.ok(button(page, "Propor"), "campo mantém Propor");
+  assert.ok(button(page, "Confirmar tarefa"), "cartão usa Confirmar tarefa");
+  assert.ok(button(page, "Editar"), "cartão permite editar inline");
   // Segundo clique, no cartão: aí sim grava, com a data e a hora que vieram explícitas.
-  criar[1].fire("click");
+  button(page, "Confirmar tarefa").fire("click");
   await flush();
   const gravado = sent.find(([c]) => c === "tasks_confirm_proposal");
   assert.deepEqual(gravado[1].input, {
@@ -3124,34 +3125,114 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
   });
   assert.match(page.textContent, /Tarefa criada/);
 
-  // Data ambígua: nenhum Criar no cartão, nada gravado, e o cartão leva a Tarefas.
+  // Data e hora ambíguas: abre o editor inline com Confirmar tarefa desativado até escolha explícita, sem abrir o Hub.
   next = proposta({
+    title: "Ligar para Alex",
     date_state: "ambiguous",
     due_date: null,
-    date_phrase: "depois",
+    date_phrase: "amanhã",
+    time_state: "ambiguous",
+    due_time: null,
+    time_phrase: "de manhã",
   });
-  await typeAndPropose("Algo para depois");
-  assert.equal(
-    page.find("button").filter((b) => b.textContent === "Criar").length,
-    1,
-    "só o Criar do campo",
-  );
+  await typeAndPropose("Ligar para Alex amanhã de manhã");
   assert.equal(
     sent.filter(([c]) => c === "tasks_confirm_proposal").length,
     1,
-    "a ambígua não grava",
+    "a ambígua não grava sozinha",
   );
-  assert.match(page.textContent, /nada foi gravado/);
-  button(page, "Abrir em Tarefas").fire("click");
-  await flush();
   assert.ok(
-    sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+    page.find(".pn-dia-prop-editor").length === 1,
+    "renderiza o editor inline de proposta",
   );
+  assert.equal(
+    button(page, "Confirmar tarefa").disabled,
+    true,
+    "Confirmar tarefa fica desativado até escolha explícita de data e hora",
+  );
+  const banner = page.find(".task-ambiguous-banner")[0];
+  assert.ok(banner, "exibe o aviso de ambiguidade");
+  assert.match(banner.textContent, /amanhã/);
+  assert.match(banner.textContent, /de manhã/);
+  const datePicker = page
+    .find("input")
+    .find((i) => i.getAttribute("type") === "date");
+  const timePicker = page
+    .find("input")
+    .find((i) => i.getAttribute("type") === "time");
+  assert.ok(datePicker && timePicker, "exibe seletores nativos de data e hora");
+  assert.equal(
+    datePicker.value ?? datePicker.getAttribute("value") ?? "",
+    "",
+    "data ambígua começa vazia",
+  );
+  assert.equal(
+    timePicker.value ?? timePicker.getAttribute("value") ?? "",
+    "",
+    "hora ambígua começa vazia",
+  );
+  // Usuário escolhe chips Amanhã + 9h e confirma inline.
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Amanhã")
+    .fire("click");
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "9h")
+    .fire("click");
+  assert.ok(button(page, "Descartar"), "editor traz Descartar");
+  const leiturasAntes = sent.filter(([c]) => c === "tasks_state").length;
+  button(page, "Confirmar tarefa").fire("click");
+  await flush();
+  const confirms = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(confirms.length, 2, "confirma inline via confirmProposal");
+  assert.equal(confirms[1][1].input.text, "Ligar para Alex");
+  assert.equal(confirms[1][1].input.due_time, "09:00");
+  assert.ok(confirms[1][1].input.due_date, "data escolhida pelo chip");
+  assert.equal(
+    sent.filter(([c]) => c === "tasks_state").length,
+    leiturasAntes + 1,
+    "recarrega as tarefas após confirmar inline",
+  );
+  assert.ok(
+    !sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+    "nunca abre a janela Tarefas do Hub",
+  );
+
+  // Proposta clara pode ser editada inline clicando em Editar.
+  next = proposta({ title: "Revisar relatório" });
+  await typeAndPropose("Revisar relatório amanhã às 14h30");
+  button(page, "Editar").fire("click");
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-prop-editor").length,
+    1,
+    "Editar abre createProposalEditor inline",
+  );
+  button(page, "Descartar").fire("click");
+  await flush();
+  assert.equal(page.find(".pn-dia-prop-editor").length, 0);
+
+  // Em inglês, os rótulos são Propose e Confirm task.
+  setLanguage("en");
+  painel.select("dia");
+  await flush();
+  next = proposta({ title: "Send invoice" });
+  const fieldEn = page.find("input")[0];
+  fieldEn.value = "Send invoice tomorrow at 14:30";
+  fieldEn.fire("input");
+  button(page, "Propose").fire("click");
+  await flush();
+  assert.ok(button(page, "Propose"), "campo usa Propose em inglês");
+  assert.ok(button(page, "Confirm task"), "cartão usa Confirm task em inglês");
+  setLanguage("pt-BR");
+  painel.select("dia");
+  await flush();
 
   // O modelo que falha: a falha aparece em palavras e nada é gravado.
   await typeAndPropose("falha de teste");
   assert.match(page.textContent, /Sem modelo de IA ligado\./);
-  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1);
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
   painel.setShown(false);
 });
 
@@ -3211,11 +3292,12 @@ test("a parte pura das tarefas a partir de conversas e e-mails: remetentes (até
   );
 });
 
-test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem recebida; só o segundo Criar grava", async (t) => {
+test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem recebida; só Confirmar tarefa grava e proposta ambígua resolve inline", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
   const now = Date.now();
+  let nextProp = proposta({ title: "Mandar o contrato" });
   const sent = fakeRust({
     board: {
       available: true,
@@ -3254,7 +3336,7 @@ test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem re
     },
     on: {
       tasks_state: () => snapshot([]),
-      tasks_propose_from_text: () => proposta({ title: "Mandar o contrato" }),
+      tasks_propose_from_text: () => nextProp,
       tasks_confirm_proposal: (a) =>
         tarefa({ id: "nova-conversa", text: a.input.text }),
     },
@@ -3264,9 +3346,10 @@ test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem re
   painel.select("whatsapp");
   await flush();
   assert.equal(
-    page.find("button").filter((b) => b.textContent === "Criar").length,
+    page.find("button").filter((b) => b.textContent === "Confirmar tarefa")
+      .length,
     0,
-    "nada de Criar antes de propor",
+    "nada de Confirmar tarefa antes de propor",
   );
   button(page, "Criar tarefa").fire("click");
   await flush();
@@ -3281,12 +3364,31 @@ test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem re
     "a proposta não grava sozinha",
   );
   assert.match(page.textContent, /Mandar o contrato/);
-  button(page, "Criar").fire("click");
+  button(page, "Confirmar tarefa").fire("click");
   await flush();
   const gravado = sent.filter(([c]) => c === "tasks_confirm_proposal");
   assert.equal(gravado.length, 1, "o segundo clique grava uma vez");
   assert.equal(gravado[0][1].input.text, "Mandar o contrato");
   assert.match(page.textContent, /Tarefa criada/);
+
+  // Proposta ambígua numa conversa abre o editor inline e salva sem abrir o Hub.
+  nextProp = proposta({
+    title: "Confirmar contrato com Ana",
+    date_state: "ambiguous",
+    due_date: null,
+    date_phrase: "sexta",
+  });
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  assert.equal(page.find(".pn-dia-prop-editor").length, 1);
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Hoje")
+    .fire("click");
+  button(page, "Confirmar tarefa").fire("click");
+  await flush();
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
+  assert.ok(!sent.some(([c]) => c === "open_settings_window"));
   assert.equal(
     painel.timers(),
     1,
@@ -3295,10 +3397,11 @@ test("Criar tarefa numa conversa: a proposta vem do texto da última mensagem re
   painel.setShown(false);
 });
 
-test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corpo; a proposta aparece no e-mail", async (t) => {
+test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corpo; a proposta aparece no e-mail e ambígua resolve inline", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
+  let nextProp = proposta({ title: "Responder o orçamento" });
   const sent = fakeRust({
     board: {
       available: true,
@@ -3309,8 +3412,7 @@ test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corp
     body: { text: "Corpo de teste.", attachments: [] },
     on: {
       tasks_state: () => snapshot([]),
-      tasks_propose_from_text: () =>
-        proposta({ title: "Responder o orçamento" }),
+      tasks_propose_from_text: () => nextProp,
       tasks_confirm_proposal: (a) =>
         tarefa({ id: "nova-mail", text: a.input.text }),
     },
@@ -3330,9 +3432,28 @@ test("Criar tarefa num e-mail: o texto é assunto, remetente e o começo do corp
   );
   assert.ok(!sent.some(([c]) => c === "tasks_confirm_proposal"));
   assert.match(page.textContent, /Responder o orçamento/);
-  button(page, "Criar").fire("click");
+  button(page, "Confirmar tarefa").fire("click");
   await flush();
   assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1);
+
+  // Proposta ambígua num e-mail resolve inline sem abrir o Hub.
+  nextProp = proposta({
+    title: "Enviar resposta para Bruno",
+    date_state: "ambiguous",
+    due_date: null,
+    date_phrase: "semana que vem",
+  });
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  assert.equal(page.find(".pn-dia-prop-editor").length, 1);
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Amanhã")
+    .fire("click");
+  button(page, "Confirmar tarefa").fire("click");
+  await flush();
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
+  assert.ok(!sent.some(([c]) => c === "open_settings_window"));
   painel.setShown(false);
 });
 
@@ -3619,12 +3740,16 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     1,
     "propostaBloco aparece dentro do cartão Tarefas",
   );
-  const criarBtns = page
-    .find(".pn-dia-tarefas")[0]
+  const tarefasCard = page.find(".pn-dia-tarefas")[0];
+  assert.equal(
+    tarefasCard.find("button").filter((b) => b.textContent === "Propor").length,
+    1,
+  );
+  const confirmarBtns = tarefasCard
     .find("button")
-    .filter((b) => b.textContent === "Criar");
-  assert.equal(criarBtns.length, 2);
-  criarBtns[1].fire("click");
+    .filter((b) => b.textContent === "Confirmar tarefa");
+  assert.equal(confirmarBtns.length, 1);
+  confirmarBtns[0].fire("click");
   await flush();
   assert.ok(
     sent.some(
@@ -3766,6 +3891,74 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
   painel.setShown(false);
 });
 
+test("Meu dia: Abrir no quadro troca para a aba Quadro no painel e destaca o cartão sem abrir o Hub", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "pr-destaque",
+          kind: "promessa",
+          column: "esperando",
+          title: "Enviar contrato revisado",
+          summary: "Aguardando retorno.",
+        }),
+        card({
+          id: "t-outra",
+          kind: "tarefa",
+          column: "afazer",
+          title: "Responder proposta comercial",
+          summary: "Pendente.",
+        }),
+      ],
+    },
+    on: { tasks_state: () => snapshot([]) },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+  const abrirBtns = page
+    .find(".pn-dia-needs")[0]
+    .find("button")
+    .filter(
+      (b) =>
+        b.textContent === "Quadro" &&
+        (b.getAttribute("aria-label") ?? "").startsWith("Abrir no quadro:"),
+    );
+  assert.equal(abrirBtns.length, 2);
+  const destaqueBtn = abrirBtns.find(
+    (b) =>
+      b.getAttribute("aria-label") ===
+      "Abrir no quadro: Enviar contrato revisado",
+  );
+  assert.ok(destaqueBtn, "encontra botão do cartão pr-destaque");
+  destaqueBtn.fire("click");
+  await flush();
+  assert.equal(painel.area(), "quadro", "troca direto para a aba Quadro");
+  assert.ok(
+    !sent.some(
+      ([c, a]) => c === "open_settings_window" && a?.page === "kanban",
+    ),
+    "não abre o Hub Kanban ao clicar na pendência",
+  );
+  const highlighted = page.find(".pn-q-card-highlight");
+  assert.equal(highlighted.length, 1, "destaca o cartão clicado");
+  assert.equal(highlighted[0].getAttribute("data-card-id"), "pr-destaque");
+  // O botão explícito "Quadro completo" continua abrindo o Hub quando desejado.
+  button(page, "Quadro completo").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(([c, a]) => c === "open_settings_window" && a?.page === "kanban"),
+  );
+  painel.setShown(false);
+});
+
 test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o chat e só depois o painel", async (t) => {
   finish(t);
   setLanguage("pt-BR");
@@ -3794,6 +3987,197 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
   assert.equal(calls.close, 0, "e o painel continua aberto");
   press();
   assert.equal(calls.close, 1, "o segundo Esc fecha o painel");
+  painel.setShown(false);
+});
+
+test("core aba-dia: propostaPronta e entradaDaProposta exigem resolução explícita e aplicam overrides", () => {
+  const amb = proposta({
+    title: "Enviar relatório",
+    date_state: "ambiguous",
+    due_date: "2026-12-20",
+    date_phrase: "sexta que vem",
+    time_state: "ambiguous",
+    due_time: "14:00",
+    time_phrase: "à tarde",
+  });
+  assert.equal(diaCore2.propostaPronta(amb), false);
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: "2026-12-18",
+    }),
+    false,
+    "hora ainda ambígua continua bloqueada",
+  );
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: null,
+    }),
+    true,
+    "Sem data resolve também a hora ambígua",
+  );
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: "2026-12-18",
+      timeResolved: true,
+      due_time: "14:00",
+    }),
+    true,
+  );
+  const resolved = diaCore2.entradaDaProposta(amb, null, {
+    title: "Enviar relatório financeiro",
+    due_date: "2026-12-18",
+    due_time: "14:00",
+    dateResolved: true,
+    timeResolved: true,
+  });
+  assert.deepEqual(resolved, {
+    text: "Enviar relatório financeiro",
+    due_date: "2026-12-18",
+    due_time: "14:00",
+    alert_minutes: 20,
+    priority: "normal",
+    recurrence: null,
+  });
+  const semData = diaCore2.entradaDaProposta(amb, null, {
+    due_date: null,
+    due_time: "14:00",
+    dateResolved: true,
+    timeResolved: true,
+  });
+  assert.equal(semData.due_date, null);
+  assert.equal(semData.due_time, null, "sem data nunca grava hora");
+});
+
+test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagendar e Reagendar para hoje em Atrasadas", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const d = new Date();
+  const hoje = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const ant = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1);
+  const ontem = `${ant.getFullYear()}-${String(ant.getMonth() + 1).padStart(2, "0")}-${String(ant.getDate()).padStart(2, "0")}`;
+  const am = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1);
+  const amanha = `${am.getFullYear()}-${String(am.getMonth() + 1).padStart(2, "0")}-${String(am.getDate()).padStart(2, "0")}`;
+
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: {
+      tasks_state: () =>
+        snapshot([
+          tarefa({
+            id: "t-atrasada",
+            text: "Revisar contrato",
+            due_date: ontem,
+          }),
+          tarefa({
+            id: "t-hoje",
+            text: "Enviar relatório",
+            due_date: hoje,
+            due_time: "15:00",
+          }),
+        ]),
+      tasks_snooze: (a) => tarefa({ id: a.id }),
+      tasks_update: (a) => tarefa({ id: a.input.id }),
+      tasks_bulk_reschedule: ({ entries }) =>
+        entries.map((e) => tarefa({ id: e.id, due_date: e.due_date })),
+      tasks_open_page: () => null,
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("dia");
+  await flush();
+
+  // Clique no título abre a tarefa em Tarefas via tasks_open_page(id)
+  const linkBtn = page
+    .find(".pn-dia-task-link")
+    .find((b) => b.textContent === "Revisar contrato");
+  assert.ok(linkBtn, "título da tarefa é clicável");
+  linkBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) => c === "tasks_open_page" && a?.taskId === "t-atrasada",
+    ),
+    "clique no título abre a tarefa no Hub",
+  );
+
+  // Adiar 1 h traz Desfazer no flash
+  page
+    .find("button")
+    .filter((b) => b.textContent === "Adiar 1 h")[0]
+    .fire("click");
+  await flush();
+  assert.match(page.textContent, /Tarefa adiada 1 h/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_update" &&
+        a?.input?.id === "t-atrasada" &&
+        a?.input?.clear_snooze === true,
+    ),
+    "Desfazer do adiar limpa snooze",
+  );
+
+  // Amanhã move a tarefa para amanhã e oferece Desfazer
+  page
+    .find("button")
+    .filter((b) => b.textContent === "Amanhã")[1]
+    .fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-hoje" &&
+        a?.entries?.[0]?.due_date === amanha,
+    ),
+    "Amanhã reagenda para amanhã via bulkReschedule",
+  );
+  assert.match(page.textContent, /Movida para amanhã/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-hoje" &&
+        a?.entries?.[0]?.due_date === hoje,
+    ),
+    "Desfazer do Amanhã restaura a data original",
+  );
+
+  // Cabeçalho Atrasadas oferece Reagendar para hoje com Desfazer
+  button(page, "Reagendar para hoje").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-atrasada" &&
+        a?.entries?.[0]?.due_date === hoje,
+    ),
+    "Reagendar para hoje atualiza atrasadas",
+  );
+  assert.match(page.textContent, /Atrasadas reagendadas para hoje/);
+  button(page, "Desfazer").fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_bulk_reschedule" &&
+        a?.entries?.[0]?.id === "t-atrasada" &&
+        a?.entries?.[0]?.due_date === ontem,
+    ),
+    "Desfazer de atrasadas restaura a data original",
+  );
+
   painel.setShown(false);
 });
 
@@ -4285,6 +4669,215 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   assert.equal(painel.timers(), 1, "nenhum timer novo foi criado");
   painel.setShown(false);
   assert.equal(painel.timers(), 0);
+});
+
+test("Proposta ambígua inline em Conversas e E-mails: Confirmar só habilita após escolha e grava via confirmProposal", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      mailPersonal: true,
+      cards: [
+        card({
+          id: "c-amb",
+          kind: "conversa",
+          column: "precisa",
+          title: "Ana Sintetica",
+          draft: null,
+        }),
+        mailCard({ id: "m-amb", draft: null }),
+      ],
+    },
+    messages: {
+      messages: [
+        {
+          id: "m1",
+          fromMe: false,
+          from: "Ana",
+          text: "Me envia o relatório sexta que vem",
+          ts: now - 60e3,
+          media: "",
+        },
+      ],
+      more: "",
+    },
+    body: { text: "Podemos ver semana que vem?", attachments: [] },
+    on: {
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: () =>
+        proposta({
+          title: "Enviar relatório financeiro",
+          date_state: "ambiguous",
+          due_date: null,
+          date_phrase: "sexta que vem",
+          time_state: "unspecified",
+          due_time: null,
+        }),
+      tasks_confirm_proposal: (a) =>
+        tarefa({ id: "t-inline", text: a.input.text }),
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  assert.match(
+    page.find(".task-ambiguous-banner")[0].textContent,
+    /sexta que vem/,
+  );
+  let confirm = button(page, "Confirmar tarefa");
+  assert.equal(confirm.disabled, true);
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Semana que vem")
+    .fire("click");
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "14h")
+    .fire("click");
+  assert.equal(confirm.disabled, false);
+  confirm.fire("click");
+  await flush();
+  let saved = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][1].input.due_time, "14:00");
+  assert.ok(saved[0][1].input.due_date, "gravou data escolhida na conversa");
+
+  // Agora em E-mails:
+  painel.select("email");
+  await flush();
+  mailRow(page, "Bruno Sintetico").fire("click");
+  await flush();
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  confirm = button(page, "Confirmar tarefa");
+  assert.equal(confirm.disabled, true);
+  page
+    .find(".task-chip")
+    .find((b) => b.textContent === "Amanhã")
+    .fire("click");
+  assert.equal(confirm.disabled, false);
+  // Ctrl+Enter dentro do cartão também confirma
+  page
+    .find(".task-edit-input")[0]
+    .fire("keydown", { key: "Enter", ctrlKey: true });
+  await flush();
+  saved = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(saved.length, 2);
+  assert.ok(
+    !sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+  );
+});
+
+test("Meu dia: refresh de fundo não perde foco de INPUT.pn-dia-input nem do editor inline; Esc dispensa proposta antes de fechar painel", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  let boardRev = 0;
+  fakeRust({
+    messages: { messages: [], more: "" },
+    on: {
+      painel_board: () => ({
+        available: true,
+        brain: "ok",
+        cards: boardRev
+          ? [card({ id: `c-${boardRev}`, title: `Nova ${boardRev}` })]
+          : [],
+      }),
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: () =>
+        proposta({
+          title: "Enviar relatório",
+          date_state: "ambiguous",
+          due_date: null,
+          date_phrase: "sexta que vem",
+        }),
+    },
+  });
+  const { painel, page, calls } = mount();
+  let tickRefresh = null;
+  const origSetInterval = window.setInterval;
+  window.setInterval = (fn, ms) => {
+    if (ms === REFRESH_MS) tickRefresh = fn;
+    return origSetInterval(fn, ms);
+  };
+  t.after(() => {
+    window.setInterval = origSetInterval;
+    painel.setShown(false);
+  });
+  painel.setShown(true);
+  await flush();
+  assert.equal(typeof tickRefresh, "function", "registrou timer de refresh");
+  painel.select("dia");
+  await flush();
+
+  const diaInput = page.find(".pn-dia-input")[0];
+  diaInput.value = "Enviar relatório sexta que vem";
+  diaInput.fire("input");
+  diaInput.focus();
+  assert.equal(document.activeElement, diaInput);
+
+  // Simula chegada de novos dados no timer de 20s enquanto pn-dia-input tem foco:
+  boardRev = 1;
+  tickRefresh();
+  await flush();
+  assert.equal(
+    document.activeElement,
+    diaInput,
+    "refresh de fundo não redesenha nem perde foco de pn-dia-input",
+  );
+  assert.equal(page.find(".pn-dia-input")[0], diaInput);
+
+  // Abre proposta ambígua:
+  button(page, "Propor").fire("click");
+  await flush();
+  const propTitle = page.find(".task-edit-input")[0];
+  assert.ok(propTitle, "proposta inline abriu");
+  propTitle.focus();
+
+  // Outro refresh de fundo enquanto foco está dentro do editor inline:
+  boardRev = 2;
+  tickRefresh();
+  await flush();
+  assert.equal(
+    document.activeElement,
+    propTitle,
+    "refresh de fundo não destrói nem perde foco do editor inline",
+  );
+
+  // Primeiro Esc: dispensa proposta, mantém st.diaText, devolve foco a .pn-dia-input e mantém painel aberto.
+  const pressEsc = () =>
+    keyHandlers.at(-1)({
+      key: "Escape",
+      stopImmediatePropagation() {},
+      preventDefault() {},
+    });
+  pressEsc();
+  assert.equal(calls.close, 0, "primeiro Esc não fecha o painel");
+  assert.equal(page.find(".pn-dia-prop").length, 0, "proposta foi dispensada");
+  const restoredInput = page.find(".pn-dia-input")[0];
+  assert.equal(
+    restoredInput.value || restoredInput.getAttribute("value"),
+    "Enviar relatório sexta que vem",
+    "rascunho diaText preservado",
+  );
+  assert.equal(
+    document.activeElement,
+    restoredInput,
+    "foco restaurado em .pn-dia-input",
+  );
+
+  // Segundo Esc: fecha o painel.
+  pressEsc();
+  assert.equal(calls.close, 1, "segundo Esc fecha o painel");
 });
 
 test("Meu dia: Quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, preservando Conectar agenda", async (t) => {

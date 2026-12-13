@@ -4,9 +4,14 @@
 
 import { Bridge, onEvent } from "../core/bridge";
 import { pillDefinition } from "../core/pills";
-import { Music, PLAYER_ID, lyricsKey, type MusicState } from "../core/music";
+import {
+  Music,
+  PLAYER_ID,
+  lyricsKey,
+  musicCardVisible,
+  type MusicState,
+} from "../core/music";
 import { State } from "../core/state";
-import { musicCardVisible } from "../views/music";
 
 export function registerMusicHandlers() {
   void onEvent<MusicState>("music-state", (s) => applyMusic(s));

@@ -26,7 +26,10 @@ use self::model::{
     alarm_timestamp_ms_for, now_utc_ms, parse_date, utc_ms_from_local, TodoItem, TodoPriority,
     TodoProposal, TodoRecurrence, TodoShortcutSettings, TodoSource, TODO_ALARM_SNOOZE_MINUTES,
 };
-use self::store::{CreateTaskInput, TaskStore, ToggleDoneOutcome, UpdateTaskInput};
+use self::store::{
+    BulkRescheduleEntry, CreateTaskInput, TaskStore, ToggleDoneOutcome, UndoCompleteOutcome,
+    UpdateTaskInput,
+};
 use self::sync::{
     RelayMailboxTransport, SyncCycleOutcome, SyncPauseReason, SyncStore, TaskSyncState,
     TaskSyncStatus,
@@ -171,6 +174,66 @@ impl LocalState {
         self.sync
             .enqueue_local_mutation(&item, prev_version, now_ms)?;
         Ok(item)
+    }
+
+    fn bulk_reschedule_and_enqueue(
+        &mut self,
+        entries: Vec<BulkRescheduleEntry>,
+        now_ms: i64,
+    ) -> Result<Vec<TodoItem>, String> {
+        let updated = self.store.bulk_reschedule(entries)?;
+        self.sync.enqueue_local_mutations(&updated, now_ms)?;
+        Ok(updated.into_iter().map(|(_, item)| item).collect())
+    }
+
+    fn bulk_delete_and_enqueue(
+        &mut self,
+        ids: &[String],
+        now_ms: i64,
+    ) -> Result<Vec<TodoItem>, String> {
+        let deleted = self.store.bulk_delete(ids, now_ms)?;
+        for (_, item) in &deleted {
+            self.sync.clear_conflicts_for_entity(&item.id);
+        }
+        self.sync.enqueue_local_mutations(&deleted, now_ms)?;
+        Ok(deleted.into_iter().map(|(_, item)| item).collect())
+    }
+
+    fn bulk_restore_and_enqueue(
+        &mut self,
+        ids: &[String],
+        now_ms: i64,
+    ) -> Result<Vec<TodoItem>, String> {
+        let restored = self.store.bulk_restore(ids)?;
+        self.sync.enqueue_local_mutations(&restored, now_ms)?;
+        Ok(restored.into_iter().map(|(_, item)| item).collect())
+    }
+
+    fn undo_complete_and_enqueue(
+        &mut self,
+        id: &str,
+        spawned_occurrence_id: Option<&str>,
+        now_ms: i64,
+    ) -> Result<UndoCompleteOutcome, String> {
+        let undone = self
+            .store
+            .undo_complete(id, spawned_occurrence_id, now_ms)?;
+        let mut mutations: Vec<(u32, TodoItem)> = Vec::new();
+        if undone.item.version != undone.prev_version {
+            mutations.push((undone.prev_version, undone.item.clone()));
+        }
+        let removed_occurrence = undone
+            .removed_occurrence
+            .map(|(next_prev_version, next_item)| {
+                self.sync.clear_conflicts_for_entity(&next_item.id);
+                mutations.push((next_prev_version, next_item.clone()));
+                next_item
+            });
+        self.sync.enqueue_local_mutations(&mutations, now_ms)?;
+        Ok(UndoCompleteOutcome {
+            item: undone.item,
+            removed_occurrence,
+        })
     }
 
     fn add_subtask_and_enqueue(
@@ -1172,6 +1235,95 @@ pub fn tasks_restore(
     emit_tasks_changed(&app);
     emit_task_sync_state(&app, &mgr);
     Ok(item)
+}
+
+#[tauri::command]
+pub fn tasks_bulk_reschedule(
+    app: AppHandle,
+    mgr: State<Arc<TaskManager>>,
+    entries: Vec<BulkRescheduleEntry>,
+) -> Result<Vec<TodoItem>, String> {
+    let items = mgr
+        .local
+        .lock()
+        .unwrap()
+        .bulk_reschedule_and_enqueue(entries, now_utc_ms())?;
+    for item in &items {
+        dismiss_if_active(&app, &mgr, &item.id);
+    }
+    if !items.is_empty() {
+        let _ = mgr.wake_tx.send(());
+        let _ = mgr.sync_wake_tx.send(());
+        emit_tasks_changed(&app);
+        emit_task_sync_state(&app, &mgr);
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub fn tasks_bulk_delete(
+    app: AppHandle,
+    mgr: State<Arc<TaskManager>>,
+    ids: Vec<String>,
+) -> Result<Vec<TodoItem>, String> {
+    let items = mgr
+        .local
+        .lock()
+        .unwrap()
+        .bulk_delete_and_enqueue(&ids, now_utc_ms())?;
+    for item in &items {
+        dismiss_if_active(&app, &mgr, &item.id);
+    }
+    if !items.is_empty() {
+        let _ = mgr.wake_tx.send(());
+        let _ = mgr.sync_wake_tx.send(());
+        emit_tasks_changed(&app);
+        emit_task_sync_state(&app, &mgr);
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub fn tasks_bulk_restore(
+    app: AppHandle,
+    mgr: State<Arc<TaskManager>>,
+    ids: Vec<String>,
+) -> Result<Vec<TodoItem>, String> {
+    let items = mgr
+        .local
+        .lock()
+        .unwrap()
+        .bulk_restore_and_enqueue(&ids, now_utc_ms())?;
+    if !items.is_empty() {
+        let _ = mgr.wake_tx.send(());
+        let _ = mgr.sync_wake_tx.send(());
+        emit_tasks_changed(&app);
+        emit_task_sync_state(&app, &mgr);
+    }
+    Ok(items)
+}
+
+#[tauri::command]
+pub fn tasks_undo_complete(
+    app: AppHandle,
+    mgr: State<Arc<TaskManager>>,
+    id: String,
+    spawned_occurrence_id: Option<String>,
+) -> Result<UndoCompleteOutcome, String> {
+    let outcome = mgr.local.lock().unwrap().undo_complete_and_enqueue(
+        &id,
+        spawned_occurrence_id.as_deref(),
+        now_utc_ms(),
+    )?;
+    dismiss_if_active(&app, &mgr, &outcome.item.id);
+    if let Some(ref removed) = outcome.removed_occurrence {
+        dismiss_if_active(&app, &mgr, &removed.id);
+    }
+    let _ = mgr.wake_tx.send(());
+    let _ = mgr.sync_wake_tx.send(());
+    emit_tasks_changed(&app);
+    emit_task_sync_state(&app, &mgr);
+    Ok(outcome)
 }
 
 #[tauri::command]

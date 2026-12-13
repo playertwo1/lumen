@@ -38,6 +38,7 @@ export const SHORTCUT_TEXT = {
   clipboardHistory: N_("Clipboard history"),
   ocrScreen: N_("Copy text from the screen"),
   openMeuDia: N_("Open My Day"),
+  focusPill: N_("Focus dictation pill"),
   island: {
     nextPrev: N_("Next or previous pill"),
     byNumber: N_("Go to pill 1 to 9"),
@@ -74,7 +75,8 @@ export type ShortcutId =
   | "voiceCommand"
   | "clipboardHistory"
   | "ocrScreen"
-  | "openMeuDia";
+  | "openMeuDia"
+  | "focusPill";
 
 export interface ShortcutDef {
   id: ShortcutId;
@@ -118,6 +120,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   def("ocrScreen", "Ctrl+Alt+O", true, true),
   // Abrir o Meu Dia diretamente no Painel Grande: B é livre nos layouts AltGr verificados.
   def("openMeuDia", "Ctrl+Alt+B", true, true),
+  // Focus dictation pill toolbar on demand (U is free on checked AltGr layouts).
+  def("focusPill", "Ctrl+Alt+U", true, true),
 ];
 
 export interface Binding {
@@ -571,7 +575,7 @@ export function islandKeyAction(
     ? e.key.toLowerCase()
     : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
   if (letter === "k") return ctx.view === "prompt" ? { kind: "newChat" } : null;
-  if (letter === "p") return { kind: "pin" };
+  if (letter === "p") return ctx.view === "clipboard" ? null : { kind: "pin" };
   if (letter === "o") return { kind: "openSelection" };
   // The diff lives in the overview's left card: ⌘E means something only there.
   if (letter === "e") return ctx.view === "overview" ? { kind: "diff" } : null;
