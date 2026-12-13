@@ -26,6 +26,7 @@ function lazy<T>(
 
 const loadWords = cached(() => import("./pages/words"));
 const loadMail = cached(() => import("./pages/mail"));
+const loadFlowSettings = cached(() => import("./pages/flowsettings"));
 
 export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
   dictation: lazy(
@@ -47,16 +48,17 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
   dictionary: lazy(loadWords, (m) => m.dictionaryPage),
   snippets: lazy(loadWords, (m) => m.snippetsPage),
   styles: lazy(
-    () => import("./pages/styles"),
-    (m) => m.stylesPage,
+    loadFlowSettings,
+    (m) => (container, ctx) => m.flowSettingsPage(container, ctx, "styles"),
   ),
   flowsettings: lazy(
-    () => import("./pages/flowsettings"),
-    (m) => m.flowSettingsPage,
+    loadFlowSettings,
+    (m) => (container, ctx) =>
+      m.flowSettingsPage(container, ctx, "flowsettings"),
   ),
   voice: lazy(
-    () => import("./pages/voice"),
-    (m) => m.voicePage,
+    loadFlowSettings,
+    (m) => (container, ctx) => m.flowSettingsPage(container, ctx, "voice"),
   ),
   mailOverview: lazy(loadMail, (m) => m.mailOverviewPage),
   mailRules: lazy(loadMail, (m) => m.mailRulesPage),
@@ -100,6 +102,6 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
   ),
   clima: lazy(
     () => import("./pages/clima"),
-    (m) => m.climaPage,
+    (m) => (container, ctx) => m.climaPage(container, ctx, { embedded: true }),
   ),
 };

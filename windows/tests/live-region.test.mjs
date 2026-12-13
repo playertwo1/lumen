@@ -506,21 +506,25 @@ test("Hub exposes role=status on hub-status and announces debounced search resul
   assert.equal(statusLine.getAttribute("role"), "status");
   assert.equal(statusLine.getAttribute("aria-live"), "polite");
 
-  const searchInput = root.querySelector(".hub-search-input");
-  assert.ok(searchInput);
+  const searchTrigger = root.querySelector(".hub-search-trigger");
+  assert.ok(searchTrigger, "unified sidebar search trigger must exist");
+  assert.equal(
+    root.querySelector(".hub-search-input"),
+    null,
+    "inline sidebar search input must be removed",
+  );
 
-  // Empty search result announces politely after debounce
-  searchInput.value = "zzzz-nonexistent-setting-xyz";
-  searchInput.fire("input");
-  await wait(300);
-  const emptyEl = root.querySelector(".hub-search-empty");
-  assert.ok(emptyEl);
-  assert.equal(emptyEl.getAttribute("role"), "status");
-  assert.equal(regions.polite.textContent, emptyEl.textContent);
+  // Clicking the unified trigger opens the Command Palette
+  searchTrigger.fire("click");
+  const paletteInput = document.body.querySelector(".hub-palette-input");
+  assert.ok(
+    paletteInput,
+    "Command Palette input must open from sidebar trigger",
+  );
 
   // Matching search result announces result count politely after debounce
-  searchInput.value = "Claude";
-  searchInput.fire("input");
+  paletteInput.value = "Claude";
+  paletteInput.fire("input");
   await wait(300);
   assert.match(regions.polite.textContent, /resultado/);
 });

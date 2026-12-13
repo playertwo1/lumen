@@ -17,16 +17,22 @@ import { button, card, row, segmented } from "../ui";
 
 const SEARCH_DELAY_MS = 400;
 
-export async function climaPage(page: HTMLElement, ctx: HubContext) {
-  page.append(
-    ctx.hero(
-      "clima",
-      "Clima",
-      "A temperatura e um aviso de chuva na ilha. Começa desligado: escolha a cidade para ligar.",
-      [],
-      true,
-    ),
-  );
+export async function climaPage(
+  page: HTMLElement,
+  ctx: HubContext,
+  opts?: { embedded?: boolean },
+) {
+  if (!opts?.embedded) {
+    page.append(
+      ctx.hero(
+        "clima",
+        "Clima",
+        "A temperatura e um aviso de chuva na ilha. Começa desligado: escolha a cidade para ligar.",
+        [],
+        true,
+      ),
+    );
+  }
   const status = h("div", { class: "hub-note", role: "status" });
   const current = h("div", { class: "hub-card" });
   const results = h("div", { class: "hub-card" });

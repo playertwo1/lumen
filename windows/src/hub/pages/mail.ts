@@ -36,6 +36,7 @@ import {
   icon,
   iconButton,
   label,
+  pageTabs,
   row,
   select,
   toggle,
@@ -279,6 +280,53 @@ function setConnectionReadout(
     body.append(h("span", { text: message }));
   }
   readout.append(body);
+}
+
+/** Barra de abas persistente nas quatro visões de E-mail com contadores ao vivo. */
+type MailTabId = "mailOverview" | "mailVIP" | "mailBanned" | "mailRules";
+
+function mailTabBar(
+  ctx: HubContext,
+  active: MailTabId,
+  view: TriageView,
+): { el: HTMLElement; syncCounts: () => void } {
+  const el = pageTabs<MailTabId>(
+    t("E-mail"),
+    [
+      { id: "mailOverview", label: t("Overview") },
+      {
+        id: "mailVIP",
+        label: LUMEN_WINDOWS ? "Remetentes VIP" : t("VIP"),
+        count: view.settings.vip.length,
+      },
+      {
+        id: "mailBanned",
+        label: t("Banned words"),
+        count: view.settings.banned.length,
+      },
+      {
+        id: "mailRules",
+        label: t("Rules"),
+        count: view.settings.rules.length,
+      },
+    ],
+    active,
+    (tab) => ctx.navigate(tab),
+  );
+  const syncCounts = () => {
+    const counts: Partial<Record<MailTabId, number>> = {
+      mailVIP: view.settings.vip.length,
+      mailBanned: view.settings.banned.length,
+      mailRules: view.settings.rules.length,
+    };
+    for (const btn of Array.from(el.children) as HTMLElement[]) {
+      const id = btn.getAttribute("data-tab") as MailTabId | null;
+      if (!id || counts[id] === undefined) continue;
+      const badge = btn.querySelector(".hub-tab-count") as HTMLElement | null;
+      if (badge) badge.textContent = String(counts[id]);
+    }
+  };
+  return { el, syncCounts };
 }
 
 /** Atalho de navegação lateral discreto para as páginas secundárias de triagem. */
@@ -1437,14 +1485,16 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     port: 7991,
     mcpCommand: "",
   };
+  const tabs = mailTabBar(ctx, "mailOverview", view);
   page.append(
     ctx.hero(
       "mailOverview",
-      t("Overview"),
-      "MailCraft como provedor principal (triagem completa, resumo e rascunhos); Outlook clássico como opção secundária.",
+      t("E-mail"),
+      "Triagem local da caixa de entrada sem enviar ou apagar nada.",
       [],
       true,
     ),
+    tabs.el,
   );
   const redraw = () => ctx.navigate("mailOverview");
 
@@ -1667,14 +1717,6 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   const onMailCraft = cfg.backend !== "outlook";
   // O app MailCraft (abrir, porta, MCP) só existe na fonte MailCraft; as contas conectadas têm o card delas.
   const onMailCraftApp = cfg.backend === "mailcraft";
-  const activeRules = view.settings.rules.filter((r) => r.enabled).length;
-  const quickLink = (id: PageId, text: string) =>
-    h("button", {
-      type: "button",
-      class: "mail-quick-link",
-      text,
-      onclick: () => ctx.navigate(id),
-    });
 
   const advancedDetails = h(
     "details",
@@ -1728,16 +1770,6 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     onMailCraft ? statusReadout : null,
     onMailCraftApp ? openStatus : null,
     onMailCraftApp ? advancedDetails : null,
-    h(
-      "div",
-      { class: "mail-quick-links" },
-      quickLink("mailVIP", `Remetentes VIP (${view.settings.vip.length})`),
-      quickLink(
-        "mailBanned",
-        `Palavras proibidas (${view.settings.banned.length})`,
-      ),
-      quickLink("mailRules", `Regras (${activeRules})`),
-    ),
   );
   configCard.classList.add("mail-card", "mail-config-top");
   page.append(configCard);
@@ -2221,16 +2253,18 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
   const view = await load();
   const redraw = () => ctx.navigate("mailRules");
+  const tabs = mailTabBar(ctx, "mailRules", view);
   page.append(
     ctx.hero(
       "mailRules",
-      t("Rules"),
+      t("E-mail"),
       t(
         "If a message matches, Coucou does the action. The first rule that matches wins; VIPs and banned words come before.",
       ),
       [],
       true,
     ),
+    tabs.el,
   );
   const hint = autoSortHint(view, redraw);
   if (hint) page.append(hint);
@@ -2287,6 +2321,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     value.value = "";
     mailbox.value = "";
     drawRules();
+    tabs.syncCounts();
   };
   const fields = select(
     MAIL_FIELDS.map((f) => [f, fieldTitle(f)] as [MailField, string]),
@@ -2419,6 +2454,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
         };
         save(view.settings);
         drawRules();
+        tabs.syncCounts();
       });
       delBtn.classList.add("mail-delete-btn");
 
@@ -2474,6 +2510,7 @@ function chipsPage(
   _color: string,
   asideTitle: string,
   asideTips: string[],
+  onCountChange?: () => void,
 ) {
   const hint = autoSortHint(view, () => ctx.navigate(id));
   if (hint) page.append(hint);
@@ -2512,6 +2549,7 @@ function chipsPage(
     feedback.className = "mail-status-line is-empty";
     feedback.textContent = "";
     draw();
+    onCountChange?.();
   };
   const draw = () => {
     clear(chips);
@@ -2542,6 +2580,7 @@ function chipsPage(
         };
         save(view.settings);
         draw();
+        onCountChange?.();
       });
       const textCls = w.includes("@")
         ? "mail-token-text mono"
@@ -2597,16 +2636,18 @@ function chipsPage(
 export async function mailBannedPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
   const view = await load();
+  const tabs = mailTabBar(ctx, "mailBanned", view);
   page.append(
     ctx.hero(
       "mailBanned",
-      t("Banned words"),
+      t("E-mail"),
       t(
         "A message whose sender, subject or text holds one of these words or addresses goes straight to Junk. Whole words only: “sale” does not catch “Salesforce”.",
       ),
       [],
       true,
     ),
+    tabs.el,
   );
   chipsPage(
     page,
@@ -2624,22 +2665,25 @@ export async function mailBannedPage(page: HTMLElement, ctx: HubContext) {
       "Palavras inteiras apenas: “promo” nunca bloqueia “promoção”.",
       "Você também pode adicionar endereços completos ou usar “Sempre ignorar este remetente” pela Ilha.",
     ],
+    tabs.syncCounts,
   );
 }
 
 export async function mailVIPPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
   const view = await load();
+  const tabs = mailTabBar(ctx, "mailVIP", view);
   page.append(
     ctx.hero(
       "mailVIP",
-      t("VIP"),
+      t("E-mail"),
       t(
         "Messages from these addresses or domains are always flagged important, and no rule ever moves them.",
       ),
       [],
       true,
     ),
+    tabs.el,
   );
   chipsPage(
     page,
@@ -2655,5 +2699,6 @@ export async function mailVIPPage(page: HTMLElement, ctx: HubContext) {
       "Use um endereço exato (ex.: ana@cliente.exemplo) para contatos individuais.",
       "Use @dominio.com para proteger toda a empresa ou equipe acima de qualquer regra.",
     ],
+    tabs.syncCounts,
   );
 }

@@ -107,31 +107,29 @@ test("painel.css .pn :focus-visible references shared focus tokens", () => {
   );
 });
 
-test("hub.css .hub-search:focus-within references shared focus tokens", () => {
+test("hub.css .hub-search-trigger:focus-visible references shared focus tokens", () => {
   const css = readCss("hub/hub.css");
   assert.match(
     css,
-    /\.hub-search:focus-within\s*\{[^}]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)/,
+    /\.hub-search-trigger:focus-visible\s*\{[^}]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)/,
   );
   assert.match(
     css,
-    /\.hub-search:focus-within\s*\{[^}]*outline-offset:\s*var\(--focus-ring-offset\)/,
+    /\.hub-search-trigger:focus-visible\s*\{[^}]*outline-offset:\s*var\(--focus-ring-offset\)/,
   );
   assert.match(
     css,
-    /\.hub-search:focus-within\s*\{[^}]*box-shadow:\s*0\s+0\s+0\s+var\(--focus-ring-offset\)\s+var\(--focus-ring-separator\)/,
+    /\.hub-search-trigger:focus-visible\s*\{[^}]*box-shadow:\s*0\s+0\s+0\s+var\(--focus-ring-offset\)\s+var\(--focus-ring-separator\)/,
   );
 });
 
 test("no interactive control has unguarded outline: none or outline: 0 across the four stylesheets", () => {
-  // Only composite wrapper inputs with a compliant :focus-within ring
-  // (.hub-search-input:focus) may suppress outline.
   const allowedByFile = {
     "style.css": [],
     "settings/settings.css": [],
     "painel/painel.css": [],
     "pill/pill.css": [],
-    "hub/hub.css": [".hub-search-input:focus"],
+    "hub/hub.css": [],
   };
 
   for (const [file, allowedSelectors] of Object.entries(allowedByFile)) {

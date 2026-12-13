@@ -59,7 +59,6 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
 test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
   const css = read("hub/hub.css");
   for (const sel of [
-    ".hub-search-clear::before",
     '.hub-todo input[type="checkbox"]::before',
     ".notes-checkbox::before",
     ".tasks-checkbox::before",

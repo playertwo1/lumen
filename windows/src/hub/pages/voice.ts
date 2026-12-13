@@ -65,18 +65,24 @@ function elevenKey(): HTMLElement {
   return box;
 }
 
-export async function voicePage(page: HTMLElement, ctx: HubContext) {
+export async function voicePage(
+  page: HTMLElement,
+  ctx: HubContext,
+  opts?: { embedded?: boolean },
+) {
   const status = await ctx.refresh();
   const prefs = status.prefs;
-  page.append(
-    ctx.hero(
-      "voice",
-      `OK ${PRODUCT_NAME}`,
-      t(
-        "Say « OK Coucou », then ask anything: add a pill, play music, the weather, an email to prepare.",
+  if (!opts?.embedded) {
+    page.append(
+      ctx.hero(
+        "voice",
+        `OK ${PRODUCT_NAME}`,
+        t(
+          "Say « OK Coucou », then ask anything: add a pill, play music, the weather, an email to prepare.",
+        ),
       ),
-    ),
-  );
+    );
+  }
 
   const ready = status.models.parakeet.state === "ready";
   page.append(label(t("Listening")));
@@ -129,6 +135,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       }),
     );
   }
+  main.dataset.anchor = "voice.wake";
   page.append(main);
 
   page.append(label(t("Answers")));
@@ -170,6 +177,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       row(t("ElevenLabs key"), null, elevenKey()),
     );
   }
+  answers.dataset.anchor = "voice.tts";
   page.append(answers);
 
   page.append(label(t("Privacy")));

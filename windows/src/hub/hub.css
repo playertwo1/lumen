@@ -77,8 +77,8 @@ body.hub-window ::selection {
 /* ── Sidebar ──────────────────────────────────────────────────────────────── */
 
 .hub-side {
-  width: 240px;
-  flex: 0 0 240px;
+  width: 228px;
+  flex: 0 0 228px;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -86,8 +86,7 @@ body.hub-window ::selection {
   overflow: hidden;
 }
 
-.hub-groups,
-.hub-search-results {
+.hub-groups {
   flex: 1 1 0;
   min-height: 0;
   overflow-y: auto;
@@ -108,173 +107,131 @@ body.hub-window ::selection {
   height: 28px;
 }
 
-/* ── Settings search field & results ── */
+/* ── Unified Command Palette trigger button ── */
 .hub-search {
   flex-shrink: 0;
+  margin: 0 4px 10px;
+}
+
+.hub-search-trigger {
+  width: 100%;
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   height: 34px;
   padding: 0 10px;
-  margin: 0 4px 10px;
   background: var(--hub-card);
   border-radius: 10px;
   border: 1px solid var(--control-border);
+  color: var(--hub-muted);
+  font: 400 13px var(--font);
+  text-align: start;
+  cursor: pointer;
   box-sizing: border-box;
-  transition: border-color 120ms ease-out, box-shadow 120ms ease-out;
+  transition: border-color 120ms ease-out, color 120ms ease-out, background 120ms ease-out, box-shadow 120ms ease-out;
 }
 
-.hub-search:focus-within {
+.hub-search-trigger:hover {
+  border-color: var(--hub-line-strong);
+  color: var(--hub-text);
+  background: rgba(243, 238, 230, 0.04);
+}
+
+.hub-search-trigger:focus-visible {
   border-color: var(--hub-accent);
+  color: var(--hub-text);
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
   box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
 }
 
-.hub-search svg.hub-search-icon {
-  width: 13px;
-  height: 13px;
-  flex: 0 0 13px;
+.hub-search-trigger svg.hub-search-icon {
+  width: 14px;
+  height: 14px;
+  flex: 0 0 14px;
   fill: none;
-  stroke: var(--hub-muted);
+  stroke: currentColor;
   stroke-width: 1.8;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
 
-.hub-search-input {
+.hub-search-label {
   flex: 1;
   min-width: 0;
-  border: none;
-  background: transparent;
-  color: var(--hub-text);
-  font: 400 13px var(--font);
-  padding: 0;
-}
-
-.hub-search-input:focus {
-  border: 0;
-  background: transparent;
-  box-shadow: none;
-  outline: none;
-}
-
-.hub-search-input::placeholder {
-  color: var(--hub-muted);
-}
-
-.hub-search-clear {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 16px;
-  height: 16px;
-  padding: 0;
-  border: none;
-  background: transparent;
-  color: var(--hub-muted);
-  cursor: pointer;
-  border-radius: 50%;
-}
-
-.hub-search-clear:hover {
-  color: var(--hub-text);
-}
-
-.hub-search-clear svg {
-  width: 11px;
-  height: 11px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-}
-
-.hub-search-empty {
-  font-size: 12.5px;
-  color: var(--hub-muted);
-  padding: 8px 10px;
-}
-
-.hub-search-results {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.hub-search-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.hub-search-group-title {
-  font: 600 10.5px var(--font);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--hub-muted);
-  padding: 4px 10px 4px;
-}
-
-.hub-search-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  width: 100%;
-  padding: 6px 10px;
-  background: transparent;
-  border: none;
-  border-radius: 9px;
-  color: #b7bbc2;
-  text-align: start;
-  cursor: pointer;
-  box-sizing: border-box;
-  transition: background 0.12s ease;
-}
-
-.hub-search-row:hover {
-  background: rgba(255, 255, 255, 0.04);
-}
-
-.hub-search-row.on {
-  background: rgba(255, 255, 255, 0.08);
-  color: var(--hub-text);
-}
-
-.hub-search-row svg {
-  width: 15px;
-  height: 15px;
-  flex: 0 0 15px;
-  margin-top: 2px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.7;
-}
-
-.hub-search-row-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-  flex: 1;
-}
-
-.hub-search-row-title {
-  font: 500 13px var(--font);
-  color: var(--hub-text);
-  line-height: 1.3;
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
-.hub-search-row-subtitle {
-  font: 400 11px var(--font);
-  color: var(--hub-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+/* ── Horizontal page tab bar (consolidated sub-pages) ── */
+.hub-tabs {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  border-bottom: 1px solid var(--hub-line);
+  margin: 2px 0 16px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.hub-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.hub-tab {
+  position: relative;
+  appearance: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  padding: 6px 2px 10px;
+  margin-bottom: -1px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--hub-secondary);
+  font: 500 13px/1.3 var(--font);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 120ms ease-out, border-color 120ms ease-out;
+}
+
+.hub-tab:hover {
+  color: var(--hub-text);
+}
+
+.hub-tab.on,
+.hub-tab[aria-selected="true"] {
+  color: var(--hub-text);
+  border-bottom-color: var(--hub-accent);
+}
+
+.hub-tab:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -2px;
+  border-radius: 6px 6px 0 0;
+}
+
+.hub-tab-count {
+  font-variant-numeric: tabular-nums;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(243, 238, 230, 0.07);
+  color: var(--hub-secondary);
+  font: 500 11px/1.35 var(--font);
+}
+
+.hub-tab.on .hub-tab-count,
+.hub-tab[aria-selected="true"] .hub-tab-count {
+  background: var(--hub-accent-soft);
+  color: var(--hub-text);
+}
+
+.hub-tab-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 /* Card anchor glow */
@@ -508,7 +465,6 @@ body.hub-window ::selection {
 }
 
 .hub-item:focus-visible,
-.hub-search-row:focus-visible,
 button.hub-btn:focus-visible,
 button.hub-icon:focus-visible,
 .hub-segmented button:focus-visible {
@@ -2831,36 +2787,6 @@ button.hub-btn.notes-todo-task:disabled {
   flex-direction: column;
   gap: 12px;
   padding-top: 12px;
-}
-
-.mail-quick-links {
-  display: flex;
-  align-items: center;
-  gap: 6px 16px;
-  flex-wrap: wrap;
-  padding-top: 10px;
-  border-top: 1px solid var(--hub-line);
-}
-
-.mail-quick-link {
-  appearance: none;
-  border: 0;
-  background: none;
-  padding: 2px 0;
-  font: 500 12px/1.3 var(--font);
-  color: var(--hub-secondary);
-  cursor: pointer;
-  transition: color 120ms ease-out;
-}
-
-.mail-quick-link:hover {
-  color: var(--hub-accent);
-}
-
-.mail-quick-link:focus-visible {
-  outline: 2px solid var(--hub-accent);
-  outline-offset: 2px;
-  border-radius: 4px;
 }
 
 .mail-workbench {
@@ -7003,7 +6929,6 @@ button.hub-icon.tasks-cal-close {
 }
 
 /* ── WCAG 2.2 SC 2.5.8 hit-target expansion (shared --target-min from core/targets.css) ── */
-.hub-search-clear::before,
 .hub-todo input[type="checkbox"]::before,
 .notes-checkbox::before,
 .tasks-checkbox::before,
@@ -7022,8 +6947,6 @@ button.hub-icon.tasks-cal-close {
   transform: translate(-50%, -50%);
 }
 
-.hub-search-clear:focus-visible,
-.hub-search-kbd:focus-visible,
 .tasks-preset-remove:focus-visible,
 .hub-page button.switch:focus-visible,
 .hub-page #settings-root button.switch:focus-visible {
@@ -7045,7 +6968,7 @@ button.hub-icon.tasks-cal-close {
   transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
 }
 
-.hub-search-kbd:hover {
+.hub-search-trigger:hover .hub-search-kbd {
   color: var(--hub-text);
   border-color: rgba(233, 154, 61, 0.45);
   background: var(--hub-accent-soft);

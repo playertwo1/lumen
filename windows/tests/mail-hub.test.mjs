@@ -776,6 +776,10 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
   assert.ok(
     vipPage.find("div").find((el) => el.dataset?.anchor === "mail.vip"),
   );
+  const vipTabs = vipPage.find(".hub-tab");
+  assert.equal(vipTabs.length, 4, "mail pages must render 4 persistent tabs");
+  assert.equal(vipTabs[1].getAttribute("aria-selected"), "true");
+  assert.equal(vipTabs[1].find(".hub-tab-count")[0].textContent, "1");
   const vipInput = vipPage.find("input")[0];
   vipInput.value = "@cliente.exemplo";
   vipPage
@@ -783,4 +787,67 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
     .find((b) => b.textContent === "Add" || b.textContent === "Adicionar")
     .fire("click");
   assert.deepEqual(savedSettings.vip, ["ana@exemplo.test", "@cliente.exemplo"]);
+  assert.equal(
+    vipTabs[1].find(".hub-tab-count")[0].textContent,
+    "2",
+    "VIP tab badge count must update live on add",
+  );
+});
+
+test("mailOverviewPage renders persistent tab bar with live counts and omits .mail-quick-links", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  internals.invoke = async (cmd) => {
+    if (cmd === "mail_triage") {
+      return {
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: ["promo", "cupom"],
+          vip: ["chefe@empresa.test"],
+          rules: [
+            {
+              id: "r1",
+              name: "Faturas",
+              enabled: true,
+              conditions: [{ field: "subject", value: "fatura" }],
+              action: { kind: "important" },
+            },
+          ],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+      };
+    }
+    if (cmd === "mail_config_get") {
+      return {
+        backend: "mailcraft",
+        mode: "control",
+        host: "127.0.0.1",
+        port: 7991,
+        mcpCommand: "",
+      };
+    }
+    return undefined;
+  };
+  const navigated = [];
+  const page = root();
+  await mailOverviewPage(page, makeCtx(navigated));
+  assert.equal(
+    page.find(".mail-quick-links").length,
+    0,
+    "inline .mail-quick-links must be replaced by persistent tab bar",
+  );
+  const tabs = page.find(".hub-tab");
+  assert.equal(tabs.length, 4);
+  assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+  assert.equal(tabs[1].find(".hub-tab-count")[0].textContent, "1");
+  assert.equal(tabs[2].find(".hub-tab-count")[0].textContent, "2");
+  assert.equal(tabs[3].find(".hub-tab-count")[0].textContent, "1");
+  tabs[1].fire("click");
+  assert.deepEqual(navigated, ["mailVIP"]);
 });

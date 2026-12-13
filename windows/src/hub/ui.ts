@@ -477,3 +477,69 @@ export function shortCount(n: number): string {
   const k = n / 1000;
   return `${number(k >= 100 ? Math.round(k) : Math.round(k * 10) / 10, 1)} k`;
 }
+
+export interface PageTabDef<T extends string> {
+  id: T;
+  label: string;
+  count?: number;
+}
+
+/**
+ * Horizontal tab bar for consolidated Hub sub-pages.
+ * Supports roving tabindex and ArrowLeft/ArrowRight/Home/End keyboard navigation.
+ */
+export function pageTabs<T extends string>(
+  ariaLabel: string,
+  tabs: readonly PageTabDef<T>[],
+  activeId: T,
+  onSelect: (id: T) => void,
+): HTMLElement {
+  const bar = h("div", {
+    class: "hub-tabs",
+    role: "tablist",
+    "aria-label": ariaLabel,
+  });
+  const buttons: { id: T; el: HTMLButtonElement }[] = [];
+
+  for (const tab of tabs) {
+    const selected = tab.id === activeId;
+    const btn = h(
+      "button",
+      {
+        type: "button",
+        class: selected ? "hub-tab on" : "hub-tab",
+        role: "tab",
+        "aria-selected": String(selected),
+        tabindex: selected ? "0" : "-1",
+        "data-tab": tab.id,
+      },
+      h("span", { class: "hub-tab-label", text: tab.label }),
+      tab.count !== undefined
+        ? h("span", { class: "hub-tab-count", text: String(tab.count) })
+        : null,
+    ) as HTMLButtonElement;
+    btn.addEventListener("click", () => {
+      if (tab.id !== activeId) onSelect(tab.id);
+    });
+    buttons.push({ id: tab.id, el: btn });
+    bar.append(btn);
+  }
+
+  bar.addEventListener("keydown", (e) => {
+    const idx = buttons.findIndex((b) => b.el === document.activeElement);
+    if (idx < 0) return;
+    let next: number | null = null;
+    if (e.key === "ArrowRight") next = (idx + 1) % buttons.length;
+    else if (e.key === "ArrowLeft")
+      next = (idx - 1 + buttons.length) % buttons.length;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = buttons.length - 1;
+    if (next === null) return;
+    e.preventDefault();
+    const target = buttons[next];
+    target.el.focus?.();
+    if (target.id !== activeId) onSelect(target.id);
+  });
+
+  return bar;
+}

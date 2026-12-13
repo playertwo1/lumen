@@ -603,3 +603,45 @@ test("CommandIndex - falls back gracefully when Tauri bridges return null in bro
     globalThis.__TAURI_INTERNALS__ = prevTauri;
   }
 });
+
+test("CommandIndex - consolidated sub-pages (clima, estilos, OK Lumen, VIP) remain discoverable via unified palette", async () => {
+  try {
+    setLanguage("pt-BR");
+    const winPages = visibleSearchPages("windows", false);
+    const visible = new Set(winPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => winPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => true,
+      loadLocalData: async () => ({
+        tasks: [],
+        notes: [],
+        snippets: [],
+        words: [],
+        replacements: [],
+      }),
+    });
+    await index.ensureLoaded();
+
+    const expected = [
+      ["clima", "clima"],
+      ["estilos", "styles"],
+      ["OK Lumen", "voice"],
+      ["VIP", "mailVIP"],
+    ];
+    for (const [query, pageId] of expected) {
+      const groups = index.query(query, "all");
+      const allItems = groups.flatMap((g) => g.items);
+      assert.ok(
+        allItems.some((item) => item.page === pageId),
+        `CommandIndex query "${query}" must resolve consolidated sub-page "${pageId}"`,
+      );
+    }
+  } finally {
+    setLanguage("en");
+  }
+});

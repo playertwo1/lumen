@@ -66,6 +66,7 @@ const {
   NOTCH_PAGES,
   PILOT_PAGES,
   SIDEBAR_GROUPS,
+  SUB_PAGE_PARENTS,
   startHub,
 } = await import("../src/hub/shell.ts");
 const everyPage = [
@@ -107,8 +108,6 @@ async function openHub() {
     ),
     renderNotch: async () => {},
   });
-  // The fake DOM keeps no input value: the settings search field starts empty.
-  for (const input of root.find(".hub-search-input")) input.value = "";
   // The settings entry point wires language changes to this public method.
   const off = onLanguageChange(() => hub.redraw());
   return { root, hub, off, buttons: root.find(".hub-item") };
@@ -223,12 +222,19 @@ test("the sidebar uses the selected language on its first render", async () => {
   }
 });
 
-test("every page has exactly one place in the sidebar, and its button opens it", async () => {
+test("every page has either a sidebar slot or a consolidated parent tab, and Windows defaults to 23 sidebar pages", async () => {
   const placed = SIDEBAR_GROUPS.flatMap((group) => group.pages);
+  const consolidated = Object.keys(SUB_PAGE_PARENTS);
   assert.deepEqual(
-    [...placed].sort(),
+    [...placed, ...consolidated].sort(),
     [...everyPage, ...PILOT_PAGES].map((page) => page.id).sort(),
   );
+  // Default Windows sidebar (without pilot): 23 pages across 6 groups; 24 with pilot.
+  const defaultWindowsSidebar = SIDEBAR_GROUPS.filter(
+    (group) => group.id !== "pilot",
+  ).flatMap((group) => group.pages);
+  assert.equal(defaultWindowsSidebar.length, 23);
+  assert.equal(placed.length, 24);
   const { hub, off, buttons } = await openHub();
   try {
     for (const [i, page] of pages.entries()) {
@@ -478,86 +484,175 @@ test("document.title updates on Hub initial load, sidebar navigation, and langua
   }
 });
 
-test("sidebar search renders grouped Pages and Settings with arrow-key navigation and live language switching", async () => {
+test("unified sidebar search trigger opens Command Palette while keeping navigation groups visible", async () => {
   const { root, hub, off } = await openHub();
   try {
-    const input = root.find(".hub-search-input")[0];
-    const results = root.find(".hub-search-results")[0];
-    const type = (value) => {
-      input.value = value;
-      input.fire("input");
-    };
-    const keydown = (el, key) => {
-      let prevented = false;
-      el.listeners.get("keydown")?.forEach((fn) => {
-        fn({
-          key,
-          preventDefault() {
-            prevented = true;
-          },
-        });
-      });
-      return prevented;
-    };
+    assert.equal(
+      root.find(".hub-search-input").length,
+      0,
+      "inline sidebar text input must not exist",
+    );
+    assert.equal(
+      root.find(".hub-search-clear").length,
+      0,
+      "inline sidebar clear button must not exist",
+    );
+    assert.equal(
+      root.find(".hub-search-results").length,
+      0,
+      "inline sidebar results container must not exist",
+    );
 
-    type("claude");
-    const groupTitles = results
-      .find(".hub-search-group-title")
+    const trigger = root.find(".hub-search-trigger")[0];
+    assert.ok(trigger, "unified .hub-search-trigger button must exist");
+    assert.equal(trigger.find(".hub-search-kbd")[0].textContent, "Ctrl+P");
+
+    // Clicking the trigger opens the Command Palette modal and leaves sidebar groups visible.
+    trigger.fire("click");
+    await settle();
+    const dialog = document.body.find(".hub-palette-scrim")[0];
+    assert.ok(dialog, "clicking .hub-search-trigger must open Command Palette");
+    assert.notEqual(
+      root.find(".hub-groups")[0].style.display,
+      "none",
+      "sidebar navigation groups must stay visible behind the palette",
+    );
+
+    const paletteInput = dialog.find(".hub-palette-input")[0];
+    paletteInput.value = "claude";
+    paletteInput.fire("input");
+    const titles = dialog
+      .find(".hub-palette-row-title")
       .map((el) => el.textContent);
-    assert.deepEqual(groupTitles, ["Pages", "Settings"]);
-
-    const rows = results.find(".hub-search-row");
-    const titles = rows.map(
-      (r) => r.find(".hub-search-row-title")[0].textContent,
-    );
-    const subtitles = rows.map(
-      (r) => r.find(".hub-search-row-subtitle")[0].textContent,
-    );
-
     assert.ok(titles.includes("Agents"));
     assert.ok(titles.includes("Chat"));
-    assert.ok(titles.includes("Claude Code"));
-    assert.ok(titles.includes("Claude Desktop"));
-    assert.ok(titles.includes("Anthropic API"));
-    assert.ok(subtitles.includes("Agents and connections"));
-    assert.ok(subtitles.includes("Chat › Claude"));
-    assert.ok(
-      !titles.some(
-        (txt) =>
-          txt.includes("hooks.") ||
-          txt.includes("chat.") ||
-          txt.includes("claude-desktop."),
-      ),
-    );
 
-    // Top row is highlighted by default; ArrowDown moves highlight to next row, Enter activates it.
-    assert.equal(rows[0].classList.contains("on"), true);
-    assert.equal(keydown(input, "ArrowDown"), true);
-    assert.equal(rows[0].classList.contains("on"), false);
-    assert.equal(rows[1].classList.contains("on"), true);
-    assert.equal(keydown(input, "Enter"), true);
+    paletteInput.fire("keydown", { key: "ArrowDown" });
+    paletteInput.fire("keydown", { key: "Enter" });
     await settle();
-    assert.equal(hub.current(), "chat");
+    assert.equal(hub.current(), "agents");
 
-    // Live language switch updates search headings and labels in place.
+    // Live language switch updates trigger aria-label and label text.
     setLanguage("pt-BR");
     await settle();
-    const ptGroupTitles = results
-      .find(".hub-search-group-title")
-      .map((el) => el.textContent);
-    assert.deepEqual(ptGroupTitles, ["Páginas", "Ajustes"]);
-    const ptTitles = results
-      .find(".hub-search-row-title")
-      .map((el) => el.textContent);
-    assert.ok(ptTitles.includes("API da Anthropic"));
-
-    // Linux build omits Windows-only pages (mail, kanban) and pilot disabled omits actionCards.
-    type("mail");
-    assert.equal(results.find(".hub-search-row").length, 0);
-    type("cartoes de acao");
-    assert.equal(results.find(".hub-search-row").length, 0);
+    assert.equal(
+      trigger.getAttribute("aria-label"),
+      t("Open command palette (Ctrl+P)"),
+    );
   } finally {
     off();
+  }
+});
+
+test("consolidated sub-pages highlight their parent sidebar item, support IPC hub-page, and run ctx.onLeave on tab switch", async () => {
+  const originalInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) =>
+    cmd === "flow_status"
+      ? {
+          prefs: {
+            enabled: false,
+            key: "right_ctrl",
+            keyCombo: [],
+            edge: "bottom",
+            pillOffset: 0.5,
+            hidePill: false,
+            mic: "",
+            keepDays: 30,
+            cleanup: false,
+            cleanupEngine: "claude",
+            defaultStyle: "natural",
+            summaryEngine: "claude",
+            openAtLaunch: true,
+            voice: false,
+            voiceOutput: "system",
+            voiceGender: "female",
+            voiceViaChat: false,
+            muteOthers: true,
+            oneTapHandsFree: false,
+            speechModel: "parakeet",
+            commandButtons: null,
+            livePreview: false,
+          },
+          models: {
+            parakeet: { state: "missing" },
+            downloadMb: 700,
+            whisper: { state: "missing" },
+            whisperMb: 1036,
+          },
+          keys: "ok",
+          hasClaudeKey: false,
+          mics: [],
+          platform: "windows",
+          autostarted: false,
+        }
+      : originalInvoke(cmd, args);
+
+  let climaLeft = 0;
+  try {
+    const root = dom.root();
+    const hub = await startHub(root, {
+      version: "test",
+      flowPages: {
+        ...Object.fromEntries(
+          everyPage.map((page) => [
+            page.id,
+            (container, ctx) => {
+              if (page.id === "clima") {
+                ctx.onLeave = () => {
+                  climaLeft += 1;
+                };
+              }
+              container.append(h("h1", { text: page.title() }));
+            },
+          ]),
+        ),
+      },
+      renderNotch: async () => {},
+    });
+
+    const activeSidebarLabel = () =>
+      root
+        .find(".hub-item")
+        .filter((b) => b.classList.contains("on"))
+        .map((b) => b.textContent);
+
+    // IPC "hub-page" deep-link to mailVIP highlights mailOverview in sidebar.
+    emit("hub-page", "mailVIP");
+    await settle();
+    assert.equal(hub.current(), "mailVIP");
+    assert.deepEqual(activeSidebarLabel(), [t("Overview")]);
+
+    // IPC "hub-page" deep-link to styles and voice highlights flowsettings in sidebar.
+    emit("hub-page", "styles");
+    await settle();
+    assert.equal(hub.current(), "styles");
+    assert.deepEqual(activeSidebarLabel(), [t("Dictation settings")]);
+
+    emit("hub-page", "voice");
+    await settle();
+    assert.equal(hub.current(), "voice");
+    assert.deepEqual(activeSidebarLabel(), [t("Dictation settings")]);
+
+    // IPC "hub-page" deep-link to clima highlights general in sidebar and shows Weather tab.
+    emit("hub-page", "clima");
+    await settle();
+    assert.equal(hub.current(), "clima");
+    assert.deepEqual(activeSidebarLabel(), [t("General")]);
+    const islandTabs = root.find(".hub-tab");
+    assert.equal(islandTabs.length, 2);
+    assert.equal(islandTabs[1].getAttribute("aria-selected"), "true");
+
+    // Switching from clima tab back to general tab invokes ctx.onLeave cleanup.
+    islandTabs[0].fire("click");
+    await settle();
+    assert.equal(hub.current(), "general");
+    assert.equal(
+      climaLeft,
+      1,
+      "switching away from clima tab must run ctx.onLeave",
+    );
+  } finally {
+    internals.invoke = originalInvoke;
   }
 });
 
@@ -572,8 +667,8 @@ test("shell error boundary catches page renderer failures, supports Try again, a
           throw new Error("TypeError: internal_tauri_cmd boom");
         container.append(h("h1", { text: "Dictation recovered" }));
       },
-      styles: (container) => {
-        container.append(h("h1", { text: "Styles ok" }));
+      flowsettings: (container) => {
+        container.append(h("h1", { text: "Flow settings ok" }));
       },
     },
     renderNotch: async (page, container) => {
@@ -582,7 +677,8 @@ test("shell error boundary catches page renderer failures, supports Try again, a
     },
   });
   const buttons = root.find(".hub-item");
-  const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
+  const flowSettingsBtn =
+    buttons[pages.findIndex((page) => page.id === "flowsettings")];
   const generalBtn = buttons[general];
 
   // Initial dictation page threw: fallback error card is shown without raw stack/error leak.
@@ -614,11 +710,11 @@ test("shell error boundary catches page renderer failures, supports Try again, a
   assert.ok(notchAlert);
   assert.ok(!notchAlert.textContent.includes("notch_secret_cmd"));
 
-  stylesBtn.fire("click");
+  flowSettingsBtn.fire("click");
   await settle();
-  assert.equal(hub.current(), "styles");
+  assert.equal(hub.current(), "flowsettings");
   assert.equal(root.find(".hub-state-error").length, 0);
-  assert.equal(root.find("H1")[0].textContent, "Styles ok");
+  assert.equal(root.find("H1")[0].textContent, "Flow settings ok");
 });
 
 test("shell error boundary ignores stale renderer errors after rapid sidebar navigation", async () => {
@@ -630,7 +726,7 @@ test("shell error boundary ignores stale renderer errors after rapid sidebar nav
       dictation: (container) => {
         container.append(h("h1", { text: "Dictation ok" }));
       },
-      styles: () =>
+      flowsettings: () =>
         new Promise((_, reject) => {
           rejectSlow = reject;
         }),
@@ -641,11 +737,12 @@ test("shell error boundary ignores stale renderer errors after rapid sidebar nav
     renderNotch: async () => {},
   });
   const buttons = root.find(".hub-item");
-  const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
+  const flowSettingsBtn =
+    buttons[pages.findIndex((page) => page.id === "flowsettings")];
   const dictionaryBtn =
     buttons[pages.findIndex((page) => page.id === "dictionary")];
 
-  stylesBtn.fire("click");
+  flowSettingsBtn.fire("click");
   dictionaryBtn.fire("click");
   await settle();
   assert.equal(root.find("H1")[0].textContent, "Dictionary ok");
@@ -664,9 +761,11 @@ test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps 
   setLanguage("pt-BR");
   const { root, off, buttons } = await openHub();
   try {
-    // Sidebar shows visible Ctrl+P hint badge.
+    // Sidebar shows unified trigger button with visible Ctrl+P hint badge.
+    const searchTrigger = root.find(".hub-search-trigger")[0];
     const kbdBadge = root.find(".hub-search-kbd")[0];
-    assert.ok(kbdBadge, "sidebar search box must display Ctrl+P badge");
+    assert.ok(searchTrigger, "sidebar must display unified search trigger");
+    assert.ok(kbdBadge, "sidebar search trigger must display Ctrl+P badge");
     assert.equal(kbdBadge.textContent, "Ctrl+P");
 
     // Focus a page/sidebar element before opening so we can verify restoration.
@@ -720,8 +819,8 @@ test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps 
     fireWindow("keydown", { key: "k", ctrlKey: true });
     assert.equal(document.body.find(".hub-palette-scrim").length, 0);
 
-    // Clicking the sidebar Ctrl+P badge opens the palette; clicking backdrop closes it.
-    kbdBadge.fire("click");
+    // Clicking the sidebar search trigger opens the palette; clicking backdrop closes it.
+    searchTrigger.fire("click");
     const scrim = document.body.find(".hub-palette-scrim")[0];
     assert.ok(scrim);
     scrim.fire("click");

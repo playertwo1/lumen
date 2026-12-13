@@ -47,16 +47,22 @@ export function cleanupDestination(engine: SummaryEngine): string {
   }
 }
 
-export async function stylesPage(page: HTMLElement, ctx: HubContext) {
+export async function stylesPage(
+  page: HTMLElement,
+  ctx: HubContext,
+  opts?: { embedded?: boolean },
+) {
   const status = await ctx.refresh();
   let styles: AppStyle[] = (await FlowBridge.styles()) ?? [];
-  page.append(
-    ctx.hero(
-      "styles",
-      t("Styles"),
-      "A IA escolhida limpa o que você fala, no estilo do app em que você escreve.",
-    ),
-  );
+  if (!opts?.embedded) {
+    page.append(
+      ctx.hero(
+        "styles",
+        t("Styles"),
+        "A IA escolhida limpa o que você fala, no estilo do app em que você escreve.",
+      ),
+    );
+  }
   const write = pageSave(page);
   const save = async (next: AppStyle[]) => {
     const result = await write(() => FlowBridge.setStyles(next));

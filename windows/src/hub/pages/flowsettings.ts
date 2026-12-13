@@ -3,7 +3,7 @@
 // FlowHubSettings.swift.
 
 import { h, clear } from "../../views/dom";
-import { t } from "../../i18n/i18n";
+import { PRODUCT_NAME, t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import {
   CommandButtons,
@@ -37,6 +37,7 @@ import {
   keyLabel,
   label,
   number,
+  pageTabs,
   row,
   segmented,
   select,
@@ -245,10 +246,40 @@ export function modelsControl(
   return el;
 }
 
-export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
+export async function flowSettingsPage(
+  page: HTMLElement,
+  ctx: HubContext,
+  activeTab: "flowsettings" | "styles" | "voice" = "flowsettings",
+) {
+  page.append(
+    ctx.hero("flowsettings", t("Dictation settings"), null),
+    pageTabs(
+      t("Dictation settings"),
+      [
+        { id: "flowsettings", label: t("General") },
+        { id: "styles", label: t("Styles") },
+        { id: "voice", label: `OK ${PRODUCT_NAME}` },
+      ],
+      activeTab,
+      (tab) => ctx.navigate(tab),
+    ),
+  );
+  if (activeTab === "styles") {
+    const panel = h("div", { class: "hub-tab-panel", role: "tabpanel" });
+    page.append(panel);
+    const { stylesPage } = await import("./styles");
+    await stylesPage(panel, ctx, { embedded: true });
+    return;
+  }
+  if (activeTab === "voice") {
+    const panel = h("div", { class: "hub-tab-panel", role: "tabpanel" });
+    page.append(panel);
+    const { voicePage } = await import("./voice");
+    await voicePage(panel, ctx, { embedded: true });
+    return;
+  }
   const status = await ctx.refresh();
   const prefs = status.prefs;
-  page.append(ctx.hero("flowsettings", t("Dictation settings"), null));
 
   // ── Keys ──
   const keys: [FlowKey, string][] = [
