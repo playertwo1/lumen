@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use super::dose::{Doser, Due, Kind};
 use super::estado::{hash_id, AState, Aviso, PState, Promise, State};
+use super::politica::{AlertType, PolicyState};
 use super::promessa::{self, When};
 use super::sugestao::{self, Mine};
 use crate::agenda::extrai::{self, Ctx};
@@ -37,6 +38,8 @@ pub struct Env<'a> {
     pub quota: Status,
     /// Os ids das propostas de evento da J4 ainda não tratadas; `Some` só quando é hora de varrer.
     pub proposals: Option<&'a [String]>,
+    /// Foto somente leitura da política adaptativa para filtrar itens bloqueados antes da dose.
+    pub policy: Option<&'a PolicyState>,
 }
 
 #[derive(Debug, Default)]
@@ -45,6 +48,8 @@ pub struct Released {
     pub group: Vec<Aviso>,
     /// Itens que a dose segurou (silêncio ou janela de 2 h), ainda não gravados no estado.
     pub held: Vec<Aviso>,
+    /// Itens bloqueados pela política adaptativa antes da dose (não mutam estado nem consomem janela).
+    pub skipped: Vec<Aviso>,
     /// O estado mudou: vale gravar o arquivo.
     pub changed: bool,
 }
@@ -462,6 +467,28 @@ pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> R
         state.quota_told = false;
     }
 
+    let (blocked, devidos): (Vec<Pending>, Vec<Pending>) = if let Some(policy) = env.policy {
+        devidos.into_iter().partition(|p| {
+            let Some(alert_type) = AlertType::from_kind(p.due.kind) else {
+                return false;
+            };
+            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+            policy.is_blocked(alert_type, target, env.now_ms)
+        })
+    } else {
+        (Vec::new(), devidos)
+    };
+    for p in blocked {
+        out.skipped.push(Aviso {
+            key: p.due.key,
+            kind: p.due.kind,
+            chat_id: p.chat_id,
+            ref_id: p.ref_id,
+            at_ms: env.now_ms,
+            state: AState::New,
+        });
+    }
+
     let quiet = super::dose::quiet_of(state.quiet_start, state.quiet_end);
     let release = doser.release(
         devidos.iter().map(|p| p.due.clone()).collect(),
@@ -583,11 +610,19 @@ mod tests {
             self.tick_with(None)
         }
         fn tick_with(&mut self, proposals: Option<&[String]>) -> Released {
+            self.tick_with_policy(proposals, None)
+        }
+        fn tick_with_policy(
+            &mut self,
+            proposals: Option<&[String]>,
+            policy: Option<&PolicyState>,
+        ) -> Released {
             let env = Env {
                 now_ms: self.clock.now_ms(),
                 zone: ZONE,
                 quota: self.quota,
                 proposals,
+                policy,
             };
             tick(&self.store, &mut self.state, &mut self.doser, &env)
         }
@@ -1367,5 +1402,88 @@ mod tests {
             .collect();
         assert_eq!(second_sugs.len(), 1);
         assert!(second_sugs[0].key.starts_with("sug:agenda:"));
+    }
+
+    #[test]
+    fn blocked_alerts_do_not_mutate_state_or_enter_held_and_fire_after_policy_expiry() {
+        use crate::proativo::politica::{Outcome, DAY_MS, MUTE_DAYS};
+
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 10, 0));
+        let now = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("p1", true, "te envio o contrato hoje", now - 60_000)],
+        );
+        rig.quota = Status::NoQuota;
+
+        let mut policy = PolicyState::default();
+        policy.record(AlertType::Promise, None, Outcome::Calou, now);
+        policy.record(AlertType::Quota, None, Outcome::Calou, now);
+
+        // Durante o dia: bloqueados vão para skipped sem mutar promessa, quota_told, avisos ou held.
+        let blocked_day = rig.tick_with_policy(None, Some(&policy));
+        assert!(blocked_day.urgent.is_empty());
+        assert!(blocked_day.group.is_empty());
+        assert!(blocked_day.held.is_empty());
+        assert_eq!(blocked_day.skipped.len(), 2);
+        assert_eq!(rig.state.promises.len(), 1);
+        assert_eq!(rig.state.promises[0].state, PState::Open);
+        assert!(!rig.state.quota_told);
+        assert!(rig.state.avisos.is_empty());
+
+        // Durante o silêncio (23h): continuam em skipped e não vazam para out.held.
+        rig.clock.advance_min(13 * 60);
+        let blocked_night = rig.tick_with_policy(None, Some(&policy));
+        assert!(blocked_night.held.is_empty());
+        assert_eq!(blocked_night.skipped.len(), 2);
+        assert_eq!(rig.state.promises[0].state, PState::Open);
+        assert!(!rig.state.quota_told);
+        assert!(rig.state.avisos.is_empty());
+
+        // Após expirar o silêncio de 7 dias (fora do horário silencioso), promessa e cota disparam.
+        rig.clock.0.set(now + MUTE_DAYS * DAY_MS + 60_000);
+        let after_expiry = rig.tick_with_policy(None, Some(&policy));
+        assert!(after_expiry.skipped.is_empty());
+        assert!(after_expiry.group.iter().any(|a| a.kind == Kind::Promise));
+        assert!(after_expiry.group.iter().any(|a| a.kind == Kind::Quota));
+        assert_eq!(rig.state.promises[0].state, PState::Reminded);
+        assert!(rig.state.quota_told);
+        assert!(rig.state.avisos.iter().any(|a| a.kind == Kind::Promise));
+        assert!(rig.state.avisos.iter().any(|a| a.kind == Kind::Quota));
+    }
+
+    #[test]
+    fn unmapped_auto_paused_kind_bypasses_policy_filtering() {
+        use crate::proativo::politica::{Outcome, DAY_MS};
+
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 1, 10, 0));
+        let start = rig.clock.now_ms();
+        rig.state.push_aviso(Aviso {
+            key: "espera:a:m1".into(),
+            kind: Kind::Waiting,
+            chat_id: kanban::card_id(A),
+            ref_id: "m1".into(),
+            at_ms: start,
+            state: AState::New,
+        });
+
+        // Ativa pausa automática na política.
+        let mut policy = PolicyState::default();
+        for d in 0..5 {
+            policy.record(
+                AlertType::Waiting,
+                None,
+                Outcome::Mostrou,
+                start + d * DAY_MS,
+            );
+        }
+        assert!(policy.evaluate_auto_pause(start + 5 * DAY_MS, ZONE));
+
+        rig.clock.0.set(start + AUTO_PAUSE_MS + 60_000);
+        let out = rig.tick_with_policy(None, Some(&policy));
+        assert!(out.skipped.is_empty());
+        assert_eq!(out.group.len(), 1);
+        assert_eq!(out.group[0].kind, Kind::AutoPaused);
     }
 }

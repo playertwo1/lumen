@@ -23,7 +23,7 @@ pub mod politica;
 pub mod promessa;
 pub mod sugestao;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
@@ -44,12 +44,14 @@ const EXCERPT_CHARS: usize = 200;
 struct Runtime {
     state: State,
     held: Vec<Aviso>,
+    skipped_keys: HashSet<String>,
 }
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     Mutex::new(Runtime {
         state: estado::load_from(&estado::dir()),
         held: Vec::new(),
+        skipped_keys: HashSet::new(),
     })
 });
 
@@ -112,6 +114,32 @@ fn persist(state: &State) {
     }
 }
 
+fn collect_newly_skipped(skipped_keys: &mut HashSet<String>, skipped: &[Aviso]) -> Vec<Aviso> {
+    let mut current = HashSet::with_capacity(skipped.len());
+    let mut fresh = Vec::new();
+    for aviso in skipped {
+        if current.insert(aviso.key.clone()) && !skipped_keys.contains(&aviso.key) {
+            fresh.push(aviso.clone());
+        }
+    }
+    *skipped_keys = current;
+    fresh
+}
+
+fn delivered_avisos<'a>(out: &'a motor::Released, plan: &broker::ProativoPlan) -> Vec<&'a Aviso> {
+    if plan.surface.is_none() {
+        return Vec::new();
+    }
+    let mut delivered = Vec::new();
+    if plan.waiting > 0 {
+        delivered.extend(out.urgent.iter());
+    }
+    if plan.others > 0 {
+        delivered.extend(out.group.iter());
+    }
+    delivered
+}
+
 // ── O ciclo ───────────────────────────────────────────────────────────────────
 
 /// Chamado no fim de cada ciclo de leitura da ponte pessoal (o de 60 s). Sem a cópia aberta não faz
@@ -122,11 +150,13 @@ pub fn after_cycle(app: &AppHandle) {
         let _ = app.emit_to("island", "proativo-pausa", ());
         let _ = app.emit("proativo-changed", ());
     }
+    let policy = politica::snapshot_now();
     let want = motor::wants_suggestions(&runtime().state, now);
     // As propostas da J4 abrem a cópia por conta própria: lidas antes de pegar a cópia aqui.
     let proposals = want.then(crate::agenda::pending_proposal_ids);
     let quota = resposta::status();
     let mut held_changed = false;
+    let mut newly_skipped: Vec<Aviso> = Vec::new();
     let released = crate::whatsapp::pessoal::with_store(|store| {
         let mut rt = runtime();
         let env = Env {
@@ -134,41 +164,10 @@ pub fn after_cycle(app: &AppHandle) {
             zone: ZONE,
             quota,
             proposals: proposals.as_deref(),
+            policy: Some(&policy),
         };
-        let mut out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
-        let mut blocked_keys: Vec<(String, politica::AlertType, String)> = Vec::new();
-        out.urgent.retain(|a| {
-            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
-                return true;
-            };
-            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-            if politica::is_blocked_now(alert_type, target, now) {
-                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
-                false
-            } else {
-                true
-            }
-        });
-        out.group.retain(|a| {
-            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
-                return true;
-            };
-            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-            if politica::is_blocked_now(alert_type, target, now) {
-                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
-                false
-            } else {
-                true
-            }
-        });
-        for (key, alert_type, chat_id) in &blocked_keys {
-            if let Some(a) = rt.state.avisos.iter_mut().find(|a| a.key == *key) {
-                a.state = AState::Dismissed;
-                out.changed = true;
-            }
-            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
-            politica::record_now(*alert_type, target, politica::Outcome::Pulou);
-        }
+        let out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
+        newly_skipped = collect_newly_skipped(&mut rt.skipped_keys, &out.skipped);
         if out.changed {
             persist(&rt.state);
         }
@@ -176,14 +175,20 @@ pub fn after_cycle(app: &AppHandle) {
         rt.held = out.held.clone();
         out
     });
+    for a in &newly_skipped {
+        if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+            politica::record_now(alert_type, target, politica::Outcome::Pulou);
+        }
+    }
     if let Some(out) = released.filter(|o| o.count() > 0) {
-        for a in out.urgent.iter().chain(out.group.iter()) {
+        let plan = broker::deliver_proativo(app, &out, now);
+        for a in delivered_avisos(&out, &plan) {
             if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
                 let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
                 politica::record_now(alert_type, target, politica::Outcome::Mostrou);
             }
         }
-        broker::deliver_proativo(app, &out, now);
     } else if held_changed {
         let _ = app.emit("proativo-changed", ());
     }
@@ -676,7 +681,7 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
     let now = SystemClock.now_ms();
     {
         let mut rt = runtime();
-        let Runtime { state, held } = &mut *rt;
+        let Runtime { state, held, .. } = &mut *rt;
         motor::release_held(state, held, &id, now).map_err(String::from)?;
         persist(state);
     }
@@ -1098,6 +1103,7 @@ mod tests {
             zone: TZ,
             quota: Status::Ok,
             proposals: None,
+            policy: None,
         };
         let out = motor::tick(&store, &mut state, &mut doser, &env);
         let view = build_view(&store, &state, &out.held, now, Status::Ok);
@@ -1147,6 +1153,7 @@ mod tests {
                 zone: TZ,
                 quota: Status::Ok,
                 proposals: None,
+                policy: None,
             },
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 1);
@@ -1169,6 +1176,7 @@ mod tests {
                 zone: TZ,
                 quota: Status::Ok,
                 proposals: None,
+                policy: None,
             },
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 1);
@@ -1189,6 +1197,7 @@ mod tests {
                 zone: TZ,
                 quota: Status::Ok,
                 proposals: None,
+                policy: None,
             },
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 0);
@@ -1409,5 +1418,126 @@ mod tests {
         assert!(delete_rule(&mut state, &rule_id).is_ok());
         assert!(!state.is_chat_muted(&chat_id));
         assert!(delete_rule(&mut state, &rule_id).is_err());
+    }
+
+    #[test]
+    fn skipped_pulou_is_deduplicated_per_block_episode() {
+        let aviso = Aviso {
+            key: "promessa:p1".into(),
+            kind: Kind::Promise,
+            chat_id: kanban::card_id(A),
+            ref_id: "p1".into(),
+            at_ms: 1_000,
+            state: AState::New,
+        };
+        let mut active = HashSet::new();
+
+        // Primeiro ciclo bloqueado registra Pulou uma vez.
+        let first = collect_newly_skipped(&mut active, std::slice::from_ref(&aviso));
+        assert_eq!(first.len(), 1);
+        assert_eq!(first[0].key, "promessa:p1");
+
+        // Ciclos seguintes de 60s com o mesmo item bloqueado não duplicam Pulou.
+        let second = collect_newly_skipped(&mut active, std::slice::from_ref(&aviso));
+        assert!(second.is_empty());
+
+        // Quando o item deixa de estar bloqueado, sai do conjunto ativo.
+        let cleared = collect_newly_skipped(&mut active, &[]);
+        assert!(cleared.is_empty());
+        assert!(active.is_empty());
+
+        // Novo episódio de bloqueio para a mesma chave volta a registrar Pulou uma vez.
+        let reopened = collect_newly_skipped(&mut active, std::slice::from_ref(&aviso));
+        assert_eq!(reopened.len(), 1);
+    }
+
+    #[test]
+    fn mostrou_is_omitted_when_delivery_is_dropped_and_respects_partial_mute() {
+        use std::collections::BTreeMap;
+
+        let now = FakeClock::at(2026, 12, 10, 10, 0).now_ms();
+        let waiting = Aviso {
+            key: "espera:a:m1".into(),
+            kind: Kind::Waiting,
+            chat_id: kanban::card_id(A),
+            ref_id: "m1".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let promise = Aviso {
+            key: "promessa:p1".into(),
+            kind: Kind::Promise,
+            chat_id: kanban::card_id(A),
+            ref_id: "p1".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let out = motor::Released {
+            urgent: vec![waiting.clone()],
+            group: vec![promise.clone()],
+            held: Vec::new(),
+            skipped: Vec::new(),
+            changed: true,
+        };
+
+        // Sem superfície disponível: nenhum aviso recebe Outcome::Mostrou.
+        let empty_caladas = BTreeMap::new();
+        let no_surface = broker::plan_proativo(
+            out.urgent.len(),
+            out.group.len(),
+            &empty_caladas,
+            now,
+            broker::SurfaceAvailability::default(),
+        );
+        assert!(delivered_avisos(&out, &no_surface).is_empty());
+
+        // "conversa" silenciada em falaCaladas com apenas urgente -> plano vazio, sem Mostrou.
+        let mut muted_conversa = BTreeMap::new();
+        muted_conversa.insert("conversa".into(), now + 86_400_000);
+        let avail = broker::SurfaceAvailability {
+            island_available: true,
+            toast_available: false,
+            self_chat_enabled: false,
+        };
+        let urgent_only = motor::Released {
+            urgent: vec![waiting],
+            group: Vec::new(),
+            held: Vec::new(),
+            skipped: Vec::new(),
+            changed: true,
+        };
+        let dropped_plan = broker::plan_proativo(
+            urgent_only.urgent.len(),
+            urgent_only.group.len(),
+            &muted_conversa,
+            now,
+            avail,
+        );
+        assert!(delivered_avisos(&urgent_only, &dropped_plan).is_empty());
+
+        // Mute parcial: "conversa" silenciada mas out.group tem promessa -> só out.group recebe Mostrou.
+        let partial_plan = broker::plan_proativo(
+            out.urgent.len(),
+            out.group.len(),
+            &muted_conversa,
+            now,
+            avail,
+        );
+        assert_eq!(partial_plan.waiting, 0);
+        assert_eq!(partial_plan.others, 1);
+        let delivered = delivered_avisos(&out, &partial_plan);
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(delivered[0].key, "promessa:p1");
+
+        // Sem silêncio e com superfície: ambos recebem Mostrou.
+        let full_plan = broker::plan_proativo(
+            out.urgent.len(),
+            out.group.len(),
+            &empty_caladas,
+            now,
+            avail,
+        );
+        let delivered_all = delivered_avisos(&out, &full_plan);
+        assert_eq!(delivered_all.len(), 2);
     }
 }
