@@ -10768,6 +10768,15 @@
     "Save failed": {
       "zh-Hans": "保存失败", "hi": "सहेजना विफल रहा", "es": "Error al guardar", "ar": "فشل الحفظ", "fr": "Échec de l'enregistrement", "bn": "সংরক্ষণ ব্যর্থ হয়েছে", "pt-BR": "Falha ao salvar", "ru": "Ошибка сохранения", "id": "Gagal menyimpan", "de": "Speichern fehlgeschlagen", "tr": "Kaydetme başarısız", "ko": "저장 실패", "ja": "保存に失敗しました"
     },
+    "Add a word": {
+      "zh-Hans": "添加词语", "hi": "शब्द जोड़ें", "es": "Añadir una palabra", "ar": "إضافة كلمة", "fr": "Ajouter un mot", "bn": "একটি শব্দ যোগ করুন", "pt-BR": "Adicionar uma palavra", "ru": "Добавить слово", "id": "Tambah kata", "de": "Wort hinzufügen", "tr": "Kelime ekle", "ko": "단어 추가", "ja": "単語を追加"
+    },
+    "Heard": {
+      "zh-Hans": "听到", "hi": "सुना गया", "es": "Escuchado", "ar": "المسموع", "fr": "Entendu", "bn": "শোনা হয়েছে", "pt-BR": "Ouvido", "ru": "Услышано", "id": "Didengar", "de": "Gehört", "tr": "Duyulan", "ko": "들은 말", "ja": "聞き取った語"
+    },
+    "Written": {
+      "zh-Hans": "写入", "hi": "लिखा गया", "es": "Escrito", "ar": "المكتوب", "fr": "Écrit", "bn": "লেখা হয়েছে", "pt-BR": "Escrito", "ru": "Записано", "id": "Ditulis", "de": "Geschrieben", "tr": "Yazılan", "ko": "적힌 말", "ja": "書き出す語"
+    },
     "Search e-mails": {
       "zh-Hans": "搜索邮件", "hi": "ई-मेल खोजें", "es": "Buscar correos", "ar": "البحث في البريد الإلكتروني", "fr": "Rechercher des e-mails", "bn": "ই-মেইল খুঁজুন", "pt-BR": "Buscar e-mails", "ru": "Поиск писем", "id": "Cari e-mail", "de": "E-Mails durchsuchen", "tr": "E-postalarda ara", "ko": "이메일 검색", "ja": "メールを検索"
     },
@@ -10820,6 +10829,36 @@
     "Task completed": { "pt-BR": "Concluída" },
     "More actions": {
       "zh-Hans": "更多操作", "hi": "अधिक क्रियाएँ", "es": "Más acciones", "ar": "مزيد من الإجراءات", "fr": "Plus d’actions", "bn": "আরও কাজ", "pt-BR": "Mais ações", "ru": "Другие действия", "id": "Tindakan lainnya", "de": "Weitere Aktionen", "tr": "Diğer işlemler", "ko": "더 많은 작업", "ja": "その他の操作"
+    },
+    "Cloud White": {
+      "zh-Hans": "云白色", "hi": "बादल सफ़ेद", "es": "Blanco nube", "ar": "أبيض سحابي", "fr": "Blanc nuage", "bn": "মেঘ সাদা", "pt-BR": "Branco nuvem", "ru": "Облачно-белый", "id": "Putih awan", "de": "Wolkenweiß", "tr": "Bulut beyazı", "ko": "구름 흰색", "ja": "クラウドホワイト"
+    },
+    "Coral Red": {
+      "zh-Hans": "珊瑚红", "hi": "मूंगा लाल", "es": "Rojo coral", "ar": "أحمر مرجاني", "fr": "Rouge corail", "bn": "প্রবাল লাল", "pt-BR": "Vermelho coral", "ru": "Кораллово-красный", "id": "Merah koral", "de": "Korallenrot", "tr": "Mercan kırmızısı", "ko": "코랄 레드", "ja": "コーラルレッド"
+    },
+    "Amber": {
+      "zh-Hans": "琥珀色", "hi": "एम्बर", "es": "Ámbar", "ar": "كهرماني", "fr": "Ambre", "bn": "অ্যাম্বার", "pt-BR": "Âmbar", "ru": "Янтарный", "id": "Kuning sawo", "de": "Bernstein", "tr": "Kehribar", "ko": "호박색", "ja": "アンバー"
+    },
+    "Yellow": {
+      "zh-Hans": "黄色", "hi": "पीला", "es": "Amarillo", "ar": "أصفر", "fr": "Jaune", "bn": "হলুদ", "pt-BR": "Amarelo", "ru": "Жёлтый", "id": "Kuning", "de": "Gelb", "tr": "Sarı", "ko": "노란색", "ja": "イエロー"
+    },
+    "Green": {
+      "zh-Hans": "绿色", "hi": "हरा", "es": "Verde", "ar": "أخضر", "fr": "Vert", "bn": "সবুজ", "pt-BR": "Verde", "ru": "Зелёный", "id": "Hijau", "de": "Grün", "tr": "Yeşil", "ko": "초록색", "ja": "グリーン"
+    },
+    "Teal": {
+      "zh-Hans": "青绿色", "hi": "टील", "es": "Verde azulado", "ar": "أزرق مخضر", "fr": "Bleu sarcelle", "bn": "টিল", "pt-BR": "Verde-azulado", "ru": "Бирюзовый", "id": "Hijau kebiruan", "de": "Blaugrün", "tr": "Deniz mavisi", "ko": "청록색", "ja": "ティール"
+    },
+    "Sky Blue": {
+      "zh-Hans": "天蓝色", "hi": "आसमानी नीला", "es": "Azul cielo", "ar": "أزرق سماوي", "fr": "Bleu ciel", "bn": "আকাশি নীল", "pt-BR": "Azul-celeste", "ru": "Небесно-голубой", "id": "Biru langit", "de": "Himmelblau", "tr": "Gök mavisi", "ko": "하늘색", "ja": "スカイブルー"
+    },
+    "Indigo": {
+      "zh-Hans": "靛蓝色", "hi": "इंडिगो", "es": "Índigo", "ar": "نيلي", "fr": "Indigo", "bn": "ইন্ডিগো", "pt-BR": "Índigo", "ru": "Индиго", "id": "Nila", "de": "Indigo", "tr": "Çivit mavisi", "ko": "남색", "ja": "インディゴ"
+    },
+    "Purple": {
+      "zh-Hans": "紫色", "hi": "बैंगनी", "es": "Morado", "ar": "أرجواني", "fr": "Violet", "bn": "বেগুনি", "pt-BR": "Roxo", "ru": "Фиолетовый", "id": "Ungu", "de": "Lila", "tr": "Mor", "ko": "보라색", "ja": "パープル"
+    },
+    "Magenta": {
+      "zh-Hans": "洋红色", "hi": "मैजेंटा", "es": "Magenta", "ar": "أرجواني فاقع", "fr": "Magenta", "bn": "ম্যাজেন্টা", "pt-BR": "Magenta", "ru": "Пурпурный", "id": "Magenta", "de": "Magenta", "tr": "Macenta", "ko": "마젠타", "ja": "マゼンタ"
     }
   }
 }
