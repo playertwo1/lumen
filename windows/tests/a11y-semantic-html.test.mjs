@@ -229,14 +229,18 @@ test("Big Panel renders header, main, labeled aside, h1, and h2 section titles",
 
     const header = panel.el.querySelector(".pn-top");
     const main = panel.el.querySelector(".pn-body");
-    const aside = panel.el.querySelector(".pn-list");
     const h1 = panel.el.find("H1")[0];
 
     assert.equal(header.tagName, "HEADER");
     assert.equal(main.tagName, "MAIN");
+    assert.ok(h1, "Big Panel should expose an h1 heading");
+    assert.equal(h1.textContent, t("My day"));
+
+    panel.select("whatsapp");
+    await flush();
+    const aside = panel.el.querySelector(".pn-list");
     assert.equal(aside.tagName, "ASIDE");
     assert.equal(aside.getAttribute("aria-label"), "WhatsApp");
-    assert.ok(h1, "Big Panel should expose an h1 heading");
     assert.equal(h1.textContent, t("Conversations"));
 
     panel.select("email");
