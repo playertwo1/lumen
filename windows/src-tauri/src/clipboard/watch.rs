@@ -137,6 +137,12 @@ unsafe extern "system" fn proc(
 ) -> LRESULT {
     match message {
         WM_CLIPBOARDUPDATE => {
+            let seq = sequence();
+            let own = OWN.load(Ordering::Relaxed);
+            if super::should_skip_watch_event(super::is_watch_suppressed(), seq, own) {
+                LAST_SEEN.store(seq, Ordering::Relaxed);
+                return LRESULT(0);
+            }
             TRIES.store(0, Ordering::Relaxed);
             SetTimer(Some(hwnd), TIMER_ID, SETTLE_MS, None);
             LRESULT(0)
@@ -164,15 +170,23 @@ enum Read {
 }
 
 fn read_now(hwnd: HWND) {
+    if super::is_watch_suppressed() {
+        LAST_SEEN.store(sequence(), Ordering::Relaxed);
+        return;
+    }
     let seq = sequence();
     if seq == LAST_SEEN.load(Ordering::Relaxed) {
         return;
     }
-    if seq == OWN.load(Ordering::Relaxed) {
+    if super::should_skip_watch_event(false, seq, OWN.load(Ordering::Relaxed)) {
         LAST_SEEN.store(seq, Ordering::Relaxed);
         return;
     }
     let retry = |hwnd: HWND| {
+        if super::is_watch_suppressed() {
+            LAST_SEEN.store(sequence(), Ordering::Relaxed);
+            return;
+        }
         if TRIES.fetch_add(1, Ordering::Relaxed) + 1 < MAX_TRIES {
             unsafe { SetTimer(Some(hwnd), TIMER_ID, RETRY_MS, None) };
         } else {

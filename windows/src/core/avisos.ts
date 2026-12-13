@@ -7,8 +7,30 @@
 import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 
-export type AvisoKind = "waiting" | "promise" | "suggestion" | "quota";
+export type AvisoKind =
+  | "waiting"
+  | "followUp"
+  | "promise"
+  | "suggestion"
+  | "quota"
+  | "autoPaused";
 export type PromiseState = "open" | "reminded" | "done" | "dismissed";
+export type FeedbackAction =
+  | "useful"
+  | "notUseful"
+  | "muteChat"
+  | "waitMore"
+  | "muteSuggestion";
+export type SuppressionRuleKind =
+  | "muteChat"
+  | "muteSuggestionAgenda"
+  | "muteSuggestionRotina";
+
+export interface LearnedRule {
+  id: string;
+  kind: SuppressionRuleKind;
+  name: string;
+}
 
 export interface Aviso {
   id: string;
@@ -46,13 +68,18 @@ export interface ChatLimit {
 
 export interface AvisosView {
   avisos: Aviso[];
+  held: Aviso[];
   promises: PromiseCard[];
   chats: ChatLimit[];
+  rules?: LearnedRule[];
   quietStart: number;
   quietEnd: number;
   isQuiet: boolean;
+  autoPaused: boolean;
   defaultHours: number;
   groupHours: number;
+  followupDays?: number;
+  defaultFollowupDays?: number;
   brain: "ok" | "noQuota" | "noBrain" | "idle";
 }
 
@@ -67,28 +94,56 @@ export type AvisosResult<T> = AskResult<T>;
 export const AvisosBridge = {
   view: () => ask<AvisosView>("proativo_view"),
   dismiss: (id: string) => ask<AvisosView>("proativo_dismiss", { id }),
+  followUpDraft: (id: string) =>
+    ask<AvisosView>("proativo_followup_draft", { id }),
+  proposeRoutine: (id: string) =>
+    ask<AvisosView>("proativo_propose_routine", { id }),
+  releaseHeld: (id: string) => ask<AvisosView>("proativo_release_held", { id }),
+  resume: () => ask<AvisosView>("proativo_resume"),
   closePromise: (id: string, done: boolean) =>
     ask<AvisosView>("proativo_promise_close", { id, done }),
   setPromiseDate: (id: string, date: string) =>
     ask<AvisosView>("proativo_promise_date", { id, date }),
   setLimit: (chatId: string, hours: number) =>
     ask<AvisosView>("proativo_set_limit", { chatId, hours }),
+  setFollowupDays: (days: number) =>
+    ask<AvisosView>("proativo_set_followup_days", { days }),
   setQuiet: (start: number, end: number) =>
     ask<AvisosView>("proativo_set_quiet", { start, end }),
+  feedback: (id: string, action: FeedbackAction) =>
+    ask<AvisosView>("proativo_feedback", { id, action }),
+  deleteRule: (id: string) => ask<AvisosView>("proativo_delete_rule", { id }),
 };
 
 /** O limite de "conversa esperando" que a tela aceita (o Rust confere de novo). */
 export const MIN_HOURS = 1;
 export const MAX_HOURS = 72;
+/** O limite de "esperando resposta do outro", em dias (o Rust confere de novo). */
+export const DEFAULT_FOLLOWUP_DAYS = 3;
+export const MIN_FOLLOWUP_DAYS = 1;
+export const MAX_FOLLOWUP_DAYS = 30;
 
 export function clampHours(value: number): number {
   if (!Number.isFinite(value)) return MIN_HOURS;
   return Math.min(MAX_HOURS, Math.max(MIN_HOURS, Math.round(value)));
 }
 
+export function clampFollowupDays(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_FOLLOWUP_DAYS;
+  return Math.min(
+    MAX_FOLLOWUP_DAYS,
+    Math.max(MIN_FOLLOWUP_DAYS, Math.round(value)),
+  );
+}
+
 /** "4 h" / "1 h". */
 export function hoursLabel(hours: number): string {
   return t("{count} h", { count: String(hours) });
+}
+
+/** "3 dias" / "1 dia". */
+export function daysLabel(days: number): string {
+  return days === 1 ? t("1 day") : t("{count} days", { count: String(days) });
 }
 
 /** A frase do aviso na lista; o nome da conversa só aparece aqui, nunca no toast. */
@@ -97,6 +152,8 @@ export function avisoTitle(a: Aviso): string {
   switch (a.kind) {
     case "waiting":
       return t("{name} is waiting for your reply", { name: who });
+    case "followUp":
+      return t("{name} has not replied yet", { name: who });
     case "promise":
       return t("You promised {name}", { name: who });
     case "suggestion":
@@ -105,6 +162,8 @@ export function avisoTitle(a: Aviso): string {
         : t("You send this same reply every week");
     case "quota":
       return t("Low quota: Lumen stopped analysing");
+    case "autoPaused":
+      return t("Proactive notices paused");
   }
 }
 
@@ -115,6 +174,14 @@ export function avisoNote(a: Aviso): string {
       return a.hasDraft
         ? t("A draft is ready on the board.")
         : t("No draft yet. Open the board to see the summary.");
+    case "followUp":
+      return a.hasDraft
+        ? t(
+            "A follow-up draft is ready on the board. Nothing is sent without your click.",
+          )
+        : t(
+            "Prepare a follow-up draft on the board. Nothing is sent without your click.",
+          );
     case "promise":
       return t("Today is the day. Mark it done or dismiss it.");
     case "suggestion":
@@ -126,6 +193,10 @@ export function avisoNote(a: Aviso): string {
     case "quota":
       return t(
         "Both subscriptions are under 10%. Analyses resume when the quota returns.",
+      );
+    case "autoPaused":
+      return t(
+        "I stopped notifying because nothing was opened for 5 days. Turn back on?",
       );
   }
 }
@@ -174,4 +245,18 @@ export function islandText(n: IslandNotice): string {
 /** "7" -> "7h". */
 export function hourLabel(hour: number): string {
   return `${hour}h`;
+}
+
+/** Frase em pt-BR para a lista "O que o Lumen aprendeu" em Ajustes. */
+export function ruleSentence(rule: LearnedRule): string {
+  switch (rule.kind) {
+    case "muteChat":
+      return rule.name
+        ? `Não avisar mais sobre a conversa com ${rule.name}`
+        : "Não avisar mais sobre uma conversa silenciada";
+    case "muteSuggestionAgenda":
+      return "Não avisar mais sobre sugestões de agenda";
+    case "muteSuggestionRotina":
+      return "Não avisar mais sobre sugestões de rotina";
+  }
 }

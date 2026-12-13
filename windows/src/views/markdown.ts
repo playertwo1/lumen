@@ -165,8 +165,7 @@ export function parseInline(text: string): Inline[] {
   };
   const re = new RegExp(INLINE.source, "g");
   let at = 0;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
+  for (let m = re.exec(text); m !== null; m = re.exec(text)) {
     // snake_case_words are not italics: an opening _ must not follow a letter.
     if (m[5] != null && isWordChar(text[m.index - 1])) {
       re.lastIndex = m.index + 1;

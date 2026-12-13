@@ -568,7 +568,7 @@ Linux.
 | Agent | Installs | Permissions |
 |---|---|---|
 | Claude Code | `.claude\settings.json` (**Settings → Claude Code**) | Allow / Deny and questions in the island |
-| Codex | `.codex\hooks.json` — then trust the hooks once with `/hooks` in Codex | Allow / Deny in the island |
+| Codex | `.codex\hooks.json` — then trust the hooks once with `/hooks` in Codex | asked in Codex, by its own permission setting (Lumen never holds Codex) |
 | GitHub Copilot CLI | `.copilot\hooks\coucou.json` | Allow / Deny in the island |
 | Muse Code | `.config\muse\settings.json` | Allow / Deny in the island |
 | Gemini CLI | `.gemini\settings.json` | asked in Gemini CLI |

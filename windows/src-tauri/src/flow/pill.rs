@@ -23,7 +23,7 @@ use crate::platform::{self, DesktopMode};
 pub const LABEL: &str = "pill";
 
 /// Window size (logical) along the bottom, and on the sides.
-const BOTTOM: (f64, f64) = (520.0, 170.0);
+const BOTTOM: (f64, f64) = (520.0, 220.0);
 /// Tall enough for the command bar with all its buttons (450 px, see `MARGIN`).
 const SIDE: (f64, f64) = (480.0, 480.0);
 /// How far the pill's middle stays from a corner: half the longest command bar, so it never leaves the screen.
@@ -73,8 +73,14 @@ pub struct Announcement {
     pub text: String,
     /// The button's label, if there is one.
     pub action: Option<String>,
-    /// What the button does: "openSettings", "openNotes".
+    /// What the button does: "openSettings", "openNotes", "retryLast", "copyLast", "openHistory".
     pub action_id: Option<String>,
+    /// Optional secondary button label.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_action: Option<String>,
+    /// What the secondary button does.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub secondary_action_id: Option<String>,
 }
 
 pub struct Pill {
@@ -85,6 +91,10 @@ pub struct Pill {
     shown: AtomicBool,
     /// The pointer is on the pill or its bubble: a message waits for it to leave.
     pub hovered: AtomicBool,
+    /// The pill window is currently accepting keyboard focus on demand.
+    focused: AtomicBool,
+    /// Prior foreground window handle saved before activating the pill (Windows).
+    prior_foreground: Mutex<Option<u64>>,
     #[cfg(target_os = "linux")]
     pointer_watch: AtomicBool,
     /// Parks the Windows cursor poll while the pill is hidden.
@@ -168,6 +178,8 @@ pub fn setup(app: &AppHandle) {
         hot: Mutex::new(Vec::new()),
         shown: AtomicBool::new(false),
         hovered: AtomicBool::new(false),
+        focused: AtomicBool::new(false),
+        prior_foreground: Mutex::new(None),
         #[cfg(target_os = "linux")]
         pointer_watch: AtomicBool::new(false),
         poll: (Mutex::new(false), Condvar::new()),
@@ -193,6 +205,43 @@ pub fn dictating(app: &AppHandle) -> bool {
 
 pub fn get(app: &AppHandle) -> Option<Arc<Pill>> {
     app.try_state::<Arc<Pill>>().map(|s| s.inner().clone())
+}
+
+/// Enables or disables on-demand keyboard focus on the pill window.
+/// On Windows, saves the prior foreground HWND before activation and restores it
+/// when releasing focus (`restore_prior == true`) so dictation paste targets the
+/// user's active application.
+pub fn set_focus(app: &AppHandle, activating: bool, restore_prior: bool) {
+    let Some(pill) = get(app) else { return };
+    let Some(win) = window(app) else { return };
+    if activating {
+        if !pill.shown.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(fg) = super::os::foreground_window() {
+            if platform::window_hwnd(&win) != Some(fg) {
+                *pill.prior_foreground.lock().unwrap() = Some(fg);
+            }
+        }
+        pill.focused.store(true, Ordering::Relaxed);
+        let w = win.clone();
+        let _ = app.run_on_main_thread(move || {
+            platform::set_activating(&w, true);
+            let _ = w.set_focus();
+        });
+    } else {
+        let was = pill.focused.swap(false, Ordering::Relaxed);
+        let prior = pill.prior_foreground.lock().unwrap().take();
+        let w = win.clone();
+        let _ = app.run_on_main_thread(move || {
+            platform::set_activating(&w, false);
+        });
+        if restore_prior && was {
+            if let Some(hwnd) = prior {
+                let _ = platform::focus_hwnd(hwnd);
+            }
+        }
+    }
 }
 
 /// WebKitGTK can miss pointerleave when the window's input region changes.
@@ -332,6 +381,13 @@ pub fn drag_end(app: &AppHandle) -> Option<(Edge, f64)> {
     ))
 }
 
+/// Normalizes transient fields on `PillState` after any mutation.
+fn normalize_state(s: &mut PillState) {
+    if !matches!(s.phase.as_str(), "listening" | "locked" | "thinking") || s.edge == "hidden" {
+        s.live_preview = None;
+    }
+}
+
 /// Changes what the pill shows, and shows or hides it.
 pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
     let Some(pill) = get(app) else { return };
@@ -339,9 +395,7 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
         let mut s = pill.state.lock().unwrap();
         let before = (s.edge.clone(), s.offset);
         change(&mut s);
-        if !matches!(s.phase.as_str(), "listening" | "locked") || s.edge == "hidden" {
-            s.live_preview = None;
-        }
+        normalize_state(&mut s);
         (s.clone(), (s.edge.clone(), s.offset) != before)
     };
     let _ = app.emit_to(LABEL, "pill-state", &state);
@@ -369,12 +423,20 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
 
 fn show(app: &AppHandle, pill: &Pill, visible: bool) {
     let Some(win) = window(app) else { return };
+    if !visible {
+        pill.focused.store(false, Ordering::Relaxed);
+        *pill.prior_foreground.lock().unwrap() = None;
+        let w = win.clone();
+        let _ = app.run_on_main_thread(move || {
+            platform::set_activating(&w, false);
+        });
+    }
     crate::webview_memory::set_low(&win, !visible);
     match pill.mode {
         DesktopMode::Poll => {
             if !visible {
                 let _ = win.set_position(PhysicalPosition::new(PARKED.0, PARKED.1));
-                let _ = win.set_ignore_cursor_events(true);
+                platform::set_click_through(&win, true);
             }
             let (lock, cv) = &pill.poll;
             *lock.lock().unwrap() = visible;
@@ -505,7 +567,7 @@ fn spawn_poll(app: AppHandle, pill: Arc<Pill>) {
                     if ignoring != Some(true) {
                         ignoring = Some(true);
                         if let Some(win) = window(&app) {
-                            let _ = win.set_ignore_cursor_events(true);
+                            platform::set_click_through(&win, true);
                         }
                     }
                     on = cv.wait(on).unwrap();
@@ -530,7 +592,7 @@ fn spawn_poll(app: AppHandle, pill: Arc<Pill>) {
                 .any(|&(rx, ry, rw, rh)| x >= rx && x <= rx + rw && y >= ry && y <= ry + rh);
             if ignoring != Some(!over) {
                 ignoring = Some(!over);
-                let _ = win.set_ignore_cursor_events(!over);
+                platform::set_click_through(&win, !over);
                 let _ = win.emit("pill-pointer", over);
             }
         }
@@ -547,9 +609,26 @@ pub fn announce(
     action: Option<(String, &str)>,
     seconds: u64,
 ) {
+    announce_with_actions(app, icon, tint, text, action, None, seconds);
+}
+
+/// A timed message next to the pill with optional primary and secondary action buttons.
+pub fn announce_with_actions(
+    app: &AppHandle,
+    icon: &str,
+    tint: &str,
+    text: String,
+    action: Option<(String, &str)>,
+    secondary_action: Option<(String, &str)>,
+    seconds: u64,
+) {
     let Some(pill) = get(app) else { return };
     let id = pill.announce_seq.fetch_add(1, Ordering::Relaxed);
     let (label, action_id) = match action {
+        Some((label, id)) => (Some(label), Some(id.to_string())),
+        None => (None, None),
+    };
+    let (secondary_label, secondary_action_id) = match secondary_action {
         Some((label, id)) => (Some(label), Some(id.to_string())),
         None => (None, None),
     };
@@ -560,6 +639,8 @@ pub fn announce(
         text,
         action: label,
         action_id,
+        secondary_action: secondary_label,
+        secondary_action_id,
     };
     update(app, |s| s.announcement = Some(a));
     let app = app.clone();
@@ -580,9 +661,25 @@ pub fn announce_fixo(
     text: String,
     action: Option<(String, &str)>,
 ) -> u64 {
+    announce_fixo_with_actions(app, icon, tint, text, action, None)
+}
+
+/// Uma mensagem fixa na pílula com ação principal e ação secundária opcionais. Devolve o id.
+pub fn announce_fixo_with_actions(
+    app: &AppHandle,
+    icon: &str,
+    tint: &str,
+    text: String,
+    action: Option<(String, &str)>,
+    secondary_action: Option<(String, &str)>,
+) -> u64 {
     let Some(pill) = get(app) else { return 0 };
     let id = pill.announce_seq.fetch_add(1, Ordering::Relaxed);
     let (label, action_id) = match action {
+        Some((label, id)) => (Some(label), Some(id.to_string())),
+        None => (None, None),
+    };
+    let (secondary_label, secondary_action_id) = match secondary_action {
         Some((label, id)) => (Some(label), Some(id.to_string())),
         None => (None, None),
     };
@@ -593,6 +690,8 @@ pub fn announce_fixo(
         text,
         action: label,
         action_id,
+        secondary_action: secondary_label,
+        secondary_action_id,
     };
     pill.fixo.store(id + 1, Ordering::Relaxed);
     update(app, |s| s.announcement = Some(a));
@@ -684,5 +783,57 @@ mod tests {
         assert_eq!(size_for("left"), SIDE);
         assert_eq!(size_for("right"), SIDE);
         assert_eq!(size_for("top"), BOTTOM);
+    }
+
+    #[test]
+    fn live_preview_is_preserved_during_thinking_and_cleared_on_idle_or_hidden() {
+        let preview = LivePreview {
+            confirmed: "Enviar o relatório".into(),
+            provisional: "hoje".into(),
+        };
+        let mut s = PillState {
+            phase: "thinking".into(),
+            edge: "bottom".into(),
+            live_preview: Some(preview.clone()),
+            ..Default::default()
+        };
+        normalize_state(&mut s);
+        assert_eq!(s.live_preview, Some(preview.clone()));
+
+        s.phase = "idle".into();
+        normalize_state(&mut s);
+        assert_eq!(s.live_preview, None);
+
+        s.phase = "thinking".into();
+        s.edge = "hidden".into();
+        s.live_preview = Some(preview);
+        normalize_state(&mut s);
+        assert_eq!(s.live_preview, None);
+    }
+
+    #[test]
+    fn announcement_serializes_secondary_action_only_when_present() {
+        let with_secondary = Announcement {
+            id: 7,
+            icon: "error".into(),
+            tint: "#FF6B6B".into(),
+            text: "Não foi possível transcrever o áudio.".into(),
+            action: Some("Tentar de novo".into()),
+            action_id: Some("retryLast".into()),
+            secondary_action: Some("Abrir ajustes".into()),
+            secondary_action_id: Some("openSettings".into()),
+        };
+        let json = serde_json::to_value(&with_secondary).unwrap();
+        assert_eq!(json["secondaryAction"], "Abrir ajustes");
+        assert_eq!(json["secondaryActionId"], "openSettings");
+
+        let single = Announcement {
+            secondary_action: None,
+            secondary_action_id: None,
+            ..with_secondary
+        };
+        let json = serde_json::to_value(&single).unwrap();
+        assert!(json.get("secondaryAction").is_none());
+        assert!(json.get("secondaryActionId").is_none());
     }
 }

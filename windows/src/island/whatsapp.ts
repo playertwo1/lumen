@@ -90,7 +90,7 @@ export function handlePillEvent(
       resetTimer = window.setTimeout(() => {
         resetTimer = null;
         const x = task();
-        if (!x || x.state !== "finished") return;
+        if (x?.state !== "finished") return;
         x.state = "idle";
         x.steps = [];
         x.stepIndex = 0;

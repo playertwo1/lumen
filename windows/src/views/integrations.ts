@@ -186,7 +186,7 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     { class: "int-card" },
     header(
       task.color,
-      task.id === "integration_claude" ? def!.name : task.name,
+      task.id === "integration_claude" && def ? def.name : task.name,
       t(def?.subtitle ?? N_("Integration")),
     ),
     // An agent with nothing to set up has nothing to say here: "Ready · no setup needed" was noise.
@@ -723,7 +723,7 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
       );
     }
     if (status.files.length) {
-      status.files.forEach((file) =>
+      status.files.forEach((file) => {
         files.append(
           h(
             "div",
@@ -731,8 +731,8 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
             h("code", { text: file.status }),
             h("span", { class: "int-name", text: file.path }),
           ),
-        ),
-      );
+        );
+      });
     } else {
       files.append(h("div", { class: "int-status", text: t("No changes") }));
     }
