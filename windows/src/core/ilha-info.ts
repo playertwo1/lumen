@@ -329,6 +329,7 @@ export const IlhaBridge = {
     ask<WeatherConfig>("clima_unidade", { unit }),
   weatherOff: () => ask<WeatherConfig>("clima_desligar"),
   weather: () => ask<Weather | null>("clima_ler"),
+  quietNow: () => ask<boolean>("proativo_em_silencio"),
   meetingNotified: (eventId: string) =>
     ask<boolean>("proativo_compromisso_entregue", { eventId }),
   markMeetingNotified: (eventId: string) =>
@@ -506,6 +507,9 @@ export const IlhaInfo = {
   async checkHeadsUp(): Promise<void> {
     const due = dueHeadsUp(this.events, Date.now(), this.notified);
     if (!due) return;
+    // No silêncio (ou se a ponte falhar) não consome o aviso: ele ainda pode sair quando for permitido.
+    const silencio = await IlhaBridge.quietNow();
+    if (!silencio.ok || silencio.value !== false) return;
     this.notified.add(due.id);
     // Se o vigia (30 min) ou outra volta já entregou este compromisso no broker Rust, não repete.
     const already = await IlhaBridge.meetingNotified(due.id);

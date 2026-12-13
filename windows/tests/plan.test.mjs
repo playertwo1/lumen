@@ -706,7 +706,7 @@ test("refresh: resposta bem formada renova a idade; falha ou resposta inválida 
     refreshAgyPlanUsage();
     await wait();
     const first = State.agyPlanUsage;
-    assert.ok(first && first.groups[0].buckets[0].disabled);
+    assert.ok(first?.groups[0].buckets[0].disabled);
     // 2. Fica velha; falha de transporte (null) e resposta inválida não a renovam nem a apagam.
     first.updatedAt = Date.now() - 10 * 60_000;
     const oldAge = first.updatedAt;

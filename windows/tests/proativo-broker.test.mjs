@@ -141,7 +141,7 @@ test("muted conversa alert never calls pushCompactNotice or revealSilently", asy
   assert.equal(State.mode, "hidden");
 });
 
-test("muted compromisso alert in Island.eventHeadsUp never calls pushCompactNotice or revealSilently", () => {
+test("muted compromisso alert in Island.eventHeadsUp never calls pushCompactNotice or revealSilently", async () => {
   mock.method(Sound, "play", () => {});
   const now = Date.now();
   State.mode = "hidden";
@@ -154,7 +154,7 @@ test("muted compromisso alert in Island.eventHeadsUp never calls pushCompactNoti
   );
   mock.method(island, "revealSilently", () => revealCalls.push(true));
 
-  island.eventHeadsUp({
+  await island.eventHeadsUp({
     id: "evt-muted",
     title: "Reunião semanal",
     startMs: now + 10 * 60_000,
@@ -203,7 +203,7 @@ test("capped or busy-state conversa and compromisso alerts still fall back to co
     compactCalls.push(args),
   );
 
-  island.eventHeadsUp({
+  await island.eventHeadsUp({
     id: "evt-busy",
     title: "Daily",
     startMs: now + 10 * 60_000,
@@ -251,6 +251,51 @@ test("vigia daily summary already delivered in Rust prevents second morning brie
       ([cmd, args]) => cmd === "proativo_marcar_briefing" && args?.day === DAY,
     ),
   );
+});
+
+test("quiet hours suppress a broker notice and do not consume the meeting heads-up", async () => {
+  const now = Date.now();
+  const fired = [];
+  const notices = [];
+  IlhaInfo.headsUp = (ev) => fired.push(ev.id);
+  IlhaInfo.notified = new Set();
+  IlhaInfo.events = [
+    {
+      id: "evt-quiet",
+      title: "Durante o silêncio",
+      startMs: now + 8 * 60_000,
+      endMs: now + 38 * 60_000,
+      source: "google",
+      allDay: false,
+      tz: null,
+    },
+  ];
+  const open = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") return true;
+    return open(cmd, args);
+  };
+  try {
+    await handleProativoAviso(
+      {
+        alert: () => true,
+        pushCompactNotice: (...args) => notices.push(args),
+      },
+      { waiting: 2, others: 1 },
+      NOW,
+    );
+    await IlhaInfo.checkHeadsUp();
+    assert.deepEqual(notices, []);
+    assert.deepEqual(fired, []);
+    assert.equal(meetingDelivered.has("evt-quiet"), false);
+    assert.equal(IlhaInfo.notified.has("evt-quiet"), false);
+  } finally {
+    internals.invoke = open;
+  }
+
+  await IlhaInfo.checkHeadsUp();
+  assert.deepEqual(fired, ["evt-quiet"]);
+  assert.equal(meetingDelivered.has("evt-quiet"), true);
 });
 
 test("IlhaInfo.checkHeadsUp skips meeting already delivered by vigia in Rust broker", async () => {

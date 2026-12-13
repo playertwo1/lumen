@@ -12,6 +12,7 @@ import {
 } from "../core/bridge";
 import {
   compactCenter,
+  countOverdueTodos,
   effectiveMailUnread,
   type CompactCenterAction,
   type CompactCenterItem,
@@ -220,6 +221,7 @@ export class Island {
   private viewsEl!: HTMLElement;
   private viewHeading!: HTMLHeadingElement;
   private botCanvas!: HTMLCanvasElement;
+  private botFocusRing!: HTMLElement;
   private botGlow!: HTMLElement;
   private greetingCanvas!: HTMLCanvasElement;
   private miniGrid!: HTMLElement;
@@ -593,8 +595,28 @@ export class Island {
       this.closedText,
     );
     this.botGlow = h("div", { id: "bot-glow" });
-    this.botCanvas = informativeCanvas(tl("Lumen companion"), {
+    this.botFocusRing = h("div", {
+      id: "bot-focus-ring",
+      "aria-hidden": "true",
+    });
+    this.botCanvas = informativeCanvas(tl("Open My Day"), {
       id: "bot-canvas",
+      role: "button",
+      tabindex: 0,
+      title: tl("Open My Day · Ctrl+Alt+B"),
+      onkeydown: (e) => {
+        const ke = e as KeyboardEvent;
+        if (ke.key === "Enter" || ke.key === " ") {
+          ke.preventDefault();
+          ke.stopPropagation();
+          Sound.resume();
+          if (State.mode === "expanded" && State.view === "painel") {
+            this.closePainel();
+          } else {
+            void this.openPainelAt("dia");
+          }
+        }
+      },
     });
     this.greetingCanvas = informativeCanvas(tl("Lumen greeting animation"), {
       id: "greeting-canvas",
@@ -706,6 +728,7 @@ export class Island {
       this.clipEl,
       this.botGlow,
       this.botCanvas,
+      this.botFocusRing,
       this.miniGrid,
       this.compactCenterEl,
       this.compactPlan,
@@ -1118,15 +1141,20 @@ export class Island {
    * O aviso gentil de 10 minutos: uma linha no compacto, sem som e sem notificação (o aviso de
    * 30 min dos vigias, se ligado, é outro canal). Só avisa uma vez por compromisso.
    */
-  eventHeadsUp(event: IslandEvent) {
+  async eventHeadsUp(event: IslandEvent) {
     if (State.paused || State.pendingApproval) return;
+    try {
+      if ((await Bridge.proativoEmSilencio()) !== false) return;
+    } catch {
+      return;
+    }
     // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).
     // Se "compromisso" foi calado com "Menos disso", fica em silêncio e a ilha escondida continua dormindo.
     // Passado o teto do dia ou com a ilha ocupada, cai no aviso curto de sempre.
     this.silentReveal = true;
     let outcome: "shown" | "muted" | "fallback" = "fallback";
     try {
-      outcome = Falas.cutucarResultado(
+      outcome = await Falas.cutucarResultado(
         this,
         cutucadaCompromisso(event, Date.now()),
       );
@@ -1134,6 +1162,7 @@ export class Island {
       this.silentReveal = false;
     }
     if (outcome === "shown" || outcome === "muted") return;
+    if (State.paused || State.pendingApproval) return;
     const minutes = Math.max(
       1,
       Math.ceil((event.startMs - Date.now()) / 60_000),
@@ -1150,7 +1179,11 @@ export class Island {
 
   setCompactTodos(items: TodoItem[]) {
     this.compactTodos = items;
+    const overdue = countOverdueTodos(items, new Date());
+    const changed = State.overdueTaskCount !== overdue;
+    State.overdueTaskCount = overdue;
     this.dirty = true;
+    if (changed) State.notify();
     this.ensureRunning();
   }
 
@@ -1209,8 +1242,11 @@ export class Island {
       // ("Nota salva") had replaced the quota alert that was showing.
       if (this.planAlertQueue.length > 0) {
         if (!State.paused) {
-          this.showPlanAlertNow(this.planAlertQueue.shift()!);
-          return;
+          const next = this.planAlertQueue.shift();
+          if (next) {
+            this.showPlanAlertNow(next);
+            return;
+          }
         }
         this.planAlertQueue.length = 0; // paused: island quota alerts are muted, as in pushPlanAlert
       }
@@ -1627,8 +1663,7 @@ export class Island {
         break;
       }
       case "task":
-        void TasksBridge.openPage(action.taskId);
-        this.collapse();
+        void this.openPainelAt("dia");
         break;
       case "view":
         this.fsm.forceHome();
@@ -1661,12 +1696,15 @@ export class Island {
    */
   async openPainel() {
     if (
-      State.mode !== "expanded" ||
-      State.view === "greeting" ||
-      State.view === "painel" ||
+      (State.mode === "expanded" &&
+        (State.view === "greeting" || State.view === "painel")) ||
       this.uploadActive
     )
       return;
+    if (State.mode !== "expanded") {
+      this.fsm.forceHome();
+      this.expand(State.defaultView());
+    }
     Sound.resume();
     // Reopening within PAINEL_SHRINK_MS of a close: the shrink timer must not fire while Rust grows the window.
     if (this.painelRestoreTimer != null) {
@@ -1674,7 +1712,7 @@ export class Island {
       this.painelRestoreTimer = null;
     }
     this.painelOpening = true;
-    let grown;
+    let grown: Awaited<ReturnType<typeof PainelBridge.expand>>;
     try {
       grown = await PainelBridge.expand();
     } finally {
@@ -2220,6 +2258,13 @@ export class Island {
     State.mouse = { x, y };
     const rect = this.islandRect();
     State.mouseInIsland = { x: x - rect.x, y: y - rect.y };
+    this.islandEl.classList.toggle(
+      "bot-hover",
+      State.mode === "expanded" &&
+        State.view !== "greeting" &&
+        !this.uploadActive &&
+        this.isBotHit(x, y),
+    );
 
     // Windows sends no cursor position with an OLE drag, so the drop sequence is
     // fed from the Win32 cursor poll instead — it runs throughout the drag.
@@ -2606,6 +2651,16 @@ export class Island {
     const visible =
       p.opacity > 0 && !greetingActive && !this.uploadActive && !away;
     this.botCanvas.style.opacity = visible ? "1" : "0";
+    const interactive = visible && State.mode === "expanded";
+    this.botCanvas.classList.toggle("is-interactive", interactive);
+    this.botCanvas.setAttribute("tabindex", interactive ? "0" : "-1");
+
+    const ringW = Math.round(p.diameter + 24);
+    const ringH = Math.round(p.diameter + 16);
+    this.botFocusRing.style.width = `${ringW}px`;
+    this.botFocusRing.style.height = `${ringH}px`;
+    this.botFocusRing.style.left = `${this.botCx.value - ringW / 2}px`;
+    this.botFocusRing.style.top = `${this.botCy.value - ringH / 2}px`;
 
     if (
       State.mode === "expanded" &&
