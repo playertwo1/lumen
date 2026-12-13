@@ -43,6 +43,7 @@ export interface DiaTabOptions {
   discard(): void;
   done(item: TodoItem): void;
   snooze(item: TodoItem): void;
+  openBoard(card: KanbanCard): void;
 }
 
 /** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e os dois botões do cartão. */
@@ -179,7 +180,7 @@ function pendenciasPane(o: DiaTabOptions): HTMLElement {
         { class: "pn-rows" },
         ...o.pendencias.map((c) => {
           const l = linhaDaPendencia(c);
-          const openBtn = button(t("Open"), () => openPage("kanban"));
+          const openBtn = button(t("Open"), () => o.openBoard(c));
           openBtn.setAttribute(
             "aria-label",
             `${t("Open on the board")}: ${l.title}`,
