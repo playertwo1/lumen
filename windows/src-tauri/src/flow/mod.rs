@@ -165,7 +165,7 @@ pub fn setup(app: &AppHandle) {
     app.manage(flow.clone());
     pill::setup(app);
     let prefs = flow.store.lock_or_recover().prefs.clone();
-    speech::set_dictation_model(prefs.speech_model == "whisper");
+    speech::set_dictation_model(DictationProfile::from_pref(&prefs.speech_model).uses_whisper());
     pill::update(app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
         s.offset = prefs.pill_offset;
@@ -561,6 +561,20 @@ fn take_is_full(samples: usize) -> bool {
     samples >= MAX_TAKE_SAMPLES
 }
 
+const MIN_FINISH_SAMPLES: usize = speech::SAMPLE_RATE as usize / 4;
+const MIN_FINISH_PEAK: f32 = 0.004;
+
+/// Applies quiet-voice boost (when enabled) and returns the effective samples and peak
+/// used by the silence gate in `finish`.
+fn prepare_finish_audio(samples: Vec<f32>, peak: f32, boost: bool) -> (Vec<f32>, f32) {
+    if !boost {
+        return (samples, peak);
+    }
+    let samples = speech::audio::boost_quiet_voice(&samples);
+    let peak = samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+    (samples, peak)
+}
+
 /// Stops listening and turns what was said into pasted text, on a worker
 /// thread so the key works again at once.
 fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<AtomicUsize>) {
@@ -571,10 +585,11 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
         let mut t = l.take.lock_or_recover();
         (std::mem::take(&mut t.samples), t.peak)
     };
+    let (samples, peak) = prepare_finish_audio(samples, peak, l.boost);
     crate::log::line(format!("flow: heard {seconds:.2} s, peak {peak:.3}"));
     // Too short or silent: nothing to send to the model, and the pill says why.
-    if samples.len() < 16_000 / 4 || peak < 0.004 {
-        let why = if peak < 0.004 {
+    if samples.len() < MIN_FINISH_SAMPLES || peak < MIN_FINISH_PEAK {
+        let why = if peak < MIN_FINISH_PEAK {
             "Não ouvi nada. Confira o microfone escolhido em Configurações."
         } else {
             "Segure a tecla um pouco mais enquanto fala."
@@ -593,7 +608,6 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let front = l.app.clone();
     let window = l.window;
     let profile = l.profile;
-    let boost = l.boost;
     // Taken now: a cancel from here on makes this dictation stale.
     let token = flow.epoch.token();
     pending.fetch_add(1, Ordering::SeqCst);
@@ -606,7 +620,6 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
             window,
             seconds,
             profile,
-            boost,
             token,
         );
         if let Err(err) = result {
@@ -637,13 +650,9 @@ fn process(
     window: Option<u64>,
     seconds: f64,
     profile: DictationProfile,
-    boost: bool,
     token: u64,
 ) -> Result<(), String> {
     let started = Instant::now();
-    // Só com «Melhorar gravações baixas» ligada; desligada, o áudio segue exatamente como veio.
-    let boosted = boost.then(|| speech::audio::boost_quiet_voice(samples));
-    let samples = boosted.as_deref().unwrap_or(samples);
     let Some(transcript) = speech::transcribe_profile(profile, samples) else {
         pill::announce(
             app,
@@ -864,9 +873,10 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
         enable(&app, &flow);
     }
     if before.speech_model != prefs.speech_model {
-        speech::set_dictation_model(prefs.speech_model == "whisper");
+        let profile = DictationProfile::from_pref(&prefs.speech_model);
+        speech::set_dictation_model(profile.uses_whisper());
         if prefs.enabled {
-            speech::preload_profile(DictationProfile::from_pref(&prefs.speech_model));
+            speech::preload_profile(profile);
         }
     }
     if before.voice != prefs.voice || before.mic != prefs.mic {
@@ -1141,5 +1151,28 @@ mod take_tests {
     fn a_take_ends_at_ten_minutes() {
         assert!(!take_is_full(16_000 * 600 - 1));
         assert!(take_is_full(16_000 * 600));
+    }
+
+    #[test]
+    fn finish_boosts_quiet_speech_before_peak_gate() {
+        // Peak 0.0035 (< 0.004) with RMS 0.0035 (>= BOOST_FLOOR_RMS 0.003) for > 160 ms.
+        let quiet = vec![0.0035f32; 8_000];
+        let (_, unboosted_peak) = prepare_finish_audio(quiet.clone(), 0.0035, false);
+        assert!(unboosted_peak < MIN_FINISH_PEAK);
+
+        let (boosted, boosted_peak) = prepare_finish_audio(quiet, 0.0035, true);
+        assert_eq!(boosted.len(), 8_000);
+        assert!(boosted_peak >= MIN_FINISH_PEAK);
+    }
+
+    #[test]
+    fn finish_rejects_short_background_hum_even_with_boost() {
+        // Only 3 frames (60 ms) above BOOST_FLOOR_RMS (< BOOST_MIN_VOICE_FRAMES = 8).
+        let mut hum = vec![0.0f32; 8_000];
+        for s in &mut hum[..3 * 320] {
+            *s = 0.0035;
+        }
+        let (_, peak) = prepare_finish_audio(hum, 0.0035, true);
+        assert!(peak < MIN_FINISH_PEAK);
     }
 }
