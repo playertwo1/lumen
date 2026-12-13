@@ -229,7 +229,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     };
   }
 
-  if (input.event && input.event.text.trim()) {
+  if (input.event?.text.trim()) {
     return {
       kind: "event",
       text: input.event.text.trim(),
@@ -255,7 +255,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     };
   }
 
-  if (input.music && input.music.title) {
+  if (input.music?.title) {
     return {
       kind: "music",
       text: input.music.artist
@@ -268,7 +268,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     };
   }
 
-  if (input.weather && input.weather.trim()) {
+  if (input.weather?.trim()) {
     return {
       kind: "weather",
       text: input.weather.trim(),
