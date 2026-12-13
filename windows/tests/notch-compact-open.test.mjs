@@ -332,7 +332,7 @@ test("view taskCapture mostra cabeçalho rápido, botão Criar proposta e aviso 
   );
 });
 
-test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pelo foco", ({
+test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pelo foco", async ({
   mock,
 }) => {
   const root = initialDom.root();
@@ -441,6 +441,8 @@ test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pe
     assert.equal(State.view, "overview");
     assert.equal(State.focusId, "integration_whatsapp");
     island.syncDom();
+    await new Promise(setImmediate);
+    island.syncDom();
     assert.equal(root.find(".wa-card").length, 1);
   } finally {
     island?.fsm.cancelTimers();
@@ -514,6 +516,8 @@ test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite
     island.syncDom();
     assert.equal(State.focusId, "integration_mail");
     assert.equal(island.targetSize().h, 260);
+    await new Promise(setImmediate);
+    island.syncDom();
     assert.equal(root.find(".mail-focused").length, 1);
     assert.equal(root.find(".mail-tools")[0].getAttribute("open"), null);
     assert.match(root.find(".mail-tools")[0].textContent, /Ações da caixa/);
