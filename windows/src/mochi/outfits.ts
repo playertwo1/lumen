@@ -202,7 +202,10 @@ function rad(
 
 function polyline(ctx: Ctx, pts: Pt[]) {
   ctx.beginPath();
-  pts.forEach((q, i) => (i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)));
+  pts.forEach((q, i) => {
+    if (i) ctx.lineTo(q.x, q.y);
+    else ctx.moveTo(q.x, q.y);
+  });
 }
 
 function roundRect(
@@ -645,9 +648,10 @@ function crownPart(ctx: Ctx, H: Head, side: number, simple: boolean) {
   if (keep.length < 2) return;
   keep.sort((a, b) => a.b.x - b.b.x);
   const shape = new Path2D();
-  keep.forEach((q, i) =>
-    i ? shape.lineTo(q.tt.x, q.tt.y) : shape.moveTo(q.tt.x, q.tt.y),
-  );
+  keep.forEach((q, i) => {
+    if (i) shape.lineTo(q.tt.x, q.tt.y);
+    else shape.moveTo(q.tt.x, q.tt.y);
+  });
   for (let i = keep.length - 1; i >= 0; i--)
     shape.lineTo(keep[i].b.x, keep[i].b.y);
   shape.closePath();
@@ -757,7 +761,10 @@ function witchBrim(H: Head): P3[] {
 
 function closedPath(pts: Pt[]): Path2D {
   const p = new Path2D();
-  pts.forEach((q, i) => (i ? p.lineTo(q.x, q.y) : p.moveTo(q.x, q.y)));
+  pts.forEach((q, i) => {
+    if (i) p.lineTo(q.x, q.y);
+    else p.moveTo(q.x, q.y);
+  });
   p.closePath();
   return p;
 }
@@ -1020,7 +1027,10 @@ function scarf(ctx: Ctx, H: Head) {
   const bot = frontArc(H, y1, s);
   if (top.length === 0 || bot.length === 0) return;
   const band = new Path2D();
-  top.forEach((q, i) => (i ? band.lineTo(q.x, q.y) : band.moveTo(q.x, q.y)));
+  top.forEach((q, i) => {
+    if (i) band.lineTo(q.x, q.y);
+    else band.moveTo(q.x, q.y);
+  });
   for (let i = bot.length - 1; i >= 0; i--) band.lineTo(bot[i].x, bot[i].y);
   band.closePath();
 

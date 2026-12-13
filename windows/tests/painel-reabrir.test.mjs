@@ -94,3 +94,74 @@ test("fechar e reabrir o painel em 300 ms termina com a janela grande", async ()
     delete internals.metadata;
   }
 });
+
+test("primeira abertura preguiçosa preenche .pn-tabs e #pn-body em Meu dia sem State.notify() manual, e openPainelAt abre em Conversas", async () => {
+  const defaultInvoke = internals.invoke;
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
+  internals.invoke = (cmd) => {
+    if (cmd === "painel_expandir")
+      return Promise.resolve({ width: 900, height: 600 });
+    if (cmd === "painel_board")
+      return Promise.resolve({ available: true, brain: "ok", cards: [] });
+    if (cmd === "painel_mail_state") return Promise.resolve("ok");
+    return Promise.resolve(null);
+  };
+  globalThis.requestAnimationFrame = () => 1;
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    const island = new Island(dom.root());
+    island.alert("overview");
+    await island.openPainel();
+    await flush();
+    const painel = await island.views.ensure("painel");
+    await flush();
+
+    assert.equal(State.view, "painel");
+    assert.equal(painel.area(), "dia");
+    assert.ok(
+      painel.el.find(".pn-tabs")[0].children.length > 0,
+      ".pn-tabs preenchido na primeira abertura preguiçosa",
+    );
+    assert.ok(
+      painel.el.querySelector("#pn-body").children.length > 0,
+      "#pn-body preenchido na primeira abertura preguiçosa",
+    );
+
+    island.closePainel();
+    await flush();
+    island.alert("overview");
+    await island.openPainelAt("whatsapp");
+    await flush();
+    assert.equal(painel.area(), "whatsapp");
+
+    island.closePainel();
+    await flush();
+    island.alert("overview");
+    await island.openPainel();
+    await flush();
+    assert.equal(painel.area(), "dia");
+
+    island.closePainel();
+    await flush();
+
+    // Primeira carga preguiçosa direto em uma aba específica (openPainelAt).
+    const freshIsland = new Island(dom.root());
+    freshIsland.alert("overview");
+    await freshIsland.openPainelAt("whatsapp");
+    await flush();
+    const freshPainel = await freshIsland.views.ensure("painel");
+    await flush();
+    assert.equal(freshPainel.area(), "whatsapp");
+    assert.ok(freshPainel.el.find(".pn-tabs")[0].children.length > 0);
+    assert.ok(freshPainel.el.querySelector("#pn-body").children.length > 0);
+    freshIsland.closePainel();
+    await flush();
+  } finally {
+    mock.timers.reset();
+    internals.invoke = defaultInvoke;
+    delete internals.metadata;
+  }
+});

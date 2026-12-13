@@ -141,7 +141,7 @@ test("muted conversa alert never calls pushCompactNotice or revealSilently", asy
   assert.equal(State.mode, "hidden");
 });
 
-test("muted compromisso alert in Island.eventHeadsUp never calls pushCompactNotice or revealSilently", () => {
+test("muted compromisso alert in Island.eventHeadsUp never calls pushCompactNotice or revealSilently", async () => {
   mock.method(Sound, "play", () => {});
   const now = Date.now();
   State.mode = "hidden";
@@ -154,7 +154,7 @@ test("muted compromisso alert in Island.eventHeadsUp never calls pushCompactNoti
   );
   mock.method(island, "revealSilently", () => revealCalls.push(true));
 
-  island.eventHeadsUp({
+  await island.eventHeadsUp({
     id: "evt-muted",
     title: "Reunião semanal",
     startMs: now + 10 * 60_000,
@@ -203,7 +203,7 @@ test("capped or busy-state conversa and compromisso alerts still fall back to co
     compactCalls.push(args),
   );
 
-  island.eventHeadsUp({
+  await island.eventHeadsUp({
     id: "evt-busy",
     title: "Daily",
     startMs: now + 10 * 60_000,

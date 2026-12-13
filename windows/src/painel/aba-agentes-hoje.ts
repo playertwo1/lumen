@@ -4,6 +4,7 @@
 
 import { h, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
+import { Bridge } from "../core/bridge";
 import type { HistorySession } from "../core/agent-usage";
 import type { KanbanCard } from "../core/kanban";
 import { columnTitle, lastLabel } from "../core/kanban";
@@ -46,6 +47,51 @@ function line(main: string, sub: string, side: string): HTMLElement {
   );
 }
 
+/** Uma linha clicável de retomada: botão focável via teclado com rótulo de ação à direita. */
+function actionLine(
+  main: string,
+  sub: string,
+  actionLabel: string,
+  primary: boolean,
+  onclick: () => void,
+): HTMLButtonElement {
+  return h(
+    "button",
+    {
+      type: "button",
+      class: "pn-hoje-row pn-hoje-btn",
+      onclick,
+    },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: main }),
+      sub ? h("div", { class: "pn-row-sub", text: sub }) : null,
+    ),
+    h("span", {
+      class: primary ? "pn-hoje-act primary" : "pn-hoje-act",
+      text: actionLabel,
+    }),
+  );
+}
+
+export function isCodexAgent(name: string): boolean {
+  return name.trim().toLocaleLowerCase("pt-BR").includes("codex");
+}
+
+function defaultOpenRecent(s: HistorySession) {
+  if (isCodexAgent(s.agent)) void Bridge.openCodexSession(s.sessionId);
+  else void Bridge.openSession(s.sessionId || null, s.project ?? null);
+}
+
+function defaultOpenDelegated(c: KanbanCard) {
+  const parts = c.title.split(" · ").map((p) => p.trim());
+  const agent = parts[0] ?? "";
+  const project = parts.length >= 2 ? parts.slice(1).join(" · ") : null;
+  if (isCodexAgent(agent)) void Bridge.openCodexSession(c.id);
+  else void Bridge.openSession(c.id, project);
+}
+
 /** Os tokens e o custo de hoje, por agente (o que o cartão de uso já conta). */
 function tokensBlock(today: TodayUsage | null): HTMLElement {
   const rows = tokensDeHoje(today);
@@ -63,6 +109,7 @@ function tokensBlock(today: TodayUsage | null): HTMLElement {
 /** As últimas sessões do histórico local; sem fonte (ou sem sessão), o bloco some. */
 function recentBlock(
   history: readonly HistorySession[] | null,
+  onOpenRecent: (s: HistorySession) => void,
 ): HTMLElement | null {
   if (history === null) return null;
   const rows = recentSessions(history);
@@ -72,22 +119,33 @@ function recentBlock(
     ...rows.map((s) => {
       const ms = s.lastActiveAt ? Date.parse(s.lastActiveAt) : NaN;
       const when = Number.isFinite(ms) ? messageTime(ms) : t("Unknown time");
-      return line(
+      return actionLine(
         `${s.agent} · ${s.project ?? t("Project not identified")}`,
-        historyStateLabel(s.state),
-        when,
+        `${historyStateLabel(s.state)} · ${when}`,
+        t("Resume session"),
+        false,
+        () => onOpenRecent(s),
       );
     }),
   );
 }
 
 /** As sessões que o quadro delegou (cartões `sessao` abertos); sem nenhuma, o bloco some. */
-function delegatedBlock(cards: readonly KanbanCard[]): HTMLElement | null {
+function delegatedBlock(
+  cards: readonly KanbanCard[],
+  onOpenDelegated: (c: KanbanCard) => void,
+): HTMLElement | null {
   if (cards.length === 0) return null;
   return block(
     t("Delegated sessions on the board"),
     ...cards.map((c) =>
-      line(c.title, columnTitle(c.column), lastLabel(c.lastTs)),
+      actionLine(
+        c.title,
+        `${columnTitle(c.column)} · ${lastLabel(c.lastTs)}`,
+        t("Open"),
+        true,
+        () => onOpenDelegated(c),
+      ),
     ),
   );
 }
@@ -97,12 +155,16 @@ export function todayAgentsDetail(input: {
   today: TodayUsage | null;
   history: HistorySession[] | null;
   delegated: KanbanCard[];
+  onOpenRecent?: (s: HistorySession) => void;
+  onOpenDelegated?: (c: KanbanCard) => void;
 }): HTMLElement[] {
+  const onOpenRecent = input.onOpenRecent ?? defaultOpenRecent;
+  const onOpenDelegated = input.onOpenDelegated ?? defaultOpenDelegated;
   return [
     h("div", { class: "pn-title", text: t("Today in the agents") }),
     tokensBlock(input.today),
-    recentBlock(input.history),
-    delegatedBlock(input.delegated),
+    recentBlock(input.history, onOpenRecent),
+    delegatedBlock(input.delegated, onOpenDelegated),
   ].filter((x): x is HTMLElement => x !== null);
 }
 
