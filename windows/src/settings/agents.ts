@@ -8,8 +8,13 @@ import {
   type AgyApprovalsStatus,
   type AgyT3Account,
 } from "../core/bridge";
-import { clear, h } from "../views/dom";
-import { errorText, reviewDiffChange, statusDot } from "./parts";
+import { h } from "../views/dom";
+import {
+  DIFF_REVIEW_TEXT,
+  diffItemSection,
+  diffManagedBlock,
+  errorText,
+} from "./parts";
 import { t } from "../i18n/i18n";
 
 /** In the current language (src/i18n); the settings window redraws on a change. */
@@ -31,17 +36,8 @@ const TEXT = {
   get displayOnly() {
     return t("Sessions — approvals stay in the agent");
   },
-  get install() {
-    return t("Install…");
-  },
-  get reinstall() {
-    return t("Reinstall…");
-  },
   get uninstall() {
     return t("Uninstall…");
-  },
-  get relayMissing() {
-    return t("The relay isn't installed yet. Restart Coucou.");
   },
   // Antigravity: the Mac's own strings (hooks.antigravity.approvals*, Settings → Antigravity).
   get agyApprovals() {
@@ -81,115 +77,21 @@ const TEXT = {
   get t3Remove() {
     return t("Remove");
   },
-  previewInstall: (name: string) =>
-    t("This is exactly what changes for {name}. Nothing else is touched.", {
-      name,
-    }),
-  get previewRemove() {
-    return t("This removes Coucou's entries only. Everything else stays.");
-  },
-  backup: (to: string) =>
-    to
-      ? t("Backup → {path}", { path: to })
-      : t("No existing file — nothing to back up."),
-  get confirmInstall() {
-    return t("Back up and write");
-  },
-  get confirmRemove() {
-    return t("Back up and remove");
-  },
-  done: (backups: string, note: string) => {
-    const saved = backups
-      ? t("Done. Previous version saved as {paths}.", {
-          paths: backups.split("\n").join(", "),
-        })
-      : t("Done.");
-    return `${saved} ${note}`;
-  },
 };
 
 export function agentsSection(list: AgentHookStatus[] | null): HTMLElement {
-  const blocks = h("div", {
-    style: "display:flex;flex-direction:column;gap:14px",
+  return diffItemSection({
+    title: TEXT.title,
+    intro: TEXT.intro,
+    emptyText: TEXT.none,
+    items: list,
+    renderItem: agentBlock,
   });
-  if (!list || list.length === 0) {
-    blocks.append(h("div", { class: "hint", text: TEXT.none }));
-  }
-  for (const status of list ?? []) blocks.append(agentBlock(status));
-  return h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: TEXT.title })),
-    h("div", { class: "hint", text: TEXT.intro }),
-    blocks,
-  );
 }
 
 function agentBlock(initial: AgentHookStatus): HTMLElement {
-  let status = initial;
   /** Antigravity only: Approve commands from the notch. */
   let agy: AgyApprovalsStatus | null = null;
-  const head = h("div", { class: "row" });
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
-  const block = h(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:8px" },
-    head,
-    body,
-  );
-
-  async function refresh() {
-    const fresh = (await Bridge.agentHooksList())?.find(
-      (a) => a.id === status.id,
-    );
-    if (fresh) status = fresh;
-    if (status.id === "antigravity") agy = await Bridge.agyApprovalsStatus();
-    draw();
-  }
-
-  function draw() {
-    clear(head);
-    clear(body);
-    const install = h("button", {
-      class: "primary",
-      text: status.installed ? TEXT.reinstall : TEXT.install,
-      onclick: () => void review(true),
-    });
-    // A hook pointing at a relay that isn't there would break the agent's hooks.
-    if (!status.hookReady) {
-      install.disabled = true;
-      install.title = TEXT.relayMissing;
-    }
-    head.append(
-      h(
-        "div",
-        { style: "display:flex;align-items:center;gap:8px;min-width:132px" },
-        statusDot(status.installed),
-        h("span", { style: "font-size:12.5px", text: status.name }),
-      ),
-      h("span", {
-        class: "hint",
-        text:
-          status.approvals || agy?.enabled ? TEXT.approvals : TEXT.displayOnly,
-      }),
-      h("span", { class: "spacer" }),
-      install,
-    );
-    if (status.installed) {
-      head.append(
-        h("button", {
-          class: "danger",
-          text: TEXT.uninstall,
-          onclick: () => void review(false),
-        }),
-      );
-    }
-    body.append(h("span", { class: "path", text: status.path }));
-    if (status.id === "antigravity" && status.installed && agy)
-      body.append(agyApprovalsRow(agy));
-  }
 
   /**
    * Antigravity's commands waiting for Allow / Deny on the island, as on the Mac: off by
@@ -236,25 +138,40 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
     );
   }
 
-  function review(install: boolean) {
-    return reviewDiffChange({
-      container: body,
-      preview: () => Bridge.agentHooksPreview(status.id, install),
-      apply: (fingerprint) =>
-        Bridge.agentHooksApply(status.id, install, fingerprint),
-      onCancel: draw,
-      onApplied: () => void refresh(),
-      hint: install ? TEXT.previewInstall(status.name) : TEXT.previewRemove,
-      backupText: TEXT.backup,
-      confirmLabel: install ? TEXT.confirmInstall : TEXT.confirmRemove,
-      confirmClass: install ? "primary" : "danger",
-      doneText: (backups) => TEXT.done(backups, install ? status.note : ""),
-    });
-  }
+  const block = diffManagedBlock({
+    initial,
+    name: (status) => status.name,
+    path: (status) => status.path,
+    statusOk: (status) => status.installed,
+    statusHint: (status) =>
+      status.approvals || agy?.enabled ? TEXT.approvals : TEXT.displayOnly,
+    primaryLabel: (status) =>
+      status.installed ? DIFF_REVIEW_TEXT.reinstall : DIFF_REVIEW_TEXT.install,
+    // A hook pointing at a relay that isn't there would break the agent's hooks.
+    primaryDisabled: (status) => !status.hookReady,
+    canRemove: (status) => status.installed,
+    removeLabel: () => TEXT.uninstall,
+    preview: (status, install) => Bridge.agentHooksPreview(status.id, install),
+    apply: (status, install, fingerprint) =>
+      Bridge.agentHooksApply(status.id, install, fingerprint),
+    refresh: async (status) => {
+      const fresh = (await Bridge.agentHooksList())?.find(
+        (a) => a.id === status.id,
+      );
+      const current = fresh ?? status;
+      if (current.id === "antigravity") agy = await Bridge.agyApprovalsStatus();
+      return fresh;
+    },
+    doneNote: (status, install) => (install ? status.note : ""),
+    extraBody: (status) => [
+      status.id === "antigravity" && status.installed && agy
+        ? agyApprovalsRow(agy)
+        : null,
+    ],
+    refreshOnMount: initial.id === "antigravity",
+  });
 
-  draw();
-  if (status.id === "antigravity") {
-    void refresh();
+  if (initial.id === "antigravity") {
     // Looked up once, when the page opens: no timer.
     const t3 = h("div", {
       style: "display:flex;flex-direction:column;gap:8px",
@@ -277,81 +194,24 @@ async function t3AccountsInto(box: HTMLElement) {
 }
 
 function t3AccountBlock(initial: AgyT3Account): HTMLElement {
-  let account = initial;
-  const head = h("div", { class: "row" });
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
+  return diffManagedBlock({
+    initial,
+    name: (account) => account.name,
+    path: (account) => account.path,
+    statusOk: (account) => account.installed,
+    statusHint: (account) =>
+      account.installed ? TEXT.t3Installed : TEXT.t3NotInstalled,
+    primaryLabel: () => TEXT.t3Install,
+    canRemove: (account) => account.installed,
+    removeLabel: () => TEXT.t3Remove,
+    preview: (account, install) => Bridge.agyT3Preview(account.folder, install),
+    apply: (account, install, fingerprint) =>
+      Bridge.agyT3Apply(account.folder, install, fingerprint),
+    refresh: async (account) =>
+      (await Bridge.agyT3Accounts()).find((a) => a.folder === account.folder),
+    doneNote: (_account, install) =>
+      install
+        ? t("Start a new Antigravity conversation to pick the hooks up.")
+        : "",
   });
-  const block = h(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:8px" },
-    head,
-    body,
-  );
-
-  async function refresh() {
-    const fresh = (await Bridge.agyT3Accounts()).find(
-      (a) => a.folder === account.folder,
-    );
-    if (fresh) account = fresh;
-    draw();
-  }
-
-  function draw() {
-    clear(head);
-    clear(body);
-    head.append(
-      h(
-        "div",
-        { style: "display:flex;align-items:center;gap:8px;min-width:132px" },
-        statusDot(account.installed),
-        h("span", { style: "font-size:12.5px", text: account.name }),
-      ),
-      h("span", {
-        class: "hint",
-        text: account.installed ? TEXT.t3Installed : TEXT.t3NotInstalled,
-      }),
-      h("span", { class: "spacer" }),
-      h("button", {
-        class: "primary",
-        text: TEXT.t3Install,
-        onclick: () => void review(true),
-      }),
-    );
-    if (account.installed) {
-      head.append(
-        h("button", {
-          class: "danger",
-          text: TEXT.t3Remove,
-          onclick: () => void review(false),
-        }),
-      );
-    }
-    body.append(h("span", { class: "path", text: account.path }));
-  }
-
-  function review(install: boolean) {
-    return reviewDiffChange({
-      container: body,
-      preview: () => Bridge.agyT3Preview(account.folder, install),
-      apply: (fingerprint) =>
-        Bridge.agyT3Apply(account.folder, install, fingerprint),
-      onCancel: draw,
-      onApplied: () => void refresh(),
-      hint: install ? TEXT.previewInstall(account.name) : TEXT.previewRemove,
-      backupText: TEXT.backup,
-      confirmLabel: install ? TEXT.confirmInstall : TEXT.confirmRemove,
-      confirmClass: install ? "primary" : "danger",
-      doneText: (backups) =>
-        TEXT.done(
-          backups,
-          install
-            ? t("Start a new Antigravity conversation to pick the hooks up.")
-            : "",
-        ),
-    });
-  }
-
-  draw();
-  return block;
 }
