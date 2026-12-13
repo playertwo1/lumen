@@ -742,19 +742,27 @@ fn music(app: &AppHandle, input: &Value) -> (String, bool) {
     }
 }
 
-/// Opens an app whose name matches: a Start menu shortcut on Windows, a
-/// .desktop entry on Linux. Nothing else is ever run.
+/// Opens an app whose name matches: on Windows reuses the unified `mochi::tools::apps`
+/// launcher (Start menu, Notepad, Store apps, aliases, Claude Code CLI, App Paths/PATH);
+/// on Linux uses `.desktop` entries. Nothing else is ever run.
 fn open_app(name: &str) -> (String, bool) {
-    let wanted = wake::normalize(name);
-    if wanted.is_empty() {
-        return ("no name".into(), false);
+    #[cfg(windows)]
+    {
+        crate::mochi::tools::apps::open_app_for_voice(name)
     }
-    match find_app(&wanted) {
-        Some((label, launch)) => {
-            launch();
-            (format!("{label} opened"), true)
+    #[cfg(not(windows))]
+    {
+        let wanted = wake::normalize(name);
+        if wanted.is_empty() {
+            return ("no name".into(), false);
         }
-        None => (format!("No app named {name} on this computer."), false),
+        match find_app(&wanted) {
+            Some((label, launch)) => {
+                launch();
+                (format!("{label} opened"), true)
+            }
+            None => (format!("No app named {name} on this computer."), false),
+        }
     }
 }
 
@@ -793,34 +801,6 @@ pub(crate) fn start_menu_shortcuts() -> Vec<std::path::PathBuf> {
         }
     }
     found
-}
-
-#[cfg(windows)]
-fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
-    let mut best: Option<(usize, std::path::PathBuf)> = None;
-    for path in start_menu_shortcuts() {
-        let stem = wake::normalize(&path.file_stem().unwrap_or_default().to_string_lossy());
-        let score = if stem == wanted {
-            0
-        } else if stem.starts_with(wanted) {
-            1
-        } else if stem.contains(wanted) {
-            2
-        } else {
-            continue;
-        };
-        if best.as_ref().is_none_or(|(s, p)| {
-            score < *s || (score == *s && path.as_os_str().len() < p.as_os_str().len())
-        }) {
-            best = Some((score, path));
-        }
-    }
-    let (_, path) = best?;
-    let label = path.file_stem()?.to_string_lossy().to_string();
-    Some((
-        label,
-        Box::new(move || crate::platform::reveal_folder(&path.to_string_lossy())),
-    ))
 }
 
 #[cfg(target_os = "linux")]
