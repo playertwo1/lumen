@@ -43,7 +43,9 @@ export function setPendingTaskProposal(
 ) {
   pendingProposal = proposal;
   if (shortcuts) pendingShortcuts = shortcuts;
-  refreshConfirmCallbacks.forEach((fn) => fn());
+  refreshConfirmCallbacks.forEach((fn) => {
+    fn();
+  });
 }
 
 const MIC_ICON =
@@ -64,6 +66,8 @@ export interface ProposalEditorOptions {
   proposal: TodoProposal;
   shortcuts?: TodoShortcutSettings;
   compact?: boolean;
+  confirmLabel?: string;
+  discardLabel?: string;
   onConfirmed: (item: TodoItem) => void;
   onDiscard: () => void;
   onDirty?: (dirty: boolean) => void;
@@ -274,17 +278,19 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
     recSelect,
   );
 
+  const confirmLabel = opts.confirmLabel ?? "Confirmar tarefa";
+  const discardLabel = opts.discardLabel ?? "Descartar";
   const errorEl = alertBanner({ class: "task-error", hidden: true });
   const confirmBtn = h("button", {
     type: "button",
     class: "btn primary",
-    text: "Confirmar",
+    text: confirmLabel,
     onclick: () => void submit(),
   }) as HTMLButtonElement;
   const discardBtn = h("button", {
     type: "button",
     class: "btn secondary",
-    text: "Descartar",
+    text: discardLabel,
     onclick: () => opts.onDiscard(),
   }) as HTMLButtonElement;
 
@@ -305,7 +311,7 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
 
   function syncButtons() {
     confirmBtn.disabled = saving || title.trim().length === 0;
-    confirmBtn.textContent = saving ? "Salvando…" : "Confirmar";
+    confirmBtn.textContent = saving ? "Salvando…" : confirmLabel;
   }
 
   async function submit() {
@@ -343,6 +349,7 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
       void submit();
     } else if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation();
       opts.onDiscard();
     }
   });

@@ -58,7 +58,8 @@ State.settings = {
 };
 State.loadIntegrationTasks();
 Sound.enabled = false;
-const root = document.getElementById("root")!;
+const root = document.getElementById("root");
+if (!root) throw new Error("Missing #root element");
 const island = new Island(root);
 island.applySettings();
 State.upsertWorkspacePill("integration_claude", "Jardim", "synthetic://Jardim");
@@ -72,7 +73,8 @@ island.fsm.pinned = true;
 island.fsm.forceHome();
 State.notify();
 
-const controls = document.getElementById("synthetic-controls")!;
+const controls = document.getElementById("synthetic-controls");
+if (!controls) throw new Error("Missing #synthetic-controls element");
 const label = document.createElement("strong");
 label.textContent = t("Synthetic data only");
 const status = document.createElement("output");

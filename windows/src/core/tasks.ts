@@ -710,7 +710,9 @@ const taskReminderListeners = new Set<() => void>();
 
 export function setActiveTaskReminder(payload: TaskReminderPayload) {
   activeTaskReminder = payload;
-  taskReminderListeners.forEach((fn) => fn());
+  taskReminderListeners.forEach((fn) => {
+    fn();
+  });
 }
 
 export function getActiveTaskReminder(): TaskReminderPayload | null {

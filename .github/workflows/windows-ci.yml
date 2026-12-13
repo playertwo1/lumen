@@ -40,29 +40,32 @@ jobs:
         working-directory: windows
 
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Rust formatting
         run: cargo fmt --all -- --check
 
+      - name: Synthetic host Rust formatting
+        run: cargo fmt --manifest-path synthetic/host/Cargo.toml -- --check
+
       # The tests run the TypeScript sources directly, which needs Node 22.18
       # or newer; 24 is the version they are run with locally.
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: npm
           cache-dependency-path: windows/package-lock.json
 
       - name: Cache cargo
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
             windows/target
-          key: windows-ci-cargo-${{ hashFiles('windows/Cargo.lock') }}
+          key: windows-ci-cargo-${{ hashFiles('windows/Cargo.lock', 'windows/synthetic/host/Cargo.lock') }}
           restore-keys: windows-ci-cargo-
 
       - name: Install dependencies
@@ -75,7 +78,7 @@ jobs:
         run: npm run format:check
 
       - name: Pre-commit validation checks
-        run: python ../scripts/pre-commit-check.py --all-files
+        run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Type check
         run: npx tsc --noEmit
@@ -108,5 +111,11 @@ jobs:
       - name: Rust lint (clippy)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Synthetic host Rust lint (clippy)
+        run: cargo clippy --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --all-targets --locked -- -D warnings
+
       - name: Rust tests
         run: cargo test --workspace --locked
+
+      - name: Synthetic host Rust tests
+        run: cargo test --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --locked

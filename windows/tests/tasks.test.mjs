@@ -299,7 +299,7 @@ test("chatTodoProposalCard nunca grava sem clique explícito em Confirmar", asyn
 
   const confirmBtn = card
     .find("BUTTON")
-    .find((b) => b.textContent === "Confirmar");
+    .find((b) => b.textContent === "Confirmar tarefa");
   assert.ok(confirmBtn);
   confirmBtn.fire("click");
   await new Promise((r) => setTimeout(r, 0));
@@ -1478,7 +1478,7 @@ test("Hub Tarefas: ações em lote em Atrasadas (Reagendar para hoje/amanhã) e 
       currentItems = currentItems.filter((i) => !ids.includes(i.id));
       return removed;
     },
-    tasks_bulk_restore: ({ ids }) => {
+    tasks_bulk_restore: () => {
       currentItems = [...currentItems, done1];
       return [done1];
     },

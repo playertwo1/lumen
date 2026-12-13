@@ -15,6 +15,7 @@ const MAX_TASKS: usize = 3;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Counts {
     pub waiting: Option<usize>,
+    pub waiting_other: Option<usize>,
     pub tasks_today: Option<usize>,
     pub events_today: Option<usize>,
     pub mail_unread: Option<usize>,
@@ -47,6 +48,7 @@ pub fn summary_text(c: &Counts) -> String {
     let mut lines = vec![
         "Resumo do dia".to_string(),
         count("Conversas esperando resposta", c.waiting),
+        count("Conversas esperando resposta do outro", c.waiting_other),
         count("Tarefas que vencem hoje", c.tasks_today),
         count("Compromissos hoje", c.events_today),
         count("E-mails não lidos", c.mail_unread),
@@ -236,6 +238,7 @@ mod tests {
     fn the_summary_has_only_counts_and_fixed_phrases() {
         let c = Counts {
             waiting: Some(3),
+            waiting_other: Some(2),
             tasks_today: Some(2),
             events_today: Some(1),
             mail_unread: None,
@@ -251,6 +254,7 @@ mod tests {
         let text = summary_text(&c);
         assert!(text.starts_with("Resumo do dia"));
         assert!(text.contains("Conversas esperando resposta: 3"));
+        assert!(text.contains("Conversas esperando resposta do outro: 2"));
         assert!(
             text.contains("E-mails não lidos: sem leitura"),
             "uma fonte muda nunca vira zero"
@@ -292,6 +296,7 @@ mod tests {
         let text = summary_text(&Counts::default());
         assert!(!text.contains("CI:") && !text.contains("Builds"));
         assert!(text.contains("Conversas esperando resposta: sem leitura"));
+        assert!(text.contains("Conversas esperando resposta do outro: sem leitura"));
     }
 
     #[test]
