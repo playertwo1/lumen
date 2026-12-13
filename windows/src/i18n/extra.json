@@ -9340,6 +9340,9 @@
     "Big panel": {
       "pt-BR": "Painel grande"
     },
+    "Big panel tabs": {
+      "pt-BR": "Abas do painel grande"
+    },
     "No conversation is waiting for you.": {
       "pt-BR": "Nenhuma conversa está esperando você."
     },
@@ -10359,6 +10362,9 @@
     },
     "Helper": {
       "pt-BR": "Ajudante"
+    },
+    "Open on the board": {
+      "pt-BR": "Abrir no quadro"
     },
     "No tasks to show right now.": {
       "pt-BR": "Nenhuma tarefa para mostrar agora."

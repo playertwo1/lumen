@@ -487,7 +487,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     class: "pn-hint",
     text: tl("Esc or click the character to close"),
   });
-  const tabs = h("div", { class: "pn-tabs", role: "tablist" });
+  const tabs = h("div", {
+    class: "pn-tabs",
+    role: "tablist",
+    "aria-label": tl("Big panel tabs"),
+  });
   /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
@@ -497,7 +501,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     "aria-live": "polite",
   });
   const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
-  const body = h("main", { id: "pn-body", class: "pn-body" });
+  const body = h("div", { id: "pn-body", class: "pn-body" });
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
   const chatDrawer = h("div", {
     class: "pn-chat-drawer",
@@ -525,7 +529,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pills,
     ),
     flash,
-    h("div", { class: "pn-stage" }, body, chatDrawer),
+    h(
+      "div",
+      { class: "pn-stage" },
+      h("main", { class: "pn-main" }, body),
+      chatDrawer,
+    ),
   );
   const el = h("div", { class: "view painel" }, pn);
 
@@ -1056,7 +1065,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(today);
     if (!shown) return;
     const now = Date.now();
-    const next = nextEvent(IlhaInfo.events, now);
+    // Na aba Meu dia o compromisso já está em destaque em Agenda de hoje; omitimos aqui para não duplicar.
+    const next = area === "dia" ? null : nextEvent(IlhaInfo.events, now);
     const line = h("div", { class: "pn-today-line" });
     if (next) {
       const link = next.link;
@@ -1129,6 +1139,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       tabs: items,
       panel: body,
       panelId: "pn-body",
+      label: t("Big panel tabs"),
       active: area,
       onSelect: (next) => select(next),
       focusAfterSelect: focusTab,

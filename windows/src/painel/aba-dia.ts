@@ -1,7 +1,8 @@
-// A aba Meu dia do painel grande: duas colunas. À esquerda, a agenda de hoje (o compromisso em andamento
-// ou o próximo fica destacado, com Entrar quando tem link) e as pendências do quadro; à direita, a Nova
-// tarefa (e a proposta), e depois a lista de tarefas, que
-// é a parte que rola. A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
+// A aba Meu dia do painel grande: central operacional em duas colunas. À esquerda, "Precisa de você"
+// (permissão embutida + conversas, e-mails, propostas e pendências do quadro) e "Em andamento" (agentes
+// ativos/recém-concluídos + agenda de hoje); à direita, o cartão Tarefas com o campo inline de nova tarefa
+// (e a proposta) no topo e a lista de tarefas que rola embaixo.
+// A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
@@ -75,20 +76,31 @@ function empty(text: string): HTMLElement {
   return h("div", { class: "pn-empty", text });
 }
 
+function itemActionLabel(action: string, title: string): string {
+  const trimmed = title.trim();
+  return trimmed ? `${action}: ${trimmed}` : action;
+}
+
 function button(
   label: string,
   run: () => void,
   kind: "primary" | "plain" = "plain",
+  ariaLabel?: string,
 ): HTMLButtonElement {
   return h(
     "button",
-    { type: "button", class: `pn-btn ${kind}`, onclick: run },
+    {
+      type: "button",
+      class: `pn-btn ${kind}`,
+      "aria-label": ariaLabel,
+      onclick: run,
+    },
     h("span", { text: label }),
   ) as HTMLButtonElement;
 }
 
 function group(title: string): HTMLElement {
-  return h("div", { class: "pn-group" }, h("span", { text: title }));
+  return h("h3", { class: "pn-group", text: title });
 }
 
 function pane(
@@ -103,7 +115,7 @@ function pane(
       "div",
       { class: "pn-pane-head" },
       svg(icon, 22, { stroke: 1.7 }),
-      h("span", { text: title }),
+      h("h2", { class: "pn-pane-title", text: title }),
     ),
   );
   for (const c of children) if (c) el.append(c);
@@ -113,6 +125,7 @@ function pane(
 /** Um compromisso: a hora, o título e, no destaque, a contagem; "Entrar" quando tem link de reunião. */
 function eventRow(e: IslandEvent, on: boolean, now: number): HTMLElement {
   const link = e.link;
+  const joinLabel = t("Join");
   return h(
     "div",
     { class: on ? "pn-dia-row on" : "pn-dia-row" },
@@ -125,7 +138,14 @@ function eventRow(e: IslandEvent, on: boolean, now: number): HTMLElement {
         ? h("div", { class: "pn-row-sub", text: destaqueLabel(e, now) })
         : null,
     ),
-    link ? button(t("Join"), () => void IlhaBridge.join(link)) : null,
+    link
+      ? button(
+          joinLabel,
+          () => void IlhaBridge.join(link),
+          "plain",
+          itemActionLabel(joinLabel, e.title),
+        )
+      : null,
   );
 }
 
@@ -143,8 +163,17 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
       h(
         "div",
         { class: "pn-rows pn-dia-needs-list" },
-        ...o.precisa.map((item) =>
-          h(
+        ...o.precisa.map((item) => {
+          const actionAria =
+            item.kind === "quadro" ? t("Open on the board") : item.actionLabel;
+          const btn = button(
+            item.actionLabel,
+            () => o.openPrecisa(item),
+            "plain",
+            itemActionLabel(actionAria, item.title),
+          );
+          if (item.kind === "quadro") btn.title = t("Open on the board");
+          return h(
             "div",
             { class: "pn-dia-row", "data-kind": item.kind },
             h(
@@ -153,9 +182,9 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
               h("div", { class: "pn-row-title", text: item.title }),
               h("div", { class: "pn-row-sub", text: item.sub }),
             ),
-            button(item.actionLabel, () => o.openPrecisa(item)),
-          ),
-        ),
+            btn,
+          );
+        }),
       ),
       t("Needs you"),
     ),
@@ -225,7 +254,12 @@ function emAndamentoPane(o: DiaTabOptions): HTMLElement {
               h("div", { class: "pn-row-title", text: a.title }),
               a.sub ? h("div", { class: "pn-row-sub", text: a.sub }) : null,
             ),
-            button(t("Open"), () => o.openAgente(a.row)),
+            button(
+              t("Open"),
+              () => o.openAgente(a.row),
+              "plain",
+              itemActionLabel(t("Open"), a.title),
+            ),
           ),
         ),
       ),
@@ -236,11 +270,11 @@ function emAndamentoPane(o: DiaTabOptions): HTMLElement {
 }
 
 /**
- * O círculo de concluir: 20 px, borda fina, sem texto (o nome está no aria-label e no title). O ✓ verde só
- * aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
+ * O círculo de concluir: alvo DOM de 24 px com círculo visual de 20 px, sem texto (o nome está no aria-label e no title).
+ * O ✓ verde só aparece ao passar o mouse; o clique é o de sempre (o painel desfaz pelo aviso).
  */
 function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
-  const label = t("Mark done");
+  const label = itemActionLabel(t("Mark done"), item.text);
   return h(
     "button",
     {
@@ -257,6 +291,7 @@ function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
 /** Uma tarefa: o círculo de concluir, o texto com o prazo e a prioridade, e o "Adiar 1 h" discreto. */
 function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   const l = linhaDaTarefa(item, o.now);
+  const snoozeText = t("Postpone 1 h");
   return h(
     "div",
     { class: "pn-dia-row" },
@@ -275,15 +310,16 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
         {
           type: "button",
           class: "pn-btn plain pn-dia-snooze",
+          "aria-label": itemActionLabel(snoozeText, l.title),
           onclick: () => o.snooze(item),
         },
-        h("span", { text: t("Postpone 1 h") }),
+        h("span", { text: snoozeText }),
       ),
     ),
   );
 }
 
-/** As tarefas: Atrasadas e Hoje (o resto fica de fora). A lista rola; o "Ver todas" fica no cabeçalho. */
+/** As tarefas: campo inline de nova tarefa (e a proposta), depois Atrasadas e Hoje. A lista rola; "Ver todas" fica no cabeçalho. */
 function tarefasPane(o: DiaTabOptions): HTMLElement {
   const out = pane(t("Tasks"), ICONS.taskCheck);
   out.classList.add("pn-dia-tarefas");
@@ -313,7 +349,18 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
   const ver = button(t("See all"), () => openPage("tasks"));
   ver.classList.add("pn-pane-head-act");
   out.querySelector(".pn-pane-head")?.append(ver);
-  out.append(lista);
+  out.append(
+    novaTarefaBar(o),
+    ...propostaBloco({
+      now: o.now,
+      pensando: o.pensando,
+      erro: o.erro,
+      proposta: o.proposta,
+      create: o.create,
+      discard: o.discard,
+    }),
+    lista,
+  );
   return out;
 }
 
@@ -374,9 +421,9 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
 }
 
 /**
- * "Nova tarefa": o campo de uma linha e o Criar, que só propõe (proposeFromText), e depois a proposta.
+ * Barra inline de nova tarefa dentro do cartão Tarefas: campo de uma linha e botão Criar, que só propõe (proposeFromText).
  */
-function novaTarefaPane(o: DiaTabOptions): HTMLElement {
+function novaTarefaBar(o: DiaTabOptions): HTMLElement {
   const field = h("input", {
     type: "text",
     class: "pn-dia-input",
@@ -398,24 +445,10 @@ function novaTarefaPane(o: DiaTabOptions): HTMLElement {
       if (!propose.disabled) o.propose();
     }
   });
-  const out = pane(
-    t("New task"),
-    ICONS.plus,
-    h("div", { class: "pn-dia-new" }, field, propose),
-    ...propostaBloco({
-      now: o.now,
-      pensando: o.pensando,
-      erro: o.erro,
-      proposta: o.proposta,
-      create: o.create,
-      discard: o.discard,
-    }),
-  );
-  out.classList.add("pn-dia-nova");
-  return out;
+  return h("div", { class: "pn-dia-new" }, field, propose);
 }
 
-/** O detalhe da aba Meu dia: à esquerda "Precisa de você" e "Em andamento"; à direita "Nova tarefa" e "Tarefas". */
+/** O detalhe da aba Meu dia: à esquerda "Precisa de você" e "Em andamento"; à direita "Tarefas" com campo inline. */
 export function diaTab(o: DiaTabOptions): HTMLElement {
   return h(
     "div",
@@ -426,11 +459,6 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
       precisaPane(o),
       emAndamentoPane(o),
     ),
-    h(
-      "div",
-      { class: "pn-col pn-dia-right" },
-      novaTarefaPane(o),
-      tarefasPane(o),
-    ),
+    h("div", { class: "pn-col pn-dia-right" }, tarefasPane(o)),
   );
 }
