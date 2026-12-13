@@ -487,6 +487,25 @@ pub fn foreground_window() -> Option<u64> {
     (!hwnd.0.is_null()).then_some(hwnd.0 as usize as u64)
 }
 
+/// The app and window in front, captured atomically from a single `GetForegroundWindow` call.
+/// Returns `(None, None)` when the foreground HWND is null or belongs to Coucou's own PID.
+/// Returns `(program_of(hwnd), Some(hwnd))` for all other windows so UWP and elevated windows
+/// still retain their HWND.
+pub fn foreground_target() -> (Option<(String, String)>, Option<u64>) {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return (None, None);
+    }
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
+    }
+    if pid == std::process::id() {
+        return (None, None);
+    }
+    (program_of(hwnd), Some(hwnd.0 as usize as u64))
+}
+
 /// Apps with a visible window, for "Add an app" in Styles.
 pub fn running_apps() -> Vec<(String, String)> {
     unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
