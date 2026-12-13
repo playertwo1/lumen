@@ -74,14 +74,6 @@ pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
         .count()
 }
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 fn persist(state: &State) {
     if !estado::save_to(&estado::dir(), state) {
         crate::log::line("proativo: não foi possível gravar o estado");
@@ -446,7 +438,7 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
 
 #[tauri::command]
 pub fn proativo_view(window: WebviewWindow) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(current_view())
 }
 
@@ -467,7 +459,7 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     change(|state| {
         let aviso = state
             .avisos
@@ -486,7 +478,7 @@ pub fn proativo_promise_close(
     id: String,
     done: bool,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     change(|state| {
         let promise = state.promise_mut(&id).ok_or("promessa não encontrada")?;
         promise.state = if done {
@@ -505,7 +497,7 @@ pub fn proativo_promise_date(
     id: String,
     date: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let now = SystemClock.now_ms();
     change(|state| {
         motor::set_promise_date(state, &id, date.trim(), now, ZONE).map_err(String::from)
@@ -519,7 +511,7 @@ pub fn proativo_set_limit(
     chat_id: String,
     hours: i64,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     change(|state| {
         if chat_id.is_empty() || chat_id.len() > 32 {
             return Err("conversa inválida".into());
@@ -537,7 +529,7 @@ pub fn proativo_set_limit(
 /// O silêncio: de `start` (1 a 24) até `end` (0 a 23) do dia seguinte. Valor inválido é recusado.
 #[tauri::command]
 pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     change(|state| {
         if !(1..=24).contains(&start) || !(0..=23).contains(&end) || start == end {
             return Err("horário inválido".into());

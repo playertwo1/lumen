@@ -779,14 +779,6 @@ fn current_view() -> View {
     build_view(&rt.state, &rt.ci, &names, own_chat, agendador::running())
 }
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 /// Muda o estado, grava, acorda o agendador (se algo ficou ligado) e devolve a visão. Cada comando
 /// abaixo é um clique do dono.
 fn change(
@@ -805,7 +797,7 @@ fn change(
 
 #[tauri::command]
 pub fn vigia_view(window: WebviewWindow) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(current_view())
 }
 
@@ -819,7 +811,7 @@ pub fn vigia_set_summary(
     hour: i64,
     minute: i64,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
         return Err("horário inválido".into());
     }
@@ -847,7 +839,7 @@ pub fn vigia_set_before(
     app: AppHandle,
     enabled: bool,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     change(&app, |state, _| {
         state.before_on = enabled;
         if !enabled {
@@ -866,7 +858,7 @@ pub fn vigia_add(
     target: String,
     interval_min: Option<i64>,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let target = estado::clean_target(kind, &target).map_err(String::from)?;
     let interval = interval_min.unwrap_or_else(|| kind.default_interval_min());
     if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&interval) {
@@ -903,7 +895,7 @@ pub fn vigia_set_enabled(
     id: String,
     enabled: bool,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     change(&app, |state, _| {
         let v = state.vigia_mut(&id).ok_or("vigia não encontrado")?;
         v.enabled = enabled;
@@ -923,7 +915,7 @@ pub fn vigia_set_interval(
     id: String,
     minutes: i64,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&minutes) {
         return Err("intervalo inválido".into());
     }
@@ -937,7 +929,7 @@ pub fn vigia_set_interval(
 
 #[tauri::command]
 pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     change(&app, |state, _| {
         let before = state.vigias.len();
         state.vigias.retain(|v| v.id != id);
@@ -955,7 +947,7 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
 /// "Enviar o resumo agora": um clique do dono, fora da dose. Não marca o dia como feito.
 #[tauri::command]
 pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::only_hub(&window)?;
     let now = SystemClock.now_ms();
     let counts = summary_counts(&app, now).await;
     crate::chat_proprio::notify_text(&resumo::summary_text(&counts));
@@ -1150,7 +1142,7 @@ mod tests {
         );
         let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         assert_eq!(
-            code.matches("only_hub(&window)?;").count(),
+            code.matches("crate::only_hub(&window)?;").count(),
             8,
             "todo comando, menos o dos builds, só atende o Hub"
         );

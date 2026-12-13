@@ -540,14 +540,6 @@ where
 
 // ── Telas ─────────────────────────────────────────────────────────────────────
 
-fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 fn stamp() -> (String, String) {
     let t = crate::platform::local_time();
     (
@@ -590,7 +582,7 @@ pub struct Made {
 /// "Fazer backup das configurações": o seletor do sistema para salvar, e o zip.
 #[tauri::command]
 pub async fn backup_criar(window: WebviewWindow, app: AppHandle) -> Result<Option<Made>, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let (human, file_stamp) = stamp();
     let suggested = format!("Lumen-backup-{}.zip", &file_stamp[..8]);
     let picked = tauri::async_runtime::spawn_blocking(move || {
@@ -631,7 +623,7 @@ pub async fn backup_abrir(
     window: WebviewWindow,
     app: AppHandle,
 ) -> Result<Option<Preview>, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let picked = tauri::async_runtime::spawn_blocking(move || {
         crate::platform::pick_zip_file(&app, "Escolher o backup do Lumen")
     })
@@ -653,7 +645,7 @@ pub async fn backup_abrir(
 /// "Desistir" na lista do que vai mudar.
 #[tauri::command]
 pub fn backup_cancelar(window: WebviewWindow) -> Result<(), String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     *pending() = None;
     Ok(())
 }
@@ -669,7 +661,7 @@ pub struct Restored {
 /// "Restaurar": guarda um zip datado do que há agora e só então grava.
 #[tauri::command]
 pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restored, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let Some(incoming) = pending().take() else {
         return Err("Escolha o backup de novo.".into());
     };
@@ -719,7 +711,7 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
 /// "Reiniciar o Lumen" depois de restaurar.
 #[tauri::command]
 pub fn backup_reiniciar(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     app.restart()
 }
 
