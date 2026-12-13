@@ -4,7 +4,12 @@
 // island's settings are drawn here, one Notch page at a time.
 
 import "./settings.css";
-import { alertBanner, announce, statusBanner } from "../core/live-region";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../core/live-region";
 import { googleWizard } from "../hub/conectar";
 import {
   Bridge,
@@ -66,6 +71,7 @@ import {
   errorText,
   labeledRow,
   reviewDiffChange,
+  setStatusDot,
   setSwitch,
   statusDot,
 } from "./parts";
@@ -89,15 +95,85 @@ const KEY_STORE = navigator.userAgent.includes("Windows")
   : "Secret Service (GNOME Keyring, KWallet)";
 
 let settings: Settings = { ...DEFAULT_SETTINGS };
+let lastSavedSettings: Settings = structuredClone(settings);
 let version = "";
+let saveSeq = 0;
+let saveChain: Promise<void> = Promise.resolve();
+let saveErrorText: string | null = null;
+let saveErrorBannerEl: HTMLElement | null = null;
 
 const windowRoot = document.getElementById("hub");
 /** Where the Notch page being shown draws its sections. */
 let root: HTMLElement = windowRoot ?? document.body;
 let hub: { redraw(): void; current(): PageId } | null = null;
 
-async function save() {
-  await Bridge.saveSettings(settings);
+function clearSaveError() {
+  saveErrorText = null;
+  if (saveErrorBannerEl) {
+    saveErrorBannerEl.remove();
+    saveErrorBannerEl = null;
+  }
+}
+
+function mountSaveErrorBanner(container: HTMLElement) {
+  if (saveErrorBannerEl) {
+    saveErrorBannerEl.remove();
+    saveErrorBannerEl = null;
+  }
+  if (!saveErrorText) return;
+  const dismissBtn = h("button", {
+    type: "button",
+    text: t("Dismiss"),
+    onclick: () => clearSaveError(),
+  });
+  const banner = alertBanner(
+    { class: "notice err save-error-banner" },
+    h("span", { text: saveErrorText }),
+    dismissBtn,
+  );
+  saveErrorBannerEl = banner;
+  container.prepend(banner);
+}
+
+export async function save() {
+  const seq = ++saveSeq;
+  const snapshot = structuredClone(settings);
+  clearSaveError();
+  const run = saveChain.then(async () => {
+    try {
+      await Bridge.saveSettings(snapshot);
+      lastSavedSettings = structuredClone(snapshot);
+    } catch (err) {
+      if (seq !== saveSeq) return;
+      settings = structuredClone(lastSavedSettings);
+      saveErrorText = t("Could not save: {error}", { error: errorText(err) });
+      shortcutsListener?.settingsChanged();
+      generalSync?.();
+      for (const redraw of declaredViews) redraw();
+      localRedraw?.();
+      if (root) {
+        await render();
+      }
+    }
+  });
+  saveChain = run.catch(() => {});
+  return run;
+}
+
+/** Test-only hook to configure settings state and root container in unit tests. */
+export function configureSettingsForTest(opts: {
+  initial?: Partial<Settings>;
+  container?: HTMLElement;
+  page?: PageId;
+}): { getSettings: () => Settings } {
+  clearSaveError();
+  saveSeq = 0;
+  saveChain = Promise.resolve();
+  settings = { ...DEFAULT_SETTINGS, ...(opts.initial ?? {}) };
+  lastSavedSettings = structuredClone(settings);
+  if (opts.container) root = opts.container;
+  if (opts.page) notchPage = opts.page;
+  return { getSettings: () => settings };
 }
 
 /** A colour was picked for a pill's Mochi (see ./colors.ts): the island follows. */
@@ -751,7 +827,7 @@ function apiSection(
   async function refresh() {
     const present = (await Bridge.secretPresent("anthropic-api-key")) ?? false;
     const ready = (await Bridge.claudeReady()) ?? false;
-    dot.style.background = ready ? "#22c55e" : "#f4505e";
+    setStatusDot(dot, ready);
     state.textContent = apiState(present, ready && !present);
     field.placeholder = present
       ? `••••••••••••  ${t("(stored)")}`
@@ -775,10 +851,11 @@ function apiSection(
       );
       await refresh();
     } catch (err) {
+      setStatusDot(dot, "error");
       feedback.append(
         alertBanner({
           class: "notice err",
-          text: t("Could not save: {error}", { error: String(err) }),
+          text: t("Could not save: {error}", { error: errorText(err) }),
         }),
       );
     }
@@ -793,10 +870,11 @@ function apiSection(
       );
       await refresh();
     } catch (err) {
+      setStatusDot(dot, "error");
       feedback.append(
         alertBanner({
           class: "notice err",
-          text: t("Could not remove: {error}", { error: String(err) }),
+          text: t("Could not remove: {error}", { error: errorText(err) }),
         }),
       );
     }
@@ -805,8 +883,8 @@ function apiSection(
   const model = claudeModelControl(
     () => settings.model,
     async (value) => {
-      await Bridge.saveSettings({ ...settings, model: value });
       settings.model = value;
+      await save();
     },
   );
   void model.reload(hasKey);
@@ -964,7 +1042,7 @@ function chatLocationSection(): HTMLElement {
   input.value = settings.chatLocation;
   const saveBtn = h("button", { class: "primary", text: "Salvar" });
   const clearBtn = h("button", { text: "Apagar" }) as HTMLButtonElement;
-  const note = statusBanner({ class: "hint" });
+  const note = liveBannerSlot({ class: "hint" });
   const refresh = () => {
     clearBtn.disabled = !settings.chatLocation;
   };
@@ -972,18 +1050,14 @@ function chatLocationSection(): HTMLElement {
     try {
       settings.chatLocation = value;
       await save();
-      note.className = "hint";
-      note.setAttribute("role", "status");
-      note.setAttribute("aria-live", "polite");
-      note.textContent = done;
-      announce(done, { politeness: "polite" });
+      note.show(done, { class: "hint", politeness: "polite", force: true });
     } catch (err) {
       const msg = String(err).replace(/^Error:\s*/, "");
-      note.className = "notice err";
-      note.setAttribute("role", "alert");
-      note.setAttribute("aria-live", "assertive");
-      note.textContent = msg;
-      announce(msg, { politeness: "assertive" });
+      note.show(msg, {
+        class: "notice err",
+        politeness: "assertive",
+        force: true,
+      });
     }
     refresh();
   }
@@ -1005,7 +1079,7 @@ function chatLocationSection(): HTMLElement {
       text: "Opcional. Se você preencher, a cidade é enviada ao provedor do chat junto com cada pergunta, para respostas locais como clima e lugares. Apague para parar de enviar.",
     }),
     h("div", { class: "row" }, input, saveBtn, clearBtn),
-    note,
+    note.el,
   );
 }
 
@@ -1105,7 +1179,7 @@ const CLOUD: CloudDef[] = [
   },
 ];
 
-function chatProvidersSection(
+export function chatProvidersSection(
   present: Record<string, boolean>,
   keyChanged: (key: string, on: boolean) => void,
 ): HTMLElement {
@@ -1129,35 +1203,57 @@ function chatProvidersSection(
       class: "danger",
       text: CHAT_STRINGS.remove,
     });
+    const feedback = h("div", {});
     const refresh = () => {
       input.placeholder = present[key] ? CHAT_STRINGS.stored : def.placeholder;
-      dotEl.style.background = present[key] ? "#22c55e" : "#f4505e";
+      setStatusDot(dotEl, present[key] ?? false);
       removeBtn.style.display = present[key] ? "" : "none";
     };
     saveBtn.addEventListener("click", async () => {
       const value = input.value.trim();
       if (!value) return;
+      clear(feedback);
       try {
         await Bridge.secretSet(key, value);
         present[key] = true;
         input.value = "";
         keyChanged(key, true);
-      } catch {
-        dotEl.style.background = "#f5a524";
-        return;
+        refresh();
+        feedback.append(
+          statusBanner({
+            class: "notice ok",
+            text: t("Saved. It never touches disk."),
+          }),
+        );
+      } catch (err) {
+        setStatusDot(dotEl, "error");
+        feedback.append(
+          alertBanner({
+            class: "notice err",
+            text: t("Could not save: {error}", { error: errorText(err) }),
+          }),
+        );
       }
-      refresh();
     });
     removeBtn.addEventListener("click", async () => {
+      clear(feedback);
       try {
         await Bridge.secretClear(key);
         present[key] = false;
         keyChanged(key, false);
-      } catch {
-        dotEl.style.background = "#f5a524";
-        return;
+        refresh();
+        feedback.append(
+          statusBanner({ class: "notice ok", text: t("Key removed.") }),
+        );
+      } catch (err) {
+        setStatusDot(dotEl, "error");
+        feedback.append(
+          alertBanner({
+            class: "notice err",
+            text: t("Could not remove: {error}", { error: errorText(err) }),
+          }),
+        );
       }
-      refresh();
     });
     refresh();
     list.append(
@@ -1169,6 +1265,7 @@ function chatProvidersSection(
           {},
           h("i", {
             class: "dot",
+            "aria-hidden": "true",
             style: `background:${p.accent};margin-right:8px`,
           }),
           h("span", { text: def.name }),
@@ -1183,6 +1280,7 @@ function chatProvidersSection(
         style: "margin:-4px 0 0 144px",
         text: t("Key from {site}", { site: def.where }),
       }),
+      feedback,
     );
   }
   return h(
@@ -1381,9 +1479,18 @@ function localSection(customKey: boolean): HTMLElement {
       connect.disabled = false;
     });
 
-    block.append(h("div", { class: "row" }, label, input, connect));
-    if (id === "custom")
-      block.append(h("div", { class: "row" }, h("label", { text: "" }), key));
+    const inputRow = labeledRow(t(def.name), input, { extra: [connect] });
+    const inputLabel = inputRow.children[0];
+    if (inputLabel) {
+      inputLabel.prepend(
+        h("i", {
+          class: "dot",
+          style: `background:${p.accent};margin-right:8px`,
+        }),
+      );
+    }
+    block.append(inputRow);
+    if (id === "custom") block.append(labeledRow(t("API key"), key));
     block.append(status, exposure);
     showExposure();
     return block;
@@ -1570,7 +1677,7 @@ const INTEGRATIONS: IntegrationDef[] = [
   {
     id: "integration_player",
     name: "Player de música",
-    color: "#8B5CF6",
+    color: "#E99A3D",
     fields: [],
   },
 ];
@@ -1903,7 +2010,9 @@ function googleSection(
   return section;
 }
 
-function integrationsSection(present: Record<string, boolean>): HTMLElement {
+export function integrationsSection(
+  present: Record<string, boolean>,
+): HTMLElement {
   const note = h("div", { class: "hint" });
   const list = h("div", {
     style: "display:flex;flex-direction:column;gap:14px",
@@ -1959,16 +2068,32 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
       }) as HTMLInputElement;
       const saveBtn = h("button", { text: t("Save") });
       const dotEl = statusDot(present[field.key] ?? false);
+      const feedback = h("div", {});
       saveBtn.addEventListener("click", async () => {
         const value = input.value.trim();
+        clear(feedback);
         try {
           await Bridge.secretSet(field.key, value);
           present[field.key] = value.length > 0;
           input.value = "";
           input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
-          dotEl.style.background = value ? "#22c55e" : "#f4505e";
-        } catch {
-          dotEl.style.background = "#f5a524";
+          setStatusDot(dotEl, value.length > 0);
+          feedback.append(
+            statusBanner({
+              class: "notice ok",
+              text: value
+                ? t("Saved. It never touches disk.")
+                : t("Key removed."),
+            }),
+          );
+        } catch (err) {
+          setStatusDot(dotEl, "error");
+          feedback.append(
+            alertBanner({
+              class: "notice err",
+              text: t("Could not save: {error}", { error: errorText(err) }),
+            }),
+          );
         }
       });
       rows.append(
@@ -1976,6 +2101,7 @@ function integrationsSection(present: Record<string, boolean>): HTMLElement {
           labelStyle: "min-width:104px",
           extra: [saveBtn, dotEl],
         }),
+        feedback,
       );
     }
 
@@ -2068,7 +2194,9 @@ const PONTE_ORBIT_FIELDS: IntegrationDef["fields"] = [
   },
 ];
 
-function ponteOrbitSection(present: Record<string, boolean>): HTMLElement {
+export function ponteOrbitSection(
+  present: Record<string, boolean>,
+): HTMLElement {
   const rows = h("div", {
     style: "display:flex;flex-direction:column;gap:6px",
   });
@@ -2082,16 +2210,32 @@ function ponteOrbitSection(present: Record<string, boolean>): HTMLElement {
     }) as HTMLInputElement;
     const saveBtn = h("button", { text: "Salvar" });
     const dotEl = statusDot(present[field.key] ?? false);
+    const feedback = h("div", {});
     saveBtn.addEventListener("click", async () => {
       const value = input.value.trim();
+      clear(feedback);
       try {
         await Bridge.secretSet(field.key, value);
         present[field.key] = value.length > 0;
         input.value = "";
         input.placeholder = value ? CHAT_STRINGS.stored : field.placeholder;
-        dotEl.style.background = value ? "#22c55e" : "#f4505e";
-      } catch {
-        dotEl.style.background = "#f5a524";
+        setStatusDot(dotEl, value.length > 0);
+        feedback.append(
+          statusBanner({
+            class: "notice ok",
+            text: value
+              ? t("Saved. It never touches disk.")
+              : t("Key removed."),
+          }),
+        );
+      } catch (err) {
+        setStatusDot(dotEl, "error");
+        feedback.append(
+          alertBanner({
+            class: "notice err",
+            text: t("Could not save: {error}", { error: errorText(err) }),
+          }),
+        );
       }
     });
     rows.append(
@@ -2099,6 +2243,7 @@ function ponteOrbitSection(present: Record<string, boolean>): HTMLElement {
         labelStyle: "min-width:104px",
         extra: [saveBtn, dotEl],
       }),
+      feedback,
     );
   }
   const hint = h("div", {
@@ -3317,7 +3462,7 @@ export function mochiAuditRows(): HTMLElement[] {
     ),
   };
   const countHint = h("span", { class: "hint" });
-  const feedback = h("span", { class: "hint" });
+  const feedback = liveBannerSlot({ tag: "span", class: "hint" });
   let clearTimer: number | null = null;
   let clearedActive = false;
 
@@ -3349,34 +3494,34 @@ export function mochiAuditRows(): HTMLElement[] {
         await MochiBridge.auditClear();
         clearedActive = true;
         setCount([]);
-        feedback.className = "hint";
-        feedback.setAttribute("role", "status");
-        feedback.setAttribute("aria-live", "polite");
-        feedback.textContent = T.cleared;
-        announce(T.cleared, { politeness: "polite" });
+        feedback.show(T.cleared, {
+          class: "hint",
+          politeness: "polite",
+          force: true,
+        });
         clearTimer = window.setTimeout(() => {
           clearTimer = null;
           clearedActive = false;
           clearBtn.disabled = false;
-          feedback.textContent = "";
+          feedback.clear();
         }, 2400);
       } catch (err) {
         clearBtn.disabled = false;
         const msg = t("Could not clear tool log: {error}", {
           error: String(err).replace(/^Error:\s*/, ""),
         });
-        feedback.className = "notice err";
-        feedback.setAttribute("role", "alert");
-        feedback.setAttribute("aria-live", "assertive");
-        feedback.textContent = msg;
-        announce(msg, { politeness: "assertive" });
+        feedback.show(msg, {
+          class: "notice err",
+          politeness: "assertive",
+          force: true,
+        });
       }
     },
   }) as HTMLButtonElement;
 
   return [
     h("div", { class: "row" }, h("label", { text: T.label }), countHint),
-    h("div", { class: "row" }, h("label", {}), clearBtn, feedback),
+    h("div", { class: "row" }, h("label", {}), clearBtn, feedback.el),
     h(
       "div",
       { class: "row" },
@@ -3530,6 +3675,7 @@ async function main() {
   const boot = await Bridge.boot();
   if (boot) {
     settings = { ...settings, ...boot.settings };
+    lastSavedSettings = structuredClone(settings);
     version = boot.version;
   }
   setLanguage(resolveLanguage(settings.language, systemLanguages()));
@@ -3553,6 +3699,7 @@ async function main() {
   void onEvent<Settings>("settings-changed", (s) => {
     const before = `${settings.chatProvider}|${settings.ollamaUrl}|${settings.lmstudioUrl}|${settings.customUrl}`;
     settings = { ...settings, ...s };
+    lastSavedSettings = structuredClone(settings);
     shortcutsListener?.settingsChanged();
     generalSync?.();
     for (const redraw of declaredViews) redraw();
@@ -3567,6 +3714,7 @@ let notchPage: PageId = "general";
 
 /** Renders a Notch settings page into `container`. Exported for unit tests. */
 export async function renderNotch(page: PageId, container: HTMLElement) {
+  if (page !== notchPage) clearSaveError();
   notchPage = page;
   root = container;
   await render();
@@ -3592,6 +3740,7 @@ async function render() {
 
   // A main pill this build can run, and no pill declared twice.
   settings = { ...settings, ...sanitizeDeclared(settings) };
+  lastSavedSettings = structuredClone(settings);
 
   let buildSections: () => HTMLElement[] = () => [];
   if (page === "general") {
@@ -3834,6 +3983,7 @@ async function render() {
       }),
     );
   }
+  mountSaveErrorBanner(root);
 }
 
 if (windowRoot) void main();

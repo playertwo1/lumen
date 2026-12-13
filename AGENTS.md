@@ -77,6 +77,8 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | TypeScript e testes Windows | em `windows/`: `npx tsc --noEmit` e `npm test` |
 | Lint e formatação JS/TS (Biome) | em `windows/`, `relay/` ou `android/relay/`: `npm run lint`, `npm run format:check` e `npm run format` (configuração na raiz em `biome.json`) |
 | UI e build | em `windows/`: `npm run build` e `npm run synthetic:build` |
+| Agent Desktop (recurso Windows) | em `windows/`: `pwsh -File scripts/fetch-agent-desktop.ps1` (baixa e verifica o SHA-256 do pacote, do `agent-desktop.exe` e da licença) |
+| Empacotamento (instaladores) | em `windows/`: `npm run pack` (limpa `target/release/bundle/`, gera os instaladores com Tauri e copia para `windows/release/`) |
 | Rust do app | em `windows/src-tauri/`: `cargo test --lib` |
 | Hook | em `windows/hook/`: `cargo test` |
 | Formatação e lint Rust | em `windows/`: `cargo fmt --all -- --check` e `cargo clippy --workspace --all-targets --locked -- -D warnings` |
