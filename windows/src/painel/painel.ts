@@ -434,7 +434,7 @@ function initialState(): PainelState {
 }
 
 export function buildPainel(actions: PainelActions): PainelHandle {
-  let area: PainelArea = "whatsapp";
+  let area: PainelArea = "dia";
   let shown = false;
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
@@ -3708,9 +3708,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next) {
       withRows(() => {
         area =
-          area === "agentes" && (roundRows ?? []).length === 0
-            ? "whatsapp"
-            : area;
+          area === "agentes" && (roundRows ?? []).length === 0 ? "dia" : area;
         st.scrollEnd = true;
         draw();
       });
@@ -3722,8 +3720,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return;
     }
     // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página. A próxima
-    // abertura começa em Conversas, a aba padrão, e não na última usada.
-    area = "whatsapp";
+    // abertura começa em Meu dia, a aba padrão, e não na última usada.
+    area = "dia";
     closeZoom(false);
     closeChat();
     stopTimer();
@@ -3780,6 +3778,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   State.subscribe(() => {
     setShown(State.mode === "expanded" && State.view === "painel");
   });
+  setShown(State.mode === "expanded" && State.view === "painel");
 
   // A agenda e o clima que o IlhaInfo lê (pela ilha, com o relógio dela) atualizam a faixa Hoje.
   IlhaInfo.onChange(() => {
@@ -3792,6 +3791,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     el,
     setShown,
     sync() {
+      if (!shown && State.mode === "expanded" && State.view === "painel")
+        setShown(true);
       if (!shown) return;
       drawPills();
       // As sessões (aba Agentes) acompanham o estado da ilha, sem timer: só redesenha se mudou.
