@@ -30,9 +30,9 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use self::dose::{Clock, Doser, Kind, SystemClock};
 use self::estado::{AState, Aviso, PState, State};
 use self::motor::{Env, Released};
-use crate::tasks::model::TODO_TIME_ZONE;
-use crate::whatsapp::kanban;
-use crate::whatsapp::resposta::{self, Status};
+use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
+use crate::whatsapp::kanban::{self, Column};
+use crate::whatsapp::resposta::{self, Status, KIND_COLUMN, KIND_DRAFT, KIND_SEEN, KIND_SUMMARY};
 use crate::whatsapp::store::Store;
 
 const ZONE: &str = TODO_TIME_ZONE;
@@ -60,6 +60,11 @@ fn runtime() -> MutexGuard<'static, Runtime> {
 pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
     let rt = runtime();
     dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+}
+
+/// L-DU10: quantos dias sem resposta do outro disparam a cobrança (padrão 3).
+pub(crate) fn followup_days() -> i64 {
+    runtime().state.followup_days()
 }
 
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
@@ -228,6 +233,8 @@ pub struct View {
     pub is_quiet: bool,
     pub default_hours: i64,
     pub group_hours: i64,
+    pub followup_days: i64,
+    pub default_followup_days: i64,
     /// "ok", "noQuota", "noBrain" ou "idle": o mesmo estado do cérebro do quadro.
     pub brain: &'static str,
 }
@@ -304,6 +311,19 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
                     .copy
                     .messages
                     .last()
+                    .map(|m| excerpt(&m.text))
+                    .unwrap_or_default();
+                has_draft = resposta::live_draft(store, &l.chat, now).is_some();
+            }
+        }
+        Kind::FollowUp => {
+            if let Some(l) = &loc {
+                text = l
+                    .copy
+                    .messages
+                    .iter()
+                    .find(|m| m.id == a.ref_id)
+                    .or_else(|| l.copy.messages.last())
                     .map(|m| excerpt(&m.text))
                     .unwrap_or_default();
                 has_draft = resposta::live_draft(store, &l.chat, now).is_some();
@@ -401,6 +421,8 @@ pub fn build_view(store: &Store, state: &State, now: i64, brain: Status) -> View
         is_quiet: motor::is_quiet(state, now, ZONE),
         default_hours: estado::DEFAULT_WAIT_H,
         group_hours: dose::GROUP_MS / 3_600_000,
+        followup_days: state.followup_days(),
+        default_followup_days: estado::DEFAULT_FOLLOWUP_DAYS,
         brain: match brain {
             Status::Idle => "idle",
             Status::Ok => "ok",
@@ -416,9 +438,12 @@ fn current_view() -> View {
     crate::whatsapp::pessoal::with_store(|store| build_view(store, &runtime().state, now, brain))
         .unwrap_or_else(|| {
             // Sem a cópia aberta (ponte desligada ou sem chave): a tela mostra vazio e o estado do cérebro.
-            let quiet = {
+            let (quiet, followup_days) = {
                 let rt = runtime();
-                dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
+                (
+                    dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end),
+                    rt.state.followup_days(),
+                )
             };
             View {
                 avisos: Vec::new(),
@@ -429,6 +454,8 @@ fn current_view() -> View {
                 is_quiet: false,
                 default_hours: estado::DEFAULT_WAIT_H,
                 group_hours: dose::GROUP_MS / 3_600_000,
+                followup_days,
+                default_followup_days: estado::DEFAULT_FOLLOWUP_DAYS,
                 brain: "idle",
             }
         })
@@ -530,6 +557,164 @@ pub fn proativo_set_limit(
         } else {
             state.limits.insert(chat_id, hours);
         }
+        Ok(())
+    })
+}
+
+/// Prepara um rascunho local de cobrança no quadro (nunca envia nada nem chama modelo).
+fn prepare_followup_draft(store: &mut Store, chat_id: &str, now: i64) -> Result<(), String> {
+    let chat = store
+        .chat_ids()
+        .into_iter()
+        .find(|c| kanban::card_id(c) == chat_id)
+        .ok_or_else(|| "conversa não encontrada".to_string())?;
+    let last_id = store
+        .chat(&chat)
+        .and_then(|c| c.messages.last())
+        .map(|m| m.id.clone())
+        .ok_or_else(|| "conversa sem mensagens".to_string())?;
+    resposta::put(store, KIND_SEEN, &chat, last_id, now);
+    resposta::put(
+        store,
+        KIND_SUMMARY,
+        &chat,
+        "Aguardando resposta desde sua última mensagem.".to_string(),
+        now,
+    );
+    resposta::put(
+        store,
+        KIND_DRAFT,
+        &chat,
+        "Olá! Passando para saber se conseguiu ver minha última mensagem.".to_string(),
+        now,
+    );
+    resposta::put(
+        store,
+        KIND_COLUMN,
+        &chat,
+        Column::NeedsYou.slug().to_string(),
+        now,
+    );
+    Ok(())
+}
+
+/// Monta a proposta de rotina em memória para uma sugestão `rotina` (nunca salva nem aprova).
+fn routine_proposal_for_aviso(
+    store: Option<&Store>,
+    aviso: &Aviso,
+) -> crate::rotinas::modelo::Entrada {
+    let (contact, msg_ts) = store
+        .and_then(|s| locate(s, &aviso.chat_id))
+        .map(|loc| {
+            let ts = loc
+                .copy
+                .messages
+                .iter()
+                .find(|m| m.id == aviso.ref_id)
+                .map(|m| m.ts);
+            (loc.name, ts)
+        })
+        .unwrap_or_default();
+    let clean_contact: String = contact
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .to_string();
+    let raw_name = if clean_contact.is_empty() {
+        "Resposta semanal".to_string()
+    } else {
+        format!("Resposta semanal: {clean_contact}")
+    };
+    let nome: String = raw_name
+        .chars()
+        .take(crate::rotinas::modelo::MAX_NOME)
+        .collect();
+    let horario = msg_ts.and_then(|ts| {
+        let (_, _, _, hour, min) = local_parts_at(ts, ZONE);
+        let dia = crate::rotinas::modelo::dia_de(ts);
+        let weekday = crate::rotinas::modelo::dia_da_semana(&dia)?;
+        Some(crate::rotinas::modelo::Horario {
+            hora: u8::try_from(hour).ok()?,
+            minuto: u8::try_from(min).ok()?,
+            ate: None,
+            dias: vec![weekday],
+            em: None,
+        })
+    });
+    crate::rotinas::modelo::Entrada {
+        id: None,
+        nome,
+        passos: vec![crate::rotinas::modelo::Passo {
+            ferramenta: "apps".to_string(),
+            argumentos: serde_json::json!({ "acao": "abrir", "nome": "WhatsApp" }),
+        }],
+        horario,
+        vigia: None,
+    }
+}
+
+/// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
+#[tauri::command]
+pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    let chat_id = {
+        let rt = runtime();
+        let aviso = rt
+            .state
+            .avisos
+            .iter()
+            .find(|a| a.key == id)
+            .ok_or("aviso não encontrado")?;
+        if aviso.kind != Kind::FollowUp {
+            return Err("aviso não é de cobrança".into());
+        }
+        aviso.chat_id.clone()
+    };
+    let now = SystemClock.now_ms();
+    crate::whatsapp::pessoal::with_store_saved(|store| {
+        prepare_followup_draft(store, &chat_id, now)
+    })
+    .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())??;
+    Ok(current_view())
+}
+
+/// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).
+#[tauri::command]
+pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<View, String> {
+    only_hub(&window)?;
+    let aviso = {
+        let rt = runtime();
+        let aviso = rt
+            .state
+            .avisos
+            .iter()
+            .find(|a| a.key == id)
+            .ok_or("aviso não encontrado")?;
+        if aviso.kind != Kind::Suggestion || aviso.key.starts_with("sug:agenda:") {
+            return Err("aviso não é sugestão de rotina".into());
+        }
+        aviso.clone()
+    };
+    let entrada = crate::whatsapp::pessoal::with_store(|store| {
+        routine_proposal_for_aviso(Some(store), &aviso)
+    })
+    .unwrap_or_else(|| routine_proposal_for_aviso(None, &aviso));
+    crate::rotinas::propor_em_memoria(entrada)?;
+    Ok(current_view())
+}
+
+/// O limite de "esperando resposta do outro", em dias (1 a 30; padrão 3).
+#[tauri::command]
+pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<View, String> {
+    only_hub(&window)?;
+    change(|state| {
+        let clamped = estado::clamp_followup_days(days);
+        state.followup_days = if clamped == estado::DEFAULT_FOLLOWUP_DAYS {
+            None
+        } else {
+            Some(clamped)
+        };
         Ok(())
     })
 }
@@ -665,5 +850,63 @@ mod tests {
         // Quem chama é o ciclo que já existia.
         let pessoal = include_str!("../whatsapp/pessoal.rs");
         assert_eq!(pessoal.matches("proativo::after_cycle").count(), 1);
+    }
+
+    #[test]
+    fn followup_draft_places_card_on_board_with_draft_without_sending() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "o1",
+                true,
+                "Conseguiu ver o contrato?",
+                now - 4 * 86_400_000,
+            )],
+        );
+        let chat_id = kanban::card_id(A);
+        prepare_followup_draft(&mut store, &chat_id, now).unwrap();
+        assert_eq!(kanban::column_of(&store, A), Some(Column::NeedsYou));
+        assert!(resposta::live_draft(&store, A, now).is_some());
+        let mut tokens = HashMap::new();
+        let cards = kanban::build(&store, Status::Ok, &mut tokens, now);
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].column, Column::NeedsYou);
+        assert!(cards[0].draft.as_deref().is_some_and(|d| !d.is_empty()));
+    }
+
+    #[test]
+    fn routine_proposal_from_suggestion_is_valid_and_in_memory_only() {
+        let clock = FakeClock::at(2026, 12, 7, 9, 30);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "r3",
+                true,
+                "Bom dia! Segue o link da reunião semanal.",
+                now,
+            )],
+        );
+        let aviso = Aviso {
+            key: "sug:rot-0123456789abcdef".into(),
+            kind: Kind::Suggestion,
+            chat_id: kanban::card_id(A),
+            ref_id: "r3".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let entrada = routine_proposal_for_aviso(Some(&store), &aviso);
+        assert!(entrada.nome.contains("Ana Sintetica"));
+        assert_eq!(entrada.passos.len(), 1);
+        assert_eq!(entrada.passos[0].ferramenta, "apps");
+        assert!(entrada.horario.is_some());
+        let id = crate::rotinas::propor_em_memoria(entrada).unwrap();
+        assert!(id.starts_with("pr-"));
     }
 }

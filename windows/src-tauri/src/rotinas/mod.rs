@@ -146,9 +146,8 @@ pub fn propor_tool() -> ToolDefinition {
     }
 }
 
-fn guardar_proposta(args: Value) -> Result<Value, ToolError> {
-    let mut entrada: Entrada = serde_json::from_value(args)
-        .map_err(|_| ToolError::InvalidInput("proposta mal formada".into()))?;
+/// Guarda uma proposta de rotina só em memória (nunca grava em disco nem aprova).
+pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> {
     entrada.id = None;
     entrada.vigia = None;
     let registro = ToolRegistry::with_default_tools();
@@ -159,23 +158,32 @@ fn guardar_proposta(args: Value) -> Result<Value, ToolError> {
         &entrada.vigia,
         &registro,
         Some(&modelo::dia_de(now_ms())),
-    )
-    .map_err(ToolError::InvalidInput)?;
+    )?;
     entrada.passos = passos;
     entrada.nome = entrada.nome.trim().to_string();
+    let id = format!(
+        "pr-{}",
+        &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]
+    );
     {
         let mut lista = propostas();
         lista.retain(|p| p.entrada.nome != entrada.nome);
-        let id = format!(
-            "pr-{}",
-            &modelo::impressao_de(&entrada.nome, &entrada.passos, &entrada.horario, &None)[..10]
-        );
-        lista.push(Proposta { id, entrada });
+        lista.push(Proposta {
+            id: id.clone(),
+            entrada,
+        });
         while lista.len() > MAX_PROPOSTAS {
             lista.remove(0);
         }
     }
     avisar_hub();
+    Ok(id)
+}
+
+fn guardar_proposta(args: Value) -> Result<Value, ToolError> {
+    let entrada: Entrada = serde_json::from_value(args)
+        .map_err(|_| ToolError::InvalidInput("proposta mal formada".into()))?;
+    propor_em_memoria(entrada).map_err(ToolError::InvalidInput)?;
     Ok(
         json!({ "ok": true, "aviso": "A proposta espera o dono no Hub. Nada foi salvo nem executado." }),
     )

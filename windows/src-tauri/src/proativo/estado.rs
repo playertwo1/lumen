@@ -16,6 +16,10 @@ pub const MAX_AVISOS: usize = 400;
 pub const DEFAULT_WAIT_H: i64 = 4;
 pub const MIN_WAIT_H: i64 = 1;
 pub const MAX_WAIT_H: i64 = 72;
+/// O limite de "esperando resposta do outro", em dias (L-DU10).
+pub const DEFAULT_FOLLOWUP_DAYS: i64 = 3;
+pub const MIN_FOLLOWUP_DAYS: i64 = 1;
+pub const MAX_FOLLOWUP_DAYS: i64 = 30;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -70,6 +74,8 @@ pub struct State {
     pub quiet_end: Option<i64>,
     /// Limite de "conversa esperando" por conversa (id do cartão → horas).
     pub limits: BTreeMap<String, i64>,
+    /// Limite de "esperando resposta do outro", em dias (padrão 3).
+    pub followup_days: Option<i64>,
     pub promises: Vec<Promise>,
     pub avisos: Vec<Aviso>,
     /// Mensagens do dono mais velhas que isto já foram lidas em busca de promessa.
@@ -93,12 +99,21 @@ pub fn clamp_hours(hours: i64) -> i64 {
     hours.clamp(MIN_WAIT_H, MAX_WAIT_H)
 }
 
+pub fn clamp_followup_days(days: i64) -> i64 {
+    days.clamp(MIN_FOLLOWUP_DAYS, MAX_FOLLOWUP_DAYS)
+}
+
 impl State {
     pub fn limit_hours(&self, chat_id: &str) -> i64 {
         self.limits
             .get(chat_id)
             .copied()
             .map_or(DEFAULT_WAIT_H, clamp_hours)
+    }
+
+    pub fn followup_days(&self) -> i64 {
+        self.followup_days
+            .map_or(DEFAULT_FOLLOWUP_DAYS, clamp_followup_days)
     }
 
     pub fn has_key(&self, key: &str) -> bool {
@@ -216,5 +231,48 @@ mod tests {
         }
         assert_eq!(s.promises.len(), MAX_PROMISES);
         assert!(s.promises.iter().all(|x| x.id != "a"));
+    }
+
+    #[test]
+    fn the_followup_threshold_defaults_to_3_days_and_is_clamped() {
+        let mut s = State::default();
+        assert_eq!(s.followup_days(), DEFAULT_FOLLOWUP_DAYS);
+        assert_eq!(s.followup_days(), 3);
+        s.followup_days = Some(0);
+        assert_eq!(s.followup_days(), MIN_FOLLOWUP_DAYS);
+        s.followup_days = Some(99);
+        assert_eq!(s.followup_days(), MAX_FOLLOWUP_DAYS);
+        s.followup_days = Some(5);
+        assert_eq!(s.followup_days(), 5);
+    }
+
+    #[test]
+    fn followup_avisos_and_threshold_serialize_without_plaintext_or_names() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-proativo-estado-followup-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = State {
+            followup_days: Some(5),
+            ..State::default()
+        };
+        s.push_aviso(Aviso {
+            key: format!("cobrar:c1:{}", hash_id("m", "m-out-1")),
+            kind: Kind::FollowUp,
+            chat_id: "c1".into(),
+            ref_id: "m-out-1".into(),
+            at_ms: 123,
+            state: AState::New,
+        });
+        assert!(save_to(&dir, &s));
+        let back = load_from(&dir);
+        assert_eq!(back.followup_days(), 5);
+        assert_eq!(back.avisos, s.avisos);
+        let raw = std::fs::read_to_string(dir.join("proativo.json")).unwrap();
+        assert!(raw.contains("\"followupDays\":5"));
+        assert!(raw.contains("\"kind\":\"followUp\""));
+        assert!(!raw.contains("Ana") && !raw.contains("contrato"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -9232,6 +9232,33 @@
     "Open the Agenda": {
       "pt-BR": "Abrir a Agenda"
     },
+    "Follow up": {
+      "pt-BR": "Cobrar"
+    },
+    "Create routine": {
+      "pt-BR": "Criar rotina"
+    },
+    "{name} has not replied yet": {
+      "pt-BR": "{name} ainda não respondeu"
+    },
+    "Prepare a follow-up draft on the board. Nothing is sent without your click.": {
+      "pt-BR": "Prepare um rascunho de cobrança no quadro. Nada é enviado sem o seu clique."
+    },
+    "A follow-up draft is ready on the board. Nothing is sent without your click.": {
+      "pt-BR": "Há um rascunho de cobrança pronto no quadro. Nada é enviado sem o seu clique."
+    },
+    "Follow-up limit (days)": {
+      "pt-BR": "Limite para cobrar resposta (dias)"
+    },
+    "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.": {
+      "pt-BR": "Conversas em que você falou por último viram aviso de cobrança depois destes dias. O padrão é {days}."
+    },
+    "1 day": {
+      "pt-BR": "1 dia"
+    },
+    "{count} days": {
+      "pt-BR": "{count} dias"
+    },
     "Save date": {
       "pt-BR": "Salvar data"
     },

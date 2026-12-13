@@ -467,16 +467,20 @@ fn announce(
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let waiting = crate::whatsapp::pessoal::with_store(|store| {
-        store
+    let followup_days = crate::proativo::followup_days();
+    let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
+        let waiting = store
             .chat_ids()
             .iter()
             .filter(|c| {
                 kanban::column_of(store, c) == Some(Column::NeedsYou)
                     && resposta::effective(store, c) == Effective::Needs
             })
-            .count()
-    });
+            .count();
+        let waiting_other = crate::proativo::motor::waiting_other_count(store, now, followup_days);
+        (waiting, waiting_other)
+    })
+    .map_or((None, None), |(w, o)| (Some(w), Some(o)));
     let tasks_today = today_tasks(app, now).map(|v| v.len());
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
@@ -506,6 +510,7 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
         .count();
     let counts = Counts {
         waiting,
+        waiting_other,
         tasks_today,
         events_today,
         mail_unread: crate::mail::quadro::unread_count(),

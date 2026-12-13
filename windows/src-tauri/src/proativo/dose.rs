@@ -33,6 +33,8 @@ impl Clock for SystemClock {
 pub enum Kind {
     /// Conversa esperando resposta além do limite (J6.1).
     Waiting,
+    /// Conversa em que o dono falou por último e espera resposta do outro (L-DU10).
+    FollowUp,
     /// Promessa do dono que venceu (J6.2).
     Promise,
     /// Sugestão por regra (J6.3).
@@ -142,7 +144,12 @@ pub mod tests {
     #[test]
     fn only_the_waiting_conversation_is_urgent() {
         assert!(Kind::Waiting.urgent());
-        assert!(!Kind::Promise.urgent() && !Kind::Suggestion.urgent() && !Kind::Quota.urgent());
+        assert!(
+            !Kind::FollowUp.urgent()
+                && !Kind::Promise.urgent()
+                && !Kind::Suggestion.urgent()
+                && !Kind::Quota.urgent()
+        );
     }
 
     #[test]
