@@ -1769,6 +1769,8 @@ pub fn run() {
             flow::pill_hover,
             flow::pill_drag_start,
             flow::pill_drag_end,
+            flow::pill_set_edge,
+            flow::pill_focus,
             flow::pill_action,
             notes::notes_state,
             notes::notes_get,
