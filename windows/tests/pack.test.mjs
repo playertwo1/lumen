@@ -90,15 +90,21 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
         `${file} must not use raw actions/cache for cargo`,
       );
 
-      const matches = [
-        ...content.matchAll(
-          /uses:\s*Swatinem\/rust-cache@[0-9a-f]{40}[^\n]*\n\s+with:\n\s+workspaces:\s*windows\n\s+shared-key:\s*([a-z0-9-]+)/g,
-        ),
+      const rustCacheRe =
+        /uses:\s*Swatinem\/rust-cache@[0-9a-f]{40}[^\r\n]*\r?\n\s+with:\r?\n\s+workspaces:\s*windows\r?\n\s+shared-key:\s*([a-z0-9-]+)/g;
+      const matches = [...content.matchAll(rustCacheRe)];
+      const crlfMatches = [
+        ...content.replace(/\r?\n/g, "\r\n").matchAll(rustCacheRe),
       ];
       assert.equal(
         matches.length,
         expectedCount,
         `${file} should have ${expectedCount} Swatinem/rust-cache step(s)`,
+      );
+      assert.equal(
+        crlfMatches.length,
+        expectedCount,
+        `${file} should match ${expectedCount} Swatinem/rust-cache step(s) with CRLF line endings`,
       );
       for (const m of matches) {
         assert.equal(
