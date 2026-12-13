@@ -172,7 +172,7 @@ impl DictationProfile {
         self != Self::AraraPtBr
     }
 
-    fn uses_whisper(self) -> bool {
+    pub fn uses_whisper(self) -> bool {
         self != Self::Parakeet
     }
 
@@ -752,10 +752,13 @@ pub fn transcribe(samples: &[f32]) -> Option<Transcript> {
     Some(transcribe_with(&rec, samples))
 }
 
+/// Minimum chunk length worth sending to the model (50 ms; `padded` adds 0.8 s of silence).
+const MIN_CHUNK_SAMPLES: usize = (SAMPLE_RATE as usize) / 20;
+
 fn transcribe_with(rec: &OfflineRecognizer, samples: &[f32]) -> Transcript {
     let mut out = Transcript::default();
     for (offset, chunk) in audio::split_for_model(samples, SAMPLE_RATE, MAX_CHUNK_SECONDS) {
-        if chunk.len() < (SAMPLE_RATE as usize) / 4 {
+        if chunk.len() < MIN_CHUNK_SAMPLES {
             continue;
         }
         let stream = rec.create_stream();
@@ -897,6 +900,31 @@ mod tests {
         assert_eq!(DictationProfile::Parakeet.exact_engine(), Engine::Parakeet);
         assert_eq!(DictationProfile::Whisper.exact_engine(), Engine::Whisper);
         assert_eq!(DictationProfile::AraraPtBr.exact_engine(), Engine::Whisper);
+    }
+
+    #[test]
+    fn switching_between_whisper_and_arara_retains_shared_whisper_state() {
+        let prev = DICTATE_WITH_WHISPER.load(Ordering::Relaxed);
+        assert!(!DictationProfile::Parakeet.uses_whisper());
+        assert!(DictationProfile::Whisper.uses_whisper());
+        assert!(DictationProfile::AraraPtBr.uses_whisper());
+
+        set_dictation_model(DictationProfile::Whisper.uses_whisper());
+        assert!(DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
+
+        set_dictation_model(DictationProfile::AraraPtBr.uses_whisper());
+        assert!(DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
+
+        set_dictation_model(DictationProfile::Parakeet.uses_whisper());
+        assert!(!DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
+
+        DICTATE_WITH_WHISPER.store(prev, Ordering::Relaxed);
+    }
+
+    #[test]
+    fn min_chunk_samples_keeps_short_trailing_chunks() {
+        assert_eq!(MIN_CHUNK_SAMPLES, (SAMPLE_RATE as usize) / 20);
+        assert!(MIN_CHUNK_SAMPLES < (SAMPLE_RATE as usize) / 4);
     }
 
     fn toks(list: &[&str]) -> Vec<String> {

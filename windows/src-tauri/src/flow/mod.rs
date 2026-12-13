@@ -166,7 +166,7 @@ pub fn setup(app: &AppHandle) {
     app.manage(flow.clone());
     pill::setup(app);
     let prefs = flow.store.lock_or_recover().prefs.clone();
-    speech::set_dictation_model(prefs.speech_model == "whisper");
+    speech::set_dictation_model(DictationProfile::from_pref(&prefs.speech_model).uses_whisper());
     pill::update(app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
         s.offset = prefs.pill_offset;
@@ -589,6 +589,20 @@ fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
     record_telemetry(flow, &event);
 }
 
+const MIN_FINISH_SAMPLES: usize = speech::SAMPLE_RATE as usize / 4;
+const MIN_FINISH_PEAK: f32 = 0.004;
+
+/// Applies quiet-voice boost (when enabled) and returns the effective samples and peak
+/// used by the silence gate in `finish`.
+fn prepare_finish_audio(samples: Vec<f32>, peak: f32, boost: bool) -> (Vec<f32>, f32) {
+    if !boost {
+        return (samples, peak);
+    }
+    let samples = speech::audio::boost_quiet_voice(&samples);
+    let peak = samples.iter().fold(0.0f32, |m, &s| m.max(s.abs()));
+    (samples, peak)
+}
+
 /// Stops listening and turns what was said into pasted text, on a worker
 /// thread so the key works again at once.
 fn finish(
@@ -607,6 +621,7 @@ fn finish(
     };
     let capture_stop_ms = telemetry::StageTimings::elapsed_ms(release_at);
     let audio_duration_ms = (seconds * 1000.0).round() as u64;
+    let (samples, peak) = prepare_finish_audio(samples, peak, l.boost);
     crate::log::line(format!("flow: heard {seconds:.2} s, peak {peak:.3}"));
     // Too short or silent: nothing to send to the model, and the pill says why.
     if let Some((outcome, reason)) = telemetry::classify_early_drop(samples.len(), peak) {
@@ -703,10 +718,7 @@ fn process(
     let started = Instant::now();
     let audio_duration_ms = (seconds * 1000.0).round() as u64;
     let target = front.map(|(id, _)| id.as_str());
-    // Só com «Melhorar gravações baixas» ligada; desligada, o áudio segue exatamente como veio.
     let transcribe_start = Instant::now();
-    let boosted = boost.then(|| speech::audio::boost_quiet_voice(samples));
-    let samples = boosted.as_deref().unwrap_or(samples);
     let transcript = speech::transcribe_profile(profile, samples);
     let transcription_ms = telemetry::StageTimings::elapsed_ms(transcribe_start);
     let Some(transcript) = transcript else {
@@ -1011,9 +1023,10 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
         enable(&app, &flow);
     }
     if before.speech_model != prefs.speech_model {
-        speech::set_dictation_model(prefs.speech_model == "whisper");
+        let profile = DictationProfile::from_pref(&prefs.speech_model);
+        speech::set_dictation_model(profile.uses_whisper());
         if prefs.enabled {
-            speech::preload_profile(DictationProfile::from_pref(&prefs.speech_model));
+            speech::preload_profile(profile);
         }
     }
     if before.voice != prefs.voice || before.mic != prefs.mic {
@@ -1398,5 +1411,28 @@ mod take_tests {
         assert!(!diag.contains("chatgpt"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn finish_boosts_quiet_speech_before_peak_gate() {
+        // Peak 0.0035 (< 0.004) with RMS 0.0035 (>= BOOST_FLOOR_RMS 0.003) for > 160 ms.
+        let quiet = vec![0.0035f32; 8_000];
+        let (_, unboosted_peak) = prepare_finish_audio(quiet.clone(), 0.0035, false);
+        assert!(unboosted_peak < MIN_FINISH_PEAK);
+
+        let (boosted, boosted_peak) = prepare_finish_audio(quiet, 0.0035, true);
+        assert_eq!(boosted.len(), 8_000);
+        assert!(boosted_peak >= MIN_FINISH_PEAK);
+    }
+
+    #[test]
+    fn finish_rejects_short_background_hum_even_with_boost() {
+        // Only 3 frames (60 ms) above BOOST_FLOOR_RMS (< BOOST_MIN_VOICE_FRAMES = 8).
+        let mut hum = vec![0.0f32; 8_000];
+        for s in &mut hum[..3 * 320] {
+            *s = 0.0035;
+        }
+        let (_, peak) = prepare_finish_audio(hum, 0.0035, true);
+        assert!(peak < MIN_FINISH_PEAK);
     }
 }

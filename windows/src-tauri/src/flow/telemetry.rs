@@ -181,8 +181,8 @@ pub fn classify_early_drop(
     sample_count: usize,
     peak: f32,
 ) -> Option<(OutcomeStage, FailureReason)> {
-    if sample_count < 16_000 / 4 || peak < 0.004 {
-        if peak < 0.004 {
+    if sample_count < super::MIN_FINISH_SAMPLES || peak < super::MIN_FINISH_PEAK {
+        if peak < super::MIN_FINISH_PEAK {
             Some((OutcomeStage::TranscriptionFailed, FailureReason::Silent))
         } else {
             Some((OutcomeStage::TranscriptionFailed, FailureReason::TooShort))
