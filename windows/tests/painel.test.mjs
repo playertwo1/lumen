@@ -2305,6 +2305,7 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
   });
   const { painel, page } = mount();
   painel.setShown(true);
+  painel.select("whatsapp");
   await flush();
   const text = page.textContent;
   assert.match(text, /Revisão sintética/);
@@ -3484,12 +3485,44 @@ test("Copiar link põe o link do PR na área de transferência e avisa; Avisar q
   painel.setShown(false);
 });
 
-test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao Lumen do topo abre o chat; o círculo de concluir e o Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
+test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cartão separado; sem compromisso duplicado no topo; botão compacto Abrir em Pendências; círculo de concluir e Adiar discreto; Limpar a caixa vai ao quadro do Hub", async (t) => {
   finish(t);
   hojeFinish(t);
   setLanguage("pt-BR");
+  const { loaded, sources } = IlhaInfo;
+  t.after(() => {
+    IlhaInfo.loaded = loaded;
+    IlhaInfo.sources = sources;
+  });
+  const now = Date.now();
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
+  IlhaInfo.events = [
+    {
+      id: "ev-topo",
+      source: "google",
+      title: "Revisão da oficina",
+      startMs: now + 25 * 60e3,
+      endMs: now + 55 * 60e3,
+      allDay: false,
+      tz: null,
+      link: "https://meet.sintetico.test/oficina",
+    },
+  ];
   const sent = fakeRust({
-    board: { available: true, brain: "ok", cards: [] },
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "pr-abrir",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar a proposta",
+          summary: "Prometeu mandar a proposta até sexta.",
+        }),
+      ],
+    },
     on: {
       tasks_state: () =>
         snapshot([
@@ -3499,6 +3532,9 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
             due_date: todayIsoLocal(),
           }),
         ]),
+      tasks_propose_from_text: (a) => proposta({ title: a.text }),
+      tasks_confirm_proposal: (a) =>
+        tarefa({ id: "t-nova", text: a.input.text }),
     },
   });
   const { painel, page, calls } = mount();
@@ -3506,20 +3542,36 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
   await flush();
   painel.select("dia");
   await flush();
+  // Na aba Meu dia, o próximo compromisso não se repete no cabeçalho .pn-today.
+  assert.equal(
+    page.find(".pn-today-event").length,
+    0,
+    "na aba Meu dia o cabeçalho omite o próximo compromisso",
+  );
   const colunas = page.find(".pn-dia")[0].find(".pn-col");
-  const nova = colunas[1].find(".pn-dia-nova")[0];
-  assert.ok(nova, "a Nova tarefa é a primeira coisa da coluna da direita");
+  assert.equal(
+    colunas[1].find(".pn-dia-nova").length,
+    0,
+    "o cartão separado Nova tarefa foi removido",
+  );
+  const tarefas = colunas[1].find(".pn-dia-tarefas")[0];
+  assert.ok(tarefas, "o cartão Tarefas ocupa a coluna da direita");
   assert.ok(
-    colunas[1].find(".pn-pane")[0] === nova,
-    "nenhum painel vem antes dela",
+    colunas[1].find(".pn-pane")[0] === tarefas,
+    "nenhum painel vem antes de Tarefas",
   );
   assert.equal(
-    nova.find(".pn-dia-acts-row").length,
+    tarefas.find(".pn-dia-new").length,
+    1,
+    "o campo inline de nova tarefa fica dentro do cartão Tarefas",
+  );
+  assert.equal(
+    tarefas.find(".pn-dia-acts-row").length,
     0,
-    "sem faixa de atalhos dentro da Nova tarefa",
+    "sem faixa de atalhos dentro do cartão Tarefas",
   );
   assert.ok(
-    !nova
+    !tarefas
       .find("button")
       .some((b) =>
         ["Pergunte ao Lumen", "Resumo e vigias", "Rotinas"].includes(
@@ -3532,6 +3584,15 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
     0,
     "o cartão separado do Lumen deixou de existir",
   );
+  // Pendências no quadro usa rótulo compacto Abrir com aria-label completo.
+  const pendencias = colunas[0].find(".pn-dia-pendencias")[0];
+  assert.ok(pendencias, "Pendências no quadro usa classe dedicada");
+  const abrirBtn = pendencias.find("button")[0];
+  assert.equal(abrirBtn.textContent, "Abrir");
+  assert.match(
+    abrirBtn.getAttribute("aria-label") ?? "",
+    /Abrir no quadro: Enviar a proposta/,
+  );
   assert.equal(
     page.find(".pn-check").length,
     1,
@@ -3543,8 +3604,32 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
   );
   assert.equal(page.find(".pn-dia-snooze").length, 1);
   assert.ok(
-    colunas[1].find(".pn-dia-lista").length === 1,
+    tarefas.find(".pn-dia-lista").length === 1,
     "a lista de tarefas rola dentro do seu próprio bloco",
+  );
+  // Digitar no campo inline e pressionar Enter mostra a proposta dentro do cartão Tarefas.
+  const field = tarefas.find(".pn-dia-input")[0];
+  field.value = "Comprar café";
+  field.fire("input");
+  field.fire("keydown", { key: "Enter", shiftKey: false, preventDefault() {} });
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-tarefas")[0].find(".pn-dia-prop").length,
+    1,
+    "propostaBloco aparece dentro do cartão Tarefas",
+  );
+  const criarBtns = page
+    .find(".pn-dia-tarefas")[0]
+    .find("button")
+    .filter((b) => b.textContent === "Criar");
+  assert.equal(criarBtns.length, 2);
+  criarBtns[1].fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([c, a]) =>
+        c === "tasks_confirm_proposal" && a.input.text === "Comprar café",
+    ),
   );
   // A tarefa tem Concluir pelo círculo (aria-label) e o Adiar 1 h continua achável pelo texto.
   button(page, "Adiar 1 h").fire("click");
@@ -3576,6 +3661,12 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
   };
   painel.select("email");
   await flush();
+  // Nas demais abas, o próximo compromisso continua aparecendo no cabeçalho .pn-today.
+  assert.equal(
+    page.find(".pn-today-event").length,
+    1,
+    "nas outras abas o cabeçalho mantém o próximo compromisso",
+  );
   button(page, "Limpar a caixa").fire("click");
   await flush();
   assert.ok(
@@ -3745,7 +3836,12 @@ test("Meu dia: Abrir no quadro troca para a aba interna Quadro sem abrir Ajustes
     sent.some(([c, a]) => c === "open_settings_window" && a?.page === "agenda"),
     "Conectar agenda continua abrindo Ajustes na página agenda",
   );
-  button(page, "Abrir no quadro").fire("click");
+  const openBtn = button(page, "Abrir");
+  assert.equal(
+    openBtn.getAttribute("aria-label"),
+    "Abrir no quadro: Enviar proposta sintética",
+  );
+  openBtn.fire("click");
   await flush();
   assert.equal(painel.area(), "quadro");
   assert.ok(

@@ -1062,7 +1062,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clear(today);
     if (!shown) return;
     const now = Date.now();
-    const next = nextEvent(IlhaInfo.events, now);
+    // Na aba Meu dia o compromisso já está em destaque em Agenda de hoje; omitimos aqui para não duplicar.
+    const next = area === "dia" ? null : nextEvent(IlhaInfo.events, now);
     const line = h("div", { class: "pn-today-line" });
     if (next) {
       const link = next.link;
