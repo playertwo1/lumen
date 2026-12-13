@@ -75,6 +75,8 @@ keyring = { version = "3", features = ["windows-native"] }
 # Same versions as wry, so nothing new is compiled.
 webview2-com = "0.39"
 wv2_core = { package = "windows-core", version = "0.62" }
+# Required by `windows::core::implement` macro expansion in permission_notifications.rs.
+windows-core = "0.61"
 windows = { version = "0.61", features = [
   # The Spotify pill: the system media controls Spotify publishes to.
   "Foundation",
