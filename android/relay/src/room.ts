@@ -43,9 +43,11 @@ const OPEN = 1;
 export class Room extends DurableObject<Env> {
   /** Token buckets live in memory only: a room that hibernated has no flood in progress. */
   private readonly buckets = new Map<WebSocket, Bucket>();
+  private readonly mailboxStore: SqliteMailboxStorage;
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.mailboxStore = new SqliteMailboxStorage(ctx.storage.sql);
     // The platform answers this itself, without waking the room: the clients' heartbeat.
     ctx.setWebSocketAutoResponse(
       new WebSocketRequestResponsePair("ping", "pong"),
@@ -64,16 +66,21 @@ export class Room extends DurableObject<Env> {
       if (live.length > 0 && attachmentOf(live[0]).verifier !== verifier) {
         return new Response(null, { status: 403 });
       }
-      const mailboxStore = new SqliteMailboxStorage(this.ctx.storage.sql);
-      return handleMailboxHttp(request, action, verifier, mailboxStore, () => {
-        for (const ws of this.ctx.getWebSockets()) {
-          try {
-            ws.close(1008, "revoked");
-          } catch {
-            /* already closed */
+      return handleMailboxHttp(
+        request,
+        action,
+        verifier,
+        this.mailboxStore,
+        () => {
+          for (const ws of this.ctx.getWebSockets()) {
+            try {
+              ws.close(1008, "revoked");
+            } catch {
+              /* already closed */
+            }
           }
-        }
-      });
+        },
+      );
     }
 
     const target = parseRoomRequest(url);
@@ -86,7 +93,7 @@ export class Room extends DurableObject<Env> {
       return new Response(null, { status: 400 });
 
     const verifier = await joinVerifier(proof);
-    const persisted = new SqliteMailboxStorage(this.ctx.storage.sql).loadMeta();
+    const persisted = this.mailboxStore.loadMeta();
     const gen = await accessGeneration(this.env.ACCESS_KEY);
     const live = this.live();
     const wrongProof =
@@ -242,21 +249,36 @@ function attachmentOf(ws: WebSocket): Attachment {
 
 class SqliteMailboxStorage implements MailboxStorage {
   private readonly sql: SqlStorage;
+  private tablesExist: boolean | null = null;
 
   constructor(sql: SqlStorage) {
     this.sql = sql;
   }
 
   private hasTables(): boolean {
+    if (this.tablesExist !== null) return this.tablesExist;
     const rows = this.sql
       .exec<{ ok: number }>(
         "SELECT 1 AS ok FROM sqlite_master WHERE type = 'table' AND name = 'mailbox_meta'",
       )
       .toArray();
-    return rows.length > 0;
+    if (rows.length > 0) {
+      // Backfill covering indexes once for rooms created before this schema revision.
+      this.sql.exec(`
+        CREATE INDEX IF NOT EXISTS idx_mailbox_recipient_seq
+          ON mailbox_messages(recipient, seq, created_at, size_bytes);
+        CREATE INDEX IF NOT EXISTS idx_mailbox_created_at
+          ON mailbox_messages(created_at);
+      `);
+      this.tablesExist = true;
+      return true;
+    }
+    this.tablesExist = false;
+    return false;
   }
 
   private ensureTables(): void {
+    if (this.tablesExist === true) return;
     this.sql.exec(`
       CREATE TABLE IF NOT EXISTS mailbox_meta (
         id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -275,6 +297,10 @@ class SqliteMailboxStorage implements MailboxStorage {
       CREATE UNIQUE INDEX IF NOT EXISTS idx_mailbox_msg_dedup
         ON mailbox_messages(recipient, msg_id)
         WHERE msg_id IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS idx_mailbox_recipient_seq
+        ON mailbox_messages(recipient, seq, created_at, size_bytes);
+      CREATE INDEX IF NOT EXISTS idx_mailbox_created_at
+        ON mailbox_messages(created_at);
       CREATE TABLE IF NOT EXISTS mailbox_daily_usage (
         day TEXT PRIMARY KEY,
         writes INTEGER NOT NULL DEFAULT 0,
@@ -282,6 +308,7 @@ class SqliteMailboxStorage implements MailboxStorage {
         enqueued_bytes INTEGER NOT NULL DEFAULT 0
       );
     `);
+    this.tablesExist = true;
   }
 
   private bumpDaily(
@@ -291,18 +318,32 @@ class SqliteMailboxStorage implements MailboxStorage {
     bytesDelta: number,
   ): DailyCounters {
     if (writesDelta > 0 || reqDelta > 0 || bytesDelta > 0) {
-      this.sql.exec(
-        `INSERT INTO mailbox_daily_usage (day, writes, requests, enqueued_bytes)
-         VALUES (?, ?, ?, ?)
-         ON CONFLICT(day) DO UPDATE SET
-           writes = writes + excluded.writes,
-           requests = requests + excluded.requests,
-           enqueued_bytes = enqueued_bytes + excluded.enqueued_bytes`,
-        day,
-        writesDelta,
-        reqDelta,
-        bytesDelta,
-      );
+      const row = this.sql
+        .exec<{
+          day: string;
+          writes: number;
+          requests: number;
+          enqueued_bytes: number;
+        }>(
+          `INSERT INTO mailbox_daily_usage (day, writes, requests, enqueued_bytes)
+           VALUES (?, ?, ?, ?)
+           ON CONFLICT(day) DO UPDATE SET
+             writes = writes + excluded.writes,
+             requests = requests + excluded.requests,
+             enqueued_bytes = enqueued_bytes + excluded.enqueued_bytes
+           RETURNING day, writes, requests, enqueued_bytes`,
+          day,
+          writesDelta,
+          reqDelta,
+          bytesDelta,
+        )
+        .one();
+      return {
+        day: row.day,
+        writes: row.writes,
+        requests: row.requests,
+        enqueuedBytes: row.enqueued_bytes,
+      };
     }
     return this.getDaily(day);
   }
@@ -365,20 +406,16 @@ class SqliteMailboxStorage implements MailboxStorage {
 
   pruneExpired(cutoffMs: number, day: string): number {
     if (!this.hasTables()) return 0;
-    const before = this.sql
-      .exec<{ c: number }>(
-        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE created_at < ?",
+    const deleted = this.sql
+      .exec<{ ok: number }>(
+        "DELETE FROM mailbox_messages WHERE created_at < ? RETURNING 1 AS ok",
         cutoffMs,
       )
-      .one().c;
-    if (before > 0) {
-      this.sql.exec(
-        "DELETE FROM mailbox_messages WHERE created_at < ?",
-        cutoffMs,
-      );
+      .toArray().length;
+    if (deleted > 0) {
       this.bumpDaily(day, 1, 0, 0);
     }
-    return before;
+    return deleted;
   }
 
   findByMsgId(
@@ -400,19 +437,16 @@ class SqliteMailboxStorage implements MailboxStorage {
 
   pendingStats(recipient: Role): { count: number; totalRoomBytes: number } {
     if (!this.hasTables()) return { count: 0, totalRoomBytes: 0 };
-    const count = this.sql
-      .exec<{ c: number }>(
-        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ?",
+    const row = this.sql
+      .exec<{ c: number; b: number }>(
+        `SELECT
+           COALESCE(SUM(CASE WHEN recipient = ? THEN 1 ELSE 0 END), 0) AS c,
+           COALESCE(SUM(size_bytes), 0) AS b
+         FROM mailbox_messages`,
         recipient,
       )
-      .one().c;
-    const totalRoomBytes =
-      this.sql
-        .exec<{ b: number | null }>(
-          "SELECT COALESCE(SUM(size_bytes), 0) AS b FROM mailbox_messages",
-        )
-        .one().b ?? 0;
-    return { count, totalRoomBytes };
+      .one();
+    return { count: row.c, totalRoomBytes: row.b };
   }
 
   insertMessage(args: {
@@ -421,6 +455,7 @@ class SqliteMailboxStorage implements MailboxStorage {
     payload: Uint8Array;
     createdAt: number;
     day: string;
+    priorStats?: { count: number; totalRoomBytes: number };
   }): {
     seq: number;
     storedMessages: number;
@@ -428,11 +463,10 @@ class SqliteMailboxStorage implements MailboxStorage {
     daily: DailyCounters;
   } {
     const seq = this.sql
-      .exec<{ next_seq: number }>(
-        "SELECT next_seq FROM mailbox_meta WHERE id = 1",
+      .exec<{ seq: number }>(
+        "UPDATE mailbox_meta SET next_seq = next_seq + 1 WHERE id = 1 RETURNING next_seq - 1 AS seq",
       )
-      .one().next_seq;
-    this.sql.exec("UPDATE mailbox_meta SET next_seq = ? WHERE id = 1", seq + 1);
+      .one().seq;
     const bytes = args.payload.buffer.slice(
       args.payload.byteOffset,
       args.payload.byteOffset + args.payload.byteLength,
@@ -447,6 +481,14 @@ class SqliteMailboxStorage implements MailboxStorage {
       bytes,
     );
     const daily = this.bumpDaily(args.day, 2, 1, args.payload.byteLength);
+    if (args.priorStats !== undefined) {
+      return {
+        seq,
+        storedMessages: args.priorStats.count + 1,
+        roomBytes: args.priorStats.totalRoomBytes + args.payload.byteLength,
+        daily,
+      };
+    }
     const stats = this.pendingStats(args.recipient);
     return {
       seq,
@@ -460,6 +502,7 @@ class SqliteMailboxStorage implements MailboxStorage {
     recipient: Role,
     afterSeq: number,
     limit: number,
+    minCreatedAt?: number,
   ): {
     messages: StoredMailboxMessage[];
     latestSeq: number;
@@ -473,21 +516,36 @@ class SqliteMailboxStorage implements MailboxStorage {
         recipient,
       )
       .one().c;
-    const rows = this.sql
-      .exec<{
-        seq: number;
-        recipient: string;
-        msg_id: string | null;
-        size_bytes: number;
-        created_at: number;
-        payload: ArrayBuffer;
-      }>(
-        "SELECT seq, recipient, msg_id, size_bytes, created_at, payload FROM mailbox_messages WHERE recipient = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
-        recipient,
-        afterSeq,
-        limit,
-      )
-      .toArray();
+    const rows = (
+      minCreatedAt !== undefined
+        ? this.sql.exec<{
+            seq: number;
+            recipient: string;
+            msg_id: string | null;
+            size_bytes: number;
+            created_at: number;
+            payload: ArrayBuffer;
+          }>(
+            "SELECT seq, recipient, msg_id, size_bytes, created_at, payload FROM mailbox_messages WHERE recipient = ? AND seq > ? AND created_at >= ? ORDER BY seq ASC LIMIT ?",
+            recipient,
+            afterSeq,
+            minCreatedAt,
+            limit,
+          )
+        : this.sql.exec<{
+            seq: number;
+            recipient: string;
+            msg_id: string | null;
+            size_bytes: number;
+            created_at: number;
+            payload: ArrayBuffer;
+          }>(
+            "SELECT seq, recipient, msg_id, size_bytes, created_at, payload FROM mailbox_messages WHERE recipient = ? AND seq > ? ORDER BY seq ASC LIMIT ?",
+            recipient,
+            afterSeq,
+            limit,
+          )
+    ).toArray();
     const messages: StoredMailboxMessage[] = rows.map((r) => ({
       seq: r.seq,
       recipient: r.recipient === "pc" ? "pc" : "phone",
@@ -519,19 +577,12 @@ class SqliteMailboxStorage implements MailboxStorage {
         daily: { day, writes: 0, requests: 1, enqueuedBytes: 0 },
       };
     const deleted = this.sql
-      .exec<{ c: number }>(
-        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ? AND seq <= ?",
+      .exec<{ ok: number }>(
+        "DELETE FROM mailbox_messages WHERE recipient = ? AND seq <= ? RETURNING 1 AS ok",
         recipient,
         uptoSeq,
       )
-      .one().c;
-    if (deleted > 0) {
-      this.sql.exec(
-        "DELETE FROM mailbox_messages WHERE recipient = ? AND seq <= ?",
-        recipient,
-        uptoSeq,
-      );
-    }
+      .toArray().length;
     const daily =
       deleted > 0 ? this.bumpDaily(day, 2, 1, 0) : this.bumpDaily(day, 0, 1, 0);
     const stats = this.pendingStats(recipient);
@@ -540,6 +591,48 @@ class SqliteMailboxStorage implements MailboxStorage {
       remaining: stats.count,
       roomBytes: stats.totalRoomBytes,
       daily,
+    };
+  }
+
+  getFreePlanStats(day: string): {
+    storedBytes: number;
+    daily: DailyCounters;
+  } {
+    if (!this.hasTables()) {
+      return {
+        storedBytes: 0,
+        daily: { day, writes: 0, requests: 0, enqueuedBytes: 0 },
+      };
+    }
+    const row = this.sql
+      .exec<{
+        stored_bytes: number;
+        day: string | null;
+        writes: number | null;
+        requests: number | null;
+        enqueued_bytes: number | null;
+      }>(
+        `SELECT
+           COALESCE((SELECT SUM(size_bytes) FROM mailbox_messages), 0) AS stored_bytes,
+           u.day,
+           u.writes,
+           u.requests,
+           u.enqueued_bytes
+         FROM (SELECT 1) AS _
+         LEFT JOIN mailbox_daily_usage u ON u.day = ?`,
+        day,
+      )
+      .one();
+    return {
+      storedBytes: row.stored_bytes,
+      daily: row.day
+        ? {
+            day: row.day,
+            writes: row.writes ?? 0,
+            requests: row.requests ?? 0,
+            enqueuedBytes: row.enqueued_bytes ?? 0,
+          }
+        : { day, writes: 0, requests: 0, enqueuedBytes: 0 },
     };
   }
 
@@ -560,27 +653,24 @@ class SqliteMailboxStorage implements MailboxStorage {
       };
     }
     const meta = this.loadMeta();
-    const pendingPc = this.sql
-      .exec<{ c: number }>(
-        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = 'pc'",
+    const agg = this.sql
+      .exec<{
+        pending_pc: number;
+        pending_phone: number;
+        stored_bytes: number;
+      }>(
+        `SELECT
+           COALESCE(SUM(CASE WHEN recipient = 'pc' THEN 1 ELSE 0 END), 0) AS pending_pc,
+           COALESCE(SUM(CASE WHEN recipient = 'phone' THEN 1 ELSE 0 END), 0) AS pending_phone,
+           COALESCE(SUM(size_bytes), 0) AS stored_bytes
+         FROM mailbox_messages`,
       )
-      .one().c;
-    const pendingPhone = this.sql
-      .exec<{ c: number }>(
-        "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = 'phone'",
-      )
-      .one().c;
-    const storedBytes =
-      this.sql
-        .exec<{ b: number | null }>(
-          "SELECT COALESCE(SUM(size_bytes), 0) AS b FROM mailbox_messages",
-        )
-        .one().b ?? 0;
+      .one();
     return {
       meta,
-      pendingPc,
-      pendingPhone,
-      storedBytes,
+      pendingPc: agg.pending_pc,
+      pendingPhone: agg.pending_phone,
+      storedBytes: agg.stored_bytes,
       daily: this.getDaily(day),
     };
   }
