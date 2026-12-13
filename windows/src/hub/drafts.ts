@@ -3,6 +3,7 @@
 // synchronous flush on page leave, explicit clear on commit/discard, and a
 // 7-day TTL for stale drafts. Zero network calls, zero telemetry.
 
+import { statusBanner } from "../core/live-region";
 import { h } from "../views/dom";
 import { button } from "./ui";
 
@@ -269,12 +270,9 @@ export function createDraftRecoveryStrip(
     text: discardLabel,
     onclick: onDiscard,
   });
-  return h(
-    "div",
+  return statusBanner(
     {
       class: "hub-draft-strip",
-      role: "status",
-      "aria-live": "polite",
     },
     h("span", { class: "hub-draft-strip-text", text: message }),
     discardBtn,

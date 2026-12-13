@@ -32,6 +32,12 @@ import {
 } from "../ui";
 import { modelsControl } from "./flowsettings";
 import { AgendaBridge } from "../../core/agenda";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../../core/live-region";
 import { proposalCard } from "./agenda";
 
 const NOTES_QUICK_DRAFT_KEY = "notes.quick";
@@ -630,14 +636,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (quickError) {
       if (!quickErrorEl) {
-        quickErrorEl = h("div", {
+        quickErrorEl = alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: quickError,
+          dedupeKey: "notes:quick-error",
         });
         composerEl.insertBefore(quickErrorEl, saveBtn);
       } else if (quickErrorEl.textContent !== quickError) {
         quickErrorEl.textContent = quickError;
+        announce(quickError, { politeness: "assertive" });
       }
     } else if (quickErrorEl) {
       quickErrorEl.remove();
@@ -672,14 +679,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (startError) {
       if (!startErrorEl) {
-        startErrorEl = h("div", {
+        startErrorEl = alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: startError,
+          dedupeKey: "notes:start-error",
         });
         listEl.insertBefore(startErrorEl, itemsWrap);
       } else if (startErrorEl.textContent !== startError) {
         startErrorEl.textContent = startError;
+        announce(startError, { politeness: "assertive" });
       }
     } else if (startErrorEl) {
       startErrorEl.remove();
@@ -1158,14 +1166,18 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           sampleBtn,
         ),
         personaFeedback
-          ? h("div", {
+          ? statusBanner({
               class: "hub-note notes-personas-feedback",
-              role: "status",
               text: personaFeedback,
+              dedupeKey: "notes:persona-feedback",
             })
           : null,
         personaError
-          ? h("div", { class: "hub-warn", role: "alert", text: personaError })
+          ? alertBanner({
+              class: "hub-warn",
+              text: personaError,
+              dedupeKey: "notes:persona-error",
+            })
           : null,
       ),
     );
@@ -1373,7 +1385,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (commentError) {
       section.append(
-        h("div", { class: "hub-warn", role: "alert", text: commentError }),
+        alertBanner({
+          class: "hub-warn",
+          text: commentError,
+          dedupeKey: `notes:comment-error:${note.id}`,
+        }),
       );
     }
 
@@ -1563,7 +1579,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (actionError)
       detail.append(
-        h("div", { class: "hub-warn", role: "alert", text: actionError }),
+        alertBanner({
+          class: "hub-warn",
+          text: actionError,
+          dedupeKey: `notes:action-error:${note.id}`,
+        }),
       );
     const docSheet = h("div", { class: "hub-card notes-doc-sheet" });
     detail.append(docSheet);
@@ -1607,10 +1627,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       hour: "2-digit",
       minute: "2-digit",
     });
-    const copied = h("span", {
+    const copied = liveBannerSlot({
+      tag: "span",
       class: "notes-copy-status",
-      role: "status",
-      "aria-live": "polite",
+      politeness: "polite",
     });
     const tools = h("div", { class: "notes-doc-actions" });
     const confirm = h("div", {});
@@ -1622,8 +1642,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           async () => {
             const md = await FlowBridge.markdown(note.id);
             if (md && (await FlowBridge.copy(md))) {
-              copied.textContent = t("Copied");
-              setTimeout(() => (copied.textContent = ""), 1500);
+              copied.show(t("Copied"), { force: true });
+              setTimeout(() => copied.clear(), 1500);
             }
           },
           "",
@@ -1695,13 +1715,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       tools.append(
         iconButton("trash", t("Delete"), () => {
           clear(confirm);
+          const confirmText = "Excluir esta anotação e seus comentários?";
           confirm.append(
-            h(
-              "div",
-              { class: "hub-warn notes-confirm-banner", role: "alert" },
+            alertBanner(
+              { class: "hub-warn notes-confirm-banner", silent: true },
               h("span", {
                 class: "notes-confirm-text",
-                text: "Excluir esta anotação e seus comentários?",
+                text: confirmText,
               }),
               button(
                 t("Delete"),
@@ -1712,10 +1732,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               button(t("Cancel"), () => clear(confirm), "", true),
             ),
           );
+          announce(confirmText, { politeness: "assertive" });
         }),
       );
     }
-    tools.append(copied);
+    tools.append(copied.el);
 
     const reviewStatus =
       note.review === "pending"
@@ -1725,13 +1746,16 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           : "";
     if (reviewStatus)
       confirm.append(
-        h("div", { class: "hub-note", role: "status", text: reviewStatus }),
+        statusBanner({
+          class: "hub-note",
+          text: reviewStatus,
+          dedupeKey: `notes:review:${note.id}`,
+        }),
       );
     if (note.taskId) {
       confirm.append(
-        h(
-          "div",
-          { class: "hub-note", role: "status" },
+        statusBanner(
+          { class: "hub-note", dedupeKey: `notes:task:${note.id}` },
           "Tarefa criada a partir desta nota. ",
           button("Abrir Tarefas", () => ctx.navigate("tasks"), "", true),
         ),
@@ -1781,7 +1805,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       if (draft.error)
         confirm.append(
-          h("div", { class: "hub-warn", role: "alert", text: draft.error }),
+          alertBanner({
+            class: "hub-warn",
+            text: draft.error,
+            dedupeKey: `notes:draft-error:${note.id}`,
+          }),
         );
     }
 
@@ -1885,10 +1913,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
     if (note.status === "failed") {
       docSheet.append(
-        h("div", {
+        alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: `Não foi possível processar esta gravação. ${note.error ?? ""}`,
+          dedupeKey: `notes:failed:${note.id}`,
         }),
       );
       docSheet.append(
@@ -2015,7 +2043,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       }
       if (note.error) {
         el.append(
-          h("div", { class: "hub-warn", role: "alert", text: note.error }),
+          alertBanner({
+            class: "hub-warn",
+            text: note.error,
+            dedupeKey: `notes:working-error:${note.id}`,
+          }),
         );
       }
       if (!busy) {
@@ -2096,12 +2128,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       if (todoTaskError)
         el.append(
-          h("div", { class: "hub-warn", role: "alert", text: todoTaskError }),
+          alertBanner({
+            class: "hub-warn",
+            text: todoTaskError,
+            dedupeKey: `notes:todo-error:${note.id}`,
+          }),
         );
     }
     if (note.error) {
       el.append(
-        h("div", { class: "hub-warn", role: "alert", text: note.error }),
+        alertBanner({
+          class: "hub-warn",
+          text: note.error,
+          dedupeKey: `notes:body-error:${note.id}`,
+        }),
       );
     }
     el.append(
@@ -2157,9 +2197,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         open.disabled = false;
         if (left) return;
         if (!p.ok) {
-          slot.append(
-            h("div", { class: "hub-warn", role: "alert", text: p.error }),
-          );
+          slot.append(alertBanner({ class: "hub-warn", text: p.error }));
           return;
         }
         clear(slot);
