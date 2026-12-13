@@ -38,7 +38,7 @@ proto.prepend = function (...nodes) {
   const before = [...this.childNodes];
   this.replaceChildren(...nodes, ...before);
 };
-proto.scrollIntoView = function () {};
+proto.scrollIntoView = () => {};
 const origQuerySelector = proto.querySelector;
 proto.querySelector = function (selector) {
   if (selector.startsWith("[")) {
@@ -314,7 +314,7 @@ test("tasks.ts empty states distinguish buckets, search query, and empty list wi
     sync_state: "local_only",
     conflicts: [],
   };
-  let items = [sampleTask];
+  const items = [sampleTask];
   internals.invoke = async (cmd, args) => {
     if (cmd === "tasks_state") {
       return {

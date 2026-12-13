@@ -40,13 +40,21 @@ internals.metadata = {
   currentWebview: { label: "island" },
 };
 const defaultInvoke = internals.invoke;
-internals.invoke = async () => null;
+let silencio = false;
+internals.invoke = async (cmd) => {
+  if (cmd === "proativo_em_silencio") {
+    if (silencio instanceof Error) throw silencio;
+    return silencio;
+  }
+  return null;
+};
 
-test("a cutucada de compromisso abre a fala sem som", () => {
+test("a cutucada de compromisso abre a fala sem som", async () => {
   mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
   const played = [];
   mock.method(Sound, "play", (name) => played.push(name));
   try {
+    silencio = false;
     State.mode = "hidden";
     State.view = "overview";
     State.paused = false;
@@ -56,7 +64,7 @@ test("a cutucada de compromisso abre a fala sem som", () => {
     State.settings.falaCaladas = {};
     const now = Date.now();
     const island = new Island(dom.root());
-    island.eventHeadsUp({
+    await island.eventHeadsUp({
       id: "e1",
       title: "Revisão",
       startMs: now + 10 * 60_000,
@@ -73,6 +81,39 @@ test("a cutucada de compromisso abre a fala sem som", () => {
       [],
       "sem o som de abrir nem o peek",
     );
+  } finally {
+    mock.timers.reset();
+    mock.restoreAll();
+  }
+});
+
+test("no silêncio configurado ou erro da ponte o aviso de 10 min não abre fala nem aviso compacto", async () => {
+  mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  try {
+    for (const estado of [true, null, new Error("ponte falhou")]) {
+      silencio = estado;
+      State.mode = "hidden";
+      State.view = "overview";
+      State.paused = false;
+      State.pendingApproval = null;
+      State.quietApp = false;
+      State.settings.falaCutucadas = true;
+      State.settings.falaCaladas = {};
+      const now = Date.now();
+      const island = new Island(dom.root());
+      await island.eventHeadsUp({
+        id: "e2",
+        title: "Reunião tarde",
+        startMs: now + 10 * 60_000,
+        endMs: now + 40 * 60_000,
+        source: "google",
+        allDay: false,
+        tz: null,
+        link: null,
+      });
+      assert.equal(State.view, "overview");
+      assert.equal(State.mode, "hidden");
+    }
   } finally {
     mock.timers.reset();
     mock.restoreAll();

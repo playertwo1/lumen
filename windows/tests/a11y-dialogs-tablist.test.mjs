@@ -26,7 +26,6 @@ const { getFocusable, trapFocus, wireTablist } = await import(
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildWhatsNew } = await import("../src/views/whatsnew.ts");
-const { WhatsNew } = await import("../src/whats-new/controller.ts");
 const { State } = await import("../src/core/state.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -282,7 +281,6 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
   assert.equal(photoBtn.find("img").length, 1);
 
   // Opening the photo shows a native <dialog> outside body with focused close button
-  const showModalCalled = 0;
   photoBtn.fire("click");
   const dialog = painel.el.find("dialog")[0];
   assert.ok(dialog, "photo lightbox is a native <dialog>");

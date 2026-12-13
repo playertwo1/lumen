@@ -712,7 +712,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     groups.push(entry);
     groupsContainer.append(section);
     for (const id of pages) {
-      const p = ALL.find((def) => def.id === id)!;
+      const p = ALL.find((def) => def.id === id);
+      if (!p) continue;
       const b = h("button", {
         class: "hub-item",
         onclick: () => void show(p.id),
@@ -739,7 +740,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const list = groups.flatMap((group) => [
       group.heading,
       ...(group.section.classList.contains("open")
-        ? group.pages.map((id) => items.get(id)!)
+        ? group.pages.flatMap((id) => {
+            const item = items.get(id);
+            return item ? [item] : [];
+          })
         : []),
     ]);
     const at = list.indexOf(document.activeElement as HTMLElement);
@@ -901,8 +905,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         moveSearchSelection(selectedSearchIndex - 1, false);
       }
     } else if (e.key === "Enter") {
-      const target =
-        renderedSearchRows[selectedSearchIndex >= 0 ? selectedSearchIndex : 0];
+      const target = renderedSearchRows[Math.max(selectedSearchIndex, 0)];
       if (target) {
         e.preventDefault();
         activateSearchHit(target.hit);

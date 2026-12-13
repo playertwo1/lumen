@@ -16,6 +16,7 @@ pub mod logic;
 pub mod paste;
 pub mod pill;
 pub mod store;
+pub mod telemetry;
 pub mod text;
 
 #[cfg(windows)]
@@ -76,12 +77,31 @@ impl MicTest {
     }
 }
 
+/// Ephemeral RAM-only buffer holding the most recent failed dictation take for local retry.
+/// Never written to disk and never logged.
+#[derive(Clone)]
+pub(crate) struct LastFailedTake {
+    pub samples: Vec<f32>,
+    #[allow(dead_code)]
+    pub profile: DictationProfile,
+    #[allow(dead_code)]
+    pub boost: bool,
+    pub seconds: f64,
+    pub preview: Option<pill::LivePreview>,
+    pub front: Option<(String, String)>,
+    pub window: Option<u64>,
+}
+
 pub struct Flow {
     pub store: Mutex<Store>,
     running: Mutex<Option<Running>>,
     mic_test: Mutex<Option<MicTest>>,
     /// A cancel makes every dictation still being written out stale (nothing is pasted late).
     epoch: logic::CancelEpoch,
+    /// Ephemeral RAM-only buffer of the single most recent failed take.
+    last_failed: Mutex<Option<LastFailedTake>>,
+    /// Dictations currently being written out (thinking) in worker threads.
+    pending: Arc<AtomicUsize>,
 }
 
 /// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
@@ -119,6 +139,18 @@ impl Flow {
         if let Some(r) = self.running.lock_or_recover().as_ref() {
             let _ = r.tx.send((event, Instant::now()));
         }
+    }
+
+    pub(crate) fn set_last_failed(&self, take: LastFailedTake) {
+        *self.last_failed.lock_or_recover() = Some(take);
+    }
+
+    pub(crate) fn last_failed(&self) -> Option<LastFailedTake> {
+        self.last_failed.lock_or_recover().clone()
+    }
+
+    pub(crate) fn clear_last_failed(&self) {
+        *self.last_failed.lock_or_recover() = None;
     }
 }
 
@@ -202,6 +234,8 @@ pub fn setup(app: &AppHandle) {
         running: Mutex::new(None),
         mic_test: Mutex::new(None),
         epoch: logic::CancelEpoch::default(),
+        last_failed: Mutex::new(None),
+        pending: Arc::new(AtomicUsize::new(0)),
     });
     app.manage(flow.clone());
     pill::setup(app);
@@ -311,6 +345,8 @@ struct Listening {
     window: Option<u64>,
     /// The model was asked for during this listen.
     preloaded: bool,
+    /// Whether the speech model was already loaded in memory when listening began.
+    model_warm: bool,
     profile: DictationProfile,
     /// «Melhorar gravações baixas», como estava ao começar a gravação.
     boost: bool,
@@ -323,7 +359,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
     let mut logic = KeyLogic::default();
     let mut listening: Option<Listening> = None;
     // Dictations being written out (thinking) in worker threads.
-    let pending = Arc::new(AtomicUsize::new(0));
+    let pending = flow.pending.clone();
     loop {
         let active = listening.is_some() || logic.is_active();
         let received = if active {
@@ -393,6 +429,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
             None => logic.tick(secs(Instant::now())),
         };
+        let event_at = received.map(|(_, at)| at).unwrap_or_else(Instant::now);
         // Keys' presses and what they decided, never the autorepeat or the other keys.
         if let Some((ev, _)) = received {
             if ev == KeyEvent::Up || action != Action::None {
@@ -416,7 +453,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
             Action::Renew => {
                 if let Some(l) = listening.take() {
-                    finish(&app, &flow, l, pending.clone());
+                    finish(&app, &flow, l, pending.clone(), event_at);
                 }
                 listening = begin(&app, &flow);
                 if listening.is_none() {
@@ -430,7 +467,9 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 if matches!(received, Some((KeyEvent::Escape, _))) && listening.is_some() {
                     user_cancel(&app, &flow);
                 }
-                drop(listening.take());
+                if let Some(l) = listening.take() {
+                    record_cancelled_listening(&flow, &l);
+                }
                 pill::update(&app, |s| {
                     s.phase = "idle".into();
                     s.live_preview = None;
@@ -438,7 +477,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
             Action::Finish => {
                 if let Some(l) = listening.take() {
-                    finish(&app, &flow, l, pending.clone());
+                    finish(&app, &flow, l, pending.clone(), event_at);
                 } else {
                     pill::update(&app, |s| s.phase = "idle".into());
                 }
@@ -452,7 +491,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
         {
             logic.reset();
             if let Some(l) = listening.take() {
-                finish(&app, &flow, l, pending.clone());
+                finish(&app, &flow, l, pending.clone(), Instant::now());
             }
             pill::announce(
                 &app,
@@ -580,6 +619,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                         && store.prefs.edge != store::Edge::Hidden,
                 )
             };
+            let model_warm = speech::profile_is_warm(profile);
             Some(Listening {
                 capture,
                 _hush: hush::hush(quiet),
@@ -588,6 +628,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                 app: app_front,
                 window: window_front,
                 preloaded: false,
+                model_warm,
                 profile,
                 boost,
                 preview: preview.then(|| live_preview::Preview::new(profile, boost)),
@@ -618,6 +659,31 @@ const MIN_FINISH_PEAK: f32 = 0.004;
 
 fn take_is_full(samples: usize) -> bool {
     samples >= MAX_TAKE_SAMPLES
+}
+
+fn record_telemetry(flow: &Arc<Flow>, event: &telemetry::AttemptEvent) {
+    let folder = flow.store.lock_or_recover().folder_path().to_path_buf();
+    if let Err(err) = telemetry::record(&folder, event) {
+        crate::log::line(format!("flow: could not record telemetry: {err}"));
+    }
+}
+
+fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
+    let audio_duration_ms = (l.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
+    let event = telemetry::AttemptEvent::new(
+        l.profile,
+        l.model_warm,
+        l.app.as_ref().map(|(id, _)| id.as_str()),
+        telemetry::OutcomeStage::Cancelled,
+        Some(telemetry::FailureReason::UserCancelled),
+        telemetry::StageTimings {
+            audio_duration_ms,
+            ..Default::default()
+        },
+        false,
+        l.boost,
+    );
+    record_telemetry(flow, &event);
 }
 
 fn has_valid_speech(samples_len: usize, peak: f32) -> bool {
@@ -652,7 +718,7 @@ fn handle_capture_failure(
         (t.samples.len(), t.peak)
     };
     if has_valid_speech(samples_len, peak) {
-        finish(app, flow, l, pending);
+        finish(app, flow, l, pending, Instant::now());
         pill::announce(
             app,
             "mic",
@@ -683,19 +749,51 @@ fn handle_capture_failure(
 
 /// Stops listening and turns what was said into pasted text, on a worker
 /// thread so the key works again at once.
-fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<AtomicUsize>) {
+fn finish(
+    app: &AppHandle,
+    flow: &Arc<Flow>,
+    mut l: Listening,
+    pending: Arc<AtomicUsize>,
+    release_at: Instant,
+) {
+    let preview_snapshot = pill::get(app).and_then(|p| p.state().live_preview);
     drop(l.preview.take());
     l.capture.stop();
     let seconds = l.started.elapsed().as_secs_f64();
-    let (samples, peak) = {
+    let (raw_samples, raw_peak) = {
         let mut t = l.take.lock_or_recover();
         (std::mem::take(&mut t.samples), t.peak)
     };
-    let (samples, peak) = prepare_finish_audio(samples, peak, l.boost);
+    let boost = l.boost;
+    let capture_stop_ms = telemetry::StageTimings::elapsed_ms(release_at);
+    let audio_duration_ms = (seconds * 1000.0).round() as u64;
+    let (prepared_audio, peak) = if boost {
+        let (boosted, peak) = prepare_finish_audio(raw_samples.clone(), raw_peak, true);
+        (Some(boosted), peak)
+    } else {
+        (None, raw_peak)
+    };
     crate::log::line(format!("flow: heard {seconds:.2} s, peak {peak:.3}"));
     // Too short or silent: nothing to send to the model, and the pill says why.
-    if !has_valid_speech(samples.len(), peak) {
-        let why = if peak < MIN_FINISH_PEAK {
+    if let Some((outcome, reason)) = telemetry::classify_early_drop(raw_samples.len(), peak) {
+        crate::log::line(format!("flow: dropped ({reason:?})"));
+        let event = telemetry::AttemptEvent::new(
+            l.profile,
+            l.model_warm,
+            l.app.as_ref().map(|(id, _)| id.as_str()),
+            outcome,
+            Some(reason),
+            telemetry::StageTimings {
+                audio_duration_ms,
+                capture_stop_ms,
+                total_post_release_ms: telemetry::StageTimings::elapsed_ms(release_at),
+                ..Default::default()
+            },
+            false,
+            l.boost,
+        );
+        record_telemetry(flow, &event);
+        let why = if reason == telemetry::FailureReason::Silent {
             "Não ouvi nada. Confira o microfone escolhido em Configurações."
         } else {
             "Segure a tecla um pouco mais enquanto fala."
@@ -714,6 +812,8 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let front = l.app.clone();
     let window = l.window;
     let profile = l.profile;
+    let model_warm = l.model_warm;
+    let boost = l.boost;
     // Taken now: a cancel from here on makes this dictation stale.
     let token = flow.epoch.token();
     pending.fetch_add(1, Ordering::SeqCst);
@@ -721,12 +821,18 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
         let result = process(
             &app,
             &flow,
-            &samples,
+            &raw_samples,
+            prepared_audio.as_deref(),
             front.as_ref(),
             window,
             seconds,
             profile,
+            model_warm,
+            boost,
             token,
+            preview_snapshot,
+            release_at,
+            capture_stop_ms,
         );
         if let Err(err) = result {
             crate::log::line(format!("flow: {err}"));
@@ -747,44 +853,146 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
     }
 }
 
+fn is_retry_announcement(a: &pill::Announcement) -> bool {
+    a.action_id.as_deref() == Some("retryLast")
+        || a.secondary_action_id.as_deref() == Some("retryLast")
+}
+
+fn dismiss_retry_announcement(app: &AppHandle) {
+    if let Some(id) = pill::get(app)
+        .and_then(|p| p.state().announcement)
+        .filter(is_retry_announcement)
+        .map(|a| a.id)
+    {
+        pill::dismiss(app, id);
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn process(
     app: &AppHandle,
     flow: &Arc<Flow>,
     samples: &[f32],
+    prepared_audio: Option<&[f32]>,
     front: Option<&(String, String)>,
     window: Option<u64>,
     seconds: f64,
     profile: DictationProfile,
+    model_warm: bool,
+    boost: bool,
     token: u64,
+    preview: Option<pill::LivePreview>,
+    release_at: Instant,
+    capture_stop_ms: u64,
 ) -> Result<(), String> {
     let started = Instant::now();
-    let Some(transcript) = speech::transcribe_profile(profile, samples) else {
-        pill::announce(
+    let audio_duration_ms = (seconds * 1000.0).round() as u64;
+    let target = front.map(|(id, _)| id.as_str());
+    // Só com «Melhorar gravações baixas» ligada; desligada, o áudio segue exatamente como veio.
+    let boosted = if prepared_audio.is_none() && boost {
+        Some(speech::audio::boost_quiet_voice(samples))
+    } else {
+        None
+    };
+    let audio_for_model = prepared_audio.or(boosted.as_deref()).unwrap_or(samples);
+    let transcribe_start = Instant::now();
+    let transcript = speech::transcribe_profile(profile, audio_for_model);
+    let transcription_ms = telemetry::StageTimings::elapsed_ms(transcribe_start);
+    let Some(transcript) = transcript else {
+        let event = telemetry::AttemptEvent::new(
+            profile,
+            model_warm,
+            target,
+            telemetry::OutcomeStage::TranscriptionFailed,
+            Some(telemetry::FailureReason::ModelNotLoaded),
+            telemetry::StageTimings {
+                audio_duration_ms,
+                capture_stop_ms,
+                transcription_ms,
+                total_post_release_ms: telemetry::StageTimings::elapsed_ms(release_at),
+                ..Default::default()
+            },
+            false,
+            boost,
+        );
+        record_telemetry(flow, &event);
+        flow.set_last_failed(LastFailedTake {
+            samples: samples.to_vec(),
+            profile,
+            boost,
+            seconds,
+            preview,
+            front: front.cloned(),
+            window,
+        });
+        pill::announce_fixo_with_actions(
             app,
-            "download",
-            "#3B9EFF",
-            "Coucou não conseguiu usar o modelo de voz. Veja Configurações → Reconhecimento."
-                .into(),
-            None,
-            8,
+            "error",
+            "#FF6B6B",
+            "Não foi possível transcrever o áudio.".into(),
+            Some(("Tentar de novo".into(), "retryLast")),
+            Some(("Abrir ajustes".into(), "openSettings")),
         );
         return Err("the voice model is not loaded".into());
     };
     // Cancelled while the model was writing: the late text is dropped, with no notice.
     if !flow.epoch.is_live(token) {
+        let event = telemetry::AttemptEvent::new(
+            profile,
+            model_warm,
+            target,
+            telemetry::OutcomeStage::Cancelled,
+            Some(telemetry::FailureReason::UserCancelled),
+            telemetry::StageTimings {
+                audio_duration_ms,
+                capture_stop_ms,
+                transcription_ms,
+                total_post_release_ms: telemetry::StageTimings::elapsed_ms(release_at),
+                ..Default::default()
+            },
+            false,
+            boost,
+        );
+        record_telemetry(flow, &event);
         crate::log::line("flow: cancelled before delivery");
         return Ok(());
     }
     let raw = transcript.text.trim().to_string();
     if raw.is_empty() {
-        pill::announce(
+        let event = telemetry::AttemptEvent::new(
+            profile,
+            model_warm,
+            target,
+            telemetry::OutcomeStage::TranscriptionFailed,
+            Some(telemetry::FailureReason::EmptyTranscript),
+            telemetry::StageTimings {
+                audio_duration_ms,
+                capture_stop_ms,
+                transcription_ms,
+                total_post_release_ms: telemetry::StageTimings::elapsed_ms(release_at),
+                ..Default::default()
+            },
+            false,
+            boost,
+        );
+        record_telemetry(flow, &event);
+        crate::log::line("flow: empty transcript");
+        flow.set_last_failed(LastFailedTake {
+            samples: samples.to_vec(),
+            profile,
+            boost,
+            seconds,
+            preview,
+            front: front.cloned(),
+            window,
+        });
+        pill::announce_fixo_with_actions(
             app,
-            "mic",
+            "error",
             "#F7B32B",
-            "Não entendi nada. Fale mais perto do microfone.".into(),
-            None,
-            6,
+            "Não entendi nada. Fale mais perto do microfone ou tente de novo.".into(),
+            Some(("Tentar de novo".into(), "retryLast")),
+            Some(("Abrir ajustes".into(), "openSettings")),
         );
         return Ok(());
     }
@@ -802,25 +1010,43 @@ fn process(
         )
     };
     let mut written = prepared.text.clone();
+    let mut cleanup_used = false;
+    let cleanup_start = Instant::now();
     if !prepared.exact && profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
+        cleanup_used = true;
         let app_name = front.map(|(_, n)| n.clone());
         let settings = app
             .state::<crate::Shared>()
             .settings
             .lock_or_recover()
             .clone();
-        let cleaned = tauri::async_runtime::block_on(cleanup::clean(
-            &prepared.text,
-            style,
-            app_name.as_deref(),
-            &words,
-            engine,
-            &settings,
-        ));
+        let cleaned = tauri::async_runtime::block_on(async {
+            tokio::select! {
+                biased;
+                _ = flow.epoch.cancelled(token) => None,
+                cleaned = cleanup::clean(
+                    &prepared.text,
+                    style,
+                    app_name.as_deref(),
+                    &words,
+                    engine,
+                    &settings,
+                ) => Some(cleaned),
+            }
+        });
+        let Some(cleaned) = cleaned else {
+            crate::log::line("flow: cancelled during clean-up");
+            return Ok(());
+        };
         if text::keeps_marks(&cleaned, &prepared.snippets) {
             written = cleaned;
         }
     }
+    let cleanup_ms = if cleanup_used {
+        telemetry::StageTimings::elapsed_ms(cleanup_start)
+    } else {
+        0
+    };
     let final_text = text::finish(&written, &prepared.snippets);
     crate::log::line(format!(
         "flow: {} words in {:?}",
@@ -829,8 +1055,8 @@ fn process(
     ));
 
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
-    let target = front.map(|(id, _)| id.as_str());
     let cancelled = || !flow.epoch.is_live(token);
+    let paste_start = Instant::now();
     let (delivery, restore) = paste::deliver_ex(
         &mut paste::SystemEnv::new(&key, Some(&cancelled)),
         &final_text,
@@ -839,8 +1065,30 @@ fn process(
         window,
         keep_dictated,
     );
+    let paste_delivery_ms = telemetry::StageTimings::elapsed_ms(paste_start);
+    let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste {delivery:?} {restore:?}"));
+    let (telemetry_outcome, telemetry_reason) =
+        telemetry::classify_delivery(delivery, front.is_some() || window.is_some());
+    let event = telemetry::AttemptEvent::new(
+        profile,
+        model_warm,
+        target,
+        telemetry_outcome,
+        telemetry_reason,
+        telemetry::StageTimings {
+            audio_duration_ms,
+            capture_stop_ms,
+            transcription_ms,
+            cleanup_ms,
+            paste_delivery_ms,
+            total_post_release_ms,
+        },
+        cleanup_used,
+        boost,
+    );
+    record_telemetry(flow, &event);
     // Cancelled: nothing was pasted and nothing is recorded or announced.
     if delivery == paste::Delivery::Cancelled {
         return Ok(());
@@ -855,6 +1103,8 @@ fn process(
             store::now_ms(),
         )
     };
+    flow.clear_last_failed();
+    dismiss_retry_announcement(app);
     let _ = app.emit_to(crate::HUB_LABEL, "flow-history", entry);
     let feedback = delivery_feedback(delivery, restore);
     if let Some(phase) = feedback.phase {
@@ -863,10 +1113,159 @@ fn process(
             pill::rest_after(app, phase, ms);
         }
     }
-    if let Some(alert) = feedback.announcement {
-        pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
+    match delivery {
+        paste::Delivery::Sent => {
+            if let Some(alert) = feedback.announcement {
+                pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
+            }
+        }
+        paste::Delivery::ClipboardFailed => {
+            crate::log::line("flow: clipboard refused the text");
+            pill::announce_fixo_with_actions(
+                app,
+                "error",
+                "#FF6B6B",
+                "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico.".into(),
+                Some(("Copiar de novo".into(), "copyLast")),
+                Some(("Ver histórico".into(), "openHistory")),
+            );
+        }
+        paste::Delivery::Cancelled => {}
+        _ => {
+            let text = feedback.announcement.map(|a| a.text).unwrap_or_else(|| {
+                t("Your words are copied: click where you want them and press Ctrl+V.")
+            });
+            pill::announce_with_actions(
+                app,
+                "clipboard",
+                "#F7B32B",
+                text,
+                Some(("Copiar de novo".into(), "copyLast")),
+                Some(("Ver histórico".into(), "openHistory")),
+                10,
+            );
+        }
     }
     Ok(())
+}
+
+/// Retries local transcription of the RAM-buffered failed take with current settings.
+fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
+    if flow.pending.load(Ordering::SeqCst) > 0 {
+        return;
+    }
+    let Some(take) = flow.last_failed() else {
+        pill::announce(
+            app,
+            "mic",
+            "#F7B32B",
+            "Não há nenhum áudio pendente para tentar de novo.".into(),
+            None,
+            5,
+        );
+        return;
+    };
+    let (profile, boost) = {
+        let store = flow.store.lock_or_recover();
+        (
+            DictationProfile::from_pref(&store.prefs.speech_model),
+            store.prefs.boost_quiet,
+        )
+    };
+    if !speech::profile_ready(profile) {
+        pill::announce_fixo_with_actions(
+            app,
+            "error",
+            "#FF6B6B",
+            "Baixe ou selecione um modelo de voz em Configurações antes de tentar de novo.".into(),
+            Some(("Tentar de novo".into(), "retryLast")),
+            Some(("Abrir ajustes".into(), "openSettings")),
+        );
+        return;
+    }
+    let model_warm = speech::profile_is_warm(profile);
+    pill::update(app, |s| {
+        s.phase = "thinking".into();
+        s.live_preview = take.preview.clone();
+    });
+    let app = app.clone();
+    let flow = flow.clone();
+    let pending = flow.pending.clone();
+    let token = flow.epoch.token();
+    pending.fetch_add(1, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let result = process(
+            &app,
+            &flow,
+            &take.samples,
+            None,
+            take.front.as_ref(),
+            take.window,
+            take.seconds,
+            profile,
+            model_warm,
+            boost,
+            token,
+            take.preview,
+            Instant::now(),
+            0,
+        );
+        if let Err(err) = result {
+            crate::log::line(format!("flow: {err}"));
+        }
+        settle(&app, &pending);
+    });
+}
+
+/// Copies the last recorded dictation from the local store and confirms on the pill.
+fn copy_last(app: &AppHandle, flow: &Arc<Flow>) {
+    let Some(text) = flow.store.lock_or_recover().last_text() else {
+        pill::announce(
+            app,
+            "clipboard",
+            "#F7B32B",
+            "Ainda não há nenhum ditado para copiar.".into(),
+            None,
+            4,
+        );
+        return;
+    };
+    if paste::copy(&text) {
+        pill::update(app, |s| s.phase = "copied".into());
+        pill::rest_after(app, "copied", 1800);
+        pill::announce(
+            app,
+            "check",
+            "#34D399",
+            "Último ditado copiado. Pressione Ctrl+V para colar.".into(),
+            None,
+            5,
+        );
+    } else {
+        crate::log::line("flow: clipboard copy_last failed");
+        pill::announce_fixo_with_actions(
+            app,
+            "error",
+            "#FF6B6B",
+            "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico."
+                .into(),
+            Some(("Copiar de novo".into(), "copyLast")),
+            Some(("Ver histórico".into(), "openHistory")),
+        );
+    }
+}
+
+fn run_announcement_action(app: &AppHandle, flow: &Arc<Flow>, action_id: Option<&str>) {
+    match action_id {
+        Some("openSettings") => crate::show_hub(app, Some("settings")),
+        Some("openNotes") => crate::show_hub(app, Some("notes")),
+        Some("openComputador") => crate::show_hub(app, Some("computador")),
+        Some("stopAgent") => crate::computer_use::acao::cancelar_tarefa(),
+        Some("retryLast") => retry_last(app, flow),
+        Some("copyLast") => copy_last(app, flow),
+        Some("openHistory") => crate::show_hub(app, Some("dictation")),
+        _ => {}
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -915,6 +1314,16 @@ fn delivery_feedback(delivery: paste::Delivery, restore: paste::Restore) -> Deli
                 seconds: 8,
             }),
         },
+        paste::Delivery::ElevatedTarget => DeliveryFeedback {
+            phase: Some("copied"),
+            rest_after_ms: Some(1800),
+            announcement: Some(DeliveryAnnouncement {
+                icon: "clipboard",
+                tint: "#F7B32B",
+                text: t("Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V."),
+                seconds: 8,
+            }),
+        },
         paste::Delivery::Cancelled => DeliveryFeedback {
             phase: None,
             rest_after_ms: None,
@@ -933,16 +1342,43 @@ fn delivery_feedback(delivery: paste::Delivery, restore: paste::Restore) -> Deli
     }
 }
 
-/// "Paste again": the last dictation, in the app in front now.
+/// "Paste again": the last dictation, in the app in front now — or copied for manual Ctrl+V
+/// when Lumen itself or a desktop shell holds focus.
 fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
-    let Some(text) = flow.store.lock_or_recover().last_text() else {
-        return;
+    let (text, key, keep_dictated) = {
+        let store = flow.store.lock_or_recover();
+        let Some(text) = store.last_text() else {
+            return;
+        };
+        (
+            text,
+            store.prefs.key.codes(&store.prefs.key_combo),
+            store.prefs.keep_dictated_copied,
+        )
     };
-    let front = os::foreground_app();
-    let terminal = front.as_ref().is_some_and(|(id, _)| is_terminal(id));
-    if paste::paste(&text, terminal) == paste::Outcome::Pasted {
+    let terminal = os::foreground_app()
+        .as_ref()
+        .is_some_and(|(id, _)| is_terminal(id));
+    let (delivery, restore) = paste::deliver_again(
+        &mut paste::SystemEnv::new(&key, None),
+        &text,
+        terminal,
+        keep_dictated,
+    );
+    // Phase codes only: no text, title or clipboard content in the log.
+    crate::log::line(format!("flow: paste_again {delivery:?} {restore:?}"));
+    let feedback = delivery_feedback(delivery, restore);
+    if delivery == paste::Delivery::Sent {
         pill::update(app, |s| s.phase = "pastedAgain".into());
         pill::rest_after(app, "pastedAgain", 1600);
+    } else if let Some(phase) = feedback.phase {
+        pill::update(app, |s| s.phase = phase.into());
+        if let Some(ms) = feedback.rest_after_ms {
+            pill::rest_after(app, phase, ms);
+        }
+    }
+    if let Some(alert) = feedback.announcement {
+        pill::announce(app, alert.icon, alert.tint, alert.text, None, alert.seconds);
     }
 }
 
@@ -1059,6 +1495,7 @@ pub fn flow_delete(flow: State<Arc<Flow>>, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn flow_clear(flow: State<Arc<Flow>>, everything: bool) -> Result<(), String> {
+    flow.clear_last_failed();
     let mut store = flow.store.lock_or_recover();
     if everything {
         store.clear_everything()
@@ -1269,6 +1706,19 @@ pub fn flow_models_diagnostic() -> Option<String> {
     speech::download_diagnostic()
 }
 
+/// Privacy-safe aggregate dictation diagnostic summary (numeric counts and timings only).
+#[tauri::command]
+pub fn flow_dictation_diagnostic(flow: State<Arc<Flow>>) -> String {
+    let folder = flow.store.lock_or_recover().folder_path().to_path_buf();
+    dictation_diagnostic_for_folder(&folder)
+}
+
+pub(crate) fn dictation_diagnostic_for_folder(folder: &std::path::Path) -> String {
+    let events = telemetry::read_events(folder);
+    let summary = telemetry::summarize(&events);
+    telemetry::format_diagnostic_text(&summary)
+}
+
 // ── The pill's page ───────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -1334,21 +1784,23 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "note" => crate::notes::toggle(&app),
         "stopNote" => crate::notes::stop(&app),
         "hub" => crate::show_hub(&app, None),
-        "announcement" | "dismiss" => {
+        "retryLast" => retry_last(&app, &flow),
+        "copyLast" => copy_last(&app, &flow),
+        "openHistory" => crate::show_hub(&app, Some("dictation")),
+        "announcement" | "announcementSecondary" | "dismiss" => {
             let state = pill::get(&app).map(|p| p.state());
             let current = state
                 .and_then(|s| s.announcement)
                 .filter(|a| Some(a.id) == id);
             if let Some(a) = current {
                 pill::dismiss(&app, a.id);
-                if action == "announcement" {
-                    match a.action_id.as_deref() {
-                        Some("openSettings") => crate::show_hub(&app, Some("settings")),
-                        Some("openNotes") => crate::show_hub(&app, Some("notes")),
-                        Some("openComputador") => crate::show_hub(&app, Some("computador")),
-                        Some("stopAgent") => crate::computer_use::acao::cancelar_tarefa(),
-                        _ => {}
+                match action.as_str() {
+                    "announcement" => run_announcement_action(&app, &flow, a.action_id.as_deref()),
+                    "announcementSecondary" => {
+                        run_announcement_action(&app, &flow, a.secondary_action_id.as_deref())
                     }
+                    "dismiss" if is_retry_announcement(&a) => flow.clear_last_failed(),
+                    _ => {}
                 }
             }
         }
@@ -1360,10 +1812,187 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
 mod take_tests {
     use super::*;
 
+    fn test_flow() -> Flow {
+        let dir = std::env::temp_dir().join(format!("lumen-flow-test-{}", std::process::id()));
+        Flow {
+            store: Mutex::new(Store::load_from(dir)),
+            running: Mutex::new(None),
+            mic_test: Mutex::new(None),
+            epoch: logic::CancelEpoch::default(),
+            last_failed: Mutex::new(None),
+            pending: Arc::new(AtomicUsize::new(0)),
+        }
+    }
+
     #[test]
     fn a_take_ends_at_ten_minutes() {
         assert!(!take_is_full(16_000 * 600 - 1));
         assert!(take_is_full(16_000 * 600));
+    }
+
+    #[test]
+    fn last_failed_take_holds_only_the_most_recent_take_and_clears_immediately() {
+        let flow = test_flow();
+        assert!(flow.last_failed().is_none());
+
+        flow.set_last_failed(LastFailedTake {
+            samples: vec![0.1, -0.2, 0.3],
+            profile: DictationProfile::Parakeet,
+            boost: false,
+            seconds: 1.5,
+            preview: Some(pill::LivePreview {
+                confirmed: "Primeiro teste".into(),
+                provisional: String::new(),
+            }),
+            front: Some(("notepad".into(), "Notepad".into())),
+            window: Some(42),
+        });
+        let first = flow.last_failed().expect("first failed take stored");
+        assert_eq!(first.samples.len(), 3);
+        assert_eq!(first.seconds, 1.5);
+        assert_eq!(first.window, Some(42));
+
+        // Replacing overwrites the single in-memory slot.
+        flow.set_last_failed(LastFailedTake {
+            samples: vec![0.5, 0.6],
+            profile: DictationProfile::Whisper,
+            boost: true,
+            seconds: 2.25,
+            preview: None,
+            front: None,
+            window: None,
+        });
+        let second = flow.last_failed().expect("second failed take stored");
+        assert_eq!(second.samples, vec![0.5, 0.6]);
+        assert!(second.boost);
+        assert!(second.preview.is_none());
+
+        flow.clear_last_failed();
+        assert!(flow.last_failed().is_none());
+    }
+
+    #[test]
+    fn retry_announcement_detection_matches_primary_or_secondary_action() {
+        let primary_retry = pill::Announcement {
+            id: 1,
+            icon: "error".into(),
+            tint: "#FF6B6B".into(),
+            text: "Não foi possível transcrever o áudio.".into(),
+            action: Some("Tentar de novo".into()),
+            action_id: Some("retryLast".into()),
+            secondary_action: Some("Abrir ajustes".into()),
+            secondary_action_id: Some("openSettings".into()),
+        };
+        assert!(is_retry_announcement(&primary_retry));
+
+        let copy_only = pill::Announcement {
+            id: 2,
+            icon: "error".into(),
+            tint: "#FF6B6B".into(),
+            text: "Não foi possível copiar.".into(),
+            action: Some("Copiar de novo".into()),
+            action_id: Some("copyLast".into()),
+            secondary_action: Some("Ver histórico".into()),
+            secondary_action_id: Some("openHistory".into()),
+        };
+        assert!(!is_retry_announcement(&copy_only));
+    }
+
+    #[test]
+    fn key_up_release_instant_drives_capture_stop_and_total_post_release_ms() {
+        let release_at = Instant::now() - Duration::from_millis(45);
+        let capture_stop_ms = telemetry::StageTimings::elapsed_ms(release_at);
+        std::thread::sleep(Duration::from_millis(10));
+        let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
+        assert!(capture_stop_ms >= 40, "got {capture_stop_ms}");
+        assert!(
+            total_post_release_ms >= capture_stop_ms,
+            "total ({total_post_release_ms}) must be >= capture_stop ({capture_stop_ms})"
+        );
+    }
+
+    #[test]
+    fn dictation_diagnostic_for_folder_aggregates_stage_codes_without_leaking_text() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-flow-diag-{}-{}",
+            std::process::id(),
+            text::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cases = [
+            (
+                telemetry::OutcomeStage::InsertedSent,
+                None,
+                true,
+                Some("code"),
+                320,
+            ),
+            (
+                telemetry::OutcomeStage::TranscriptionFailed,
+                Some(telemetry::FailureReason::Silent),
+                true,
+                Some("code"),
+                12,
+            ),
+            (
+                telemetry::OutcomeStage::TranscriptionFailed,
+                Some(telemetry::FailureReason::TooShort),
+                true,
+                Some("winword"),
+                15,
+            ),
+            (
+                telemetry::OutcomeStage::TranscriptionFailed,
+                Some(telemetry::FailureReason::EmptyTranscript),
+                false,
+                Some("chatgpt"),
+                900,
+            ),
+            (
+                telemetry::OutcomeStage::FocusFailed,
+                Some(telemetry::FailureReason::WindowChanged),
+                true,
+                Some("winword"),
+                410,
+            ),
+            (
+                telemetry::OutcomeStage::PasteFailed,
+                Some(telemetry::FailureReason::ModifierHeld),
+                true,
+                Some("code"),
+                1100,
+            ),
+        ];
+
+        for (outcome, reason, warm, app_id, total_ms) in cases {
+            let ev = telemetry::AttemptEvent::new(
+                DictationProfile::Whisper,
+                warm,
+                app_id,
+                outcome,
+                reason,
+                telemetry::StageTimings {
+                    audio_duration_ms: 1000,
+                    capture_stop_ms: 10,
+                    transcription_ms: 200,
+                    cleanup_ms: 0,
+                    paste_delivery_ms: 40,
+                    total_post_release_ms: total_ms,
+                },
+                false,
+                false,
+            );
+            telemetry::record(&dir, &ev).unwrap();
+        }
+
+        let diag = dictation_diagnostic_for_folder(&dir);
+        assert!(diag.contains("Tentativas: 6 | Enviadas: 1"));
+        assert!(diag.contains("Falhas: foco=1, transcricao=3, colagem=1"));
+        assert!(!diag.contains("winword"));
+        assert!(!diag.contains("chatgpt"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
