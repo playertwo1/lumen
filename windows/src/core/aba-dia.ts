@@ -101,9 +101,39 @@ export function linhaDaTarefa(
   return { title: item.text, sub };
 }
 
-/** Uma proposta é ambígua quando a data ou a hora não ficou clara: nada é gravado; o cartão leva a Tarefas. */
+/** Escolhas explícitas feitas pelo usuário no cartão inline antes de confirmar uma proposta. */
+export interface ProposalOverrides {
+  title?: string;
+  due_date?: string | null;
+  due_time?: string | null;
+  dateResolved?: boolean;
+  timeResolved?: boolean;
+}
+
+/** Uma proposta é ambígua quando a data ou a hora não ficou clara: exige escolha explícita antes de gravar. */
 export function propostaAmbigua(proposal: TodoProposal): boolean {
   return isAmbiguousProposal(proposal);
+}
+
+/**
+ * Só libera a confirmação quando o título não está vazio e cada campo ambíguo (data e/ou hora)
+ * foi resolvido explicitamente pelo usuário ("Sem data" também resolve uma hora ambígua).
+ */
+export function propostaPronta(
+  proposal: TodoProposal,
+  overrides?: ProposalOverrides,
+): boolean {
+  const title = (overrides?.title ?? proposal.title).trim();
+  if (title.length === 0) return false;
+  if (proposal.date_state === "ambiguous" && overrides?.dateResolved !== true) {
+    return false;
+  }
+  if (proposal.time_state === "ambiguous") {
+    const clearedDate =
+      overrides?.dateResolved === true && overrides?.due_date === null;
+    if (overrides?.timeResolved !== true && !clearedDate) return false;
+  }
+  return true;
 }
 
 /** O prazo que a proposta traz ("Hoje · 14:30", "Sem data"), só com o que veio explícito. */
@@ -126,24 +156,35 @@ export function prazoDaProposta(proposal: TodoProposal, now: number): string {
 
 /**
  * A entrada de `confirmProposal`, montada como `views/tasks.ts` monta: a data e a hora só entram quando
- * vieram explícitas (a hora só com uma data), e o aviso é o padrão da ilha. Nada de recorrência aqui.
+ * vieram explícitas ou escolhidas explicitamente pelo usuário (a hora só com uma data), e o aviso é o
+ * padrão da ilha. Nada de recorrência aqui.
  */
 export function entradaDaProposta(
   proposal: TodoProposal,
   shortcuts: TodoShortcutSettings | null,
+  overrides?: ProposalOverrides,
 ): ConfirmProposalInput {
-  const due =
-    proposal.date_state === "explicit" && isValidIsoDate(proposal.due_date)
+  const hasDateOverride = overrides !== undefined && "due_date" in overrides;
+  const due = hasDateOverride
+    ? isValidIsoDate(overrides.due_date)
+      ? overrides.due_date
+      : null
+    : proposal.date_state === "explicit" && isValidIsoDate(proposal.due_date)
       ? proposal.due_date
       : null;
-  const time =
-    due &&
-    proposal.time_state === "explicit" &&
-    isValidClockTime(proposal.due_time)
-      ? proposal.due_time
-      : null;
+  const hasTimeOverride = overrides !== undefined && "due_time" in overrides;
+  const time = due
+    ? hasTimeOverride
+      ? isValidClockTime(overrides.due_time)
+        ? overrides.due_time
+        : null
+      : proposal.time_state === "explicit" &&
+          isValidClockTime(proposal.due_time)
+        ? proposal.due_time
+        : null
+    : null;
   return {
-    text: proposal.title.trim(),
+    text: (overrides?.title ?? proposal.title).trim(),
     due_date: due,
     due_time: time,
     alert_minutes: (shortcuts ?? DEFAULT_SHORTCUT_SETTINGS)

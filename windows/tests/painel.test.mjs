@@ -3103,7 +3103,7 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
   });
   assert.match(page.textContent, /Tarefa criada/);
 
-  // Data ambígua: nenhum Criar no cartão, nada gravado, e o cartão leva a Tarefas.
+  // Data ambígua: cartão inline com aviso âmbar e Confirmar desativado até escolha explícita; nada abre Hub Tarefas.
   next = proposta({
     date_state: "ambiguous",
     due_date: null,
@@ -3118,19 +3118,46 @@ test("Nova tarefa: Criar só propõe; o Criar do cartão grava; a data ambígua 
   assert.equal(
     sent.filter(([c]) => c === "tasks_confirm_proposal").length,
     1,
-    "a ambígua não grava",
+    "a ambígua não grava sozinha",
   );
-  assert.match(page.textContent, /nada foi gravado/);
-  button(page, "Abrir em Tarefas").fire("click");
+  assert.match(page.textContent, /Data ambígua \("depois"\)/);
+  assert.equal(
+    page.find("button").filter((b) => b.textContent === "Abrir em Tarefas")
+      .length,
+    0,
+    "não há beco sem saída para Tarefas",
+  );
+  const confirmBtn = button(page, "Confirmar");
+  assert.equal(
+    confirmBtn.disabled,
+    true,
+    "Confirmar fica desativado sem escolha",
+  );
+  confirmBtn.fire("click");
   await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "tasks_confirm_proposal").length,
+    1,
+    "clique em Confirmar desativado não grava",
+  );
+  button(page, "Sem data").fire("click");
+  assert.equal(confirmBtn.disabled, false, "Sem data libera Confirmar");
+  confirmBtn.fire("click");
+  await flush();
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
+  assert.equal(
+    sent.filter(([c]) => c === "tasks_confirm_proposal")[1][1].input.due_date,
+    null,
+  );
   assert.ok(
-    sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+    !sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+    "resolveu inline sem abrir o Hub Tarefas",
   );
 
   // O modelo que falha: a falha aparece em palavras e nada é gravado.
   await typeAndPropose("falha de teste");
   assert.match(page.textContent, /Sem modelo de IA ligado\./);
-  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 1);
+  assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
   painel.setShown(false);
 });
 
@@ -3683,4 +3710,262 @@ test("Pergunte ao Lumen no topo: o chat abre dentro do painel; o Esc fecha o cha
   press();
   assert.equal(calls.close, 1, "o segundo Esc fecha o painel");
   painel.setShown(false);
+});
+
+test("core aba-dia: propostaPronta e entradaDaProposta exigem resolução explícita e aplicam overrides", () => {
+  const amb = proposta({
+    title: "Enviar relatório",
+    date_state: "ambiguous",
+    due_date: "2026-12-20",
+    date_phrase: "sexta que vem",
+    time_state: "ambiguous",
+    due_time: "14:00",
+    time_phrase: "à tarde",
+  });
+  assert.equal(diaCore2.propostaPronta(amb), false);
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: "2026-12-18",
+    }),
+    false,
+    "hora ainda ambígua continua bloqueada",
+  );
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: null,
+    }),
+    true,
+    "Sem data resolve também a hora ambígua",
+  );
+  assert.equal(
+    diaCore2.propostaPronta(amb, {
+      dateResolved: true,
+      due_date: "2026-12-18",
+      timeResolved: true,
+      due_time: "14:00",
+    }),
+    true,
+  );
+  const resolved = diaCore2.entradaDaProposta(amb, null, {
+    title: "Enviar relatório financeiro",
+    due_date: "2026-12-18",
+    due_time: "14:00",
+    dateResolved: true,
+    timeResolved: true,
+  });
+  assert.deepEqual(resolved, {
+    text: "Enviar relatório financeiro",
+    due_date: "2026-12-18",
+    due_time: "14:00",
+    alert_minutes: 20,
+    priority: "normal",
+    recurrence: null,
+  });
+  const semData = diaCore2.entradaDaProposta(amb, null, {
+    due_date: null,
+    due_time: "14:00",
+    dateResolved: true,
+    timeResolved: true,
+  });
+  assert.equal(semData.due_date, null);
+  assert.equal(semData.due_time, null, "sem data nunca grava hora");
+});
+
+test("Proposta ambígua inline em Conversas e E-mails: Confirmar só habilita após escolha e grava via confirmProposal", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  const sent = fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      mailPersonal: true,
+      cards: [
+        card({
+          id: "c-amb",
+          kind: "conversa",
+          column: "precisa",
+          title: "Ana Sintetica",
+          draft: null,
+        }),
+        mailCard({ id: "m-amb", draft: null }),
+      ],
+    },
+    messages: {
+      messages: [
+        {
+          id: "m1",
+          fromMe: false,
+          from: "Ana",
+          text: "Me envia o relatório sexta que vem",
+          ts: now - 60e3,
+          media: "",
+        },
+      ],
+      more: "",
+    },
+    body: { text: "Podemos ver semana que vem?", attachments: [] },
+    on: {
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: () =>
+        proposta({
+          title: "Enviar relatório financeiro",
+          date_state: "ambiguous",
+          due_date: null,
+          date_phrase: "sexta que vem",
+          time_state: "unspecified",
+          due_time: null,
+        }),
+      tasks_confirm_proposal: (a) =>
+        tarefa({ id: "t-inline", text: a.input.text }),
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  assert.match(page.textContent, /Data ambígua \("sexta que vem"\)/);
+  let confirm = button(page, "Confirmar");
+  assert.equal(confirm.disabled, true);
+  button(page, "Próx. segunda").fire("click");
+  button(page, "14h").fire("click");
+  assert.equal(confirm.disabled, false);
+  confirm.fire("click");
+  await flush();
+  let saved = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(saved.length, 1);
+  assert.equal(saved[0][1].input.due_time, "14:00");
+  assert.ok(saved[0][1].input.due_date, "gravou data escolhida na conversa");
+
+  // Agora em E-mails:
+  painel.select("email");
+  await flush();
+  mailRow(page, "Bruno Sintetico").fire("click");
+  await flush();
+  button(page, "Criar tarefa").fire("click");
+  await flush();
+  confirm = button(page, "Confirmar");
+  assert.equal(confirm.disabled, true);
+  button(page, "Amanhã").fire("click");
+  assert.equal(confirm.disabled, false);
+  // Ctrl+Enter dentro do cartão também confirma
+  page
+    .find(".pn-dia-prop-title")[0]
+    .fire("keydown", { key: "Enter", ctrlKey: true });
+  await flush();
+  saved = sent.filter(([c]) => c === "tasks_confirm_proposal");
+  assert.equal(saved.length, 2);
+  assert.ok(
+    !sent.some(([c, a]) => c === "open_settings_window" && a?.page === "tasks"),
+  );
+});
+
+test("Meu dia: refresh de fundo não perde foco de INPUT.pn-dia-input nem do editor inline; Esc dispensa proposta antes de fechar painel", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  let boardRev = 0;
+  fakeRust({
+    messages: { messages: [], more: "" },
+    on: {
+      painel_board: () => ({
+        available: true,
+        brain: "ok",
+        cards: boardRev
+          ? [card({ id: `c-${boardRev}`, title: `Nova ${boardRev}` })]
+          : [],
+      }),
+      tasks_state: () => snapshot([]),
+      tasks_propose_from_text: () =>
+        proposta({
+          title: "Enviar relatório",
+          date_state: "ambiguous",
+          due_date: null,
+          date_phrase: "sexta que vem",
+        }),
+    },
+  });
+  const { painel, page, calls } = mount();
+  let tickRefresh = null;
+  const origSetInterval = window.setInterval;
+  window.setInterval = (fn, ms) => {
+    if (ms === REFRESH_MS) tickRefresh = fn;
+    return origSetInterval(fn, ms);
+  };
+  t.after(() => {
+    window.setInterval = origSetInterval;
+    painel.setShown(false);
+  });
+  painel.setShown(true);
+  await flush();
+  assert.equal(typeof tickRefresh, "function", "registrou timer de refresh");
+  painel.select("dia");
+  await flush();
+
+  const diaInput = page.find(".pn-dia-input")[0];
+  diaInput.value = "Enviar relatório sexta que vem";
+  diaInput.fire("input");
+  diaInput.focus();
+  assert.equal(document.activeElement, diaInput);
+
+  // Simula chegada de novos dados no timer de 20s enquanto pn-dia-input tem foco:
+  boardRev = 1;
+  tickRefresh();
+  await flush();
+  assert.equal(
+    document.activeElement,
+    diaInput,
+    "refresh de fundo não redesenha nem perde foco de pn-dia-input",
+  );
+  assert.equal(page.find(".pn-dia-input")[0], diaInput);
+
+  // Abre proposta ambígua:
+  button(page, "Criar").fire("click");
+  await flush();
+  const propTitle = page.find(".pn-dia-prop-title")[0];
+  assert.ok(propTitle, "proposta inline abriu");
+  propTitle.focus();
+
+  // Outro refresh de fundo enquanto foco está dentro do editor inline:
+  boardRev = 2;
+  tickRefresh();
+  await flush();
+  assert.equal(
+    document.activeElement,
+    propTitle,
+    "refresh de fundo não destrói nem perde foco do editor inline",
+  );
+
+  // Primeiro Esc: dispensa proposta, mantém st.diaText, devolve foco a .pn-dia-input e mantém painel aberto.
+  const pressEsc = () =>
+    keyHandlers.at(-1)({
+      key: "Escape",
+      stopImmediatePropagation() {},
+      preventDefault() {},
+    });
+  pressEsc();
+  assert.equal(calls.close, 0, "primeiro Esc não fecha o painel");
+  assert.equal(page.find(".pn-dia-prop").length, 0, "proposta foi dispensada");
+  const restoredInput = page.find(".pn-dia-input")[0];
+  assert.equal(
+    restoredInput.value ?? restoredInput.getAttribute("value"),
+    "Enviar relatório sexta que vem",
+    "rascunho diaText preservado",
+  );
+  assert.equal(
+    document.activeElement,
+    restoredInput,
+    "foco restaurado em .pn-dia-input",
+  );
+
+  // Segundo Esc: fecha o painel.
+  pressEsc();
+  assert.equal(calls.close, 1, "segundo Esc fecha o painel");
 });

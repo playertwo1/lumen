@@ -1044,8 +1044,6 @@ mod tests {
             "See all",
             "Mark done",
             "Postpone 1 h",
-            "The date or time is unclear, so nothing was saved. Set it in Tasks.",
-            "Open in Tasks",
             "Create",
             "What do you need to do?",
             "New task",
