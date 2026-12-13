@@ -219,8 +219,11 @@ fn run(
             let now = Instant::now();
             if let Some(i) = member(code) {
                 match combo.key(i, down) {
-                    ComboEdge::Down | ComboEdge::Repeat => {
+                    ComboEdge::Down => {
                         let _ = tx.send((KeyEvent::Down, now));
+                    }
+                    ComboEdge::Repeat => {
+                        let _ = tx.send((KeyEvent::Repeat, now));
                     }
                     ComboEdge::Up => {
                         let _ = tx.send((KeyEvent::Up, now));
@@ -319,6 +322,11 @@ pub fn foreground_window() -> Option<u64> {
     None
 }
 
+/// Menu-mode detection is Windows-specific; Linux always reports false.
+pub fn foreground_in_menu_mode() -> bool {
+    false
+}
+
 /// The app in front: (id, name). None on Wayland, where only the desktop knows.
 pub fn foreground_app() -> Option<(String, String)> {
     if is_wayland() {
@@ -337,6 +345,11 @@ pub fn foreground_app() -> Option<(String, String)> {
         return None;
     }
     class_of(&conn, window)
+}
+
+/// The app and window in front, for cross-platform parity with Windows.
+pub fn foreground_target() -> (Option<(String, String)>, Option<u64>) {
+    (foreground_app(), foreground_window())
 }
 
 /// Apps with a window, for "Add an app" in Styles.

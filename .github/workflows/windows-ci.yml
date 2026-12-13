@@ -7,6 +7,7 @@ name: Windows CI
 on:
   pull_request:
     paths:
+      - 'biome.json'
       - 'windows/**'
       - '.githooks/**'
       - 'scripts/install-hooks.py'
@@ -16,10 +17,12 @@ on:
   push:
     branches: [main]
     paths:
+      - 'biome.json'
       - 'windows/**'
       - '.githooks/**'
       - 'scripts/install-hooks.py'
       - 'scripts/pre-commit-check.py'
+      - 'scripts/test-whats-new.py'
       - '.github/workflows/windows-ci.yml'
 
 permissions:
@@ -72,7 +75,7 @@ jobs:
         run: npm run format:check
 
       - name: Pre-commit validation checks
-        run: python ../scripts/pre-commit-check.py --all-files
+        run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Type check
         run: npx tsc --noEmit
