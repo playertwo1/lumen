@@ -377,12 +377,10 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   assert.equal(icon("mic").getAttribute("aria-hidden"), "true");
 });
 
-test("lumen.html #compass canvas has static role='img' and aria-label", () => {
+test("lumen.html #compass canvas is aria-hidden='true' (wrapped by interactive companion button)", () => {
   const html = readFileSync(join(WINDOWS, "lumen.html"), "utf8");
-  assert.match(
-    html,
-    /<canvas\s+id="compass"[^>]*role="img"[^>]*aria-label="[^"]+"/,
-  );
+  assert.match(html, /<canvas\s+id="compass"[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(html, /<canvas\s+id="compass"[^>]*role="img"/);
 });
 
 test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-title fallback", () => {
