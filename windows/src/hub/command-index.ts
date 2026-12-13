@@ -127,13 +127,87 @@ export function parsePaletteQuery(
   };
 }
 
-function emptyLocalData(): PaletteLocalData {
+interface IndexedTask {
+  task: TodoItem;
+  norm: string;
+}
+
+interface IndexedNote {
+  note: Note;
+  norm: string;
+}
+
+interface IndexedSnippet {
+  snippet: Snippet;
+  norm: string;
+}
+
+interface IndexedWord {
+  word: string;
+  norm: string;
+}
+
+interface IndexedReplacement {
+  rep: Replacement;
+  norm: string;
+}
+
+interface IndexedLocalData {
+  tasks: IndexedTask[];
+  notes: IndexedNote[];
+  snippets: IndexedSnippet[];
+  words: IndexedWord[];
+  replacements: IndexedReplacement[];
+}
+
+function emptyIndexedData(): IndexedLocalData {
   return {
     tasks: [],
     notes: [],
     snippets: [],
     words: [],
     replacements: [],
+  };
+}
+
+function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
+  const sortedTasks = [...data.tasks].sort(
+    (a, b) => Number(a.done) - Number(b.done),
+  );
+  return {
+    tasks: sortedTasks.map((task) => ({
+      task,
+      norm: normalize(
+        [task.text, task.due ?? "", ...task.subtasks.map((s) => s.text)].join(
+          " ",
+        ),
+      ),
+    })),
+    notes: data.notes.map((note) => ({
+      note,
+      norm: normalize(
+        [
+          note.title,
+          note.summary ?? "",
+          ...note.keyPoints,
+          ...note.todos.map((x) => x.text),
+        ].join(" "),
+      ),
+    })),
+    snippets: data.snippets.map((snippet) => ({
+      snippet,
+      norm: normalize(
+        `${snippet.trigger} ${snippet.trigger.replace(/^\/+/, "")} ${snippet.text}`,
+      ),
+    })),
+    words: data.words.map((word) => ({
+      word,
+      norm: normalize(word),
+    })),
+    replacements: data.replacements.map((rep) => ({
+      rep,
+      norm: normalize(`${rep.from} ${rep.to}`),
+    })),
   };
 }
 
@@ -225,10 +299,16 @@ function formatTaskSubtitle(task: TodoItem): string {
   return dueLabel ? `${dueLabel} · ${tasksLabel}` : tasksLabel;
 }
 
+function matchesNormalized(qWords: string[], norm: string): boolean {
+  for (let i = 0; i < qWords.length; i++) {
+    if (!norm.includes(qWords[i])) return false;
+  }
+  return true;
+}
+
 function matchesAllWords(qWords: string[], haystack: string): boolean {
   if (qWords.length === 0) return true;
-  const norm = normalize(haystack);
-  return qWords.every((w) => norm.includes(w));
+  return matchesNormalized(qWords, normalize(haystack));
 }
 
 export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
@@ -236,7 +316,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
   const now = opts.now ?? (() => Date.now());
   const loader = opts.loadLocalData ?? defaultLoadLocalData;
 
-  let localData: PaletteLocalData = emptyLocalData();
+  let indexedData: IndexedLocalData = emptyIndexedData();
   let loadedAt = 0;
   let hasLoaded = false;
   let inFlight: Promise<boolean> | null = null;
@@ -333,100 +413,86 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
   }
 
   function matchTasks(qWords: string[]): PaletteItem[] {
-    const activeFirst = [...localData.tasks].sort(
-      (a, b) => Number(a.done) - Number(b.done),
-    );
-    const matched =
-      qWords.length === 0
-        ? activeFirst
-        : activeFirst.filter((task) =>
-            matchesAllWords(
-              qWords,
-              [
-                task.text,
-                task.due ?? "",
-                ...task.subtasks.map((s) => s.text),
-              ].join(" "),
-            ),
-          );
-    return matched.slice(0, MAX_PER_GROUP).map((task) => ({
-      id: `task.${task.id}`,
-      kind: "task",
-      itemId: task.id,
-      page: "tasks",
-      title: task.text,
-      subtitle: formatTaskSubtitle(task),
-      icon: "check",
-    }));
+    const results: PaletteItem[] = [];
+    for (const entry of indexedData.tasks) {
+      if (qWords.length === 0 || matchesNormalized(qWords, entry.norm)) {
+        const { task } = entry;
+        results.push({
+          id: `task.${task.id}`,
+          kind: "task",
+          itemId: task.id,
+          page: "tasks",
+          title: task.text,
+          subtitle: formatTaskSubtitle(task),
+          icon: "check",
+        });
+        if (results.length >= MAX_PER_GROUP) break;
+      }
+    }
+    return results;
   }
 
   function matchNotes(qWords: string[]): PaletteItem[] {
-    const matched =
-      qWords.length === 0
-        ? localData.notes
-        : localData.notes.filter((note) =>
-            matchesAllWords(
-              qWords,
-              [
-                note.title,
-                note.summary ?? "",
-                ...note.keyPoints,
-                ...note.todos.map((x) => x.text),
-              ].join(" "),
-            ),
-          );
-    return matched.slice(0, MAX_PER_GROUP).map((note) => ({
-      id: `note.${note.id}`,
-      kind: "note",
-      itemId: note.id,
-      page: "notes",
-      title: note.title || t("Notes"),
-      subtitle: formatNoteSubtitle(note),
-      icon: "record",
-    }));
+    const results: PaletteItem[] = [];
+    for (const entry of indexedData.notes) {
+      if (qWords.length === 0 || matchesNormalized(qWords, entry.norm)) {
+        const { note } = entry;
+        results.push({
+          id: `note.${note.id}`,
+          kind: "note",
+          itemId: note.id,
+          page: "notes",
+          title: note.title || t("Notes"),
+          subtitle: formatNoteSubtitle(note),
+          icon: "record",
+        });
+        if (results.length >= MAX_PER_GROUP) break;
+      }
+    }
+    return results;
   }
 
   function matchSnippets(qWords: string[]): PaletteItem[] {
-    const matched =
-      qWords.length === 0
-        ? localData.snippets
-        : localData.snippets.filter((snippet) =>
-            matchesAllWords(
-              qWords,
-              `${snippet.trigger} ${snippet.trigger.replace(/^\/+/, "")} ${snippet.text}`,
-            ),
-          );
-    return matched.slice(0, MAX_PER_GROUP).map((snippet) => ({
-      id: `snippet.${snippet.id}`,
-      kind: "snippet",
-      itemId: snippet.id,
-      page: "snippets",
-      title: snippet.trigger,
-      subtitle: t("Copy snippet to clipboard"),
-      icon: "bolt",
-      mono: true,
-      snippetText: snippet.text,
-    }));
+    const results: PaletteItem[] = [];
+    for (const entry of indexedData.snippets) {
+      if (qWords.length === 0 || matchesNormalized(qWords, entry.norm)) {
+        const { snippet } = entry;
+        results.push({
+          id: `snippet.${snippet.id}`,
+          kind: "snippet",
+          itemId: snippet.id,
+          page: "snippets",
+          title: snippet.trigger,
+          subtitle: t("Copy snippet to clipboard"),
+          icon: "bolt",
+          mono: true,
+          snippetText: snippet.text,
+        });
+        if (results.length >= MAX_PER_GROUP) break;
+      }
+    }
+    return results;
   }
 
   function matchDictionary(qWords: string[]): PaletteItem[] {
     if (qWords.length === 0) return [];
     const results: PaletteItem[] = [];
-    for (const word of localData.words) {
-      if (matchesAllWords(qWords, word)) {
+    for (const entry of indexedData.words) {
+      if (matchesNormalized(qWords, entry.norm)) {
         results.push({
-          id: `dict.word.${normalize(word)}`,
+          id: `dict.word.${entry.norm}`,
           kind: "dictionary",
           page: "dictionary",
-          title: word,
+          title: entry.word,
           subtitle: t("Dictionary word"),
           icon: "book",
         });
+        if (results.length >= MAX_PER_GROUP) return results;
       }
-      if (results.length >= MAX_PER_GROUP) return results;
     }
-    for (const rep of localData.replacements) {
-      if (matchesAllWords(qWords, `${rep.from} ${rep.to}`)) {
+    for (const entry of indexedData.replacements) {
+      if (matchesNormalized(qWords, entry.norm)) {
+        const { rep } = entry;
         results.push({
           id: `dict.rep.${rep.id}`,
           kind: "dictionary",
@@ -435,8 +501,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
           subtitle: t("Replacement for {0}", { 0: rep.from }),
           icon: "book",
         });
+        if (results.length >= MAX_PER_GROUP) return results;
       }
-      if (results.length >= MAX_PER_GROUP) return results;
     }
     return results;
   }
@@ -559,12 +625,12 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
 
       inFlight = (async () => {
         try {
-          localData = await loader();
+          indexedData = buildIndexedData(await loader());
           loadedAt = now();
           hasLoaded = true;
           return true;
         } catch {
-          localData = emptyLocalData();
+          indexedData = emptyIndexedData();
           loadedAt = now();
           hasLoaded = true;
           return false;

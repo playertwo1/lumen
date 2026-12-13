@@ -6,6 +6,7 @@ import "./hub.css";
 import { h, clear, scrollableRegion } from "../views/dom";
 import { announce, statusBanner } from "../core/live-region";
 import {
+  language,
   LUMEN_WINDOWS,
   PRODUCT_NAME,
   t,
@@ -172,6 +173,9 @@ const ALL = [
   ...PILOT_PAGES,
 ];
 
+const ALL_BY_ID = new Map<PageId, PageDef>(ALL.map((p) => [p.id, p]));
+const PILOT_PAGE_IDS = new Set<PageId>(PILOT_PAGES.map((p) => p.id));
+
 /**
  * The sidebar: groups by function, each with its main page first and its settings last.
  * The lists above say what a page is; this one says only where its button goes.
@@ -253,6 +257,8 @@ const WINDOWS_ONLY = new Set<PageId>(
   [...MAIL_PAGES, ...ASSISTANT_PAGES].map((p) => p.id),
 );
 
+const visibleSearchPagesCache = new Map<string, PageSearchDescriptor[]>();
+
 /**
  * Derives live top-level page descriptors for sidebar search directly from ALL and SIDEBAR_GROUPS,
  * filtered to the pages available on the current platform and pilot configuration.
@@ -261,17 +267,21 @@ export function visibleSearchPages(
   platform: "windows" | "linux",
   pilotOn: boolean,
 ): PageSearchDescriptor[] {
+  const cacheKey = `${platform}:${pilotOn}:${language()}`;
+  const cached = visibleSearchPagesCache.get(cacheKey);
+  if (cached) return cached;
+
   const out: PageSearchDescriptor[] = [];
   for (const group of SIDEBAR_GROUPS) {
     const pages = group.pages.filter(
       (id) =>
         (platform === "windows" || !WINDOWS_ONLY.has(id)) &&
-        (pilotOn || !PILOT_PAGES.some((p) => p.id === id)),
+        (pilotOn || !PILOT_PAGE_IDS.has(id)),
     );
     if (pages.length === 0) continue;
     const groupTitle = group.title();
     for (const id of pages) {
-      const def = ALL.find((p) => p.id === id);
+      const def = ALL_BY_ID.get(id);
       if (!def) continue;
       out.push({
         id: def.id,
@@ -281,6 +291,7 @@ export function visibleSearchPages(
       });
     }
   }
+  visibleSearchPagesCache.set(cacheKey, out);
   return out;
 }
 
@@ -605,7 +616,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     targetAnchor?: string,
     options: { userInitiated?: boolean; target?: HubNavigationTarget } = {},
   ) {
-    const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
+    const def = ALL_BY_ID.get(page) ?? FLOW_PAGES[0];
     ctx.onLeave?.();
     ctx.onLeave = undefined;
     pendingTarget = options.target ?? null;
@@ -767,7 +778,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const pages = group.pages.filter(
       (id) =>
         (status.platform === "windows" || !WINDOWS_ONLY.has(id)) &&
-        (pilotOn || !PILOT_PAGES.some((p) => p.id === id)),
+        (pilotOn || !PILOT_PAGE_IDS.has(id)),
     );
     if (pages.length === 0) continue;
     for (const id of pages) visiblePages.add(id);
@@ -805,7 +816,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     groups.push(entry);
     groupsContainer.append(section);
     for (const id of pages) {
-      const p = ALL.find((def) => def.id === id);
+      const p = ALL_BY_ID.get(id);
       if (!p) continue;
       const b = h("button", {
         type: "button",
@@ -901,7 +912,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const pageDescriptors = visibleSearchPages(status.platform, pilotOn);
     searchHits = searchSettings(
       query,
-      (pageId) => ALL.find((p) => p.id === pageId)?.title() ?? pageId,
+      (pageId) => ALL_BY_ID.get(pageId)?.title() ?? pageId,
       {
         pages: pageDescriptors,
         visiblePages,
@@ -932,7 +943,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         h("div", { class: "hub-search-group-title", text: headingText }),
       );
       for (const hit of hits) {
-        const pageDef = ALL.find((p) => p.id === hit.entry.page);
+        const pageDef = ALL_BY_ID.get(hit.entry.page);
         const rowIndex = renderedSearchRows.length;
         const row = h("button", {
           type: "button",
@@ -1063,10 +1074,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   const commandIndex = createCommandIndex({
     getPages: () => visibleSearchPages(status.platform, pilotOn),
-    getPageTitle: (pageId) =>
-      ALL.find((p) => p.id === pageId)?.title() ?? pageId,
-    getPageIcon: (pageId) =>
-      ALL.find((p) => p.id === pageId)?.icon ?? "sliders",
+    getPageTitle: (pageId) => ALL_BY_ID.get(pageId)?.title() ?? pageId,
+    getPageIcon: (pageId) => ALL_BY_ID.get(pageId)?.icon ?? "sliders",
     getVisiblePages: () => visiblePages,
     getPlatform: () => status.platform,
     getDictationEnabled: () => status.prefs.enabled,
@@ -1123,7 +1132,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
-    if (ALL.some((p) => p.id === id)) void show(id);
+    if (ALL_BY_ID.has(id)) void show(id);
   });
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
     status = { ...status, prefs };
