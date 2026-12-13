@@ -757,8 +757,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Command palette",
   "Search commands, tasks, notes and snippets",
   "Filter results by category",
-  "Search results",
-  "Clear search",
   "Actions",
   "Annotations",
   "Navigate",

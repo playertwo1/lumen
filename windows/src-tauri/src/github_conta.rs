@@ -289,21 +289,13 @@ pub fn ativar(
     Ok(conta(exec, candidatos, dir, colado))
 }
 
-fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err(SO_HUB.into())
-    }
-}
-
 fn colado() -> bool {
     crate::secrets::present(crate::github_drafts::KEY) || crate::secrets::present("github-token")
 }
 
 #[tauri::command]
 pub async fn github_conta_estado(window: WebviewWindow) -> Result<Conta, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
     let colado = colado();
     tokio::task::spawn_blocking(move || conta(&Real, &candidatos(), &dir(), colado))
         .await
@@ -312,7 +304,7 @@ pub async fn github_conta_estado(window: WebviewWindow) -> Result<Conta, String>
 
 #[tauri::command]
 pub async fn github_conta_usar_gh(app: AppHandle, window: WebviewWindow) -> Result<Conta, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
     let colado = colado();
     let r = tokio::task::spawn_blocking(move || ativar(&Real, &candidatos(), &dir(), colado))
         .await
@@ -326,7 +318,7 @@ pub async fn github_conta_desconectar(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<Conta, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
     definir_em(&dir(), false)?;
     crate::integrations::github_token_changed(&app);
     github_conta_estado(window).await
@@ -336,7 +328,7 @@ pub async fn github_conta_desconectar(
 /// Devolve "terminal" ou "instalar".
 #[tauri::command]
 pub async fn github_conta_entrar(window: WebviewWindow) -> Result<&'static str, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
     tokio::task::spawn_blocking(|| {
         let Some(exe) = localizar(&Real, &candidatos()) else {
             crate::platform::open_url("https://cli.github.com");

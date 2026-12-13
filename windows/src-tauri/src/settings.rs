@@ -8,6 +8,19 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+/// Minimum and maximum WebView2 zoom multiplier for the Island and Big Panel.
+pub const ISLAND_ZOOM_MIN: f64 = 1.0;
+pub const ISLAND_ZOOM_MAX: f64 = 2.0;
+
+/// Clamps the Island/Big Panel zoom multiplier to `1.0..=2.0`, falling back to `1.0` for non-finite values.
+pub fn clamp_island_zoom(value: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(ISLAND_ZOOM_MIN, ISLAND_ZOOM_MAX)
+    } else {
+        ISLAND_ZOOM_MIN
+    }
+}
+
 /// A field the file lacks takes its value from `Default`, so a settings.json
 /// written by an older build still loads, whatever has been added since.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -131,6 +144,8 @@ pub struct Settings {
     /// notch) or "topLeft", "topRight", "bottomLeft", "bottomRight". The window
     /// reads what it doesn't know as "top".
     pub island_corner: String,
+    /// WebView2 zoom multiplier for the Island and Big Panel (`1.0..=2.0`).
+    pub island_zoom: f64,
     /// Settings → Agents → Antigravity → Approve commands from the notch: a shell command
     /// none of Antigravity's rules covers waits for Allow / Deny on the island
     /// (agy_approvals.rs). Off by default; owned by the Rust side like `phone_link`, so
@@ -242,6 +257,7 @@ impl Default for Settings {
             click_opens_window: false,
             closed_island: "mochi".into(),
             island_corner: "top".into(),
+            island_zoom: ISLAND_ZOOM_MIN,
             agy_approvals_enabled: false,
             action_cards_pilot: false,
             show_lyrics: false,
@@ -333,7 +349,9 @@ fn parse(bytes: &[u8]) -> Option<Settings> {
         return None;
     };
     let whole = serde_json::from_value(Value::Object(fields.clone()));
-    Some(whole.unwrap_or_else(|_| salvage(fields)))
+    let mut parsed: Settings = whole.unwrap_or_else(|_| salvage(fields));
+    parsed.island_zoom = clamp_island_zoom(parsed.island_zoom);
+    Some(parsed)
 }
 
 /// Settings from the fields of a settings.json that does not load as a whole.
@@ -599,6 +617,7 @@ mod tests {
   "clickOpensWindow": true,
   "closedIsland": "music",
   "islandCorner": "bottomRight",
+  "islandZoom": 1.5,
   "agyApprovalsEnabled": true,
   "actionCardsPilot": true,
   "showLyrics": true,
@@ -1305,6 +1324,7 @@ mod tests {
                 "clickOpensWindow",
                 "closedIsland",
                 "islandCorner",
+                "islandZoom",
                 "agyApprovalsEnabled",
                 "actionCardsPilot",
                 "showLyrics",
@@ -1413,6 +1433,33 @@ mod tests {
         // Must still be valid settings that load cleanly without corruption
         let loaded = load_from(&file);
         assert!(loaded.sound_volume >= 0.0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn island_zoom_defaults_round_trips_and_clamps() {
+        assert_eq!(Settings::default().island_zoom, 1.0);
+        assert_eq!(clamp_island_zoom(0.5), 1.0);
+        assert_eq!(clamp_island_zoom(1.4), 1.4);
+        assert_eq!(clamp_island_zoom(3.5), 2.0);
+        assert_eq!(clamp_island_zoom(f64::NAN), 1.0);
+        assert_eq!(clamp_island_zoom(f64::INFINITY), 1.0);
+
+        let parsed_low = parse(br#"{"islandZoom": 0.25}"#).unwrap();
+        assert_eq!(parsed_low.island_zoom, 1.0);
+        let parsed_mid = parse(br#"{"islandZoom": 1.6}"#).unwrap();
+        assert_eq!(parsed_mid.island_zoom, 1.6);
+        let parsed_high = parse(br#"{"islandZoom": 4.0}"#).unwrap();
+        assert_eq!(parsed_high.island_zoom, 2.0);
+
+        let (dir, file) = scratch("island-zoom");
+        let s = Settings {
+            island_zoom: 1.5,
+            ..Default::default()
+        };
+        save_to(&file, &s).unwrap();
+        let loaded = load_from(&file);
+        assert_eq!(loaded.island_zoom, 1.5);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

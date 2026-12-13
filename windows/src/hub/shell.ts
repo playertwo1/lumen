@@ -4,8 +4,15 @@
 
 import "./hub.css";
 import { h, clear, scrollableRegion } from "../views/dom";
-import { announce } from "../core/live-region";
-import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
+import { trapFocus } from "../views/a11y";
+import { announce, statusBanner } from "../core/live-region";
+import {
+  LUMEN_WINDOWS,
+  PRODUCT_NAME,
+  t,
+  tl,
+  onLanguageChange,
+} from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import {
   FlowBridge,
@@ -17,7 +24,7 @@ import {
 } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
-import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
+import { errorState, decorativeCanvas, icon, iconButton, keyLabel } from "./ui";
 import {
   searchSettings,
   type PageSearchDescriptor,
@@ -422,25 +429,46 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let renderedSearchRows: { hit: SettingsSearchHit; el: HTMLElement }[] = [];
   let selectedSearchIndex = -1;
   const visiblePages = new Set<PageId>();
-  const statusLine = h("button", {
+  const statusLine = statusBanner({
+    tag: "button",
     type: "button",
     class: "hub-status",
-    role: "status",
-    "aria-live": "polite",
   }) as HTMLButtonElement;
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
   );
+  const mainPanel = h("main", {
+    class: "hub-panel",
+    id: "hub-main",
+    tabindex: "-1",
+  });
   let rendering = 0;
   let searchAnnounceTimer: ReturnType<typeof setTimeout> | null = null;
   let pendingTarget: HubNavigationTarget | null = null;
+
+  const prefersReducedMotion = (): boolean =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const focusElement = (el: HTMLElement) => {
+    if (
+      el !== mainPanel &&
+      !el.hasAttribute("tabindex") &&
+      !/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName)
+    ) {
+      el.setAttribute("tabindex", "-1");
+    }
+    el.focus?.({ preventScroll: true });
+  };
 
   const ctx: HubContext = {
     get status() {
       return status;
     },
-    navigate: (page, target) => void show(page, undefined, target),
+    navigate: (page, target) =>
+      void show(page, undefined, { userInitiated: true, target }),
     consumeNavigationTarget: () => {
       const next = pendingTarget;
       pendingTarget = null;
@@ -465,6 +493,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   async function activateStatus() {
     const models = dictationModel(status).state;
     if (!status.prefs.enabled || models !== "ready") {
+      closeDrawer(true);
       await show("dictation");
       return;
     }
@@ -476,9 +505,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       (status.keys !== "ok" && status.keys !== "wayland") ||
       missingSelectedMic
     ) {
+      closeDrawer(true);
       await show("flowsettings", "flow.permission");
       return;
     }
+    closeDrawer(false);
     if (current !== "dictation") {
       await show("dictation");
     }
@@ -550,32 +581,43 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   }
 
   function updateSearchRowHighlights() {
+    let activeId: string | null = null;
     for (let i = 0; i < renderedSearchRows.length; i++) {
-      renderedSearchRows[i].el.classList.toggle(
-        "on",
-        i === selectedSearchIndex,
-      );
+      const active = i === selectedSearchIndex;
+      const row = renderedSearchRows[i].el;
+      row.classList.toggle("on", active);
+      row.setAttribute("aria-selected", String(active));
+      if (active && row.id) activeId = row.id;
+    }
+    if (activeId) {
+      searchInput.setAttribute("aria-activedescendant", activeId);
+    } else {
+      searchInput.removeAttribute("aria-activedescendant");
     }
   }
 
   function activateSearchHit(hit: SettingsSearchHit) {
+    const fromDrawer = drawerOpen;
+    closeDrawer(true);
+    const nav = { userInitiated: !fromDrawer };
     if (hit.kind === "page") {
-      void show(hit.entry.page);
+      void show(hit.entry.page, undefined, nav);
     } else {
-      void show(hit.entry.page, hit.entry.id);
+      void show(hit.entry.page, hit.entry.id, nav);
     }
   }
 
   async function show(
     page: PageId,
     targetAnchor?: string,
-    target?: HubNavigationTarget,
+    options: { userInitiated?: boolean; target?: HubNavigationTarget } = {},
   ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
     ctx.onLeave?.();
     ctx.onLeave = undefined;
-    pendingTarget = target ?? null;
+    pendingTarget = options.target ?? null;
     current = def.id;
+    topbarTitle.textContent = def.title();
     if (typeof document !== "undefined")
       document.title = `${def.title()} - ${PRODUCT_NAME}`;
     // The group of the shown page opens, without moving: it may have been reached from the search.
@@ -635,49 +677,169 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
     clear(scroll);
     scroll.append(page_);
+    let focusTarget: HTMLElement = mainPanel;
     if (targetAnchor) {
       const el = page_.querySelector(
         `[data-anchor="${targetAnchor}"]`,
       ) as HTMLElement | null;
       if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "center",
+        });
         el.classList.remove("hub-card-glowing");
         void el.offsetWidth;
         el.classList.add("hub-card-glowing");
+        focusTarget = el;
       } else {
         scroll.scrollTop = 0;
       }
     } else {
       scroll.scrollTop = 0;
     }
+    if (options.userInitiated) {
+      announce(def.title(), { politeness: "polite" });
+      focusElement(focusTarget);
+    }
   }
 
+  const skipLink = h("a", {
+    class: "hub-skip-link",
+    href: "#hub-main",
+    text: t("Skip to main content"),
+  }) as HTMLAnchorElement;
+  skipLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    focusElement(mainPanel);
+  });
+
   // ── The sidebar ──
-  const side = h("nav", { class: "hub-side", "aria-label": PRODUCT_NAME });
+  const side = h("nav", {
+    id: "hub-side",
+    class: "hub-side",
+    "aria-label": PRODUCT_NAME,
+  });
   const logo = decorativeCanvas();
+  const navClose = h(
+    "button",
+    {
+      type: "button",
+      class: "hub-nav-close hit-target",
+      "aria-label": t("Close navigation"),
+      title: t("Close navigation"),
+    },
+    icon("x"),
+  );
   side.append(
-    h("div", { class: "hub-brand" }, logo, h("span", { text: PRODUCT_NAME })),
+    h(
+      "div",
+      { class: "hub-brand" },
+      logo,
+      h("span", { text: PRODUCT_NAME }),
+      navClose,
+    ),
   );
   liveMochi(logo as HTMLCanvasElement);
+
+  const navToggle = h(
+    "button",
+    {
+      type: "button",
+      class: "hub-nav-toggle hit-target",
+      "aria-expanded": "false",
+      "aria-controls": "hub-side",
+      "aria-label": t("Open navigation"),
+      title: t("Open navigation"),
+    },
+    icon("menu"),
+  );
+  const topbarLogo = decorativeCanvas();
+  liveMochi(topbarLogo as HTMLCanvasElement);
+  const topbarTitle = h("span", { class: "hub-topbar-title" });
+  const topbar = h(
+    "header",
+    { class: "hub-topbar" },
+    navToggle,
+    h("div", { class: "hub-topbar-brand" }, topbarLogo, topbarTitle),
+  );
+  const scrim = h("div", {
+    class: "hub-drawer-scrim",
+    "aria-hidden": "true",
+  });
+  mainPanel.append(topbar, scroll);
+
+  let drawerOpen = false;
+  let releaseDrawerTrap: (() => void) | null = null;
+
+  function setPanelInert(inert: boolean) {
+    (mainPanel as HTMLElement & { inert?: boolean }).inert = inert;
+    if (inert) mainPanel.setAttribute("inert", "");
+    else mainPanel.removeAttribute("inert");
+  }
+
+  function closeDrawer(restoreFocus = true) {
+    if (!drawerOpen) return;
+    drawerOpen = false;
+    side.classList.remove("drawer-open");
+    scrim.classList.remove("drawer-open");
+    side.removeAttribute("aria-modal");
+    navToggle.setAttribute("aria-expanded", "false");
+    setPanelInert(false);
+    releaseDrawerTrap?.();
+    releaseDrawerTrap = null;
+    if (restoreFocus) navToggle.focus();
+  }
+
+  function openDrawer() {
+    if (drawerOpen) return;
+    drawerOpen = true;
+    side.classList.add("drawer-open");
+    scrim.classList.add("drawer-open");
+    side.setAttribute("aria-modal", "true");
+    navToggle.setAttribute("aria-expanded", "true");
+    setPanelInert(true);
+    void side.offsetWidth;
+    releaseDrawerTrap = trapFocus(side, {
+      initialFocus: navClose,
+      onEscape: () => closeDrawer(true),
+    });
+  }
+
+  navToggle.addEventListener("click", () => {
+    if (drawerOpen) closeDrawer(true);
+    else openDrawer();
+  });
+  navClose.addEventListener("click", () => closeDrawer(true));
+  scrim.addEventListener("click", () => closeDrawer(true));
+
+  const narrowQuery =
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(max-width: 720px)")
+      : null;
+  narrowQuery?.addEventListener?.("change", (e: MediaQueryListEvent) => {
+    if (!e.matches && drawerOpen) closeDrawer(false);
+  });
 
   // Settings search field
   const searchInput = h("input", {
     class: "hub-search-input",
     type: "text",
+    role: "combobox",
+    "aria-autocomplete": "list",
+    "aria-expanded": "false",
+    "aria-controls": "hub-search-results",
     placeholder: t("Search settings"),
     "aria-label": t("Search settings"),
     spellcheck: "false",
   }) as HTMLInputElement;
 
-  const searchClear = h(
-    "button",
-    {
-      class: "hub-search-clear",
-      title: t("Close"),
-      style: "display:none",
-    },
-    icon("x"),
-  );
+  const searchClear = iconButton("x", tl("Clear search"), () => {
+    searchInput.value = "";
+    renderSearchResults();
+    searchInput.focus();
+  });
+  searchClear.className = "hub-search-clear";
+  searchClear.style.display = "none";
 
   const searchKbd = h("button", {
     type: "button",
@@ -700,7 +862,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   const groupsContainer = h("div", { class: "hub-groups" });
   const resultsContainer = h("div", {
+    id: "hub-search-results",
     class: "hub-search-results",
+    role: "listbox",
+    "aria-label": t("Search results"),
     style: "display:none",
   });
   side.append(groupsContainer, resultsContainer);
@@ -750,8 +915,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       const p = ALL.find((def) => def.id === id);
       if (!p) continue;
       const b = h("button", {
+        type: "button",
         class: "hub-item",
-        onclick: () => void show(p.id),
+        onclick: () => {
+          const fromDrawer = drawerOpen;
+          closeDrawer(true);
+          void show(p.id, undefined, { userInitiated: !fromDrawer });
+        },
       });
       const itemLabel = h("span", { text: p.title() });
       b.append(icon(p.icon), itemLabel);
@@ -828,6 +998,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       searchKbd.style.display = "";
       resultsContainer.style.display = "none";
       groupsContainer.style.display = "";
+      searchInput.setAttribute("aria-expanded", "false");
+      searchInput.removeAttribute("aria-activedescendant");
       searchHits = [];
       return;
     }
@@ -835,6 +1007,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     searchKbd.style.display = "none";
     groupsContainer.style.display = "none";
     resultsContainer.style.display = "";
+    searchInput.setAttribute("aria-expanded", "true");
+    searchInput.removeAttribute("aria-activedescendant");
     const pageDescriptors = visibleSearchPages(status.platform, pilotOn);
     searchHits = searchSettings(
       query,
@@ -848,7 +1022,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (searchHits.length === 0) {
       const emptyMsg = t("No setting found");
       resultsContainer.append(
-        h("div", { class: "hub-search-empty", role: "status", text: emptyMsg }),
+        statusBanner({
+          class: "hub-search-empty",
+          text: emptyMsg,
+          silent: true,
+        }),
       );
       scheduleSearchAnnouncement(emptyMsg);
       return;
@@ -867,7 +1045,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       for (const hit of hits) {
         const pageDef = ALL.find((p) => p.id === hit.entry.page);
         const rowIndex = renderedSearchRows.length;
-        const row = h("button", { class: "hub-search-row" });
+        const row = h("button", {
+          type: "button",
+          class: "hub-search-row",
+          id: `hub-search-option-${rowIndex}`,
+          role: "option",
+          "aria-selected": "false",
+        });
         row.append(icon(pageDef?.icon ?? "sliders"));
         const textContainer = h("div", { class: "hub-search-row-text" });
         const titleText =
@@ -929,8 +1113,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   searchInput.addEventListener("input", renderSearchResults);
   searchInput.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
-      searchInput.value = "";
-      renderSearchResults();
+      if (searchInput.value) {
+        e.stopPropagation?.();
+        searchInput.value = "";
+        renderSearchResults();
+      }
     } else if (e.key === "ArrowDown") {
       if (renderedSearchRows.length > 0) {
         e.preventDefault();
@@ -970,21 +1157,24 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       moveSearchSelection(renderedSearchRows.length - 1, true);
     } else if (e.key === "Escape") {
       e.preventDefault();
+      e.stopPropagation?.();
       searchInput.value = "";
       renderSearchResults();
       searchInput.focus?.();
     }
   });
 
-  searchClear.addEventListener("click", () => {
-    searchInput.value = "";
-    renderSearchResults();
-    searchInput.focus();
-  });
-
   onLanguageChange(() => {
+    skipLink.textContent = t("Skip to main content");
     searchInput.placeholder = t("Search settings");
     searchInput.setAttribute("aria-label", t("Search settings"));
+    navToggle.setAttribute("aria-label", t("Open navigation"));
+    navToggle.title = t("Open navigation");
+    navClose.setAttribute("aria-label", t("Close navigation"));
+    navClose.title = t("Close navigation");
+    searchClear.title = t("Clear search");
+    searchClear.setAttribute("aria-label", t("Clear search"));
+    resultsContainer.setAttribute("aria-label", t("Search results"));
     searchKbd.title = t("Open command palette (Ctrl+P)");
     searchKbd.setAttribute("aria-label", t("Open command palette (Ctrl+P)"));
     if ((searchInput.value ?? "").trim()) renderSearchResults();
@@ -1003,7 +1193,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   const palette = createCommandPalette({
     index: commandIndex,
-    navigate: (page, anchor, target) => void show(page, anchor, target),
+    navigate: (page, anchor, target) =>
+      void show(page, anchor, { userInitiated: true, target }),
     setPrefs: (change) => ctx.setPrefs(change),
     getDictationEnabled: () => status.prefs.enabled,
   });
@@ -1039,7 +1230,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
 
   clear(root);
-  root.append(side, h("main", { class: "hub-panel" }, scroll));
+  root.append(skipLink, scrim, side, mainPanel);
   drawStatus();
   await show(current);
 
