@@ -26,7 +26,7 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
