@@ -9340,6 +9340,9 @@
     "Big panel": {
       "pt-BR": "Painel grande"
     },
+    "Big panel tabs": {
+      "pt-BR": "Abas do painel grande"
+    },
     "No conversation is waiting for you.": {
       "pt-BR": "Nenhuma conversa está esperando você."
     },
@@ -9426,6 +9429,15 @@
     },
     "Agents waiting": {
       "pt-BR": "Agentes aguardando"
+    },
+    "Agents working": {
+      "pt-BR": "Agentes trabalhando"
+    },
+    "{waiting} waiting, {working} working": {
+      "pt-BR": "{waiting} aguardando, {working} trabalhando"
+    },
+    "Resume session": {
+      "pt-BR": "Retomar"
     },
     "No e-mail matches this filter.": {
       "pt-BR": "Nenhum e-mail com este filtro."
@@ -10354,11 +10366,11 @@
     "Nothing on the agenda today.": {
       "pt-BR": "Nada na agenda hoje."
     },
-    "Pending on the board": {
-      "pt-BR": "Pendências no quadro"
+    "Nothing needs you right now.": {
+      "pt-BR": "Nada precisa de você agora."
     },
-    "Nothing pending on the board.": {
-      "pt-BR": "Nada pendente no quadro."
+    "Helper": {
+      "pt-BR": "Ajudante"
     },
     "Open on the board": {
       "pt-BR": "Abrir no quadro"
@@ -10518,6 +10530,9 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Could not access the clipboard: another app is using it. Try dictating again.": {
+      "zh-Hans": "无法访问剪贴板：另一个应用正在使用它。请再试一次听写。", "hi": "क्लिपबोर्ड एक्सेस नहीं हो सका: कोई दूसरा ऐप इसका उपयोग कर रहा है। फिर से डिक्टेट करने की कोशिश करें।", "es": "No se pudo acceder al portapapeles: otra aplicación lo está usando. Intenta dictar de nuevo.", "ar": "تعذر الوصول إلى الحافظة: تطبيق آخر يستخدمها الآن. جرّب الإملاء مرة أخرى.", "fr": "Impossible d'accéder au presse-papiers : une autre application l'utilise. Essayez de dicter à nouveau.", "bn": "ক্লিপবোর্ড অ্যাক্সেস করা যায়নি: অন্য একটি অ্যাপ এটি ব্যবহার করছে। আবার ডিক্টেট করার চেষ্টা করুন।", "pt-BR": "Não foi possível acessar a área de transferência: outro app está usando. Tente ditar novamente.", "ru": "Не удалось получить доступ к буферу обмена: его использует другое приложение. Попробуйте продиктовать снова.", "id": "Tidak dapat mengakses papan klip: aplikasi lain sedang menggunakannya. Coba dikte lagi.", "de": "Zugriff auf die Zwischenablage nicht möglich: Eine andere App verwendet sie gerade. Versuche es noch einmal mit dem Diktat.", "tr": "Panoya erişilemedi: Başka bir uygulama kullanıyor. Yeniden dikte etmeyi deneyin.", "ko": "클립보드에 접근할 수 없습니다. 다른 앱이 사용 중입니다. 다시 받아쓰기를 시도해 주세요.", "ja": "クリップボードにアクセスできませんでした。別のアプリが使用中です。もう一度音声入力を試してください。"
     },
     "More actions": {
       "zh-Hans": "更多操作", "hi": "अधिक क्रियाएँ", "es": "Más acciones", "ar": "مزيد من الإجراءات", "fr": "Plus d’actions", "bn": "আরও কাজ", "pt-BR": "Mais ações", "ru": "Другие действия", "id": "Tindakan lainnya", "de": "Weitere Aktionen", "tr": "Diğer işlemler", "ko": "더 많은 작업", "ja": "その他の操作"
