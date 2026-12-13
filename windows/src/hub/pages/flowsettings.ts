@@ -19,6 +19,7 @@ import {
   type SummaryEngine,
 } from "../../core/flow";
 import { comboFromKeys } from "../keys";
+import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
 import {
@@ -515,12 +516,26 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   ];
   if (prefs.mic && !mics.some(([id]) => id === prefs.mic))
     mics.push([prefs.mic, prefs.mic]);
+  let selectedMic = prefs.mic;
+  const micTest = createMicTestControl(ctx, () => selectedMic);
+  const micKey = keyLabel(
+    status.keys === "wayland" ? "wayland" : flowKeyId(prefs),
+    status.platform,
+  );
+  const dictationTest = createDictationTestBox(micKey);
   const micCard = card(
     row(
       t("Microphone"),
       t("The one Coucou listens to for dictation and calls."),
-      select(mics, prefs.mic, (mic) => void ctx.setPrefs((p) => (p.mic = mic))),
+      select(mics, prefs.mic, (mic) => {
+        selectedMic = mic;
+        void ctx
+          .setPrefs((p) => (p.mic = mic))
+          .then(() => micTest.restartIfTesting(mic));
+      }),
     ),
+    divider(),
+    h("div", { class: "hub-mic-sandbox-inline" }, micTest.el, dictationTest.el),
   );
   // Silence while you speak (flow/hush.rs): Windows mutes each app on its own.
   if (status.platform === "windows") {

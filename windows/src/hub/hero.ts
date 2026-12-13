@@ -748,7 +748,10 @@ export function glowCard(
   return el;
 }
 
-/** An empty page: a Lumen character asleep, and a line. */
+/**
+ * @deprecated Use the action-capable `emptyState` helper from `./ui` instead.
+ * Kept exported only for legacy test compatibility; no Hub page should import it.
+ */
 export function emptyState(
   text: string,
   state: BotStateName = "sleeping",

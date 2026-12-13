@@ -411,6 +411,11 @@ export const FlowBridge = {
   /** The message to show when this cancel key clashes with another shortcut; null when it is fine. */
   checkCancelKey: (code: string) =>
     call<string | null>("flow_check_cancel_key", { code }),
+  /** Starts a local-only microphone level test streaming `flow-bands` to the Hub. */
+  startMicTest: (mic?: string | null) =>
+    callOrThrow<void>("flow_mic_test_start", { mic: mic ?? null }),
+  /** Stops any active microphone level test. */
+  stopMicTest: () => call<void>("flow_mic_test_stop"),
   download: (model: SpeechModelWeights = "parakeet") =>
     call<void>("flow_models_download", { model }),
   removeModels: (model: SpeechModelWeights = "parakeet") =>

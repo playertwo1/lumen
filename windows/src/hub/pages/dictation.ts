@@ -13,16 +13,23 @@ import {
   flowKeyId,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { emptyState, glowCard } from "../hero";
+import { glowCard } from "../hero";
+import {
+  createDictationTestBox,
+  createMicTestControl,
+  focusDictationTestBox,
+} from "../mic-sandbox";
 import {
   button,
   card,
+  emptyState,
   icon,
   iconButton,
   keyLabel,
   label,
   number,
   row,
+  select,
   shortCount,
   toggle,
 } from "../ui";
@@ -58,8 +65,6 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
     status.platform,
   );
-  const ready =
-    status.prefs.enabled && dictationModel(status).state === "ready";
 
   const record = button(
     t("Record a call"),
@@ -88,7 +93,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   );
   page.append(alertLine);
 
-  if (!ready) page.append(setup(ctx));
+  page.append(setup(ctx, key));
 
   const [history, stats] = await Promise.all([
     FlowBridge.history(),
@@ -114,7 +119,18 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     clear(list);
     if (status.prefs.keepDays === 0) {
       list.append(
-        emptyState(t("The history is off. Turn it on in Settings → Privacy.")),
+        emptyState(
+          "Histórico de ditados desligado",
+          t("The history is off. Turn it on in Settings → Privacy."),
+          [
+            button(
+              "Ajustes de voz",
+              () => ctx.navigate("flowsettings"),
+              "primary",
+              true,
+            ),
+          ],
+        ),
       );
       return;
     }
@@ -122,16 +138,45 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       ? entries.filter((e) => e.text.toLowerCase().includes(query))
       : entries;
     if (shown.length === 0) {
-      list.append(
-        emptyState(
-          query
-            ? t("No dictation matches.")
-            : t(
-                "Your dictations will show here. Hold {0} in any app and speak.",
-                { 0: key },
+      if (query) {
+        list.append(
+          emptyState("Nenhum ditado encontrado", t("No dictation matches."), [
+            button(
+              "Limpar busca",
+              () => {
+                search.value = "";
+                query = "";
+                draw();
+              },
+              "primary",
+              true,
+            ),
+          ]),
+        );
+      } else {
+        list.append(
+          emptyState(
+            "Nenhuma transcrição ainda",
+            `Segure ${key} em qualquer app ou use a caixa de teste acima.`,
+            [
+              button(
+                "Testar ditado agora",
+                () => {
+                  focusDictationTestBox(page);
+                },
+                "primary",
+                true,
               ),
-        ),
-      );
+              button(
+                "Ajustes de voz",
+                () => ctx.navigate("flowsettings"),
+                "",
+                true,
+              ),
+            ],
+          ),
+        );
+      }
       return;
     }
     let group: HTMLElement | null = null;
@@ -200,7 +245,11 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       right.firstElementChild?.replaceWith(numbers(s)),
     );
   });
-  ctx.onLeave = () => unlisten();
+  const prevLeave = ctx.onLeave;
+  ctx.onLeave = () => {
+    unlisten();
+    prevLeave?.();
+  };
 }
 
 function numbers(stats: FlowStats | null): HTMLElement {
@@ -246,63 +295,83 @@ function promo(ctx: HubContext): HTMLElement {
   );
 }
 
-/** Until dictation works: turn it on, download the model. */
-function setup(ctx: HubContext): HTMLElement {
+/** Local dictation setup, live microphone meter, and inline dictation sandbox. */
+function setup(ctx: HubContext, key: string): HTMLElement {
   const status = ctx.status;
-  const key = keyLabel(
-    status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
-    status.platform,
+  const mics: [string, string][] = [
+    ["", t("System default")],
+    ...status.mics.map((m): [string, string] => [m.name, m.name]),
+  ];
+  if (status.prefs.mic && !mics.some(([id]) => id === status.prefs.mic)) {
+    mics.push([status.prefs.mic, status.prefs.mic]);
+  }
+  let selectedMic = status.prefs.mic;
+  const micTest = createMicTestControl(ctx, () => selectedMic);
+  const micSelect = select(
+    mics,
+    status.prefs.mic,
+    (mic) => {
+      selectedMic = mic;
+      void ctx
+        .setPrefs((p) => (p.mic = mic))
+        .then(() => micTest.restartIfTesting(mic));
+    },
+    t("Microphone"),
   );
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:12px",
-  });
-  body.append(
-    h("div", {
-      style: "font:700 17px var(--font)",
-      text: t("Dictate anywhere on your computer"),
-    }),
-    h("div", {
-      class: "hub-note",
-      style: "color:#b7bbc2;font-size:13px",
-      text: t(
-        "Hold {0} in any app, speak, let go: your words are pasted where you type.",
-        { 0: key },
-      ),
-    }),
-  );
-  body.append(
-    row(
-      t("Turn on dictation"),
-      null,
-      toggle(status.prefs.enabled, (on) => {
-        void ctx
-          .setPrefs((p) => (p.enabled = on))
-          .then(() => ctx.navigate("dictation"));
-      }),
-    ),
-  );
+
   // Arara needs the shared Whisper download even when it is not yet installed.
   const arara =
     status.platform === "windows" && status.prefs.speechModel === "arara_pt_br";
-  if (arara || dictationModel(status) === status.models.whisper) {
-    body.append(
+  const modelRow =
+    arara || dictationModel(status) === status.models.whisper
+      ? row(
+          "Whisper Large v3 Turbo",
+          null,
+          modelsControl(ctx, () => ctx.navigate("dictation"), "whisper"),
+        )
+      : row(
+          "Parakeet offline",
+          null,
+          modelsControl(ctx, () => ctx.navigate("dictation")),
+        );
+
+  const leftCol = h(
+    "div",
+    { class: "hub-setup-col" },
+    h(
+      "div",
+      { class: "hub-setup-row" },
       row(
-        "Whisper Large v3 Turbo, no seu computador",
-        "O modelo do ditado, offline. Troque em Ditado → Ajustes → Reconhecimento.",
-        modelsControl(ctx, () => ctx.navigate("dictation"), "whisper"),
-      ),
-    );
-  } else {
-    body.append(
-      row(
-        t("Parakeet, on your computer"),
-        t(
-          "The most accurate, offline, 25 languages. Downloaded once (about {0} MB).",
-          { 0: number(status.models.downloadMb) },
+        "Ativar ditado",
+        null,
+        toggle(
+          status.prefs.enabled,
+          (on) => {
+            void ctx
+              .setPrefs((p) => (p.enabled = on))
+              .then(() => ctx.navigate("dictation"));
+          },
+          "Ativar ditado",
         ),
-        modelsControl(ctx, () => ctx.navigate("dictation")),
       ),
-    );
-  }
-  return glowCard("#FB923C", body);
+    ),
+    h("div", { class: "hub-setup-row" }, row(t("Microphone"), null, micSelect)),
+    h("div", { class: "hub-setup-row" }, modelRow),
+  );
+
+  const testBox = createDictationTestBox(key);
+  const rightCol = h(
+    "div",
+    { class: "hub-mic-sandbox" },
+    micTest.el,
+    testBox.el,
+  );
+
+  const section = card(
+    h("h2", { class: "hub-setup-title", text: "Configurar ditado local" }),
+    h("div", { class: "hub-setup-grid" }, leftCol, rightCol),
+  );
+  section.classList.add("hub-setup-card");
+  section.setAttribute("aria-label", t("Dictate anywhere on your computer"));
+  return section;
 }
