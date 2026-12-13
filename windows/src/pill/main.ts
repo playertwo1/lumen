@@ -12,6 +12,7 @@ import {
   FlowBridge,
   clock,
   type CommandButton,
+  type Edge,
   type PillState,
 } from "../core/flow";
 import type { Settings } from "../core/state";
@@ -29,11 +30,34 @@ import { decorativeCanvas } from "../views/dom";
 import { livePreviewCard } from "./live-preview";
 import { listeningMascot } from "./mascot";
 import { announce } from "../core/live-region";
+import { wireToolbar, type ToolbarHandle } from "../views/a11y";
 
 const RESTING_LENGTH = 44;
 const RESTING_THICKNESS = 8;
 const OPEN_THICKNESS = 34;
 const BANDS = 9;
+const TOOLTIP_ID = "pill-tooltip";
+
+const EDGE_PRESETS: readonly {
+  edge: Edge;
+  icon: string;
+  label: () => string;
+}[] = [
+  { edge: "bottom", icon: "edgeBottom", label: () => t("Bottom") },
+  {
+    edge: "bottom-left",
+    icon: "edgeBottomLeft",
+    label: () => t("Bottom-left"),
+  },
+  {
+    edge: "bottom-right",
+    icon: "edgeBottomRight",
+    label: () => t("Bottom-right"),
+  },
+  { edge: "left", icon: "edgeLeft", label: () => t("Left") },
+  { edge: "right", icon: "edgeRight", label: () => t("Right") },
+  { edge: "top", icon: "edgeTop", label: () => t("Top") },
+];
 
 let state: PillState = {
   phase: "idle",
@@ -48,12 +72,21 @@ let platform: "windows" | "linux" = navigator.userAgent.includes("Windows")
   ? "windows"
   : "linux";
 let hovered = false;
+let keyboardActive = false;
 /** The toolbar shows the command buttons instead of the dictation ones (M2b). */
 let commandsOpen = false;
+/** The toolbar shows the edge position presets instead of the dictation buttons. */
+let edgeMenuOpen = false;
 let commandButtons: CommandButton[] = [];
 let tooltip: string | null = null;
+let tooltipOwnerId: string | null = null;
+let tooltipHideTimer: number | null = null;
+let tooltipHovered = false;
+let tooltipDismissedForId: string | null = null;
 let unhover: number | null = null;
 let visible = false;
+let toolbarHandle: ToolbarHandle | null = null;
+let pendingFocusId: string | null = null;
 const levels = new Array<number>(BANDS).fill(0);
 const target = new Array<number>(BANDS).fill(0);
 
@@ -92,6 +125,7 @@ type Look =
   | "resting"
   | "toolbar"
   | "commands"
+  | "edgeMenu"
   | "note"
   | "live"
   | "handsFree"
@@ -112,7 +146,8 @@ function look(): Look {
     default:
       if (state.voice) return "voice";
       if (state.noteStartedAt) return "note";
-      if (!hovered) return "resting";
+      if (!hovered && !keyboardActive) return "resting";
+      if (edgeMenuOpen) return "edgeMenu";
       return commandsOpen ? "commands" : "toolbar";
   }
 }
@@ -144,11 +179,13 @@ function openLength(l: Look): number {
     ? Date.now() - state.noteStartedAt >= 3_600_000
     : false;
   switch (l) {
-    // Mochi and `n` buttons: 60 + 30 each (the dictation toolbar is Mochi and 5: 210).
+    // Mochi and `n` buttons: 60 + 30 each (the dictation toolbar is Mochi and 6: 240).
     case "toolbar":
-      return 210;
+      return 240;
     case "commands":
       return 60 + 30 * (commandButtons.length + 1);
+    case "edgeMenu":
+      return 60 + 30 * (EDGE_PRESETS.length + 1);
     case "note":
       return vertical() ? 128 : hours ? 152 : 136;
     case "handsFree":
@@ -162,43 +199,114 @@ function openLength(l: Look): number {
   }
 }
 
+function clearTooltipTimer() {
+  if (tooltipHideTimer !== null) {
+    clearTimeout(tooltipHideTimer);
+    tooltipHideTimer = null;
+  }
+}
+
+function showTooltip(tip: string, ownerId: string) {
+  clearTooltipTimer();
+  if (tooltip === tip && tooltipOwnerId === ownerId) return;
+  tooltip = tip;
+  tooltipOwnerId = ownerId;
+  render();
+}
+
+function scheduleHideTooltip(ownerId: string) {
+  clearTooltipTimer();
+  tooltipHideTimer = window.setTimeout(() => {
+    tooltipHideTimer = null;
+    if (tooltipHovered) return;
+    const active = document.activeElement as HTMLElement | null;
+    if (active?.id === ownerId && tooltipDismissedForId !== ownerId) return;
+    if (tooltipOwnerId === ownerId) {
+      tooltip = null;
+      tooltipOwnerId = null;
+      render();
+    }
+  }, 150);
+}
+
+function dismissTooltip() {
+  clearTooltipTimer();
+  tooltipHovered = false;
+  const active = document.activeElement as HTMLElement | null;
+  if (active?.id) tooltipDismissedForId = active.id;
+  tooltip = null;
+  tooltipOwnerId = null;
+  render();
+}
+
 function pillButton(
   icon: string,
   tip: string,
   action: () => void,
-  opts: { small?: boolean; filled?: boolean } = {},
-): HTMLElement {
+  opts: {
+    id?: string;
+    label?: string;
+    small?: boolean;
+    filled?: boolean;
+    active?: boolean;
+    expanded?: boolean;
+    hasPopup?: string;
+  } = {},
+): HTMLButtonElement {
   const b = el(
     "button",
-    ["pbtn", opts.small ? "small" : "", opts.filled ? "filled" : ""]
+    [
+      "pbtn",
+      opts.small ? "small" : "",
+      opts.filled ? "filled" : "",
+      opts.active ? "active" : "",
+    ]
       .filter(Boolean)
       .join(" "),
   );
-  b.setAttribute("aria-label", tip);
+  b.setAttribute("type", "button");
+  b.type = "button";
+  if (opts.id) b.id = opts.id;
+  b.setAttribute("aria-label", opts.label ?? tip);
+  if (opts.active !== undefined) {
+    b.setAttribute("aria-pressed", String(opts.active));
+  }
+  if (opts.expanded !== undefined) {
+    b.setAttribute("aria-expanded", String(opts.expanded));
+  }
+  if (opts.hasPopup) {
+    b.setAttribute("aria-haspopup", opts.hasPopup);
+  }
   b.append(svgIcon(icon));
   b.addEventListener("click", (e) => {
     e.stopPropagation();
     action();
   });
   b.addEventListener("pointerenter", () => {
-    if (tooltip === tip) return;
-    tooltip = tip;
-    render();
+    tooltipDismissedForId = null;
+    showTooltip(tip, b.id);
   });
   b.addEventListener("pointerleave", () => {
-    if (tooltip === tip) {
-      tooltip = null;
-      render();
+    scheduleHideTooltip(b.id);
+  });
+  b.addEventListener("focusin", () => {
+    if (tooltipDismissedForId !== b.id) {
+      showTooltip(tip, b.id);
     }
+  });
+  b.addEventListener("focusout", () => {
+    if (tooltipDismissedForId === b.id) tooltipDismissedForId = null;
+    scheduleHideTooltip(b.id);
   });
   return b;
 }
 
-/** A command button: still hoverable when off, so its tip can say why. */
-function commandButton(b: CommandButton): HTMLElement {
+/** A command button: still hoverable and focusable when off, so its tip and description say why. */
+function commandButton(b: CommandButton): HTMLButtonElement {
+  const tip = b.available ? t(b.label) : `${t(b.label)} · ${b.reason ?? ""}`;
   const btn = pillButton(
     b.icon,
-    b.available ? t(b.label) : `${t(b.label)} · ${b.reason ?? ""}`,
+    tip,
     () => {
       if (!b.available || btn.classList.contains("busy")) return;
       btn.classList.add("busy");
@@ -207,10 +315,13 @@ function commandButton(b: CommandButton): HTMLElement {
         flash(r ? r.text : t("Commands"));
       });
     },
+    { id: `pill-cmd-${b.id}`, label: t(b.label) },
   );
   btn.classList.toggle("off", !b.available);
   btn.setAttribute("aria-disabled", String(!b.available));
-  btn.setAttribute("aria-label", t(b.label));
+  if (!b.available && b.reason) {
+    btn.setAttribute("aria-description", b.reason);
+  }
   return btn;
 }
 
@@ -218,6 +329,7 @@ let flashTimer: number | null = null;
 /** The result of a command, in the pill's bubble for a moment. */
 function flash(text: string) {
   tooltip = text;
+  tooltipOwnerId = null;
   announce(text, { politeness: "polite" });
   render();
   if (flashTimer !== null) clearTimeout(flashTimer);
@@ -228,10 +340,99 @@ function flash(text: string) {
   }, 2200);
 }
 
+function collapseToolbar(restorePrior = true) {
+  clearTooltipTimer();
+  if (unhover !== null) {
+    clearTimeout(unhover);
+    unhover = null;
+  }
+  const wasFocused = keyboardActive;
+  const wasHovered = hovered;
+  hovered = false;
+  keyboardActive = false;
+  commandsOpen = false;
+  edgeMenuOpen = false;
+  tooltip = null;
+  tooltipOwnerId = null;
+  tooltipHovered = false;
+  tooltipDismissedForId = null;
+  pendingFocusId = null;
+  if (wasHovered) void FlowBridge.pillHover(false);
+  if (wasFocused) void FlowBridge.pillFocus(false, restorePrior);
+  render();
+}
+
+function expandFromKeyboard() {
+  if (!visible) return;
+  const wasOpen = hovered || keyboardActive;
+  if (unhover !== null) {
+    clearTimeout(unhover);
+    unhover = null;
+  }
+  keyboardActive = true;
+  hovered = true;
+  commandsOpen = false;
+  edgeMenuOpen = false;
+  pendingFocusId = "pill-btn-dictate";
+  void FlowBridge.pillHover(true);
+  void FlowBridge.pillFocus(true, true);
+  if (!wasOpen) announce(t("Toolbar opened"), { politeness: "polite" });
+  render();
+}
+
+function runPillAction(action: string, id?: number) {
+  if (keyboardActive) {
+    collapseToolbar(action !== "hub");
+  }
+  void FlowBridge.pillAction(action, id);
+}
+
 function setCommands(on: boolean) {
   commandsOpen = on;
+  edgeMenuOpen = false;
   tooltip = null;
+  tooltipOwnerId = null;
+  pendingFocusId = on ? "pill-btn-back" : "pill-btn-commands";
+  if (on) announce(t("Commands opened"), { politeness: "polite" });
   render();
+}
+
+function setEdgeMenu(on: boolean) {
+  edgeMenuOpen = on;
+  commandsOpen = false;
+  tooltip = null;
+  tooltipOwnerId = null;
+  pendingFocusId = on ? `pill-edge-${state.edge}` : "pill-btn-move";
+  if (on) announce(t("Move pill menu opened"), { politeness: "polite" });
+  render();
+}
+
+function selectEdge(edge: Edge, label: string) {
+  edgeMenuOpen = false;
+  tooltip = null;
+  tooltipOwnerId = null;
+  pendingFocusId = "pill-btn-move";
+  void FlowBridge.pillSetEdge(edge);
+  announce(t("Pill moved to {0}", { 0: label }), { politeness: "polite" });
+  render();
+}
+
+function handleToolbarEscape(e: KeyboardEvent) {
+  e.preventDefault();
+  e.stopPropagation();
+  if (tooltip !== null && flashTimer === null) {
+    dismissTooltip();
+    return;
+  }
+  if (edgeMenuOpen) {
+    setEdgeMenu(false);
+    return;
+  }
+  if (commandsOpen) {
+    setCommands(false);
+    return;
+  }
+  collapseToolbar(true);
 }
 
 /** Opens the command buttons with the list as Rust sees it now (a tool may be off, or paused). */
@@ -252,10 +453,40 @@ function noteClock(): HTMLElement {
   return span;
 }
 
+function toolbarLabel(l: Look): string | null {
+  switch (l) {
+    case "toolbar":
+      return t("Dictation toolbar");
+    case "commands":
+      return t("Commands");
+    case "edgeMenu":
+      return t("Move pill");
+    case "handsFree":
+      return t("Hands-free dictation");
+    case "note":
+      return t("Call recording");
+    default:
+      return null;
+  }
+}
+
 function content(l: Look): HTMLElement {
   const c = el("div", "content");
   const key = keyLabel(state.key, platform);
   switch (l) {
+    case "resting": {
+      const trigger = el("button", "pill-trigger");
+      trigger.setAttribute("type", "button");
+      trigger.type = "button";
+      trigger.id = "pill-trigger";
+      trigger.setAttribute("aria-label", t("Dictation toolbar"));
+      trigger.setAttribute("aria-expanded", "false");
+      trigger.addEventListener("click", (e) => {
+        e.stopPropagation();
+        expandFromKeyboard();
+      });
+      return trigger;
+    }
     case "toolbar": {
       c.style.gap = "4px";
       const m = mochiSlot();
@@ -265,24 +496,38 @@ function content(l: Look): HTMLElement {
         pillButton(
           "mic",
           t("Dictate · {0}", { 0: key }),
-          () => void FlowBridge.pillAction("dictate"),
+          () => runPillAction("dictate"),
+          { id: "pill-btn-dictate", label: t("Dictate") },
         ),
-        pillButton(
-          "record",
-          t("Record a call"),
-          () => void FlowBridge.pillAction("note"),
-        ),
+        pillButton("record", t("Record a call"), () => runPillAction("note"), {
+          id: "pill-btn-note",
+          label: t("Record a call"),
+        }),
         pillButton(
           "copy",
           "Copiar último ditado",
-          () => void FlowBridge.pillAction("copyLast"),
+          () => runPillAction("copyLast"),
+          {
+            id: "pill-btn-copy",
+            label: "Copiar último ditado",
+          },
         ),
-        pillButton(
-          "window",
-          t("Open Coucou"),
-          () => void FlowBridge.pillAction("hub"),
-        ),
-        pillButton("bolt", t("Commands"), () => void openCommands()),
+        pillButton("window", t("Open Coucou"), () => runPillAction("hub"), {
+          id: "pill-btn-hub",
+          label: t("Open Coucou"),
+        }),
+        pillButton("bolt", t("Commands"), () => void openCommands(), {
+          id: "pill-btn-commands",
+          label: t("Commands"),
+          expanded: false,
+          hasPopup: "true",
+        }),
+        pillButton("move", t("Move pill"), () => setEdgeMenu(true), {
+          id: "pill-btn-move",
+          label: t("Move pill"),
+          expanded: false,
+          hasPopup: "menu",
+        }),
       );
       break;
     }
@@ -292,25 +537,60 @@ function content(l: Look): HTMLElement {
       m.style.margin = vertical() ? "0 0 5px" : "0 5px 0 0";
       c.append(
         m,
-        pillButton("chevronLeft", t("Back"), () => setCommands(false)),
+        pillButton("chevronLeft", t("Back"), () => setCommands(false), {
+          id: "pill-btn-back",
+          label: t("Back"),
+        }),
       );
       for (const b of commandButtons) c.append(commandButton(b));
       break;
     }
+    case "edgeMenu": {
+      c.style.gap = "4px";
+      const m = mochiSlot();
+      m.style.margin = vertical() ? "0 0 5px" : "0 5px 0 0";
+      c.append(
+        m,
+        pillButton("chevronLeft", t("Back"), () => setEdgeMenu(false), {
+          id: "pill-edge-back",
+          label: t("Back"),
+        }),
+      );
+      for (const preset of EDGE_PRESETS) {
+        const edgeLabel = preset.label();
+        c.append(
+          pillButton(
+            preset.icon,
+            edgeLabel,
+            () => selectEdge(preset.edge, edgeLabel),
+            {
+              id: `pill-edge-${preset.edge}`,
+              label: edgeLabel,
+              active: state.edge === preset.edge,
+            },
+          ),
+        );
+      }
+      break;
+    }
     case "handsFree":
       c.append(
-        pillButton(
-          "x",
-          t("Cancel"),
-          () => void FlowBridge.pillAction("cancel"),
-          { small: true },
-        ),
+        pillButton("x", t("Cancel"), () => runPillAction("cancel"), {
+          id: "pill-btn-cancel",
+          label: t("Cancel"),
+          small: true,
+        }),
         barsEl,
         pillButton(
           "check",
           t("Paste · or press {0}", { 0: key }),
-          () => void FlowBridge.pillAction("finish"),
-          { small: true, filled: true },
+          () => runPillAction("finish"),
+          {
+            id: "pill-btn-finish",
+            label: t("Paste"),
+            small: true,
+            filled: true,
+          },
         ),
       );
       break;
@@ -332,11 +612,15 @@ function content(l: Look): HTMLElement {
     case "note": {
       c.style.gap = vertical() ? "6px" : "8px";
       const stop = el("button", "stop");
+      stop.setAttribute("type", "button");
+      stop.type = "button";
+      stop.id = "pill-btn-stop";
       stop.title = t("Stop");
+      stop.setAttribute("aria-label", t("Stop"));
       stop.append(el("i"));
       stop.addEventListener("click", (e) => {
         e.stopPropagation();
-        void FlowBridge.pillAction("stopNote");
+        runPillAction("stopNote");
       });
       c.append(mochiSlot(), el("span", "rec"), noteClock(), stop);
       break;
@@ -368,30 +652,33 @@ function bubble(): HTMLElement | null {
       const actions = el("div", "bubble-actions");
       if (a.action) {
         const act = el("button", "act", a.action);
-        act.addEventListener(
-          "click",
-          () => void FlowBridge.pillAction("announcement", a.id),
+        act.setAttribute("type", "button");
+        act.type = "button";
+        act.setAttribute("aria-label", a.action);
+        act.addEventListener("click", () =>
+          runPillAction("announcement", a.id),
         );
         actions.append(act);
       }
       if (a.secondaryAction) {
         const sec = el("button", "act secondary", a.secondaryAction);
-        sec.addEventListener(
-          "click",
-          () => void FlowBridge.pillAction("announcementSecondary", a.id),
+        sec.setAttribute("type", "button");
+        sec.type = "button";
+        sec.setAttribute("aria-label", a.secondaryAction);
+        sec.addEventListener("click", () =>
+          runPillAction("announcementSecondary", a.id),
         );
         actions.append(sec);
       }
       b.append(actions);
     }
     const close = el("button", "close");
+    close.setAttribute("type", "button");
+    close.type = "button";
     close.title = t("Close");
     close.setAttribute("aria-label", t("Close"));
     close.append(svgIcon("x"));
-    close.addEventListener(
-      "click",
-      () => void FlowBridge.pillAction("dismiss", a.id),
-    );
+    close.addEventListener("click", () => runPillAction("dismiss", a.id));
     b.append(close);
     return b;
   }
@@ -403,12 +690,30 @@ function bubble(): HTMLElement | null {
     else if (!v.heard) b.append(el("span", "heard", t("Listening…")));
     // J14.3: parar a fala e a ferramenta em execução, sem esperar.
     const stop = el("button", "act", t("Stop"));
+    stop.setAttribute("type", "button");
+    stop.type = "button";
+    stop.setAttribute("aria-label", t("Stop"));
     stop.addEventListener("click", () => void FlowBridge.voiceStop());
     b.append(stop);
     return b;
   }
   const text = tooltip ?? (vertical() ? messageText() : null);
-  return text ? el("div", "bubble", text) : null;
+  if (!text) return null;
+  const tipEl = el("div", "bubble", text);
+  if (tooltip !== null) {
+    tipEl.id = TOOLTIP_ID;
+    tipEl.setAttribute("role", "tooltip");
+    tipEl.addEventListener("pointerenter", () => {
+      tooltipHovered = true;
+      clearTooltipTimer();
+      setHovered(true);
+    });
+    tipEl.addEventListener("pointerleave", () => {
+      tooltipHovered = false;
+      if (tooltipOwnerId) scheduleHideTooltip(tooltipOwnerId);
+    });
+  }
+  return tipEl;
 }
 
 // ── Drawing ───────────────────────────────────────────────────────────────────
@@ -458,9 +763,27 @@ function syncAnnouncements() {
   }
 }
 
+function syncTooltipDescribedBy() {
+  if (!capsule) return;
+  const hasTip = Boolean(
+    tooltip !== null && root.querySelector(`#${TOOLTIP_ID}`),
+  );
+  for (const btn of capsule.querySelectorAll("button")) {
+    if (hasTip && tooltipOwnerId && btn.id === tooltipOwnerId) {
+      btn.setAttribute("aria-describedby", TOOLTIP_ID);
+    } else if (btn.getAttribute("aria-describedby") === TOOLTIP_ID) {
+      btn.removeAttribute("aria-describedby");
+    }
+  }
+}
+
 function render() {
   if (!visible) {
     root.style.display = "none";
+    toolbarHandle?.destroy();
+    toolbarHandle = null;
+    capsule = null;
+    lastKey = "";
     root.replaceChildren();
     lastAnnouncedMessage = "";
     lastAnnouncedBanner = "";
@@ -476,17 +799,31 @@ function render() {
   const thickness = open ? OPEN_THICKNESS : RESTING_THICKNESS;
   root.className = `${state.edge}${vertical() ? " vertical" : ""}`;
   const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
+  let focusRestoreId: string | null = null;
+  let hadFocusInCapsule = false;
   if (!capsule || key !== lastKey) {
     lastKey = key;
-    const next = el("div", "capsule");
-    next.append(content(l));
-    if (capsule) {
-      // Keep the size it had, so the new one grows from it.
-      next.style.width = capsule.style.width;
-      next.style.height = capsule.style.height;
+    const active = document.activeElement as HTMLElement | null;
+    if (active && capsule?.contains(active)) {
+      hadFocusInCapsule = true;
+      if (active.id) focusRestoreId = active.id;
     }
-    capsule?.remove();
-    capsule = next;
+    toolbarHandle?.destroy();
+    toolbarHandle = null;
+    if (!capsule) {
+      capsule = el("div", "capsule");
+    }
+    const nextContent = content(l);
+    capsule.replaceChildren(nextContent);
+    const label = toolbarLabel(l);
+    if (label) {
+      toolbarHandle = wireToolbar({
+        toolbar: nextContent,
+        label,
+        orientation: vertical() ? "vertical" : "horizontal",
+        onEscape: handleToolbarEscape,
+      });
+    }
   }
   capsule.classList.toggle("open", open);
   capsule.classList.toggle("handsfree", l === "handsFree");
@@ -521,6 +858,17 @@ function render() {
   const previewLine = preview?.querySelector<HTMLElement>(".live-preview-line");
   if (previewLine) previewLine.scrollTop = previewLine.scrollHeight;
   if (capsule.parentNode !== root) root.append(capsule);
+  const desiredFocus = pendingFocusId ?? focusRestoreId;
+  pendingFocusId = null;
+  if (desiredFocus) {
+    const restored = toolbarHandle?.focusById(desiredFocus) ?? false;
+    if (!restored) {
+      capsule.querySelector<HTMLElement>(`#${desiredFocus}`)?.focus();
+    }
+  } else if (hadFocusInCapsule && toolbarHandle) {
+    toolbarHandle.focusFirst();
+  }
+  syncTooltipDescribedBy();
   mochi.setState(
     state.phase === "thinking" || state.voice?.phase === "thinking"
       ? "thinking"
@@ -540,23 +888,25 @@ function reportHot() {
   const rects: [number, number, number, number][] = [];
   const W = window.innerWidth;
   const H = window.innerHeight;
-  const open = look() !== "resting";
+  const l = look();
+  const open = l !== "resting";
+  const openSpan = Math.max(200, openLength(l) + 20);
   // The pill: a generous zone around the small resting one, the capsule once open.
   if (state.edge === "bottom" || state.edge === "top") {
-    const w = open ? 220 : 96;
+    const w = open ? openSpan : 96;
     const h = open ? 46 : 26;
     rects.push([(W - w) / 2, state.edge === "top" ? 0 : H - h, w, h]);
   } else if (state.edge === "bottom-left") {
-    const w = open ? 220 : 96;
+    const w = open ? openSpan : 96;
     const h = open ? 46 : 26;
     rects.push([0, H - h, w, h]);
   } else if (state.edge === "bottom-right") {
-    const w = open ? 220 : 96;
+    const w = open ? openSpan : 96;
     const h = open ? 46 : 26;
     rects.push([W - w, H - h, w, h]);
   } else {
     const w = open ? 46 : 26;
-    const h = open ? 220 : 96;
+    const h = open ? openSpan : 96;
     rects.push([state.edge === "left" ? 0 : W - w, (H - h) / 2, w, h]);
   }
   const b = root.querySelector<HTMLElement>(".bubble");
@@ -580,13 +930,16 @@ function setHovered(inside: boolean) {
       void FlowBridge.pillHover(true);
       render();
     }
-  } else if (hovered && unhover === null) {
+  } else if (hovered && !keyboardActive && unhover === null) {
     // A short grace, to move from the pill to its bubble.
     unhover = window.setTimeout(() => {
       unhover = null;
+      if (keyboardActive || tooltipHovered) return;
       hovered = false;
       commandsOpen = false;
+      edgeMenuOpen = false;
       tooltip = null;
+      tooltipOwnerId = null;
       void FlowBridge.pillHover(false);
       render();
     }, 250);
@@ -901,11 +1254,25 @@ async function main() {
   void onEvent<boolean>("pill-visible", (v) => {
     visible = v;
     if (!v) {
+      clearTooltipTimer();
       hovered = false;
+      keyboardActive = false;
       commandsOpen = false;
+      edgeMenuOpen = false;
       tooltip = null;
+      tooltipOwnerId = null;
+      tooltipHovered = false;
+      tooltipDismissedForId = null;
+      pendingFocusId = null;
     }
     render();
+  });
+  void onEvent<boolean>("pill-focus", (focused) => {
+    if (focused) expandFromKeyboard();
+    else collapseToolbar(true);
+  });
+  window.addEventListener?.("blur", () => {
+    if (keyboardActive) collapseToolbar(false);
   });
   // Windows: the cursor poll tells when the pointer is over the pill.
   void onEvent<boolean>("pill-pointer", (inside) => {

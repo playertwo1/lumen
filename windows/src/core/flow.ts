@@ -534,6 +534,11 @@ export const FlowBridge = {
     call<void>("pill_drag_start", { grabX, grabY }),
   /** …until it is let go: then it sticks to the nearest edge of the screen. */
   pillDragEnd: () => call<void>("pill_drag_end"),
+  /** Moves the pill to a preset screen edge without dragging (WCAG 2.2 SC 2.5.7). */
+  pillSetEdge: (edge: Edge) => call<void>("pill_set_edge", { edge }),
+  /** Toggles on-demand keyboard activation on the pill window. */
+  pillFocus: (focused: boolean, restorePrior = true) =>
+    call<void>("pill_focus", { focused, restorePrior }),
   pillAction: (action: string, id?: number) =>
     call<void>("pill_action", { action, id: id ?? null }),
   /** The pill has said what « OK Coucou » answered. */
