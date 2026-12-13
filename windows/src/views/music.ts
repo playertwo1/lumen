@@ -11,6 +11,7 @@ import {
   PLAYER_ID,
   currentCover,
   lyricWindow,
+  musicCardVisible,
   musicPosition,
   withMusicPlaying,
 } from "../core/music";
@@ -24,18 +25,11 @@ import {
   syncNowPlayingArtwork,
 } from "./now-playing";
 
+export { musicCardVisible };
+
 export interface MusicCardHost {
   el: HTMLElement;
   sync(): void;
-}
-
-/** O cartão está na tela: ilha aberta, visão geral, pílula do player em foco. */
-export function musicCardVisible(): boolean {
-  return (
-    State.mode === "expanded" &&
-    State.view === "overview" &&
-    State.focusTask?.id === PLAYER_ID
-  );
 }
 
 const { togglePlay, seek } = createNowPlayingActions({

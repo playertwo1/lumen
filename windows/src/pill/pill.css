@@ -108,6 +108,22 @@ body {
     0 4px 10px rgba(0, 0, 0, 0.35);
 }
 
+.capsule:focus-within {
+  overflow: visible;
+}
+
+.pill-trigger {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  background: transparent;
+  cursor: pointer;
+  padding: 0;
+}
+
 /* J14.3: o microfone da voz está aberto. Um ponto estático, sem animação. */
 .capsule.mic-open::after {
   content: "";
@@ -191,6 +207,11 @@ body {
 
 .pbtn:hover {
   background: rgba(255, 255, 255, 0.14);
+}
+
+.pbtn.active {
+  background: rgba(255, 255, 255, 0.22);
+  color: #fff;
 }
 
 .pbtn.small {
@@ -312,7 +333,7 @@ body {
   padding: 10px 10px 10px 14px;
   gap: 10px;
   white-space: normal;
-  max-width: 420px;
+  max-width: 496px;
   align-items: center;
 }
 
@@ -369,6 +390,13 @@ body {
   flex: 1 1 auto;
 }
 
+.bubble-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
 .bubble .act {
   border: 0;
   border-radius: 999px;
@@ -380,11 +408,23 @@ body {
   white-space: nowrap;
 }
 
+.bubble .act.secondary {
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: #e8e9ec;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+}
+
+.bubble .act.secondary:hover {
+  background: rgba(255, 255, 255, 0.15);
+}
+
 .bubble .close {
   position: relative;
   border: 0;
   width: 22px;
   height: 22px;
+  flex: 0 0 22px;
   border-radius: 50%;
   background: rgba(255, 255, 255, 0.12);
   color: #c7cad0;
@@ -408,12 +448,6 @@ body {
   transform: translate(-50%, -50%);
 }
 
-.pbtn:focus-visible,
-.stop:focus-visible,
-.bubble .close:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.65);
-  outline-offset: 2px;
-}
 
 .bubble .close svg {
   width: 10px;
@@ -448,10 +482,14 @@ body {
   .bubble { animation: none; }
 }
 
-/* A command button that cannot run now: kept hoverable, so its tip says why. */
+/* A command button that cannot run now: kept hoverable and focusable, so its tip says why.
+   Dim the icon rather than the button itself so the :focus-visible ring stays full contrast. */
 .pbtn.off {
-  opacity: 0.35;
   cursor: default;
+}
+
+.pbtn.off svg {
+  opacity: 0.35;
 }
 
 .pbtn.busy {

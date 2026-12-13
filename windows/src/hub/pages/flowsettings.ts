@@ -19,6 +19,7 @@ import {
   type SummaryEngine,
 } from "../../core/flow";
 import { comboFromKeys } from "../keys";
+import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
 import {
@@ -106,19 +107,34 @@ function listenModels(
   shared.subs.add(sub);
 }
 
-/** Copies the failed download's diagnostic text; the label says how it went. */
-function copyDiagnosticButton(text: string): HTMLButtonElement {
+/** Copies privacy-safe diagnostic text (static or fetched on click); the label says how it went. */
+function copyDiagnosticButton(
+  textOrLoader: string | (() => Promise<string | null>),
+): HTMLButtonElement {
   const copy: HTMLButtonElement = button(
     "Copiar diagnóstico",
     () => {
-      navigator.clipboard?.writeText(text).then(
-        () => {
-          copy.textContent = "Diagnóstico copiado";
-        },
-        () => {
+      const write = (text: string | null) => {
+        if (!text) {
           copy.textContent = "Não foi possível copiar";
-        },
-      );
+          return;
+        }
+        navigator.clipboard?.writeText(text).then(
+          () => {
+            copy.textContent = "Diagnóstico copiado";
+          },
+          () => {
+            copy.textContent = "Não foi possível copiar";
+          },
+        );
+      };
+      if (typeof textOrLoader === "string") {
+        write(textOrLoader);
+      } else {
+        void textOrLoader().then(write, () => {
+          copy.textContent = "Não foi possível copiar";
+        });
+      }
     },
     "",
     true,
@@ -561,12 +577,26 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   ];
   if (prefs.mic && !mics.some(([id]) => id === prefs.mic))
     mics.push([prefs.mic, prefs.mic]);
+  let selectedMic = prefs.mic;
+  const micTest = createMicTestControl(ctx, () => selectedMic);
+  const micKey = keyLabel(
+    status.keys === "wayland" ? "wayland" : flowKeyId(prefs),
+    status.platform,
+  );
+  const dictationTest = createDictationTestBox(micKey);
   const micCard = card(
     row(
       t("Microphone"),
       t("The one Coucou listens to for dictation and calls."),
-      select(mics, prefs.mic, (mic) => void ctx.setPrefs((p) => (p.mic = mic))),
+      select(mics, prefs.mic, (mic) => {
+        selectedMic = mic;
+        void ctx
+          .setPrefs((p) => (p.mic = mic))
+          .then(() => micTest.restartIfTesting(mic));
+      }),
     ),
+    divider(),
+    h("div", { class: "hub-mic-sandbox-inline" }, micTest.el, dictationTest.el),
   );
   // Silence while you speak (flow/hush.rs): Windows mutes each app on its own.
   if (status.platform === "windows") {
@@ -786,6 +816,12 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         String(prefs.keepDays),
         (v) => void ctx.setPrefs((p) => (p.keepDays = Number(v))),
       ),
+    ),
+    divider(),
+    row(
+      "Diagnóstico do ditado",
+      "Totais e latências locais, sem texto ditado.",
+      copyDiagnosticButton(() => FlowBridge.dictationDiagnostic()),
     ),
     divider(),
     confirmRow,

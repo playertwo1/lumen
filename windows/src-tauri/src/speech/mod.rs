@@ -596,6 +596,20 @@ pub fn profile_ready(profile: DictationProfile) -> bool {
         || (!profile.requires_whisper() && PARAKEET.is_present())
 }
 
+/// Whether the recognizer for this profile is already loaded in memory (warm vs cold).
+pub fn profile_is_warm(profile: DictationProfile) -> bool {
+    if profile.uses_whisper() {
+        let language = profile_language(profile);
+        if cached_whisper(&language).is_some() {
+            return true;
+        }
+        if profile.requires_whisper() || WHISPER.is_present() {
+            return false;
+        }
+    }
+    recognizer_slot().lock().unwrap().is_some()
+}
+
 pub fn preload() {
     preload_profile(shared_profile());
 }
