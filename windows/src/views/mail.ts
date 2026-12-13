@@ -459,7 +459,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
     for (const f of MAIL_FILTERS) {
       filters.append(
         h("button", {
-          class: f === filter ? "mail-chip on" : "mail-chip",
+          type: "button",
+          class:
+            f === filter ? "mail-chip hit-target on" : "mail-chip hit-target",
           text: filterTitle(f),
           onclick: () => {
             filter = f;

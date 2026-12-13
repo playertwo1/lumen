@@ -2530,6 +2530,7 @@ function chipsPage(
     for (const w of list) {
       const remove = h("button", {
         type: "button",
+        class: "hit-target",
         title: `${t("Delete")} ${w}`,
         "aria-label": `${t("Delete")} ${w}`,
       });
