@@ -154,6 +154,12 @@ jobs:
           if bad:
               sys.exit(f"tag says {tag} but {'; '.join(bad)}")
 
+          notes_file = Path(f"../docs/arquivadas/releases/windows-v{tag}-notes.md")
+          if not notes_file.is_file():
+              sys.exit(f"Missing release notes file: docs/arquivadas/releases/windows-v{tag}-notes.md")
+          if not notes_file.read_text(encoding="utf-8").strip():
+              sys.exit(f"Release notes file is empty: docs/arquivadas/releases/windows-v{tag}-notes.md")
+
       - name: Build synthetic bundle
         run: npm run synthetic:build
 
@@ -164,7 +170,10 @@ jobs:
         id: pack
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           npm run pack
+          if ($LASTEXITCODE -ne 0) { throw "npm run pack failed with exit code $LASTEXITCODE" }
           $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
           "version=$version" >> $env:GITHUB_OUTPUT
           Get-ChildItem release | Format-Table Name, Length
@@ -227,6 +236,8 @@ jobs:
       contents: write
       id-token: write
       attestations: write
+    env:
+      NOTES_FILE: docs/arquivadas/releases/windows-v${{ needs.build.outputs.version }}-notes.md
 
     steps:
       # Only for updating the windows-latest tag below; nothing from the repo is run.
@@ -280,8 +291,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $v = $env:VERSION
-          $notesFile = "docs/arquivadas/releases/windows-v$v-notes.md"
+          $notesFile = $env:NOTES_FILE
+          if (-not (Test-Path -LiteralPath $notesFile -PathType Leaf)) {
+            throw "Release notes file not found: $notesFile"
+          }
           # --latest=false is not cosmetic: without it GitHub hands "Latest" to
           # whichever release was published last, and the site's Download for Mac
           # button points at /releases/latest. A Windows tag would silently send
@@ -293,6 +309,7 @@ jobs:
             --title "Lumen para Windows $v" `
             --notes-file $notesFile `
             --latest=false
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
 
       - name: Update the rolling windows-latest release
         shell: pwsh
@@ -300,19 +317,36 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.build.outputs.version }}
         run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           $v = $env:VERSION
+          $notesFile = $env:NOTES_FILE
+          if (-not (Test-Path -LiteralPath $notesFile -PathType Leaf)) {
+            throw "Release notes file not found: $notesFile"
+          }
           Copy-Item "release/Lumen-Windows-$v-setup.exe" "release/Lumen-Windows-setup.exe" -Force
           Copy-Item "release/Lumen-Windows-$v.msi" "release/Lumen-Windows.msi" -Force
           Copy-Item "release/SHA256SUMS-latest" "release/SHA256SUMS" -Force
-          $exists = gh release view windows-latest 2>$null
-          if ($LASTEXITCODE -eq 0) {
+          $releaseExists = $false
+          try {
+            $PSNativeCommandUseErrorActionPreference = $false
+            $null = gh release view windows-latest 2>$null
+            $releaseExists = ($LASTEXITCODE -eq 0)
+          } finally {
+            $PSNativeCommandUseErrorActionPreference = $true
+          }
+          if ($releaseExists) {
             # The tag has to follow the release, or windows-latest keeps pointing
             # at the first commit it was ever created from and anyone building
             # from it gets an old tree.
             git tag -f windows-latest "$env:GITHUB_SHA"
+            if ($LASTEXITCODE -ne 0) { throw "git tag -f windows-latest failed with exit code $LASTEXITCODE" }
             git push -f origin windows-latest
+            if ($LASTEXITCODE -ne 0) { throw "git push -f origin windows-latest failed with exit code $LASTEXITCODE" }
             gh release edit windows-latest --title "Lumen para Windows (mais recente)" --notes-file $notesFile
+            if ($LASTEXITCODE -ne 0) { throw "gh release edit windows-latest failed with exit code $LASTEXITCODE" }
             gh release upload windows-latest "release/Lumen-Windows-setup.exe" "release/Lumen-Windows.msi" "release/SHA256SUMS" --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload windows-latest failed with exit code $LASTEXITCODE" }
           } else {
             gh release create windows-latest `
               "release/Lumen-Windows-setup.exe" `
@@ -321,4 +355,5 @@ jobs:
               --title "Lumen para Windows (mais recente)" `
               --notes-file $notesFile `
               --latest=false
+            if ($LASTEXITCODE -ne 0) { throw "gh release create windows-latest failed with exit code $LASTEXITCODE" }
           }

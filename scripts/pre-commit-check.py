@@ -54,6 +54,21 @@ WHATS_NEW_TRIGGER_FILES = {
     *WINDOWS_VERSION_FILES,
 }
 
+WORKFLOW_REQUIRED_PATHS: dict[str, tuple[str, ...]] = {
+    ".github/workflows/windows-ci.yml": (
+        "biome.json",
+        "scripts/test-whats-new.py",
+    ),
+    ".github/workflows/phone-link.yml": (
+        "biome.json",
+        "windows/package.json",
+        "windows/package-lock.json",
+    ),
+    ".github/workflows/relay.yml": (
+        "biome.json",
+    ),
+}
+
 # Secret patterns (assembled in parts where needed so this file does not match itself).
 SECRET_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("OpenAI/Anthropic key", re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}")),
@@ -473,6 +488,187 @@ def check_windows_version_alignment(staged: bool) -> list[str]:
     if len(distinct) > 1:
         summary = "\n".join(f"    {k}: {v}" for k, v in versions.items())
         errors.append(f"Windows version mismatch across release manifests:\n{summary}")
+
+    return errors
+
+
+def _parse_yaml_scalar(raw: str) -> str:
+    value = raw.strip()
+    if not value:
+        return ""
+    if value[0] in ("'", '"'):
+        quote = value[0]
+        end = 1
+        while end < len(value):
+            if value[end] == quote:
+                if quote == "'" and end + 1 < len(value) and value[end + 1] == "'":
+                    end += 2
+                    continue
+                if quote == '"' and value[end - 1] == "\\":
+                    end += 1
+                    continue
+                inner = value[1:end]
+                if quote == "'":
+                    return inner.replace("''", "'")
+                return inner
+            end += 1
+        return value[1:]
+    if " #" in value:
+        value = value.split(" #", 1)[0]
+    elif "\t#" in value:
+        value = value.split("\t#", 1)[0]
+    return value.strip()
+
+
+def _parse_yaml_flow_list(raw: str) -> list[str]:
+    inner = raw.strip()
+    if inner.startswith("[") and inner.endswith("]"):
+        inner = inner[1:-1]
+    items: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    i = 0
+    while i < len(inner):
+        ch = inner[i]
+        if quote is not None:
+            current.append(ch)
+            if ch == quote:
+                if quote == "'" and i + 1 < len(inner) and inner[i + 1] == "'":
+                    current.append(inner[i + 1])
+                    i += 2
+                    continue
+                if not (quote == '"' and i > 0 and inner[i - 1] == "\\"):
+                    quote = None
+        else:
+            if ch in ("'", '"'):
+                quote = ch
+                current.append(ch)
+            elif ch == ",":
+                parsed = _parse_yaml_scalar("".join(current))
+                if parsed:
+                    items.append(parsed)
+                current = []
+            else:
+                current.append(ch)
+        i += 1
+    parsed = _parse_yaml_scalar("".join(current))
+    if parsed:
+        items.append(parsed)
+    return items
+
+
+def parse_workflow_trigger_paths(text: str) -> dict[str, list[str]]:
+    """Extract on.pull_request.paths and on.push.paths from a GitHub Actions workflow."""
+    triggers: dict[str, list[str]] = {}
+    in_on = False
+    on_indent = -1
+    current_trigger: str | None = None
+    trigger_indent = -1
+    in_paths = False
+    paths_indent = -1
+
+    for raw_line in text.splitlines():
+        stripped = raw_line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+
+        indent = len(raw_line) - len(raw_line.lstrip(" "))
+
+        if not in_on:
+            if indent == 0 and re.match(r"^on\s*:(?:\s*#.*)?$", stripped):
+                in_on = True
+                on_indent = indent
+            continue
+
+        if indent <= on_indent:
+            break
+
+        if in_paths:
+            if stripped.startswith("- ") or stripped.startswith("-\t"):
+                if indent >= paths_indent:
+                    item = _parse_yaml_scalar(stripped[1:])
+                    if item and current_trigger is not None:
+                        triggers.setdefault(current_trigger, []).append(item)
+                    continue
+            if indent <= paths_indent:
+                in_paths = False
+                paths_indent = -1
+            else:
+                continue
+
+        if current_trigger is not None and indent <= trigger_indent:
+            current_trigger = None
+            trigger_indent = -1
+
+        if current_trigger is None:
+            m_trigger = re.match(r"^(pull_request|push)\s*:(?:\s*#.*)?$", stripped)
+            if m_trigger:
+                current_trigger = m_trigger.group(1)
+                trigger_indent = indent
+            continue
+
+        m_paths = re.match(r"^paths\s*:(.*)$", stripped)
+        if m_paths:
+            rest = m_paths.group(1).strip()
+            if rest.startswith("#") or not rest:
+                in_paths = True
+                paths_indent = indent
+                triggers.setdefault(current_trigger, [])
+            elif rest.startswith("["):
+                if " #" in rest:
+                    rest = rest.split(" #", 1)[0].strip()
+                triggers[current_trigger] = _parse_yaml_flow_list(rest)
+
+    return triggers
+
+
+def check_workflow_path_parity(staged: bool) -> list[str]:
+    errors: list[str] = []
+    for workflow_path, required_paths in WORKFLOW_REQUIRED_PATHS.items():
+        try:
+            text = read_repo_file(workflow_path, staged=staged)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{workflow_path}: failed to read workflow ({exc})")
+            continue
+
+        triggers = parse_workflow_trigger_paths(text)
+        pr_paths = triggers.get("pull_request")
+        push_paths = triggers.get("push")
+
+        if not pr_paths:
+            errors.append(f"{workflow_path}: missing or empty on.pull_request.paths")
+        if not push_paths:
+            errors.append(f"{workflow_path}: missing or empty on.push.paths")
+        if not pr_paths or not push_paths:
+            continue
+
+        pr_set = set(pr_paths)
+        push_set = set(push_paths)
+
+        only_in_pr = sorted(pr_set - push_set)
+        only_in_push = sorted(push_set - pr_set)
+        if only_in_pr:
+            errors.append(
+                f"{workflow_path}: paths in pull_request.paths missing from push.paths: "
+                + ", ".join(only_in_pr)
+            )
+        if only_in_push:
+            errors.append(
+                f"{workflow_path}: paths in push.paths missing from pull_request.paths: "
+                + ", ".join(only_in_push)
+            )
+
+        for req in required_paths:
+            missing_triggers = [
+                name
+                for name, path_set in (("pull_request.paths", pr_set), ("push.paths", push_set))
+                if req not in path_set
+            ]
+            if missing_triggers:
+                errors.append(
+                    f"{workflow_path}: required shared input '{req}' missing from "
+                    + " and ".join(missing_triggers)
+                )
 
     return errors
 
@@ -923,6 +1119,20 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  - {err}", file=sys.stderr)
         else:
             print("-> Windows version alignment OK")
+
+    run_workflow_parity = args.all_files or any(
+        f.startswith(".github/workflows/") or f == "scripts/pre-commit-check.py"
+        for f in staged_for_triggers
+    )
+    if run_workflow_parity:
+        workflow_errors = check_workflow_path_parity(staged=not args.all_files)
+        if workflow_errors:
+            failed = True
+            print("pre-commit: CI workflow path-filter parity check failed:", file=sys.stderr)
+            for err in workflow_errors:
+                print(f"  - {err}", file=sys.stderr)
+        else:
+            print("-> CI workflow path-filter parity OK")
 
     if not args.only_privacy_and_versions:
         run_whats_new = args.all_files or any(
