@@ -7,17 +7,18 @@ pub mod antigravity;
 pub mod cota;
 pub mod custo;
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use tauri::{AppHandle, Manager};
 
-use self::cota::ClaudeQuotaCache;
+use self::cota::{ClaudeQuotaCache, CodexQuotaCache};
 
 /// Estado gerenciado pelo Tauri (um só por app).
 #[derive(Default)]
 pub struct UsoAgentes {
     claude_quota: Mutex<ClaudeQuotaCache>,
+    codex_quota: Mutex<CodexQuotaCache>,
     antigravity: antigravity::Tracker,
 }
 
@@ -67,7 +68,11 @@ pub fn setup(app: &AppHandle) {
 pub fn build_live_tokens_snapshot(uso: &UsoAgentes) -> TokensSnapshot {
     let now_sec = now_secs();
     let (c5, c5r, c7, c7r, c_stale) = uso.claude_quota.lock().unwrap().to_fields(now_sec);
-    let codex = cota::read_codex_rollout_quota(&default_codex_sessions_dir(), now_sec);
+    let codex = uso
+        .codex_quota
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .read(&default_codex_sessions_dir(), now_sec);
     TokensSnapshot {
         claude_session_pct: c5,
         claude_session_reset_min: c5r,

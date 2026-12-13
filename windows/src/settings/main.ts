@@ -4,7 +4,12 @@
 // island's settings are drawn here, one Notch page at a time.
 
 import "./settings.css";
-import { alertBanner, announce, statusBanner } from "../core/live-region";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../core/live-region";
 import { googleWizard } from "../hub/conectar";
 import {
   Bridge,
@@ -964,7 +969,7 @@ function chatLocationSection(): HTMLElement {
   input.value = settings.chatLocation;
   const saveBtn = h("button", { class: "primary", text: "Salvar" });
   const clearBtn = h("button", { text: "Apagar" }) as HTMLButtonElement;
-  const note = statusBanner({ class: "hint" });
+  const note = liveBannerSlot({ class: "hint" });
   const refresh = () => {
     clearBtn.disabled = !settings.chatLocation;
   };
@@ -972,18 +977,14 @@ function chatLocationSection(): HTMLElement {
     try {
       settings.chatLocation = value;
       await save();
-      note.className = "hint";
-      note.setAttribute("role", "status");
-      note.setAttribute("aria-live", "polite");
-      note.textContent = done;
-      announce(done, { politeness: "polite" });
+      note.show(done, { class: "hint", politeness: "polite", force: true });
     } catch (err) {
       const msg = String(err).replace(/^Error:\s*/, "");
-      note.className = "notice err";
-      note.setAttribute("role", "alert");
-      note.setAttribute("aria-live", "assertive");
-      note.textContent = msg;
-      announce(msg, { politeness: "assertive" });
+      note.show(msg, {
+        class: "notice err",
+        politeness: "assertive",
+        force: true,
+      });
     }
     refresh();
   }
@@ -1005,7 +1006,7 @@ function chatLocationSection(): HTMLElement {
       text: "Opcional. Se você preencher, a cidade é enviada ao provedor do chat junto com cada pergunta, para respostas locais como clima e lugares. Apague para parar de enviar.",
     }),
     h("div", { class: "row" }, input, saveBtn, clearBtn),
-    note,
+    note.el,
   );
 }
 
@@ -1381,9 +1382,18 @@ function localSection(customKey: boolean): HTMLElement {
       connect.disabled = false;
     });
 
-    block.append(h("div", { class: "row" }, label, input, connect));
-    if (id === "custom")
-      block.append(h("div", { class: "row" }, h("label", { text: "" }), key));
+    const inputRow = labeledRow(t(def.name), input, { extra: [connect] });
+    const inputLabel = inputRow.children[0];
+    if (inputLabel) {
+      inputLabel.prepend(
+        h("i", {
+          class: "dot",
+          style: `background:${p.accent};margin-right:8px`,
+        }),
+      );
+    }
+    block.append(inputRow);
+    if (id === "custom") block.append(labeledRow(t("API key"), key));
     block.append(status, exposure);
     showExposure();
     return block;
@@ -3317,7 +3327,7 @@ export function mochiAuditRows(): HTMLElement[] {
     ),
   };
   const countHint = h("span", { class: "hint" });
-  const feedback = h("span", { class: "hint" });
+  const feedback = liveBannerSlot({ tag: "span", class: "hint" });
   let clearTimer: number | null = null;
   let clearedActive = false;
 
@@ -3349,34 +3359,34 @@ export function mochiAuditRows(): HTMLElement[] {
         await MochiBridge.auditClear();
         clearedActive = true;
         setCount([]);
-        feedback.className = "hint";
-        feedback.setAttribute("role", "status");
-        feedback.setAttribute("aria-live", "polite");
-        feedback.textContent = T.cleared;
-        announce(T.cleared, { politeness: "polite" });
+        feedback.show(T.cleared, {
+          class: "hint",
+          politeness: "polite",
+          force: true,
+        });
         clearTimer = window.setTimeout(() => {
           clearTimer = null;
           clearedActive = false;
           clearBtn.disabled = false;
-          feedback.textContent = "";
+          feedback.clear();
         }, 2400);
       } catch (err) {
         clearBtn.disabled = false;
         const msg = t("Could not clear tool log: {error}", {
           error: String(err).replace(/^Error:\s*/, ""),
         });
-        feedback.className = "notice err";
-        feedback.setAttribute("role", "alert");
-        feedback.setAttribute("aria-live", "assertive");
-        feedback.textContent = msg;
-        announce(msg, { politeness: "assertive" });
+        feedback.show(msg, {
+          class: "notice err",
+          politeness: "assertive",
+          force: true,
+        });
       }
     },
   }) as HTMLButtonElement;
 
   return [
     h("div", { class: "row" }, h("label", { text: T.label }), countHint),
-    h("div", { class: "row" }, h("label", {}), clearBtn, feedback),
+    h("div", { class: "row" }, h("label", {}), clearBtn, feedback.el),
     h(
       "div",
       { class: "row" },

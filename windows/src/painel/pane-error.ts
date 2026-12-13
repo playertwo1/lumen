@@ -3,6 +3,7 @@
 // e ação secundária opcional (como "Configurações" na aba GitHub).
 
 import { h, svg } from "../views/dom";
+import { alertBanner } from "../core/live-region";
 import { t } from "../i18n/i18n";
 
 const ICON_ALERT_CIRCLE =
@@ -22,6 +23,8 @@ export interface PaneErrorOptions {
   onRetry: () => void;
   /** Ação secundária opcional (por exemplo, abrir Configurações). */
   secondary?: PaneErrorAction;
+  /** Chave de deduplicação para anúncios de leitor de tela via `alertBanner`. */
+  dedupeKey?: string;
 }
 
 export function paneErrorView(o: PaneErrorOptions): HTMLElement {
@@ -65,7 +68,11 @@ export function paneErrorView(o: PaneErrorOptions): HTMLElement {
       h(
         "div",
         { class: "pn-error-content" },
-        h("div", { class: "pn-error", role: "alert", text: o.message }),
+        alertBanner({
+          class: "pn-error",
+          text: o.message,
+          ...(o.dedupeKey ? { dedupeKey: o.dedupeKey } : {}),
+        }),
         actions,
       ),
     ),

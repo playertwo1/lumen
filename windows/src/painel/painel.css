@@ -1,4 +1,5 @@
 @import "../focus-tokens.css";
+@import "../tokens.css";
 @import "../core/targets.css";
 
 /* O painel grande, dentro da própria ilha: o personagem no canto de cima à esquerda (desenhado pela

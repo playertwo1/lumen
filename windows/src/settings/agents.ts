@@ -8,6 +8,7 @@ import {
   type AgyApprovalsStatus,
   type AgyT3Account,
 } from "../core/bridge";
+import { liveBannerSlot } from "../core/live-region";
 import { clear, h } from "../views/dom";
 import { errorText, reviewDiffChange, statusDot } from "./parts";
 import { t } from "../i18n/i18n";
@@ -198,26 +199,30 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
    */
   function agyApprovalsRow(current: AgyApprovalsStatus): HTMLElement {
     const hint = h("div", { class: "hint" });
-    const update = h("div", {
+    const update = liveBannerSlot({
       class: "notice warn",
-      text: TEXT.agyApprovalsUpdate,
+      hideWhenEmpty: true,
     });
-    const note = h("div", { class: "hint" });
+    const note = liveBannerSlot({ class: "hint", politeness: "assertive" });
     const show = (s: AgyApprovalsStatus) => {
       hint.textContent = s.enabled ? TEXT.agyApprovalsOn : TEXT.agyApprovalsOff;
-      update.style.display = s.enabled && !s.hooksReady ? "" : "none";
+      if (s.enabled && !s.hooksReady) {
+        update.show(TEXT.agyApprovalsUpdate);
+      } else {
+        update.clear();
+      }
     };
     const box = h("input", { type: "checkbox" }) as HTMLInputElement;
     box.checked = current.enabled;
     box.addEventListener("change", () => {
       void (async () => {
-        note.textContent = "";
+        note.clear();
         try {
           agy = await Bridge.agyApprovalsSetEnabled(box.checked);
           show(agy);
         } catch (err) {
           box.checked = !box.checked;
-          note.textContent = errorText(err);
+          note.show(errorText(err), { politeness: "assertive" });
         }
       })();
     });
@@ -231,8 +236,8 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
         h("label", {}, box, h("span", { text: ` ${TEXT.agyApprovals}` })),
       ),
       hint,
-      update,
-      note,
+      update.el,
+      note.el,
     );
   }
 

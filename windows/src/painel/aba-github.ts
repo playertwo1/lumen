@@ -5,6 +5,7 @@
 // confirmações; nada é publicado daqui por conta própria.
 
 import { clear, h, scrollableRegion, svg } from "../views/dom";
+import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import type { IntegrationInfo } from "../core/state";
@@ -131,6 +132,7 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
       paneErrorView({
         message: conn.text,
         onRetry: o.retry,
+        dedupeKey: "painel-github-conn-err",
         secondary: {
           label: t("Settings"),
           onClick: o.connect,
@@ -138,7 +140,11 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
       }),
     );
   } else if (conn.kind === "loading") {
+    resetBannerDedupe("painel-github-conn-err", "assertive");
     out.append(empty(GH_STRINGS.loading));
+  }
+  if (conn.kind === "connect") {
+    resetBannerDedupe("painel-github-conn-err", "assertive");
   }
   return out;
 }
@@ -386,7 +392,9 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
   const conn = githubConnection(o.info);
   if (conn.kind !== "ready") return connectionPane(conn, o);
 
+  resetBannerDedupe("painel-github-conn-err", "assertive");
   const sections = githubSections(conn.pulse, o.proposals);
+  if (!conn.error) resetBannerDedupe("painel-github-list-err", "assertive");
   let query = o.query ?? "";
   const search = h("input", {
     type: "search",
@@ -429,15 +437,14 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
     o.onQuery?.(query);
     fill();
   });
-
   const list = pane(
     "GitHub",
     ICONS.pull,
     conn.error
-      ? h("div", {
+      ? alertBanner({
           class: "pn-small pn-error",
-          role: "alert",
           text: conn.error,
+          dedupeKey: "painel-github-list-err",
         })
       : null,
     searchBox,
