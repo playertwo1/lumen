@@ -20,13 +20,12 @@ window.addEventListener = (type, fn) => {
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { h } = await import("../src/views/dom.ts");
-const { getFocusable, trapFocus, wireTablist } = await import(
+const { getFocusable, trapFocus, wireTablist, wireToolbar } = await import(
   "../src/views/a11y.ts"
 );
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildWhatsNew } = await import("../src/views/whatsnew.ts");
-const { WhatsNew } = await import("../src/whats-new/controller.ts");
 const { State } = await import("../src/core/state.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -86,6 +85,70 @@ test("trapFocus: moves initial focus, wraps Tab and Shift+Tab, handles Escape, a
   const evAfter = b2.fire("keydown", { key: "Escape", bubbles: true });
   assert.equal(evAfter.defaultPrevented, false);
   assert.equal(escaped, 1);
+});
+
+test("wireToolbar: manages ARIA toolbar role, orientation-aware arrows, Home/End, Escape, and roving tabindex", () => {
+  const host = root();
+  const b1 = h("button", { type: "button", id: "tb-1", text: "One" });
+  const b2 = h("button", { type: "button", id: "tb-2", text: "Two" });
+  const b3 = h("button", { type: "button", id: "tb-3", text: "Three" });
+  const bar = h("div", {}, b1, b2, b3);
+  host.append(bar);
+
+  let escaped = 0;
+  const handle = wireToolbar({
+    toolbar: bar,
+    label: "Demo toolbar",
+    orientation: "horizontal",
+    onEscape: (e) => {
+      e.preventDefault();
+      escaped++;
+    },
+  });
+
+  assert.equal(bar.getAttribute("role"), "toolbar");
+  assert.equal(bar.getAttribute("aria-label"), "Demo toolbar");
+  assert.equal(bar.getAttribute("aria-orientation"), "horizontal");
+  assert.equal(b1.getAttribute("tabindex"), "0");
+  assert.equal(b2.getAttribute("tabindex"), "-1");
+  assert.equal(b3.getAttribute("tabindex"), "-1");
+
+  b1.focus();
+  b1.fire("keydown", { key: "ArrowRight", bubbles: true });
+  assert.equal(document.activeElement, b2);
+  assert.equal(b2.getAttribute("tabindex"), "0");
+  assert.equal(b1.getAttribute("tabindex"), "-1");
+
+  b2.fire("keydown", { key: "End", bubbles: true });
+  assert.equal(document.activeElement, b3);
+  b3.fire("keydown", { key: "ArrowRight", bubbles: true });
+  assert.equal(document.activeElement, b1, "wraps around to first");
+  b1.fire("keydown", { key: "ArrowLeft", bubbles: true });
+  assert.equal(document.activeElement, b3, "wraps backward to last");
+  b3.fire("keydown", { key: "Home", bubbles: true });
+  assert.equal(document.activeElement, b1);
+
+  // Switch to vertical orientation
+  handle.sync("vertical");
+  assert.equal(bar.getAttribute("aria-orientation"), "vertical");
+  b1.fire("keydown", { key: "ArrowDown", bubbles: true });
+  assert.equal(document.activeElement, b2);
+  b2.fire("keydown", { key: "ArrowUp", bubbles: true });
+  assert.equal(document.activeElement, b1);
+
+  // Escape calls callback
+  const esc = b1.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(esc.defaultPrevented, true);
+  assert.equal(escaped, 1);
+
+  // focusById focuses specific control
+  assert.equal(handle.focusById("tb-3"), true);
+  assert.equal(document.activeElement, b3);
+  assert.equal(handle.focusById("missing"), false);
+
+  handle.destroy();
+  b3.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(escaped, 1, "destroy detaches keydown listener");
 });
 
 test("wireTablist: manages ARIA attributes, roving tabindex, and ArrowLeft/ArrowRight/Home/End", () => {
@@ -282,7 +345,6 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
   assert.equal(photoBtn.find("img").length, 1);
 
   // Opening the photo shows a native <dialog> outside body with focused close button
-  const showModalCalled = 0;
   photoBtn.fire("click");
   const dialog = painel.el.find("dialog")[0];
   assert.ok(dialog, "photo lightbox is a native <dialog>");

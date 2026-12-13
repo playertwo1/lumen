@@ -9232,6 +9232,33 @@
     "Open the Agenda": {
       "pt-BR": "Abrir a Agenda"
     },
+    "Follow up": {
+      "pt-BR": "Cobrar"
+    },
+    "Create routine": {
+      "pt-BR": "Criar rotina"
+    },
+    "{name} has not replied yet": {
+      "pt-BR": "{name} ainda não respondeu"
+    },
+    "Prepare a follow-up draft on the board. Nothing is sent without your click.": {
+      "pt-BR": "Prepare um rascunho de cobrança no quadro. Nada é enviado sem o seu clique."
+    },
+    "A follow-up draft is ready on the board. Nothing is sent without your click.": {
+      "pt-BR": "Há um rascunho de cobrança pronto no quadro. Nada é enviado sem o seu clique."
+    },
+    "Follow-up limit (days)": {
+      "pt-BR": "Limite para cobrar resposta (dias)"
+    },
+    "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.": {
+      "pt-BR": "Conversas em que você falou por último viram aviso de cobrança depois destes dias. O padrão é {days}."
+    },
+    "1 day": {
+      "pt-BR": "1 dia"
+    },
+    "{count} days": {
+      "pt-BR": "{count} dias"
+    },
     "Save date": {
       "pt-BR": "Salvar data"
     },
@@ -9264,6 +9291,21 @@
     },
     "No notices right now.": {
       "pt-BR": "Nenhum aviso no momento."
+    },
+    "Held notices": {
+      "pt-BR": "Avisos segurados"
+    },
+    "Notify now": {
+      "pt-BR": "Avisar agora"
+    },
+    "Proactive notices paused": {
+      "pt-BR": "Avisos pausados"
+    },
+    "I stopped notifying because nothing was opened for 5 days. Turn back on?": {
+      "pt-BR": "Parei de avisar porque nada foi aberto nos últimos 5 dias. Religar?"
+    },
+    "Turn back on": {
+      "pt-BR": "Religar"
     },
     "Your promises": {
       "pt-BR": "Suas promessas"
@@ -10393,9 +10435,6 @@
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
     },
-    "Create": {
-      "pt-BR": "Criar"
-    },
     "What do you need to do?": {
       "pt-BR": "O que você precisa fazer?"
     },
@@ -10452,9 +10491,6 @@
     },
     "Lumen compass": {
       "zh-Hans": "Lumen 指南针", "hi": "Lumen कम्पास", "es": "Brújula de Lumen", "ar": "بوصلة Lumen", "fr": "Boussole Lumen", "bn": "Lumen কম্পাস", "pt-BR": "Bússola do Lumen", "ru": "Компас Lumen", "id": "Kompas Lumen", "de": "Lumen-Kompass", "tr": "Lumen pusulası", "ko": "Lumen 나침반", "ja": "Lumenコンパス"
-    },
-    "Lumen companion": {
-      "zh-Hans": "Lumen 伙伴", "hi": "Lumen साथी", "es": "Compañero Lumen", "ar": "رفيق Lumen", "fr": "Compagnon Lumen", "bn": "Lumen সঙ্গী", "pt-BR": "Companheiro Lumen", "ru": "Помощник Lumen", "id": "Pendamping Lumen", "de": "Lumen-Begleiter", "tr": "Lumen yardımcısı", "ko": "Lumen 동반자", "ja": "Lumenコンパニオン"
     },
     "Lumen greeting animation": {
       "zh-Hans": "Lumen 问候动画", "hi": "Lumen अभिवादन एनीमेशन", "es": "Animación de saludo de Lumen", "ar": "رسوم تحية Lumen", "fr": "Animation d’accueil de Lumen", "bn": "Lumen অভিবাদন অ্যানিমেশন", "pt-BR": "Animação de boas-vindas do Lumen", "ru": "Анимация приветствия Lumen", "id": "Animasi sapaan Lumen", "de": "Lumen-Begrüßungsanimation", "tr": "Lumen karşılama animasyonu", "ko": "Lumen 인사 애니메이션", "ja": "Lumenの挨拶アニメーション"
@@ -10524,6 +10560,117 @@
     },
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
+    },
+    "Search conversations…": {
+      "zh-Hans": "搜索对话…", "hi": "बातचीत खोजें…", "es": "Buscar conversaciones…", "ar": "ابحث في المحادثات…", "fr": "Rechercher des conversations…", "bn": "কথোপকথন খুঁজুন…", "pt-BR": "Buscar conversas…", "ru": "Поиск переписок…", "id": "Cari percakapan…", "de": "Unterhaltungen durchsuchen…", "tr": "Konuşmalarda ara…", "ko": "대화 검색…", "ja": "会話を検索…"
+    },
+    "Filter by source": {
+      "zh-Hans": "按来源筛选", "hi": "स्रोत के अनुसार फ़िल्टर करें", "es": "Filtrar por origen", "ar": "تصفية حسب المصدر", "fr": "Filtrer par source", "bn": "উৎস অনুযায়ী ফিল্টার করুন", "pt-BR": "Filtrar por origem", "ru": "Фильтр по источнику", "id": "Filter menurut sumber", "de": "Nach Quelle filtern", "tr": "Kaynağa göre filtrele", "ko": "출처별 필터", "ja": "ソースで絞り込み"
+    },
+    "All items": {
+      "zh-Hans": "全部", "hi": "सभी", "es": "Todos", "ar": "الكل", "fr": "Tous", "bn": "সব", "pt-BR": "Todos", "ru": "Все", "id": "Semua", "de": "Alle", "tr": "Tümü", "ko": "전체", "ja": "すべて"
+    },
+    "Cleanup ({count})": {
+      "zh-Hans": "清理 ({count})", "hi": "सफ़ाई ({count})", "es": "Limpieza ({count})", "ar": "تنظيف ({count})", "fr": "Nettoyage ({count})", "bn": "পরিষ্কার ({count})", "pt-BR": "Limpeza ({count})", "ru": "Очистка ({count})", "id": "Pembersihan ({count})", "de": "Aufräumen ({count})", "tr": "Temizlik ({count})", "ko": "정리 ({count})", "ja": "整理 ({count})"
+    },
+    "Mail · setup": {
+      "zh-Hans": "邮件 · 设置", "hi": "मेल · सेटअप", "es": "Correo · configurar", "ar": "البريد · إعداد", "fr": "E-mail · configurer", "bn": "মেইল · সেটআপ", "pt-BR": "E-mail · configurar", "ru": "Почта · настроить", "id": "E-mail · atur", "de": "E-Mail · einrichten", "tr": "E-posta · kurulum", "ko": "이메일 · 설정", "ja": "メール · 設定"
+    },
+    "Orbit · New pendency": {
+      "zh-Hans": "Orbit · 新待办", "hi": "Orbit · नया कार्य", "es": "Orbit · Nuevo pendiente", "ar": "Orbit · مهمة جديدة", "fr": "Orbit · Nouvelle tâche", "bn": "Orbit · নতুন কাজ", "pt-BR": "Orbit · Nova pendência", "ru": "Orbit · Новая задача", "id": "Orbit · Tugas baru", "de": "Orbit · Neue Aufgabe", "tr": "Orbit · Yeni iş", "ko": "Orbit · 새 할 일", "ja": "Orbit · 新規タスク"
+    },
+    "Orbit · Disconnected": {
+      "zh-Hans": "Orbit · 未连接", "hi": "Orbit · डिस्कनेक्ट", "es": "Orbit · Desconectado", "ar": "Orbit · غير متصل", "fr": "Orbit · Déconnecté", "bn": "Orbit · সংযুক্ত নয়", "pt-BR": "Orbit · Desconectado", "ru": "Orbit · Не подключён", "id": "Orbit · Terputus", "de": "Orbit · Getrennt", "tr": "Orbit · Bağlı değil", "ko": "Orbit · 연결 끊김", "ja": "Orbit · 未接続"
+    },
+    "Resume this session": {
+      "zh-Hans": "恢复会话", "hi": "सत्र फिर से शुरू करें", "es": "Reanudar sesión", "ar": "استئناف الجلسة", "fr": "Reprendre la session", "bn": "সেশন পুনরায় শুরু করুন", "pt-BR": "Retomar sessão", "ru": "Возобновить сессию", "id": "Lanjutkan sesi", "de": "Sitzung fortsetzen", "tr": "Oturumu sürdür", "ko": "세션 재개", "ja": "セッションを再開"
+    },
+    "Edit draft": {
+      "zh-Hans": "编辑草稿", "hi": "ड्राफ़्ट संपादित करें", "es": "Editar borrador", "ar": "تعديل المسودة", "fr": "Modifier le brouillon", "bn": "খসড়া সম্পাদনা করুন", "pt-BR": "Editar rascunho", "ru": "Редактировать черновик", "id": "Edit draf", "de": "Entwurf bearbeiten", "tr": "Taslağı düzenle", "ko": "초안 편집", "ja": "下書きを編集"
+    },
+    "Hide draft": {
+      "zh-Hans": "收起草稿", "hi": "ड्राफ़्ट छिपाएँ", "es": "Ocultar borrador", "ar": "إخفاء المسودة", "fr": "Masquer le brouillon", "bn": "খসড়া লুকান", "pt-BR": "Ocultar rascunho", "ru": "Скрыть черновик", "id": "Sembunyikan draf", "de": "Entwurf ausblenden", "tr": "Taslağı gizle", "ko": "초안 숨기기", "ja": "下書きを隠す"
+    },
+    "Session window opened.": {
+      "zh-Hans": "已打开会话窗口。", "hi": "सत्र विंडो खुल गई।", "es": "Ventana de sesión abierta.", "ar": "تم فتح نافذة الجلسة.", "fr": "Fenêtre de session ouverte.", "bn": "সেশন উইন্ডো খোলা হয়েছে।", "pt-BR": "Janela da sessão aberta.", "ru": "Окно сессии открыто.", "id": "Jendela sesi dibuka.", "de": "Sitzungsfenster geöffnet.", "tr": "Oturum penceresi açıldı.", "ko": "세션 창을 열었습니다.", "ja": "セッションウィンドウを開きました。"
+    },
+    "Could not resume the session: {error}": {
+      "zh-Hans": "无法恢复会话：{error}", "hi": "सत्र फिर से शुरू नहीं हो सका: {error}", "es": "No se pudo reanudar la sesión: {error}", "ar": "تعذر استئناف الجلسة: {error}", "fr": "Impossible de reprendre la session : {error}", "bn": "সেশন পুনরায় শুরু করা যায়নি: {error}", "pt-BR": "Não foi possível retomar a sessão: {error}", "ru": "Не удалось возобновить сессию: {error}", "id": "Tidak dapat melanjutkan sesi: {error}", "de": "Sitzung konnte nicht fortgesetzt werden: {error}", "tr": "Oturum sürdürülemedi: {error}", "ko": "세션을 재개할 수 없습니다: {error}", "ja": "セッションを再開できませんでした: {error}"
+    },
+    "Dictation toolbar": {
+      "zh-Hans": "听写工具栏", "hi": "डिक्टेशन टूलबार", "es": "Barra de herramientas de dictado", "ar": "شريط أدوات الإملاء", "fr": "Barre d'outils de dictée", "bn": "ডিকটেশন টুলবার", "pt-BR": "Barra de ferramentas do ditado", "ru": "Панель диктовки", "id": "Bilah alat dikte", "de": "Diktier-Symbolleiste", "tr": "Dikte araç çubuğu", "ko": "받아쓰기 도구 모음", "ja": "音声入力ツールバー"
+    },
+    "Dictate": {
+      "zh-Hans": "听写", "hi": "डिक्टेट करें", "es": "Dictar", "ar": "إملاء", "fr": "Dicter", "bn": "ডিকটেট করুন", "pt-BR": "Ditar", "ru": "Диктовать", "id": "Dikte", "de": "Diktieren", "tr": "Dikte et", "ko": "받아쓰기", "ja": "音声入力"
+    },
+    "Move pill": {
+      "zh-Hans": "移动悬浮条", "hi": "पिल को स्थानांतरित करें", "es": "Mover la píldora", "ar": "نقل الشريط", "fr": "Déplacer la pilule", "bn": "পিল সরান", "pt-BR": "Mover a pílula", "ru": "Переместить панель", "id": "Pindahkan pil", "de": "Leiste verschieben", "tr": "Hapı taşı", "ko": "필 이동", "ja": "ピルを移動"
+    },
+    "Top": {
+      "zh-Hans": "顶部", "hi": "शीर्ष", "es": "Arriba", "ar": "الأعلى", "fr": "Haut", "bn": "উপরে", "pt-BR": "Em cima", "ru": "Сверху", "id": "Atas", "de": "Oben", "tr": "Üst", "ko": "위쪽", "ja": "上"
+    },
+    "Toolbar opened": {
+      "zh-Hans": "工具栏已打开", "hi": "टूलबार खुल गया", "es": "Barra de herramientas abierta", "ar": "تم فتح شريط الأدوات", "fr": "Barre d'outils ouverte", "bn": "টুলবার খোলা হয়েছে", "pt-BR": "Barra de ferramentas aberta", "ru": "Панель инструментов открыта", "id": "Bilah alat dibuka", "de": "Symbolleiste geöffnet", "tr": "Araç çubuğu açıldı", "ko": "도구 모음이 열렸습니다", "ja": "ツールバーを開きました"
+    },
+    "Commands opened": {
+      "zh-Hans": "命令栏已打开", "hi": "कमांड खुल गए", "es": "Comandos abiertos", "ar": "تم فتح الأوامر", "fr": "Commandes ouvertes", "bn": "কমান্ড খোলা হয়েছে", "pt-BR": "Comandos abertos", "ru": "Команды открыты", "id": "Perintah dibuka", "de": "Befehle geöffnet", "tr": "Komutlar açıldı", "ko": "명령이 열렸습니다", "ja": "コマンドを開きました"
+    },
+    "Move pill menu opened": {
+      "zh-Hans": "移动悬浮条菜单已打开", "hi": "पिल स्थानांतरित करें मेनू खुल गया", "es": "Menú para mover la píldora abierto", "ar": "تم فتح قائمة نقل الشريط", "fr": "Menu de déplacement de la pilule ouvert", "bn": "পিল সরানোর মেনু খোলা হয়েছে", "pt-BR": "Menu de mover a pílula aberto", "ru": "Меню перемещения панели открыто", "id": "Menu pindah pil dibuka", "de": "Menü zum Verschieben der Leiste geöffnet", "tr": "Hapı taşı menüsü açıldı", "ko": "필 이동 메뉴가 열렸습니다", "ja": "ピル移動メニューを開きました"
+    },
+    "Pill moved to {0}": {
+      "zh-Hans": "悬浮条已移至{0}", "hi": "पिल को {0} पर ले जाया गया", "es": "Píldora movida a {0}", "ar": "تم نقل الشريط إلى {0}", "fr": "Pilule déplacée vers {0}", "bn": "পিল {0}-এ সরানো হয়েছে", "pt-BR": "Pílula movida para {0}", "ru": "Панель перемещена: {0}", "id": "Pil dipindahkan ke {0}", "de": "Leiste verschoben nach {0}", "tr": "Hap {0} konumuna taşındı", "ko": "필이 {0}(으)로 이동되었습니다", "ja": "ピルを{0}に移動しました"
+    },
+    "Focus dictation pill": {
+      "zh-Hans": "聚焦听写悬浮条", "hi": "डिक्टेशन पिल पर फ़ोकस करें", "es": "Enfocar la píldora de dictado", "ar": "التركيز على شريط الإملاء", "fr": "Donner le focus à la pilule de dictée", "bn": "ডিকটেশন পিলে ফোকাস করুন", "pt-BR": "Focar a pílula de ditado", "ru": "Фокус на панели диктовки", "id": "Fokuskan pil dikte", "de": "Diktierleiste fokussieren", "tr": "Dikte hapına odaklan", "ko": "받아쓰기 필에 포커스", "ja": "音声入力ピルにフォーカス"
+    },
+    "Hands-free dictation": {
+      "zh-Hans": "免提听写", "hi": "हैंड्स-फ़्री डिक्टेशन", "es": "Dictado manos libres", "ar": "الإملاء بدون استخدام اليدين", "fr": "Dictée mains libres", "bn": "হ্যান্ডস-ফ্রি ডিকটেশন", "pt-BR": "Ditado mãos livres", "ru": "Диктовка без рук", "id": "Dikte bebas genggam", "de": "Freihändiges Diktieren", "tr": "Eller serbest dikte", "ko": "핸즈프리 받아쓰기", "ja": "ハンズフリー音声入力"
+    },
+    "Call recording": {
+      "zh-Hans": "通话录音", "hi": "कॉल रिकॉर्डिंग", "es": "Grabación de llamada", "ar": "تسجيل المكالمة", "fr": "Enregistrement d'appel", "bn": "কল রেকর্ডিং", "pt-BR": "Gravação de chamada", "ru": "Запись звонка", "id": "Perekaman panggilan", "de": "Anrufaufnahme", "tr": "Arama kaydı", "ko": "통화 녹음", "ja": "通話録音"
+    },
+    "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.": {
+      "pt-BR": "O Windows bloqueou a colagem automática nesta janela elevada: o texto foi copiado, pressione Ctrl+V."
+    },
+    "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.": {
+      "pt-BR": "Copia o último ditado para a área de transferência: clique onde quiser e aperte Ctrl+V."
+    },
+    "My Day": {
+      "pt-BR": "Meu Dia"
+    },
+    "Open My Day": {
+      "pt-BR": "Abrir Meu Dia"
+    },
+    "Open My Day · Ctrl+Alt+B": {
+      "pt-BR": "Abrir Meu Dia · Ctrl+Alt+B"
+    },
+    "Open My Day — 1 overdue task": {
+      "pt-BR": "Abrir Meu Dia — 1 tarefa atrasada"
+    },
+    "Open My Day — {count} overdue tasks": {
+      "pt-BR": "Abrir Meu Dia — {count} tarefas atrasadas"
+    },
+    "Could not access the clipboard: another app is using it. Try dictating again.": {
+      "zh-Hans": "无法访问剪贴板：另一个应用正在使用它。请再试一次听写。", "hi": "क्लिपबोर्ड एक्सेस नहीं हो सका: कोई दूसरा ऐप इसका उपयोग कर रहा है। फिर से डिक्टेट करने की कोशिश करें।", "es": "No se pudo acceder al portapapeles: otra aplicación lo está usando. Intenta dictar de nuevo.", "ar": "تعذر الوصول إلى الحافظة: تطبيق آخر يستخدمها الآن. جرّب الإملاء مرة أخرى.", "fr": "Impossible d'accéder au presse-papiers : une autre application l'utilise. Essayez de dicter à nouveau.", "bn": "ক্লিপবোর্ড অ্যাক্সেস করা যায়নি: অন্য একটি অ্যাপ এটি ব্যবহার করছে। আবার ডিক্টেট করার চেষ্টা করুন।", "pt-BR": "Não foi possível acessar a área de transferência: outro app está usando. Tente ditar novamente.", "ru": "Не удалось получить доступ к буферу обмена: его использует другое приложение. Попробуйте продиктовать снова.", "id": "Tidak dapat mengakses papan klip: aplikasi lain sedang menggunakannya. Coba dikte lagi.", "de": "Zugriff auf die Zwischenablage nicht möglich: Eine andere App verwendet sie gerade. Versuche es noch einmal mit dem Diktat.", "tr": "Panoya erişilemedi: Başka bir uygulama kullanıyor. Yeniden dikte etmeyi deneyin.", "ko": "클립보드에 접근할 수 없습니다. 다른 앱이 사용 중입니다. 다시 받아쓰기를 시도해 주세요.", "ja": "クリップボードにアクセスできませんでした。別のアプリが使用中です。もう一度音声入力を試してください。"
+    },
+    "Search e-mails": {
+      "zh-Hans": "搜索邮件", "hi": "ई-मेल खोजें", "es": "Buscar correos", "ar": "البحث في البريد الإلكتروني", "fr": "Rechercher des e-mails", "bn": "ই-মেইল খুঁজুন", "pt-BR": "Buscar e-mails", "ru": "Поиск писем", "id": "Cari e-mail", "de": "E-Mails durchsuchen", "tr": "E-postalarda ara", "ko": "이메일 검색", "ja": "メールを検索"
+    },
+    "Search GitHub": {
+      "zh-Hans": "在 GitHub 中搜索", "hi": "GitHub में खोजें", "es": "Buscar en GitHub", "ar": "البحث في GitHub", "fr": "Rechercher dans GitHub", "bn": "GitHub-এ খুঁজুন", "pt-BR": "Buscar no GitHub", "ru": "Поиск в GitHub", "id": "Cari di GitHub", "de": "In GitHub suchen", "tr": "GitHub'da ara", "ko": "GitHub 검색", "ja": "GitHub を検索"
+    },
+    "No GitHub item matches your search.": {
+      "zh-Hans": "没有与搜索匹配的 GitHub 项目。", "hi": "आपकी खोज से कोई GitHub आइटम मेल नहीं खाता।", "es": "Ningún elemento de GitHub coincide con tu búsqueda.", "ar": "لا يطابق أي عنصر في GitHub بحثك.", "fr": "Aucun élément GitHub ne correspond à votre recherche.", "bn": "আপনার অনুসন্ধানের সাথে কোনো GitHub আইটেম মেলেনি।", "pt-BR": "Nenhum item do GitHub corresponde à busca.", "ru": "Ни один элемент GitHub не соответствует вашему запросу.", "id": "Tidak ada item GitHub yang cocok dengan pencarian Anda.", "de": "Kein GitHub-Element entspricht deiner Suche.", "tr": "Aramanızla eşleşen GitHub öğesi yok.", "ko": "검색어와 일치하는 GitHub 항목이 없습니다.", "ja": "検索に一致する GitHub 項目はありません。"
+    },
+    "GitHub pending items": {
+      "zh-Hans": "GitHub 待处理项", "hi": "GitHub लंबित आइटम", "es": "pendientes de GitHub", "ar": "عناصر GitHub المعلقة", "fr": "éléments GitHub en attente", "bn": "GitHub অমীমাংসিত আইটেম", "pt-BR": "pendências no GitHub", "ru": "ожидающих элементов GitHub", "id": "item GitHub tertunda", "de": "offene GitHub-Einträge", "tr": "bekleyen GitHub öğeleri", "ko": "GitHub 대기 항목", "ja": "GitHub の保留項目"
+    },
+    "See activity": {
+      "zh-Hans": "查看活动", "hi": "गतिविधि देखें", "es": "Ver actividad", "ar": "عرض النشاط", "fr": "Voir l’activité", "bn": "কার্যকলাপ দেখুন", "pt-BR": "Ver atividade", "ru": "Показать активность", "id": "Lihat aktivitas", "de": "Aktivität ansehen", "tr": "Etkinliği gör", "ko": "활동 보기", "ja": "アクティビティを見る"
+    },
+    "Propose": {
+      "zh-Hans": "提议", "hi": "प्रस्ताव करें", "es": "Proponer", "ar": "اقتراح", "fr": "Proposer", "bn": "প্রস্তাব করুন", "pt-BR": "Propor", "ru": "Предложить", "id": "Usulkan", "de": "Vorschlagen", "tr": "Öner", "ko": "제안", "ja": "提案"
     }
   }
 }

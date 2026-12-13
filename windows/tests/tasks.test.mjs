@@ -302,7 +302,7 @@ test("chatTodoProposalCard nunca grava sem clique explícito em Confirmar", asyn
 
   const confirmBtn = card
     .find("BUTTON")
-    .find((b) => b.textContent === "Confirmar");
+    .find((b) => b.textContent === "Confirmar tarefa");
   assert.ok(confirmBtn);
   confirmBtn.fire("click");
   await new Promise((r) => setTimeout(r, 0));
@@ -1302,7 +1302,7 @@ test("Ilha createProposalEditor: Escape em chip para propagação e chama onDisc
 
   const confirmBtn = editor.el
     .find("BUTTON")
-    .find((b) => b.textContent === "Confirmar");
+    .find((b) => b.textContent === "Confirmar tarefa");
   assert.equal(
     confirmBtn.disabled,
     true,
@@ -1434,7 +1434,7 @@ test("Ilha taskCapture/taskConfirm: preserva e restaura rascunho ao descartar; s
     .fire("click");
   confirm.el
     .find("BUTTON")
-    .find((b) => b.textContent === "Confirmar")
+    .find((b) => b.textContent === "Confirmar tarefa")
     .fire("click");
   await flush();
   assert.equal(collapsed, 1);

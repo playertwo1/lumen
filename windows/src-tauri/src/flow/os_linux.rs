@@ -322,6 +322,11 @@ pub fn foreground_window() -> Option<u64> {
     None
 }
 
+/// No Windows UIPI elevation boundary on Linux.
+pub fn foreground_is_elevated() -> bool {
+    false
+}
+
 /// Menu-mode detection is Windows-specific; Linux always reports false.
 pub fn foreground_in_menu_mode() -> bool {
     false
@@ -345,6 +350,11 @@ pub fn foreground_app() -> Option<(String, String)> {
         return None;
     }
     class_of(&conn, window)
+}
+
+/// The app and window in front, for cross-platform parity with Windows.
+pub fn foreground_target() -> (Option<(String, String)>, Option<u64>) {
+    (foreground_app(), foreground_window())
 }
 
 /// Apps with a window, for "Add an app" in Styles.
