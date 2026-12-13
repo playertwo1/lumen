@@ -1117,10 +1117,11 @@ input.hub-input:disabled,
   display: flex;
   gap: 6px;
   align-self: flex-start;
-  opacity: 0.55;
+  opacity: 0.75;
 }
 
-.hub-entry:hover .tools {
+.hub-entry:hover .tools,
+.hub-entry:focus-within .tools {
   opacity: 1;
 }
 
@@ -4695,6 +4696,10 @@ button.hub-icon.tasks-cal-close {
 
 .hub-page #settings-root button:active:not(:disabled) {
   transform: translateY(1px);
+}
+
+.hub-page #settings-root button.keycap:not(.recording) {
+  border-color: var(--control-border);
 }
 
 .hub-page #settings-root button.primary {

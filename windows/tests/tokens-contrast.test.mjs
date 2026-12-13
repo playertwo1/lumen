@@ -22,6 +22,18 @@ const painelCss = readFileSync(
   new URL("../src/painel/painel.css", import.meta.url),
   "utf8",
 );
+const tickerTs = readFileSync(
+  new URL("../src/views/ticker.ts", import.meta.url),
+  "utf8",
+);
+const githubTs = readFileSync(
+  new URL("../src/core/github.ts", import.meta.url),
+  "utf8",
+);
+
+function stripComments(css) {
+  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+}
 
 function parseTokens(css) {
   const map = new Map();
@@ -91,16 +103,47 @@ function contrastRatio(rgbA, rgbB) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-test("tokens.css is imported by style.css, settings.css, and hub.css with no conflicting :root blocks", () => {
+test("tokens.css is imported by style.css, settings.css, hub.css, and painel.css with no conflicting :root blocks", () => {
   assert.match(styleCss, /^@import\s+["']\.\/tokens\.css["'];/m);
   assert.match(settingsCss, /^@import\s+["']\.\.\/tokens\.css["'];/m);
   assert.match(hubCss, /^@import\s+["']\.\.\/tokens\.css["'];/m);
+  assert.match(painelCss, /^@import\s+["']\.\.\/tokens\.css["'];/m);
 
   assert.doesNotMatch(styleCss, /:root\s*\{/);
   const settingsRoot = settingsCss.match(/:root\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.match(settingsRoot, /color-scheme\s*:\s*dark/);
   assert.doesNotMatch(settingsRoot, /--[\w-]+\s*:/);
   assert.doesNotMatch(hubCss, /:root\s*\{/);
+  assert.doesNotMatch(painelCss, /:root\s*\{/);
+});
+
+test("feature stylesheets do not shadow tokens.css color variables in scoped blocks", () => {
+  const tokens = parseTokens(tokensCss);
+  const colorTokenNames = [...tokens.entries()]
+    .filter(([, value]) => /^(#|var\(--)/.test(value))
+    .map(([name]) => name);
+
+  assert.ok(colorTokenNames.length > 20, "expected tokens.css color tokens");
+
+  const stylesheets = [
+    ["style.css", styleCss],
+    ["settings.css", settingsCss],
+    ["hub.css", hubCss],
+    ["painel.css", painelCss],
+  ];
+
+  for (const [label, css] of stylesheets) {
+    const clean = stripComments(css);
+    for (const token of colorTokenNames) {
+      const escaped = token.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
+      const re = new RegExp(`(?<![a-z0-9-])${escaped}\\s*:`, "i");
+      assert.doesNotMatch(
+        clean,
+        re,
+        `${label} must not shadow ${token} from tokens.css`,
+      );
+    }
+  }
 });
 
 test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to #232426", () => {
@@ -223,4 +266,108 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
     painelCss,
     /\.pn-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
   );
+  assert.match(
+    settingsCss,
+    /#settings-root\s+input\[type="number"\][\s\S]*?#settings-root\s+select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    settingsCss,
+    /#settings-root\s+\.keycap\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+  );
+  assert.match(
+    hubCss,
+    /\.hub-page\s+#settings-root\s+button\.keycap:not\(\.recording\)\s*\{[^}]*border-color:\s*var\(--control-border\)/,
+  );
+});
+
+test("remediated CSS and TypeScript views use shared tokens instead of banned low-contrast hex literals", () => {
+  const cleanStyle = stripComments(styleCss);
+  const cleanSettings = stripComments(settingsCss);
+
+  for (const hex of ["#454850", "#5c6370", "#7c5cffd9"]) {
+    const re = new RegExp(hex, "i");
+    assert.doesNotMatch(
+      cleanStyle,
+      re,
+      `style.css must not use banned low-contrast color ${hex}`,
+    );
+    assert.doesNotMatch(
+      cleanSettings,
+      re,
+      `settings.css must not use banned low-contrast color ${hex}`,
+    );
+  }
+  assert.doesNotMatch(
+    cleanStyle,
+    /color\s*:\s*#6b7079/i,
+    "style.css must not use #6b7079 for text color",
+  );
+  assert.doesNotMatch(
+    cleanSettings,
+    /#6b7079/i,
+    "settings.css must not use banned low-contrast color #6b7079",
+  );
+
+  assert.match(
+    cleanStyle,
+    /\.diff-line\s+\.sym\s*\{[^}]*color:\s*var\(--dim-4\)/,
+  );
+  assert.match(cleanStyle, /\.model-btn\s*\{[^}]*color:\s*var\(--dim-3\)/);
+  assert.match(cleanStyle, /\.int-link\s*\{[^}]*color:\s*var\(--indigo\)/);
+  assert.match(cleanStyle, /\.mail-chip\s*\{[^}]*color:\s*var\(--dim-2\)/);
+
+  assert.doesNotMatch(tickerTs, /#6b7079/i);
+  assert.doesNotMatch(tickerTs, /#454850/i);
+  assert.match(tickerTs, /const\s+DIM\s*=\s*["']var\(--dim-2\)["']/);
+  assert.match(tickerTs, /check\.style\.color\s*=\s*["']var\(--dim-4\)["']/);
+
+  assert.doesNotMatch(githubTs, /#6b7079/i);
+  const unknownMatch = githubTs.match(
+    /CI_COLORS[\s\S]*?unknown\s*:\s*["'](#[0-9a-f]{6})["']/i,
+  );
+  assert.ok(
+    unknownMatch,
+    "expected 6-digit hex CI_COLORS.unknown in github.ts",
+  );
+  const unknownRgb = hexToRgb(unknownMatch[1]);
+  for (const surface of ["#18191c", "#232426"]) {
+    const chipBg = compositeOver([...unknownRgb, 0x24 / 255], surface);
+    const ratio = contrastRatio(unknownRgb, chipBg);
+    assert.ok(
+      ratio >= 4.5,
+      `CI_COLORS.unknown (${unknownMatch[1]}) on tinted chip over ${surface} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+});
+
+test(".hub-entry .tools restores full opacity on :focus-within and meets >= 3.0:1 contrast at rest", () => {
+  const cleanHub = stripComments(hubCss);
+  const tokens = parseTokens(tokensCss);
+
+  assert.match(
+    cleanHub,
+    /\.hub-entry:hover\s+\.tools,\s*\.hub-entry:focus-within\s+\.tools\s*\{[^}]*opacity:\s*1\b/,
+    "expected .hub-entry:focus-within .tools to restore opacity: 1",
+  );
+
+  const toolsMatch = cleanHub.match(
+    /\.hub-entry\s+\.tools\s*\{[^}]*opacity:\s*([0-9.]+)/,
+  );
+  assert.ok(toolsMatch, "expected .hub-entry .tools opacity rule");
+  const restingOpacity = Number(toolsMatch[1]);
+  assert.ok(restingOpacity > 0 && restingOpacity <= 1);
+
+  const iconRgb = hexToRgb(resolveColor(tokens, "var(--hub-secondary)"));
+  for (const surface of ["#18191c", "#232426"]) {
+    const restingFg = compositeOver([...iconRgb, restingOpacity], surface);
+    const btnSurface = compositeOver(
+      [243, 238, 230, 0.06 * restingOpacity],
+      surface,
+    );
+    const ratio = contrastRatio(restingFg, btnSurface);
+    assert.ok(
+      ratio >= 3.0,
+      `.hub-entry .tools at opacity ${restingOpacity} on ${surface} has icon contrast ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+  }
 });
