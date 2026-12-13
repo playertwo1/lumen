@@ -11,6 +11,7 @@ export type CompactCenterAction =
   | { kind: "plan"; provider: PlanProvider }
   | { kind: "task"; taskId: string }
   | { kind: "music" }
+  | { kind: "hubPage"; page: string }
   | { kind: "view"; view: "overview" | "taskCapture" | "agenda" };
 
 export interface CompactNotice {

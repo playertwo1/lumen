@@ -314,7 +314,7 @@ async function main() {
     island.pushCompactNotice(
       islandText(notice),
       "#38BDF8",
-      null,
+      notice.waiting === 0 ? { kind: "hubPage", page: "vigia" } : null,
       9000,
       notice.waiting > 0,
     );

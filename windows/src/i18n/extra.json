@@ -9697,8 +9697,95 @@
     "The limit of watchers was reached.": {
       "pt-BR": "O limite de vigias foi atingido."
     },
-    "The “Message yourself” chat is off: the summary only goes to the island and the notification.": {
-      "pt-BR": "O chat “Mensagem para você” está desligado: o resumo só vai para a ilha e a notificação."
+    "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.": {
+      "pt-BR": "O chat “Mensagem para você” está desligado. Os resumos e avisos aparecem aqui no Hub."
+    },
+    "Latest briefs (in memory)": {
+      "pt-BR": "Últimos resumos (em memória)"
+    },
+    "No briefs in memory yet": {
+      "pt-BR": "Nenhum resumo em memória ainda"
+    },
+    "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.": {
+      "pt-BR": "Resumos do dia, avisos de 30 minutos antes de compromissos e alertas de vigias aparecem aqui conforme rodam, mesmo com o chat “Mensagem para você” desligado."
+    },
+    "In {min} min: {title}": {
+      "pt-BR": "Em {min} min: {title}"
+    },
+    "Linked tasks": {
+      "pt-BR": "Tarefas ligadas"
+    },
+    "Related e-mails": {
+      "pt-BR": "E-mails relacionados"
+    },
+    "Recent messages": {
+      "pt-BR": "Mensagens recentes"
+    },
+    "Waiting for your reply": {
+      "pt-BR": "Espera resposta sua"
+    },
+    "Open promises": {
+      "pt-BR": "Promessas em aberto"
+    },
+    "No linked conversation, task, or e-mail found.": {
+      "pt-BR": "Nenhuma conversa, tarefa ou e-mail relacionado encontrado."
+    },
+    "Daily summary · {time}": {
+      "pt-BR": "Resumo do dia · {time}"
+    },
+    "Conversations waiting": {
+      "pt-BR": "Conversas esperando"
+    },
+    "Tasks due today": {
+      "pt-BR": "Tarefas para hoje"
+    },
+    "Appointments today": {
+      "pt-BR": "Compromissos hoje"
+    },
+    "Orbit open items": {
+      "pt-BR": "Pendências do Orbit"
+    },
+    "Quota": {
+      "pt-BR": "Cota"
+    },
+    "CI": {
+      "pt-BR": "CI"
+    },
+    "Local builds": {
+      "pt-BR": "Builds locais"
+    },
+    "Recent watcher alerts": {
+      "pt-BR": "Alertas recentes dos vigias"
+    },
+    "{failed} failed of {total}": {
+      "pt-BR": "{failed} com falha de {total}"
+    },
+    "{unknown} unknown of {total}": {
+      "pt-BR": "{unknown} sem leitura de {total}"
+    },
+    "{total} passed": {
+      "pt-BR": "{total} passaram"
+    },
+    "{ok} passed / {failed} failed": {
+      "pt-BR": "{ok} passaram / {failed} falharam"
+    },
+    "New message from a watched person": {
+      "pt-BR": "Mensagem nova de uma pessoa vigiada"
+    },
+    "New e-mail from a watched sender": {
+      "pt-BR": "E-mail novo de um remetente vigiado"
+    },
+    "A watcher was turned off after 10 failures in a row": {
+      "pt-BR": "Um vigia foi desligado depois de 10 falhas seguidas"
+    },
+    "CI failed in {repo}": {
+      "pt-BR": "O CI falhou em {repo}"
+    },
+    "commit {sha}, workflow {workflow}": {
+      "pt-BR": "commit {sha}, workflow {workflow}"
+    },
+    "commit {sha}": {
+      "pt-BR": "commit {sha}"
     },
     "Turned off after 10 failures in a row. Turn it on to try again.": {
       "pt-BR": "Desligado depois de 10 falhas seguidas. Ligue para tentar de novo."

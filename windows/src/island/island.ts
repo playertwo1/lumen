@@ -1626,6 +1626,10 @@ export class Island {
         void TasksBridge.openPage(action.taskId);
         this.collapse();
         break;
+      case "hubPage":
+        void Bridge.openSettingsWindow(action.page);
+        this.collapse();
+        break;
       case "view":
         this.fsm.forceHome();
         this.expand(action.view);
