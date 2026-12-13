@@ -1,7 +1,7 @@
 {
   "name": "coucou-windows",
   "private": true,
-  "version": "0.8.6",
+  "version": "0.8.7",
   "type": "module",
   "scripts": {
     "synthetic:build": "tsc --noEmit -p synthetic/tsconfig.json && vite build --config vite.synthetic.config.ts",
@@ -14,8 +14,8 @@
     "tauri": "tauri",
     "predev": "cargo build --release -p coucou-hook",
     "prebuild": "cargo build --release -p coucou-hook",
-    "pack": "tauri build && node scripts/pack.mjs",
-    "lint": "biome lint .",
+    "pack": "node scripts/pack.mjs --clean && tauri build && node scripts/pack.mjs",
+    "lint": "biome lint --error-on-warnings .",
     "format:check": "biome format .",
     "format": "biome format --write ."
   },

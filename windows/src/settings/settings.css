@@ -26,8 +26,7 @@ body.settings-window {
     "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic",
     "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
   --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
-  --ink: #f5f6f8; --dim: #9398a1; --dim-2: #6b7079; --bg: #0b0c0e; --card: #141518;
-  --hairline: rgba(255, 255, 255, 0.07); --green: #22c55e; --red: #f4505e; --amber: #f5a524;
+  --hairline: rgba(255, 255, 255, 0.07);
   padding: 22px 24px 32px;
   display: flex;
   flex-direction: column;
@@ -82,6 +81,10 @@ body.settings-window {
   font-size: 12.5px;
 }
 
+#settings-root .row > label.sr-only {
+  min-width: 0;
+}
+
 #settings-root .spacer {
   flex: 1 1 auto;
 }
@@ -114,12 +117,14 @@ body.settings-window {
 }
 
 #settings-root button.primary {
-  background: var(--ink);
-  color: #0b0c0e;
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  font-weight: 600;
 }
 
 #settings-root button.primary:hover:not(:disabled) {
-  background: #fff;
+  background: var(--hub-accent);
+  filter: brightness(1.06);
 }
 
 #settings-root button.danger {
@@ -227,7 +232,7 @@ body.settings-window {
 #settings-root select {
   font: 400 12.5px var(--font);
   background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--control-border);
   border-radius: 10px;
   color: var(--ink);
   padding: 5px 8px;
@@ -263,8 +268,8 @@ body.settings-window {
 
 #settings-root .diff:focus-visible,
 #settings-root [role="region"][tabindex="0"]:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 #settings-root .diff .add {
@@ -298,6 +303,20 @@ body.settings-window {
 #settings-root .notice.warn {
   background: rgba(245, 165, 36, 0.13);
   color: #fbc06a;
+}
+
+#settings-root .save-error-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+#settings-root .save-error-banner button {
+  padding: 4px 10px;
+  font-size: 11.5px;
+  flex: 0 0 auto;
 }
 
 /* Active pills — one group per catalog category, one row per pill. */
@@ -335,8 +354,8 @@ body.settings-window {
 }
 
 #settings-root .color-dot:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 body.settings-window .palette {
@@ -375,7 +394,8 @@ body.settings-window .palette .swatch::before {
 
 #settings-root .switch:focus-visible,
 body.settings-window .palette .swatch:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.5); outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 body.settings-window .palette .swatch.on {
@@ -445,7 +465,7 @@ body.settings-window .palette .reset:hover:not(:disabled) {
   padding: 5px 10px;
   border-radius: 8px;
   background: rgba(255, 255, 255, 0.07);
-  border: 1px solid var(--hairline);
+  border: 1px solid var(--control-border);
   color: var(--ink);
   text-align: center;
   flex: 0 0 auto;
@@ -485,6 +505,40 @@ body.settings-window .palette .reset:hover:not(:disabled) {
    diffs, paths, keys and addresses stay left to right. */
 html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"], input[type="text"]) {
   direction: ltr;
+}
+
+@media (max-width: 720px) {
+  #settings-root .row > label {
+    min-width: 0;
+    flex: 1 1 auto;
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root .row.shortcut {
+    flex-wrap: wrap;
+  }
+
+  #settings-root .shortcut-name,
+  #settings-root .hint,
+  #settings-root section > h2 {
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root .keycap {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  #settings-root select,
+  #settings-root input[type="text"],
+  #settings-root input[type="password"],
+  #settings-root input[type="url"],
+  #settings-root input[type="number"] {
+    max-width: 100%;
+    min-width: 0;
+  }
 }
 
 /* Settings → Android phone: the pairing QR code (an SVG from Rust, black on white). */

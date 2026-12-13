@@ -3,6 +3,7 @@
 // aprovação), apagar e rodar são cliques daqui. Vazio por padrão. Sem timer: a página lê quando
 // abre e quando o Rust avisa que mudou. Texto de ferramenta e argumento entra como texto.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
@@ -48,10 +49,15 @@ import {
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
 import {
+  assistantCard,
   button,
+  cardHeading,
+  contextualButton,
+  emptyState,
   errorState,
   icon,
   loadingState,
+  sectionHeading,
   segmented,
   select,
   toggle,
@@ -69,20 +75,23 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
-  const report = h("div", { class: "hub-note", role: "status" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
+  const report = liveBannerSlot({ class: "hub-note" });
   const stateBox = h("div", { class: "hub-state-slot" });
   const proposalsBox = h("div", { class: "av-list" });
   const listBox = h("div", { class: "av-list" });
   const formBox = h("div", { class: "av-settings" });
-  page.append(message, report, stateBox, proposalsBox, listBox, formBox);
+  page.append(message.el, report.el, stateBox, proposalsBox, listBox, formBox);
 
   let view: RotinasView | null = null;
   let left = false;
 
   function show(result: RotinasResult<RotinasView>) {
     if (left) return;
-    message.textContent = "";
+    message.clear();
     const valid =
       result.ok &&
       result.value != null &&
@@ -103,9 +112,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           ),
         );
       } else {
-        message.textContent = result.ok
-          ? t("Could not load routines")
-          : result.error;
+        message.show(result.ok ? t("Could not load routines") : result.error, {
+          force: true,
+        });
       }
       return;
     }
@@ -121,8 +130,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         h(
           "li",
           {},
-          h("div", {
-            class: "av-title",
+          h("h4", {
+            class: "hub-sub-heading av-step-title",
             text: `${nomeFerramenta(p.ferramenta)}: ${resumoPasso(p)}`,
           }),
           h("div", {
@@ -170,28 +179,33 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const actions = h("div", { class: "av-actions" });
     if (!p.erro)
       actions.append(
-        button(
+        contextualButton(
           t("Approve and save"),
+          p.nome,
           () => void RotinasBridge.approveProposal(p.id).then(show),
           "primary",
           true,
         ),
       );
     actions.append(
-      button(
+      contextualButton(
         t("Discard"),
+        p.nome,
         () => void RotinasBridge.dismissProposal(p.id).then(show),
         "",
         true,
       ),
     );
-    const card = h(
-      "div",
-      { class: "av-card", "data-kind": "suggestion" },
-      h("div", {
-        class: "av-title",
-        text: t("Lumen proposes the routine {name}", { name: p.nome }),
-      }),
+    const { el: card, heading } = assistantCard(
+      t("Lumen proposes the routine {name}", { name: p.nome }),
+      {
+        className: "av-card",
+        headingClassName: "av-title",
+        attrs: { "data-kind": "suggestion" },
+      },
+    );
+    card.append(
+      heading,
       h("div", {
         class: "hub-note",
         text: t("Nothing was saved or run. Check every step before approving."),
@@ -211,8 +225,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const actions = h("div", { class: "av-actions" });
     if (!r.aprovada && !r.erro)
       actions.append(
-        button(
+        contextualButton(
           t("Approve"),
+          r.nome,
           () => void RotinasBridge.approve(r.id, r.impressao).then(show),
           "primary",
           true,
@@ -220,12 +235,19 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       );
     if (r.aprovada && !r.erro) {
       actions.append(
-        button(
+        contextualButton(
           t("Run"),
+          r.nome,
           () => {
-            report.textContent = t("Running the routine…");
+            report.show(t("Running the routine…"), {
+              politeness: "polite",
+              force: true,
+            });
             void RotinasBridge.run(r.id).then((res) => {
-              report.textContent = res.ok ? res.value : res.error;
+              report.show(res.ok ? res.value : res.error, {
+                politeness: res.ok ? "polite" : "assertive",
+                force: true,
+              });
             });
           },
           "primary",
@@ -234,18 +256,22 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       );
     }
     actions.append(
-      button(t("Edit"), () => drawForm(r), "", true),
-      button(
+      contextualButton(t("Edit"), r.nome, () => drawForm(r), "", true),
+      contextualButton(
         t("Delete"),
+        r.nome,
         () => void RotinasBridge.remove(r.id).then(show),
         "danger",
         true,
       ),
     );
-    const card = h(
-      "div",
-      { class: "av-card", "data-state": r.aprovada ? "approved" : "pending" },
-      h("div", { class: "av-title", text: r.nome }),
+    const { el: card, heading } = assistantCard(r.nome, {
+      className: "av-card",
+      headingClassName: "av-title",
+      attrs: { "data-state": r.aprovada ? "approved" : "pending" },
+    });
+    card.append(
+      heading,
       h("div", { class: "hub-note", text: estadoLabel(r) }),
       h("div", { class: "hub-note", text: quandoDe(r) }),
     );
@@ -273,9 +299,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     return card;
   }
 
-  function drawForm(r: RotinaView | null) {
+  function drawForm(r: RotinaView | null, inicial?: Rascunho) {
     if (!view) return;
-    desenharConstrutor(r ? rascunhoDe(r) : rascunhoVazio());
+    desenharConstrutor(inicial ?? (r ? rascunhoDe(r) : rascunhoVazio()));
   }
 
   /** O construtor: o rascunho é a fonte; digitar só o muda, e o que muda a forma da tela redesenha. */
@@ -285,7 +311,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const v = view;
     let draft = inicial;
     let picking = false;
-    const error = h("div", { class: "hub-note ac-error", role: "alert" });
+    const error = liveBannerSlot({
+      class: "hub-note ac-error",
+      politeness: "assertive",
+    });
     const preview = h("div", { class: "av-quote", "aria-label": "Prévia" });
     const body = h("div", { class: "av-settings" });
     const vigiaNome = () => {
@@ -333,25 +362,30 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           if (typeof atual === "string" && !opcoes.some(([id]) => id === atual))
             opcoes.push([atual, atual]);
           wrap.append(
-            select(opcoes, String(atual ?? opcoes[0]?.[0] ?? ""), (valor) => {
-              passo.argumentos = { ...passo.argumentos, [c.chave]: valor };
-              const esquema = v.ferramentas.find(
-                (x) => x.id === passo.ferramenta,
-              )?.esquema;
-              // Os campos que a nova ação usa e são obrigatórios entram com o valor de partida.
-              for (const extra of camposVisiveis(
-                passo.ferramenta,
-                esquema,
-                passo.argumentos,
-              )) {
-                if (extra.obrigatorio && !(extra.chave in passo.argumentos))
-                  passo.argumentos[extra.chave] = valorInicial(
-                    passo.ferramenta,
-                    extra,
-                  );
-              }
-              desenharCorpo();
-            }),
+            select(
+              opcoes,
+              String(atual ?? opcoes[0]?.[0] ?? ""),
+              (valor) => {
+                passo.argumentos = { ...passo.argumentos, [c.chave]: valor };
+                const esquema = v.ferramentas.find(
+                  (x) => x.id === passo.ferramenta,
+                )?.esquema;
+                // Os campos que a nova ação usa e são obrigatórios entram com o valor de partida.
+                for (const extra of camposVisiveis(
+                  passo.ferramenta,
+                  esquema,
+                  passo.argumentos,
+                )) {
+                  if (extra.obrigatorio && !(extra.chave in passo.argumentos))
+                    passo.argumentos[extra.chave] = valorInicial(
+                      passo.ferramenta,
+                      extra,
+                    );
+                }
+                desenharCorpo();
+              },
+              c.rotulo,
+            ),
           );
           break;
         }
@@ -406,13 +440,14 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       const f = v.ferramentas.find((x) => x.id === passo.ferramenta);
       // O selo vem do risco do registro, nunca da tela.
       const selo = seloRisco(f?.risco);
+      const stepTitle = `${i + 1}. ${nomeFerramenta(passo.ferramenta)}`;
       const head = h(
         "div",
         { class: "av-actions" },
         icon(iconeFerramenta(passo.ferramenta)),
-        h("div", {
-          class: "av-title",
-          text: `${i + 1}. ${nomeFerramenta(passo.ferramenta)}`,
+        h("h4", {
+          class: "hub-sub-heading av-step-title",
+          text: stepTitle,
         }),
       );
       if (selo) head.append(h("span", { class: "hub-chip", text: selo }));
@@ -439,8 +474,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "av-actions" },
-          button(
+          contextualButton(
             "Subir",
+            stepTitle,
             () => {
               draft.passos = moverPasso(draft.passos, i, -1);
               desenharCorpo();
@@ -448,8 +484,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             "",
             true,
           ),
-          button(
+          contextualButton(
             "Descer",
+            stepTitle,
             () => {
               draft.passos = moverPasso(draft.passos, i, 1);
               desenharCorpo();
@@ -457,8 +494,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             "",
             true,
           ),
-          button(
+          contextualButton(
             "Remover",
+            stepTitle,
             () => {
               draft.passos = removerPasso(draft.passos, i);
               desenharCorpo();
@@ -496,7 +534,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             "div",
             { class: "av-actions" },
             icon(iconeFerramenta(f.id)),
-            h("div", { class: "av-title", text: nomeFerramenta(f.id) }),
+            h("span", { class: "av-step-title", text: nomeFerramenta(f.id) }),
           ),
           h("div", { class: "hub-note", text: descricaoFerramenta(f) }),
         );
@@ -517,7 +555,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       const sec = h(
         "div",
         { class: "av-settings" },
-        h("div", { class: "av-title", text: "Quando" }),
+        cardHeading("Quando", "av-title"),
         segmented(opcoes, draft.quando, (q) => {
           draft = escolherQuando(draft, q);
           desenharCorpo();
@@ -606,10 +644,15 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         if (draft.vigia && !v.vigias.some((o) => o.id === draft.vigia))
           opcoesVigia.push([draft.vigia, "Um vigia que não existe mais"]);
         sec.append(
-          select(opcoesVigia, draft.vigia, (id) => {
-            draft.vigia = id;
-            updatePreview();
-          }),
+          select(
+            opcoesVigia,
+            draft.vigia,
+            (id) => {
+              draft.vigia = id;
+              updatePreview();
+            },
+            "Vigia",
+          ),
         );
         if (v.vigias.length === 0)
           sec.append(
@@ -636,10 +679,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         draft.nome = name.value;
       });
       body.append(
-        h("div", {
-          class: "av-title",
-          text: draft.id ? "Editar a rotina" : "Nova rotina",
-        }),
+        sectionHeading(
+          draft.id ? "Editar a rotina" : "Nova rotina",
+          "av-title",
+        ),
       );
       const modelos = modelosDisponiveis(v.ferramentas);
       if (!draft.id && modelos.length > 0) {
@@ -666,11 +709,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           linha,
         );
       }
-      body.append(
-        name,
-        whenSection(),
-        h("div", { class: "av-title", text: "O que fazer" }),
-      );
+      body.append(name, whenSection(), cardHeading("O que fazer", "av-title"));
       if (draft.passos.length === 0)
         body.append(
           h("div", { class: "hub-note", text: "Nenhum passo ainda." }),
@@ -712,13 +751,13 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       }
       updatePreview();
       body.append(
-        h("div", { class: "av-title", text: "Prévia" }),
+        cardHeading("Prévia", "av-title"),
         preview,
         h("div", {
           class: "hub-note",
           text: "Salvar nunca executa a rotina, e qualquer mudança pede a sua aprovação de novo.",
         }),
-        error,
+        error.el,
         h(
           "div",
           { class: "av-actions" },
@@ -731,13 +770,13 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const save = () => {
       const problema = validarRascunho(draft, v.ferramentas, v.maxPassos);
       if (problema) {
-        error.textContent = problema;
+        error.show(problema, { force: true });
         return;
       }
       void RotinasBridge.save(montarEntrada(draft, v.ferramentas)).then(
         (res) => {
           if (!res.ok) {
-            error.textContent = res.error;
+            error.show(res.error, { force: true });
             return;
           }
           clear(formBox);
@@ -764,16 +803,39 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   function draw() {
     if (!view) return;
     clear(proposalsBox);
+    if (view.propostas.length > 0) {
+      proposalsBox.append(sectionHeading(t("Proposed routines"), "av-title"));
+    }
     for (const p of view.propostas) proposalsBox.append(proposalCard(p));
     clear(listBox);
-    listBox.append(h("div", { class: "av-title", text: t("Your routines") }));
-    if (view.rotinas.length === 0)
-      listBox.append(
-        h("div", {
-          class: "hub-note",
-          text: t("No routines yet. Nothing runs by itself."),
-        }),
+    listBox.append(sectionHeading(t("Your routines"), "av-title"));
+    if (view.rotinas.length === 0) {
+      const modelos = modelosDisponiveis(view.ferramentas);
+      const actions: HTMLElement[] = [
+        button(t("New routine"), () => drawForm(null), "primary", true),
+        ...modelos.map((m) =>
+          h("button", {
+            type: "button",
+            class: "hub-btn small hub-template-chip",
+            title: m.descricao,
+            text: m.nome,
+            onclick: () => drawForm(null, aplicarModelo(m)),
+          }),
+        ),
+      ];
+      const detail =
+        modelos.length > 0
+          ? "Comece do zero ou abra um modelo pronto para revisar antes de salvar."
+          : "Crie uma rotina para revisar cada passo antes de aprovar.";
+      const emptyCard = emptyState(
+        t("No routines yet. Nothing runs by itself."),
+        detail,
+        actions,
       );
+      emptyCard.classList.add("hub-state-compact");
+      listBox.append(emptyCard);
+      return;
+    }
     for (const r of view.rotinas) listBox.append(routineCard(r));
     listBox.append(
       h(
