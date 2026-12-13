@@ -124,7 +124,7 @@ test("abrir a página só lê: os cartões do Orbit aparecem marcados e nenhum c
   setLanguage("pt-BR");
   t.after(() => setLanguage("en"));
   const sent = [];
-  internals.invoke = async (cmd, args) => {
+  internals.invoke = async (cmd) => {
     sent.push(cmd);
     if (cmd === "kanban_board") return kb();
     if (cmd === "orbit_board")

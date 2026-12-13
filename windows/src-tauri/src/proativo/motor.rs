@@ -164,6 +164,9 @@ fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
             continue;
         };
         let chat_id = kanban::card_id(&chat);
+        if state.is_chat_muted(&chat_id) {
+            continue;
+        }
         let limit_ms = state.limit_hours(&chat_id) * HOUR_MS;
         let key = format!("espera:{chat_id}:{}", hash_id("m", &last.id));
         if env.now_ms.saturating_sub(last.ts) >= limit_ms && !state.has_key(&key) {
@@ -227,6 +230,9 @@ fn reconcile_promises(store: &Store, state: &mut State, env: &Env) {
 fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
     let today = day_string(env.now_ms, env.zone);
     for p in state.promises.iter().filter(|p| p.state == PState::Open) {
+        if state.is_chat_muted(&p.chat_id) {
+            continue;
+        }
         let Some(date) = &p.date else { continue };
         let key = format!("promessa:{}", p.id);
         if date.as_str() <= today.as_str() && !state.has_key(&key) {
@@ -243,11 +249,16 @@ fn suggestions(
     proposals: &[String],
     out: &mut Vec<Pending>,
 ) {
-    for id in proposals {
-        let key = format!("sug:agenda:{id}");
-        if !state.has_key(&key) {
-            out.push(pending(Kind::Suggestion, key, "", id));
+    if !state.is_suggestion_muted("agenda") {
+        for id in proposals {
+            let key = format!("sug:agenda:{id}");
+            if !state.has_key(&key) {
+                out.push(pending(Kind::Suggestion, key, "", id));
+            }
         }
+    }
+    if state.is_suggestion_muted("rotina") {
+        return;
     }
     let mut mine: Vec<(String, String, i64, String)> = Vec::new();
     for chat in store.chat_ids() {
@@ -255,6 +266,9 @@ fn suggestions(
             continue;
         };
         let chat_id = kanban::card_id(&chat);
+        if state.is_chat_muted(&chat_id) {
+            continue;
+        }
         mine.extend(
             copy.messages
                 .iter()
@@ -840,5 +854,91 @@ mod tests {
         assert_eq!(after.count(), 0);
         assert_eq!(rig.state.promises[0].state, PState::Done);
         assert_eq!(rig.state.avisos[0].state, AState::Dismissed);
+    }
+
+    #[test]
+    fn muted_chat_suppresses_waiting_and_promises_until_rule_is_deleted() {
+        use crate::proativo::estado::{RuleKind, SuppressionRule};
+
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 2, 10, 0));
+        let now = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![
+                msg("a1", true, "te envio o contrato dia 4", now),
+                msg("a2", false, "Pode mandar o contrato hoje?", now + 1_000),
+            ],
+        );
+        // Coleta a promessa no dia 2.
+        rig.tick();
+        assert_eq!(rig.state.promises.len(), 1);
+
+        let chat_id = kanban::card_id(A);
+        let rule_id = hash_id("rl", &format!("mute-chat:{chat_id}"));
+        rig.state.push_rule(SuppressionRule {
+            id: rule_id.clone(),
+            kind: RuleKind::MuteChat,
+            chat_id: chat_id.clone(),
+            at_ms: now,
+        });
+
+        // Passam 5 horas e depois chega o dia 4: nada sai enquanto a conversa está silenciada.
+        rig.clock.advance_min(5 * 60);
+        assert_eq!(rig.tick().count(), 0, "espera silenciada");
+        rig.clock.advance_min(48 * 60);
+        assert_eq!(rig.tick().count(), 0, "promessa e espera silenciadas");
+
+        // Apagando a regra, o próximo ciclo volta a avisar normalmente.
+        assert!(rig.state.remove_rule(&rule_id));
+        let out = rig.tick();
+        assert_eq!(out.urgent.len(), 1, "conversa esperando voltou a avisar");
+        assert_eq!(out.group.len(), 1, "promessa voltou a avisar");
+    }
+
+    #[test]
+    fn muted_suggestion_subtypes_suppress_only_the_chosen_kind_until_deleted() {
+        use crate::proativo::estado::{RuleKind, SuppressionRule};
+
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let week = 7 * 24 * 3_600_000;
+        let now = rig.clock.now_ms();
+        let same = "Bom dia! Segue o link da reunião semanal.";
+        rig.store.upsert(
+            A,
+            "Ana",
+            vec![
+                msg("r1", true, same, now - 3 * week),
+                msg("r2", true, same, now - 2 * week),
+                msg("r3", true, same, now - week),
+            ],
+        );
+        let proposals = vec!["ev-0123".to_string()];
+
+        // Silencia apenas "agenda": só a sugestão de rotina passa.
+        let agenda_id = hash_id("rl", "mute-sug:agenda");
+        rig.state.push_rule(SuppressionRule {
+            id: agenda_id.clone(),
+            kind: RuleKind::MuteSuggestionAgenda,
+            chat_id: String::new(),
+            at_ms: now,
+        });
+        let first = rig.tick_with(Some(&proposals));
+        assert_eq!(first.group.len(), 1);
+        assert!(!first.group[0].key.starts_with("sug:agenda:"));
+
+        // Apaga a regra de agenda e silencia rotina: agora a agenda passa.
+        assert!(rig.state.remove_rule(&agenda_id));
+        let rotina_id = hash_id("rl", "mute-sug:rotina");
+        rig.state.push_rule(SuppressionRule {
+            id: rotina_id.clone(),
+            kind: RuleKind::MuteSuggestionRotina,
+            chat_id: String::new(),
+            at_ms: now,
+        });
+        rig.clock.advance_min(130);
+        let second = rig.tick_with(Some(&proposals));
+        assert_eq!(second.group.len(), 1);
+        assert!(second.group[0].key.starts_with("sug:agenda:"));
     }
 }

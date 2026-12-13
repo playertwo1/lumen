@@ -1403,9 +1403,10 @@ export class BotEngine {
         const wave = heatWave(i, t, cx, cy, R, ry);
         x.globalAlpha = a * wave.opacity;
         x.beginPath();
-        wave.points.forEach(([px, py], j) =>
-          j ? x.lineTo(px, py) : x.moveTo(px, py),
-        );
+        wave.points.forEach(([px, py], j) => {
+          if (j) x.lineTo(px, py);
+          else x.moveTo(px, py);
+        });
         x.stroke();
       }
       x.restore();
