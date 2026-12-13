@@ -319,6 +319,11 @@ pub fn foreground_window() -> Option<u64> {
     None
 }
 
+/// No Windows UIPI elevation boundary on Linux.
+pub fn foreground_is_elevated() -> bool {
+    false
+}
+
 /// The app in front: (id, name). None on Wayland, where only the desktop knows.
 pub fn foreground_app() -> Option<(String, String)> {
     if is_wayland() {

@@ -759,20 +759,22 @@ fn process(
             }
         }
         paste::Outcome::Copied => {
-            pill::update(app, |s| s.phase = "copied".into());
-            pill::rest_after(app, "copied", 1800);
-            pill::announce(
-                app,
-                "clipboard",
-                "#F7B32B",
-                t("Your words are copied: click where you want them and press Ctrl+V."),
-                None,
-                8,
-            );
+            announce_copied(app, delivery == paste::Delivery::ElevatedTarget);
         }
         paste::Outcome::Failed => return Err("the clipboard refused the text".into()),
     }
     Ok(())
+}
+
+fn announce_copied(app: &AppHandle, elevated: bool) {
+    pill::update(app, |s| s.phase = "copied".into());
+    pill::rest_after(app, "copied", 1800);
+    let reason = if elevated {
+        t("Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.")
+    } else {
+        t("Your words are copied: click where you want them and press Ctrl+V.")
+    };
+    pill::announce(app, "clipboard", "#F7B32B", reason, None, 8);
 }
 
 /// "Paste again": the last dictation, in the app in front now.
@@ -782,9 +784,15 @@ fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
     };
     let front = os::foreground_app();
     let terminal = front.as_ref().is_some_and(|(id, _)| is_terminal(id));
-    if paste::paste(&text, terminal) == paste::Outcome::Pasted {
-        pill::update(app, |s| s.phase = "pastedAgain".into());
-        pill::rest_after(app, "pastedAgain", 1600);
+    match paste::paste(&text, terminal) {
+        paste::Outcome::Pasted => {
+            pill::update(app, |s| s.phase = "pastedAgain".into());
+            pill::rest_after(app, "pastedAgain", 1600);
+        }
+        paste::Outcome::Copied => {
+            announce_copied(app, os::foreground_is_elevated());
+        }
+        paste::Outcome::Failed => {}
     }
 }
 
