@@ -44,6 +44,9 @@ jobs:
       - name: Rust formatting
         run: cargo fmt --all -- --check
 
+      - name: Synthetic host Rust formatting
+        run: cargo fmt --manifest-path synthetic/host/Cargo.toml -- --check
+
       # The tests run the TypeScript sources directly, which needs Node 22.18
       # or newer; 24 is the version they are run with locally.
       - uses: actions/setup-node@v7
@@ -59,7 +62,7 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             windows/target
-          key: windows-ci-cargo-${{ hashFiles('windows/Cargo.lock') }}
+          key: windows-ci-cargo-${{ hashFiles('windows/Cargo.lock', 'windows/synthetic/host/Cargo.lock') }}
           restore-keys: windows-ci-cargo-
 
       - name: Install dependencies
@@ -105,5 +108,11 @@ jobs:
       - name: Rust lint (clippy)
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Synthetic host Rust lint (clippy)
+        run: cargo clippy --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --all-targets --locked -- -D warnings
+
       - name: Rust tests
         run: cargo test --workspace --locked
+
+      - name: Synthetic host Rust tests
+        run: cargo test --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --locked
