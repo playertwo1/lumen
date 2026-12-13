@@ -27,7 +27,6 @@ const { getFocusable, trapFocus, wireTablist } = await import(
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildWhatsNew } = await import("../src/views/whatsnew.ts");
-const { WhatsNew } = await import("../src/whats-new/controller.ts");
 const { State } = await import("../src/core/state.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -245,7 +244,24 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
   );
 
   // Big Panel tabs & body tablist ARIA + Home/End navigation
+  const tablist = painel.el.querySelector(".pn-tabs");
+  assert.ok(tablist, "Big Panel renders .pn-tabs tablist");
+  assert.equal(tablist.getAttribute("role"), "tablist");
+  assert.ok(
+    (tablist.getAttribute("aria-label") || "").trim().length > 0,
+    ".pn-tabs tablist has a non-empty localized aria-label",
+  );
+  const main = painel.el.querySelector(".pn-main");
+  assert.ok(main, 'Big Panel renders <main class="pn-main"> landmark');
+  assert.equal(main.tagName, "MAIN");
+  assert.notEqual(
+    main.getAttribute("role"),
+    "tabpanel",
+    "<main> landmark must not be overwritten with role=tabpanel",
+  );
   const body = painel.el.querySelector(".pn-body");
+  assert.ok(main.contains(body), "<main> wraps #pn-body tabpanel");
+  assert.equal(body.tagName, "DIV");
   assert.equal(body.getAttribute("role"), "tabpanel");
   assert.equal(body.getAttribute("aria-labelledby"), activeTab.id);
   assert.equal(activeTab.getAttribute("aria-controls"), "pn-body");
@@ -269,7 +285,6 @@ test("Big Panel: photo lightbox uses native <dialog>, guards Escape, survives dr
   assert.equal(photoBtn.find("img").length, 1);
 
   // Opening the photo shows a native <dialog> outside body with focused close button
-  const showModalCalled = 0;
   photoBtn.fire("click");
   const dialog = painel.el.find("dialog")[0];
   assert.ok(dialog, "photo lightbox is a native <dialog>");

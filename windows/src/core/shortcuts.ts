@@ -473,7 +473,7 @@ export const ALTGR_CHARACTERS: Record<string, Record<string, string>> = {
 /** The layouts on which `keys` would type a character instead of running. */
 export function altGrClashes(keys: string): string[] {
   const c = parseKeys(keys);
-  if (!c || !c.ctrl || !c.alt || c.meta) return [];
+  if (!c?.ctrl || !c.alt || c.meta) return [];
   return Object.entries(ALTGR_CHARACTERS)
     .filter(([, chars]) => chars[c.key] != null)
     .map(([layout]) => layout);
