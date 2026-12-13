@@ -287,12 +287,7 @@ function roundRectPath(
 ) {
   const r = Math.max(0, Math.min(R, W / 2, H / 2));
   x.beginPath();
-  x.moveTo(X + r, Y);
-  x.arcTo(X + W, Y, X + W, Y + H, r);
-  x.arcTo(X + W, Y + H, X, Y + H, r);
-  x.arcTo(X, Y + H, X, Y, r);
-  x.arcTo(X, Y, X + W, Y, r);
-  x.closePath();
+  x.roundRect(X, Y, W, H, r);
 }
 
 function heartPath(x: CanvasRenderingContext2D, s: number) {

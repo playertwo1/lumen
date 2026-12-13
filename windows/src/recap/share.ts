@@ -147,23 +147,6 @@ function ellipsize(x: Ctx, text: string, maxW: number): string {
   return `${t}…`;
 }
 
-function roundRect(
-  x: Ctx,
-  left: number,
-  top: number,
-  w: number,
-  h: number,
-  r: number,
-) {
-  x.beginPath();
-  x.moveTo(left + r, top);
-  x.arcTo(left + w, top, left + w, top + h, r);
-  x.arcTo(left + w, top + h, left, top + h, r);
-  x.arcTo(left, top + h, left, top, r);
-  x.arcTo(left, top, left + w, top, r);
-  x.closePath();
-}
-
 const BADGE_H = 66;
 const BADGE_GAP = 16;
 
@@ -176,7 +159,8 @@ function badge(
   value: string,
 ) {
   x.fillStyle = "rgba(255,255,255,0.05)";
-  roundRect(x, left, top, w, BADGE_H, 18);
+  x.beginPath();
+  x.roundRect(left, top, w, BADGE_H, 18);
   x.fill();
   const mid = top + BADGE_H / 2;
   x.textBaseline = "middle";
