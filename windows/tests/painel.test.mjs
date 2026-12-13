@@ -2986,8 +2986,14 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
   const concluir = page
     .find("button")
-    .filter((b) => b.getAttribute("aria-label") === "Concluir");
+    .filter((b) =>
+      (b.getAttribute("aria-label") ?? "").startsWith("Concluir:"),
+    );
   assert.equal(concluir.length, 2);
+  assert.deepEqual(
+    concluir.map((b) => b.getAttribute("aria-label")),
+    ["Concluir: Pagar a conta", "Concluir: Ligar para a loja"],
+  );
   concluir[1].fire("click");
   await flush();
   assert.deepEqual(
@@ -3518,8 +3524,9 @@ test("Meu dia, Part A: Nova tarefa compacta sem faixa de atalhos; o Pergunte ao 
     1,
     "um círculo de concluir por tarefa",
   );
-  assert.ok(
-    page.find(".pn-check")[0].getAttribute("aria-label") === "Concluir",
+  assert.equal(
+    page.find(".pn-check")[0].getAttribute("aria-label"),
+    "Concluir: Ligar para a loja",
   );
   assert.equal(page.find(".pn-dia-snooze").length, 1);
   assert.ok(
