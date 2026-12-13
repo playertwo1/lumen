@@ -1398,7 +1398,7 @@ mod tests {
         let mut f = CoordinatedFake::new();
         f.send_ok = false;
         assert_eq!(
-            deliver_ex(&mut f, "x", false, None, None, false).0,
+            deliver_ex(&mut f, "x", false, Some("chrome"), None, false).0,
             Delivery::KeystrokeFailed
         );
         assert_eq!(f.suppress_depth, 0);
@@ -1407,7 +1407,7 @@ mod tests {
         let mut f = CoordinatedFake::new();
         f.cancel_at = Some(2);
         assert_eq!(
-            deliver_ex(&mut f, "x", false, None, None, false).0,
+            deliver_ex(&mut f, "x", false, Some("chrome"), None, false).0,
             Delivery::Cancelled
         );
         assert_eq!(f.suppress_depth, 0);
@@ -1419,7 +1419,7 @@ mod tests {
         let mut f = CoordinatedFake::new();
         // Even if current_text() would fail (e.g. brief lock), matching sequence restores cleanly.
         f.fail_current_text = true;
-        let (delivery, restore) = deliver_ex(&mut f, "ditado", false, None, None, false);
+        let (delivery, restore) = deliver_ex(&mut f, "ditado", false, Some("chrome"), None, false);
         assert_eq!(delivery, Delivery::Sent);
         assert_eq!(restore, Restore::Deferred);
         let pending = f.pending.take().unwrap();
@@ -1434,7 +1434,7 @@ mod tests {
     #[test]
     fn sequence_guard_skips_open_clipboard_and_preserves_newer_user_copy() {
         let mut f = CoordinatedFake::new();
-        let (delivery, restore) = deliver_ex(&mut f, "ditado", false, None, None, false);
+        let (delivery, restore) = deliver_ex(&mut f, "ditado", false, Some("chrome"), None, false);
         assert_eq!(delivery, Delivery::Sent);
         assert_eq!(restore, Restore::Deferred);
         let pending = f.pending.take().unwrap();
