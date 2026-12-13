@@ -3,19 +3,22 @@
 // (`mostrou`, `clicou`, `dispensou`, `pulou`, `calou`). **Nunca texto de conversa, assunto de
 // e-mail ou instrução**. Sem rede, sem modelo, sem tarefa de fundo e sem relógio interno.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 use super::dose::{Clock, Kind, SystemClock};
-use super::estado::hash_id;
+use super::estado::{self, hash_id};
 use super::motor::day_string;
 use crate::tasks::model::TODO_TIME_ZONE;
 
 const ZONE: &str = TODO_TIME_ZONE;
 pub const DAY_MS: i64 = 24 * 3_600_000;
+/// Alvos opacos estáveis para subtipos de sugestão.
+pub const TARGET_SUG_AGENDA: &str = "sug:agenda";
+pub const TARGET_SUG_ROTINA: &str = "sug:rotina";
 /// Limite de entradas mantidas no arquivo local (as mais antigas saem primeiro).
 pub const MAX_LEDGER_ENTRIES: usize = 500;
 /// Quantos dias "Menos disso" ou "Não foi útil" (por tipo) cala um alerta.
@@ -198,6 +201,33 @@ pub fn opaque_target(raw: Option<&str>) -> Option<String> {
     Some(hash_id("tg", trimmed))
 }
 
+pub fn suggestion_target(sub: &str) -> Option<&'static str> {
+    match sub {
+        "agenda" => Some(TARGET_SUG_AGENDA),
+        "rotina" => Some(TARGET_SUG_ROTINA),
+        _ => None,
+    }
+}
+
+pub fn suggestion_target_for_key(key: &str) -> &'static str {
+    if key.starts_with("sug:agenda:") {
+        TARGET_SUG_AGENDA
+    } else {
+        TARGET_SUG_ROTINA
+    }
+}
+
+pub fn suggestion_target_hash(target: &str) -> String {
+    hash_id("tg", target)
+}
+
+pub fn is_conversation_alert(alert_type: AlertType) -> bool {
+    matches!(
+        alert_type,
+        AlertType::Waiting | AlertType::FollowUp | AlertType::Promise
+    )
+}
+
 fn backoff_duration_ms(level: u32) -> i64 {
     match level {
         0 | 1 => DAY_MS,
@@ -220,9 +250,36 @@ impl Rule {
         self.until_ms.is_none_or(|until| until > now_ms)
     }
 
+    pub fn is_chat_mute(&self) -> bool {
+        self.kind == RuleKind::Mute && self.alert_type.is_none() && self.target_hash.is_some()
+    }
+
+    pub fn suggestion_subtype(&self) -> Option<&'static str> {
+        if self.kind != RuleKind::Mute || self.alert_type != Some(AlertType::Suggestion) {
+            return None;
+        }
+        let target = self.target_hash.as_deref()?;
+        if target == suggestion_target_hash(TARGET_SUG_AGENDA) {
+            Some("agenda")
+        } else if target == suggestion_target_hash(TARGET_SUG_ROTINA) {
+            Some("rotina")
+        } else {
+            None
+        }
+    }
+
     pub fn matches(&self, alert_type: AlertType, target_hash: Option<&str>) -> bool {
         match self.kind {
             RuleKind::AutoPause => true,
+            RuleKind::Mute if self.alert_type.is_none() => {
+                if !is_conversation_alert(alert_type) {
+                    return false;
+                }
+                match (&self.target_hash, target_hash) {
+                    (Some(expected), Some(actual)) => expected == actual,
+                    _ => false,
+                }
+            }
             RuleKind::Mute | RuleKind::Backoff => {
                 if self.alert_type != Some(alert_type) {
                     return false;
@@ -236,15 +293,46 @@ impl Rule {
         }
     }
 
+    #[cfg(test)]
     pub fn describe(&self, zone: &str) -> String {
+        self.describe_with_names(zone, &HashMap::new())
+    }
+
+    pub fn describe_with_names(&self, zone: &str, chat_names: &HashMap<String, String>) -> String {
         match self.kind {
             RuleKind::AutoPause => {
                 "Avisos proativos pausados porque nenhum foi aberto nos últimos dias.".to_string()
             }
             RuleKind::Mute => {
+                if self.is_chat_mute() {
+                    if let Some(name) = self
+                        .target_hash
+                        .as_deref()
+                        .and_then(|id| chat_names.get(id))
+                        .filter(|n| !n.trim().is_empty())
+                    {
+                        return format!("Não avisar mais sobre a conversa com {name}.");
+                    }
+                    return "Não avisar mais sobre esta conversa.".to_string();
+                }
+                if let Some(sub) = self.suggestion_subtype() {
+                    return match sub {
+                        "agenda" => "Não avisar mais sobre sugestões de agenda.".to_string(),
+                        _ => "Não avisar mais sobre sugestões de rotina.".to_string(),
+                    };
+                }
                 let label = self.alert_type.map_or("Avisos", AlertType::label_pt);
-                if self.target_hash.is_some() {
-                    format!("Sem avisos de {label} para esta conversa.")
+                if let Some(tg) = self.target_hash.as_deref() {
+                    if let Some(until) = self.until_ms {
+                        format!(
+                            "{label} (item específico) silenciado até {}.",
+                            format_day_br(until, zone)
+                        )
+                    } else if let Some(name) = chat_names.get(tg).filter(|n| !n.trim().is_empty()) {
+                        format!("Sem avisos de {label} para a conversa com {name}.")
+                    } else {
+                        format!("Sem avisos de {label} para esta conversa.")
+                    }
                 } else if let Some(until) = self.until_ms {
                     format!("{label} silenciado até {}.", format_day_br(until, zone))
                 } else {
@@ -264,6 +352,76 @@ impl Rule {
             }
         }
     }
+}
+
+pub fn is_blocked_in(
+    rules: &[Rule],
+    alert_type: AlertType,
+    target_hash: Option<&str>,
+    now_ms: i64,
+) -> bool {
+    let target = opaque_target(target_hash);
+    rules
+        .iter()
+        .any(|r| r.is_active(now_ms) && r.matches(alert_type, target.as_deref()))
+}
+
+pub fn is_chat_muted_in(rules: &[Rule], chat_id: &str, now_ms: i64) -> bool {
+    let Some(target) = opaque_target(Some(chat_id)) else {
+        return false;
+    };
+    rules.iter().any(|r| {
+        r.is_active(now_ms) && r.is_chat_mute() && r.target_hash.as_deref() == Some(&target)
+    })
+}
+
+pub fn is_chat_muted_for(
+    rules: &[Rule],
+    alert_type: AlertType,
+    chat_id: &str,
+    now_ms: i64,
+) -> bool {
+    let Some(target) = opaque_target(Some(chat_id)) else {
+        return false;
+    };
+    rules.iter().any(|r| {
+        r.is_active(now_ms)
+            && r.kind == RuleKind::Mute
+            && (r.alert_type.is_none() || r.alert_type == Some(alert_type))
+            && r.target_hash.as_deref() == Some(&target)
+    })
+}
+
+pub fn is_suggestion_muted_in(rules: &[Rule], sub: &str, now_ms: i64) -> bool {
+    let Some(raw_target) = suggestion_target(sub) else {
+        return false;
+    };
+    let Some(target) = opaque_target(Some(raw_target)) else {
+        return false;
+    };
+    rules.iter().any(|r| {
+        r.is_active(now_ms)
+            && r.kind == RuleKind::Mute
+            && r.alert_type == Some(AlertType::Suggestion)
+            && r.target_hash.as_deref() == Some(&target)
+    })
+}
+
+pub fn rules_to_views(
+    rules: &[Rule],
+    zone: &str,
+    chat_names: &HashMap<String, String>,
+) -> Vec<RuleView> {
+    rules
+        .iter()
+        .map(|r| RuleView {
+            id: r.id.clone(),
+            kind: r.kind,
+            alert_type: r.alert_type,
+            until_ms: r.until_ms,
+            description: r.describe_with_names(zone, chat_names),
+        })
+        .collect()
 }
 
 impl PolicyState {
@@ -343,19 +501,41 @@ impl PolicyState {
                 self.resume_notice_sent = false;
             }
             Outcome::Calou => {
-                if let Some(tg) = target
-                    .filter(|_| matches!(alert_type, AlertType::Waiting | AlertType::FollowUp))
-                {
-                    let id = format!("mute:{}:{tg}", alert_type.key());
-                    self.upsert_rule(Rule {
-                        id,
-                        kind: RuleKind::Mute,
-                        alert_type: Some(alert_type),
-                        target_hash: Some(tg),
-                        created_at_ms: now_ms,
-                        until_ms: None,
-                        level: None,
-                    });
+                if let Some(tg) = target {
+                    if is_conversation_alert(alert_type) {
+                        let id = format!("mute:chat:{tg}");
+                        self.upsert_rule(Rule {
+                            id,
+                            kind: RuleKind::Mute,
+                            alert_type: None,
+                            target_hash: Some(tg),
+                            created_at_ms: now_ms,
+                            until_ms: None,
+                            level: None,
+                        });
+                    } else if alert_type == AlertType::Suggestion {
+                        let id = format!("mute:{}:{tg}", alert_type.key());
+                        self.upsert_rule(Rule {
+                            id,
+                            kind: RuleKind::Mute,
+                            alert_type: Some(alert_type),
+                            target_hash: Some(tg),
+                            created_at_ms: now_ms,
+                            until_ms: None,
+                            level: None,
+                        });
+                    } else {
+                        let id = format!("mute:{}:{tg}", alert_type.key());
+                        self.upsert_rule(Rule {
+                            id,
+                            kind: RuleKind::Mute,
+                            alert_type: Some(alert_type),
+                            target_hash: Some(tg),
+                            created_at_ms: now_ms,
+                            until_ms: Some(now_ms + MUTE_DAYS * DAY_MS),
+                            level: None,
+                        });
+                    }
                 } else {
                     let id = format!("mute:{}", alert_type.key());
                     self.upsert_rule(Rule {
@@ -431,6 +611,7 @@ impl PolicyState {
         false
     }
 
+    #[cfg(test)]
     pub fn active_rules(&mut self, now_ms: i64, zone: &str) -> Vec<RuleView> {
         self.prune_expired(now_ms);
         self.rules
@@ -445,7 +626,13 @@ impl PolicyState {
             .collect()
     }
 
+    #[cfg(test)]
     pub fn delete_rule(&mut self, id: &str, now_ms: i64) -> bool {
+        let (removed, _) = self.delete_rule_with_status(id, now_ms);
+        removed
+    }
+
+    pub fn delete_rule_with_status(&mut self, id: &str, now_ms: i64) -> (bool, bool) {
         let before = self.rules.len();
         let removed_auto_pause = self
             .rules
@@ -456,7 +643,64 @@ impl PolicyState {
             self.resumed_at_ms = now_ms;
             self.resume_notice_sent = false;
         }
-        self.rules.len() != before
+        (self.rules.len() != before, removed_auto_pause)
+    }
+
+    /// Migra regras legadas de `proativo.json` (`State.rules`) para `politica.json` com IDs determinísticos
+    /// e idempotentes. Devolve `true` se o conjunto de regras foi alterado.
+    pub fn migrate_legacy_rules(&mut self, legacy: &[estado::SuppressionRule]) -> bool {
+        let before = self.rules.clone();
+        for item in legacy {
+            let rule = match item.kind {
+                estado::RuleKind::MuteChat => {
+                    let Some(tg) = opaque_target(Some(&item.chat_id)) else {
+                        continue;
+                    };
+                    // Remove duplicatas legadas por tipo para a mesma conversa.
+                    let old_wait = format!("mute:{}:{tg}", AlertType::Waiting.key());
+                    let old_follow = format!("mute:{}:{tg}", AlertType::FollowUp.key());
+                    self.rules
+                        .retain(|r| r.id != old_wait && r.id != old_follow);
+                    Rule {
+                        id: format!("mute:chat:{tg}"),
+                        kind: RuleKind::Mute,
+                        alert_type: None,
+                        target_hash: Some(tg),
+                        created_at_ms: item.at_ms,
+                        until_ms: None,
+                        level: None,
+                    }
+                }
+                estado::RuleKind::MuteSuggestionAgenda => {
+                    let tg = suggestion_target_hash(TARGET_SUG_AGENDA);
+                    Rule {
+                        id: format!("mute:{}:{tg}", AlertType::Suggestion.key()),
+                        kind: RuleKind::Mute,
+                        alert_type: Some(AlertType::Suggestion),
+                        target_hash: Some(tg),
+                        created_at_ms: item.at_ms,
+                        until_ms: None,
+                        level: None,
+                    }
+                }
+                estado::RuleKind::MuteSuggestionRotina => {
+                    let tg = suggestion_target_hash(TARGET_SUG_ROTINA);
+                    Rule {
+                        id: format!("mute:{}:{tg}", AlertType::Suggestion.key()),
+                        kind: RuleKind::Mute,
+                        alert_type: Some(AlertType::Suggestion),
+                        target_hash: Some(tg),
+                        created_at_ms: item.at_ms,
+                        until_ms: None,
+                        level: None,
+                    }
+                }
+            };
+            if !self.rules.iter().any(|r| r.id == rule.id) {
+                self.rules.push(rule);
+            }
+        }
+        self.rules != before
     }
 
     pub fn resume_auto_pause(&mut self, now_ms: i64) -> bool {
@@ -545,35 +789,53 @@ pub fn evaluate_auto_pause_now(now_ms: i64) -> bool {
     emit_notice
 }
 
-pub fn is_blocked_now(alert_type: AlertType, target_hash: Option<&str>, now_ms: i64) -> bool {
-    let state = lock();
-    state.is_blocked(alert_type, target_hash, now_ms)
+/// Migra regras legadas em disco (`proativo.json` → `politica.json`) de forma atômica e idempotente.
+#[cfg(test)]
+pub fn migrate_dir(dir: &Path) -> bool {
+    let mut state = estado::load_from(dir);
+    if state.rules.is_empty() {
+        return false;
+    }
+    let mut policy = load_from(dir);
+    policy.migrate_legacy_rules(&state.rules);
+    if !save_to(dir, &policy) {
+        return false;
+    }
+    state.rules.clear();
+    estado::save_to(dir, &state)
 }
 
-pub fn is_auto_paused_now() -> bool {
-    let now = SystemClock.now_ms();
-    let state = lock();
-    state.is_auto_paused(now)
-}
-
-pub fn active_rules_now() -> Vec<RuleView> {
-    let now = SystemClock.now_ms();
+pub fn migrate_legacy_rules_now(legacy: &[estado::SuppressionRule]) -> bool {
+    if legacy.is_empty() {
+        return true;
+    }
     let mut state = lock();
-    let before = state.clone();
-    let list = state.active_rules(now, ZONE);
-    if before != *state {
+    let changed = state.migrate_legacy_rules(legacy);
+    if changed && !save_to(&dir(), &state) {
+        crate::log::line("proativo: não foi possível gravar a política");
+        return false;
+    }
+    true
+}
+
+pub fn active_rules_snapshot(now_ms: i64) -> Vec<Rule> {
+    let mut state = lock();
+    let before = state.rules.len();
+    state.prune_expired(now_ms);
+    if state.rules.len() != before {
         persist(&state);
     }
-    list
+    state.rules.clone()
 }
 
-pub fn delete_rule_now(id: &str) -> Vec<RuleView> {
+pub fn delete_rule_now(id: &str) -> (bool, bool) {
     let now = SystemClock.now_ms();
     let mut state = lock();
-    if state.delete_rule(id, now) {
+    let (removed, removed_auto_pause) = state.delete_rule_with_status(id, now);
+    if removed {
         persist(&state);
     }
-    state.active_rules(now, ZONE)
+    (removed, removed_auto_pause)
 }
 
 pub fn resume_auto_pause_now() -> bool {
@@ -782,5 +1044,138 @@ mod tests {
         let after = s.check_delivery(AlertType::BomDia, None, clock.now_ms(), TZ);
         assert!(after.allowed);
         assert!(!after.resume_notice);
+    }
+
+    #[test]
+    fn promise_chat_mute_scopes_only_that_chat_across_conversation_alerts() {
+        let clock = FakeClock::at(2026, 12, 5, 10, 0);
+        let mut s = PolicyState::default();
+        let chat_a = "0123456789abcdef";
+        let chat_b = "fedcba9876543210";
+
+        s.record(
+            AlertType::Promise,
+            Some(chat_a),
+            Outcome::Calou,
+            clock.now_ms(),
+        );
+        assert_eq!(s.rules.len(), 1);
+        assert_eq!(s.rules[0].id, format!("mute:chat:{chat_a}"));
+        assert_eq!(s.rules[0].alert_type, None);
+        assert_eq!(s.rules[0].until_ms, None);
+
+        // Chat A is blocked across Promise, Waiting, and FollowUp.
+        assert!(s.is_blocked(AlertType::Promise, Some(chat_a), clock.now_ms()));
+        assert!(s.is_blocked(AlertType::Waiting, Some(chat_a), clock.now_ms()));
+        assert!(s.is_blocked(AlertType::FollowUp, Some(chat_a), clock.now_ms()));
+
+        // Chat B is unaffected across all conversation alert types.
+        assert!(!s.is_blocked(AlertType::Promise, Some(chat_b), clock.now_ms()));
+        assert!(!s.is_blocked(AlertType::Waiting, Some(chat_b), clock.now_ms()));
+        assert!(!s.is_blocked(AlertType::FollowUp, Some(chat_b), clock.now_ms()));
+        assert!(!s.is_blocked(AlertType::Promise, None, clock.now_ms()));
+
+        // Resolving display names in memory never leaks into politica.json.
+        let mut names = HashMap::new();
+        names.insert(chat_a.to_string(), "Ana Sintetica".to_string());
+        let views = rules_to_views(&s.rules, TZ, &names);
+        assert_eq!(
+            views[0].description,
+            "Não avisar mais sobre a conversa com Ana Sintetica."
+        );
+        let raw = serde_json::to_string(&s).unwrap();
+        assert!(!raw.contains("Ana Sintetica"));
+    }
+
+    #[test]
+    fn suggestion_subtypes_and_ai_instructions_mute_independently() {
+        let clock = FakeClock::at(2026, 12, 6, 9, 0);
+        let mut s = PolicyState::default();
+
+        // Mute only agenda suggestions.
+        s.record(
+            AlertType::Suggestion,
+            Some(TARGET_SUG_AGENDA),
+            Outcome::Calou,
+            clock.now_ms(),
+        );
+        assert!(s.is_blocked(
+            AlertType::Suggestion,
+            Some(TARGET_SUG_AGENDA),
+            clock.now_ms()
+        ));
+        assert!(!s.is_blocked(
+            AlertType::Suggestion,
+            Some(TARGET_SUG_ROTINA),
+            clock.now_ms()
+        ));
+
+        // Mute only instruction "inst-a" for 7 days; "inst-b" remains allowed.
+        s.record(
+            AlertType::Instrucao,
+            Some("inst-a"),
+            Outcome::Calou,
+            clock.now_ms(),
+        );
+        let dec_a = s.check_delivery(AlertType::Instrucao, Some("inst-a"), clock.now_ms(), TZ);
+        let dec_b = s.check_delivery(AlertType::Instrucao, Some("inst-b"), clock.now_ms(), TZ);
+        assert!(!dec_a.allowed);
+        assert!(dec_b.allowed);
+
+        // Expires after 7 days.
+        clock.advance_min(7 * 24 * 60);
+        let dec_a_after =
+            s.check_delivery(AlertType::Instrucao, Some("inst-a"), clock.now_ms(), TZ);
+        assert!(dec_a_after.allowed);
+    }
+
+    #[test]
+    fn legacy_proativo_rules_migrate_once_idempotently_without_plaintext() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-politica-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let chat_a = "0123456789abcdef";
+        let mut legacy_state = estado::State::default();
+        legacy_state.push_rule(estado::SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{chat_a}")),
+            kind: estado::RuleKind::MuteChat,
+            chat_id: chat_a.into(),
+            at_ms: 100,
+        });
+        legacy_state.push_rule(estado::SuppressionRule {
+            id: hash_id("rl", "mute-sug:agenda"),
+            kind: estado::RuleKind::MuteSuggestionAgenda,
+            chat_id: String::new(),
+            at_ms: 200,
+        });
+        legacy_state.push_rule(estado::SuppressionRule {
+            id: hash_id("rl", "mute-sug:rotina"),
+            kind: estado::RuleKind::MuteSuggestionRotina,
+            chat_id: String::new(),
+            at_ms: 300,
+        });
+        assert!(estado::save_to(&dir, &legacy_state));
+
+        // First startup migrates all 3 rules and clears proativo.json rules.
+        assert!(migrate_dir(&dir));
+        let after_state = estado::load_from(&dir);
+        assert!(after_state.rules.is_empty());
+        let after_policy = load_from(&dir);
+        assert_eq!(after_policy.rules.len(), 3);
+        assert!(is_chat_muted_in(&after_policy.rules, chat_a, 500));
+        assert!(is_suggestion_muted_in(&after_policy.rules, "agenda", 500));
+        assert!(is_suggestion_muted_in(&after_policy.rules, "rotina", 500));
+
+        // Second startup is a no-op and creates no duplicates.
+        assert!(!migrate_dir(&dir));
+        let second_policy = load_from(&dir);
+        assert_eq!(second_policy.rules.len(), 3);
+
+        // Neither file contains plaintext.
+        let raw_state = std::fs::read_to_string(dir.join("proativo.json")).unwrap();
+        let raw_policy = std::fs::read_to_string(dir.join("politica.json")).unwrap();
+        assert!(!raw_state.contains("Ana") && !raw_policy.contains("Ana"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

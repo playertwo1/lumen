@@ -241,3 +241,47 @@ test("uma fala pendente gerada antes do silêncio fica suprimida enquanto o sil�
   await Falas.checkInstrucoes(host, NOW);
   assert.match(Falas.current.lines.join(" "), /Aviso pendente/);
 });
+
+test("menosDisso passa o id da instrução para a política e proativo_pode_avisar avalia cada checagem isoladamente", async () => {
+  const bloqueadas = new Set();
+  const prevInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_pode_avisar") {
+      calls.push([cmd, args]);
+      return {
+        allowed: !bloqueadas.has(args?.targetHash),
+        resumeNotice: false,
+      };
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  respostas.push({ fim: "avisou", texto: "Alerta da instrução A." });
+  await Falas.checkInstrucoes(host, NOW);
+  assert.deepEqual(sent("proativo_pode_avisar"), [
+    { alertType: "instrucao", targetHash: "a" },
+  ]);
+
+  Falas.menosDisso();
+  assert.deepEqual(sent("proativo_registrar").at(-1), {
+    alertType: "instrucao",
+    outcome: "calou",
+    targetHash: "a",
+  });
+
+  // Se apenas "a" estiver bloqueada na política (mesmo sem falaCaladas), "b" ainda roda.
+  State.settings.falaCaladas = {};
+  bloqueadas.add("a");
+  calls.length = 0;
+  respostas.push({ fim: "avisou", texto: "Alerta da instrução B." });
+  await Falas.checkInstrucoes(host, new Date(2026, 11, 11, 9, 5));
+  assert.deepEqual(sent("proativo_pode_avisar"), [
+    { alertType: "instrucao", targetHash: "a" },
+    { alertType: "instrucao", targetHash: "b" },
+  ]);
+  assert.deepEqual(
+    sent("falas_instrucao_rodar").map((x) => x.id),
+    ["b"],
+  );
+  assert.match(Falas.current.lines.join(" "), /Alerta da instrução B/);
+});

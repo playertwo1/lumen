@@ -833,9 +833,10 @@ export const Bridge = {
       targetHash: targetHash ?? null,
     }),
   /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
-  proativoPodeAvisar: (alertType: string) =>
+  proativoPodeAvisar: (alertType: string, targetHash?: string | null) =>
     call<{ allowed: boolean; resumeNotice: boolean }>("proativo_pode_avisar", {
       alertType,
+      targetHash: targetHash ?? null,
     }),
   /** Lista regras ativas (manuais e aprendidas) para Ajustes → Ilha. */
   proativoRegras: () =>

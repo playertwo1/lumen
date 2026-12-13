@@ -9,6 +9,7 @@ use std::collections::HashMap;
 
 use super::dose::{Doser, Due, Kind};
 use super::estado::{hash_id, AState, Aviso, PState, Promise, State};
+use super::politica::{self, AlertType};
 use super::promessa::{self, When};
 use super::sugestao::{self, Mine};
 use crate::agenda::extrai::{self, Ctx};
@@ -37,6 +38,8 @@ pub struct Env<'a> {
     pub quota: Status,
     /// Os ids das propostas de evento da J4 ainda não tratadas; `Some` só quando é hora de varrer.
     pub proposals: Option<&'a [String]>,
+    /// Snapshot imutável das regras ativas de `politica.json`.
+    pub policy_rules: &'a [politica::Rule],
 }
 
 #[derive(Debug, Default)]
@@ -199,7 +202,8 @@ fn followups(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>
             continue;
         };
         let chat_id = kanban::card_id(&chat);
-        if state.is_chat_muted(&chat_id) {
+        if politica::is_chat_muted_for(env.policy_rules, AlertType::FollowUp, &chat_id, env.now_ms)
+        {
             continue;
         }
         let key = format!("cobrar:{chat_id}:{}", hash_id("m", &last.id));
@@ -232,7 +236,7 @@ fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
             continue;
         };
         let chat_id = kanban::card_id(&chat);
-        if state.is_chat_muted(&chat_id) {
+        if politica::is_chat_muted_for(env.policy_rules, AlertType::Waiting, &chat_id, env.now_ms) {
             continue;
         }
         let limit_ms = state.limit_hours(&chat_id) * HOUR_MS;
@@ -298,7 +302,8 @@ fn reconcile_promises(store: &Store, state: &mut State, env: &Env) {
 fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
     let today = day_string(env.now_ms, env.zone);
     for p in state.promises.iter().filter(|p| p.state == PState::Open) {
-        if state.is_chat_muted(&p.chat_id) {
+        if politica::is_chat_muted_for(env.policy_rules, AlertType::Promise, &p.chat_id, env.now_ms)
+        {
             continue;
         }
         let Some(date) = &p.date else { continue };
@@ -317,7 +322,7 @@ fn suggestions(
     proposals: &[String],
     out: &mut Vec<Pending>,
 ) {
-    if !state.is_suggestion_muted("agenda") {
+    if !politica::is_suggestion_muted_in(env.policy_rules, "agenda", env.now_ms) {
         for id in proposals {
             let key = format!("sug:agenda:{id}");
             if !state.has_key(&key) {
@@ -325,7 +330,7 @@ fn suggestions(
             }
         }
     }
-    if state.is_suggestion_muted("rotina") {
+    if politica::is_suggestion_muted_in(env.policy_rules, "rotina", env.now_ms) {
         return;
     }
     let mut mine: Vec<(String, String, i64, String)> = Vec::new();
@@ -334,7 +339,7 @@ fn suggestions(
             continue;
         };
         let chat_id = kanban::card_id(&chat);
-        if state.is_chat_muted(&chat_id) {
+        if politica::is_chat_muted_in(env.policy_rules, &chat_id, env.now_ms) {
             continue;
         }
         mine.extend(
@@ -564,6 +569,7 @@ mod tests {
     struct Rig {
         store: Store,
         state: State,
+        policy: politica::PolicyState,
         doser: Doser,
         clock: FakeClock,
         quota: Status,
@@ -574,6 +580,7 @@ mod tests {
             Rig {
                 store: store(),
                 state: State::default(),
+                policy: politica::PolicyState::default(),
                 doser: Doser::default(),
                 clock,
                 quota: Status::Ok,
@@ -588,6 +595,7 @@ mod tests {
                 zone: ZONE,
                 quota: self.quota,
                 proposals,
+                policy_rules: &self.policy.rules,
             };
             tick(&self.store, &mut self.state, &mut self.doser, &env)
         }
@@ -1275,8 +1283,6 @@ mod tests {
 
     #[test]
     fn muted_chat_suppresses_waiting_and_promises_until_rule_is_deleted() {
-        use crate::proativo::estado::{RuleKind, SuppressionRule};
-
         let mut rig = Rig::new(FakeClock::at(2026, 12, 2, 10, 0));
         let now = rig.clock.now_ms();
         rig.store.upsert(
@@ -1292,13 +1298,13 @@ mod tests {
         assert_eq!(rig.state.promises.len(), 1);
 
         let chat_id = kanban::card_id(A);
-        let rule_id = hash_id("rl", &format!("mute-chat:{chat_id}"));
-        rig.state.push_rule(SuppressionRule {
-            id: rule_id.clone(),
-            kind: RuleKind::MuteChat,
-            chat_id: chat_id.clone(),
-            at_ms: now,
-        });
+        rig.policy.record(
+            AlertType::Promise,
+            Some(&chat_id),
+            politica::Outcome::Calou,
+            now,
+        );
+        let rule_id = rig.policy.rules[0].id.clone();
 
         // Passam 5 horas e depois chega o dia 4: nada sai enquanto a conversa está silenciada.
         rig.clock.advance_min(5 * 60);
@@ -1307,7 +1313,7 @@ mod tests {
         assert_eq!(rig.tick().count(), 0, "promessa e espera silenciadas");
 
         // Apagando a regra, o próximo ciclo volta a avisar normalmente.
-        assert!(rig.state.remove_rule(&rule_id));
+        assert!(rig.policy.delete_rule(&rule_id, rig.clock.now_ms()));
         let out = rig.tick();
         assert_eq!(out.urgent.len(), 1, "conversa esperando voltou a avisar");
         assert_eq!(out.group.len(), 1, "promessa voltou a avisar");
@@ -1315,8 +1321,6 @@ mod tests {
 
     #[test]
     fn muted_suggestion_subtypes_suppress_only_the_chosen_kind_until_deleted() {
-        use crate::proativo::estado::{RuleKind, SuppressionRule};
-
         let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
         let week = 7 * 24 * 3_600_000;
         let now = rig.clock.now_ms();
@@ -1333,13 +1337,13 @@ mod tests {
         let proposals = vec!["ev-0123".to_string()];
 
         // Silencia apenas "agenda": só a sugestão de rotina passa.
-        let agenda_id = hash_id("rl", "mute-sug:agenda");
-        rig.state.push_rule(SuppressionRule {
-            id: agenda_id.clone(),
-            kind: RuleKind::MuteSuggestionAgenda,
-            chat_id: String::new(),
-            at_ms: now,
-        });
+        rig.policy.record(
+            AlertType::Suggestion,
+            Some(politica::TARGET_SUG_AGENDA),
+            politica::Outcome::Calou,
+            now,
+        );
+        let agenda_id = rig.policy.rules[0].id.clone();
         let first = rig.tick_with(Some(&proposals));
         let first_sugs: Vec<&Aviso> = first
             .group
@@ -1350,14 +1354,13 @@ mod tests {
         assert!(!first_sugs[0].key.starts_with("sug:agenda:"));
 
         // Apaga a regra de agenda e silencia rotina: agora a agenda passa.
-        assert!(rig.state.remove_rule(&agenda_id));
-        let rotina_id = hash_id("rl", "mute-sug:rotina");
-        rig.state.push_rule(SuppressionRule {
-            id: rotina_id.clone(),
-            kind: RuleKind::MuteSuggestionRotina,
-            chat_id: String::new(),
-            at_ms: now,
-        });
+        assert!(rig.policy.delete_rule(&agenda_id, now));
+        rig.policy.record(
+            AlertType::Suggestion,
+            Some(politica::TARGET_SUG_ROTINA),
+            politica::Outcome::Calou,
+            now,
+        );
         rig.clock.advance_min(130);
         let second = rig.tick_with(Some(&proposals));
         let second_sugs: Vec<&Aviso> = second

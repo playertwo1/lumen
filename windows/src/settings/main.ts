@@ -3250,12 +3250,16 @@ function caladasRow(): { el: HTMLElement; draw: () => void } {
     }
   };
   draw();
-  void Bridge.proativoRegras().then((list) => {
-    if (list) {
-      regras = list;
-      draw();
-    }
-  });
+  const reloadRegras = () => {
+    void Bridge.proativoRegras().then((list) => {
+      if (list) {
+        regras = list;
+        draw();
+      }
+    });
+  };
+  reloadRegras();
+  void onEvent("proativo-changed", reloadRegras);
   return { el: box, draw };
 }
 

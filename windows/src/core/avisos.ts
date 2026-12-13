@@ -24,12 +24,14 @@ export type FeedbackAction =
 export type SuppressionRuleKind =
   | "muteChat"
   | "muteSuggestionAgenda"
-  | "muteSuggestionRotina";
+  | "muteSuggestionRotina"
+  | "policy";
 
 export interface LearnedRule {
   id: string;
   kind: SuppressionRuleKind;
   name: string;
+  description?: string;
 }
 
 export interface Aviso {
@@ -258,5 +260,7 @@ export function ruleSentence(rule: LearnedRule): string {
       return "Não avisar mais sobre sugestões de agenda";
     case "muteSuggestionRotina":
       return "Não avisar mais sobre sugestões de rotina";
+    case "policy":
+      return rule.description || "Regra de aviso ativa";
   }
 }

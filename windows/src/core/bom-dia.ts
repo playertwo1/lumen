@@ -249,24 +249,32 @@ class FalasController {
       return;
     }
     const tentativas = tentativasInstrucoes();
-    const devida = instrucoesDevidas(
+    const devidas = instrucoesDevidas(
       State.settings.falaInstrucoes,
       now,
       ultimasInstrucoes(),
       tentativas,
       State.settings.falaCaladas,
-    )[0];
+    );
     if (
       this.checking ||
       !IS_TAURI ||
-      !devida ||
+      devidas.length === 0 ||
       calada(State.settings.falaCaladas, "instrucao", now.getTime())
     )
       return;
     this.checking = true;
     try {
       if (await this.emSilencio("instrucao")) return;
-      if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
+      let devida = null;
+      for (const candidata of devidas) {
+        if (await this.permitidoPelaPolitica(host, "instrucao", candidata.id)) {
+          devida = candidata;
+          break;
+        }
+        if (this.current?.kind === "autoPausa") return;
+      }
+      if (!devida) return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
       let r: { fim: string; texto: string | null } | null = null;
@@ -528,8 +536,9 @@ class FalasController {
   private async permitidoPelaPolitica(
     host: FalaHost,
     kind: string,
+    targetHash?: string | null,
   ): Promise<boolean> {
-    const decision = await Bridge.proativoPodeAvisar(kind);
+    const decision = await Bridge.proativoPodeAvisar(kind, targetHash);
     if (!decision) return true;
     if (decision.resumeNotice) {
       this.show(host, falaAutoPausa());
@@ -542,17 +551,18 @@ class FalasController {
   menosDisso() {
     const current = this.current;
     if (!current || !isFalaSilenciavel(current.kind)) return;
-    const key =
+    const targetHash =
       current.kind === "instrucao" && current.instrucaoId
-        ? chaveCaladaInstrucao(current.instrucaoId)
-        : current.kind;
+        ? current.instrucaoId
+        : undefined;
+    const key = targetHash ? chaveCaladaInstrucao(targetHash) : current.kind;
     State.settings.falaCaladas = calar(
       State.settings.falaCaladas,
       key,
       Date.now(),
     );
     void Bridge.saveSettings(State.settings);
-    void Bridge.proativoRegistrar(current.kind, "calou");
+    void Bridge.proativoRegistrar(current.kind, "calou", targetHash);
   }
 
   /** "Religar": encerra a pausa automática global e restaura os avisos. */

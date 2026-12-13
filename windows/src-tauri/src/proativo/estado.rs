@@ -181,6 +181,7 @@ impl State {
         self.promises.iter_mut().find(|p| p.id == id)
     }
 
+    #[cfg(test)]
     pub fn push_rule(&mut self, rule: SuppressionRule) {
         if self.rules.iter().any(|r| r.id == rule.id) {
             return;
@@ -188,12 +189,14 @@ impl State {
         self.rules.push(rule);
     }
 
+    #[cfg(test)]
     pub fn remove_rule(&mut self, id: &str) -> bool {
         let before = self.rules.len();
         self.rules.retain(|r| r.id != id);
         self.rules.len() < before
     }
 
+    #[cfg(test)]
     pub fn is_chat_muted(&self, chat_id: &str) -> bool {
         !chat_id.is_empty()
             && self
@@ -202,6 +205,7 @@ impl State {
                 .any(|r| r.kind == RuleKind::MuteChat && r.chat_id == chat_id)
     }
 
+    #[cfg(test)]
     pub fn is_suggestion_muted(&self, sub: &str) -> bool {
         let target = match sub {
             "agenda" => RuleKind::MuteSuggestionAgenda,
