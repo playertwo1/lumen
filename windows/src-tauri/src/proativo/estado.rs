@@ -113,9 +113,9 @@ pub struct State {
     pub suggest_ms: i64,
     /// O aviso de cota baixa já saiu neste período sem cota.
     pub quota_told: bool,
-    /// Último clique do dono em qualquer ação dos avisos (ms UTC); nunca texto.
+    /// Campo legado (compatibilidade de leitura do `proativo.json`); a fonte única de pausa é `politica.json`.
     pub last_interaction_ms: Option<i64>,
-    /// Avisos pausados automaticamente depois de dias sem clique (O4).
+    /// Campo legado (compatibilidade de leitura do `proativo.json`); migrado para `politica.json` na inicialização.
     pub auto_paused: bool,
 }
 
@@ -350,6 +350,14 @@ mod tests {
         let s: State = serde_json::from_str(raw).unwrap();
         assert_eq!(s.last_interaction_ms, None);
         assert!(!s.auto_paused);
+    }
+
+    #[test]
+    fn legacy_state_with_auto_paused_true_loads_without_errors() {
+        let raw = r#"{"quietStart":22,"quietEnd":7,"limits":{},"promises":[],"avisos":[],"scanMs":10,"suggestMs":20,"quotaTold":false,"lastInteractionMs":1234,"autoPaused":true}"#;
+        let s: State = serde_json::from_str(raw).unwrap();
+        assert_eq!(s.last_interaction_ms, Some(1234));
+        assert!(s.auto_paused);
     }
 
     #[test]

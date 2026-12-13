@@ -5,7 +5,7 @@
 // quando o Rust avisa que mudou. Todo texto de conversa entra na tela como texto (textContent).
 
 import { clear, h } from "../../views/dom";
-import { TasksBridge, onEvent } from "../../core/bridge";
+import { Bridge, TasksBridge, onEvent } from "../../core/bridge";
 import {
   AvisosBridge,
   DEFAULT_FOLLOWUP_DAYS,
@@ -82,7 +82,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       actions.append(
         button(
           t("Open the board"),
-          () => ctx.navigate("kanban"),
+          () => {
+            void Bridge.proativoRegistrar("waiting", "clicou");
+            ctx.navigate("kanban");
+          },
           "primary",
           true,
         ),
@@ -104,7 +107,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       actions.append(
         button(
           t("Open the Agenda"),
-          () => ctx.navigate("agenda"),
+          () => {
+            void Bridge.proativoRegistrar("suggestion", "clicou");
+            ctx.navigate("agenda");
+          },
           "primary",
           true,
         ),

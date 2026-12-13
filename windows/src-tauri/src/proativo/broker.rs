@@ -607,6 +607,7 @@ mod tests {
                 zone: TZ,
                 quota: Status::Ok,
                 proposals: None,
+                auto_paused: false,
             },
         );
         assert_eq!(p_out.group.len(), 1, "proativo consumes the 09:00 window");

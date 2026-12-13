@@ -26,10 +26,6 @@ pub const SUGGEST_EVERY_MS: i64 = 30 * 60_000;
 const PROMISE_WINDOW_MS: i64 = 14 * DAY_MS;
 /// A leitura recua um pouco: uma mensagem pode entrar na cópia depois do instante em que foi enviada.
 const SCAN_OVERLAP_MS: i64 = 10 * 60_000;
-/// Depois de tantos dias sem clique em aviso, o Lumen pausa com um único aviso final (O4).
-pub const AUTO_PAUSE_DAYS: i64 = 5;
-pub const AUTO_PAUSE_MS: i64 = AUTO_PAUSE_DAYS * DAY_MS;
-pub const AUTO_PAUSE_KEY: &str = "pausa-auto";
 
 pub struct Env<'a> {
     pub now_ms: i64,
@@ -37,6 +33,8 @@ pub struct Env<'a> {
     pub quota: Status,
     /// Os ids das propostas de evento da J4 ainda não tratadas; `Some` só quando é hora de varrer.
     pub proposals: Option<&'a [String]>,
+    /// Estado global de pausa automática vindo da fonte única (`politica::is_auto_paused_now`).
+    pub auto_paused: bool,
 }
 
 #[derive(Debug, Default)]
@@ -361,25 +359,6 @@ fn suggestions(
     }
 }
 
-fn should_auto_pause(state: &State, now_ms: i64) -> bool {
-    if state.auto_paused {
-        return false;
-    }
-    let Some(oldest_unack) = state
-        .avisos
-        .iter()
-        .filter(|a| a.state == AState::New && a.kind != Kind::AutoPaused)
-        .map(|a| a.at_ms)
-        .min()
-    else {
-        return false;
-    };
-    let since = state
-        .last_interaction_ms
-        .map_or(oldest_unack, |last| oldest_unack.max(last));
-    now_ms.saturating_sub(since) >= AUTO_PAUSE_MS
-}
-
 /// Libera na hora um item segurado pela dose (O3). Grava a chave no estado para que o próximo
 /// ciclo do grupo não repita o aviso.
 pub fn release_held(
@@ -410,8 +389,7 @@ pub fn release_held(
     Ok(aviso)
 }
 
-/// Religa os avisos depois da pausa automática (O4), zerando a contagem de inatividade e
-/// removendo chaves antigas de pausa para que uma nova pausa de 5 dias volte a funcionar.
+/// Limpa o estado legado de pausa automática em `proativo.json` (flag `auto_paused` e avisos `AutoPaused`).
 pub fn resume(state: &mut State, now_ms: i64) {
     state.auto_paused = false;
     state.last_interaction_ms = Some(now_ms);
@@ -422,24 +400,7 @@ pub fn resume(state: &mut State, now_ms: i64) {
 pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> Released {
     let before = state.clone();
     let mut out = Released::default();
-    if state.auto_paused {
-        return out;
-    }
-    if should_auto_pause(state, env.now_ms) && !is_quiet(state, env.now_ms, env.zone) {
-        state.auto_paused = true;
-        if !state.has_key(AUTO_PAUSE_KEY) {
-            let aviso = Aviso {
-                key: AUTO_PAUSE_KEY.into(),
-                kind: Kind::AutoPaused,
-                chat_id: String::new(),
-                ref_id: String::new(),
-                at_ms: env.now_ms,
-                state: AState::New,
-            };
-            state.push_aviso(aviso.clone());
-            out.group.push(aviso);
-        }
-        out.changed = true;
+    if env.auto_paused {
         return out;
     }
     scan_promises(store, state, env);
@@ -567,6 +528,7 @@ mod tests {
         doser: Doser,
         clock: FakeClock,
         quota: Status,
+        auto_paused: bool,
     }
 
     impl Rig {
@@ -577,6 +539,7 @@ mod tests {
                 doser: Doser::default(),
                 clock,
                 quota: Status::Ok,
+                auto_paused: false,
             }
         }
         fn tick(&mut self) -> Released {
@@ -588,6 +551,7 @@ mod tests {
                 zone: ZONE,
                 quota: self.quota,
                 proposals,
+                auto_paused: self.auto_paused,
             };
             tick(&self.store, &mut self.state, &mut self.doser, &env)
         }
@@ -1210,7 +1174,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_pause_continues_at_4_days_pauses_at_5_days_and_resumes_cleanly() {
+    fn tick_respects_env_auto_paused_and_does_not_auto_pause_independently() {
         let mut rig = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
         let sent = rig.clock.now_ms();
         rig.store.upsert(
@@ -1218,59 +1182,52 @@ mod tests {
             "Ana Sintetica",
             vec![msg("a1", false, "Pode mandar o contrato?", sent)],
         );
-        // Dia 0, 13h00: primeiro aviso sai sem clique do dono.
+        // Dia 0, 13h00: primeiro aviso sai.
         rig.clock.advance_min(240);
         assert_eq!(rig.tick().urgent.len(), 1);
-        assert!(!rig.state.auto_paused);
 
-        // 4 dias depois (Dia 4, 13h00): ainda continua avisando normalmente.
-        rig.clock.advance_min(4 * 24 * 60);
-        let msg_day4 = rig.clock.now_ms() - 5 * 60 * 60_000;
+        // 6 dias depois sem clique em `estado.rs`: o motor NÃO pausa por conta própria quando `env.auto_paused == false`.
+        rig.clock.advance_min(6 * 24 * 60);
+        let msg_day6 = rig.clock.now_ms() - 5 * 60 * 60_000;
         rig.store.upsert(
             B,
             "Bruno Sintetico",
-            vec![msg("b1", false, "Tudo bem?", msg_day4)],
+            vec![msg("b1", false, "Tudo bem?", msg_day6)],
         );
-        let day4 = rig.tick();
-        assert_eq!(day4.urgent.len(), 1, "aos 4 dias continua");
+        let day6 = rig.tick();
+        assert_eq!(
+            day6.urgent.len(),
+            1,
+            "motor não pausa sozinho sem env.auto_paused"
+        );
         assert!(!rig.state.auto_paused);
+        assert!(rig.state.avisos.iter().all(|a| a.kind != Kind::AutoPaused));
 
-        // 5 dias depois do primeiro aviso sem clique (Dia 5, 13h00): pausa com um aviso final só.
-        rig.clock.advance_min(24 * 60);
-        let day5 = rig.tick();
-        assert_eq!(day5.urgent.len(), 0);
-        assert_eq!(day5.group.len(), 1);
-        assert_eq!(day5.group[0].kind, Kind::AutoPaused);
-        assert!(rig.state.auto_paused);
-
-        // Enquanto pausado, novos itens não saem nem viram held.
+        // Quando `politica` sinaliza `env.auto_paused = true`, nenhum aviso sai nem vira held.
+        rig.auto_paused = true;
         rig.clock.advance_min(240);
         let while_paused = rig.tick_with(Some(&["ev-paused".to_string()]));
         assert_eq!(while_paused.count(), 0);
         assert!(while_paused.held.is_empty());
 
-        // "Religar": zera contagem e limpa a chave de pausa para futuras pausas.
+        // `resume` limpa flag e aviso legados; ao religar (`env.auto_paused = false`), volta a avisar.
+        rig.state.auto_paused = true;
+        rig.state.push_aviso(Aviso {
+            key: "pausa-auto".into(),
+            kind: Kind::AutoPaused,
+            chat_id: String::new(),
+            ref_id: String::new(),
+            at_ms: rig.clock.now_ms(),
+            state: AState::New,
+        });
         resume(&mut rig.state, rig.clock.now_ms());
         assert!(!rig.state.auto_paused);
-        assert!(!rig.state.has_key(AUTO_PAUSE_KEY));
+        assert!(rig.state.avisos.iter().all(|a| a.kind != Kind::AutoPaused));
 
-        // Logo depois de religar, avisos voltam a sair normalmente.
+        rig.auto_paused = false;
         let after_resume = rig.tick_with(Some(&["ev-paused".to_string()]));
         assert_eq!(after_resume.group.len(), 1);
         assert_eq!(after_resume.group[0].kind, Kind::Suggestion);
-
-        // 4 dias depois de religar: continua.
-        rig.clock.advance_min(4 * 24 * 60);
-        assert!(!rig.state.auto_paused);
-        let _ = rig.tick();
-        assert!(!rig.state.auto_paused);
-
-        // 5 dias depois de religar sem novo clique: pausa de novo com um aviso final.
-        rig.clock.advance_min(24 * 60);
-        let paused_again = rig.tick();
-        assert_eq!(paused_again.group.len(), 1);
-        assert_eq!(paused_again.group[0].kind, Kind::AutoPaused);
-        assert!(rig.state.auto_paused);
     }
 
     #[test]

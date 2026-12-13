@@ -687,3 +687,77 @@ test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e Apagar r
   );
   internals.invoke = originalInvoke;
 });
+
+test("botões Abrir o quadro e Abrir a Agenda registram clicou antes de navegar", async () => {
+  const events = [];
+  const agendaSug = {
+    id: "sug:agenda:ev-2",
+    kind: "suggestion",
+    sub: "agenda",
+    atMs: 2,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    events.push(["invoke", cmd, args]);
+    if (cmd === "proativo_view") return view({ avisos: [waiting, agendaSug] });
+    return undefined;
+  };
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    navigate: (id) => events.push(["navigate", id]),
+  };
+  await avisosPage(page, ctx);
+  await flush();
+
+  const openBoard = page
+    .find("button")
+    .find((b) => b.textContent === "Abrir o quadro");
+  assert.ok(openBoard, "botão Abrir o quadro presente no aviso waiting");
+  openBoard.fire("click");
+  await flush();
+
+  const openAgenda = page
+    .find("button")
+    .find((b) => b.textContent === "Abrir a Agenda");
+  assert.ok(openAgenda, "botão Abrir a Agenda presente na sugestão de agenda");
+  openAgenda.fire("click");
+  await flush();
+
+  const boardIdx = events.findIndex(
+    (e) => e[0] === "navigate" && e[1] === "kanban",
+  );
+  const boardRegIdx = events.findIndex(
+    (e) =>
+      e[0] === "invoke" &&
+      e[1] === "proativo_registrar" &&
+      e[2]?.alertType === "waiting" &&
+      e[2]?.outcome === "clicou",
+  );
+  assert.ok(boardRegIdx >= 0, "registrou clicou para waiting");
+  assert.ok(
+    boardIdx > boardRegIdx,
+    "registrou clicou antes de navegar ao kanban",
+  );
+
+  const agendaIdx = events.findIndex(
+    (e) => e[0] === "navigate" && e[1] === "agenda",
+  );
+  const agendaRegIdx = events.findIndex(
+    (e) =>
+      e[0] === "invoke" &&
+      e[1] === "proativo_registrar" &&
+      e[2]?.alertType === "suggestion" &&
+      e[2]?.outcome === "clicou",
+  );
+  assert.ok(agendaRegIdx >= 0, "registrou clicou para suggestion");
+  assert.ok(
+    agendaIdx > agendaRegIdx,
+    "registrou clicou antes de navegar à agenda",
+  );
+  internals.invoke = originalInvoke;
+});

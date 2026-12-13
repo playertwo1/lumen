@@ -24,6 +24,8 @@ pub const MUTE_DAYS: i64 = 7;
 pub const BACKOFF_THRESHOLD: usize = 3;
 /// Quantos dias ativos com avisos mostrados e zero cliques ativam a pausa automática (A3).
 pub const AUTO_PAUSE_DAYS: usize = 5;
+/// Identificador fixo da regra global de pausa automática.
+pub const AUTO_PAUSE_RULE_ID: &str = "auto-pause";
 
 /// Todos os tipos de alerta proativo rastreados pelo registro local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -417,7 +419,7 @@ impl PolicyState {
         }
         if active_days.len() >= AUTO_PAUSE_DAYS {
             self.upsert_rule(Rule {
-                id: "auto-pause".to_string(),
+                id: AUTO_PAUSE_RULE_ID.to_string(),
                 kind: RuleKind::AutoPause,
                 alert_type: None,
                 target_hash: None,
@@ -429,6 +431,31 @@ impl PolicyState {
             return true;
         }
         false
+    }
+
+    /// Migra uma flag legada `estado.auto_paused = true` para a regra única `RuleKind::AutoPause`.
+    /// Marca `resume_notice_sent = true` porque o usuário já estava pausado no estado legado.
+    pub fn migrate_legacy_auto_pause(&mut self, now_ms: i64) -> bool {
+        if self.is_auto_paused(now_ms) {
+            return false;
+        }
+        self.upsert_rule(Rule {
+            id: AUTO_PAUSE_RULE_ID.to_string(),
+            kind: RuleKind::AutoPause,
+            alert_type: None,
+            target_hash: None,
+            created_at_ms: now_ms,
+            until_ms: None,
+            level: None,
+        });
+        self.resume_notice_sent = true;
+        true
+    }
+
+    pub fn is_auto_pause_rule(&self, id: &str) -> bool {
+        self.rules
+            .iter()
+            .any(|r| r.id == id && r.kind == RuleKind::AutoPause)
     }
 
     pub fn active_rules(&mut self, now_ms: i64, zone: &str) -> Vec<RuleView> {
@@ -582,6 +609,21 @@ pub fn resume_auto_pause_now() -> bool {
     let changed = state.resume_auto_pause(now);
     persist(&state);
     changed
+}
+
+pub fn migrate_legacy_auto_pause_now() -> bool {
+    let now = SystemClock.now_ms();
+    let mut state = lock();
+    let changed = state.migrate_legacy_auto_pause(now);
+    if changed {
+        persist(&state);
+    }
+    changed
+}
+
+pub fn is_auto_pause_rule_now(id: &str) -> bool {
+    let state = lock();
+    state.is_auto_pause_rule(id)
 }
 
 #[cfg(test)]
@@ -782,5 +824,51 @@ mod tests {
         let after = s.check_delivery(AlertType::BomDia, None, clock.now_ms(), TZ);
         assert!(after.allowed);
         assert!(!after.resume_notice);
+    }
+
+    #[test]
+    fn migrate_legacy_auto_pause_sets_single_rule_without_reemitting_notice() {
+        let clock = FakeClock::at(2026, 12, 10, 9, 0);
+        let mut s = PolicyState::default();
+
+        assert!(s.migrate_legacy_auto_pause(clock.now_ms()));
+        assert!(s.is_auto_paused(clock.now_ms()));
+        assert!(s.is_auto_pause_rule(AUTO_PAUSE_RULE_ID));
+        // Second migration call is a no-op.
+        assert!(!s.migrate_legacy_auto_pause(clock.now_ms()));
+
+        // Does not re-emit the one-time resume notice for an already-paused legacy state.
+        let decision = s.check_delivery(AlertType::Waiting, None, clock.now_ms(), TZ);
+        assert!(!decision.allowed);
+        assert!(!decision.resume_notice);
+
+        // One resume click clears it cleanly.
+        assert!(s.resume_auto_pause(clock.now_ms()));
+        assert!(!s.is_auto_paused(clock.now_ms()));
+    }
+
+    #[test]
+    fn click_from_any_surface_resets_five_day_auto_pause_counter() {
+        let clock = FakeClock::at(2026, 12, 1, 9, 0);
+        let mut s = PolicyState::default();
+
+        // 4 active days with shown alerts
+        for _ in 0..4 {
+            s.record(AlertType::Waiting, None, Outcome::Mostrou, clock.now_ms());
+            assert!(!s.evaluate_auto_pause(clock.now_ms(), TZ));
+            clock.advance_min(24 * 60);
+        }
+
+        // Day 4 click from the island resets the counter
+        s.record(AlertType::BomDia, None, Outcome::Clicou, clock.now_ms());
+        clock.advance_min(60);
+
+        // Next 4 days with shown alerts still do not auto-pause
+        for _ in 0..4 {
+            s.record(AlertType::Waiting, None, Outcome::Mostrou, clock.now_ms());
+            assert!(!s.evaluate_auto_pause(clock.now_ms(), TZ));
+            assert!(!s.is_auto_paused(clock.now_ms()));
+            clock.advance_min(24 * 60);
+        }
     }
 }
