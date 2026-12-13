@@ -759,12 +759,25 @@ test("command palette opens via Ctrl+P, Ctrl+K, hub-open-palette event, and side
   setLanguage("pt-BR");
   const { root, off, buttons } = await openHub();
   try {
-    // Sidebar shows visible Ctrl+K hint badge on the unified trigger button.
+    // Sidebar shows visible Ctrl+K hint badge on the unified trigger button with accessible shortcut and live description.
     const trigger = root.find(".hub-palette-trigger")[0];
     const kbdBadge = root.find(".hub-search-kbd")[0];
     assert.ok(trigger, "sidebar must display command palette trigger button");
     assert.ok(kbdBadge, "sidebar trigger must display Ctrl+K badge");
     assert.equal(kbdBadge.textContent, "Ctrl+K");
+    assert.equal(trigger.getAttribute("aria-label"), null);
+    assert.equal(trigger.getAttribute("aria-keyshortcuts"), "Control+K");
+    const triggerDescId = trigger.getAttribute("aria-describedby");
+    assert.ok(
+      triggerDescId,
+      "Ctrl+K trigger must reference description via aria-describedby",
+    );
+    const triggerDesc = root.querySelector(`#${triggerDescId}`);
+    assert.equal(triggerDesc?.textContent, "Abrir paleta de comandos (Ctrl+K)");
+    setLanguage("en");
+    assert.equal(triggerDesc?.textContent, "Open command palette (Ctrl+K)");
+    setLanguage("pt-BR");
+    assert.equal(triggerDesc?.textContent, "Abrir paleta de comandos (Ctrl+K)");
 
     // Focus a page/sidebar element before opening so we can verify restoration.
     const priorBtn = buttons[0];

@@ -12,8 +12,7 @@ use serde_json::{json, Value};
 use super::adaptador::{self, AgentDesktop, ErroAdaptador, Localizador, Processo};
 use super::autorizacao::{self, Config};
 use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-    ToolRegistry,
+    ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
 };
 use crate::mochi::sanitize::sanitize_external_text;
 
@@ -254,16 +253,6 @@ fn exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
     })
 }
 
-fn disponivel(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability(CAPABILITY) {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: "só no chat do Lumen".into(),
-        }
-    }
-}
-
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
@@ -280,7 +269,7 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(20),
-        check_availability: disponivel,
+        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run,
         execute: exec,
         verify: verificar,
@@ -298,6 +287,7 @@ pub fn register(registry: &mut ToolRegistry) {
 mod tests {
     use super::super::adaptador::falsos::*;
     use super::*;
+    use crate::mochi::registry::ToolContext;
 
     fn cfg(apps: &[&str]) -> Config {
         Config {
