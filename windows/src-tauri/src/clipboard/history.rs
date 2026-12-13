@@ -347,6 +347,63 @@ pub struct StoredText {
     pub at_ms: u64,
 }
 
+/// Counts non-empty lines in `text`.
+pub fn text_lines(text: &str) -> usize {
+    text.lines().filter(|line| !line.trim().is_empty()).count()
+}
+
+/// Builds a UTF-8-safe preview snippet of at most `max_chars` characters (plus optional `…`
+/// markers), centered around the first case-insensitive occurrence of `query` when it falls past
+/// the beginning of `text`.
+pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let total = chars.len();
+    let needle_chars: Vec<char> = query.trim().to_lowercase().chars().collect();
+    if needle_chars.is_empty() || total <= max_chars {
+        let mut out: String = chars.iter().take(max_chars).collect();
+        if total > max_chars {
+            out.push('…');
+        }
+        return out;
+    }
+
+    // Map each lowercased char back to its originating char index in `chars` so Unicode case
+    // expansion (e.g. 'İ' -> "i\u{307}") never panics or misaligns boundaries.
+    let mut lower_chars: Vec<char> = Vec::with_capacity(total);
+    let mut orig_idx: Vec<usize> = Vec::with_capacity(total);
+    for (idx, &ch) in chars.iter().enumerate() {
+        for lc in ch.to_lowercase() {
+            lower_chars.push(lc);
+            orig_idx.push(idx);
+        }
+    }
+
+    let match_start_char = lower_chars
+        .windows(needle_chars.len())
+        .position(|w| w == needle_chars.as_slice())
+        .map(|pos| orig_idx[pos]);
+
+    let start = match match_start_char {
+        Some(pos) if pos + needle_chars.len() > max_chars => {
+            let lead = max_chars / 3;
+            pos.saturating_sub(lead)
+                .min(total.saturating_sub(max_chars))
+        }
+        _ => 0,
+    };
+    let end = (start + max_chars).min(total);
+
+    let mut out = String::new();
+    if start > 0 {
+        out.push('…');
+    }
+    out.extend(&chars[start..end]);
+    if end < total {
+        out.push('…');
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,61 +665,4 @@ mod tests {
         assert_eq!(text_lines("uma linha"), 1);
         assert_eq!(text_lines("a\n\nb\r\nc"), 3);
     }
-}
-
-/// Counts non-empty lines in `text`.
-pub fn text_lines(text: &str) -> usize {
-    text.lines().filter(|line| !line.trim().is_empty()).count()
-}
-
-/// Builds a UTF-8-safe preview snippet of at most `max_chars` characters (plus optional `…`
-/// markers), centered around the first case-insensitive occurrence of `query` when it falls past
-/// the beginning of `text`.
-pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let total = chars.len();
-    let needle_chars: Vec<char> = query.trim().to_lowercase().chars().collect();
-    if needle_chars.is_empty() || total <= max_chars {
-        let mut out: String = chars.iter().take(max_chars).collect();
-        if total > max_chars {
-            out.push('…');
-        }
-        return out;
-    }
-
-    // Map each lowercased char back to its originating char index in `chars` so Unicode case
-    // expansion (e.g. 'İ' -> "i\u{307}") never panics or misaligns boundaries.
-    let mut lower_chars: Vec<char> = Vec::with_capacity(total);
-    let mut orig_idx: Vec<usize> = Vec::with_capacity(total);
-    for (idx, &ch) in chars.iter().enumerate() {
-        for lc in ch.to_lowercase() {
-            lower_chars.push(lc);
-            orig_idx.push(idx);
-        }
-    }
-
-    let match_start_char = lower_chars
-        .windows(needle_chars.len())
-        .position(|w| w == needle_chars.as_slice())
-        .map(|pos| orig_idx[pos]);
-
-    let start = match match_start_char {
-        Some(pos) if pos + needle_chars.len() > max_chars => {
-            let lead = max_chars / 3;
-            pos.saturating_sub(lead)
-                .min(total.saturating_sub(max_chars))
-        }
-        _ => 0,
-    };
-    let end = (start + max_chars).min(total);
-
-    let mut out = String::new();
-    if start > 0 {
-        out.push('…');
-    }
-    out.extend(&chars[start..end]);
-    if end < total {
-        out.push('…');
-    }
-    out
 }
