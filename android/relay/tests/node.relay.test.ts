@@ -43,7 +43,9 @@ function wrap(ws: WebSocket): Conn {
         setTimeout(r, 25);
       });
     }
-    return queue.shift()!;
+    const msg = queue.shift();
+    if (!msg) throw new Error("unexpected empty queue");
+    return msg;
   };
   return {
     next,
@@ -118,10 +120,10 @@ describe("Node twin only", () => {
               ["coucou.v1", `coucou.join.${proofOf(1)}`],
               { headers: { Authorization: "Bearer wrong-wrong-wrong-wrong" } },
             );
-            ws.on(
-              "unexpected-response",
-              (_q, res) => (resolve(res.statusCode ?? 0), ws.terminate()),
-            );
+            ws.on("unexpected-response", (_q, res) => {
+              resolve(res.statusCode ?? 0);
+              ws.terminate();
+            });
             ws.on("error", () => {});
           }),
         );

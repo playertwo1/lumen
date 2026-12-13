@@ -1,7 +1,8 @@
-// A aba Meu dia do painel grande: duas colunas. À esquerda, a agenda de hoje (o compromisso em andamento
-// ou o próximo fica destacado, com Entrar quando tem link) e as pendências do quadro; à direita, a Nova
-// tarefa (e a proposta), e depois a lista de tarefas, que
-// é a parte que rola. A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
+// A aba Meu dia do painel grande: central operacional em duas colunas. À esquerda, "Precisa de você"
+// (permissão embutida + conversas, e-mails, propostas e pendências do quadro) e "Em andamento" (agentes
+// ativos/recém-concluídos + agenda de hoje); à direita, o cartão Tarefas com o campo inline de nova tarefa
+// (e a proposta) no topo e a lista de tarefas que rola embaixo.
+// A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
@@ -10,26 +11,35 @@ import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
-import type { KanbanCard } from "../core/kanban";
+import type { AgentRow } from "../core/painel";
 import type { TodoItem, TodoProposal } from "../core/tasks";
 import {
   destaqueLabel,
-  linhaDaPendencia,
   linhaDaTarefa,
   prazoDaProposta,
   propostaAmbigua,
+  type AgenteEmAndamento,
   type AgendaHoje,
   type AgendaState,
+  type ItemPrecisa,
 } from "../core/aba-dia";
 import { t } from "../i18n/i18n";
+
+const ICON_ALERT =
+  "M12 9v3.5m0 3.5h.01M10.3 4.6 3.2 17a2 2 0 0 0 1.7 3h14.2a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0z";
+const ICON_BOLT = "M13 2 4 14h7l-1 8 9-12h-7l1-8z";
 
 export interface DiaTabOptions {
   /** O relógio da ilha (ms): a contagem do destaque e as datas das tarefas saem dele. */
   now: number;
   agenda: AgendaHoje;
   agendaState: AgendaState;
-  /** As promessas e tarefas do quadro nas colunas abertas. */
-  pendencias: KanbanCard[];
+  /** O cartão de permissão embutido no topo de "Precisa de você", quando há `State.pendingApproval`. */
+  permissaoCard: HTMLElement | null;
+  /** Os itens acionáveis de "Precisa de você" (conversas, e-mails, propostas, quadro, agentes em espera). */
+  precisa: ItemPrecisa[];
+  /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
+  agentes: AgenteEmAndamento[];
   /** As tarefas atrasadas e de hoje (lidas ao abrir o painel); `null` quando ainda não vieram. */
   tarefas: { atrasadas: TodoItem[]; hoje: TodoItem[] } | null;
   /** O texto do campo "Nova tarefa", a proposta na tela e se o modelo ainda pensa nela. */
@@ -44,7 +54,8 @@ export interface DiaTabOptions {
   discard(): void;
   done(item: TodoItem): void;
   snooze(item: TodoItem): void;
-  openBoard(card: KanbanCard): void;
+  openPrecisa(item: ItemPrecisa): void;
+  openAgente(row: AgentRow): void;
 }
 
 /** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e os dois botões do cartão. */
@@ -139,14 +150,62 @@ function eventRow(e: IslandEvent, on: boolean, now: number): HTMLElement {
   );
 }
 
-/** A agenda de hoje: sem agenda conectada, o botão leva a Ajustes; sem eventos, a frase de sempre. */
-function agendaPane(o: DiaTabOptions): HTMLElement {
-  if (o.agendaState === "lendo")
-    return pane(t("Today's agenda"), ICONS.calendarLine, empty(t("Loading…")));
+/** O bloco "Precisa de você": cartão de permissão embutido no topo e os itens acionáveis por urgência. */
+function precisaPane(o: DiaTabOptions): HTMLElement {
+  const out = pane(t("Needs you"), ICON_ALERT);
+  out.classList.add("pn-dia-needs");
+  if (o.permissaoCard) out.append(o.permissaoCard);
+  if (o.precisa.length === 0) {
+    if (!o.permissaoCard) out.append(empty(t("Nothing needs you right now.")));
+    return out;
+  }
+  out.append(
+    scrollableRegion(
+      h(
+        "div",
+        { class: "pn-rows pn-dia-needs-list" },
+        ...o.precisa.map((item) => {
+          const actionAria =
+            item.kind === "quadro" ? t("Open on the board") : item.actionLabel;
+          const btn = button(
+            item.actionLabel,
+            () => o.openPrecisa(item),
+            "plain",
+            itemActionLabel(actionAria, item.title),
+          );
+          if (item.kind === "quadro") btn.title = t("Open on the board");
+          return h(
+            "div",
+            { class: "pn-dia-row", "data-kind": item.kind },
+            h(
+              "div",
+              { class: "pn-row-text" },
+              h("div", { class: "pn-row-title", text: item.title }),
+              h("div", { class: "pn-row-sub", text: item.sub }),
+            ),
+            btn,
+          );
+        }),
+      ),
+      t("Needs you"),
+    ),
+  );
+  return out;
+}
+
+/** A agenda de hoje dentro de "Em andamento": sem agenda conectada, leva a Ajustes; sem eventos, a frase de sempre. */
+function agendaSection(o: DiaTabOptions): HTMLElement {
+  const section = h(
+    "div",
+    { class: "pn-dia-agenda-block" },
+    h("div", { class: "pn-dia-subhead", text: t("Today's agenda") }),
+  );
+  if (o.agendaState === "lendo") {
+    section.append(empty(t("Loading…")));
+    return section;
+  }
   if (o.agendaState === "desligada") {
-    return pane(
-      t("Today's agenda"),
-      ICONS.calendarLine,
+    section.append(
       h("div", {
         class: "pn-small",
         text: t("Connect your calendar to see today's events."),
@@ -157,68 +216,58 @@ function agendaPane(o: DiaTabOptions): HTMLElement {
         button(t("Connect agenda"), () => openPage("agenda"), "primary"),
       ),
     );
+    return section;
   }
-  if (o.agenda.lista.length === 0)
-    return pane(
-      t("Today's agenda"),
-      ICONS.calendarLine,
-      empty(t("Nothing on the agenda today.")),
-    );
-  return pane(
-    t("Today's agenda"),
-    ICONS.calendarLine,
-    scrollableRegion(
-      h(
-        "div",
-        { class: "pn-rows" },
-        ...o.agenda.lista.map((e) =>
-          eventRow(e, e === o.agenda.destaque, o.now),
-        ),
-      ),
-      t("Today's agenda"),
+  if (o.agenda.lista.length === 0) {
+    section.append(empty(t("Nothing on the agenda today.")));
+    return section;
+  }
+  section.append(
+    h(
+      "div",
+      { class: "pn-rows pn-dia-agenda-list" },
+      ...o.agenda.lista.map((e) => eventRow(e, e === o.agenda.destaque, o.now)),
     ),
   );
+  return section;
 }
 
-/** As pendências do quadro: cada uma com o botão que leva ao quadro. */
-function pendenciasPane(o: DiaTabOptions): HTMLElement {
-  if (o.pendencias.length === 0)
-    return pane(
-      t("Pending on the board"),
-      ICONS.clipboardList,
-      empty(t("Nothing pending on the board.")),
-    );
-  return pane(
-    t("Pending on the board"),
-    ICONS.clipboardList,
-    scrollableRegion(
+/** O bloco "Em andamento": sessões ativas ou recém-concluídas de agentes e a agenda de hoje logo abaixo. */
+function emAndamentoPane(o: DiaTabOptions): HTMLElement {
+  const out = pane(t("In progress"), ICON_BOLT);
+  out.classList.add("pn-dia-progress");
+  if (o.agentes.length > 0) {
+    out.append(
       h(
         "div",
-        { class: "pn-rows" },
-        ...o.pendencias.map((c) => {
-          const l = linhaDaPendencia(c);
-          const openLabel = t("Open on the board");
-          return h(
+        { class: "pn-rows pn-dia-agents-list" },
+        ...o.agentes.map((a) =>
+          h(
             "div",
-            { class: "pn-dia-row" },
+            {
+              class: a.active
+                ? "pn-dia-row pn-dia-agent active"
+                : "pn-dia-row pn-dia-agent",
+            },
             h(
               "div",
               { class: "pn-row-text" },
-              h("div", { class: "pn-row-title", text: l.title }),
-              h("div", { class: "pn-row-sub", text: l.sub }),
+              h("div", { class: "pn-row-title", text: a.title }),
+              a.sub ? h("div", { class: "pn-row-sub", text: a.sub }) : null,
             ),
             button(
-              openLabel,
-              () => o.openBoard(c),
+              t("Open"),
+              () => o.openAgente(a.row),
               "plain",
-              itemActionLabel(openLabel, l.title),
+              itemActionLabel(t("Open"), a.title),
             ),
-          );
-        }),
+          ),
+        ),
       ),
-      t("Pending on the board"),
-    ),
-  );
+    );
+  }
+  out.append(agendaSection(o));
+  return out;
 }
 
 /**
@@ -271,7 +320,7 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   );
 }
 
-/** As tarefas: Atrasadas e Hoje (o resto fica de fora). A lista rola; o "Ver todas" fica no cabeçalho. */
+/** As tarefas: campo inline de nova tarefa (e a proposta), depois Atrasadas e Hoje. A lista rola; "Ver todas" fica no cabeçalho. */
 function tarefasPane(o: DiaTabOptions): HTMLElement {
   const out = pane(t("Tasks"), ICONS.taskCheck);
   out.classList.add("pn-dia-tarefas");
@@ -301,7 +350,18 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
   const ver = button(t("See all"), () => openPage("tasks"));
   ver.classList.add("pn-pane-head-act");
   out.querySelector(".pn-pane-head")?.append(ver);
-  out.append(lista);
+  out.append(
+    novaTarefaBar(o),
+    ...propostaBloco({
+      now: o.now,
+      pensando: o.pensando,
+      erro: o.erro,
+      proposta: o.proposta,
+      create: o.create,
+      discard: o.discard,
+    }),
+    lista,
+  );
   return out;
 }
 
@@ -371,9 +431,9 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
 }
 
 /**
- * "Nova tarefa": o campo de uma linha e o Criar, que só propõe (proposeFromText), e depois a proposta.
+ * Barra inline de nova tarefa dentro do cartão Tarefas: campo de uma linha e botão Criar, que só propõe (proposeFromText).
  */
-function novaTarefaPane(o: DiaTabOptions): HTMLElement {
+function novaTarefaBar(o: DiaTabOptions): HTMLElement {
   const field = h("input", {
     type: "text",
     class: "pn-dia-input",
@@ -395,29 +455,20 @@ function novaTarefaPane(o: DiaTabOptions): HTMLElement {
       if (!propose.disabled) o.propose();
     }
   });
-  const out = pane(
-    t("New task"),
-    ICONS.plus,
-    h("div", { class: "pn-dia-new" }, field, propose),
-    ...propostaBloco({
-      now: o.now,
-      pensando: o.pensando,
-      erro: o.erro,
-      proposta: o.proposta,
-      create: o.create,
-      discard: o.discard,
-    }),
-  );
-  out.classList.add("pn-dia-nova");
-  return out;
+  return h("div", { class: "pn-dia-new" }, field, propose);
 }
 
-/** O detalhe da aba Meu dia: a coluna da esquerda (agenda e pendências) e a da direita (Nova tarefa e tarefas). */
+/** O detalhe da aba Meu dia: à esquerda "Precisa de você" e "Em andamento"; à direita "Tarefas" com campo inline. */
 export function diaTab(o: DiaTabOptions): HTMLElement {
   return h(
     "div",
     { class: "pn-split pn-dia" },
-    h("div", { class: "pn-col" }, agendaPane(o), pendenciasPane(o)),
-    h("div", { class: "pn-col" }, novaTarefaPane(o), tarefasPane(o)),
+    h(
+      "div",
+      { class: "pn-col pn-dia-left" },
+      precisaPane(o),
+      emAndamentoPane(o),
+    ),
+    h("div", { class: "pn-col pn-dia-right" }, tarefasPane(o)),
   );
 }

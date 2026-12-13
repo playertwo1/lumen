@@ -128,7 +128,7 @@ function getState(doc: Document | undefined): DocumentLiveState | null {
     (typeof globalThis.document !== "undefined"
       ? globalThis.document
       : undefined);
-  if (!target || !target.body) return null;
+  if (!target?.body) return null;
   let state = REGIONS.get(target);
   if (!state) {
     state = {

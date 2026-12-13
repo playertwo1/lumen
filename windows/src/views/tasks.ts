@@ -43,7 +43,9 @@ export function setPendingTaskProposal(
 ) {
   pendingProposal = proposal;
   if (shortcuts) pendingShortcuts = shortcuts;
-  refreshConfirmCallbacks.forEach((fn) => fn());
+  refreshConfirmCallbacks.forEach((fn) => {
+    fn();
+  });
 }
 
 const MIC_ICON =
