@@ -137,6 +137,16 @@ test("Settings, Painel, and Pill controls expand via ::before without clipping",
     painel.includes(".pn-check::before"),
     "painel.css should expand .pn-check::before",
   );
+  assert.match(
+    painel,
+    /\.pn-dia-task-link\s*\{[^}]*display:\s*inline-flex\s*;[^}]*min-width:\s*var\(--target-min\)\s*;[^}]*min-height:\s*var\(--target-min\)\s*;/s,
+    ".pn-dia-task-link must meet 24px minimum target size via --target-min",
+  );
+  assert.match(
+    painel,
+    /\.pn-dia-group-act\s*\{[^}]*min-width:\s*var\(--target-min\)\s*;[^}]*min-height:\s*var\(--target-min\)\s*;/s,
+    ".pn-dia-group-act must meet 24px minimum target size via --target-min",
+  );
 
   const pill = read("pill/pill.css");
   for (const sel of [

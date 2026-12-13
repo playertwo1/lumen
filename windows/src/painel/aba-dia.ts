@@ -96,9 +96,17 @@ function empty(text: string): HTMLElement {
   return h("div", { class: "pn-empty", text });
 }
 
-function itemActionLabel(action: string, title: string): string {
+function itemActionLabel(
+  action: string,
+  title: string,
+  detail?: string,
+): string {
   const trimmed = title.trim();
-  return trimmed ? `${action}: ${trimmed}` : action;
+  if (!trimmed) return action;
+  const trimmedDetail = detail?.trim();
+  return trimmedDetail
+    ? `${action}: ${trimmed}, ${trimmedDetail}`
+    : `${action}: ${trimmed}`;
 }
 
 function button(
@@ -192,7 +200,7 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
             item.actionLabel,
             () => o.openPrecisa(item),
             "plain",
-            itemActionLabel(actionAria, item.title),
+            itemActionLabel(actionAria, item.title, item.sub),
           );
           if (item.kind === "quadro") btn.title = t("Open on the board");
           return h(
@@ -219,7 +227,7 @@ function agendaSection(o: DiaTabOptions): HTMLElement {
   const section = h(
     "div",
     { class: "pn-dia-agenda-block" },
-    h("div", { class: "pn-dia-subhead", text: t("Today's agenda") }),
+    h("h3", { class: "pn-dia-subhead", text: t("Today's agenda") }),
   );
   if (o.agendaState === "lendo") {
     section.append(empty(t("Loading…")));
