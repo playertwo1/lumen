@@ -2,7 +2,7 @@
 // model, the Notetaker's summaries, the window and the history. Port of
 // FlowHubSettings.swift.
 
-import { liveBannerSlot } from "../../core/live-region";
+import { alertBanner, liveBannerSlot } from "../../core/live-region";
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
@@ -140,13 +140,24 @@ function copyDiagnosticButton(
   return copy;
 }
 
+const otherModelDownloading = (
+  models: ModelsStatus,
+  which: SpeechModelWeights,
+): boolean => {
+  const other: SpeechModelWeights =
+    which === "parakeet" ? "whisper" : "parakeet";
+  return modelState(models, other).state === "downloading";
+};
+
 /** Download / progress / installed, for a voice model. Redraws itself. */
 export function modelsControl(
   ctx: HubContext,
   onReady?: () => void,
   which: SpeechModelWeights = "whisper",
 ): HTMLElement {
-  const el = h("div", { style: "display:flex;align-items:center;gap:8px" });
+  const el = h("div", {
+    style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap",
+  });
   let confirming = false;
   // Each redraw takes a new number: a diagnostic fetched for an earlier state is dropped.
   let generation = 0;
@@ -154,10 +165,25 @@ export function modelsControl(
     clear(el);
     const drawn = ++generation;
     const m = modelState(models, which);
+    const busyElsewhere = otherModelDownloading(models, which);
     if (m.state === "missing") {
-      el.append(
-        button(t("Download"), () => void FlowBridge.download(which), "primary"),
+      const dlBtn = button(
+        t("Download"),
+        () => void FlowBridge.download(which),
+        "primary",
       );
+      if (busyElsewhere) {
+        dlBtn.disabled = true;
+        el.append(
+          dlBtn,
+          h("span", {
+            class: "hub-note",
+            text: "Aguarde o outro download terminar.",
+          }),
+        );
+      } else {
+        el.append(dlBtn);
+      }
     } else if (m.state === "downloading") {
       const bar = h(
         "div",
@@ -180,19 +206,37 @@ export function modelsControl(
         ),
       );
     } else if (m.state === "failed") {
-      el.append(
-        h("span", {
-          class: "hub-note",
-          text: m.error,
-          title: m.error,
-          style:
-            "max-width:220px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap",
-        }),
+      const retryBtn = button(
+        t("Retry"),
+        () => void FlowBridge.download(which),
       );
-      el.append(button(t("Retry"), () => void FlowBridge.download(which)));
+      if (busyElsewhere) retryBtn.disabled = true;
+      const actions = h(
+        "div",
+        { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
+        retryBtn,
+      );
+      if (busyElsewhere) {
+        actions.append(
+          h("span", {
+            class: "hub-note",
+            text: "Aguarde o outro download terminar.",
+          }),
+        );
+      }
+      el.append(
+        alertBanner({
+          class: "hub-note ac-error",
+          dedupeKey: `flow-model-error:${which}`,
+          text: m.error,
+          style:
+            "flex:1 1 220px;min-width:0;overflow-wrap:anywhere;white-space:normal",
+        }),
+        actions,
+      );
       void FlowBridge.modelsDiagnostic().then((text) => {
         if (!text || drawn !== generation) return;
-        el.append(copyDiagnosticButton(text));
+        actions.append(copyDiagnosticButton(text));
       });
     } else if (confirming) {
       el.append(

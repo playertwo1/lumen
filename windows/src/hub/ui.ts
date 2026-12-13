@@ -73,6 +73,7 @@ export const HUB_ICONS: Record<string, string> = {
     "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17",
   chevronLeft: "M14.5 6l-6 6 6 6",
   chevronRight: "M9.5 6l6 6-6 6",
+  menu: "M4 6h16M4 12h16M4 18h16",
   move: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
   edgeBottom:
     "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5zM8 15.5h8",
@@ -431,6 +432,100 @@ export function toggle(
     onChange(next);
   });
   return el;
+}
+
+export interface ConfirmSwitchCardOptions {
+  title: string;
+  detail: string;
+  confirmText: string;
+  on: boolean;
+  asking: boolean;
+  onAsk: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+  onTurnOff: () => void;
+}
+
+/** Master switch card with a two-step confirmation before turning on. */
+export function confirmSwitchCard(opts: ConfirmSwitchCardOptions): HTMLElement {
+  if (opts.asking && !opts.on) {
+    return card(
+      h("div", { class: "hub-note", text: opts.confirmText }),
+      h(
+        "div",
+        { class: "av-actions" },
+        button(t("Yes, turn on"), opts.onConfirm, "primary", true),
+        button(t("Cancel"), opts.onCancel, "", true),
+      ),
+    );
+  }
+  return card(
+    row(
+      opts.title,
+      opts.detail,
+      toggle(opts.on, (next) => {
+        if (next) opts.onAsk();
+        else opts.onTurnOff();
+      }),
+    ),
+  );
+}
+
+export interface AllowListCardOptions {
+  title: string;
+  intro: string;
+  emptyText: string;
+  items: readonly string[];
+  placeholder: string;
+  value: string;
+  onInput: (value: string) => void;
+  onAdd: () => void;
+  onRemove: (item: string) => void;
+  footer: string;
+}
+
+/** Editable allow-list card with empty state, remove rows, input + Add, and footer note. */
+export function allowListCard(opts: AllowListCardOptions): HTMLElement {
+  const c = card(
+    h("div", { class: "av-title", text: opts.title }),
+    h("div", { class: "hub-note", text: opts.intro }),
+  );
+  if (opts.items.length === 0)
+    c.append(h("div", { class: "hub-note", text: opts.emptyText }));
+  for (const item of opts.items) {
+    c.append(
+      divider(),
+      row(
+        item,
+        null,
+        button(t("Remove"), () => opts.onRemove(item), "danger", true),
+      ),
+    );
+  }
+  const input = h("input", {
+    type: "text",
+    class: "hub-input",
+    placeholder: opts.placeholder,
+    "aria-label": opts.placeholder,
+    value: opts.value,
+  }) as HTMLInputElement;
+  input.addEventListener("input", () => {
+    opts.onInput(input.value);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") opts.onAdd();
+  });
+  c.append(
+    divider(),
+    h(
+      "div",
+      { class: "av-actions" },
+      input,
+      button(t("Add"), opts.onAdd, "primary", true),
+    ),
+  );
+  c.append(divider(), h("div", { class: "hub-note", text: opts.footer }));
+  return c;
 }
 
 export function segmented<T extends string>(

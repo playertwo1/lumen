@@ -64,23 +64,51 @@ pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
         .collect()
 }
 
+fn candidato_no_dia(r: &Rotina, h: &Horario, dia: &str, agora_ms: i64) -> Option<i64> {
+    if !vale_no_dia(h, dia) || r.ultimo_dia.as_deref() == Some(dia) {
+        return None;
+    }
+    let s = instante(h, dia)?;
+    if agora_ms >= s + JANELA_MS {
+        return None;
+    }
+    Some(s.max(agora_ms))
+}
+
 /// O próximo instante em que vale acordar (agora, se a janela de alguma está aberta); `None` quando
-/// não há rotina aprovada com horário a cumprir hoje ou amanhã.
+/// não há rotina aprovada com horário futuro a cumprir.
 pub fn proximo(loja: &Loja, agora_ms: i64) -> Option<i64> {
     let hoje = dia_de(agora_ms);
-    let amanha = dia_seguinte(&hoje)?;
     let mut melhor: Option<i64> = None;
     for r in &loja.rotinas {
         let Some(h) = com_horario(r) else { continue };
-        for dia in [&hoje, &amanha] {
-            if !vale_no_dia(h, dia) || r.ultimo_dia.as_deref() == Some(dia.as_str()) {
-                continue;
+        let proximo_da_rotina = if let Some(em) = h.em.as_deref() {
+            if em < hoje.as_str() {
+                None
+            } else {
+                candidato_no_dia(r, h, em, agora_ms)
             }
-            let Some(s) = instante(h, dia) else { continue };
-            if agora_ms >= s + JANELA_MS {
-                continue;
+        } else {
+            let mut encontrado = None;
+            let mut dia = hoje.clone();
+            for passo in 0..=7 {
+                if passo > 0 {
+                    let Some(seguinte) = dia_seguinte(&dia) else {
+                        break;
+                    };
+                    dia = seguinte;
+                }
+                if h.ate.as_deref().is_some_and(|ate| dia.as_str() > ate) {
+                    break;
+                }
+                if let Some(candidato) = candidato_no_dia(r, h, &dia, agora_ms) {
+                    encontrado = Some(candidato);
+                    break;
+                }
             }
-            let candidato = s.max(agora_ms);
+            encontrado
+        };
+        if let Some(candidato) = proximo_da_rotina {
             melhor = Some(melhor.map_or(candidato, |m| m.min(candidato)));
         }
     }
@@ -266,5 +294,142 @@ mod tests {
         assert!(devidas(&l, Relogio::em(2026, 12, 8, 8, 1).agora()).is_empty());
         assert_eq!(devidas(&l, Relogio::em(2026, 12, 9, 8, 1).agora()).len(), 1);
         assert!(devidas(&l, Relogio::em(2026, 12, 10, 8, 1).agora()).is_empty());
+    }
+
+    fn loja_com_horario(horario: Horario) -> Loja {
+        let mut l = loja(None);
+        l.rotinas[0].horario = Some(horario);
+        l.rotinas[0].aprovacao = Some(l.rotinas[0].impressao());
+        l
+    }
+
+    #[test]
+    fn weekday_schedule_stays_armed_across_the_weekend() {
+        // 2026-12-11 é sexta, 2026-12-12 sábado, 2026-12-14 segunda.
+        let mut l = loja_com_horario(Horario {
+            hora: 18,
+            minuto: 0,
+            dias: vec![0, 1, 2, 3, 4],
+            ..Horario::default()
+        });
+        let esperado = Some(utc_ms_from_local(2026, 12, 14, 18, 0, ZONA));
+
+        // Sexta depois da janela de 5 min: próximo é segunda às 18:00.
+        let sexta_noite = Relogio::em(2026, 12, 11, 18, 10).agora();
+        assert_eq!(proximo(&l, sexta_noite), esperado);
+        assert!(precisa_tarefa(&l, sexta_noite));
+        assert_eq!(dormir(&l, sexta_noite), Some(FATIA_MAX));
+
+        // Sexta logo após rodar dentro da janela: próximo também é segunda às 18:00.
+        l.rotinas[0].ultimo_dia = Some("2026-12-11".into());
+        let sexta_rodou = Relogio::em(2026, 12, 11, 18, 1).agora();
+        assert_eq!(proximo(&l, sexta_rodou), esperado);
+        assert!(precisa_tarefa(&l, sexta_rodou));
+        assert_eq!(dormir(&l, sexta_rodou), Some(FATIA_MAX));
+
+        // Sábado de manhã: continua armada aguardando segunda.
+        let sabado = Relogio::em(2026, 12, 12, 10, 0).agora();
+        assert_eq!(proximo(&l, sabado), esperado);
+        assert!(precisa_tarefa(&l, sabado));
+        assert_eq!(dormir(&l, sabado), Some(FATIA_MAX));
+    }
+
+    #[test]
+    fn single_weekday_schedule_looks_seven_days_ahead_after_running_or_missing() {
+        // 2026-12-08 é terça; a próxima terça é 2026-12-15 (+7 dias).
+        let mut l = loja_com_horario(Horario {
+            hora: 8,
+            minuto: 0,
+            dias: vec![1],
+            ..Horario::default()
+        });
+        let proxima_terca = Some(utc_ms_from_local(2026, 12, 15, 8, 0, ZONA));
+
+        let terca_passou = Relogio::em(2026, 12, 8, 8, 5).agora();
+        assert_eq!(proximo(&l, terca_passou), proxima_terca);
+        assert!(precisa_tarefa(&l, terca_passou));
+        assert_eq!(dormir(&l, terca_passou), Some(FATIA_MAX));
+
+        l.rotinas[0].ultimo_dia = Some("2026-12-08".into());
+        let terca_rodou = Relogio::em(2026, 12, 8, 8, 1).agora();
+        assert_eq!(proximo(&l, terca_rodou), proxima_terca);
+        assert!(precisa_tarefa(&l, terca_rodou));
+    }
+
+    #[test]
+    fn weekday_schedule_stops_when_end_date_precedes_next_matching_weekday() {
+        // Só segunda (0), mas `ate` termina no domingo 2026-12-13 (antes da próxima segunda 12-14).
+        let l = loja_com_horario(Horario {
+            hora: 8,
+            minuto: 0,
+            dias: vec![0],
+            ate: Some("2026-12-13".into()),
+            ..Horario::default()
+        });
+        let terca = Relogio::em(2026, 12, 8, 9, 0).agora();
+        assert_eq!(proximo(&l, terca), None);
+        assert!(!precisa_tarefa(&l, terca));
+        assert_eq!(dormir(&l, terca), None);
+
+        // Na segunda 2026-12-07 antes da hora, ainda agenda hoje.
+        let segunda_cedo = Relogio::em(2026, 12, 7, 7, 0).agora();
+        assert_eq!(
+            proximo(&l, segunda_cedo),
+            Some(utc_ms_from_local(2026, 12, 7, 8, 0, ZONA))
+        );
+        assert!(precisa_tarefa(&l, segunda_cedo));
+    }
+
+    #[test]
+    fn one_off_schedule_arms_days_ahead_and_disarms_when_past_or_executed() {
+        let mut l = loja_com_horario(Horario {
+            hora: 15,
+            minuto: 30,
+            em: Some("2026-12-20".into()),
+            ..Horario::default()
+        });
+        let alvo = utc_ms_from_local(2026, 12, 20, 15, 30, ZONA);
+
+        // 13 dias antes: continua armada.
+        let muito_antes = Relogio::em(2026, 12, 7, 9, 0).agora();
+        assert_eq!(proximo(&l, muito_antes), Some(alvo));
+        assert!(precisa_tarefa(&l, muito_antes));
+        assert_eq!(dormir(&l, muito_antes), Some(FATIA_MAX));
+
+        // No dia, dentro da janela: acorda imediatamente (clamp de 1s).
+        let na_janela = Relogio::em(2026, 12, 20, 15, 32).agora();
+        assert_eq!(proximo(&l, na_janela), Some(na_janela));
+        assert_eq!(dormir(&l, na_janela), Some(Duration::from_secs(1)));
+
+        // Já executou nesse dia: desarma.
+        l.rotinas[0].ultimo_dia = Some("2026-12-20".into());
+        assert_eq!(proximo(&l, na_janela), None);
+        assert!(!precisa_tarefa(&l, na_janela));
+        assert_eq!(dormir(&l, na_janela), None);
+
+        // Sem `ultimo_dia`, mas janela expirada no próprio dia ou dia seguinte: desarma.
+        l.rotinas[0].ultimo_dia = None;
+        let janela_expirada = Relogio::em(2026, 12, 20, 15, 35).agora();
+        assert_eq!(proximo(&l, janela_expirada), None);
+        assert!(!precisa_tarefa(&l, janela_expirada));
+
+        let dia_seguinte_ms = Relogio::em(2026, 12, 21, 8, 0).agora();
+        assert_eq!(proximo(&l, dia_seguinte_ms), None);
+        assert!(!precisa_tarefa(&l, dia_seguinte_ms));
+        assert_eq!(dormir(&l, dia_seguinte_ms), None);
+    }
+
+    #[test]
+    fn malformed_weekdays_outside_range_return_none_without_looping() {
+        let l = loja_com_horario(Horario {
+            hora: 8,
+            minuto: 0,
+            dias: vec![7, 99],
+            ..Horario::default()
+        });
+        let agora = Relogio::em(2026, 12, 7, 7, 0).agora();
+        assert_eq!(proximo(&l, agora), None);
+        assert!(!precisa_tarefa(&l, agora));
+        assert_eq!(dormir(&l, agora), None);
     }
 }

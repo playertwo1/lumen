@@ -31,14 +31,6 @@ use crate::proativo::dose::{Clock, SystemClock};
 /// Um comando por vez grava o arquivo.
 static GRAVANDO: Mutex<()> = Mutex::new(());
 
-fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 fn mudar(
     f: impl FnOnce(&mut Vec<RepoConfig>) -> Result<(), &'static str>,
 ) -> Result<Vec<RepoConfig>, String> {
@@ -55,7 +47,7 @@ fn mudar(
 /// A lista de repositórios com algum ajudante ligado (a que não está na lista está tudo desligado).
 #[tauri::command]
 pub fn ajudantes_listar(window: WebviewWindow) -> Result<Vec<RepoConfig>, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(config::carregar_de(&config::dir()))
 }
 
@@ -67,7 +59,7 @@ pub fn ajudantes_gravar(
     window: WebviewWindow,
     config: RepoConfig,
 ) -> Result<Vec<RepoConfig>, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let lista = mudar(|l| config::aplicar(l, config))?;
     crate::vigia::agendador::ensure(&app);
     Ok(lista)
@@ -75,7 +67,7 @@ pub fn ajudantes_gravar(
 
 #[tauri::command]
 pub fn ajudantes_remover(window: WebviewWindow, repo: String) -> Result<Vec<RepoConfig>, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let lista = mudar(|l| config::remover(l, &repo))?;
     let dir = config::dir();
     let mut assoc = pastas::carregar_de(&dir);
@@ -116,7 +108,7 @@ fn pastas_view() -> PastasView {
 
 #[tauri::command]
 pub fn ajudantes_pastas(window: WebviewWindow) -> Result<PastasView, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     Ok(pastas_view())
 }
 
@@ -127,7 +119,7 @@ pub fn ajudantes_associar(
     repo: String,
     pasta: Option<String>,
 ) -> Result<PastasView, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let _guarda = GRAVANDO
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -231,7 +223,7 @@ pub async fn ajudantes_abrir_pr(
 /// "Rodar agora": lê o GitHub e roda o que houver de novo, em segundo plano. Devolve na hora.
 #[tauri::command]
 pub fn ajudantes_rodar_agora(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     if !algum_ligado() {
         return Err("Turn on a helper first.".into());
     }
@@ -478,7 +470,7 @@ mod tests {
         }
         let codigo = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         // Configuração, pastas e "Rodar agora": só o Hub. As propostas também aparecem na ilha (aba Agentes).
-        assert_eq!(codigo.matches("so_hub(&window)?;").count(), 6);
+        assert_eq!(codigo.matches("crate::only_hub(&window)?;").count(), 6);
         assert_eq!(codigo.matches("hub_ou_ilha(&window)?;").count(), 3);
         // O PR em rascunho só atende a ilha, onde está o clique de risco alto.
         assert_eq!(codigo.matches("so_ilha(&window)?;").count(), 1);

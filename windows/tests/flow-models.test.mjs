@@ -125,3 +125,59 @@ test("no copy button when the backend has no diagnostic", async (t) => {
   assert.deepEqual(copied, []);
   assert.equal(calls.filter(([cmd]) => cmd === "flow_models_cancel").length, 0);
 });
+
+test("failed model error renders full unwrapped text in role=alert without 220px ellipsis clamp", async (t) => {
+  const longError =
+    "Não foi possível baixar o modelo de ditado porque a conexão foi encerrada antes do fim da transferência (verifique firewall ou proxy local).";
+  const { el } = await mount(t, {
+    models: {
+      parakeet: { state: "failed", error: longError },
+      downloadMb: 600,
+    },
+    diagnostic: DIAGNOSTIC,
+  });
+  await settle();
+  const alertEl = el
+    .find("div")
+    .find((node) => node.getAttribute("role") === "alert");
+  assert.ok(alertEl, "error renders in a role=alert container");
+  assert.equal(alertEl.textContent, longError);
+  const style = alertEl.getAttribute("style") ?? "";
+  assert.doesNotMatch(style, /max-width:\s*220px/);
+  assert.doesNotMatch(style, /text-overflow:\s*ellipsis/);
+  assert.doesNotMatch(style, /white-space:\s*nowrap/);
+  assert.ok(button(el, "Retry"));
+  assert.ok(button(el, "Copiar diagnóstico"));
+});
+
+test("idle model disables Download with pt-BR note while another model is downloading", async (t) => {
+  const { el } = await mount(t, {
+    models: {
+      parakeet: { state: "missing" },
+      whisper: { state: "downloading", fraction: 0.35 },
+      downloadMb: 600,
+    },
+  });
+  await settle();
+  const dlBtn = button(el, "Download");
+  assert.ok(dlBtn, "Download button still visible");
+  assert.equal(
+    dlBtn.disabled,
+    true,
+    "Download disabled while other model downloads",
+  );
+  assert.match(el.textContent, /Aguarde o outro download terminar\./);
+
+  emit("speech-models", {
+    parakeet: { state: "missing" },
+    whisper: { state: "ready" },
+    downloadMb: 600,
+  });
+  await settle();
+  const enabledBtn = button(el, "Download");
+  assert.equal(
+    Boolean(enabledBtn.disabled),
+    false,
+    "Download re-enables once other finishes",
+  );
+});
