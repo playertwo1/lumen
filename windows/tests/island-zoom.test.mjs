@@ -263,10 +263,12 @@ test("generalSection zoomSlider debounces save on input and flushes immediately 
     await new Promise((r) => setTimeout(r, 140));
     assert.deepEqual(savedZooms, [1.45]);
 
-    // Another input followed immediately by change flushes synchronously without duplicate timer save
+    // Another input followed immediately by change flushes on the save chain
+    // without a second timer save. save() enfileira em microtask desde #253.
     slider.value = "160";
     slider.fire("input");
     slider.fire("change");
+    await new Promise((r) => setTimeout(r, 0));
     assert.deepEqual(savedZooms, [1.45, 1.6]);
 
     await new Promise((r) => setTimeout(r, 140));
@@ -276,10 +278,11 @@ test("generalSection zoomSlider debounces save on input and flushes immediately 
       "change must cancel pending debounce timer",
     );
 
-    // Redefinir flushes immediately and cancels any pending debounce timer
+    // Redefinir flushes on the save chain and cancels any pending debounce timer
     slider.value = "175";
     slider.fire("input");
     resetBtn.fire("click");
+    await new Promise((r) => setTimeout(r, 0));
     assert.deepEqual(savedZooms, [1.45, 1.6, 1]);
     await new Promise((r) => setTimeout(r, 140));
     assert.deepEqual(savedZooms, [1.45, 1.6, 1]);
