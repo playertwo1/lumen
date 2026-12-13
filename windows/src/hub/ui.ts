@@ -169,6 +169,104 @@ export function label(text: string): HTMLElement {
   return h("h2", { class: "hub-label", text });
 }
 
+let nextHeadingId = 0;
+
+/** Semantic section heading (<h2>) with optional extra classes. */
+export function sectionHeading(
+  text: string,
+  className = "",
+): HTMLHeadingElement {
+  return h("h2", {
+    class: ["hub-section-heading", className].filter(Boolean).join(" "),
+    text,
+  }) as HTMLHeadingElement;
+}
+
+/** Semantic card or sub-section heading (<h3>) with optional extra classes. */
+export function cardHeading(text: string, className = ""): HTMLHeadingElement {
+  return h("h3", {
+    class: ["hub-card-heading", className].filter(Boolean).join(" "),
+    text,
+  }) as HTMLHeadingElement;
+}
+
+/** Formats an accessible name that binds an action to its parent item context. */
+export function contextualLabel(action: string, context: string): string {
+  const act = action.trim();
+  const ctx = context.trim();
+  if (!ctx) return act;
+  if (!act) return ctx;
+  return `${act}: ${ctx}`;
+}
+
+/** Sets or updates a contextualized aria-label ("{action}: {context}") on a control. */
+export function setContextualLabel(
+  el: HTMLElement,
+  action: string,
+  context: string,
+): void {
+  const full = contextualLabel(action, context);
+  if (full) el.setAttribute("aria-label", full);
+}
+
+/** Button with visible text and contextualized aria-label ("{action}: {context}"). */
+export function contextualButton(
+  text: string,
+  context: string,
+  onclick: () => void,
+  kind: "" | "primary" | "danger" | "subtle" = "",
+  small = false,
+): HTMLButtonElement {
+  const b = button(text, onclick, kind, small);
+  setContextualLabel(b, text, context);
+  return b;
+}
+
+/** Select with contextualized aria-label ("{action}: {context}"). */
+export function contextualSelect<T extends string>(
+  options: [T, string][],
+  value: T,
+  onChange: (v: T) => void,
+  actionLabel: string,
+  context: string,
+  className = "hub-select",
+): HTMLSelectElement {
+  const el = select(
+    options,
+    value,
+    onChange,
+    contextualLabel(actionLabel, context),
+  );
+  if (className !== "hub-select") el.className = className;
+  return el;
+}
+
+export interface AssistantCardOptions {
+  className?: string;
+  headingClassName?: string;
+  attrs?: Record<string, string>;
+}
+
+/**
+ * Assistant card container with a linked <h3> heading via aria-labelledby.
+ * Returns the container element and its heading so callers can append badges or body nodes.
+ */
+export function assistantCard(
+  title: string,
+  opts: AssistantCardOptions = {},
+): { el: HTMLElement; heading: HTMLHeadingElement; titleId: string } {
+  const titleId = `hub-card-title-${++nextHeadingId}`;
+  const heading = cardHeading(title, opts.headingClassName ?? "");
+  heading.id = titleId;
+  const el = h("div", {
+    class: opts.className ?? "av-card",
+    role: "group",
+    "aria-labelledby": titleId,
+    ...(opts.attrs ?? {}),
+  });
+  return { el, heading, titleId };
+}
+
 export function card(...children: (HTMLElement | null | false)[]): HTMLElement {
   const el = h("div", { class: "hub-card" });
   for (const c of children) if (c) el.append(c);
@@ -333,6 +431,100 @@ export function toggle(
     onChange(next);
   });
   return el;
+}
+
+export interface ConfirmSwitchCardOptions {
+  title: string;
+  detail: string;
+  confirmText: string;
+  on: boolean;
+  asking: boolean;
+  onAsk: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+  onTurnOff: () => void;
+}
+
+/** Master switch card with a two-step confirmation before turning on. */
+export function confirmSwitchCard(opts: ConfirmSwitchCardOptions): HTMLElement {
+  if (opts.asking && !opts.on) {
+    return card(
+      h("div", { class: "hub-note", text: opts.confirmText }),
+      h(
+        "div",
+        { class: "av-actions" },
+        button(t("Yes, turn on"), opts.onConfirm, "primary", true),
+        button(t("Cancel"), opts.onCancel, "", true),
+      ),
+    );
+  }
+  return card(
+    row(
+      opts.title,
+      opts.detail,
+      toggle(opts.on, (next) => {
+        if (next) opts.onAsk();
+        else opts.onTurnOff();
+      }),
+    ),
+  );
+}
+
+export interface AllowListCardOptions {
+  title: string;
+  intro: string;
+  emptyText: string;
+  items: readonly string[];
+  placeholder: string;
+  value: string;
+  onInput: (value: string) => void;
+  onAdd: () => void;
+  onRemove: (item: string) => void;
+  footer: string;
+}
+
+/** Editable allow-list card with empty state, remove rows, input + Add, and footer note. */
+export function allowListCard(opts: AllowListCardOptions): HTMLElement {
+  const c = card(
+    h("div", { class: "av-title", text: opts.title }),
+    h("div", { class: "hub-note", text: opts.intro }),
+  );
+  if (opts.items.length === 0)
+    c.append(h("div", { class: "hub-note", text: opts.emptyText }));
+  for (const item of opts.items) {
+    c.append(
+      divider(),
+      row(
+        item,
+        null,
+        button(t("Remove"), () => opts.onRemove(item), "danger", true),
+      ),
+    );
+  }
+  const input = h("input", {
+    type: "text",
+    class: "hub-input",
+    placeholder: opts.placeholder,
+    "aria-label": opts.placeholder,
+    value: opts.value,
+  }) as HTMLInputElement;
+  input.addEventListener("input", () => {
+    opts.onInput(input.value);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") opts.onAdd();
+  });
+  c.append(
+    divider(),
+    h(
+      "div",
+      { class: "av-actions" },
+      input,
+      button(t("Add"), opts.onAdd, "primary", true),
+    ),
+  );
+  c.append(divider(), h("div", { class: "hub-note", text: opts.footer }));
+  return c;
 }
 
 export function segmented<T extends string>(

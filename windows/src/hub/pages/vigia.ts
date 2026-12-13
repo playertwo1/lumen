@@ -38,7 +38,17 @@ import {
 } from "../../core/vigia";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button, emptyState, errorState, select, toggle } from "../ui";
+import {
+  assistantCard,
+  button,
+  contextualButton,
+  contextualLabel,
+  emptyState,
+  errorState,
+  sectionHeading,
+  select,
+  toggle,
+} from "../ui";
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -150,7 +160,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "vg-card-head" },
-        h("h2", { class: "vg-card-title", text: t("Daily summary") }),
+        sectionHeading(t("Daily summary"), "vg-card-title"),
         toggle(v.summaryOn, (on) => save(on), t("Daily summary")),
       ),
       h("div", {
@@ -209,10 +219,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "vg-card-head" },
-        h("h2", {
-          class: "vg-card-title",
-          text: t("Notice before an appointment"),
-        }),
+        sectionHeading(t("Notice before an appointment"), "vg-card-title"),
         toggle(
           v.beforeOn,
           (on) => void VigiaBridge.setBefore(on).then(show),
@@ -236,11 +243,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function watcherCard(w: Watcher): HTMLElement {
+    const title = kindLabel(w.kind);
+    const context = w.target ? `${title} (${w.target})` : title;
     const interval = numberInput(
       w.intervalMin,
       view?.minInterval ?? 1,
       view?.maxInterval ?? 1440,
-      t("Interval in minutes"),
+      contextualLabel(t("Interval in minutes"), context),
       (n) => {
         void VigiaBridge.setInterval(
           w.id,
@@ -248,19 +257,22 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ).then(show);
       },
     );
-    const card = h("div", {
-      class: "vg-watcher-row",
-      "data-kind": w.kind,
-      "data-state": w.enabled ? "on" : "off",
+    const { el: card, heading } = assistantCard(title, {
+      className: "vg-watcher-row",
+      headingClassName: "av-title",
+      attrs: {
+        "data-kind": w.kind,
+        "data-state": w.enabled ? "on" : "off",
+      },
     });
     const head = h(
       "div",
       { class: "vg-watcher-head" },
-      h("div", { class: "av-title", text: kindLabel(w.kind) }),
+      heading,
       toggle(
         w.enabled,
         (on) => void VigiaBridge.setEnabled(w.id, on).then(show),
-        kindLabel(w.kind),
+        context,
       ),
     );
     card.append(head);
@@ -281,8 +293,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     );
     if (w.offByFailures) {
       actions.append(
-        button(
+        contextualButton(
           "Reativar vigia",
+          context,
           () => void VigiaBridge.setEnabled(w.id, true).then(show),
           "primary",
           true,
@@ -290,8 +303,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       );
     }
     actions.append(
-      button(
+      contextualButton(
         t("Remove watcher"),
+        context,
         () => void VigiaBridge.remove(w.id).then(show),
         "danger",
         true,
@@ -317,7 +331,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "vg-card-head" },
-        h("h2", { class: "vg-card-title", text: t("Watchers") }),
+        sectionHeading(t("Watchers"), "vg-card-title"),
       ),
       h("div", {
         class: "hub-note",
@@ -356,9 +370,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
   function drawAdd(v: VigiaView) {
     clear(addBox);
-    addBox.append(
-      h("h2", { class: "vg-card-title", text: t("Add a watcher") }),
-    );
+    addBox.append(sectionHeading(t("Add a watcher"), "vg-card-title"));
     const kinds = select(
       KINDS.map((k): [VigiaKind, string] => [k, kindLabel(k)]),
       draft.kind,
