@@ -12,6 +12,7 @@
 // so both stay the same.
 
 import { h, svg, clear } from "./dom";
+import { wireListbox } from "./a11y";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
@@ -118,7 +119,13 @@ export function buildLaunch(
   }) as HTMLButtonElement;
   configureBtn.hidden = true;
   const hintRow = h("div", { class: "launch-hint-row" }, hint, configureBtn);
-  const menu = h("div", { class: "launch-menu picker-list", role: "listbox" });
+  const menuId = big ? "launch-menu-big" : "launch-menu";
+  const menu = h("div", {
+    id: menuId,
+    class: "launch-menu picker-list",
+    role: "listbox",
+    "aria-label": t("Select an agent"),
+  });
   // Big: the recent projects stay in view as chips under the field (one click picks one).
   const recents = big
     ? h("div", {
@@ -181,13 +188,37 @@ export function buildLaunch(
       : (availableAgents[0] ?? null);
   }
 
-  function setMenu(kind: "projects" | "agents" | null) {
-    menuKind = kind;
-    body.classList.toggle("choosing", kind !== null);
-    recentBtn.setAttribute("aria-expanded", String(kind === "projects"));
-    agentBtn.setAttribute("aria-expanded", String(kind === "agents"));
-    if (kind) drawMenu();
-    else if (!big) window.setTimeout(() => input.focus(), 0);
+  const listbox = wireListbox({
+    listbox: menu,
+    triggers: [agentBtn, recentBtn],
+    id: menuId,
+    label: t("Select an agent"),
+    onClose: () => {
+      menuKind = null;
+      body.classList.remove("choosing");
+      sync();
+    },
+  });
+
+  function setMenu(
+    kind: "projects" | "agents" | null,
+    opts: { focusInput?: boolean; restoreFocus?: boolean } = {},
+  ) {
+    if (kind) {
+      menuKind = kind;
+      body.classList.add("choosing");
+      drawMenu();
+      listbox.open({
+        trigger: kind === "agents" ? agentBtn : recentBtn,
+        label: kind === "agents" ? t("Select an agent") : "Projetos recentes",
+      });
+      sync();
+      return;
+    }
+    menuKind = null;
+    body.classList.remove("choosing");
+    listbox.close(opts.restoreFocus ?? false);
+    if (opts.focusInput && !big) window.setTimeout(() => input.focus(), 0);
     sync();
   }
 
@@ -199,6 +230,7 @@ export function buildLaunch(
         const row = h(
           "button",
           {
+            type: "button",
             class: agent === selected ? "picker-model on" : "picker-model",
             role: "option",
             "aria-selected": String(agent === selected),
@@ -210,7 +242,7 @@ export function buildLaunch(
           Launch.chooseAgent(agent);
           failed = null;
           Sound.play("blip");
-          setMenu(null);
+          setMenu(null, { focusInput: true });
         });
         menu.append(row);
       }
@@ -221,7 +253,10 @@ export function buildLaunch(
       const row = h(
         "button",
         {
+          type: "button",
           class: on ? "picker-model on" : "picker-model",
+          role: "option",
+          "aria-selected": String(on),
           style: "--accent:#818CF8",
           title: path,
         },
@@ -232,15 +267,20 @@ export function buildLaunch(
         Launch.choose(path);
         failed = null;
         Sound.play("blip");
-        setMenu(null);
+        setMenu(null, { focusInput: true });
       });
       menu.append(row);
     }
     if (Launch.projects.length > 0)
-      menu.append(h("div", { class: "picker-rule" }));
+      menu.append(h("div", { class: "picker-rule", role: "presentation" }));
     const other = h(
       "button",
-      { class: "picker-model" },
+      {
+        type: "button",
+        class: "picker-model",
+        role: "option",
+        "aria-selected": "false",
+      },
       h("span", { class: "picker-model-name", text: t("Choose a folder…") }),
     );
     other.addEventListener("click", () => void chooseFolder());
@@ -314,7 +354,7 @@ export function buildLaunch(
     const key = (e as KeyboardEvent).key;
     if (key === "Escape" && menuKind) {
       e.preventDefault();
-      setMenu(null);
+      setMenu(null, { restoreFocus: true });
       e.stopPropagation();
     }
   });
@@ -325,7 +365,7 @@ export function buildLaunch(
     const key = (e as KeyboardEvent).key;
     if (key === "Escape" && menuKind) {
       e.preventDefault();
-      setMenu(null);
+      setMenu(null, { restoreFocus: true });
       e.stopPropagation();
       return;
     }
@@ -439,8 +479,7 @@ export function buildLaunch(
     focus() {
       failed = null;
       if (menuKind) {
-        menuKind = null;
-        body.classList.remove("choosing");
+        setMenu(null);
       }
       void refreshAgents();
       sync();
