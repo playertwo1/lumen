@@ -46,11 +46,8 @@ import {
 
 const modelState = (
   models: ModelsStatus,
-  which: SpeechModelWeights,
-): ModelState =>
-  (which === "whisper" ? models.whisper : models.parakeet) ?? {
-    state: "missing",
-  };
+  _which: SpeechModelWeights,
+): ModelState => models.whisper ?? { state: "missing" };
 
 /** Quem escuta "speech-models" nesta página: um só ouvinte do Tauri por página, removido ao sair. */
 interface ModelsListeners {
@@ -147,7 +144,7 @@ function copyDiagnosticButton(
 export function modelsControl(
   ctx: HubContext,
   onReady?: () => void,
-  which: SpeechModelWeights = "parakeet",
+  which: SpeechModelWeights = "whisper",
 ): HTMLElement {
   const el = h("div", { style: "display:flex;align-items:center;gap:8px" });
   let confirming = false;
@@ -632,7 +629,6 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         ]
       : [];
   const speechModels: [SpeechModel, string][] = [
-    ["parakeet", "Parakeet (rápido)"],
     ["whisper", "Whisper Large v3 Turbo (mais preciso)"],
   ];
   const supportsArara = status.platform === "windows";
@@ -640,31 +636,22 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     speechModels.push(["arara_pt_br", "Arara PT-BR (Whisper local)"]);
   const selectedModel = speechModels.some(([id]) => id === prefs.speechModel)
     ? prefs.speechModel
-    : "parakeet";
+    : "whisper";
   page.append(
     anchor(
       "flow.recognition",
       card(
         row(
-          t("Parakeet, on your computer"),
-          t(
-            "The most accurate, offline, 25 languages. Downloaded once (about {0} MB).",
-            { 0: number(status.models.downloadMb) },
-          ),
-          modelsControl(ctx),
-        ),
-        divider(),
-        row(
           "Whisper Large v3 Turbo, no seu computador",
-          `Acerta mais em português, porém é mais lento sem placa de vídeo. Só para o ditado; as notas de chamada continuam no Parakeet. Baixado uma vez (cerca de ${number(status.models.whisperMb ?? 1036)} MB).`,
+          `Acerta mais em português, porém é mais lento sem placa de vídeo. Usado no ditado, no Anotador e nos comandos de voz. Baixado uma vez (cerca de ${number(status.models.whisperMb ?? 1066)} MB).`,
           modelsControl(ctx, undefined, "whisper"),
         ),
         divider(),
         row(
           "Modelo do ditado",
           supportsArara
-            ? "Arara fixa o reconhecimento em português, aplica o dicionário local e não reescreve a frase com IA. Usa o mesmo download do Whisper acima. Só o Whisper padrão volta para Parakeet se o modelo faltar."
-            : "Se o Whisper não estiver baixado, o ditado usa o Parakeet.",
+            ? "Arara fixa o reconhecimento em português, aplica o dicionário local e não reescreve a frase com IA. Usa o mesmo download do Whisper acima."
+            : "Usa o modelo Whisper baixado acima.",
           select(
             speechModels,
             selectedModel,
@@ -676,7 +663,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         h("div", {
           class: "hub-note",
           text: t(
-            "Your voice never leaves this computer: Parakeet turns it into text here, and the recording is dropped as soon as it is pasted.",
+            "Your voice never leaves this computer: Whisper turns it into text here, and the recording is dropped as soon as it is pasted.",
           ),
         }),
         h("div", {

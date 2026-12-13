@@ -241,23 +241,23 @@
 
 ### Windows 0.7.44 — ditar ideia termina sem erro
 
-- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.43 (erro "Baixe primeiro o modelo de voz" ao parar a ideia). Commit/tag `63ffee6c023ee81a61f16b4d73ee82da2ee73c98`: toda ideia cria um `system.wav` vazio, que a 0.7.43 tomava por chamada e mandava a transcrição final ao Parakeet. A transcrição final agora identifica a ideia pela origem da nota, usa o modelo do ditado e ignora o áudio do sistema.
+- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.43 (erro "Baixe primeiro o modelo de voz" ao parar a ideia). Commit/tag `63ffee6c023ee81a61f16b4d73ee82da2ee73c98`: toda ideia cria um `system.wav` vazio, que a 0.7.43 tomava por chamada e mandava a transcrição final ao modelo legado. A transcrição final agora identifica a ideia pela origem da nota, usa o modelo do ditado e ignora o áudio do sistema.
 - [x] Validações locais: notas da versão, `tsc --noEmit`, 841 testes JavaScript e 1.123 testes Rust (14 ignorados) aprovados. Sem teste unitário novo para esse caminho.
 - [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47426836405) verde, incluindo o upgrade sintético MSI/NSIS. Sem preflight em branch antes da tag.
 - [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.44) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
   - EXE `Lumen-Windows-0.7.44-setup.exe`: `f1ab54d9946951fe1bcb5b355f43f9bca7b302dfd78b0be0c266fac0a4c37d12`
   - MSI `Lumen-Windows-0.7.44.msi`: `fd5f637cb5406a10b402a632a467ac9702c85a56b2b75c40e493dcd9db0d6a3b`
-- [ ] **NOT_RUN:** instalação e validação real: ditar e parar uma ideia com o Arara PT-BR sem o Parakeet, e **Tentar novamente** nas duas gravações que falharam na 0.7.43.
+- [ ] **NOT_RUN:** instalação e validação real: ditar e parar uma ideia com o Arara PT-BR, e **Tentar novamente** nas duas gravações que falharam na 0.7.43.
 
 ### Windows 0.7.43 — Anotador dita ideias com o modelo do ditado
 
-- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.42 ("Ditar ideia" pedia o Parakeet com o Arara PT-BR configurado). Commit/tag `d6784047089a93748ee91fae6a8ec0c325df636c`: ideias no Windows usam o perfil do ditado (ou qualquer Whisper baixado) e notas de chamada seguem no Parakeet; logs locais só com números para a prévia ao vivo e a inserção com Alt; o primeiro trecho da prévia (carga do modelo) não conta para o limite de 1,8 s.
+- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.42 ("Ditar ideia" pedia o modelo legado com o Arara PT-BR configurado). Commit/tag `d6784047089a93748ee91fae6a8ec0c325df636c`: ideias no Windows usam o perfil do ditado (ou qualquer Whisper baixado); logs locais só com números para a prévia ao vivo e a inserção com Alt; o primeiro trecho da prévia (carga do modelo) não conta para o limite de 1,8 s.
 - [x] Validações locais: notas da versão, `tsc --noEmit`, 841 testes JavaScript e 1.123 testes Rust (14 ignorados) aprovados. Sem teste unitário novo para a escolha do modelo do Anotador.
 - [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47414789945) verde, incluindo o upgrade sintético MSI/NSIS. Sem preflight em branch antes da tag.
 - [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.43) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
   - EXE `Lumen-Windows-0.7.43-setup.exe`: `15a9fef4e62992a583169cdfd8d0bf3faad618dc3ac14ba6ee7240c255c9de21`
   - MSI `Lumen-Windows-0.7.43.msi`: `34fc30e3be50ebd8f62e7dfd5aeddc90a4c69a370d82d37172e06e3db1564b96`
-- [ ] **NOT_RUN:** instalação e validação real: "Ditar ideia" com o Arara PT-BR sem o Parakeet, cartão do Parakeet escondido, e os logs da prévia e do Alt depois de uma nova falha.
+- [ ] **NOT_RUN:** instalação e validação real: "Ditar ideia" com o Arara PT-BR, cartão de modelo opcional escondido, e os logs da prévia e do Alt depois de uma nova falha.
 
 ### Windows 0.7.42 — ditado Arara PT-BR com prévia ao vivo e Anotador com Revisar
 
@@ -686,7 +686,7 @@
   - App portátil `lumen.exe`: `7221AD2B93486A69DD8709295D3D8562DD5302C9873DF324DA3537B5F1E7402F`.
   - Hook `lumen-hook.exe`: `28A727DA8A485EBE3ECF38200E4A28FC350F27ACD70B78471EEC220B8D8ACD4F`.
 - [x] Push para `origin` (`playertwo1/lumen`), tag `windows-v0.7.8`, publicação via `gh release create windows-v0.7.8` e atualização da release móvel `windows-latest`.
-- [ ] Proprietário validar no notebook: baixar o Whisper, ditar em português com Parakeet e com Whisper (precisão e velocidade), texto colado no campo e Ctrl+V colando de novo. Continua **NOT_RUN**.
+- [ ] Proprietário validar no notebook: baixar o Whisper, ditar em português com Whisper (precisão e velocidade), texto colado no campo e Ctrl+V colando de novo. Continua **NOT_RUN**.
 
 ### Windows 0.7.7 — Notch e pílula arrastáveis até a borda, pílula Em cima/Escondida e engrenagem direto nos Ajustes (publicação local)
 

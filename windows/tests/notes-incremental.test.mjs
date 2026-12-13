@@ -71,7 +71,7 @@ async function mountNotes(t, initialState, initialPersonas, handlers = {}) {
   const ctx = {
     hero: () => root(),
     navigate: () => {},
-    status: { models: { parakeet: { state: "ready" } } },
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
   };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());

@@ -86,7 +86,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
     ),
   );
 
-  const ready = status.models.parakeet.state === "ready";
+  const ready = status.models.whisper?.state === "ready";
   page.append(label(t("Listening")));
   const main = card(
     row(
@@ -115,9 +115,9 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
     ),
     divider(),
     row(
-      t("Parakeet, on your computer"),
+      t("Whisper, on your computer"),
       t("Hears « OK Coucou » here, without the internet."),
-      modelsControl(ctx, () => ctx.navigate("voice")),
+      modelsControl(ctx, () => ctx.navigate("voice"), "whisper"),
     ),
   );
   if (prefs.voice && !status.hasClaudeKey) {
@@ -186,7 +186,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       h("div", {
         class: "hub-note",
         text: t(
-          "Your voice never leaves this computer: Parakeet turns it into text here. Only the words after « OK Coucou » go to Anthropic with your Claude key, and to ElevenLabs if you picked it for the answers.",
+          "Your voice never leaves this computer: Whisper turns it into text here. Only the words after « OK Coucou » go to Anthropic with your Claude key, and to ElevenLabs if you picked it for the answers.",
         ),
       }),
       divider(),

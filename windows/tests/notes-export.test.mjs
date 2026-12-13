@@ -43,7 +43,7 @@ async function recordingPage(t, todos = []) {
   const page = root();
   const ctx = {
     hero: () => root(),
-    status: { models: { parakeet: { state: "ready" } } },
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
   };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());
@@ -314,7 +314,7 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
   const page = root();
   const ctx = {
     hero: () => root(),
-    status: { models: { parakeet: { state: "ready" } } },
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
   };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());
@@ -521,7 +521,7 @@ test("Anotador valida nota vazia, adapta contraste de avatar, marca persona desa
   const page = root();
   const ctx = {
     hero: () => root(),
-    status: { models: { parakeet: { state: "ready" } } },
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
   };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());

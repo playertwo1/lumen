@@ -27,7 +27,7 @@ const originalInvoke = internals.invoke;
 function makeCtx(navigated = []) {
   return {
     hero: () => root(),
-    status: { models: { parakeet: { state: "ready" } } },
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
     navigate: (id) => navigated.push(id),
   };
 }

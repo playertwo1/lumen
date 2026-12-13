@@ -4,7 +4,7 @@
 // One thread owns the dictation: the key's events come in from the OS listener
 // (os_windows.rs / os_linux.rs) and the pill's buttons, KeyLogic turns them
 // into start / lock / finish / cancel, the microphone is opened on the first
-// press, and when you let go the words go to Parakeet on this computer, then
+// press, and when you let go the words go to Whisper on this computer, then
 // through the dictionary, the snippets and (if turned on) Claude's clean-up,
 // and are pasted. The thread sleeps on its channel while nothing happens.
 
@@ -240,7 +240,6 @@ pub fn setup(app: &AppHandle) {
     app.manage(flow.clone());
     pill::setup(app);
     let prefs = flow.store.lock_or_recover().prefs.clone();
-    speech::set_dictation_model(DictationProfile::from_pref(&prefs.speech_model).uses_whisper());
     pill::update(app, |s| {
         s.edge = pill::edge_name(prefs.edge).into();
         s.offset = prefs.pill_offset;
@@ -1454,7 +1453,6 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
     }
     if before.speech_model != prefs.speech_model {
         let profile = DictationProfile::from_pref(&prefs.speech_model);
-        speech::set_dictation_model(profile.uses_whisper());
         if prefs.enabled {
             speech::preload_profile(profile);
         }
@@ -1687,12 +1685,12 @@ pub fn flow_mic_test_stop(app: AppHandle, flow: State<Arc<Flow>>) {
 
 #[tauri::command]
 pub fn flow_models_download(app: AppHandle, model: Option<String>) {
-    speech::download(app, model.as_deref().unwrap_or("parakeet"));
+    speech::download(app, model.as_deref().unwrap_or("whisper"));
 }
 
 #[tauri::command]
 pub fn flow_models_remove(app: AppHandle, model: Option<String>) {
-    speech::remove(&app, model.as_deref().unwrap_or("parakeet"));
+    speech::remove(&app, model.as_deref().unwrap_or("whisper"));
 }
 
 #[tauri::command]
@@ -1866,7 +1864,7 @@ mod take_tests {
 
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, -0.2, 0.3],
-            profile: DictationProfile::Parakeet,
+            profile: DictationProfile::Whisper,
             boost: false,
             seconds: 1.5,
             preview: Some(pill::LivePreview {

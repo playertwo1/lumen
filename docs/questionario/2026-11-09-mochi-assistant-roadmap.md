@@ -4,7 +4,7 @@ Objetivo: encaixar o plano "Mochi Windows Assistant" (pacote de planejamento de 
 
 ## Contexto levantado (fatos, não decisões)
 - O pacote parte do zero e pede um ADR "fork ou app novo"; o fork já existe na `windows-v0.6.2`.
-- Já existem no Coucou: voz (ditado Parakeet, "OK Coucou"), agentes de programação (Fase 2B), Android com pareamento, release.
+- Já existem no Coucou: voz (ditado offline, "OK Coucou"), agentes de programação (Fase 2B), Android com pareamento, release.
 - Novo de verdade: controle nativo do Windows, computer use, automação web, Obsidian, motor de permissões por risco, rotinas.
 - Conflito: o pacote cita "telemetria local opt-in"; o `CLAUDE.md` proíbe telemetria.
 
@@ -54,7 +54,7 @@ Objetivo: encaixar o plano "Mochi Windows Assistant" (pacote de planejamento de 
 
 ### D7 - Voz
 - Pergunta: instalar whisper.cpp, Piper e openWakeWord, ou reusar a voz do Coucou?
-- Decisão: reusar ditado Parakeet, resposta falada e "OK Coucou" (`windows/src-tauri/src/voice/`). Item condicional: só comparar com whisper.cpp/Piper se o pt-BR ou a voz atual forem ruins nos testes.
+- Decisão: reusar ditado offline, resposta falada e "OK Coucou" (`windows/src-tauri/src/voice/`). Item condicional: só comparar com whisper.cpp/Piper se o pt-BR ou a voz atual forem ruins nos testes.
 - Por quê: as três peças já existem; trocar seria refazer o que funciona.
 - Descartado: trocar pela pilha do pacote.
 - Difícil de reverter: não

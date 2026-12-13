@@ -258,7 +258,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "keys",
       "microfone",
       "microphone",
-      "parakeet",
       "whisper",
       "arara",
     ],
@@ -297,8 +296,8 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       {
         id: "flow.recognition",
         title: N_("Recognition"),
-        terms: [N_("Dictation language"), N_("Parakeet, on your computer")],
-        keywords: ["parakeet", "whisper", "arara", "modelo", "model"],
+        terms: [N_("Dictation language"), N_("Whisper, on your computer")],
+        keywords: ["whisper", "arara", "modelo", "model"],
       },
       {
         id: "flow.summary",

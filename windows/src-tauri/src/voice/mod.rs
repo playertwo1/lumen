@@ -2,7 +2,7 @@
 // Mac's Voice/ (VoiceEngine.swift and its friends).
 //
 // While it is on, the microphone is open and a cheap energy detector cuts what
-// you say into stretches; only a stretch of speech goes to Parakeet, on this
+// you say into stretches; only a stretch of speech goes to Whisper, on this
 // computer, and only a stretch that starts with « OK Coucou » goes further:
 // what you said after it goes to Claude with your own key (brain.rs), never
 // the audio. Mochi shows it all in the pill at the bottom of the screen —

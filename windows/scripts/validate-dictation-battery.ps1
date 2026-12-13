@@ -1,4 +1,4 @@
-﻿<#
+<#
 .SYNOPSIS
   Guided 30-phrase PT-BR Windows dictation validation harness and A/B release gate.
 
@@ -19,7 +19,7 @@ param(
   [string]$BuildLabel = "candidate",
   [string]$AppVersion = "",
   [switch]$Installed,
-  [ValidateSet("parakeet", "whisper", "arara_pt_br")]
+  [ValidateSet("whisper", "arara_pt_br")]
   [string]$EngineProfile = "arara_pt_br",
   [string]$MachineLabel = "reference-pc",
   [string]$PhrasesPath = "",

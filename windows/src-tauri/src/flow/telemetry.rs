@@ -61,15 +61,14 @@ impl TargetBucket {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EngineProfile {
-    Parakeet,
-    Whisper,
     AraraPtBr,
+    #[serde(other)]
+    Whisper,
 }
 
 impl From<DictationProfile> for EngineProfile {
     fn from(profile: DictationProfile) -> Self {
         match profile {
-            DictationProfile::Parakeet => Self::Parakeet,
             DictationProfile::Whisper => Self::Whisper,
             DictationProfile::AraraPtBr => Self::AraraPtBr,
         }
@@ -640,7 +639,7 @@ mod tests {
 
         // AttemptEvent only accepts allowlisted/typed metadata; passing an unknown app id maps to "other".
         let ev = AttemptEvent::new(
-            DictationProfile::Parakeet,
+            DictationProfile::Whisper,
             true,
             Some(secret_window_title),
             OutcomeStage::InsertedSent,
@@ -790,5 +789,15 @@ mod tests {
         assert_eq!(s.warm_p95_ms, Some(1312));
         assert_eq!(s.total_post_release_p50_ms, Some(485));
         assert_eq!(s.total_post_release_p95_ms, Some(1900));
+    }
+
+    #[test]
+    fn unknown_legacy_engine_profile_deserializes_as_whisper() {
+        let profile: EngineProfile = serde_json::from_str(r#""legacy_removed_engine""#).unwrap();
+        assert_eq!(profile, EngineProfile::Whisper);
+        assert_eq!(
+            serde_json::to_string(&EngineProfile::Whisper).unwrap(),
+            r#""whisper""#
+        );
     }
 }
