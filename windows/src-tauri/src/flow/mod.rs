@@ -140,6 +140,28 @@ pub fn is_shell(id: &str) -> bool {
     )
 }
 
+/// Filters a raw `(app, window)` foreground snapshot:
+/// - `app` is cleared for any shell process (including `applicationframehost`) so style
+///   lookup and history do not record a generic host or desktop shell.
+/// - `window` is kept for UWP (`applicationframehost`) and elevated (`None` app) windows
+///   so HWND-level focus guards still run, and cleared for desktop shells like `explorer`
+///   or Coucou itself.
+fn filter_foreground_target(
+    raw_app: Option<(String, String)>,
+    raw_window: Option<u64>,
+) -> (Option<(String, String)>, Option<u64>) {
+    let window_front = if raw_app
+        .as_ref()
+        .is_some_and(|(id, _)| is_shell(id) && id != "applicationframehost")
+    {
+        None
+    } else {
+        raw_window
+    };
+    let app_front = raw_app.filter(|(id, _)| !is_shell(id));
+    (app_front, window_front)
+}
+
 fn is_terminal(id: &str) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -502,6 +524,10 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
         );
         return None;
     }
+    // Capture target app and window atomically before microphone startup so focus
+    // cannot drift while the audio device opens.
+    let (raw_app, raw_window) = os::foreground_target();
+    let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
     let take = Arc::new(Mutex::new(audio::Take::default()));
     let sink_take = take.clone();
     let source = audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) });
@@ -518,9 +544,6 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     match capture {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
-            let app_front = os::foreground_app().filter(|(id, _)| !is_shell(id));
-            // The window too, not only the program: a click elsewhere in the same app must not take the paste.
-            let window_front = app_front.as_ref().and_then(|_| os::foreground_window());
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
@@ -1211,6 +1234,40 @@ mod take_tests {
     fn a_take_ends_at_ten_minutes() {
         assert!(!take_is_full(16_000 * 600 - 1));
         assert!(take_is_full(16_000 * 600));
+    }
+
+    #[test]
+    fn uwp_host_clears_app_metadata_but_keeps_window_handle() {
+        let (app, win) = filter_foreground_target(
+            Some(("applicationframehost".into(), "Applicationframehost".into())),
+            Some(42),
+        );
+        assert_eq!(app, None);
+        assert_eq!(win, Some(42));
+    }
+
+    #[test]
+    fn desktop_shells_drop_both_app_and_window_handle() {
+        for shell in ["explorer", "coucou", "searchhost", "shellexperiencehost"] {
+            let (app, win) = filter_foreground_target(Some((shell.into(), shell.into())), Some(42));
+            assert_eq!(app, None, "app should be None for {shell}");
+            assert_eq!(win, None, "window should be None for {shell}");
+        }
+    }
+
+    #[test]
+    fn elevated_window_without_app_keeps_window_handle() {
+        let (app, win) = filter_foreground_target(None, Some(99));
+        assert_eq!(app, None);
+        assert_eq!(win, Some(99));
+    }
+
+    #[test]
+    fn regular_app_keeps_both_app_and_window_handle() {
+        let (app, win) =
+            filter_foreground_target(Some(("chrome".into(), "Chrome".into())), Some(7));
+        assert_eq!(app, Some(("chrome".into(), "Chrome".into())));
+        assert_eq!(win, Some(7));
     }
 
     #[test]
