@@ -698,6 +698,8 @@ mod tests {
             "Lumen: a conversation is waiting",
             "Lumen: {count} conversations are waiting",
             "Lumen: {count} new notices",
+            "Lumen: 1 watcher notice",
+            "Lumen: {count} watcher notices",
             "Notices",
             "Approve and save",
             "Available tools: {list}",
