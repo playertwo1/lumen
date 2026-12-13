@@ -352,6 +352,11 @@ pub fn foreground_app() -> Option<(String, String)> {
     class_of(&conn, window)
 }
 
+/// The app and window in front, for cross-platform parity with Windows.
+pub fn foreground_target() -> (Option<(String, String)>, Option<u64>) {
+    (foreground_app(), foreground_window())
+}
+
 /// Apps with a window, for "Add an app" in Styles.
 pub fn running_apps() -> Vec<(String, String)> {
     let Ok((conn, screen)) = x11rb::connect(None) else {

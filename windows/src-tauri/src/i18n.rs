@@ -1039,8 +1039,8 @@ mod tests {
             "Connect your calendar to see today's events.",
             "Connect agenda",
             "Nothing on the agenda today.",
-            "Pending on the board",
-            "Nothing pending on the board.",
+            "Nothing needs you right now.",
+            "Helper",
             "Open on the board",
             "No tasks to show right now.",
             "Nothing late or due today.",
@@ -1073,6 +1073,7 @@ mod tests {
             "Task",
             "Promise",
             "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.",
+            "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

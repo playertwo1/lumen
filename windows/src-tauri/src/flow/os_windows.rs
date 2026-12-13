@@ -703,6 +703,25 @@ pub fn foreground_is_elevated() -> bool {
     }
 }
 
+/// The app and window in front, captured atomically from a single `GetForegroundWindow` call.
+/// Returns `(None, None)` when the foreground HWND is null or belongs to Coucou's own PID.
+/// Returns `(program_of(hwnd), Some(hwnd))` for all other windows so UWP and elevated windows
+/// still retain their HWND.
+pub fn foreground_target() -> (Option<(String, String)>, Option<u64>) {
+    let hwnd = unsafe { GetForegroundWindow() };
+    if hwnd.0.is_null() {
+        return (None, None);
+    }
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(hwnd, Some(&mut pid as *mut u32));
+    }
+    if pid == std::process::id() {
+        return (None, None);
+    }
+    (program_of(hwnd), Some(hwnd.0 as usize as u64))
+}
+
 /// Whether the foreground window's thread is currently in a menu loop
 /// (menu bar, popup menu, or system menu), where Ctrl+V would be swallowed.
 pub fn foreground_in_menu_mode() -> bool {

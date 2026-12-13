@@ -96,6 +96,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Plan limits",
   "Delegated sessions on the board",
   "My day",
+  "Nothing needs you right now.",
+  "Helper",
   "Board",
   "Show finished",
   "Full board",
@@ -672,8 +674,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Connect your calendar to see today's events.",
   "Connect agenda",
   "Nothing on the agenda today.",
-  "Pending on the board",
-  "Nothing pending on the board.",
   "Open on the board",
   "No tasks to show right now.",
   "Nothing late or due today.",
@@ -700,6 +700,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Back to inbox",
   "Today: {usage}",
   "From: {name}",
+  "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
