@@ -1141,18 +1141,24 @@ export class Island {
    * O aviso gentil de 10 minutos: uma linha no compacto, sem som e sem notificação (o aviso de
    * 30 min dos vigias, se ligado, é outro canal). Só avisa uma vez por compromisso.
    */
-  eventHeadsUp(event: IslandEvent) {
+  async eventHeadsUp(event: IslandEvent) {
     if (State.paused || State.pendingApproval) return;
+    try {
+      if ((await Bridge.proativoEmSilencio()) !== false) return;
+    } catch {
+      return;
+    }
     // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso);
     // passado o teto do dia ou calada, o aviso de sempre.
     this.silentReveal = true;
     let abriu = false;
     try {
-      abriu = Falas.cutucar(this, cutucadaCompromisso(event, Date.now()));
+      abriu = await Falas.cutucar(this, cutucadaCompromisso(event, Date.now()));
     } finally {
       this.silentReveal = false;
     }
     if (abriu) return;
+    if (State.paused || State.pendingApproval) return;
     const minutes = Math.max(
       1,
       Math.ceil((event.startMs - Date.now()) / 60_000),
