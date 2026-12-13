@@ -123,13 +123,13 @@ mod win {
     }
 
     /// A media session with its registered WinRT event tokens.
-    pub(crate) struct Bound {
-        pub(crate) session: Session,
+    struct Bound {
+        session: Session,
         tokens: [Option<i64>; 3],
     }
 
     impl Bound {
-        pub(crate) fn bind(session: Session, tx: &Sender<Wake>) -> Self {
+        fn bind(session: Session, tx: &Sender<Wake>) -> Self {
             let tokens = [
                 session.MediaPropertiesChanged(&wake_on(tx)).ok(),
                 session.PlaybackInfoChanged(&wake_on(tx)).ok(),
@@ -138,7 +138,7 @@ mod win {
             Self { session, tokens }
         }
 
-        pub(crate) fn unbind(self) {
+        fn unbind(self) {
             let [media, playback, timeline] = self.tokens;
             if let Some(t) = media {
                 let _ = self.session.RemoveMediaPropertiesChanged(t);
@@ -153,7 +153,7 @@ mod win {
     }
 
     /// Creates a WinRT event handler that sends `Wake::Changed` on the listener channel.
-    pub(crate) fn wake_on<A: windows::core::RuntimeType + 'static>(
+    fn wake_on<A: windows::core::RuntimeType + 'static>(
         tx: &Sender<Wake>,
     ) -> TypedEventHandler<Session, A> {
         let tx = tx.clone();
@@ -281,9 +281,7 @@ mod win {
 }
 
 #[cfg(windows)]
-pub(crate) use win::{
-    asked, com, dispatch_transport, request_manager, run_listener, thumbnail, wake_on, Bound,
-};
+pub(crate) use win::{asked, com, dispatch_transport, request_manager, run_listener, thumbnail};
 
 #[cfg(test)]
 mod tests {
