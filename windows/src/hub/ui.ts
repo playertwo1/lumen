@@ -97,6 +97,104 @@ export function label(text: string): HTMLElement {
   return h("h2", { class: "hub-label", text });
 }
 
+let nextHeadingId = 0;
+
+/** Semantic section heading (<h2>) with optional extra classes. */
+export function sectionHeading(
+  text: string,
+  className = "",
+): HTMLHeadingElement {
+  return h("h2", {
+    class: ["hub-section-heading", className].filter(Boolean).join(" "),
+    text,
+  }) as HTMLHeadingElement;
+}
+
+/** Semantic card or sub-section heading (<h3>) with optional extra classes. */
+export function cardHeading(text: string, className = ""): HTMLHeadingElement {
+  return h("h3", {
+    class: ["hub-card-heading", className].filter(Boolean).join(" "),
+    text,
+  }) as HTMLHeadingElement;
+}
+
+/** Formats an accessible name that binds an action to its parent item context. */
+export function contextualLabel(action: string, context: string): string {
+  const act = action.trim();
+  const ctx = context.trim();
+  if (!ctx) return act;
+  if (!act) return ctx;
+  return `${act}: ${ctx}`;
+}
+
+/** Sets or updates a contextualized aria-label ("{action}: {context}") on a control. */
+export function setContextualLabel(
+  el: HTMLElement,
+  action: string,
+  context: string,
+): void {
+  const full = contextualLabel(action, context);
+  if (full) el.setAttribute("aria-label", full);
+}
+
+/** Button with visible text and contextualized aria-label ("{action}: {context}"). */
+export function contextualButton(
+  text: string,
+  context: string,
+  onclick: () => void,
+  kind: "" | "primary" | "danger" | "subtle" = "",
+  small = false,
+): HTMLButtonElement {
+  const b = button(text, onclick, kind, small);
+  setContextualLabel(b, text, context);
+  return b;
+}
+
+/** Select with contextualized aria-label ("{action}: {context}"). */
+export function contextualSelect<T extends string>(
+  options: [T, string][],
+  value: T,
+  onChange: (v: T) => void,
+  actionLabel: string,
+  context: string,
+  className = "hub-select",
+): HTMLSelectElement {
+  const el = select(
+    options,
+    value,
+    onChange,
+    contextualLabel(actionLabel, context),
+  );
+  if (className !== "hub-select") el.className = className;
+  return el;
+}
+
+export interface AssistantCardOptions {
+  className?: string;
+  headingClassName?: string;
+  attrs?: Record<string, string>;
+}
+
+/**
+ * Assistant card container with a linked <h3> heading via aria-labelledby.
+ * Returns the container element and its heading so callers can append badges or body nodes.
+ */
+export function assistantCard(
+  title: string,
+  opts: AssistantCardOptions = {},
+): { el: HTMLElement; heading: HTMLHeadingElement; titleId: string } {
+  const titleId = `hub-card-title-${++nextHeadingId}`;
+  const heading = cardHeading(title, opts.headingClassName ?? "");
+  heading.id = titleId;
+  const el = h("div", {
+    class: opts.className ?? "av-card",
+    role: "group",
+    "aria-labelledby": titleId,
+    ...(opts.attrs ?? {}),
+  });
+  return { el, heading, titleId };
+}
+
 export function card(...children: (HTMLElement | null | false)[]): HTMLElement {
   const el = h("div", { class: "hub-card" });
   for (const c of children) if (c) el.append(c);

@@ -75,13 +75,17 @@ export function orbitConnector(
     const row = h("div", { class: "gw-row" });
     if (view.kind === "connected") {
       row.append(
-        h("b", { class: "gw-state", "data-state": "on", text: "Conectado" }),
+        h("strong", {
+          class: "gw-state",
+          "data-state": "on",
+          text: "Conectado",
+        }),
         h("span", { class: "hub-note", text: view.root }),
         off(linkButton("Trocar pasta", () => void choose())),
       );
     } else if (view.kind === "found") {
       row.append(
-        h("b", {
+        h("strong", {
           class: "gw-state",
           "data-state": "off",
           text: "Não conectado",
@@ -95,7 +99,7 @@ export function orbitConnector(
       );
     } else {
       row.append(
-        h("b", {
+        h("strong", {
           class: "gw-state",
           "data-state": "off",
           text: "Não conectado",

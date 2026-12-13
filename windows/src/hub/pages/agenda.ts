@@ -35,7 +35,15 @@ import { OrbitBridge, connected as orbitIsOn } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
 import { googleWizard, orbitConnector } from "../conectar";
 import type { HubContext } from "../shell";
-import { button } from "../ui";
+import {
+  assistantCard,
+  button,
+  cardHeading,
+  contextualButton,
+  contextualLabel,
+  sectionHeading,
+  setContextualLabel,
+} from "../ui";
 
 /** Os filhos que existem: `append` do DOM não aceita `null`. */
 const some = (...nodes: (Node | null)[]): Node[] =>
@@ -54,29 +62,35 @@ export function proposalCard(
 ): HTMLElement {
   let proposal = initial;
   let busy = false;
-  const box = h("div", { class: "ag-card", "data-origin": proposal.origin });
+  const cardTitle =
+    proposal.title || proposal.from || originLabel(proposal.origin);
+  const { el: box, heading } = assistantCard(cardTitle, {
+    className: "ag-card",
+    headingClassName: "ag-card-title",
+    attrs: { "data-origin": proposal.origin },
+  });
   const title = h("input", {
     type: "text",
     class: "hub-input",
     value: proposal.title,
     maxlength: "200",
-    "aria-label": t("Title"),
+    "aria-label": contextualLabel(t("Title"), cardTitle),
   }) as HTMLInputElement;
   const date = h("input", {
     type: "date",
     class: "hub-input",
     value: proposal.date ?? "",
-    "aria-label": t("Date"),
+    "aria-label": contextualLabel(t("Date"), cardTitle),
   }) as HTMLInputElement;
   const time = h("input", {
     type: "time",
     class: "hub-input",
     value: proposal.time ?? "",
-    "aria-label": t("Time"),
+    "aria-label": contextualLabel(t("Time"), cardTitle),
   }) as HTMLInputElement;
   const duration = h("select", {
     class: "hub-input",
-    "aria-label": t("Duration"),
+    "aria-label": contextualLabel(t("Duration"), cardTitle),
   }) as HTMLSelectElement;
   const lengths = DURATIONS.includes(proposal.durationMin)
     ? DURATIONS
@@ -111,7 +125,13 @@ export function proposalCard(
     }),
   );
   const create = button("", () => void submit(), "primary", true);
-  const dismiss = button(t("Dismiss"), () => void drop(), "", true);
+  const dismiss = contextualButton(
+    t("Dismiss"),
+    cardTitle,
+    () => void drop(),
+    "",
+    true,
+  );
 
   const dateNote = ambiguityNote(proposal.dateNote, "date");
   const timeNote = ambiguityNote(proposal.timeNote, "time");
@@ -125,7 +145,9 @@ export function proposalCard(
     const list = parseGuests(guests.value);
     invite.hidden = list.length === 0;
     if (list.length === 0) inviteBox.checked = false;
-    create.textContent = createLabel(list);
+    const label = createLabel(list);
+    create.textContent = label;
+    setContextualLabel(create, label, title.value.trim() || cardTitle);
     const ready =
       cardReady(title.value, date.value, time.value) &&
       (list.length === 0 || inviteBox.checked) &&
@@ -209,6 +231,7 @@ export function proposalCard(
 
   box.append(
     ...some(
+      heading,
       h("div", {
         class: "hub-note",
         text: proposal.from
@@ -420,10 +443,7 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
           h(
             "div",
             { class: "ag-event", "data-source": e.source },
-            h("b", {
-              class: "ag-event-title",
-              text: e.title || t("(no title)"),
-            }),
+            cardHeading(e.title || t("(no title)"), "ag-event-title"),
             h("span", {
               class: "hub-note",
               text: `${whenLabel(e)} · ${sourceName(e.source)}`,
@@ -435,7 +455,7 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         h(
           "section",
           { class: "ag-day", "aria-label": dayTitle(date) },
-          h("b", { text: dayTitle(date) }),
+          sectionHeading(dayTitle(date), "ag-day-title"),
           body,
         ),
       );
@@ -461,7 +481,7 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     clear(proposalsBox);
     if (!r.ok || r.value.length === 0) return;
     proposalsBox.append(
-      h("b", { text: t("Proposed events") }),
+      sectionHeading(t("Proposed events")),
       h("div", {
         class: "hub-note",
         text: t(
@@ -502,7 +522,7 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     if (!plan) return;
     const p = plan;
     planBox.append(
-      h("b", { text: `${t("Plan for")} ${dayTitle(p.date)}` }),
+      sectionHeading(`${t("Plan for")} ${dayTitle(p.date)}`),
       h("div", {
         class: "hub-note",
         text: t(
@@ -538,10 +558,11 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
           { class: "ag-block" },
           h("span", { class: "ag-block-time", text: blockLabel(b) }),
           h("span", { class: "ag-block-title", text: b.title }),
-          button("−15", () => move(i, -1), "", true),
-          button("+15", () => move(i, 1), "", true),
-          button(
+          contextualButton("−15", b.title, () => move(i, -1), "", true),
+          contextualButton("+15", b.title, () => move(i, 1), "", true),
+          contextualButton(
             t("Remove"),
+            b.title,
             () => {
               blocks.splice(i, 1);
               drawPlan();

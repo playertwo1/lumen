@@ -28,7 +28,15 @@ import {
 } from "../../core/vigia";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button, select, toggle } from "../ui";
+import {
+  assistantCard,
+  button,
+  contextualButton,
+  contextualLabel,
+  sectionHeading,
+  select,
+  toggle,
+} from "../ui";
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -102,7 +110,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       if (v.summaryOn) save(true);
     });
     summaryBox.append(
-      h("div", { class: "av-title", text: t("Daily summary") }),
+      sectionHeading(t("Daily summary"), "av-title"),
       h("div", {
         class: "hub-note",
         text: t(
@@ -150,7 +158,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   function drawBefore(v: VigiaView) {
     clear(beforeBox);
     beforeBox.append(
-      h("div", { class: "av-title", text: t("Notice before an appointment") }),
+      sectionHeading(t("Notice before an appointment"), "av-title"),
       h("div", {
         class: "hub-note",
         text: t(
@@ -177,11 +185,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function watcherCard(w: Watcher): HTMLElement {
+    const title = kindLabel(w.kind);
+    const context = w.target ? `${title} (${w.target})` : title;
     const interval = numberInput(
       w.intervalMin,
       view?.minInterval ?? 1,
       view?.maxInterval ?? 1440,
-      t("Interval in minutes"),
+      contextualLabel(t("Interval in minutes"), context),
       (n) => {
         void VigiaBridge.setInterval(
           w.id,
@@ -189,12 +199,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ).then(show);
       },
     );
-    const card = h("div", {
-      class: "av-card",
-      "data-kind": w.kind,
-      "data-state": w.enabled ? "on" : "off",
+    const { el: card, heading } = assistantCard(title, {
+      className: "av-card",
+      headingClassName: "av-title",
+      attrs: {
+        "data-kind": w.kind,
+        "data-state": w.enabled ? "on" : "off",
+      },
     });
-    card.append(h("div", { class: "av-title", text: kindLabel(w.kind) }));
+    card.append(heading);
     if (w.target) card.append(h("div", { class: "av-quote", text: w.target }));
     if (w.ci) {
       card.append(h("div", { class: "hub-note", text: ciLabel(w.ci) }));
@@ -208,7 +221,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         toggle(
           w.enabled,
           (on) => void VigiaBridge.setEnabled(w.id, on).then(show),
-          kindLabel(w.kind),
+          context,
         ),
         h("span", { text: t("Every {count} min", { count: "" }).trim() }),
         interval,
@@ -227,8 +240,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "av-actions" },
-        button(
+        contextualButton(
           t("Remove watcher"),
+          context,
           () => void VigiaBridge.remove(w.id).then(show),
           "danger",
           true,
@@ -241,7 +255,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   function drawList(v: VigiaView) {
     clear(listBox);
     listBox.append(
-      h("div", { class: "av-title", text: t("Watchers") }),
+      sectionHeading(t("Watchers"), "av-title"),
       h("div", {
         class: "hub-note",
         text: t(
@@ -258,7 +272,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
   function drawAdd(v: VigiaView) {
     clear(addBox);
-    addBox.append(h("div", { class: "av-title", text: t("Add a watcher") }));
+    addBox.append(sectionHeading(t("Add a watcher"), "av-title"));
     const kinds = select(
       KINDS.map((k): [VigiaKind, string] => [k, kindLabel(k)]),
       draft.kind,
