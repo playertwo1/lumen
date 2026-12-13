@@ -16,6 +16,7 @@ pub mod logic;
 pub mod paste;
 pub mod pill;
 pub mod store;
+pub mod telemetry;
 pub mod text;
 
 #[cfg(windows)]
@@ -269,6 +270,8 @@ struct Listening {
     window: Option<u64>,
     /// The model was asked for during this listen.
     preloaded: bool,
+    /// Whether the speech model was already loaded in memory when listening began.
+    model_warm: bool,
     profile: DictationProfile,
     /// «Melhorar gravações baixas», como estava ao começar a gravação.
     boost: bool,
@@ -350,6 +353,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
             None => logic.tick(secs(Instant::now())),
         };
+        let event_at = received.map(|(_, at)| at).unwrap_or_else(Instant::now);
         // Keys' presses and what they decided, never the autorepeat or the other keys.
         if let Some((ev, _)) = received {
             if ev == KeyEvent::Up || action != Action::None {
@@ -373,7 +377,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
             Action::Renew => {
                 if let Some(l) = listening.take() {
-                    finish(&app, &flow, l, pending.clone());
+                    finish(&app, &flow, l, pending.clone(), event_at);
                 }
                 listening = begin(&app, &flow);
                 if listening.is_none() {
@@ -387,7 +391,9 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 if matches!(received, Some((KeyEvent::Escape, _))) && listening.is_some() {
                     user_cancel(&app, &flow);
                 }
-                drop(listening.take());
+                if let Some(l) = listening.take() {
+                    record_cancelled_listening(&flow, &l);
+                }
                 pill::update(&app, |s| {
                     s.phase = "idle".into();
                     s.live_preview = None;
@@ -395,7 +401,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
             Action::Finish => {
                 if let Some(l) = listening.take() {
-                    finish(&app, &flow, l, pending.clone());
+                    finish(&app, &flow, l, pending.clone(), event_at);
                 } else {
                     pill::update(&app, |s| s.phase = "idle".into());
                 }
@@ -409,7 +415,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
         {
             logic.reset();
             if let Some(l) = listening.take() {
-                finish(&app, &flow, l, pending.clone());
+                finish(&app, &flow, l, pending.clone(), Instant::now());
             }
             pill::announce(
                 &app,
@@ -519,6 +525,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                         && store.prefs.edge != store::Edge::Hidden,
                 )
             };
+            let model_warm = speech::profile_is_warm(profile);
             Some(Listening {
                 capture,
                 _hush: hush::hush(quiet),
@@ -527,6 +534,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                 app: app_front,
                 window: window_front,
                 preloaded: false,
+                model_warm,
                 profile,
                 boost,
                 preview: preview.then(|| live_preview::Preview::new(profile, boost)),
@@ -556,9 +564,40 @@ fn take_is_full(samples: usize) -> bool {
     samples >= MAX_TAKE_SAMPLES
 }
 
+fn record_telemetry(flow: &Arc<Flow>, event: &telemetry::AttemptEvent) {
+    let folder = flow.store.lock_or_recover().folder_path().to_path_buf();
+    if let Err(err) = telemetry::record(&folder, event) {
+        crate::log::line(format!("flow: could not record telemetry: {err}"));
+    }
+}
+
+fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
+    let audio_duration_ms = (l.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
+    let event = telemetry::AttemptEvent::new(
+        l.profile,
+        l.model_warm,
+        l.app.as_ref().map(|(id, _)| id.as_str()),
+        telemetry::OutcomeStage::Cancelled,
+        Some(telemetry::FailureReason::UserCancelled),
+        telemetry::StageTimings {
+            audio_duration_ms,
+            ..Default::default()
+        },
+        false,
+        l.boost,
+    );
+    record_telemetry(flow, &event);
+}
+
 /// Stops listening and turns what was said into pasted text, on a worker
 /// thread so the key works again at once.
-fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<AtomicUsize>) {
+fn finish(
+    app: &AppHandle,
+    flow: &Arc<Flow>,
+    mut l: Listening,
+    pending: Arc<AtomicUsize>,
+    release_at: Instant,
+) {
     drop(l.preview.take());
     l.capture.stop();
     let seconds = l.started.elapsed().as_secs_f64();
@@ -566,10 +605,29 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
         let mut t = l.take.lock_or_recover();
         (std::mem::take(&mut t.samples), t.peak)
     };
+    let capture_stop_ms = telemetry::StageTimings::elapsed_ms(release_at);
+    let audio_duration_ms = (seconds * 1000.0).round() as u64;
     crate::log::line(format!("flow: heard {seconds:.2} s, peak {peak:.3}"));
     // Too short or silent: nothing to send to the model, and the pill says why.
-    if samples.len() < 16_000 / 4 || peak < 0.004 {
-        let why = if peak < 0.004 {
+    if let Some((outcome, reason)) = telemetry::classify_early_drop(samples.len(), peak) {
+        crate::log::line(format!("flow: dropped ({reason:?})"));
+        let event = telemetry::AttemptEvent::new(
+            l.profile,
+            l.model_warm,
+            l.app.as_ref().map(|(id, _)| id.as_str()),
+            outcome,
+            Some(reason),
+            telemetry::StageTimings {
+                audio_duration_ms,
+                capture_stop_ms,
+                total_post_release_ms: telemetry::StageTimings::elapsed_ms(release_at),
+                ..Default::default()
+            },
+            false,
+            l.boost,
+        );
+        record_telemetry(flow, &event);
+        let why = if reason == telemetry::FailureReason::Silent {
             "Não ouvi nada. Confira o microfone escolhido em Configurações."
         } else {
             "Segure a tecla um pouco mais enquanto fala."
@@ -588,6 +646,7 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
     let front = l.app.clone();
     let window = l.window;
     let profile = l.profile;
+    let model_warm = l.model_warm;
     let boost = l.boost;
     // Taken now: a cancel from here on makes this dictation stale.
     let token = flow.epoch.token();
@@ -601,8 +660,11 @@ fn finish(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening, pending: Arc<Atom
             window,
             seconds,
             profile,
+            model_warm,
             boost,
             token,
+            release_at,
+            capture_stop_ms,
         );
         if let Err(err) = result {
             crate::log::line(format!("flow: {err}"));
@@ -632,14 +694,39 @@ fn process(
     window: Option<u64>,
     seconds: f64,
     profile: DictationProfile,
+    model_warm: bool,
     boost: bool,
     token: u64,
+    release_at: Instant,
+    capture_stop_ms: u64,
 ) -> Result<(), String> {
     let started = Instant::now();
+    let audio_duration_ms = (seconds * 1000.0).round() as u64;
+    let target = front.map(|(id, _)| id.as_str());
     // Só com «Melhorar gravações baixas» ligada; desligada, o áudio segue exatamente como veio.
+    let transcribe_start = Instant::now();
     let boosted = boost.then(|| speech::audio::boost_quiet_voice(samples));
     let samples = boosted.as_deref().unwrap_or(samples);
-    let Some(transcript) = speech::transcribe_profile(profile, samples) else {
+    let transcript = speech::transcribe_profile(profile, samples);
+    let transcription_ms = telemetry::StageTimings::elapsed_ms(transcribe_start);
+    let Some(transcript) = transcript else {
+        let event = telemetry::AttemptEvent::new(
+            profile,
+            model_warm,
+            target,
+            telemetry::OutcomeStage::TranscriptionFailed,
+            Some(telemetry::FailureReason::ModelNotLoaded),
+            telemetry::StageTimings {
+                audio_duration_ms,
+                capture_stop_ms,
+                transcription_ms,
+                total_post_release_ms: telemetry::StageTimings::elapsed_ms(release_at),
+                ..Default::default()
+            },
+            false,
+            boost,
+        );
+        record_telemetry(flow, &event);
         pill::announce(
             app,
             "download",
@@ -653,11 +740,46 @@ fn process(
     };
     // Cancelled while the model was writing: the late text is dropped, with no notice.
     if !flow.epoch.is_live(token) {
+        let event = telemetry::AttemptEvent::new(
+            profile,
+            model_warm,
+            target,
+            telemetry::OutcomeStage::Cancelled,
+            Some(telemetry::FailureReason::UserCancelled),
+            telemetry::StageTimings {
+                audio_duration_ms,
+                capture_stop_ms,
+                transcription_ms,
+                total_post_release_ms: telemetry::StageTimings::elapsed_ms(release_at),
+                ..Default::default()
+            },
+            false,
+            boost,
+        );
+        record_telemetry(flow, &event);
         crate::log::line("flow: cancelled before delivery");
         return Ok(());
     }
     let raw = transcript.text.trim().to_string();
     if raw.is_empty() {
+        let event = telemetry::AttemptEvent::new(
+            profile,
+            model_warm,
+            target,
+            telemetry::OutcomeStage::TranscriptionFailed,
+            Some(telemetry::FailureReason::EmptyTranscript),
+            telemetry::StageTimings {
+                audio_duration_ms,
+                capture_stop_ms,
+                transcription_ms,
+                total_post_release_ms: telemetry::StageTimings::elapsed_ms(release_at),
+                ..Default::default()
+            },
+            false,
+            boost,
+        );
+        record_telemetry(flow, &event);
+        crate::log::line("flow: empty transcript");
         pill::announce(
             app,
             "mic",
@@ -682,7 +804,10 @@ fn process(
         )
     };
     let mut written = prepared.text.clone();
+    let mut cleanup_used = false;
+    let cleanup_start = Instant::now();
     if !prepared.exact && profile.permits_cleanup() && cleanup && style != store::Style::Verbatim {
+        cleanup_used = true;
         let app_name = front.map(|(_, n)| n.clone());
         let settings = app
             .state::<crate::Shared>()
@@ -701,6 +826,11 @@ fn process(
             written = cleaned;
         }
     }
+    let cleanup_ms = if cleanup_used {
+        telemetry::StageTimings::elapsed_ms(cleanup_start)
+    } else {
+        0
+    };
     let final_text = text::finish(&written, &prepared.snippets);
     crate::log::line(format!(
         "flow: {} words in {:?}",
@@ -709,8 +839,8 @@ fn process(
     ));
 
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
-    let target = front.map(|(id, _)| id.as_str());
     let cancelled = || !flow.epoch.is_live(token);
+    let paste_start = Instant::now();
     let (delivery, restore) = paste::deliver_ex(
         &mut paste::SystemEnv {
             keys: &key,
@@ -722,8 +852,30 @@ fn process(
         window,
         keep_dictated,
     );
+    let paste_delivery_ms = telemetry::StageTimings::elapsed_ms(paste_start);
+    let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste {delivery:?} {restore:?}"));
+    let (telemetry_outcome, telemetry_reason) =
+        telemetry::classify_delivery(delivery, front.is_some());
+    let event = telemetry::AttemptEvent::new(
+        profile,
+        model_warm,
+        target,
+        telemetry_outcome,
+        telemetry_reason,
+        telemetry::StageTimings {
+            audio_duration_ms,
+            capture_stop_ms,
+            transcription_ms,
+            cleanup_ms,
+            paste_delivery_ms,
+            total_post_release_ms,
+        },
+        cleanup_used,
+        boost,
+    );
+    record_telemetry(flow, &event);
     // Cancelled: nothing was pasted and nothing is recorded or announced.
     if delivery == paste::Delivery::Cancelled {
         return Ok(());
@@ -1041,6 +1193,19 @@ pub fn flow_models_diagnostic() -> Option<String> {
     speech::download_diagnostic()
 }
 
+/// Privacy-safe aggregate dictation diagnostic summary (numeric counts and timings only).
+#[tauri::command]
+pub fn flow_dictation_diagnostic(flow: State<Arc<Flow>>) -> String {
+    let folder = flow.store.lock_or_recover().folder_path().to_path_buf();
+    dictation_diagnostic_for_folder(&folder)
+}
+
+pub(crate) fn dictation_diagnostic_for_folder(folder: &std::path::Path) -> String {
+    let events = telemetry::read_events(folder);
+    let summary = telemetry::summarize(&events);
+    telemetry::format_diagnostic_text(&summary)
+}
+
 // ── The pill's page ───────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -1136,5 +1301,102 @@ mod take_tests {
     fn a_take_ends_at_ten_minutes() {
         assert!(!take_is_full(16_000 * 600 - 1));
         assert!(take_is_full(16_000 * 600));
+    }
+
+    #[test]
+    fn key_up_release_instant_drives_capture_stop_and_total_post_release_ms() {
+        let release_at = Instant::now() - Duration::from_millis(45);
+        let capture_stop_ms = telemetry::StageTimings::elapsed_ms(release_at);
+        std::thread::sleep(Duration::from_millis(10));
+        let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
+        assert!(capture_stop_ms >= 40, "got {capture_stop_ms}");
+        assert!(
+            total_post_release_ms >= capture_stop_ms,
+            "total ({total_post_release_ms}) must be >= capture_stop ({capture_stop_ms})"
+        );
+    }
+
+    #[test]
+    fn dictation_diagnostic_for_folder_aggregates_stage_codes_without_leaking_text() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-flow-diag-{}-{}",
+            std::process::id(),
+            text::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let cases = [
+            (
+                telemetry::OutcomeStage::InsertedSent,
+                None,
+                true,
+                Some("code"),
+                320,
+            ),
+            (
+                telemetry::OutcomeStage::TranscriptionFailed,
+                Some(telemetry::FailureReason::Silent),
+                true,
+                Some("code"),
+                12,
+            ),
+            (
+                telemetry::OutcomeStage::TranscriptionFailed,
+                Some(telemetry::FailureReason::TooShort),
+                true,
+                Some("winword"),
+                15,
+            ),
+            (
+                telemetry::OutcomeStage::TranscriptionFailed,
+                Some(telemetry::FailureReason::EmptyTranscript),
+                false,
+                Some("chatgpt"),
+                900,
+            ),
+            (
+                telemetry::OutcomeStage::FocusFailed,
+                Some(telemetry::FailureReason::WindowChanged),
+                true,
+                Some("winword"),
+                410,
+            ),
+            (
+                telemetry::OutcomeStage::PasteFailed,
+                Some(telemetry::FailureReason::ModifierHeld),
+                true,
+                Some("code"),
+                1100,
+            ),
+        ];
+
+        for (outcome, reason, warm, app_id, total_ms) in cases {
+            let ev = telemetry::AttemptEvent::new(
+                DictationProfile::Whisper,
+                warm,
+                app_id,
+                outcome,
+                reason,
+                telemetry::StageTimings {
+                    audio_duration_ms: 1000,
+                    capture_stop_ms: 10,
+                    transcription_ms: 200,
+                    cleanup_ms: 0,
+                    paste_delivery_ms: 40,
+                    total_post_release_ms: total_ms,
+                },
+                false,
+                false,
+            );
+            telemetry::record(&dir, &ev).unwrap();
+        }
+
+        let diag = dictation_diagnostic_for_folder(&dir);
+        assert!(diag.contains("Tentativas: 6 | Enviadas: 1"));
+        assert!(diag.contains("Falhas: foco=1, transcricao=3, colagem=1"));
+        assert!(!diag.contains("winword"));
+        assert!(!diag.contains("chatgpt"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
