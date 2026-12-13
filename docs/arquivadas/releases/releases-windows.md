@@ -5,7 +5,7 @@
 ### Windows 0.8.7 — Codex sem travar e as PRs integradas depois da 0.8.6
 
 - [x] Pedido do dono em 2026-12-13: corrigir o Lumen travando o Codex e publicar; depois, publicar a release com tudo o que está na `main`. Notas por PR: [windows-v0.8.7-notes.md](windows-v0.8.7-notes.md). Tag `windows-v0.8.7`.
-- [x] Integração pelo PR #300 (correção, merge `72eefe31`) e pelo PR #301 (notas, merge `081aee98`). O PR #301 leva as 48 PRs integradas depois da 0.8.6.
+- [x] Integração pelo PR #300 (correção, merge `72eefe31`) e pelo PR #301 (notas, merge `081aee98`). A tag leva também as 48 PRs integradas na `main` depois da 0.8.6.
 - [x] Validações locais: pre-commit, `tsc`, 1345 testes JS, 2181 testes Rust (15 ignorados), testes do `coucou-hook`, `cargo fmt`, `cargo clippy -D warnings` e `test-whats-new`.
 - [x] Checks verdes dos PRs #300 e #301.
 - [x] O primeiro build da tag (run `49139031837`) foi cancelado antes de publicar, porque a tag levava as 48 PRs ainda sem notas. A tag foi recriada no merge do #301 (`081aee98`).
