@@ -62,6 +62,11 @@ pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
     dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
 }
 
+/// Se o silêncio configurado pelo dono vale agora (22h às 7h por padrão, ou o que ele escolheu).
+pub(crate) fn is_quiet_now() -> bool {
+    motor::is_quiet(&runtime().state, SystemClock.now_ms(), ZONE)
+}
+
 /// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
 pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
     runtime()
@@ -457,11 +462,7 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
     if window.label() != crate::island::WINDOW_LABEL {
         return Err("not from this window".into());
     }
-    Ok(motor::is_quiet(
-        &runtime().state,
-        SystemClock.now_ms(),
-        ZONE,
-    ))
+    Ok(is_quiet_now())
 }
 
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
