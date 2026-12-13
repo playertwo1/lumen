@@ -174,6 +174,66 @@ export function decorativeCanvas(attrs: Attrs = {}): HTMLCanvasElement {
   return h("canvas", { ...attrs, "aria-hidden": "true" });
 }
 
+export interface CompanionButtonOptions {
+  /** Localized accessible name for the native companion button (G108, ARIA14). */
+  label: string | Msg;
+  /** Optional tooltip text (defaults to `label`). */
+  title?: string | Msg;
+  /** Optional button id. */
+  id?: string;
+  /** Optional extra CSS classes appended to `companion-btn hit-target`. */
+  className?: string;
+  /** Existing `<canvas>` to adopt (e.g. desktop companion HTML); creates a new one if omitted. */
+  canvas?: HTMLCanvasElement;
+  /** Optional id for a newly created `<canvas>`. */
+  canvasId?: string;
+  /** Optional click handler. */
+  onClick?: EventListener;
+  /** Optional keydown handler. */
+  onKeyDown?: EventListener;
+}
+
+export interface CompanionButtonHandle {
+  button: HTMLButtonElement;
+  canvas: HTMLCanvasElement;
+}
+
+/**
+ * Shared interactive companion control primitive (WCAG 2.2 SC 2.1.1, SC 4.1.2,
+ * SC 2.4.7, SC 2.5.8): wraps an animated `<canvas aria-hidden="true">` inside
+ * a native `<button type="button">` with a localized accessible name.
+ */
+export function companionButton(
+  opts: CompanionButtonOptions,
+): CompanionButtonHandle {
+  const canvas =
+    opts.canvas ?? decorativeCanvas(opts.canvasId ? { id: opts.canvasId } : {});
+  canvas.removeAttribute("role");
+  canvas.removeAttribute("aria-label");
+  canvas.setAttribute("aria-hidden", "true");
+
+  const classes = opts.className
+    ? `companion-btn hit-target ${opts.className}`
+    : "companion-btn hit-target";
+
+  const button = h("button", {
+    type: "button",
+    id: opts.id,
+    class: classes,
+    "aria-label": opts.label,
+    title: opts.title ?? opts.label,
+    onclick: opts.onClick,
+    onkeydown: opts.onKeyDown,
+  });
+
+  if (canvas.parentNode && canvas.parentNode !== button) {
+    canvas.parentNode.insertBefore(button, canvas);
+  }
+  button.append(canvas);
+
+  return { button, canvas };
+}
+
 /**
  * Creates an icon-only `<button type="button">` with a required localized `aria-label`
  * (WCAG 2.2 SC 4.1.2, ARIA14). Passing a `Msg` from `tl(...)` preserves live language updates.

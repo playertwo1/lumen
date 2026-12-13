@@ -1,5 +1,6 @@
-// The desktop Mochi's own window (mochi.html): draws him, and turns clicks and
-// drags on him into pokes, flights home, the wardrobe and a new spot. Port of
+// The desktop Mochi's own window (lumen.html / mochi.html): draws him, and
+// turns clicks, drags, keyboard commands, and the on-demand action popover
+// into pokes, flights home, the wardrobe and a new spot. Port of
 // DesktopBotView + the mouse half of DesktopMochiController (DesktopMochi.swift).
 //
 // What he shows comes from the island (DESKTOP_EVENTS.state), where he is from
@@ -13,8 +14,14 @@ import {
   onEvent,
   type DesktopMode,
 } from "../core/bridge";
+import { companionButton, h, svg } from "../views/dom";
 import { tl } from "../i18n/i18n";
-import { labelCanvas } from "../views/dom";
+import {
+  CompanionActionPopover,
+  type DesktopCornerId,
+  type NudgeDirection,
+} from "../views/companion-popover";
+import { ICONS } from "../views/icons";
 import type { BotEmoteName } from "../core/layout";
 import { Sound } from "../core/sound";
 import { BotEngine } from "../mochi/engine";
@@ -48,9 +55,17 @@ const SIDE = (PANEL_SIZE - DRAW_W) / 2;
 /** Frame pacing: TimelineView(minimumInterval: 1/30) awake; asleep, barely. */
 const AWAKE_FRAME_MS = 1000 / 30;
 const ASLEEP_FRAME_MS = 250;
+/** Logical pixels moved per Arrow key / nudge button press. */
+const NUDGE_STEP_PX = 32;
+const NUDGE_LARGE_STEP_PX = 64;
 
-class DesktopMochi {
+export class DesktopMochi {
   private engine = new BotEngine();
+  private stage: HTMLElement;
+  private slot: HTMLElement;
+  private companionBtn: HTMLButtonElement;
+  private menuTrigger: HTMLButtonElement;
+  private popover: CompanionActionPopover;
   private canvas: HTMLCanvasElement;
   private mode: DesktopMode = "off";
 
@@ -76,7 +91,7 @@ class DesktopMochi {
   private timer: number | null = null;
   private lastDraw = 0;
 
-  /** Canvas offset inside the window: non-zero only in a layer-shell drag. */
+  /** Companion slot offset inside the window (layer-shell drag or expanded popover). */
   private offset: Point = { x: 0, y: 0 };
   private press: { client: Point; screen: Point } | null = null;
   private dragging = false;
@@ -85,12 +100,95 @@ class DesktopMochi {
   private dragTopLeft: Point | null = null;
   private moveFrame = false;
   private pokeTimer: number | null = null;
+  private pointerClickHandled = false;
 
   constructor(canvas: HTMLCanvasElement) {
-    this.canvas = labelCanvas(canvas, tl("Lumen compass"));
+    this.stage = h("div", { class: "desktop-stage" });
+    this.slot = h("div", { class: "desktop-companion-slot" });
+
+    const companion = companionButton({
+      id: "desktop-companion-btn",
+      canvas,
+      label: tl("Lumen compass"),
+      title: "Lumen na área de trabalho",
+      onClick: (e) => {
+        e.stopPropagation();
+        if (this.pointerClickHandled) {
+          this.pointerClickHandled = false;
+          return;
+        }
+        Sound.resume();
+        this.pokeNow();
+      },
+      onKeyDown: (e) => this.onCompanionKeyDown(e as KeyboardEvent),
+    });
+    this.companionBtn = companion.button;
+    this.canvas = companion.canvas;
+
+    this.menuTrigger = h(
+      "button",
+      {
+        type: "button",
+        class: "desktop-menu-trigger hit-target",
+        title: "Ações do companheiro",
+        "aria-label": "Ações do companheiro",
+        "aria-haspopup": "dialog",
+        "aria-expanded": "false",
+        onclick: (e) => {
+          e.stopPropagation();
+          Sound.resume();
+          this.popover.toggle(this.menuTrigger);
+        },
+      },
+      svg(ICONS.ellipsis, 14),
+    );
+
+    this.popover = new CompanionActionPopover({
+      label: "Ações do Lumen",
+      variant: "desktop",
+      actions: [
+        {
+          id: "poke",
+          label: "Cutucar",
+          icon: "poke",
+          accentIcon: true,
+          closeOnSelect: false,
+          onSelect: () => this.pokeNow(),
+        },
+        {
+          id: "home",
+          label: "Voltar para a Ilha",
+          icon: "returnHome",
+          onSelect: () => {
+            this.cancelPoke();
+            void emitToWindow(ISLAND, DESKTOP_EVENTS.home);
+          },
+        },
+        {
+          id: "wardrobe",
+          label: "Guarda-roupa",
+          icon: "wardrobe",
+          onSelect: () => {
+            void emitToWindow(ISLAND, DESKTOP_EVENTS.wardrobe);
+          },
+        },
+      ],
+      nudge: {
+        onNudge: (dir) => this.nudge(dir, NUDGE_STEP_PX),
+      },
+      desktopCorners: {
+        onSelect: (corner) => this.moveToCorner(corner),
+      },
+      onOpenChange: (open) => this.onPopoverOpenChange(open),
+    });
+
+    this.slot.append(this.companionBtn, this.menuTrigger);
+    this.stage.append(this.popover.el, this.slot);
+    document.body.append(this.stage);
+
     const dpr = this.dpr();
-    canvas.width = Math.round(PANEL_SIZE * dpr);
-    canvas.height = Math.round(PANEL_SIZE * dpr);
+    this.canvas.width = Math.round(PANEL_SIZE * dpr);
+    this.canvas.height = Math.round(PANEL_SIZE * dpr);
     this.engine.particleOverhang = 0;
     this.engine.setState("idle", true);
     // Three pokes: dizzy, and the island shows the confused view (as on macOS).
@@ -129,6 +227,82 @@ class DesktopMochi {
     await emitToWindow(ISLAND, DESKTOP_EVENTS.ready);
   }
 
+  // ── Actions & Popover bounds ────────────────────────────────────────────────
+
+  private pokeNow() {
+    this.cancelPoke();
+    this.lastAgentActive = performance.now();
+    this.wake();
+    this.engine.slap();
+    this.schedule();
+  }
+
+  private nudge(dir: NudgeDirection, step: number) {
+    const dx = dir === "left" ? -step : dir === "right" ? step : 0;
+    const dy = dir === "up" ? -step : dir === "down" ? step : 0;
+    this.lastAgentActive = performance.now();
+    this.wake();
+    void Bridge.desktopMoveStep(dx, dy);
+  }
+
+  private moveToCorner(corner: DesktopCornerId) {
+    this.lastAgentActive = performance.now();
+    this.wake();
+    void Bridge.desktopMoveStep(0, 0, corner);
+  }
+
+  private onCompanionKeyDown(e: KeyboardEvent) {
+    if ((e.shiftKey && e.key === "F10") || e.key === "ContextMenu") {
+      e.preventDefault();
+      e.stopPropagation();
+      this.popover.toggle(this.companionBtn);
+      return;
+    }
+    const step = e.shiftKey ? NUDGE_LARGE_STEP_PX : NUDGE_STEP_PX;
+    switch (e.key) {
+      case "ArrowUp":
+        e.preventDefault();
+        this.nudge("up", step);
+        break;
+      case "ArrowDown":
+        e.preventDefault();
+        this.nudge("down", step);
+        break;
+      case "ArrowLeft":
+        e.preventDefault();
+        this.nudge("left", step);
+        break;
+      case "ArrowRight":
+        e.preventDefault();
+        this.nudge("right", step);
+        break;
+    }
+  }
+
+  private async onPopoverOpenChange(open: boolean) {
+    if (open) {
+      this.lastAgentActive = performance.now();
+      this.wake();
+      const layout = await Bridge.desktopSetPopoverOpen(true);
+      if (!this.popover.open) return;
+      const cx = layout?.companionX ?? 0;
+      const cy = layout?.companionY ?? 0;
+      const side = layout?.popoverSide ?? "left";
+      this.setOffset({ x: cx, y: cy });
+      if (side === "left") {
+        this.popover.el.style.left = "8px";
+        this.popover.el.style.right = "";
+      } else {
+        this.popover.el.style.left = `${PANEL_SIZE + 12}px`;
+        this.popover.el.style.right = "";
+      }
+      this.popover.el.style.top = "8px";
+    } else {
+      this.setOffset({ x: 0, y: 0 });
+      await Bridge.desktopSetPopoverOpen(false);
+    }
+  }
+
   // ── State ───────────────────────────────────────────────────────────────────
 
   private onSnapshot(s: DesktopSnapshot) {
@@ -156,6 +330,7 @@ class DesktopMochi {
       this.schedule();
       return;
     }
+    if (this.popover.open) this.popover.close(false);
     this.cancelPoke();
     this.press = null;
     this.dragging = false;
@@ -176,6 +351,7 @@ class DesktopMochi {
     );
     const sleep =
       !this.dragging &&
+      !this.popover.open &&
       (this.snap.paused ||
         shouldSleep((now - this.lastAgentActive) / 1000, distance));
     if (sleep === this.asleep) return;
@@ -272,9 +448,16 @@ class DesktopMochi {
     return { x: e.clientX - this.offset.x, y: e.clientY - this.offset.y };
   }
 
+  private isPopoverOrTrigger(target: EventTarget | null): boolean {
+    const el = target as HTMLElement | null;
+    if (!el?.closest) return false;
+    return Boolean(el.closest(".companion-popover, .desktop-menu-trigger"));
+  }
+
   private wireInput() {
     document.addEventListener("pointerdown", (e) => {
       Sound.resume();
+      if (this.isPopoverOrTrigger(e.target)) return;
       if (e.button !== 0 || !isOverBody(this.local(e))) return;
       this.press = {
         client: this.local(e),
@@ -312,18 +495,20 @@ class DesktopMochi {
         this.endDrag(e);
         return;
       }
+      this.pointerClickHandled = true;
+      setTimeout(() => {
+        this.pointerClickHandled = false;
+      }, 0);
       // Single click → poke, once it is clear it isn't a double click.
       this.cancelPoke();
       this.pokeTimer = window.setTimeout(() => {
         this.pokeTimer = null;
-        this.lastAgentActive = performance.now();
-        this.wake();
-        this.engine.slap();
-        this.schedule();
+        this.pokeNow();
       }, DOUBLE_CLICK_MS);
     });
 
     document.addEventListener("dblclick", (e) => {
+      if (this.isPopoverOrTrigger(e.target)) return;
       if (!isOverBody(this.local(e))) return;
       this.cancelPoke();
       void emitToWindow(ISLAND, DESKTOP_EVENTS.home);
@@ -331,6 +516,7 @@ class DesktopMochi {
 
     document.addEventListener("contextmenu", (e) => {
       e.preventDefault();
+      if (this.isPopoverOrTrigger(e.target)) return;
       if (isOverBody(this.local(e)))
         void emitToWindow(ISLAND, DESKTOP_EVENTS.wardrobe);
     });
@@ -339,10 +525,19 @@ class DesktopMochi {
       if (this.mode !== "poll" && !this.dragging) this.cursor = null;
     });
 
+    // Restore 120×120 bounds if the desktop companion window loses focus.
+    window.addEventListener("blur", () => {
+      if (this.popover.open) this.popover.close(false);
+    });
+
     // A layer-shell drag stretches the window over the display; once it is
-    // back to its own size, so is the canvas.
+    // back to its own size, so is the companion slot.
     window.addEventListener("resize", () => {
-      if (!this.dragging && window.innerWidth <= PANEL_SIZE + 20)
+      if (
+        !this.dragging &&
+        !this.popover.open &&
+        window.innerWidth <= PANEL_SIZE + 20
+      )
         this.setOffset({ x: 0, y: 0 });
     });
   }
@@ -353,6 +548,7 @@ class DesktopMochi {
   }
 
   private beginDrag() {
+    if (this.popover.open) this.popover.close(false);
     this.dragging = true;
     this.cancelPoke();
     this.dragOrigin = null;
@@ -418,8 +614,8 @@ class DesktopMochi {
 
   private setOffset(p: Point) {
     this.offset = p;
-    this.canvas.style.left = `${p.x}px`;
-    this.canvas.style.top = `${p.y}px`;
+    this.slot.style.left = `${p.x}px`;
+    this.slot.style.top = `${p.y}px`;
   }
 }
 

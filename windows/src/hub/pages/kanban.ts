@@ -78,7 +78,18 @@ import {
 } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button, emptyState, icon, loadingState } from "../ui";
+import {
+  assistantCard,
+  button,
+  cardHeading,
+  contextualButton,
+  contextualLabel,
+  emptyState,
+  icon,
+  loadingState,
+  sectionHeading,
+  setContextualLabel,
+} from "../ui";
 
 function moveMenu(
   card: KanbanCard,
@@ -86,7 +97,10 @@ function moveMenu(
 ): HTMLElement {
   const select = h("select", {
     class: "kb-move",
-    "aria-label": t("Move to…"),
+    "aria-label": contextualLabel(
+      t("Move to…"),
+      card.mail?.sender || card.title,
+    ),
   }) as HTMLSelectElement;
   select.append(h("option", { value: "", text: t("Move to…") }));
   for (const column of moveTargets(card))
@@ -147,9 +161,12 @@ function summaryView(card: KanbanCard): HTMLElement {
       const cite = h("button", {
         type: "button",
         class: "kb-cite",
-        "aria-label": t("Open the cited message {number}", {
-          number: String(part.number),
-        }),
+        "aria-label": contextualLabel(
+          t("Open the cited message {number}", {
+            number: String(part.number),
+          }),
+          card.title,
+        ),
         text: `[${part.number}]`,
       }) as HTMLButtonElement;
       cite.addEventListener("click", () => {
@@ -181,20 +198,23 @@ interface CardActions {
 
 /** O cartão de e-mail: quem escreveu, o assunto, a linha de resumo da triagem e a hora. */
 function mailCardView(card: KanbanCard, actions: CardActions): HTMLElement {
-  const box = h(
-    "div",
-    {
-      class: "kb-card kb-mail-card",
+  const title = card.mail?.sender || card.title;
+  const { el: box, heading } = assistantCard(title, {
+    className: "kb-card kb-mail-card",
+    headingClassName: "kb-title",
+    attrs: {
       "data-status": card.status,
       "data-kind": card.kind,
     },
+  });
+  box.append(
     h(
       "div",
       { class: "kb-head" },
       h(
         "div",
         { class: "kb-head-main" },
-        h("b", { class: "kb-title", text: card.mail?.sender || card.title }),
+        heading,
         h("span", { class: "hub-tag", text: t("Mail") }),
       ),
       h("span", {
@@ -207,8 +227,9 @@ function mailCardView(card: KanbanCard, actions: CardActions): HTMLElement {
     box.append(h("div", { class: "kb-mail-subject", text: card.mail.subject }));
   if (card.summary)
     box.append(h("div", { class: "hub-note kb-summary", text: card.summary }));
-  const reply = button(
+  const reply = contextualButton(
     t("Reply"),
+    title,
     () => {
       if (actions.busy()) return;
       actions.onReply();
@@ -232,17 +253,16 @@ function mailCardView(card: KanbanCard, actions: CardActions): HTMLElement {
 
 /** O cartão de uma sessão delegada (J11.4): agente e projeto, o estado e a retomada direta. */
 function sessionCardView(card: KanbanCard, actions: CardActions): HTMLElement {
-  const box = h(
-    "div",
-    {
-      class: "kb-card kb-session-card",
-      "data-status": card.status,
-      "data-kind": card.kind,
-    },
+  const { el: box, heading } = assistantCard(card.title, {
+    className: "kb-card kb-session-card",
+    headingClassName: "kb-title",
+    attrs: { "data-status": card.status, "data-kind": card.kind },
+  });
+  box.append(
     h(
       "div",
       { class: "kb-head" },
-      h("b", { class: "kb-title", text: card.title }),
+      heading,
       h("span", { class: "hub-tag", text: t("Delegated session") }),
     ),
   );
@@ -277,11 +297,12 @@ function sessionCardView(card: KanbanCard, actions: CardActions): HTMLElement {
 function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
   if (isMailCard(card)) return mailCardView(card, actions);
   if (isSessionCard(card)) return sessionCardView(card, actions);
-  const headMain = h(
-    "div",
-    { class: "kb-head-main" },
-    h("b", { class: "kb-title", text: card.title }),
-  );
+  const { el: box, heading } = assistantCard(card.title, {
+    className: "kb-card",
+    headingClassName: "kb-title",
+    attrs: { "data-status": card.status, "data-kind": card.kind },
+  });
+  const headMain = h("div", { class: "kb-head-main" }, heading);
   if (card.group)
     headMain.append(h("span", { class: "hub-tag", text: t("Group chat") }));
   const head = h(
@@ -290,11 +311,7 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
     headMain,
     h("span", { class: "hub-note kb-time", text: lastLabel(card.lastTs) }),
   );
-  const box = h(
-    "div",
-    { class: "kb-card", "data-status": card.status, "data-kind": card.kind },
-    head,
-  );
+  box.append(head);
   box.append(summaryView(card));
   const draft = shownDraft(card);
   if (draft) {
@@ -305,11 +322,15 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
     const field = h("textarea", {
       class: "kb-draft kb-draft-edit",
       rows: "3",
-      "aria-label": t("Edit the draft before approving"),
+      "aria-label": contextualLabel(
+        t("Edit the draft before approving"),
+        card.title,
+      ),
     }) as HTMLTextAreaElement;
     field.value = draft;
-    const copy = button(
+    const copy = contextualButton(
       t("Copy draft"),
+      card.title,
       () => {
         void navigator.clipboard
           ?.writeText(field.value)
@@ -318,8 +339,9 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
       "",
       true,
     );
-    const approve = button(
+    const approve = contextualButton(
       t("Approve"),
+      card.title,
       () => {
         if (
           actions.busy() ||
@@ -357,13 +379,16 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
         }),
       );
     editor.hidden = true;
-    const toggleEdit = button(
+    const toggleEdit = contextualButton(
       t("Edit draft"),
+      card.title,
       () => {
         const opening = editor.hidden;
         editor.hidden = !opening;
         preview.hidden = opening;
-        toggleEdit.textContent = opening ? t("Hide draft") : t("Edit draft");
+        const label = opening ? t("Hide draft") : t("Edit draft");
+        toggleEdit.textContent = label;
+        setContextualLabel(toggleEdit, label, card.title);
         toggleEdit.setAttribute("aria-expanded", String(opening));
         if (opening) field.focus?.();
       },
@@ -406,17 +431,19 @@ interface OrbitActions {
 
 /** O cartão do Orbit: a pendência, o cliente, o prazo e as duas ações. Nada daqui envia mensagem. */
 function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
-  const box = h(
-    "div",
-    {
-      class: "kb-card kb-orbit-card",
+  const { el: box, heading } = assistantCard(card.title, {
+    className: "kb-card kb-orbit-card",
+    headingClassName: "kb-title",
+    attrs: {
       "data-kind": "orbit",
       "data-column": card.column,
     },
+  });
+  box.append(
     h(
       "div",
       { class: "kb-head" },
-      h("b", { class: "kb-title", text: card.title }),
+      heading,
       h("span", { class: "hub-tag", text: "Orbit" }),
     ),
   );
@@ -436,8 +463,9 @@ function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
   const foot = h("div", { class: "kb-actions" });
   if (canComplete(card)) {
     foot.append(
-      button(
+      contextualButton(
         t("Complete in Orbit"),
+        card.title,
         () => {
           if (!actions.busy()) actions.onComplete();
         },
@@ -446,8 +474,9 @@ function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
       ),
     );
   }
-  const reply = button(
+  const reply = contextualButton(
     t("Reply to PJ client"),
+    card.title,
     () => {
       if (!actions.busy()) actions.onOpen();
     },
@@ -779,7 +808,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           h(
             "div",
             { class: "kb-column-head" },
-            h("b", { text: columnTitle(column) }),
+            sectionHeading(columnTitle(column), "kb-col-title"),
             h("span", {
               class:
                 column === "precisa" && counts[column] > 0
@@ -907,7 +936,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const head = h(
       "div",
       { class: "kb-mail-account kb-drawer-head" },
-      h("b", { text: t("Orbit (work)") }),
+      sectionHeading(t("Orbit (work)")),
     );
     const headActions = h("div", { class: "kb-actions" });
     if (orbit && orbit.state !== "notConfigured")
@@ -915,8 +944,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         button(t("Turn off Orbit"), () => void chooseRoot(null), "", true),
       );
     headActions.append(
-      button(
+      contextualButton(
         t("Close"),
+        t("Orbit (work)"),
         () => {
           openDrawer = null;
           syncDrawers();
@@ -976,10 +1006,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }) as HTMLInputElement;
     const date = h("input", {
       type: "date",
+      class: "kb-account",
       "aria-label": t("Date (optional)"),
     }) as HTMLInputElement;
     const time = h("input", {
       type: "time",
+      class: "kb-account",
       "aria-label": t("Time (optional)"),
     }) as HTMLInputElement;
     const create = button(
@@ -1034,7 +1066,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     return h(
       "div",
       { class: "kb-clean" },
-      h("b", { class: "kb-title", text: t("New pendency in Orbit") }),
+      cardHeading(t("New pendency in Orbit"), "kb-title"),
       h(
         "div",
         { class: "kb-actions" },
@@ -1072,7 +1104,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const head = h(
       "div",
       { class: "kb-mail-account kb-drawer-head" },
-      h("b", { text: t("Personal e-mail account") }),
+      sectionHeading(t("Personal e-mail account")),
     );
     const headControls = h("div", { class: "kb-actions" });
     if (accounts && (accounts.accounts.length > 0 || personal)) {
@@ -1091,8 +1123,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       headControls.append(select);
     }
     headControls.append(
-      button(
+      contextualButton(
         t("Close"),
+        t("Personal e-mail account"),
         () => {
           openDrawer = null;
           syncDrawers();
@@ -1128,7 +1161,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const groups = cleanup?.state === "ok" ? cleanup.groups : [];
     if (groups.length > 0) {
       mailBox.append(
-        h("b", { class: "kb-clean-head", text: t("Proposed cleanup") }),
+        sectionHeading(t("Proposed cleanup"), "kb-clean-head"),
         h("div", {
           class: "hub-note",
           text: t(
@@ -1142,12 +1175,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   /** Um grupo: o título com a contagem, a lista com caixas e o botão "Arquivar N". */
   function groupView(group: CleanupGroup): HTMLElement {
+    const title = groupTitle(group.id, group.items.length);
     const off = unchecked.get(group.id) ?? new Set<string>();
     unchecked.set(group.id, off);
     const archive = button("", () => void archiveGroup(group), "primary", true);
     const sync = () => {
       const n = checkedIds(group.items, off).length;
-      archive.textContent = t("Archive {count}", { count: String(n) });
+      const label = t("Archive {count}", { count: String(n) });
+      archive.textContent = label;
+      setContextualLabel(archive, label, title);
       archive.disabled = n === 0;
       archive.setAttribute("aria-disabled", String(n === 0));
     };
@@ -1171,7 +1207,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           h(
             "span",
             { class: "kb-clean-text" },
-            h("b", { text: item.sender }),
+            h("span", { class: "kb-clean-sender", text: item.sender }),
             h("span", { text: item.subject }),
           ),
           h("span", { class: "hub-note", text: shortTime(item.date) }),
@@ -1179,18 +1215,13 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       );
     }
     sync();
-    return h(
-      "div",
-      { class: "kb-clean", "data-group": group.id },
-      h(
-        "div",
-        { class: "kb-head" },
-        h("b", {
-          class: "kb-title",
-          text: groupTitle(group.id, group.items.length),
-        }),
-        archive,
-      ),
+    const { el: cardEl, heading } = assistantCard(title, {
+      className: "kb-clean",
+      headingClassName: "kb-title",
+      attrs: { "data-group": group.id },
+    });
+    cardEl.append(
+      h("div", { class: "kb-head" }, heading, archive),
       h(
         "details",
         { class: "kb-clean-list", open: true },
@@ -1198,6 +1229,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         list,
       ),
     );
+    return cardEl;
   }
 
   async function choosePersonal(account: string | null) {
