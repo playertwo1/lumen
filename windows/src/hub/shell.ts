@@ -4,6 +4,7 @@
 
 import "./hub.css";
 import { h, clear, scrollableRegion } from "../views/dom";
+import { announce, statusBanner } from "../core/live-region";
 import { LUMEN_WINDOWS, PRODUCT_NAME, t, onLanguageChange } from "../i18n/i18n";
 import { onEvent } from "../core/bridge";
 import type { Bindings } from "../core/shortcuts";
@@ -416,24 +417,45 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   const openGroups = readOpenGroups();
   const labels = new Map<PageId, HTMLElement>();
   const visiblePages = new Set<PageId>();
-  const statusLine = h("button", {
+  const statusLine = statusBanner({
+    tag: "button",
     type: "button",
     class: "hub-status",
-    role: "status",
-    "aria-live": "polite",
   }) as HTMLButtonElement;
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
   );
+  const mainPanel = h(
+    "main",
+    { class: "hub-panel", id: "hub-main", tabindex: "-1" },
+    scroll,
+  );
   let rendering = 0;
   let pendingTarget: HubNavigationTarget | null = null;
+
+  const prefersReducedMotion = (): boolean =>
+    typeof window !== "undefined" &&
+    typeof window.matchMedia === "function" &&
+    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const focusElement = (el: HTMLElement) => {
+    if (
+      el !== mainPanel &&
+      !el.hasAttribute("tabindex") &&
+      !/^(A|BUTTON|INPUT|SELECT|TEXTAREA)$/.test(el.tagName)
+    ) {
+      el.setAttribute("tabindex", "-1");
+    }
+    el.focus?.({ preventScroll: true });
+  };
 
   const ctx: HubContext = {
     get status() {
       return status;
     },
-    navigate: (page, target) => void show(page, undefined, target),
+    navigate: (page, target) =>
+      void show(page, undefined, { userInitiated: true, target }),
     consumeNavigationTarget: () => {
       const next = pendingTarget;
       pendingTarget = null;
@@ -545,12 +567,12 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   async function show(
     page: PageId,
     targetAnchor?: string,
-    target?: HubNavigationTarget,
+    options: { userInitiated?: boolean; target?: HubNavigationTarget } = {},
   ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
     ctx.onLeave?.();
     ctx.onLeave = undefined;
-    pendingTarget = target ?? null;
+    pendingTarget = options.target ?? null;
     current = def.id;
     if (typeof document !== "undefined")
       document.title = `${def.title()} - ${PRODUCT_NAME}`;
@@ -610,22 +632,41 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
     clear(scroll);
     scroll.append(page_);
+    let focusTarget: HTMLElement = mainPanel;
     if (targetAnchor) {
       const el = page_.querySelector(
         `[data-anchor="${targetAnchor}"]`,
       ) as HTMLElement | null;
       if (el) {
-        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "center",
+        });
         el.classList.remove("hub-card-glowing");
         void el.offsetWidth;
         el.classList.add("hub-card-glowing");
+        focusTarget = el;
       } else {
         scroll.scrollTop = 0;
       }
     } else {
       scroll.scrollTop = 0;
     }
+    if (options.userInitiated) {
+      announce(def.title(), { politeness: "polite" });
+      focusElement(focusTarget);
+    }
   }
+
+  const skipLink = h("a", {
+    class: "hub-skip-link",
+    href: "#hub-main",
+    text: t("Skip to main content"),
+  }) as HTMLAnchorElement;
+  skipLink.addEventListener("click", (e) => {
+    e.preventDefault();
+    focusElement(mainPanel);
+  });
 
   // ── The sidebar ──
   const side = h("nav", { class: "hub-side", "aria-label": PRODUCT_NAME });
@@ -707,8 +748,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       const p = ALL.find((def) => def.id === id);
       if (!p) continue;
       const b = h("button", {
+        type: "button",
         class: "hub-item",
-        onclick: () => void show(p.id),
+        onclick: () => void show(p.id, undefined, { userInitiated: true }),
       });
       const itemLabel = h("span", { text: p.title() });
       b.append(icon(p.icon), itemLabel);
@@ -756,6 +798,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   });
 
   onLanguageChange(() => {
+    skipLink.textContent = t("Skip to main content");
     triggerLabel.textContent = t("Search or run…");
     paletteTrigger.title = t("Open command palette (Ctrl+K)");
     paletteTrigger.setAttribute(
@@ -778,7 +821,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   const palette = createCommandPalette({
     index: commandIndex,
-    navigate: (page, anchor, target) => void show(page, anchor, target),
+    navigate: (page, anchor, target) =>
+      void show(page, anchor, { userInitiated: true, target }),
     setPrefs: (change) => ctx.setPrefs(change),
     getDictationEnabled: () => status.prefs.enabled,
     getShortcutBindings: opts.getShortcutBindings,
@@ -815,7 +859,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
 
   clear(root);
-  root.append(side, h("main", { class: "hub-panel" }, scroll));
+  root.append(skipLink, side, mainPanel);
   drawStatus();
   await show(current);
 

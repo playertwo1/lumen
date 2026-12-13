@@ -5,7 +5,7 @@
 
 import { Bridge, TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
-import { announce } from "../core/live-region";
+import { announce, statusBanner } from "../core/live-region";
 import {
   SHORTCUTS,
   displayKeys,
@@ -276,9 +276,9 @@ export function createCommandPalette(
     if (groups.length === 0) {
       selectedIndex = -1;
       resultsEl.append(
-        h("div", {
+        statusBanner({
           class: "hub-palette-empty",
-          role: "status",
+          silent: true,
           text: t("No results found"),
         }),
       );
