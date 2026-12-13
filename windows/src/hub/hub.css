@@ -106,6 +106,10 @@ body.hub-window ::selection {
   padding-right: 2px;
 }
 
+.hub-groups {
+  scroll-padding-top: 36px;
+}
+
 .hub-brand {
   flex-shrink: 0;
   display: flex;
@@ -781,6 +785,19 @@ button.hub-icon:focus-visible,
 .hub-note {
   font-size: 12px;
   color: var(--hub-secondary);
+}
+
+.hub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.hub-field-label {
+  font-size: 12px;
+  color: var(--hub-secondary);
+  cursor: pointer;
 }
 
 .hub-divider {
@@ -1746,12 +1763,18 @@ button.hub-correct-chip:focus-visible {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 20px minmax(0, 1fr) auto;
   gap: 10px;
-  align-items: center;
+  align-items: end;
 }
 
 .hub-pair .arrow {
   color: var(--hub-muted);
   text-align: center;
+  align-self: center;
+}
+
+.hub-pair .hub-field + .arrow {
+  align-self: end;
+  padding-bottom: 8px;
 }
 
 .hub-list-row {
@@ -7041,6 +7064,7 @@ button.hub-icon.tasks-cal-close {
 .hub-search-clear:focus-visible,
 .hub-search-kbd:focus-visible,
 .tasks-preset-remove:focus-visible,
+.hub-chip button:focus-visible,
 .hub-page button.switch:focus-visible,
 .hub-page #settings-root button.switch:focus-visible {
   outline: 2px solid var(--hub-accent);

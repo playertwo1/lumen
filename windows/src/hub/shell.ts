@@ -4,7 +4,7 @@
 
 import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
-import { announce } from "../core/live-region";
+import { announce, statusBanner } from "../core/live-region";
 import {
   LUMEN_WINDOWS,
   PRODUCT_NAME,
@@ -23,7 +23,7 @@ import {
 } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
-import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
+import { errorState, decorativeCanvas, icon, iconButton, keyLabel } from "./ui";
 import {
   searchSettings,
   type PageSearchDescriptor,
@@ -428,11 +428,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let renderedSearchRows: { hit: SettingsSearchHit; el: HTMLElement }[] = [];
   let selectedSearchIndex = -1;
   const visiblePages = new Set<PageId>();
-  const statusLine = h("button", {
+  const statusLine = statusBanner({
+    tag: "button",
     type: "button",
     class: "hub-status",
-    role: "status",
-    "aria-live": "polite",
   }) as HTMLButtonElement;
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
@@ -675,15 +674,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     spellcheck: "false",
   }) as HTMLInputElement;
 
-  const searchClear = h(
-    "button",
-    {
-      class: "hub-search-clear",
-      title: t("Close"),
-      style: "display:none",
-    },
-    icon("x"),
-  );
+  const searchClear = iconButton("x", tl("Clear search"), () => {
+    searchInput.value = "";
+    renderSearchResults();
+    searchInput.focus();
+  });
+  searchClear.className = "hub-search-clear";
+  searchClear.style.display = "none";
 
   const searchKbd = h("button", {
     type: "button",
@@ -861,7 +858,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (searchHits.length === 0) {
       const emptyMsg = t("No setting found");
       resultsContainer.append(
-        h("div", { class: "hub-search-empty", role: "status", text: emptyMsg }),
+        statusBanner({
+          class: "hub-search-empty",
+          text: emptyMsg,
+          silent: true,
+        }),
       );
       scheduleSearchAnnouncement(emptyMsg);
       return;
@@ -987,12 +988,6 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       renderSearchResults();
       searchInput.focus?.();
     }
-  });
-
-  searchClear.addEventListener("click", () => {
-    searchInput.value = "";
-    renderSearchResults();
-    searchInput.focus();
   });
 
   onLanguageChange(() => {

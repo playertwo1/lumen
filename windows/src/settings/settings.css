@@ -81,6 +81,10 @@ body.settings-window {
   font-size: 12.5px;
 }
 
+#settings-root .row > label.sr-only {
+  min-width: 0;
+}
+
 #settings-root .spacer {
   flex: 1 1 auto;
 }
