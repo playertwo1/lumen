@@ -94,6 +94,10 @@ body.hub-window ::selection {
   padding-right: 2px;
 }
 
+.hub-groups {
+  scroll-padding-top: 36px;
+}
+
 .hub-brand {
   flex-shrink: 0;
   display: flex;
@@ -7048,12 +7052,13 @@ button.hub-icon.tasks-cal-close {
 .hub-search-clear:focus-visible,
 .hub-search-kbd:focus-visible,
 .tasks-preset-remove:focus-visible,
+.hub-chip button:focus-visible,
 .hub-page button.switch:focus-visible,
 .hub-page #settings-root button.switch:focus-visible {
   outline: 2px solid var(--hub-accent);
   outline-offset: 2px;
 }
-[role="region"][tabindex="0"]:focus-visible { outline: 2px solid #5eead4; outline-offset: -2px; border-radius: 6px; }
+[role="region"][tabindex="0"]:focus-visible { outline: var(--focus-ring-width) solid var(--focus-ring-color); outline-offset: -2px; border-radius: 6px; }
 
 /* ── Sidebar Ctrl+P hint badge ────────────────────────────────────────────── */
 .hub-search-kbd {
@@ -7415,4 +7420,3 @@ button.hub-icon.tasks-cal-close {
     transition: none;
   }
 }
-

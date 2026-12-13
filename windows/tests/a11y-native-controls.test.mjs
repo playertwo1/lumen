@@ -272,7 +272,7 @@ test("WhatsApp ignore button is an un-nested sibling button and scrollable regio
   assert.equal(document.activeElement, ignoreBtn);
 });
 
-test("GitHub heatmap cells are native buttons with accessible names", () => {
+test("GitHub heatmap uses a single focusable spatial widget with polite live updates", () => {
   const pulse = { login: "alice", myPRs: [], toReview: [], mainCI: [] };
   const activity = {
     total: 3,
@@ -282,12 +282,17 @@ test("GitHub heatmap cells are native buttons with accessible names", () => {
   const card = githubPulseCard(pulse, null, activity, () => {});
   card.querySelector(".gh-spark").fire("click");
   const detail = githubDetail(pulse, null, activity, () => {});
-  const cells = detail
+  const buttonCells = detail
     .find("BUTTON")
     .filter((b) => b.classList.contains("gh-cell"));
-  assert.equal(cells.length, 1);
-  assert.equal(cells[0].getAttribute("type"), "button");
-  assert.ok(cells[0].getAttribute("aria-label")?.includes("3"));
+  assert.equal(buttonCells.length, 0);
+  const grid = detail.querySelector(".gh-grid");
+  assert.equal(grid.getAttribute("tabindex"), "0");
+  assert.ok(grid.getAttribute("aria-label"));
+  const liveHeader = detail.querySelector(".gh-head-right");
+  assert.equal(liveHeader.getAttribute("aria-live"), "polite");
+  grid.fire("focus");
+  assert.ok(liveHeader.textContent.includes("3"));
 });
 
 test("Ticker diff rows are native buttons enabled only when showing a diff", () => {
