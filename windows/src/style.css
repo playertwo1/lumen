@@ -1,6 +1,7 @@
 @import "./focus-tokens.css";
 @import "./tokens.css";
 @import "./core/targets.css";
+@import "./views/companion-popover.css";
 
 /* Coucou for Windows — same palette, sizes and type scale as the macOS island.
    Every colour below is copied from the Swift views. */
@@ -66,34 +67,22 @@ body {
   border-radius: inherit;
 }
 
+#bot-btn {
+  position: absolute;
+  z-index: 6;
+  border-radius: 999px;
+  overflow: visible;
+  cursor: pointer;
+}
+
 #bot-canvas,
 #greeting-canvas {
   position: absolute;
   pointer-events: none;
 }
 
-#island.bot-hover,
-#bot-canvas.is-interactive {
+#island.bot-hover {
   cursor: pointer;
-}
-
-#bot-canvas:focus-visible {
-  outline-color: transparent;
-  box-shadow: none;
-}
-
-#bot-focus-ring {
-  position: absolute;
-  pointer-events: none;
-  border-radius: 14px;
-  border: 2px solid #E99A3D;
-  box-shadow: 0 0 0 2px #0b0c0e;
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-
-#bot-canvas:focus-visible + #bot-focus-ring {
-  opacity: 1;
 }
 
 #vitals-line {
@@ -473,7 +462,8 @@ body {
 
 .tab {
   width: 30px;
-  height: 22px;
+  height: var(--target-min);
+  min-height: var(--target-min);
   display: grid;
   place-items: center;
   border: 0;
@@ -504,11 +494,19 @@ body {
 
 .header-actions button {
   border: 0;
+  border-radius: 6px;
   background: transparent;
   color: var(--dim-2);
   display: grid;
   place-items: center;
-  cursor: default;
+  min-width: 24px;
+  min-height: 24px;
+  cursor: pointer;
+}
+
+.header-actions button:hover {
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--ink);
 }
 
 .header-actions button.on {
@@ -785,7 +783,7 @@ body {
 
 .ticker {
   position: relative;
-  height: 44px;
+  height: 48px;
   margin: 6px 12px 0 108px;
   overflow: hidden;
   -webkit-mask-image: linear-gradient(
@@ -803,10 +801,9 @@ body {
   left: 0;
   right: 0;
   width: 100%;
-  height: 22px;
+  height: var(--target-min);
   display: flex;
   align-items: center;
-  gap: 6px;
   appearance: none;
   background: none;
   border: none;
@@ -815,8 +812,17 @@ body {
   color: inherit;
   text-align: left;
   cursor: default;
-  transform-origin: left center;
   will-change: transform, opacity;
+}
+
+.ticker-row-content {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  transform-origin: left center;
+  will-change: transform;
 }
 
 .ticker-row.diff {
@@ -829,7 +835,7 @@ body {
 }
 
 .ticker-row:focus-visible {
-  outline: 2px solid #5eead4;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 1px;
   border-radius: 4px;
 }
@@ -1038,8 +1044,8 @@ body {
 }
 
 .pill:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .pill .mini {
@@ -2042,14 +2048,14 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .launch-chip.on {
-  background: rgba(129, 140, 248, 0.22);
-  color: #e6e8ec;
+  background: var(--hub-accent-soft);
+  color: var(--hub-text);
 }
 
 .launch-chip:focus-visible,
 .launch-recent:focus-visible,
 .launch-project:focus-visible {
-  outline: 2px solid #818cf8;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 1px;
 }
 
@@ -2839,20 +2845,11 @@ input[type="range"]::-webkit-slider-thumb {
   flex: 0 0 auto;
 }
 
-button.gh-cell {
-  appearance: none;
-  border: none;
-  padding: 0;
-  margin: 0;
-  font: inherit;
-  color: inherit;
-  display: block;
-  cursor: default;
-}
-
-button.gh-cell:focus-visible {
-  outline: 2px solid #5eead4;
+.gh-cell.active {
+  outline: 1.5px solid var(--focus-ring-color);
   outline-offset: 1px;
+  position: relative;
+  z-index: 1;
 }
 
 .int-stats.gh-rows {
@@ -2991,6 +2988,12 @@ button.gh-cell:focus-visible {
   display: flex;
   gap: 1.5px;
   padding-top: 5px;
+}
+
+.gh-grid:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  border-radius: 4px;
 }
 
 .gh-week {
@@ -3307,8 +3310,8 @@ button.gh-cell:focus-visible {
 
 .np-pill-main:focus-visible,
 .np-pill-btn:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .np-pill .lbl {
@@ -3395,8 +3398,8 @@ button.gh-cell:focus-visible {
 }
 
 .np-art:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 .np-art::after {
@@ -3488,8 +3491,8 @@ button.gh-cell:focus-visible {
 }
 
 .np-bar:focus-visible {
-  outline: 2px solid #5eead4;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
   border-radius: 4px;
 }
 
@@ -3779,7 +3782,7 @@ button.gh-cell:focus-visible {
 }
 
 [role="region"][tabindex="0"]:focus-visible {
-  outline: 2px solid #5eead4;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: -2px;
   border-radius: 4px;
 }
@@ -4201,7 +4204,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   display: flex;
   align-items: center;
   gap: 3px;
-  padding-top: 4px;
+  min-height: var(--target-min);
+  margin-top: 4px;
   /* One line whatever the language: a longer set scrolls sideways, never wraps. */
   overflow-x: auto;
   scrollbar-width: none;
@@ -4215,6 +4219,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .mail-chip {
   border: 0;
   border-radius: 999px;
+  min-width: var(--target-min);
   padding: 2px 6px;
   background: transparent;
   white-space: nowrap;
@@ -5258,8 +5263,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .mochi-run-status.phase-executing {
-  background: rgba(59, 158, 255, 0.16);
-  color: #9ed0ff;
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
 }
 
 .mochi-run-status.phase-done {
@@ -5349,8 +5354,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 
 /* ── Avisos do Windows (views/avisos-windows.ts) ─────────────────────────── */
 .av-card .av-count {
-  color: #8b93ff;
-  background: rgba(139, 147, 255, 0.14);
+  color: var(--hub-accent);
+  background: var(--hub-accent-soft);
 }
 
 .av-row {
@@ -5363,8 +5368,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .av-avatar {
-  background: rgba(139, 147, 255, 0.22);
-  color: #c9ceff;
+  background: rgba(233, 154, 61, 0.2);
+  color: var(--hub-text);
   font-weight: 600;
 }
 
@@ -5402,13 +5407,13 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   gap: 4px;
   padding: 2px 6px;
   border-radius: 999px;
-  background: rgba(139, 147, 255, 0.16);
-  color: #c9ceff;
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
   font: 600 10px var(--font);
 }
 
 .av-copy:hover {
-  background: rgba(139, 147, 255, 0.28);
+  background: rgba(233, 154, 61, 0.24);
 }
 
 .av-dismiss {
@@ -5426,7 +5431,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   margin-bottom: 6px;
   padding: 4px 6px;
   border-radius: 8px;
-  background: rgba(139, 147, 255, 0.1);
+  background: rgba(233, 154, 61, 0.1);
 }
 
 .av-resumo-head {
@@ -5455,7 +5460,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .av-card :focus-visible {
-  outline: 2px solid #8b93ff;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: 1px;
 }
 
@@ -5465,13 +5470,13 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   gap: 4px;
   padding: 2px 8px;
   border-radius: 999px;
-  background: rgba(139, 147, 255, 0.16);
-  color: #c9ceff;
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
   font: 600 10.5px var(--font);
 }
 
 .av-code-btn:hover {
-  background: rgba(139, 147, 255, 0.28);
+  background: rgba(233, 154, 61, 0.24);
 }
 /* ── Área de transferência e texto da tela (views/area-transferencia.ts) ───── */
 
@@ -6169,6 +6174,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 /* ── WCAG 2.2 SC 2.5.8 hit-target expansion (shared --target-min from core/targets.css) ── */
+.header-actions button,
 .icon-btn,
 .diff-head .icon-btn,
 .switch,
@@ -6179,6 +6185,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   position: relative;
 }
 
+.header-actions button::before,
 .icon-btn::before,
 .diff-head .icon-btn::before,
 .switch::before,
@@ -6197,6 +6204,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   transform: translate(-50%, -50%);
 }
 
+.header-actions button:focus-visible,
 .icon-btn:focus-visible,
 .switch:focus-visible,
 input[type="range"]:focus-visible,
@@ -6204,6 +6212,6 @@ input[type="range"]:focus-visible,
 .np-icon:focus-visible,
 .np-play:focus-visible,
 .wa-send:focus-visible {
-  outline: 2px solid rgba(255, 255, 255, 0.55);
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }

@@ -1,7 +1,9 @@
 // "Conectar com o GitHub": o cartão da conta, usado em Ajustes → Integrações e na página de ajudantes de
 // repositório. Só olha o `gh` quando abre e quando o dono clica; não há timer.
 
+import { alertBanner } from "../core/live-region";
 import { h, clear } from "../views/dom";
+import { errorState } from "../hub/ui";
 import {
   AVANCADO,
   GithubContaBridge,
@@ -23,10 +25,12 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
   );
 
   let conta: ContaGithub | null = null;
+  let lastAviso = "";
   let aviso = "";
   let ocupado = false;
 
   async function rodar(acao: AcaoConta) {
+    if (ocupado) return;
     ocupado = true;
     aviso = "";
     draw();
@@ -56,9 +60,20 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
   function draw() {
     clear(body);
     if (!conta) {
-      body.append(
-        h("div", { class: "hint", text: aviso || "Procurando o GitHub CLI…" }),
-      );
+      if (aviso) {
+        body.append(
+          errorState(
+            "Não foi possível verificar o GitHub CLI",
+            aviso,
+            () => void rodar("verificar"),
+            "Tentar de novo",
+          ),
+        );
+      } else {
+        body.append(
+          h("div", { class: "hint", text: "Procurando o GitHub CLI…" }),
+        );
+      }
       return;
     }
     const tela = telaDaConta(conta);
@@ -84,16 +99,16 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
     body.append(linha);
     if (aviso)
       body.append(
-        h("div", { class: "notice err", role: "alert", text: aviso }),
+        alertBanner({
+          class: "notice err",
+          text: aviso,
+          silent: aviso === lastAviso,
+        }),
       );
+    lastAviso = aviso;
     body.append(h("div", { class: "hint", text: AVANCADO }));
   }
 
-  draw();
-  void GithubContaBridge.estado().then((r) => {
-    if (r.ok) conta = r.value;
-    else aviso = r.error;
-    draw();
-  });
+  void rodar("verificar");
   return card;
 }

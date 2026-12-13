@@ -5,9 +5,7 @@ import { sent } from "./tauri.mjs";
 
 installFakeDom();
 
-const { AccessibleSlider, h, scrollableRegion } = await import(
-  "../src/views/dom.ts"
-);
+const { h, scrollableRegion } = await import("../src/views/dom.ts");
 const { buildPill } = await import("../src/views/pills.ts");
 const { buildSpotifyCard, buildSpotifyPill } = await import(
   "../src/views/spotify.ts"
@@ -122,56 +120,7 @@ test("buildSpotifyPill uses sibling buttons (no nesting) and reveals controls on
   assert.equal(pill.el.classList.contains("controls"), false);
 });
 
-test("AccessibleSlider exposes ARIA slider semantics and responds to Arrow, Page, Home, and End keys", () => {
-  const changes = [];
-  const commits = [];
-  const slider = new AccessibleSlider({
-    accent: "#1DB954",
-    label: "Volume",
-    min: 0,
-    max: 100,
-    step: 0.05,
-    largeStep: 0.1,
-    formatValue: (_f, v) => `${v}%`,
-    onChange: (f) => changes.push(Math.round(f * 100)),
-    onCommit: (f) => commits.push(Math.round(f * 100)),
-  });
-  slider.set(0.5);
-  assert.equal(slider.el.getAttribute("role"), "slider");
-  assert.equal(slider.el.getAttribute("tabindex"), "0");
-  assert.equal(slider.el.getAttribute("aria-label"), "Volume");
-  assert.equal(slider.el.getAttribute("aria-valuemin"), "0");
-  assert.equal(slider.el.getAttribute("aria-valuemax"), "100");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  assert.equal(slider.el.getAttribute("aria-valuetext"), "50%");
-
-  const press = (key) => slider.el.fire("keydown", { key });
-  press("ArrowRight");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "55");
-  press("ArrowUp");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "60");
-  press("ArrowLeft");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "55");
-  press("ArrowDown");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  press("PageUp");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "60");
-  press("PageDown");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "50");
-  press("Home");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "0");
-  press("End");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "100");
-  assert.deepEqual(commits, [55, 60, 55, 50, 60, 50, 0, 100]);
-
-  slider.enabled = false;
-  assert.equal(slider.el.getAttribute("tabindex"), "-1");
-  assert.equal(slider.el.getAttribute("aria-disabled"), "true");
-  press("Home");
-  assert.equal(slider.el.getAttribute("aria-valuenow"), "100");
-});
-
-test("Spotify and Music cards use AccessibleSlider and native artwork button", () => {
+test("Spotify and Music cards use NowPlayingBar and native artwork button", () => {
   const openBefore = sent("spotify_open").length;
   Spotify.state = {
     installed: true,
@@ -272,7 +221,7 @@ test("WhatsApp ignore button is an un-nested sibling button and scrollable regio
   assert.equal(document.activeElement, ignoreBtn);
 });
 
-test("GitHub heatmap cells are native buttons with accessible names", () => {
+test("GitHub heatmap uses a single focusable spatial widget with polite live updates", () => {
   const pulse = { login: "alice", myPRs: [], toReview: [], mainCI: [] };
   const activity = {
     total: 3,
@@ -282,12 +231,17 @@ test("GitHub heatmap cells are native buttons with accessible names", () => {
   const card = githubPulseCard(pulse, null, activity, () => {});
   card.querySelector(".gh-spark").fire("click");
   const detail = githubDetail(pulse, null, activity, () => {});
-  const cells = detail
+  const buttonCells = detail
     .find("BUTTON")
     .filter((b) => b.classList.contains("gh-cell"));
-  assert.equal(cells.length, 1);
-  assert.equal(cells[0].getAttribute("type"), "button");
-  assert.ok(cells[0].getAttribute("aria-label")?.includes("3"));
+  assert.equal(buttonCells.length, 0);
+  const grid = detail.querySelector(".gh-grid");
+  assert.equal(grid.getAttribute("tabindex"), "0");
+  assert.ok(grid.getAttribute("aria-label"));
+  const liveHeader = detail.querySelector(".gh-head-right");
+  assert.equal(liveHeader.getAttribute("aria-live"), "polite");
+  grid.fire("focus");
+  assert.ok(liveHeader.textContent.includes("3"));
 });
 
 test("Ticker diff rows are native buttons enabled only when showing a diff", () => {
