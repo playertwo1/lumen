@@ -444,12 +444,7 @@ struct Artwork {
     data_url: String,
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs_f64() * 1000.0)
-        .unwrap_or(0.0)
-}
+use crate::smtc::now_ms;
 
 fn emit_state(app: &AppHandle, state: &PlayerState) {
     use tauri::Emitter;
@@ -1598,7 +1593,6 @@ mod win {
     use std::sync::{LazyLock, Mutex};
 
     use windows::core::Interface;
-    use windows::Foundation::TypedEventHandler;
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSession as Session,
         GlobalSystemMediaTransportControlsSessionManager as Manager,
@@ -1606,28 +1600,18 @@ mod win {
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
     };
     use windows::Media::MediaPlaybackAutoRepeatMode;
-    use windows::Storage::Streams::DataReader;
     use windows::Win32::Foundation::CloseHandle;
     use windows::Win32::Media::Audio::{
         eMultimedia, eRender, IAudioSessionControl2, IAudioSessionManager2, IMMDeviceEnumerator,
         ISimpleAudioVolume, MMDeviceEnumerator,
     };
-    use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_ALL, COINIT_MULTITHREADED,
-    };
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
     use windows::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32,
         PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    /// What wakes the listener.
-    enum Wake {
-        /// The session's track, status or timeline moved.
-        Changed,
-        /// A player appeared or went away: find Spotify's session again.
-        Sessions,
-        Stop,
-    }
+    use crate::smtc::{self, Wake};
 
     /// The player followed: false Spotify, true YouTube Music.
     static YTM: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1656,14 +1640,6 @@ mod win {
     /// Covers already read, by the track's art key; the newest last.
     static ART: LazyLock<Mutex<VecDeque<(String, String)>>> =
         LazyLock::new(|| Mutex::new(VecDeque::new()));
-
-    /// WinRT and Core Audio need COM on the calling thread. A thread that has it
-    /// already, in either model, keeps it.
-    fn com() {
-        unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
-        }
-    }
 
     fn current(generation: u64) -> bool {
         let s = SHARED.lock().unwrap();
@@ -1715,102 +1691,14 @@ mod win {
     /// Waits on the session's events and tells the island what changed. Nothing
     /// runs between events.
     fn listen(app: AppHandle, generation: u64, tx: Sender<Wake>, rx: Receiver<Wake>) {
-        com();
-        let manager = match Manager::RequestAsync().and_then(|op| op.get()) {
-            Ok(m) => m,
-            Err(err) => {
-                crate::log::line(format!("spotify: no media sessions: {err}"));
-                return;
-            }
-        };
-        let sessions_token = {
-            let tx = tx.clone();
-            manager
-                .SessionsChanged(&TypedEventHandler::new(move |_, _| {
-                    let _ = tx.send(Wake::Sessions);
-                    Ok(())
-                }))
-                .ok()
-        };
-
-        let mut bound: Option<Bound> = None;
-        let mut rebind = true;
-        while current(generation) {
-            if rebind {
-                if let Some(b) = bound.take() {
-                    b.unbind();
-                }
-                bound = find_session(&manager).and_then(|s| Bound::bind(s, &tx));
-                rebind = false;
-            }
-            read_and_emit(&app, generation, bound.as_ref().map(|b| &b.session));
-
-            // Events come in bursts (a new track moves everything): one read each.
-            let mut stop = false;
-            match rx.recv() {
-                Ok(Wake::Changed) => {}
-                Ok(Wake::Sessions) => rebind = true,
-                Ok(Wake::Stop) | Err(_) => stop = true,
-            }
-            while let Ok(more) = rx.try_recv() {
-                match more {
-                    Wake::Changed => {}
-                    Wake::Sessions => rebind = true,
-                    Wake::Stop => stop = true,
-                }
-            }
-            if stop {
-                break;
-            }
-        }
-
-        if let Some(b) = bound {
-            b.unbind();
-        }
-        if let Some(token) = sessions_token {
-            let _ = manager.RemoveSessionsChanged(token);
-        }
-    }
-
-    /// Spotify's session, with the event handlers that wake the listener.
-    struct Bound {
-        session: Session,
-        tokens: [Option<i64>; 3],
-    }
-
-    impl Bound {
-        fn bind(session: Session, tx: &Sender<Wake>) -> Option<Bound> {
-            let tokens = [
-                session.MediaPropertiesChanged(&wake_on(tx)).ok(),
-                session.PlaybackInfoChanged(&wake_on(tx)).ok(),
-                session.TimelinePropertiesChanged(&wake_on(tx)).ok(),
-            ];
-            Some(Bound { session, tokens })
-        }
-
-        fn unbind(self) {
-            let [media, playback, timeline] = self.tokens;
-            if let Some(t) = media {
-                let _ = self.session.RemoveMediaPropertiesChanged(t);
-            }
-            if let Some(t) = playback {
-                let _ = self.session.RemovePlaybackInfoChanged(t);
-            }
-            if let Some(t) = timeline {
-                let _ = self.session.RemoveTimelinePropertiesChanged(t);
-            }
-        }
-    }
-
-    /// A handler that wakes the listener, for any of the session's events.
-    fn wake_on<A: windows::core::RuntimeType + 'static>(
-        tx: &Sender<Wake>,
-    ) -> TypedEventHandler<Session, A> {
-        let tx = tx.clone();
-        TypedEventHandler::new(move |_, _| {
-            let _ = tx.send(Wake::Changed);
-            Ok(())
-        })
+        smtc::run_listener(
+            "spotify: no media sessions",
+            false,
+            (tx, rx),
+            || current(generation),
+            find_session,
+            |session| read_and_emit(&app, generation, session),
+        );
     }
 
     fn find_session(manager: &Manager) -> Option<Session> {
@@ -1931,7 +1819,7 @@ mod win {
         let data = match cached {
             Some(data) => data,
             None => {
-                let Some(data) = thumbnail(props).as_deref().and_then(data_url) else {
+                let Some(data) = smtc::thumbnail(props).as_deref().and_then(data_url) else {
                     return;
                 };
                 let mut art = ART.lock().unwrap();
@@ -1952,24 +1840,11 @@ mod win {
         );
     }
 
-    fn thumbnail(props: &MediaProperties) -> Option<Vec<u8>> {
-        let stream = props.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
-        let size = stream.Size().ok()?;
-        if size == 0 || size > ARTWORK_LIMIT as u64 {
-            return None;
-        }
-        let reader = DataReader::CreateDataReader(&stream).ok()?;
-        let loaded = reader.LoadAsync(size as u32).ok()?.get().ok()?;
-        let mut bytes = vec![0u8; loaded as usize];
-        reader.ReadBytes(&mut bytes).ok()?;
-        Some(bytes)
-    }
-
     // ── Volume: Spotify in the Windows mixer ──────────────────────────────────
 
     /// Spotify's audio sessions on the default output.
     fn spotify_audio() -> Vec<ISimpleAudioVolume> {
-        com();
+        smtc::com();
         let mut out = Vec::new();
         unsafe {
             let Ok(devices) =
@@ -2054,8 +1929,7 @@ mod win {
             }
             s.generation
         };
-        com();
-        let manager = Manager::RequestAsync().and_then(|op| op.get()).ok();
+        let manager = smtc::request_manager().ok();
         let session = manager.as_ref().and_then(find_session);
         read_and_emit(app, generation, session.as_ref());
         let s = SHARED.lock().unwrap();
@@ -2070,48 +1944,26 @@ mod win {
             }
             s.state.clone()
         };
-        com();
-        let Some(session) = Manager::RequestAsync()
-            .and_then(|op| op.get())
-            .ok()
-            .and_then(|m| find_session(&m))
-        else {
+        let Some(session) = smtc::request_manager().ok().and_then(|m| find_session(&m)) else {
             return false;
         };
         let v = value.unwrap_or(0.0);
-        // A request Windows passed on, and the player said yes to.
-        macro_rules! asked {
-            ($op:expr) => {
-                $op.and_then(|op| op.get()).unwrap_or(false)
-            };
-        }
         let seek_to = state
             .track
             .as_ref()
-            .map(|t| v.clamp(0.0, (t.duration - 1.0).max(0.0)));
-        let done = match action {
-            "playPause" => asked!(session.TryTogglePlayPauseAsync()),
-            "next" => asked!(session.TrySkipNextAsync()),
-            "previous" => asked!(session.TrySkipPreviousAsync()),
-            "seek" => match (
-                seek_to,
-                session.GetTimelineProperties().and_then(|t| t.StartTime()),
-            ) {
-                (Some(target), Ok(start)) => {
-                    asked!(session.TryChangePlaybackPositionAsync(
-                        start.Duration + (target * 10_000_000.0) as i64
-                    ))
-                }
+            .map(|t| smtc::clamp_seek_target(v, t.duration));
+        let done = match smtc::dispatch_transport(&session, action, seek_to) {
+            Some(done) => done,
+            None => match action {
+                "shuffle" => smtc::asked!(session.TryChangeShuffleActiveAsync(v != 0.0)),
+                "repeat" => smtc::asked!(session.TryChangeAutoRepeatModeAsync(if v != 0.0 {
+                    MediaPlaybackAutoRepeatMode::List
+                } else {
+                    MediaPlaybackAutoRepeatMode::None
+                })),
+                "volume" => set_spotify_volume(v),
                 _ => false,
             },
-            "shuffle" => asked!(session.TryChangeShuffleActiveAsync(v != 0.0)),
-            "repeat" => asked!(session.TryChangeAutoRepeatModeAsync(if v != 0.0 {
-                MediaPlaybackAutoRepeatMode::List
-            } else {
-                MediaPlaybackAutoRepeatMode::None
-            })),
-            "volume" => set_spotify_volume(v),
-            _ => false,
         };
         if !done {
             return false;
