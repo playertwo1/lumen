@@ -588,19 +588,28 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function loadProposals() {
-    if (!shown || area !== "github") return;
+    if (!shown || (area !== "github" && area !== "dia")) return;
     const mine = st;
     const pr = await AjudantesBridge.propostas();
     if (!shown || st !== mine) return;
     st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
-    if (area === "github") withRows(() => applyRefreshDraw(false));
+    if (area === "github" || area === "dia")
+      withRows(() => applyRefreshDraw(false));
   }
 
   async function refresh() {
     if (!shown) return;
     const activeArea = area;
     const seq = ++refreshSeq;
-    if (activeArea === "email") {
+    if (activeArea === "dia") {
+      const [b, pr] = await Promise.all([
+        PainelBridge.board(),
+        AjudantesBridge.propostas(),
+      ]);
+      if (!shown || seq !== refreshSeq) return;
+      if (b.ok) st.board = b.value;
+      st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
+    } else if (activeArea === "email") {
       const [b, ms] = await Promise.all([
         PainelBridge.board(),
         PainelBridge.mailState(),
@@ -3500,6 +3509,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.scrollEnd = true;
     draw();
     if (!shown) return;
+    if (next === "dia") {
+      void loadProposals();
+    }
     if (next === "email") {
       void loadMailState();
       void loadMailBody();

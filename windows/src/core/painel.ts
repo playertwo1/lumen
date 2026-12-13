@@ -934,7 +934,7 @@ export function tabRenderSignature(
 ): string {
   switch (area) {
     case "dia":
-      return JSON.stringify(["dia", data.board]);
+      return JSON.stringify(["dia", data.board, data.proposals]);
     case "quadro":
       return JSON.stringify(["quadro", data.board]);
     case "whatsapp":

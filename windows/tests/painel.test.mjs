@@ -4414,7 +4414,11 @@ test("assinaturas puras por aba e de contadores do cabeçalho separam mudanças 
     recibo: null,
   };
 
-  // Mudar proposals ou mailState não altera a assinatura de whatsapp, quadro, dia ou agentes.
+  // Mudar proposals ou mailState não altera a assinatura de whatsapp, quadro ou agentes.
+  const changedMailOnly = {
+    ...baseData,
+    mailState: "semTriagem",
+  };
   const changedOther = {
     ...baseData,
     mailState: "semTriagem",
@@ -4429,6 +4433,10 @@ test("assinaturas puras por aba e de contadores do cabeçalho separam mudanças 
     core.tabRenderSignature("quadro", changedOther),
   );
   assert.equal(
+    core.tabRenderSignature("dia", baseData),
+    core.tabRenderSignature("dia", changedMailOnly),
+  );
+  assert.notEqual(
     core.tabRenderSignature("dia", baseData),
     core.tabRenderSignature("dia", changedOther),
   );
@@ -4552,6 +4560,8 @@ test("o timer de 20 s nas abas inativas não dispara nenhum comando do WhatsApp 
     );
     if (tab === "github") {
       assert.deepEqual(ticked, ["ajudantes_propostas"]);
+    } else if (tab === "dia") {
+      assert.deepEqual(ticked.sort(), ["ajudantes_propostas", "painel_board"]);
     } else if (tab === "email") {
       assert.deepEqual(ticked.sort(), ["painel_board", "painel_mail_state"]);
     } else {
@@ -4891,7 +4901,7 @@ test("benchmark de regressão: contagem de IPCs e reconstruções de DOM por tic
 
   const body = page.querySelector("#pn-body");
   const expected = {
-    dia: { totalIpc: 1, rebuilt: false },
+    dia: { totalIpc: 2, rebuilt: true },
     quadro: { totalIpc: 1, rebuilt: false },
     whatsapp: { totalIpc: 6, rebuilt: false },
     email: { totalIpc: 2, rebuilt: true },
