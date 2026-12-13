@@ -32,6 +32,8 @@ use super::adaptador::{
 };
 use super::autorizacao::{self, Aprovacao, Config};
 use super::bloqueio::{self, Bloqueio, Cofre};
+pub use super::comum::Fim;
+use super::comum::{self, texto_a_digitar, texto_curto};
 use super::esc::{self, Vigia};
 use super::resultado::{Desfecho, ResultadoAcao, Via};
 use crate::mochi::registry::{
@@ -107,30 +109,6 @@ fn invalido(m: &str) -> ToolError {
     ToolError::InvalidInput(m.into())
 }
 
-fn texto_curto(v: &Value, max: usize, campo: &str) -> Result<String, ToolError> {
-    let t = v
-        .as_str()
-        .ok_or_else(|| invalido(&format!("{campo} deve ser texto")))?
-        .trim();
-    if t.is_empty() || t.chars().count() > max || t.chars().any(char::is_control) {
-        return Err(invalido(&format!("{campo} inválido")));
-    }
-    Ok(t.to_string())
-}
-
-/// O texto a digitar: até 1000 caracteres; quebra de linha e tabulação valem, os demais controles não.
-fn texto_a_digitar(v: &Value) -> Result<String, ToolError> {
-    let t = v.as_str().ok_or_else(|| invalido("texto deve ser texto"))?;
-    if t.is_empty()
-        || t.chars().count() > MAX_TEXTO_PASSO
-        || t.chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-    {
-        return Err(invalido("texto inválido"));
-    }
-    Ok(t.to_string())
-}
-
 fn planejar_passo(p: &Value) -> Result<Passo, ToolError> {
     let obj = p
         .as_object()
@@ -163,6 +141,7 @@ fn planejar_passo(p: &Value) -> Result<Passo, ToolError> {
             let texto = texto_a_digitar(
                 obj.get("texto")
                     .ok_or_else(|| invalido("digitar exige o texto"))?,
+                MAX_TEXTO_PASSO,
             )?;
             let acrescentar = match obj.get("modo").and_then(Value::as_str) {
                 None | Some("substituir") => false,
@@ -1241,14 +1220,6 @@ fn registrar(env: &Ambiente, s: SaidaPasso) -> SaidaPasso {
 
 // ── A sequência (M5.6) ────────────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fim {
-    Concluida,
-    Falhou,
-    Recusada,
-    Interrompida,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Linha {
     pub n: usize,
@@ -1616,50 +1587,12 @@ fn marcar_se_uma_vez(cfg: &Config) {
 }
 
 pub fn desfecho_da_ferramenta(rel: Relatorio) -> Result<Value, ToolError> {
-    match rel.fim {
-        Fim::Concluida => Ok(rel.como_json()),
-        Fim::Interrompida => Err(ToolError::Cancelled),
-        Fim::Recusada => Err(ToolError::PermissionDenied(rel.texto_de_falha())),
-        Fim::Falhou => Err(ToolError::ExecutionFailed(rel.texto_de_falha())),
-    }
-}
-
-fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
-    if out.get("ok") == Some(&json!(true))
-        && out
-            .get("passos")
-            .and_then(Value::as_array)
-            .is_some_and(|p| !p.is_empty())
-    {
-        Ok(())
-    } else {
-        Err(ToolError::VerificationFailed(
-            "a ação não terminou com efeito confirmado".into(),
-        ))
-    }
+    comum::desfecho_da_ferramenta(rel.fim, || rel.como_json(), || rel.texto_de_falha())
 }
 
 /// Só a contagem e o resultado: nunca o aplicativo, o nome do controle, o texto digitado nem a tela.
 fn audit(args: &Value, res: &Result<Value, ToolError>) -> String {
-    let pedidos = args
-        .get("passos")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    match res {
-        Ok(v) => format!(
-            "agir na tela: {} passos, efeito confirmado",
-            v.get("passos")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len)
-        ),
-        Err(ToolError::PermissionDenied(_)) => {
-            format!("agir na tela: {pedidos} passos pedidos, recusado")
-        }
-        Err(ToolError::Cancelled) => {
-            format!("agir na tela: {pedidos} passos pedidos, interrompido")
-        }
-        Err(_) => format!("agir na tela: {pedidos} passos pedidos, falhou"),
-    }
+    comum::auditar_passos("agir na tela", args, res)
 }
 
 fn dry_run(args: &Value) -> Result<String, ToolError> {
@@ -1747,7 +1680,7 @@ pub fn tool() -> ToolDefinition {
         check_availability: disponivel,
         dry_run,
         execute: exec,
-        verify: verificar,
+        verify: comum::verificar,
         audit_summary: audit,
     }
 }
