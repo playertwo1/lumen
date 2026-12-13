@@ -48,7 +48,7 @@ jobs:
 
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: npm
           cache-dependency-path: windows/package-lock.json
 
@@ -65,10 +65,19 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Set up Python for release-note validation
+      - name: Lint
+        run: npm run lint
+
+      - name: Format check
+        run: npm run format:check
+
+      - name: Set up Python for validation
         uses: actions/setup-python@v6
         with:
           python-version: "3.x"
+
+      - name: Pre-commit validation checks
+        run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Build the hook for Rust tests
         run: cargo build --release -p coucou-hook
@@ -94,23 +103,59 @@ jobs:
       - name: Generate Lumen icons
         run: npm run icons
 
-      # Three files carry the version and they drift silently. Publishing a
+      # Five files carry the version and they drift silently. Publishing a
       # "0.1.1" that installs a 0.1.0 is the kind of thing nobody notices until
       # a bug report arrives against the wrong build.
       - name: Check the tag and every version agree
         if: startsWith(github.ref, 'refs/tags/windows-v')
-        shell: pwsh
+        shell: python
         run: |
-          $tag  = $env:GITHUB_REF_NAME -replace '^windows-v', ''
-          $conf = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
-          $pkg  = (Get-Content package.json | ConvertFrom-Json).version
-          $cargo = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"').Matches[0].Groups[1].Value
-          "tag=$tag tauri.conf=$conf package.json=$pkg Cargo.toml=$cargo"
-          $bad = @()
-          if ($tag -ne $conf)  { $bad += "tauri.conf.json says $conf" }
-          if ($tag -ne $pkg)   { $bad += "package.json says $pkg" }
-          if ($tag -ne $cargo) { $bad += "Cargo.toml says $cargo" }
-          if ($bad) { throw "tag says $tag but $($bad -join '; ')" }
+          import json
+          import os
+          import re
+          import sys
+          import tomllib
+          from pathlib import Path
+
+          tag = re.sub(r"^windows-v", "", os.environ["GITHUB_REF_NAME"])
+
+          conf = json.loads(Path("src-tauri/tauri.conf.json").read_text(encoding="utf-8")).get("version")
+          pkg = json.loads(Path("package.json").read_text(encoding="utf-8")).get("version")
+
+          pkg_lock = json.loads(Path("package-lock.json").read_text(encoding="utf-8"))
+          pkg_lock_ver = pkg_lock.get("version")
+          root_pkg = pkg_lock.get("packages", {}).get("", {})
+          pkg_lock_root_ver = root_pkg.get("version") if isinstance(root_pkg, dict) else None
+
+          cargo_toml = tomllib.loads(Path("Cargo.toml").read_text(encoding="utf-8"))
+          cargo_ver = (
+              cargo_toml.get("workspace", {}).get("package", {}).get("version")
+              or cargo_toml.get("package", {}).get("version")
+          )
+
+          cargo_lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
+          cargo_lock_versions = {"coucou": None, "coucou-hook": None}
+          for entry in cargo_lock.get("package", []):
+              if isinstance(entry, dict) and entry.get("name") in cargo_lock_versions:
+                  cargo_lock_versions[entry["name"]] = entry.get("version")
+
+          checks = [
+              ("tauri.conf.json", conf),
+              ("package.json", pkg),
+              ("package-lock.json (version)", pkg_lock_ver),
+              ('package-lock.json (packages[""].version)', pkg_lock_root_ver),
+              ("Cargo.toml", cargo_ver),
+              ("Cargo.lock (coucou)", cargo_lock_versions["coucou"]),
+              ("Cargo.lock (coucou-hook)", cargo_lock_versions["coucou-hook"]),
+          ]
+          print("tag=" + tag + " " + " ".join(f"{name}={ver}" for name, ver in checks))
+
+          bad = [f"{name} says {ver}" for name, ver in checks if ver != tag]
+          if bad:
+              sys.exit(f"tag says {tag} but {'; '.join(bad)}")
+
+      - name: Build synthetic bundle
+        run: npm run synthetic:build
 
       # `npm run build` (run by tauri as beforeBuildCommand) builds coucou-hook
       # first, which tauri.conf.json then bundles as a resource. `pack` then
