@@ -9,8 +9,9 @@
 use std::fs::File;
 use std::io::{BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use serde::Serialize;
@@ -277,14 +278,64 @@ fn system_device(host: &cpal::Host) -> Option<cpal::Device> {
     }
 }
 
+/// Health of an active [`Capture`] stream, read lock-free by callers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureHealth {
+    /// Stream is open and delivering samples.
+    Healthy,
+    /// A stream error occurred and the audio thread is attempting a bounded reopen.
+    Recovering,
+    /// All reopen attempts failed; capture will not deliver further samples.
+    Failed,
+}
+
+impl CaptureHealth {
+    const HEALTHY: u8 = 0;
+    const RECOVERING: u8 = 1;
+    const FAILED: u8 = 2;
+
+    fn from_u8(v: u8) -> Self {
+        match v {
+            Self::RECOVERING => Self::Recovering,
+            Self::FAILED => Self::Failed,
+            _ => Self::Healthy,
+        }
+    }
+
+    fn as_u8(self) -> u8 {
+        match self {
+            Self::Healthy => Self::HEALTHY,
+            Self::Recovering => Self::RECOVERING,
+            Self::Failed => Self::FAILED,
+        }
+    }
+}
+
+/// Internal events routed to the `coucou-audio` thread.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AudioEvent {
+    Stop,
+    /// A `cpal` stream error on the given stream generation.
+    StreamError(u64),
+}
+
+/// Bounded reopen backoff schedule after a stream error (3 attempts, <= 820 ms total).
+const REOPEN_BACKOFFS: [Duration; 3] = [
+    Duration::from_millis(120),
+    Duration::from_millis(250),
+    Duration::from_millis(450),
+];
+
 /// An open input. Dropping it (or `stop`) closes the device.
 pub struct Capture {
-    stop: Option<mpsc::Sender<()>>,
+    stop: Option<mpsc::Sender<AudioEvent>>,
     /// Disconnected once the stream's thread has ended.
     done: Option<mpsc::Receiver<()>>,
     thread: Option<std::thread::JoinHandle<()>>,
     /// Emptied by `stop`: past it, nothing more reaches the sink.
     sink: Arc<Mutex<Option<Sink>>>,
+    /// Lock-free stream health state updated by `coucou-audio`.
+    health: Arc<AtomicU8>,
 }
 
 type Sink = Box<dyn FnMut(&[f32]) + Send>;
@@ -302,47 +353,56 @@ impl Capture {
         sink: impl FnMut(&[f32]) + Send + 'static,
     ) -> Result<Capture, String> {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
-        let (stop_tx, stop_rx) = mpsc::channel::<()>();
+        let (event_tx, event_rx) = mpsc::channel::<AudioEvent>();
         let (done_tx, done_rx) = mpsc::channel::<()>();
         let sink: Arc<Mutex<Option<Sink>>> = Arc::new(Mutex::new(Some(Box::new(sink))));
+        let health = Arc::new(AtomicU8::new(CaptureHealth::Healthy.as_u8()));
         let gate = sink.clone();
+        let thread_health = health.clone();
+        let thread_tx = event_tx.clone();
         let thread = std::thread::Builder::new()
             .name("coucou-audio".into())
             .spawn(move || {
                 let _done = done_tx;
-                let gated = move |samples: &[f32]| {
-                    if let Ok(mut sink) = gate.lock() {
-                        if let Some(sink) = sink.as_mut() {
-                            sink(samples);
-                        }
-                    }
-                };
-                let stream = match build_stream(&source, gated) {
+                let stream = match open_and_play_stream(&source, &gate, &thread_tx, 0) {
                     Ok(s) => s,
                     Err(err) => {
                         let _ = ready_tx.send(Err(err));
                         return;
                     }
                 };
-                if let Err(err) = stream.play() {
-                    let _ = ready_tx.send(Err(err.to_string()));
-                    return;
-                }
                 let _ = ready_tx.send(Ok(()));
-                let _ = stop_rx.recv();
-                drop(stream);
+                run_capture_loop(
+                    event_rx,
+                    thread_tx,
+                    thread_health,
+                    &REOPEN_BACKOFFS,
+                    stream,
+                    |stream_gen, tx| open_and_play_stream(&source, &gate, &tx, stream_gen),
+                );
             })
             .map_err(|e| e.to_string())?;
         match ready_rx.recv_timeout(Duration::from_secs(5)) {
             Ok(Ok(())) => Ok(Capture {
-                stop: Some(stop_tx),
+                stop: Some(event_tx),
                 done: Some(done_rx),
                 thread: Some(thread),
                 sink,
+                health,
             }),
             Ok(Err(err)) => Err(err),
             Err(_) => Err("the audio device did not answer".into()),
         }
+    }
+
+    /// Non-blocking snapshot of the capture stream's health.
+    pub fn health(&self) -> CaptureHealth {
+        CaptureHealth::from_u8(self.health.load(Ordering::Acquire))
+    }
+
+    /// True once a stream error could not be recovered after bounded reopen attempts.
+    pub fn has_failed(&self) -> bool {
+        self.health() == CaptureHealth::Failed
     }
 
     /// Stops the sink at once, then gives the device `STOP_WAIT` to close; a
@@ -352,7 +412,7 @@ impl Capture {
             *sink = None;
         }
         if let Some(tx) = self.stop.take() {
-            let _ = tx.send(());
+            let _ = tx.send(AudioEvent::Stop);
         }
         if let (Some(done), Some(thread)) = (self.done.take(), self.thread.take()) {
             if !wait_or_leave(&done, thread, STOP_WAIT) {
@@ -361,6 +421,137 @@ impl Capture {
                 );
             }
         }
+    }
+}
+
+/// Waits for `delay` while watching `event_rx` for `AudioEvent::Stop` or channel
+/// disconnect. Returns `true` if the backoff elapsed normally, `false` if stop arrived.
+fn wait_backoff(event_rx: &mpsc::Receiver<AudioEvent>, delay: Duration) -> bool {
+    let deadline = Instant::now() + delay;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return true;
+        }
+        match event_rx.recv_timeout(remaining) {
+            Ok(AudioEvent::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => return false,
+            Ok(AudioEvent::StreamError(_)) => continue,
+            Err(mpsc::RecvTimeoutError::Timeout) => return true,
+        }
+    }
+}
+
+/// Checks non-blockingly whether `AudioEvent::Stop` (or disconnect) is already queued.
+fn stop_requested(event_rx: &mpsc::Receiver<AudioEvent>) -> bool {
+    loop {
+        match event_rx.try_recv() {
+            Ok(AudioEvent::Stop) | Err(mpsc::TryRecvError::Disconnected) => return true,
+            Ok(AudioEvent::StreamError(_)) => continue,
+            Err(mpsc::TryRecvError::Empty) => return false,
+        }
+    }
+}
+
+/// Event loop for `coucou-audio`: waits for stop or stream errors, dropping dead
+/// streams and attempting bounded reopens with backoff.
+fn run_capture_loop<S, F>(
+    event_rx: mpsc::Receiver<AudioEvent>,
+    event_tx: mpsc::Sender<AudioEvent>,
+    health: Arc<AtomicU8>,
+    backoffs: &[Duration],
+    initial_stream: S,
+    mut open_stream: F,
+) where
+    F: FnMut(u64, mpsc::Sender<AudioEvent>) -> Result<S, String>,
+{
+    let mut stream = Some(initial_stream);
+    let mut generation: u64 = 0;
+    let mut err_count: u64 = 0;
+
+    while let Ok(event) = event_rx.recv() {
+        match event {
+            AudioEvent::Stop => break,
+            AudioEvent::StreamError(stream_gen) => {
+                if stream_gen != generation {
+                    continue;
+                }
+                err_count += 1;
+                let started = Instant::now();
+                health.store(CaptureHealth::Recovering.as_u8(), Ordering::Release);
+                crate::log::line(format!(
+                    "audio: stream_error gen={stream_gen} err_count={err_count}"
+                ));
+                // Drop the dead stream before attempting reopen so WASAPI releases it.
+                drop(stream.take());
+
+                let mut recovered = false;
+                for (idx, &delay) in backoffs.iter().enumerate() {
+                    let attempt = idx + 1;
+                    if !wait_backoff(&event_rx, delay) || stop_requested(&event_rx) {
+                        return;
+                    }
+                    let next_gen = generation + 1;
+                    match open_stream(next_gen, event_tx.clone()) {
+                        Ok(new_stream) => {
+                            generation = next_gen;
+                            stream = Some(new_stream);
+                            health.store(CaptureHealth::Healthy.as_u8(), Ordering::Release);
+                            crate::log::line(format!(
+                                "audio: reopen_ok attempt={attempt} err_count={err_count} elapsed_ms={}",
+                                started.elapsed().as_millis()
+                            ));
+                            recovered = true;
+                            break;
+                        }
+                        Err(_) => {
+                            crate::log::line(format!(
+                                "audio: reopen_retry attempt={attempt}/{} err_count={err_count}",
+                                backoffs.len()
+                            ));
+                        }
+                    }
+                }
+                if !recovered {
+                    health.store(CaptureHealth::Failed.as_u8(), Ordering::Release);
+                    crate::log::line(format!(
+                        "audio: reopen_failed attempts={} err_count={err_count} elapsed_ms={}",
+                        backoffs.len(),
+                        started.elapsed().as_millis()
+                    ));
+                    return;
+                }
+            }
+        }
+    }
+    drop(stream);
+}
+
+fn open_and_play_stream(
+    source: &Source,
+    gate: &Arc<Mutex<Option<Sink>>>,
+    event_tx: &mpsc::Sender<AudioEvent>,
+    generation: u64,
+) -> Result<cpal::Stream, String> {
+    let try_open = |src: &Source| -> Result<cpal::Stream, String> {
+        let gate_clone = gate.clone();
+        let gated = move |samples: &[f32]| {
+            if let Ok(mut sink) = gate_clone.lock() {
+                if let Some(sink) = sink.as_mut() {
+                    sink(samples);
+                }
+            }
+        };
+        let stream = build_stream(src, gated, event_tx.clone(), generation)?;
+        stream.play().map_err(|e| e.to_string())?;
+        Ok(stream)
+    };
+    match try_open(source) {
+        Ok(stream) => Ok(stream),
+        Err(err) if matches!(source, Source::Mic(Some(_))) => {
+            crate::log::line("audio: named_mic_fallback_default");
+            try_open(&Source::Mic(None)).map_err(|_| err)
+        }
+        Err(err) => Err(err),
     }
 }
 
@@ -389,6 +580,8 @@ impl Drop for Capture {
 fn build_stream(
     source: &Source,
     mut sink: impl FnMut(&[f32]) + Send + 'static,
+    event_tx: mpsc::Sender<AudioEvent>,
+    generation: u64,
 ) -> Result<cpal::Stream, String> {
     let device = open_device(source).ok_or("no audio device")?;
     let supported = if *source == Source::System && cfg!(windows) {
@@ -422,7 +615,9 @@ fn build_stream(
             sink(&out);
         }
     };
-    let err_fn = |err: cpal::Error| crate::log::line(format!("audio: {err}"));
+    let err_fn = move |_err: cpal::Error| {
+        let _ = event_tx.send(AudioEvent::StreamError(generation));
+    };
     let stream = match format {
         cpal::SampleFormat::F32 => device.build_input_stream::<f32, _, _>(
             config,
@@ -838,6 +1033,241 @@ mod tests {
         assert_eq!(
             u32::from_le_bytes([bytes[40], bytes[41], bytes[42], bytes[43]]),
             8
+        );
+    }
+
+    struct FakeStream {
+        drops: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Drop for FakeStream {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn stream_error_drops_dead_stream_and_reopens_to_same_sink() {
+        use std::sync::atomic::AtomicUsize;
+
+        let (event_tx, event_rx) = mpsc::channel::<AudioEvent>();
+        let health = Arc::new(AtomicU8::new(CaptureHealth::Healthy.as_u8()));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let sink = Arc::new(Mutex::new(Vec::<f32>::new()));
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        // Initial stream delivers pre-error samples.
+        sink.lock().unwrap().extend_from_slice(&[0.1, 0.2]);
+        let initial = FakeStream {
+            drops: drops.clone(),
+        };
+
+        let thread_tx = event_tx.clone();
+        let thread_health = health.clone();
+        let thread_drops = drops.clone();
+        let thread_sink = sink.clone();
+        let thread_attempts = attempts.clone();
+        let backoffs = [
+            Duration::from_millis(5),
+            Duration::from_millis(5),
+            Duration::from_millis(5),
+        ];
+
+        let handle = std::thread::spawn(move || {
+            run_capture_loop(
+                event_rx,
+                thread_tx,
+                thread_health,
+                &backoffs,
+                initial,
+                move |_gen, _tx| {
+                    let n = thread_attempts.fetch_add(1, Ordering::SeqCst) + 1;
+                    // First reopen fails (device still switching), second succeeds.
+                    if n == 1 {
+                        return Err("device busy".into());
+                    }
+                    // New stream resumes writing to the same sink.
+                    thread_sink.lock().unwrap().extend_from_slice(&[0.3, 0.4]);
+                    Ok(FakeStream {
+                        drops: thread_drops.clone(),
+                    })
+                },
+            );
+        });
+
+        // Simulate a stream error on generation 0.
+        event_tx.send(AudioEvent::StreamError(0)).unwrap();
+
+        // Wait until the stream reopens and delivers new samples.
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while sink.lock().unwrap().len() < 4 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+
+        assert_eq!(
+            drops.load(Ordering::SeqCst),
+            1,
+            "dead stream must be dropped before reopen"
+        );
+        assert_eq!(attempts.load(Ordering::SeqCst), 2);
+        assert_eq!(
+            CaptureHealth::from_u8(health.load(Ordering::Acquire)),
+            CaptureHealth::Healthy
+        );
+        assert_eq!(*sink.lock().unwrap(), vec![0.1, 0.2, 0.3, 0.4]);
+
+        event_tx.send(AudioEvent::Stop).unwrap();
+        handle.join().unwrap();
+        assert_eq!(
+            drops.load(Ordering::SeqCst),
+            2,
+            "reopened stream dropped on stop"
+        );
+    }
+
+    #[test]
+    fn stream_error_marks_failed_after_bounded_reopen_exhaustion() {
+        use std::sync::atomic::AtomicUsize;
+
+        let (event_tx, event_rx) = mpsc::channel::<AudioEvent>();
+        let health = Arc::new(AtomicU8::new(CaptureHealth::Healthy.as_u8()));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        let initial = FakeStream {
+            drops: drops.clone(),
+        };
+        let thread_tx = event_tx.clone();
+        let thread_health = health.clone();
+        let thread_attempts = attempts.clone();
+        let backoffs = [
+            Duration::from_millis(5),
+            Duration::from_millis(5),
+            Duration::from_millis(5),
+        ];
+
+        let handle = std::thread::spawn(move || {
+            run_capture_loop(
+                event_rx,
+                thread_tx,
+                thread_health,
+                &backoffs,
+                initial,
+                move |_gen, _tx| {
+                    thread_attempts.fetch_add(1, Ordering::SeqCst);
+                    Err("no audio device".into())
+                },
+            );
+        });
+
+        event_tx.send(AudioEvent::StreamError(0)).unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(attempts.load(Ordering::SeqCst), 3);
+        assert_eq!(
+            CaptureHealth::from_u8(health.load(Ordering::Acquire)),
+            CaptureHealth::Failed
+        );
+    }
+
+    #[test]
+    fn stale_stream_error_from_previous_generation_is_ignored() {
+        use std::sync::atomic::AtomicUsize;
+
+        let (event_tx, event_rx) = mpsc::channel::<AudioEvent>();
+        let health = Arc::new(AtomicU8::new(CaptureHealth::Healthy.as_u8()));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        let initial = FakeStream {
+            drops: drops.clone(),
+        };
+        let thread_tx = event_tx.clone();
+        let thread_health = health.clone();
+        let thread_drops = drops.clone();
+        let thread_attempts = attempts.clone();
+        let backoffs = [Duration::from_millis(5)];
+
+        let handle = std::thread::spawn(move || {
+            run_capture_loop(
+                event_rx,
+                thread_tx,
+                thread_health,
+                &backoffs,
+                initial,
+                move |_gen, _tx| {
+                    thread_attempts.fetch_add(1, Ordering::SeqCst);
+                    Ok(FakeStream {
+                        drops: thread_drops.clone(),
+                    })
+                },
+            );
+        });
+
+        // First error on gen 0 reopens to gen 1.
+        event_tx.send(AudioEvent::StreamError(0)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while attempts.load(Ordering::SeqCst) < 1 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        // Stale error from gen 0 must be ignored.
+        event_tx.send(AudioEvent::StreamError(0)).unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+
+        assert_eq!(attempts.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            CaptureHealth::from_u8(health.load(Ordering::Acquire)),
+            CaptureHealth::Healthy
+        );
+
+        event_tx.send(AudioEvent::Stop).unwrap();
+        handle.join().unwrap();
+    }
+
+    #[test]
+    fn stop_interrupts_reopen_backoff_immediately() {
+        use std::sync::atomic::AtomicUsize;
+
+        let (event_tx, event_rx) = mpsc::channel::<AudioEvent>();
+        let health = Arc::new(AtomicU8::new(CaptureHealth::Healthy.as_u8()));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        let initial = FakeStream {
+            drops: drops.clone(),
+        };
+        let thread_tx = event_tx.clone();
+        let thread_health = health.clone();
+        let thread_attempts = attempts.clone();
+        let backoffs = [Duration::from_secs(5), Duration::from_secs(5)];
+
+        let handle = std::thread::spawn(move || {
+            run_capture_loop(
+                event_rx,
+                thread_tx,
+                thread_health,
+                &backoffs,
+                initial,
+                move |_gen, _tx| {
+                    thread_attempts.fetch_add(1, Ordering::SeqCst);
+                    Err("no audio device".into())
+                },
+            );
+        });
+
+        let started = Instant::now();
+        event_tx.send(AudioEvent::StreamError(0)).unwrap();
+        // Give the thread a moment to enter the backoff wait, then stop.
+        std::thread::sleep(Duration::from_millis(20));
+        event_tx.send(AudioEvent::Stop).unwrap();
+        handle.join().unwrap();
+
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+        assert_ne!(
+            CaptureHealth::from_u8(health.load(Ordering::Acquire)),
+            CaptureHealth::Failed
         );
     }
 }
