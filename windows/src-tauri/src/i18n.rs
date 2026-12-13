@@ -1072,6 +1072,7 @@ mod tests {
             "Full board",
             "Task",
             "Promise",
+            "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
             "My Day",
             "Open My Day",
             "Open My Day · Ctrl+Alt+B",
