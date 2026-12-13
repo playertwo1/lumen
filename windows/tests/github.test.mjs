@@ -776,7 +776,10 @@ test("a partial GitHub error keeps the data that arrived with it", () => {
   assert.deepEqual(info.data.pulse, pulse);
   assert.equal(info.loaded, true);
   assert.equal(info.configured, true);
-  assert.equal(info.error, "GitHub requires SSO authorization for an organization.");
+  assert.equal(
+    info.error,
+    "GitHub requires SSO authorization for an organization.",
+  );
 });
 
 test("a GitHub error without data still replaces the view with the error", () => {
