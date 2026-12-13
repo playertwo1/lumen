@@ -615,23 +615,6 @@ pub async fn google_restore_backup(app: AppHandle) -> Result<GoogleRestoreSummar
 }
 
 #[tauri::command]
-pub async fn google_calendar_list_events(
-    time_min: Option<String>,
-    time_max: Option<String>,
-    max_results: Option<u8>,
-) -> Result<Vec<GoogleCalendarEvent>, String> {
-    list_calendar_events_with(
-        &SystemCredentialStore,
-        &GoogleEndpoints::default(),
-        time_min.as_deref(),
-        time_max.as_deref(),
-        max_results,
-        now_utc_ms(),
-    )
-    .await
-}
-
-#[tauri::command]
 pub async fn google_agenda_snapshot(
     time_min: Option<String>,
     time_max: Option<String>,
@@ -2095,18 +2078,6 @@ fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
     })
 }
 
-async fn list_calendar_events_with(
-    store: &impl CredentialStore,
-    endpoints: &GoogleEndpoints,
-    time_min: Option<&str>,
-    time_max: Option<&str>,
-    max_results: Option<u8>,
-    now_ms: i64,
-) -> Result<Vec<GoogleCalendarEvent>, String> {
-    let limit = usize::from(max_results.unwrap_or(20).clamp(1, 50));
-    list_primary_events(store, endpoints, time_min, time_max, limit, now_ms).await
-}
-
 const AGENDA_EVENT_CAP: usize = 100;
 // shortcut: 8 páginas de 50, aumentar se a agenda principal passar de 400 eventos na janela.
 const CALENDAR_PAGE_CAP: usize = 8;
@@ -3420,10 +3391,9 @@ mod tests {
             ..Default::default()
         };
 
-        let events =
-            list_calendar_events_with(&store, &endpoints, None, None, None, 1_763_200_000_000)
-                .await
-                .unwrap();
+        let events = list_primary_events(&store, &endpoints, None, None, 20, 1_763_200_000_000)
+            .await
+            .unwrap();
         assert_eq!(events.len(), 1);
         assert_eq!(events[0].summary, "Call trimestral");
 

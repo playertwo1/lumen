@@ -880,7 +880,7 @@ fn plain_task_input(text: String) -> CreateTaskInput {
     }
 }
 
-/// Cria uma tarefa só com o título (ex.: "Virar tarefa" no Anotador), pelo mesmo caminho de `tasks_create`.
+/// Cria uma tarefa só com o título (ex.: "Virar tarefa" no Anotador), pelo mesmo caminho de `LocalState::create_and_enqueue`.
 pub fn create_plain(app: &AppHandle, text: String) -> Result<TodoItem, String> {
     let mgr = get(app).ok_or_else(|| "Gerenciador de tarefas indisponível.".to_string())?;
     let item = mgr
@@ -1062,24 +1062,6 @@ pub fn tasks_confirm_proposal(
         },
         now_utc_ms(),
     )?;
-    let _ = mgr.wake_tx.send(());
-    let _ = mgr.sync_wake_tx.send(());
-    emit_tasks_changed(&app);
-    emit_task_sync_state(&app, &mgr);
-    Ok(item)
-}
-
-#[tauri::command]
-pub fn tasks_create(
-    app: AppHandle,
-    mgr: State<Arc<TaskManager>>,
-    input: CreateTaskInput,
-) -> Result<TodoItem, String> {
-    let item = mgr
-        .local
-        .lock()
-        .unwrap()
-        .create_and_enqueue(input, now_utc_ms())?;
     let _ = mgr.wake_tx.send(());
     let _ = mgr.sync_wake_tx.send(());
     emit_tasks_changed(&app);
