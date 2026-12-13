@@ -75,6 +75,10 @@ export interface ViewActions {
   launched(): void;
   /** The big panel shrinks back to the island it grew from. */
   closePainel(): void;
+  /** Opens or closes the Big Panel from the Island header or companion control. */
+  togglePainel?(): void;
+  /** Opens or closes the on-demand companion action popover. */
+  toggleCompanionMenu?(trigger: HTMLElement): void;
   /** Brings up the card a session is waiting on (the big panel's "Show the card"). */
   showCardFor(pillId: string): void;
   /** The big panel's "Ask Lumen": it shrinks and the chat opens with the field focused. */
@@ -283,11 +287,43 @@ export function buildHeader(
     meuDiaBadge,
   );
 
+  const painelBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "hit-target header-painel-btn",
+      title: "Painel grande",
+      "aria-label": "Painel grande",
+      "aria-pressed": "false",
+      onclick: () => {
+        actions.blip();
+        actions.togglePainel?.();
+      },
+    },
+    svg(ICONS.expand, 16, { stroke: 1.7 }),
+  );
+  const companionMenuBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "hit-target header-companion-menu-btn",
+      title: "Ações do companheiro",
+      "aria-label": "Ações do companheiro",
+      "aria-haspopup": "dialog",
+      "aria-expanded": "false",
+      onclick: () => {
+        actions.blip();
+        actions.toggleCompanionMenu?.(companionMenuBtn);
+      },
+    },
+    svg(ICONS.ellipsis, 16),
+  );
   // Direto em Ajustes → Geral: o painel rápido da ilha só repetia o caminho.
   const gearBtn = h(
     "button",
     {
       type: "button",
+      class: "hit-target",
       title: tl("Settings"),
       "aria-label": tl("Settings"),
       onclick: () => openHub("general"),
@@ -298,6 +334,7 @@ export function buildHeader(
     "button",
     {
       type: "button",
+      class: "hit-target",
       title: tl("Mute"),
       "aria-label": tl("Mute"),
       onclick: () => actions.toggleSound(),
@@ -310,7 +347,7 @@ export function buildHeader(
     "button",
     {
       type: "button",
-      class: "close",
+      class: "close hit-target",
       title: tl("Close"),
       "aria-label": tl("Close"),
       onclick: () => actions.collapse(),
@@ -369,12 +406,15 @@ export function buildHeader(
     tabLaunch,
     tabTasks,
     tabAgenda,
+    tabClipboard,
   );
   const headerActions = h(
     "div",
     { class: "header-actions" },
     planPills,
     meuDiaBtn,
+    painelBtn,
+    companionMenuBtn,
     gearBtn,
     soundBtn,
     closeBtn,
@@ -388,7 +428,6 @@ export function buildHeader(
       tabListEl,
       tabNotes,
       tabMail,
-      tabClipboard,
       tabOcr,
     ),
     headerActions,
@@ -427,6 +466,8 @@ export function buildHeader(
       tabOcr.classList.toggle("on", v === "ocr");
       tabAgenda.classList.toggle("on", v === "agenda");
       tablist.sync(activeTabKey(v));
+      painelBtn.classList.toggle("on", v === "painel");
+      painelBtn.setAttribute("aria-pressed", v === "painel" ? "true" : "false");
       gearBtn.classList.toggle("on", v === "settings");
       clear(gearBtn);
       gearBtn.append(
