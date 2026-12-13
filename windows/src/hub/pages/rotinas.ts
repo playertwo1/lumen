@@ -3,6 +3,7 @@
 // aprovação), apagar e rodar são cliques daqui. Vazio por padrão. Sem timer: a página lê quando
 // abre e quando o Rust avisa que mudou. Texto de ferramenta e argumento entra como texto.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
@@ -70,20 +71,23 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
-  const report = h("div", { class: "hub-note", role: "status" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
+  const report = liveBannerSlot({ class: "hub-note" });
   const stateBox = h("div", { class: "hub-state-slot" });
   const proposalsBox = h("div", { class: "av-list" });
   const listBox = h("div", { class: "av-list" });
   const formBox = h("div", { class: "av-settings" });
-  page.append(message, report, stateBox, proposalsBox, listBox, formBox);
+  page.append(message.el, report.el, stateBox, proposalsBox, listBox, formBox);
 
   let view: RotinasView | null = null;
   let left = false;
 
   function show(result: RotinasResult<RotinasView>) {
     if (left) return;
-    message.textContent = "";
+    message.clear();
     const valid =
       result.ok &&
       result.value != null &&
@@ -104,9 +108,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           ),
         );
       } else {
-        message.textContent = result.ok
-          ? t("Could not load routines")
-          : result.error;
+        message.show(result.ok ? t("Could not load routines") : result.error, {
+          force: true,
+        });
       }
       return;
     }
@@ -224,9 +228,15 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         button(
           t("Run"),
           () => {
-            report.textContent = t("Running the routine…");
+            report.show(t("Running the routine…"), {
+              politeness: "polite",
+              force: true,
+            });
             void RotinasBridge.run(r.id).then((res) => {
-              report.textContent = res.ok ? res.value : res.error;
+              report.show(res.ok ? res.value : res.error, {
+                politeness: res.ok ? "polite" : "assertive",
+                force: true,
+              });
             });
           },
           "primary",
@@ -286,7 +296,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const v = view;
     let draft = inicial;
     let picking = false;
-    const error = h("div", { class: "hub-note ac-error", role: "alert" });
+    const error = liveBannerSlot({
+      class: "hub-note ac-error",
+      politeness: "assertive",
+    });
     const preview = h("div", { class: "av-quote", "aria-label": "Prévia" });
     const body = h("div", { class: "av-settings" });
     const vigiaNome = () => {
@@ -729,7 +742,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           class: "hub-note",
           text: "Salvar nunca executa a rotina, e qualquer mudança pede a sua aprovação de novo.",
         }),
-        error,
+        error.el,
         h(
           "div",
           { class: "av-actions" },
@@ -742,13 +755,13 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const save = () => {
       const problema = validarRascunho(draft, v.ferramentas, v.maxPassos);
       if (problema) {
-        error.textContent = problema;
+        error.show(problema, { force: true });
         return;
       }
       void RotinasBridge.save(montarEntrada(draft, v.ferramentas)).then(
         (res) => {
           if (!res.ok) {
-            error.textContent = res.error;
+            error.show(res.error, { force: true });
             return;
           }
           clear(formBox);
