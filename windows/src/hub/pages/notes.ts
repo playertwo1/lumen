@@ -145,6 +145,7 @@ function personaAvatar(
 }
 
 export async function notesPage(page: HTMLElement, ctx: HubContext) {
+  const navTarget = ctx.consumeNavigationTarget?.() ?? null;
   let state: NotesState = (await FlowBridge.notes()) ?? {
     notes: [],
     recording: null,
@@ -152,10 +153,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   };
   let personasState: PersonasState =
     (await FlowBridge.personasState()) ?? defaultPersonasState();
-  let selected: string | null = state.recording ?? state.notes[0]?.id ?? null;
+  const targetNote = navTarget?.noteId
+    ? (state.notes.find((n) => n.id === navTarget.noteId) ?? null)
+    : null;
+  let selected: string | null =
+    targetNote?.id ?? state.recording ?? state.notes[0]?.id ?? null;
   let tab: "summary" | "transcript" = "summary";
   // Revisar abre primeiro só se houver pendências; notas antigas ficam em Todas.
-  let view: NotesView = reviewCount(state.notes) > 0 ? "review" : "all";
+  let view: NotesView = targetNote
+    ? targetNote.review === "archived"
+      ? "archived"
+      : "all"
+    : reviewCount(state.notes) > 0
+      ? "review"
+      : "all";
   let taskDraft: {
     id: string;
     title: string;
@@ -653,6 +664,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       {
         type: "button",
         class: "hub-note-item",
+        "data-note-id": noteId,
         onclick: () => {
           selected = noteId;
           showPersonas = false;
@@ -2171,6 +2183,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
   drawList();
   drawDetail();
+  if (targetNote) {
+    const targetBtn = listEl.querySelector(
+      `[data-note-id="${targetNote.id}"]`,
+    ) as HTMLElement | null;
+    targetBtn?.scrollIntoView?.({ block: "nearest" });
+    targetBtn?.focus?.();
+  }
   const unlistenNotes = await onEvent<string>("notes-changed", (id) => {
     void reloadNote(typeof id === "string" ? id : "");
   });

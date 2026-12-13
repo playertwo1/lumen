@@ -583,12 +583,13 @@ export async function tasksPage(
   activeCleanup?.();
   activeCleanup = null;
 
+  const navTarget = _ctx?.consumeNavigationTarget?.() ?? null;
   let snap: TasksSnapshot = (await TasksBridge.state()) ?? emptySnapshot();
   let filter: FilterKind = "all";
   let query = "";
   let draftProposal: TodoProposal | null = null;
   let editingId: string | null = null;
-  let focusTaskId: string | null = null;
+  let focusTaskId: string | null = navTarget?.taskId ?? null;
   let draftTargetKey: string | null = null;
   let activeDraft: ScheduleFieldValues | null = null;
   let activeFieldsHandle: ScheduleFieldsHandle | null = null;
@@ -2141,6 +2142,12 @@ export async function tasksPage(
   renderInspector();
   renderFilters();
   renderList();
+
+  if (navTarget?.captureText !== undefined) {
+    captureInput.value = navTarget.captureText;
+    updateCaptureButtons();
+    captureInput.focus();
+  }
 
   const offChanged = await onEvent("tasks-changed", () => void reload());
   const offVoice = await onEvent<boolean>("tasks-voice-state", (on) => {
