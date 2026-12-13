@@ -1,19 +1,22 @@
 name: Relay
 
 # Checks for the APNs Live Activity Cloudflare Worker (relay/):
-# TypeScript typecheck and Wrangler bundle dry-run. Nothing is deployed.
+# Biome lint/format check, TypeScript typecheck, unit tests, and Wrangler
+# bundle dry-run. Nothing is deployed.
 
 on:
   pull_request:
     paths:
       - 'biome.json'
       - 'relay/**'
+      - 'biome.json'
       - '.github/workflows/relay.yml'
   push:
     branches: [main]
     paths:
       - 'biome.json'
       - 'relay/**'
+      - 'biome.json'
       - '.github/workflows/relay.yml'
   workflow_dispatch:
 
@@ -34,8 +37,14 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: relay/package-lock.json }
       - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Format check
+        run: npm run format:check
       - name: Types
         run: npm run typecheck
+      - name: Tests
+        run: npm test
       - name: A deploy builds (nothing is uploaded)
         env: { WRANGLER_SEND_METRICS: "false" }
         run: npx wrangler deploy --dry-run --outdir "$RUNNER_TEMP/coucou-relay-build"

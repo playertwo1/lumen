@@ -3730,10 +3730,10 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
     .fire("click");
   assert.deepEqual(cols(), ["precisa", "afazer", "esperando", "feito"]);
   assert.match(page.textContent, /Bia Sintetica/);
-  // Tarefa não tem aba no painel: o cartão só mostra (não é botão).
+  // Conversas e tarefas abrem sua aba no painel (são botões).
   const abrem = () =>
     page.find(".pn-q-open").filter((b) => b.getAttribute("type") === "button");
-  assert.equal(abrem().length, 2, "conversas abrem; a tarefa não");
+  assert.equal(abrem().length, 3, "conversas e tarefa abrem no painel");
   // Mover para…: o mesmo token de uso único, pelo comando da ilha.
   const select = page.find(".pn-q-col")[0].find("select")[0];
   select.value = "esperando";
