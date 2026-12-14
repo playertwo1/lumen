@@ -359,6 +359,110 @@ export function button(
   }) as HTMLButtonElement;
 }
 
+export interface InlineConfirmOptions {
+  /** Item-specific warning text shown in the banner and announced to screen readers. */
+  message: string;
+  /** Element that triggered the confirmation; receives focus again on Cancel or Escape. */
+  trigger: HTMLElement;
+  /** Container where the inline banner is appended before focusing Cancel. */
+  host: HTMLElement;
+  /** Action invoked when the user clicks the coral confirmation button. */
+  onConfirm: () => void | Promise<void>;
+  /** Label for the destructive confirmation button (defaults to localized "Confirm deletion"). */
+  confirmLabel?: string;
+  /** Label for the safe cancel button (defaults to localized "Cancel"). */
+  cancelLabel?: string;
+  /** Optional extra CSS class(es) appended to the `.hub-warn.hub-confirm-banner` root. */
+  className?: string;
+  /** Optional callback invoked whenever the banner is closed. */
+  onClose?: () => void;
+}
+
+export interface InlineConfirmScope {
+  /** Opens a new inline confirmation banner, closing any previously open one in this scope. */
+  open(opts: InlineConfirmOptions): HTMLElement;
+  /** Closes the currently open banner, optionally restoring focus to its trigger button. */
+  close(restoreFocus?: boolean): void;
+  /** Currently open banner element, or null if none is open. */
+  readonly active: HTMLElement | null;
+}
+
+/**
+ * Shared inline confirmation controller for destructive Hub actions.
+ * Keeps at most one confirmation banner open per scope, places initial focus on
+ * Cancel, dismisses on Escape with focus restoration, and announces the prompt
+ * with role="alert".
+ */
+export function createInlineConfirmScope(): InlineConfirmScope {
+  let activeBanner: HTMLElement | null = null;
+  let activeTrigger: HTMLElement | null = null;
+  let activeOnClose: (() => void) | null = null;
+
+  const close = (restoreFocus = false) => {
+    if (!activeBanner) return;
+    const banner = activeBanner;
+    const trigger = activeTrigger;
+    const onClose = activeOnClose;
+    activeBanner = null;
+    activeTrigger = null;
+    activeOnClose = null;
+    banner.remove();
+    onClose?.();
+    if (restoreFocus) trigger?.focus?.();
+  };
+
+  const open = (opts: InlineConfirmOptions): HTMLElement => {
+    close(false);
+
+    const confirmBtn = button(
+      opts.confirmLabel ?? t("Confirm deletion"),
+      () => {
+        close(false);
+        void opts.onConfirm();
+      },
+      "danger",
+      true,
+    );
+    const cancelBtn = button(
+      opts.cancelLabel ?? t("Cancel"),
+      () => close(true),
+      "",
+      true,
+    );
+    const bannerClass = ["hub-warn", "hub-confirm-banner", opts.className ?? ""]
+      .filter(Boolean)
+      .join(" ");
+    const banner = alertBanner(
+      { class: bannerClass, silent: true },
+      h("span", { class: "hub-confirm-text", text: opts.message }),
+      h("div", { class: "hub-confirm-actions" }, confirmBtn, cancelBtn),
+    );
+    banner.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close(true);
+      }
+    });
+
+    activeBanner = banner;
+    activeTrigger = opts.trigger;
+    activeOnClose = opts.onClose ?? null;
+    opts.host.append(banner);
+    cancelBtn.focus();
+    announce(opts.message, { politeness: "assertive" });
+    return banner;
+  };
+
+  return {
+    open,
+    close,
+    get active() {
+      return activeBanner;
+    },
+  };
+}
+
 /** Centered loading card with polite status live region. */
 export function loadingState(message = t("Loading…")): HTMLElement {
   return statusBanner(

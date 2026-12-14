@@ -519,6 +519,13 @@ test("Ctrl stands in for ⌘ inside the island", () => {
     islandKeyAction(ctrl("ArrowRight"), { view: "prompt", inTextField: true }),
     null,
   );
+  // Painel grande: Ctrl+1..9 e Ctrl+ArrowLeft/Right não disparam ações de pílulas da ilha.
+  const panelCtx = { view: "painel", inTextField: false };
+  assert.equal(islandKeyAction(ctrl("1", "Digit1"), panelCtx), null);
+  assert.equal(islandKeyAction(ctrl("2", "Digit2"), panelCtx), null);
+  assert.equal(islandKeyAction(ctrl("9", "Digit9"), panelCtx), null);
+  assert.equal(islandKeyAction(ctrl("ArrowLeft"), panelCtx), null);
+  assert.equal(islandKeyAction(ctrl("ArrowRight"), panelCtx), null);
   // Anything with another modifier, or no Ctrl, is left alone.
   assert.equal(
     islandKeyAction(
