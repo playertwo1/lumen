@@ -397,7 +397,16 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     "fallback do card deve exibir inicial colorida",
   );
 
-  // Seleção de múltiplos arquivos .yaml no input preenche textarea concatenado.
+  // Seleção de múltiplos arquivos .yaml no input preenche textarea concatenado e abre a gaveta avançada.
+  const advancedDrawer = page
+    .find("details")
+    .find((d) => d.classList.contains("notes-advanced-drawer"));
+  assert.ok(advancedDrawer, "deve renderizar a gaveta Ferramentas avançadas");
+  assert.equal(
+    advancedDrawer.open,
+    false,
+    "Ferramentas avançadas deve abrir recolhida por padrão",
+  );
   const fileInput = page
     .find("input")
     .find((i) => i.getAttribute("type") === "file");
@@ -415,15 +424,25 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
   ];
   fileInput.fire("change");
   await flush();
+  assert.equal(
+    advancedDrawer.open,
+    true,
+    "escolher arquivos deve expandir Ferramentas avançadas para revisão/importação",
+  );
   const importArea = page
     .find("textarea")
-    .find((ta) => ta.getAttribute("placeholder")?.includes(".yaml"));
+    .find(
+      (ta) =>
+        ta.getAttribute("placeholder") ===
+        "Cole o texto de uma ou mais personas em JSON ou YAML",
+    );
+  assert.ok(importArea, "textarea deve usar placeholder em linguagem simples");
   assert.equal(
     importArea.value,
     "id: curador\nname: Curador\n---\nid: tradutor_id\nname: Tradutor",
   );
 
-  // Fluxo ADB: estado de loading + sucesso; depois erro e sucesso em Restaurar 15 padrões.
+  // Fluxo ADB: estado de loading + sucesso; depois erro e sucesso em Restaurar 15 padrões (com confirmação inline).
   let resolveAdb;
   t.mock.method(
     FlowBridge,
@@ -458,7 +477,9 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
   );
 
   let failReset = true;
+  let resetCalls = 0;
   t.mock.method(FlowBridge, "resetDefaultPersonas", async () => {
+    resetCalls += 1;
     if (failReset) throw new Error("Falha sintética ao restaurar padrões");
     return {
       personas: [persona],
@@ -469,7 +490,17 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     .find("button")
     .find((b) => b.textContent === "Restaurar 15 padrões")
     .fire("click");
+  assert.equal(
+    resetCalls,
+    0,
+    "clicar em Restaurar 15 padrões não deve chamar resetDefaultPersonas sem confirmação",
+  );
+  page
+    .find("button")
+    .find((b) => b.textContent === "Confirmar restauração")
+    .fire("click");
   await flush();
+  assert.equal(resetCalls, 1);
   assert.match(page.textContent, /Falha sintética ao restaurar padrões/);
 
   failReset = false;
@@ -477,8 +508,266 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     .find("button")
     .find((b) => b.textContent === "Restaurar 15 padrões")
     .fire("click");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Confirmar restauração")
+    .fire("click");
   await flush();
+  assert.equal(resetCalls, 2);
   assert.match(page.textContent, /1 personas padrão restauradas\./);
+});
+
+test("Gerenciador de personas exibe ordem limpa, omite exemplo sintético/QwenPaw e exige confirmação inline para restaurar padrões", async (t) => {
+  t.mock.method(globalThis, "setInterval", () => 1);
+  t.mock.method(globalThis, "clearInterval", () => {});
+  const persona = {
+    id: "clara",
+    name: "Clara",
+    role: "Estrategista",
+    avatar: "",
+    identity: "Direta e prática.",
+    userProfile: "",
+    rules: "",
+    persona: "",
+    firstMessage: "",
+    mesExample: "",
+    tags: ["foco"],
+    interestFilter: "",
+    isPrimaryCompanion: true,
+    enabled: true,
+    color: "#E99A3D",
+  };
+  let personasList = [persona];
+  const note = {
+    id: "nota-personas-drawer",
+    title: "Nota principal",
+    titleEdited: false,
+    start: Date.UTC(2026, 3, 18, 12, 0),
+    startLocal: "",
+    status: "ready",
+    speakers: [],
+    lines: [{ id: "l1", speaker: "me", start: 0, end: 1, text: "Texto" }],
+    summary: "Resumo",
+    keyPoints: [],
+    todos: [],
+    comments: [],
+  };
+
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "notes_list")
+      return {
+        notes: [
+          {
+            id: note.id,
+            title: note.title,
+            start: note.start,
+            startLocal: "",
+            status: note.status,
+            summary: note.summary,
+            keyPoints: [],
+            todos: [],
+            commentCount: 0,
+          },
+        ],
+        recording: null,
+        working: [],
+      };
+    if (cmd === "notes_get")
+      return {
+        note: args?.id === note.id ? note : null,
+        recording: null,
+        working: [],
+      };
+    if (cmd === "personas_state")
+      return {
+        personas: personasList,
+        settings: { enableCharacterComment: true, maxCommentCharacters: 15 },
+      };
+    return originalInvoke(cmd, args);
+  });
+
+  const page = root();
+  const ctx = {
+    hero: () => root(),
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
+  };
+  await notesPage(page, ctx);
+  t.after(() => ctx.onLeave());
+
+  // Abre Personas.
+  page
+    .find("button")
+    .find((b) => b.textContent.startsWith("Personas ("))
+    .fire("click");
+
+  // 1. Ordem prioritária no painel de detalhe: cabeçalho -> regras -> grid -> gaveta recolhida.
+  const detailEl = page.querySelector(".notes-personas-head").parentElement;
+  const childClasses = detailEl.children.map((el) => el.className);
+  const headIdx = childClasses.findIndex((c) =>
+    c.includes("notes-personas-head"),
+  );
+  const rulesIdx = childClasses.findIndex((c) =>
+    c.includes("notes-rules-card"),
+  );
+  const gridIdx = childClasses.findIndex((c) =>
+    c.includes("notes-personas-grid"),
+  );
+  const drawerIdx = childClasses.findIndex((c) =>
+    c.includes("notes-advanced-drawer"),
+  );
+  assert.ok(
+    headIdx >= 0 &&
+      headIdx < rulesIdx &&
+      rulesIdx < gridIdx &&
+      gridIdx < drawerIdx,
+    `ordem esperada head < rules < grid < drawer, obtido: ${JSON.stringify(childClasses)}`,
+  );
+
+  // Cabeçalho contém Importar arquivo e ← Voltar à nota.
+  const headButtons = detailEl.children[headIdx]
+    .querySelectorAll("button")
+    .map((b) => b.textContent);
+  assert.deepEqual(headButtons, ["Importar arquivo", "← Voltar à nota"]);
+
+  // 2. Nenhum botão sintético ou jargão QwenPaw / --- no placeholder.
+  assert.equal(
+    page
+      .find("button")
+      .some((b) => b.textContent.includes("Preencher exemplo sintético")),
+    false,
+  );
+  assert.doesNotMatch(page.textContent, /QwenPaw/);
+  const textarea = detailEl.querySelector(".notes-import-textarea");
+  assert.equal(
+    textarea.getAttribute("placeholder"),
+    "Cole o texto de uma ou mais personas em JSON ou YAML",
+  );
+  assert.doesNotMatch(textarea.getAttribute("placeholder"), /QwenPaw|---/);
+
+  // Gaveta Ferramentas avançadas começa recolhida.
+  const drawer = detailEl.children[drawerIdx];
+  assert.equal(drawer.tagName, "DETAILS");
+  assert.equal(drawer.open, false);
+  assert.equal(
+    drawer.querySelector(".notes-advanced-summary").textContent,
+    "Ferramentas avançadas",
+  );
+
+  // 3. Clicar em Restaurar 15 padrões abre confirmação inline com foco em Cancelar e não chama reset.
+  let resetCalls = 0;
+  t.mock.method(FlowBridge, "resetDefaultPersonas", async () => {
+    resetCalls += 1;
+    return {
+      personas: personasList,
+      settings: { enableCharacterComment: true, maxCommentCharacters: 15 },
+    };
+  });
+
+  const resetBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Restaurar 15 padrões");
+  let resetFocused = 0;
+  resetBtn.focus = () => {
+    resetFocused += 1;
+  };
+  resetBtn.fire("click");
+  assert.equal(resetCalls, 0);
+
+  const banner = drawer.querySelector(".hub-confirm-banner");
+  assert.ok(banner, "deve renderizar banner inline .hub-confirm-banner");
+  assert.equal(banner.getAttribute("role"), "alert");
+  assert.match(
+    banner.textContent,
+    /Restaurar as 15 personas padrão\? Suas edições nas personas padrão serão substituídas/,
+  );
+
+  const cancelBtn = banner
+    .querySelectorAll("button")
+    .find((b) => b.textContent === "Cancelar");
+  assert.ok(cancelBtn, "deve exibir botão Cancelar");
+  assert.equal(
+    document.activeElement,
+    cancelBtn,
+    "foco inicial deve ir para Cancelar",
+  );
+
+  // Cancelar fecha o banner e devolve o foco ao botão de restaurar sem chamar o backend.
+  cancelBtn.fire("click");
+  assert.equal(drawer.querySelector(".hub-confirm-banner"), null);
+  assert.equal(resetCalls, 0);
+  assert.equal(resetFocused, 1);
+
+  // Escape também dispensa o banner e devolve o foco ao botão de restaurar.
+  resetBtn.fire("click");
+  const banner2 = drawer.querySelector(".hub-confirm-banner");
+  assert.ok(banner2);
+  banner2.fire("keydown", { key: "Escape" });
+  assert.equal(drawer.querySelector(".hub-confirm-banner"), null);
+  assert.equal(resetCalls, 0);
+  assert.equal(resetFocused, 2);
+
+  // Voltar à nota limpa a confirmação aberta e recolhe Ferramentas avançadas.
+  resetBtn.fire("click");
+  assert.ok(drawer.querySelector(".hub-confirm-banner"));
+  page
+    .find("button")
+    .find((b) => b.textContent === "← Voltar à nota")
+    .fire("click");
+  assert.equal(page.querySelector(".hub-confirm-banner"), null);
+
+  // Reabrir Personas mantém a gaveta recolhida e sem banner aberto.
+  page
+    .find("button")
+    .find((b) => b.textContent.startsWith("Personas ("))
+    .fire("click");
+  const reopenedDrawer = page.querySelector(".notes-advanced-drawer");
+  assert.equal(reopenedDrawer.open, false);
+  assert.equal(page.querySelector(".hub-confirm-banner"), null);
+
+  // Colar texto dentro de Ferramentas avançadas e importar continua funcionando.
+  let importedRaw = "";
+  t.mock.method(FlowBridge, "importPersonas", async (raw) => {
+    importedRaw = raw;
+    return {
+      personas: personasList,
+      settings: { enableCharacterComment: true, maxCommentCharacters: 15 },
+    };
+  });
+  const pasteBox = page.querySelector(".notes-import-textarea");
+  pasteBox.value = "name: Nova";
+  pasteBox.fire("input");
+  page
+    .find("button")
+    .find((b) => b.textContent === "Importar JSON/YAML")
+    .fire("click");
+  await flush();
+  assert.equal(importedRaw, "name: Nova");
+  assert.match(page.textContent, /Personas salvas \(1 no total\)\./);
+
+  // Mesmo com 0 personas, Ferramentas avançadas continua acessível no rodapé.
+  personasList = [];
+  t.mock.method(FlowBridge, "deletePersona", async () => ({
+    personas: [],
+    settings: { enableCharacterComment: true, maxCommentCharacters: 15 },
+  }));
+  const delBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label")?.includes("Clara"));
+  delBtn.fire("click");
+  page
+    .find("button")
+    .find(
+      (b) =>
+        b.textContent === "Confirm deletion" ||
+        b.textContent === "Confirmar exclusão",
+    )
+    .fire("click");
+  await flush();
+  assert.match(page.textContent, /Nenhuma persona importada ainda\./);
+  assert.ok(
+    page.querySelector(".notes-advanced-drawer"),
+    "gaveta Ferramentas avançadas deve continuar visível mesmo com lista vazia",
+  );
 });
 
 test("Anotador valida nota vazia, adapta contraste de avatar, marca persona desativada e responde comentário sem side-tab", async (t) => {

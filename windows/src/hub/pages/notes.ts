@@ -57,25 +57,6 @@ const lang = () =>
   document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
 const pageAccent = () => (LUMEN_WINDOWS ? "#E99A3D" : "#3B9EFF");
 
-const SYNTHETIC_PERSONA_SAMPLE = JSON.stringify(
-  [
-    {
-      id: "clara",
-      name: "Clara",
-      role: "Estrategista",
-      identity: "Direta, prática e gentil. Vai direto ao ponto sem enrolação.",
-      userProfile: "Pessoa organizando projetos, prioridades e ideias do dia.",
-      rules:
-        "Destaque o próximo passo concreto ou risco ignorado em até 2 frases.",
-      tags: ["projeto", "produto", "foco"],
-      interestFilter: "foco, prioridades, arquitetura",
-      isPrimaryCompanion: true,
-    },
-  ],
-  null,
-  2,
-);
-
 function defaultPersonasState(): PersonasState {
   return {
     personas: [],
@@ -277,7 +258,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   } | null = null;
   let reviewBusy = false;
   let showPersonas = false;
+  let personaAdvancedOpen = false;
   const personaDeleteConfirm = createInlineConfirmScope();
+  const personaResetConfirm = createInlineConfirmScope();
   const noteDeleteConfirm = createInlineConfirmScope();
   let startError = "";
   let quickError = "";
@@ -1247,6 +1230,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
   function renderPersonasManager() {
     personaDeleteConfirm.close(false);
+    personaResetConfirm.close(false);
     clear(detail);
     const settings: CommentSettings = personasState.settings;
     const enableBox = h("input", {
@@ -1285,9 +1269,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const jsonBox = h("textarea", {
       class: "hub-input notes-import-textarea",
-      rows: "7",
-      placeholder:
-        "Cole JSON ou .yaml da Segunda Mente (junte vários docs com ---) ou 3 partes QwenPaw (identity, userProfile, rules)…",
+      rows: "6",
+      placeholder: "Cole o texto de uma ou mais personas em JSON ou YAML",
       "aria-label": "Conteúdo JSON ou YAML das personas",
     }) as HTMLTextAreaElement;
     jsonBox.value = personaDraft;
@@ -1295,6 +1278,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       personaDraft = jsonBox.value;
     });
 
+    let advancedDetailsEl: HTMLDetailsElement | null = null;
     const fileInput = h("input", {
       type: "file",
       accept: ".json,.yaml,.yml,application/json,text/yaml",
@@ -1314,6 +1298,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           personaDraft = formatImportedPersonaFiles(loaded);
           jsonBox.value = personaDraft;
           fileInput.value = "";
+          personaAdvancedOpen = true;
+          advancedDetailsEl?.setAttribute("open", "");
         })
         .catch((err) => {
           personaError = String(err).replace(/^Error:\s*/, "");
@@ -1376,8 +1362,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       "primary",
       true,
     );
-    const chooseBtn = button(
-      "Escolher arquivos (.json/.yaml)",
+    const importFileBtn = button(
+      "Importar arquivo",
       () => fileInput.click(),
       "",
       true,
@@ -1388,27 +1374,34 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       "",
       true,
     );
+    const resetConfirmSlot = h("div", { class: "hub-confirm-slot" });
     const resetBtn = button(
       personaBusy === "reset" ? "Restaurando…" : "Restaurar 15 padrões",
-      () => void resetDefaultsAction(),
-      "",
-      true,
-    );
-    const sampleBtn = button(
-      "Preencher exemplo sintético",
       () => {
-        personaDraft = SYNTHETIC_PERSONA_SAMPLE;
-        jsonBox.value = personaDraft;
+        personaResetConfirm.open({
+          message:
+            "Restaurar as 15 personas padrão? Suas edições nas personas padrão serão substituídas; personas criadas por você continuam salvas.",
+          confirmLabel: "Confirmar restauração",
+          cancelLabel: "Cancelar",
+          trigger: resetBtn,
+          host: resetConfirmSlot,
+          onConfirm: async () => {
+            await resetDefaultsAction();
+          },
+        });
       },
-      "",
+      "danger",
       true,
     );
-    for (const b of [importBtn, chooseBtn, syncAdbBtn, resetBtn, sampleBtn])
+    for (const b of [importBtn, importFileBtn, syncAdbBtn, resetBtn])
       b.disabled = busy;
 
     const backBtn = button(
       "← Voltar à nota",
       () => {
+        personaResetConfirm.close(false);
+        personaDeleteConfirm.close(false);
+        personaAdvancedOpen = false;
         showPersonas = false;
         drawList();
         drawDetail();
@@ -1423,8 +1416,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         "div",
         { class: "notes-personas-head" },
         h("h2", { text: "Personas e regras de comentário" }),
-        backBtn,
+        h(
+          "div",
+          { class: "notes-personas-head-actions" },
+          importFileBtn,
+          backBtn,
+        ),
       ),
+      fileInput,
       h(
         "div",
         { class: "hub-card notes-rules-card" },
@@ -1450,40 +1449,25 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           }),
         ),
       ),
-      h(
-        "div",
-        { class: "hub-card notes-import-card" },
-        h("div", {
-          class: "notes-import-title",
-          text: "Importar ou sincronizar personas (JSON ou .yaml da Segunda Mente)",
-        }),
-        fileInput,
-        jsonBox,
-        h(
-          "div",
-          { class: "notes-import-actions" },
-          importBtn,
-          chooseBtn,
-          syncAdbBtn,
-          resetBtn,
-          sampleBtn,
-        ),
-        personaFeedback
-          ? statusBanner({
-              class: "hub-note notes-personas-feedback",
-              text: personaFeedback,
-              dedupeKey: "notes:persona-feedback",
-            })
-          : null,
-        personaError
-          ? alertBanner({
-              class: "hub-warn",
-              text: personaError,
-              dedupeKey: "notes:persona-error",
-            })
-          : null,
-      ),
     );
+    if (personaFeedback) {
+      detail.append(
+        statusBanner({
+          class: "hub-note notes-personas-feedback",
+          text: personaFeedback,
+          dedupeKey: "notes:persona-feedback",
+        }),
+      );
+    }
+    if (personaError) {
+      detail.append(
+        alertBanner({
+          class: "hub-warn",
+          text: personaError,
+          dedupeKey: "notes:persona-error",
+        }),
+      );
+    }
 
     if (personasState.personas.length === 0) {
       detail.append(
@@ -1492,166 +1476,235 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           text: "Nenhuma persona importada ainda.",
         }),
       );
-      return;
-    }
-
-    const grid = h("div", { class: "notes-personas-grid" });
-    for (const p of personasState.personas) {
-      const confirmSlot = h("div", { class: "hub-confirm-slot" });
-      const deletePersonaBtn = contextualButton(
-        t("Delete"),
-        p.name,
-        () => {
-          personaDeleteConfirm.open({
-            message: t("Delete persona “{name}”? This cannot be undone.", {
-              name: p.name,
-            }),
-            trigger: deletePersonaBtn,
-            host: confirmSlot,
-            onConfirm: async () => {
-              personaError = "";
-              try {
-                personasState = await FlowBridge.deletePersona(p.id);
-                drawList();
-              } catch (err) {
-                personaError = String(err).replace(/^Error:\s*/, "");
-              }
-              renderPersonasManager();
-            },
-          });
-        },
-        "danger",
-        true,
-      );
-      const cardEl = h(
-        "div",
-        {
-          class: p.enabled
-            ? "hub-card notes-persona-card"
-            : "hub-card notes-persona-card is-off",
-        },
-        h(
+    } else {
+      const grid = h("div", { class: "notes-personas-grid" });
+      for (const p of personasState.personas) {
+        const confirmSlot = h("div", { class: "hub-confirm-slot" });
+        const deletePersonaBtn = contextualButton(
+          t("Delete"),
+          p.name,
+          () => {
+            personaDeleteConfirm.open({
+              message: t("Delete persona “{name}”? This cannot be undone.", {
+                name: p.name,
+              }),
+              trigger: deletePersonaBtn,
+              host: confirmSlot,
+              onConfirm: async () => {
+                personaError = "";
+                try {
+                  personasState = await FlowBridge.deletePersona(p.id);
+                  drawList();
+                } catch (err) {
+                  personaError = String(err).replace(/^Error:\s*/, "");
+                }
+                renderPersonasManager();
+              },
+            });
+          },
+          "danger",
+          true,
+        );
+        const cardEl = h(
           "div",
-          { class: "notes-persona-top" },
+          {
+            class: p.enabled
+              ? "hub-card notes-persona-card"
+              : "hub-card notes-persona-card is-off",
+          },
           h(
             "div",
-            { class: "notes-persona-ident" },
-            personaAvatar(p.name, p.color, p.avatar, 36),
+            { class: "notes-persona-top" },
             h(
               "div",
-              { class: "notes-persona-titles" },
+              { class: "notes-persona-ident" },
+              personaAvatar(p.name, p.color, p.avatar, 36),
               h(
                 "div",
-                { class: "notes-persona-name-row" },
-                h("strong", { text: `${p.name} (@${p.id})` }),
-                p.isPrimaryCompanion
-                  ? h("span", {
-                      class: "notes-persona-primary",
-                      text: "Principal",
-                    })
-                  : null,
-                !p.enabled
-                  ? h("span", {
-                      class: "notes-persona-inactive",
-                      text: "Desativada",
-                    })
-                  : null,
+                { class: "notes-persona-titles" },
+                h(
+                  "div",
+                  { class: "notes-persona-name-row" },
+                  h("strong", { text: `${p.name} (@${p.id})` }),
+                  p.isPrimaryCompanion
+                    ? h("span", {
+                        class: "notes-persona-primary",
+                        text: "Principal",
+                      })
+                    : null,
+                  !p.enabled
+                    ? h("span", {
+                        class: "notes-persona-inactive",
+                        text: "Desativada",
+                      })
+                    : null,
+                ),
+                p.role ? h("div", { class: "hub-note", text: p.role }) : null,
               ),
-              p.role ? h("div", { class: "hub-note", text: p.role }) : null,
             ),
           ),
-        ),
-        p.tags.length
-          ? h(
-              "div",
-              { class: "notes-persona-tags" },
-              ...p.tags.map((tag) =>
-                h("span", { class: "notes-tag-chip", text: tag }),
-              ),
-            )
-          : null,
-        p.interestFilter || p.identity || p.rules
-          ? h(
-              "div",
-              { class: "notes-persona-fields" },
-              p.interestFilter
-                ? h("div", {
-                    class: "hub-note",
-                    text: `Foco: ${p.interestFilter}`,
-                  })
-                : null,
-              p.identity
-                ? h("div", {
-                    class: "hub-note",
-                    text: `Identidade: ${p.identity}`,
-                  })
-                : null,
-              p.rules
-                ? h("div", { class: "hub-note", text: `Regras: ${p.rules}` })
-                : null,
-            )
-          : null,
-        p.firstMessage?.trim()
-          ? h("div", {
-              class: "notes-persona-quote",
-              text: `Primeira fala: ${p.firstMessage.trim()}`,
-            })
-          : null,
-        p.mesExample?.trim()
-          ? h(
-              "details",
-              { class: "hub-note notes-persona-example" },
-              h("summary", { text: "Exemplo de diálogo" }),
-              h("div", {
-                class: "notes-persona-example-body",
-                text: p.mesExample.trim(),
-              }),
-            )
-          : null,
-        h(
-          "div",
-          { class: "notes-persona-actions" },
-          button(
-            p.enabled ? "Desativar" : "Ativar",
-            async () => {
-              personaError = "";
-              try {
-                personasState = await FlowBridge.togglePersona(
-                  p.id,
-                  !p.enabled,
-                );
-                drawList();
-              } catch (err) {
-                personaError = String(err).replace(/^Error:\s*/, "");
-              }
-              renderPersonasManager();
-            },
-            "",
-            true,
-          ),
-          !p.isPrimaryCompanion
-            ? button(
-                "Definir principal",
-                async () => {
-                  personaError = "";
-                  try {
-                    personasState = await FlowBridge.setPrimaryPersona(p.id);
-                  } catch (err) {
-                    personaError = String(err).replace(/^Error:\s*/, "");
-                  }
-                  renderPersonasManager();
-                },
-                "",
-                true,
+          p.tags.length
+            ? h(
+                "div",
+                { class: "notes-persona-tags" },
+                ...p.tags.map((tag) =>
+                  h("span", { class: "notes-tag-chip", text: tag }),
+                ),
               )
             : null,
-          deletePersonaBtn,
-        ),
-        confirmSlot,
-      );
-      grid.append(cardEl);
+          p.interestFilter || p.identity || p.rules
+            ? h(
+                "div",
+                { class: "notes-persona-fields" },
+                p.interestFilter
+                  ? h("div", {
+                      class: "hub-note",
+                      text: `Foco: ${p.interestFilter}`,
+                    })
+                  : null,
+                p.identity
+                  ? h("div", {
+                      class: "hub-note",
+                      text: `Identidade: ${p.identity}`,
+                    })
+                  : null,
+                p.rules
+                  ? h("div", { class: "hub-note", text: `Regras: ${p.rules}` })
+                  : null,
+              )
+            : null,
+          p.firstMessage?.trim()
+            ? h("div", {
+                class: "notes-persona-quote",
+                text: `Primeira fala: ${p.firstMessage.trim()}`,
+              })
+            : null,
+          p.mesExample?.trim()
+            ? h(
+                "details",
+                { class: "hub-note notes-persona-example" },
+                h("summary", { text: "Exemplo de diálogo" }),
+                h("div", {
+                  class: "notes-persona-example-body",
+                  text: p.mesExample.trim(),
+                }),
+              )
+            : null,
+          h(
+            "div",
+            { class: "notes-persona-actions" },
+            button(
+              p.enabled ? "Desativar" : "Ativar",
+              async () => {
+                personaError = "";
+                try {
+                  personasState = await FlowBridge.togglePersona(
+                    p.id,
+                    !p.enabled,
+                  );
+                  drawList();
+                } catch (err) {
+                  personaError = String(err).replace(/^Error:\s*/, "");
+                }
+                renderPersonasManager();
+              },
+              "",
+              true,
+            ),
+            !p.isPrimaryCompanion
+              ? button(
+                  "Definir principal",
+                  async () => {
+                    personaError = "";
+                    try {
+                      personasState = await FlowBridge.setPrimaryPersona(p.id);
+                    } catch (err) {
+                      personaError = String(err).replace(/^Error:\s*/, "");
+                    }
+                    renderPersonasManager();
+                  },
+                  "",
+                  true,
+                )
+              : null,
+            deletePersonaBtn,
+          ),
+          confirmSlot,
+        );
+        grid.append(cardEl);
+      }
+      detail.append(grid);
     }
-    detail.append(grid);
+
+    const advancedDetails = h(
+      "details",
+      {
+        class: "hub-card notes-advanced-drawer",
+        open: personaAdvancedOpen,
+      },
+      h("summary", {
+        class: "notes-advanced-summary",
+        text: "Ferramentas avançadas",
+      }),
+      h(
+        "div",
+        { class: "notes-advanced-body" },
+        h(
+          "div",
+          { class: "notes-advanced-section" },
+          h("div", {
+            class: "notes-advanced-label",
+            text: "Colar JSON ou YAML",
+          }),
+          jsonBox,
+          h("div", { class: "notes-advanced-actions" }, importBtn),
+        ),
+        h(
+          "div",
+          { class: "notes-advanced-section notes-advanced-row" },
+          h(
+            "div",
+            { class: "notes-advanced-copy" },
+            h("div", {
+              class: "notes-advanced-label",
+              text: "Sincronização por cabo (ADB)",
+            }),
+            h("div", {
+              class: "hub-note",
+              text: "Copia as personas do celular Android conectado por USB.",
+            }),
+          ),
+          syncAdbBtn,
+        ),
+        h(
+          "div",
+          { class: "notes-advanced-section" },
+          h(
+            "div",
+            { class: "notes-advanced-row" },
+            h(
+              "div",
+              { class: "notes-advanced-copy" },
+              h("div", {
+                class: "notes-advanced-label",
+                text: "Restaurar personas padrão",
+              }),
+              h("div", {
+                class: "hub-note",
+                text: "Sobrescreve edições feitas nas 15 personas padrão; personas criadas por você permanecem salvas.",
+              }),
+            ),
+            resetBtn,
+          ),
+          resetConfirmSlot,
+        ),
+      ),
+    ) as HTMLDetailsElement;
+    advancedDetails.addEventListener("toggle", () => {
+      personaAdvancedOpen = advancedDetails.open;
+    });
+    advancedDetailsEl = advancedDetails;
+    detail.append(advancedDetails);
   }
 
   function renderComments(note: Note): HTMLElement {
@@ -1852,6 +1905,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       renderPersonasManager();
       return;
     }
+    personaDeleteConfirm.close(false);
+    personaResetConfirm.close(false);
+    personaAdvancedOpen = false;
     clear(detail);
     const note = selected ? (fullNotes.get(selected) ?? null) : null;
     if (!note && selected && state.notes.some((n) => n.id === selected)) {
@@ -3650,6 +3706,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   ctx.onLeave = () => {
     persistState();
     left = true;
+    personaDeleteConfirm.close(false);
+    personaResetConfirm.close(false);
+    noteDeleteConfirm.close(false);
     const quickDraft = getQuickDraft();
     if (quickDraft) {
       hubDrafts.save(NOTES_QUICK_DRAFT_KEY, quickDraft);
