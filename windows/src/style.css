@@ -5900,6 +5900,23 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   flex: 0 0 auto;
 }
 
+.cb-active-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 2px 4px 0;
+}
+
+.cb-active-actions .cb-icon {
+  opacity: 0.85;
+}
+
+.cb-status-region {
+  flex: 0 0 auto;
+}
+
 .cb-icon {
   flex: 0 0 auto;
   width: 22px;

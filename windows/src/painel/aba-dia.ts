@@ -25,13 +25,16 @@ import {
   type UpdateTaskInput,
 } from "../core/tasks";
 import {
+  LIMITE_PRECISA,
   destaqueLabel,
+  filtrarPrecisa,
   linhaDaTarefa,
   prazoDaProposta,
   propostaAmbigua,
   type AgenteEmAndamento,
   type AgendaHoje,
   type AgendaState,
+  type FiltroPrecisa,
   type ItemPrecisa,
   type ProposalOverrides,
 } from "../core/aba-dia";
@@ -52,6 +55,12 @@ export interface DiaTabOptions {
   permissaoCard: HTMLElement | null;
   /** Os itens acionáveis de "Precisa de você" (conversas, e-mails, propostas, quadro, agentes em espera). */
   precisa: ItemPrecisa[];
+  /** Filtro de categoria ativo em "Precisa de você" ("all" = Tudo). */
+  needsFilter?: FiltroPrecisa;
+  /** Se "Precisa de você" está expandido além do limite inicial de 3 itens. */
+  needsExpanded?: boolean;
+  onNeedsFilter?: (filter: FiltroPrecisa) => void;
+  onNeedsToggleExpand?: () => void;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
   /** As tarefas atrasadas e de hoje (lidas ao abrir o painel): loading, ready ou error. */
@@ -178,58 +187,144 @@ function eventRow(e: IslandEvent, on: boolean, now: number): HTMLElement {
   );
 }
 
-/** O bloco "Precisa de você": cartão de permissão embutido no topo e os itens acionáveis por urgência. */
+function filterLabel(id: FiltroPrecisa): string {
+  switch (id) {
+    case "all":
+      return t("All");
+    case "conversa":
+      return t("Conversations");
+    case "email":
+      return t("E-mails");
+    case "proposta":
+      return t("Helpers");
+    case "quadro":
+      return t("Board");
+    case "agente":
+      return t("Agents");
+  }
+}
+
+/** O bloco "Precisa de você": cartão de permissão embutido no topo, filtro por categoria e até 3 itens prioritários. */
 function precisaPane(o: DiaTabOptions): HTMLElement {
   const out = pane(t("Needs you"), ICON_ALERT);
   out.classList.add("pn-dia-needs");
+  const head = out.querySelector(".pn-pane-head");
+  const view = filtrarPrecisa(
+    o.precisa,
+    o.needsFilter ?? "all",
+    o.needsExpanded ?? false,
+    LIMITE_PRECISA,
+  );
+  if (view.total > 0 && head) {
+    head.append(
+      h("span", {
+        class: "pn-dia-count",
+        text: String(view.total),
+      }),
+    );
+  }
+  const showExpand =
+    view.hiddenCount > 0 ||
+    ((o.needsExpanded ?? false) && view.total > LIMITE_PRECISA);
+  if (showExpand && head) {
+    const expandLabel =
+      view.hiddenCount > 0
+        ? t("See {n} more", { n: view.hiddenCount })
+        : t("Show less");
+    const moreBtn = button(
+      expandLabel,
+      () => o.onNeedsToggleExpand?.(),
+      "plain",
+    );
+    moreBtn.classList.add("pn-pane-head-act");
+    moreBtn.classList.add("pn-dia-needs-more");
+    moreBtn.setAttribute(
+      "aria-expanded",
+      view.hiddenCount > 0 ? "false" : "true",
+    );
+    head.append(moreBtn);
+  }
   if (o.permissaoCard) out.append(o.permissaoCard);
   if (o.precisa.length === 0) {
     if (!o.permissaoCard) out.append(empty(t("Nothing needs you right now.")));
     return out;
   }
+  if (view.categories.length > 0) {
+    const ids = view.categories.map((c) => c.id);
+    const filters = h(
+      "div",
+      {
+        class: "pn-chips pn-dia-filters",
+        role: "toolbar",
+        "aria-label": t("Filter by category"),
+      },
+      ...view.categories.map((cat, idx) => {
+        const active = cat.id === view.effectiveFilter;
+        const chip = h("button", {
+          type: "button",
+          class: active ? "pn-chip pn-dia-filter on" : "pn-chip pn-dia-filter",
+          "data-dia-filter": cat.id,
+          "aria-pressed": active ? "true" : "false",
+          tabindex: active ? "0" : "-1",
+          text: filterLabel(cat.id),
+          onclick: () => o.onNeedsFilter?.(cat.id),
+        }) as HTMLButtonElement;
+        chip.addEventListener("keydown", (e) => {
+          let nextIdx: number | null = null;
+          if (e.key === "ArrowRight") nextIdx = (idx + 1) % ids.length;
+          else if (e.key === "ArrowLeft")
+            nextIdx = (idx - 1 + ids.length) % ids.length;
+          else if (e.key === "Home") nextIdx = 0;
+          else if (e.key === "End") nextIdx = ids.length - 1;
+          if (nextIdx === null) return;
+          e.preventDefault();
+          o.onNeedsFilter?.(ids[nextIdx]);
+        });
+        return chip;
+      }),
+    );
+    out.append(filters);
+  }
   out.append(
-    scrollableRegion(
-      h(
-        "div",
-        { class: "pn-rows pn-dia-needs-list" },
-        ...o.precisa.map((item) => {
-          const actionAria =
-            item.kind === "quadro" ? t("Open on the board") : item.actionLabel;
-          const btn = button(
-            item.actionLabel,
-            () => o.openPrecisa(item),
-            "plain",
-            itemActionLabel(actionAria, item.title),
-          );
-          if (item.kind === "quadro") btn.title = t("Open on the board");
-          const actions =
-            item.kind === "quadro" && o.completePrecisaQuadro
-              ? h(
-                  "div",
-                  { class: "pn-dia-acts" },
-                  button(
-                    t("Mark done"),
-                    () => o.completePrecisaQuadro?.(item),
-                    "plain",
-                    itemActionLabel(t("Mark done"), item.title),
-                  ),
-                  btn,
-                )
-              : btn;
-          return h(
+    h(
+      "div",
+      { class: "pn-rows pn-dia-needs-list" },
+      ...view.visible.map((item) => {
+        const actionAria =
+          item.kind === "quadro" ? t("Open on the board") : item.actionLabel;
+        const btn = button(
+          item.actionLabel,
+          () => o.openPrecisa(item),
+          "plain",
+          itemActionLabel(actionAria, item.title, item.sub),
+        );
+        if (item.kind === "quadro") btn.title = t("Open on the board");
+        const actions =
+          item.kind === "quadro" && o.completePrecisaQuadro
+            ? h(
+                "div",
+                { class: "pn-dia-acts" },
+                button(
+                  t("Mark done"),
+                  () => o.completePrecisaQuadro?.(item),
+                  "plain",
+                  itemActionLabel(t("Mark done"), item.title),
+                ),
+                btn,
+              )
+            : btn;
+        return h(
+          "div",
+          { class: "pn-dia-row", "data-kind": item.kind },
+          h(
             "div",
-            { class: "pn-dia-row", "data-kind": item.kind },
-            h(
-              "div",
-              { class: "pn-row-text" },
-              h("div", { class: "pn-row-title", text: item.title }),
-              h("div", { class: "pn-row-sub", text: item.sub }),
-            ),
-            actions,
-          );
-        }),
-      ),
-      t("Needs you"),
+            { class: "pn-row-text" },
+            h("div", { class: "pn-row-title", text: item.title }),
+            h("div", { class: "pn-row-sub", text: item.sub }),
+          ),
+          actions,
+        );
+      }),
     ),
   );
   return out;
@@ -240,7 +335,7 @@ function agendaSection(o: DiaTabOptions): HTMLElement {
   const section = h(
     "div",
     { class: "pn-dia-agenda-block" },
-    h("div", { class: "pn-dia-subhead", text: t("Today's agenda") }),
+    h("h3", { class: "pn-dia-subhead", text: t("Today's agenda") }),
   );
   if (o.agendaState === "lendo") {
     section.append(empty(t("Loading…")));
@@ -264,11 +359,17 @@ function agendaSection(o: DiaTabOptions): HTMLElement {
     section.append(empty(t("Nothing on the agenda today.")));
     return section;
   }
+  const ordered = o.agenda.destaque
+    ? [
+        o.agenda.destaque,
+        ...o.agenda.lista.filter((e) => e !== o.agenda.destaque),
+      ]
+    : o.agenda.lista;
   section.append(
     h(
       "div",
       { class: "pn-rows pn-dia-agenda-list" },
-      ...o.agenda.lista.map((e) => eventRow(e, e === o.agenda.destaque, o.now)),
+      ...ordered.map((e) => eventRow(e, e === o.agenda.destaque, o.now)),
     ),
   );
   return section;
@@ -688,11 +789,14 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
   return h(
     "div",
     { class: "pn-split pn-dia" },
-    h(
-      "div",
-      { class: "pn-col pn-dia-left" },
-      precisaPane(o),
-      emAndamentoPane(o),
+    scrollableRegion(
+      h(
+        "div",
+        { class: "pn-col pn-dia-left" },
+        precisaPane(o),
+        emAndamentoPane(o),
+      ),
+      t("My day"),
     ),
     h("div", { class: "pn-col pn-dia-right" }, tarefasPane(o)),
   );

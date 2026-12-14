@@ -1961,68 +1961,181 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   overflow-y: auto;
 }
 
+.pn-dia .pn-dia-left {
+  gap: 5px;
+}
+
 .pn-dia .pn-col > .pn-dia-needs,
 .pn-dia .pn-col > .pn-dia-progress {
   flex: 0 0 auto;
-  padding: 12px 14px;
-  gap: 8px;
+  padding: 6px 10px;
+  gap: 3px;
+}
+
+.pn-dia .pn-dia-left .pn-pane-head {
+  gap: 6px;
+  padding: 0 4px;
+  font-size: 13.5px;
+  line-height: 1.2;
+}
+
+.pn-dia .pn-dia-left .pn-pane-head svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+
+.pn-dia-count {
+  min-width: 18px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: rgba(243, 238, 230, 0.08);
+  color: var(--hub-text);
+  font: 600 11px/1.4 var(--font);
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.pn-dia-filters {
+  gap: 4px;
+  padding: 0 2px;
+}
+
+.pn-dia-filter {
+  padding: 1px 8px;
+  min-height: 20px;
+  border: 1px solid rgba(243, 238, 230, 0.08);
+  background: rgba(243, 238, 230, 0.04);
+  color: var(--ink-2);
+  font: 500 11px/1.2 var(--font);
+}
+
+.pn-dia-filter:hover,
+.pn-dia-filter:focus-visible {
+  background: rgba(243, 238, 230, 0.09);
+  color: var(--hub-text);
+}
+
+.pn-dia-filter.on {
+  background: var(--hub-accent-soft);
+  border-color: rgba(233, 154, 61, 0.42);
+  color: var(--hub-text);
+}
+
+.pn-dia .pn-dia-left .pn-pane-head .pn-dia-needs-more {
+  padding: 1px 10px;
+  min-height: var(--target-min);
+  font-size: 11px;
 }
 
 .pn-dia .pn-col > .pn-dia-needs .pn-dia-needs-list {
-  max-height: 156px;
-  overflow-y: auto;
-  gap: 2px;
+  overflow-y: visible;
+  gap: 0;
 }
 
 .pn-dia .pn-col > .pn-dia-progress .pn-dia-agents-list,
 .pn-dia .pn-col > .pn-dia-progress .pn-dia-agenda-list {
   overflow-y: visible;
-  gap: 2px;
+  gap: 0;
+}
+
+.pn-dia-left .pn-dia-row {
+  padding: 1px 6px;
+  gap: 6px;
+  border-radius: 8px;
+}
+
+.pn-dia-left .pn-dia-row .pn-row-title {
+  font-size: 12px;
+  line-height: 1.15;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pn-dia-left .pn-dia-row .pn-row-sub {
+  font-size: 10.5px;
+  line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pn-dia-left .pn-dia-row > .pn-btn {
+  padding: 1px 9px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  font-size: 11px;
 }
 
 .pn-perm.pn-perm-inline {
-  gap: 6px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  background: rgba(245, 158, 11, 0.08);
-  border: 1px solid rgba(245, 158, 11, 0.35);
+  gap: 3px;
+  padding: 3px 8px;
+  border-radius: 10px;
+  background: var(--hub-accent-soft);
+  border: 1px solid rgba(233, 154, 61, 0.35);
+}
+
+.pn-perm.pn-perm-inline.pn-perm-compact {
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pn-perm-inline-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
 }
 
 .pn-perm.pn-perm-inline .pn-perm-head {
-  font: 600 13px var(--font);
+  font: 600 11px/1.15 var(--font);
   color: #fde68a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pn-perm.pn-perm-inline .pn-code {
-  padding: 4px 9px;
-  border-radius: 8px;
-  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  font-size: 10.5px;
+  line-height: 1.15;
   background: rgba(0, 0, 0, 0.32);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .pn-perm.pn-perm-inline .pn-actions {
-  gap: 8px;
+  flex: none;
+  gap: 6px;
   margin-top: 0;
-  padding-top: 2px;
+  padding-top: 0;
 }
 
 .pn-perm.pn-perm-inline .pn-btn {
-  min-height: 26px;
-  padding: 4px 12px;
-  font-size: 12px;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
+  padding: 1px 9px;
+  font-size: 11px;
 }
 
 .pn-dia-agenda-block {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding-top: 8px;
+  gap: 1px;
+  padding-top: 3px;
   border-top: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .pn-dia-subhead {
-  padding: 0 8px;
-  font: 600 11px var(--font);
+  margin: 0;
+  padding: 0 6px;
+  font: 600 10px/1.15 var(--font);
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--dim-2);
@@ -2457,6 +2570,10 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   background: transparent;
   padding: 0;
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -2483,6 +2600,8 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 .pn-dia-group-act {
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   font-size: 12px;
   padding: 3px 8px;
   color: var(--dim-2);

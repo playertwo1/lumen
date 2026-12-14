@@ -10,6 +10,7 @@ import {
   FlowBridge,
   type FlowEntry,
   type FlowStats,
+  type FlowStatus,
   canMatchOffline,
   dictationModel,
   flowKeyId,
@@ -30,6 +31,7 @@ import {
   icon,
   iconButton,
   keyLabel,
+  keycap,
   label,
   number,
   row,
@@ -42,6 +44,23 @@ import { modelsControl } from "./flowsettings";
 import { pageSave } from "../save";
 
 const PAGE_SIZE = 100;
+
+/** Returns true when local dictation is enabled and its active voice model is ready. */
+export function isDictationReady(
+  status:
+    | Partial<Pick<FlowStatus, "prefs" | "models" | "platform">>
+    | null
+    | undefined,
+): boolean {
+  if (!status?.prefs?.enabled || !status.models) return false;
+  return (
+    dictationModel({
+      prefs: status.prefs,
+      models: status.models,
+      platform: status.platform,
+    }).state === "ready"
+  );
+}
 
 function newCorrectionId(): string {
   return `${Date.now().toString(16)}-${Math.random().toString(16).slice(2, 8)}`;
@@ -92,6 +111,7 @@ function time(ms: number): string {
 
 export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   const status = ctx.status;
+  const navTarget = ctx.consumeNavigationTarget?.() ?? null;
   const key = keyLabel(
     status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
     status.platform,
@@ -128,7 +148,10 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   );
   page.append(alertLine);
 
-  page.append(setup(ctx, key));
+  const setupSection = setup(ctx, key, {
+    startExpanded: Boolean(navTarget?.expandSetup || navTarget?.focusTestBox),
+  });
+  page.append(setupSection);
 
   const [history, stats] = await Promise.all([
     FlowBridge.history(),
@@ -603,6 +626,9 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   );
   page.append(h("div", { class: "hub-columns" }, left, right));
   draw();
+  if (navTarget?.focusTestBox) {
+    focusDictationTestBox(page);
+  }
 
   const unlisten = await onEvent<FlowEntry | null>("flow-history", (entry) => {
     if (!entry) return;
@@ -661,8 +687,15 @@ function promo(ctx: HubContext): HTMLElement {
 }
 
 /** Local dictation setup, live microphone meter, and inline dictation sandbox. */
-function setup(ctx: HubContext, key: string): HTMLElement {
+function setup(
+  ctx: HubContext,
+  key: string,
+  opts: { startExpanded?: boolean } = {},
+): HTMLElement {
   const status = ctx.status;
+  const ready = isDictationReady(status);
+  let expanded = !ready || Boolean(opts.startExpanded);
+
   const mics: [string, string][] = [
     ["", t("System default")],
     ...status.mics.map((m): [string, string] => [m.name, m.name]),
@@ -732,11 +765,105 @@ function setup(ctx: HubContext, key: string): HTMLElement {
     testBox.el,
   );
 
-  const section = card(
+  const setupPanelId = "hub-dictation-setup-panel";
+  const collapseBtn = ready
+    ? button(
+        "Recolher",
+        () => {
+          setExpanded(false);
+        },
+        "subtle",
+        true,
+      )
+    : null;
+  if (collapseBtn) {
+    collapseBtn.setAttribute("aria-expanded", "true");
+    collapseBtn.setAttribute("aria-controls", setupPanelId);
+  }
+
+  const head = h(
+    "div",
+    { class: "hub-setup-head" },
     h("h2", { class: "hub-setup-title", text: "Configurar ditado local" }),
+    ...(collapseBtn ? [collapseBtn] : []),
+  );
+
+  const section = card(
+    head,
     h("div", { class: "hub-setup-grid" }, leftCol, rightCol),
   );
+  section.id = setupPanelId;
   section.classList.add("hub-setup-card");
   section.setAttribute("aria-label", t("Dictate anywhere on your computer"));
-  return section;
+
+  if (!ready) {
+    return section;
+  }
+
+  const expandBtn = h("button", {
+    type: "button",
+    class: "hub-btn small hub-setup-expand-btn",
+    "data-setup-expand": "true",
+    "aria-expanded": String(expanded),
+    "aria-controls": setupPanelId,
+    text: "Configurar e testar",
+  }) as HTMLButtonElement;
+
+  const readyBar = h(
+    "div",
+    {
+      class: "hub-setup-ready-bar",
+      "data-setup-ready-bar": "true",
+    },
+    h(
+      "div",
+      { class: "hub-setup-ready-info" },
+      h("span", { class: "hub-setup-ready-dot", "aria-hidden": "true" }),
+      h("span", {
+        class: "hub-setup-ready-label",
+        text: "Ditado local pronto",
+      }),
+      h(
+        "span",
+        { class: "hub-setup-ready-hint" },
+        h("span", { text: "Segure" }),
+        keycap(key),
+      ),
+    ),
+    expandBtn,
+  );
+
+  const wrap = h(
+    "div",
+    { class: "hub-setup-wrap" },
+    readyBar,
+    section,
+  ) as HTMLElement & { __expandSetup?: () => void };
+
+  const setExpanded = (next: boolean) => {
+    expanded = next;
+    readyBar.hidden = expanded;
+    section.hidden = !expanded;
+    wrap.setAttribute("data-setup-collapsed", String(!expanded));
+    expandBtn.setAttribute("aria-expanded", String(expanded));
+    collapseBtn?.setAttribute("aria-expanded", String(expanded));
+    if (!expanded && micTest.isTesting()) {
+      void micTest.stop();
+    }
+  };
+
+  wrap.__expandSetup = () => {
+    if (!expanded) setExpanded(true);
+  };
+
+  expandBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    setExpanded(true);
+  });
+  readyBar.addEventListener("click", () => {
+    setExpanded(true);
+  });
+
+  setExpanded(expanded);
+  return wrap;
 }

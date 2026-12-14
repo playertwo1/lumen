@@ -5,9 +5,17 @@
 import { h, svg } from "../views/dom";
 
 /** Monta um rótulo contextual "<ação>: <assunto>", recaindo para "<ação>" quando vazio. */
-export function itemActionLabel(action: string, subject: string): string {
+export function itemActionLabel(
+  action: string,
+  subject: string,
+  detail?: string,
+): string {
   const trimmed = subject.trim();
-  return trimmed ? `${action}: ${trimmed}` : action;
+  if (!trimmed) return action;
+  const trimmedDetail = detail?.trim();
+  return trimmedDetail
+    ? `${action}: ${trimmed}, ${trimmedDetail}`
+    : `${action}: ${trimmed}`;
 }
 
 /** Cabeçalho principal de painel (.pn-pane-head) com ícone opcional e <h2> semântico. */
