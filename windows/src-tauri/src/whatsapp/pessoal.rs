@@ -51,6 +51,18 @@ const ASK: usize = 200;
 const CHATS_PER_CYCLE: usize = 40;
 /// Intervalo mínimo de um vigia (D10): um minuto.
 const CYCLE: Duration = Duration::from_secs(60);
+/// EXCEÇÃO ao mínimo de 1 minuto dos vigias (AGENTS.md, D10), restrita ao caso da resposta do dono ao
+/// clique: só enquanto há um cartão de aprovação pendente no chat próprio (`has_pending_tickets`, janela de
+/// 108 s) e nunca em pausa, o laço lê o chat próprio a cada 5 s para que "1"/"2" valham logo. Sem cartão
+/// pendente o ritmo volta a `CYCLE` (1 min); não é um laço geral nem lê outros chats.
+const APPROVAL_POLL: Duration = Duration::from_secs(5);
+
+static APPROVAL_WAKE: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
+
+/// Acorda o laço da ponte pessoal para começar a leitura rápida do chat próprio durante um pedido.
+pub fn wake_approval_poll() {
+    APPROVAL_WAKE.notify_one();
+}
 
 // ── Preferências ──────────────────────────────────────────────────────────────
 
@@ -720,6 +732,7 @@ pub(super) fn changed() {
     let Some(app) = APP.get() else { return };
     let view = st().view();
     let _ = app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, view);
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, SETTINGS_EVENT, ());
 }
 
 /// Abre o armazenamento com a chave do Credential Manager. Um arquivo que não abre é posto de lado
@@ -1052,7 +1065,38 @@ fn begin() {
             if !crate::integrations::PAUSED.load(Ordering::Relaxed) {
                 cycle(gen).await;
             }
-            tokio::time::sleep(CYCLE).await;
+            let next_cycle = tokio::time::Instant::now() + CYCLE;
+            loop {
+                if st().generation != gen {
+                    return;
+                }
+                let now = tokio::time::Instant::now();
+                if now >= next_cycle {
+                    break;
+                }
+                let remaining = next_cycle.saturating_duration_since(now);
+                if crate::chat_proprio::has_pending_tickets()
+                    && !crate::integrations::PAUSED.load(Ordering::Relaxed)
+                {
+                    let wait = remaining.min(APPROVAL_POLL);
+                    tokio::time::sleep(wait).await;
+                    if st().generation != gen {
+                        return;
+                    }
+                    if crate::chat_proprio::has_pending_tickets()
+                        && !crate::integrations::PAUSED.load(Ordering::Relaxed)
+                    {
+                        if let Some((provider, me)) = own_channel() {
+                            crate::chat_proprio::after_cycle(provider, me).await;
+                        }
+                    }
+                } else {
+                    tokio::select! {
+                        () = tokio::time::sleep(remaining) => break,
+                        () = APPROVAL_WAKE.notified() => {}
+                    }
+                }
+            }
         }
     });
     changed();
@@ -2768,6 +2812,22 @@ mod tests {
             stats.message_requests() < chat_count,
             "expected remaining queued chats to be cancelled, got {}",
             stats.message_requests()
+        );
+    }
+
+    #[test]
+    fn changed_emits_board_update_to_hub_and_island() {
+        let code = include_str!("pessoal.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            code.contains("app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, view)"),
+            "deve emitir para o Hub"
+        );
+        assert!(
+            code.contains("app.emit_to(crate::island::WINDOW_LABEL, SETTINGS_EVENT, ())"),
+            "deve emitir também para a Ilha sem expor PessoalView"
         );
     }
 }

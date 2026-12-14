@@ -248,6 +248,9 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
     case "meuDia":
       host.openPainelAt("dia");
       break;
+    case "palette":
+      void Bridge.openHubPalette();
+      break;
     case "newChat":
       // Not while an answer is on its way: it would land in the new chat.
       if (State.stateOverride === "thinking") return;

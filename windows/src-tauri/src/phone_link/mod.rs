@@ -261,6 +261,7 @@ impl PhoneLink {
     /// (Re)starts the relay connection from the settings and the keystore, or stops it. Never fails the link: a
     /// problem is only a status the user can read in Settings.
     fn sync_relay(&self) {
+        crate::tasks::wake_sync(&self.app);
         if let Some(old) = self.relay.lock().unwrap().take() {
             old.stop();
         }
@@ -706,6 +707,7 @@ pub fn phone_relay_set(
         current.clone()
     };
     link.sync_relay();
+    crate::tasks::wake_sync(&app);
     log::line(format!(
         "phone link: relay {}",
         if enabled { "on" } else { "off" }

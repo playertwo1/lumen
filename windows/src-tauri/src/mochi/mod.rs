@@ -279,6 +279,7 @@ impl MochiRuntime {
 
     /// Cancela imediatamente a execução ativa (espera de modelo, espera de clique ou ferramenta).
     pub fn cancel_execution(&self, app: Option<&AppHandle>) -> bool {
+        crate::computer_use::acao::esquecer_plano();
         let taken = {
             let mut guard = self
                 .active_run
@@ -407,8 +408,31 @@ impl MochiRuntime {
             return Err(err);
         }
 
-        let dry_run_summary = match (tool.dry_run)(&arguments) {
+        let dry_run_fn = tool.dry_run;
+        let dry_run_args = arguments.clone();
+        let mut cancel_watch_dry_run = cancel_rx.clone();
+        let dry_run_res = tokio::select! {
+            biased;
+            _ = wait_for_cancel(&mut cancel_watch_dry_run) => Err(ToolError::Cancelled),
+            joined = tokio::task::spawn_blocking(move || (dry_run_fn)(&dry_run_args)) => {
+                match joined {
+                    Ok(res) => res,
+                    Err(_) => Err(ToolError::ExecutionFailed("simulação interrompida".into())),
+                }
+            }
+        };
+        let dry_run_summary = match dry_run_res {
             Ok(summary) => summary,
+            Err(ToolError::Cancelled) => {
+                self.record_audit(
+                    tool.id,
+                    tool.risk,
+                    AuditDecision::Cancelled,
+                    AuditResult::Cancelled,
+                    &ToolError::Cancelled.to_string(),
+                );
+                return Err(ToolError::Cancelled);
+            }
             Err(err) => {
                 let result = match &err {
                     ToolError::InvalidInput(_) => AuditResult::Blocked,
@@ -705,6 +729,7 @@ pub(crate) fn emit_run_state(
 pub fn set_paused(app: &AppHandle, paused: bool) {
     crate::integrations::set_paused(paused);
     if paused {
+        crate::computer_use::acao::esquecer_plano();
         if let Some(runtime) = app.try_state::<MochiRuntime>() {
             let _ = runtime.cancel_execution(Some(app));
         }
@@ -712,6 +737,10 @@ pub fn set_paused(app: &AppHandle, paused: bool) {
         if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
             crate::permission_notifications::clear_all(&toasts);
         }
+    } else {
+        crate::tasks::wake_sync(app);
+        crate::orbit::ponte::wake();
+        crate::google::wake_scheduler(app);
     }
     let _ = app.emit_to(crate::island::WINDOW_LABEL, MOCHI_PAUSED_EVENT, paused);
 }
@@ -1083,9 +1112,26 @@ mod tests {
 
     #[tokio::test]
     async fn runtime_aborts_running_tool_on_cancellation() {
+        static STARTED: std::sync::OnceLock<Arc<tokio::sync::Notify>> = std::sync::OnceLock::new();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let _ = STARTED.set(Arc::clone(&started));
+        let started = Arc::clone(STARTED.get().unwrap());
+
+        fn notified_slow_exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
+            Box::pin(async move {
+                if let Some(n) = STARTED.get() {
+                    n.notify_one();
+                }
+                let ms = args.get("delayMs").and_then(Value::as_u64).unwrap_or(2000);
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                Ok(json!({ "done": true }))
+            })
+        }
+
         let mut registry = ToolRegistry::with_default_tools();
         let mut slow = slow_probe_tool();
         slow.timeout = Duration::from_secs(5);
+        slow.execute = notified_slow_exec;
         registry.register_and_enable(slow).unwrap();
 
         let (_temp, runtime) = runtime_with_valid_perms("cancel", registry);
@@ -1093,7 +1139,9 @@ mod tests {
         let (tx, rx) = watch::channel(false);
 
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::timeout(Duration::from_secs(2), started.notified())
+                .await
+                .expect("slow_probe should start executing");
             let _ = tx.send(true);
         });
 
@@ -1496,10 +1544,14 @@ mod tests {
         static EXECUTED: AtomicBool = AtomicBool::new(false);
         EXECUTED.store(false, Ordering::SeqCst);
 
-        struct SlowRequester;
+        struct SlowRequester {
+            started: Arc<tokio::sync::Notify>,
+        }
         impl ApprovalRequester for SlowRequester {
             fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                let started = Arc::clone(&self.started);
                 Box::pin(async move {
+                    started.notify_one();
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     UserApprovalReply::AllowOnce
                 })
@@ -1534,14 +1586,20 @@ mod tests {
         let (_temp, runtime) = runtime_with_valid_perms("cancel_wait", registry);
         let ctx = ToolContext::new();
         let (tx, rx) = watch::channel(false);
+        let started = Arc::new(tokio::sync::Notify::new());
+        let requester = SlowRequester {
+            started: Arc::clone(&started),
+        };
 
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::timeout(Duration::from_secs(2), started.notified())
+                .await
+                .expect("approval request should start");
             let _ = tx.send(true);
         });
 
         let err = runtime
-            .invoke_tool("slow_auth_probe", json!({}), &ctx, &SlowRequester, rx)
+            .invoke_tool("slow_auth_probe", json!({}), &ctx, &requester, rx)
             .await
             .unwrap_err();
         assert_eq!(err, ToolError::Cancelled);

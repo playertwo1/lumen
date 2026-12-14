@@ -1,12 +1,12 @@
 // O bom dia na ilha (fala 1 da spec docs/superpowers/specs/2026-12-12-lumen-proativo.md). Como o resumo de
-// segunda (recap/recap.ts): sai uma vez por dia, do horário escolhido até o meio-dia, no primeiro destes
-// momentos: a saudação de abertura acabar ou a ilha acordar do escondido. Nada aqui roda num timer.
-// O dia em que ele saiu fica no armazenamento da janela da ilha; perdê-lo só repete o bom dia uma vez.
+// segunda (recap/recap.ts): sai uma vez por dia, do horário escolhido até o meio-dia, na abertura, ao
+// acordar a ilha ou pelo agendador próprio de 1 minuto (para disparar no horário configurado mesmo sem o
+// usuário encostar na ilha). O dia em que ele saiu fica no armazenamento da janela da ilha.
 
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import { islandText, type IslandNotice } from "./avisos";
 import type { IslandViewName } from "./layout";
-import { State } from "./state";
+import { State, type Settings } from "./state";
 import { IlhaInfo } from "./ilha-info";
 import { MAIL_ID, type MailCardData } from "./mail";
 import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
@@ -132,6 +132,17 @@ const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set([
 ]);
 /** O mesmo 1,5 s do resumo de segunda: nunca cai em cima do que a acordou. */
 const SHOW_DELAY_MS = 1500;
+/** Intervalo do agendador próprio das falas (1 min): dispara no horário mesmo sem tocar na ilha. */
+export const FALAS_SCHEDULER_INTERVAL_MS = 60_000;
+
+/** Verdadeiro quando ao menos uma fala agendada (bom-dia, fechar-dia ou instrução ativa) está ligada. */
+export function hasScheduledFalas(
+  settings: Pick<Settings, "falaBomDia" | "falaFecharDia" | "falaInstrucoes">,
+): boolean {
+  if (settings.falaBomDia ?? true) return true;
+  if (settings.falaFecharDia ?? true) return true;
+  return (settings.falaInstrucoes ?? []).some((i) => i.ligada);
+}
 
 function lastDay(key = LAST_KEY): string {
   try {
@@ -173,8 +184,68 @@ class FalasController {
   current: Fala | null = null;
   version = 0;
   private checking = false;
+  private schedulerTimer: number | null = null;
+  private schedulerHost: FalaHost | null = null;
   /** Fala silenciável aberta aguardando resultado único (evita duplicidade ao sair). */
   private pendenteResultado: FalaSilenciavel | null = null;
+
+  /** Confere bom-dia, fechar-dia e checagens agendadas com IA de uma só vez. */
+  checkAgendadas(host: FalaHost, now = new Date()) {
+    if (!LUMEN_WINDOWS || State.paused) return;
+    void this.checkBomDia(host, now);
+    void this.checkFecharDia(host, now);
+    void this.checkInstrucoes(host, now);
+  }
+
+  /**
+   * Inicia o agendador próprio para que bom-dia, fechar-dia e checagens com IA disparem no horário
+   * configurado mesmo quando o usuário não encostou na ilha. Só mantém timer ativo se houver alguma
+   * fala agendada ligada.
+   */
+  startScheduler(host: FalaHost, intervalMs = FALAS_SCHEDULER_INTERVAL_MS) {
+    this.schedulerHost = host;
+    this.stopScheduler();
+    if (
+      !LUMEN_WINDOWS ||
+      !IS_TAURI ||
+      typeof window === "undefined" ||
+      !hasScheduledFalas(State.settings)
+    ) {
+      return;
+    }
+    this.schedulerTimer = window.setInterval(() => {
+      this.checkAgendadas(host);
+    }, intervalMs);
+  }
+
+  /** Para o agendador próprio (0 % de CPU quando tudo está desligado ou em testes). */
+  stopScheduler() {
+    if (this.schedulerTimer != null && typeof window !== "undefined") {
+      window.clearInterval(this.schedulerTimer);
+    }
+    this.schedulerTimer = null;
+  }
+
+  /** Sincroniza o agendador após alteração de preferências (`settings-changed`). */
+  syncScheduler(host?: FalaHost, intervalMs = FALAS_SCHEDULER_INTERVAL_MS) {
+    const target = host ?? this.schedulerHost;
+    if (!target) return;
+    this.schedulerHost = target;
+    if (
+      LUMEN_WINDOWS &&
+      IS_TAURI &&
+      typeof window !== "undefined" &&
+      hasScheduledFalas(State.settings)
+    ) {
+      if (this.schedulerTimer == null) {
+        this.schedulerTimer = window.setInterval(() => {
+          this.checkAgendadas(target);
+        }, intervalMs);
+      }
+    } else {
+      this.stopScheduler();
+    }
+  }
 
   async checkBomDia(host: FalaHost, now = new Date()) {
     const s = State.settings;

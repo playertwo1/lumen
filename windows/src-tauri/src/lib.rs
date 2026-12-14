@@ -309,6 +309,9 @@ fn set_collapsed(
     island::apply_geometry(&app, &pref, collapsed.then_some(size));
     // The closed island must always take the mouse, and a resize invalidates the flag.
     island::refresh_click_through(&app, &shared.gate);
+    if let Some(win) = island::window(&app) {
+        webview_memory::set_low(&win, collapsed);
+    }
     shared.gate.set_active(!collapsed);
     platform::set_pointer_watch(!collapsed);
     if !collapsed {
@@ -903,12 +906,16 @@ fn permission_toast_show(
 #[cfg(windows)]
 #[tauri::command]
 fn plan_alert_toast_show(
+    app: AppHandle,
     toasts: State<'_, permission_notifications::PermissionToasts>,
     provider: String,
     window_key: String,
     title: String,
     body: String,
 ) -> bool {
+    if proativo::broker::direct_surface_for_app(&app) != Some(proativo::broker::Surface::Toast) {
+        return false;
+    }
     permission_notifications::show_plan_alert(&toasts, provider, window_key, title, body)
 }
 
@@ -1164,6 +1171,9 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
     if key == "gitea-token" || key == "gitea-url" {
         integrations::gitea_credentials_changed(&app);
     }
+    if orbit::ponte::is_config_key(&key) {
+        orbit::ponte::wake();
+    }
     Ok(())
 }
 
@@ -1179,6 +1189,9 @@ fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     }
     if key == "gitea-token" || key == "gitea-url" {
         integrations::gitea_credentials_changed(&app);
+    }
+    if orbit::ponte::is_config_key(&key) {
+        orbit::ponte::wake();
     }
     Ok(())
 }
@@ -1371,6 +1384,21 @@ fn open_settings_window(app: AppHandle, page: Option<String>) {
     show_hub(&app, Some(page.as_deref().unwrap_or("general")));
 }
 
+#[tauri::command]
+fn open_hub_palette(app: AppHandle) {
+    shortcuts::dispatch(&app, "openPalette");
+}
+
+#[tauri::command]
+fn trigger_shortcut(app: AppHandle, action: String) {
+    if matches!(
+        action.as_str(),
+        "openMeuDia" | "clipboardHistory" | "openPalette"
+    ) {
+        shortcuts::dispatch(&app, &action);
+    }
+}
+
 pub fn run() {
     // COM may launch the registered local server for an old toast after Coucou exits.
     // The class is only available in the live process; a new process must not open the app.
@@ -1438,6 +1466,8 @@ pub fn run() {
             clipboard::clipboard_clear,
             clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
+            clipboard::clipboard_get_prefs,
+            clipboard::clipboard_set_prefs,
             ocr::ocr_begin,
             ocr::ocr_copy,
             mail::mail_refresh,
@@ -1594,6 +1624,8 @@ pub fn run() {
             github_drafts::github_create_draft,
             open_n8n,
             open_settings_window,
+            open_hub_palette,
+            trigger_shortcut,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,
@@ -1745,9 +1777,11 @@ pub fn run() {
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
             vigia::vigia_add,
+            vigia::vigia_update,
             vigia::vigia_set_enabled,
             vigia::vigia_set_interval,
             vigia::vigia_remove,
+            vigia::vigia_check_now,
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
             rotinas::rotinas_view,
@@ -1817,6 +1851,7 @@ pub fn run() {
             flow::pill_focus,
             flow::pill_action,
             notes::notes_state,
+            notes::notes_list,
             notes::notes_get,
             notes::notes_start,
             notes::notes_idea,
@@ -1834,6 +1869,15 @@ pub fn run() {
             notes::personas_sync_adb,
             notes::notes_rename,
             notes::notes_rename_speaker,
+            notes::notes_update_summary,
+            notes::notes_update_key_points,
+            notes::notes_add_todo,
+            notes::notes_update_todo,
+            notes::notes_delete_todo,
+            notes::notes_update_line,
+            notes::notes_templates_list,
+            notes::notes_templates_save,
+            notes::notes_templates_delete,
             notes::notes_toggle_todo,
             notes::notes_virar_tarefa,
             notes::notes_set_review,
@@ -1923,13 +1967,15 @@ pub fn run() {
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the
                 // ones ingest_file may copy (files.rs).
-                win.on_window_event(|event| {
-                    if let tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop {
-                        paths, ..
-                    }) = event
-                    {
+                let island_app = handle.clone();
+                win.on_window_event(move |event| match event {
+                    tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
                         files::allow_dropped(paths.iter().map(|p| p.to_string_lossy().to_string()));
                     }
+                    tauri::WindowEvent::ScaleFactorChanged { .. } => {
+                        island::on_display_change(&island_app);
+                    }
+                    _ => {}
                 });
                 platform::make_non_activating(&win);
                 #[cfg(windows)]
@@ -1989,6 +2035,8 @@ pub fn run() {
             // Avisos do Windows: só lê depois do "Permitir" e com a leitura ligada; parado não gasta CPU.
             avisos_windows::start(&handle);
             shortcuts::apply(&handle, &loaded.shortcuts);
+            // Hooks nativos do Windows (energia/wake, display/DPI e rede).
+            platform::lifecycle::start(handle.clone());
             // New versions: nothing goes to GitHub until the user agrees (update.rs).
             update::start(handle.clone());
             if loaded.autostart {
@@ -2011,6 +2059,9 @@ pub fn run() {
                 {
                     permission_notifications::shutdown(&toasts);
                 }
+                platform::lifecycle::shutdown();
+                #[cfg(windows)]
+                fullscreen::shutdown();
                 phone_link::stop_on_exit(app);
                 mochi::shutdown(app);
                 google::shutdown(app);

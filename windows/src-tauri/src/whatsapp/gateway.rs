@@ -651,8 +651,12 @@ pub mod orbit {
         let offset = match zone {
             "Z" | "z" => 0,
             z => {
-                let sign = if z.starts_with('-') { -1 } else { 1 };
-                let (oh, om) = z[1..].split_once(':')?;
+                let (sign, digits) = if let Some(rest) = z.strip_prefix('-') {
+                    (-1, rest)
+                } else {
+                    (1, z.strip_prefix('+')?)
+                };
+                let (oh, om) = digits.split_once(':')?;
                 sign * (oh.parse::<i64>().ok()? * 3600 + om.parse::<i64>().ok()? * 60)
             }
         };
@@ -883,7 +887,7 @@ pub fn rfc3339_ms(s: Option<&str>) -> Option<i64> {
     if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
         return None;
     }
-    let mut rest = &s[19..];
+    let mut rest = s.get(19..)?;
     let mut millis = 0i64;
     if let Some(frac) = rest.strip_prefix('.') {
         let digits: String = frac.chars().take_while(char::is_ascii_digit).collect();
@@ -892,13 +896,16 @@ pub fn rfc3339_ms(s: Option<&str>) -> Option<i64> {
         }
         let ms: String = digits.chars().chain("000".chars()).take(3).collect();
         millis = ms.parse().ok()?;
-        rest = &frac[digits.len()..];
+        rest = frac.get(digits.len()..)?;
     }
     let offset_min = match rest {
         "Z" | "z" => 0,
-        o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) && &o[3..4] == ":" => {
+        o if o.len() == 6
+            && (o.starts_with('+') || o.starts_with('-'))
+            && o.get(3..4) == Some(":") =>
+        {
             let sign = if o.starts_with('-') { -1 } else { 1 };
-            sign * (o[1..3].parse::<i64>().ok()? * 60 + o[4..6].parse::<i64>().ok()?)
+            sign * (o.get(1..3)?.parse::<i64>().ok()? * 60 + o.get(4..6)?.parse::<i64>().ok()?)
         }
         _ => return None,
     };
@@ -1313,6 +1320,29 @@ mod tests {
         assert_eq!(base64(b""), "");
         assert_eq!(base64(b"f"), "Zg==");
         assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+
+    #[test]
+    fn rfc3339_rejects_multibyte_utf8_without_panicking() {
+        for bad in [
+            "2023-10-15T10:30:0éZ",
+            "2023-10-15T10:30:00+😀a",
+            "2023-10-15T10:30:00+0é:00",
+            "2023-10-15T10:30:00+00:0é",
+            "2023-10-15T10:30:00-éé:0",
+            "2023-10-15T10:30:00.5+😀a",
+            "2023-10-15T10:30:00Z😀:00",
+        ] {
+            assert_eq!(rfc3339_ms(Some(bad)), None, "{bad}");
+            let qr_json = serde_json::json!({
+                "state": "qr_pending",
+                "qr_code": "test-qr",
+                "expires_at": bad,
+            });
+            let (code, expires) = orbit::qr(qr_json.to_string().as_bytes()).unwrap();
+            assert_eq!(code, "test-qr");
+            assert_eq!(expires, None, "{bad}");
+        }
     }
 
     #[test]

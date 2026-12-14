@@ -84,8 +84,8 @@ fn claude_dir(config_dir: Option<std::ffi::OsString>, home: &std::path::Path) ->
 /// The settings as they are, or an empty object when we cannot tell. Only for
 /// read-only paths like `status()`, which must never fail loudly; anything that
 /// writes goes through `config_file`, which surfaces the error instead.
-fn read_settings_lossy() -> Value {
-    config_file::read(&settings_path())
+fn read_settings_lossy_at(path: &Path) -> Value {
+    config_file::read(path)
         .ok()
         .and_then(|bytes| config_file::parse_json(bytes.as_deref(), "settings.json").ok())
         .unwrap_or_else(|| json!({}))
@@ -189,9 +189,9 @@ fn without_ours(existing: &Value) -> Result<Value, String> {
     Ok(Value::Object(root))
 }
 
-fn edits(install: bool) -> Vec<FileEdit<'static>> {
+fn edits_at(path: PathBuf, install: bool) -> Vec<FileEdit<'static>> {
     vec![FileEdit {
-        path: settings_path(),
+        path,
         edit: config_file::json_edit("settings.json".into(), move |current| {
             if install {
                 merged(current).map(Some)
@@ -205,7 +205,11 @@ fn edits(install: bool) -> Vec<FileEdit<'static>> {
 // ── Public API ────────────────────────────────────────────────────────────────
 
 pub fn status() -> HookStatus {
-    let current = read_settings_lossy();
+    status_at(&settings_path())
+}
+
+fn status_at(path: &Path) -> HookStatus {
+    let current = read_settings_lossy_at(path);
     let installed = current
         .get("hooks")
         .and_then(Value::as_object)
@@ -221,7 +225,7 @@ pub fn status() -> HookStatus {
     HookStatus {
         installed,
         plan_relay_installed: plan_relay_installed(&current),
-        settings_path: settings_path().to_string_lossy().to_string(),
+        settings_path: path.to_string_lossy().to_string(),
         hook_ready: hook_path.exists(),
         hook_path: hook_path.to_string_lossy().to_string(),
         relay_error: crate::pipe::relay_error(),
@@ -229,7 +233,13 @@ pub fn status() -> HookStatus {
 }
 
 pub fn preview(install: bool) -> Result<HookPreview, String> {
-    Ok(plan_to_preview(config_file::preview(&edits(install))?))
+    preview_at(settings_path(), install)
+}
+
+fn preview_at(path: PathBuf, install: bool) -> Result<HookPreview, String> {
+    Ok(plan_to_preview(config_file::preview(&edits_at(
+        path, install,
+    ))?))
 }
 
 fn plan_to_preview(plan: config_file::Plan) -> HookPreview {
@@ -247,7 +257,11 @@ fn plan_to_preview(plan: config_file::Plan) -> HookPreview {
 /// `fingerprint` is the one the preview was computed from: a settings.json that
 /// changed in between is refused rather than overwritten (see config_file).
 pub fn write(install: bool, fingerprint: &str) -> Result<String, String> {
-    let backups = config_file::apply(&edits(install), fingerprint)?;
+    write_at(settings_path(), install, fingerprint)
+}
+
+fn write_at(path: PathBuf, install: bool, fingerprint: &str) -> Result<String, String> {
+    let backups = config_file::apply(&edits_at(path, install), fingerprint)?;
     Ok(backups
         .first()
         .map(|p| p.to_string_lossy().to_string())
@@ -759,18 +773,13 @@ mod tests {
         );
     }
 
-    /// Everything filesystem-shaped lives in one test on purpose: it points
-    /// the home directory at a temp directory, and that is process-wide.
     #[test]
     fn writing_backs_up_preserves_and_refuses_a_changed_file() {
         let tmp = std::env::temp_dir().join(format!("coucou-hooks-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         std::fs::create_dir_all(tmp.join(".claude")).unwrap();
-        std::env::set_var(platform::HOME_VAR, &tmp);
-        // A moved Claude folder would point outside the temp directory.
-        std::env::remove_var("CLAUDE_CONFIG_DIR");
 
-        let path = settings_path();
+        let path = claude_dir(None, &tmp).join("settings.json");
         assert!(
             path.starts_with(&tmp),
             "the test must not touch the real home"
@@ -783,12 +792,13 @@ mod tests {
         std::fs::write(&path, &bytes).unwrap();
 
         // Install.
-        let plan = preview(true).expect("a BOM must not stop the preview");
+        let plan = preview_at(path.clone(), true).expect("a BOM must not stop the preview");
         assert!(
             plan.diff.contains("coucou-hook"),
             "the diff must show what changes"
         );
-        let backup = write(true, &plan.fingerprint).expect("install should succeed");
+        let backup =
+            write_at(path.clone(), true, &plan.fingerprint).expect("install should succeed");
 
         // The backup holds the original bytes, BOM and all.
         assert_eq!(std::fs::read(&backup).unwrap(), bytes);
@@ -802,20 +812,20 @@ mod tests {
         assert!(pre
             .iter()
             .any(|e| serde_json::to_string(e).unwrap().contains("other-tool.exe")));
-        assert!(status().installed);
+        assert!(status_at(&path).installed);
 
         // A file that moved since the preview is refused, and left alone.
-        let stale = preview(false).unwrap();
+        let stale = preview_at(path.clone(), false).unwrap();
         std::fs::write(&path, br#"{"model":"someone-else-edited-this"}"#).unwrap();
-        let err = write(false, &stale.fingerprint).unwrap_err();
+        let err = write_at(path.clone(), false, &stale.fingerprint).unwrap_err();
         assert!(err.contains("changed since the preview"), "got: {err}");
         let untouched: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
         assert_eq!(untouched["model"], "someone-else-edited-this");
 
         // Content we cannot parse is refused before anything is written.
         std::fs::write(&path, b"{ broken").unwrap();
-        assert!(preview(true).is_err());
-        assert!(write(true, "whatever").is_err());
+        assert!(preview_at(path.clone(), true).is_err());
+        assert!(write_at(path.clone(), true, "whatever").is_err());
         assert_eq!(std::fs::read(&path).unwrap(), b"{ broken");
 
         let _ = std::fs::remove_dir_all(&tmp);

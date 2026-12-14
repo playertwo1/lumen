@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -394,6 +394,122 @@ test("payload nulo ou falha em ajudantes_listar não lança TypeError e oferece 
     await flush();
     assert.equal(page.find(".hub-state-error").length, 0);
     assert.match(page.textContent, /Nenhum repositório ainda/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("botão Rodar agora chama ajudantes_rodar_agora com estado de carregamento e feedback de sucesso e erro", async () => {
+  let resolveRun;
+  let mode = "ok";
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado")
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    calls.push([cmd, args]);
+    if (cmd === "ajudantes_listar") return [cfg({ revisor: true })];
+    if (cmd === "ajudantes_pastas")
+      return { sessoes: [], associacoes: [], semPasta: [] };
+    if (cmd === "ajudantes_rodar_agora") {
+      if (mode === "pending") {
+        return new Promise((resolve) => {
+          resolveRun = resolve;
+        });
+      }
+      if (mode === "already") throw "The helpers are already running.";
+      if (mode === "none") throw "Turn on a helper first.";
+      return null;
+    }
+    return [];
+  };
+  try {
+    const page = root();
+    const ctx = {
+      ...makeCtx(),
+      hero: (_id, _title, _sub, actions = []) => {
+        const el = root();
+        el.append(...actions);
+        return el;
+      },
+    };
+    await ajudantesPage(page, ctx);
+    await flush();
+
+    const runBtn = page
+      .find("button")
+      .find((b) => b.textContent === "Rodar agora");
+    assert.ok(runBtn, "botão Rodar agora existe no cabeçalho");
+
+    // In-flight loading/disabled state
+    mode = "pending";
+    runBtn.fire("click");
+    assert.equal(runBtn.disabled, true);
+    assert.equal(runBtn.textContent, "Rodando…");
+    resolveRun(null);
+    await flush();
+    assert.equal(runBtn.disabled, false);
+    assert.equal(runBtn.textContent, "Rodar agora");
+    assert.match(page.textContent, /Rodada iniciada/);
+
+    // Error: already running
+    mode = "already";
+    runBtn.fire("click");
+    await flush();
+    assert.equal(runBtn.disabled, false);
+    assert.match(page.textContent, /Os ajudantes já estão rodando\./);
+
+    // Error: no helper turned on
+    mode = "none";
+    runBtn.fire("click");
+    await flush();
+    assert.match(page.textContent, /Ligue um ajudante primeiro\./);
+
+    assert.equal(
+      calls.filter((c) => c[0] === "ajudantes_rodar_agora").length,
+      3,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("o evento ajudantes-changed recarrega a lista imediatamente e para de ouvir ao sair da página", async () => {
+  let repos = [];
+  let listCalls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado")
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "ajudantes_listar") {
+      listCalls += 1;
+      return repos;
+    }
+    if (cmd === "ajudantes_pastas")
+      return { sessoes: [], associacoes: [], semPasta: [] };
+    return [];
+  };
+  try {
+    const page = root();
+    const ctx = makeCtx();
+    await ajudantesPage(page, ctx);
+    await flush();
+    assert.equal(listCalls, 1);
+    assert.match(page.textContent, /Nenhum repositório ainda/);
+
+    // Backend altera a configuração e emite ajudantes-changed -> UI atualiza imediatamente.
+    repos = [cfg({ repo: "dono/atualizado", revisor: true })];
+    emit("ajudantes-changed", null);
+    await flush();
+    assert.equal(listCalls, 2);
+    assert.match(page.textContent, /dono\/atualizado/);
+
+    // Ao sair da página, eventos seguintes não disparam novas leituras.
+    ctx.onLeave?.();
+    emit("ajudantes-changed", null);
+    await flush();
+    assert.equal(listCalls, 2);
   } finally {
     internals.invoke = originalInvoke;
   }
