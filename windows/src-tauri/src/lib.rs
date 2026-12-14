@@ -1443,6 +1443,8 @@ pub fn run() {
             clipboard::clipboard_clear,
             clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
+            clipboard::clipboard_get_prefs,
+            clipboard::clipboard_set_prefs,
             ocr::ocr_begin,
             ocr::ocr_copy,
             mail::mail_refresh,
