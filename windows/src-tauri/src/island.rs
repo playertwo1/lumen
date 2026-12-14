@@ -915,13 +915,6 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
         )
     });
 
-    // GTK never sizes a non-resizable window below its natural size (200 px
-    // here), so on Linux the 6 px wake strip would stay a 200 px block. tao
-    // re-applies the config's `resizable: false` after the first configure, so
-    // this is asked every time, just before the resize. Undecorated, the window
-    // still offers the user nothing to resize it by. (Found by @YossiYad, #44.)
-    #[cfg(target_os = "linux")]
-    let _ = win.set_resizable(true);
     let _ = win.set_size(PhysicalSize::new(pw, ph));
     let _ = win.set_position(PhysicalPosition::new(x, y));
     let (lx, ly) = logical_origin(&m);

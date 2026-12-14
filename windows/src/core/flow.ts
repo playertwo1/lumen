@@ -87,7 +87,7 @@ export interface FlowPrefs {
   pillMascot?: import("../pill/mascot").PillMascot;
 }
 
-export type SpeechModelWeights = "parakeet" | "whisper";
+export type SpeechModelWeights = "whisper";
 export type SpeechModel = SpeechModelWeights | "arara_pt_br";
 
 export type ModelState =
@@ -97,35 +97,26 @@ export type ModelState =
   | { state: "failed"; error: string };
 
 export interface ModelsStatus {
-  parakeet: ModelState;
-  downloadMb: number;
-  /** Whisper Large v3 Turbo, the optional dictation model. */
-  whisper?: ModelState;
-  whisperMb?: number;
+  /** Whisper Large v3 Turbo (and speaker diarization for calls). */
+  whisper: ModelState;
+  whisperMb: number;
 }
 
-/** Arara shares Whisper weights but never falls back silently to Parakeet. */
+/** Both Whisper and Arara PT-BR share the local Whisper weights. */
 export const dictationModel = (
   s: Pick<FlowStatus, "prefs" | "models"> &
     Partial<Pick<FlowStatus, "platform">>,
-): ModelState => {
-  if (s.prefs.speechModel === "arara_pt_br" && s.platform !== "linux")
-    return s.models.whisper ?? { state: "missing" };
-  return s.prefs.speechModel === "whisper" &&
-    s.models.whisper?.state === "ready"
-    ? s.models.whisper
-    : s.models.parakeet;
-};
+): ModelState => s.models.whisper ?? { state: "missing" };
 
 export interface FlowStatus {
   prefs: FlowPrefs;
   models: ModelsStatus;
-  /** "ok", or why the key can't be watched ("wayland", "no-display"). */
+  /** "ok", or why the key can't be watched. */
   keys: string;
   hasClaudeKey: boolean;
   summaryBackends?: SummaryBackends;
   mics: { name: string; default: boolean }[];
-  platform: "windows" | "linux";
+  platform: "windows";
   autostarted: boolean;
   userName?: string | null;
 }
@@ -513,9 +504,9 @@ export const FlowBridge = {
     callOrThrow<void>("flow_mic_test_start", { mic: mic ?? null }),
   /** Stops any active microphone level test. */
   stopMicTest: () => call<void>("flow_mic_test_stop"),
-  download: (model: SpeechModelWeights = "parakeet") =>
+  download: (model: SpeechModelWeights = "whisper") =>
     call<void>("flow_models_download", { model }),
-  removeModels: (model: SpeechModelWeights = "parakeet") =>
+  removeModels: (model: SpeechModelWeights = "whisper") =>
     call<void>("flow_models_remove", { model }),
   /** Stops the download under way; its partial file stays, to resume later. */
   cancelDownload: () => call<void>("flow_models_cancel"),

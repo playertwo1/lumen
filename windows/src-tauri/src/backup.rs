@@ -674,13 +674,6 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
     })
 }
 
-/// "Reiniciar o Lumen" depois de restaurar.
-#[tauri::command]
-pub fn backup_reiniciar(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
-    crate::window_guard::only_hub(&window)?;
-    app.restart()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -315,46 +315,26 @@ pub fn friendly_app(id: &str) -> String {
 /// O player como está agora (o cartão aparecendo na tela: a posição muda sem aviso).
 #[tauri::command]
 pub async fn music_refresh(app: AppHandle) -> Option<MusicState> {
-    #[cfg(windows)]
-    {
-        tauri::async_runtime::spawn_blocking(move || win::refresh(&app))
-            .await
-            .ok()
-            .flatten()
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = app;
-        None
-    }
+    tauri::async_runtime::spawn_blocking(move || win::refresh(&app))
+        .await
+        .ok()
+        .flatten()
 }
 
 /// `playPause`, `next`, `previous` ou `seek` (segundos), na sessão atual.
 #[tauri::command]
 pub async fn music_control(app: AppHandle, action: String, value: Option<f64>) -> bool {
-    #[cfg(windows)]
-    {
-        tauri::async_runtime::spawn_blocking(move || win::control(&app, &action, value))
-            .await
-            .unwrap_or(false)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = (app, action, value);
-        false
-    }
+    tauri::async_runtime::spawn_blocking(move || win::control(&app, &action, value))
+        .await
+        .unwrap_or(false)
 }
 
 /// Liga o ouvinte quando a pílula está declarada, desliga quando não está.
 pub fn sync(app: &AppHandle, active_integrations: &[String]) {
     let on = active_integrations.iter().any(|id| id == PILL_ID);
-    #[cfg(windows)]
     win::sync(app, on);
-    #[cfg(not(windows))]
-    let _ = (app, on);
 }
 
-#[cfg(windows)]
 mod win {
     use super::*;
     use std::sync::mpsc::{self, Receiver, Sender};

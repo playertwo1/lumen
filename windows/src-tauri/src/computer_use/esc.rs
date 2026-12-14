@@ -17,15 +17,9 @@ pub fn estado_apertado(estado: i16) -> bool {
     (estado as u16) & 0x8000 != 0
 }
 
-#[cfg(windows)]
 fn esc_apertado() -> bool {
     use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, VK_ESCAPE};
     estado_apertado(unsafe { GetAsyncKeyState(i32::from(VK_ESCAPE.0)) })
-}
-
-#[cfg(not(windows))]
-fn esc_apertado() -> bool {
-    false
 }
 
 /// A thread que vigia o Esc; ao soltar o `Vigia` ela termina.

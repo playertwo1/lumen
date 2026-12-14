@@ -82,7 +82,6 @@ impl NetworkChangeDebouncer {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn now_wall_ms() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -90,13 +89,10 @@ fn now_wall_ms() -> i64 {
         .unwrap_or(0)
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 static WAKE_TRACKER: Mutex<WakeTracker> = Mutex::new(WakeTracker::new());
-#[cfg_attr(not(windows), allow(dead_code))]
 static NET_DEBOUNCER: Mutex<NetworkChangeDebouncer> = Mutex::new(NetworkChangeDebouncer::new());
 
 /// Recuperação unificada após retorno de sleep/hibernação.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn dispatch_system_wake(app: &AppHandle, slept_ms: i64) {
     crate::log::line(format!("lifecycle: retomada pós-sleep ({slept_ms} ms)"));
     crate::island::on_display_change(app);
@@ -112,7 +108,6 @@ pub fn dispatch_system_wake(app: &AppHandle, slept_ms: i64) {
 }
 
 /// Recuperação unificada quando a conectividade de rede volta/muda para online.
-#[cfg_attr(not(windows), allow(dead_code))]
 pub fn dispatch_network_online(app: &AppHandle) {
     crate::log::line("lifecycle: conectividade de rede disponível");
     crate::orbit::ponte::wake();
@@ -122,16 +117,8 @@ pub fn dispatch_network_online(app: &AppHandle) {
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "network-online", ());
 }
 
-#[cfg(windows)]
 pub use real::{shutdown, start};
 
-#[cfg(not(windows))]
-pub fn start(_app: AppHandle) {}
-
-#[cfg(not(windows))]
-pub fn shutdown() {}
-
-#[cfg(windows)]
 mod real {
     use std::ffi::c_void;
     use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};

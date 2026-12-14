@@ -147,7 +147,7 @@ pub struct Prefs {
     pub voice_via_chat: bool,
     /// One short press of the key starts hands-free dictation, instead of two.
     pub one_tap_hands_free: bool,
-    /// Desktop dictation: "parakeet", "whisper" or "arara_pt_br" (local PT-BR profile).
+    /// Desktop dictation: "whisper" or "arara_pt_br" (local PT-BR profile).
     pub speech_model: String,
     pub live_preview: bool,
     /// Melhorar gravações baixas: eleva só a voz baixa do ditado (prévia e transcrição final). Desligado por padrão.
@@ -183,7 +183,7 @@ impl Default for Prefs {
             voice_gender: "female".into(),
             voice_via_chat: false,
             one_tap_hands_free: false,
-            speech_model: "parakeet".into(),
+            speech_model: "whisper".into(),
             live_preview: false,
             boost_quiet: false,
             pill_mascot: PillMascot::None,
@@ -320,13 +320,17 @@ impl Store {
 
     pub fn load_from(folder: PathBuf) -> Store {
         let (history, migrate) = load_history(&folder);
+        let mut prefs: Prefs = load(&folder, "prefs.json").unwrap_or_default();
+        prefs.speech_model = crate::speech::DictationProfile::from_pref(&prefs.speech_model)
+            .as_pref()
+            .into();
         let mut store = Store {
             history,
             stats: load(&folder, "stats.json").unwrap_or_default(),
             words: load(&folder, "words.json").unwrap_or_default(),
             snippets: load(&folder, "snippets.json").unwrap_or_default(),
             app_styles: load(&folder, "styles.json").unwrap_or_else(default_app_styles),
-            prefs: load(&folder, "prefs.json").unwrap_or_default(),
+            prefs,
             last_unkept: None,
             folder,
         };
@@ -563,6 +567,21 @@ mod tests {
         assert_eq!(unknown.pill_mascot, PillMascot::None);
     }
 
+    #[test]
+    fn legacy_unknown_speech_model_falls_back_to_whisper_on_load() {
+        let dir =
+            std::env::temp_dir().join(format!("coucou-flow-{}-{}", std::process::id(), new_id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("prefs.json"),
+            r#"{"speechModel":"legacy_removed_engine"}"#,
+        )
+        .unwrap();
+        let store = Store::load_from(dir.clone());
+        assert_eq!(store.prefs.speech_model, "whisper");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     fn temp_store() -> (Store, PathBuf) {
         let dir =
             std::env::temp_dir().join(format!("coucou-flow-{}-{}", std::process::id(), new_id()));
@@ -576,7 +595,7 @@ mod tests {
             .record("teste curto", Some("code"), 1.0, today(), now_ms())
             .unwrap();
         let ev = super::super::telemetry::AttemptEvent::new(
-            crate::speech::DictationProfile::Parakeet,
+            crate::speech::DictationProfile::Whisper,
             true,
             Some("code"),
             super::super::telemetry::OutcomeStage::InsertedSent,

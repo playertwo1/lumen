@@ -1281,7 +1281,7 @@ fn dictation_profile() -> speech::DictationProfile {
                     .speech_model,
             )
         })
-        .unwrap_or(speech::DictationProfile::Parakeet)
+        .unwrap_or(speech::DictationProfile::Whisper)
 }
 
 /// Liga o trabalhador dos áudios, se há o que fazer e nenhum trabalhador desta geração.
