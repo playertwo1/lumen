@@ -718,17 +718,24 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     const promises = openPromises(view.promises);
     promisesBox.append(sectionHeading(t("Your promises"), "av-title"));
     if (promises.length === 0) {
+      // With conversations already coming in, "connect your accounts" sent the owner to set up
+      // what was already set up: the empty card only asks for a connection when there is none.
+      const hasChats = view.chats.length > 0;
       const emptyCard = emptyState(
         t("No promises found in your conversations."),
-        "Conecte suas contas para que o Lumen identifique compromissos assumidos em conversas.",
-        [
-          button(
-            "Abrir Integrações",
-            () => ctx.navigate("integrations"),
-            "",
-            true,
-          ),
-        ],
+        hasChats
+          ? "O Lumen procura promessas nas mensagens novas das suas conversas; quando achar uma, ela aparece aqui com a data."
+          : "Conecte suas contas para que o Lumen identifique compromissos assumidos em conversas.",
+        hasChats
+          ? []
+          : [
+              button(
+                "Abrir Integrações",
+                () => ctx.navigate("integrations"),
+                "",
+                true,
+              ),
+            ],
       );
       emptyCard.classList.add("hub-state-compact");
       promisesBox.append(emptyCard);
