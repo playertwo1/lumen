@@ -636,25 +636,25 @@ export class Island {
     this.botButton = companion.button;
     this.botCanvas = companion.canvas;
     this.companionPopover = new CompanionActionPopover({
-      label: "Ações do Lumen",
-      title: "Ações do Lumen",
+      label: tl("Lumen actions"),
+      title: tl("Lumen actions"),
       variant: "island",
       actions: [
         {
           id: "painel",
-          label: "Painel grande",
+          label: tl("Big panel"),
           icon: "expand",
           onSelect: () => void this.togglePainel(),
         },
         {
           id: "wardrobe",
-          label: "Guarda-roupa",
+          label: tl("Wardrobe"),
           icon: "wardrobe",
           onSelect: () => this.toggleWardrobe(),
         },
         {
           id: "desktop",
-          label: "Enviar para área de trabalho",
+          label: tl("Send to desktop"),
           icon: "desktop",
           onSelect: () => this.flyOutOrHome(),
         },
@@ -1861,8 +1861,8 @@ export class Island {
   toggleCompanionMenu(trigger: HTMLElement) {
     this.companionPopover.updateAction("desktop", {
       label: State.mochiOnDesktop
-        ? "Voltar para a Ilha"
-        : "Enviar para área de trabalho",
+        ? tl("Return to Island")
+        : tl("Send to desktop"),
       disabled: !this.canLeaveIsland(),
     });
     this.companionPopover.toggle(trigger);

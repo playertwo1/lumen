@@ -436,12 +436,9 @@ fn availability_with_os_quiet(app: &AppHandle, os_quiet: bool) -> SurfaceAvailab
         .is_some_and(|fc| fc.is_hidden());
     let island_available = island_is_available(window_visible, window_minimized, fullscreen_hidden);
     let self_chat_enabled = crate::chat_proprio::enabled();
-    #[cfg(windows)]
     let toast_available = app
         .try_state::<crate::permission_notifications::PermissionToasts>()
         .is_some();
-    #[cfg(not(windows))]
-    let toast_available = false;
     SurfaceAvailability {
         island_available,
         toast_available,
@@ -466,7 +463,6 @@ fn emit_island(app: &AppHandle, notice: IslandNotice) -> bool {
         .is_ok()
 }
 
-#[cfg(windows)]
 fn emit_toast(app: &AppHandle, title: String, msg: String) -> bool {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::show_aviso(&toasts, title, msg);
@@ -476,7 +472,6 @@ fn emit_toast(app: &AppHandle, title: String, msg: String) -> bool {
     }
 }
 
-#[cfg(windows)]
 fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static str) -> bool {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::show_aviso_page(&toasts, title, msg, page);
@@ -484,16 +479,6 @@ fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static s
     } else {
         false
     }
-}
-
-#[cfg(not(windows))]
-fn emit_toast(_app: &AppHandle, _title: String, _msg: String) -> bool {
-    false
-}
-
-#[cfg(not(windows))]
-fn emit_toast_page(_app: &AppHandle, _title: String, _msg: String, _page: &'static str) -> bool {
-    false
 }
 
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície e devolve

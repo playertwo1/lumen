@@ -2,7 +2,7 @@
 // Mac's Voice/ (VoiceEngine.swift and its friends).
 //
 // While it is on, the microphone is open and a cheap energy detector cuts what
-// you say into stretches; only a stretch of speech goes to Parakeet, on this
+// you say into stretches; only a stretch of speech goes to Whisper, on this
 // computer, and only a stretch that starts with « OK Coucou » goes further:
 // what you said after it goes to Claude with your own key (brain.rs), never
 // the audio. Mochi shows it all in the pill at the bottom of the screen —
@@ -307,15 +307,8 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                     speech::DictationProfile::from_pref(&f.store.lock().unwrap().prefs.speech_model)
                 })
                 .unwrap_or(speech::DictationProfile::Whisper);
-            let Some(heard) = speech::transcribe_profile(profile, &segment)
-                .or_else(|| {
-                    if profile.uses_whisper() {
-                        None
-                    } else {
-                        speech::transcribe_profile(speech::DictationProfile::Whisper, &segment)
-                    }
-                })
-                .map(|t| t.text.trim().to_string())
+            let Some(heard) =
+                speech::transcribe_profile(profile, &segment).map(|t| t.text.trim().to_string())
             else {
                 continue;
             };
@@ -553,36 +546,8 @@ pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
 /// espeak-ng, when installed.
 #[tauri::command]
 pub async fn voice_say_native(text: String, lang: Option<String>) -> bool {
-    tauri::async_runtime::spawn_blocking(move || {
-        #[cfg(target_os = "linux")]
-        {
-            let lang = lang.unwrap_or_default();
-            let short = lang.split('-').next().unwrap_or("").to_string();
-            if let Some(spd) = crate::platform::find_on_path("spd-say") {
-                let mut cmd = std::process::Command::new(spd);
-                cmd.arg("-w");
-                if !short.is_empty() {
-                    cmd.args(["-l", &short]);
-                }
-                return cmd.arg(&text).status().is_ok_and(|s| s.success());
-            }
-            if let Some(espeak) = crate::platform::find_on_path("espeak-ng") {
-                let mut cmd = std::process::Command::new(espeak);
-                if !short.is_empty() {
-                    cmd.args(["-v", &short]);
-                }
-                return cmd.arg(&text).status().is_ok_and(|s| s.success());
-            }
-            false
-        }
-        #[cfg(windows)]
-        {
-            let _ = (text, lang);
-            false
-        }
-    })
-    .await
-    .unwrap_or(false)
+    let _ = (text, lang);
+    false
 }
 
 const ELEVENLABS_VOICES_TTL: Duration = Duration::from_secs(30 * 60);
@@ -909,32 +874,15 @@ fn music(app: &AppHandle, input: &Value) -> (String, bool) {
     }
 }
 
-/// Opens an app whose name matches: on Windows reuses the unified `mochi::tools::apps`
-/// launcher (Start menu, Notepad, Store apps, aliases, Claude Code CLI, App Paths/PATH);
-/// on Linux uses `.desktop` entries. Nothing else is ever run.
+/// Opens an app whose name matches using the unified `mochi::tools::apps`
+/// launcher (Start menu, Notepad, Store apps, aliases, Claude Code CLI, App Paths/PATH).
+/// Nothing else is ever run.
 fn open_app(name: &str) -> (String, bool) {
-    #[cfg(windows)]
-    {
-        crate::mochi::tools::apps::open_app_for_voice(name)
-    }
-    #[cfg(not(windows))]
-    {
-        let wanted = wake::normalize(name);
-        if wanted.is_empty() {
-            return ("no name".into(), false);
-        }
-        match find_app(&wanted) {
-            Some((label, launch)) => {
-                launch();
-                (format!("{label} opened"), true)
-            }
-            None => (format!("No app named {name} on this computer."), false),
-        }
-    }
+    crate::mochi::tools::apps::open_app_for_voice(name)
 }
 
 /// The Start menu folders: the user's and the all-users one.
-#[cfg(all(windows, not(test)))]
+#[cfg(not(test))]
 pub(crate) fn start_menu_roots() -> Vec<std::path::PathBuf> {
     let mut roots = Vec::new();
     if let Some(p) = std::env::var_os("APPDATA") {
@@ -947,7 +895,7 @@ pub(crate) fn start_menu_roots() -> Vec<std::path::PathBuf> {
 }
 
 /// Every `.lnk` under the Start menu folders, in the order the scan finds them.
-#[cfg(all(windows, not(test)))]
+#[cfg(not(test))]
 pub(crate) fn start_menu_shortcuts() -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     let mut stack = start_menu_roots();
@@ -968,68 +916,6 @@ pub(crate) fn start_menu_shortcuts() -> Vec<std::path::PathBuf> {
         }
     }
     found
-}
-
-#[cfg(target_os = "linux")]
-fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
-    let mut dirs = vec![
-        std::path::PathBuf::from("/usr/share/applications"),
-        std::path::PathBuf::from("/var/lib/flatpak/exports/share/applications"),
-    ];
-    dirs.push(crate::platform::home_dir().join(".local/share/applications"));
-    dirs.push(crate::platform::home_dir().join(".local/share/flatpak/exports/share/applications"));
-    let mut best: Option<(usize, String, String)> = None;
-    for dir in dirs {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for e in entries.flatten() {
-            let path = e.path();
-            if path.extension().is_none_or(|x| x != "desktop") {
-                continue;
-            }
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            if text.lines().any(|l| l.trim() == "NoDisplay=true") {
-                continue;
-            }
-            let Some(app_name) = text
-                .lines()
-                .find_map(|l| l.strip_prefix("Name="))
-                .map(str::trim)
-            else {
-                continue;
-            };
-            let n = wake::normalize(app_name);
-            let score = if n == wanted {
-                0
-            } else if n.starts_with(wanted) {
-                1
-            } else if n.contains(wanted) {
-                2
-            } else {
-                continue;
-            };
-            let id = path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy()
-                .to_string();
-            if best.as_ref().is_none_or(|(s, _, _)| score < *s) {
-                best = Some((score, app_name.to_string(), id));
-            }
-        }
-    }
-    let (_, label, id) = best?;
-    Some((
-        label,
-        Box::new(move || {
-            let mut cmd = std::process::Command::new("gtk-launch");
-            cmd.arg(&id);
-            let _ = crate::platform::no_console(&mut cmd).spawn();
-        }),
-    ))
 }
 
 #[cfg(test)]

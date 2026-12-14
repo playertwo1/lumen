@@ -1,8 +1,8 @@
 name: Phone link
 
 # Checks for the Android phone link (windows/src-tauri/src/phone_link):
-# the desktop tests on Windows, and the Kotlin client against the real Rust
-# server on Linux. Builds nothing that is published and uploads no artifact.
+# the desktop tests and Kotlin-against-Rust interop/relay-e2e on Windows.
+# Builds nothing that is published and uploads no artifact.
 
 on:
   pull_request:
@@ -65,26 +65,25 @@ jobs:
       - run: cargo test --workspace --locked
 
   interop:
-    runs-on: ubuntu-24.04
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: System libraries the Tauri app compiles against
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-            librsvg2-dev libgtk-layer-shell-dev libsoup-3.0-dev libssl-dev libxdo-dev libasound2-dev
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: windows
-          shared-key: phone-link-interop-linux
-      - name: Rust tests (Linux)
+          shared-key: phone-link-interop-windows
+      - name: Build the hook binary
         working-directory: windows
-        run: |
-          cargo build --release -p coucou-hook
-          cargo test --workspace --locked
+        run: cargo build --release -p coucou-hook
+      - name: Fetch the Agent Desktop for the installer
+        working-directory: windows
+        shell: pwsh
+        run: ./scripts/fetch-agent-desktop.ps1
+      - name: Rust tests (Windows)
+        working-directory: windows
+        run: cargo test --workspace --locked
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17' }
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
@@ -92,7 +91,7 @@ jobs:
         working-directory: android
         env:
           COUCOU_RUST_INTEROP: '1'
-        run: ./gradlew testDebugUnitTest --tests '*RustDesktopInteropTest' --console=plain
+        run: .\gradlew.bat testDebugUnitTest --tests '*RustDesktopInteropTest' --console=plain
 
   relay:
     runs-on: ubuntu-24.04
@@ -120,21 +119,15 @@ jobs:
   relay-e2e:
     # The Rust computer and the Kotlin phone, end to end, through the real Cloudflare Worker running locally under
     # `wrangler dev` (workerd), then through the Node twin. Nothing is deployed; the relay listens on 127.0.0.1 only.
-    runs-on: ubuntu-24.04
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - name: System libraries the Tauri app compiles against
-        run: |
-          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.list /etc/apt/sources.list.d/microsoft-prod.sources
-          sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
-            librsvg2-dev libgtk-layer-shell-dev libsoup-3.0-dev libssl-dev libxdo-dev libasound2-dev
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: windows
-          shared-key: phone-link-relay-e2e-linux
+          shared-key: phone-link-relay-e2e-windows
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: 24, cache: npm, cache-dependency-path: android/relay/package-lock.json }
       - run: npm ci
@@ -145,10 +138,16 @@ jobs:
       - name: The hook binary the Tauri build expects (a cold cache does not have it)
         working-directory: windows
         run: cargo build --release -p coucou-hook
+      - name: Fetch the Agent Desktop for the installer
+        working-directory: windows
+        shell: pwsh
+        run: ./scripts/fetch-agent-desktop.ps1
       - name: End to end through the Worker (workerd)
+        shell: bash
         env: { WRANGLER_SEND_METRICS: "false" }
         run: android/relay/tools/e2e.sh worker
       - name: End to end through the Node twin
+        shell: bash
         run: android/relay/tools/e2e.sh node
 
   android:

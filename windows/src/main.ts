@@ -2,6 +2,7 @@
 
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
+import { ensureLiveRegions } from "./core/live-region";
 import { Falas, handleProativoAviso } from "./core/bom-dia";
 import { falaAutoPausa } from "./core/falas";
 import { Sound } from "./core/sound";
@@ -61,6 +62,7 @@ function applyLanguage() {
 async function main() {
   const root = document.getElementById("root");
   if (!root) return;
+  ensureLiveRegions();
 
   void Sound.preload();
 
@@ -254,8 +256,7 @@ async function main() {
     // A new main tool comes to the front, as on macOS.
     if (State.mainPillId !== previousMain) State.setFocus(State.mainPillId);
     void refreshConfigured();
-    Falas.syncScheduler(island);
-    Falas.checkAgendadas(island);
+    void Falas.runChecks(island);
   });
 
   registerHookHandlers(island);
@@ -283,13 +284,11 @@ async function main() {
   registerWhatsAppHandlers(island);
   // Monday recap: app start (greeting over), an agent starting work, waking up, or leaving OS quiet.
   const checkRecap = () => void Recap.check(island);
-  // Bom dia, fechar o dia e checagens com IA: disparam nos eventos da ilha, ao sair do silêncio e pelo agendador próprio.
-  const checkBomDia = () => {
-    Falas.checkAgendadas(island);
-  };
+  // Bom dia, fechar o dia e checagens com IA: em série nos eventos da ilha, ao sair do silêncio e no heartbeat "falas-tick" do vigia.
+  const runFalas = () => void Falas.runChecks(island);
   registerAtencaoHandlers(island, () => {
     checkRecap();
-    checkBomDia();
+    runFalas();
   });
   registerAvisosWindowsHandlers(island);
   // New versions: Rust offers the card, the island opens it when nothing else waits.
@@ -306,18 +305,18 @@ async function main() {
   // What's new, once after an update: when the greeting is over, or a few
   // seconds in when there is no greeting (the card waits for a quiet island).
   const whatsNew = () => void WhatsNew.launch(island);
-  Falas.startScheduler(island);
   island.onGreetingDone = () => {
     checkRecap();
     whatsNew();
-    checkBomDia();
+    runFalas();
   };
   window.setTimeout(whatsNew, 8000);
-  window.setTimeout(checkBomDia, 8000);
+  window.setTimeout(runFalas, 8000);
   island.onWake = () => {
     checkRecap();
-    checkBomDia();
+    runFalas();
   };
+  await onEvent<null>("falas-tick", runFalas);
   await onEvent<null>("recap-check", checkRecap);
   await onEvent<string>("note-created", () => island.noteCreated());
   await onEvent("tasks-changed", () => void island.refreshTasks());
@@ -325,7 +324,7 @@ async function main() {
   // A agenda mudou: o bom dia que não coube na hora (ilha ocupada) tenta de novo.
   IlhaInfo.onChange(() => {
     island.infoChanged();
-    checkBomDia();
+    runFalas();
   });
   IlhaInfo.headsUp = (event) => {
     void island.eventHeadsUp(event);

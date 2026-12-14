@@ -22,9 +22,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-use crate::whatsapp::resposta::{
-    Brain, Engine, EngineState, Engines, NoBrain, SystemBrain, LOW_QUOTA_PCT,
-};
+use crate::whatsapp::resposta::{Brain, Engine, EngineState, Engines, SystemBrain, LOW_QUOTA_PCT};
 
 /// O tamanho de uma instrução.
 pub const MAX_TEXTO: usize = 300;
@@ -54,7 +52,7 @@ pub struct Instrucao {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Resultado {
-    /// "avisou", "pulou", "sem_novidade", "sem_cota", "sem_cerebro", "sem_registro", "teto", "desligada", "pausada", "ocupado" ou "falhou".
+    /// "avisou", "pulou", "sem_novidade", "cota_indisponivel", "sem_cota", "sem_cerebro", "sem_registro", "teto", "desligada", "pausada", "silencio", "ocupado" ou "falhou".
     pub fim: &'static str,
     pub texto: Option<String>,
 }
@@ -346,9 +344,22 @@ pub fn parar_por_silencio_ou_estado(
     )
 }
 
+/// Por que nenhum motor pôde ser escolhido para a checagem.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemMotor {
+    /// Nenhum cérebro pronto (ainda não carregou ou nenhuma assinatura conectada).
+    SemCerebro,
+    /// Há motor pronto, mas nenhuma cota foi lida ainda (`remaining: None` em todos os prontos).
+    CotaIndisponivel,
+    /// Cota conhecida abaixo de `LOW_QUOTA_PCT` (10 %) ou inválida.
+    SemCota,
+}
+
 /// A escolha do motor para a checagem. Diferente do WhatsApp (`pick_engine`, que vale 50 % quando a cota não
-/// foi lida), aqui sem cota lida e fresca ninguém é chamado: falha fechado (D23).
-pub fn escolher_motor(engines: Engines) -> Result<Engine, NoBrain> {
+/// foi lida), aqui sem cota lida e fresca ninguém é chamado: falha fechado (D23). Quando todos os motores
+/// prontos estão com `remaining: None`, devolve `SemMotor::CotaIndisponivel` para que a ilha possa tentar de
+/// novo dentro da janela sem cancelar o dia inteiro.
+pub fn escolher_motor(engines: Engines) -> Result<Engine, SemMotor> {
     let prontos: Vec<(Engine, EngineState)> = [
         (Engine::Claude, engines.claude),
         (Engine::ChatGpt, engines.chatgpt),
@@ -357,21 +368,27 @@ pub fn escolher_motor(engines: Engines) -> Result<Engine, NoBrain> {
     .filter(|(_, s)| s.ready)
     .collect();
     if prontos.is_empty() {
-        return Err(NoBrain::NoEngine);
+        return Err(SemMotor::SemCerebro);
     }
-    prontos
-        .into_iter()
+    if let Some((e, _)) = prontos
+        .iter()
         .filter_map(|(e, s)| {
             s.remaining
                 .filter(|r| r.is_finite() && *r >= LOW_QUOTA_PCT)
-                .map(|r| (e, r))
+                .map(|r| (*e, r))
         })
         .fold(None::<(Engine, f64)>, |best, c| match best {
             Some(b) if b.1 >= c.1 => Some(b),
             _ => Some(c),
         })
-        .map(|(e, _)| e)
-        .ok_or(NoBrain::NoQuota)
+    {
+        return Ok(e);
+    }
+    if prontos.iter().all(|(_, s)| s.remaining.is_none()) {
+        Err(SemMotor::CotaIndisponivel)
+    } else {
+        Err(SemMotor::SemCota)
+    }
 }
 
 // ── O comando ─────────────────────────────────────────────────────────────────
@@ -428,8 +445,9 @@ pub async fn falas_instrucao_rodar(
     let brain = SystemBrain { app };
     let engine = match escolher_motor(brain.engines().await) {
         Ok(e) => e,
-        Err(NoBrain::NoQuota) => return Resultado::fim("sem_cota"),
-        Err(NoBrain::NoEngine) => return Resultado::fim("sem_cerebro"),
+        Err(SemMotor::CotaIndisponivel) => return Resultado::fim("cota_indisponivel"),
+        Err(SemMotor::SemCota) => return Resultado::fim("sem_cota"),
+        Err(SemMotor::SemCerebro) => return Resultado::fim("sem_cerebro"),
     };
     // Conta antes de chamar: uma chamada que falha também gastou. Se a contagem não grava, não chama.
     let contado = uso.contar(&dia);
@@ -460,16 +478,13 @@ pub async fn falas_instrucao_rodar(
             .collect();
         gravar_uso(&path, &contado.lembrar(&instrucao.id, &r, &ids));
     }
-    let outcome = match fim.fim {
-        "avisou" => Some(crate::proativo::politica::Outcome::Mostrou),
-        "pulou" => Some(crate::proativo::politica::Outcome::Pulou),
-        _ => None,
-    };
-    if let Some(outcome) = outcome {
+    // `Outcome::Mostrou` é registrado uma única vez pela ilha em `FalasController.show()` quando a fala
+    // realmente abre na tela; aqui registramos apenas `Outcome::Pulou`.
+    if fim.fim == "pulou" {
         crate::proativo::politica::record_now(
             crate::proativo::politica::AlertType::Instrucao,
             Some(&instrucao.id),
-            outcome,
+            crate::proativo::politica::Outcome::Pulou,
         );
     }
     crate::log::line(format!("falas: instrucao fim={}", fim.fim));
@@ -762,12 +777,17 @@ mod tests {
         );
         assert_eq!(
             escolher(st(true, Some(9.9)), st(true, Some(0.0))),
-            Err(NoBrain::NoQuota)
+            Err(SemMotor::SemCota)
         );
         assert_eq!(
             escolher(st(true, None), st(true, None)),
-            Err(NoBrain::NoQuota),
-            "cota desconhecida: não chama"
+            Err(SemMotor::CotaIndisponivel),
+            "cota desconhecida: não chama e permite tentar de novo"
+        );
+        assert_eq!(
+            escolher(st(true, None), st(false, None)),
+            Err(SemMotor::CotaIndisponivel),
+            "único motor pronto sem cota lida: cota indisponível"
         );
         assert_eq!(
             escolher(st(true, None), st(true, Some(40.0))),
@@ -775,12 +795,17 @@ mod tests {
             "a conhecida ainda serve"
         );
         assert_eq!(
+            escolher(st(true, None), st(true, Some(5.0))),
+            Err(SemMotor::SemCota),
+            "motor pronto com cota conhecida abaixo de 10 % conta como sem_cota"
+        );
+        assert_eq!(
             escolher(st(true, Some(f64::NAN)), st(false, None)),
-            Err(NoBrain::NoQuota)
+            Err(SemMotor::SemCota)
         );
         assert_eq!(
             escolher(st(false, Some(90.0)), st(false, None)),
-            Err(NoBrain::NoEngine)
+            Err(SemMotor::SemCerebro)
         );
     }
 

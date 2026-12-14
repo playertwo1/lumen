@@ -46,11 +46,8 @@ import {
 
 const modelState = (
   models: ModelsStatus,
-  which: SpeechModelWeights,
-): ModelState =>
-  (which === "whisper" ? models.whisper : models.parakeet) ?? {
-    state: "missing",
-  };
+  _which: SpeechModelWeights,
+): ModelState => models.whisper ?? { state: "missing" };
 
 /** Quem escuta "speech-models" nesta página: um só ouvinte do Tauri por página, removido ao sair. */
 interface ModelsListeners {
@@ -143,20 +140,11 @@ function copyDiagnosticButton(
   return copy;
 }
 
-const otherModelDownloading = (
-  models: ModelsStatus,
-  which: SpeechModelWeights,
-): boolean => {
-  const other: SpeechModelWeights =
-    which === "parakeet" ? "whisper" : "parakeet";
-  return modelState(models, other).state === "downloading";
-};
-
 /** Download / progress / installed, for a voice model. Redraws itself. */
 export function modelsControl(
   ctx: HubContext,
   onReady?: () => void,
-  which: SpeechModelWeights = "parakeet",
+  which: SpeechModelWeights = "whisper",
 ): HTMLElement {
   const el = h("div", {
     style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap",
@@ -168,25 +156,10 @@ export function modelsControl(
     clear(el);
     const drawn = ++generation;
     const m = modelState(models, which);
-    const busyElsewhere = otherModelDownloading(models, which);
     if (m.state === "missing") {
-      const dlBtn = button(
-        t("Download"),
-        () => void FlowBridge.download(which),
-        "primary",
+      el.append(
+        button(t("Download"), () => void FlowBridge.download(which), "primary"),
       );
-      if (busyElsewhere) {
-        dlBtn.disabled = true;
-        el.append(
-          dlBtn,
-          h("span", {
-            class: "hub-note",
-            text: "Aguarde o outro download terminar.",
-          }),
-        );
-      } else {
-        el.append(dlBtn);
-      }
     } else if (m.state === "downloading") {
       const bar = h(
         "div",
@@ -213,20 +186,11 @@ export function modelsControl(
         t("Retry"),
         () => void FlowBridge.download(which),
       );
-      if (busyElsewhere) retryBtn.disabled = true;
       const actions = h(
         "div",
         { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
         retryBtn,
       );
-      if (busyElsewhere) {
-        actions.append(
-          h("span", {
-            class: "hub-note",
-            text: "Aguarde o outro download terminar.",
-          }),
-        );
-      }
       el.append(
         alertBanner({
           class: "hub-note ac-error",
@@ -303,10 +267,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     ["left_ctrl", t("Left {0}", { 0: "Ctrl" })],
     ["left_alt", t("Left {0}", { 0: "Alt" })],
     ["left_shift", t("Left {0}", { 0: "Shift" })],
-    [
-      "left_ctrl_super",
-      status.platform === "windows" ? "Ctrl + Win" : "Ctrl + Super",
-    ],
+    ["left_ctrl_super", "Ctrl + Win"],
     ["custom", t("A shortcut of your own…")],
   ];
   // A shortcut of one's own: its keys, and the button that records new ones.
@@ -606,21 +567,19 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     h("div", { class: "hub-mic-sandbox-inline" }, micTest.el, dictationTest.el),
   );
   // Silence while you speak (flow/hush.rs): Windows mutes each app on its own.
-  if (status.platform === "windows") {
-    micCard.append(
-      divider(),
-      row(
-        t("Mute the computer while you speak"),
-        t(
-          "Videos, music and calls go quiet while Coucou listens to you, then come back. Coucou's own sounds keep playing.",
-        ),
-        toggle(
-          prefs.muteOthers,
-          (on) => void ctx.setPrefs((p) => (p.muteOthers = on)),
-        ),
+  micCard.append(
+    divider(),
+    row(
+      t("Mute the computer while you speak"),
+      t(
+        "Videos, music and calls go quiet while Coucou listens to you, then come back. Coucou's own sounds keep playing.",
       ),
-    );
-  }
+      toggle(
+        prefs.muteOthers,
+        (on) => void ctx.setPrefs((p) => (p.muteOthers = on)),
+      ),
+    ),
+  );
   micCard.append(
     divider(),
     row(
@@ -655,60 +614,46 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     "Mascote da pílula",
   );
   showMascot(prefs.pillMascot);
-  const previewSetting =
-    status.platform === "windows"
-      ? [
-          divider(),
-          row(
-            "Texto ao vivo na pílula",
-            "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é um trecho estabilizado na prévia.",
-            toggle(
-              prefs.livePreview ?? false,
-              (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
-            ),
-          ),
-          divider(),
-          row(
-            "Mascote da pílula",
-            "A ararinha aparece só enquanto você dita, mesmo com o texto ao vivo desligado.",
-            h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
-          ),
-        ]
-      : [];
-  const speechModels: [SpeechModel, string][] = [
-    ["parakeet", "Parakeet (rápido)"],
-    ["whisper", "Whisper Large v3 Turbo (mais preciso)"],
+  const previewSetting = [
+    divider(),
+    row(
+      "Texto ao vivo na pílula",
+      "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é um trecho estabilizado na prévia.",
+      toggle(
+        prefs.livePreview ?? false,
+        (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
+      ),
+    ),
+    divider(),
+    row(
+      "Mascote da pílula",
+      "A ararinha aparece só enquanto você dita, mesmo com o texto ao vivo desligado.",
+      h("span", { class: "mascot-setting" }, mascotSample, mascotSelect),
+    ),
   ];
-  const supportsArara = status.platform === "windows";
-  if (supportsArara)
-    speechModels.push(["arara_pt_br", "Arara PT-BR (Whisper local)"]);
+  const speechModels: [SpeechModel, string][] = [
+    ["whisper", "Whisper Large v3 Turbo (mais preciso)"],
+    ["arara_pt_br", "Arara PT-BR (Whisper local)"],
+  ];
+  const supportsArara = true;
   const selectedModel = speechModels.some(([id]) => id === prefs.speechModel)
     ? prefs.speechModel
-    : "parakeet";
+    : "whisper";
   page.append(
     anchor(
       "flow.recognition",
       card(
         row(
-          t("Parakeet, on your computer"),
-          t(
-            "The most accurate, offline, 25 languages. Downloaded once (about {0} MB).",
-            { 0: number(status.models.downloadMb) },
-          ),
-          modelsControl(ctx),
-        ),
-        divider(),
-        row(
           "Whisper Large v3 Turbo, no seu computador",
-          `Acerta mais em português, porém é mais lento sem placa de vídeo. Só para o ditado; as notas de chamada continuam no Parakeet. Baixado uma vez (cerca de ${number(status.models.whisperMb ?? 1036)} MB).`,
+          `Acerta mais em português, porém é mais lento sem placa de vídeo. Usado no ditado, no Anotador e nos comandos de voz. Baixado uma vez (cerca de ${number(status.models.whisperMb ?? 1066)} MB).`,
           modelsControl(ctx, undefined, "whisper"),
         ),
         divider(),
         row(
           "Modelo do ditado",
           supportsArara
-            ? "Arara fixa o reconhecimento em português, aplica o dicionário local e não reescreve a frase com IA. Usa o mesmo download do Whisper acima. Só o Whisper padrão volta para Parakeet se o modelo faltar."
-            : "Se o Whisper não estiver baixado, o ditado usa o Parakeet.",
+            ? "Arara fixa o reconhecimento em português, aplica o dicionário local e não reescreve a frase com IA. Usa o mesmo download do Whisper acima."
+            : "Usa o modelo Whisper baixado acima.",
           select(
             speechModels,
             selectedModel,
@@ -720,7 +665,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         h("div", {
           class: "hub-note",
           text: t(
-            "Your voice never leaves this computer: Parakeet turns it into text here, and the recording is dropped as soon as it is pasted.",
+            "Your voice never leaves this computer: Whisper turns it into text here, and the recording is dropped as soon as it is pasted.",
           ),
         }),
         h("div", {
@@ -895,7 +840,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
  */
 function shortcutRecorder(
   combo: string[],
-  platform: "windows" | "linux",
+  platform: "windows",
   onDone: (combo: string[]) => void,
 ): HTMLElement {
   const cap = keycap(

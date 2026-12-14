@@ -268,25 +268,9 @@ fn open_device(source: &Source) -> Option<cpal::Device> {
     }
 }
 
-#[cfg(windows)]
 fn system_device(host: &cpal::Host) -> Option<cpal::Device> {
     // WASAPI turns an output opened for input into its loopback.
     host.default_output_device()
-}
-
-#[cfg(not(windows))]
-fn system_device(host: &cpal::Host) -> Option<cpal::Device> {
-    let sink = host.default_output_device()?;
-    let sink_id = device_id(&sink);
-    let wanted = format!("{}.monitor", sink_id.rsplit(':').next().unwrap_or(&sink_id));
-    let mut monitors: Vec<cpal::Device> = host.input_devices().ok()?.filter(is_monitor).collect();
-    let pos = monitors
-        .iter()
-        .position(|d| device_id(d).ends_with(&wanted));
-    match pos {
-        Some(i) => Some(monitors.swap_remove(i)),
-        None => monitors.into_iter().next(),
-    }
 }
 
 /// Health of an active [`Capture`] stream, read lock-free by callers.
@@ -355,6 +339,9 @@ pub struct Capture {
 
 type Sink = Box<dyn FnMut(&[f32]) + Send>;
 
+/// How long `start` waits for the audio device to open before timing out.
+const START_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// How long `stop` waits for the device to close. A driver in trouble (a
 /// storm of underruns) can hold it for a minute or more; the caller (the
 /// dictation key, the pill) must not hang with it.
@@ -367,6 +354,21 @@ impl Capture {
         source: Source,
         sink: impl FnMut(&[f32]) + Send + 'static,
     ) -> Result<Capture, String> {
+        Self::start_with_opener(sink, START_TIMEOUT, move |gate, event_tx, stream_gen| {
+            open_and_play_stream(&source, gate, event_tx, stream_gen)
+        })
+    }
+
+    fn start_with_opener<S, F>(
+        sink: impl FnMut(&[f32]) + Send + 'static,
+        start_timeout: Duration,
+        mut open_stream: F,
+    ) -> Result<Capture, String>
+    where
+        F: FnMut(&Arc<Mutex<Option<Sink>>>, &mpsc::Sender<AudioEvent>, u64) -> Result<S, String>
+            + Send
+            + 'static,
+    {
         let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
         let (event_tx, event_rx) = mpsc::channel::<AudioEvent>();
         let (done_tx, done_rx) = mpsc::channel::<()>();
@@ -379,14 +381,16 @@ impl Capture {
             .name("coucou-audio".into())
             .spawn(move || {
                 let _done = done_tx;
-                let stream = match open_and_play_stream(&source, &gate, &thread_tx, 0) {
+                let stream = match open_stream(&gate, &thread_tx, 0) {
                     Ok(s) => s,
                     Err(err) => {
                         let _ = ready_tx.send(Err(err));
                         return;
                     }
                 };
-                let _ = ready_tx.send(Ok(()));
+                if ready_tx.send(Ok(())).is_err() || stop_requested(&event_rx) {
+                    return;
+                }
                 run_capture_loop(
                     event_rx,
                     thread_tx,
@@ -394,11 +398,11 @@ impl Capture {
                     &REOPEN_BACKOFFS,
                     MAX_SESSION_REOPENS,
                     stream,
-                    |stream_gen, tx| open_and_play_stream(&source, &gate, &tx, stream_gen),
+                    |stream_gen, tx| open_stream(&gate, &tx, stream_gen),
                 );
             })
             .map_err(|e| e.to_string())?;
-        match ready_rx.recv_timeout(Duration::from_secs(5)) {
+        match ready_rx.recv_timeout(start_timeout) {
             Ok(Ok(())) => Ok(Capture {
                 stop: Some(event_tx),
                 done: Some(done_rx),
@@ -407,7 +411,14 @@ impl Capture {
                 health,
             }),
             Ok(Err(err)) => Err(err),
-            Err(_) => Err("the audio device did not answer".into()),
+            Err(_) => {
+                if let Ok(mut sink) = sink.lock() {
+                    *sink = None;
+                }
+                drop(ready_rx);
+                let _ = event_tx.send(AudioEvent::Stop);
+                Err("the audio device did not answer".into())
+            }
         }
     }
 
@@ -1572,5 +1583,135 @@ mod tests {
             CaptureHealth::from_u8(health.load(Ordering::Acquire)),
             CaptureHealth::Failed
         );
+    }
+
+    #[test]
+    fn start_timeout_clears_sink_drops_late_stream_and_exits_thread() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+
+        struct FlushingFakeStream {
+            _inner: FakeStream,
+            gate: Arc<Mutex<Option<Sink>>>,
+        }
+
+        impl Drop for FlushingFakeStream {
+            fn drop(&mut self) {
+                if let Ok(mut sink) = self.gate.lock() {
+                    if let Some(sink) = sink.as_mut() {
+                        sink(&[0.25, 0.5, 0.75]);
+                    }
+                }
+            }
+        }
+
+        struct DropFlag(Arc<AtomicBool>);
+        impl Drop for DropFlag {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let (thread_done_tx, thread_done_rx) = mpsc::channel::<()>();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let sink_dropped = Arc::new(AtomicBool::new(false));
+        let received = Arc::new(Mutex::new(Vec::<f32>::new()));
+
+        let sink_flag = DropFlag(sink_dropped.clone());
+        let received_clone = received.clone();
+        let drops_clone = drops.clone();
+
+        let result = Capture::start_with_opener(
+            move |samples| {
+                let _keep = &sink_flag;
+                received_clone.lock().unwrap().extend_from_slice(samples);
+            },
+            Duration::from_millis(20),
+            move |gate, _tx, _gen| {
+                let _thread_done = &thread_done_tx;
+                let _ = release_rx.recv();
+                // Simulate a late callback after open completes past timeout.
+                if let Ok(mut sink) = gate.lock() {
+                    if let Some(sink) = sink.as_mut() {
+                        sink(&[0.1, 0.2]);
+                    }
+                }
+                Ok(FlushingFakeStream {
+                    _inner: FakeStream {
+                        drops: drops_clone.clone(),
+                    },
+                    gate: gate.clone(),
+                })
+            },
+        );
+
+        assert_eq!(
+            result.err().as_deref(),
+            Some("the audio device did not answer")
+        );
+        assert!(
+            sink_dropped.load(Ordering::SeqCst),
+            "caller sink must be cleared and dropped before start returns on timeout"
+        );
+
+        // Allow the slow device open to finish now that start has timed out.
+        release_tx.send(()).unwrap();
+
+        assert!(
+            matches!(
+                thread_done_rx.recv_timeout(Duration::from_secs(2)),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ),
+            "coucou-audio thread must exit after late open instead of entering capture loop"
+        );
+        assert_eq!(
+            drops.load(Ordering::SeqCst),
+            1,
+            "late-opened stream must be dropped immediately"
+        );
+        assert!(
+            received.lock().unwrap().is_empty(),
+            "cleared sink must not receive late callback or drop-flush samples"
+        );
+    }
+
+    #[test]
+    fn start_aborts_before_capture_loop_when_stop_is_queued_during_handshake() {
+        use std::sync::atomic::AtomicUsize;
+
+        let (thread_done_tx, thread_done_rx) = mpsc::channel::<()>();
+        let drops = Arc::new(AtomicUsize::new(0));
+        let drops_clone = drops.clone();
+
+        // Simulate the race where AudioEvent::Stop is already queued when ready_tx.send(Ok(()))
+        // succeeds: coucou-audio must observe stop_requested(&event_rx), drop the stream, and exit
+        // without entering run_capture_loop.
+        let mut capture = Capture::start_with_opener(
+            |_samples| {},
+            Duration::from_secs(1),
+            move |_gate, tx, _gen| {
+                let _thread_done = &thread_done_tx;
+                let _ = tx.send(AudioEvent::Stop);
+                Ok(FakeStream {
+                    drops: drops_clone.clone(),
+                })
+            },
+        )
+        .expect("handshake succeeded before stop check");
+
+        assert!(
+            matches!(
+                thread_done_rx.recv_timeout(Duration::from_secs(2)),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            ),
+            "coucou-audio thread must exit immediately when AudioEvent::Stop is already queued"
+        );
+        assert_eq!(
+            drops.load(Ordering::SeqCst),
+            1,
+            "stream must be dropped when startup aborts on queued stop"
+        );
+
+        capture.stop();
     }
 }

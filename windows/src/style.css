@@ -4282,6 +4282,19 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   font-family: inherit;
 }
 
+.mail-draft-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mail-draft-label {
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(232, 233, 236, 0.78);
+  cursor: pointer;
+}
+
 .mail-rows {
   display: flex;
   flex-direction: column;
@@ -6206,10 +6219,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .icon-btn,
 .diff-head .icon-btn,
 .switch,
-.np-pill-btn,
 .np-icon,
-.np-play,
-.wa-send {
+.np-play {
   position: relative;
 }
 
@@ -6217,10 +6228,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .icon-btn::before,
 .diff-head .icon-btn::before,
 .switch::before,
-.np-pill-btn::before,
 .np-icon::before,
-.np-play::before,
-.wa-send::before {
+.np-play::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -6239,7 +6248,10 @@ input[type="range"]:focus-visible,
 .np-pill-btn:focus-visible,
 .np-icon:focus-visible,
 .np-play:focus-visible,
-.wa-send:focus-visible {
+.wa-send:focus-visible,
+.mail-icon:focus-visible,
+.cb-preview-close:focus-visible,
+.cb-limit-btn:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }

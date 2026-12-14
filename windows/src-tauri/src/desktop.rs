@@ -412,22 +412,11 @@ pub fn setup(app: &AppHandle) {
 fn page_url(app: &AppHandle) -> WebviewUrl {
     #[cfg(dev)]
     if let Some(mut base) = app.config().build.dev_url.clone() {
-        base.set_path(if cfg!(target_os = "windows") {
-            "/lumen.html"
-        } else {
-            "/mochi.html"
-        });
+        base.set_path("/lumen.html");
         return WebviewUrl::External(base);
     }
     let _ = app;
-    WebviewUrl::App(
-        if cfg!(target_os = "windows") {
-            "lumen.html"
-        } else {
-            "mochi.html"
-        }
-        .into(),
-    )
+    WebviewUrl::App("lumen.html".into())
 }
 
 fn create_window(app: &AppHandle, _mode: DesktopMode) -> Option<WebviewWindow> {
@@ -435,9 +424,7 @@ fn create_window(app: &AppHandle, _mode: DesktopMode) -> Option<WebviewWindow> {
         .additional_browser_args(crate::BROWSER_ARGS)
         .title(crate::PRODUCT_NAME)
         .inner_size(SIZE, SIZE)
-        // GTK won't size a non-resizable window below its natural size (see
-        // island::apply_geometry). Windows would grow resize borders instead.
-        .resizable(cfg!(target_os = "linux"))
+        .resizable(false)
         .decorations(false)
         .transparent(true)
         .shadow(false)

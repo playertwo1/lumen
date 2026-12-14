@@ -5,9 +5,8 @@ import { projectCatalog } from "./scripts/i18n-projection.mjs";
 
 // ───────────────────────────────────────────────────────────────────────────────
 // THE one and only place the shared sound folder is declared.
-// The 29 WAVs live in the macOS app and are NOT duplicated in the repo; when they
-// move to `shared/sounds/`, change this single line.
-export const SOUNDS_DIR = resolve(__dirname, "../NotchBuddy/Resources/sounds");
+// The 29 WAVs live in `shared/sounds/` and are NOT duplicated in `windows/`.
+export const SOUNDS_DIR = resolve(__dirname, "../shared/sounds");
 // ───────────────────────────────────────────────────────────────────────────────
 
 /**

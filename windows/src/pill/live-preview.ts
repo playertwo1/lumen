@@ -38,6 +38,7 @@ export function livePreviewCard(
   }
   const card = document.createElement("div");
   card.className = "live-preview";
+  card.setAttribute("role", "region");
   card.setAttribute("aria-label", "Prévia do ditado");
   const label = document.createElement("div");
   label.className = "live-preview-label";
