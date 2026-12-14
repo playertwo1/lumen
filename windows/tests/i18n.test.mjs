@@ -2,10 +2,10 @@
 // the generated table against the Mac's catalog, every key the code uses being
 // translated, and no known user-facing English left outside t() in the views.
 
-import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
+import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
 
@@ -80,6 +80,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "No e-mail matches this filter.",
   "Connect GitHub to see your PRs and CI",
   "Connect GitHub",
+  "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.",
+  "GitHub requires SSO authorization for an organization.",
+  "GitHub returned an error while loading your data.",
+  "GitHub returned an invalid response.",
   "Changes requested",
   "Review pending",
   "CI: {state}",
@@ -346,6 +350,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Lumen: a conversation is waiting",
   "Lumen: {count} conversations are waiting",
   "Lumen: {count} new notices",
+  "Lumen: 1 watcher notice",
+  "Lumen: {count} watcher notices",
   "Notices",
   "Approve and save",
   "Available tools: {list}",
@@ -782,6 +788,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Replacement for {0}",
   "Dictionary word",
   "Task completed",
+  'Moved "{title}" to {column}',
+  'Restored "{title}" to {column}',
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
