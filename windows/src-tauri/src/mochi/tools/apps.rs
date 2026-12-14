@@ -14,6 +14,7 @@ use crate::voice::wake::normalize;
 
 const SEM_MENU: &str = "nenhuma pasta do Menu Iniciar encontrada";
 const NAO_ENCONTRADO: &str = "aplicativo não encontrado no Menu Iniciar";
+const CLAUDE_CODE_NAO_ENCONTRADO: &str = "Claude Code CLI não encontrado no PATH";
 const NAO_ABRIU: &str = "o Windows não abriu o atalho";
 const NAO_APARECEU: &str = "o aplicativo não apareceu";
 const NAO_CONFIRMADO: &str = "não dá para confirmar que o aplicativo abriu";
@@ -23,15 +24,34 @@ const MAX_ESCOLHAS: usize = 5;
 /// 10 pausas de 500 ms: a espera de 5 s do processo.
 const PASSOS: u32 = 10;
 
-/// Nomes que o Menu Iniciar não usa, já normalizados. Lista fixa e curta (spec, seção 9).
+/// Nomes que o Menu Iniciar pode usar em PT-BR/EN ou com variações de espaço, já normalizados.
 /// O app Codex da Store aparece no Menu Iniciar como "ChatGPT".
-const ALIASES: [(&str, &str); 6] = [
+/// "Claude Code" é tratado separadamente como CLI em terminal, nunca mapeado para Claude Desktop.
+const ALIASES: &[(&str, &str)] = &[
     ("vs code", "visual studio code"),
     ("vscode", "visual studio code"),
     ("chrome", "google chrome"),
     ("edge", "microsoft edge"),
     ("codex", "chatgpt"),
-    ("claude code", "claude"),
+    ("claude desktop", "claude"),
+    ("bloco de notas", "notepad"),
+    ("notepad", "bloco de notas"),
+    ("t3code", "t3 code"),
+    ("t3 code", "t3code"),
+    ("calculadora", "calculator"),
+    ("calculator", "calculadora"),
+    ("explorador de arquivos", "file explorer"),
+    ("file explorer", "explorador de arquivos"),
+    ("configuracoes", "settings"),
+    ("settings", "configuracoes"),
+    ("captura de tela", "snipping tool"),
+    ("ferramenta de captura", "snipping tool"),
+    ("snipping tool", "ferramenta de captura"),
+    ("terminal", "windows terminal"),
+    ("prompt de comando", "command prompt"),
+    ("command prompt", "prompt de comando"),
+    ("gerenciador de tarefas", "task manager"),
+    ("task manager", "gerenciador de tarefas"),
 ];
 
 /// Prefixo do caminho de um app da Store sem `.lnk`: o resto é o AUMID lido da pasta de apps do Windows.
@@ -54,11 +74,21 @@ pub(crate) struct Atalho {
 /// Menu Iniciar e processos. Os testes usam um falso; o real só existe no Windows fora de `cfg(test)`.
 pub(crate) trait AppBackend {
     fn atalhos(&self) -> Vec<Atalho>;
-    /// Nome do executável que o atalho abre, lido por `IShellLinkW::GetPath`. `None` quando não há um `.exe` a conferir.
+    /// Nome do executável que o atalho abre, lido por `IShellLinkW::GetPath` (+ `GetArguments`
+    /// para `Update.exe --processStart`). `None` quando não há um `.exe` a conferir.
     fn alvo(&self, lnk: &Path) -> Option<String>;
     fn abrir(&self, lnk: &Path) -> bool;
     /// Abre um app da Store pelo AUMID. `true` quando o Windows devolve o processo dele (aberto ou já rodando).
     fn ativar(&self, aumid: &str) -> bool;
+    /// Abre o Claude Code CLI num terminal sem exigir prompt inicial.
+    /// `None` quando o CLI não está disponível; `Some(Ok(exe))` quando abriu; `Some(Err(_))` em falha ao abrir.
+    fn abrir_claude_code(&self) -> Option<Result<String, String>> {
+        None
+    }
+    /// Fallback quando não há atalho no Menu Iniciar: procura em `App Paths` do Registro ou no `PATH`.
+    fn resolver_executavel(&self, _candidatos: &[String]) -> Option<(String, PathBuf)> {
+        None
+    }
     fn ativo(&self, exe: &str) -> bool;
     fn pausa(&self);
 }
@@ -144,14 +174,47 @@ fn listar(mut atalhos: Vec<Atalho>) -> Value {
 
 fn abrir(backend: &dyn AppBackend, nome: &str) -> Result<Value, ToolError> {
     let pedido = normalize(nome);
+    if is_claude_code_request(&pedido) {
+        return match backend.abrir_claude_code() {
+            Some(Ok(exe)) => Ok(json!({
+                "aberto": "Claude Code",
+                "observado": esperar(backend, &exe),
+            })),
+            Some(Err(_)) => Err(ToolError::ExecutionFailed(NAO_ABRIU.into())),
+            None => Err(ToolError::ExecutionFailed(
+                CLAUDE_CODE_NAO_ENCONTRADO.into(),
+            )),
+        };
+    }
+
     let lista = atalhos(backend);
-    let mut casados = casar(lista.clone(), &alias(&pedido));
+    let mut casados = Vec::new();
+    for alvo_alias in aliases_for(&pedido) {
+        casados = casar(lista.clone(), alvo_alias);
+        if !casados.is_empty() {
+            break;
+        }
+    }
     // O apelido não existe neste Windows (ex.: o Codex com o próprio nome): tenta o nome pedido.
     if casados.is_empty() {
         casados = casar(lista, &pedido);
     }
     match casados.len() {
-        0 => Err(ToolError::ExecutionFailed(NAO_ENCONTRADO.into())),
+        0 => {
+            let candidatos = candidatos_executavel(nome, &pedido);
+            if let Some((label, exe_path)) = backend.resolver_executavel(&candidatos) {
+                let exe = backend.alvo(&exe_path);
+                if !backend.abrir(&exe_path) {
+                    return Err(ToolError::ExecutionFailed(NAO_ABRIU.into()));
+                }
+                let observado = exe.map(|exe| esperar(backend, &exe));
+                return Ok(json!({
+                    "aberto": sanitize_external_text(&label, MAX_NOME),
+                    "observado": observado,
+                }));
+            }
+            Err(ToolError::ExecutionFailed(NAO_ENCONTRADO.into()))
+        }
         1 => {
             let atalho = casados.remove(0);
             let observado =
@@ -184,29 +247,194 @@ fn abrir(backend: &dyn AppBackend, nome: &str) -> Result<Value, ToolError> {
     }
 }
 
-fn alias(pedido: &str) -> String {
-    ALIASES
-        .iter()
-        .find(|(de, _)| *de == pedido)
-        .map_or_else(|| pedido.to_string(), |(_, para)| para.to_string())
+/// Remove espaços de um texto já normalizado (hífens já viram espaço em `normalize`).
+fn compact(normalized: &str) -> String {
+    normalized.chars().filter(|c| !c.is_whitespace()).collect()
 }
 
-/// Os atalhos do melhor nível (exato, depois prefixo, depois contém), um por nome, em ordem alfabética.
+/// Separa explicitamente pedidos do Claude Code CLI (terminal) do Claude Desktop (app).
+fn is_claude_code_request(pedido: &str) -> bool {
+    matches!(compact(pedido).as_str(), "claudecode" | "claudecli")
+}
+
+fn aliases_for(pedido: &str) -> Vec<&'static str> {
+    let pedido_c = compact(pedido);
+    let mut out = Vec::new();
+    for (de, para) in ALIASES {
+        if (*de == pedido || (!pedido_c.is_empty() && compact(de) == pedido_c))
+            && !out.contains(para)
+        {
+            out.push(*para);
+        }
+    }
+    out
+}
+
+fn nome_seguro_para_executavel(raw: &str) -> bool {
+    !raw.chars().any(|c| {
+        matches!(
+            c,
+            ';' | '&' | '|' | '<' | '>' | '\\' | '/' | ':' | '$' | '`' | '\n' | '\r' | '\0'
+        )
+    })
+}
+
+fn is_safe_exe_stem(stem: &str) -> bool {
+    !stem.is_empty()
+        && stem.len() <= MAX_NOME
+        && stem
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+        && !stem.contains("..")
+        && !stem.contains("uninstall")
+        && !stem.contains("desinstal")
+}
+
+fn candidatos_executavel(raw_nome: &str, pedido: &str) -> Vec<String> {
+    if !nome_seguro_para_executavel(raw_nome) || pedido.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut push = |cand: String| {
+        let lower = cand.trim().to_ascii_lowercase();
+        let stem = lower.strip_suffix(".exe").unwrap_or(&lower).to_string();
+        if is_safe_exe_stem(&stem) && !out.contains(&stem) {
+            out.push(stem);
+        }
+    };
+    push(raw_nome.to_string());
+    for alias in aliases_for(pedido) {
+        push(alias.to_string());
+        push(compact(alias));
+    }
+    push(pedido.to_string());
+    push(compact(pedido));
+    out
+}
+
+/// Extrai o nome de arquivo de um caminho Windows ou POSIX (independente do SO de compilação).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn nome_arquivo(caminho: &str) -> Option<&str> {
+    caminho
+        .trim()
+        .trim_matches('"')
+        .rsplit(['\\', '/'])
+        .find(|s| !s.is_empty())
+}
+
+/// Tokeniza argumentos de atalho `.lnk` respeitando aspas duplas e simples.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn split_windows_args(args: &str) -> Vec<String> {
+    let mut tokens = Vec::new();
+    let mut current = String::new();
+    let mut quote: Option<char> = None;
+    for ch in args.chars() {
+        match quote {
+            Some(q) if ch == q => quote = None,
+            Some(_) => current.push(ch),
+            None if ch == '"' || ch == '\'' => quote = Some(ch),
+            None if ch.is_whitespace() => {
+                if !current.is_empty() {
+                    tokens.push(std::mem::take(&mut current));
+                }
+            }
+            None => current.push(ch),
+        }
+    }
+    if !current.is_empty() {
+        tokens.push(current);
+    }
+    tokens
+}
+
+/// Extrai o executável real passado em `--processStart` para atalhos Electron/Squirrel (`Update.exe`).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn process_start_exe(arguments: &str) -> Option<String> {
+    let tokens = split_windows_args(arguments);
+    let mut i = 0;
+    while i < tokens.len() {
+        let token = &tokens[i];
+        let raw_target = if token.eq_ignore_ascii_case("--processStart") {
+            tokens.get(i + 1).map(String::as_str)
+        } else if token.len() > "--processStart=".len()
+            && token[.."--processStart=".len()].eq_ignore_ascii_case("--processStart=")
+        {
+            Some(&token["--processStart=".len()..])
+        } else {
+            None
+        };
+        if let Some(raw_target) = raw_target {
+            let file = nome_arquivo(raw_target)?;
+            let exe = if file.contains('.') {
+                if file.to_ascii_lowercase().ends_with(".exe") {
+                    file.to_string()
+                } else {
+                    return None;
+                }
+            } else {
+                format!("{file}.exe")
+            };
+            if exe.eq_ignore_ascii_case("explorer.exe") || exe.eq_ignore_ascii_case("update.exe") {
+                return None;
+            }
+            return Some(exe);
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Resolve o nome do executável a monitorar a partir do alvo e dos argumentos de um `.lnk`.
+/// Trata atalhos Squirrel/Electron (`Update.exe --processStart ...`) para evitar falso negativo.
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn resolver_alvo_lnk(target: &str, arguments: Option<&str>) -> Option<String> {
+    let nome = nome_arquivo(target)?;
+    if !nome.to_ascii_lowercase().ends_with(".exe") {
+        return None;
+    }
+    // Apps da Store têm `explorer.exe shell:AppsFolder\...` como alvo: o explorer está sempre aberto.
+    if nome.eq_ignore_ascii_case("explorer.exe") {
+        return None;
+    }
+    // Atalhos Squirrel/Electron apontam para `Update.exe`, que sai logo após iniciar o app real.
+    if nome.eq_ignore_ascii_case("update.exe") {
+        return arguments.and_then(process_start_exe);
+    }
+    Some(nome.to_string())
+}
+
+/// Limpa um valor lido de `App Paths` no Registro (remove aspas externas e espaços).
+#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+fn parse_app_path_value(raw: &str) -> Option<String> {
+    let cleaned = raw.trim().trim_matches('"').trim();
+    (!cleaned.is_empty()).then(|| cleaned.to_string())
+}
+
+/// Os atalhos do melhor nível (exato, exato compacto, prefixo, prefixo compacto, contém, contém compacto),
+/// um por nome, em ordem alfabética.
 fn casar(atalhos: Vec<Atalho>, pedido: &str) -> Vec<Atalho> {
     // Pedido vazio casaria com tudo, pois todo texto contém "".
     if pedido.is_empty() {
         return Vec::new();
     }
+    let pedido_c = compact(pedido);
     let mut pontuados: Vec<(u8, String, Atalho)> = atalhos
         .into_iter()
         .filter_map(|a| {
             let nome = normalize(&a.nome);
+            let nome_c = compact(&nome);
             let nivel = if nome == pedido {
                 0
-            } else if nome.starts_with(pedido) {
+            } else if !pedido_c.is_empty() && nome_c == pedido_c {
                 1
-            } else if nome.contains(pedido) {
+            } else if nome.starts_with(pedido) {
                 2
+            } else if !pedido_c.is_empty() && nome_c.starts_with(&pedido_c) {
+                3
+            } else if nome.contains(pedido) {
+                4
+            } else if !pedido_c.is_empty() && nome_c.contains(&pedido_c) {
+                5
             } else {
                 return None;
             };
@@ -220,6 +448,52 @@ fn casar(atalhos: Vec<Atalho>, pedido: &str) -> Vec<Atalho> {
     pontuados.sort_by(|a, b| a.1.cmp(&b.1));
     pontuados.dedup_by(|a, b| a.1 == b.1);
     pontuados.into_iter().map(|p| p.2).collect()
+}
+
+/// Caminho compartilhado para a voz legada (`voice::open_app`): reutiliza `abrir`
+/// (Menu Iniciar, Bloco de Notas, Store, apelidos, Claude Code CLI e App Paths/PATH).
+pub(crate) fn open_app_for_voice_with(backend: &dyn AppBackend, name: &str) -> (String, bool) {
+    let wanted = normalize(name);
+    if wanted.is_empty() {
+        return ("no name".into(), false);
+    }
+    match abrir(backend, name) {
+        Ok(out) => {
+            if let Some(aberto) = out["aberto"].as_str() {
+                if out["observado"].as_bool() == Some(false) {
+                    (format!("{aberto} did not start."), false)
+                } else {
+                    (format!("{aberto} opened"), true)
+                }
+            } else if let Some(escolher) = out["escolher"].as_array() {
+                let opcoes: Vec<&str> = escolher.iter().filter_map(Value::as_str).collect();
+                (
+                    format!("Multiple apps match {name}: {}.", opcoes.join(", ")),
+                    false,
+                )
+            } else {
+                (format!("No app named {name} on this computer."), false)
+            }
+        }
+        Err(_) => (format!("No app named {name} on this computer."), false),
+    }
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn open_app_for_voice(name: &str) -> (String, bool) {
+    let wanted = normalize(name);
+    if wanted.is_empty() {
+        return ("no name".into(), false);
+    }
+    #[cfg(all(windows, not(test)))]
+    {
+        let _com = crate::mochi::tools::audio::win::Com::init();
+        open_app_for_voice_with(&win::Os, name)
+    }
+    #[cfg(not(all(windows, not(test))))]
+    {
+        open_app_for_voice_with(&SemApps, name)
+    }
 }
 
 /// Até 5 s de espera. Um processo que já estava aberto conta de primeira.
@@ -329,6 +603,9 @@ mod win {
         CoCreateInstance, CoTaskMemFree, IPersistFile, CLSCTX_INPROC_SERVER, CLSCTX_LOCAL_SERVER,
         STGM_READ,
     };
+    use windows::Win32::System::Registry::{
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
     use windows::Win32::UI::Shell::{
         ApplicationActivationManager, BHID_EnumItems, FOLDERID_AppsFolder,
         IApplicationActivationManager, IEnumShellItems, IShellItem, IShellLinkW,
@@ -336,8 +613,9 @@ mod win {
         SIGDN_PARENTRELATIVEPARSING,
     };
 
-    use super::{AppBackend, Atalho, STORE};
-    use crate::platform::{process_running, shell_open_uri};
+    use super::{parse_app_path_value, resolver_alvo_lnk, AppBackend, Atalho, STORE};
+    use crate::launch::{self, LaunchAgent, LaunchError};
+    use crate::platform::{cli_candidates, find_on_path, process_running, shell_open_uri};
     use crate::voice::wake::normalize;
 
     pub struct Os;
@@ -381,12 +659,12 @@ mod win {
         }
 
         fn alvo(&self, lnk: &Path) -> Option<String> {
-            // Um `.exe` direto (o Bloco de Notas) é o próprio alvo.
+            // Um `.exe` direto (Bloco de Notas, App Paths ou PATH) é o próprio alvo.
             if lnk
                 .extension()
                 .is_some_and(|x| x.eq_ignore_ascii_case("exe"))
             {
-                return Some(lnk.file_name()?.to_string_lossy().into_owned());
+                return resolver_alvo_lnk(&lnk.to_string_lossy(), None);
             }
             unsafe {
                 let link: IShellLinkW =
@@ -398,13 +676,14 @@ mod win {
                 let mut alvo = vec![0u16; 32768];
                 link.GetPath(&mut alvo, std::ptr::null_mut(), 0).ok()?;
                 let fim = alvo.iter().position(|c| *c == 0)?;
-                let caminho = PathBuf::from(String::from_utf16_lossy(&alvo[..fim]));
-                let nome = caminho.file_name()?.to_string_lossy().into_owned();
-                let exe = caminho
-                    .extension()
-                    .is_some_and(|x| x.eq_ignore_ascii_case("exe"));
-                // Apps da Store têm `explorer.exe shell:AppsFolder\...` como alvo: o explorer está sempre aberto.
-                (exe && !nome.eq_ignore_ascii_case("explorer.exe")).then_some(nome)
+                let caminho = String::from_utf16_lossy(&alvo[..fim]);
+                let mut args_buf = vec![0u16; 32768];
+                let argumentos = link.GetArguments(&mut args_buf).ok().and_then(|()| {
+                    let fim = args_buf.iter().position(|c| *c == 0)?;
+                    let texto = String::from_utf16_lossy(&args_buf[..fim]);
+                    (!texto.trim().is_empty()).then_some(texto)
+                });
+                resolver_alvo_lnk(&caminho, argumentos.as_deref())
             }
         }
 
@@ -424,6 +703,34 @@ mod win {
                     .ActivateApplication(&HSTRING::from(aumid), PCWSTR::null(), AO_NONE)
                     .is_ok_and(|pid| pid != 0)
             }
+        }
+
+        fn abrir_claude_code(&self) -> Option<Result<String, String>> {
+            match launch::open_cli_terminal(LaunchAgent::Claude) {
+                Ok(exe) => Some(Ok(exe)),
+                Err(LaunchError::AgentUnavailable) => None,
+                Err(err) => Some(Err(format!("{err:?}"))),
+            }
+        }
+
+        fn resolver_executavel(&self, candidatos: &[String]) -> Option<(String, PathBuf)> {
+            for stem in candidatos {
+                if let Some(path) = app_path_registry(stem) {
+                    return Some((stem.clone(), path));
+                }
+                if let Some(path) = cli_candidates(stem)
+                    .into_iter()
+                    .find(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+                {
+                    return Some((stem.clone(), path));
+                }
+                if let Some(path) = find_on_path(stem)
+                    .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("exe")))
+                {
+                    return Some((stem.clone(), path));
+                }
+            }
+            None
         }
 
         fn ativo(&self, exe: &str) -> bool {
@@ -476,6 +783,37 @@ mod win {
             s
         }
     }
+
+    /// Lê `SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\<stem>.exe` (HKCU depois HKLM).
+    fn app_path_registry(stem: &str) -> Option<PathBuf> {
+        let sub = HSTRING::from(format!(
+            r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{stem}.exe"
+        ));
+        let read = |root: HKEY| -> Option<PathBuf> {
+            let mut buf = vec![0u16; 1024];
+            let mut size = (buf.len() * 2) as u32;
+            let res = unsafe {
+                RegGetValueW(
+                    root,
+                    PCWSTR(sub.as_ptr()),
+                    PCWSTR::null(),
+                    RRF_RT_REG_SZ,
+                    None,
+                    Some(buf.as_mut_ptr().cast()),
+                    Some(&mut size),
+                )
+            };
+            if res.is_err() {
+                return None;
+            }
+            let len = (size as usize / 2).saturating_sub(1).min(buf.len());
+            let raw = String::from_utf16_lossy(&buf[..len]);
+            let parsed = parse_app_path_value(&raw)?;
+            let path = PathBuf::from(parsed);
+            path.is_file().then_some(path)
+        };
+        read(HKEY_CURRENT_USER).or_else(|| read(HKEY_LOCAL_MACHINE))
+    }
 }
 
 #[cfg(test)]
@@ -493,6 +831,10 @@ mod tests {
         aparece_apos: Option<u32>,
         abertos: RefCell<Vec<PathBuf>>,
         pausas: Cell<u32>,
+        ativos_exes: RefCell<Vec<String>>,
+        claude_code: Option<Result<String, String>>,
+        claude_code_chamado: Cell<u32>,
+        executaveis: Vec<(String, PathBuf)>,
     }
 
     fn atalho(nome: &str) -> Atalho {
@@ -509,6 +851,10 @@ mod tests {
             aparece_apos: Some(1),
             abertos: RefCell::new(Vec::new()),
             pausas: Cell::new(0),
+            ativos_exes: RefCell::new(Vec::new()),
+            claude_code: None,
+            claude_code_chamado: Cell::new(0),
+            executaveis: Vec::new(),
         }
     }
 
@@ -517,7 +863,11 @@ mod tests {
             self.atalhos.clone()
         }
 
-        fn alvo(&self, _lnk: &Path) -> Option<String> {
+        fn alvo(&self, lnk: &Path) -> Option<String> {
+            let s = lnk.to_string_lossy();
+            if s.to_ascii_lowercase().ends_with(".exe") {
+                return resolver_alvo_lnk(&s, None);
+            }
             self.exe.clone()
         }
 
@@ -533,7 +883,27 @@ mod tests {
             true
         }
 
-        fn ativo(&self, _exe: &str) -> bool {
+        fn abrir_claude_code(&self) -> Option<Result<String, String>> {
+            self.claude_code_chamado
+                .set(self.claude_code_chamado.get() + 1);
+            self.claude_code.clone()
+        }
+
+        fn resolver_executavel(&self, candidatos: &[String]) -> Option<(String, PathBuf)> {
+            for cand in candidatos {
+                if let Some((label, path)) = self
+                    .executaveis
+                    .iter()
+                    .find(|(k, _)| k.eq_ignore_ascii_case(cand))
+                {
+                    return Some((label.clone(), path.clone()));
+                }
+            }
+            None
+        }
+
+        fn ativo(&self, exe: &str) -> bool {
+            self.ativos_exes.borrow_mut().push(exe.to_string());
             self.aparece_apos.is_some_and(|n| self.pausas.get() >= n)
         }
 
@@ -627,9 +997,9 @@ mod tests {
             (&json!("ChatGPT"), &json!(true))
         );
         assert!(verify(&json!({}), &out).is_ok());
-        // "Claude Code" vira "claude": o nome exato vence o perfil "Claude Trabalho".
+        // "Claude Desktop" vira "claude": o nome exato vence o perfil "Claude Trabalho".
         assert_eq!(
-            run_with(&menu, abre("Claude Code")).unwrap()["aberto"],
+            run_with(&menu, abre("Claude Desktop")).unwrap()["aberto"],
             "Claude"
         );
         assert_eq!(
@@ -806,5 +1176,272 @@ mod tests {
         );
         let ctx = ToolContext::new().with_capability("start_menu");
         assert!(registry.get_if_available("apps", &ctx).is_ok());
+    }
+
+    #[test]
+    fn matching_is_insensitive_to_spaces_and_hyphens() {
+        let menu = falso(&["T3 Code", "T3 Code Insiders"]);
+        let out = run_with(&menu, abre("t3code")).unwrap();
+        assert_eq!(out["aberto"], "T3 Code");
+
+        let menu2 = falso(&["t3code"]);
+        let out2 = run_with(&menu2, abre("T3-Code")).unwrap();
+        assert_eq!(out2["aberto"], "t3code");
+
+        let menu3 = falso(&["Visual Studio Code"]);
+        let out3 = run_with(&menu3, abre("VS-Code")).unwrap();
+        assert_eq!(out3["aberto"], "Visual Studio Code");
+    }
+
+    #[test]
+    fn pt_br_and_en_aliases_resolve_bidirectionally() {
+        let en_menu = falso(&["Notepad", "Calculator", "Snipping Tool", "Settings"]);
+        assert_eq!(
+            run_with(&en_menu, abre("Bloco de Notas")).unwrap()["aberto"],
+            "Notepad"
+        );
+        assert_eq!(
+            run_with(&en_menu, abre("blocodenotas")).unwrap()["aberto"],
+            "Notepad"
+        );
+        assert_eq!(
+            run_with(&en_menu, abre("Calculadora")).unwrap()["aberto"],
+            "Calculator"
+        );
+        assert_eq!(
+            run_with(&en_menu, abre("Captura de tela")).unwrap()["aberto"],
+            "Snipping Tool"
+        );
+        assert_eq!(
+            run_with(&en_menu, abre("Configurações")).unwrap()["aberto"],
+            "Settings"
+        );
+
+        let pt_menu = falso(&["Bloco de Notas", "Calculadora", "Windows Terminal"]);
+        assert_eq!(
+            run_with(&pt_menu, abre("Notepad")).unwrap()["aberto"],
+            "Bloco de Notas"
+        );
+        assert_eq!(
+            run_with(&pt_menu, abre("Bloco de Notas")).unwrap()["aberto"],
+            "Bloco de Notas"
+        );
+        assert_eq!(
+            run_with(&pt_menu, abre("Calculator")).unwrap()["aberto"],
+            "Calculadora"
+        );
+        assert_eq!(
+            run_with(&pt_menu, abre("terminal")).unwrap()["aberto"],
+            "Windows Terminal"
+        );
+    }
+
+    #[test]
+    fn squirrel_update_exe_shortcuts_resolve_real_process_from_process_start() {
+        assert_eq!(
+            resolver_alvo_lnk(
+                r"C:\Users\alice\AppData\Local\t3code\Update.exe",
+                Some(r#"--processStart "T3 Code.exe""#)
+            )
+            .as_deref(),
+            Some("T3 Code.exe")
+        );
+        assert_eq!(
+            resolver_alvo_lnk(
+                r"C:\Users\alice\AppData\Local\Discord\Update.exe",
+                Some(r#"--processStart Discord.exe --process-start-args "--start-minimized""#)
+            )
+            .as_deref(),
+            Some("Discord.exe")
+        );
+        assert_eq!(
+            resolver_alvo_lnk(
+                r"C:\Users\alice\AppData\Local\Slack\Update.exe",
+                Some("--processStart=Slack.exe")
+            )
+            .as_deref(),
+            Some("Slack.exe")
+        );
+        assert_eq!(
+            resolver_alvo_lnk(
+                r"C:\Users\alice\AppData\Local\T3\Update.exe",
+                Some(r#"--processStart="app-1.0\T3Code""#)
+            )
+            .as_deref(),
+            Some("T3Code.exe")
+        );
+        assert_eq!(
+            resolver_alvo_lnk(r"C:\Users\alice\AppData\Local\T3\Update.exe", None),
+            None,
+            "Update.exe sem --processStart nunca deve ser monitorado"
+        );
+        assert_eq!(
+            resolver_alvo_lnk(r"C:\Windows\explorer.exe", Some("shell:AppsFolder\\X!App")),
+            None
+        );
+        assert_eq!(
+            resolver_alvo_lnk(r"C:\Windows\System32\notepad.exe", None).as_deref(),
+            Some("notepad.exe")
+        );
+
+        // Verifica fim a fim que o processo monitorado é o do app real (não Update.exe).
+        let mut menu = falso(&["T3 Code"]);
+        menu.exe = resolver_alvo_lnk(
+            r"C:\Users\alice\AppData\Local\t3code\Update.exe",
+            Some(r#"--processStart "T3 Code.exe""#),
+        );
+        let out = run_with(&menu, abre("t3code")).unwrap();
+        assert_eq!(out["aberto"], "T3 Code");
+        assert_eq!(out["observado"], true);
+        assert!(verify(&json!({}), &out).is_ok());
+        assert!(menu
+            .ativos_exes
+            .borrow()
+            .iter()
+            .all(|exe| exe == "T3 Code.exe"));
+    }
+
+    #[test]
+    fn claude_code_is_separated_from_claude_desktop() {
+        let mut menu = falso(&["Claude Trabalho"]);
+        menu.atalhos.push(Atalho {
+            nome: "Claude".into(),
+            lnk: PathBuf::from(format!("{STORE}Claude_y!Claude")),
+        });
+        menu.claude_code = Some(Ok("claude.exe".into()));
+
+        // Claude Desktop abre o app Desktop/Store, sem chamar o CLI.
+        let desktop = run_with(&menu, abre("Claude Desktop")).unwrap();
+        assert_eq!(desktop["aberto"], "Claude");
+        assert_eq!(desktop["observado"], true);
+        assert_eq!(menu.claude_code_chamado.get(), 0);
+        assert_eq!(
+            *menu.abertos.borrow(),
+            vec![PathBuf::from("ativado:Claude_y!Claude")]
+        );
+
+        // Claude Code (com espaço, hífen ou compacto) abre o CLI no terminal, nunca o Desktop.
+        for pedido in ["Claude Code", "claude-code", "claudecode", "Claude CLI"] {
+            let out = run_with(&menu, abre(pedido)).unwrap();
+            assert_eq!(out["aberto"], "Claude Code");
+            assert_eq!(out["observado"], true);
+            assert!(verify(&json!({}), &out).is_ok());
+        }
+        assert_eq!(menu.claude_code_chamado.get(), 4);
+        assert_eq!(menu.abertos.borrow().len(), 1);
+        assert!(menu
+            .ativos_exes
+            .borrow()
+            .iter()
+            .any(|exe| exe == "claude.exe"));
+
+        // Sem o CLI instalado, Claude Code falha claramente sem cair no Claude Desktop.
+        menu.claude_code = None;
+        assert_eq!(
+            run_with(&menu, abre("Claude Code")),
+            Err(ToolError::ExecutionFailed(
+                CLAUDE_CODE_NAO_ENCONTRADO.into()
+            ))
+        );
+        assert_eq!(menu.abertos.borrow().len(), 1);
+    }
+
+    #[test]
+    fn app_paths_and_path_fallback_opens_and_verifies_executable() {
+        let mut menu = falso(&["Calculator"]);
+        menu.executaveis.push((
+            "t3code".into(),
+            PathBuf::from(r"C:\Sintetico\Bin\t3code.exe"),
+        ));
+        menu.executaveis.push((
+            "notepad".into(),
+            PathBuf::from(r"C:\Windows\System32\notepad.exe"),
+        ));
+
+        let out = run_with(&menu, abre("T3 Code")).unwrap();
+        assert_eq!(out["aberto"], "t3code");
+        assert_eq!(out["observado"], true);
+        assert!(verify(&json!({}), &out).is_ok());
+        assert!(menu
+            .ativos_exes
+            .borrow()
+            .iter()
+            .any(|exe| exe == "t3code.exe"));
+
+        let out_np = run_with(&menu, abre("Bloco de Notas")).unwrap();
+        assert_eq!(out_np["aberto"], "notepad");
+        assert_eq!(out_np["observado"], true);
+        assert!(verify(&json!({}), &out_np).is_ok());
+
+        // Entradas inseguras e desinstaladores nunca viram candidatos de executável.
+        assert!(candidatos_executavel("calc; del x & notepad", "calc del x notepad").is_empty());
+        assert!(candidatos_executavel(r"C:\Windows\cmd.exe", "c windows cmd exe").is_empty());
+        assert!(candidatos_executavel("Uninstall Foo", "uninstall foo").is_empty());
+        assert_eq!(
+            parse_app_path_value(r#"  "C:\Program Files\App\app.exe"  "#).as_deref(),
+            Some(r"C:\Program Files\App\app.exe")
+        );
+        assert_eq!(parse_app_path_value("   "), None);
+    }
+
+    #[test]
+    fn unified_voice_open_app_supports_notepad_store_aliases_and_claude_code() {
+        let mut menu = falso(&["T3 Code", "Calendar", "Calculator"]);
+        menu.atalhos.push(Atalho {
+            nome: "Bloco de Notas".into(),
+            lnk: PathBuf::from(r"C:\Windows\System32\notepad.exe"),
+        });
+        menu.atalhos.push(Atalho {
+            nome: "ChatGPT".into(),
+            lnk: PathBuf::from(format!("{STORE}OpenAI.Codex_x!App")),
+        });
+        menu.atalhos.push(Atalho {
+            nome: "Claude".into(),
+            lnk: PathBuf::from(format!("{STORE}Claude_y!Claude")),
+        });
+        menu.claude_code = Some(Ok("claude.exe".into()));
+
+        assert_eq!(
+            open_app_for_voice_with(&menu, "   "),
+            ("no name".into(), false)
+        );
+        assert_eq!(
+            open_app_for_voice_with(&menu, "Notepad"),
+            ("Bloco de Notas opened".into(), true)
+        );
+        assert_eq!(
+            open_app_for_voice_with(&menu, "t3code"),
+            ("T3 Code opened".into(), true)
+        );
+        assert_eq!(
+            open_app_for_voice_with(&menu, "Codex"),
+            ("ChatGPT opened".into(), true)
+        );
+        assert_eq!(
+            open_app_for_voice_with(&menu, "Claude Desktop"),
+            ("Claude opened".into(), true)
+        );
+        assert_eq!(
+            open_app_for_voice_with(&menu, "Claude Code"),
+            ("Claude Code opened".into(), true)
+        );
+        assert_eq!(
+            open_app_for_voice_with(&menu, "cal"),
+            (
+                "Multiple apps match cal: Calculator, Calendar.".into(),
+                false
+            )
+        );
+        assert_eq!(
+            open_app_for_voice_with(&menu, "xyzzy"),
+            ("No app named xyzzy on this computer.".into(), false)
+        );
+
+        let mut falha = falso(&["Notepad"]);
+        falha.aparece_apos = None;
+        assert_eq!(
+            open_app_for_voice_with(&falha, "notepad"),
+            ("Notepad did not start.".into(), false)
+        );
     }
 }
