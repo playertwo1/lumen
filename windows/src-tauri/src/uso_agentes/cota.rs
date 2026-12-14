@@ -582,11 +582,6 @@ impl CodexQuotaCache {
     }
 }
 
-#[allow(dead_code)]
-pub fn read_codex_rollout_quota(sessions_dir: &Path, now_sec: u64) -> CodexQuotaPart {
-    CodexQuotaCache::default().read(sessions_dir, now_sec)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -658,7 +653,7 @@ mod tests {
         });
         std::fs::write(&file_path, line.to_string() + "\n").unwrap();
 
-        let quota = read_codex_rollout_quota(&dir.0, 1000);
+        let quota = CodexQuotaCache::default().read(&dir.0, 1000);
         assert_eq!(quota.session_pct, Some(12.3));
         assert_eq!(quota.week_pct, Some(45.6));
         assert!(!quota.stale);
@@ -679,7 +674,7 @@ mod tests {
         });
         std::fs::write(dir.0.join("s.jsonl"), line.to_string() + "\n").unwrap();
 
-        let quota = read_codex_rollout_quota(&dir.0, 5_000);
+        let quota = CodexQuotaCache::default().read(&dir.0, 5_000);
         assert_eq!(quota.session_pct, Some(0.0));
         assert_eq!(quota.session_reset_min, None);
         assert_eq!(quota.week_pct, Some(28.0));

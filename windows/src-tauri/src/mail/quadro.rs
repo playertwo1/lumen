@@ -135,7 +135,7 @@ fn push_unique(list: &mut Vec<String>, account: &str) {
 
 #[tauri::command]
 pub async fn kanban_mail_accounts(window: WebviewWindow) -> Result<MailAccounts, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let backend = active_backend();
     let mut accounts: Vec<String> = Vec::new();
     {
@@ -178,7 +178,7 @@ pub fn kanban_mail_set_personal(
     window: WebviewWindow,
     account: Option<String>,
 ) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if account.as_ref().is_some_and(|a| a.len() > 200) {
         return Err("pedido inválido".into());
     }
@@ -192,7 +192,7 @@ pub fn kanban_mail_set_personal(
 /// Lumen não envia: o dono envia, se quiser, pelo próprio cliente.
 #[tauri::command]
 pub async fn kanban_mail_reply(window: WebviewWindow, id: String) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if id.len() > 64 {
         return Err("pedido inválido".into());
     }
@@ -253,7 +253,7 @@ pub struct CleanupView {
 /// Os grupos propostos agora. Só leitura: nada é movido.
 #[tauri::command]
 pub fn kanban_mail_cleanup(window: WebviewWindow) -> Result<CleanupView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let backend_ok = active_backend().is_mailcraft();
     // A mesma ordem dos outros comandos: primeiro os tokens do grupo, depois o estado do mail.
     let mut tokens = GROUP_TOKENS.lock().unwrap_or_else(PoisonError::into_inner);
@@ -338,7 +338,7 @@ pub async fn kanban_mail_archive(
     ids: Vec<String>,
     keep: Vec<String>,
 ) -> Result<ArchiveResult, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if group.len() > 32 || token.len() > 128 || ids.len() > 500 || keep.len() > 500 {
         return Err("pedido inválido".into());
     }
@@ -405,7 +405,7 @@ pub async fn kanban_mail_undo(
     window: WebviewWindow,
     batch: String,
 ) -> Result<UndoResult, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if batch.len() > 64 {
         return Err("pedido inválido".into());
     }
