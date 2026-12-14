@@ -30,6 +30,8 @@ import {
   type ProposalOverrides,
 } from "../core/aba-dia";
 import { t } from "../i18n/i18n";
+import type { AsyncPaneState } from "../core/async-pane";
+import { paneErrorView } from "./pane-error";
 
 const ICON_ALERT =
   "M12 9v3.5m0 3.5h.01M10.3 4.6 3.2 17a2 2 0 0 0 1.7 3h14.2a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0z";
@@ -46,8 +48,10 @@ export interface DiaTabOptions {
   precisa: ItemPrecisa[];
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
-  /** As tarefas atrasadas e de hoje (lidas ao abrir o painel); `null` quando ainda não vieram. */
-  tarefas: { atrasadas: TodoItem[]; hoje: TodoItem[] } | null;
+  /** As tarefas atrasadas e de hoje (lidas ao abrir o painel): loading, ready ou error. */
+  tarefas: AsyncPaneState<{ atrasadas: TodoItem[]; hoje: TodoItem[] }>;
+  /** Tenta ler as tarefas locais novamente quando a leitura falhou. */
+  retryTasks?: () => void;
   /** O texto do campo "Nova tarefa", a proposta na tela e se o modelo ainda pensa nela. */
   texto: string;
   pensando: boolean;
@@ -367,25 +371,39 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
     h("div", { class: "pn-rows pn-dia-lista" }),
     t("Tasks"),
   );
-  if (o.tarefas === null) {
-    lista.append(empty(t("No tasks to show right now.")));
-  } else if (o.tarefas.atrasadas.length + o.tarefas.hoje.length === 0) {
+  if (o.tarefas.status === "loading") {
+    resetBannerDedupe("painel-dia-tasks-err", "assertive");
+    lista.append(empty(t("Loading…")));
+  } else if (o.tarefas.status === "error") {
+    lista.append(
+      paneErrorView({
+        message: o.tarefas.message,
+        onRetry: () => o.retryTasks?.(),
+        dedupeKey: "painel-dia-tasks-err",
+      }),
+    );
+  } else if (
+    o.tarefas.data.atrasadas.length + o.tarefas.data.hoje.length ===
+    0
+  ) {
+    resetBannerDedupe("painel-dia-tasks-err", "assertive");
     lista.append(empty(t("Nothing late or due today.")));
   } else {
-    if (o.tarefas.atrasadas.length > 0) {
+    resetBannerDedupe("painel-dia-tasks-err", "assertive");
+    if (o.tarefas.data.atrasadas.length > 0) {
       const rescheduleBtn = button(t("Reschedule to today"), () =>
         o.rescheduleOverdue(),
       );
       rescheduleBtn.classList.add("pn-dia-group-act");
       lista.append(
         group(t("Overdue tasks"), rescheduleBtn),
-        ...o.tarefas.atrasadas.map((item) => taskRow(item, o)),
+        ...o.tarefas.data.atrasadas.map((item) => taskRow(item, o)),
       );
     }
-    if (o.tarefas.hoje.length > 0) {
+    if (o.tarefas.data.hoje.length > 0) {
       lista.append(
         group(t("Today")),
-        ...o.tarefas.hoje.map((item) => taskRow(item, o)),
+        ...o.tarefas.data.hoje.map((item) => taskRow(item, o)),
       );
     }
   }

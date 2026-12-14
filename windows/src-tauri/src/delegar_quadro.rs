@@ -404,18 +404,10 @@ pub fn destino(id: &str) -> Option<(Option<String>, Option<String>)> {
     com_estado(|q| q.destino_sessao(id))
 }
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 /// Retoma a janela do terminal ou abre a pasta vinculada a um cartão de sessão delegada.
 #[tauri::command]
 pub async fn kanban_open_session(window: WebviewWindow, id: String) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if id.len() > 64 || !is_sessao_id(&id) {
         return Err("Sessão não encontrada no quadro.".into());
     }
