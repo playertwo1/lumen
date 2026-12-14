@@ -283,7 +283,7 @@ fn clipboard_png() -> Option<Vec<u8>> {
 
 pub(crate) fn put_png(bytes: &[u8]) -> bool {
     use windows::core::w;
-    use windows::Win32::Foundation::HANDLE;
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
     use windows::Win32::System::DataExchange::{
         CloseClipboard, EmptyClipboard, OpenClipboard, RegisterClipboardFormatW, SetClipboardData,
     };
@@ -294,14 +294,24 @@ pub(crate) fn put_png(bytes: &[u8]) -> bool {
         }
         let _ = EmptyClipboard();
         let format = RegisterClipboardFormatW(w!("PNG"));
-        let global = GlobalAlloc(GMEM_MOVEABLE, bytes.len()).unwrap_or_default();
-        let ptr = GlobalLock(global);
-        let ok = if ptr.is_null() {
-            false
-        } else {
-            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast::<u8>(), bytes.len());
-            let _ = GlobalUnlock(global);
-            SetClipboardData(format, Some(HANDLE(global.0))).is_ok()
+        let ok = match GlobalAlloc(GMEM_MOVEABLE, bytes.len()) {
+            Ok(global) if !global.0.is_null() => {
+                let ptr = GlobalLock(global);
+                if ptr.is_null() {
+                    let _ = GlobalFree(Some(global));
+                    false
+                } else {
+                    std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.cast::<u8>(), bytes.len());
+                    let _ = GlobalUnlock(global);
+                    if SetClipboardData(format, Some(HANDLE(global.0))).is_ok() {
+                        true
+                    } else {
+                        let _ = GlobalFree(Some(global));
+                        false
+                    }
+                }
+            }
+            _ => false,
         };
         let _ = CloseClipboard();
         ok

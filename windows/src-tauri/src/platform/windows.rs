@@ -397,7 +397,7 @@ unsafe fn process_user_sid(process: HANDLE) -> Option<String> {
         let _ = CloseHandle(token);
         return None;
     }
-    let mut buf = vec![0u8; needed as usize];
+    let mut buf = vec![0u64; (needed as usize).div_ceil(std::mem::size_of::<u64>())];
     let ok = GetTokenInformation(
         token,
         TokenUser,
@@ -411,7 +411,7 @@ unsafe fn process_user_sid(process: HANDLE) -> Option<String> {
         return None;
     }
 
-    let user = &*(buf.as_ptr() as *const TOKEN_USER);
+    let user = &*(buf.as_ptr().cast::<TOKEN_USER>());
     let mut text = PWSTR::null();
     ConvertSidToStringSidW(user.User.Sid, &mut text).ok()?;
     let sid = text.to_string().ok();

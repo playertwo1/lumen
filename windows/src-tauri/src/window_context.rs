@@ -88,7 +88,8 @@ mod os {
     use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED,
+        CoCreateInstance, CoInitializeEx, CoUninitialize, CLSCTX_INPROC_SERVER,
+        COINIT_MULTITHREADED,
     };
     use windows::Win32::System::Variant::VARIANT;
     use windows::Win32::UI::Accessibility::{
@@ -197,8 +198,24 @@ mod os {
             .and_then(|text| super::url_from_bar(&text))
     }
 
+    struct ComGuard(bool);
+
+    impl ComGuard {
+        fn init() -> Self {
+            Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
     unsafe fn address_bar(hwnd: HWND) -> Option<String> {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _com = ComGuard::init();
         let uia: IUIAutomation =
             CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).ok()?;
         let root = uia.ElementFromHandle(hwnd).ok()?;

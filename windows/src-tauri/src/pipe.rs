@@ -80,6 +80,8 @@ struct PendingReply {
     sender: mpsc::Sender<Reply>,
     deadline: Instant,
     kind: PendingKind,
+    acked: bool,
+    mochi_payload: Option<Value>,
 }
 
 static COUNTER: AtomicU64 = AtomicU64::new(1);
@@ -277,6 +279,8 @@ async fn handle(app: AppHandle, mut pipe: impl Relay) {
                 sender: tx,
                 deadline: Instant::now() + ACK_TIMEOUT + DECISION_TIMEOUT,
                 kind: PendingKind::ExternalHook,
+                acked: false,
+                mochi_payload: None,
             },
         );
     }
@@ -374,6 +378,8 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
             sender: tx,
             deadline: Instant::now() + ACK_TIMEOUT + gate.wait,
             kind: PendingKind::ExternalHook,
+            acked: false,
+            mochi_payload: None,
         },
     );
     crate::recap::note_request(&app, &id, &payload);
@@ -398,18 +404,22 @@ async fn agy_pre_tool(app: AppHandle, mut pipe: impl Relay, payload: Value) {
     let decision = match first {
         Some(Reply::Ack) => {
             reply_line(&mut pipe, "pending").await;
-            tokio::select! {
-                r = tokio::time::timeout(gate.wait, rx.recv()) => match r {
-                    Ok(Some(Reply::Decision(d))) => Some(d),
-                    Ok(Some(_)) | Ok(None) => None,
-                    Err(_) => {
-                        log::line(format!("hook id={id} timed out — Antigravity asks"));
-                        None
+            let deadline = tokio::time::Instant::now() + gate.wait;
+            loop {
+                tokio::select! {
+                    r = tokio::time::timeout_at(deadline, rx.recv()) => match r {
+                        Ok(Some(Reply::Ack)) => continue,
+                        Ok(Some(Reply::Decision(d))) => break Some(d),
+                        Ok(Some(Reply::Decline)) | Ok(None) => break None,
+                        Err(_) => {
+                            log::line(format!("hook id={id} timed out — Antigravity asks"));
+                            break None;
+                        }
+                    },
+                    () = client_gone(&mut pipe) => {
+                        agy_settled(&app, &id, "answered elsewhere");
+                        return;
                     }
-                },
-                () = client_gone(&mut pipe) => {
-                    agy_settled(&app, &id, "answered elsewhere");
-                    return;
                 }
             }
         }
@@ -597,18 +607,22 @@ async fn wait_for_decision(id: &str, rx: &mut mpsc::Receiver<Reply>) -> Option<S
         }
     }
 
-    match tokio::time::timeout(DECISION_TIMEOUT, rx.recv()).await {
-        Ok(Some(Reply::Decision(d))) => {
-            log::line(format!("hook id={id} answered {}", loggable(&d)));
-            Some(d)
-        }
-        Ok(Some(Reply::Decline)) => {
-            log::line(format!("hook id={id} released without a decision"));
-            None
-        }
-        _ => {
-            log::line(format!("hook id={id} timed out — terminal takes over"));
-            None
+    let deadline = tokio::time::Instant::now() + DECISION_TIMEOUT;
+    loop {
+        match tokio::time::timeout_at(deadline, rx.recv()).await {
+            Ok(Some(Reply::Ack)) => continue,
+            Ok(Some(Reply::Decision(d))) => {
+                log::line(format!("hook id={id} answered {}", loggable(&d)));
+                return Some(d);
+            }
+            Ok(Some(Reply::Decline)) => {
+                log::line(format!("hook id={id} released without a decision"));
+                return None;
+            }
+            Ok(None) | Err(_) => {
+                log::line(format!("hook id={id} timed out — terminal takes over"));
+                return None;
+            }
         }
     }
 }
@@ -645,12 +659,30 @@ pub(crate) fn next_mochi_request_id() -> String {
 }
 
 impl Pending {
+    #[cfg(test)]
     pub(crate) fn insert_mochi(
         &self,
         request_id: String,
         allow_always: bool,
         ack_timeout: Duration,
         decision_timeout: Duration,
+    ) -> mpsc::Receiver<Reply> {
+        self.insert_mochi_with_payload(
+            request_id,
+            allow_always,
+            ack_timeout,
+            decision_timeout,
+            None,
+        )
+    }
+
+    pub(crate) fn insert_mochi_with_payload(
+        &self,
+        request_id: String,
+        allow_always: bool,
+        ack_timeout: Duration,
+        decision_timeout: Duration,
+        mochi_payload: Option<Value>,
     ) -> mpsc::Receiver<Reply> {
         let (tx, rx) = mpsc::channel::<Reply>(4);
         self.0.lock().unwrap().insert(
@@ -659,6 +691,8 @@ impl Pending {
                 sender: tx,
                 deadline: Instant::now() + ack_timeout + decision_timeout,
                 kind: PendingKind::MochiTool { allow_always },
+                acked: false,
+                mochi_payload,
             },
         );
         rx
@@ -677,6 +711,8 @@ impl Pending {
                 sender: tx,
                 deadline: Instant::now() + timeout,
                 kind: PendingKind::ExternalHook,
+                acked: false,
+                mochi_payload: None,
             },
         );
         rx
@@ -698,8 +734,29 @@ impl Pending {
         true
     }
 
+    pub(crate) fn acknowledge_request_with_payload(
+        &self,
+        request_id: &str,
+    ) -> (bool, Option<Value>) {
+        let mut map = self.0.lock().unwrap();
+        let Some(entry) = map.get_mut(request_id) else {
+            log::line(format!("reply for id={request_id} — no pending request"));
+            return (false, None);
+        };
+        if entry.acked {
+            return (true, None);
+        }
+        if entry.sender.try_send(Reply::Ack).is_err() {
+            log::line(format!("reply for id={request_id} — channel is full"));
+            return (false, None);
+        }
+        entry.acked = true;
+        (true, entry.mochi_payload.take())
+    }
+
+    #[cfg(test)]
     pub(crate) fn acknowledge_request(&self, request_id: &str) -> bool {
-        self.send_reply(request_id, Reply::Ack, true)
+        self.acknowledge_request_with_payload(request_id).0
     }
 
     pub(crate) fn decline_request(&self, request_id: &str) -> bool {
@@ -770,15 +827,14 @@ pub(crate) fn start_mochi_request(
     allow_always: bool,
 ) -> Option<mpsc::Receiver<Reply>> {
     let pending = app.try_state::<Pending>()?;
-    let rx = pending.insert_mochi(
+    let rx = pending.insert_mochi_with_payload(
         request_id.clone(),
         allow_always,
         ACK_TIMEOUT,
         DECISION_TIMEOUT,
+        Some(payload.clone()),
     );
     log::line(format!("mochi PermissionRequest id={request_id}"));
-    // J7.4: o pedido também vira cartão numerado no chat "Mensagem para você mesmo" (se ligado).
-    crate::chat_proprio::on_request(&request_id, &payload);
     let _ = app.emit_to(WINDOW_LABEL, "hook", payload);
     Some(rx)
 }
@@ -821,7 +877,13 @@ pub fn remaining(app: &AppHandle, request_id: &str) -> Option<Duration> {
 
 /// The island has the card on screen; the long wait may begin.
 pub fn acknowledge(app: &AppHandle, request_id: &str) {
-    let _ = app.state::<Pending>().acknowledge_request(request_id);
+    let (_, mochi_payload) = app
+        .state::<Pending>()
+        .acknowledge_request_with_payload(request_id);
+    if let Some(payload) = mochi_payload {
+        // J7.4: só envia ao chat "Mensagem para você mesmo" depois que a ilha confirmou o cartão.
+        crate::chat_proprio::on_request(request_id, &payload);
+    }
 }
 
 /// Nobody can act on this one — paused, or another card already holds the view.
@@ -1007,6 +1069,58 @@ mod tests {
             "terminationReason": "NO_TOOL_CALL", "fullyIdle": true
         });
         assert!(hook(&stale_r1_stop, "Stop", now + 300));
+    }
+
+    #[test]
+    fn repeated_ack_is_idempotent_and_defers_mochi_payload_until_first_ack() {
+        block_on(async {
+            let pending = Pending::default();
+            let payload = json!({
+                "tool_name": "demo_tool",
+                "mochi_risk": "high",
+                "mochi_summary": "Ação sensível"
+            });
+            let mut rx = pending.insert_mochi_with_payload(
+                "m-ack-1".into(),
+                false,
+                Duration::from_millis(200),
+                Duration::from_secs(5),
+                Some(payload.clone()),
+            );
+
+            // Primeiro Ack devolve o payload para o chat próprio e envia exatamente um Reply::Ack.
+            let (ok1, p1) = pending.acknowledge_request_with_payload("m-ack-1");
+            assert!(ok1);
+            assert_eq!(p1, Some(payload));
+
+            // Acks repetidos são idempotentes: não duplicam payload nem enchem o canal.
+            for _ in 0..8 {
+                let (ok_n, p_n) = pending.acknowledge_request_with_payload("m-ack-1");
+                assert!(ok_n);
+                assert_eq!(p_n, None);
+            }
+
+            // A decisão ainda entra sem travar o canal limitado (4 slots).
+            assert_eq!(
+                pending.answer_request("m-ack-1", "allow"),
+                Some(AnswerOutcome { is_mochi: true })
+            );
+            assert_eq!(rx.recv().await, Some(Reply::Ack));
+            assert_eq!(rx.recv().await, Some(Reply::Decision("allow".into())));
+        });
+    }
+
+    #[test]
+    fn wait_for_decision_ignores_repeated_ack_without_timing_out() {
+        block_on(async {
+            let (tx, mut rx) = mpsc::channel::<Reply>(4);
+            tx.send(Reply::Ack).await.unwrap();
+            tx.send(Reply::Ack).await.unwrap();
+            tx.send(Reply::Decision("allow".into())).await.unwrap();
+
+            let decision = wait_for_decision("dup-ack", &mut rx).await;
+            assert_eq!(decision.as_deref(), Some("allow"));
+        });
     }
 
     #[test]

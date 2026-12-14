@@ -137,6 +137,25 @@ pub fn impressao_de(
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Ferramentas que exigem capacidades exclusivas do chat interativo (ou de clique em cartão) e
+/// portanto falhariam em tempo de execução dentro de uma rotina.
+pub fn e_exclusiva_do_chat(id: &str) -> bool {
+    id == ASK_TOOL_ID
+        || id == PROPOR_TOOL_ID
+        || crate::tasks::ferramentas::e_de_tarefa(id)
+        || id == crate::delegar::ID
+        || id == crate::computer_use::leitura::ID
+        || id == crate::computer_use::acao::ID
+        || id == crate::web::leitura::ID
+        || id == crate::web::acao::ID
+        || id == crate::web::acao::ID_ENVIO
+        || id == crate::web::download::ID
+        || id == crate::mochi::previa::ID
+        || id == crate::whatsapp::aprovar::TOOL_ID
+        || id == crate::orbit::TOOL_CREATE
+        || id == crate::orbit::TOOL_COMPLETE
+}
+
 /// Valida o conteúdo contra o registro e devolve os passos já reparados (só o trivial).
 /// Qualquer problema invalida a rotina inteira.
 pub fn validar(
@@ -162,8 +181,8 @@ pub fn validar(
     for (i, passo) in passos.iter().enumerate() {
         let n = i + 1;
         let id = passo.ferramenta.trim();
-        // As ferramentas de tarefa (J10) só existem no chat do Lumen, onde o cartão aparece.
-        if id == ASK_TOOL_ID || id == PROPOR_TOOL_ID || crate::tasks::ferramentas::e_de_tarefa(id) {
+        // Ferramentas exclusivas do chat interativo (ou de clique em cartão) não rodam em rotina.
+        if e_exclusiva_do_chat(id) {
             return Err(format!(
                 "Passo {n}: esta ferramenta não pode ser passo de rotina."
             ));
@@ -908,5 +927,42 @@ mod tests {
             ..base
         })
         .is_err());
+    }
+
+    #[test]
+    fn interactive_chat_and_card_tools_are_rejected_in_routines() {
+        let reg = ToolRegistry::with_default_tools();
+        for tool_id in [
+            ASK_TOOL_ID,
+            PROPOR_TOOL_ID,
+            crate::delegar::ID,
+            crate::computer_use::leitura::ID,
+            crate::computer_use::acao::ID,
+            crate::web::leitura::ID,
+            crate::web::acao::ID,
+            crate::web::acao::ID_ENVIO,
+            crate::web::download::ID,
+            crate::mochi::previa::ID,
+            crate::whatsapp::aprovar::TOOL_ID,
+            crate::orbit::TOOL_CREATE,
+            crate::orbit::TOOL_COMPLETE,
+        ] {
+            let err = validar(
+                "Teste",
+                &[Passo {
+                    ferramenta: tool_id.into(),
+                    argumentos: json!({}),
+                }],
+                &None,
+                &None,
+                &reg,
+                None,
+            )
+            .unwrap_err();
+            assert!(
+                err.contains("não pode ser passo de rotina"),
+                "{tool_id}: {err}"
+            );
+        }
     }
 }

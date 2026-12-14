@@ -496,6 +496,37 @@ fn launch_here(folder: &str, prompt: &str, agent: LaunchAgent) -> Result<String,
         })
 }
 
+/// Pasta padrão para abrir um agente CLI sem projeto especificado: home do usuário, com fallback
+/// para o diretório atual.
+fn default_cli_folder() -> Option<String> {
+    let home = platform::home_dir();
+    if home.is_absolute() && home.is_dir() {
+        return Some(home.to_string_lossy().into_owned());
+    }
+    std::env::current_dir()
+        .ok()
+        .filter(|p| p.is_absolute() && p.is_dir())
+        .map(|p| p.to_string_lossy().into_owned())
+}
+
+/// Abre um agente CLI (como o Claude Code) num terminal novo sem exigir prompt inicial.
+/// Devolve o nome do executável iniciado (ex.: `claude.exe` ou `node.exe`) para verificação.
+#[cfg_attr(test, allow(dead_code))]
+pub(crate) fn open_cli_terminal(agent: LaunchAgent) -> Result<String, LaunchError> {
+    let program = launch_program(agent).ok_or(LaunchError::AgentUnavailable)?;
+    let folder = default_cli_folder().ok_or(LaunchError::InvalidFolder)?;
+    let spawn = windows_agent_spawn(&folder, agent, &program, "");
+    let exe = program
+        .executable
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| format!("{}.exe", agent.binary()));
+    start(&spawn, true).map(|_| exe).map_err(|err| {
+        crate::log::line(format!("launch: couldn't start {}: {err}", agent.label()));
+        LaunchError::TerminalStartFailed
+    })
+}
+
 /// Opens the user's terminal in `folder` with the selected agent and prompt.
 #[tauri::command]
 pub fn launch_session(folder: String, prompt: String, agent: LaunchAgent) -> LaunchResult {
@@ -1100,5 +1131,28 @@ segunda linha 你好";
             "corrige o login",
         );
         assert_eq!(agy.args, ["-i", "corrige o login"]);
+    }
+
+    #[test]
+    fn claude_code_cli_spawn_works_without_prompt_and_has_default_folder() {
+        let native = LaunchProgram {
+            executable: PathBuf::from(r"C:\sint\claude.exe"),
+            prefix_args: Vec::new(),
+        };
+        let spawn = windows_agent_spawn(r"C:\sint\home", LaunchAgent::Claude, &native, "");
+        assert_eq!(spawn.program, r"C:\sint\claude.exe");
+        assert!(spawn.args.is_empty());
+        assert_eq!(spawn.dir, r"C:\sint\home");
+
+        let shim = LaunchProgram {
+            executable: PathBuf::from(r"C:\sint\node.exe"),
+            prefix_args: vec![r"C:\sint\cli.js".into()],
+        };
+        let shim_spawn = windows_agent_spawn(r"C:\sint\home", LaunchAgent::Claude, &shim, "   ");
+        assert_eq!(shim_spawn.program, r"C:\sint\node.exe");
+        assert_eq!(shim_spawn.args, vec![r"C:\sint\cli.js"]);
+
+        let folder = default_cli_folder().expect("default CLI folder should exist");
+        assert!(valid_folder(&folder));
     }
 }

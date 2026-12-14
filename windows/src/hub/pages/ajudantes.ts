@@ -3,7 +3,7 @@
 // daqui. Não há timer: lê quando abre e redesenha com a resposta de cada clique. O nome do
 // repositório entra na tela como texto (textContent), nunca como HTML.
 
-import { onEvent } from "../../core/bridge";
+import { Bridge, onEvent } from "../../core/bridge";
 import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
@@ -35,6 +35,8 @@ import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
 
 export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
+  let running = false;
+  const runNowBtn = button("Rodar agora", () => void runNow(), "primary", true);
   page.append(
     ctx.hero(
       "ajudantes",
@@ -42,10 +44,14 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       t(
         "PR reviewer, issue triage and CI fixer, turned on repository by repository. Everything starts off. The result becomes a draft for you to publish; only in repositories with Autonomous on does Lumen post comments by itself, at most 10 a day.",
       ),
-      [],
+      [runNowBtn],
       true,
     ),
   );
+  const status = liveBannerSlot({
+    class: "hub-note",
+    politeness: "polite",
+  });
   const message = liveBannerSlot({
     class: "hub-note ac-error",
     politeness: "assertive",
@@ -53,7 +59,51 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = h("div", { class: "av-list" });
   const addBox = h("div", { class: "av-settings" });
-  page.append(githubContaSection(), message.el, stateBox, listBox, addBox);
+  page.append(
+    githubContaSection(),
+    status.el,
+    message.el,
+    stateBox,
+    listBox,
+    addBox,
+  );
+
+  function formatRunError(err: unknown): string {
+    const raw = String(err).replace(/^Error:\s*/, "");
+    if (raw === "Turn on a helper first.") {
+      return "Ligue um ajudante primeiro.";
+    }
+    if (raw === "The helpers are already running.") {
+      return "Os ajudantes já estão rodando.";
+    }
+    return raw || "Não foi possível rodar os ajudantes agora.";
+  }
+
+  async function runNow() {
+    if (running || left) return;
+    running = true;
+    runNowBtn.disabled = true;
+    runNowBtn.textContent = "Rodando…";
+    message.clear();
+    status.clear();
+    try {
+      await Bridge.ajudantesRodarAgora();
+      if (left) return;
+      status.show(
+        "Rodada iniciada. Os ajudantes estão verificando o GitHub em segundo plano.",
+        { force: true },
+      );
+    } catch (err) {
+      if (left) return;
+      message.show(formatRunError(err), { force: true });
+    } finally {
+      running = false;
+      if (!left) {
+        runNowBtn.disabled = false;
+        runNowBtn.textContent = "Rodar agora";
+      }
+    }
+  }
 
   let configured: RepoConfig[] = [];
   let loaded = false;

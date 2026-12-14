@@ -78,14 +78,14 @@ export function montarMensagem(
     const display = `Em qualquer app do PC: ${limpa}`;
     return {
       display,
-      prompt: `${display} (Use as ferramentas ler_tela e agir_na_tela, no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)`,
+      prompt: `${display} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)`,
     };
   }
   if (modo === "pc") {
     const display = `No app ${alvo}: ${limpa}`;
     return {
       display,
-      prompt: `${display} (Use as ferramentas ler_tela e agir_na_tela, só neste app.)`,
+      prompt: `${display} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela só neste app.)`,
     };
   }
   const display = `No site ${alvo}: ${limpa}`;

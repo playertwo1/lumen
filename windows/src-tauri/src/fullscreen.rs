@@ -1,24 +1,22 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-#[cfg(windows)]
+use std::sync::{Arc, Mutex};
 use std::thread;
-#[cfg(windows)]
-use std::time::Duration;
 
 use tauri::AppHandle;
-#[cfg(windows)]
-use windows::Win32::Foundation::{HWND, RECT};
-#[cfg(windows)]
+use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
-#[cfg(windows)]
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, IsIconic,
-    IsWindowVisible,
+    DispatchMessageW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowRect,
+    GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostThreadMessageW, TranslateMessage,
+    EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART,
+    EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_SWITCHEND, MSG, WINEVENT_OUTOFCONTEXT,
+    WINEVENT_SKIPOWNPROCESS, WM_APP, WM_QUIT,
 };
 
-#[cfg(windows)]
 use crate::island;
 
 #[derive(Clone, Default)]
@@ -33,9 +31,9 @@ pub struct FullscreenControl {
 impl FullscreenControl {
     pub fn set_pending(&self, pending: bool) {
         self.pending.store(pending, Ordering::Relaxed);
+        recheck();
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_hidden(&self, hidden: bool) {
         self.hidden.store(hidden, Ordering::Relaxed);
     }
@@ -50,36 +48,165 @@ impl FullscreenControl {
     }
 }
 
-#[cfg(windows)]
-pub fn start(app: AppHandle, control: FullscreenControl) {
-    thread::spawn(move || {
-        let mut hidden = false;
-        loop {
-            let fullscreen = island::window(&app)
-                .and_then(|win| {
-                    let island = win.hwnd().ok()?;
-                    let foreground = unsafe { GetForegroundWindow() };
-                    Some(is_fullscreen_on_monitor(foreground, HWND(island.0)))
-                })
-                .unwrap_or(false);
-            let should_hide = should_hide_island(
-                hidden_by_context(fullscreen, control.profile_hide.load(Ordering::Relaxed)),
-                control.pending.load(Ordering::Relaxed),
-            );
-            if should_hide != hidden {
-                if let Some(win) = island::window(&app) {
-                    let result = if should_hide { win.hide() } else { win.show() };
-                    if result.is_ok() {
-                        hidden = should_hide;
-                        control.set_hidden(should_hide);
-                    }
+mod hook {
+    use super::*;
+
+    const WM_RECHECK: u32 = WM_APP + 1;
+
+    struct State {
+        app: Option<AppHandle>,
+        control: Option<FullscreenControl>,
+        hidden: bool,
+        thread_id: Option<u32>,
+    }
+
+    static STATE: Mutex<State> = Mutex::new(State {
+        app: None,
+        control: None,
+        hidden: false,
+        thread_id: None,
+    });
+
+    fn evaluate() {
+        let (app, control, was_hidden) = {
+            let guard = STATE.lock().unwrap();
+            let (Some(app), Some(control)) = (guard.app.clone(), guard.control.clone()) else {
+                return;
+            };
+            (app, control, guard.hidden)
+        };
+        let fullscreen = island::window(&app)
+            .and_then(|win| {
+                let island = win.hwnd().ok()?;
+                let foreground = unsafe { GetForegroundWindow() };
+                Some(is_fullscreen_on_monitor(foreground, HWND(island.0)))
+            })
+            .unwrap_or(false);
+        let should_hide = should_hide_island(
+            hidden_by_context(fullscreen, control.profile_hide.load(Ordering::Relaxed)),
+            control.pending.load(Ordering::Relaxed),
+        );
+        if should_hide != was_hidden {
+            if let Some(win) = island::window(&app) {
+                let result = if should_hide { win.hide() } else { win.show() };
+                if result.is_ok() {
+                    STATE.lock().unwrap().hidden = should_hide;
+                    control.set_hidden(should_hide);
                 }
             }
-            thread::sleep(Duration::from_millis(250));
         }
-    });
+    }
+
+    unsafe extern "system" fn on_win_event(
+        _hook: HWINEVENTHOOK,
+        _event: u32,
+        _hwnd: HWND,
+        _id_object: i32,
+        _id_child: i32,
+        _thread: u32,
+        _time: u32,
+    ) {
+        evaluate();
+    }
+
+    pub fn start(app: AppHandle, control: FullscreenControl) {
+        {
+            let mut guard = STATE.lock().unwrap();
+            if guard.thread_id.is_some() {
+                return;
+            }
+            guard.app = Some(app);
+            guard.control = Some(control);
+            guard.hidden = false;
+        }
+        let _ = thread::Builder::new()
+            .name("lumen-fullscreen-hook".into())
+            .spawn(|| unsafe {
+                let tid = GetCurrentThreadId();
+                STATE.lock().unwrap().thread_id = Some(tid);
+
+                let flags = WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS;
+                let hook_fg = SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    None,
+                    Some(on_win_event),
+                    0,
+                    0,
+                    flags,
+                );
+                let hook_movesize = SetWinEventHook(
+                    EVENT_SYSTEM_MOVESIZEEND,
+                    EVENT_SYSTEM_MOVESIZEEND,
+                    None,
+                    Some(on_win_event),
+                    0,
+                    0,
+                    flags,
+                );
+                let hook_switch_min = SetWinEventHook(
+                    EVENT_SYSTEM_SWITCHEND,
+                    EVENT_SYSTEM_MINIMIZEEND,
+                    None,
+                    Some(on_win_event),
+                    0,
+                    0,
+                    flags,
+                );
+                // Garante que EVENT_SYSTEM_MINIMIZESTART também está coberto (0x15..=0x17).
+                let _ = EVENT_SYSTEM_MINIMIZESTART;
+
+                evaluate();
+
+                let mut msg = MSG::default();
+                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                    if msg.message == WM_RECHECK {
+                        evaluate();
+                        continue;
+                    }
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+
+                for h in [hook_fg, hook_movesize, hook_switch_min] {
+                    if !h.0.is_null() {
+                        let _ = UnhookWinEvent(h);
+                    }
+                }
+                STATE.lock().unwrap().thread_id = None;
+            });
+    }
+
+    pub fn recheck() {
+        let tid = STATE.lock().unwrap().thread_id;
+        if let Some(tid) = tid {
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_RECHECK, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
+
+    pub fn shutdown() {
+        let tid = STATE.lock().unwrap().thread_id.take();
+        if let Some(tid) = tid {
+            unsafe {
+                let _ = PostThreadMessageW(tid, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+    }
 }
 
+pub fn start(app: AppHandle, control: FullscreenControl) {
+    hook::start(app, control);
+}
+
+pub fn recheck() {
+    hook::recheck();
+}
+
+pub fn shutdown() {
+    hook::shutdown();
+}
 // shortcut: geometry-only detection misses exclusive modes that do not expose a covering foreground window; upgrade if owner tests show misses.
 fn is_fullscreen_on_monitor(foreground: HWND, island: HWND) -> bool {
     unsafe {
@@ -117,7 +244,6 @@ fn is_fullscreen_on_monitor(foreground: HWND, island: HWND) -> bool {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn eligible_window(visible: bool, minimized: bool, own_process: bool, class: &str) -> bool {
     visible
         && !minimized
@@ -128,7 +254,6 @@ fn eligible_window(visible: bool, minimized: bool, own_process: bool, class: &st
         )
 }
 
-#[cfg(windows)]
 fn covers(window: RECT, monitor: RECT) -> bool {
     window.left < window.right
         && window.top < window.bottom
@@ -141,12 +266,10 @@ fn covers(window: RECT, monitor: RECT) -> bool {
 }
 
 /// A tela cheia e o perfil "Esconder a ilha" de um app pedem a mesma coisa: ilha escondida.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn hidden_by_context(fullscreen: bool, profile_hide: bool) -> bool {
     fullscreen || profile_hide
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn should_hide_island(fullscreen: bool, has_pending_approval: bool) -> bool {
     fullscreen && !has_pending_approval
 }
@@ -155,7 +278,6 @@ fn should_hide_island(fullscreen: bool, has_pending_approval: bool) -> bool {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT {
             left,
@@ -165,7 +287,6 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     #[test]
     fn synthetic_window_must_cover_the_entire_island_monitor() {
         let monitor = rect(-1920, 0, 0, 1080);

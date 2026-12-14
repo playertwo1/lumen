@@ -27,10 +27,16 @@ pub const PRAZO_TURNO: Duration = Duration::from_secs(120);
 /// `integer` ou `number`, e os espaços das pontas dos textos saem. Argumento ausente continua
 /// ausente (o schema o recusa) e texto que não é só um número não é mexido.
 pub fn reparar_argumentos(schema: &Value, args: &Value) -> Value {
-    reparar_no(schema, args)
+    reparar_no(schema, args, false)
 }
 
-fn reparar_no(schema: &Value, valor: &Value) -> Value {
+/// Como `reparar_argumentos`, mas preserva espaços nas pontas e quebras de linha do campo `texto`
+/// de `agir_na_tela` (necessários para `modo: "acrescentar"`).
+pub fn reparar_argumentos_de(ferramenta: &str, schema: &Value, args: &Value) -> Value {
+    reparar_no(schema, args, ferramenta == "agir_na_tela")
+}
+
+fn reparar_no(schema: &Value, valor: &Value, preservar_texto: bool) -> Value {
     match valor {
         Value::String(s) => {
             let t = s.trim();
@@ -49,16 +55,25 @@ fn reparar_no(schema: &Value, valor: &Value) -> Value {
             let props = schema.get("properties").and_then(Value::as_object);
             let mut novo = Map::new();
             for (chave, v) in mapa {
-                let reparado = match props.and_then(|p| p.get(chave)) {
-                    Some(sub) => reparar_no(sub, v),
-                    None => v.clone(),
+                let reparado = if preservar_texto && chave == "texto" && v.is_string() {
+                    v.clone()
+                } else {
+                    match props.and_then(|p| p.get(chave)) {
+                        Some(sub) => reparar_no(sub, v, preservar_texto),
+                        None => v.clone(),
+                    }
                 };
                 novo.insert(chave.clone(), reparado);
             }
             Value::Object(novo)
         }
         Value::Array(itens) => match schema.get("items") {
-            Some(sub) => Value::Array(itens.iter().map(|v| reparar_no(sub, v)).collect()),
+            Some(sub) => Value::Array(
+                itens
+                    .iter()
+                    .map(|v| reparar_no(sub, v, preservar_texto))
+                    .collect(),
+            ),
             None => valor.clone(),
         },
         outro => outro.clone(),
@@ -155,6 +170,18 @@ impl Guardas {
 
     pub fn lembrar(&mut self, chave: String, resumo: String) {
         self.vistos.entry(chave).or_insert(resumo);
+    }
+
+    /// Ferramentas que mudam o estado da tela/janelas (`apps`, `agir_na_tela`) liberam novas
+    /// leituras de `ler_tela` e `janelas` no mesmo turno para não devolver estado obsoleto.
+    pub fn apos_execucao(&mut self, ferramenta: &str) {
+        if matches!(ferramenta, "apps" | "agir_na_tela") {
+            self.vistos.retain(|chave, _| {
+                !["ler_tela", "janelas"]
+                    .iter()
+                    .any(|f| chave.starts_with(f) && chave.as_bytes().get(f.len()) == Some(&b'|'))
+            });
+        }
     }
 
     /// Conta uma observação devolvida ao modelo. `Some(Iguais)` na quinta igual seguida.
@@ -439,6 +466,67 @@ mod tests {
         g.lembrar("a|{}".into(), "segundo".into());
         assert_eq!(g.resultado_anterior("a|{}"), Some("primeiro"));
         assert_eq!(g.resultado_anterior("b|{}"), None);
+    }
+
+    #[test]
+    fn apps_and_agir_na_tela_invalidate_previous_screen_and_window_reads() {
+        let mut g = Guardas::novo();
+        let k_tela = chave_chamada("ler_tela", &json!({"acao": "janelas"}));
+        let k_jan = chave_chamada("janelas", &json!({"acao": "listar"}));
+        let k_outro = chave_chamada("volume", &json!({"nivel": 50}));
+        g.lembrar(k_tela.clone(), "antes".into());
+        g.lembrar(k_jan.clone(), "antes".into());
+        g.lembrar(k_outro.clone(), "ok".into());
+
+        // Ferramenta que não muda a tela mantém o cache de leitura.
+        g.apos_execucao("volume");
+        assert_eq!(g.resultado_anterior(&k_tela), Some("antes"));
+        assert_eq!(g.resultado_anterior(&k_jan), Some("antes"));
+
+        // `apps` libera re-leitura de tela e janelas, sem esquecer outras ferramentas.
+        g.apos_execucao("apps");
+        assert_eq!(g.resultado_anterior(&k_tela), None);
+        assert_eq!(g.resultado_anterior(&k_jan), None);
+        assert_eq!(g.resultado_anterior(&k_outro), Some("ok"));
+
+        // O mesmo vale depois de `agir_na_tela`.
+        g.lembrar(k_tela.clone(), "depois_apps".into());
+        g.apos_execucao("agir_na_tela");
+        assert_eq!(g.resultado_anterior(&k_tela), None);
+    }
+
+    #[test]
+    fn agir_na_tela_preserves_whitespace_and_newlines_in_texto() {
+        let s = json!({
+            "type": "object",
+            "properties": {
+                "app": { "type": "string" },
+                "passos": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "acao": { "type": "string" },
+                            "texto": { "type": "string" },
+                            "modo": { "type": "string" }
+                        }
+                    }
+                }
+            }
+        });
+        let args = json!({
+            "app": "  Notepad  ",
+            "passos": [{
+                "acao": " digitar ",
+                "texto": "\n  segunda linha \n",
+                "modo": " acrescentar "
+            }]
+        });
+        let reparado = reparar_argumentos_de("agir_na_tela", &s, &args);
+        assert_eq!(reparado["app"], "Notepad");
+        assert_eq!(reparado["passos"][0]["acao"], "digitar");
+        assert_eq!(reparado["passos"][0]["modo"], "acrescentar");
+        assert_eq!(reparado["passos"][0]["texto"], "\n  segunda linha \n");
     }
 
     #[test]

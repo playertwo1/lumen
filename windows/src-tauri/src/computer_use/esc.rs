@@ -68,6 +68,7 @@ impl Drop for Vigia {
 
 /// Esc (ou "Parar" na ilha): o mesmo cancelamento do botão Cancelar do chat.
 pub fn parar_execucao() {
+    super::acao::esquecer_plano();
     super::acao::cancelar_tarefa();
 }
 

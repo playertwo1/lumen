@@ -164,7 +164,7 @@ mod os {
     use windows::core::{w, BSTR};
     use windows::Win32::Foundation::{CloseHandle, FILETIME};
     use windows::Win32::System::Com::{
-        CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CLSCTX_INPROC_SERVER,
+        CoCreateInstance, CoInitializeEx, CoSetProxyBlanket, CoUninitialize, CLSCTX_INPROC_SERVER,
         COINIT_MULTITHREADED, EOAC_NONE, RPC_C_AUTHN_LEVEL_CALL, RPC_C_IMP_LEVEL_IMPERSONATE,
     };
     use windows::Win32::System::Diagnostics::ToolHelp::{
@@ -315,11 +315,27 @@ mod os {
         number
     }
 
+    struct ComGuard(bool);
+
+    impl ComGuard {
+        fn init() -> Self {
+            Self(unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok())
+        }
+    }
+
+    impl Drop for ComGuard {
+        fn drop(&mut self) {
+            if self.0 {
+                unsafe { CoUninitialize() };
+            }
+        }
+    }
+
     /// The ACPI zones from `Win32_PerfFormattedData_Counters_ThermalZoneInformation`.
     /// Empty when Windows has no zone or the query fails. No administrator needed.
     pub fn thermal_zones() -> Vec<ThermalZone> {
+        let _com = ComGuard::init();
         unsafe {
-            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
             let Ok(locator) =
                 CoCreateInstance::<_, IWbemLocator>(&WbemLocator, None, CLSCTX_INPROC_SERVER)
             else {

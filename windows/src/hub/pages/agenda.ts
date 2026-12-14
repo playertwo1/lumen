@@ -5,6 +5,7 @@
 // O cartão de proposta (`proposalCard`) é o mesmo que o "Virar evento" do Anotador abre (J4.6).
 // Todo texto de conversa, e-mail e evento entra na tela como texto (textContent), nunca como HTML.
 
+import { Bridge } from "../../core/bridge";
 import {
   alertBanner,
   liveBannerSlot,
@@ -197,22 +198,25 @@ export function proposalCard(
       message.show(r.error, { politeness: "assertive", force: true });
     } else if (r.value.created) {
       clear(box);
+      const createdActions = h("div", { class: "ag-actions" });
+      if (r.value.created.link) {
+        const link = r.value.created.link;
+        createdActions.append(
+          button(
+            t("Open the event"),
+            () => void Bridge.openUrl(link),
+            "primary",
+            true,
+          ),
+        );
+      }
+      createdActions.append(button(t("Close"), () => box.remove(), "", true));
       box.append(
-        ...some(
-          statusBanner({
-            class: "hub-note",
-            text: t("Event created in Google Calendar."),
-          }),
-          r.value.created.link
-            ? h("a", {
-                class: "ag-link",
-                href: r.value.created.link,
-                target: "_blank",
-                rel: "noopener noreferrer",
-                text: t("Open the event"),
-              })
-            : null,
-        ),
+        statusBanner({
+          class: "hub-note",
+          text: t("Event created in Google Calendar."),
+        }),
+        createdActions,
       );
       onDone(true);
       return;
@@ -505,8 +509,11 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     );
     for (const p of r.value) {
       const card = proposalCard(p, (created) => {
-        card.remove();
-        if (created) void load();
+        if (created) {
+          void load();
+        } else {
+          card.remove();
+        }
       });
       proposalsBox.append(card);
     }

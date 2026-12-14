@@ -216,6 +216,9 @@ pub async fn ajudantes_abrir_pr(
 #[tauri::command]
 pub fn ajudantes_rodar_agora(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
     crate::window_guard::only_hub(&window)?;
+    if pausado() {
+        return Err("Lumen está em pausa.".into());
+    }
     if !algum_ligado() {
         return Err("Turn on a helper first.".into());
     }
@@ -231,6 +234,10 @@ pub fn ajudantes_rodar_agora(app: AppHandle, window: WebviewWindow) -> Result<()
 static RODANDO: AtomicBool = AtomicBool::new(false);
 static ULTIMA_MS: AtomicI64 = AtomicI64::new(0);
 
+fn pausado() -> bool {
+    crate::integrations::PAUSED.load(Ordering::SeqCst)
+}
+
 /// Algum repositório com revisor ou triagem ligados? É o que mantém o agendador do vigia de pé.
 pub fn algum_ligado() -> bool {
     descoberta::algum_ligado(&config::carregar_de(&config::dir()))
@@ -239,6 +246,9 @@ pub fn algum_ligado() -> bool {
 /// Chamado a cada ciclo do vigia. Barato: sem ajudante ligado só lê o arquivo de configuração. A
 /// primeira chamada só marca a hora (nada roda ao abrir o app) e as seguintes esperam o intervalo.
 pub fn tick(app: &AppHandle) {
+    if pausado() {
+        return;
+    }
     let agora = SystemClock.now_ms();
     let ultima = ULTIMA_MS.load(Ordering::Acquire);
     if ultima == 0 {
@@ -272,7 +282,8 @@ impl Drop for SoltarCi {
 /// leitura, ou sem nenhum conserta CI ligado, só lê o arquivo de configuração e volta. Só a execução
 /// falha da main, num repositório ligado e ainda não tratada, vira um disparo.
 pub fn ao_ler_ci(app: &AppHandle, lidos: Vec<(String, crate::vigia::ci::CiInfo)>) {
-    if lidos.is_empty()
+    if pausado()
+        || lidos.is_empty()
         || !config::carregar_de(&config::dir())
             .iter()
             .any(|c| c.conserta_ci)
@@ -295,6 +306,9 @@ async fn rodar_conserta(
     app: &AppHandle,
     lidos: Vec<(String, crate::vigia::ci::CiInfo)>,
 ) -> Result<(), String> {
+    if pausado() {
+        return Ok(());
+    }
     let dir = config::dir();
     let cfg = config::carregar_de(&dir);
     let assoc = pastas::carregar_de(&dir);
@@ -303,6 +317,9 @@ async fn rodar_conserta(
         pastas::pasta_de(&assoc, repo, &pastas::e_repositorio_git)
     });
     for d in disparos {
+        if pausado() {
+            break;
+        }
         // O log da falha, pelo `gh` do dono (só leitura); sem ele o ajudante investiga só pelo código.
         let log = crate::vigia::ci::failed_log(&d.repo, d.run_id)
             .await
@@ -350,6 +367,9 @@ fn iniciar(app: &AppHandle) -> bool {
 
 /// Uma rodada: descobre, roda cada trabalho no executor e põe as propostas na fila.
 async fn rodar(app: &AppHandle) -> Result<(), String> {
+    if pausado() {
+        return Ok(());
+    }
     let dir = config::dir();
     let cfg = config::carregar_de(&dir);
     if !descoberta::algum_ligado(&cfg) {
@@ -373,7 +393,7 @@ async fn rodar(app: &AppHandle) -> Result<(), String> {
             plano.sem_pasta.len()
         ));
     }
-    if plano.trabalhos.is_empty() {
+    if plano.trabalhos.is_empty() || pausado() {
         return Ok(());
     }
     let app2 = app.clone();
@@ -396,12 +416,15 @@ async fn rodar(app: &AppHandle) -> Result<(), String> {
                 crate::log::line(format!("ajudantes: não gravei os itens tratados ({e})"));
             }
             let _ = app2.emit("ajudantes-changed", ());
-            segue
+            segue && !pausado()
         });
         novos
     })
     .await
     .map_err(|_| "a rodada foi interrompida".to_string())?;
+    if pausado() {
+        return Ok(());
+    }
     publicar_os_do_autonomo(app, novos).await;
     Ok(())
 }
@@ -409,7 +432,7 @@ async fn rodar(app: &AppHandle) -> Result<(), String> {
 /// Nos repositórios com o Autônomo ligado, o comentário novo sai sozinho (até 10 por dia); nos outros, ou
 /// passado o limite, o cartão fica esperando o clique do dono. Sem token do dono nada sai.
 async fn publicar_os_do_autonomo(app: &AppHandle, ids: Vec<String>) {
-    if ids.is_empty() {
+    if pausado() || ids.is_empty() {
         return;
     }
     let cfg = config::carregar_de(&config::dir());
@@ -421,6 +444,9 @@ async fn publicar_os_do_autonomo(app: &AppHandle, ids: Vec<String>) {
     };
     let dir = config::dir();
     for id in ids {
+        if pausado() {
+            break;
+        }
         let ms = agora();
         let Some(repo) =
             fila::com_fila(|f| f.lista(ms).into_iter().find(|c| c.id == id).map(|c| c.repo))

@@ -92,9 +92,9 @@ pub fn decidir(cfg: &Config, falado: &str) -> Destino {
 /// A mesma mensagem do "Fazer por mim" (modo PC): com "Todos os aplicativos" o destino é qualquer app.
 pub fn mensagem(cfg: &Config, tarefa: &str) -> String {
     if cfg.todos_apps {
-        format!("Em qualquer app do PC: {tarefa} (Use as ferramentas ler_tela e agir_na_tela, no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)")
+        format!("Em qualquer app do PC: {tarefa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)")
     } else {
-        format!("No PC: {tarefa} (Use as ferramentas ler_tela e agir_na_tela, só nos aplicativos autorizados da lista.)")
+        format!("No PC: {tarefa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela só nos aplicativos autorizados da lista.)")
     }
 }
 
@@ -514,7 +514,12 @@ mod tests {
             panic!()
         };
         assert!(m.starts_with("No PC: abre o bloco de notas"), "{m}");
-        assert!(m.contains("ler_tela") && m.contains("agir_na_tela") && m.contains("lista"));
+        assert!(
+            m.contains("apps")
+                && m.contains("ler_tela")
+                && m.contains("agir_na_tela")
+                && m.contains("lista")
+        );
         let todos = Config {
             ligado: true,
             todos_apps: true,
@@ -528,7 +533,7 @@ mod tests {
             m.starts_with("Em qualquer app do PC: abre o bloco de notas"),
             "{m}"
         );
-        assert!(m.contains("Firefox"));
+        assert!(m.contains("apps") && m.contains("Firefox"));
     }
 
     #[test]

@@ -79,7 +79,16 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
       config.unit,
       (unit) => {
         void IlhaBridge.weatherUnit(unit).then((result) => {
-          if (result.ok) config = result.value;
+          if (!result.ok) {
+            status.show(result.error, {
+              politeness: "assertive",
+              force: true,
+            });
+            void drawCurrent();
+            return;
+          }
+          config = result.value;
+          status.clear();
           void drawCurrent();
         });
       },
@@ -88,8 +97,18 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
       "Desligar",
       () => {
         void IlhaBridge.weatherOff().then((result) => {
-          if (result.ok) config = result.value;
-          status.show("Clima desligado.", { force: true });
+          if (!result.ok) {
+            status.show(result.error, {
+              politeness: "assertive",
+              force: true,
+            });
+            return;
+          }
+          config = result.value;
+          status.show("Clima desligado.", {
+            politeness: "polite",
+            force: true,
+          });
           void drawCurrent();
         });
       },

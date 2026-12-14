@@ -6,11 +6,20 @@
 // chama `ensure`. Este é o único arquivo do módulo que dorme (um teste confere).
 
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use tauri::AppHandle;
+use tokio::sync::Notify;
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
+static WAKE: LazyLock<Notify> = LazyLock::new(Notify::new);
+
+/// Acorda o laço (se rodando) ou sobe um se há algo ligado — usado após sleep/wake.
+pub fn wake(app: &AppHandle) {
+    WAKE.notify_one();
+    ensure(app);
+}
 
 /// Sobe o laço se há algo ligado e ele ainda não existe.
 pub fn ensure(app: &AppHandle) {
@@ -21,7 +30,12 @@ pub fn ensure(app: &AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
             match super::cycle(&app).await {
-                Some(ms) => tokio::time::sleep(Duration::from_millis(ms)).await,
+                Some(ms) => {
+                    tokio::select! {
+                        _ = tokio::time::sleep(Duration::from_millis(ms)) => {}
+                        _ = WAKE.notified() => {}
+                    }
+                }
                 None => {
                     RUNNING.store(false, Ordering::Release);
                     // Alguém ligou algo entre a decisão de parar e agora: continua, sem criar outro laço.

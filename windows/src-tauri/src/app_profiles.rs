@@ -212,6 +212,7 @@ mod real {
             control
                 .profile_hide
                 .store(mode == Some(Mode::Hide), Ordering::Relaxed);
+            crate::fullscreen::recheck();
         }
         let _ = app.emit_to(
             crate::island::WINDOW_LABEL,
@@ -255,7 +256,7 @@ mod real {
                 let _ = ready_tx.send(Some(GetCurrentThreadId()));
                 // Parada aqui até chegar um evento ou o WM_QUIT.
                 let mut msg = MSG::default();
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
@@ -296,6 +297,7 @@ mod real {
             let _ = handle.join();
             if let Some(control) = app.try_state::<FullscreenControl>() {
                 control.profile_hide.store(false, Ordering::Relaxed);
+                crate::fullscreen::recheck();
             }
             let _ = app.emit_to(
                 crate::island::WINDOW_LABEL,
