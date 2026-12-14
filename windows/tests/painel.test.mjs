@@ -2940,6 +2940,9 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   const now = Date.now();
   const hoje = todayIsoLocal();
   const ontem = formatLocalDate(new Date(now - 864e5));
+  // Nos 10 primeiros minutos do dia (UTC no CI) o "-10 min" caía em ontem e a agenda de hoje ficava
+  // sem o evento: o início não sai do dia de hoje.
+  const inicioDoDia = new Date(now).setHours(0, 0, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -2947,7 +2950,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
       id: "ev1",
       source: "google",
       title: "Revisão sintética",
-      startMs: now - 10 * 60e3,
+      startMs: Math.max(now - 10 * 60e3, inicioDoDia),
       endMs: now + 20 * 60e3,
       allDay: false,
       tz: null,
@@ -4476,14 +4479,10 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   });
   const now = Date.now();
   const hoje = todayIsoLocal();
-  const nowDate = new Date(now);
-  const evDiaStart = new Date(
-    nowDate.getFullYear(),
-    nowDate.getMonth(),
-    nowDate.getDate(),
-    12,
-    0,
-  ).getTime();
+  // O evento tem de cair no dia de hoje. Perto das 23 h (o CI roda em UTC) o "+30 min" cruzava a
+  // meia-noite e a agenda de hoje ficava vazia: o limite do dia local segura o início e o fim.
+  const fimDoDia = new Date(now);
+  fimDoDia.setHours(23, 59, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -4491,8 +4490,8 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
       id: "ev-dia",
       source: "google",
       title: "Café com Nina",
-      startMs: evDiaStart,
-      endMs: evDiaStart + 30 * 60e3,
+      startMs: Math.min(now + 30 * 60e3, fimDoDia.getTime() - 60e3),
+      endMs: Math.min(now + 60 * 60e3, fimDoDia.getTime()),
       allDay: false,
       tz: null,
     },
