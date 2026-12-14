@@ -16,7 +16,7 @@
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import "./painel.css";
-import { clear, h, scrollableRegion, svg } from "../views/dom";
+import { badgedControl, clear, h, scrollableRegion, svg } from "../views/dom";
 import {
   filterGroup,
   itemActionLabel,
@@ -531,6 +531,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     role: "tablist",
     "aria-label": tl("Big panel tabs"),
   });
+  const tabDescriptions = h("div", { class: "sr-only" });
   /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
@@ -563,7 +564,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     "header",
     { class: "pn-top" },
     h("div", { class: "pn-bot" }),
-    h("div", { class: "pn-center" }, today, tabs, hint),
+    h("div", { class: "pn-center" }, today, tabs, tabDescriptions, hint),
     pills,
   );
   const pn = h(
@@ -1272,6 +1273,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function drawTabs() {
     clear(tabs);
+    clear(tabDescriptions);
     const counts = shown ? tabCounts() : {};
     if (shown)
       st.badgeSignature = headerBadgeSignature(
@@ -1291,18 +1293,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         badge && count
           ? count.ariaLabel || `${count.n} ${count.label}`
           : undefined;
-      const tab = h(
-        "button",
-        {
-          type: "button",
+      const { el: tab } = badgedControl({
+        attrs: {
           class: a === area ? "pn-tab on" : "pn-tab",
-          "aria-label": countText ? `${name}, ${countText}` : name,
           title: countText,
           onclick: () => select(a),
         },
-        h("span", { text: name }),
+        label: name,
         badge,
-      );
+        description: countText,
+        descriptionContainer: tabDescriptions,
+        idPrefix: "pn-tab-desc",
+      });
       tabs.append(tab);
       items.push({ key: a, tab, id: `pn-tab-${a}` });
     }

@@ -2,7 +2,7 @@
 // sessões delegadas no quadro) e, na coluna da esquerda, as cotas dos planos lidos. Quem decide o que
 // cada bloco diz é src/core/aba-agentes-hoje.ts; aqui só se desenha, com textContent.
 
-import { h } from "../views/dom";
+import { h, scrollableRegion } from "../views/dom";
 import { paneHead, sectionHeading } from "./acessibilidade";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
@@ -18,7 +18,7 @@ import {
   type CotaAgente,
   type CotaBarra,
 } from "../core/aba-agentes-hoje";
-import { t } from "../i18n/i18n";
+import { t, tl } from "../i18n/i18n";
 
 function block(
   title: string,
@@ -193,10 +193,13 @@ function bar(b: CotaBarra | null): HTMLElement {
 /** A coluna de cotas, embaixo das sessões: uma linha por agente com plano lido. Sem nenhum, não aparece. */
 export function cotasPane(cotas: readonly CotaAgente[]): HTMLElement | null {
   if (cotas.length === 0) return null;
-  const out = h(
-    "div",
-    { class: "pn-pane pn-cotas" },
-    paneHead(t("Plan limits"), ICONS.timer, 20),
+  const out = scrollableRegion(
+    h(
+      "div",
+      { class: "pn-pane pn-cotas" },
+      paneHead(t("Plan limits"), ICONS.timer, 20),
+    ),
+    tl("Plan limits"),
   );
   for (const c of cotas) {
     out.append(

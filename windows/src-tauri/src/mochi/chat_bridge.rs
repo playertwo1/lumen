@@ -46,7 +46,7 @@ pub const ASK_CAPABILITY: &str = "perguntar";
 pub const QUESTION_TTL_MS: i64 = 24 * 3_600_000;
 
 pub fn ask_tool() -> super::registry::ToolDefinition {
-    use super::registry::{Availability, ExecutionContext, RiskLevel, ToolDefinition, ToolFuture};
+    use super::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolFuture};
     fn never(_args: Value, _ctx: ExecutionContext) -> ToolFuture {
         Box::pin(async move {
             Err(ToolError::ExecutionFailed(
@@ -68,13 +68,7 @@ pub fn ask_tool() -> super::registry::ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: std::time::Duration::from_secs(5),
-        check_availability: |ctx| {
-            if ctx.has_capability(ASK_CAPABILITY) {
-                Availability::Available
-            } else {
-                Availability::Unavailable { reason: "só no chat do Lumen".into() }
-            }
-        },
+        check_availability: |ctx| ctx.require_lumen_chat_capability(ASK_CAPABILITY),
         dry_run: |_| Ok("Perguntar algo ao dono e esperar a resposta.".to_string()),
         execute: never,
         verify: |_, _| Ok(()),
