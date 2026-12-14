@@ -191,6 +191,7 @@ import {
   type TodoShortcutSettings,
   type ToggleDoneOutcome,
   todayIsoLocal,
+  type UpdateTaskInput,
 } from "../core/tasks";
 import { type TodayUsage, UsoHoje } from "../core/uso-hoje";
 import {
@@ -218,7 +219,12 @@ import { buildLaunch, type LaunchHost } from "../views/launch";
 import { renderMarkdown } from "../views/markdown";
 import { buildPill } from "../views/pills";
 import type { ViewActions, ViewHost } from "../views/views";
-import { cotasPane, isCodexAgent, todayAgentsDetail } from "./aba-agentes-hoje";
+import {
+  cotasPane,
+  defaultOpenRecent,
+  isCodexAgent,
+  todayAgentsDetail,
+} from "./aba-agentes-hoje";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { githubTab } from "./aba-github";
 import { abaQuadro, colunasDoQuadro } from "./aba-quadro";
@@ -363,6 +369,10 @@ interface PainelState {
   diaProposal: TodoProposal | null;
   diaEditing: boolean;
   diaError: string;
+  /** Meu dia: tarefa atualmente em edição inline no cartão Tarefas. */
+  editingTaskId: string | null;
+  editingTaskSaving: boolean;
+  editingTaskError: string;
   /** De onde veio a proposta na tela: "dia" (Meu dia), "conversa:<id>" ou "email:<id>". Só o cartão de lá a mostra. */
   propostaDe: string;
   /** O remetente escolhido em "Quem mais escreveu" (filtra a lista de e-mails); `null` quando não há filtro. */
@@ -456,6 +466,9 @@ function initialState(): PainelState {
     diaProposal: null,
     diaEditing: false,
     diaError: "",
+    editingTaskId: null,
+    editingTaskSaving: false,
+    editingTaskError: "",
     propostaDe: "",
     mailFrom: null,
     restarting: false,
@@ -952,7 +965,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown || st !== mine) return;
     st.todayUsage = UsoHoje.today;
     st.history = snapshot?.sourceAvailable ? snapshot.history : null;
-    if (area === "agentes" && !typing()) draw();
+    if ((area === "agentes" || area === "dia") && !typing()) draw();
   }
 
   /** O chat (jid) da conversa ao vivo escolhida, ou null quando é um cartão do quadro ou nada. */
@@ -3245,7 +3258,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       proposals: st.proposals,
       boardPending: pendencias(st.board),
     });
-    const agentes = emAndamento(rows);
+    const liveSessionIds = State.tasks
+      .map((x) => x.sessionId ?? "")
+      .filter((sid) => sid.trim() !== "");
+    const agentes = emAndamento(rows, {
+      history: st.history,
+      delegated: delegatedSessions(st.board?.cards ?? []),
+      liveSessionIds,
+    });
+    const tarefasData = paneData(tarefas);
+    const visibleTaskIds = new Set([
+      ...(tarefasData?.atrasadas.map((item) => item.id) ?? []),
+      ...(tarefasData?.hoje.map((item) => item.id) ?? []),
+    ]);
+    const extraEditingTask =
+      st.editingTaskId && !visibleTaskIds.has(st.editingTaskId)
+        ? (paneData(st.tasks)?.find(
+            (item) => item.id === st.editingTaskId && !item.deleted_at,
+          ) ?? null)
+        : null;
     return diaTab({
       now,
       agenda: agendaHoje(IlhaInfo.events, now),
@@ -3264,6 +3295,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       shortcuts: st.tasksShortcuts,
       editing: st.propostaDe === "dia" && st.diaEditing,
       erro: st.propostaDe === "dia" ? st.diaError : "",
+      editingTaskId: st.editingTaskId,
+      editingTaskSaving: st.editingTaskSaving,
+      editingTaskError: st.editingTaskError,
+      extraEditingTask,
       typed: (text) => {
         st.diaText = text;
       },
@@ -3278,7 +3313,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
       tomorrow: (item) => void rescheduleTaskTomorrow(item),
-      openTask: (item) => void TasksBridge.openPage(item.id),
+      openTask: (item) => {
+        st.editingTaskId = st.editingTaskId === item.id ? null : item.id;
+        st.editingTaskError = "";
+        draw();
+        if (st.editingTaskId === item.id) {
+          const input = body.querySelector(
+            ".pn-dia-task-editor .pn-dia-edit-input",
+          ) as HTMLInputElement | null;
+          input?.focus();
+        }
+      },
+      saveTask: (input) => void saveEditedTask(input),
+      cancelEditTask: () => {
+        st.editingTaskId = null;
+        st.editingTaskError = "";
+        draw();
+      },
+      openTaskInHub: (item) => void TasksBridge.openPage(item.id),
       rescheduleOverdue: () =>
         void rescheduleOverdueTasks(paneData(tarefas)?.atrasadas ?? []),
       openPrecisa: (item) => {
@@ -3304,12 +3356,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           }
         }
       },
+      completePrecisaQuadro: (item) => {
+        if (item.target.area === "quadro") {
+          void completeBoardPending(item.target.id);
+        }
+      },
       openAgente: (row) => {
         if (row.canOpen) openAgent(row);
         else {
           st.agentSelected = row.id;
+          st.agentToday = false;
           select("agentes");
         }
+      },
+      openRecent: (session) => defaultOpenRecent(session),
+      openDelegated: (card) => openDelegatedSession(card),
+      openAgentsToday: () => {
+        st.agentToday = true;
+        st.agentSelected = null;
+        select("agentes");
       },
     });
   }
@@ -3379,6 +3444,39 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.agentSelected = null;
             st.agentToday = true;
           }
+        }
+        if (to === "dia" && card.kind === "tarefa") {
+          const wanted = card.title.trim().toLocaleLowerCase("pt-BR");
+          const taskItems = paneData(st.tasks) ?? [];
+          const openTasks = taskItems.filter(
+            (item) => !item.done && !item.deleted_at,
+          );
+          const allTasks = taskItems.filter((item) => !item.deleted_at);
+          const matched =
+            openTasks.find((item) => item.id === card.id) ??
+            openTasks.find(
+              (item) => item.text.trim().toLocaleLowerCase("pt-BR") === wanted,
+            ) ??
+            allTasks.find((item) => item.id === card.id) ??
+            allTasks.find(
+              (item) => item.text.trim().toLocaleLowerCase("pt-BR") === wanted,
+            ) ??
+            null;
+          if (matched) {
+            st.editingTaskId = matched.id;
+            st.editingTaskError = "";
+          } else {
+            st.editingTaskId = null;
+            st.diaText = card.title;
+          }
+          select("dia");
+          const focusTarget = (
+            matched
+              ? body.querySelector(".pn-dia-task-editor .pn-dia-edit-input")
+              : body.querySelector(".pn-dia-input")
+          ) as HTMLInputElement | null;
+          focusTarget?.focus();
+          return;
         }
         select(to);
       },
@@ -3910,6 +4008,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function select(next: PainelArea) {
     area = next;
     if (next !== "quadro") clearBoardHighlight();
+    if (next !== "dia") {
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+    }
     if (next !== "whatsapp") {
       closeZoom(false);
       markOpen(null);
@@ -4212,6 +4314,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
   async function finishTask(item: TodoItem) {
+    if (st.editingTaskId === item.id) {
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+    }
     let outcome: ToggleDoneOutcome | undefined;
     try {
       outcome = await TasksBridge.toggleDone(item.id, true);
@@ -4226,6 +4332,90 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       t("Undo"),
     );
     await loadTasks();
+  }
+
+  /** Salva edição inline de uma tarefa do Meu dia sem abrir o Hub. */
+  async function saveEditedTask(input: UpdateTaskInput) {
+    if (st.editingTaskSaving) return;
+    const trimmed = input.text?.trim() ?? "";
+    if (!trimmed) {
+      st.editingTaskError = "Informe um título para a tarefa.";
+      draw();
+      return;
+    }
+    st.editingTaskSaving = true;
+    st.editingTaskError = "";
+    draw();
+    try {
+      await TasksBridge.update({ ...input, text: trimmed });
+    } catch (err) {
+      if (!shown) return;
+      st.editingTaskSaving = false;
+      st.editingTaskError = failureText(err);
+      draw();
+      return;
+    }
+    if (!shown) return;
+    st.editingTaskSaving = false;
+    st.editingTaskId = null;
+    st.editingTaskError = "";
+    setFlash(t("Task saved."));
+    await loadTasks();
+  }
+
+  /** Conclui uma pendência do quadro direto em "Precisa de você", com aviso de desfazer. */
+  async function completeBoardPending(cardId: string) {
+    if (busy) return;
+    const card = st.board?.cards.find((c) => c.id === cardId);
+    if (!card) return;
+    const previousColumn = card.column;
+    busy = true;
+    draw();
+    const r = await PainelBridge.move(card, "feito");
+    busy = false;
+    if (!shown) return;
+    if (r.ok) {
+      st.board = r.value;
+      setFlash(
+        "Pendência concluída",
+        () => void undoBoardPending(card.id, previousColumn),
+        t("Undo"),
+      );
+      drawToday();
+      draw();
+    } else {
+      setFlash(failureText(r.error));
+      const b = await PainelBridge.board();
+      if (!shown) return;
+      if (b.ok) st.board = b.value;
+      draw();
+    }
+  }
+
+  async function undoBoardPending(
+    cardId: string,
+    previousColumn: KanbanColumn,
+  ) {
+    if (busy) return;
+    const card = st.board?.cards.find((c) => c.id === cardId);
+    if (!card) return;
+    busy = true;
+    draw();
+    const r = await PainelBridge.move(card, previousColumn);
+    busy = false;
+    if (!shown) return;
+    if (r.ok) {
+      st.board = r.value;
+      setFlash("Pendência reaberta");
+      drawToday();
+      draw();
+    } else {
+      setFlash(failureText(r.error));
+      const b = await PainelBridge.board();
+      if (!shown) return;
+      if (b.ok) st.board = b.value;
+      draw();
+    }
   }
 
   async function reopenTask(id: string, spawnedOccurrenceId?: string | null) {
@@ -4536,42 +4726,90 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
   }
 
-  // Esc fecha o zoom, o chat ou o painel. Em captura, antes de a ilha tratar o Esc (que a recolheria toda).
+  // Atalhos escopados do painel grande em captura:
+  // - Ctrl+1..6 alternam entre as 6 abas de AREAS sem fechar o painel
+  // - Ctrl+N foca o campo Nova tarefa (.pn-dia-input) no Meu dia
+  // - Esc fecha o zoom, o chat, o editor inline de tarefa, a proposta, o launcher ou o painel.
   window.addEventListener(
     "keydown",
     (e) => {
       if (!shown) return;
-      if (e.key !== "Escape") {
-        handleQuadroKeydown(e);
-        return;
-      }
-      // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
-      if (
-        st.zoomKey ||
+      const hasOpenDialog =
+        !!st.zoomKey ||
         zoomDialog.open ||
-        document.querySelector?.("dialog[open]")
-      )
-        return;
-      // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
-      if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      if (chatOpen) return closeChat();
-      if (st.diaProposal) {
-        discardProposal();
-        const input = body.querySelector(
-          ".pn-dia-input",
-        ) as HTMLInputElement | null;
-        input?.focus();
+        !!document.querySelector?.("dialog[open]");
+      if (e.key === "Escape") {
+        // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
+        if (hasOpenDialog) return;
+        // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
+        if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        if (chatOpen) return closeChat();
+        if (st.editingTaskId !== null) {
+          const editedId = st.editingTaskId;
+          st.editingTaskId = null;
+          st.editingTaskError = "";
+          draw();
+          const rowLink = body.querySelector(
+            `.pn-dia-row[data-task-id="${editedId}"] .pn-dia-task-link`,
+          ) as HTMLElement | null;
+          rowLink?.focus();
+          return;
+        }
+        if (st.diaProposal) {
+          discardProposal();
+          const input = body.querySelector(
+            ".pn-dia-input",
+          ) as HTMLInputElement | null;
+          input?.focus();
+          return;
+        }
+        if (area === "agentes" && st.launchOpen) {
+          if (bigLaunch?.closeMenu()) return;
+          st.launchOpen = false;
+          draw();
+          return;
+        }
+        actions.closePainel();
         return;
       }
-      if (area === "agentes" && st.launchOpen) {
-        if (bigLaunch?.closeMenu()) return;
-        st.launchOpen = false;
-        draw();
-        return;
+
+      if (
+        e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        !hasOpenDialog &&
+        !chatOpen
+      ) {
+        const digitMatch =
+          /^Digit([1-6])$/.exec(e.code ?? "") ?? /^([1-6])$/.exec(e.key ?? "");
+        if (digitMatch) {
+          const targetArea = AREAS[Number(digitMatch[1]) - 1];
+          if (!targetArea) return;
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          select(targetArea);
+          return;
+        }
+
+        const isN =
+          (typeof e.key === "string" && e.key.toLowerCase() === "n") ||
+          e.code === "KeyN";
+        if (isN) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          if (area !== "dia") select("dia");
+          const input = body.querySelector(
+            ".pn-dia-input",
+          ) as HTMLInputElement | null;
+          input?.focus();
+          return;
+        }
       }
-      actions.closePainel();
+
+      handleQuadroKeydown(e);
     },
     true,
   );

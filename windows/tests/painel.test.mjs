@@ -3022,11 +3022,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
     "o contador da aba Meu dia leva as atrasadas e as de hoje",
   );
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
-  const concluir = page
-    .find("button")
-    .filter((b) =>
-      (b.getAttribute("aria-label") ?? "").startsWith("Concluir:"),
-    );
+  const concluir = page.find(".pn-check");
   assert.equal(concluir.length, 2);
   assert.deepEqual(
     concluir.map((b) => b.getAttribute("aria-label")),
@@ -3729,11 +3725,13 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     0,
     "o cartão separado do Lumen deixou de existir",
   );
-  // Pendência do quadro aparece em Precisa de você com rótulo Quadro e aria-label completo.
+  // Pendência do quadro aparece em Precisa de você com botões Concluir e Quadro.
   const precisa = colunas[0].find(".pn-dia-needs")[0];
   assert.ok(precisa, "Precisa de você usa classe dedicada");
-  const abrirBtn = precisa.find("button")[0];
-  assert.equal(abrirBtn.textContent, "Quadro");
+  const abrirBtn = precisa
+    .find("button")
+    .find((b) => b.textContent === "Quadro");
+  assert.ok(abrirBtn, "botão Quadro presente na linha da pendência");
   assert.match(
     abrirBtn.getAttribute("aria-label") ?? "",
     /Abrir no quadro: Enviar a proposta/,
@@ -4217,18 +4215,30 @@ test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagen
   painel.select("dia");
   await flush();
 
-  // Clique no título abre a tarefa em Tarefas via tasks_open_page(id)
+  // Clique no título expande o editor inline (sem abrir o Hub) e Abrir no Hub aciona tasks_open_page(id)
   const linkBtn = page
     .find(".pn-dia-task-link")
     .find((b) => b.textContent === "Revisar contrato");
   assert.ok(linkBtn, "título da tarefa é clicável");
   linkBtn.fire("click");
   await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "tasks_open_page").length,
+    0,
+    "clique no título abre editor inline em vez do Hub",
+  );
+  const editor = page.find(".pn-dia-task-editor")[0];
+  assert.ok(editor, "editor inline aparece na linha clicada");
+  editor
+    .find("button")
+    .find((b) => b.textContent === "Abrir no Hub")
+    .fire("click");
+  await flush();
   assert.ok(
     sent.some(
       ([c, a]) => c === "tasks_open_page" && a?.taskId === "t-atrasada",
     ),
-    "clique no título abre a tarefa no Hub",
+    "ação explícita Abrir no Hub abre a tarefa no Hub",
   );
 
   // Adiar 1 h traz Desfazer no flash
