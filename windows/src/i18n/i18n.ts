@@ -71,6 +71,7 @@ export function brandText(text: string, lumen = LUMEN_WINDOWS): string {
       first.toUpperCase(),
     )
     .replace(/Notch \(no alto, ao centro\)/g, "No alto, ao centro")
+    .replace(/\bNotch\s*→\s*Chat\b/gi, "Agentes e conexões → Chat")
     .replace(/\bo notch a mostra\b/g, "a ilha a mostra")
     .replace(/\bMochi,\s*como num Mac sem notch\b/gi, "Mochi")
     // Bússola is feminine: the article before Mochi changes with it.

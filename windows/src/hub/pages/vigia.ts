@@ -5,7 +5,7 @@
 
 import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
-import { onEvent } from "../../core/bridge";
+import { Bridge, onEvent } from "../../core/bridge";
 import {
   KINDS,
   VigiaBridge,
@@ -44,10 +44,47 @@ import {
   contextualButton,
   contextualLabel,
   emptyState,
+  errorState,
   sectionHeading,
   select,
   toggle,
 } from "../ui";
+
+const seenBriefs = {
+  resumo: 0,
+  antes: 0,
+  vigia: 0,
+};
+
+/** @internal Reinicia o rastreamento de resumos/alertas já vistos na sessão (uso em testes). */
+export function resetSeenBriefs() {
+  seenBriefs.resumo = 0;
+  seenBriefs.antes = 0;
+  seenBriefs.vigia = 0;
+}
+
+function recordUnseenBriefs(v: VigiaView) {
+  if (v.latestSummary && v.latestSummary.atMs > seenBriefs.resumo) {
+    seenBriefs.resumo = v.latestSummary.atMs;
+    void Bridge.proativoRegistrar("resumo", "clicou");
+  }
+  let maxBefore = 0;
+  for (const b of v.recentBefores ?? []) {
+    if (b.atMs > maxBefore) maxBefore = b.atMs;
+  }
+  if (maxBefore > seenBriefs.antes) {
+    seenBriefs.antes = maxBefore;
+    void Bridge.proativoRegistrar("antes", "clicou");
+  }
+  let maxAlert = 0;
+  for (const a of v.recentAlerts ?? []) {
+    if (a.atMs > maxAlert) maxAlert = a.atMs;
+  }
+  if (maxAlert > seenBriefs.vigia) {
+    seenBriefs.vigia = maxAlert;
+    void Bridge.proativoRegistrar("vigia", "clicou");
+  }
+}
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -65,6 +102,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     class: "hub-note ac-error",
     politeness: "assertive",
   });
+  const stateBox = h("div", { class: "hub-state-slot" });
   const summaryBox = h("div", { class: "vg-card" });
   const beforeBox = h("div", { class: "vg-card" });
   const listBox = h("div", { class: "vg-card" });
@@ -79,10 +117,11 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   );
   const feedCol = h("section", { class: "vg-feed" });
   const layout = h("div", { class: "vg-layout" }, configCol, feedCol);
-  page.append(message.el, layout);
+  page.append(message.el, stateBox, layout);
 
   let view: VigiaView | null = null;
   let left = false;
+  let loading = false;
   // O que o dono está escrevendo no formulário de novo vigia; não se perde ao redesenhar.
   let draft: { kind: VigiaKind; target: string; interval: number } = {
     kind: "message",
@@ -91,12 +130,33 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   };
 
   function show(result: VigiaResult<VigiaView>) {
+    if (left) return;
     message.clear();
     if (!result.ok) {
-      message.show(result.error, { force: true });
+      if (!view) {
+        clear(summaryBox);
+        clear(beforeBox);
+        clear(listBox);
+        clear(addBox);
+        clear(feedCol);
+        clear(stateBox);
+        stateBox.append(
+          errorState(
+            "Não foi possível carregar os vigias",
+            result.error ||
+              "Não foi possível carregar o resumo e os vigias agora. Tente novamente em instantes.",
+            () => reload(),
+            "Tentar de novo",
+          ),
+        );
+      } else {
+        message.show(result.error, { force: true });
+      }
       return;
     }
+    clear(stateBox);
     view = result.value;
+    recordUnseenBriefs(view);
     draw();
   }
 
@@ -262,21 +322,34 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       if (detail)
         card.append(h("div", { class: "hub-note vg-tabular", text: detail }));
     }
-    card.append(
-      h(
-        "div",
-        { class: "av-actions" },
-        h("span", { text: t("Every {count} min", { count: "" }).trim() }),
-        interval,
+    const actions = h(
+      "div",
+      { class: "av-actions" },
+      h("span", { text: t("Every") }),
+      interval,
+      h("span", { text: t("min") }),
+    );
+    if (w.offByFailures) {
+      actions.append(
         contextualButton(
-          t("Remove watcher"),
+          "Reativar vigia",
           context,
-          () => void VigiaBridge.remove(w.id).then(show),
-          "danger",
+          () => void VigiaBridge.setEnabled(w.id, true).then(show),
+          "primary",
           true,
         ),
+      );
+    }
+    actions.append(
+      contextualButton(
+        t("Remove watcher"),
+        context,
+        () => void VigiaBridge.remove(w.id).then(show),
+        "danger",
+        true,
       ),
     );
+    card.append(actions);
     const next = nextLabel(w);
     if (next)
       card.append(h("div", { class: "hub-note vg-tabular", text: next }));
@@ -394,8 +467,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "av-actions" },
-        h("span", { text: t("Every {count} min", { count: "" }).trim() }),
+        h("span", { text: t("Every") }),
         every,
+        h("span", { text: t("min") }),
         button(t("Add watcher"), add, "", true),
       ),
     );
@@ -584,7 +658,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     feedCol.append(
       h("div", {
         class: "vg-eyebrow",
-        text: t("Latest briefs (in memory)"),
+        text: t("Latest briefs"),
       }),
     );
 
@@ -599,7 +673,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           { class: "vg-card vg-empty" },
           h("h3", {
             class: "vg-card-title",
-            text: t("No briefs in memory yet"),
+            text: t("No briefs yet"),
           }),
           h("p", {
             class: "hub-note",
@@ -661,12 +735,17 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   const reload = () => {
-    if (!left)
-      void VigiaBridge.view().then((r) => {
+    if (left || loading) return;
+    loading = true;
+    void VigiaBridge.view()
+      .then((r) => {
         // Uma leitura nova não apaga o que o dono estava escrevendo no formulário.
         if (r.ok && !view)
           draft = { ...draft, interval: r.value.defaults[draft.kind] };
         show(r);
+      })
+      .finally(() => {
+        loading = false;
       });
   };
   const unlisten = await onEvent("vigia-changed", reload);

@@ -3,10 +3,16 @@
 // accessibility: role="dialog", aria-modal="true", focus trapping (trapFocus),
 // focus restoration on close, and screen-reader announcements (announce).
 
-import { emitToWindow, TasksBridge } from "../core/bridge";
+import { Bridge, TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
 import { KanbanBridge, type KanbanCard } from "../core/kanban";
 import { announce, statusBanner } from "../core/live-region";
+import {
+  SHORTCUTS,
+  displayKeys,
+  effective,
+  type Bindings,
+} from "../core/shortcuts";
 import { t } from "../i18n/i18n";
 import { trapFocus, wireTablist, type TablistHandle } from "../views/a11y";
 import { clear, h } from "../views/dom";
@@ -28,6 +34,7 @@ export interface CommandPaletteOptions {
   ) => void;
   setPrefs: (change: (p: FlowPrefs) => void) => Promise<void>;
   getDictationEnabled: () => boolean;
+  getShortcutBindings?: () => Bindings | undefined;
   mountTarget?: HTMLElement;
 }
 
@@ -40,12 +47,16 @@ export interface CommandPaletteHandle {
   destroy(): void;
 }
 
-const SCOPE_TABS: { id: PaletteScope; label: () => string }[] = [
+const SCOPE_TABS: {
+  id: PaletteScope;
+  prefix?: ">" | "#" | "@" | "/";
+  label: () => string;
+}[] = [
   { id: "all", label: () => t("All") },
-  { id: "actions", label: () => t("Actions") },
-  { id: "tasks", label: () => t("Tasks") },
-  { id: "notes", label: () => t("Annotations") },
-  { id: "snippets", label: () => t("Snippets") },
+  { id: "actions", prefix: ">", label: () => t("Actions") },
+  { id: "tasks", prefix: "#", label: () => t("Tasks") },
+  { id: "notes", prefix: "@", label: () => t("Annotations") },
+  { id: "snippets", prefix: "/", label: () => t("Snippets") },
 ];
 
 export function createCommandPalette(
@@ -234,6 +245,27 @@ export function createCommandPalette(
           }
           break;
         }
+        case "open-meu-dia": {
+          void Bridge.triggerShortcut("openMeuDia");
+          break;
+        }
+        case "open-clipboard": {
+          void Bridge.triggerShortcut("clipboardHistory");
+          break;
+        }
+        case "open-chat": {
+          opts.navigate("chat");
+          break;
+        }
+        case "open-mail": {
+          // Safety guardrail: open the Mail page only; never send emails automatically.
+          opts.navigate("mailOverview");
+          break;
+        }
+        case "open-shortcuts": {
+          opts.navigate("shortcuts");
+          break;
+        }
         case "toggle-dictation": {
           const nextEnabled = !opts.getDictationEnabled();
           await opts.setPrefs((p) => {
@@ -243,10 +275,6 @@ export function createCommandPalette(
             nextEnabled ? t("Dictation enabled") : t("Dictation disabled"),
             { politeness: "polite" },
           );
-          break;
-        }
-        case "open-my-day": {
-          await emitToWindow("island", "tray", "meu-dia");
           break;
         }
       }
@@ -321,6 +349,17 @@ export function createCommandPalette(
           style: "display:none",
         });
 
+        const rightMeta = h("div", { class: "hub-palette-row-meta" });
+        if (item.shortcut) {
+          rightMeta.append(
+            h("kbd", {
+              class: "hub-palette-shortcut",
+              text: item.shortcut,
+            }),
+          );
+        }
+        rightMeta.append(enterKbd);
+
         const rowEl = h(
           "div",
           {
@@ -330,7 +369,7 @@ export function createCommandPalette(
             "aria-selected": "false",
           },
           leftWrap,
-          enterKbd,
+          rightMeta,
         );
 
         rowEl.addEventListener("mouseenter", () => {
@@ -409,49 +448,61 @@ export function createCommandPalette(
       class: "hub-palette-tabs",
     });
     tabButtons = new Map();
-    const selectScope = (scope: PaletteScope, focusInput: boolean) => {
-      activeScope = scope;
-      // Strip leading scope prefix if user switches tabs explicitly.
+    const selectScope = (scopeId: PaletteScope, focusInput: boolean) => {
+      activeScope = scopeId;
+      // Strip leading scope prefix when switching tabs explicitly.
       const parsed = parsePaletteQuery(input.value ?? "", activeScope);
       if (parsed.prefix !== null) {
         input.value = parsed.term;
       }
       renderResults(true);
-      if (focusInput) {
-        input.focus();
-      }
+      if (focusInput) input.focus();
     };
-    const wiredTabs: {
+    const tablistTabs: Array<{
       key: PaletteScope;
-      id: string;
       tab: HTMLButtonElement;
-    }[] = [];
+      id: string;
+      controls: string;
+    }> = [];
     for (const tabDef of SCOPE_TABS) {
+      const tabId = `hub-palette-tab-${tabDef.id}`;
       const btn = h("button", {
         type: "button",
+        role: "tab",
+        id: tabId,
         class:
           tabDef.id === "all" ? "hub-palette-tab active" : "hub-palette-tab",
-        text: tabDef.label(),
+        "aria-selected": String(tabDef.id === "all"),
       }) as HTMLButtonElement;
+      if (tabDef.prefix) {
+        btn.append(
+          h("span", {
+            class: "hub-palette-tab-prefix",
+            "aria-hidden": "true",
+            text: tabDef.prefix,
+          }),
+        );
+      }
+      btn.append(h("span", { text: tabDef.label() }));
       btn.addEventListener("click", () => {
         selectScope(tabDef.id, true);
       });
       tabButtons.set(tabDef.id, btn);
-      wiredTabs.push({
+      tablistTabs.push({
         key: tabDef.id,
-        id: `hub-palette-tab-${tabDef.id}`,
         tab: btn,
+        id: tabId,
+        controls: "hub-palette-results",
       });
       tabsEl.append(btn);
     }
     tablistHandle = wireTablist<PaletteScope>({
       tablist: tabsEl,
       label: t("Filter results by category"),
-      panelId: "hub-palette-results",
       active: activeScope,
-      tabs: wiredTabs,
-      onSelect: (scope) => {
-        selectScope(scope, false);
+      tabs: tablistTabs,
+      onSelect: (key) => {
+        selectScope(key, false);
       },
     });
 
@@ -469,6 +520,40 @@ export function createCommandPalette(
       "aria-label": t("Search results"),
     });
     resultsEl = results;
+
+    const openPaletteDef = SHORTCUTS.find((d) => d.id === "openPalette");
+    const openPaletteBinding = openPaletteDef
+      ? effective(openPaletteDef, opts.getShortcutBindings?.())
+      : null;
+    const globalShortcutText =
+      openPaletteBinding?.enabled && openPaletteBinding.keys.trim()
+        ? displayKeys(openPaletteBinding.keys)
+        : null;
+
+    const footerRight = h("div", { class: "hub-palette-footer-right" });
+    if (globalShortcutText) {
+      footerRight.append(
+        h(
+          "span",
+          { class: "hub-palette-hint" },
+          h("kbd", { class: "hub-palette-kbd sm", text: globalShortcutText }),
+          h("span", { text: t("Global") }),
+        ),
+        h("span", {
+          class: "hub-palette-footer-sep",
+          "aria-hidden": "true",
+          text: "·",
+        }),
+      );
+    }
+    footerRight.append(
+      h(
+        "span",
+        { class: "hub-palette-hint" },
+        h("kbd", { class: "hub-palette-kbd sm", text: "Esc" }),
+        h("span", { text: t("Close") }),
+      ),
+    );
 
     const footerEl = h(
       "footer",
@@ -488,13 +573,14 @@ export function createCommandPalette(
           h("kbd", { class: "hub-palette-kbd sm", text: "Enter" }),
           h("span", { text: t("Execute") }),
         ),
+        h(
+          "span",
+          { class: "hub-palette-hint" },
+          h("kbd", { class: "hub-palette-kbd sm", text: "> # @ /" }),
+          h("span", { text: t("Filter") }),
+        ),
       ),
-      h(
-        "span",
-        { class: "hub-palette-hint" },
-        h("kbd", { class: "hub-palette-kbd sm", text: "Esc" }),
-        h("span", { text: t("Close") }),
-      ),
+      footerRight,
     );
 
     const modal = h(
@@ -527,7 +613,7 @@ export function createCommandPalette(
       renderResults(true);
     });
 
-    input.addEventListener("keydown", (e) => {
+    scrim.addEventListener("keydown", (e) => {
       if (e.key === "ArrowDown") {
         e.preventDefault();
         moveSelection(selectedIndex + 1);
@@ -535,12 +621,15 @@ export function createCommandPalette(
         e.preventDefault();
         moveSelection(selectedIndex - 1);
       } else if (e.key === "Home") {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         moveSelection(0);
       } else if (e.key === "End") {
+        if (e.defaultPrevented) return;
         e.preventDefault();
         moveSelection(renderedRows.length - 1);
       } else if (e.key === "Enter") {
+        if (e.target === clearBtn) return;
         const active = renderedRows[selectedIndex];
         if (active) {
           e.preventDefault();
@@ -550,6 +639,15 @@ export function createCommandPalette(
         e.preventDefault();
         e.stopPropagation();
         close();
+      } else if (
+        document.activeElement !== input &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.length === 1 &&
+        e.key !== " "
+      ) {
+        input.focus();
       }
     });
 

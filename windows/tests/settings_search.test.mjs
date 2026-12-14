@@ -707,8 +707,8 @@ test("CommandIndex - indexes Open My Day, open Board cards (ACTIVE_COLUMNS only)
     const actionsGroup = myDayGroups.find((g) => g.id === "actions");
     assert.ok(actionsGroup, 'query "meu dia" should return actions group');
     assert.ok(
-      actionsGroup.items.some((i) => i.actionId === "open-my-day"),
-      'query "meu dia" should include open-my-day action',
+      actionsGroup.items.some((i) => i.actionId === "open-meu-dia"),
+      'query "meu dia" should include open-meu-dia action',
     );
 
     // Open board cards match; terminal "feito" cards are excluded.
@@ -860,7 +860,7 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     assert.equal(tabs[1].getAttribute("tabindex"), "0");
     assert.equal(tabs[1].getAttribute("aria-selected"), "true");
 
-    // Executing "open-my-day" closes palette without throwing outside Tauri.
+    // Executing "open-meu-dia" closes palette without throwing outside Tauri.
     const rows = mount.querySelectorAll(".hub-palette-row");
     const myDayRow = rows.find((r) => r.textContent.includes(t("Open My Day")));
     assert.ok(myDayRow, "Open My Day row should be rendered");

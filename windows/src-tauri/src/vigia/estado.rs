@@ -49,11 +49,6 @@ impl Kind {
         }
     }
 
-    #[allow(dead_code)]
-    pub fn needs_target(self) -> bool {
-        matches!(self, Kind::Message | Kind::Mail | Kind::Ci)
-    }
-
     /// Mensagem e e-mail só marcam o que já existe na primeira leitura.
     pub fn seeds_first(self) -> bool {
         matches!(self, Kind::Message | Kind::Mail)
@@ -180,17 +175,6 @@ pub enum Res {
     Sent,
     /// O vigia foi desligado pelas falhas.
     Disabled,
-}
-
-impl Res {
-    /// Projeta o resultado de um vigia para o registro local opaco de resultados.
-    pub fn to_outcome(self) -> Option<crate::proativo::politica::Outcome> {
-        match self {
-            Res::Alert | Res::Sent => Some(crate::proativo::politica::Outcome::Mostrou),
-            Res::Skipped => Some(crate::proativo::politica::Outcome::Pulou),
-            Res::Ok | Res::Failed | Res::Unknown | Res::Disabled => None,
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

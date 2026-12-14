@@ -33,7 +33,8 @@ const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
-const { emptyState, glowCard, hero } = await import("../src/hub/hero.ts");
+const { paneReady } = await import("../src/core/async-pane.ts");
+const { glowCard, hero } = await import("../src/hub/hero.ts");
 const { buildWardrobe } = await import("../src/views/wardrobe.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
 const { UploadCanvas } = await import("../src/upload/canvas.ts");
@@ -326,9 +327,6 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   const glowEl = glowCard("#4F8EF7", h("div", { text: "Hi" }));
   assert.equal(glowEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
 
-  const emptyEl = emptyState("Nothing here");
-  assert.equal(emptyEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
-
   const wardrobe = buildWardrobe({
     setView() {},
     collapse() {},
@@ -376,12 +374,10 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   assert.equal(icon("mic").getAttribute("aria-hidden"), "true");
 });
 
-test("lumen.html #compass canvas has static role='img' and aria-label", () => {
+test("lumen.html #compass canvas is aria-hidden='true' (wrapped by interactive companion button)", () => {
   const html = readFileSync(join(WINDOWS, "lumen.html"), "utf8");
-  assert.match(
-    html,
-    /<canvas\s+id="compass"[^>]*role="img"[^>]*aria-label="[^"]+"/,
-  );
+  assert.match(html, /<canvas\s+id="compass"[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(html, /<canvas\s+id="compass"[^>]*role="img"/);
 });
 
 test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-title fallback", () => {
@@ -458,10 +454,10 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
       },
     ],
     agentes: [],
-    tarefas: {
+    tarefas: paneReady({
       atrasadas: [makeTask("t1", "Pagar o boleto", "2026-12-11")],
       hoje: [makeTask("t2", "   ", "2026-12-12")],
-    },
+    }),
     texto: "",
     pensando: false,
     proposta: null,
