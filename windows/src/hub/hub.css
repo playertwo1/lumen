@@ -450,6 +450,22 @@ button.hub-palette-trigger:hover {
   letter-spacing: 0.04em;
 }
 
+.hub-section .hub-group .hub-group-count {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  font: 500 11px/1 var(--font);
+  letter-spacing: 0;
+  text-transform: none;
+  font-variant-numeric: tabular-nums;
+  color: var(--hub-muted);
+  overflow: visible;
+  text-overflow: clip;
+}
+
+.hub-section.open .hub-group .hub-group-count {
+  display: none;
+}
+
 @media (max-width: 960px) {
   .hub-section .hub-group span {
     letter-spacing: 0;
@@ -605,6 +621,26 @@ button.hub-palette-trigger:hover {
 .hub-item.on svg {
   color: var(--hub-accent);
   opacity: 1;
+}
+
+.hub-item > span:first-of-type {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-item .hub-count {
+  flex: 0 0 auto;
+  margin-inline-start: auto;
+  font: 500 11px/1 var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--hub-muted);
+}
+
+.hub-item.on .hub-count {
+  color: var(--hub-accent);
 }
 
 .hub-item:focus-visible,
@@ -6132,6 +6168,73 @@ button.hub-icon.tasks-cal-close {
 .hub-page #settings-root button.primary:hover:not(:disabled) {
   background: var(--hub-accent);
   filter: brightness(1.06);
+}
+
+.hub-page #settings-root .agents-sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.hub-page #settings-root .agents-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line);
+}
+
+.hub-page #settings-root .agents-session-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.hub-page #settings-root .agents-session-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.hub-page #settings-root .agents-session-title {
+  font: 600 13.5px/1.3 var(--font);
+  color: var(--hub-text);
+}
+
+.hub-page #settings-root .agents-session-tag {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(243, 238, 230, 0.06);
+  border: 1px solid var(--hub-line);
+  color: var(--hub-secondary);
+  font: 500 11px/1.3 var(--font);
+}
+
+.hub-page #settings-root .agents-session-time {
+  font: 400 11.5px/1.2 var(--font);
+  font-variant-numeric: tabular-nums;
+  color: var(--hub-muted);
+}
+
+.hub-page #settings-root .agents-session-detail {
+  margin: 0;
+}
+
+.hub-page #settings-root .agents-session-resume {
+  flex: 0 0 auto;
+}
+
+.hub-page #settings-root .agents-sessions-empty {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(243, 238, 230, 0.03);
+  border: 1px dashed var(--hub-line);
 }
 
 .hub-page #settings-root button.danger {

@@ -772,17 +772,36 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     columns,
   );
 
+  interface KanbanPageState {
+    sourceFilter: KanbanSourceFilter;
+    searchQuery: string;
+    openDrawer: "mail" | "orbit" | null;
+    terminalOverrides?: Array<[KanbanColumn, boolean]>;
+  }
+
+  const savedState = ctx.getPageState?.<KanbanPageState>("kanban");
   let board: KanbanBoard | null = null;
   let accounts: MailAccounts | null = null;
   let cleanup: CleanupView | null = null;
   let orbit: OrbitBoard | null = null;
   let orbitClients: OrbitClient[] = [];
   let orbitMessage = "";
-  let sourceFilter: KanbanSourceFilter = "all";
-  let searchQuery = "";
+  let sourceFilter: KanbanSourceFilter = savedState?.sourceFilter ?? "all";
+  let searchQuery = savedState?.searchQuery ?? "";
   let lastFilterEmptyKey = "";
-  let openDrawer: "mail" | "orbit" | null = null;
-  const terminalOverrides = new Map<KanbanColumn, boolean>();
+  let openDrawer: "mail" | "orbit" | null = savedState?.openDrawer ?? null;
+  const terminalOverrides = new Map<KanbanColumn, boolean>(
+    savedState?.terminalOverrides ?? [],
+  );
+
+  function persistState() {
+    ctx.setPageState?.<KanbanPageState>("kanban", {
+      sourceFilter,
+      searchQuery,
+      openDrawer,
+      terminalOverrides: [...terminalOverrides.entries()],
+    });
+  }
   /** Os itens que o dono tirou de cada grupo antes do clique. */
   const unchecked = new Map<string, Set<string>>();
   let busy = false;
@@ -912,9 +931,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     class: "kb-search",
     "aria-label": t("Search conversations…"),
     placeholder: t("Search conversations…"),
+    value: searchQuery,
   }) as HTMLInputElement;
+  searchInput.value = searchQuery;
   searchInput.addEventListener("input", () => {
     searchQuery = searchInput.value ?? "";
+    persistState();
     draw();
   });
 
@@ -940,6 +962,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }) as HTMLButtonElement;
     pill.addEventListener("click", () => {
       sourceFilter = key;
+      persistState();
       syncFilterPills();
       draw();
     });
@@ -1053,6 +1076,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   ) {
     const previous = openDrawer;
     openDrawer = next;
+    persistState();
     syncDrawers();
     if (next !== null && opts?.focusDrawer) {
       focusDrawer(next);
@@ -1134,6 +1158,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         }) as HTMLButtonElement;
         btn.addEventListener("click", () => {
           terminalOverrides.set(col, !active);
+          persistState();
           draw();
         });
         wireDropZone(btn, col);
@@ -1928,6 +1953,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         }, MOVE_UNDO_TTL_MS);
       }
       draw();
+      void ctx.refreshCounters?.();
       if (opts?.restoreFocus) {
         const nextFocus = opts.isUndo
           ? card.id
@@ -2027,6 +2053,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         { politeness: "polite", force: true },
       );
       draw();
+      void ctx.refreshCounters?.();
     } else {
       message.show(t("Could not approve: {error}", { error: r.error }), {
         politeness: "assertive",
@@ -2042,6 +2069,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (!busy && !left && triage.requestRefresh()) void load();
   });
   ctx.onLeave = () => {
+    persistState();
     left = true;
     clearMoveUndoTimer();
     clearUndoNoticeTimer();

@@ -8,13 +8,18 @@ import {
   type AgyApprovalsStatus,
   type AgyT3Account,
 } from "../core/bridge";
+import { historyStateLabel, recentSessions } from "../core/aba-agentes-hoje";
+import type { HistorySession } from "../core/agent-usage";
+import { isSessionCard, KanbanBridge, type KanbanCard } from "../core/kanban";
 import { liveBannerSlot } from "../core/live-region";
-import { h } from "../views/dom";
+import { agentName } from "../island/agents";
+import { clear, h } from "../views/dom";
 import {
   DIFF_REVIEW_TEXT,
   diffItemSection,
   diffManagedBlock,
   errorText,
+  statusDot,
 } from "./parts";
 import { t } from "../i18n/i18n";
 
@@ -79,6 +84,243 @@ const TEXT = {
     return t("Remove");
   },
 };
+
+export interface AgentSessionsData {
+  delegated?: readonly KanbanCard[] | null;
+  history?: readonly HistorySession[] | null;
+  onResumed?: () => void;
+}
+
+function formatSessionTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function formatCardTime(ts: number): string {
+  if (!ts) return "";
+  const parsed = new Date(ts);
+  if (Number.isNaN(parsed.getTime())) return "";
+  return parsed.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function sessionColumnOrder(column: KanbanCard["column"]): number {
+  if (column === "precisa") return 0;
+  if (column === "afazer") return 1;
+  if (column === "esperando") return 2;
+  if (column === "feito") return 3;
+  return 4;
+}
+
+export function agentSessionsSection(
+  data: AgentSessionsData = {},
+): HTMLElement {
+  const feedback = liveBannerSlot({
+    class: "notice warn",
+    politeness: "assertive",
+    hideWhenEmpty: true,
+  });
+  const list = h("div", { class: "agents-sessions-list" });
+
+  const delegated = [...(data.delegated ?? [])]
+    .filter((card) => isSessionCard(card))
+    .sort((a, b) => {
+      const colDiff =
+        sessionColumnOrder(a.column) - sessionColumnOrder(b.column);
+      if (colDiff !== 0) return colDiff;
+      return (b.lastTs ?? 0) - (a.lastTs ?? 0);
+    });
+  const recent = recentSessions(data.history ?? [], 6);
+
+  if (delegated.length === 0 && recent.length === 0) {
+    list.append(
+      h("div", {
+        class: "agents-sessions-empty hint",
+        text: "Nenhuma sessão ativa ou recente no momento.",
+      }),
+    );
+  } else {
+    for (const card of delegated) {
+      const stateText =
+        card.column === "feito"
+          ? t("Session completed")
+          : card.column === "nao"
+            ? "Encerrada"
+            : t("Session in progress");
+      const detail = [stateText, card.summary?.trim() || ""]
+        .filter(Boolean)
+        .join(" · ");
+      const when = formatCardTime(card.lastTs);
+      const resumeBtn = h("button", {
+        type: "button",
+        class: "primary agents-session-resume",
+        text: t("Resume session"),
+        onclick: () => {
+          void (async () => {
+            feedback.clear();
+            resumeBtn.disabled = true;
+            try {
+              const res = await KanbanBridge.openSession(card);
+              if (!res.ok) {
+                feedback.show(res.error, { politeness: "assertive" });
+              } else {
+                data.onResumed?.();
+              }
+            } catch (err) {
+              feedback.show(errorText(err), { politeness: "assertive" });
+            } finally {
+              resumeBtn.disabled = false;
+            }
+          })();
+        },
+      }) as HTMLButtonElement;
+
+      const meta = h(
+        "div",
+        { class: "agents-session-head" },
+        statusDot(card.column !== "feito" && card.column !== "nao"),
+        h("span", { class: "agents-session-title", text: card.title }),
+        h("span", {
+          class: "agents-session-tag",
+          text: t("Delegated session"),
+        }),
+      );
+      if (when) {
+        meta.append(h("span", { class: "agents-session-time", text: when }));
+      }
+      list.append(
+        h(
+          "div",
+          {
+            class: "agents-session-row",
+            "data-session-kind": "delegated",
+            "data-session-id": card.id,
+          },
+          h(
+            "div",
+            { class: "agents-session-copy" },
+            meta,
+            h("div", { class: "hint agents-session-detail", text: detail }),
+          ),
+          resumeBtn,
+        ),
+      );
+    }
+
+    for (const session of recent) {
+      const project = session.project?.trim() || t("Project not identified");
+      const title = `${agentName(session.agent)} · ${project}`;
+      const detail = historyStateLabel(session.state);
+      const when = formatSessionTime(session.lastActiveAt);
+      const resumeBtn = h("button", {
+        type: "button",
+        class: "primary agents-session-resume",
+        text: t("Resume session"),
+        onclick: () => {
+          void (async () => {
+            feedback.clear();
+            resumeBtn.disabled = true;
+            try {
+              const opened = await Bridge.openSession(
+                session.sessionId,
+                session.project,
+              );
+              if (opened === false) {
+                feedback.show(
+                  "Não foi possível reabrir o terminal desta sessão.",
+                  {
+                    politeness: "assertive",
+                  },
+                );
+              } else {
+                data.onResumed?.();
+              }
+            } catch (err) {
+              feedback.show(errorText(err), { politeness: "assertive" });
+            } finally {
+              resumeBtn.disabled = false;
+            }
+          })();
+        },
+      }) as HTMLButtonElement;
+
+      const meta = h(
+        "div",
+        { class: "agents-session-head" },
+        statusDot(session.state === "active"),
+        h("span", { class: "agents-session-title", text: title }),
+      );
+      if (when) {
+        meta.append(h("span", { class: "agents-session-time", text: when }));
+      }
+      list.append(
+        h(
+          "div",
+          {
+            class: "agents-session-row",
+            "data-session-kind": "history",
+            "data-session-id": session.sessionId,
+          },
+          h(
+            "div",
+            { class: "agents-session-copy" },
+            meta,
+            h("div", { class: "hint agents-session-detail", text: detail }),
+          ),
+          resumeBtn,
+        ),
+      );
+    }
+  }
+
+  return h(
+    "section",
+    { class: "agents-sessions-section" },
+    h("h2", {}, h("span", { text: "Sessões ativas e recentes" })),
+    h("div", {
+      class: "hint",
+      text: "Retome o terminal de uma sessão delegada ou recente sem sair do Hub.",
+    }),
+    feedback.el,
+    list,
+  );
+}
+
+/** Versão não bloqueante para a aba Agentes: renderiza de imediato e preenche quando as bridges respondem. */
+export function liveAgentSessionsSection(): HTMLElement {
+  const slot = h("div", { class: "agents-sessions-slot" });
+  slot.append(
+    h(
+      "section",
+      { class: "agents-sessions-section" },
+      h("h2", {}, h("span", { text: "Sessões ativas e recentes" })),
+      h("div", { class: "hint", text: "Carregando sessões…" }),
+    ),
+  );
+  void Promise.all([
+    KanbanBridge.board().catch(() => null),
+    Bridge.agentUsageRead().catch(() => null),
+  ]).then(([boardRes, agentUsage]) => {
+    const delegated =
+      boardRes?.ok && Array.isArray(boardRes.value?.cards)
+        ? boardRes.value.cards
+        : [];
+    const history =
+      agentUsage?.sourceAvailable && Array.isArray(agentUsage.history)
+        ? agentUsage.history
+        : [];
+    clear(slot);
+    slot.append(agentSessionsSection({ delegated, history }));
+  });
+  return slot;
+}
 
 export function agentsSection(list: AgentHookStatus[] | null): HTMLElement {
   return diffItemSection({
