@@ -35,8 +35,7 @@ use super::bloqueio::{self, Bloqueio, Cofre};
 use super::esc::{self, Vigia};
 use super::resultado::{Desfecho, ResultadoAcao, Via};
 use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-    ToolRegistry,
+    ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
 };
 
 pub const ID: &str = "agir_na_tela";
@@ -1699,16 +1698,6 @@ fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
     })
 }
 
-fn disponivel(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability(CAPABILITY) {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: "só no chat do Lumen".into(),
-        }
-    }
-}
-
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
@@ -1755,7 +1744,7 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Medium,
         timeout: PRAZO_FERRAMENTA,
-        check_availability: disponivel,
+        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run,
         execute: exec,
         verify: verificar,
@@ -1773,6 +1762,7 @@ pub fn register(registry: &mut ToolRegistry) {
 mod tests {
     use super::super::adaptador::falsos::{exe, ok, versao, Fake};
     use super::*;
+    use crate::mochi::registry::ToolContext;
     use std::cell::{Cell, RefCell};
 
     const SEGREDO: &str = "SEGREDO-SINTETICO-4242";

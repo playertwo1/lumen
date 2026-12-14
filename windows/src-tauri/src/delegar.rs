@@ -22,9 +22,7 @@ use tauri::AppHandle;
 
 use crate::delegar_contas::{self, Consulta};
 use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
 
 pub const ID: &str = "delegar_codigo";
 /// Só o chat do Lumen dá esta capacidade (não o MCP dos agentes, nem as rotinas): um CLI aberto
@@ -645,16 +643,6 @@ fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
     })
 }
 
-fn disponivel(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability(CAPABILITY) {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: "só no chat do Lumen".into(),
-        }
-    }
-}
-
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
@@ -672,7 +660,7 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Medium,
         timeout: Duration::from_secs(15),
-        check_availability: disponivel,
+        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run,
         execute: exec,
         verify: verificar,
@@ -689,6 +677,7 @@ pub fn register(registry: &mut crate::mochi::registry::ToolRegistry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mochi::registry::ToolContext;
     use std::cell::RefCell;
 
     fn lista() -> Vec<String> {
