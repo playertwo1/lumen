@@ -216,19 +216,43 @@ pub fn token_escrita() -> Result<String, String> {
         })
 }
 
-/// O token para ler (vigia, descoberta dos ajudantes). O `gh` escolhido vale primeiro; senão o colado.
-pub fn token_leitura() -> Option<String> {
-    if usa_gh() {
-        return token_do_gh(&Real, &candidatos()).ok();
+/// O token para ler (vigia, descoberta dos ajudantes, painel GitHub).
+/// Quando o `gh` foi escolhido, devolve `Err(...)` se ele estiver ausente, deslogado ou falhar,
+/// para que o erro real chegue ao painel. Sem `gh`, devolve `Ok(None)` quando não há token colado.
+pub fn token_leitura_resultado_com(
+    exec: &dyn Executor,
+    candidatos: &[PathBuf],
+    dir: &Path,
+    colado: Option<String>,
+) -> Result<Option<String>, String> {
+    if usa_gh_em(dir) {
+        return token_do_gh(exec, candidatos).map(Some);
     }
-    crate::secrets::get("github-token")
+    match colado {
+        Some(t) if !t.trim().is_empty() => Ok(Some(t)),
+        Some(_) => Err(crate::i18n::t("Invalid API key (401)")),
+        None => Ok(None),
+    }
 }
 
-pub async fn token_leitura_async() -> Option<String> {
-    tokio::task::spawn_blocking(token_leitura)
+pub fn token_leitura_resultado() -> Result<Option<String>, String> {
+    token_leitura_resultado_com(
+        &Real,
+        &candidatos(),
+        &dir(),
+        crate::secrets::get("github-token"),
+    )
+}
+
+pub async fn token_leitura_resultado_async() -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(token_leitura_resultado)
         .await
-        .ok()
-        .flatten()
+        .map_err(|_| E_FALHA.to_string())?
+}
+
+/// O token para ler (vigia, descoberta dos ajudantes). O `gh` escolhido vale primeiro; senão o colado.
+pub fn token_leitura() -> Option<String> {
+    token_leitura_resultado().ok().flatten()
 }
 
 /// Depois da aprovação, o token continua o mesmo? Com o `gh`: enquanto a escolha continua de pé.
@@ -289,13 +313,18 @@ pub fn ativar(
     Ok(conta(exec, candidatos, dir, colado))
 }
 
+fn hub_ou_ilha(window: &WebviewWindow) -> Result<(), String> {
+    crate::window_guard::only_any(window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])
+        .map_err(|_| SO_HUB.into())
+}
+
 fn colado() -> bool {
     crate::secrets::present(crate::github_drafts::KEY) || crate::secrets::present("github-token")
 }
 
 #[tauri::command]
 pub async fn github_conta_estado(window: WebviewWindow) -> Result<Conta, String> {
-    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
+    hub_ou_ilha(&window)?;
     let colado = colado();
     tokio::task::spawn_blocking(move || conta(&Real, &candidatos(), &dir(), colado))
         .await
@@ -304,7 +333,7 @@ pub async fn github_conta_estado(window: WebviewWindow) -> Result<Conta, String>
 
 #[tauri::command]
 pub async fn github_conta_usar_gh(app: AppHandle, window: WebviewWindow) -> Result<Conta, String> {
-    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
+    crate::window_guard::only_hub_with_error(&window, SO_HUB)?;
     let colado = colado();
     let r = tokio::task::spawn_blocking(move || ativar(&Real, &candidatos(), &dir(), colado))
         .await
@@ -318,7 +347,7 @@ pub async fn github_conta_desconectar(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<Conta, String> {
-    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
+    crate::window_guard::only_hub_with_error(&window, SO_HUB)?;
     definir_em(&dir(), false)?;
     crate::integrations::github_token_changed(&app);
     github_conta_estado(window).await
@@ -328,7 +357,7 @@ pub async fn github_conta_desconectar(
 /// Devolve "terminal" ou "instalar".
 #[tauri::command]
 pub async fn github_conta_entrar(window: WebviewWindow) -> Result<&'static str, String> {
-    crate::only_hub(&window).map_err(|_| SO_HUB.to_string())?;
+    crate::window_guard::only_hub_with_error(&window, SO_HUB)?;
     tokio::task::spawn_blocking(|| {
         let Some(exe) = localizar(&Real, &candidatos()) else {
             crate::platform::open_url("https://cli.github.com");
@@ -549,5 +578,57 @@ mod tests {
         assert!(!fonte.contains("log::line"));
         assert!(!fonte.contains("println!") && !fonte.contains("eprintln!"));
         assert!(!fonte.contains("set_password") && !fonte.contains("secrets::set"));
+    }
+
+    #[test]
+    fn leitura_do_estado_vale_na_ilha_e_mutacao_continua_so_no_hub() {
+        assert!(crate::window_guard::check_any_label(
+            crate::HUB_LABEL,
+            &[crate::HUB_LABEL, crate::island::WINDOW_LABEL]
+        )
+        .is_ok());
+        assert!(crate::window_guard::check_any_label(
+            "mochi",
+            &[crate::HUB_LABEL, crate::island::WINDOW_LABEL]
+        )
+        .is_err());
+        assert!(crate::window_guard::check_label(crate::HUB_LABEL, crate::HUB_LABEL).is_ok());
+        assert!(
+            crate::window_guard::check_label(crate::island::WINDOW_LABEL, crate::HUB_LABEL)
+                .is_err()
+        );
+        assert!(crate::window_guard::check_label("mochi", crate::HUB_LABEL).is_err());
+    }
+
+    #[test]
+    fn token_leitura_resultado_propaga_erro_do_gh_e_silencia_sem_configuracao() {
+        let d = pasta("leitura-res");
+        let f_deslogado = fake(true, None);
+        // Sem gh escolhido e sem token colado: não configurado (Ok(None)).
+        assert_eq!(
+            token_leitura_resultado_com(&f_deslogado, &cands(), &d, None),
+            Ok(None)
+        );
+        // Token colado em branco devolve erro.
+        assert!(
+            token_leitura_resultado_com(&f_deslogado, &cands(), &d, Some("   ".into())).is_err()
+        );
+        // Com gh escolhido mas deslogado: propaga E_DESLOGADO.
+        definir_em(&d, true).unwrap();
+        assert_eq!(
+            token_leitura_resultado_com(&f_deslogado, &cands(), &d, None),
+            Err(E_DESLOGADO.to_string())
+        );
+        let f_ausente = fake(false, None);
+        assert_eq!(
+            token_leitura_resultado_com(&f_ausente, &cands(), &d, None),
+            Err(E_AUSENTE.to_string())
+        );
+        let f_logado = fake(true, Some("octocat"));
+        assert_eq!(
+            token_leitura_resultado_com(&f_logado, &cands(), &d, None),
+            Ok(Some(TOKEN.to_string()))
+        );
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

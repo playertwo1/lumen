@@ -6005,6 +6005,17 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   gap: 6px;
 }
 
+.fala-body .actions {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fala-body .btn:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: 2px;
+}
+
 .fala-lines {
   display: flex;
   flex-direction: column;
