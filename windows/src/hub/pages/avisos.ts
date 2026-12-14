@@ -6,7 +6,7 @@
 
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
-import { TasksBridge, onEvent } from "../../core/bridge";
+import { Bridge, TasksBridge, onEvent } from "../../core/bridge";
 import {
   AvisosBridge,
   DEFAULT_FOLLOWUP_DAYS,
@@ -98,7 +98,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         contextualButton(
           t("Open the board"),
           context,
-          () => ctx.navigate("kanban"),
+          () => {
+            void Bridge.proativoRegistrar("waiting", "clicou");
+            ctx.navigate("kanban");
+          },
           "primary",
           true,
         ),
@@ -121,7 +124,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         contextualButton(
           t("Open the Agenda"),
           context,
-          () => ctx.navigate("agenda"),
+          () => {
+            void Bridge.proativoRegistrar("suggestion", "clicou");
+            ctx.navigate("agenda");
+          },
           "primary",
           true,
         ),

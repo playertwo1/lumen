@@ -32,6 +32,7 @@ export interface Watcher {
   id: string;
   kind: VigiaKind;
   target: string;
+  targetId: string;
   intervalMin: number;
   enabled: boolean;
   offByFailures: boolean;
@@ -138,11 +139,14 @@ export const VigiaBridge = {
     ask<VigiaView>("vigia_set_before", { enabled }),
   add: (kind: VigiaKind, target: string, intervalMin: number) =>
     ask<VigiaView>("vigia_add", { kind, target, intervalMin }),
+  update: (id: string, target: string) =>
+    ask<VigiaView>("vigia_update", { id, target }),
   setEnabled: (id: string, enabled: boolean) =>
     ask<VigiaView>("vigia_set_enabled", { id, enabled }),
   setInterval: (id: string, minutes: number) =>
     ask<VigiaView>("vigia_set_interval", { id, minutes }),
   remove: (id: string) => ask<VigiaView>("vigia_remove", { id }),
+  checkNow: (id: string) => ask<VigiaView>("vigia_check_now", { id }),
   summaryNow: () => ask<VigiaView>("vigia_summary_now"),
   noteBuild: (status: number) => ask<null>("vigia_note_build", { status }),
 };

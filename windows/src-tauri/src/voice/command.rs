@@ -133,12 +133,28 @@ pub fn parse(heard: &str) -> Option<(&'static str, Value)> {
     None
 }
 
+fn is_paused() -> bool {
+    crate::integrations::PAUSED.load(Ordering::Relaxed)
+}
+
+fn should_start_command(paused: bool) -> bool {
+    !paused
+}
+
+fn should_speak_answer(answer: &str, stopped: bool) -> bool {
+    !stopped && !answer.trim().is_empty()
+}
+
 /// A tecla do comando de voz foi apertada: escuta uma frase e a executa.
 #[tauri::command]
 pub fn voice_command(app: AppHandle) {
     // J14.3: com a voz em ação (escutando, executando ou falando), a mesma tecla para tudo.
     if super::ativo() {
         super::parar(&app);
+        return;
+    }
+    if !should_start_command(is_paused()) {
+        crate::log::line("voice command: ignored while paused");
         return;
     }
     if BUSY.swap(true, Ordering::SeqCst) {
@@ -149,17 +165,28 @@ pub fn voice_command(app: AppHandle) {
         .name("lumen-voice-command".into())
         .spawn(move || {
             let answer = listen_and_run(&app);
+            let stopped = PARAR_ESCUTA.load(Ordering::SeqCst);
+            if answer.is_empty() {
+                BUSY.store(false, Ordering::SeqCst);
+                show(&app, None);
+                return;
+            }
             crate::log::line(format!("voice command: {answer}"));
             show(
                 &app,
                 Some(VoiceView {
                     phase: "speaking".into(),
                     heard: String::new(),
-                    answer,
+                    answer: answer.clone(),
                 }),
             );
+            if should_speak_answer(&answer, stopped) {
+                super::speak(&app, &answer);
+            }
             BUSY.store(false, Ordering::SeqCst);
-            std::thread::sleep(Duration::from_secs(4));
+            if !PARAR_ESCUTA.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_secs(4));
+            }
             // Só some se nenhum outro comando começou nesse meio-tempo.
             if !BUSY.load(Ordering::SeqCst) {
                 show(&app, None);
@@ -179,6 +206,10 @@ fn listen_and_run(app: &AppHandle) -> String {
         }
         return "Não ouvi nenhum comando.".into();
     };
+    if is_paused() {
+        crate::log::line("voice command: ignored while paused");
+        return String::new();
+    }
     show(
         app,
         Some(VoiceView {
@@ -188,8 +219,13 @@ fn listen_and_run(app: &AppHandle) -> String {
         }),
     );
     let heard = speech::transcribe_dictation(&samples)
+        .or_else(|| speech::transcribe_profile(speech::DictationProfile::Whisper, &samples))
         .map(|t| t.text.trim().to_string())
         .unwrap_or_default();
+    if is_paused() {
+        crate::log::line("voice command: ignored while paused");
+        return String::new();
+    }
     let Some((tool, args)) = parse(&heard) else {
         // J14.1: o que as regras não entendem segue o caminho do chat digitado, se a pessoa ligou isso.
         let via_chat =
@@ -356,6 +392,15 @@ mod tests {
             None,
             "\"som\" dentro de outra palavra não conta"
         );
+    }
+
+    #[test]
+    fn quick_pause_blocks_voice_command_and_empty_or_stopped_answers_do_not_speak() {
+        assert!(should_start_command(false));
+        assert!(!should_start_command(true));
+        assert!(should_speak_answer("Brilho ajustado para 20%.", false));
+        assert!(!should_speak_answer("Parado.", true));
+        assert!(!should_speak_answer("   ", false));
     }
 
     #[test]
