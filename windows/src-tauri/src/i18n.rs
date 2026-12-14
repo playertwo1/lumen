@@ -181,45 +181,6 @@ fn lookup_in(lang: &str, key: &str) -> Option<&'static Value> {
     table().get(key)?.get(lang)
 }
 
-/// CLDR plural category of `n` (whole numbers) in `lang`.
-fn plural_category(lang: &str, n: u64) -> &'static str {
-    match lang {
-        "zh-Hans" | "id" | "ko" | "ja" => "other",
-        "fr" | "pt-BR" | "hi" | "bn" => {
-            if n <= 1 {
-                "one"
-            } else {
-                "other"
-            }
-        }
-        "ru" => {
-            let (m10, m100) = (n % 10, n % 100);
-            if m10 == 1 && m100 != 11 {
-                "one"
-            } else if (2..=4).contains(&m10) && !(12..=14).contains(&m100) {
-                "few"
-            } else {
-                "many"
-            }
-        }
-        "ar" => match (n, n % 100) {
-            (0, _) => "zero",
-            (1, _) => "one",
-            (2, _) => "two",
-            (_, 3..=10) => "few",
-            (_, 11..=99) => "many",
-            _ => "other",
-        },
-        _ => {
-            if n == 1 {
-                "one"
-            } else {
-                "other"
-            }
-        }
-    }
-}
-
 fn pick_plural(forms: &Map<String, Value>, category: &str) -> Option<String> {
     forms
         .get(category)
@@ -289,28 +250,6 @@ fn brand_text(text: &str, lumen_windows: bool) -> String {
         })
 }
 
-/// A count with its words: `tn("{count} file", "{count} files", n, &[])`.
-#[allow(dead_code)]
-pub fn tn(one: &str, other: &str, count: u64, vars: &[(&str, &str)]) -> String {
-    let lang = current();
-    let n = count.to_string();
-    let mut all: Vec<(&str, &str)> = vars.to_vec();
-    all.push(("count", &n));
-    let text = match lookup_in(lang, other) {
-        Some(Value::Object(forms)) => pick_plural(forms, plural_category(lang, count)),
-        Some(Value::String(s)) => Some(s.clone()),
-        _ => None,
-    };
-    let text = text.unwrap_or_else(|| {
-        if count == 1 {
-            one.to_string()
-        } else {
-            other.to_string()
-        }
-    });
-    brand_text(&interpolate(&text, &all), cfg!(windows))
-}
-
 #[cfg(test)]
 pub(crate) fn set_for_test(lang: &str) {
     TEST_LANG.with(|c| c.set(resolve_for(lang, &[], false)));
@@ -368,53 +307,6 @@ mod tests {
         set_for_test("en");
         assert_eq!(t("Allow"), "Allow");
         assert_eq!(tf("Open {name}", &[("name", "Vercel")]), "Open Vercel");
-    }
-
-    #[test]
-    fn plurals_follow_the_language() {
-        set_for_test("en");
-        assert_eq!(
-            tn(
-                "✓ Connected · {count} model",
-                "✓ Connected · {count} models",
-                1,
-                &[]
-            ),
-            "✓ Connected · 1 model"
-        );
-        assert_eq!(
-            tn(
-                "✓ Connected · {count} model",
-                "✓ Connected · {count} models",
-                3,
-                &[]
-            ),
-            "✓ Connected · 3 models"
-        );
-        set_for_test("es");
-        assert_eq!(
-            tn(
-                "✓ Connected · {count} model",
-                "✓ Connected · {count} models",
-                1,
-                &[]
-            ),
-            "✓ Conectado · 1 modelo"
-        );
-        assert_eq!(
-            tn(
-                "✓ Connected · {count} model",
-                "✓ Connected · {count} models",
-                4,
-                &[]
-            ),
-            "✓ Conectado · 4 modelos"
-        );
-        assert_eq!(plural_category("ru", 21), "one");
-        assert_eq!(plural_category("ru", 23), "few");
-        assert_eq!(plural_category("ru", 25), "many");
-        assert_eq!(plural_category("ar", 2), "two");
-        set_for_test("en");
     }
 
     #[test]
@@ -1196,31 +1088,6 @@ mod tests {
             t("A string nobody translated"),
             "A string nobody translated"
         );
-        for count in [0, 1, 2, 21] {
-            assert_eq!(
-                plural_category("de", count),
-                if count == 1 { "one" } else { "other" }
-            );
-            let repo = if count == 1 {
-                "Repository"
-            } else {
-                "Repositorys"
-            };
-            let model = if count == 1 { "Modell" } else { "Modelle" };
-            assert_eq!(
-                tn("{count} repo", "{count} repos", count, &[]),
-                format!("{count} {repo}")
-            );
-            assert_eq!(
-                tn(
-                    "✓ Connected · {count} model",
-                    "✓ Connected · {count} models",
-                    count,
-                    &[]
-                ),
-                format!("✓ Verbunden · {count} {model}")
-            );
-        }
         set_for_test("en");
     }
 
@@ -1243,25 +1110,6 @@ mod tests {
             t("A string nobody translated"),
             "A string nobody translated"
         );
-        for n in [0, 1, 2, 21] {
-            assert_eq!(
-                plural_category("tr", n),
-                if n == 1 { "one" } else { "other" }
-            );
-            assert_eq!(
-                tn("{count} repo", "{count} repos", n, &[]),
-                format!("{n} depo")
-            );
-            assert_eq!(
-                tn(
-                    "✓ Connected · {count} model",
-                    "✓ Connected · {count} models",
-                    n,
-                    &[]
-                ),
-                format!("✓ Bağlı · {n} model")
-            );
-        }
         set_for_test("en");
     }
 }
