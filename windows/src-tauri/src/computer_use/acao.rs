@@ -1604,24 +1604,22 @@ pub fn rodar_com(
     if sem_cartao {
         livre.terminar(&rel);
     }
-    match rel.fim {
+    atualizar_plano_em(&PLANO_APROVADO, rel.fim, sem_cartao, &config());
+    desfecho_da_ferramenta(rel)
+}
+
+fn atualizar_plano_em(slot: &Mutex<Option<Instant>>, fim: Fim, sem_cartao: bool, cfg: &Config) {
+    match fim {
         Fim::Concluida => {
-            if sem_cartao {
+            if sem_cartao && cfg.aprovacao == Aprovacao::UmaVez {
                 // O plano aprovado uma vez continua valendo a partir desta ação concluída.
-                marcar_se_uma_vez(&config());
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
             }
         }
         Fim::Interrompida | Fim::Recusada | Fim::Falhou => {
             // Cancelamento, recusa ou falha revogam imediatamente a janela "aprovar uma vez".
-            esquecer_plano();
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
         }
-    }
-    desfecho_da_ferramenta(rel)
-}
-
-fn marcar_se_uma_vez(cfg: &Config) {
-    if cfg.aprovacao == Aprovacao::UmaVez {
-        marcar_plano_aprovado();
     }
 }
 
@@ -3476,6 +3474,27 @@ mod tests {
 
     #[test]
     fn cancelar_ou_falhar_revoga_janela_uma_vez() {
+        let uma_vez = Config {
+            aprovacao: Aprovacao::UmaVez,
+            ..livre()
+        };
+
+        // Teste isolado sem corrida na estática global: qualquer desfecho não concluído revoga.
+        for fim in [Fim::Interrompida, Fim::Recusada, Fim::Falhou] {
+            let slot = Mutex::new(Some(Instant::now()));
+            atualizar_plano_em(&slot, fim, true, &uma_vez);
+            assert!(
+                slot.lock().unwrap().is_none(),
+                "{fim:?} deve revogar a janela UmaVez"
+            );
+        }
+        // Concluída sem cartão com UmaVez renova; com cartão não cria janela sozinha.
+        let slot = Mutex::new(None);
+        atualizar_plano_em(&slot, Fim::Concluida, false, &uma_vez);
+        assert!(slot.lock().unwrap().is_none());
+        atualizar_plano_em(&slot, Fim::Concluida, true, &uma_vez);
+        assert!(slot.lock().unwrap().is_some());
+
         let uma_vez_cfg = || Config {
             aprovacao: Aprovacao::UmaVez,
             ..livre()
@@ -3490,12 +3509,8 @@ mod tests {
             log: RefCell::new(vec![]),
         };
 
-        // Interrompida: revoga a janela UmaVez e não a renova.
+        // Interrompida em rodar_com: revoga a janela UmaVez e não a renova.
         marcar_plano_aprovado();
-        assert!(PLANO_APROVADO
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .is_some());
         let p_cancel = Fake::novo(vec![versao("1.3.1")]);
         let r = rodar_com(
             &ped,

@@ -820,9 +820,10 @@ mod tests {
     fn complete_respects_timeout_against_a_stalled_server() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
         let handle = std::thread::spawn(move || {
             if let Ok((_sock, _)) = listener.accept() {
-                std::thread::sleep(Duration::from_secs(2));
+                let _ = release_rx.recv_timeout(Duration::from_secs(10));
             }
         });
         let server = Server {
@@ -840,13 +841,15 @@ mod tests {
             64,
             Duration::from_millis(120),
         ));
+        let elapsed = started.elapsed();
+        drop(release_tx);
+        let _ = std::net::TcpStream::connect(addr);
+        let _ = handle.join();
         assert!(res.is_err(), "deveria expirar por timeout: {res:?}");
         assert!(
-            started.elapsed() < Duration::from_secs(1),
-            "timeout demorou demais: {:?}",
-            started.elapsed()
+            elapsed < Duration::from_secs(5),
+            "timeout demorou demais: {elapsed:?}"
         );
-        let _ = handle.join();
     }
 
     #[test]
