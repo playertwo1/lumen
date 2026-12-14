@@ -21,7 +21,8 @@ use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::island::{self, BigSize};
 use crate::mochi::MochiRuntime;
-use crate::whatsapp::kanban::{self, Board, Column};
+use crate::orbit::dados as orbit_dados;
+use crate::whatsapp::kanban::{self, Board, Card, CardKind, CardStatus, Column, SummaryPart};
 use crate::whatsapp::{self, aprovar, pessoal, resposta};
 
 /// Quantas mensagens de uma conversa o painel mostra (a cópia da J1 já guarda no máximo isso).
@@ -92,11 +93,93 @@ pub fn painel_recolher(
 
 // ── Comandos: WhatsApp e e-mail ───────────────────────────────────────────────
 
-/// O quadro (o mesmo do Hub, com os tokens de uso único). A página separa conversas e e-mails.
+/// Formata `aaaa-mm-dd` como `dd/mm` para o resumo de um cartão do Orbit.
+fn short_iso_date(iso: &str) -> Option<String> {
+    let head = iso.get(..10)?;
+    let mut parts = head.split('-');
+    let year = parts.next()?;
+    let month = parts.next()?;
+    let day = parts.next()?;
+    if year.len() != 4 || month.len() != 2 || day.len() != 2 {
+        return None;
+    }
+    if !year
+        .bytes()
+        .chain(month.bytes())
+        .chain(day.bytes())
+        .all(|b| b.is_ascii_digit())
+    {
+        return None;
+    }
+    Some(format!("{day}/{month}"))
+}
+
+/// Projeta uma pendência do Orbit como cartão somente leitura do quadro da Ilha (sem token de escrita).
+pub fn orbit_card_to_kanban(card: &orbit_dados::Card) -> Card {
+    let mut parts: Vec<String> = Vec::new();
+    let client = card.client_name.trim();
+    if !client.is_empty() {
+        parts.push(client.to_string());
+    }
+    if let Some(date) = card.due_on.as_deref().and_then(short_iso_date) {
+        let due = match card
+            .due_time
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+        {
+            Some(time) => format!("Prazo {date} {time}"),
+            None => format!("Prazo {date}"),
+        };
+        parts.push(due);
+    }
+    if card.overdue && !card.done {
+        parts.push("Atrasada".to_string());
+    }
+    let summary = (!parts.is_empty()).then(|| parts.join(" · "));
+    let summary_parts = summary
+        .iter()
+        .map(|text| SummaryPart::Text { text: text.clone() })
+        .collect();
+    Card {
+        id: card.id.clone(),
+        kind: CardKind::Orbit,
+        column: Column::from_slug(card.column).unwrap_or(Column::ToDo),
+        title: card.title.clone(),
+        group: false,
+        summary,
+        summary_parts,
+        sources: Vec::new(),
+        draft: None,
+        draft_expires_at: None,
+        receipt: None,
+        last_ts: 0,
+        status: CardStatus::Ready,
+        // Somente leitura na Ilha: nunca expõe token mutável do Orbit.
+        move_token: String::new(),
+        mail: None,
+    }
+}
+
+/// Acrescenta os cartões do Orbit (somente leitura) ao quadro da Ilha, preservando a ordem dos cartões.
+pub fn merge_orbit_cards(mut board: Board, orbit_cards: &[orbit_dados::Card]) -> Board {
+    board
+        .cards
+        .extend(orbit_cards.iter().map(orbit_card_to_kanban));
+    board
+}
+
+async fn board_with_orbit() -> Board {
+    let board = kanban::board();
+    let orbit_cards = crate::orbit::read_only_cards().await;
+    merge_orbit_cards(board, &orbit_cards)
+}
+
+/// O quadro (o mesmo do Hub, com os tokens de uso único e os cartões do Orbit somente leitura).
 #[tauri::command]
-pub fn painel_board(window: WebviewWindow) -> Result<Board, String> {
+pub async fn painel_board(window: WebviewWindow) -> Result<Board, String> {
     only_island(&window)?;
-    Ok(kanban::board())
+    Ok(board_with_orbit().await)
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -350,20 +433,23 @@ pub async fn painel_approve(
         return Err("pedido inválido".into());
     }
     aprovar::click(runtime.inner(), &id, &token, &text).await?;
-    Ok(kanban::board())
+    kanban::notify_board_changed();
+    Ok(board_with_orbit().await)
 }
 
 /// "Mover" na aba Quadro da ilha grande: o mesmo caminho do Hub (token de uso único), só da ilha.
 /// Devolve o quadro já com os tokens novos.
 #[tauri::command]
-pub fn painel_move(
+pub async fn painel_move(
     window: WebviewWindow,
     id: String,
     token: String,
     to: Column,
 ) -> Result<Board, String> {
     only_island(&window)?;
-    kanban::move_any(&id, &token, to)
+    let board = kanban::move_any(&id, &token, to)?;
+    let orbit_cards = crate::orbit::read_only_cards().await;
+    Ok(merge_orbit_cards(board, &orbit_cards))
 }
 
 #[cfg(test)]
@@ -450,6 +536,72 @@ mod tests {
         store.upsert(A, "Ana Sintetica", vec![msg(1, false)]);
         assert!(messages_view(&store, "0000000000000000").is_none());
         assert!(messages_view(&store, "").is_none());
+    }
+
+    #[test]
+    fn orbit_cards_enter_the_island_board_as_read_only_without_write_tokens() {
+        let orbit_cards = vec![
+            orbit_dados::Card {
+                id: "orbit-10".into(),
+                orbit_id: 10,
+                column: "precisa",
+                title: "Enviar contrato sintético".into(),
+                client_id: Some("cli-1".into()),
+                client_name: "Empresa Sintética".into(),
+                due_on: Some("2026-12-10".into()),
+                due_time: Some("14:00".into()),
+                priority: Some("alta".into()),
+                overdue: true,
+                days_overdue: 3,
+                done: false,
+                can_complete: true,
+                move_token: "segredo-nao-deve-vazar".into(),
+            },
+            orbit_dados::Card {
+                id: "orbit-11".into(),
+                orbit_id: 11,
+                column: "feito",
+                title: "Fechar proposta".into(),
+                client_id: None,
+                client_name: String::new(),
+                due_on: None,
+                due_time: None,
+                priority: None,
+                overdue: false,
+                days_overdue: 0,
+                done: true,
+                can_complete: false,
+                move_token: String::new(),
+            },
+        ];
+        let base = Board {
+            available: false,
+            brain: "ok",
+            mail_personal: false,
+            cards: Vec::new(),
+        };
+        let merged = merge_orbit_cards(base, &orbit_cards);
+        assert_eq!(merged.cards.len(), 2);
+        let first = &merged.cards[0];
+        assert_eq!(first.id, "orbit-10");
+        assert_eq!(first.kind, CardKind::Orbit);
+        assert_eq!(first.column, Column::NeedsYou);
+        assert_eq!(first.title, "Enviar contrato sintético");
+        assert_eq!(
+            first.summary.as_deref(),
+            Some("Empresa Sintética · Prazo 10/12 14:00 · Atrasada")
+        );
+        assert!(
+            first.move_token.is_empty(),
+            "token de escrita do Orbit nunca vai para a Ilha"
+        );
+        let json = serde_json::to_value(first).unwrap();
+        assert_eq!(json["kind"], "orbit");
+        assert_eq!(json["moveToken"], "");
+
+        let second = &merged.cards[1];
+        assert_eq!(second.column, Column::Done);
+        assert!(second.summary.is_none());
     }
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {

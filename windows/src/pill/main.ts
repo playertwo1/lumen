@@ -11,6 +11,7 @@ import {
   CommandButtons,
   FlowBridge,
   clock,
+  type Announcement,
   type CommandButton,
   type Edge,
   type PillState,
@@ -87,6 +88,7 @@ let tooltipDismissedForId: string | null = null;
 let unhover: number | null = null;
 let visible = false;
 let toolbarHandle: ToolbarHandle | null = null;
+let announceToolbarHandle: ToolbarHandle | null = null;
 let pendingFocusId: string | null = null;
 const levels = new Array<number>(BANDS).fill(0);
 const target = new Array<number>(BANDS).fill(0);
@@ -366,6 +368,13 @@ function collapseToolbar(restorePrior = true) {
   return focusReleased;
 }
 
+function firstAnnouncementButtonId(a: Announcement | null): string | null {
+  if (!a) return null;
+  if (a.action) return "pill-announce-action";
+  if (a.secondaryAction) return "pill-announce-secondary";
+  return "pill-announce-close";
+}
+
 function expandFromKeyboard() {
   if (!visible) return;
   const wasOpen = hovered || keyboardActive;
@@ -377,7 +386,8 @@ function expandFromKeyboard() {
   hovered = true;
   commandsOpen = false;
   edgeMenuOpen = false;
-  pendingFocusId = "pill-btn-dictate";
+  pendingFocusId =
+    firstAnnouncementButtonId(state.announcement) ?? "pill-btn-dictate";
   void FlowBridge.pillHover(true);
   void FlowBridge.pillFocus(true, true);
   if (!wasOpen) announce(t("Toolbar opened"), { politeness: "polite" });
@@ -421,10 +431,20 @@ function selectEdge(edge: Edge, label: string) {
   render();
 }
 
+function handleAnnounceEscape(e: KeyboardEvent) {
+  e.preventDefault();
+  e.stopPropagation();
+  if (state.announcement) {
+    runPillAction("dismiss", state.announcement.id);
+    return;
+  }
+  collapseToolbar(true);
+}
+
 function handleToolbarEscape(e: KeyboardEvent) {
   e.preventDefault();
   e.stopPropagation();
-  if (tooltip !== null && flashTimer === null) {
+  if (tooltip !== null && flashTimer === null && !state.announcement) {
     dismissTooltip();
     return;
   }
@@ -434,6 +454,10 @@ function handleToolbarEscape(e: KeyboardEvent) {
   }
   if (commandsOpen) {
     setCommands(false);
+    return;
+  }
+  if (state.announcement) {
+    runPillAction("dismiss", state.announcement.id);
     return;
   }
   collapseToolbar(true);
@@ -671,6 +695,7 @@ function bubble(): HTMLElement | null {
       const actions = el("div", "bubble-actions");
       if (a.action) {
         const act = el("button", "act", a.action);
+        act.id = "pill-announce-action";
         act.setAttribute("type", "button");
         act.type = "button";
         act.setAttribute("aria-label", a.action);
@@ -681,6 +706,7 @@ function bubble(): HTMLElement | null {
       }
       if (a.secondaryAction) {
         const sec = el("button", "act secondary", a.secondaryAction);
+        sec.id = "pill-announce-secondary";
         sec.setAttribute("type", "button");
         sec.type = "button";
         sec.setAttribute("aria-label", a.secondaryAction);
@@ -692,6 +718,7 @@ function bubble(): HTMLElement | null {
       b.append(actions);
     }
     const close = el("button", "close");
+    close.id = "pill-announce-close";
     close.setAttribute("type", "button");
     close.type = "button";
     close.title = t("Close");
@@ -738,10 +765,25 @@ function bubble(): HTMLElement | null {
 // ── Drawing ───────────────────────────────────────────────────────────────────
 
 let capsule: HTMLElement | null = null;
+let announceBubble: HTMLElement | null = null;
 let lastKey = "";
+let lastAnnounceKey = "";
 let lastAnnouncedMessage = "";
 let lastAnnouncedBanner = "";
 let lastAnnouncedVoice = "";
+
+function announcementKey(a: Announcement | null): string {
+  if (!a) return "";
+  return `${a.id}|${a.icon}|${a.tint}|${a.text}|${a.action ?? ""}|${a.actionId ?? ""}|${a.secondaryAction ?? ""}|${a.secondaryActionId ?? ""}|${t("Close")}`;
+}
+
+function destroyAnnounceBanner() {
+  announceToolbarHandle?.destroy();
+  announceToolbarHandle = null;
+  announceBubble?.remove();
+  announceBubble = null;
+  lastAnnounceKey = "";
+}
 
 function syncAnnouncements() {
   const msg = messageText();
@@ -801,6 +843,7 @@ function render() {
     root.style.display = "none";
     toolbarHandle?.destroy();
     toolbarHandle = null;
+    destroyAnnounceBanner();
     capsule = null;
     lastKey = "";
     root.replaceChildren();
@@ -818,15 +861,15 @@ function render() {
   const thickness = open ? OPEN_THICKNESS : RESTING_THICKNESS;
   root.className = `${state.edge}${vertical() ? " vertical" : ""}`;
   const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
-  let focusRestoreId: string | null = null;
-  let hadFocusInCapsule = false;
+  const active = document.activeElement as HTMLElement | null;
+  const hadFocusInAnnounce = Boolean(
+    active && announceBubble?.contains(active),
+  );
+  const hadFocusInCapsule = Boolean(active && capsule?.contains(active));
+  const hadFocusInRoot = Boolean(active && root.contains(active));
+  const focusRestoreId = hadFocusInRoot && active?.id ? active.id : null;
   if (!capsule || key !== lastKey) {
     lastKey = key;
-    const active = document.activeElement as HTMLElement | null;
-    if (active && capsule?.contains(active)) {
-      hadFocusInCapsule = true;
-      if (active.id) focusRestoreId = active.id;
-    }
     toolbarHandle?.destroy();
     toolbarHandle = null;
     if (!capsule) {
@@ -854,37 +897,79 @@ function render() {
     capsule.style.width = `${vertical() ? thickness : length}px`;
     capsule.style.height = `${vertical() ? length : thickness}px`;
   });
+  if (capsule.parentNode !== root) root.append(capsule);
   // Bubble first in the DOM: the flex direction puts it beside the pill. The
   // capsule itself stays attached: taking it out and back in re-fires
   // pointerenter on the button under the cursor, which renders again, in a
   // loop that also eats every click (the press and the release land on a
   // node that was removed in between).
-  for (const old of root.querySelectorAll(".bubble")) old.remove();
   for (const old of root.querySelectorAll(".live-decoration")) old.remove();
   const preview = livePreviewCard(state);
   const bird =
     platform === "windows"
       ? listeningMascot(state.mascot, state.phase, state.edge)
       : null;
-  const b = state.announcement || (!preview && !bird) ? bubble() : null;
+  const nextAnnounceKey = announcementKey(state.announcement);
+  if (state.announcement) {
+    for (const old of root.querySelectorAll(".bubble")) {
+      if (old !== announceBubble) old.remove();
+    }
+    if (!announceBubble || nextAnnounceKey !== lastAnnounceKey) {
+      destroyAnnounceBanner();
+      const nextBubble = bubble();
+      if (nextBubble) {
+        announceBubble = nextBubble;
+        lastAnnounceKey = nextAnnounceKey;
+        root.prepend(nextBubble);
+        announceToolbarHandle = wireToolbar({
+          toolbar: nextBubble,
+          label: state.announcement.text,
+          orientation: "horizontal",
+          onEscape: handleAnnounceEscape,
+        });
+      }
+    } else if (announceBubble.parentNode !== root) {
+      root.prepend(announceBubble);
+    }
+  } else {
+    destroyAnnounceBanner();
+    for (const old of root.querySelectorAll(".bubble")) old.remove();
+    const b = !preview && !bird ? bubble() : null;
+    if (b) root.prepend(b);
+  }
   if (preview || bird) {
     const decoration = el("div", "live-decoration");
     if (bird) decoration.append(bird);
     if (preview) decoration.append(preview);
-    root.prepend(decoration);
+    root.insertBefore(decoration, capsule);
   }
-  if (b) root.prepend(b);
   const previewLine = preview?.querySelector<HTMLElement>(".live-preview-line");
   if (previewLine) previewLine.scrollTop = previewLine.scrollHeight;
-  if (capsule.parentNode !== root) root.append(capsule);
   const desiredFocus = pendingFocusId ?? focusRestoreId;
   pendingFocusId = null;
   if (desiredFocus) {
-    const restored = toolbarHandle?.focusById(desiredFocus) ?? false;
+    const restored =
+      (announceToolbarHandle?.focusById(desiredFocus) ?? false) ||
+      (toolbarHandle?.focusById(desiredFocus) ?? false);
     if (!restored) {
-      capsule.querySelector<HTMLElement>(`#${desiredFocus}`)?.focus();
+      const fallback = root.querySelector<HTMLElement>(`#${desiredFocus}`);
+      if (fallback) {
+        fallback.focus();
+      } else if (hadFocusInAnnounce && announceToolbarHandle) {
+        announceToolbarHandle.focusFirst();
+      } else if (
+        (hadFocusInCapsule || (hadFocusInAnnounce && keyboardActive)) &&
+        toolbarHandle
+      ) {
+        toolbarHandle.focusFirst();
+      }
     }
-  } else if (hadFocusInCapsule && toolbarHandle) {
+  } else if (hadFocusInAnnounce && announceToolbarHandle) {
+    announceToolbarHandle.focusFirst();
+  } else if (
+    (hadFocusInCapsule || (hadFocusInAnnounce && keyboardActive)) &&
+    toolbarHandle
+  ) {
     toolbarHandle.focusFirst();
   }
   syncTooltipDescribedBy();

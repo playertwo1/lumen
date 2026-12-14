@@ -11,10 +11,11 @@ import { compactCenter } from "../src/core/compact.ts";
 import { DEFAULT_SETTINGS, State } from "../src/core/state.ts";
 import {
   evaluateAndDispatchPlanAlerts,
+  isDefaultQuietHour,
   registerPlanAlertSink,
   resetPlanAlertTrackerForTests,
 } from "../src/views/usage.ts";
-import { calls, sent } from "./tauri.mjs";
+import { calls, internals, sent } from "./tauri.mjs";
 
 const NOW = Date.UTC(2026, 10, 24, 15, 0, 0);
 const RESET_5H = NOW + 3 * 3600_000;
@@ -172,40 +173,114 @@ test("restorePlanAlertState ignora payload inválido e preserva entradas válida
   });
 });
 
-test("evaluateAndDispatchPlanAlerts envia para ilha e Windows Toast e respeita pausa/configuração", () => {
-  const delivered = [];
-  registerPlanAlertSink((alert) => delivered.push(alert));
+test("evaluateAndDispatchPlanAlerts respeita silêncio (22h–7h), pausa e evita disparo duplicado Ilha + Toast", async () => {
+  const originalInvoke = internals.invoke;
+  let quietNow = false;
+  let toastFallback = false;
+  internals.invoke = async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === "proativo_em_silencio") return quietNow;
+    if (cmd === "plan_alert_toast_show") return toastFallback;
+    return originalInvoke(cmd, args);
+  };
+  try {
+    const delivered = [];
+    registerPlanAlertSink((alert) => delivered.push(alert));
 
-  const alerts = evaluateAndDispatchPlanAlerts("agy", makeUsage(70, null), NOW);
-  assert.equal(alerts.length, 1);
-  assert.equal(delivered.length, 1);
-  assert.equal(delivered[0].threshold, 30);
+    // 1) Dia normal, ilha disponível (plan_alert_toast_show retorna false): só a ilha exibe.
+    const alerts = await evaluateAndDispatchPlanAlerts(
+      "agy",
+      makeUsage(70, null),
+      NOW,
+    );
+    assert.equal(alerts.length, 1);
+    assert.equal(delivered.length, 1);
+    assert.equal(delivered[0].threshold, 30);
 
-  const toasts = sent("plan_alert_toast_show");
-  assert.equal(toasts.length, 1);
-  assert.equal(toasts[0].provider, "agy");
-  assert.equal(toasts[0].windowKey, "fiveHour");
-  assert.match(toasts[0].title, /30%/);
-  assert.match(toasts[0].body, /restam 30%/);
+    const toasts = sent("plan_alert_toast_show");
+    assert.equal(toasts.length, 1);
+    assert.equal(toasts[0].provider, "agy");
+    assert.equal(toasts[0].windowKey, "fiveHour");
+    assert.match(toasts[0].title, /30%/);
+    assert.match(toasts[0].body, /restam 30%/);
 
-  // Desligado nas configurações: não dispara sink nem toast.
-  State.settings.planThresholdAlerts = false;
-  assert.equal(
-    evaluateAndDispatchPlanAlerts("agy", makeUsage(90, null), NOW).length,
-    0,
-  );
-  assert.equal(delivered.length, 1);
-  assert.equal(sent("plan_alert_toast_show").length, 1);
+    // 2) Ilha escondida / fullscreen (plan_alert_toast_show retorna true): só o Toast exibe, sem duplicar na ilha.
+    toastFallback = true;
+    const fallbackAlerts = await evaluateAndDispatchPlanAlerts(
+      "agy",
+      makeUsage(80, null),
+      NOW,
+    );
+    assert.equal(fallbackAlerts.length, 1);
+    assert.equal(
+      delivered.length,
+      1,
+      "quando o broker exibiu Toast, não duplica no sink da ilha",
+    );
+    assert.equal(sent("plan_alert_toast_show").length, 2);
 
-  // Pausado: também suprime.
-  State.settings.planThresholdAlerts = true;
-  State.paused = true;
-  assert.equal(
-    evaluateAndDispatchPlanAlerts("agy", makeUsage(90, null), NOW).length,
-    0,
-  );
-  assert.equal(delivered.length, 1);
-  assert.equal(sent("plan_alert_toast_show").length, 1);
+    // 3) Horário de silêncio (22h–7h): suprime sem consumir o patamar nem disparar Toast/Ilha.
+    toastFallback = false;
+    quietNow = true;
+    const quietAlerts = await evaluateAndDispatchPlanAlerts(
+      "agy",
+      makeUsage(90, null),
+      NOW,
+    );
+    assert.equal(quietAlerts.length, 0);
+    assert.equal(delivered.length, 1);
+    assert.equal(sent("plan_alert_toast_show").length, 2);
+
+    // Quando o silêncio acaba, o patamar de 10% ainda pode disparar.
+    quietNow = false;
+    const afterQuiet = await evaluateAndDispatchPlanAlerts(
+      "agy",
+      makeUsage(90, null),
+      NOW,
+    );
+    assert.equal(afterQuiet.length, 1);
+    assert.equal(afterQuiet[0].threshold, 10);
+    assert.equal(delivered.length, 2);
+
+    // 4) Fallback local de horário de silêncio (22h–7h) quando proativo_em_silencio não responde.
+    assert.equal(
+      isDefaultQuietHour(new Date(2026, 10, 24, 22, 0).getTime()),
+      true,
+    );
+    assert.equal(
+      isDefaultQuietHour(new Date(2026, 10, 24, 6, 59).getTime()),
+      true,
+    );
+    assert.equal(
+      isDefaultQuietHour(new Date(2026, 10, 24, 7, 0).getTime()),
+      false,
+    );
+    assert.equal(
+      isDefaultQuietHour(new Date(2026, 10, 24, 21, 59).getTime()),
+      false,
+    );
+
+    // 5) Desligado nas configurações: não dispara sink nem toast.
+    State.settings.planThresholdAlerts = false;
+    assert.equal(
+      (await evaluateAndDispatchPlanAlerts("codex", makeUsage(90, null), NOW))
+        .length,
+      0,
+    );
+    assert.equal(delivered.length, 2);
+
+    // 6) Pausado: também suprime.
+    State.settings.planThresholdAlerts = true;
+    State.paused = true;
+    assert.equal(
+      (await evaluateAndDispatchPlanAlerts("codex", makeUsage(90, null), NOW))
+        .length,
+      0,
+    );
+    assert.equal(delivered.length, 2);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });
 
 test("compactCenter preserva flag urgent e ação plan no notice de cota", () => {

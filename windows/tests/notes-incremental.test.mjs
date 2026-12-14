@@ -55,6 +55,25 @@ const mkPersona = (id, name, enabled = true) => ({
   color: "#E99A3D",
 });
 
+const toSummary = (n) => ({
+  id: n.id,
+  title: n.title,
+  start: n.start,
+  startLocal: n.startLocal ?? "",
+  status: n.status,
+  summary: n.summary ?? null,
+  keyPoints: n.keyPoints ?? [],
+  todos: n.todos ?? [],
+  review: n.review,
+  commentCount: n.comments?.length ?? 0,
+});
+
+const toNotesList = (state) => ({
+  notes: state.notes.map(toSummary),
+  recording: state.recording,
+  working: state.working,
+});
+
 async function mountNotes(t, initialState, initialPersonas, handlers = {}) {
   t.mock.method(globalThis, "setInterval", () => 1);
   t.mock.method(globalThis, "clearInterval", () => {});
@@ -62,6 +81,15 @@ async function mountNotes(t, initialState, initialPersonas, handlers = {}) {
   t.mock.method(internals, "invoke", async (cmd, args) => {
     if (cmd !== "plugin:event|listen") invoked.push([cmd, args]);
     if (handlers[cmd]) return handlers[cmd](args);
+    if (cmd === "notes_list") return structuredClone(toNotesList(initialState));
+    if (cmd === "notes_get") {
+      const note = initialState.notes.find((n) => n.id === args?.id) ?? null;
+      return {
+        note: note ? structuredClone(note) : null,
+        recording: initialState.recording,
+        working: [...initialState.working],
+      };
+    }
     if (cmd === "notes_state") return structuredClone(initialState);
     if (cmd === "personas_state") return structuredClone(initialPersonas);
     if (cmd === "agenda_detect") return (args.texts ?? []).map(() => false);
@@ -146,7 +174,7 @@ test("notes-changed com ID chama notes_get uma vez, personas_state zero vezes e 
   assert.match(sidebarItemsAfter[1].textContent, /1 coment\./);
 });
 
-test("notes-changed com string vazia dispara notes_state completo e reconcilia ambos os painéis", async (t) => {
+test("notes-changed com string vazia dispara notes_list + notes_get sem notes_state e reconcilia ambos os painéis", async (t) => {
   const now = Date.now();
   let serverState = {
     notes: [mkNote("n1", { title: "Antes da restauração", start: now })],
@@ -162,8 +190,30 @@ test("notes-changed com string vazia dispara notes_state completo e reconcilia a
       settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
     },
     {
-      notes_state: () => structuredClone(serverState),
+      notes_list: () => structuredClone(toNotesList(serverState)),
+      notes_get: ({ id }) => ({
+        note: structuredClone(
+          serverState.notes.find((n) => n.id === id) ?? null,
+        ),
+        recording: serverState.recording,
+        working: [...serverState.working],
+      }),
     },
+  );
+  assert.equal(
+    invoked.filter(([cmd]) => cmd === "notes_list").length,
+    1,
+    "montagem inicial deve chamar notes_list uma vez",
+  );
+  assert.equal(
+    invoked.filter(([cmd]) => cmd === "notes_get").length,
+    1,
+    "montagem inicial deve chamar notes_get uma vez para a nota selecionada",
+  );
+  assert.equal(
+    invoked.filter(([cmd]) => cmd === "notes_state").length,
+    0,
+    "montagem inicial não deve chamar notes_state quando busca está vazia",
   );
   clearInvoked();
 
@@ -182,8 +232,9 @@ test("notes-changed com string vazia dispara notes_state completo e reconcilia a
   emit("notes-changed", "");
   await flush();
 
-  assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
-  assert.equal(invoked.filter(([cmd]) => cmd === "notes_get").length, 0);
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_list").length, 1);
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_get").length, 1);
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 0);
   assert.equal(invoked.filter(([cmd]) => cmd === "personas_state").length, 0);
 
   const items = page.find(".hub-note-item");
@@ -397,6 +448,7 @@ test("notes-changed concorrentes coalescem e resposta antiga de notes_get não s
     working: [],
   };
 
+  let mounted = false;
   const { page, invoked, clearInvoked } = await mountNotes(
     t,
     { notes: [n1], recording: null, working: [] },
@@ -405,8 +457,29 @@ test("notes-changed concorrentes coalescem e resposta antiga de notes_get não s
       settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
     },
     {
-      notes_get: () =>
-        new Promise((resolve) => {
+      notes_list: () =>
+        structuredClone(
+          toNotesList(
+            mounted ? fullState : { notes: [n1], recording: null, working: [] },
+          ),
+        ),
+      notes_get: () => {
+        if (!mounted) {
+          mounted = true;
+          return {
+            note: structuredClone(n1),
+            recording: null,
+            working: [],
+          };
+        }
+        if (version >= 2) {
+          return {
+            note: structuredClone(fullState.notes[0]),
+            recording: null,
+            working: [],
+          };
+        }
+        return new Promise((resolve) => {
           const v = ++version;
           resolvers.push(() =>
             resolve({
@@ -415,8 +488,8 @@ test("notes-changed concorrentes coalescem e resposta antiga de notes_get não s
               working: [],
             }),
           );
-        }),
-      notes_state: () => structuredClone(fullState),
+        });
+      },
     },
   );
   clearInvoked();
@@ -451,6 +524,7 @@ test("exclusão via notes_get retornando note: null remove da lista e só redese
   const n1 = mkNote("n1", { title: "Primeira", start: now });
   const n2 = mkNote("n2", { title: "Segunda", start: now - 1000 });
 
+  let mountDone = false;
   const { page } = await mountNotes(
     t,
     { notes: [n1, n2], recording: null, working: [] },
@@ -459,7 +533,17 @@ test("exclusão via notes_get retornando note: null remove da lista e só redese
       settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
     },
     {
-      notes_get: () => ({ note: null, recording: null, working: [] }),
+      notes_get: ({ id }) => {
+        if (!mountDone) {
+          mountDone = true;
+          return {
+            note: structuredClone(id === "n1" ? n1 : n2),
+            recording: null,
+            working: [],
+          };
+        }
+        return { note: null, recording: null, working: [] };
+      },
     },
   );
 
@@ -475,4 +559,127 @@ test("exclusão via notes_get retornando note: null remove da lista e só redese
   await flush();
   assert.equal(page.find(".hub-note-item").length, 0);
   assert.notEqual(page.querySelector(".notes-doc-sheet"), sheetBefore);
+});
+
+test("clicar em nota não carregada busca notes_get uma única vez e cliques rápidos ignoram resposta antiga", async (t) => {
+  const now = Date.now();
+  const n1 = mkNote("n1", { title: "Primeira", start: now });
+  const n2 = mkNote("n2", { title: "Segunda", start: now - 1000 });
+  const n3 = mkNote("n3", { title: "Terceira", start: now - 2000 });
+  const pending = new Map();
+
+  const { page, invoked, clearInvoked } = await mountNotes(
+    t,
+    { notes: [n1, n2, n3], recording: null, working: [] },
+    {
+      personas: [],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
+    },
+    {
+      notes_get: ({ id }) => {
+        if (id === "n1") {
+          return { note: structuredClone(n1), recording: null, working: [] };
+        }
+        return new Promise((resolve) => {
+          pending.set(id, () =>
+            resolve({
+              note: structuredClone(id === "n2" ? n2 : n3),
+              recording: null,
+              working: [],
+            }),
+          );
+        });
+      },
+    },
+  );
+  clearInvoked();
+
+  const items = page.find(".hub-note-item");
+  assert.equal(items.length, 3);
+
+  // Rapidly click n2 then n3 before n2 resolves.
+  items[1].fire("click");
+  items[2].fire("click");
+  assert.deepEqual(
+    invoked.filter(([cmd]) => cmd === "notes_get"),
+    [
+      ["notes_get", { id: "n2" }],
+      ["notes_get", { id: "n3" }],
+    ],
+  );
+
+  // Resolve n3 first, then resolve stale n2: detail must stay on n3.
+  pending.get("n3")();
+  await flush();
+  assert.match(page.querySelector(".notes-doc-title").textContent, /Terceira/);
+
+  pending.get("n2")();
+  await flush();
+  assert.match(page.querySelector(".notes-doc-title").textContent, /Terceira/);
+
+  // Clicking n3 again uses the cache with zero extra notes_get calls.
+  clearInvoked();
+  items[2].fire("click");
+  await flush();
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_get").length, 0);
+});
+
+test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra texto na transcrição", async (t) => {
+  const now = Date.now();
+  const n1 = mkNote("n1", { title: "Reunião semanal", start: now });
+  const n2 = mkNote("n2", {
+    title: "Ideia solta",
+    start: now - 1000,
+    lines: [
+      {
+        id: "n2-l1",
+        speaker: "me",
+        start: 0,
+        end: 2,
+        text: "Palavra secreta quântica na transcrição",
+      },
+    ],
+  });
+
+  const { page, invoked, clearInvoked } = await mountNotes(
+    t,
+    { notes: [n1, n2], recording: null, working: [] },
+    {
+      personas: [],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
+    },
+  );
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 0);
+  clearInvoked();
+
+  const searchInput = page.querySelector(".notes-search-input");
+  searchInput.value = "quantica";
+  searchInput.fire("input");
+  await flush();
+
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
+  const items = page.find(".hub-note-item");
+  assert.equal(items.length, 1);
+  assert.match(items[0].textContent, /Ideia solta/);
+
+  // Subsequent searches reuse hydrated cache without calling notes_state again.
+  searchInput.value = "secreta";
+  searchInput.fire("input");
+  await flush();
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
+});
+
+test("lista vazia de notes_list pula notes_get e renderiza estado vazio", async (t) => {
+  const { page, invoked } = await mountNotes(
+    t,
+    { notes: [], recording: null, working: [] },
+    {
+      personas: [],
+      settings: { enableCharacterComment: true, maxCommentCharacters: 5 },
+    },
+  );
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_list").length, 1);
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_get").length, 0);
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 0);
+  assert.ok(page.find(".hub-state-empty").length >= 1);
 });

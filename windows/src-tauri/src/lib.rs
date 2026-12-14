@@ -908,12 +908,16 @@ fn permission_toast_show(
 #[cfg(windows)]
 #[tauri::command]
 fn plan_alert_toast_show(
+    app: AppHandle,
     toasts: State<'_, permission_notifications::PermissionToasts>,
     provider: String,
     window_key: String,
     title: String,
     body: String,
 ) -> bool {
+    if proativo::broker::direct_surface_for_app(&app) != Some(proativo::broker::Surface::Toast) {
+        return false;
+    }
     permission_notifications::show_plan_alert(&toasts, provider, window_key, title, body)
 }
 
@@ -1376,6 +1380,21 @@ fn open_settings_window(app: AppHandle, page: Option<String>) {
     show_hub(&app, Some(page.as_deref().unwrap_or("general")));
 }
 
+#[tauri::command]
+fn open_hub_palette(app: AppHandle) {
+    shortcuts::dispatch(&app, "openPalette");
+}
+
+#[tauri::command]
+fn trigger_shortcut(app: AppHandle, action: String) {
+    if matches!(
+        action.as_str(),
+        "openMeuDia" | "clipboardHistory" | "openPalette"
+    ) {
+        shortcuts::dispatch(&app, &action);
+    }
+}
+
 pub fn run() {
     // COM may launch the registered local server for an old toast after Coucou exits.
     // The class is only available in the live process; a new process must not open the app.
@@ -1443,6 +1462,8 @@ pub fn run() {
             clipboard::clipboard_clear,
             clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
+            clipboard::clipboard_get_prefs,
+            clipboard::clipboard_set_prefs,
             ocr::ocr_begin,
             ocr::ocr_copy,
             mail::mail_refresh,
@@ -1602,6 +1623,8 @@ pub fn run() {
             github_drafts::github_create_draft,
             open_n8n,
             open_settings_window,
+            open_hub_palette,
+            trigger_shortcut,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,
@@ -1753,9 +1776,11 @@ pub fn run() {
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
             vigia::vigia_add,
+            vigia::vigia_update,
             vigia::vigia_set_enabled,
             vigia::vigia_set_interval,
             vigia::vigia_remove,
+            vigia::vigia_check_now,
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
             rotinas::rotinas_view,
@@ -1825,6 +1850,7 @@ pub fn run() {
             flow::pill_focus,
             flow::pill_action,
             notes::notes_state,
+            notes::notes_list,
             notes::notes_get,
             notes::notes_start,
             notes::notes_idea,
