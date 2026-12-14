@@ -562,6 +562,57 @@ test("checagem manual chama vigia_check_now, desabilita o botão em voo e recupe
   internals.invoke = originalInvoke;
 });
 
+test("intervalos renderizam A cada antes do input e min depois, sem rótulos em memória", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    return view({
+      vigias: [
+        {
+          id: "w1",
+          kind: "ci",
+          target: "playertwo1/lumen",
+          intervalMin: 15,
+          enabled: true,
+          nextMs: null,
+          failures: 0,
+          lastError: null,
+          ci: null,
+          history: [],
+        },
+      ],
+      recentBefores: [],
+      recentAlerts: [],
+      latestSummary: null,
+    });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const intervalRows = [
+      ...page.find(".vg-interval-group"),
+      ...page.find(".av-actions"),
+    ].filter((row) => row.children[0]?.textContent === "A cada");
+    assert.equal(
+      intervalRows.length,
+      2,
+      "watcher row and add form interval rows rendered",
+    );
+    for (const row of intervalRows) {
+      const children = row.children;
+      assert.equal(children[0].textContent, "A cada");
+      assert.equal(children[1].tagName, "INPUT");
+      assert.equal(children[2].textContent, "min");
+    }
+    assert.match(page.textContent, /Últimos resumos/);
+    assert.match(page.textContent, /Nenhum resumo ainda/);
+    assert.doesNotMatch(page.textContent, /em memória|in memory/i);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
 test("abrir o Hub com resumos, compromissos e alertas não vistos registra clicou uma vez por timestamp", async () => {
   resetSeenBriefs();
   const recorded = [];

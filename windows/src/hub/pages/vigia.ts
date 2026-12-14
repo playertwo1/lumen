@@ -475,8 +475,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "vg-interval-group" },
-          h("span", { text: t("Every {count} min", { count: "" }).trim() }),
+          h("span", { text: t("Every") }),
           interval,
+          h("span", { text: t("min") }),
         ),
         actionBtns,
       ),
@@ -598,8 +599,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "av-actions" },
-        h("span", { text: t("Every {count} min", { count: "" }).trim() }),
+        h("span", { text: t("Every") }),
         every,
+        h("span", { text: t("min") }),
         button(t("Add watcher"), add, "", true),
       ),
     );
@@ -788,7 +790,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     feedCol.append(
       h("div", {
         class: "vg-eyebrow",
-        text: t("Latest briefs (in memory)"),
+        text: t("Latest briefs"),
       }),
     );
 
@@ -803,7 +805,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           { class: "vg-card vg-empty" },
           h("h3", {
             class: "vg-card-title",
-            text: t("No briefs in memory yet"),
+            text: t("No briefs yet"),
           }),
           h("p", {
             class: "hub-note",
