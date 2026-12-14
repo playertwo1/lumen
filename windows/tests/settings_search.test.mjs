@@ -46,6 +46,7 @@ const {
   FLOW_PAGES,
   MAIL_PAGES,
   NOTCH_PAGES,
+  ONBOARDING_PAGES,
   PILOT_PAGES,
   visibleSearchPages,
 } = await import("../src/hub/shell.ts");
@@ -55,6 +56,7 @@ const ALL_PAGES = [
   ...MAIL_PAGES,
   ...ASSISTANT_PAGES,
   ...PILOT_PAGES,
+  ...ONBOARDING_PAGES,
 ];
 const DOTTED_KEY_RE =
   /^(hub|flow|hooks|plugin|chat|phone|voice|shortcut|update|demo|settings|plan|claude-desktop|notes|alerts)\.[a-z0-9.-]+$/i;
@@ -174,11 +176,11 @@ test("SettingsSearch - SETTINGS_ENTRIES integrity and completeness", () => {
   }
 });
 
-test("SettingsSearch - PAGE_SEARCH_META covers all 30 PageIds with zero raw dotted keys or Mac-only strings", () => {
+test("SettingsSearch - PAGE_SEARCH_META covers all 31 PageIds with zero raw dotted keys or Mac-only strings", () => {
   const allIds = ALL_PAGES.map((p) => p.id).sort();
   const metaIds = Object.keys(PAGE_SEARCH_META).sort();
   assert.deepEqual(metaIds, allIds, "PAGE_SEARCH_META must cover every PageId");
-  assert.equal(allIds.length, 30, "Hub defines 30 pages");
+  assert.equal(allIds.length, 31, "Hub defines 31 pages");
 
   const forbiddenMacStrings = [
     "Launch at Mac startup",

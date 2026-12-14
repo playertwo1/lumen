@@ -58,7 +58,8 @@ export type PaletteActionId =
   | "open-chat"
   | "open-mail"
   | "open-shortcuts"
-  | "toggle-dictation";
+  | "toggle-dictation"
+  | "open-onboarding";
 
 export interface PaletteItem {
   id: string;
@@ -590,6 +591,22 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
           "desativar",
           "dictation",
           "toggle",
+        ],
+      },
+      {
+        id: "action.open-onboarding",
+        kind: "action",
+        actionId: "open-onboarding",
+        title: "Primeiros passos",
+        subtitle: "Abrir guia de configuração inicial do Lumen",
+        icon: "star",
+        keywords: [
+          "primeiros passos",
+          "guia",
+          "onboarding",
+          "setup",
+          "inicio",
+          "configurar",
         ],
       },
     );

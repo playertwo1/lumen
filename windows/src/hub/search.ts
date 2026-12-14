@@ -946,6 +946,20 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     ],
     sections: [],
   },
+
+  // ── Onboarding ──
+  onboarding: {
+    synonyms: [
+      "primeiros passos",
+      "onboarding",
+      "guia",
+      "setup",
+      "inicio",
+      "comecar",
+      "configuracao inicial",
+    ],
+    sections: [],
+  },
 };
 
 let cachedSettingsEntries: SettingsSearchEntry[] | null = null;

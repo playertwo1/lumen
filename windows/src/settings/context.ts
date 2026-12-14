@@ -40,6 +40,8 @@ export const settingsState = {
   generalSync: null as (() => void) | null,
   /** The shortcuts section on screen, told about the events listened to once in main. */
   shortcutsListener: null as ShortcutsListener | null,
+  /** Navigates the hosting Hub window to a given page (e.g. onboarding). */
+  navigateHub: null as ((page: PageId) => void) | null,
 };
 
 let saveSeq = 0;

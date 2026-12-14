@@ -100,7 +100,11 @@ const NOTCH_PAGE_BUILDERS: Partial<Record<PageId, NotchPageBuilder>> = {
   ),
 };
 
-let hub: { redraw(): void; current(): PageId } | null = null;
+let hub: {
+  redraw(): void;
+  current(): PageId;
+  navigate(page: PageId): void;
+} | null = null;
 
 function applyDirection() {
   document.documentElement.dir = isRtl() ? "rtl" : "ltr";
@@ -126,6 +130,7 @@ async function main() {
     renderNotch,
     getShortcutBindings: () => settingsState.settings.shortcuts,
   });
+  settingsState.navigateHub = (page) => hub?.navigate(page);
   onLanguageChange(() => {
     applyDirection();
     hub?.redraw();

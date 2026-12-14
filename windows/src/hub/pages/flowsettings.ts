@@ -145,6 +145,7 @@ export function modelsControl(
   ctx: HubContext,
   onReady?: () => void,
   which: SpeechModelWeights = "whisper",
+  opts: { downloadKind?: "" | "primary"; downloadLabel?: string } = {},
 ): HTMLElement {
   const el = h("div", {
     style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap",
@@ -158,7 +159,11 @@ export function modelsControl(
     const m = modelState(models, which);
     if (m.state === "missing") {
       el.append(
-        button(t("Download"), () => void FlowBridge.download(which), "primary"),
+        button(
+          opts.downloadLabel ?? t("Download"),
+          () => void FlowBridge.download(which),
+          opts.downloadKind ?? "primary",
+        ),
       );
     } else if (m.state === "downloading") {
       const bar = h(

@@ -303,6 +303,10 @@ export function createCommandPalette(
           );
           break;
         }
+        case "open-onboarding": {
+          opts.navigate("onboarding");
+          break;
+        }
       }
     }
   }
