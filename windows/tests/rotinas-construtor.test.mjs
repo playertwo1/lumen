@@ -439,6 +439,28 @@ test("a página: editar e salvar manda a rotina com o mesmo conteúdo; modelo pr
   internals.invoke = originalInvoke;
 });
 
+test("whatsapp_preparar_rascunho tem nome, ícone e resumo legível no catálogo", () => {
+  assert.equal(
+    c.nomeFerramenta("whatsapp_preparar_rascunho"),
+    "Preparar rascunho no WhatsApp",
+  );
+  assert.equal(c.iconeFerramenta("whatsapp_preparar_rascunho"), "chat");
+  assert.equal(
+    c.resumoPasso({
+      ferramenta: "whatsapp_preparar_rascunho",
+      argumentos: { chat_id: "c123", msg_id: "m456" },
+    }),
+    "preparar rascunho local no quadro de conversas",
+  );
+  assert.equal(
+    c.resumoPasso({
+      ferramenta: "whatsapp_preparar_rascunho",
+      argumentos: {},
+    }),
+    "preparar rascunho no WhatsApp",
+  );
+});
+
 test("não há timer no construtor (D10: 0 % de CPU)", () => {
   const src = readFileSync(
     new URL("../src/core/rotinas-construtor.ts", import.meta.url),

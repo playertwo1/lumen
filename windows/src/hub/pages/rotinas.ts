@@ -176,7 +176,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             class: "hub-note",
             text: `${riscoLabel(p.risco)} · ${p.descricao}`,
           }),
-          h("div", { class: "av-quote", text: argumentosTexto(p.argumentos) }),
+          h("div", {
+            class: "av-quote",
+            text: p.previa ?? argumentosTexto(p.argumentos),
+          }),
         ),
       );
     }

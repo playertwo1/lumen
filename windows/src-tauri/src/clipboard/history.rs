@@ -20,6 +20,8 @@ pub const MAX_FILES: usize = 50;
 pub const MAX_PINNED: usize = 20;
 /// A text longer than this (in characters) is not kept.
 pub const MAX_TEXT_CHARS: usize = 100_000;
+/// Characters of a text the list shows; the whole text is copied back.
+pub const PREVIEW_CHARS: usize = 320;
 /// One picture, as PNG bytes.
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 /// All the pictures together, as PNG bytes (unpinned ones live in memory only).
@@ -80,6 +82,39 @@ pub struct Item {
     pub source_app_id: Option<String>,
     /// Copied file paths for `Kind::Files` entries (paths only, capped at `MAX_FILES`).
     pub files: Vec<String>,
+    /// Precomputed lowercase copy of `text` for fast search without per-query allocation.
+    pub text_lower: String,
+    /// Precomputed character count of `text` (0 for non-text items).
+    pub char_count: usize,
+    /// Precomputed non-empty line count of `text` (0 for non-text items).
+    pub line_count: usize,
+    /// Precomputed preview of `text` capped at `PREVIEW_CHARS` (empty for non-text items).
+    pub preview: String,
+    /// Precomputed lowercase copy of `source_app`, if known.
+    pub source_app_lower: Option<String>,
+    /// Precomputed lowercase copy of `source_app_id`, if known.
+    pub source_app_id_lower: Option<String>,
+    /// Precomputed lowercase basenames of `files` for `Kind::Files` entries.
+    pub files_basenames_lower: Vec<String>,
+}
+
+impl Item {
+    /// Builds a centered preview snippet around the first occurrence of an already-trimmed,
+    /// already-lowercased `needle`, reusing precomputed `text_lower`, `char_count`, and `preview`.
+    pub fn match_snippet_lower(&self, needle: &str, max_chars: usize) -> String {
+        if self.kind != Kind::Text {
+            return String::new();
+        }
+        let precomputed_preview = (max_chars == PREVIEW_CHARS).then_some(self.preview.as_str());
+        match_snippet_with_lower(
+            &self.text,
+            &self.text_lower,
+            self.char_count,
+            precomputed_preview,
+            needle,
+            max_chars,
+        )
+    }
 }
 
 /// What the clipboard says about the copy's privacy (see `skip`).
@@ -156,8 +191,9 @@ impl History {
 
     /// What the list shows: pinned first, then by recency.
     pub fn display_order(&self) -> Vec<&Item> {
-        let mut out: Vec<&Item> = self.items.iter().collect();
-        out.sort_by_key(|item| !item.pinned);
+        let mut out = Vec::with_capacity(self.items.len());
+        out.extend(self.items.iter().filter(|item| item.pinned));
+        out.extend(self.items.iter().filter(|item| !item.pinned));
         out
     }
 
@@ -190,7 +226,15 @@ impl History {
         source_app: Option<String>,
         source_app_id: Option<String>,
     ) -> Option<u64> {
-        if text.trim().is_empty() || text.chars().count() > MAX_TEXT_CHARS {
+        if text.trim().is_empty() {
+            return None;
+        }
+        let char_count = if text.is_ascii() {
+            text.len()
+        } else {
+            text.chars().count()
+        };
+        if char_count > MAX_TEXT_CHARS {
             return None;
         }
         if let Some(pos) = self
@@ -201,6 +245,11 @@ impl History {
             return Some(self.bring_to_front_with_source(pos, now_ms, source_app, source_app_id));
         }
         let id = self.new_id();
+        let text_lower = text.to_lowercase();
+        let line_count = text_lines(text);
+        let preview = build_preview(text, PREVIEW_CHARS);
+        let source_app_lower = source_app.as_deref().map(str::to_lowercase);
+        let source_app_id_lower = source_app_id.as_deref().map(str::to_lowercase);
         self.items.insert(
             0,
             Item {
@@ -217,6 +266,13 @@ impl History {
                 source_app,
                 source_app_id,
                 files: Vec::new(),
+                text_lower,
+                char_count,
+                line_count,
+                preview,
+                source_app_lower,
+                source_app_id_lower,
+                files_basenames_lower: Vec::new(),
             },
         );
         self.trim();
@@ -261,6 +317,8 @@ impl History {
             return Some(self.bring_to_front_with_source(pos, now_ms, source_app, source_app_id));
         }
         let id = self.new_id();
+        let source_app_lower = source_app.as_deref().map(str::to_lowercase);
+        let source_app_id_lower = source_app_id.as_deref().map(str::to_lowercase);
         self.items.insert(
             0,
             Item {
@@ -277,6 +335,13 @@ impl History {
                 source_app,
                 source_app_id,
                 files: Vec::new(),
+                text_lower: String::new(),
+                char_count: 0,
+                line_count: 0,
+                preview: String::new(),
+                source_app_lower,
+                source_app_id_lower,
+                files_basenames_lower: Vec::new(),
             },
         );
         self.trim();
@@ -308,6 +373,12 @@ impl History {
             return Some(self.bring_to_front_with_source(pos, now_ms, source_app, source_app_id));
         }
         let id = self.new_id();
+        let source_app_lower = source_app.as_deref().map(str::to_lowercase);
+        let source_app_id_lower = source_app_id.as_deref().map(str::to_lowercase);
+        let files_basenames_lower = cleaned
+            .iter()
+            .map(|p| file_basename(p).to_lowercase())
+            .collect();
         self.items.insert(
             0,
             Item {
@@ -324,6 +395,13 @@ impl History {
                 source_app,
                 source_app_id,
                 files: cleaned,
+                text_lower: String::new(),
+                char_count: 0,
+                line_count: 0,
+                preview: String::new(),
+                source_app_lower,
+                source_app_id_lower,
+                files_basenames_lower,
             },
         );
         self.trim();
@@ -348,9 +426,11 @@ impl History {
         let mut item = self.items.remove(pos);
         item.at_ms = now_ms;
         if source_app.is_some() {
+            item.source_app_lower = source_app.as_deref().map(str::to_lowercase);
             item.source_app = source_app;
         }
         if source_app_id.is_some() {
+            item.source_app_id_lower = source_app_id.as_deref().map(str::to_lowercase);
             item.source_app_id = source_app_id;
         }
         let id = item.id;
@@ -403,54 +483,66 @@ impl History {
     /// filtered by `kind` and `pinned_only`.
     pub fn search(&self, query: &str, kind: KindFilter, pinned_only: bool) -> Vec<&Item> {
         let needle = query.trim().to_lowercase();
-        self.display_order()
-            .into_iter()
-            .filter(|item| {
-                if pinned_only && !item.pinned {
-                    return false;
-                }
-                match kind {
-                    KindFilter::All => true,
-                    KindFilter::Text => item.kind == Kind::Text,
-                    KindFilter::Image => item.kind == Kind::Image,
-                    KindFilter::Files => item.kind == Kind::Files,
-                }
-            })
-            .filter(|item| {
-                if needle.is_empty() {
-                    return true;
-                }
-                let app_matches = item
-                    .source_app
+        let matches_item = |item: &&Item| -> bool {
+            let kind_ok = match kind {
+                KindFilter::All => true,
+                KindFilter::Text => item.kind == Kind::Text,
+                KindFilter::Image => item.kind == Kind::Image,
+                KindFilter::Files => item.kind == Kind::Files,
+            };
+            if !kind_ok {
+                return false;
+            }
+            if needle.is_empty() {
+                return true;
+            }
+            let app_matches = item
+                .source_app_lower
+                .as_deref()
+                .is_some_and(|app| app.contains(&needle))
+                || item
+                    .source_app_id_lower
                     .as_deref()
-                    .is_some_and(|app| app.to_lowercase().contains(&needle))
-                    || item
-                        .source_app_id
-                        .as_deref()
-                        .is_some_and(|id| id.to_lowercase().contains(&needle));
-                if app_matches {
-                    return true;
+                    .is_some_and(|id| id.contains(&needle));
+            if app_matches {
+                return true;
+            }
+            match item.kind {
+                Kind::Text => item.text_lower.contains(&needle),
+                Kind::Image => {
+                    let meta = format!(
+                        "imagem {}x{} {}×{}",
+                        item.width, item.height, item.width, item.height
+                    );
+                    meta.contains(&needle)
                 }
-                match item.kind {
-                    Kind::Text => item.text.to_lowercase().contains(&needle),
-                    Kind::Image => {
-                        let meta = format!(
-                            "imagem {}x{} {}×{}",
-                            item.width, item.height, item.width, item.height
-                        );
-                        meta.contains(&needle)
-                    }
-                    Kind::Files => {
-                        let meta = format!("{} arquivos arquivo", item.files.len());
-                        meta.contains(&needle)
-                            || item
-                                .files
-                                .iter()
-                                .any(|p| file_basename(p).to_lowercase().contains(&needle))
-                    }
+                Kind::Files => {
+                    let meta = format!("{} arquivos arquivo", item.files.len());
+                    meta.contains(&needle)
+                        || item
+                            .files_basenames_lower
+                            .iter()
+                            .any(|basename| basename.contains(&needle))
                 }
-            })
-            .collect()
+            }
+        };
+
+        let mut out = Vec::new();
+        out.extend(
+            self.items
+                .iter()
+                .filter(|item| item.pinned)
+                .filter(matches_item),
+        );
+        if !pinned_only {
+            out.extend(
+                self.items
+                    .iter()
+                    .filter(|item| !item.pinned)
+                    .filter(matches_item),
+            );
+        }
+        out
     }
 
     pub fn images_total(&self) -> usize {
@@ -643,61 +735,122 @@ impl StoredHistory {
     }
 }
 
+/// Builds a UTF-8-safe preview of at most `max_chars` characters, appending `…` when truncated.
+pub fn build_preview(text: &str, max_chars: usize) -> String {
+    let mut chars = text.chars();
+    let mut out: String = chars.by_ref().take(max_chars).collect();
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
+}
+
 /// Counts non-empty lines in `text`.
 pub fn text_lines(text: &str) -> usize {
     text.lines().filter(|line| !line.trim().is_empty()).count()
 }
 
-/// Builds a UTF-8-safe preview snippet of at most `max_chars` characters (plus optional `…`
-/// markers), centered around the first case-insensitive occurrence of `query` when it falls past
-/// the beginning of `text`.
-pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let total = chars.len();
-    let needle_chars: Vec<char> = query.trim().to_lowercase().chars().collect();
-    if needle_chars.is_empty() || total <= max_chars {
-        let mut out: String = chars.iter().take(max_chars).collect();
-        if total > max_chars {
-            out.push('…');
+/// Maps a UTF-8 byte offset in `text.to_lowercase()` back to the originating character index in
+/// `text`, handling Unicode case expansion (such as `'İ'` -> `"i\u{307}"`) without allocating.
+fn lower_byte_offset_to_orig_char(text: &str, lower_byte_pos: usize) -> usize {
+    let mut lower_bytes = 0usize;
+    for (idx, ch) in text.chars().enumerate() {
+        let ch_lower_len = if ch.is_ascii() {
+            1
+        } else {
+            ch.to_lowercase().map(char::len_utf8).sum()
+        };
+        if lower_byte_pos < lower_bytes + ch_lower_len {
+            return idx;
         }
-        return out;
+        lower_bytes += ch_lower_len;
+    }
+    text.chars().count()
+}
+
+fn match_snippet_with_lower(
+    text: &str,
+    text_lower: &str,
+    char_count: usize,
+    precomputed_preview: Option<&str>,
+    needle: &str,
+    max_chars: usize,
+) -> String {
+    if needle.is_empty() || char_count <= max_chars {
+        if let Some(preview) = precomputed_preview {
+            return preview.to_string();
+        }
+        return build_preview(text, max_chars);
     }
 
-    // Map each lowercased char back to its originating char index in `chars` so Unicode case
-    // expansion (e.g. 'İ' -> "i\u{307}") never panics or misaligns boundaries.
-    let mut lower_chars: Vec<char> = Vec::with_capacity(total);
-    let mut orig_idx: Vec<usize> = Vec::with_capacity(total);
-    for (idx, &ch) in chars.iter().enumerate() {
-        for lc in ch.to_lowercase() {
-            lower_chars.push(lc);
-            orig_idx.push(idx);
+    let Some(lower_byte_pos) = text_lower.find(needle) else {
+        if let Some(preview) = precomputed_preview {
+            return preview.to_string();
         }
-    }
-
-    let match_start_char = lower_chars
-        .windows(needle_chars.len())
-        .position(|w| w == needle_chars.as_slice())
-        .map(|pos| orig_idx[pos]);
-
-    let start = match match_start_char {
-        Some(pos) if pos + needle_chars.len() > max_chars => {
-            let lead = max_chars / 3;
-            pos.saturating_sub(lead)
-                .min(total.saturating_sub(max_chars))
-        }
-        _ => 0,
+        return build_preview(text, max_chars);
     };
-    let end = (start + max_chars).min(total);
 
-    let mut out = String::new();
+    let is_ascii = char_count == text.len();
+    let match_start_char = if is_ascii {
+        lower_byte_pos
+    } else {
+        lower_byte_offset_to_orig_char(text, lower_byte_pos)
+    };
+    let needle_char_len = if needle.is_ascii() {
+        needle.len()
+    } else {
+        needle.chars().count()
+    };
+
+    if match_start_char + needle_char_len <= max_chars {
+        if let Some(preview) = precomputed_preview {
+            return preview.to_string();
+        }
+        return build_preview(text, max_chars);
+    }
+
+    let lead = max_chars / 3;
+    let start = match_start_char
+        .saturating_sub(lead)
+        .min(char_count.saturating_sub(max_chars));
+    let end = (start + max_chars).min(char_count);
+
+    let mut out = String::with_capacity(max_chars + 6);
     if start > 0 {
         out.push('…');
     }
-    out.extend(&chars[start..end]);
-    if end < total {
+    if is_ascii {
+        out.push_str(&text[start..end]);
+    } else {
+        for ch in text.chars().skip(start).take(end - start) {
+            out.push(ch);
+        }
+    }
+    if end < char_count {
         out.push('…');
     }
     out
+}
+
+/// Builds a UTF-8-safe preview snippet of at most `max_chars` characters (plus optional `…`
+/// markers), centered around the first case-insensitive occurrence of `query` when it falls past
+/// the beginning of `text`.
+#[allow(dead_code)]
+pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> String {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return build_preview(text, max_chars);
+    }
+    let char_count = if text.is_ascii() {
+        text.len()
+    } else {
+        text.chars().count()
+    };
+    if char_count <= max_chars {
+        return text.to_string();
+    }
+    let text_lower = text.to_lowercase();
+    match_snippet_with_lower(text, &text_lower, char_count, None, &needle, max_chars)
 }
 
 #[cfg(test)]
@@ -1069,5 +1222,377 @@ mod tests {
         assert_eq!(text_lines(""), 0);
         assert_eq!(text_lines("uma linha"), 1);
         assert_eq!(text_lines("a\n\nb\r\nc"), 3);
+    }
+
+    /// Reference `match_snippet` using full `Vec<char>` + `orig_idx` mapping to validate exact
+    /// parity with the optimized zero-`Vec<char>` implementation.
+    fn reference_match_snippet(text: &str, query: &str, max_chars: usize) -> String {
+        let chars: Vec<char> = text.chars().collect();
+        let total = chars.len();
+        let needle_chars: Vec<char> = query.trim().to_lowercase().chars().collect();
+        if needle_chars.is_empty() || total <= max_chars {
+            let mut out: String = chars.iter().take(max_chars).collect();
+            if total > max_chars {
+                out.push('…');
+            }
+            return out;
+        }
+
+        let mut lower_chars: Vec<char> = Vec::with_capacity(total);
+        let mut orig_idx: Vec<usize> = Vec::with_capacity(total);
+        for (idx, &ch) in chars.iter().enumerate() {
+            for lc in ch.to_lowercase() {
+                lower_chars.push(lc);
+                orig_idx.push(idx);
+            }
+        }
+
+        let match_start_char = lower_chars
+            .windows(needle_chars.len())
+            .position(|w| w == needle_chars.as_slice())
+            .map(|pos| orig_idx[pos]);
+
+        let start = match match_start_char {
+            Some(pos) if pos + needle_chars.len() > max_chars => {
+                let lead = max_chars / 3;
+                pos.saturating_sub(lead)
+                    .min(total.saturating_sub(max_chars))
+            }
+            _ => 0,
+        };
+        let end = (start + max_chars).min(total);
+
+        let mut out = String::new();
+        if start > 0 {
+            out.push('…');
+        }
+        out.extend(&chars[start..end]);
+        if end < total {
+            out.push('…');
+        }
+        out
+    }
+
+    #[test]
+    fn pt_br_case_folding_search_and_snippet() {
+        let mut h = History::new();
+        let text = format!(
+            "{}ÁLVARO preparou a AÇÃO e ÉPOCA de CORAÇÃO{}",
+            "p".repeat(350),
+            "q".repeat(60)
+        );
+        let id = h
+            .add_text_with_source(&text, 1, Some("Anotações".into()), Some("anotacoes".into()))
+            .unwrap();
+
+        for query in [
+            "álvaro",
+            "AÇÃO",
+            "ação",
+            "época",
+            "coração",
+            "ç",
+            "anotações",
+        ] {
+            let hits = h.search(query, KindFilter::All, false);
+            assert_eq!(hits.len(), 1, "expected match for query '{query}'");
+            assert_eq!(hits[0].id, id);
+
+            let needle = query.trim().to_lowercase();
+            let got = hits[0].match_snippet_lower(&needle, PREVIEW_CHARS);
+            let expected = reference_match_snippet(&text, query, PREVIEW_CHARS);
+            assert_eq!(got, expected, "snippet mismatch for query '{query}'");
+            assert_eq!(match_snippet(&text, query, PREVIEW_CHARS), expected);
+        }
+    }
+
+    #[test]
+    fn unicode_expansion_search_and_snippet() {
+        let mut h = History::new();
+        let text = format!("{}İSTANBUL_DEPLOY_TOKEN{}", "İ".repeat(400), "z".repeat(80));
+        let id = h.add_text(&text, 1).unwrap();
+        let item = h.get(id).unwrap();
+        assert_eq!(item.char_count, text.chars().count());
+
+        for query in ["deploy_token", "İSTANBUL", "i\u{307}stanbul", "\u{307}s"] {
+            let hits = h.search(query, KindFilter::All, false);
+            assert_eq!(hits.len(), 1, "expected match for query '{query}'");
+            let needle = query.trim().to_lowercase();
+            let got = item.match_snippet_lower(&needle, PREVIEW_CHARS);
+            let expected = reference_match_snippet(&text, query, PREVIEW_CHARS);
+            assert_eq!(got, expected, "snippet mismatch for query '{query}'");
+            assert_eq!(match_snippet(&text, query, PREVIEW_CHARS), expected);
+        }
+    }
+
+    #[test]
+    fn match_snippet_centering_edges() {
+        let mut h = History::new();
+        let short_id = h.add_text("texto curto", 1).unwrap();
+        let short = h.get(short_id).unwrap();
+        assert_eq!(
+            short.match_snippet_lower("curto", PREVIEW_CHARS),
+            "texto curto"
+        );
+        assert_eq!(short.match_snippet_lower("", PREVIEW_CHARS), "texto curto");
+
+        let long = format!(
+            "inicio_match {} meio_match {} fim_match",
+            "a".repeat(500),
+            "b".repeat(500)
+        );
+        let long_id = h
+            .add_text_with_source(&long, 2, Some("Figma".into()), Some("figma".into()))
+            .unwrap();
+        let long_item = h.get(long_id).unwrap();
+
+        // Empty query, early match, and non-text (source_app) match all return precomputed preview.
+        assert_eq!(
+            long_item.match_snippet_lower("", PREVIEW_CHARS),
+            long_item.preview
+        );
+        assert_eq!(
+            long_item.match_snippet_lower("inicio_match", PREVIEW_CHARS),
+            long_item.preview
+        );
+        assert_eq!(
+            long_item.match_snippet_lower("figma", PREVIEW_CHARS),
+            long_item.preview
+        );
+
+        // Middle match gets both leading and trailing ellipses.
+        let mid = long_item.match_snippet_lower("meio_match", PREVIEW_CHARS);
+        assert_eq!(
+            mid,
+            reference_match_snippet(&long, "meio_match", PREVIEW_CHARS)
+        );
+        assert!(mid.starts_with('…') && mid.ends_with('…'));
+        assert!(mid.contains("meio_match"));
+
+        // End match clamps to end and omits trailing ellipsis.
+        let end = long_item.match_snippet_lower("fim_match", PREVIEW_CHARS);
+        assert_eq!(
+            end,
+            reference_match_snippet(&long, "fim_match", PREVIEW_CHARS)
+        );
+        assert!(end.starts_with('…') && !end.ends_with('…'));
+        assert!(end.contains("fim_match"));
+    }
+
+    #[test]
+    fn bring_to_front_with_source_refreshes_lowercased_source_metadata() {
+        let mut h = History::new();
+        let text_id = h
+            .add_text_with_source(
+                "mesmo texto",
+                1,
+                Some("Notepad".into()),
+                Some("notepad".into()),
+            )
+            .unwrap();
+        assert_eq!(h.search("notepad", KindFilter::All, false).len(), 1);
+
+        // Re-adding same text with new source app refreshes source_app_lower and source_app_id_lower.
+        assert_eq!(
+            h.add_text_with_source(
+                "mesmo texto",
+                2,
+                Some("VS Code".into()),
+                Some("Code".into())
+            ),
+            Some(text_id)
+        );
+        assert_eq!(h.search("notepad", KindFilter::All, false).len(), 0);
+        assert_eq!(h.search("vs code", KindFilter::All, false).len(), 1);
+        assert_eq!(h.search("code", KindFilter::All, false).len(), 1);
+
+        // Re-adding with None preserves existing source metadata.
+        assert_eq!(
+            h.add_text_with_source("mesmo texto", 3, None, None),
+            Some(text_id)
+        );
+        assert_eq!(h.search("vs code", KindFilter::All, false).len(), 1);
+
+        // Same behavior for images and files.
+        let img_id = h
+            .add_image_with_source(
+                77,
+                100,
+                10,
+                10,
+                "t".into(),
+                4,
+                Some("Paint".into()),
+                Some("mspaint".into()),
+            )
+            .unwrap();
+        assert_eq!(
+            h.add_image_with_source(
+                77,
+                100,
+                10,
+                10,
+                "t".into(),
+                5,
+                Some("Figma".into()),
+                Some("figma".into()),
+            ),
+            Some(img_id)
+        );
+        assert_eq!(h.search("mspaint", KindFilter::Image, false).len(), 0);
+        assert_eq!(h.search("figma", KindFilter::Image, false).len(), 1);
+
+        let files = vec![r"C:\Docs\Planilha.xlsx".to_string()];
+        let files_id = h
+            .add_files(
+                files.clone(),
+                6,
+                Some("Explorer".into()),
+                Some("explorer".into()),
+            )
+            .unwrap();
+        assert_eq!(
+            h.add_files(
+                files,
+                7,
+                Some("Total Commander".into()),
+                Some("totalcmd".into())
+            ),
+            Some(files_id)
+        );
+        assert_eq!(h.search("explorer", KindFilter::Files, false).len(), 0);
+        assert_eq!(h.search("totalcmd", KindFilter::Files, false).len(), 1);
+        assert_eq!(h.search("planilha.xlsx", KindFilter::Files, false).len(), 1);
+    }
+
+    #[test]
+    fn stored_history_round_trip_omits_in_memory_fields_and_rebuilds_metadata() {
+        let mut h = History::new();
+        let text = format!("Linha 1\n\nLinha 2 {}", "Á".repeat(400));
+        let id = h
+            .add_text_with_source(&text, 10, Some("Chrome".into()), Some("chrome".into()))
+            .unwrap();
+        assert!(h.set_pinned(id, true));
+        h.add_files(
+            vec![r"C:\Projetos\Relatório.pdf".into()],
+            20,
+            Some("Explorer".into()),
+            Some("explorer".into()),
+        );
+
+        let snap = h.stored_history();
+        let json = serde_json::to_string(&snap).unwrap();
+        for forbidden in [
+            "textLower",
+            "charCount",
+            "lineCount",
+            "preview",
+            "sourceAppLower",
+            "sourceAppIdLower",
+            "filesBasenamesLower",
+        ] {
+            assert!(
+                !json.contains(forbidden),
+                "StoredHistory JSON must not include in-memory field {forbidden}"
+            );
+        }
+
+        let parsed = StoredHistory::from_json_slice(json.as_bytes()).unwrap();
+        assert_eq!(parsed, snap);
+
+        let rebuilt = History::from_stored(parsed.texts);
+        let restored = &rebuilt.items()[0];
+        assert_eq!(restored.char_count, text.chars().count());
+        assert_eq!(restored.line_count, 2);
+        assert_eq!(restored.preview, build_preview(&text, PREVIEW_CHARS));
+        assert_eq!(rebuilt.search("ááá", KindFilter::Text, true).len(), 1);
+        assert_eq!(rebuilt.search("chrome", KindFilter::All, true).len(), 1);
+    }
+
+    #[test]
+    fn benchmark_search_500_items_100k_chars() {
+        use std::time::Instant;
+
+        let mut h = History::with_max_items(MAX_MAX_ITEMS);
+        let chunk = "Linha de texto comum com palavras repetidas para teste.\n";
+        let chunk_chars = chunk.chars().count();
+        for i in 0..MAX_MAX_ITEMS {
+            let header = format!("ITEM_{i:03} ");
+            let tail = if i == MAX_MAX_ITEMS - 1 {
+                " TOKEN_RARO_UNICO_499"
+            } else {
+                ""
+            };
+            let header_chars = header.chars().count();
+            let tail_chars = tail.chars().count();
+            let body_target = MAX_TEXT_CHARS - header_chars - tail_chars;
+            let mut text = String::with_capacity(MAX_TEXT_CHARS + 64);
+            text.push_str(&header);
+            let reps = body_target / chunk_chars;
+            for _ in 0..reps {
+                text.push_str(chunk);
+            }
+            let rem = body_target - reps * chunk_chars;
+            for _ in 0..rem {
+                text.push('x');
+            }
+            text.push_str(tail);
+            assert_eq!(text.chars().count(), MAX_TEXT_CHARS);
+            h.add_text_with_source(
+                &text,
+                i as u64 + 1,
+                Some("VS Code".into()),
+                Some("code".into()),
+            )
+            .expect("item should be inserted");
+        }
+        assert_eq!(h.items().len(), MAX_MAX_ITEMS);
+
+        let queries = [
+            ("empty", "", MAX_MAX_ITEMS),
+            ("rare", "token_raro_unico_499", 1),
+            ("broad", "palavras repetidas", MAX_MAX_ITEMS),
+        ];
+        let iters = 15usize;
+        for (label, q, expected_matches) in queries {
+            let needle = q.trim().to_lowercase();
+            let mut times_us = Vec::with_capacity(iters);
+            for _ in 0..iters {
+                let t0 = Instant::now();
+                let hits = h.search(q, KindFilter::All, false);
+                assert_eq!(hits.len(), expected_matches);
+                let mut sink = 0usize;
+                for item in hits {
+                    let prev = item.preview.as_str();
+                    let snip = item.match_snippet_lower(&needle, PREVIEW_CHARS);
+                    sink = sink
+                        .wrapping_add(prev.len() + snip.len() + item.char_count + item.line_count);
+                }
+                std::hint::black_box(sink);
+                times_us.push(t0.elapsed().as_micros() as u64);
+            }
+            times_us.sort_unstable();
+            let median_us = times_us[times_us.len() / 2];
+            let p95_us = times_us[((times_us.len() * 95).div_ceil(100)).saturating_sub(1)];
+            eprintln!(
+                "POST-FIX {label}: matches={expected_matches}, median={:.2}ms, p95={:.2}ms",
+                median_us as f64 / 1000.0,
+                p95_us as f64 / 1000.0
+            );
+            // Regression guard against full-text rescanning (baseline was ~1588ms empty, ~140ms
+            // rare, ~6212ms broad in debug mode). Use generous thresholds so CI runners never flake
+            // while still catching any accidental full-text rescanning.
+            let max_median_ms: u64 = match label {
+                "empty" => 50,
+                "rare" => 1000,
+                "broad" => 250,
+                _ => 500,
+            };
+            assert!(
+                median_us <= max_median_ms * 1000,
+                "regression: {label} median {:.2}ms exceeded {max_median_ms}ms threshold",
+                median_us as f64 / 1000.0
+            );
+        }
     }
 }

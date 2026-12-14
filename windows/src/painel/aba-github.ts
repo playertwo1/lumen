@@ -5,6 +5,7 @@
 // confirmações; nada é publicado daqui por conta própria.
 
 import { clear, h, scrollableRegion, svg } from "../views/dom";
+import { wireMasterList } from "../views/a11y";
 import { paneHead, sectionHeading } from "./acessibilidade";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
@@ -194,6 +195,7 @@ function itemRow(
       type: "button",
       class: on ? "pn-row on" : "pn-row",
       "aria-current": on ? "true" : undefined,
+      "data-focus-key": `gh:row:${item.key}`,
       onclick: () => select(item.key),
     },
     dot,
@@ -416,11 +418,38 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
     { class: "pn-search-wrap" },
     svg(SEARCH_PATH, 16, { stroke: 1.8 }),
     search,
+    h("kbd", { class: "pn-search-kbd", "aria-hidden": "true", text: "/" }),
   );
+  const clearBtn = h("button", {
+    type: "button",
+    class: "pn-clear-filters",
+    "data-focus-key": "gh:clear-filters",
+    text: "Limpar filtros",
+    onclick: () => {
+      query = "";
+      search.value = "";
+      o.onQuery?.("");
+      syncClear();
+      fill();
+      search.focus();
+    },
+  });
+  const clearBar = h(
+    "div",
+    { class: "pn-filters-bar pn-filters-bar-end" },
+    clearBtn,
+  );
+  const syncClear = () => {
+    const active = query.trim().length > 0;
+    clearBar.hidden = !active;
+    clearBar.style.display = active ? "" : "none";
+  };
+  syncClear();
   const rows = scrollableRegion(
     h("div", { class: "pn-rows" }),
     "Itens do GitHub",
   );
+  const masterList = wireMasterList({ list: rows });
   const fill = () => {
     clear(rows);
     const filtered = filterGhSections(sections, query);
@@ -431,16 +460,19 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
           text: t("No GitHub item matches your search."),
         }),
       );
+      masterList.sync();
       return;
     }
     rows.append(
       ...filtered.flatMap((s) => sectionBlock(s, o.selected, o.select)),
     );
+    masterList.sync();
   };
   fill();
   search.addEventListener("input", () => {
     query = search.value;
     o.onQuery?.(query);
+    syncClear();
     fill();
   });
   const list = pane(
@@ -454,6 +486,7 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
         })
       : null,
     searchBox,
+    clearBar,
     rows,
   );
 

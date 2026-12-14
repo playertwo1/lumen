@@ -5,7 +5,7 @@
 import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
 import { trapFocus } from "../views/a11y";
-import { announce, statusBanner } from "../core/live-region";
+import { announce, ensureLiveRegions } from "../core/live-region";
 import {
   LUMEN_WINDOWS,
   PRODUCT_NAME,
@@ -398,6 +398,7 @@ const DEFAULT_STATUS: FlowStatus = {
 let activeHubPaletteCleanup: (() => void) | null = null;
 
 export async function startHub(root: HTMLElement, opts: HubOptions) {
+  ensureLiveRegions();
   activeHubPaletteCleanup?.();
   activeHubPaletteCleanup = null;
   document.body.classList.add("hub-window");
@@ -449,11 +450,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let hasMountedPage = false;
   let sidebarCounts: SidebarCounts = {};
   let countersRefreshToken = 0;
-  const statusLine = statusBanner({
-    tag: "button",
+  const statusLine = h("button", {
     type: "button",
     class: "hub-status",
   }) as HTMLButtonElement;
+  let lastStatusText: string | null = null;
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
@@ -640,11 +641,14 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       }),
       h("span", {
         class: "hub-status-text",
-        "aria-live": "polite",
         text,
       }),
       chevron,
     );
+    if (lastStatusText !== null && text !== lastStatusText) {
+      announce(text, { politeness: "polite" });
+    }
+    lastStatusText = text;
   }
 
   function setOpen(group: SidebarGroup, open: boolean, animate: boolean) {

@@ -241,3 +241,160 @@ test("uma fala pendente gerada antes do silêncio fica suprimida enquanto o sil�
   await Falas.checkInstrucoes(host, NOW);
   assert.match(Falas.current.lines.join(" "), /Aviso pendente/);
 });
+
+test("Falas.runChecks serializa Bom dia, Fechar o dia e checagens com IA sem perder instrução na mesma janela", async () => {
+  State.settings.falaBomDia = true;
+  State.settings.falaBomDiaHora = 8;
+  State.settings.falaFecharDia = false;
+  State.settings.falaInstrucoes = [instrucao("a")];
+  respostas.push({
+    fim: "avisou",
+    texto: "Aviso da checagem junto com Bom dia.",
+  });
+
+  await Falas.runChecks(host, NOW);
+  assert.deepEqual(
+    sent("falas_instrucao_rodar").map((x) => x.id),
+    ["a"],
+    "checkInstrucoes roda no mesmo ciclo mesmo com Bom dia devido",
+  );
+  assert.equal(Falas.current.kind, "instrucao");
+  assert.equal(Falas.current.instrucaoId, "a");
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "instrucao", outcome: "mostrou", targetHash: "a" },
+  ]);
+});
+
+test("Falas.runChecks coalesces disparos sobrepostos em uma única passada seguinte", async () => {
+  State.settings.falaBomDia = false;
+  State.settings.falaFecharDia = false;
+  State.settings.falaInstrucoes = [instrucao("a"), instrucao("b")];
+  respostas.push(
+    { fim: "pulou", texto: null },
+    { fim: "pulou", texto: null },
+    { fim: "pulou", texto: null },
+  );
+
+  // Dispara 3 vezes sobrepostas: a 1ª roda "a" e as 2 sobrepostas coalescem em uma única passada para "b".
+  const p1 = Falas.runChecks(host, NOW);
+  const p2 = Falas.runChecks(host, NOW);
+  const p3 = Falas.runChecks(host, NOW);
+  await Promise.all([p1, p2, p3]);
+  assert.deepEqual(
+    sent("falas_instrucao_rodar").map((x) => x.id),
+    ["a", "b"],
+  );
+});
+
+test("cota_indisponivel, sem_cota e pausada reagendam tentativa dentro da janela de 60 min sem encerrar o dia", async () => {
+  State.settings.falaInstrucoes = [instrucao("a")];
+  respostas.push(
+    { fim: "cota_indisponivel", texto: null },
+    { fim: "sem_cota", texto: null },
+    { fim: "avisou", texto: "Cota carregou na 3ª tentativa." },
+  );
+
+  await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 0));
+  assert.equal(sent("falas_instrucao_rodar").length, 1);
+  assert.equal(Falas.current, null);
+
+  // Antes de 15 min não repete.
+  await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 10));
+  assert.equal(sent("falas_instrucao_rodar").length, 1);
+
+  // Aos 15 min tenta de novo (recebe sem_cota -> espera 30 min).
+  await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 15));
+  assert.equal(sent("falas_instrucao_rodar").length, 2);
+
+  // Aos 45 min (dentro da janela de 60 min) tenta de novo e exibe com targetHash.
+  await Falas.checkInstrucoes(host, new Date(2026, 11, 10, 9, 45));
+  assert.equal(sent("falas_instrucao_rodar").length, 3);
+  assert.match(Falas.current.lines.join(" "), /Cota carregou na 3ª tentativa/);
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "instrucao", outcome: "mostrou", targetHash: "a" },
+  ]);
+});
+
+test("fala pendente calada antes de abrir não registra Mostrou e libera checagens novas", async () => {
+  State.mode = "expanded";
+  State.view = "chat";
+  respostas.push(
+    { fim: "avisou", texto: "Pendente de a" },
+    { fim: "avisou", texto: "Nova de b" },
+  );
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(Falas.current, null);
+  assert.deepEqual(sent("proativo_registrar"), []);
+
+  // Usuário cala "a" enquanto a fala estava pendente e volta ao estado tranquilo.
+  State.settings.falaCaladas = {
+    [chaveCaladaInstrucao("a")]: NOW.getTime() + CALAR_MS,
+  };
+  State.mode = "hidden";
+  State.view = "overview";
+  await Falas.checkInstrucoes(host, NOW);
+
+  assert.equal(Falas.current.instrucaoId, "b");
+  assert.match(Falas.current.lines.join(" "), /Nova de b/);
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "instrucao", outcome: "mostrou", targetHash: "b" },
+  ]);
+});
+
+test("fala pendente de ontem é limpa por falta de frescor e não bloqueia hoje", async () => {
+  State.mode = "expanded";
+  State.view = "chat";
+  respostas.push(
+    { fim: "avisou", texto: "Aviso velho de ontem" },
+    { fim: "avisou", texto: "Aviso fresco de hoje" },
+  );
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(Falas.current, null);
+
+  // Dia seguinte, ilha tranquila: pendente de ontem é descartada e instrução de hoje roda.
+  const amanha = new Date(2026, 11, 11, 9, 5);
+  State.mode = "hidden";
+  State.view = "overview";
+  await Falas.checkInstrucoes(host, amanha);
+  assert.match(Falas.current.lines.join(" "), /Aviso fresco de hoje/);
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "instrucao", outcome: "mostrou", targetHash: "a" },
+  ]);
+});
+
+test("fala pendente bloqueada pela política adaptativa não abre nem registra Mostrou", async () => {
+  State.mode = "expanded";
+  State.view = "chat";
+  respostas.push({ fim: "avisou", texto: "Aviso bloqueado pela política" });
+  await Falas.checkInstrucoes(host, NOW);
+  assert.equal(Falas.current, null);
+
+  const prevInvoke = internals.invoke;
+  let allowed = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed, resumeNotice: false };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    State.mode = "hidden";
+    State.view = "overview";
+    await Falas.checkInstrucoes(host, NOW);
+    assert.equal(Falas.current, null, "política bloqueou a entrega");
+    assert.deepEqual(sent("proativo_registrar"), []);
+
+    // Quando a política libera, a fala pendente sai uma vez com targetHash.
+    allowed = true;
+    await Falas.checkInstrucoes(host, NOW);
+    assert.match(
+      Falas.current.lines.join(" "),
+      /Aviso bloqueado pela política/,
+    );
+    assert.deepEqual(sent("proativo_registrar"), [
+      { alertType: "instrucao", outcome: "mostrou", targetHash: "a" },
+    ]);
+  } finally {
+    internals.invoke = prevInvoke;
+  }
+});

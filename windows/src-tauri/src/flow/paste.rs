@@ -966,27 +966,30 @@ pub fn deliver_ex<E: Env>(
     (Delivery::Sent, restore)
 }
 
-/// Focus-guarded "Paste again": skips keystroke injection when Lumen itself
-/// (`front_id() == None`), Wayland (`None`), or a desktop shell holds focus,
-/// copying `text` to the clipboard for a manual Ctrl+V instead. When an
-/// external app is active, delegates to `deliver_ex` with its window guard.
+/// Focus-guarded "Paste again": captures `(app, window)` atomically via
+/// `front_target()` and applies the same shell filtering as normal dictation.
+/// Skips keystroke injection when both filtered `target` and `window` are
+/// `None` (Lumen itself, Wayland, non-UWP desktop shells, or UWP without a
+/// window), copying `text` to the clipboard for a manual Ctrl+V instead.
+/// Otherwise delegates to `deliver_ex` (including UWP `applicationframehost`
+/// and elevated `None`-app windows) with its focus and elevation guards.
 pub fn deliver_again<E: Env>(
     env: &mut E,
     text: &str,
     shift: bool,
     keep_dictated: bool,
 ) -> (Delivery, Restore) {
-    let front = env.front_id();
-    let Some(target) = front.filter(|id| !super::is_shell(id)) else {
+    let (raw_id, raw_window) = env.front_target();
+    let (target, window) = super::filter_foreground_id_target(raw_id, raw_window);
+    if target.is_none() && window.is_none() {
         env.begin_delivery();
         let scope = SuppressScope::enter(env);
         if !scope.env.set_text(text) {
             return (Delivery::ClipboardFailed, Restore::NotApplicable);
         }
         return (Delivery::WindowChanged, Restore::NotApplicable);
-    };
-    let window = env.front_window();
-    deliver_ex(env, text, shift, Some(&target), window, keep_dictated)
+    }
+    deliver_ex(env, text, shift, target.as_deref(), window, keep_dictated)
 }
 
 fn put_back<E: Env>(env: &mut E, saved: Saved) -> bool {
@@ -1653,6 +1656,7 @@ mod tests {
         for keep in [false, true] {
             let mut f = Fake::new();
             f.front = None;
+            f.window = None;
             assert_eq!(
                 deliver_again(&mut f, "último ditado", false, keep),
                 (Delivery::WindowChanged, Restore::NotApplicable)
@@ -1664,9 +1668,16 @@ mod tests {
 
     #[test]
     fn deliver_again_copies_without_pasting_when_front_is_shell() {
-        for shell in ["explorer", "coucou", "gnome-shell", "searchhost"] {
+        for shell in [
+            "explorer",
+            "coucou",
+            "gnome-shell",
+            "searchhost",
+            "shellexperiencehost",
+        ] {
             let mut f = Fake::new();
             f.front = Some(shell.into());
+            f.window = Some(42);
             assert_eq!(
                 deliver_again(&mut f, "último ditado", false, false),
                 (Delivery::WindowChanged, Restore::NotApplicable)
@@ -1674,6 +1685,137 @@ mod tests {
             assert_eq!(f.log, ["set:último ditado"]);
             assert_eq!(f.clip.as_deref(), Some("último ditado"));
         }
+    }
+
+    #[test]
+    fn deliver_again_pastes_into_uwp_applicationframehost_with_window() {
+        let mut f = Fake::new();
+        f.front = Some("applicationframehost".into());
+        f.window = Some(42);
+        assert_eq!(
+            deliver_again(&mut f, "último ditado", false, false),
+            (Delivery::Sent, Restore::Restored)
+        );
+        assert_eq!(f.log, ["set:último ditado", "paste:false", "set:antigo"]);
+        assert_eq!(f.clip.as_deref(), Some("antigo"));
+    }
+
+    #[test]
+    fn deliver_again_copies_without_pasting_for_uwp_without_window() {
+        let mut f = Fake::new();
+        f.front = Some("applicationframehost".into());
+        f.window = None;
+        assert_eq!(
+            deliver_again(&mut f, "último ditado", false, false),
+            (Delivery::WindowChanged, Restore::NotApplicable)
+        );
+        assert_eq!(f.log, ["set:último ditado"]);
+        assert_eq!(f.clip.as_deref(), Some("último ditado"));
+    }
+
+    #[test]
+    fn deliver_again_reports_elevated_target_when_front_app_is_none_with_window() {
+        for keep in [false, true] {
+            let mut f = Fake::new();
+            f.front = None;
+            f.window = Some(99);
+            f.elevated = true;
+            assert_eq!(
+                deliver_again(&mut f, "último ditado", false, keep),
+                (Delivery::ElevatedTarget, Restore::NotApplicable)
+            );
+            assert_eq!(f.log, ["set:último ditado"]);
+            assert_eq!(f.clip.as_deref(), Some("último ditado"));
+            assert_eq!(f.notes.len(), 1);
+            assert!(f.notes[0].contains("target_elevated=true"));
+            assert!(f.notes[0].contains("target=window_only"));
+        }
+    }
+
+    #[test]
+    fn deliver_again_captures_front_target_atomically_across_focus_changes() {
+        struct AtomicTargetEnv {
+            inner: Fake,
+            snapshots: std::collections::VecDeque<(Option<String>, Option<u64>)>,
+            front_target_calls: usize,
+            separate_calls: usize,
+        }
+        impl Env for AtomicTargetEnv {
+            fn save_clipboard(&mut self) -> Saved {
+                self.inner.save_clipboard()
+            }
+            fn current_text(&mut self) -> Option<String> {
+                self.inner.current_text()
+            }
+            fn set_text(&mut self, t: &str) -> bool {
+                self.inner.set_text(t)
+            }
+            fn clear(&mut self) -> bool {
+                self.inner.clear()
+            }
+            fn wait_released(&mut self) -> bool {
+                self.inner.wait_released()
+            }
+            fn front_id(&mut self) -> Option<String> {
+                self.separate_calls += 1;
+                Some("stale-id".into())
+            }
+            fn front_window(&mut self) -> Option<u64> {
+                self.separate_calls += 1;
+                Some(999)
+            }
+            fn front_target(&mut self) -> (Option<String>, Option<u64>) {
+                self.front_target_calls += 1;
+                self.snapshots
+                    .pop_front()
+                    .unwrap_or_else(|| self.inner.front_target())
+            }
+            fn send_paste(&mut self, shift: bool) -> Result<(), String> {
+                self.inner.send_paste(shift)
+            }
+            fn sleep(&mut self, ms: u64) {
+                self.inner.sleep(ms)
+            }
+            fn note(&mut self, message: &str) {
+                self.inner.note(message)
+            }
+        }
+
+        // Stable atomic snapshots: deliver_again uses front_target() (never separate front_id/front_window).
+        let mut stable = AtomicTargetEnv {
+            inner: Fake::new(),
+            snapshots: std::collections::VecDeque::from([
+                (Some("chrome".into()), Some(7)),
+                (Some("chrome".into()), Some(7)),
+            ]),
+            front_target_calls: 0,
+            separate_calls: 0,
+        };
+        assert_eq!(
+            deliver_again(&mut stable, "último ditado", false, false),
+            (Delivery::Sent, Restore::Restored)
+        );
+        assert_eq!(stable.front_target_calls, 2);
+        assert_eq!(stable.separate_calls, 0);
+
+        // Focus changes between deliver_again's atomic capture and deliver_ex's pre-paste check.
+        let mut drifted = AtomicTargetEnv {
+            inner: Fake::new(),
+            snapshots: std::collections::VecDeque::from([
+                (Some("chrome".into()), Some(7)),
+                (Some("notepad".into()), Some(88)),
+            ]),
+            front_target_calls: 0,
+            separate_calls: 0,
+        };
+        assert_eq!(
+            deliver_again(&mut drifted, "último ditado", false, false),
+            (Delivery::WindowChanged, Restore::NotApplicable)
+        );
+        assert_eq!(drifted.front_target_calls, 2);
+        assert_eq!(drifted.separate_calls, 0);
+        assert_eq!(drifted.inner.log, ["set:último ditado"]);
+        assert_eq!(drifted.inner.clip.as_deref(), Some("último ditado"));
     }
 
     #[test]

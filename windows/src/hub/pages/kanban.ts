@@ -2010,6 +2010,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       altKey: e.altKey,
       shiftKey: e.shiftKey,
       editable: isEditableTarget(e.target),
+      inBoardFocus: Boolean(e.target && columns.contains(e.target as Node)),
       columns: visibleTriageColumns,
       focusedCard,
       hasUndo: triage.pendingUndo !== null,
@@ -2026,8 +2027,17 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  function handleBoardFocusout(event: Event) {
+    const e = event as FocusEvent;
+    const nextTarget = e.relatedTarget as Node | null;
+    if (nextTarget && columns.contains(nextTarget)) return;
+    if (triage.focusedCardId !== null) {
+      syncFocusedCard(null, false);
+    }
+  }
+
   page.addEventListener("keydown", handleKeydown);
-  document.addEventListener("keydown", handleKeydown);
+  columns.addEventListener("focusout", handleBoardFocusout);
 
   async function approve(card: KanbanCard, text: string) {
     if (busy) return;
@@ -2063,7 +2073,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     clearMoveUndoTimer();
     clearUndoNoticeTimer();
     page.removeEventListener("keydown", handleKeydown);
-    document.removeEventListener("keydown", handleKeydown);
+    columns.removeEventListener("focusout", handleBoardFocusout);
     triage.reset();
     unlisten();
   };
