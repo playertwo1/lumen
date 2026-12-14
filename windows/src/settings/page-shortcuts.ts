@@ -14,7 +14,7 @@ import {
   SHORTCUTS,
 } from "../core/shortcuts";
 import { t } from "../i18n/i18n";
-import { clear, h, scrollableRegion } from "../views/dom";
+import { clear, h } from "../views/dom";
 import { save, settingsState, toggle } from "./context";
 
 // ── Shortcuts section ─────────────────────────────────────────────────────────
@@ -67,32 +67,8 @@ const SHORTCUTS_UI = {
   get unsupportedKey() {
     return t("That key can't be used in a shortcut.");
   },
-  get wayland() {
-    return t(
-      "Your Wayland desktop doesn't let apps listen for keys outside their own windows. Add the shortcuts in your system's keyboard settings instead, with these commands:",
-    );
-  },
   get noDisplay() {
     return t("No display server was found, so global shortcuts are off.");
-  },
-  get portalPending() {
-    return t(
-      "Asking your desktop to register the shortcuts. It may show its own window to confirm them.",
-    );
-  },
-  get portalActive() {
-    return t(
-      "These shortcuts are registered with your desktop. It may ask you to confirm them or to pick other keys; when it says which keys it uses, they show next to each shortcut.",
-    );
-  },
-  get portalFallback() {
-    return t(
-      "If one doesn't work, you can also add it in your system's keyboard settings with these commands:",
-    );
-  },
-  desktopKeys: (keys: string) => t("Desktop: {keys}", { keys }),
-  get refused() {
-    return t("Not set by your desktop");
   },
 };
 
@@ -130,16 +106,6 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
         });
       case "unsupported":
         return h("span", { class: "tag", text: SHORTCUTS_UI.unavailable });
-      case "refused":
-        return h("span", { class: "tag warn", text: SHORTCUTS_UI.refused });
-      // Wayland: the desktop may run it on other keys than the ones asked for.
-      case "active":
-        return st.trigger
-          ? h("span", {
-              class: "tag",
-              text: SHORTCUTS_UI.desktopKeys(st.trigger),
-            })
-          : null;
       default:
         return null;
     }
@@ -246,35 +212,7 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
     }
 
     clear(blockedNote);
-    const commands = (command: string) => {
-      const list = scrollableRegion(
-        h("div", { class: "diff" }),
-        "Comandos de atalhos",
-      );
-      for (const d of SHORTCUTS) {
-        if (d.ported)
-          list.append(h("div", { class: "ctx", text: `${command} ${d.id}` }));
-      }
-      return list;
-    };
-    if (report?.portal) {
-      // Wayland, through the desktop's GlobalShortcuts portal; the commands
-      // stay as a way around a shortcut the desktop didn't take.
-      const active = report.portal === "active";
-      blockedNote.append(
-        statusBanner({
-          class: active ? "notice ok" : "notice",
-          text: active ? SHORTCUTS_UI.portalActive : SHORTCUTS_UI.portalPending,
-        }),
-        h("div", { class: "hint", text: SHORTCUTS_UI.portalFallback }),
-        commands(report.command),
-      );
-    } else if (report?.blocked === "wayland") {
-      blockedNote.append(
-        statusBanner({ class: "notice warn", text: SHORTCUTS_UI.wayland }),
-        commands(report.command),
-      );
-    } else if (report?.blocked) {
+    if (report?.blocked) {
       blockedNote.append(
         statusBanner({ class: "notice warn", text: SHORTCUTS_UI.noDisplay }),
       );
