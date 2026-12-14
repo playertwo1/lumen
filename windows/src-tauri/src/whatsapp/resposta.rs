@@ -121,15 +121,9 @@ const CLOSED: [&str; 32] = [
 /// Até quantas palavras uma mensagem pode ter para ainda ser "só um ok".
 const SHORT_WORDS: usize = 6;
 
-/// A regra de "precisa de resposta" sobre as mensagens de uma conversa, em ordem de hora.
-pub fn reply_verdict(messages: &[StoredMessage]) -> Verdict {
-    let Some(last) = messages.last() else {
-        return Verdict::NoReply(Why::Empty);
-    };
-    if last.from_me {
-        return Verdict::NoReply(Why::LastIsMine);
-    }
-    let text = last.text.trim();
+/// Classifica o texto de uma única mensagem sem olhar `from_me`.
+fn message_verdict(raw: &str) -> Verdict {
+    let text = raw.trim();
     if text == STICKER_LABEL {
         return Verdict::NoReply(Why::Sticker);
     }
@@ -143,6 +137,23 @@ pub fn reply_verdict(messages: &[StoredMessage]) -> Verdict {
         return Verdict::Needs;
     }
     text_verdict(text)
+}
+
+/// Se o texto é apenas um fechamento trivial (figurinha, só emoji ou agradecimento/ok fechado),
+/// sem chamar modelo.
+pub fn is_trivial_closing(text: &str) -> bool {
+    matches!(message_verdict(text), Verdict::NoReply(_))
+}
+
+/// A regra de "precisa de resposta" sobre as mensagens de uma conversa, em ordem de hora.
+pub fn reply_verdict(messages: &[StoredMessage]) -> Verdict {
+    let Some(last) = messages.last() else {
+        return Verdict::NoReply(Why::Empty);
+    };
+    if last.from_me {
+        return Verdict::NoReply(Why::LastIsMine);
+    }
+    message_verdict(&last.text)
 }
 
 fn text_verdict(text: &str) -> Verdict {
@@ -1721,6 +1732,40 @@ mod tests {
         assert_eq!(stored_for_prompt(&m).text, "[imagem] olha isso");
         m.media = Media::None;
         assert_eq!(stored_for_prompt(&m).text, "olha isso");
+    }
+
+    #[test]
+    fn is_trivial_closing_detects_acknowledgements_emojis_and_stickers_deterministically() {
+        for trivial in [
+            "ok",
+            "Ok!",
+            "obrigado",
+            "Muito obrigada!",
+            "valeu",
+            "blz",
+            "combinado",
+            "👍",
+            "😂😂",
+            "[figurinha]",
+            "[áudio] ok",
+            "   ",
+        ] {
+            assert!(is_trivial_closing(trivial), "esperado trivial: {trivial:?}");
+        }
+        for substantive in [
+            "ok?",
+            "Conseguiu revisar o orçamento?",
+            "Mandei a proposta agora",
+            "ok, me avisa quando revisar",
+            "[documento]",
+            "[imagem]",
+            "[áudio]",
+        ] {
+            assert!(
+                !is_trivial_closing(substantive),
+                "esperado não-trivial: {substantive:?}"
+            );
+        }
     }
 
     #[test]
