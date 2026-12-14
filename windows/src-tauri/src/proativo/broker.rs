@@ -413,14 +413,15 @@ fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static s
     }
 }
 
-/// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície.
-pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) {
+/// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície e devolve
+/// o plano efetivamente executado.
+pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> ProativoPlan {
     let _ = app.emit("proativo-changed", ());
     let caladas = current_caladas(app);
     let avail = availability(app);
     let plan = plan_proativo(out.urgent.len(), out.group.len(), &caladas, now_ms, avail);
     if plan.is_empty() {
-        return;
+        return plan;
     }
     crate::log::line(format!(
         "proativo: avisos urgentes={} grupo={}",
@@ -444,6 +445,7 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) {
         }
         None => {}
     }
+    plan
 }
 
 /// Planeja a entrega do `vigia` sob o lock do broker (atualizando o registro de resumo e
@@ -680,7 +682,7 @@ mod tests {
             )],
         );
         let mut p_state = ProativoState::default();
-        let p_out = proativo_motor::tick(
+        let p_out = proativo_motor::tick_with_policy(
             &store,
             &mut p_state,
             &mut broker.doser,
@@ -689,7 +691,9 @@ mod tests {
                 zone: TZ,
                 quota: Status::Ok,
                 proposals: None,
+                auto_paused: false,
             },
+            |_, _, _| false,
         );
         assert_eq!(p_out.group.len(), 1, "proativo consumes the 09:00 window");
 
@@ -1010,6 +1014,77 @@ mod tests {
         let raw = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
         assert!(!raw.contains("google-evt-42"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn blocked_proativo_non_urgent_item_does_not_delay_subsequent_vigia_notice() {
+        let clock = FakeClock::at(2026, 12, 7, 9, 0);
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        policy.record(AlertType::Promise, None, Outcome::Calou, clock.now_ms());
+
+        // 1) proativo has a non-urgent promise at 09:00, but PolicyState mutes Promise.
+        let mut store = temp_store("blocked-no-cooldown");
+        store.upsert(
+            "5500000000001@s.whatsapp.net",
+            "Ana Sintetica",
+            vec![msg(
+                "m1",
+                true,
+                "te envio o contrato hoje",
+                clock.now_ms() - 60_000,
+            )],
+        );
+        let mut p_state = ProativoState::default();
+        let p_out = proativo_motor::tick_with_policy(
+            &store,
+            &mut p_state,
+            &mut broker.doser,
+            &ProativoEnv {
+                now_ms: clock.now_ms(),
+                zone: TZ,
+                quota: Status::Ok,
+                proposals: None,
+                auto_paused: false,
+            },
+            |alert_type, target, now| policy.is_blocked(alert_type, target, now),
+        );
+        assert_eq!(p_out.count(), 0);
+        assert_eq!(p_out.blocked.len(), 1);
+
+        // 2) 5 min later (09:05), vigia has an unblocked non-urgent alert: must release IMMEDIATELY
+        //    because the blocked proativo item never mutated the shared Doser's last_group_ms.
+        clock.advance_min(5);
+        let mut v_state = VigiaState::default();
+        v_state.vigias.push(Vigia {
+            id: "vg-1".into(),
+            kind: VigiaKind::Quota,
+            interval_min: 15,
+            enabled: true,
+            ..Vigia::default()
+        });
+        let mut readings = BTreeMap::new();
+        readings.insert("vg-1".into(), Reading::Quota(Some(10.0)));
+        let fontes = FakeFontes {
+            readings,
+            events: Vec::new(),
+        };
+        let v_out = vigia_motor::tick(
+            &mut v_state,
+            &mut broker.doser,
+            &VigiaEnv {
+                now_ms: clock.now_ms(),
+                zone: TZ,
+                quiet: QUIET,
+            },
+            &fontes,
+        );
+        assert_eq!(
+            v_out.released.len(),
+            1,
+            "unblocked vigia alert must not wait 2 hours after a blocked proativo item"
+        );
+        assert_eq!(v_out.released[0].what, What::Alert);
     }
 
     #[test]

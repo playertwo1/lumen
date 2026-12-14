@@ -10465,6 +10465,18 @@
     "Helper": {
       "pt-BR": "Ajudante"
     },
+    "Helpers": {
+      "pt-BR": "Ajudantes"
+    },
+    "See {n} more": {
+      "pt-BR": "Ver mais {n}"
+    },
+    "Show less": {
+      "pt-BR": "Mostrar menos"
+    },
+    "Filter by category": {
+      "pt-BR": "Filtrar por categoria"
+    },
     "Open on the board": {
       "pt-BR": "Abrir no quadro"
     },
@@ -10872,6 +10884,30 @@
     },
     "Magenta": {
       "zh-Hans": "洋红色", "hi": "मैजेंटा", "es": "Magenta", "ar": "أرجواني فاقع", "fr": "Magenta", "bn": "ম্যাজেন্টা", "pt-BR": "Magenta", "ru": "Пурпурный", "id": "Magenta", "de": "Magenta", "tr": "Macenta", "ko": "마젠타", "ja": "マゼンタ"
+    },
+    "Confirm deletion": {
+      "pt-BR": "Confirmar exclusão"
+    },
+    "Delete routine “{name}”? This cannot be undone.": {
+      "pt-BR": "Excluir a rotina “{name}”? Esta ação não pode ser desfeita."
+    },
+    "Remove watcher “{name}”? Its run history will also be erased.": {
+      "pt-BR": "Remover o vigia “{name}”? O histórico de execuções também será apagado."
+    },
+    "Delete learned rule “{name}”?": {
+      "pt-BR": "Apagar a regra aprendida “{name}”?"
+    },
+    "Delete persona “{name}”? This cannot be undone.": {
+      "pt-BR": "Excluir a persona “{name}”? Esta ação não pode ser desfeita."
+    },
+    "Delete note “{name}” and its comments?": {
+      "pt-BR": "Excluir a anotação “{name}” e seus comentários?"
+    },
+    "Inbox filters": {
+      "zh-Hans": "收件箱筛选", "hi": "इनबॉक्स फ़िल्टर", "es": "Filtros de la bandeja de entrada", "ar": "مرشحات صندوق الوارد", "fr": "Filtres de la boîte de réception", "bn": "ইনবক্স ফিল্টার", "pt-BR": "Filtros da caixa de entrada", "ru": "Фильтры входящих", "id": "Filter kotak masuk", "de": "Posteingangsfilter", "tr": "Gelen kutusu filtreleri", "ko": "받은편지함 필터", "ja": "受信トレイのフィルター"
+    },
+    "Triage filters": {
+      "zh-Hans": "分拣筛选", "hi": "ट्राइएज फ़िल्टर", "es": "Filtros de clasificación", "ar": "مرشحات الفرز", "fr": "Filtres de tri", "bn": "ট্রায়াজ ফিল্টার", "pt-BR": "Filtros da triagem", "ru": "Фильтры сортировки", "id": "Filter triase", "de": "Triage-Filter", "tr": "Önceliklendirme filtreleri", "ko": "분류 필터", "ja": "トリアージのフィルター"
     }
   }
 }

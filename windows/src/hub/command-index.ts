@@ -7,7 +7,7 @@ import type { HistorySession, HistoryState } from "../core/agent-usage";
 import { Bridge, TasksBridge } from "../core/bridge";
 import {
   FlowBridge,
-  type Note,
+  type NoteSummary,
   type Replacement,
   type Snippet,
 } from "../core/flow";
@@ -86,7 +86,7 @@ export interface PaletteGroup {
 
 export interface PaletteLocalData {
   tasks: TodoItem[];
-  notes: Note[];
+  notes: NoteSummary[];
   snippets: Snippet[];
   words: string[];
   replacements: Replacement[];
@@ -161,7 +161,7 @@ interface IndexedTask {
 }
 
 interface IndexedNote {
-  note: Note;
+  note: NoteSummary;
   norm: string;
 }
 
@@ -295,7 +295,7 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
   const [tasksRes, notesRes, snippetsRes, wordsRes, boardRes, usageRes] =
     await Promise.allSettled([
       TasksBridge.state(),
-      FlowBridge.notes(),
+      FlowBridge.notesList(),
       FlowBridge.snippets(),
       FlowBridge.words(),
       KanbanBridge.board(),
@@ -362,7 +362,7 @@ function saveRecentsToStorage(items: PaletteItem[]) {
   }
 }
 
-function formatNoteSubtitle(note: Note): string {
+function formatNoteSubtitle(note: NoteSummary): string {
   const pageLabel = t("Notes");
   if (note.startLocal && note.startLocal.trim().length > 0) {
     return `${note.startLocal.trim()} · ${pageLabel}`;

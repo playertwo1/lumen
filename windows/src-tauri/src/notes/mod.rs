@@ -1882,6 +1882,29 @@ fn handle_user_comment_replies(
 
 // ── Commands ──────────────────────────────────────────────────────────────────
 
+/// Lightweight metadata projection of a [`Note`] for list/index views (omits `lines`, `speakers`, and `comments`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteSummary {
+    pub id: String,
+    pub title: String,
+    pub start: u64,
+    #[serde(default)]
+    pub start_local: String,
+    pub status: Status,
+    #[serde(default)]
+    pub summary: Option<String>,
+    #[serde(default)]
+    pub key_points: Vec<String>,
+    #[serde(default)]
+    pub todos: Vec<Todo>,
+    #[serde(default)]
+    pub review: Review,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    pub comment_count: usize,
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotesState {
@@ -1892,10 +1915,41 @@ pub struct NotesState {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NotesList {
+    notes: Vec<NoteSummary>,
+    recording: Option<String>,
+    working: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NoteSnapshot {
     note: Option<Note>,
     recording: Option<String>,
     working: Vec<String>,
+}
+
+fn list_notes(notes: &[Note], recording: Option<String>, working: Vec<String>) -> NotesList {
+    NotesList {
+        notes: notes
+            .iter()
+            .map(|n| NoteSummary {
+                id: n.id.clone(),
+                title: n.title.clone(),
+                start: n.start,
+                start_local: n.start_local.clone(),
+                status: n.status,
+                summary: n.summary.clone(),
+                key_points: n.key_points.clone(),
+                todos: n.todos.clone(),
+                review: n.review,
+                origin: n.origin.clone(),
+                comment_count: n.comments.len(),
+            })
+            .collect(),
+        recording,
+        working,
+    }
 }
 
 fn snapshot_note(
@@ -1922,6 +1976,18 @@ pub fn notes_state(taker: State<Arc<NoteTaker>>) -> NotesState {
             .map(|r| r.id.clone()),
         working: taker.working.lock_or_recover().clone(),
     }
+}
+
+#[tauri::command]
+pub fn notes_list(taker: State<Arc<NoteTaker>>) -> NotesList {
+    let notes = taker.notes.lock_or_recover();
+    let recording = taker
+        .recording
+        .lock_or_recover()
+        .as_ref()
+        .map(|r| r.id.clone());
+    let working = taker.working.lock_or_recover().clone();
+    list_notes(&notes, recording, working)
 }
 
 #[tauri::command]
@@ -3332,6 +3398,74 @@ mod baseline_tests {
         assert!(
             get_bytes_by_n[2] * 1000 < state_bytes_by_n[2],
             "notes_get should be >1000x smaller at N=5000"
+        );
+    }
+
+    #[test]
+    fn notes_list_vs_notes_state_100_1000_5000() {
+        let mut list_bytes_by_n = Vec::new();
+        let mut state_bytes_by_n = Vec::new();
+        for n in [100usize, 1000, 5000] {
+            let mut notes: Vec<Note> = (0..n).map(synthetic).collect();
+            notes.sort_by_key(|a| std::cmp::Reverse(a.start));
+            let rec_id = notes[0].id.clone();
+
+            let mut state_times = Vec::new();
+            let mut state_bytes = 0usize;
+            for _ in 0..10 {
+                let t = Instant::now();
+                let payload = NotesState {
+                    notes: notes.clone(),
+                    recording: Some(rec_id.clone()),
+                    working: vec![],
+                };
+                let json = serde_json::to_string(&payload).unwrap();
+                state_bytes = json.len();
+                state_times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            let mut list_times = Vec::new();
+            let mut list_bytes = 0usize;
+            let mut sample_json = String::new();
+            for _ in 0..10 {
+                let t = Instant::now();
+                let payload = list_notes(&notes, Some(rec_id.clone()), vec![]);
+                let json = serde_json::to_string(&payload).unwrap();
+                list_bytes = json.len();
+                sample_json = json;
+                list_times.push(t.elapsed().as_secs_f64() * 1000.0);
+            }
+
+            let parsed: serde_json::Value = serde_json::from_str(&sample_json).unwrap();
+            let first = parsed["notes"][0].as_object().unwrap();
+            assert!(!first.contains_key("lines"), "notes_list must omit lines");
+            assert!(
+                !first.contains_key("speakers"),
+                "notes_list must omit speakers"
+            );
+            assert!(
+                !first.contains_key("comments"),
+                "notes_list must omit comments"
+            );
+            assert_eq!(first.get("commentCount"), Some(&serde_json::json!(0)));
+
+            state_bytes_by_n.push(state_bytes);
+            list_bytes_by_n.push(list_bytes);
+            println!(
+                "BENCH n={n}: notes_state bytes={state_bytes} p50={:.2}ms p95={:.2}ms | notes_list bytes={list_bytes} p50={:.2}ms p95={:.2}ms",
+                pct(&mut state_times.clone(), 0.5),
+                pct(&mut state_times, 0.95),
+                pct(&mut list_times.clone(), 0.5),
+                pct(&mut list_times, 0.95),
+            );
+        }
+
+        // At 5,000 notes, notes_list must cut payload bytes by more than 80% (< 20% of notes_state).
+        assert!(
+            list_bytes_by_n[2] * 5 < state_bytes_by_n[2],
+            "notes_list should cut payload bytes by >80% at N=5000: list={:?}, state={:?}",
+            list_bytes_by_n,
+            state_bytes_by_n
         );
     }
 }

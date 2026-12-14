@@ -10,6 +10,7 @@ import {
   columnTitle,
   groupByColumn,
   isMailCard,
+  isOrbitCard,
   isSessionCard,
   type KanbanBoard,
   type KanbanCard,
@@ -23,6 +24,7 @@ import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
 import { t } from "../i18n/i18n";
 import { h, scrollableRegion } from "../views/dom";
+import { itemActionLabel } from "./acessibilidade";
 
 export interface QuadroOpts {
   board: KanbanBoard | null;
@@ -60,6 +62,7 @@ export function colunasDoQuadro(showDone: boolean): KanbanColumn[] {
 export function kindLabel(card: KanbanCard): string {
   if (isMailCard(card)) return t("E-mail");
   if (isSessionCard(card)) return t("Agent");
+  if (isOrbitCard(card)) return "Orbit";
   if (card.kind === "tarefa") return t("Task");
   if (card.kind === "promessa") return t("Promise");
   return card.group ? t("Group chat") : "WhatsApp";
@@ -72,7 +75,7 @@ function moveMenu(
 ): HTMLElement {
   const select = h("select", {
     class: "pn-q-move",
-    "aria-label": t("Move to…"),
+    "aria-label": itemActionLabel(t("Move to…"), card.title),
   }) as HTMLSelectElement;
   select.append(h("option", { value: "", text: t("Move to…") }));
   for (const column of moveTargets(card))
@@ -137,19 +140,30 @@ function cardView(
       )
     : h("div", { class: "pn-q-open still" }, body);
   const highlighted = !!o.highlightCardId && card.id === o.highlightCardId;
-  const done = OPEN_COLUMNS.includes(card.column)
-    ? h("button", {
-        type: "button",
-        class: "pn-q-done",
-        text: t("Mark done"),
-        disabled: o.busy,
-        onclick: (e: Event) => {
-          e.stopPropagation();
-          o.move(card, "feito");
-        },
-        onkeydown: (e: Event) => e.stopPropagation(),
-      })
-    : null;
+  const readOnly = isOrbitCard(card);
+  const done =
+    !readOnly && OPEN_COLUMNS.includes(card.column)
+      ? h("button", {
+          type: "button",
+          class: "pn-q-done",
+          "aria-label": itemActionLabel(t("Mark done"), card.title),
+          text: t("Mark done"),
+          disabled: o.busy,
+          onclick: (e: Event) => {
+            e.stopPropagation();
+            o.move(card, "feito");
+          },
+          onkeydown: (e: Event) => e.stopPropagation(),
+        })
+      : null;
+  const foot = readOnly
+    ? null
+    : h(
+        "div",
+        { class: "pn-q-foot" },
+        done,
+        moveMenu(card, o.busy, (to) => o.move(card, to)),
+      );
   const classes = ["pn-q-card"];
   if (highlighted) classes.push("pn-q-card-highlight");
   if (triage.isFocused) classes.push("pn-q-card-focused");
@@ -160,20 +174,15 @@ function cardView(
       "data-card-id": card.id,
       "data-status": card.status,
       tabindex: triage.isTabbable ? "0" : "-1",
-      draggable: "true",
+      draggable: readOnly ? "false" : "true",
     },
     main,
-    h(
-      "div",
-      { class: "pn-q-foot" },
-      done,
-      moveMenu(card, o.busy, (to) => o.move(card, to)),
-    ),
+    foot,
   );
   el.addEventListener("focus", () => triage.onFocus());
   el.addEventListener("focusin", () => triage.onFocus());
   el.addEventListener("dragstart", (event) => {
-    if (o.busy || isEditableTarget(event.target)) {
+    if (readOnly || o.busy || isEditableTarget(event.target)) {
       event.preventDefault();
       return;
     }
@@ -353,7 +362,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
       h(
         "div",
         { class: "pn-q-col-head" },
-        h("b", { text: columnTitle(column) }),
+        h("h2", { text: columnTitle(column) }),
         h("span", { class: "pn-q-count", text: String(cards.length) }),
       ),
       list,

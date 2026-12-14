@@ -794,6 +794,8 @@ test("command palette opens via Ctrl+P, Ctrl+K, hub-open-palette event, and side
     const tabs = dialog.find(".hub-palette-tab");
     const activeTab = tabs.find((tab) => tab.getAttribute("tabindex") === "0");
     assert.ok(activeTab, "selected scope tab must have tabindex=0");
+    assert.equal(activeTab, tabs[0]);
+    assert.equal(tabs[tabs.length - 1].getAttribute("tabindex"), "-1");
     activeTab.focus();
     const tabEvt = dialog.fire("keydown", { key: "Tab" });
     assert.equal(tabEvt.defaultPrevented, true);
@@ -930,22 +932,20 @@ test("command palette keyboard navigation executes actions, copies snippets with
         },
       };
     }
-    if (cmd === "notes_state") {
+    if (cmd === "notes_list") {
       calls.push([cmd, args]);
       return {
         notes: [
           {
             id: "note-99",
             title: "Revisão da proposta comercial",
-            titleEdited: true,
             start: Date.UTC(2026, 11, 12, 14, 0),
             status: "ready",
-            speakers: [],
-            lines: [],
             summary: "",
             keyPoints: [],
             todos: [],
             startLocal: "Ontem",
+            commentCount: 0,
           },
         ],
         recording: null,
@@ -1080,6 +1080,98 @@ test("command palette keyboard navigation executes actions, copies snippets with
     assert.equal(prefCalls[0].prefs.enabled, true);
   } finally {
     internals.invoke = originalInvoke;
+  }
+});
+
+test("command palette wires combobox-listbox, grouped ARIA labels, wireTablist roving tabindex, sibling empty status, and native Home/End caret", async () => {
+  setLanguage("pt-BR");
+  const { off } = await openHub();
+  try {
+    fireWindow("keydown", { key: "p", ctrlKey: true });
+    await settle();
+
+    const dialog = document.body.find(".hub-palette-scrim")[0];
+    const input = dialog.find(".hub-palette-input")[0];
+    const tablist = dialog.find(".hub-palette-tabs")[0];
+    const tabs = dialog.find(".hub-palette-tab");
+    const panel = dialog.find(".hub-palette-panel")[0];
+    const listbox = dialog.find(".hub-palette-results")[0];
+    const emptyNotice = dialog.find(".hub-palette-empty")[0];
+
+    // Combobox-listbox attributes wired via wireListbox
+    assert.equal(input.getAttribute("role"), "combobox");
+    assert.equal(input.getAttribute("aria-controls"), "hub-palette-results");
+    assert.equal(input.getAttribute("aria-autocomplete"), "list");
+    assert.equal(input.getAttribute("aria-expanded"), "true");
+    assert.equal(
+      input.getAttribute("aria-activedescendant"),
+      "hub-palette-opt-0",
+    );
+
+    // Tabpanel wraps listbox and sibling empty status without overwriting role="listbox"
+    assert.equal(panel.getAttribute("role"), "tabpanel");
+    assert.equal(panel.getAttribute("aria-labelledby"), tabs[0].id);
+    assert.equal(listbox.getAttribute("role"), "listbox");
+    assert.equal(panel.contains(listbox), true);
+    assert.equal(panel.contains(emptyNotice), true);
+    assert.equal(listbox.contains(emptyNotice), false);
+
+    // Groups inside listbox expose role="group" and aria-labelledby -> group title id
+    const groups = listbox.find(".hub-palette-group");
+    assert.ok(groups.length > 0, "palette must render grouped results");
+    for (const grp of groups) {
+      assert.equal(grp.getAttribute("role"), "group");
+      const titleEl = grp.find(".hub-palette-group-title")[0];
+      assert.ok(titleEl?.id, "group title must have an id");
+      assert.equal(grp.getAttribute("aria-labelledby"), titleEl.id);
+    }
+
+    // wireTablist roving tabindex and ArrowRight/ArrowLeft/Home/End navigation
+    assert.equal(tablist.getAttribute("role"), "tablist");
+    assert.equal(tabs[0].getAttribute("aria-controls"), "hub-palette-panel");
+    assert.equal(tabs[0].getAttribute("tabindex"), "0");
+    assert.equal(tabs[1].getAttribute("tabindex"), "-1");
+
+    tabs[0].focus();
+    tabs[0].fire("keydown", { key: "ArrowRight" });
+    assert.equal(document.activeElement, tabs[1]);
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[1].getAttribute("tabindex"), "0");
+    assert.equal(tabs[0].getAttribute("tabindex"), "-1");
+    assert.equal(panel.getAttribute("aria-labelledby"), tabs[1].id);
+
+    tabs[1].fire("keydown", { key: "End" });
+    assert.equal(document.activeElement, tabs[tabs.length - 1]);
+    assert.equal(
+      panel.getAttribute("aria-labelledby"),
+      tabs[tabs.length - 1].id,
+    );
+
+    tabs[tabs.length - 1].fire("keydown", { key: "Home" });
+    assert.equal(document.activeElement, tabs[0]);
+    assert.equal(panel.getAttribute("aria-labelledby"), tabs[0].id);
+
+    // Home and End inside search input do NOT call preventDefault() (native caret movement)
+    input.focus();
+    input.value = "tarefas";
+    const homeEvt = input.fire("keydown", { key: "Home" });
+    const endEvt = input.fire("keydown", { key: "End" });
+    assert.equal(homeEvt.defaultPrevented, false);
+    assert.equal(endEvt.defaultPrevented, false);
+
+    // Empty state hides listbox, shows sibling role="status", clears aria-activedescendant
+    input.value = "/zzz_nenhum_resultado_inexistente_zzz";
+    input.fire("input");
+    assert.equal(listbox.hidden, true);
+    assert.equal(emptyNotice.hidden, false);
+    assert.equal(emptyNotice.getAttribute("role"), "status");
+    assert.equal(listbox.contains(emptyNotice), false);
+    assert.equal(input.getAttribute("aria-expanded"), "false");
+    assert.equal(input.getAttribute("aria-activedescendant"), null);
+
+    input.fire("keydown", { key: "Escape" });
+  } finally {
+    off();
   }
 });
 
