@@ -40,12 +40,19 @@ interface Peer {
   replaced: boolean;
 }
 
+const MAX_CONNECT_IPS = 10_000;
+const DEFAULT_MAX_MAILBOXES = 1_000;
+
 export interface Relay {
   port: number;
   /** Change (or remove) the access key while running, as `wrangler secret put` does. */
   setAccessKey(key: string | undefined): void;
   /** How many rooms have a live socket. A room with none leaves nothing behind. */
   rooms(): number;
+  /** How many in-memory mailboxes are currently retained. */
+  mailboxes(): number;
+  /** How many client IP entries are currently tracked by the connect limiter. */
+  trackedIps(): number;
   close(): Promise<void>;
 }
 
@@ -55,15 +62,79 @@ export async function startRelay(
     host?: string;
     accessKey?: string;
     connectsPerMinute?: number;
+    maxMailboxes?: number;
+    maxConnectIps?: number;
   } = {},
 ): Promise<Relay> {
   let accessKey = options.accessKey;
+  let cachedAccessKey: string | undefined;
+  let cachedAccessGen: string | undefined;
+  const currentAccessGen = async (): Promise<string> => {
+    const key = accessKey;
+    if (cachedAccessGen !== undefined && key === cachedAccessKey) {
+      return cachedAccessGen;
+    }
+    const gen = await accessGeneration(key);
+    cachedAccessKey = key;
+    cachedAccessGen = gen;
+    return gen;
+  };
+  const maxMailboxes = options.maxMailboxes ?? DEFAULT_MAX_MAILBOXES;
+  const maxConnectIps = options.maxConnectIps ?? MAX_CONNECT_IPS;
   const rooms = new Map<
     string,
     Partial<Record<Role, Peer>> & { verifier?: string }
   >();
   const mailboxes = new Map<string, MemoryMailboxStorage>();
   const connects = new Map<string, number[]>();
+
+  const recordConnect = (ip: string, limit: number): boolean => {
+    const now = Date.now();
+    const recent = (connects.get(ip) ?? []).filter((t) => now - t < 60_000);
+    if (recent.length >= limit) {
+      connects.delete(ip);
+      connects.set(ip, recent);
+      return false;
+    }
+    connects.delete(ip);
+    connects.set(ip, [...recent, now]);
+    if (connects.size > maxConnectIps) {
+      for (const [k, times] of connects) {
+        if (times.every((t) => now - t >= 60_000)) {
+          connects.delete(k);
+        }
+      }
+      while (connects.size > maxConnectIps) {
+        const oldest = connects.keys().next().value;
+        if (oldest === undefined) break;
+        connects.delete(oldest);
+      }
+    }
+    return true;
+  };
+
+  const getMailbox = (
+    roomId: string,
+    create: boolean,
+  ): MemoryMailboxStorage => {
+    const existing = mailboxes.get(roomId);
+    if (existing) {
+      // Refresh LRU insertion order.
+      mailboxes.delete(roomId);
+      mailboxes.set(roomId, existing);
+      return existing;
+    }
+    const fresh = new MemoryMailboxStorage();
+    if (create) {
+      mailboxes.set(roomId, fresh);
+      while (mailboxes.size > maxMailboxes) {
+        const oldest = mailboxes.keys().next().value;
+        if (oldest === undefined) break;
+        mailboxes.delete(oldest);
+      }
+    }
+    return fresh;
+  };
   const wss = new WebSocketServer({
     noServer: true,
     maxPayload: MAX_FRAME, // a larger frame closes the socket with 1009
@@ -124,13 +195,10 @@ export async function startRelay(
     }
     if (options.connectsPerMinute) {
       const ip = req.socket.remoteAddress ?? "unknown";
-      const now = Date.now();
-      const recent = (connects.get(ip) ?? []).filter((t) => now - t < 60_000);
-      if (recent.length >= options.connectsPerMinute) {
+      if (!recordConnect(ip, options.connectsPerMinute)) {
         res.writeHead(429).end();
         return;
       }
-      connects.set(ip, [...recent, now]);
     }
     if (!(await accessKeyOk(accessKey, req.headers.authorization ?? null))) {
       res.writeHead(401).end();
@@ -180,12 +248,7 @@ export async function startRelay(
     const shouldCreate =
       action.kind === "revoke" ||
       (action.kind === "messages" && action.method === "POST");
-    let store = mailboxes.get(action.room);
-    if (!store) {
-      const temp = new MemoryMailboxStorage();
-      if (shouldCreate) mailboxes.set(action.room, temp);
-      store = temp;
-    }
+    const store = getMailbox(action.room, shouldCreate);
 
     const response = await handleMailboxHttp(
       webReq,
@@ -222,11 +285,8 @@ export async function startRelay(
     if (!target) return refuse(socket, 404, "Not Found");
     if (options.connectsPerMinute) {
       const ip = req.socket.remoteAddress ?? "unknown";
-      const now = Date.now();
-      const recent = (connects.get(ip) ?? []).filter((t) => now - t < 60_000);
-      if (recent.length >= options.connectsPerMinute)
+      if (!recordConnect(ip, options.connectsPerMinute))
         return refuse(socket, 429, "Too Many Requests");
-      connects.set(ip, [...recent, now]);
     }
     if (!(await accessKeyOk(accessKey, req.headers.authorization ?? null)))
       return refuse(socket, 401, "Unauthorized");
@@ -235,7 +295,7 @@ export async function startRelay(
     );
     if (!proof) return refuse(socket, 400, "Bad Request");
     const verifier = await joinVerifier(proof);
-    const gen = await accessGeneration(accessKey);
+    const gen = await currentAccessGen();
 
     wss.handleUpgrade(req, socket, head, (ws) => {
       const persisted = mailboxes.get(target.room)?.loadMeta();
@@ -277,7 +337,7 @@ export async function startRelay(
       }
 
       const onMessage = async (data: WebSocket.RawData, isBinary: boolean) => {
-        if ((await accessGeneration(accessKey)) !== me.gen || !me.gen)
+        if ((await currentAccessGen()) !== me.gen || !me.gen)
           return ws.close(1008, "access key changed");
         if (!isBinary) {
           if (data.toString() === "ping") return ws.send("pong"); // the platform's auto-response in the Worker
@@ -323,6 +383,8 @@ export async function startRelay(
       accessKey = key;
     },
     rooms: () => rooms.size,
+    mailboxes: () => mailboxes.size,
+    trackedIps: () => connects.size,
     close: () =>
       new Promise<void>((resolve) => {
         for (const c of wss.clients) c.terminate();

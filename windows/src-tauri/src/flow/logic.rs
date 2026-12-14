@@ -494,9 +494,14 @@ pub fn is_foreign_modifier_held(watched_vks: &[u32], is_down: impl Fn(u32) -> bo
 }
 
 /// Keys that, pressed and let go alone, open a menu: the left Alt (the app's
-/// menu bar) and the Windows keys (Start). The right Alt is AltGr and does not.
-pub fn is_menu_key(vk: u32) -> bool {
-    matches!(vk, 0xA4 | 0x5B | 0x5C)
+/// menu bar), the Windows keys (Start), and the right Alt when the active
+/// keyboard layout does not use AltGr.
+pub fn is_menu_key(vk: u32, layout_has_altgr: bool) -> bool {
+    match vk {
+        0xA4 | 0x5B | 0x5C => true,
+        0xA5 => !layout_has_altgr,
+        _ => false,
+    }
 }
 
 /// When the "mask" key (an unused key that stops a lone Alt or Win from
@@ -632,12 +637,29 @@ mod tests {
         // Win keys too: masked on down, never swallowed on up.
         assert_eq!(mask_step(ComboEdge::Down, true, 0x5B), MaskStep::AfterDown);
         assert_eq!(mask_step(ComboEdge::Up, true, 0x5B), MaskStep::None);
-        assert!(is_menu_key(left_alt));
-        assert!(is_menu_key(0x5B));
-        assert!(is_menu_key(0x5C));
-        // The right Alt (AltGr) and ordinary keys alone are not masked.
-        assert!(!is_menu_key(right_alt));
-        let masks = false;
+        assert!(is_menu_key(left_alt, false));
+        assert!(is_menu_key(left_alt, true));
+        assert!(is_menu_key(0x5B, false));
+        assert!(is_menu_key(0x5B, true));
+        assert!(is_menu_key(0x5C, false));
+        assert!(is_menu_key(0x5C, true));
+        // Right Alt is a menu key on non-AltGr layouts (e.g. US), but not on AltGr layouts (e.g. ABNT2).
+        assert!(is_menu_key(right_alt, false));
+        assert!(!is_menu_key(right_alt, true));
+        // Non-menu keys are never masked regardless of layout.
+        assert!(!is_menu_key(0xA2, false));
+        assert!(!is_menu_key(0xA2, true));
+        assert!(!is_menu_key(0xA3, false));
+        assert!(!is_menu_key(0x70, false));
+        assert_eq!(
+            mask_step(ComboEdge::Down, is_menu_key(right_alt, false), right_alt),
+            MaskStep::AfterDown
+        );
+        assert_eq!(
+            mask_step(ComboEdge::Up, is_menu_key(right_alt, false), right_alt),
+            MaskStep::None
+        );
+        let masks = is_menu_key(right_alt, true);
         assert_eq!(mask_step(ComboEdge::Down, masks, right_alt), MaskStep::None);
         assert_eq!(mask_step(ComboEdge::Up, masks, right_alt), MaskStep::None);
         assert_eq!(mask_step(ComboEdge::Down, masks, 0x70), MaskStep::None);

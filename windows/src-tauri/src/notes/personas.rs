@@ -137,14 +137,12 @@ fn read_seed_version(dir: &Path) -> Option<u32> {
 }
 
 fn write_seed_version(dir: &Path, version: u32) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join(SEED_VERSION_FILE), version.to_string()).map_err(|e| e.to_string())
+    crate::tasks::store::write_atomic(&dir.join(SEED_VERSION_FILE), version.to_string().as_bytes())
 }
 
 fn write_personas_file(dir: &Path, personas: &[PersonaProfile]) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(personas).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("personas.json"), json).map_err(|e| e.to_string())
+    crate::tasks::store::write_atomic(&dir.join("personas.json"), json.as_bytes())
 }
 
 fn normalize_legacy_id_match(existing_id: &str, default_id: &str) -> bool {
@@ -345,18 +343,18 @@ pub fn ensure_persona_agent_files_in(dir: &Path, personas: &[PersonaProfile]) {
         if agents_md.exists() {
             continue;
         }
-        if std::fs::create_dir_all(&p_dir).is_ok() {
-            let _ = std::fs::write(&agents_md, render_persona_agents_md(p));
-        }
+        let _ =
+            crate::tasks::store::write_atomic(&agents_md, render_persona_agents_md(p).as_bytes());
     }
 }
 
 pub fn sync_persona_agent_files_overwrite_in(dir: &Path, personas: &[PersonaProfile]) {
     for p in personas {
         let p_dir = agent_dir_in(dir, &p.id);
-        if std::fs::create_dir_all(&p_dir).is_ok() {
-            let _ = std::fs::write(p_dir.join("AGENTS.md"), render_persona_agents_md(p));
-        }
+        let _ = crate::tasks::store::write_atomic(
+            &p_dir.join("AGENTS.md"),
+            render_persona_agents_md(p).as_bytes(),
+        );
     }
 }
 
@@ -366,8 +364,11 @@ pub fn load_persona_living_docs_in(
 ) -> (String, Option<String>) {
     let p_dir = agent_dir_in(dir, &persona.id);
     let agents_path = p_dir.join("AGENTS.md");
-    if !agents_path.exists() && std::fs::create_dir_all(&p_dir).is_ok() {
-        let _ = std::fs::write(&agents_path, render_persona_agents_md(persona));
+    if !agents_path.exists() {
+        let _ = crate::tasks::store::write_atomic(
+            &agents_path,
+            render_persona_agents_md(persona).as_bytes(),
+        );
     }
     let agents_md = std::fs::read_to_string(&agents_path)
         .ok()
@@ -420,7 +421,7 @@ pub fn append_persona_memory_in(dir: &Path, persona_id: &str, note: &str) -> Res
         "# Memória viva de @{persona_id}\n\n{}\n",
         entries.join("\n")
     );
-    std::fs::write(&mem_path, body).map_err(|e| e.to_string())
+    crate::tasks::store::write_atomic(&mem_path, body.as_bytes())
 }
 
 pub fn reset_default_personas_in(dir: &Path) -> Result<PersonasState, String> {
@@ -501,9 +502,8 @@ pub fn save_comment_settings(mut settings: CommentSettings) -> Result<CommentSet
 }
 
 pub fn save_comment_settings_in(dir: &Path, settings: &CommentSettings) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let json = serde_json::to_string_pretty(settings).map_err(|e| e.to_string())?;
-    std::fs::write(dir.join("comment_settings.json"), json).map_err(|e| e.to_string())
+    crate::tasks::store::write_atomic(&dir.join("comment_settings.json"), json.as_bytes())
 }
 
 /// Mescla personas importadas por `id` (atualizando campos quando já existir o mesmo `id`).
@@ -3671,6 +3671,29 @@ enabled: false
                 .collect::<Vec<_>>(),
             vec!["socio_tecnico", "revisor_chato"]
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persona_persistence_writes_atomically_without_leaving_temp_files() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-personas-atomic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let personas = default_personas();
+        save_personas_in(&dir, &personas).unwrap();
+        save_comment_settings_in(&dir, &CommentSettings::default()).unwrap();
+        append_persona_memory_in(&dir, "socio_tecnico", "Prefere testes objetivos").unwrap();
+
+        assert_eq!(load_personas_in(&dir).len(), personas.len());
+        let has_tmp = |folder: &Path| {
+            std::fs::read_dir(folder)
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().contains(".tmp."))
+        };
+        assert!(!has_tmp(&dir));
+        assert!(!has_tmp(&agent_dir_in(&dir, "socio_tecnico")));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
