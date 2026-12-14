@@ -112,8 +112,13 @@ impl Pill {
         self.state.lock().unwrap().clone()
     }
 
+    /// Returns true while the pill window holds on-demand keyboard focus.
+    pub fn is_focused(&self) -> bool {
+        self.focused.load(Ordering::Acquire)
+    }
+
     fn take_focus_release(&self) -> (bool, Option<u64>) {
-        let was = self.focused.swap(false, Ordering::Relaxed);
+        let was = self.focused.swap(false, Ordering::AcqRel);
         let prior = self.prior_foreground.lock().unwrap().take();
         (was, if was { prior } else { None })
     }
@@ -216,6 +221,11 @@ pub fn get(app: &AppHandle) -> Option<Arc<Pill>> {
     app.try_state::<Arc<Pill>>().map(|s| s.inner().clone())
 }
 
+/// Returns true while the pill window holds on-demand keyboard focus.
+pub fn is_focused(app: &AppHandle) -> bool {
+    get(app).is_some_and(|p| p.is_focused())
+}
+
 /// Enables or disables on-demand keyboard focus on the pill window.
 /// On Windows, saves the prior foreground HWND before activation and restores it
 /// when releasing focus (`restore_prior == true`) so dictation paste targets the
@@ -232,7 +242,7 @@ pub fn set_focus(app: &AppHandle, activating: bool, restore_prior: bool) {
                 *pill.prior_foreground.lock().unwrap() = Some(fg);
             }
         }
-        pill.focused.store(true, Ordering::Relaxed);
+        pill.focused.store(true, Ordering::Release);
         let w = win.clone();
         let _ = app.run_on_main_thread(move || {
             platform::set_activating(&w, true);
@@ -453,7 +463,7 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
 fn show(app: &AppHandle, pill: &Pill, visible: bool) {
     let Some(win) = window(app) else { return };
     if !visible {
-        pill.focused.store(false, Ordering::Relaxed);
+        pill.focused.store(false, Ordering::Release);
         *pill.prior_foreground.lock().unwrap() = None;
         let w = win.clone();
         let _ = app.run_on_main_thread(move || {
@@ -894,5 +904,33 @@ mod tests {
         *pill.prior_foreground.lock().unwrap() = Some(0x5678);
         assert_eq!(pill.take_focus_release(), (false, None));
         assert_eq!(*pill.prior_foreground.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn is_focused_is_read_only_and_reflects_focus_lifecycle() {
+        let pill = Pill {
+            mode: DesktopMode::Off,
+            state: Mutex::new(PillState::default()),
+            hot: Mutex::new(Vec::new()),
+            shown: AtomicBool::new(true),
+            hovered: AtomicBool::new(false),
+            focused: AtomicBool::new(false),
+            prior_foreground: Mutex::new(Some(0x9999)),
+            #[cfg(target_os = "linux")]
+            pointer_watch: AtomicBool::new(false),
+            poll: (Mutex::new(false), Condvar::new()),
+            announce_seq: std::sync::atomic::AtomicU64::new(1),
+            fixo: std::sync::atomic::AtomicU64::new(0),
+        };
+
+        assert!(!pill.is_focused());
+        pill.focused.store(true, Ordering::Release);
+        assert!(pill.is_focused());
+        // Querying focus never mutates focused or prior_foreground.
+        assert!(pill.is_focused());
+        assert_eq!(*pill.prior_foreground.lock().unwrap(), Some(0x9999));
+
+        assert_eq!(pill.take_focus_release(), (true, Some(0x9999)));
+        assert!(!pill.is_focused());
     }
 }
