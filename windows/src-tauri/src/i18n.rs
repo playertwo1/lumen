@@ -374,6 +374,10 @@ mod tests {
             "All states",
             "Filter by agent",
             "Filter by state",
+            "Helpers",
+            "See {n} more",
+            "Show less",
+            "Filter by category",
             "Last 24 h",
             "All time",
             "Clear filters",
@@ -1078,6 +1082,12 @@ mod tests {
             "GitHub requires SSO authorization for an organization.",
             "GitHub returned an error while loading your data.",
             "GitHub returned an invalid response.",
+            "Confirm deletion",
+            "Delete routine “{name}”? This cannot be undone.",
+            "Remove watcher “{name}”? Its run history will also be erased.",
+            "Delete learned rule “{name}”?",
+            "Delete persona “{name}”? This cannot be undone.",
+            "Delete note “{name}” and its comments?",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

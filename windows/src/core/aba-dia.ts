@@ -646,3 +646,74 @@ export function emAndamento(
 
   return [...liveItems, ...secondary];
 }
+
+/** Filtro de categoria exibido em "Precisa de você" ("all" = Tudo). */
+export type FiltroPrecisa = "all" | TipoPrecisa;
+
+/** Quantidade padrão de itens visíveis em "Precisa de você" antes de "Ver mais N". */
+export const LIMITE_PRECISA = 3;
+
+const ORDEM_CATEGORIAS: readonly TipoPrecisa[] = [
+  "conversa",
+  "email",
+  "proposta",
+  "quadro",
+  "agente",
+];
+
+export interface CategoriaPrecisa {
+  id: FiltroPrecisa;
+  count: number;
+}
+
+export interface PrecisaVisivel {
+  effectiveFilter: FiltroPrecisa;
+  total: number;
+  visible: ItemPrecisa[];
+  hiddenCount: number;
+  categories: CategoriaPrecisa[];
+}
+
+/**
+ * Monta os chips de categoria de "Precisa de você" (apenas categorias com 1+ itens).
+ * Só retorna chips quando existem 2 ou mais categorias distintas para filtrar.
+ */
+export function categoriasPrecisa(
+  itens: readonly ItemPrecisa[],
+): CategoriaPrecisa[] {
+  const counts = new Map<TipoPrecisa, number>();
+  for (const item of itens) {
+    counts.set(item.kind, (counts.get(item.kind) ?? 0) + 1);
+  }
+  const present: CategoriaPrecisa[] = [];
+  for (const kind of ORDEM_CATEGORIAS) {
+    const count = counts.get(kind) ?? 0;
+    if (count > 0) present.push({ id: kind, count });
+  }
+  if (present.length < 2) return [];
+  return [{ id: "all", count: itens.length }, ...present];
+}
+
+/**
+ * Filtra os itens de "Precisa de você" pela categoria ativa (voltando para "all" se vazia)
+ * e aplica o limite inicial quando a lista está recolhida.
+ */
+export function filtrarPrecisa(
+  itens: readonly ItemPrecisa[],
+  filter: FiltroPrecisa,
+  expanded: boolean,
+  limit = LIMITE_PRECISA,
+): PrecisaVisivel {
+  const categories = categoriasPrecisa(itens);
+  const hasFilter =
+    filter === "all" || itens.some((item) => item.kind === filter);
+  const effectiveFilter: FiltroPrecisa = hasFilter ? filter : "all";
+  const filtered =
+    effectiveFilter === "all"
+      ? [...itens]
+      : itens.filter((item) => item.kind === effectiveFilter);
+  const total = filtered.length;
+  const visible = expanded ? filtered : filtered.slice(0, limit);
+  const hiddenCount = Math.max(0, total - visible.length);
+  return { effectiveFilter, total, visible, hiddenCount, categories };
+}
