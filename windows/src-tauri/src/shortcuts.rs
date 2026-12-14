@@ -90,6 +90,8 @@ pub const ACTIONS: &[ActionDef] = &[
     action("focusPill", "Ctrl+Alt+U", true, true),
     // Painel grande: J não é caractere AltGr nos layouts verificados.
     action("togglePainel", "Ctrl+Alt+J", true, true),
+    // Open the unified Hub command palette from any app (R is free on the checked AltGr layouts).
+    action("openPalette", "Ctrl+Alt+R", true, true),
 ];
 
 pub fn find(id: &str) -> Option<&'static ActionDef> {
@@ -123,6 +125,7 @@ pub fn description(id: &str) -> &'static str {
         "openMeuDia" => n_("Open My Day"),
         "focusPill" => n_("Focus dictation pill"),
         "togglePainel" => n_("Open or close the big panel"),
+        "openPalette" => n_("Open command palette"),
         _ => "Coucou",
     }
 }
@@ -347,7 +350,7 @@ pub fn from_args(args: &[String]) -> Option<&'static str> {
 // ── Registration ──────────────────────────────────────────────────────────────
 
 /// The plugin, with every press routed through `dispatch`.
-pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
+pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     tauri_plugin_global_shortcut::Builder::new()
         .with_handler(|app, shortcut, event| {
             if event.state != ShortcutState::Pressed {
@@ -364,13 +367,16 @@ pub fn plugin<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
         .build()
 }
 
-/// Hands an action to the island.
-pub fn dispatch<R: Runtime>(app: &AppHandle<R>, action: &str) {
+/// Hands an action to the island or Hub.
+pub fn dispatch(app: &AppHandle, action: &str) {
     crate::log::line(format!("shortcut {action}"));
     if action == "wardrobeToggle" {
         let _ = app.emit_to(WINDOW_LABEL, "open-wardrobe", ());
     } else if action == "focusPill" {
         let _ = app.emit_to(crate::flow::pill::LABEL, "pill-focus", true);
+    } else if action == "openPalette" {
+        crate::show_hub(app, None);
+        let _ = app.emit_to(crate::HUB_LABEL, "hub-open-palette", ());
     } else if action == "attachFrontWindow" {
         // Read now, while the user's window is still in front; off this thread,
         // since a browser's address bar can take a moment.
@@ -405,7 +411,7 @@ fn release<R: Runtime>(app: &AppHandle<R>) {
 /// Registers the shortcuts in `stored` in place of the current ones, and
 /// tells the settings window how each one went. Never fails: a shortcut that
 /// can't be had is reported, not fatal.
-pub fn apply<R: Runtime>(app: &AppHandle<R>, stored: &Bindings) {
+pub fn apply(app: &AppHandle, stored: &Bindings) {
     release(app);
     let blocked = crate::platform::global_shortcuts_blocked();
     let plan = plan(stored, typed_character);
@@ -416,7 +422,7 @@ pub fn apply<R: Runtime>(app: &AppHandle<R>, stored: &Bindings) {
     if blocked == Some("wayland") && wayland::bind(app, stored, &plan) {
         return;
     }
-    let gs = app.try_state::<GlobalShortcut<R>>();
+    let gs = app.try_state::<GlobalShortcut<tauri::Wry>>();
 
     let mut by_id = HashMap::new();
     let mut report = Vec::new();
@@ -536,8 +542,8 @@ mod wayland {
 
     /// Hands the planned shortcuts to the desktop. False when there is no
     /// portal to hand them to; `apply` then carries on as before.
-    pub fn bind<R: Runtime>(
-        app: &AppHandle<R>,
+    pub fn bind(
+        app: &AppHandle,
         stored: &Bindings,
         plan: &[(&'static ActionDef, Result<Shortcut, ActionStatus>)],
     ) -> bool {
@@ -607,7 +613,7 @@ mod wayland {
     }
 
     /// What the portal thread says. Runs on that thread.
-    fn on_event<R: Runtime>(app: &AppHandle<R>, event: Event) {
+    fn on_event(app: &AppHandle, event: Event) {
         let Some(registry) = app.try_state::<Registry>() else {
             return;
         };
@@ -811,7 +817,7 @@ mod wayland {
 mod tests {
     use super::*;
 
-    const MAC_IDS: [&str; 20] = [
+    const MAC_IDS: [&str; 21] = [
         "toggleIsland",
         "openChat",
         "goToAlert",
@@ -832,6 +838,7 @@ mod tests {
         "openMeuDia",
         "focusPill",
         "togglePainel",
+        "openPalette",
     ];
 
     fn never(_: &Shortcut) -> Option<String> {

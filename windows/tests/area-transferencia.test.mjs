@@ -354,7 +354,7 @@ test("as duas telas novas têm geometria e os dois atalhos vêm ligados", () => 
   }
 });
 
-test("Ctrl+Alt+H chama takeKeyboard e Ctrl+P na view clipboard fica para o item", () => {
+test("Ctrl+Alt+H chama takeKeyboard e Ctrl+Shift+P na view clipboard fica para o item", () => {
   const seen = [];
   const host = {
     alert: (v) => seen.push(["alert", v]),
@@ -375,20 +375,20 @@ test("Ctrl+Alt+H chama takeKeyboard e Ctrl+P na view clipboard fica para o item"
     ["takeKeyboard"],
   ]);
 
-  const ctrlP = {
-    key: "p",
+  const ctrlShiftP = {
+    key: "P",
     code: "KeyP",
     ctrlKey: true,
     altKey: false,
-    shiftKey: false,
+    shiftKey: true,
     metaKey: false,
   };
   assert.equal(
-    islandKeyAction(ctrlP, { view: "clipboard", inTextField: true }),
+    islandKeyAction(ctrlShiftP, { view: "clipboard", inTextField: true }),
     null,
   );
   assert.deepEqual(
-    islandKeyAction(ctrlP, { view: "overview", inTextField: false }),
+    islandKeyAction(ctrlShiftP, { view: "overview", inTextField: false }),
     { kind: "pin" },
   );
 });
