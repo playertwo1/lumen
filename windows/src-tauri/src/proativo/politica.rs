@@ -761,6 +761,21 @@ fn persist(state: &PolicyState) {
     }
 }
 
+pub fn with_policy<R>(f: impl FnOnce(&PolicyState) -> R) -> R {
+    let state = lock();
+    f(&state)
+}
+
+pub fn with_policy_mut<R>(f: impl FnOnce(&mut PolicyState) -> R) -> R {
+    let mut state = lock();
+    let before = state.clone();
+    let res = f(&mut state);
+    if before != *state {
+        persist(&state);
+    }
+    res
+}
+
 pub fn record_now(alert_type: AlertType, target_hash: Option<&str>, outcome: Outcome) {
     let now = SystemClock.now_ms();
     let mut state = lock();
