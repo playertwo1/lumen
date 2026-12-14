@@ -51,7 +51,10 @@ const ASK: usize = 200;
 const CHATS_PER_CYCLE: usize = 40;
 /// Intervalo mínimo de um vigia (D10): um minuto.
 const CYCLE: Duration = Duration::from_secs(60);
-/// Durante a espera de aprovação de um cartão (janela de 108 s), lê apenas o chat próprio a cada 5 s.
+/// EXCEÇÃO ao mínimo de 1 minuto dos vigias (AGENTS.md, D10), restrita ao caso da resposta do dono ao
+/// clique: só enquanto há um cartão de aprovação pendente no chat próprio (`has_pending_tickets`, janela de
+/// 108 s) e nunca em pausa, o laço lê o chat próprio a cada 5 s para que "1"/"2" valham logo. Sem cartão
+/// pendente o ritmo volta a `CYCLE` (1 min); não é um laço geral nem lê outros chats.
 const APPROVAL_POLL: Duration = Duration::from_secs(5);
 
 static APPROVAL_WAKE: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
