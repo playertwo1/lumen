@@ -5,6 +5,7 @@
 
 import { Bridge, TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
+import { KanbanBridge, type KanbanCard } from "../core/kanban";
 import { announce, statusBanner } from "../core/live-region";
 import {
   SHORTCUTS,
@@ -104,9 +105,7 @@ export function createCommandPalette(
   function updateTabStates(effectiveScope: PaletteScope) {
     tablistHandle?.sync(effectiveScope);
     for (const [scopeId, btn] of tabButtons) {
-      const selected = scopeId === effectiveScope;
-      btn.setAttribute("aria-selected", String(selected));
-      btn.classList.toggle("active", selected);
+      btn.classList.toggle("active", scopeId === effectiveScope);
     }
   }
 
@@ -157,6 +156,29 @@ export function createCommandPalette(
 
     if (item.kind === "note") {
       opts.navigate("notes", undefined, { noteId: item.itemId });
+      return;
+    }
+
+    if (item.kind === "board-card") {
+      if (item.boardCardKind === "sessao" && item.itemId) {
+        try {
+          const res = await KanbanBridge.openSession({
+            id: item.itemId,
+          } as KanbanCard);
+          if (res.ok) {
+            announce(t("Session window opened."), { politeness: "polite" });
+            return;
+          }
+        } catch {
+          // Fall back to opening the board page if resuming the session fails.
+        }
+      }
+      opts.navigate("kanban", undefined, { cardId: item.itemId });
+      return;
+    }
+
+    if (item.kind === "session") {
+      opts.navigate("insights");
       return;
     }
 
@@ -424,8 +446,6 @@ export function createCommandPalette(
 
     const tabsEl = h("div", {
       class: "hub-palette-tabs",
-      role: "tablist",
-      "aria-label": t("Filter results by category"),
     });
     tabButtons = new Map();
     const selectScope = (scopeId: PaletteScope, focusInput: boolean) => {
@@ -476,7 +496,6 @@ export function createCommandPalette(
       });
       tabsEl.append(btn);
     }
-
     tablistHandle = wireTablist<PaletteScope>({
       tablist: tabsEl,
       label: t("Filter results by category"),
