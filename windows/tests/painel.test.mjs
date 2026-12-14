@@ -4903,8 +4903,9 @@ test("Meu dia: coluna esquerda usa scrollableRegion único, filtros atualizam co
       id: "ev-next",
       source: "google",
       title: "Revisão da oficina",
-      startMs: now + 1500e3,
-      endMs: now + 3300e3,
+      // Perto da meia-noite (local ou UTC) o "daqui a pouco" cruzava o dia e saía da agenda de hoje.
+      startMs: Math.min(now + 1500e3, new Date(now).setHours(23, 59, 0, 0) - 60e3),
+      endMs: Math.min(now + 3300e3, new Date(now).setHours(23, 59, 0, 0)),
       allDay: false,
       tz: null,
     },
