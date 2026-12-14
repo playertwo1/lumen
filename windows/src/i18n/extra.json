@@ -10480,6 +10480,18 @@
     "Helper": {
       "pt-BR": "Ajudante"
     },
+    "Helpers": {
+      "pt-BR": "Ajudantes"
+    },
+    "See {n} more": {
+      "pt-BR": "Ver mais {n}"
+    },
+    "Show less": {
+      "pt-BR": "Mostrar menos"
+    },
+    "Filter by category": {
+      "pt-BR": "Filtrar por categoria"
+    },
     "Open on the board": {
       "pt-BR": "Abrir no quadro"
     },
