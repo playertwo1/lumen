@@ -10606,6 +10606,9 @@
     "Try again": {
       "zh-Hans": "重试", "hi": "फिर से कोशिश करें", "es": "Intentar de nuevo", "ar": "حاول مرة أخرى", "fr": "Réessayer", "bn": "আবার চেষ্টা করুন", "pt-BR": "Tentar novamente", "ru": "Попробовать снова", "id": "Coba lagi", "de": "Erneut versuchen", "tr": "Tekrar dene", "ko": "다시 시도", "ja": "もう一度試す"
     },
+    "Switch model": {
+      "zh-Hans": "切换模型", "hi": "मॉडल बदलें", "es": "Cambiar modelo", "ar": "تبديل النموذج", "fr": "Changer de modèle", "bn": "মডেল পরিবর্তন করুন", "pt-BR": "Trocar modelo", "ru": "Сменить модель", "id": "Ganti model", "de": "Modell wechseln", "tr": "Model değiştir", "ko": "모델 변경", "ja": "モデルを変更"
+    },
     "Could not open this page": {
       "zh-Hans": "无法打开此页面", "hi": "यह पेज नहीं खुल सका", "es": "No se pudo abrir esta página", "ar": "تعذر فتح هذه الصفحة", "fr": "Impossible d’ouvrir cette page", "bn": "এই পৃষ্ঠাটি খোলা যায়নি", "pt-BR": "Não foi possível abrir esta página", "ru": "Не удалось открыть эту страницу", "id": "Tidak dapat membuka halaman ini", "de": "Diese Seite konnte nicht geöffnet werden", "tr": "Bu sayfa açılamadı", "ko": "이 페이지를 열 수 없습니다", "ja": "このページを開けませんでした"
     },

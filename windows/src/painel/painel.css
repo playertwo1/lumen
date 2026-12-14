@@ -2752,6 +2752,62 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   padding: 44px 18px 16px;
 }
 
+.pn-chat-drawer .mochi-run-error {
+  margin: 0;
+  padding: 12px 14px;
+  column-gap: 10px;
+  row-gap: 10px;
+  border-radius: var(--radius-md);
+  font: 500 13px/1.45 var(--hub-font);
+}
+
+.pn-chat-drawer .mochi-run-error-icon {
+  width: 18px;
+  height: 18px;
+  margin-top: 1px;
+}
+
+.pn-chat-drawer .mochi-run-error-actions {
+  gap: 8px;
+}
+
+.pn-chat-drawer .mochi-error-btn {
+  min-height: 30px;
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font: 600 12px/1.2 var(--hub-font);
+}
+
+.pn-chat-drawer .mochi-error-switch,
+.pn-chat-drawer .mochi-error-settings,
+.pn-chat-drawer .mochi-error-dismiss {
+  font-weight: 500;
+}
+
+.pn-chat-drawer .mochi-error-dismiss {
+  padding: 6px 10px;
+}
+
+.pn-chat-drawer .picker-status {
+  gap: 10px;
+  padding: 6px 2px;
+  font: 400 12.5px/1.45 var(--hub-font);
+}
+
+.pn-chat-drawer .picker-retry {
+  min-height: 28px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font: 600 12px/1.2 var(--hub-font);
+}
+
+.pn-chat-drawer .picker-link {
+  min-height: 28px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  font: 500 12px/1.2 var(--hub-font);
+}
+
 .pn-chat-close {
   all: unset;
   position: absolute;

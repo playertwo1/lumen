@@ -16,12 +16,7 @@ import {
   setPressed,
   toggleButton,
 } from "./dom";
-import {
-  alertBanner,
-  announce,
-  liveBannerSlot,
-  statusBanner,
-} from "../core/live-region";
+import { announce, liveBannerSlot, statusBanner } from "../core/live-region";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
@@ -29,6 +24,7 @@ import {
   Bridge,
   MochiBridge,
   onEvent,
+  type ChatAttachmentRef,
   type ChatContext,
   type ModelInfo,
 } from "../core/bridge";
@@ -87,6 +83,9 @@ const STRINGS = {
   noKey: N_("No API key — add it in Settings."),
   noChatGpt: "Conecte uma conta ChatGPT com acesso ao plano em Configurações.",
   openSettings: N_("Open Settings"),
+  retry: N_("Try again"),
+  switchModelAction: N_("Switch model"),
+  dismiss: N_("Discard"),
   cancel: N_("Cancel"),
   cancelTitle: N_("Cancel execution"),
   pause: N_("Pause"),
@@ -234,12 +233,23 @@ function buildPicker(onChange: () => void): Picker {
     }
   }
 
-  function status(text: string, withSettings = false) {
+  function status(text: string, withSettings = false, withRetry = false) {
     clear(list);
     const line = statusBanner({ class: "picker-status", text });
+    if (withRetry) {
+      line.append(
+        h("button", {
+          type: "button",
+          class: "picker-retry",
+          text: tl(STRINGS.retry),
+          onclick: () => void loadModels(),
+        }),
+      );
+    }
     if (withSettings) {
       line.append(
         h("button", {
+          type: "button",
           class: "picker-link",
           text: tl(STRINGS.openSettings),
           onclick: () => void Bridge.openSettingsWindow(),
@@ -327,6 +337,7 @@ function buildPicker(onChange: () => void): Picker {
         status(
           String(err).replace(/^Error:\s*/, ""),
           Boolean(p.key) || p.id === "chatgpt",
+          true,
         );
     }
   }
@@ -483,9 +494,10 @@ export function buildPrompt(
     runStatus.el,
     statusActions,
   );
-  const errorBanner = alertBanner({
+  const errorBanner = liveBannerSlot({
     class: "mochi-run-error",
-    style: "display:none",
+    politeness: "assertive",
+    hideWhenEmpty: true,
   });
 
   const body = h("div", { class: "chat-body" });
@@ -498,7 +510,7 @@ export function buildPrompt(
     controlsIdPrefix: "chat-model-picker",
     activeClass: "open",
   });
-  body.append(chipRow, log, picker.el, statusRow, errorBanner, modelRow);
+  body.append(chipRow, log, picker.el, statusRow, errorBanner.el, modelRow);
   if (attach) body.append(attach.menu, attach.chipRow);
   if (fazer) body.append(fazer.panel);
   body.append(bar);
@@ -514,13 +526,49 @@ export function buildPrompt(
     "rgba(99,102,241,0.5)",
   );
 
+  interface FailedSubmission {
+    prompt: string;
+    display: string;
+    anexo: ChatAttachmentRef | null;
+    mailOn: boolean;
+    context: ChatContext | null;
+    win: typeof State.windowContext;
+    fromInput: boolean;
+  }
+
   let sending = false;
   let renderedCount = -1;
   // A local model answers token by token: where its text so far is shown.
   let live: HTMLElement | null = null;
   let lastRunStatus = "";
-  let lastRunError = "";
+  let lastErrorKey = "";
   let announcedTyping = false;
+  let failedSubmission: FailedSubmission | null = null;
+
+  function errorNeedsSettings(provider: ProviderDef, message: string): boolean {
+    if (!provider.key && provider.id !== "chatgpt") return false;
+    return /(?:api[\s_-]*)?key|chave|settings|configuraç|ajustes|unauthorized|401|403|quota|crédit|credit|billing|plano|plan|oauth|login|reconect|conecte|conta/i.test(
+      message,
+    );
+  }
+
+  function clearErrorState() {
+    failedSubmission = null;
+    lastErrorKey = "";
+    errorBanner.clear();
+  }
+
+  function dismissError() {
+    clearErrorState();
+    if (State.mochiRunState?.state === MOCHI_RUN_FAILED_PHASE) {
+      State.applyMochiRunState(null);
+    }
+    syncControls();
+    onHeightChange();
+    if (active() && !sending) {
+      input.focus();
+    }
+  }
 
   function syncControls() {
     const run = State.mochiRunState;
@@ -545,13 +593,66 @@ export function buildPrompt(
     const showErr =
       run?.state === MOCHI_RUN_FAILED_PHASE && Boolean(run.detail);
     const errText = showErr ? (run?.detail ?? "") : "";
-    errorBanner.textContent = errText;
-    errorBanner.style.display = showErr ? "block" : "none";
-    if (showErr && errText && errText !== lastRunError) {
-      lastRunError = errText;
-      announce(errText, { politeness: "assertive" });
-    } else if (!showErr) {
-      lastRunError = "";
+    if (showErr && errText) {
+      const provider = providerDef(State.settings.chatProvider);
+      const canRetry = failedSubmission !== null;
+      const showSettings = errorNeedsSettings(provider, errText);
+      const errorKey = `${errText}|${canRetry}|${showSettings}`;
+      if (errorKey !== lastErrorKey) {
+        lastErrorKey = errorKey;
+        const icon = h(
+          "span",
+          { class: "mochi-run-error-icon", "aria-hidden": "true" },
+          svg(ICONS.bang, 11),
+        );
+        const actions = h("div", { class: "mochi-run-error-actions" });
+        if (canRetry) {
+          actions.append(
+            h("button", {
+              type: "button",
+              class: "mochi-error-btn mochi-error-retry",
+              text: tl(STRINGS.retry),
+              onclick: () => void retryFailed(),
+            }),
+          );
+        }
+        actions.append(
+          h("button", {
+            type: "button",
+            class: "mochi-error-btn mochi-error-switch",
+            text: tl(STRINGS.switchModelAction),
+            onclick: () => {
+              if (sending) return;
+              if (!picker.isOpen) picker.open();
+            },
+          }),
+        );
+        if (showSettings) {
+          actions.append(
+            h("button", {
+              type: "button",
+              class: "mochi-error-btn mochi-error-settings",
+              text: tl(STRINGS.openSettings),
+              onclick: () => void Bridge.openSettingsWindow(),
+            }),
+          );
+        }
+        actions.append(
+          h("button", {
+            type: "button",
+            class: "mochi-error-btn mochi-error-dismiss",
+            text: tl(STRINGS.dismiss),
+            onclick: () => dismissError(),
+          }),
+        );
+        errorBanner.show(errText, {
+          politeness: "assertive",
+          children: [icon, actions],
+        });
+      }
+    } else if (lastErrorKey) {
+      lastErrorKey = "";
+      errorBanner.clear();
     }
 
     cancelBtn.style.display = sending ? "inline-flex" : "none";
@@ -635,18 +736,11 @@ export function buildPrompt(
   /** The capture that already went out with a question: it does not go again. */
   let sentCapture: string | null = null;
 
-  /** `texto` vem do "Fazer por mim": vai como se o dono tivesse digitado, sem tocar no que ele já escrevia. */
-  async function submit(texto?: string | MensagemFazerPorMim) {
-    const display = (
-      typeof texto === "string" ? texto : texto ? texto.display : input.value
-    ).trim();
-    const prompt = (
-      typeof texto === "string" ? texto : texto ? texto.prompt : input.value
-    ).trim();
-    if (!display || !prompt || sending) return;
+  async function sendPayload(payload: FailedSubmission) {
+    if (sending) return;
     if (picker.isOpen) picker.close();
     fazer?.close();
-    if (texto === undefined) input.value = "";
+    clearErrorState();
     sending = true;
     log.setAttribute("aria-busy", "true");
     drawModelButton();
@@ -655,7 +749,7 @@ export function buildPrompt(
     const userMsg: ChatMessage = {
       id: nextId++,
       role: "user",
-      content: display,
+      content: payload.display,
     };
     State.chatHistory.push(userMsg);
     State.applyMochiRunState({
@@ -666,29 +760,21 @@ export function buildPrompt(
     syncControls();
     onHeightChange();
 
-    const win = State.windowContext;
-    const context: ChatContext | null = questionContext(
-      State.chatHistory.length === 1,
-      State.droppedFile,
-      win,
-      sentCapture !== null && sentCapture === State.droppedFile?.path,
-    );
-
-    const anexo = attach?.current() ?? null;
     attach?.close();
     let completedReply = "";
     try {
       const reply = await Bridge.chatSend(
-        prompt,
-        context,
-        MailChat.on && HOST_OS === "windows",
-        anexo,
+        payload.prompt,
+        payload.context,
+        payload.mailOn,
+        payload.anexo,
       );
       // O anexo vale só para a pergunta que o levou.
-      if (anexo) attach?.reset();
-      if (context?.kind === "capture") sentCapture = context.path;
+      if (payload.anexo) attach?.reset();
+      if (payload.context?.kind === "capture")
+        sentCapture = payload.context.path;
       // Sent: the window rode along once. A newer drop during the answer stays.
-      if (State.windowContext === win) State.windowContext = null;
+      if (State.windowContext === payload.win) State.windowContext = null;
       const cleanReply = stripMochiToolMarkup(reply.text);
       State.chatHistory.push({
         id: nextId++,
@@ -709,16 +795,16 @@ export function buildPrompt(
     } catch (err) {
       const last = State.chatHistory.at(-1);
       if (last && last.id === userMsg.id) State.chatHistory.pop();
+      failedSubmission = payload;
+      if (!input.value.trim()) {
+        input.value = payload.fromInput ? payload.prompt : payload.display;
+      }
       const msg = String(err).replace(/^Error:\s*/, "");
       State.applyMochiRunState({
         state: MOCHI_RUN_FAILED_PHASE,
         tool: null,
         detail: msg,
       });
-      if (!options.embedded) {
-        State.noteMessage = msg;
-        State.view = "note";
-      }
       Sound.play("error");
     } finally {
       sending = false;
@@ -738,6 +824,48 @@ export function buildPrompt(
         input.focus();
       }
     }
+  }
+
+  async function retryFailed() {
+    if (sending || !failedSubmission) return;
+    const retry = failedSubmission;
+    if (retry.fromInput && input.value.trim() === retry.prompt) {
+      input.value = "";
+    }
+    await sendPayload(retry);
+  }
+
+  /** `texto` vem do "Fazer por mim": vai como se o dono tivesse digitado, sem tocar no que ele já escrevia. */
+  async function submit(texto?: string | MensagemFazerPorMim) {
+    const display = (
+      typeof texto === "string" ? texto : texto ? texto.display : input.value
+    ).trim();
+    const prompt = (
+      typeof texto === "string" ? texto : texto ? texto.prompt : input.value
+    ).trim();
+    if (!display || !prompt || sending) return;
+    const fromInput = texto === undefined;
+    if (fromInput) input.value = "";
+
+    const win = State.windowContext;
+    const context: ChatContext | null = questionContext(
+      State.chatHistory.length === 0,
+      State.droppedFile,
+      win,
+      sentCapture !== null && sentCapture === State.droppedFile?.path,
+    );
+    const anexo = attach?.current() ?? null;
+    const mailOn = MailChat.on && HOST_OS === "windows";
+
+    await sendPayload({
+      prompt,
+      display,
+      anexo,
+      mailOn,
+      context,
+      win,
+      fromInput,
+    });
   }
 
   send.addEventListener("click", () => void submit());
