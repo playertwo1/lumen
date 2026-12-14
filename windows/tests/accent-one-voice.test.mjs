@@ -189,3 +189,55 @@ test("integration_player uses copper-amber #E99A3D while preserving third-party 
   );
   assert.doesNotMatch(musicTs, /#8B5CF6/i);
 });
+
+test("painel.css drift guard: zero raw hex colors, linear-gradient, var(--font), or off-scale border-radius values", () => {
+  const painelCss = stripComments(readSrc("painel/painel.css"));
+
+  const hexMatches = [...painelCss.matchAll(/#[0-9a-f]{3,8}\b/gi)].map(
+    (m) => m[0],
+  );
+  assert.deepEqual(
+    hexMatches,
+    [],
+    `Raw hex color literal(s) found in painel/painel.css: ${hexMatches.join(", ")}`,
+  );
+
+  assert.doesNotMatch(
+    painelCss,
+    /\blinear-gradient\s*\(/i,
+    "painel/painel.css must not use linear-gradient() (Flat-By-Default Rule)",
+  );
+
+  assert.doesNotMatch(
+    painelCss,
+    /var\(\s*--font\s*\)/,
+    "painel/painel.css must use var(--hub-font) instead of var(--font)",
+  );
+  assert.match(
+    painelCss,
+    /var\(\s*--hub-font\s*\)/,
+    "painel/painel.css must reference var(--hub-font)",
+  );
+
+  const pnPane = findRuleBody(painelCss, /^\.pn-pane$/);
+  assert.ok(pnPane, "expected .pn-pane rule in painel/painel.css");
+  assert.match(pnPane, /background:\s*var\(--hub-panel\)/);
+  assert.match(pnPane, /border-radius:\s*var\(--radius-panel\)/);
+  assert.match(pnPane, /border:\s*1px solid var\(--hub-line\)/);
+
+  const allowedRadiusToken =
+    /^(var\(--radius-(sm|md|lg|xl|panel|pill)\)|0|50%|inherit)$/;
+  const badRadii = [];
+  for (const match of painelCss.matchAll(/border-radius\s*:\s*([^;]+);/gi)) {
+    const raw = match[1].trim();
+    const parts = raw.split(/\s+/);
+    if (!parts.every((p) => allowedRadiusToken.test(p))) {
+      badRadii.push(raw);
+    }
+  }
+  assert.deepEqual(
+    badRadii,
+    [],
+    `Off-scale border-radius value(s) found in painel/painel.css: ${badRadii.join(", ")}`,
+  );
+});
