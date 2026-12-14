@@ -94,6 +94,8 @@ pub enum FailureReason {
     TooShort,
     Silent,
     ModelNotLoaded,
+    MicOpenFailed,
+    CaptureFailed,
     EmptyTranscript,
     WindowChanged,
     MissingTarget,
@@ -211,7 +213,11 @@ pub fn classify_delivery(
         }
         paste::Delivery::WindowChanged => (
             OutcomeStage::FocusFailed,
-            Some(FailureReason::WindowChanged),
+            Some(if has_target {
+                FailureReason::WindowChanged
+            } else {
+                FailureReason::MissingTarget
+            }),
         ),
         paste::Delivery::ModifierHeld => {
             (OutcomeStage::PasteFailed, Some(FailureReason::ModifierHeld))
@@ -408,7 +414,7 @@ pub fn summarize(events: &[AttemptEvent]) -> DiagnosticSummary {
             OutcomeStage::PasteFailed => paste_failed += 1,
             OutcomeStage::Cancelled => cancelled += 1,
         }
-        if ev.outcome != OutcomeStage::Cancelled {
+        if ev.outcome == OutcomeStage::InsertedSent {
             all_post_release.push(ev.total_post_release_ms);
             if ev.model_warm {
                 warm_post_release.push(ev.total_post_release_ms);
@@ -562,6 +568,13 @@ mod tests {
             (
                 OutcomeStage::FocusFailed,
                 Some(FailureReason::WindowChanged)
+            )
+        );
+        assert_eq!(
+            classify_delivery(paste::Delivery::WindowChanged, false),
+            (
+                OutcomeStage::FocusFailed,
+                Some(FailureReason::MissingTarget)
             )
         );
         assert_eq!(
@@ -785,10 +798,38 @@ mod tests {
         assert_eq!(s.insertion_rate_pct, 40.0);
         assert_eq!(s.cold_p50_ms, Some(1900));
         assert_eq!(s.cold_p95_ms, Some(1900));
-        assert_eq!(s.warm_p50_ms, Some(330));
-        assert_eq!(s.warm_p95_ms, Some(1312));
+        assert_eq!(s.warm_p50_ms, Some(485));
+        assert_eq!(s.warm_p95_ms, Some(485));
         assert_eq!(s.total_post_release_p50_ms, Some(485));
         assert_eq!(s.total_post_release_p95_ms, Some(1900));
+        assert_eq!(s.capture_stop_p50_ms, Some(15));
+        assert_eq!(s.transcription_p50_ms, Some(320));
+        assert_eq!(s.cleanup_p50_ms, Some(100));
+        assert_eq!(s.paste_delivery_p50_ms, Some(50));
+    }
+
+    #[test]
+    fn failure_reason_roundtrips_new_variants_and_parses_legacy_jsonl() {
+        let legacy_line = r#"{"id":"legacy-1","timestamp_ms":1700000000000,"app_version":"0.6.18","engine_profile":"whisper","model_warm":true,"target_bucket":"vscode","outcome":"focus_failed","reason":"window_changed","audio_duration_ms":1200,"capture_stop_ms":15,"transcription_ms":300,"cleanup_ms":0,"paste_delivery_ms":20,"total_post_release_ms":335,"cleanup_used":false,"boost_used":false}"#;
+        let legacy: AttemptEvent = serde_json::from_str(legacy_line).unwrap();
+        assert_eq!(legacy.outcome, OutcomeStage::FocusFailed);
+        assert_eq!(legacy.reason, Some(FailureReason::WindowChanged));
+
+        for reason in [FailureReason::MicOpenFailed, FailureReason::CaptureFailed] {
+            let ev = AttemptEvent::new(
+                DictationProfile::AraraPtBr,
+                false,
+                Some("chatgpt"),
+                OutcomeStage::TranscriptionFailed,
+                Some(reason),
+                StageTimings::default(),
+                false,
+                false,
+            );
+            let json = serde_json::to_string(&ev).unwrap();
+            let parsed: AttemptEvent = serde_json::from_str(&json).unwrap();
+            assert_eq!(parsed.reason, Some(reason));
+        }
     }
 
     #[test]

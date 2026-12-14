@@ -117,6 +117,98 @@ function Format-OptMs {
   return "$Value ms"
 }
 
+function Get-PropValue {
+  param($Obj, [string]$Name)
+  if ($null -eq $Obj) { return $null }
+  if ($Obj -is [System.Collections.IDictionary]) {
+    if ($Obj.Contains($Name)) { return $Obj[$Name] }
+    return $null
+  }
+  $prop = $Obj.PSObject.Properties[$Name]
+  if ($prop) { return $prop.Value }
+  return $null
+}
+
+function Select-PhraseTelemetryEvent {
+  param([object[]]$Events)
+  if (-not $Events -or $Events.Count -eq 0) {
+    return [pscustomobject]@{
+      Matched             = $null
+      IgnoredNoiseCancels = 0
+    }
+  }
+  $nonCancelled = @($Events | Where-Object { (Get-PropValue $_ "outcome") -ne "cancelled" })
+  if ($nonCancelled.Count -gt 0) {
+    $matched = $nonCancelled[$nonCancelled.Count - 1]
+    $noiseCancels = @($Events | Where-Object { (Get-PropValue $_ "outcome") -eq "cancelled" }).Count
+    return [pscustomobject]@{
+      Matched             = $matched
+      IgnoredNoiseCancels = $noiseCancels
+    }
+  }
+  return [pscustomobject]@{
+    Matched             = $Events[$Events.Count - 1]
+    IgnoredNoiseCancels = 0
+  }
+}
+
+function Test-ReportTelemetryMetadata {
+  param(
+    [string]$Role,
+    $Report,
+    [System.Collections.Generic.List[string]]$Failures
+  )
+  $headerVersion = [string](Get-PropValue $Report "app_version")
+  $headerEngine = [string](Get-PropValue $Report "engine_profile")
+  $summary = Get-PropValue $Report "summary"
+  $meta = Get-PropValue $summary "telemetry_metadata"
+
+  if ($null -ne $meta) {
+    $verMismatches = Get-PropValue $meta "app_version_mismatches"
+    $engMismatches = Get-PropValue $meta "engine_profile_mismatches"
+    $obsVers = @(Get-PropValue $meta "observed_app_versions" | Where-Object { $null -ne $_ })
+    $obsEngs = @(Get-PropValue $meta "observed_engine_profiles" | Where-Object { $null -ne $_ })
+
+    if ($null -ne $verMismatches -and [int]$verMismatches -gt 0) {
+      $Failures.Add("${Role}_app_version_mismatch: header='$headerVersion' vs telemetry='$($obsVers -join ',')' (mismatches=$([int]$verMismatches))")
+    } elseif ($obsVers.Count -gt 0) {
+      $badVers = @($obsVers | Where-Object { [string]$_ -ne $headerVersion })
+      if ($badVers.Count -gt 0) {
+        $Failures.Add("${Role}_app_version_mismatch: header='$headerVersion' vs telemetry='$($badVers -join ',')'")
+      }
+    }
+
+    if ($null -ne $engMismatches -and [int]$engMismatches -gt 0) {
+      $Failures.Add("${Role}_engine_profile_mismatch: header='$headerEngine' vs telemetry='$($obsEngs -join ',')' (mismatches=$([int]$engMismatches))")
+    } elseif ($obsEngs.Count -gt 0) {
+      $badEngs = @($obsEngs | Where-Object { [string]$_ -ne $headerEngine })
+      if ($badEngs.Count -gt 0) {
+        $Failures.Add("${Role}_engine_profile_mismatch: header='$headerEngine' vs telemetry='$($badEngs -join ',')'")
+      }
+    }
+    return
+  }
+
+  $attempts = Get-PropValue $Report "attempts"
+  if ($attempts) {
+    $matchedAttempts = @($attempts | Where-Object { [bool](Get-PropValue $_ "telemetry_matched") })
+    $badVers = @($matchedAttempts | Where-Object {
+      $v = Get-PropValue $_ "telemetry_app_version"
+      $null -ne $v -and ([string]$v -ne $headerVersion)
+    })
+    if ($badVers.Count -gt 0) {
+      $Failures.Add("${Role}_app_version_mismatch: header='$headerVersion' disagrees with $($badVers.Count) telemetry attempt(s)")
+    }
+    $badEngs = @($matchedAttempts | Where-Object {
+      $e = Get-PropValue $_ "telemetry_engine_profile"
+      $null -ne $e -and ([string]$e -ne $headerEngine)
+    })
+    if ($badEngs.Count -gt 0) {
+      $Failures.Add("${Role}_engine_profile_mismatch: header='$headerEngine' disagrees with $($badEngs.Count) telemetry attempt(s)")
+    }
+  }
+}
+
 function Invoke-AbGate {
   param(
     [string]$BaselinePath,
@@ -162,17 +254,37 @@ function Invoke-AbGate {
     $failures.Add("auto_send_detected: candidate auto_send_count=$candAutoSend (must be 0)")
   }
 
+  $baseUnmatched = Get-PropValue (Get-PropValue $base.summary "stage_failures") "unmatched_telemetry"
+  if ($null -eq $baseUnmatched -or [int]$baseUnmatched -gt 0) {
+    $failures.Add("baseline_unmatched_telemetry: count=$baseUnmatched (must be 0)")
+  }
+  $candUnmatched = Get-PropValue (Get-PropValue $cand.summary "stage_failures") "unmatched_telemetry"
+  if ($null -eq $candUnmatched -or [int]$candUnmatched -gt 0) {
+    $failures.Add("candidate_unmatched_telemetry: count=$candUnmatched (must be 0)")
+  }
+
+  Test-ReportTelemetryMetadata -Role "baseline" -Report $base -Failures $failures
+  Test-ReportTelemetryMetadata -Role "candidate" -Report $cand -Failures $failures
+
+  $baseP95 = Get-PropValue (Get-PropValue $base.summary "latency_ms") "p95"
+  $candP95 = Get-PropValue (Get-PropValue $cand.summary "latency_ms") "p95"
   $p95Delta = $null
-  if ($null -ne $base.summary.latency_ms.p95 -and $null -ne $cand.summary.latency_ms.p95) {
-    $p95Delta = [int]$cand.summary.latency_ms.p95 - [int]$base.summary.latency_ms.p95
+  if ($null -eq $baseP95 -or $null -eq $candP95) {
+    $failures.Add("p95_latency_missing: baseline=$baseP95 vs candidate=$candP95 (both must be non-null)")
+  } else {
+    $p95Delta = [int]$candP95 - [int]$baseP95
     if ($p95Delta -gt $ThresholdMs) {
       $failures.Add("p95_latency_regressed: delta=+$p95Delta ms > threshold=$ThresholdMs ms")
     }
   }
 
+  $baseWarmP95 = Get-PropValue (Get-PropValue $base.summary "latency_ms") "warm_p95"
+  $candWarmP95 = Get-PropValue (Get-PropValue $cand.summary "latency_ms") "warm_p95"
   $warmP95Delta = $null
-  if ($null -ne $base.summary.latency_ms.warm_p95 -and $null -ne $cand.summary.latency_ms.warm_p95) {
-    $warmP95Delta = [int]$cand.summary.latency_ms.warm_p95 - [int]$base.summary.latency_ms.warm_p95
+  if ($null -eq $baseWarmP95 -or $null -eq $candWarmP95) {
+    $failures.Add("warm_p95_latency_missing: baseline=$baseWarmP95 vs candidate=$candWarmP95 (both must be non-null)")
+  } else {
+    $warmP95Delta = [int]$candWarmP95 - [int]$baseWarmP95
     if ($warmP95Delta -gt $ThresholdMs) {
       $failures.Add("warm_p95_latency_regressed: delta=+$warmP95Delta ms > threshold=$ThresholdMs ms")
     }
@@ -321,6 +433,8 @@ if (-not $preloadedResponses) {
 }
 
 $records = New-Object System.Collections.Generic.List[object]
+$ignoredNoiseCancels = 0
+$allPreloadedEvents = if ($preloadedResponses) { @(Read-TelemetryEvents -Path $TelemetryPath) } else { @() }
 $index = 0
 foreach ($phrase in $phrases) {
   $index++
@@ -336,8 +450,33 @@ foreach ($phrase in $phrases) {
     $manualCtrlV = [bool]$resp.manual_ctrl_v_needed
     $autoSend = [bool]$resp.auto_sent_message
     $matched = $null
-    if ($resp.PSObject.Properties["telemetry_event_id"] -and $resp.telemetry_event_id) {
-      $matched = (Read-TelemetryEvents -Path $TelemetryPath) | Where-Object { $_.id -eq $resp.telemetry_event_id } | Select-Object -Last 1
+    $candidateIds = Get-PropValue $resp "telemetry_event_ids"
+    $windowStart = Get-PropValue $resp "window_start_ms"
+    $singleId = Get-PropValue $resp "telemetry_event_id"
+    if ($candidateIds -and @($candidateIds).Count -gt 0) {
+      $idSet = New-Object 'System.Collections.Generic.HashSet[string]'
+      foreach ($cid in @($candidateIds)) {
+        if ($cid) { [void]$idSet.Add([string]$cid) }
+      }
+      $windowEvents = @($allPreloadedEvents | Where-Object { $_.id -and $idSet.Contains([string]$_.id) })
+      $sel = Select-PhraseTelemetryEvent -Events $windowEvents
+      $matched = $sel.Matched
+      $ignoredNoiseCancels += $sel.IgnoredNoiseCancels
+    } elseif ($null -ne $windowStart) {
+      $windowEnd = Get-PropValue $resp "window_end_ms"
+      $windowEvents = @(
+        $allPreloadedEvents | Where-Object {
+          $_.id -and (-not $seenIds.Contains([string]$_.id)) -and ([int64]$_.timestamp_ms -ge ([int64]$windowStart - 5000)) -and ($null -eq $windowEnd -or [int64]$_.timestamp_ms -le [int64]$windowEnd)
+        }
+      )
+      foreach ($ev in $windowEvents) {
+        [void]$seenIds.Add([string]$ev.id)
+      }
+      $sel = Select-PhraseTelemetryEvent -Events $windowEvents
+      $matched = $sel.Matched
+      $ignoredNoiseCancels += $sel.IgnoredNoiseCancels
+    } elseif ($singleId) {
+      $matched = $allPreloadedEvents | Where-Object { $_.id -eq $singleId } | Select-Object -Last 1
     }
   } else {
     Write-Host "[$index/30] ($target) $phraseId" -ForegroundColor Green
@@ -357,28 +496,32 @@ foreach ($phrase in $phrases) {
     foreach ($ev in $newEvents) {
       [void]$seenIds.Add([string]$ev.id)
     }
-    $matched = if ($newEvents.Count -gt 0) { $newEvents[$newEvents.Count - 1] } else { $null }
+    $sel = Select-PhraseTelemetryEvent -Events $newEvents
+    $matched = $sel.Matched
+    $ignoredNoiseCancels += $sel.IgnoredNoiseCancels
   }
 
   # Strict privacy: never store phrase text, dictated text, window titles, or clipboard contents.
   $sentByLumen = ($null -ne $matched -and $matched.outcome -eq "inserted_sent")
   $records.Add([ordered]@{
-    phrase_id               = $phraseId
-    target                  = $target
-    verified_in_field       = $verified
-    manual_ctrl_v_needed    = $manualCtrlV
-    auto_sent_message       = $autoSend
-    sent_by_lumen           = $sentByLumen
-    telemetry_matched       = ($null -ne $matched)
-    telemetry_event_id      = if ($matched) { [string]$matched.id } else { $null }
-    telemetry_outcome       = if ($matched) { [string]$matched.outcome } else { "unmatched" }
-    telemetry_reason        = if ($matched -and $matched.PSObject.Properties["reason"]) { $matched.reason } else { $null }
-    model_warm              = if ($matched) { [bool]$matched.model_warm } else { $null }
-    capture_stop_ms         = if ($matched) { [int]$matched.capture_stop_ms } else { $null }
-    transcription_ms        = if ($matched) { [int]$matched.transcription_ms } else { $null }
-    cleanup_ms              = if ($matched) { [int]$matched.cleanup_ms } else { $null }
-    paste_delivery_ms       = if ($matched) { [int]$matched.paste_delivery_ms } else { $null }
-    total_post_release_ms   = if ($matched) { [int]$matched.total_post_release_ms } else { $null }
+    phrase_id                = $phraseId
+    target                   = $target
+    verified_in_field        = $verified
+    manual_ctrl_v_needed     = $manualCtrlV
+    auto_sent_message        = $autoSend
+    sent_by_lumen            = $sentByLumen
+    telemetry_matched        = ($null -ne $matched)
+    telemetry_event_id       = if ($matched) { [string]$matched.id } else { $null }
+    telemetry_app_version    = if ($matched -and $matched.PSObject.Properties["app_version"]) { [string]$matched.app_version } else { $null }
+    telemetry_engine_profile = if ($matched -and $matched.PSObject.Properties["engine_profile"]) { [string]$matched.engine_profile } else { $null }
+    telemetry_outcome        = if ($matched) { [string]$matched.outcome } else { "unmatched" }
+    telemetry_reason         = if ($matched -and $matched.PSObject.Properties["reason"]) { $matched.reason } else { $null }
+    model_warm               = if ($matched) { [bool]$matched.model_warm } else { $null }
+    capture_stop_ms          = if ($matched) { [int]$matched.capture_stop_ms } else { $null }
+    transcription_ms         = if ($matched) { [int]$matched.transcription_ms } else { $null }
+    cleanup_ms               = if ($matched) { [int]$matched.cleanup_ms } else { $null }
+    paste_delivery_ms        = if ($matched) { [int]$matched.paste_delivery_ms } else { $null }
+    total_post_release_ms    = if ($matched) { [int]$matched.total_post_release_ms } else { $null }
   })
 }
 
@@ -394,9 +537,15 @@ $pasteFailed = @($records | Where-Object { $_.telemetry_outcome -eq "paste_faile
 $cancelledCount = @($records | Where-Object { $_.telemetry_outcome -eq "cancelled" }).Count
 $unmatchedCount = @($records | Where-Object { -not $_.telemetry_matched }).Count
 
-$allLat = @($records | Where-Object { $null -ne $_.total_post_release_ms -and $_.telemetry_outcome -ne "cancelled" } | ForEach-Object { [double]$_.total_post_release_ms })
-$warmLat = @($records | Where-Object { $null -ne $_.total_post_release_ms -and $_.model_warm -eq $true -and $_.telemetry_outcome -ne "cancelled" } | ForEach-Object { [double]$_.total_post_release_ms })
-$coldLat = @($records | Where-Object { $null -ne $_.total_post_release_ms -and $_.model_warm -eq $false -and $_.telemetry_outcome -ne "cancelled" } | ForEach-Object { [double]$_.total_post_release_ms })
+$allLat = @($records | Where-Object { $null -ne $_.total_post_release_ms -and $_.telemetry_outcome -eq "inserted_sent" } | ForEach-Object { [double]$_.total_post_release_ms })
+$warmLat = @($records | Where-Object { $null -ne $_.total_post_release_ms -and $_.model_warm -eq $true -and $_.telemetry_outcome -eq "inserted_sent" } | ForEach-Object { [double]$_.total_post_release_ms })
+$coldLat = @($records | Where-Object { $null -ne $_.total_post_release_ms -and $_.model_warm -eq $false -and $_.telemetry_outcome -eq "inserted_sent" } | ForEach-Object { [double]$_.total_post_release_ms })
+
+$matchedRecords = @($records | Where-Object { $_.telemetry_matched })
+$observedVersions = @($matchedRecords | Where-Object { $null -ne $_.telemetry_app_version } | ForEach-Object { [string]$_.telemetry_app_version } | Select-Object -Unique)
+$observedEngines = @($matchedRecords | Where-Object { $null -ne $_.telemetry_engine_profile } | ForEach-Object { [string]$_.telemetry_engine_profile } | Select-Object -Unique)
+$appVersionMismatches = @($matchedRecords | Where-Object { $null -eq $_.telemetry_app_version -or ([string]$_.telemetry_app_version -ne [string]$resolvedVersion) }).Count
+$engineProfileMismatches = @($matchedRecords | Where-Object { $null -eq $_.telemetry_engine_profile -or ([string]$_.telemetry_engine_profile -ne [string]$EngineProfile) }).Count
 
 $byTarget = [ordered]@{}
 foreach ($t in @("chatgpt", "word", "vscode")) {
@@ -432,6 +581,13 @@ $report = [ordered]@{
     sent_by_lumen_rate_pct      = $sentRate
     manual_ctrl_v_count         = $manualCtrlVCount
     auto_send_count             = $autoSendCount
+    ignored_noise_cancels       = $ignoredNoiseCancels
+    telemetry_metadata          = [ordered]@{
+      observed_app_versions     = $observedVersions
+      observed_engine_profiles  = $observedEngines
+      app_version_mismatches    = $appVersionMismatches
+      engine_profile_mismatches = $engineProfileMismatches
+    }
     stage_failures              = [ordered]@{
       focus_failed         = $focusFailed
       transcription_failed = $transcriptionFailed
@@ -475,6 +631,8 @@ $md = @(
   "- **Ctrl+V manual necessario:** $manualCtrlVCount"
   "- **Envios automaticos (Enter indevido):** $autoSendCount"
   "- **Falhas por etapa:** foco=$focusFailed, transcricao=$transcriptionFailed, colagem=$pasteFailed, canceladas=$cancelledCount, sem_telemetria=$unmatchedCount"
+  "- **Cancelamentos de ruido ignorados:** $ignoredNoiseCancels"
+  "- **Divergencias de metadados na telemetria:** versao=$appVersionMismatches, motor=$engineProfileMismatches"
   "- **Latencia pos-Alt (ms):** p50=$(Format-OptMs $report.summary.latency_ms.p50), p95=$(Format-OptMs $report.summary.latency_ms.p95) | aquecido p50=$(Format-OptMs $report.summary.latency_ms.warm_p50)/p95=$(Format-OptMs $report.summary.latency_ms.warm_p95) | frio p50=$(Format-OptMs $report.summary.latency_ms.cold_p50)/p95=$(Format-OptMs $report.summary.latency_ms.cold_p95)"
   ""
   "## Por aplicativo"

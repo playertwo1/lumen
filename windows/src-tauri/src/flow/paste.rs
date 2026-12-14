@@ -1410,6 +1410,7 @@ mod tests {
         set_ok: bool,
         released: bool,
         front: Option<String>,
+        menu_mode: bool,
         send_ok: bool,
         cancel_at: Option<u32>,
         cancel_checks: u32,
@@ -1430,6 +1431,7 @@ mod tests {
                 set_ok: true,
                 released: true,
                 front: Some("chrome".into()),
+                menu_mode: false,
                 send_ok: true,
                 cancel_at: None,
                 cancel_checks: 0,
@@ -1499,6 +1501,9 @@ mod tests {
         }
         fn front_id(&mut self) -> Option<String> {
             self.front.clone()
+        }
+        fn in_menu_mode(&mut self) -> bool {
+            self.menu_mode
         }
         fn send_paste(&mut self, _shift: bool) -> Result<(), String> {
             assert!(
@@ -1576,6 +1581,18 @@ mod tests {
             Delivery::WindowChanged
         );
         assert_eq!(f.suppress_depth, 0);
+
+        // MenuActive: skips Ctrl+V and deferred restore, keeps dictated text copied
+        let mut f = CoordinatedFake::new();
+        f.menu_mode = true;
+        assert_eq!(
+            deliver_ex(&mut f, "texto ditado", false, Some("chrome"), None, false),
+            (Delivery::MenuActive, Restore::NotApplicable)
+        );
+        assert!(f.pending.is_none(), "deferred restore must be skipped");
+        assert_eq!(f.clip.as_deref(), Some("texto ditado"));
+        assert_eq!(f.suppress_depth, 0);
+        assert_eq!(f.suppress_events, ["begin", "end"]);
 
         // KeystrokeFailed
         let mut f = CoordinatedFake::new();
