@@ -3,13 +3,22 @@
 // recent items in localStorage, and on-demand local records (tasks, notes,
 // snippets, dictionary) cached in memory with a short TTL.
 
-import { TasksBridge } from "../core/bridge";
+import type { HistorySession, HistoryState } from "../core/agent-usage";
+import { Bridge, TasksBridge } from "../core/bridge";
 import {
   FlowBridge,
   type Note,
   type Replacement,
   type Snippet,
 } from "../core/flow";
+import {
+  ACTIVE_COLUMNS,
+  columnTitle,
+  isSessionCard,
+  KanbanBridge,
+  type KanbanCard,
+  type KanbanKind,
+} from "../core/kanban";
 import {
   SHORTCUTS,
   displayKeys,
@@ -34,6 +43,8 @@ export type PaletteItemKind =
   | "task"
   | "note"
   | "snippet"
+  | "board-card"
+  | "session"
   | "page"
   | "setting"
   | "dictionary";
@@ -60,6 +71,7 @@ export interface PaletteItem {
   page?: PageId;
   anchor?: string;
   itemId?: string;
+  boardCardKind?: KanbanKind;
   actionId?: PaletteActionId;
   captureText?: string;
   snippetText?: string;
@@ -78,6 +90,8 @@ export interface PaletteLocalData {
   snippets: Snippet[];
   words: string[];
   replacements: Replacement[];
+  boardCards?: KanbanCard[];
+  sessions?: HistorySession[];
 }
 
 export interface ParsedPaletteQuery {
@@ -141,6 +155,8 @@ export function parsePaletteQuery(
   };
 }
 
+const ACTIVE_COLUMN_SET = new Set(ACTIVE_COLUMNS);
+
 function emptyLocalData(): PaletteLocalData {
   return {
     tasks: [],
@@ -148,22 +164,32 @@ function emptyLocalData(): PaletteLocalData {
     snippets: [],
     words: [],
     replacements: [],
+    boardCards: [],
+    sessions: [],
   };
 }
 
 async function defaultLoadLocalData(): Promise<PaletteLocalData> {
-  const [tasksRes, notesRes, snippetsRes, wordsRes] = await Promise.allSettled([
-    TasksBridge.state(),
-    FlowBridge.notes(),
-    FlowBridge.snippets(),
-    FlowBridge.words(),
-  ]);
+  const [tasksRes, notesRes, snippetsRes, wordsRes, boardRes, usageRes] =
+    await Promise.allSettled([
+      TasksBridge.state(),
+      FlowBridge.notes(),
+      FlowBridge.snippets(),
+      FlowBridge.words(),
+      KanbanBridge.board(),
+      Bridge.agentUsageRead(),
+    ]);
 
   const tasksSnap = tasksRes.status === "fulfilled" ? tasksRes.value : null;
   const notesState = notesRes.status === "fulfilled" ? notesRes.value : null;
   const snippetsList =
     snippetsRes.status === "fulfilled" ? snippetsRes.value : null;
   const wordsData = wordsRes.status === "fulfilled" ? wordsRes.value : null;
+  const boardSnap =
+    boardRes.status === "fulfilled" && boardRes.value.ok
+      ? boardRes.value.value
+      : null;
+  const usageSnap = usageRes.status === "fulfilled" ? usageRes.value : null;
 
   return {
     tasks: Array.isArray(tasksSnap?.items)
@@ -175,6 +201,10 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     replacements: Array.isArray(wordsData?.replacements)
       ? wordsData.replacements
       : [],
+    boardCards: Array.isArray(boardSnap?.cards)
+      ? boardSnap.cards.filter((card) => ACTIVE_COLUMN_SET.has(card.column))
+      : [],
+    sessions: Array.isArray(usageSnap?.history) ? usageSnap.history : [],
   };
 }
 
@@ -237,6 +267,35 @@ function formatTaskSubtitle(task: TodoItem): string {
   }
   const dueLabel = formatDueLabel(task);
   return dueLabel ? `${dueLabel} · ${tasksLabel}` : tasksLabel;
+}
+
+function formatBoardCardSubtitle(card: KanbanCard): string {
+  const col = columnTitle(card.column);
+  const board = t("Board");
+  return isSessionCard(card)
+    ? `${t("Resume session")} · ${col} · ${board}`
+    : `${col} · ${board}`;
+}
+
+function sessionStateLabel(state: HistoryState): string {
+  switch (state) {
+    case "active":
+      return t("Session in progress");
+    case "done":
+      return t("Session completed");
+    case "error":
+      return t("Ended with an error");
+    case "interrupted":
+      return t("Interrupted");
+    default:
+      return t("Unknown state");
+  }
+}
+
+function formatSessionSubtitle(session: HistorySession): string {
+  return [session.agent, sessionStateLabel(session.state), session.date]
+    .filter((part) => typeof part === "string" && part.trim().length > 0)
+    .join(" · ");
 }
 
 function matchesAllWords(qWords: string[], haystack: string): boolean {
@@ -502,6 +561,80 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     }));
   }
 
+  function matchBoardCards(qWords: string[]): PaletteItem[] {
+    if (qWords.length === 0) return [];
+    if (!opts.getVisiblePages().has("kanban")) return [];
+    const activeCards = (localData.boardCards ?? []).filter((card) =>
+      ACTIVE_COLUMN_SET.has(card.column),
+    );
+    const matched = activeCards.filter((card) =>
+      matchesAllWords(
+        qWords,
+        [
+          card.title,
+          card.summary ?? "",
+          card.mail?.sender ?? "",
+          card.mail?.subject ?? "",
+          columnTitle(card.column),
+          "quadro",
+          "kanban",
+          "cartao",
+          isSessionCard(card) ? "sessao" : "",
+        ].join(" "),
+      ),
+    );
+    return matched.slice(0, MAX_PER_GROUP).map((card) => ({
+      id: `board.${card.id}`,
+      kind: "board-card",
+      itemId: card.id,
+      boardCardKind: card.kind,
+      page: "kanban",
+      title: card.title,
+      subtitle: formatBoardCardSubtitle(card),
+      icon: isSessionCard(card) ? "terminal" : "columns",
+    }));
+  }
+
+  function matchSessions(qWords: string[]): PaletteItem[] {
+    if (qWords.length === 0) return [];
+    const sorted = [...(localData.sessions ?? [])].sort((a, b) => {
+      const ta = a.lastActiveAt ? Date.parse(a.lastActiveAt) : 0;
+      const tb = b.lastActiveAt ? Date.parse(b.lastActiveAt) : 0;
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
+    const matched = sorted.filter((session) =>
+      matchesAllWords(
+        qWords,
+        [
+          session.project ?? "",
+          session.agent,
+          session.date,
+          session.state,
+          sessionStateLabel(session.state),
+          "sessao",
+          "sessoes",
+          "session",
+          "sessions",
+          "agente",
+          "agentes",
+          "agent",
+        ].join(" "),
+      ),
+    );
+    return matched.slice(0, MAX_PER_GROUP).map((session) => ({
+      id: `session.${session.sessionId}`,
+      kind: "session",
+      itemId: session.sessionId,
+      page: "insights",
+      title:
+        session.project && session.project.trim().length > 0
+          ? session.project.trim()
+          : `${session.agent} · ${t("Project not identified")}`,
+      subtitle: formatSessionSubtitle(session),
+      icon: "terminal",
+    }));
+  }
+
   function matchDictionary(qWords: string[]): PaletteItem[] {
     if (qWords.length === 0) return [];
     const results: PaletteItem[] = [];
@@ -635,6 +768,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       }
 
       pushGroup("actions", t("Actions"), matchActions(qWords, term));
+      pushGroup("board", t("Board"), matchBoardCards(qWords));
+      pushGroup("sessions", t("Recent sessions"), matchSessions(qWords));
       pushGroup("tasks", t("Tasks"), matchTasks(qWords));
       pushGroup("notes", t("Annotations"), matchNotes(qWords));
       pushGroup("snippets", t("Snippets"), matchSnippets(qWords));
@@ -698,6 +833,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
               page: item.page,
               anchor: item.anchor,
               itemId: item.itemId,
+              boardCardKind: item.boardCardKind,
               actionId: item.actionId,
               snippetText: item.snippetText,
             };
