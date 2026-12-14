@@ -15,6 +15,7 @@ import {
   type CommandButton,
   type Edge,
   type PillState,
+  type VoiceView,
 } from "../core/flow";
 import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../mochi/engine";
@@ -87,6 +88,7 @@ let unhover: number | null = null;
 let visible = false;
 let toolbarHandle: ToolbarHandle | null = null;
 let announceToolbarHandle: ToolbarHandle | null = null;
+let voiceToolbarHandle: ToolbarHandle | null = null;
 let pendingFocusId: string | null = null;
 const levels = new Array<number>(BANDS).fill(0);
 const target = new Array<number>(BANDS).fill(0);
@@ -373,6 +375,27 @@ function firstAnnouncementButtonId(a: Announcement | null): string | null {
   return "pill-announce-close";
 }
 
+function defaultFocusTargetId(l: Look): string | null {
+  const announceId = firstAnnouncementButtonId(state.announcement);
+  if (announceId) return announceId;
+  switch (l) {
+    case "handsFree":
+      return "pill-btn-finish";
+    case "note":
+      return "pill-btn-stop";
+    case "voice":
+      return "pill-voice-stop";
+    case "commands":
+      return "pill-btn-back";
+    case "edgeMenu":
+      return `pill-edge-${state.edge}`;
+    case "toolbar":
+      return "pill-btn-dictate";
+    default:
+      return null;
+  }
+}
+
 function expandFromKeyboard() {
   if (!visible) return;
   const wasOpen = hovered || keyboardActive;
@@ -384,8 +407,7 @@ function expandFromKeyboard() {
   hovered = true;
   commandsOpen = false;
   edgeMenuOpen = false;
-  pendingFocusId =
-    firstAnnouncementButtonId(state.announcement) ?? "pill-btn-dictate";
+  pendingFocusId = defaultFocusTargetId(look());
   void FlowBridge.pillHover(true);
   void FlowBridge.pillFocus(true, true);
   if (!wasOpen) announce(t("Toolbar opened"), { politeness: "polite" });
@@ -436,6 +458,13 @@ function handleAnnounceEscape(e: KeyboardEvent) {
     runPillAction("dismiss", state.announcement.id);
     return;
   }
+  collapseToolbar(true);
+}
+
+function handleVoiceEscape(e: KeyboardEvent) {
+  e.preventDefault();
+  e.stopPropagation();
+  void FlowBridge.voiceStop();
   collapseToolbar(true);
 }
 
@@ -734,6 +763,7 @@ function bubble(): HTMLElement | null {
     else if (!v.heard) b.append(el("span", "heard", t("Listening…")));
     // J14.3: parar a fala e a ferramenta em execução, sem esperar.
     const stop = el("button", "act", t("Stop"));
+    stop.id = "pill-voice-stop";
     stop.setAttribute("type", "button");
     stop.type = "button";
     stop.setAttribute("aria-label", t("Stop"));
@@ -764,11 +794,56 @@ function bubble(): HTMLElement | null {
 
 let capsule: HTMLElement | null = null;
 let announceBubble: HTMLElement | null = null;
+let voiceBubble: HTMLElement | null = null;
 let lastKey = "";
 let lastAnnounceKey = "";
 let lastAnnouncedMessage = "";
 let lastAnnouncedBanner = "";
 let lastAnnouncedVoice = "";
+let lastAnnouncedActivity = "";
+let wasRecordingNote = false;
+
+function hasVoiceBubble(v: VoiceView | null): v is VoiceView {
+  return Boolean(v && (v.heard || v.answer || v.phase === "listening"));
+}
+
+function updateVoiceBubble(b: HTMLElement, v: VoiceView) {
+  const stop = b.querySelector<HTMLButtonElement>("#pill-voice-stop");
+  const heardText = v.heard || (!v.answer ? t("Listening…") : "");
+  let heardEl = b.querySelector<HTMLElement>(".heard");
+  if (heardText) {
+    if (!heardEl) {
+      heardEl = el("span", "heard");
+      const answerEl = b.querySelector<HTMLElement>(".answer");
+      b.insertBefore(heardEl, answerEl ?? stop);
+    }
+    if (heardEl.textContent !== heardText) {
+      heardEl.textContent = heardText;
+    }
+  } else if (heardEl) {
+    heardEl.remove();
+  }
+
+  let answerEl = b.querySelector<HTMLElement>(".answer");
+  if (v.answer) {
+    if (!answerEl) {
+      answerEl = el("span", "answer");
+      b.insertBefore(answerEl, stop);
+    }
+    if (answerEl.textContent !== v.answer) {
+      answerEl.textContent = v.answer;
+    }
+  } else if (answerEl) {
+    answerEl.remove();
+  }
+
+  if (stop) {
+    const stopLabel = t("Stop");
+    if (stop.textContent !== stopLabel) stop.textContent = stopLabel;
+    stop.setAttribute("aria-label", stopLabel);
+  }
+  b.setAttribute("aria-label", t("Voice command"));
+}
 
 function announcementKey(a: Announcement | null): string {
   if (!a) return "";
@@ -781,6 +856,33 @@ function destroyAnnounceBanner() {
   announceBubble?.remove();
   announceBubble = null;
   lastAnnounceKey = "";
+}
+
+function destroyVoiceBubble() {
+  voiceToolbarHandle?.destroy();
+  voiceToolbarHandle = null;
+  voiceBubble?.remove();
+  voiceBubble = null;
+}
+
+function activityAnnouncement(): { key: string; text: string } | null {
+  switch (state.phase) {
+    case "listening":
+      return { key: "phase:listening", text: t("Listening") };
+    case "locked":
+      return { key: "phase:locked", text: t("Hands-free dictation") };
+    case "thinking":
+      return { key: "phase:thinking", text: t("Thinking…") };
+    default:
+      break;
+  }
+  if (state.voice?.phase === "listening") {
+    return { key: "voice:listening", text: t("Listening") };
+  }
+  if (state.voice?.phase === "thinking") {
+    return { key: "voice:thinking", text: t("Thinking…") };
+  }
+  return null;
 }
 
 function syncAnnouncements() {
@@ -808,6 +910,31 @@ function syncAnnouncements() {
     }
   } else {
     lastAnnouncedBanner = "";
+  }
+
+  const activity = activityAnnouncement();
+  if (activity) {
+    if (activity.key !== lastAnnouncedActivity) {
+      lastAnnouncedActivity = activity.key;
+      announce(activity.text, { politeness: "polite" });
+    }
+  } else {
+    lastAnnouncedActivity = "";
+  }
+
+  const isRecordingNote = state.noteStartedAt !== null;
+  if (isRecordingNote !== wasRecordingNote) {
+    wasRecordingNote = isRecordingNote;
+    if (isRecordingNote) {
+      const noteMsg = LUMEN_WINDOWS
+        ? state.noteMode === "idea"
+          ? "Ditando ideia (microfone)"
+          : "Gravando reunião (microfone e áudio do sistema)"
+        : t("Call recording");
+      announce(noteMsg, { politeness: "polite" });
+    } else {
+      announce(t("Stopped."), { politeness: "polite" });
+    }
   }
 
   const v = state.voice;
@@ -838,16 +965,22 @@ function syncTooltipDescribedBy() {
 
 function render() {
   if (!visible) {
+    if (wasRecordingNote && state.noteStartedAt === null) {
+      announce(t("Stopped."), { politeness: "polite" });
+    }
     root.style.display = "none";
     toolbarHandle?.destroy();
     toolbarHandle = null;
     destroyAnnounceBanner();
+    destroyVoiceBubble();
     capsule = null;
     lastKey = "";
     root.replaceChildren();
     lastAnnouncedMessage = "";
     lastAnnouncedBanner = "";
     lastAnnouncedVoice = "";
+    lastAnnouncedActivity = "";
+    wasRecordingNote = false;
     void FlowBridge.pillHot([]);
     return;
   }
@@ -863,6 +996,7 @@ function render() {
   const hadFocusInAnnounce = Boolean(
     active && announceBubble?.contains(active),
   );
+  const hadFocusInVoice = Boolean(active && voiceBubble?.contains(active));
   const hadFocusInCapsule = Boolean(active && capsule?.contains(active));
   const hadFocusInRoot = Boolean(active && root.contains(active));
   const focusRestoreId = hadFocusInRoot && active?.id ? active.id : null;
@@ -906,6 +1040,7 @@ function render() {
   const bird = listeningMascot(state.mascot, state.phase, state.edge);
   const nextAnnounceKey = announcementKey(state.announcement);
   if (state.announcement) {
+    destroyVoiceBubble();
     for (const old of root.querySelectorAll(".bubble")) {
       if (old !== announceBubble) old.remove();
     }
@@ -926,8 +1061,32 @@ function render() {
     } else if (announceBubble.parentNode !== root) {
       root.prepend(announceBubble);
     }
+  } else if (!preview && !bird && hasVoiceBubble(state.voice)) {
+    destroyAnnounceBanner();
+    for (const old of root.querySelectorAll(".bubble")) {
+      if (old !== voiceBubble) old.remove();
+    }
+    if (!voiceBubble) {
+      const nextBubble = bubble();
+      if (nextBubble) {
+        voiceBubble = nextBubble;
+        root.prepend(nextBubble);
+        voiceToolbarHandle = wireToolbar({
+          toolbar: nextBubble,
+          label: t("Voice command"),
+          orientation: "horizontal",
+          onEscape: handleVoiceEscape,
+        });
+      }
+    } else {
+      updateVoiceBubble(voiceBubble, state.voice);
+      if (voiceBubble.parentNode !== root) {
+        root.prepend(voiceBubble);
+      }
+    }
   } else {
     destroyAnnounceBanner();
+    destroyVoiceBubble();
     for (const old of root.querySelectorAll(".bubble")) old.remove();
     const b = !preview && !bird ? bubble() : null;
     if (b) root.prepend(b);
@@ -945,26 +1104,28 @@ function render() {
   if (desiredFocus) {
     const restored =
       (announceToolbarHandle?.focusById(desiredFocus) ?? false) ||
+      (voiceToolbarHandle?.focusById(desiredFocus) ?? false) ||
       (toolbarHandle?.focusById(desiredFocus) ?? false);
     if (!restored) {
       const fallback = root.querySelector<HTMLElement>(`#${desiredFocus}`);
       if (fallback) {
         fallback.focus();
-      } else if (hadFocusInAnnounce && announceToolbarHandle) {
-        announceToolbarHandle.focusFirst();
       } else if (
-        (hadFocusInCapsule || (hadFocusInAnnounce && keyboardActive)) &&
-        toolbarHandle
+        (hadFocusInAnnounce || keyboardActive) &&
+        announceToolbarHandle
       ) {
+        announceToolbarHandle.focusFirst();
+      } else if ((hadFocusInVoice || keyboardActive) && voiceToolbarHandle) {
+        voiceToolbarHandle.focusFirst();
+      } else if ((hadFocusInCapsule || keyboardActive) && toolbarHandle) {
         toolbarHandle.focusFirst();
       }
     }
-  } else if (hadFocusInAnnounce && announceToolbarHandle) {
+  } else if ((hadFocusInAnnounce || keyboardActive) && announceToolbarHandle) {
     announceToolbarHandle.focusFirst();
-  } else if (
-    (hadFocusInCapsule || (hadFocusInAnnounce && keyboardActive)) &&
-    toolbarHandle
-  ) {
+  } else if ((hadFocusInVoice || keyboardActive) && voiceToolbarHandle) {
+    voiceToolbarHandle.focusFirst();
+  } else if ((hadFocusInCapsule || keyboardActive) && toolbarHandle) {
     toolbarHandle.focusFirst();
   }
   syncTooltipDescribedBy();

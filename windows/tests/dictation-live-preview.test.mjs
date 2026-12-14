@@ -13,6 +13,9 @@ const state = {
 test("the pill displays confirmed and provisional speech as plain text", () => {
   const card = livePreviewCard(state);
   assert.ok(card);
+  assert.equal(card.getAttribute("role"), "region");
+  assert.equal(card.getAttribute("aria-label"), "Prévia do ditado");
+  assert.equal(card.getAttribute("aria-live"), null);
   const [first, second] = card.find("span");
   assert.equal(first.className, "confirmed");
   assert.equal(first.textContent, "A reunião mudou.");
