@@ -67,10 +67,15 @@ test("com Todos os aplicativos o app pode ficar em branco ou fora da lista", () 
   // A web não muda: continua só nos sites da lista.
   assert.deepEqual(situacao("web", d, ""), { tipo: "sem-destino" });
   const m = montarMensagem("pc", "*", " abra o   site ");
-  assert.match(m, /^Em qualquer app do PC: abra o site /);
-  assert.match(m, /apps/);
-  assert.match(m, /ler_tela/);
-  assert.match(m, /Firefox/);
+  assert.equal(m.display, "Em qualquer app do PC: abra o site");
+  assert.doesNotMatch(
+    m.display,
+    /ler_tela|agir_na_tela|ler_pagina|agir_na_pagina/,
+  );
+  assert.match(m.prompt, /^Em qualquer app do PC: abra o site /);
+  assert.match(m.prompt, /apps/);
+  assert.match(m.prompt, /ler_tela/);
+  assert.match(m.prompt, /Firefox/);
 });
 
 test("site fora da lista pede autorização; o endereço vira o domínio", () => {
@@ -86,18 +91,31 @@ test("site fora da lista pede autorização; o endereço vira o domínio", () =>
   assert.deepEqual(situacao("web", d, "com"), { tipo: "invalido" });
 });
 
-test("a mensagem leva destino e tarefa explícitos e a ferramenta certa", () => {
+test("a mensagem separa o texto limpo do balão e o prompt com a ferramenta certa", () => {
   const pc = montarMensagem("pc", "Calculadora", "  some 2 e   2 ");
-  assert.match(pc, /^No app Calculadora: some 2 e 2 /);
-  assert.match(pc, /apps/);
-  assert.match(pc, /ler_tela/);
-  assert.match(pc, /agir_na_tela/);
+  assert.equal(pc.display, "No app Calculadora: some 2 e 2");
+  assert.doesNotMatch(
+    pc.display,
+    /ler_tela|agir_na_tela|ler_pagina|agir_na_pagina/,
+  );
+  assert.match(pc.prompt, /^No app Calculadora: some 2 e 2 /);
+  assert.match(pc.prompt, /apps/);
+  assert.match(pc.prompt, /ler_tela/);
+  assert.match(pc.prompt, /agir_na_tela/);
   const web = montarMensagem("web", "exemplo.test", "leia o título");
-  assert.match(web, /^No site exemplo\.test: leia o título /);
-  assert.match(web, /ler_pagina/);
+  assert.equal(web.display, "No site exemplo.test: leia o título");
+  assert.doesNotMatch(
+    web.display,
+    /ler_tela|agir_na_tela|ler_pagina|agir_na_pagina/,
+  );
+  assert.match(web.prompt, /^No site exemplo\.test: leia o título /);
+  assert.match(web.prompt, /ler_pagina/);
+  assert.match(web.prompt, /agir_na_pagina/);
   assert.equal(montarMensagem("pc", "Calculadora", "   "), null);
   assert.equal(montarMensagem("pc", "", "x"), null);
-  assert.ok(!montarMensagem("pc", "A", "linha 1\nlinha 2").includes("\n"));
+  const multiline = montarMensagem("pc", "A", "linha 1\nlinha 2");
+  assert.ok(!multiline.display.includes("\n"));
+  assert.ok(!multiline.prompt.includes("\n"));
 });
 
 let enviados;
@@ -202,7 +220,13 @@ test("Fazer manda ao chat a mensagem do site e fecha o painel", async () => {
   digitar(campo(1), "leia o título");
   botao("Fazer").fire("click");
   assert.equal(enviados.length, 1);
-  assert.match(enviados[0], /^No site exemplo\.test: leia o título/);
+  assert.equal(enviados[0].display, "No site exemplo.test: leia o título");
+  assert.doesNotMatch(
+    enviados[0].display,
+    /ler_tela|agir_na_tela|ler_pagina|agir_na_pagina/,
+  );
+  assert.match(enviados[0].prompt, /^No site exemplo\.test: leia o título /);
+  assert.match(enviados[0].prompt, /ler_pagina/);
   assert.ok(fpm.panel.hidden);
 });
 
@@ -232,4 +256,56 @@ test("o módulo não cria timer nem usa innerHTML, e o chat o liga pelo mesmo su
     "utf8",
   );
   assert.ok(/fazerPorMim\(/.test(chat) && /void submit\(texto\)/.test(chat));
+});
+
+test("no chat, Fazer por mim guarda a bolha limpa no histórico e envia o prompt completo ao Bridge.chatSend", async () => {
+  Object.defineProperty(globalThis, "navigator", {
+    value: { userAgent: "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" },
+    configurable: true,
+  });
+  const { buildPrompt } = await import("../src/views/chat.ts");
+  const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
+  State.settings = { ...DEFAULT_SETTINGS, chatModels: {} };
+  State.chatHistory = [];
+  State.view = "prompt";
+  answers.computador_estado = { ligado: true, apps: ["Calculadora"] };
+  answers.chat_send = { text: "4" };
+
+  const view = buildPrompt(() => {});
+  view.sync();
+  const fpmBtn = view.el.find(".fazer-por-mim-btn")[0];
+  assert.ok(fpmBtn, "botão Fazer por mim existe no chat Windows");
+  fpmBtn.fire("click");
+  await flush();
+
+  const panel = view.el.find(".fazer-por-mim-panel")[0];
+  panel
+    .find(".chat-attach-item")
+    .find((b) => b.textContent === "No PC")
+    .fire("click");
+  await flush();
+
+  panel
+    .find(".chat-attach-item")
+    .find((b) => b.textContent === "Calculadora")
+    .fire("click");
+  const tarefa = panel.find(".chat-attach-search")[1];
+  tarefa.value = "some 2 e 2";
+  tarefa.fire("input");
+
+  panel.find(".fazer-por-mim-fazer")[0].fire("click");
+  await flush();
+  await flush();
+
+  assert.equal(State.chatHistory[0].role, "user");
+  assert.equal(State.chatHistory[0].content, "No app Calculadora: some 2 e 2");
+  assert.doesNotMatch(
+    State.chatHistory[0].content,
+    /ler_tela|agir_na_tela|ler_pagina|agir_na_pagina/,
+  );
+  const sentMsgs = sent("chat_send");
+  assert.equal(sentMsgs.length, 1);
+  assert.match(sentMsgs[0].query, /^No app Calculadora: some 2 e 2 /);
+  assert.match(sentMsgs[0].query, /ler_tela/);
+  assert.match(sentMsgs[0].query, /agir_na_tela/);
 });
