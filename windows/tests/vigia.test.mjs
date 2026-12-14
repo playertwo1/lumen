@@ -558,6 +558,7 @@ test("checagem manual chama vigia_check_now, desabilita o botão em voo e recupe
   await flush();
   assert.equal(checkBtn().disabled, false);
   assert.match(page.find(".ac-error")[0].textContent, /integrações pausadas/);
+
   internals.invoke = originalInvoke;
 });
 

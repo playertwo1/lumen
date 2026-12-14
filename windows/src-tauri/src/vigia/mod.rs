@@ -1255,9 +1255,7 @@ pub async fn vigia_check_now(
     let out = {
         let mut rt = runtime();
         let Runtime { state, ci, .. } = &mut *rt;
-        // O resultado (Mostrou/Pulou) é registrado pela entrega (deliver), depois da superfície escolhida.
-        let (_res, out) =
-            apply_manual_check(state, ci, &id, &snapshot.target, reading, ci_info, now)?;
+        let (_, out) = apply_manual_check(state, ci, &id, &snapshot.target, reading, ci_info, now)?;
         if out.changed {
             persist(state);
         }
