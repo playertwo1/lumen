@@ -147,11 +147,6 @@ fn engine() -> Result<windows::Media::Ocr::OcrEngine, String> {
     Err("O Windows não tem idioma de leitura instalado. Adicione um em Configurações, Hora e idioma, Idioma e região.".into())
 }
 
-#[cfg(not(windows))]
-pub fn recognize_png(_png: &[u8]) -> Result<String, String> {
-    Err("Ler texto da tela só funciona no Windows.".into())
-}
-
 // ── Commands (the island only) ────────────────────────────────────────────────
 
 fn island_only(window: &WebviewWindow) -> Result<(), String> {

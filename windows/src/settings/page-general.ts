@@ -1,0 +1,1145 @@
+// Notch Settings -> General page (lazy-loaded).
+
+import { Bridge, type MochiAuditEntry, MochiBridge } from "../core/bridge";
+import { closedIsland } from "../core/closed";
+import {
+  chaveCaladaInstrucao,
+  horaDoBomDia,
+  horaDoFecharDia,
+  MAX_INSTRUCOES,
+  MAX_TEXTO_INSTRUCAO,
+} from "../core/falas-prefs";
+import { alertBanner, announce, liveBannerSlot } from "../core/live-region";
+import { HOST_OS } from "../core/pills";
+import { SOUND_NAMES } from "../core/sound";
+import { clampIslandZoom, ISLAND_ZOOM_MIN } from "../core/state";
+import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
+import { clear, h } from "../views/dom";
+import { applyLanguage, save, settingsState, toggle } from "./context";
+import { labeledRow, setSwitch } from "./parts";
+
+export function generalSection(
+  extraUpdateRows: HTMLElement[] = [],
+  extraBackupRows: HTMLElement[] = [],
+): HTMLElement {
+  const volume = h("input", {
+    type: "range",
+    min: "0",
+    max: "0.2",
+    step: "0.005",
+    value: String(settingsState.settings.soundVolume),
+    "aria-label": t("Volume"),
+  }) as HTMLInputElement;
+  volume.addEventListener("input", () => {
+    settingsState.settings.soundVolume = Number(volume.value);
+    void save();
+  });
+
+  // Your own sounds: the folder, a reload, and how many are replaced.
+  const customCount = h("span", { class: "hint" });
+  const countCustom = () =>
+    void Bridge.customSounds(SOUND_NAMES).then((own) => {
+      const n = own?.length ?? 0;
+      customCount.textContent = n > 0 ? t("{0} custom", { 0: n }) : "";
+    });
+  countCustom();
+  const soundsFolder = h("button", {
+    text: t("Open sounds folder"),
+    onclick: () => void Bridge.revealSoundsFolder(),
+  });
+  const reloadSounds = h("button", {
+    text: t("Reload sounds"),
+    onclick: () =>
+      void Bridge.reloadSounds().then(() =>
+        window.setTimeout(countCustom, 300),
+      ),
+  });
+
+  const zoomPercent = (zoom: number) => Math.round(clampIslandZoom(zoom) * 100);
+  const zoomSlider = h("input", {
+    type: "range",
+    class: "zoom-slider",
+    min: "100",
+    max: "200",
+    step: "5",
+    value: String(zoomPercent(settingsState.settings.islandZoom)),
+    "aria-label": "Zoom da Ilha e do Painel",
+  }) as HTMLInputElement;
+  const zoomValue = h("span", {
+    class: "zoom-value",
+    text: `${zoomPercent(settingsState.settings.islandZoom)}%`,
+  });
+  const syncZoomDisplay = (pct: number) => {
+    const clampedPct = Math.max(100, Math.min(200, Math.round(pct)));
+    zoomSlider.value = String(clampedPct);
+    zoomSlider.style.setProperty("--zoom-pct", `${clampedPct - 100}%`);
+    zoomValue.textContent = `${clampedPct}%`;
+  };
+  syncZoomDisplay(zoomPercent(settingsState.settings.islandZoom));
+  let zoomSaveTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearZoomSaveTimer = () => {
+    if (zoomSaveTimer !== null) {
+      clearTimeout(zoomSaveTimer);
+      zoomSaveTimer = null;
+    }
+  };
+  const flushZoomSave = () => {
+    clearZoomSaveTimer();
+    void save();
+  };
+  const scheduleZoomSave = () => {
+    clearZoomSaveTimer();
+    zoomSaveTimer = setTimeout(() => {
+      zoomSaveTimer = null;
+      void save();
+    }, 100);
+  };
+  zoomSlider.addEventListener("input", () => {
+    const pct = Number(zoomSlider.value) || 100;
+    syncZoomDisplay(pct);
+    settingsState.settings.islandZoom = clampIslandZoom(pct / 100);
+    scheduleZoomSave();
+  });
+  zoomSlider.addEventListener("change", () => {
+    const pct = Number(zoomSlider.value) || 100;
+    syncZoomDisplay(pct);
+    settingsState.settings.islandZoom = clampIslandZoom(pct / 100);
+    flushZoomSave();
+  });
+  const zoomReset = h("button", {
+    type: "button",
+    class: "zoom-reset",
+    text: "Redefinir",
+    onclick: () => {
+      settingsState.settings.islandZoom = ISLAND_ZOOM_MIN;
+      syncZoomDisplay(100);
+      flushZoomSave();
+    },
+  });
+  const zoomHint = h("div", {
+    class: "hint",
+    text: "Amplia a Ilha e o Painel até 200%. Atalhos: Ctrl +, Ctrl - e Ctrl 0.",
+  });
+
+  const autoClose = h("input", {
+    type: "number",
+    min: "5",
+    max: "120",
+    step: "1",
+    value: String(Math.round(settingsState.settings.autoCloseInterval)),
+    style: "width:72px",
+  }) as HTMLInputElement;
+  autoClose.addEventListener("change", () => {
+    settingsState.settings.autoCloseInterval = Math.max(
+      5,
+      Math.min(120, Number(autoClose.value) || 15),
+    );
+    autoClose.value = String(settingsState.settings.autoCloseInterval);
+    void save();
+  });
+
+  // The closed island (core/closed.ts): what stays at the top of the screen.
+  const closed = h("select", {}) as HTMLSelectElement;
+  closed.append(
+    h("option", {
+      value: "mochi",
+      text: t("Mochi, as on a Mac without a notch"),
+    }),
+    h("option", { value: "time", text: t("The time") }),
+    h("option", { value: "datetime", text: t("The date and the time") }),
+    h("option", { value: "claude", text: t("Claude usage") }),
+    h("option", { value: "music", text: t("What's playing") }),
+    h("option", { value: "empty", text: t("Nothing, just the island") }),
+    h("option", { value: "hidden", text: t("Hide the island") }),
+  );
+  closed.value = closedIsland(settingsState.settings.closedIsland);
+  closed.addEventListener("change", () => {
+    settingsState.settings.closedIsland = closed.value;
+    void save();
+  });
+
+  const corner = h("select", {}) as HTMLSelectElement;
+  corner.append(
+    h("option", { value: "top", text: t(N_("Notch (top centre)")) }),
+  );
+  // Fixed edge positions: plain pt-BR labels, not run through t()/N_.
+  const edgeCorners: readonly (readonly [string, string])[] = [
+    ["bottom@0.5", "Embaixo (centro)"],
+    ["left@0.5", "Esquerda (meio)"],
+    ["right@0.5", "Direita (meio)"],
+  ];
+  for (const [value, text] of edgeCorners)
+    corner.append(h("option", { value, text }));
+  for (const [value, label] of [
+    ["topLeft", N_("Top left")],
+    ["topRight", N_("Top right")],
+    ["bottomLeft", N_("Bottom left")],
+    ["bottomRight", N_("Bottom right")],
+  ])
+    corner.append(h("option", { value, text: t(label) }));
+  // Dragged to a spot of its own ("top@0.3"): shown as such, until a fixed place is picked.
+  const isEdgeCorner = edgeCorners.some(
+    ([value]) => value === settingsState.settings.islandCorner,
+  );
+  if (settingsState.settings.islandCorner.includes("@") && !isEdgeCorner) {
+    corner.append(
+      h("option", {
+        value: settingsState.settings.islandCorner,
+        text: "Onde você arrastou",
+      }),
+    );
+  }
+  corner.value = settingsState.settings.islandCorner;
+  if (!corner.value) corner.value = "top";
+  corner.addEventListener("change", () => {
+    settingsState.settings.islandCorner = corner.value;
+    void save();
+  });
+
+  const screen = h("select", {}) as HTMLSelectElement;
+  screen.append(
+    h("option", { value: "primary", text: t("Main display") }),
+    h("option", { value: "cursor", text: t("Display under the cursor") }),
+  );
+  screen.value = settingsState.settings.screen;
+  void Bridge.listMonitors().then((list) => {
+    for (const m of list ?? [])
+      screen.append(h("option", { value: m.key, text: m.label }));
+    // Set again now the option exists. A display saved under an older key (moved,
+    // resized, or saved before names were kept) is shown by its place or its
+    // name; one that is gone shows as the main one.
+    const saved = settingsState.settings.screen;
+    const [place, name] = saved.split("|");
+    const keys = (list ?? []).map((m) => m.key);
+    screen.value =
+      keys.find((k) => k === saved) ??
+      (saved.startsWith("at:")
+        ? keys.find((k) => k.split("|")[0] === place)
+        : undefined) ??
+      (name ? keys.find((k) => k.split("|")[1] === name) : undefined) ??
+      saved;
+    if (!screen.value) screen.value = "primary";
+  });
+  screen.addEventListener("change", () => {
+    settingsState.settings.screen = screen.value;
+    void save();
+  });
+
+  const sound = toggle(settingsState.settings.soundEnabled, (v) => {
+    settingsState.settings.soundEnabled = v;
+    void save();
+  });
+  const openOnHover = toggle(settingsState.settings.openOnHover, (v) => {
+    settingsState.settings.openOnHover = v;
+    void save();
+  });
+  const pcVitals =
+    HOST_OS === "windows"
+      ? toggle(settingsState.settings.mochiReactsToPc, (v) => {
+          settingsState.settings.mochiReactsToPc = v;
+          void save();
+        })
+      : null;
+  const autostart = toggle(settingsState.settings.autostart, (v) => {
+    settingsState.settings.autostart = v;
+    void save();
+  });
+  settingsState.generalSync = () => {
+    setSwitch(sound, settingsState.settings.soundEnabled);
+    setSwitch(openOnHover, settingsState.settings.openOnHover);
+    if (pcVitals) setSwitch(pcVitals, settingsState.settings.mochiReactsToPc);
+    setSwitch(autostart, settingsState.settings.autostart);
+    // A field being edited keeps what is in it; it catches up when it is left.
+    if (document.activeElement !== volume)
+      volume.value = String(settingsState.settings.soundVolume);
+    if (document.activeElement !== zoomSlider)
+      syncZoomDisplay(zoomPercent(settingsState.settings.islandZoom));
+    if (document.activeElement !== autoClose) {
+      autoClose.value = String(
+        Math.round(settingsState.settings.autoCloseInterval),
+      );
+    }
+  };
+  volume.addEventListener("blur", () => settingsState.generalSync?.());
+  zoomSlider.addEventListener("blur", () => settingsState.generalSync?.());
+  autoClose.addEventListener("blur", () => settingsState.generalSync?.());
+
+  const openOnHoverHint = h("div", {
+    class: "hint",
+    text: t(
+      "Hovering the island opens it; it folds again shortly after the pointer leaves. Click inside to keep it open.",
+    ),
+  });
+  const pcVitalsHint = h("div", {
+    class: "hint",
+    text: t(
+      "Mochi reacts to your CPU, memory, temperature and battery while he is visible.",
+    ),
+  });
+  const alertsHint = h("div", {
+    class: "hint",
+    text: t(
+      "When a pill other than the one shown finishes or hits an error, the notch shows it for a moment, then the pill you had comes back.",
+    ),
+  });
+  const clickOpensHint = h("div", {
+    class: "hint",
+    text: t(
+      "A click on a session's pill brings its terminal or editor forward, as Open terminal does.",
+    ),
+  });
+  const showClockHint = h("div", {
+    class: "hint",
+    text: t(
+      "The date and the time in the middle of the island when it is compact.",
+    ),
+  });
+  const cornerHint = h("div", {
+    class: "hint",
+    text: "Ou segure a ilha (fora da Bússola e dos botões) e arraste: ao soltar, ela gruda na borda mais próxima.",
+  });
+  const closedHint = h("div", {
+    class: "hint",
+    text: t(
+      "A PC has no notch: once closed, a small island stays at the top of the screen. Hover it to bring Coucou back. Hidden, move the pointer to the very top of the screen.",
+    ),
+  });
+  const autoCloseHint = h("span", {
+    class: "hint",
+    text: t("seconds after you leave the island"),
+  });
+
+  return h(
+    "section",
+    {},
+    h("h2", {}, h("span", { text: t("General") })),
+    labeledRow(t("Sound"), sound, { extra: [volume] }),
+    h("div", { class: "row" }, soundsFolder, reloadSounds, customCount),
+    h("div", {
+      class: "hint",
+      text: t(
+        "Drop a file named like one of Mochi's sounds (finish.wav, approval.mp3, greet.m4a…) in the sounds folder to replace it, then Reload.",
+      ),
+    }),
+    labeledRow("Zoom da Ilha e do Painel", zoomSlider, {
+      describedBy: zoomHint,
+      extra: [zoomValue, zoomReset],
+    }),
+    zoomHint,
+    labeledRow(t("Open on hover"), openOnHover, {
+      describedBy: openOnHoverHint,
+    }),
+    openOnHoverHint,
+    ...(pcVitals
+      ? [
+          labeledRow(t("Mochi reacts to your PC"), pcVitals, {
+            describedBy: pcVitalsHint,
+          }),
+          pcVitalsHint,
+        ]
+      : []),
+    labeledRow(
+      t("Open for every pill’s alerts"),
+      toggle(settingsState.settings.alertsFromAllPills, (v) => {
+        settingsState.settings.alertsFromAllPills = v;
+        void save();
+      }),
+      { describedBy: alertsHint },
+    ),
+    alertsHint,
+    labeledRow(
+      t("Clicking an agent opens its window"),
+      toggle(settingsState.settings.clickOpensWindow, (v) => {
+        settingsState.settings.clickOpensWindow = v;
+        void save();
+      }),
+      { describedBy: clickOpensHint },
+    ),
+    clickOpensHint,
+    labeledRow(
+      t("Show clock in the island"),
+      toggle(settingsState.settings.showClock, (v) => {
+        settingsState.settings.showClock = v;
+        void save();
+      }),
+      { describedBy: showClockHint },
+    ),
+    showClockHint,
+    labeledRow(t("Position"), corner, { describedBy: cornerHint }),
+    cornerHint,
+    labeledRow(t("Closed island shows"), closed, { describedBy: closedHint }),
+    closedHint,
+    labeledRow(t("Auto-close"), autoClose, {
+      describedBy: autoCloseHint,
+      extra: [autoCloseHint],
+    }),
+    labeledRow(t("Island lives on"), screen),
+    labeledRow(t("Launch at startup"), autostart),
+    ...(LUMEN_WINDOWS ? falasRows() : []),
+    ...(LUMEN_WINDOWS ? appProfilesRows() : []),
+    ...recapRows(),
+    ...mochiAuditRows(),
+    ...mochiPermissionsRows(),
+    ...extraUpdateRows,
+    ...extraBackupRows,
+    languageRow(),
+  );
+}
+
+/**
+ * Settings → General → Language, as on the Mac: "System" follows the
+ * system's language when Coucou has it (else English), or one of the ten.
+ * Both windows and the tray switch in place, without a restart.
+ */
+function languageRow(): HTMLElement {
+  const select = h("select", {}) as HTMLSelectElement;
+  select.append(h("option", { value: "", text: t("System") }));
+  for (const { code, name } of LANGUAGES)
+    select.append(h("option", { value: code, text: name, lang: code }));
+  select.value = LANGUAGES.some(
+    (l) => l.code === settingsState.settings.language,
+  )
+    ? settingsState.settings.language
+    : "";
+  select.addEventListener("change", () => {
+    settingsState.settings.language = select.value;
+    void save();
+    applyLanguage();
+  });
+  return labeledRow(t("Language"), select);
+}
+
+/** Settings → General → Weekly recap. The prefs live with the history in Rust. */
+/** `jogo.exe` → "Jogo". */
+function appLabel(exe: string): string {
+  const stem = exe.replace(/\.exe$/i, "");
+  return stem ? stem.charAt(0).toUpperCase() + stem.slice(1) : exe;
+}
+
+/**
+ * Configurações → Geral → Perfis por app (src-tauri/src/app_profiles.rs): o que a ilha faz enquanto um programa
+ * está na frente. A pessoa escolhe o app numa lista de programas abertos e recentes, sem digitar nada.
+ */
+function appProfilesRows(): HTMLElement[] {
+  const MODES: [string, string][] = [
+    ["alerts", "Só avisos importantes"],
+    ["hide", "Esconder a ilha"],
+  ];
+  const list = h("div", {
+    style: "display:flex;flex-direction:column;gap:6px",
+  });
+  const picker = h("div", { style: "display:flex;flex-wrap:wrap;gap:6px" });
+  const feedback = h("span", { class: "hint" });
+
+  const draw = () => {
+    clear(list);
+    const entries = Object.entries(settingsState.settings.appProfiles ?? {});
+    if (entries.length === 0) {
+      list.append(
+        h("div", { class: "hint", text: "Nenhum app com perfil ainda." }),
+      );
+    }
+    for (const [exe, mode] of entries) {
+      const select = h("select", {}) as HTMLSelectElement;
+      for (const [value, label] of MODES)
+        select.append(h("option", { value, text: label }));
+      select.value = mode === "hide" ? "hide" : "alerts";
+      select.addEventListener("change", () => {
+        settingsState.settings.appProfiles = {
+          ...settingsState.settings.appProfiles,
+          [exe]: select.value,
+        };
+        void save();
+      });
+      const remove = h("button", {
+        text: "Tirar",
+        onclick: () => {
+          const next = { ...settingsState.settings.appProfiles };
+          delete next[exe];
+          settingsState.settings.appProfiles = next;
+          void save();
+          draw();
+        },
+      });
+      list.append(
+        labeledRow(appLabel(exe), select, {
+          labelStyle: "min-width:150px",
+          extra: [remove],
+        }),
+      );
+    }
+  };
+
+  const add = h("button", {
+    text: "Escolher um app",
+    onclick: async () => {
+      clear(picker);
+      feedback.textContent = "";
+      const apps = ((await Bridge.appProfilesCandidates()) ?? []).filter(
+        (a) => !(a.exe in (settingsState.settings.appProfiles ?? {})),
+      );
+      if (apps.length === 0) {
+        feedback.textContent =
+          "Nenhum outro app aberto. Abra o programa e clique de novo.";
+        return;
+      }
+      for (const app of apps) {
+        picker.append(
+          h("button", {
+            text: app.name,
+            title: app.exe,
+            onclick: () => {
+              settingsState.settings.appProfiles = {
+                ...settingsState.settings.appProfiles,
+                [app.exe]: "alerts",
+              };
+              void save();
+              clear(picker);
+              draw();
+            },
+          }),
+        );
+      }
+    },
+  });
+
+  draw();
+  const clickThroughHint = h("div", {
+    class: "hint",
+    text: "Com Ctrl e Alt (os da esquerda) apertados, o clique passa pela ilha para o que está atrás dela. Soltou, volta ao normal.",
+  });
+  return [
+    h(
+      "div",
+      { class: "row" },
+      h("label", { text: "Perfis por app" }),
+      add,
+      feedback,
+    ),
+    picker,
+    list,
+    h("div", {
+      class: "hint",
+      text: "Para cada app, a ilha esconde ou só mostra avisos importantes (pedidos de permissão) enquanto ele está na frente. Um pedido de permissão sempre aparece.",
+    }),
+    labeledRow(
+      "Segurar Ctrl+Alt para clicar através da ilha",
+      toggle(settingsState.settings.clickThroughHold ?? false, (v) => {
+        settingsState.settings.clickThroughHold = v;
+        void save();
+      }),
+      { describedBy: clickThroughHint },
+    ),
+    clickThroughHint,
+  ];
+}
+
+/** Falas do Lumen (spec 2026-12-12-lumen-proativo): o bom dia na ilha e se as falas dizem nomes. */
+function falasRows(): HTMLElement[] {
+  const hora = h("select", {
+    "aria-label": "Horário do bom dia",
+  }) as HTMLSelectElement;
+  for (let hh = 5; hh <= 11; hh++) {
+    hora.append(
+      h("option", {
+        value: String(hh),
+        text: `${String(hh).padStart(2, "0")}:00`,
+      }),
+    );
+  }
+  hora.value = String(horaDoBomDia(settingsState.settings.falaBomDiaHora));
+  hora.disabled = !(settingsState.settings.falaBomDia ?? true);
+  hora.addEventListener("change", () => {
+    settingsState.settings.falaBomDiaHora = horaDoBomDia(Number(hora.value));
+    void save();
+  });
+  const bomDiaHint = h("div", {
+    class: "hint",
+    text: "Uma vez por dia, na primeira vez que você volta ao computador depois do horário (até o meio-dia), o Lumen abre a ilha com o próximo compromisso, as tarefas de hoje e quem espera resposta. Não usa IA.",
+  });
+  const nomesHint = h("div", {
+    class: "hint",
+    text: "Desligado, a fala diz só quantas conversas esperam (bom para quando a tela está compartilhada).",
+  });
+  const vozHint = h("div", {
+    class: "hint",
+    text: "Com a voz escolhida em Voz e ditado → OK Lumen. Só das 7h às 22h, e nunca com o microfone em uso ou o Anotador gravando.",
+  });
+  const cutucadasHint = h("div", {
+    class: "hint",
+    text: "Compromisso em 10 minutos e conversa esperando resposta abrem a ilha com um botão para agir, até 3 vezes por dia. Depois disso, ou desligado, volta o aviso curto de sempre.",
+  });
+  return [
+    labeledRow(
+      "Bom dia na ilha",
+      toggle(settingsState.settings.falaBomDia ?? true, (v) => {
+        settingsState.settings.falaBomDia = v;
+        hora.disabled = !v;
+        void save();
+      }),
+      {
+        describedBy: bomDiaHint,
+        extra: [h("span", { class: "hint", text: "a partir de" }), hora],
+      },
+    ),
+    bomDiaHint,
+    labeledRow(
+      "Mostrar nomes nas falas",
+      toggle(settingsState.settings.falaNomes ?? false, (v) => {
+        settingsState.settings.falaNomes = v;
+        void save();
+      }),
+      { describedBy: nomesHint },
+    ),
+    nomesHint,
+    labeledRow(
+      "Ler as falas em voz alta",
+      toggle(settingsState.settings.falaVoz ?? false, (v) => {
+        settingsState.settings.falaVoz = v;
+        void save();
+      }),
+      { describedBy: vozHint },
+    ),
+    vozHint,
+    labeledRow(
+      "Cutucadas",
+      toggle(settingsState.settings.falaCutucadas ?? true, (v) => {
+        settingsState.settings.falaCutucadas = v;
+        void save();
+      }),
+      { describedBy: cutucadasHint },
+    ),
+    cutucadasHint,
+    ...(() => {
+      const caladas = caladasRow();
+      return [caladas.el, ...fecharDiaRows(), ...instrucoesRows(caladas.draw)];
+    })(),
+  ];
+}
+
+/**
+ * Checagens com instrução (L-LB3): "todo dia útil às 8h, me avise só se houver algo do banco". Cada uma com o
+ * texto, a hora, só dias úteis, ligada e Apagar. Salvar aqui é a aprovação do dono: o modelo nunca cria nem muda.
+ */
+function instrucoesRows(onCaladasChange?: () => void): HTMLElement[] {
+  const list = h("div", { class: "fala-instrucoes" });
+  const add = h("button", { text: "Adicionar checagem" }) as HTMLButtonElement;
+  const lista = () => [...(settingsState.settings.falaInstrucoes ?? [])];
+  const guardar = (next: typeof settingsState.settings.falaInstrucoes) => {
+    settingsState.settings.falaInstrucoes = next;
+    void save();
+  };
+  const draw = () => {
+    clear(list);
+    const atuais = lista();
+    add.disabled = atuais.length >= MAX_INSTRUCOES;
+    for (const item of atuais) {
+      const texto = h("input", {
+        type: "text",
+        maxlength: String(MAX_TEXTO_INSTRUCAO),
+        placeholder: "Ex.: me avise só se houver algo de cliente ou do banco",
+        "aria-label": "Instrução da checagem",
+        style: "flex:1 1 auto;min-width:0",
+      }) as HTMLInputElement;
+      texto.value = item.texto;
+      texto.addEventListener("change", () => {
+        guardar(
+          lista().map((i) =>
+            i.id === item.id
+              ? {
+                  ...i,
+                  texto: texto.value.trim().slice(0, MAX_TEXTO_INSTRUCAO),
+                }
+              : i,
+          ),
+        );
+        onCaladasChange?.();
+      });
+      const hora = h("input", {
+        type: "time",
+        "aria-label": "Horário da checagem",
+      }) as HTMLInputElement;
+      hora.value = `${String(item.hora).padStart(2, "0")}:${String(item.minuto).padStart(2, "0")}`;
+      hora.addEventListener("change", () => {
+        const [hh, mm] = hora.value.split(":").map(Number);
+        if (!Number.isInteger(hh) || !Number.isInteger(mm)) return;
+        guardar(
+          lista().map((i) =>
+            i.id === item.id ? { ...i, hora: hh, minuto: mm } : i,
+          ),
+        );
+      });
+      const uteis = h("input", {
+        type: "checkbox",
+        title: "Só de segunda a sexta",
+      }) as HTMLInputElement;
+      uteis.checked = item.diasUteis;
+      uteis.addEventListener("change", () =>
+        guardar(
+          lista().map((i) =>
+            i.id === item.id ? { ...i, diasUteis: uteis.checked } : i,
+          ),
+        ),
+      );
+      list.append(
+        h(
+          "div",
+          { class: "row" },
+          texto,
+          hora,
+          h("label", { class: "hint" }, uteis, " dias úteis"),
+          toggle(
+            item.ligada,
+            (v) =>
+              guardar(
+                lista().map((i) =>
+                  i.id === item.id ? { ...i, ligada: v } : i,
+                ),
+              ),
+            "Ativar checagem",
+          ),
+          h("button", {
+            text: "Apagar",
+            onclick: () => {
+              const key = chaveCaladaInstrucao(item.id);
+              if (
+                settingsState.settings.falaCaladas &&
+                key in settingsState.settings.falaCaladas
+              ) {
+                const nextCaladas = { ...settingsState.settings.falaCaladas };
+                delete nextCaladas[key];
+                settingsState.settings.falaCaladas = nextCaladas;
+              }
+              guardar(lista().filter((i) => i.id !== item.id));
+              draw();
+              onCaladasChange?.();
+            },
+          }),
+        ),
+      );
+    }
+  };
+  add.addEventListener("click", () => {
+    if (lista().length >= MAX_INSTRUCOES) return;
+    const id = `i${Date.now().toString(36)}`;
+    guardar([
+      ...lista(),
+      { id, texto: "", hora: 8, minuto: 0, diasUteis: true, ligada: true },
+    ]);
+    draw();
+  });
+  draw();
+  return [
+    h("div", { class: "row" }, h("label", { text: "Checagens com IA" }), add),
+    list,
+    h("div", {
+      class: "hint",
+      text: "No horário (até 1 hora depois), o Lumen manda a sua instrução e o retrato do dia (agenda, tarefas, quem espera e e-mails não lidos) ao Claude ou ao ChatGPT, e só abre a ilha se houver algo. No máximo 6 chamadas por dia, e nenhuma com as duas assinaturas abaixo de 10 %.",
+    }),
+  ];
+}
+
+/** Fechar o dia (fala 3): ligar e a hora, de 15:00 a 21:00. */
+function fecharDiaRows(): HTMLElement[] {
+  const hora = h("select", {
+    "aria-label": "Horário de fechar o dia",
+  }) as HTMLSelectElement;
+  for (let hh = 15; hh <= 21; hh++)
+    hora.append(h("option", { value: String(hh), text: `${hh}:00` }));
+  hora.value = String(
+    horaDoFecharDia(settingsState.settings.falaFecharDiaHora),
+  );
+  hora.disabled = !(settingsState.settings.falaFecharDia ?? true);
+  hora.addEventListener("change", () => {
+    settingsState.settings.falaFecharDiaHora = horaDoFecharDia(
+      Number(hora.value),
+    );
+    void save();
+  });
+  const fecharHint = h("div", {
+    class: "hint",
+    text: "Em dia útil, se ficou tarefa de hoje ou atrasada, o Lumen pergunta se você quer adiar tudo para amanhã (com Desfazer). Tarefas que se repetem ficam como estão.",
+  });
+  return [
+    labeledRow(
+      "Fechar o dia",
+      toggle(settingsState.settings.falaFecharDia ?? true, (v) => {
+        settingsState.settings.falaFecharDia = v;
+        hora.disabled = !v;
+        void save();
+      }),
+      {
+        describedBy: fecharHint,
+        extra: [h("span", { class: "hint", text: "a partir de" }), hora],
+      },
+    ),
+    fecharHint,
+  ];
+}
+
+/** Regras ativas (manuais e aprendidas): cada uma em uma frase simples, com "Apagar" ou "Reativar". */
+function caladasRow(): { el: HTMLElement; draw: () => void } {
+  const box = h("div", { class: "row" });
+  const NOMES: Record<string, string> = {
+    bomDia: "Bom dia",
+    fecharDia: "Fechar o dia",
+    instrucao: "Checagens com IA",
+    compromisso: "Compromisso daqui a pouco",
+    conversa: "Conversa esperando",
+  };
+  const INSTRUCAO_PREFIX = "instrucao:";
+  let regras: {
+    id: string;
+    kind: "mute" | "backoff" | "autoPause";
+    alertType?: string;
+    untilMs?: number;
+    description: string;
+  }[] = [];
+
+  const draw = () => {
+    clear(box);
+    const now = Date.now();
+    const instrucoes = settingsState.settings.falaInstrucoes ?? [];
+    const cobertos = new Set(
+      regras
+        .filter((r) => r.kind === "mute" && r.alertType)
+        .map((r) => r.alertType as string),
+    );
+    const vivas: { kind: string; ate: number; label: string }[] = [];
+    for (const [kind, ate] of Object.entries(
+      settingsState.settings.falaCaladas ?? {},
+    )) {
+      if (typeof ate !== "number" || ate <= now || cobertos.has(kind)) continue;
+      if (kind.startsWith(INSTRUCAO_PREFIX)) {
+        const id = kind.slice(INSTRUCAO_PREFIX.length);
+        const inst = instrucoes.find((i) => i.id === id);
+        if (!inst) continue;
+        vivas.push({
+          kind,
+          ate,
+          label: inst.texto.trim() || "Checagem com IA",
+        });
+      } else {
+        vivas.push({ kind, ate, label: NOMES[kind] ?? kind });
+      }
+    }
+    const total = regras.length + vivas.length;
+    box.style.display = total > 0 ? "" : "none";
+    if (total === 0) return;
+    box.append(h("label", { text: "O que o Lumen aprendeu" }));
+    for (const regra of regras) {
+      box.append(
+        h("span", {
+          class: "hint",
+          text: regra.description,
+        }),
+        h("button", {
+          text: regra.kind === "autoPause" ? "Reativar" : "Apagar",
+          onclick: async () => {
+            const nextRegras = await Bridge.proativoApagarRegra(regra.id);
+            regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
+            if (
+              regra.alertType &&
+              settingsState.settings.falaCaladas?.[regra.alertType]
+            ) {
+              const next = { ...(settingsState.settings.falaCaladas ?? {}) };
+              delete next[regra.alertType];
+              settingsState.settings.falaCaladas = next;
+              void save();
+            }
+            draw();
+          },
+        }),
+      );
+    }
+    for (const { kind, ate, label } of vivas) {
+      const dia = new Date(ate).toLocaleDateString("pt-BR", {
+        day: "2-digit",
+        month: "2-digit",
+      });
+      box.append(
+        h("span", {
+          class: "hint",
+          text: `${label} silenciado até ${dia}.`,
+        }),
+        h("button", {
+          text: "Reativar",
+          onclick: () => {
+            const next = { ...(settingsState.settings.falaCaladas ?? {}) };
+            delete next[kind];
+            settingsState.settings.falaCaladas = next;
+            void save();
+            draw();
+          },
+        }),
+      );
+    }
+  };
+  draw();
+  void Bridge.proativoRegras().then((list) => {
+    if (list) {
+      regras = list;
+      draw();
+    }
+  });
+  return { el: box, draw };
+}
+
+function recapRows(): HTMLElement[] {
+  const T = {
+    label: t("Weekly recap"),
+    keep: t("Keep a history of my coding sessions"),
+    clear: t("Clear history"),
+    cleared: t("History cleared."),
+    about: t(
+      "Counts and project names only — never commands, files or prompts. Kept on this computer for 12 weeks.",
+    ),
+  };
+  const feedback = h("span", { class: "hint" });
+  const sw = toggle(true, (v) => {
+    void Bridge.recapSetEnabled(v);
+  });
+  void Bridge.recapPrefs().then((prefs) => {
+    if (prefs) setSwitch(sw, prefs.enabled);
+  });
+  const clearBtn = h("button", {
+    class: "danger",
+    text: T.clear,
+    onclick: async () => {
+      clearBtn.disabled = true;
+      await Bridge.recapClear();
+      feedback.textContent = T.cleared;
+      window.setTimeout(() => {
+        clearBtn.disabled = false;
+        feedback.textContent = "";
+      }, 2400);
+    },
+  }) as HTMLButtonElement;
+  const keepHint = h("span", { class: "hint", text: T.keep });
+  return [
+    labeledRow(T.label, sw, { describedBy: keepHint, extra: [keepHint] }),
+    h("div", { class: "row" }, h("label", {}), clearBtn, feedback),
+    h(
+      "div",
+      { class: "row" },
+      h("label", {}),
+      h("span", {
+        class: "hint",
+        style: "flex:1 1 0;min-width:0",
+        text: T.about,
+      }),
+    ),
+  ];
+}
+
+/** Settings → General → Assistant tool log (local, redacted). */
+export function mochiAuditRows(): HTMLElement[] {
+  const T = {
+    label: t("Tool log"),
+    clear: t("Clear tool log"),
+    cleared: t("Tool log cleared."),
+    about: t(
+      "Stored only on this computer and redacted — never raw arguments, secrets or personal paths.",
+    ),
+  };
+  const countHint = h("span", { class: "hint" });
+  const feedback = liveBannerSlot({ tag: "span", class: "hint" });
+  let clearTimer: number | null = null;
+  let clearedActive = false;
+
+  const setCount = (entries: MochiAuditEntry[] | null | undefined) => {
+    const count = Array.isArray(entries) ? entries.length : 0;
+    countHint.textContent = tn(
+      "{count} local entry",
+      "{count} local entries",
+      count,
+    );
+  };
+  setCount([]);
+  void MochiBridge.auditList()
+    .then((entries) => {
+      setCount(clearedActive ? [] : entries);
+    })
+    .catch(() => {});
+
+  const clearBtn = h("button", {
+    class: "danger",
+    text: T.clear,
+    onclick: async () => {
+      clearBtn.disabled = true;
+      if (clearTimer !== null) {
+        window.clearTimeout(clearTimer);
+        clearTimer = null;
+      }
+      try {
+        await MochiBridge.auditClear();
+        clearedActive = true;
+        setCount([]);
+        feedback.show(T.cleared, {
+          class: "hint",
+          politeness: "polite",
+          force: true,
+        });
+        clearTimer = window.setTimeout(() => {
+          clearTimer = null;
+          clearedActive = false;
+          clearBtn.disabled = false;
+          feedback.clear();
+        }, 2400);
+      } catch (err) {
+        clearBtn.disabled = false;
+        const msg = t("Could not clear tool log: {error}", {
+          error: String(err).replace(/^Error:\s*/, ""),
+        });
+        feedback.show(msg, {
+          class: "notice err",
+          politeness: "assertive",
+          force: true,
+        });
+      }
+    },
+  }) as HTMLButtonElement;
+
+  return [
+    h("div", { class: "row" }, h("label", { text: T.label }), countHint),
+    h("div", { class: "row" }, h("label", {}), clearBtn, feedback.el),
+    h(
+      "div",
+      { class: "row" },
+      h("label", {}),
+      h("span", {
+        class: "hint",
+        style: "flex:1 1 0;min-width:0",
+        text: T.about,
+      }),
+    ),
+  ];
+}
+
+/** Settings → General → Assistant permanent tool permissions & fail-closed recovery. */
+export function mochiPermissionsRows(): HTMLElement[] {
+  const T = {
+    label: t("Tool permissions"),
+    none: t("No permanent tool permissions."),
+    invalidReason: t("Invalid or missing permissions file."),
+    reset: t("Restore default permissions"),
+    revoke: t("Revoke"),
+  };
+  const box = h("div", { class: "mochi-permissions" });
+  const errorBox = alertBanner({ class: "notice err", style: "display:none" });
+
+  const showError = (err: unknown) => {
+    const msg = t("Could not update tool permissions: {error}", {
+      error: String(err).replace(/^Error:\s*/, ""),
+    });
+    errorBox.textContent = msg;
+    errorBox.style.display = "block";
+    announce(msg, { politeness: "assertive" });
+  };
+
+  const render = (
+    status: Awaited<ReturnType<typeof MochiBridge.permissionsStatus>>,
+  ) => {
+    clear(box);
+    errorBox.style.display = "none";
+
+    if (!status || (status.healthy && status.alwaysAllow.length === 0)) {
+      box.append(
+        h(
+          "div",
+          { class: "row" },
+          h("label", { text: T.label }),
+          h("span", { class: "hint", text: T.none }),
+        ),
+      );
+      return;
+    }
+
+    if (!status.healthy) {
+      const reason = status.failClosedReason || T.invalidReason;
+      const resetBtn = h("button", {
+        class: "danger",
+        text: T.reset,
+        onclick: async () => {
+          resetBtn.disabled = true;
+          try {
+            await MochiBridge.permissionsResetDefault();
+            await refresh();
+          } catch (err) {
+            resetBtn.disabled = false;
+            showError(err);
+          }
+        },
+      }) as HTMLButtonElement;
+
+      box.append(
+        h(
+          "div",
+          { class: "row" },
+          h("label", { text: T.label }),
+          alertBanner({
+            class: "notice err",
+            style: "flex:1 1 0;min-width:0",
+            text: t("Permissions locked (fail-closed): {reason}", { reason }),
+          }),
+        ),
+        h("div", { class: "row" }, h("label", {}), resetBtn),
+        errorBox,
+      );
+      return;
+    }
+
+    status.alwaysAllow.forEach((toolId, index) => {
+      const revokeBtn = h("button", {
+        text: T.revoke,
+        onclick: async () => {
+          revokeBtn.disabled = true;
+          try {
+            await MochiBridge.permissionsRevoke(toolId);
+            await refresh();
+          } catch (err) {
+            revokeBtn.disabled = false;
+            showError(err);
+          }
+        },
+      }) as HTMLButtonElement;
+
+      box.append(
+        h(
+          "div",
+          { class: "row" },
+          h("label", { text: index === 0 ? T.label : "" }),
+          h("code", { text: toolId }),
+          revokeBtn,
+        ),
+      );
+    });
+    box.append(errorBox);
+  };
+
+  const refresh = async () => {
+    const status = await MochiBridge.permissionsStatus().catch(() => null);
+    render(status);
+  };
+
+  render(null);
+  void refresh();
+
+  return [box];
+}
+
+export async function buildGeneralPage(
+  container: HTMLElement,
+): Promise<(() => HTMLElement[]) | null> {
+  const [updatesMod, backupMod] = await Promise.all([
+    import("./updates"),
+    LUMEN_WINDOWS ? import("./backup") : Promise.resolve(null),
+  ]);
+  if (settingsState.root !== container) return null;
+  return () => [
+    generalSection(
+      updatesMod.updateRows(toggle, settingsState.version),
+      backupMod ? backupMod.backupRows() : [],
+    ),
+  ];
+}

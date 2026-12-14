@@ -1161,3 +1161,32 @@ test("animação P3 da L7 (nuvem guardando caixinha no backup) anima caixa entra
   for (let i = 0; i < 25; i++) engine.update(0.06);
   assert.equal(engine.busy, false);
 });
+
+test("retângulos arredondados do motor registram chamadas nativas de ctx.roundRect precedidas por beginPath", () => {
+  const engine = new BotEngine();
+  engine.setAgent("integration_claude");
+  engine.setState("working", true);
+  const probe = canvasProbe();
+  engine.draw(probe.ctx, 96, 96);
+
+  const roundRectIndices = probe.ops
+    .map((entry, idx) => (entry.op === "roundRect" ? idx : -1))
+    .filter((idx) => idx !== -1);
+
+  assert.ok(
+    roundRectIndices.length > 0,
+    "draw no estado working deve chamar ctx.roundRect nativo",
+  );
+  for (const idx of roundRectIndices) {
+    assert.equal(
+      probe.ops[idx - 1]?.op,
+      "beginPath",
+      "cada chamada a ctx.roundRect deve ser precedida por beginPath()",
+    );
+    const [, , w, h, radius] = probe.ops[idx].args;
+    assert.ok(
+      radius >= 0 && radius <= Math.min(w / 2, h / 2),
+      `raio ${radius} deve estar limitado ao intervalo [0, min(w/2, h/2)]`,
+    );
+  }
+});

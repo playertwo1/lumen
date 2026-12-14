@@ -507,7 +507,7 @@ mod tests {
         let _global = speech::test_global_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let preview = Preview::new(DictationProfile::Parakeet, true);
+        let preview = Preview::new(DictationProfile::Whisper, true);
         let samples = quiet_voice(1.5);
 
         let window = preview.copy_window(&samples).expect("raw window copied");
@@ -531,7 +531,7 @@ mod tests {
         let _global = speech::test_global_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let preview = Preview::new(DictationProfile::Parakeet, true);
+        let preview = Preview::new(DictationProfile::Whisper, true);
         let samples = quiet_voice(1.5);
 
         let _final_guard = speech::final_guard_for_test();
@@ -548,7 +548,7 @@ mod tests {
         let _global = speech::test_global_lock()
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        let preview = Preview::new(DictationProfile::Parakeet, true);
+        let preview = Preview::new(DictationProfile::Whisper, true);
         let samples = quiet_voice(1.5);
 
         let _load_guard = speech::load_lock_guard_for_test();
@@ -606,7 +606,7 @@ mod tests {
         let samples = quiet_voice(1.5);
 
         let final_guard = speech::final_guard_for_test();
-        let outcome = speech::transcribe_profile_preview(DictationProfile::Parakeet, &samples);
+        let outcome = speech::transcribe_profile_preview(DictationProfile::Whisper, &samples);
         assert!(matches!(outcome, speech::DecodeOutcome::Yielded));
 
         // Simulate the TOCTOU window: FinalGuard drops before finish_slice runs.

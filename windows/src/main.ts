@@ -2,8 +2,7 @@
 
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
-import { Falas, handleProativoAviso } from "./core/bom-dia";
-import { falaAutoPausa } from "./core/falas";
+import { ensureLiveRegions } from "./core/live-region";
 import { Sound } from "./core/sound";
 import {
   ISLAND_ZOOM_MIN,
@@ -29,16 +28,14 @@ import { applyMusic, registerMusicHandlers } from "./island/music";
 import { PLAYER_ID } from "./core/music";
 import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
-import { registerAtencaoHandlers } from "./island/atencao";
+import { registerAtencaoHandlers, silencioAgora } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
 import type { PlanProvider } from "./core/plan-alerts";
 import type { IslandNotice } from "./core/avisos";
 import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
-import { Recap } from "./recap/recap";
 import { Updates } from "./island/update";
-import { WhatsNew } from "./whats-new/controller";
 import {
   PRODUCT_NAME,
   onLanguageChange,
@@ -47,6 +44,24 @@ import {
   systemLanguages,
   t,
 } from "./i18n/i18n";
+
+function cached<T>(load: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return () => {
+    if (!pending) {
+      pending = load().catch((err) => {
+        pending = null;
+        throw err;
+      });
+    }
+    return pending;
+  };
+}
+
+const loadRecap = cached(() => import("./recap/recap"));
+const loadWhatsNew = cached(() => import("./whats-new/controller"));
+const loadBomDia = cached(() => import("./core/bom-dia"));
+const loadFalas = cached(() => import("./core/falas"));
 
 /** Keeps the Island window title in sync with the active UI language. */
 function updateTitle() {
@@ -61,6 +76,7 @@ function applyLanguage() {
 async function main() {
   const root = document.getElementById("root");
   if (!root) return;
+  ensureLiveRegions();
 
   void Sound.preload();
 
@@ -135,7 +151,7 @@ async function main() {
         break;
       case "recap":
         setPaused(false);
-        void Recap.open(island);
+        void loadRecap().then(({ Recap }) => Recap.open(island));
         break;
       case "wardrobe":
         setPaused(false);
@@ -256,8 +272,7 @@ async function main() {
     // A new main tool comes to the front, as on macOS.
     if (State.mainPillId !== previousMain) State.setFocus(State.mainPillId);
     void refreshConfigured();
-    Falas.syncScheduler(island);
-    Falas.checkAgendadas(island);
+    void loadBomDia().then(({ Falas }) => void Falas.runChecks(island));
   });
 
   registerHookHandlers(island);
@@ -283,7 +298,16 @@ async function main() {
     State.notify();
   });
   registerWhatsAppHandlers(island);
-  registerAtencaoHandlers(island);
+  // Monday recap: app start (greeting over), an agent starting work, waking up, or leaving OS quiet.
+  const checkRecap = () =>
+    void loadRecap().then(({ Recap }) => Recap.check(island));
+  // Bom dia, fechar o dia e checagens com IA: em série nos eventos da ilha, ao sair do silêncio e no heartbeat "falas-tick" do vigia.
+  const runFalas = () =>
+    void loadBomDia().then(({ Falas }) => Falas.runChecks(island));
+  registerAtencaoHandlers(island, () => {
+    checkRecap();
+    runFalas();
+  });
   registerAvisosWindowsHandlers(island);
   // New versions: Rust offers the card, the island opens it when nothing else waits.
   await Updates.register(island);
@@ -296,27 +320,22 @@ async function main() {
     void Bridge.musicRefresh().then((s) => s && applyMusic(s));
   }
 
-  // Monday recap: app start (greeting over), an agent starting work, waking up.
-  const checkRecap = () => void Recap.check(island);
   // What's new, once after an update: when the greeting is over, or a few
   // seconds in when there is no greeting (the card waits for a quiet island).
-  const whatsNew = () => void WhatsNew.launch(island);
-  // Bom dia, fechar o dia e checagens com IA: disparam nos eventos da ilha e pelo agendador próprio.
-  const checkBomDia = () => {
-    Falas.checkAgendadas(island);
-  };
-  Falas.startScheduler(island);
+  const whatsNew = () =>
+    void loadWhatsNew().then(({ WhatsNew }) => WhatsNew.launch(island));
   island.onGreetingDone = () => {
     checkRecap();
     whatsNew();
-    checkBomDia();
+    runFalas();
   };
   window.setTimeout(whatsNew, 8000);
-  window.setTimeout(checkBomDia, 8000);
+  window.setTimeout(runFalas, 8000);
   island.onWake = () => {
     checkRecap();
-    checkBomDia();
+    runFalas();
   };
+  await onEvent<null>("falas-tick", runFalas);
   await onEvent<null>("recap-check", checkRecap);
   await onEvent<string>("note-created", () => island.noteCreated());
   await onEvent("tasks-changed", () => void island.refreshTasks());
@@ -324,7 +343,7 @@ async function main() {
   // A agenda mudou: o bom dia que não coube na hora (ilha ocupada) tenta de novo.
   IlhaInfo.onChange(() => {
     island.infoChanged();
-    checkBomDia();
+    runFalas();
   });
   IlhaInfo.headsUp = (event) => {
     void island.eventHeadsUp(event);
@@ -363,11 +382,19 @@ async function main() {
   });
   // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
   await onEvent<IslandNotice>("proativo-aviso", async (notice) => {
+    const { handleProativoAviso } = await loadBomDia();
     await handleProativoAviso(island, notice);
   });
 
-  await onEvent("proativo-pausa", () => {
-    if (!State.paused) Falas.show(island, falaAutoPausa());
+  await onEvent("proativo-pausa", async () => {
+    if (State.paused) return;
+    const [{ Falas }, { falaAutoPausa }] = await Promise.all([
+      loadBomDia(),
+      loadFalas(),
+    ]);
+    if (!State.paused && (await silencioAgora()) === null) {
+      Falas.show(island, falaAutoPausa());
+    }
   });
 
   island.launch();

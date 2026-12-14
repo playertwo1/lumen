@@ -306,3 +306,42 @@ test("excluir rotina pede confirmação inline, mantém apenas um aviso aberto, 
     internals.invoke = originalInvoke;
   }
 });
+
+test("proposta com whatsapp_preparar_rascunho mostra a prévia somente leitura no passo", async () => {
+  internals.invoke = async (cmd) =>
+    cmd.startsWith("plugin:")
+      ? undefined
+      : view({
+          rotinas: [],
+          propostas: [
+            {
+              id: "pr-wa",
+              nome: "Resposta semanal: Ana Sintetica",
+              passos: [
+                {
+                  ferramenta: "whatsapp_preparar_rascunho",
+                  descricao: "Prepara rascunho local.",
+                  risco: "low",
+                  argumentos: { chat_id: "c123", msg_id: "r3" },
+                  previa:
+                    "Para Ana Sintetica: “Bom dia! Segue o link da reunião semanal.”",
+                },
+              ],
+              horario: { hora: 9, minuto: 30, dias: [0] },
+              erro: null,
+            },
+          ],
+        });
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+    assert.match(page.textContent, /Preparar rascunho no WhatsApp/);
+    assert.match(
+      page.textContent,
+      /Para Ana Sintetica: “Bom dia! Segue o link da reunião semanal\.”/,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

@@ -2,6 +2,28 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.9 — as mudanças dos lotes A a D e a correção do WhatsApp
+
+- [x] Pedido do dono em 2026-12-14: publicar a release Windows 0.8.9 com o que entrou na `main` depois da 0.8.8. Notas por PR: [windows-v0.8.9-notes.md](windows-v0.8.9-notes.md). Tag `windows-v0.8.9`.
+- [x] Integração pelo PR #409 (versão, CHANGELOG, README, notas e What's new; merge `5048f090`). A tag leva os lotes #404, #406, #407 e #408 e a #405 (conversa do WhatsApp presa na última mensagem).
+- [x] Validações locais: `test-whats-new windows`, `npm run lint`, `format:check`, `tsc`, 1718 testes JS, `build`, `synthetic:build`, `cargo fmt`, `cargo clippy -D warnings` e 2550 testes Rust (15 ignorados). Não rodados: `pre-commit-check.py --all-files` e os testes do hook e do host sintético.
+- [x] Windows CI da `main` (`5362c568`) verde e checks do PR #409 verdes. Preflight do workflow `Windows` por `workflow_dispatch` na `main` ([run `49300193358`](https://github.com/playertwo1/lumen/actions/runs/49300193358)) verde.
+- [x] [Workflow da tag `49307619916`](https://github.com/playertwo1/lumen/actions/runs/49307619916) (evento push em `windows-v0.8.9`) verde, com build e publish. Release publicada em 2026-12-14T14:40:34Z; `windows-latest` atualizado com os instaladores e o `SHA256SUMS`. Hashes conferidos com `sha256sum -c SHA256SUMS`; `gh attestation verify` aprovado nos dois instaladores; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.9-setup.exe` (23522944 bytes): `db4d492d4895a361020b2166dea70bff94206173e603c4abd74954ea41f552fc`
+  - MSI `Lumen-Windows-0.8.9.msi` (28491776 bytes): `4cf41add2f6058b6a8826d2f03894c81f695822380fbd807fdfc64a7ac065f41`
+- [ ] **NOT_RUN:** validação real no PC do dono: acessibilidade (leitor de tela, anunciador ao vivo, foco nos diálogos e no Hub), ditado e captura de voz (árbitro de sessão, estabilização pós-colagem, retry, "ditar de novo"), proativo (ilha silenciosa, fila de avisos, entrega confirmada, rascunhos de WhatsApp), conversa do WhatsApp com rolagem, e-mail direto do Outlook pessoal e do Gmail, e o painel e o Hub com sinais de atenção e contadores.
+
+### Windows 0.8.8 — as 90 mudanças integradas depois da 0.8.7
+
+- [x] Pedido do dono em 2026-12-14: publicar uma nova release Windows (.exe) depois de mesclar as PRs pendentes na `main`. Notas por PR: [windows-v0.8.8-notes.md](windows-v0.8.8-notes.md). Tag `windows-v0.8.8`.
+- [x] Integração pelo PR #372 (versão, CHANGELOG, README, notas e What's new; merge `bd290bd7`). A tag leva as 90 mudanças da `main` depois de `windows-v0.8.7`. As PRs abertas #269, #276, #278, #289, #338, #344, #351 e #362 não entram.
+- [x] Validações locais: pre-commit `--all-files`, `test-whats-new windows`, `npm run lint`, `format:check`, `tsc`, 1639 testes JS, `build`, `synthetic:build`, `cargo fmt`, `cargo clippy -D warnings` e 2484 testes Rust (15 ignorados).
+- [x] Windows CI da `main` (`c5966bb3`) verde e checks do PR #372 verdes. Preflight do workflow `Windows` por `workflow_dispatch` na `main` ([run `49223054120`](https://github.com/playertwo1/lumen/actions/runs/49223054120)) verde.
+- [x] [Workflow da tag `49227459478`](https://github.com/playertwo1/lumen/actions/runs/49227459478) (evento push em `windows-v0.8.8`) verde, com build e publish. Release publicada em 2026-12-14T06:53:19Z; `windows-latest` atualizado com os instaladores 0.8.8 e o `SHA256SUMS`. Hashes conferidos com o `SHA256SUMS`; `gh attestation verify` aprovado nos dois instaladores; Defender (assinaturas `1.465.81.0`) sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.8-setup.exe` (23473145 bytes): `ffb7f7cac16fcc7bd78b6205916a99dee0679b69894898cdb19f872b3a797cf5`
+  - MSI `Lumen-Windows-0.8.8.msi` (28438528 bytes): `2e3fa0a587dd7a489592582ad327a00e9c0b337638a2640dd6864ccf86460804`
+- [ ] **NOT_RUN:** validação real no PC do dono: ditado e colagem (microfone, voz, "OK Lumen", Ctrl+Alt+V, devolução de foco, janela elevada, restauração da área de transferência), UI Automation (menu aberto), leitor de tela e foco visível (WCAG), atalhos novos da paleta de comandos e do Meu dia/Quadro, e-mail Gmail/Outlook com contas reais, zoom do WebView2, 0% de CPU e suspensão/retomada no notebook, e o proativo com a política única (pausa automática, silêncio, entrega e rotinas).
+
 ### Windows 0.8.7 — Codex sem travar e as PRs integradas depois da 0.8.6
 
 - [x] Pedido do dono em 2026-12-13: corrigir o Lumen travando o Codex e publicar; depois, publicar a release com tudo o que está na `main`. Notas por PR: [windows-v0.8.7-notes.md](windows-v0.8.7-notes.md). Tag `windows-v0.8.7`.
@@ -241,23 +263,23 @@
 
 ### Windows 0.7.44 — ditar ideia termina sem erro
 
-- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.43 (erro "Baixe primeiro o modelo de voz" ao parar a ideia). Commit/tag `63ffee6c023ee81a61f16b4d73ee82da2ee73c98`: toda ideia cria um `system.wav` vazio, que a 0.7.43 tomava por chamada e mandava a transcrição final ao Parakeet. A transcrição final agora identifica a ideia pela origem da nota, usa o modelo do ditado e ignora o áudio do sistema.
+- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.43 (erro "Baixe primeiro o modelo de voz" ao parar a ideia). Commit/tag `63ffee6c023ee81a61f16b4d73ee82da2ee73c98`: toda ideia cria um `system.wav` vazio, que a 0.7.43 tomava por chamada e mandava a transcrição final ao modelo legado. A transcrição final agora identifica a ideia pela origem da nota, usa o modelo do ditado e ignora o áudio do sistema.
 - [x] Validações locais: notas da versão, `tsc --noEmit`, 841 testes JavaScript e 1.123 testes Rust (14 ignorados) aprovados. Sem teste unitário novo para esse caminho.
 - [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47426836405) verde, incluindo o upgrade sintético MSI/NSIS. Sem preflight em branch antes da tag.
 - [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.44) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
   - EXE `Lumen-Windows-0.7.44-setup.exe`: `f1ab54d9946951fe1bcb5b355f43f9bca7b302dfd78b0be0c266fac0a4c37d12`
   - MSI `Lumen-Windows-0.7.44.msi`: `fd5f637cb5406a10b402a632a467ac9702c85a56b2b75c40e493dcd9db0d6a3b`
-- [ ] **NOT_RUN:** instalação e validação real: ditar e parar uma ideia com o Arara PT-BR sem o Parakeet, e **Tentar novamente** nas duas gravações que falharam na 0.7.43.
+- [ ] **NOT_RUN:** instalação e validação real: ditar e parar uma ideia com o Arara PT-BR, e **Tentar novamente** nas duas gravações que falharam na 0.7.43.
 
 ### Windows 0.7.43 — Anotador dita ideias com o modelo do ditado
 
-- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.42 ("Ditar ideia" pedia o Parakeet com o Arara PT-BR configurado). Commit/tag `d6784047089a93748ee91fae6a8ec0c325df636c`: ideias no Windows usam o perfil do ditado (ou qualquer Whisper baixado) e notas de chamada seguem no Parakeet; logs locais só com números para a prévia ao vivo e a inserção com Alt; o primeiro trecho da prévia (carga do modelo) não conta para o limite de 1,8 s.
+- [x] Pedido do dono em 2026-12-04, depois do relato da 0.7.42 ("Ditar ideia" pedia o modelo legado com o Arara PT-BR configurado). Commit/tag `d6784047089a93748ee91fae6a8ec0c325df636c`: ideias no Windows usam o perfil do ditado (ou qualquer Whisper baixado); logs locais só com números para a prévia ao vivo e a inserção com Alt; o primeiro trecho da prévia (carga do modelo) não conta para o limite de 1,8 s.
 - [x] Validações locais: notas da versão, `tsc --noEmit`, 841 testes JavaScript e 1.123 testes Rust (14 ignorados) aprovados. Sem teste unitário novo para a escolha do modelo do Anotador.
 - [x] [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/47414789945) verde, incluindo o upgrade sintético MSI/NSIS. Sem preflight em branch antes da tag.
 - [x] [Release](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.43) e `windows-latest` com os mesmos instaladores. SHA-256 dos arquivos baixados conferido com os digests do GitHub; varredura local do Defender sem ameaças. Instaladores sem assinatura Authenticode.
   - EXE `Lumen-Windows-0.7.43-setup.exe`: `15a9fef4e62992a583169cdfd8d0bf3faad618dc3ac14ba6ee7240c255c9de21`
   - MSI `Lumen-Windows-0.7.43.msi`: `34fc30e3be50ebd8f62e7dfd5aeddc90a4c69a370d82d37172e06e3db1564b96`
-- [ ] **NOT_RUN:** instalação e validação real: "Ditar ideia" com o Arara PT-BR sem o Parakeet, cartão do Parakeet escondido, e os logs da prévia e do Alt depois de uma nova falha.
+- [ ] **NOT_RUN:** instalação e validação real: "Ditar ideia" com o Arara PT-BR, cartão de modelo opcional escondido, e os logs da prévia e do Alt depois de uma nova falha.
 
 ### Windows 0.7.42 — ditado Arara PT-BR com prévia ao vivo e Anotador com Revisar
 
@@ -686,7 +708,7 @@
   - App portátil `lumen.exe`: `7221AD2B93486A69DD8709295D3D8562DD5302C9873DF324DA3537B5F1E7402F`.
   - Hook `lumen-hook.exe`: `28A727DA8A485EBE3ECF38200E4A28FC350F27ACD70B78471EEC220B8D8ACD4F`.
 - [x] Push para `origin` (`playertwo1/lumen`), tag `windows-v0.7.8`, publicação via `gh release create windows-v0.7.8` e atualização da release móvel `windows-latest`.
-- [ ] Proprietário validar no notebook: baixar o Whisper, ditar em português com Parakeet e com Whisper (precisão e velocidade), texto colado no campo e Ctrl+V colando de novo. Continua **NOT_RUN**.
+- [ ] Proprietário validar no notebook: baixar o Whisper, ditar em português com Whisper (precisão e velocidade), texto colado no campo e Ctrl+V colando de novo. Continua **NOT_RUN**.
 
 ### Windows 0.7.7 — Notch e pílula arrastáveis até a borda, pílula Em cima/Escondida e engrenagem direto nos Ajustes (publicação local)
 

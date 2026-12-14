@@ -63,6 +63,9 @@ test("fechar e reabrir o painel em 300 ms termina com a janela grande", async ()
     const island = new Island(dom.root());
 
     const first = island.openPainel();
+    await flush();
+    await new Promise((r) => setImmediate(r));
+    await flush();
     mock.timers.tick(0);
     await first;
     assert.equal(State.view, "painel");
@@ -142,7 +145,7 @@ test("primeira abertura preguiçosa preenche .pn-tabs e #pn-body em Meu dia sem 
     island.alert("overview");
     await island.openPainel();
     await flush();
-    assert.equal(painel.area(), "dia");
+    assert.equal(painel.area(), "whatsapp");
 
     island.closePainel();
     await flush();

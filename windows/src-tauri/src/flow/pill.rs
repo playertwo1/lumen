@@ -98,8 +98,6 @@ pub struct Pill {
     focused: AtomicBool,
     /// Prior foreground window handle saved before activating the pill (Windows).
     prior_foreground: Mutex<Option<u64>>,
-    #[cfg(target_os = "linux")]
-    pointer_watch: AtomicBool,
     /// Parks the Windows cursor poll while the pill is hidden.
     poll: (Mutex<bool>, Condvar),
     announce_seq: std::sync::atomic::AtomicU64,
@@ -112,8 +110,13 @@ impl Pill {
         self.state.lock().unwrap().clone()
     }
 
+    /// Returns true while the pill window holds on-demand keyboard focus.
+    pub fn is_focused(&self) -> bool {
+        self.focused.load(Ordering::Acquire)
+    }
+
     fn take_focus_release(&self) -> (bool, Option<u64>) {
-        let was = self.focused.swap(false, Ordering::Relaxed);
+        let was = self.focused.swap(false, Ordering::AcqRel);
         let prior = self.prior_foreground.lock().unwrap().take();
         (was, if was { prior } else { None })
     }
@@ -136,12 +139,12 @@ pub fn setup(app: &AppHandle) {
     if mode == DesktopMode::Off {
         crate::log::line("flow pill: no way to place it on this desktop");
     } else {
-        let park = cfg!(windows);
+        let park = true;
         let mut builder = WebviewWindowBuilder::new(app, LABEL, page_url(app))
             .additional_browser_args(crate::BROWSER_ARGS)
             .title(crate::PRODUCT_NAME)
             .inner_size(BOTTOM.0, BOTTOM.1)
-            .resizable(cfg!(target_os = "linux"))
+            .resizable(false)
             .decorations(false)
             .transparent(true)
             .shadow(false)
@@ -189,8 +192,6 @@ pub fn setup(app: &AppHandle) {
         hovered: AtomicBool::new(false),
         focused: AtomicBool::new(false),
         prior_foreground: Mutex::new(None),
-        #[cfg(target_os = "linux")]
-        pointer_watch: AtomicBool::new(false),
         poll: (Mutex::new(false), Condvar::new()),
         announce_seq: std::sync::atomic::AtomicU64::new(1),
         fixo: std::sync::atomic::AtomicU64::new(0),
@@ -216,6 +217,11 @@ pub fn get(app: &AppHandle) -> Option<Arc<Pill>> {
     app.try_state::<Arc<Pill>>().map(|s| s.inner().clone())
 }
 
+/// Returns true while the pill window holds on-demand keyboard focus.
+pub fn is_focused(app: &AppHandle) -> bool {
+    get(app).is_some_and(|p| p.is_focused())
+}
+
 /// Enables or disables on-demand keyboard focus on the pill window.
 /// On Windows, saves the prior foreground HWND before activation and restores it
 /// when releasing focus (`restore_prior == true`) so dictation paste targets the
@@ -232,7 +238,7 @@ pub fn set_focus(app: &AppHandle, activating: bool, restore_prior: bool) {
                 *pill.prior_foreground.lock().unwrap() = Some(fg);
             }
         }
-        pill.focused.store(true, Ordering::Relaxed);
+        pill.focused.store(true, Ordering::Release);
         let w = win.clone();
         let _ = app.run_on_main_thread(move || {
             platform::set_activating(&w, true);
@@ -271,57 +277,6 @@ pub fn release_focus(app: &AppHandle) -> Option<u64> {
     }
     let _ = app.emit_to(LABEL, "pill-focus", false);
     prior
-}
-
-/// WebKitGTK can miss pointerleave when the window's input region changes.
-/// Check GTK's pointer focus while hovered, as the island does, and park the
-/// timer as soon as the page folds the toolbar or the pill is hidden.
-#[cfg(target_os = "linux")]
-pub fn watch_pointer_leave(app: &AppHandle) {
-    use gtk::prelude::*;
-
-    let Some(pill) = get(app) else { return };
-    if pill.pointer_watch.swap(true, Ordering::Relaxed) {
-        return;
-    }
-    let app_for_watch = app.clone();
-    let watched = pill.clone();
-    if app
-        .run_on_main_thread(move || {
-            let Some(win) = window(&app_for_watch) else {
-                watched.pointer_watch.store(false, Ordering::Relaxed);
-                return;
-            };
-            let Ok(gw) = win.gtk_window() else {
-                watched.pointer_watch.store(false, Ordering::Relaxed);
-                return;
-            };
-            gtk::glib::timeout_add_local(Duration::from_millis(100), move || {
-                if !watched.shown.load(Ordering::Relaxed)
-                    || !watched.hovered.load(Ordering::Relaxed)
-                    || !gw.is_visible()
-                {
-                    watched.pointer_watch.store(false, Ordering::Relaxed);
-                    return gtk::glib::ControlFlow::Break;
-                }
-                if let (Some(ours), Some(pointer)) = (
-                    gw.window(),
-                    gtk::gdk::Display::default()
-                        .and_then(|d| d.default_seat())
-                        .and_then(|s| s.pointer()),
-                ) {
-                    let (under, _, _) = pointer.window_at_position();
-                    if !under.is_some_and(|w| w.toplevel() == ours.toplevel()) {
-                        let _ = win.emit("pill-pointer", false);
-                    }
-                }
-                gtk::glib::ControlFlow::Continue
-            });
-        })
-        .is_err()
-    {
-        pill.pointer_watch.store(false, Ordering::Relaxed);
-    }
 }
 
 fn window(app: &AppHandle) -> Option<WebviewWindow> {
@@ -453,7 +408,7 @@ pub fn update(app: &AppHandle, change: impl FnOnce(&mut PillState)) {
 fn show(app: &AppHandle, pill: &Pill, visible: bool) {
     let Some(win) = window(app) else { return };
     if !visible {
-        pill.focused.store(false, Ordering::Relaxed);
+        pill.focused.store(false, Ordering::Release);
         *pill.prior_foreground.lock().unwrap() = None;
         let w = win.clone();
         let _ = app.run_on_main_thread(move || {
@@ -546,8 +501,6 @@ fn place(app: &AppHandle, pill: &Pill, edge: &str, offset: f64, on_cursor: bool)
                 "bottom-right" => (ax + aw - pw - gap, ay + ah - ph - gap),
                 _ => (along(ax, aw, offset, margin) - pw / 2, ay + ah - ph - gap),
             };
-            #[cfg(target_os = "linux")]
-            let _ = win.set_resizable(true);
             let _ = win.set_size(PhysicalSize::new(pw as u32, ph as u32));
             let _ = win.set_position(PhysicalPosition::new(x, y));
         }
@@ -876,8 +829,6 @@ mod tests {
             hovered: AtomicBool::new(true),
             focused: AtomicBool::new(true),
             prior_foreground: Mutex::new(Some(0x1234)),
-            #[cfg(target_os = "linux")]
-            pointer_watch: AtomicBool::new(false),
             poll: (Mutex::new(false), Condvar::new()),
             announce_seq: std::sync::atomic::AtomicU64::new(1),
             fixo: std::sync::atomic::AtomicU64::new(0),
@@ -894,5 +845,33 @@ mod tests {
         *pill.prior_foreground.lock().unwrap() = Some(0x5678);
         assert_eq!(pill.take_focus_release(), (false, None));
         assert_eq!(*pill.prior_foreground.lock().unwrap(), None);
+    }
+
+    #[test]
+    fn is_focused_is_read_only_and_reflects_focus_lifecycle() {
+        let pill = Pill {
+            mode: DesktopMode::Off,
+            state: Mutex::new(PillState::default()),
+            hot: Mutex::new(Vec::new()),
+            shown: AtomicBool::new(true),
+            hovered: AtomicBool::new(false),
+            focused: AtomicBool::new(false),
+            prior_foreground: Mutex::new(Some(0x9999)),
+            #[cfg(target_os = "linux")]
+            pointer_watch: AtomicBool::new(false),
+            poll: (Mutex::new(false), Condvar::new()),
+            announce_seq: std::sync::atomic::AtomicU64::new(1),
+            fixo: std::sync::atomic::AtomicU64::new(0),
+        };
+
+        assert!(!pill.is_focused());
+        pill.focused.store(true, Ordering::Release);
+        assert!(pill.is_focused());
+        // Querying focus never mutates focused or prior_foreground.
+        assert!(pill.is_focused());
+        assert_eq!(*pill.prior_foreground.lock().unwrap(), Some(0x9999));
+
+        assert_eq!(pill.take_focus_release(), (true, Some(0x9999)));
+        assert!(!pill.is_focused());
     }
 }

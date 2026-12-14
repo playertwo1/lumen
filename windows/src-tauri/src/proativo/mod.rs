@@ -33,9 +33,11 @@ use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
 use self::motor::Env;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
+use crate::whatsapp::citacao::{self, Piece};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::resposta::{
-    self, Effective, Status, KIND_COLUMN, KIND_DRAFT, KIND_SEEN, KIND_SUMMARY,
+    self, Effective, Status, KIND_CITES, KIND_COLUMN, KIND_DRAFT, KIND_RECEIPT, KIND_SEEN,
+    KIND_SUMMARY,
 };
 use crate::whatsapp::store::Store;
 
@@ -146,6 +148,19 @@ pub(crate) fn migrate_legacy_auto_pause(
     (true, policy_changed)
 }
 
+/// Coleta os pares `(AlertType, target)` elegíveis para `Outcome::Mostrou` de acordo com o plano
+/// entregue pelo broker (excluindo `Kind::Waiting` quando `plan.waiting == 0`).
+pub(crate) fn collect_mostrou_items(
+    out: &motor::Released,
+    plan: &broker::ProativoPlan,
+) -> Vec<(politica::AlertType, Option<String>)> {
+    let mut items = Vec::new();
+    record_delivered_mostrou(out, plan, |alert_type, target| {
+        items.push((alert_type, target.map(str::to_string)));
+    });
+    items
+}
+
 /// Registra `Outcome::Mostrou` apenas quando `broker::deliver_proativo` entregou numa superfície e
 /// somente para categorias com contagem entregue maior que zero (excluindo `Kind::Waiting` quando
 /// `plan.waiting == 0`).
@@ -217,10 +232,7 @@ pub fn after_cycle(app: &AppHandle) {
             }
         }
         if out.count() > 0 {
-            let plan = broker::deliver_proativo(app, &out, now);
-            record_delivered_mostrou(&out, &plan, |alert_type, target| {
-                politica::record_now(alert_type, target, politica::Outcome::Mostrou);
-            });
+            let _ = broker::deliver_proativo(app, &out, now);
         } else if held_changed {
             let _ = app.emit("proativo-changed", ());
         }
@@ -826,33 +838,135 @@ pub fn proativo_set_limit(
     })
 }
 
+const FOLLOWUP_EXCERPT_CHARS: usize = 80;
+
+fn clean_followup_excerpt(raw: &str, max_chars: usize) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !c.is_control() && *c != citacao::MARK_OPEN && *c != citacao::MARK_CLOSE)
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let count = cleaned.chars().count();
+    if count <= max_chars {
+        cleaned
+    } else {
+        let mut out: String = cleaned.chars().take(max_chars.saturating_sub(1)).collect();
+        while out.ends_with(' ') {
+            out.pop();
+        }
+        out.push('…');
+        out
+    }
+}
+
+fn followup_media_phrase(trimmed: &str) -> Option<&'static str> {
+    match trimmed {
+        "[imagem]" => Some("a imagem"),
+        "[vídeo]" => Some("o vídeo"),
+        "[documento]" => Some("o documento"),
+        "[áudio]" => Some("o áudio"),
+        "[localização]" => Some("a localização"),
+        "[contato]" => Some("o contato"),
+        "[mensagem]" => Some("a mensagem"),
+        _ => None,
+    }
+}
+
+fn followup_elapsed_label(now: i64, msg_ts: i64) -> String {
+    let days = now.saturating_sub(msg_ts).max(0) / 86_400_000;
+    match days {
+        0 => "hoje".to_string(),
+        1 => "há 1 dia".to_string(),
+        n => format!("há {n} dias"),
+    }
+}
+
 /// Prepara um rascunho local de cobrança no quadro (nunca envia nada nem chama modelo).
-fn prepare_followup_draft(store: &mut Store, chat_id: &str, now: i64) -> Result<(), String> {
+fn prepare_followup_draft(
+    store: &mut Store,
+    chat_id: &str,
+    ref_id: Option<&str>,
+    now: i64,
+) -> Result<(), String> {
     let chat = store
         .chat_ids()
         .into_iter()
         .find(|c| kanban::card_id(c) == chat_id)
         .ok_or_else(|| "conversa não encontrada".to_string())?;
-    let last_id = store
-        .chat(&chat)
-        .and_then(|c| c.messages.last())
-        .map(|m| m.id.clone())
-        .ok_or_else(|| "conversa sem mensagens".to_string())?;
+    let (last_id, target_id, target_text, target_ts) = {
+        let copy = store
+            .chat(&chat)
+            .ok_or_else(|| "conversa não encontrada".to_string())?;
+        let last = copy
+            .messages
+            .last()
+            .ok_or_else(|| "conversa sem mensagens".to_string())?;
+        let target = ref_id
+            .filter(|id| !id.is_empty())
+            .and_then(|id| copy.messages.iter().find(|m| m.id == id))
+            .or_else(|| copy.messages.iter().rev().find(|m| m.from_me))
+            .unwrap_or(last);
+        (
+            last.id.clone(),
+            target.id.clone(),
+            target.text.clone(),
+            target.ts,
+        )
+    };
+
+    let elapsed = followup_elapsed_label(now, target_ts);
+    let trimmed = target_text.trim();
+    let media_phrase = followup_media_phrase(trimmed);
+    let body_for_excerpt = if media_phrase.is_some() {
+        ""
+    } else if let Some(rest) = trimmed.strip_prefix("[áudio]") {
+        rest.trim()
+    } else {
+        trimmed
+    };
+    let clean_excerpt = clean_followup_excerpt(body_for_excerpt, FOLLOWUP_EXCERPT_CHARS);
+
+    let (summary_prefix, draft) = if let Some(media) = media_phrase {
+        (
+            format!("Sem resposta {elapsed} para {media} enviada "),
+            format!("Olá! Passando para saber se conseguiu ver {media} que enviei."),
+        )
+    } else if !clean_excerpt.is_empty() {
+        let draft = if clean_excerpt.ends_with('?') {
+            format!("Olá! Passando para retomar minha mensagem: “{clean_excerpt}”")
+        } else {
+            format!(
+                "Olá! Passando para saber se conseguiu ver minha mensagem sobre “{clean_excerpt}”."
+            )
+        };
+        (
+            format!("Sem resposta {elapsed} sobre “{clean_excerpt}” "),
+            draft,
+        )
+    } else {
+        (
+            format!("Sem resposta {elapsed} desde sua última mensagem "),
+            format!("Olá! Passando para saber se conseguiu ver a mensagem que enviei {elapsed}."),
+        )
+    };
+
+    let pieces = vec![
+        Piece::Text(summary_prefix),
+        Piece::Cite {
+            number: 1,
+            message_id: target_id,
+        },
+        Piece::Text(".".to_string()),
+    ];
+    let summary = citacao::to_stored(&pieces);
+    let cites = citacao::to_record(&pieces);
+
     resposta::put(store, KIND_SEEN, &chat, last_id, now);
-    resposta::put(
-        store,
-        KIND_SUMMARY,
-        &chat,
-        "Aguardando resposta desde sua última mensagem.".to_string(),
-        now,
-    );
-    resposta::put(
-        store,
-        KIND_DRAFT,
-        &chat,
-        "Olá! Passando para saber se conseguiu ver minha última mensagem.".to_string(),
-        now,
-    );
+    resposta::put(store, KIND_SUMMARY, &chat, summary, now);
+    resposta::put(store, KIND_CITES, &chat, cites, now);
+    resposta::put(store, KIND_DRAFT, &chat, draft, now);
     resposta::put(
         store,
         KIND_COLUMN,
@@ -860,6 +974,7 @@ fn prepare_followup_draft(store: &mut Store, chat_id: &str, now: i64) -> Result<
         Column::NeedsYou.slug().to_string(),
         now,
     );
+    store.remove_item(&format!("{KIND_RECEIPT}:{chat}"));
     Ok(())
 }
 
@@ -911,19 +1026,32 @@ fn routine_proposal_for_aviso(
         id: None,
         nome,
         passos: vec![crate::rotinas::modelo::Passo {
-            ferramenta: "apps".to_string(),
-            argumentos: serde_json::json!({ "acao": "abrir", "nome": "WhatsApp" }),
+            ferramenta: crate::whatsapp::rascunho_tool::TOOL_ID.to_string(),
+            argumentos: serde_json::json!({
+                "chat_id": aviso.chat_id,
+                "msg_id": aviso.ref_id,
+            }),
         }],
         horario,
         vigia: None,
     }
 }
 
+fn dismiss_aviso_in(state: &mut State, id: &str) -> Result<(), String> {
+    let aviso = state
+        .avisos
+        .iter_mut()
+        .find(|a| a.key == id)
+        .ok_or_else(|| "aviso não encontrado".to_string())?;
+    aviso.state = AState::Dismissed;
+    Ok(())
+}
+
 /// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
 #[tauri::command]
 pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    let chat_id = {
+    let (chat_id, ref_id) = {
         let rt = runtime();
         let aviso = rt
             .state
@@ -934,14 +1062,14 @@ pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View
         if aviso.kind != Kind::FollowUp {
             return Err("aviso não é de cobrança".into());
         }
-        aviso.chat_id.clone()
+        (aviso.chat_id.clone(), aviso.ref_id.clone())
     };
     let now = SystemClock.now_ms();
     crate::whatsapp::pessoal::with_store_saved(|store| {
-        prepare_followup_draft(store, &chat_id, now)
+        prepare_followup_draft(store, &chat_id, Some(&ref_id), now)
     })
     .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())??;
-    Ok(current_view())
+    change(|state| dismiss_aviso_in(state, &id))
 }
 
 /// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).
@@ -966,7 +1094,7 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
     })
     .unwrap_or_else(|| routine_proposal_for_aviso(None, &aviso));
     crate::rotinas::propor_em_memoria(entrada)?;
-    Ok(current_view())
+    change(|state| dismiss_aviso_in(state, &id))
 }
 
 /// O limite de "esperando resposta do outro", em dias (1 a 30; padrão 3).
@@ -1162,7 +1290,12 @@ mod tests {
     }
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("lumen-proativo-view-{}", std::process::id()));
+        // Uma pasta por chamada: os testes rodam em paralelo e uma pasta
+        // compartilhada dava AlreadyExists numa corrida entre eles.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("lumen-proativo-view-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Store::open(&dir.join("pessoal.lumen"), [4u8; 32]).unwrap()
@@ -1360,14 +1493,60 @@ mod tests {
             )],
         );
         let chat_id = kanban::card_id(A);
-        prepare_followup_draft(&mut store, &chat_id, now).unwrap();
+        prepare_followup_draft(&mut store, &chat_id, Some("o1"), now).unwrap();
         assert_eq!(kanban::column_of(&store, A), Some(Column::NeedsYou));
         assert!(resposta::live_draft(&store, A, now).is_some());
+        assert_eq!(
+            resposta::get(&store, KIND_CITES, A).map(|i| i.text.as_str()),
+            Some("1\to1")
+        );
         let mut tokens = HashMap::new();
         let cards = kanban::build(&store, Status::Ok, &mut tokens, now);
         assert_eq!(cards.len(), 1);
         assert_eq!(cards[0].column, Column::NeedsYou);
-        assert!(cards[0].draft.as_deref().is_some_and(|d| !d.is_empty()));
+        let summary = cards[0].summary.as_deref().unwrap_or("");
+        assert!(
+            summary.contains("4 dias"),
+            "resumo deve citar dias: {summary}"
+        );
+        assert!(
+            summary.contains("Conseguiu ver o contrato?"),
+            "resumo deve citar trecho: {summary}"
+        );
+        assert_eq!(cards[0].sources.len(), 1);
+        assert_eq!(cards[0].sources[0].message_id, "o1");
+        let draft = cards[0].draft.as_deref().unwrap_or("");
+        assert!(
+            draft.contains("Conseguiu ver o contrato?"),
+            "rascunho deve ser contextual: {draft}"
+        );
+    }
+
+    #[test]
+    fn followup_draft_handles_media_labels_with_citation() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("doc1", true, "[documento]", now - 2 * 86_400_000)],
+        );
+        let chat_id = kanban::card_id(A);
+        prepare_followup_draft(&mut store, &chat_id, Some("doc1"), now).unwrap();
+        let mut tokens = HashMap::new();
+        let cards = kanban::build(&store, Status::Ok, &mut tokens, now);
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0]
+            .summary
+            .as_deref()
+            .is_some_and(|s| s.contains("2 dias") && s.contains("documento")));
+        assert!(cards[0]
+            .draft
+            .as_deref()
+            .is_some_and(|d| d.contains("documento")));
+        assert_eq!(cards[0].sources.len(), 1);
+        assert_eq!(cards[0].sources[0].message_id, "doc1");
     }
 
     #[test]
@@ -1375,20 +1554,13 @@ mod tests {
         let clock = FakeClock::at(2026, 12, 7, 9, 30);
         let now = clock.now_ms();
         let mut store = store();
-        store.upsert(
-            A,
-            "Ana Sintetica",
-            vec![msg(
-                "r3",
-                true,
-                "Bom dia! Segue o link da reunião semanal.",
-                now,
-            )],
-        );
+        let reply = "Bom dia! Segue o link da reunião semanal.";
+        store.upsert(A, "Ana Sintetica", vec![msg("r3", true, reply, now)]);
+        let chat_id = kanban::card_id(A);
         let aviso = Aviso {
             key: "sug:rot-0123456789abcdef".into(),
             kind: Kind::Suggestion,
-            chat_id: kanban::card_id(A),
+            chat_id: chat_id.clone(),
             ref_id: "r3".into(),
             at_ms: now,
             state: AState::New,
@@ -1396,10 +1568,77 @@ mod tests {
         let entrada = routine_proposal_for_aviso(Some(&store), &aviso);
         assert!(entrada.nome.contains("Ana Sintetica"));
         assert_eq!(entrada.passos.len(), 1);
-        assert_eq!(entrada.passos[0].ferramenta, "apps");
+        assert_eq!(
+            entrada.passos[0].ferramenta,
+            crate::whatsapp::rascunho_tool::TOOL_ID
+        );
+        assert_eq!(
+            entrada.passos[0].argumentos,
+            serde_json::json!({ "chat_id": chat_id, "msg_id": "r3" })
+        );
+        // Nenhum texto privado da mensagem vaza para a Entrada serializada.
+        let serialized = serde_json::to_string(&entrada).unwrap();
+        assert!(!serialized.contains(reply));
         assert!(entrada.horario.is_some());
         let id = crate::rotinas::propor_em_memoria(entrada).unwrap();
         assert!(id.starts_with("pr-"));
+    }
+
+    #[test]
+    fn dismissed_followup_aviso_disappears_from_view_and_does_not_retrigger() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "o1",
+                true,
+                "Conseguiu revisar o orçamento?",
+                now - 4 * 86_400_000,
+            )],
+        );
+        let mut state = State::default();
+        let mut doser = dose::Doser::default();
+        let env = Env {
+            now_ms: now,
+            zone: TZ,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+        };
+        let first = motor::tick(&store, &mut state, &mut doser, &env);
+        assert_eq!(first.group.len(), 1);
+        let aviso_id = first.group[0].key.clone();
+        assert_eq!(
+            build_view(&store, &state, &[], now, Status::Ok)
+                .avisos
+                .len(),
+            1
+        );
+
+        // Falha antes de dispensar não altera o estado do aviso.
+        assert!(prepare_followup_draft(&mut store, "inexistente", Some("o1"), now).is_err());
+        assert_eq!(state.avisos[0].state, AState::New);
+
+        // Sucesso prepara o rascunho e dispensa o aviso.
+        prepare_followup_draft(&mut store, &first.group[0].chat_id, Some("o1"), now).unwrap();
+        dismiss_aviso_in(&mut state, &aviso_id).unwrap();
+        assert_eq!(state.avisos[0].state, AState::Dismissed);
+        assert!(
+            build_view(&store, &state, &[], now, Status::Ok)
+                .avisos
+                .is_empty(),
+            "aviso dispensado deve sair da View imediatamente"
+        );
+
+        // Próximo passe de motor::followups não reabre o aviso dispensado.
+        let second = motor::tick(&store, &mut state, &mut doser, &env);
+        assert!(second.group.is_empty());
+        assert!(build_view(&store, &state, &[], now, Status::Ok)
+            .avisos
+            .is_empty());
     }
 
     #[test]
@@ -1536,6 +1775,7 @@ mod tests {
             island_available: true,
             toast_available: false,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         let no_surface = broker::SurfaceAvailability::default();
 

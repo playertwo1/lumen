@@ -4,7 +4,7 @@
 // com o destino explícito. Quem executa continua sendo o cérebro, pelas ferramentas de sempre e pelo
 // cartão de aprovação. Sem timer: lê ao escolher "No PC" ou "Na web" e no botão "Atualizar".
 
-import { clear, h } from "./dom";
+import { clear, disclosureButton, h, setExpanded } from "./dom";
 import { alertBanner } from "../core/live-region";
 import {
   ComputadorBridge,
@@ -135,19 +135,20 @@ export interface FazerPorMimOpts {
 }
 
 export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
-  const button = h(
-    "button",
-    {
-      type: "button",
+  const panel = h("div", { class: "chat-attach-menu fazer-por-mim-panel" });
+  const button = disclosureButton({
+    expanded: false,
+    controls: panel,
+    controlsIdPrefix: "fazer-por-mim-panel",
+    activeClass: "open",
+    syncTarget: "hidden",
+    attrs: {
       class: "mail-toggle fazer-por-mim-btn",
       title:
         "Pedir ao Lumen para fazer uma tarefa no PC ou na web. Cada passo espera o seu clique no cartão.",
     },
-    h("span", { text: "✦" }),
-    h("span", { text: "Fazer por mim" }),
-  ) as HTMLButtonElement;
-  const panel = h("div", { class: "chat-attach-menu fazer-por-mim-panel" });
-  panel.hidden = true;
+    children: [h("span", { text: "✦" }), h("span", { text: "Fazer por mim" })],
+  });
 
   let modo: Modo | null = null;
   let destino: Destino = { ligado: false, lista: [] };
@@ -342,14 +343,20 @@ export function fazerPorMim(opts: FazerPorMimOpts): FazerPorMim {
   }
 
   function close() {
-    panel.hidden = true;
-    button.classList.remove("open");
+    setExpanded(button, false, {
+      controls: panel,
+      activeClass: "open",
+      syncTarget: "hidden",
+    });
   }
 
   button.addEventListener("click", () => {
     if (panel.hidden) {
-      panel.hidden = false;
-      button.classList.add("open");
+      setExpanded(button, true, {
+        controls: panel,
+        activeClass: "open",
+        syncTarget: "hidden",
+      });
       escolha();
     } else {
       close();

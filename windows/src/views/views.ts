@@ -2,16 +2,30 @@
 // colours and wording are copied from the Swift views so both platforms read
 // identically.
 
-import { h, svg, clear, dot, highlightRow, listRows, openRow } from "./dom";
+import {
+  h,
+  svg,
+  clear,
+  dot,
+  highlightRow,
+  listRows,
+  openRow,
+  setPressed,
+} from "./dom";
 import { announce } from "../core/live-region";
-import { trapFocus, wireTablist } from "./a11y";
+import {
+  trapFocus,
+  wirePopupMenu,
+  wireTablist,
+  type ReleaseTrapOptions,
+} from "./a11y";
 import { ICONS } from "./icons";
 import { Ticker } from "./ticker";
+import { collectAttentionFromState } from "../core/attention";
 import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { pruneMiniBots } from "../mochi/minibots";
 import { buildPill } from "./pills";
-import { buildFalaView } from "./fala";
 import type { PainelArea } from "../core/painel";
 import type { IntegrationCardHooks } from "./integrations";
 import { pillDefinition, sessionSubtitle } from "../core/pills";
@@ -31,7 +45,7 @@ import type { SpotifyPillHost } from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
 import { PLAYER_ID } from "../core/music";
 import { COUCOUDORO_ID } from "../core/coucoudoro";
-import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
+import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { focusTargetLabel } from "../core/compact";
@@ -94,8 +108,15 @@ export interface ViewHost {
   focus?(): void;
   /** Called every frame while the view is on screen. True = needs another frame. */
   tick?(nowMs: number): boolean | undefined;
-  /** Ctrl+O / Ctrl+E while the view is on screen (island/shortcuts.ts). */
+  /** Ctrl+O / Ctrl+E / Y / N while the view is on screen (island/shortcuts.ts). */
   command?(command: ViewCommand): void;
+  /** Called by the Island when the view enters or leaves active display. */
+  setActive?(active: boolean, opts?: { restoreFocus?: boolean }): void;
+}
+
+export interface HeaderHost extends ViewHost {
+  menuEl: HTMLElement;
+  closeMenu(): void;
 }
 
 // ── Shared pieces ─────────────────────────────────────────────────────────────
@@ -111,10 +132,10 @@ function btn(
   kind: "primary" | "secondary",
   onClick: () => void,
   kbd?: string,
-): HTMLElement {
+): HTMLButtonElement {
   return h(
     "button",
-    { class: `btn ${kind}`, onclick: onClick },
+    { type: "button", class: `btn ${kind}`, onclick: onClick },
     h("span", { text: label }),
     kbd ? h("span", { class: "kbd", text: kbd }) : null,
   );
@@ -145,7 +166,7 @@ function stack(
 export function buildHeader(
   actions: ViewActions,
   panel?: HTMLElement,
-): ViewHost {
+): HeaderHost {
   const tabHome = h(
     "button",
     {
@@ -168,29 +189,6 @@ export function buildHeader(
     },
     svg(ICONS.bubbleRound, 19),
   );
-  const tabDrop = h(
-    "button",
-    {
-      type: "button",
-      class: "tab",
-      title: tl("Drop"),
-      "aria-label": tl("Drop"),
-      onclick: () => go("upload"),
-    },
-    svg(ICONS.plus, 16),
-  );
-  // A new Claude Code session, in a project, from here (Mac: the terminal tab).
-  const tabLaunch = h(
-    "button",
-    {
-      type: "button",
-      class: "tab",
-      title: tl("New Claude Code session"),
-      "aria-label": tl("New Claude Code session"),
-      onclick: () => go("launch"),
-    },
-    svg(ICONS.terminal, 17, { stroke: 1.7 }),
-  );
   // Captura rápida de tarefas direto pela barra superior (apenas ícone no padrão .tab).
   const tabTasks = h(
     "button",
@@ -202,33 +200,6 @@ export function buildHeader(
       onclick: () => go("taskCapture"),
     },
     svg(ICONS.taskCheck, 16, { stroke: 1.75 }),
-  );
-  // Área de transferência (histórico) e "Copiar texto da tela" (recorte lido offline), direto no cabeçalho.
-  const tabClipboard = h(
-    "button",
-    {
-      type: "button",
-      class: "tab",
-      title: "Área de transferência",
-      "aria-label": "Área de transferência",
-      onclick: () => go("clipboard"),
-    },
-    svg(ICONS.clipboardList, 16, { stroke: 1.7 }),
-  );
-  const tabOcr = h(
-    "button",
-    {
-      type: "button",
-      class: "tab",
-      title: "Copiar texto da tela",
-      "aria-label": "Copiar texto da tela",
-      onclick: () => {
-        actions.blip();
-        actions.collapse();
-        void Bridge.ocrBegin();
-      },
-    },
-    svg(ICONS.textScan, 16, { stroke: 1.7 }),
   );
   // A agenda das agendas conectadas (e o clima, se ligado): próximo compromisso, lista e mês.
   const tabAgenda = h(
@@ -242,29 +213,6 @@ export function buildHeader(
     },
     svg(ICONS.calendarLine, 16, { stroke: 1.7 }),
   );
-  // Atalhos diretos no cabeçalho para abrir Anotador e E-mail (Visão geral) no Hub.
-  const tabNotes = h(
-    "button",
-    {
-      type: "button",
-      class: "tab",
-      title: "Abrir Anotador",
-      "aria-label": "Abrir Anotador",
-      onclick: () => openHub("notes"),
-    },
-    svg(ICONS.notepad, 16, { stroke: 1.7 }),
-  );
-  const tabMail = h(
-    "button",
-    {
-      type: "button",
-      class: "tab",
-      title: "Abrir E-mail (Visão geral)",
-      "aria-label": "Abrir E-mail (Visão geral)",
-      onclick: () => openHub("mailOverview"),
-    },
-    svg(ICONS.envelope, 17, { stroke: 1.7 }),
-  );
 
   const meuDiaBadge = h("span", {
     class: "header-meu-dia-badge",
@@ -276,8 +224,9 @@ export function buildHeader(
       type: "button",
       class: "header-meu-dia",
       title: tl("Open My Day · Ctrl+Alt+B"),
-      "aria-label": tl("Open My Day"),
+      "aria-label": "Abrir Meu Dia",
       onclick: () => {
+        maisPopup.close(false);
         actions.blip();
         actions.openPainelAt("dia");
       },
@@ -287,60 +236,18 @@ export function buildHeader(
     meuDiaBadge,
   );
 
-  const painelBtn = h(
+  const maisBtn = h(
     "button",
     {
       type: "button",
-      class: "hit-target header-painel-btn",
-      title: "Painel grande",
-      "aria-label": "Painel grande",
-      "aria-pressed": "false",
-      onclick: () => {
-        actions.blip();
-        actions.togglePainel?.();
-      },
-    },
-    svg(ICONS.expand, 16, { stroke: 1.7 }),
-  );
-  const companionMenuBtn = h(
-    "button",
-    {
-      type: "button",
-      class: "hit-target header-companion-menu-btn",
-      title: "Ações do companheiro",
-      "aria-label": "Ações do companheiro",
-      "aria-haspopup": "dialog",
-      "aria-expanded": "false",
-      onclick: () => {
-        actions.blip();
-        actions.toggleCompanionMenu?.(companionMenuBtn);
-      },
+      class: "hit-target header-mais-btn",
+      id: "header-mais-btn",
+      title: "Mais",
+      "aria-label": "Mais opções",
     },
     svg(ICONS.ellipsis, 16),
   );
-  // Direto em Ajustes → Geral: o painel rápido da ilha só repetia o caminho.
-  const gearBtn = h(
-    "button",
-    {
-      type: "button",
-      class: "hit-target",
-      title: tl("Settings"),
-      "aria-label": tl("Settings"),
-      onclick: () => openHub("general"),
-    },
-    svg(ICONS.gearLine, 18, { stroke: 1.6 }),
-  );
-  const soundBtn = h(
-    "button",
-    {
-      type: "button",
-      class: "hit-target",
-      title: tl("Mute"),
-      "aria-label": tl("Mute"),
-      onclick: () => actions.toggleSound(),
-    },
-    svg(ICONS.speakerLine, 18, { stroke: 1.6 }),
-  );
+
   // Folds back to the compact island now, without waiting for the timer (the
   // Mac's ✕). A card waiting for an answer keeps the island open: no ✕ then.
   const closeBtn = h(
@@ -350,11 +257,186 @@ export function buildHeader(
       class: "close hit-target",
       title: tl("Close"),
       "aria-label": tl("Close"),
-      onclick: () => actions.collapse(),
+      onclick: () => {
+        maisPopup.close(false);
+        actions.collapse();
+      },
     },
     svg(ICONS.xmark, 17),
   );
-  // Plan usage pills (off by default): before the gear, Claude first, as on the Mac.
+
+  // Secondary utilities and Hub shortcuts live in the "Mais" popover so the
+  // expanded header stays uncluttered within EXPANDED_W = 640.
+  function makeMenuItem(opts: {
+    action: string;
+    label: string | Msg;
+    icon: keyof typeof ICONS;
+    stroke?: number;
+    extraClass?: string;
+    onSelect: () => void;
+  }): { btn: HTMLElement; iconSlot: HTMLElement; labelEl: HTMLElement } {
+    const iconSlot = h(
+      "span",
+      { class: "header-mais-icon", "aria-hidden": "true" },
+      svg(
+        ICONS[opts.icon],
+        15,
+        opts.stroke ? { stroke: opts.stroke } : undefined,
+      ),
+    );
+    const labelEl = h("span", {
+      class: "header-mais-label",
+      text: opts.label,
+    });
+    const cls = opts.extraClass
+      ? `header-mais-item hit-target ${opts.extraClass}`
+      : "header-mais-item hit-target";
+    const btn = h(
+      "button",
+      {
+        type: "button",
+        class: cls,
+        "data-mais-action": opts.action,
+        onclick: (e) => {
+          e.stopPropagation();
+          maisPopup.close(false);
+          opts.onSelect();
+        },
+      },
+      iconSlot,
+      labelEl,
+    );
+    return { btn, iconSlot, labelEl };
+  }
+
+  const itemNotes = makeMenuItem({
+    action: "notes",
+    label: "Anotador (Hub)",
+    icon: "notepad",
+    stroke: 1.7,
+    onSelect: () => openHub("notes"),
+  });
+  const itemMail = makeMenuItem({
+    action: "mail",
+    label: "E-mail (Hub)",
+    icon: "envelope",
+    stroke: 1.7,
+    onSelect: () => openHub("mailOverview"),
+  });
+  const itemOcr = makeMenuItem({
+    action: "ocr",
+    label: "Copiar texto da tela",
+    icon: "textScan",
+    stroke: 1.7,
+    onSelect: () => {
+      actions.blip();
+      actions.collapse();
+      void Bridge.ocrBegin();
+    },
+  });
+  const itemClipboard = makeMenuItem({
+    action: "clipboard",
+    label: "Área de transferência",
+    icon: "clipboardList",
+    stroke: 1.7,
+    onSelect: () => go("clipboard"),
+  });
+  const itemDrop = makeMenuItem({
+    action: "upload",
+    label: tl("Drop"),
+    icon: "plus",
+    onSelect: () => go("upload"),
+  });
+  const itemLaunch = makeMenuItem({
+    action: "launch",
+    label: "Nova sessão Claude Code",
+    icon: "terminal",
+    stroke: 1.7,
+    onSelect: () => go("launch"),
+  });
+  const itemPainel = makeMenuItem({
+    action: "painel",
+    label: "Painel grande",
+    icon: "expand",
+    stroke: 1.7,
+    extraClass: "header-painel-btn",
+    onSelect: () => {
+      actions.blip();
+      actions.togglePainel?.();
+    },
+  });
+  const itemCompanion = makeMenuItem({
+    action: "companion",
+    label: "Ações do companheiro",
+    icon: "ellipsis",
+    extraClass: "header-companion-menu-btn",
+    onSelect: () => {
+      actions.blip();
+      actions.toggleCompanionMenu?.(maisBtn);
+    },
+  });
+  const itemSound = makeMenuItem({
+    action: "sound",
+    label: "Silenciar",
+    icon: "speakerLine",
+    stroke: 1.6,
+    onSelect: () => actions.toggleSound(),
+  });
+  const itemSettings = makeMenuItem({
+    action: "settings",
+    label: "Ajustes",
+    icon: "gearLine",
+    stroke: 1.6,
+    extraClass: "header-mais-item--muted",
+    onSelect: () => openHub("general"),
+  });
+
+  const maisMenu = h(
+    "div",
+    {
+      id: "header-mais-menu",
+      class: "header-mais-menu",
+      hidden: true,
+    },
+    itemNotes.btn,
+    itemMail.btn,
+    itemOcr.btn,
+    itemClipboard.btn,
+    itemDrop.btn,
+    itemLaunch.btn,
+    itemPainel.btn,
+    itemCompanion.btn,
+    h("div", { class: "header-mais-sep", role: "separator" }),
+    itemSound.btn,
+    itemSettings.btn,
+  );
+  maisMenu.hidden = true;
+  const stopBubble = (e: Event) => e.stopPropagation();
+  maisMenu.addEventListener("mousedown", stopBubble);
+  maisMenu.addEventListener("pointerdown", stopBubble);
+
+  const maisPopup = wirePopupMenu({
+    trigger: maisBtn,
+    menu: maisMenu,
+    id: "header-mais-menu",
+    label: "Mais opções",
+    stopTriggerPropagation: true,
+    onOpen: () => {
+      actions.blip();
+      maisMenu.hidden = false;
+      maisMenu.removeAttribute("hidden");
+      maisBtn.classList.add("on");
+      actions.holdOpen(true);
+    },
+    onClose: () => {
+      maisMenu.hidden = true;
+      maisMenu.setAttribute("hidden", "");
+      maisBtn.classList.remove("on");
+      actions.holdOpen(false);
+    },
+  });
+
+  // Plan usage pills (off by default): before Meu Dia, Claude first, as on the Mac.
   const claudePill = buildPlanPill("claude");
   const codexPill = buildPlanPill("codex");
   const agyPill = buildPlanPill("agy");
@@ -369,31 +451,23 @@ export function buildHeader(
   let agyShown = false;
 
   function go(v: IslandViewName) {
+    maisPopup.close(false);
     actions.blip();
     actions.setView(v);
   }
 
   function openHub(page: "notes" | "mailOverview" | "general") {
+    maisPopup.close(false);
     actions.blip();
     actions.openSettingsWindow(page);
   }
 
-  type HeaderTabKey =
-    | "overview"
-    | "prompt"
-    | "upload"
-    | "launch"
-    | "taskCapture"
-    | "agenda"
-    | "clipboard";
+  type HeaderTabKey = "overview" | "prompt" | "taskCapture" | "agenda";
   function activeTabKey(v: IslandViewName): HeaderTabKey | null {
     if (v === "overview" || v === "empty") return "overview";
     if (v === "prompt") return "prompt";
-    if (v === "upload") return "upload";
-    if (v === "launch") return "launch";
     if (v === "taskCapture" || v === "taskConfirm") return "taskCapture";
     if (v === "agenda") return "agenda";
-    if (v === "clipboard") return "clipboard";
     return null;
   }
 
@@ -402,21 +476,15 @@ export function buildHeader(
     { class: "tabs-list" },
     tabHome,
     tabChat,
-    tabDrop,
-    tabLaunch,
     tabTasks,
     tabAgenda,
-    tabClipboard,
   );
   const headerActions = h(
     "div",
     { class: "header-actions" },
     planPills,
     meuDiaBtn,
-    painelBtn,
-    companionMenuBtn,
-    gearBtn,
-    soundBtn,
+    maisBtn,
     closeBtn,
   );
   const el = h(
@@ -426,11 +494,9 @@ export function buildHeader(
       "nav",
       { class: "tabs", "aria-label": tl("Island navigation") },
       tabListEl,
-      tabNotes,
-      tabMail,
-      tabOcr,
     ),
     headerActions,
+    maisMenu,
   );
 
   const tablist = wireTablist<HeaderTabKey>({
@@ -440,11 +506,8 @@ export function buildHeader(
     tabs: [
       { key: "overview", tab: tabHome, id: "island-tab-overview" },
       { key: "prompt", tab: tabChat, id: "island-tab-prompt" },
-      { key: "upload", tab: tabDrop, id: "island-tab-upload" },
-      { key: "launch", tab: tabLaunch, id: "island-tab-launch" },
       { key: "taskCapture", tab: tabTasks, id: "island-tab-tasks" },
       { key: "agenda", tab: tabAgenda, id: "island-tab-agenda" },
-      { key: "clipboard", tab: tabClipboard, id: "island-tab-clipboard" },
     ],
     active: activeTabKey(State.view),
     onSelect: (key) => go(key),
@@ -452,53 +515,52 @@ export function buildHeader(
 
   return {
     el,
+    menuEl: maisMenu,
+    closeMenu() {
+      maisPopup.close(false);
+    },
     sync() {
       const v = State.view;
       tabHome.classList.toggle("on", v === "overview" || v === "empty");
       tabChat.classList.toggle("on", v === "prompt");
-      tabDrop.classList.toggle("on", v === "upload");
-      tabLaunch.classList.toggle("on", v === "launch");
       tabTasks.classList.toggle(
         "on",
         v === "taskCapture" || v === "taskConfirm",
       );
-      tabClipboard.classList.toggle("on", v === "clipboard");
-      tabOcr.classList.toggle("on", v === "ocr");
       tabAgenda.classList.toggle("on", v === "agenda");
       tablist.sync(activeTabKey(v));
-      painelBtn.classList.toggle("on", v === "painel");
-      painelBtn.setAttribute("aria-pressed", v === "painel" ? "true" : "false");
-      gearBtn.classList.toggle("on", v === "settings");
-      clear(gearBtn);
-      gearBtn.append(
-        v === "settings"
-          ? svg(ICONS.gearFill, 18)
-          : svg(ICONS.gearLine, 18, { stroke: 1.6 }),
-      );
-      clear(soundBtn);
-      soundBtn.append(
+
+      itemDrop.btn.classList.toggle("on", v === "upload");
+      itemLaunch.btn.classList.toggle("on", v === "launch");
+      itemClipboard.btn.classList.toggle("on", v === "clipboard");
+      itemOcr.btn.classList.toggle("on", v === "ocr");
+      itemPainel.btn.classList.toggle("on", v === "painel");
+      itemSettings.btn.classList.toggle("on", v === "settings");
+      clear(itemSound.iconSlot);
+      itemSound.iconSlot.append(
         svg(
           State.settings.soundEnabled
             ? ICONS.speakerLine
             : ICONS.speakerSlashLine,
-          18,
+          15,
           { stroke: 1.6 },
         ),
       );
+      itemSound.labelEl.textContent = State.settings.soundEnabled
+        ? "Silenciar"
+        : "Ativar som";
+
       closeBtn.style.display = State.pendingApproval ? "none" : "";
-      const overdue = Math.max(0, Math.floor(State.overdueTaskCount || 0));
-      meuDiaBadge.textContent = overdue > 0 ? String(overdue) : "";
-      meuDiaBadge.style.display = overdue > 0 ? "" : "none";
-      meuDiaBtn.setAttribute(
-        "aria-label",
-        overdue === 1
-          ? t("Open My Day — 1 overdue task")
-          : overdue > 1
-            ? t("Open My Day — {count} overdue tasks", { count: overdue })
-            : t("Open My Day"),
-      );
+      const attention = collectAttentionFromState();
+      meuDiaBadge.textContent =
+        attention.total > 0 ? String(attention.total) : "";
+      meuDiaBadge.style.display = attention.total > 0 ? "" : "none";
+      meuDiaBtn.setAttribute("aria-label", attention.ariaSummary);
       syncPlanPills();
-      el.style.opacity = v === "confused" ? "0" : "1";
+      if (v === "painel" || State.mode !== "expanded") {
+        maisPopup.close(false);
+      }
+      el.style.opacity = v === "confused" ? "0" : "";
       // The big panel has its own top: the character, the tabs and the pills.
       el.style.display = v === "painel" ? "none" : "";
     },
@@ -1289,7 +1351,71 @@ const MOCHI_RISK_LABELS: Record<"low" | "medium" | "high", string> = {
   high: N_("Risk: High"),
 };
 
-function buildApproval(actions: ViewActions): ViewHost {
+function isAncestorInert(el: HTMLElement): boolean {
+  let cur: HTMLElement | null = el.parentElement;
+  while (cur) {
+    if (
+      (cur as HTMLElement & { inert?: boolean }).inert ||
+      cur.getAttribute("inert") !== null ||
+      cur.getAttribute("aria-hidden") === "true"
+    ) {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+interface BlockingDialogOptions {
+  card: HTMLElement;
+  titleId: string;
+  descId: string;
+  onEscape: () => void;
+  getInertTargets?: () => (HTMLElement | null | undefined)[];
+}
+
+function wireBlockingDialog(opts: BlockingDialogOptions) {
+  const { card: dialogCard, titleId, descId, onEscape, getInertTargets } = opts;
+  dialogCard.setAttribute("role", "alertdialog");
+  dialogCard.setAttribute("aria-modal", "true");
+  dialogCard.setAttribute("aria-labelledby", titleId);
+  dialogCard.setAttribute("aria-describedby", descId);
+  dialogCard.setAttribute("tabindex", "-1");
+
+  let releaseTrap: ((releaseOpts?: ReleaseTrapOptions) => void) | null = null;
+
+  function activate() {
+    if (releaseTrap) {
+      dialogCard.focus();
+      return;
+    }
+    releaseTrap = trapFocus(dialogCard, {
+      initialFocus: dialogCard,
+      autoFocus: true,
+      restoreFocus: true,
+      onEscape,
+      inertTargets: getInertTargets?.() ?? [],
+    });
+  }
+
+  function deactivate(restoreFocus = true) {
+    if (!releaseTrap) return;
+    const rel = releaseTrap;
+    releaseTrap = null;
+    rel({ restoreFocus });
+  }
+
+  function focus() {
+    dialogCard.focus();
+  }
+
+  return { activate, deactivate, focus };
+}
+
+function buildApproval(
+  actions: ViewActions,
+  headerEl?: HTMLElement | null,
+): ViewHost {
   const who = h("div", { id: "approval-title" });
   const code = h("div", { id: "approval-desc", class: "code" });
   const row = h("div", { class: "actions" });
@@ -1298,12 +1424,16 @@ function buildApproval(actions: ViewActions): ViewHost {
     stack(116, 16, who, code, row),
     foldButton(actions),
   );
-  approvalCard.setAttribute("role", "alertdialog");
-  approvalCard.setAttribute("aria-modal", "true");
-  approvalCard.setAttribute("aria-labelledby", "approval-title");
-  approvalCard.setAttribute("aria-describedby", "approval-desc");
-  approvalCard.setAttribute("tabindex", "-1");
-  trapFocus(approvalCard, { autoFocus: false });
+  const dialog = wireBlockingDialog({
+    card: approvalCard,
+    titleId: "approval-title",
+    descId: "approval-desc",
+    onEscape: () => {
+      if (State.pendingApproval) actions.foldApproval();
+      else actions.collapse();
+    },
+    getInertTargets: () => [headerEl],
+  });
   const el = h("div", { class: "view" }, approvalCard);
   let rowKey = "";
   // The card pops up under a cursor that was busy with something else: a click
@@ -1346,11 +1476,19 @@ function buildApproval(actions: ViewActions): ViewHost {
   function focusCard() {
     // Move initial focus to the alertdialog container (tabindex=-1), never Allow,
     // so an active Enter keypress cannot accidentally approve a tool call.
-    approvalCard.focus();
+    dialog.focus();
   }
   return {
     el,
     focus: focusCard,
+    setActive(active, opts) {
+      if (active) dialog.activate();
+      else dialog.deactivate(opts?.restoreFocus !== false);
+    },
+    command(cmd) {
+      if (cmd === "approveAllow") guarded("allow")();
+      else if (cmd === "approveDeny") guarded("deny")();
+    },
     sync() {
       const pending = State.pendingApproval;
       const req = pending?.requestId ?? null;
@@ -1423,23 +1561,36 @@ function buildApproval(actions: ViewActions): ViewHost {
         if (agy)
           row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
       }
-      if (changed && req !== null) focusCard();
+      if (changed && req !== null && !isAncestorInert(el)) dialog.activate();
     },
   };
 }
 
 // ── Question ──────────────────────────────────────────────────────────────────
 
-function buildQuestion(actions: ViewActions): ViewHost {
-  const who = h("div");
-  const title = h("div", { class: "title question-text" });
+function buildQuestion(
+  actions: ViewActions,
+  headerEl?: HTMLElement | null,
+): ViewHost {
+  const who = h("div", { id: "question-title" });
+  const title = h("div", {
+    id: "question-desc",
+    class: "title question-text",
+  });
   const row = h("div", { class: "actions options" });
   const fold = foldButton(actions);
-  const el = h(
-    "div",
-    { class: "view" },
-    card("cyan", stack(116, 16, who, title, row), fold),
-  );
+  const questionCard = card("cyan", stack(116, 16, who, title, row), fold);
+  const dialog = wireBlockingDialog({
+    card: questionCard,
+    titleId: "question-title",
+    descId: "question-desc",
+    onEscape: () => {
+      if (State.pendingApproval) actions.foldApproval();
+      else actions.collapse();
+    },
+    getInertTargets: () => [headerEl],
+  });
+  const el = h("div", { class: "view" }, questionCard);
 
   // Where we are in the request on screen: which question, what is answered so
   // far, and what is ticked in a pick-several question.
@@ -1451,6 +1602,7 @@ function buildQuestion(actions: ViewActions): ViewHost {
   // between a mouse-down and a mouse-up would swallow the click.
   let rowKey = "";
   let lastAnnounced = "";
+  let lastFocusedKey = "";
 
   const next = (question: string, answer: string | string[], total: number) => {
     answers[question] = answer;
@@ -1462,6 +1614,11 @@ function buildQuestion(actions: ViewActions): ViewHost {
 
   return {
     el,
+    focus: dialog.focus,
+    setActive(active, opts) {
+      if (active) dialog.activate();
+      else dialog.deactivate(opts?.restoreFocus !== false);
+    },
     sync() {
       const questions = State.pendingApproval?.questions;
       clear(who);
@@ -1487,6 +1644,11 @@ function buildQuestion(actions: ViewActions): ViewHost {
           row.append(
             h("div", { class: "sub", text: tl("Answer it in your terminal.") }),
           );
+        }
+        const focusKey = `notif|${task?.id ?? ""}`;
+        if (focusKey !== lastFocusedKey) {
+          lastFocusedKey = focusKey;
+          if (!isAncestorInert(el)) dialog.activate();
         }
         return;
       }
@@ -1518,38 +1680,52 @@ function buildQuestion(actions: ViewActions): ViewHost {
       }
 
       const key = `${requestId}:${index}:${[...picked].join("|")}`;
-      if (rowKey === key) return;
-      rowKey = key;
-      clear(row);
-      for (const option of q.options) {
-        const on = picked.has(option.label);
-        const button = btn(option.label, on ? "primary" : "secondary", () => {
-          if (!q.multiSelect) {
-            next(q.question, option.label, questions.length);
-            return;
+      if (rowKey !== key) {
+        rowKey = key;
+        clear(row);
+        for (const option of q.options) {
+          const on = picked.has(option.label);
+          const button = btn(option.label, on ? "primary" : "secondary", () => {
+            if (!q.multiSelect) {
+              next(q.question, option.label, questions.length);
+              return;
+            }
+            if (on) picked.delete(option.label);
+            else picked.add(option.label);
+            State.notify();
+          });
+          if (q.multiSelect) setPressed(button, on, null);
+          if (option.description) button.title = option.description;
+          row.append(button);
+        }
+        if (q.multiSelect) {
+          const done = btn(tl("Done"), "primary", () => {
+            if (picked.size > 0)
+              next(q.question, [...picked], questions.length);
+          });
+          const empty = picked.size === 0;
+          done.disabled = empty;
+          if (empty) {
+            done.setAttribute("disabled", "");
+            done.classList.add("off");
           }
-          if (on) picked.delete(option.label);
-          else picked.add(option.label);
-          State.notify();
-        });
-        if (option.description) button.title = option.description;
-        row.append(button);
+          row.append(done);
+        }
+        row.append(
+          h("button", {
+            class: "link-btn",
+            style: "color:#8e939c",
+            text: tl("Answer in terminal"),
+            onclick: () => actions.answerInTerminal(),
+          }),
+        );
       }
-      if (q.multiSelect) {
-        const done = btn(tl("Done"), "primary", () => {
-          if (picked.size > 0) next(q.question, [...picked], questions.length);
-        });
-        if (picked.size === 0) done.classList.add("off");
-        row.append(done);
+
+      const focusKey = `${requestId}|${index}`;
+      if (focusKey !== lastFocusedKey) {
+        lastFocusedKey = focusKey;
+        if (!isAncestorInert(el)) dialog.activate();
       }
-      row.append(
-        h("button", {
-          class: "link-btn",
-          style: "color:#8e939c",
-          text: tl("Answer in terminal"),
-          onclick: () => actions.answerInTerminal(),
-        }),
-      );
     },
   };
 }
@@ -1907,22 +2083,23 @@ export interface ViewRegistry {
 export function buildViews(
   actions: ViewActions,
   onHeightChange: () => void,
+  opts?: { headerEl?: HTMLElement | null },
 ): ViewRegistry {
   const cache = new Map<IslandViewName, ViewHost>();
   const inflight = new Map<IslandViewName, Promise<ViewHost | undefined>>();
+  const headerEl = opts?.headerEl ?? null;
 
   const syncFactories: Partial<Record<IslandViewName, () => ViewHost>> = {
     overview: () => buildOverview(actions, onHeightChange),
     empty: () => buildEmpty(actions),
-    approval: () => buildApproval(actions),
-    question: () => buildQuestion(actions),
+    approval: () => buildApproval(actions, headerEl),
+    question: () => buildQuestion(actions, headerEl),
     error: () => buildError(actions),
     finished: () => buildFinished(actions),
     confused: () => buildConfused(),
     note: () => buildNote(),
     capture: () => buildCapture(actions),
     settings: () => buildSettings(actions),
-    fala: () => buildFalaView(actions),
     // Not in the Windows v1: sending a file by email, window attach + web result.
     mail: () =>
       buildPlaceholder(tl("Sending by email isn't in this version."), ""),
@@ -1953,6 +2130,7 @@ export function buildViews(
   const asyncFactories: Partial<
     Record<IslandViewName, () => Promise<ViewHost>>
   > = {
+    fala: async () => (await import("./fala")).buildFalaView(actions),
     painel: async () => (await import("../painel/painel")).buildPainel(actions),
     prompt: async () => (await import("./chat")).buildPrompt(onHeightChange),
     upload: async () => (await loadUpload()).buildUpload(),
@@ -1961,7 +2139,10 @@ export function buildViews(
     recap: async () => (await import("./recap")).buildRecap(actions),
     wardrobe: async () => (await import("./wardrobe")).buildWardrobe(actions),
     update: async () => (await import("./update")).buildUpdate(),
-    whatsNew: async () => (await import("./whatsnew")).buildWhatsNew(),
+    whatsNew: async () =>
+      (await import("./whatsnew")).buildWhatsNew({
+        getInertTargets: () => [headerEl],
+      }),
     launch: async () => (await import("./launch")).buildLaunch(actions),
     clipboard: async () => (await loadClipboard()).buildClipboardView(actions),
     ocr: async () => (await loadClipboard()).buildOcrView(actions),

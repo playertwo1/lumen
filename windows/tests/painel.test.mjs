@@ -310,7 +310,10 @@ test("só conversas e e-mails das colunas abertas aparecem; as frases de desliga
       /Nenhuma conversa está esperando/,
     );
     assert.equal(core.whatsappNote(board), null);
-    assert.match(core.mailAreaNote("semMailCraft", board), /MailCraft/);
+    assert.match(
+      core.mailAreaNote("semMailCraft", board),
+      /Contas conectadas \(Outlook\/Gmail\) ou MailCraft/,
+    );
     assert.match(
       core.mailAreaNote("semConta", board),
       /conta de e-mail pessoal/,
@@ -930,7 +933,7 @@ test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomen
   button(page, "Fazer triagem").fire("click");
   await flush();
   text = page.textContent;
-  assert.match(text, /Triagem do MailCraft/);
+  assert.match(text, /Triagem de e-mail/);
   assert.match(text, /Mensagens analisadas: 3/);
   for (const part of [
     "Prazo neste sábado",
@@ -1148,7 +1151,7 @@ test("uma pergunta do agente e a fila só têm 'Ver o cartão': o painel nunca d
   painel.setShown(false);
 });
 
-test("fechar e reabrir a ilha grande volta para Meu dia, a aba padrão, mesmo depois de usar outra aba", async (t) => {
+test("fechar e reabrir a ilha grande preserva a última aba usada na sessão", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
@@ -1160,11 +1163,11 @@ test("fechar e reabrir a ilha grande volta para Meu dia, a aba padrão, mesmo de
   painel.setShown(false);
   painel.setShown(true);
   await flush();
-  assert.equal(painel.area(), "dia");
+  assert.equal(painel.area(), "agentes");
   painel.select("email");
   painel.setShown(false);
   painel.setShown(true);
-  assert.equal(painel.area(), "dia");
+  assert.equal(painel.area(), "email");
   painel.setShown(false);
 });
 
@@ -2071,7 +2074,7 @@ test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lid
   painel.setShown(false);
 });
 
-test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fechar leva para Meu dia", async (t) => {
+test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e reabrir preserva a última aba", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({ board: { available: true, brain: "ok", cards: [] } });
@@ -2100,7 +2103,7 @@ test("as seis abas: as setas passam pela GitHub, dão a volta até Meu dia e fec
   painel.setShown(false);
   painel.setShown(true);
   await flush();
-  assert.equal(painel.area(), "dia");
+  assert.equal(painel.area(), "github");
   painel.setShown(false);
 });
 

@@ -2,7 +2,14 @@
 // leitura, resumo da caixa e preparo de rascunhos sem envio automático, além
 // de regras, palavras proibidas, VIPs e diário de triagem.
 
-import { h, clear, describeControl, scrollableRegion } from "../../views/dom";
+import {
+  armedActionButton,
+  type ArmedActionButtonHandle,
+  clear,
+  describeControl,
+  h,
+  scrollableRegion,
+} from "../../views/dom";
 import { wirePopupMenu } from "../../views/a11y";
 import {
   alertBanner,
@@ -325,11 +332,14 @@ function triageAside(
 
   const activeRules = view.settings.rules.filter((r) => r.enabled).length;
   const onMailCraft = view.backend !== "outlook";
-  const statusLabel = onMailCraft
-    ? "Usadas na triagem do MailCraft"
-    : view.settings.autoSort
-      ? "Triagem automática ligada"
-      : "Triagem automática desligada";
+  const statusLabel =
+    view.backend === "mailcraft"
+      ? "Usadas na triagem do MailCraft"
+      : onMailCraft
+        ? "Usadas na triagem das contas conectadas"
+        : view.settings.autoSort
+          ? "Triagem automática ligada"
+          : "Triagem automática desligada";
   const statusTone =
     onMailCraft || view.settings.autoSort
       ? "mail-aside-state ok"
@@ -463,27 +473,8 @@ function leaveRow(row: HTMLElement, done: () => void) {
   anim.oncancel = done;
 }
 
-/** Arma confirmação em dois cliques e desarma por Escape ou perda de foco (sem cronômetro). */
-function bindTwoClickConfirm(
-  btn: HTMLButtonElement,
-  idleText: string,
-  isBusy: () => boolean,
-) {
-  const disarm = () => {
-    if (isBusy() || !btn.classList.contains("is-armed")) return;
-    btn.classList.remove("is-armed");
-    btn.textContent = idleText;
-  };
-  btn.addEventListener("blur", () => disarm());
-  btn.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && btn.classList.contains("is-armed")) {
-      e.stopPropagation();
-      disarm();
-    }
-  });
-}
-
 type TriageCardOptions = {
+  backend?: MailBackend;
   onReply?: (item: ClassifiedMail) => void;
 };
 
@@ -592,38 +583,27 @@ function mailCraftTriageCard(
       removeRow?: () => void;
       kind?: "" | "danger";
       label?: string;
+      descriptionContainer?: Element | null;
     } = {},
   ) => {
-    let busy = false;
-    const btn = button(
-      text,
-      () => {
-        if (busy) return;
-        if (optsBtn.confirm && !btn.classList.contains("is-armed")) {
-          btn.textContent = optsBtn.confirm;
-          btn.classList.add("is-armed");
-          return;
-        }
-        busy = true;
-        btn.classList.remove("is-armed");
-        btn.disabled = true;
-        btn.setAttribute("aria-busy", "true");
-        void run()
-          .then(() => (optsBtn.removeRow ? optsBtn.removeRow() : btn.remove()))
-          .catch((err) => {
-            busy = false;
-            btn.disabled = false;
-            btn.removeAttribute("aria-busy");
-            btn.textContent = text;
-            showError(err);
-          });
+    const cls = ["hub-btn", optsBtn.kind ?? "", "small"]
+      .filter(Boolean)
+      .join(" ");
+    const handle = armedActionButton({
+      idleText: text,
+      armedText: optsBtn.confirm,
+      description: optsBtn.label,
+      descriptionContainer: optsBtn.descriptionContainer,
+      idPrefix: "mail-action-desc",
+      attrs: { class: cls },
+      onConfirm: run,
+      onSuccess: (btn) => {
+        if (optsBtn.removeRow) optsBtn.removeRow();
+        else btn.remove();
       },
-      optsBtn.kind ?? "",
-      true,
-    );
-    if (optsBtn.confirm) bindTwoClickConfirm(btn, text, () => busy);
-    if (optsBtn.label) btn.setAttribute("aria-label", optsBtn.label);
-    return btn;
+      onError: (err) => showError(err),
+    });
+    return handle.el;
   };
 
   /** Depois de Apagar/Spam, no lugar da linha: "Desfazer" devolve a mensagem para a Entrada e para a lista. */
@@ -750,28 +730,23 @@ function mailCraftTriageCard(
     targets: ClassifiedMail[],
     idleText: string,
     armedText: string,
-    ariaLabel: string,
+    description: string,
     extraClass: string,
-  ) => {
-    const btn = button(
+    descriptionContainer?: Element | null,
+  ): ArmedActionButtonHandle =>
+    armedActionButton({
       idleText,
-      () => {
-        if (bulkBusy) return;
-        if (!btn.classList.contains("is-armed")) {
-          btn.classList.add("is-armed");
-          btn.textContent = armedText;
-          return;
-        }
+      armedText,
+      description,
+      descriptionContainer,
+      idPrefix: "mail-bulk-desc",
+      attrs: { class: `hub-btn danger small ${extraClass}` },
+      isBusy: () => bulkBusy,
+      manageBusy: false,
+      onConfirm: (btn) => {
         void bulkDelete(targets, btn);
       },
-      "danger",
-      true,
-    );
-    btn.classList.add(extraClass);
-    btn.setAttribute("aria-label", ariaLabel);
-    bindTwoClickConfirm(btn, idleText, () => bulkBusy);
-    return btn;
-  };
+    });
 
   /** Desfaz o lote: devolve para a Entrada, uma por vez, e as linhas voltam ao lugar. */
   const bulkUndoStrip = (done: { item: ClassifiedMail; at: number }[]) => {
@@ -894,15 +869,15 @@ function mailCraftTriageCard(
       const targets = items.filter(active.has);
       const extra: HTMLElement[] = [clearBtn];
       if (active.id === "apagar" && targets.length > 0) {
-        extra.push(
-          makeBulkButton(
-            targets,
-            `Apagar os ${targets.length}`,
-            `Apagar ${targets.length}? Clique de novo`,
-            `Apagar as ${targets.length} mensagens recomendadas (vão para Excluídos)`,
-            "mail-bulk-delete",
-          ),
+        const bulk = makeBulkButton(
+          targets,
+          `Apagar os ${targets.length}`,
+          `Apagar ${targets.length}? Clique de novo`,
+          `Apagar as ${targets.length} mensagens recomendadas (vão para Excluídos)`,
+          "mail-bulk-delete",
         );
+        extra.push(bulk.el);
+        if (bulk.description) extra.push(bulk.description);
       }
       filterNote.show(
         `Só ${active.caption}: ${targets.length} de ${items.length}`,
@@ -978,7 +953,7 @@ function mailCraftTriageCard(
         { class: "mail-section-head mail-triage-group" },
         groupToggle,
       );
-      let clearGroupBtn: HTMLButtonElement | null = null;
+      let clearGroupBtn: ArmedActionButtonHandle | null = null;
       if (isLowSignal) {
         clearGroupBtn = makeBulkButton(
           group,
@@ -986,8 +961,9 @@ function mailCraftTriageCard(
           `Apagar ${group.length}? Clique de novo`,
           `Mover todas as ${group.length} mensagens de ${title} para Excluídos`,
           "mail-group-clear",
+          groupHead,
         );
-        groupHead.append(clearGroupBtn);
+        groupHead.append(clearGroupBtn.el);
       }
 
       let left = group.length;
@@ -1016,9 +992,12 @@ function mailCraftTriageCard(
             left -= 1;
             countEl.textContent = String(left);
             if (clearGroupBtn) {
-              if (left === 0) clearGroupBtn.remove();
-              else if (!clearGroupBtn.classList.contains("is-armed"))
-                clearGroupBtn.textContent = `Limpar grupo (${left})`;
+              if (left === 0) {
+                clearGroupBtn.el.remove();
+                clearGroupBtn.description?.remove();
+              } else {
+                clearGroupBtn.setIdleText(`Limpar grupo (${left})`);
+              }
             }
             if (left === 0 && !filter) groupHead.classList.add("is-emptied");
           });
@@ -1036,8 +1015,12 @@ function mailCraftTriageCard(
             "",
             true,
           );
-          open.setAttribute("aria-label", `Abrir no MailCraft: ${m.subject}`);
-          open.title = "Abrir no MailCraft";
+          const openLabel =
+            m.storeId === "nativo"
+              ? "Abrir no navegador"
+              : "Abrir no MailCraft";
+          open.setAttribute("aria-label", `${openLabel}: ${m.subject}`);
+          open.title = openLabel;
           return open;
         };
         const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
@@ -1046,6 +1029,7 @@ function mailCraftTriageCard(
             removeRow: gone("Excluídos"),
             kind: "danger",
             label: `${labelText} (vai para Excluídos): ${m.subject}`,
+            descriptionContainer: row,
           });
 
         const rowButtons = deletes
@@ -1100,8 +1084,11 @@ function mailCraftTriageCard(
             addMenuItem("Responder em rascunho", () => opts.onReply?.(item));
           }
           if (deletes) {
-            addMenuItem("Abrir no MailCraft", () =>
-              MailBridge.openChecked(m).catch(showError),
+            addMenuItem(
+              m.storeId === "nativo"
+                ? "Abrir no navegador"
+                : "Abrir no MailCraft",
+              () => MailBridge.openChecked(m).catch(showError),
             );
           }
           if (m.unread) {
@@ -1254,7 +1241,13 @@ function mailCraftTriageCard(
       h(
         "div",
         { class: "mail-section-title-col" },
-        h("h2", { class: "mail-section-title", text: "Triagem do MailCraft" }),
+        h("h2", {
+          class: "mail-section-title",
+          text:
+            opts.backend === "mailcraft"
+              ? "Triagem do MailCraft"
+              : "Triagem de e-mail",
+        }),
         intro,
       ),
       h("div", { class: "mail-section-actions" }, runBtn),
@@ -1461,7 +1454,7 @@ async function contasConectadasCard(
       ),
       h("p", {
         class: "mail-summary-empty-hint",
-        text: "O Lumen fala direto com a conta, sem precisar de outro programa aberto. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas viram rascunho na própria conta.",
+        text: "Conexão direta com Outlook pessoal e Gmail, sem precisar instalar ou abrir o MailCraft. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas e anexos viram rascunho na própria conta.",
       }),
       ...lista,
       row(
@@ -1492,7 +1485,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
   const [view, cfgRaw] = await Promise.all([load(), MailBridge.configGet()]);
   let cfg: MailCraftConfig = cfgRaw ?? {
-    backend: "mailcraft",
+    backend: "nativo",
     mode: "control",
     host: "127.0.0.1",
     port: 7991,
@@ -1502,7 +1495,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "mailOverview",
       t("Overview"),
-      "MailCraft como provedor principal (triagem completa, resumo e rascunhos); Outlook clássico como opção secundária.",
+      "Conexão direta com Outlook pessoal e Gmail (sem exigir MailCraft); MailCraft e Outlook clássico continuam disponíveis como opção.",
       [],
       true,
     ),
@@ -1524,7 +1517,9 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     statusReadout,
     "idle",
     "Não verificado",
-    "Validando a conexão local com o MailCraft.",
+    cfg.backend === "nativo"
+      ? "Conferindo as contas conectadas (Outlook pessoal e Gmail)."
+      : "Validando a conexão local com o MailCraft.",
   );
 
   const portInput = input(
@@ -1577,9 +1572,9 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
 
   const backendSel = select<MailBackend>(
     [
-      ["mailcraft", "MailCraft (principal)"],
-      ["outlook", "Outlook clássico (secundário)"],
-      ["nativo", "Contas conectadas"],
+      ["nativo", "Contas conectadas — Outlook e Gmail (recomendado)"],
+      ["mailcraft", "MailCraft (opcional)"],
+      ["outlook", "Outlook clássico (opcional)"],
     ],
     cfg.backend,
     (b) => {
@@ -2051,7 +2046,10 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
         h("h2", { class: "mail-section-title", text: "Preparar rascunho" }),
         h("div", {
           class: "mail-section-sub",
-          text: "Abre ou grava o rascunho no MailCraft para revisão humana antes de enviar.",
+          text:
+            cfg.backend === "nativo"
+              ? "Salva o rascunho direto na pasta Rascunhos do Outlook ou Gmail para revisão humana antes de enviar."
+              : "Abre ou grava o rascunho no MailCraft para revisão humana antes de enviar.",
         }),
       ),
       guardBadge,
@@ -2182,6 +2180,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   if (onMailCraft) {
     primaryCol.append(
       mailCraftTriageCard(view.classified ?? [], {
+        backend: cfg.backend,
         onReply: startReplyFromTriage,
       }),
     );

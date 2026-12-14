@@ -33,9 +33,8 @@ document.addEventListener = () => {};
 window.addEventListener = () => {};
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
-const { claudeSection, secretFieldRow } = await import(
-  "../src/settings/main.ts"
-);
+const { claudeSection } = await import("../src/settings/page-agents.ts");
+const { secretFieldRow } = await import("../src/settings/page-integrations.ts");
 const originalInvoke = internals.invoke;
 
 beforeEach(() => {

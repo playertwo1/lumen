@@ -27,7 +27,7 @@ const originalInvoke = internals.invoke;
 function makeCtx(navigated = []) {
   return {
     hero: () => root(),
-    status: { models: { parakeet: { state: "ready" } } },
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
     navigate: (id) => navigated.push(id),
   };
 }
@@ -532,13 +532,14 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
 
   // Nos e-mails prioritários, "Excluir" fica ao lado de "Abrir" e também pede confirmação em dois cliques.
   const priorityDelete = () =>
-    page
-      .find("button")
-      .find(
-        (b) =>
-          b.getAttribute("aria-label") ===
-          "Excluir (vai para Excluídos): Conta de luz de novembro",
+    page.find("button").find((b) => {
+      const descId = b.getAttribute("aria-describedby");
+      const desc = descId ? page.querySelector(`#${descId}`) : null;
+      return (
+        desc?.textContent ===
+        "Excluir (vai para Excluídos): Conta de luz de novembro"
       );
+    });
   const deletesBeforePriority = deleteCalls().length;
   priorityDelete().fire("click");
   await flush();
@@ -795,4 +796,65 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
     .find((b) => b.textContent === "Add" || b.textContent === "Adicionar")
     .fire("click");
   assert.deepEqual(savedSettings.vip, ["ana@exemplo.test", "@cliente.exemplo"]);
+});
+
+test("Visão geral usa Contas conectadas (Outlook pessoal e Gmail) como padrão sem exigir MailCraft", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  internals.invoke = async (cmd) => {
+    if (cmd === "mail_triage") {
+      return {
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+        backend: "nativo",
+        classified: [],
+      };
+    }
+    if (cmd === "mail_config_get") return null;
+    if (cmd === "mail_contas") return { contas: [], msClientId: null };
+    if (cmd === "mail_test_connection") {
+      return {
+        connected: false,
+        mode: "nativo",
+        endpoint: "Microsoft Graph e Gmail API",
+        keyFound: false,
+        keyPath: null,
+        accounts: 0,
+        mailboxState: "sem contas",
+        error: "Nenhuma conta conectada.",
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await mailOverviewPage(page, makeCtx());
+  await flush();
+  assert.match(page.textContent, /Conexão direta com Outlook pessoal e Gmail/);
+  assert.match(page.textContent, /Outlook pessoal/);
+  assert.match(page.textContent, /Somente contas pessoais da Microsoft/);
+  assert.doesNotMatch(page.textContent, /Microsoft 365/);
+  assert.match(page.textContent, /Triagem de e-mail/);
+  assert.doesNotMatch(page.textContent, /Triagem do MailCraft/);
+  assert.equal(
+    page.find("button").find((b) => b.textContent === "Abrir MailCraft"),
+    undefined,
+  );
+  const providerSelect = page.find("select")[0];
+  assert.equal(providerSelect.value, "nativo");
+  const options = providerSelect
+    .find("option")
+    .map((o) => o.getAttribute("value") ?? o.value);
+  assert.deepEqual(options, ["nativo", "mailcraft", "outlook"]);
 });

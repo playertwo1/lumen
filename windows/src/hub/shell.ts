@@ -4,8 +4,8 @@
 
 import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
-import { trapFocus } from "../views/a11y";
-import { announce, statusBanner } from "../core/live-region";
+import { createModalHost } from "../views/a11y";
+import { announce, ensureLiveRegions } from "../core/live-region";
 import {
   LUMEN_WINDOWS,
   PRODUCT_NAME,
@@ -28,9 +28,43 @@ import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
 import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
 import type { PageSearchDescriptor } from "./search";
-import { createCommandIndex } from "./command-index";
-import { createCommandPalette } from "./command-palette";
+import {
+  fetchSidebarCounts,
+  groupCounterTotal,
+  type SidebarCounts,
+} from "./counters";
 import { ActionCardsBridge } from "../core/action-cards";
+
+type PaletteModules = {
+  createCommandIndex: typeof import("./command-index").createCommandIndex;
+  createCommandPalette: typeof import("./command-palette").createCommandPalette;
+};
+type CommandPaletteHandle = ReturnType<PaletteModules["createCommandPalette"]>;
+
+let paletteModsLoaded: PaletteModules | null = null;
+let paletteModsPending: Promise<PaletteModules> | null = null;
+
+function loadPaletteModules(): Promise<PaletteModules> {
+  if (paletteModsLoaded) return Promise.resolve(paletteModsLoaded);
+  if (!paletteModsPending) {
+    paletteModsPending = Promise.all([
+      import("./command-index"),
+      import("./command-palette"),
+    ])
+      .then(([indexMod, paletteMod]) => {
+        paletteModsLoaded = {
+          createCommandIndex: indexMod.createCommandIndex,
+          createCommandPalette: paletteMod.createCommandPalette,
+        };
+        return paletteModsLoaded;
+      })
+      .catch((err) => {
+        paletteModsPending = null;
+        throw err;
+      });
+  }
+  return paletteModsPending;
+}
 
 export type PageId =
   | "dictation"
@@ -247,33 +281,27 @@ function saveOpenGroups(open: Set<string>) {
   }
 }
 
-/** Pages that need Windows (classic Outlook, the assistant): no button elsewhere. */
-const WINDOWS_ONLY = new Set<PageId>(
-  [...MAIL_PAGES, ...ASSISTANT_PAGES].map((p) => p.id),
-);
 const ALL_BY_ID = new Map<PageId, PageDef>(ALL.map((p) => [p.id, p]));
 const PILOT_PAGE_IDS = new Set<PageId>(PILOT_PAGES.map((p) => p.id));
 
 /**
  * Derives live top-level page descriptors for sidebar search directly from ALL and SIDEBAR_GROUPS,
- * filtered to the pages available on the current platform and pilot configuration.
+ * filtered to the pages available on the current pilot configuration.
  */
 const visibleSearchPagesCache = new Map<string, PageSearchDescriptor[]>();
 
 export function visibleSearchPages(
-  platform: "windows" | "linux",
-  pilotOn: boolean,
+  _platform: "windows" = "windows",
+  pilotOn = false,
 ): PageSearchDescriptor[] {
-  const cacheKey = `${platform}:${pilotOn}:${language()}`;
+  const cacheKey = `${pilotOn}:${language()}`;
   const cached = visibleSearchPagesCache.get(cacheKey);
   if (cached) return cached;
 
   const out: PageSearchDescriptor[] = [];
   for (const group of SIDEBAR_GROUPS) {
     const pages = group.pages.filter(
-      (id) =>
-        (platform === "windows" || !WINDOWS_ONLY.has(id)) &&
-        (pilotOn || !PILOT_PAGE_IDS.has(id)),
+      (id) => pilotOn || !PILOT_PAGE_IDS.has(id),
     );
     if (pages.length === 0) continue;
     const groupTitle = group.title();
@@ -300,6 +328,7 @@ interface SidebarGroup {
   section: HTMLElement;
   heading: HTMLElement;
   label: HTMLElement;
+  countEl: HTMLElement;
 }
 
 /** Optional record/action target passed when deep-linking to a Hub page. */
@@ -332,6 +361,12 @@ export interface HubContext {
   ): HTMLElement;
   /** Set by a page: called when the page is left. */
   onLeave?: () => void;
+  /** Reads transient in-memory view state saved for a Hub page during this window's lifetime. */
+  getPageState?<T>(page: PageId): T | undefined;
+  /** Saves transient in-memory view state for a Hub page during this window's lifetime. */
+  setPageState?<T>(page: PageId, state: T): void;
+  /** Re-queries sidebar pending counters after a user resolves or updates an item. */
+  refreshCounters?(): Promise<void>;
 }
 
 export type FlowPageRenderer = (
@@ -372,28 +407,27 @@ const DEFAULT_STATUS: FlowStatus = {
     voiceViaChat: false,
     muteOthers: true,
     oneTapHandsFree: false,
-    speechModel: "parakeet",
+    speechModel: "whisper",
     commandButtons: null,
     livePreview: false,
     cancelKey: "Escape",
     keepDictatedCopied: false,
   },
   models: {
-    parakeet: { state: "missing" },
-    downloadMb: 700,
     whisper: { state: "missing" },
-    whisperMb: 1036,
+    whisperMb: 1066,
   },
   keys: "ok",
   hasClaudeKey: false,
   mics: [],
-  platform: navigator.userAgent.includes("Windows") ? "windows" : "linux",
+  platform: "windows",
   autostarted: false,
 };
 
 let activeHubPaletteCleanup: (() => void) | null = null;
 
 export async function startHub(root: HTMLElement, opts: HubOptions) {
+  ensureLiveRegions();
   activeHubPaletteCleanup?.();
   activeHubPaletteCleanup = null;
   document.body.classList.add("hub-window");
@@ -432,19 +466,24 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (shown) playLumenIntro();
   }
   let status: FlowStatus = (await FlowBridge.status()) ?? DEFAULT_STATUS;
-  // On Windows the Hub opens on the conversation board; elsewhere on Dictation.
-  let current: PageId = status.platform === "windows" ? "kanban" : "dictation";
+  let current: PageId = "kanban";
   const pilotOn = await ActionCardsBridge.enabled();
   const items = new Map<PageId, HTMLElement>();
+  const itemCounts = new Map<PageId, HTMLElement>();
   const groups: SidebarGroup[] = [];
   const openGroups = readOpenGroups();
   const labels = new Map<PageId, HTMLElement>();
   const visiblePages = new Set<PageId>();
-  const statusLine = statusBanner({
-    tag: "button",
+  const pageStates = new Map<PageId, unknown>();
+  const pageScrollTop = new Map<PageId, number>();
+  let hasMountedPage = false;
+  let sidebarCounts: SidebarCounts = {};
+  let countersRefreshToken = 0;
+  const statusLine = h("button", {
     type: "button",
     class: "hub-status",
   }) as HTMLButtonElement;
+  let lastStatusText: string | null = null;
   const scroll = scrollableRegion(
     h("div", { class: "hub-scroll" }),
     "Conteúdo do Hub",
@@ -473,6 +512,49 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     el.focus?.({ preventScroll: true });
   };
 
+  function applySidebarCounts(counts: SidebarCounts) {
+    sidebarCounts = counts;
+    for (const [id, countEl] of itemCounts) {
+      const value = counts[id] ?? 0;
+      const itemEl = items.get(id);
+      const def = ALL_BY_ID.get(id);
+      if (value > 0) {
+        countEl.textContent = String(value);
+        countEl.hidden = false;
+        countEl.removeAttribute("hidden");
+        if (itemEl && def) {
+          itemEl.setAttribute("aria-label", `${def.title()} (${value})`);
+        }
+      } else {
+        countEl.textContent = "";
+        countEl.hidden = true;
+        countEl.setAttribute("hidden", "");
+        itemEl?.removeAttribute("aria-label");
+      }
+    }
+    for (const group of groups) {
+      const total = groupCounterTotal(group.pages, counts);
+      if (total > 0) {
+        group.countEl.textContent = String(total);
+        group.countEl.hidden = false;
+        group.countEl.removeAttribute("hidden");
+        group.heading.setAttribute("aria-label", `${group.title()} (${total})`);
+      } else {
+        group.countEl.textContent = "";
+        group.countEl.hidden = true;
+        group.countEl.setAttribute("hidden", "");
+        group.heading.removeAttribute("aria-label");
+      }
+    }
+  }
+
+  async function refreshCounters(): Promise<void> {
+    const token = ++countersRefreshToken;
+    const next = await fetchSidebarCounts(status.platform);
+    if (token !== countersRefreshToken) return;
+    applySidebarCounts(next);
+  }
+
   const ctx: HubContext = {
     get status() {
       return status;
@@ -498,13 +580,18 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     },
     hero: (page, title, subtitle, actions = [], compact = false) =>
       hero(page, title, subtitle, actions, compact),
+    getPageState: <T>(page: PageId) => pageStates.get(page) as T | undefined,
+    setPageState: <T>(page: PageId, state: T) => {
+      pageStates.set(page, state);
+    },
+    refreshCounters,
   };
 
   async function activateStatus() {
     const models = dictationModel(status).state;
     if (!status.prefs.enabled || models !== "ready") {
-      closeDrawer(true);
-      await show("dictation");
+      closeDrawer(false);
+      await show("dictation", undefined, { userInitiated: true });
       return;
     }
     const missingSelectedMic =
@@ -515,8 +602,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       (status.keys !== "ok" && status.keys !== "wayland") ||
       missingSelectedMic
     ) {
-      closeDrawer(true);
-      await show("flowsettings", "flow.permission");
+      closeDrawer(false);
+      await show("flowsettings", "flow.permission", { userInitiated: true });
       return;
     }
     closeDrawer(false);
@@ -583,11 +670,14 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       }),
       h("span", {
         class: "hub-status-text",
-        "aria-live": "polite",
         text,
       }),
       chevron,
     );
+    if (lastStatusText !== null && text !== lastStatusText) {
+      announce(text, { politeness: "polite" });
+    }
+    lastStatusText = text;
   }
 
   function setOpen(group: SidebarGroup, open: boolean, animate: boolean) {
@@ -602,6 +692,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     options: { userInitiated?: boolean; target?: HubNavigationTarget } = {},
   ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
+    if (hasMountedPage) {
+      pageScrollTop.set(current, scroll.scrollTop ?? 0);
+    }
     ctx.onLeave?.();
     ctx.onLeave = undefined;
     pendingTarget = options.target ?? null;
@@ -666,6 +759,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
     clear(scroll);
     scroll.append(page_);
+    hasMountedPage = true;
     let focusTarget: HTMLElement = mainPanel;
     if (targetAnchor) {
       const el = page_.querySelector(
@@ -681,10 +775,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         el.classList.add("hub-card-glowing");
         focusTarget = el;
       } else {
-        scroll.scrollTop = 0;
+        scroll.scrollTop = pageScrollTop.get(def.id) ?? 0;
       }
     } else {
-      scroll.scrollTop = 0;
+      scroll.scrollTop = pageScrollTop.get(def.id) ?? 0;
     }
     if (options.userInitiated) {
       announce(def.title(), { politeness: "polite" });
@@ -708,6 +802,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     class: "hub-side",
     "aria-label": PRODUCT_NAME,
   });
+  const drawerDialog = h("div", { class: "hub-drawer-dialog" }, side);
   const logo = decorativeCanvas();
   const navClose = h(
     "button",
@@ -758,40 +853,35 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   mainPanel.append(topbar, scroll);
 
   let drawerOpen = false;
-  let releaseDrawerTrap: (() => void) | null = null;
-
-  function setPanelInert(inert: boolean) {
-    (mainPanel as HTMLElement & { inert?: boolean }).inert = inert;
-    if (inert) mainPanel.setAttribute("inert", "");
-    else mainPanel.removeAttribute("inert");
-  }
+  const drawerModalHost = createModalHost({
+    container: drawerDialog,
+    role: "dialog",
+    label: PRODUCT_NAME,
+    semanticsWhileActive: true,
+    initialFocus: navClose,
+    trigger: navToggle,
+    restoreFocus: navToggle,
+    onEscape: () => closeDrawer(true),
+    inertTargets: [skipLink, mainPanel],
+  });
 
   function closeDrawer(restoreFocus = true) {
     if (!drawerOpen) return;
     drawerOpen = false;
+    drawerDialog.classList.remove("drawer-open");
     side.classList.remove("drawer-open");
     scrim.classList.remove("drawer-open");
-    side.removeAttribute("aria-modal");
-    navToggle.setAttribute("aria-expanded", "false");
-    setPanelInert(false);
-    releaseDrawerTrap?.();
-    releaseDrawerTrap = null;
-    if (restoreFocus) navToggle.focus();
+    drawerModalHost.deactivate({ restoreFocus });
   }
 
   function openDrawer() {
     if (drawerOpen) return;
     drawerOpen = true;
+    drawerDialog.classList.add("drawer-open");
     side.classList.add("drawer-open");
     scrim.classList.add("drawer-open");
-    side.setAttribute("aria-modal", "true");
-    navToggle.setAttribute("aria-expanded", "true");
-    setPanelInert(true);
     void side.offsetWidth;
-    releaseDrawerTrap = trapFocus(side, {
-      initialFocus: navClose,
-      onEscape: () => closeDrawer(true),
-    });
+    drawerModalHost.activate();
   }
 
   navToggle.addEventListener("click", () => {
@@ -844,13 +934,16 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   for (const group of SIDEBAR_GROUPS) {
     const pages = group.pages.filter(
-      (id) =>
-        (status.platform === "windows" || !WINDOWS_ONLY.has(id)) &&
-        (pilotOn || !PILOT_PAGES.some((p) => p.id === id)),
+      (id) => pilotOn || !PILOT_PAGES.some((p) => p.id === id),
     );
     if (pages.length === 0) continue;
     for (const id of pages) visiblePages.add(id);
     const label = h("span", { text: group.title() });
+    const countEl = h("span", {
+      class: "hub-group-count",
+      "aria-hidden": "true",
+      hidden: true,
+    });
     const heading = h(
       "button",
       {
@@ -859,6 +952,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         "aria-controls": `hub-group-${group.id}`,
       },
       label,
+      countEl,
       icon("chevronRight"),
     );
     const list = h("div", { class: "hub-section-list" });
@@ -880,6 +974,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       section,
       heading,
       label,
+      countEl,
     };
     groups.push(entry);
     groupsContainer.append(section);
@@ -890,14 +985,19 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         type: "button",
         class: "hub-item",
         onclick: () => {
-          const fromDrawer = drawerOpen;
-          closeDrawer(true);
-          void show(p.id, undefined, { userInitiated: !fromDrawer });
+          closeDrawer(false);
+          void show(p.id, undefined, { userInitiated: true });
         },
       });
       const itemLabel = h("span", { text: p.title() });
-      b.append(icon(p.icon), itemLabel);
+      const itemCount = h("span", {
+        class: "hub-count",
+        "aria-hidden": "true",
+        hidden: true,
+      });
+      b.append(icon(p.icon), itemLabel, itemCount);
       items.set(p.id, b);
+      itemCounts.set(p.id, itemCount);
       labels.set(p.id, itemLabel);
       list.append(b);
     }
@@ -950,30 +1050,87 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     navClose.title = t("Close navigation");
   });
 
-  const commandIndex = createCommandIndex({
-    getPages: () => visibleSearchPages(status.platform, pilotOn),
-    getPageTitle: (pageId) =>
-      ALL.find((p) => p.id === pageId)?.title() ?? pageId,
-    getPageIcon: (pageId) =>
-      ALL.find((p) => p.id === pageId)?.icon ?? "sliders",
-    getVisiblePages: () => visiblePages,
-    getPlatform: () => status.platform,
-    getDictationEnabled: () => status.prefs.enabled,
-    getShortcutBindings: opts.getShortcutBindings,
-  });
+  let palette: CommandPaletteHandle | null = null;
+  let palettePending: Promise<CommandPaletteHandle | null> | null = null;
+  let paletteDisposed = false;
 
-  const palette = createCommandPalette({
-    index: commandIndex,
-    navigate: (page, anchor, target) =>
-      void show(page, anchor, { userInitiated: true, target }),
-    setPrefs: (change) => ctx.setPrefs(change),
-    getDictationEnabled: () => status.prefs.enabled,
-    getShortcutBindings: opts.getShortcutBindings,
-  });
+  const buildPalette = (mods: PaletteModules): CommandPaletteHandle => {
+    const commandIndex = mods.createCommandIndex({
+      getPages: () => visibleSearchPages(status.platform, pilotOn),
+      getPageTitle: (pageId) =>
+        ALL.find((p) => p.id === pageId)?.title() ?? pageId,
+      getPageIcon: (pageId) =>
+        ALL.find((p) => p.id === pageId)?.icon ?? "sliders",
+      getVisiblePages: () => visiblePages,
+      getPlatform: () => status.platform,
+      getDictationEnabled: () => status.prefs.enabled,
+      getShortcutBindings: opts.getShortcutBindings,
+    });
+    return mods.createCommandPalette({
+      index: commandIndex,
+      navigate: (page, anchor, target) => {
+        closeDrawer(false);
+        void show(page, anchor, { userInitiated: true, target });
+      },
+      setPrefs: (change) => ctx.setPrefs(change),
+      getDictationEnabled: () => status.prefs.enabled,
+      getShortcutBindings: opts.getShortcutBindings,
+    });
+  };
+
+  const ensurePalette = (): Promise<CommandPaletteHandle | null> => {
+    if (paletteDisposed) return Promise.resolve(null);
+    if (palette) return Promise.resolve(palette);
+    if (paletteModsLoaded) {
+      palette = buildPalette(paletteModsLoaded);
+      return Promise.resolve(palette);
+    }
+    if (!palettePending) {
+      palettePending = loadPaletteModules()
+        .then((mods) => {
+          if (paletteDisposed) return null;
+          palette ??= buildPalette(mods);
+          return palette;
+        })
+        .catch((err) => {
+          palettePending = null;
+          throw err;
+        });
+    }
+    return palettePending;
+  };
+
+  const openPalette = () => {
+    if (paletteDisposed) return;
+    if (palette) {
+      palette.open();
+      return;
+    }
+    if (paletteModsLoaded) {
+      palette = buildPalette(paletteModsLoaded);
+      palette.open();
+      return;
+    }
+    void ensurePalette().then((p) => p?.open());
+  };
+
+  const togglePalette = () => {
+    if (paletteDisposed) return;
+    if (palette) {
+      palette.toggle();
+      return;
+    }
+    if (paletteModsLoaded) {
+      palette = buildPalette(paletteModsLoaded);
+      palette.toggle();
+      return;
+    }
+    void ensurePalette().then((p) => p?.toggle());
+  };
 
   paletteTrigger.addEventListener("click", () => {
     if (drawerOpen) closeDrawer(true);
-    palette.open();
+    openPalette();
   });
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
@@ -986,12 +1143,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       e.preventDefault();
       e.stopPropagation();
       if (drawerOpen) closeDrawer(true);
-      palette.toggle();
+      togglePalette();
     }
   };
   window.addEventListener("keydown", onWindowKeyDown);
   activeHubPaletteCleanup = () => {
-    palette.destroy();
+    paletteDisposed = true;
+    palette?.destroy();
+    palette = null;
+    palettePending = null;
     if (typeof window.removeEventListener === "function") {
       window.removeEventListener("keydown", onWindowKeyDown);
     }
@@ -1004,18 +1164,32 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
 
   clear(root);
-  root.append(skipLink, scrim, side, mainPanel);
+  root.append(skipLink, scrim, drawerDialog, mainPanel);
   drawStatus();
   await show(current);
+  void refreshCounters();
 
   void onEvent<boolean>("hub-visible", (visible) => {
-    if (visible) palette.invalidate();
+    if (visible) {
+      palette?.invalidate();
+      void refreshCounters();
+    }
   });
   void onEvent("hub-open-palette", () => {
-    palette.open();
+    openPalette();
   });
   void onEvent("tasks-changed", () => {
-    palette.invalidate();
+    palette?.invalidate();
+    void refreshCounters();
+  });
+  void onEvent("whatsapp-pessoal", () => {
+    void refreshCounters();
+  });
+  void onEvent("proativo-changed", () => {
+    void refreshCounters();
+  });
+  void onEvent("mail-changed", () => {
+    void refreshCounters();
   });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
@@ -1039,11 +1213,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         group.label.textContent = group.title();
         group.section.setAttribute("aria-label", group.title());
       }
+      applySidebarCounts(sidebarCounts);
       drawStatus();
       void show(current);
     },
     current: () => current,
-    openPalette: () => palette.open(),
-    closePalette: () => palette.close(),
+    openPalette: () => openPalette(),
+    closePalette: () => palette?.close(),
+    refreshCounters,
   };
 }

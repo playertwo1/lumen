@@ -73,7 +73,7 @@ const ALLOWED_COMMANDS: &[&str] = &[
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BackendConfig {
-    /// "mailcraft" (principal na L5) ou "outlook" (secundário no Windows).
+    /// "nativo" (Contas conectadas: Outlook e Gmail, padrão), "mailcraft" ou "outlook" (clássico).
     pub backend: String,
     /// "control" (canal de controle 127.0.0.1:<port>) ou "mcp" (`mailcraft-cli mcp`).
     pub mode: String,
@@ -88,7 +88,7 @@ pub struct BackendConfig {
 impl Default for BackendConfig {
     fn default() -> Self {
         Self {
-            backend: "mailcraft".to_string(),
+            backend: "nativo".to_string(),
             mode: "control".to_string(),
             host: "127.0.0.1".to_string(),
             port: 7991,
@@ -141,8 +141,9 @@ impl BackendConfig {
     pub fn normalized(mut self) -> Self {
         self.backend = match self.backend.trim().to_ascii_lowercase().as_str() {
             "outlook" => "outlook".to_string(),
+            "mailcraft" => "mailcraft".to_string(),
             "nativo" => "nativo".to_string(),
-            _ => "mailcraft".to_string(),
+            _ => "nativo".to_string(),
         };
         self.mode = match self.mode.trim().to_ascii_lowercase().as_str() {
             "mcp" => "mcp".to_string(),
@@ -194,17 +195,7 @@ pub fn is_loopback_host(host: &str) -> bool {
 }
 
 pub fn settings_dir() -> Option<PathBuf> {
-    if cfg!(target_os = "macos") {
-        std::env::var_os("HOME")
-            .map(|h| PathBuf::from(h).join("Library/Application Support/MailCraft"))
-    } else if cfg!(windows) {
-        std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("MailCraft"))
-    } else {
-        std::env::var_os("XDG_CONFIG_HOME")
-            .map(PathBuf::from)
-            .or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".config")))
-            .map(|c| c.join("mailcraft"))
-    }
+    std::env::var_os("APPDATA").map(|a| PathBuf::from(a).join("MailCraft"))
 }
 
 pub fn default_mailbox_path(override_dir: Option<&Path>) -> Option<PathBuf> {
@@ -220,7 +211,6 @@ pub fn resolve_cli_binary(bin: &str) -> PathBuf {
     if p.components().count() > 1 || p.is_file() {
         return PathBuf::from(trimmed);
     }
-    #[cfg(windows)]
     if trimmed.eq_ignore_ascii_case("mailcraft-cli")
         || trimmed.eq_ignore_ascii_case("mailcraft-cli.exe")
     {
@@ -232,7 +222,6 @@ pub fn resolve_cli_binary(bin: &str) -> PathBuf {
 }
 
 /// Locais onde o instalador do MailCraft põe `file_name` no Windows (em ordem de preferência).
-#[cfg(any(windows, test))]
 pub fn mailcraft_exe_candidates(file_name: &str) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     for var in ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"] {
@@ -252,28 +241,16 @@ pub fn mailcraft_exe_candidates(file_name: &str) -> Vec<PathBuf> {
     candidates
 }
 
-#[cfg(windows)]
 fn find_windows_mailcraft_cli() -> Option<PathBuf> {
     mailcraft_exe_candidates("mailcraft-cli.exe")
         .into_iter()
         .find(|p| p.is_file())
 }
 
-#[cfg(not(windows))]
-fn find_windows_mailcraft_cli() -> Option<PathBuf> {
-    None
-}
-
-#[cfg(windows)]
 fn find_windows_mailcraft_app() -> Option<PathBuf> {
     mailcraft_exe_candidates("mailcraft.exe")
         .into_iter()
         .find(|p| p.is_file())
-}
-
-#[cfg(not(windows))]
-fn find_windows_mailcraft_app() -> Option<PathBuf> {
-    None
 }
 
 fn is_read_only_command(cmd: &str) -> bool {
@@ -281,7 +258,7 @@ fn is_read_only_command(cmd: &str) -> bool {
 }
 
 fn mailcraft_gui_running() -> bool {
-    cfg!(windows) && crate::platform::process_running("mailcraft.exe")
+    crate::platform::process_running("mailcraft.exe")
 }
 
 /// Abre o MailCraft com `--control <port>` sem fechar um app que o usuário já tem aberto.
@@ -1433,7 +1410,7 @@ pub async fn search_inbox(
     limit: usize,
 ) -> Result<Vec<Message>, String> {
     if cfg.is_nativo() {
-        return nativo::listar(limit, raw_query, filter)
+        return nativo::buscar(limit, raw_query, filter)
             .await
             .map(|l| l.messages);
     }
@@ -2896,9 +2873,16 @@ sys.exit(1)
 
         let py = if cfg!(windows) { "python" } else { "python3" };
         let args = vec!["-u".to_string(), script.to_string_lossy().to_string()];
-        let mut sess = McpSession::spawn_parts(py, &args)
-            .await
-            .expect("spawn mock mcp python server");
+        // O Python do runner de CI às vezes passa do IO_TIMEOUT para subir com
+        // a máquina carregada pelos outros testes; tenta de novo antes de falhar.
+        let mut spawned = Err(String::new());
+        for _ in 0..3 {
+            spawned = McpSession::spawn_parts(py, &args).await;
+            if spawned.is_ok() {
+                break;
+            }
+        }
+        let mut sess = spawned.expect("spawn mock mcp python server");
 
         // Wave 1: out-of-order responses + interleaved notification + per-message error
         let wave1 = sess

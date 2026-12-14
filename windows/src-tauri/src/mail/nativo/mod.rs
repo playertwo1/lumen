@@ -31,9 +31,12 @@ use crate::tasks::model::{
 
 /// `store_id` das mensagens lidas daqui.
 pub const STORE: &str = "nativo";
+/// Limite de anexo inline para rascunho direto (compatível com Microsoft Graph e Gmail API).
+pub const MAX_ANEXO_RASCUNHO: usize = 3 * 1024 * 1024;
 const KEY_MS_CLIENT: &str = "mail-ms-client-id";
 const RENOVAR_ANTES_MS: i64 = 120_000;
 const DETALHES_CONCORRENCIA: usize = 10;
+const CONTAS_CONCORRENCIA: usize = 4;
 
 static RENOVANDO: LazyLock<AsyncMutex<()>> = LazyLock::new(|| AsyncMutex::new(()));
 static CONTAS: LazyLock<std::sync::Mutex<()>> = LazyLock::new(|| std::sync::Mutex::new(()));
@@ -343,11 +346,12 @@ async fn listar_contas_com<FL, FutL>(
 ) -> Result<InboxListing, String>
 where
     FL: Fn(Conta, i64, graph::Recorte) -> FutL,
-    FutL: Future<Output = Result<LeituraConta, String>>,
+    FutL: Future<Output = Result<LeituraConta, String>> + Send + 'static,
 {
     if lista.is_empty() {
         return Err(
-            "Nenhuma conta conectada. Conecte o Outlook em E-mail → Contas conectadas.".into(),
+            "Nenhuma conta conectada. Conecte o Outlook ou Gmail em E-mail → Contas conectadas."
+                .into(),
         );
     }
     let limite = limite.clamp(1, 200);
@@ -364,9 +368,49 @@ where
         Filter::Flagged => graph::Recorte::Sinalizadas,
         Filter::Today => graph::Recorte::DesdeHoje(graph::desde_utc(corte)),
     };
+    out.accounts.reserve(lista.len());
     for c in lista {
         out.accounts.push((c.nome.clone(), c.email.clone()));
-        let leitura = match ler_conta(c.clone(), corte, recorte.clone()).await {
+    }
+
+    let sem = Arc::new(Semaphore::new(CONTAS_CONCORRENCIA));
+    let mut tarefas = tokio::task::JoinSet::new();
+    let mut por_tarefa: HashMap<tokio::task::Id, usize> = HashMap::with_capacity(lista.len());
+    for (idx, c) in lista.iter().enumerate() {
+        let sem = Arc::clone(&sem);
+        let fut = ler_conta(c.clone(), corte, recorte.clone());
+        let handle = tarefas.spawn(async move {
+            let _permit = match sem.acquire_owned().await {
+                Ok(p) => p,
+                Err(_) => return (idx, Err("Semáforo de contas encerrado.".to_string())),
+            };
+            (idx, fut.await)
+        });
+        por_tarefa.insert(handle.id(), idx);
+    }
+
+    let mut resultados: Vec<Option<Result<LeituraConta, String>>> =
+        (0..lista.len()).map(|_| None).collect();
+    let mut erros_extras: Vec<String> = Vec::new();
+    while let Some(res) = tarefas.join_next().await {
+        match res {
+            Ok((idx, leitura)) => {
+                resultados[idx] = Some(leitura);
+            }
+            Err(e) => {
+                if let Some(&idx) = por_tarefa.get(&e.id()) {
+                    resultados[idx] = Some(Err(format!("Falha interna ao ler conta: {e}")));
+                } else {
+                    erros_extras.push(format!("Falha interna ao ler conta: {e}"));
+                }
+            }
+        }
+    }
+
+    for (c, resultado) in lista.iter().zip(resultados) {
+        let leitura = match resultado
+            .unwrap_or_else(|| Err("Leitura da conta não retornou resultado.".into()))
+        {
             Ok(l) => l,
             Err(e) => {
                 crate::log::line(format!("[mail] conta conectada: {e}"));
@@ -383,6 +427,7 @@ where
         out.total_reported += leitura.total_reportado.max(leitura.mensagens.len());
         out.messages.extend(leitura.mensagens);
     }
+    erros.extend(erros_extras);
     if !erros.is_empty() {
         return Err(erros.join(" | "));
     }
@@ -399,48 +444,131 @@ where
     Ok(out)
 }
 
-pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxListing, String> {
-    let lista = contas();
+#[derive(Clone)]
+enum Transporte {
+    Producao,
+    #[cfg(test)]
+    Mock {
+        http: reqwest::Client,
+        graph_base: Arc<str>,
+        gmail_base: Arc<str>,
+    },
+}
+
+impl Transporte {
+    async fn chamar(&self, c: &Conta, ch: &graph::Chamada) -> Result<Value, String> {
+        match self {
+            Transporte::Producao => chamar(c, ch).await,
+            #[cfg(test)]
+            Transporte::Mock {
+                http,
+                graph_base,
+                gmail_base,
+            } => match c.provedor {
+                Provedor::Outlook => graph::executar_em(http, graph_base, "tok", ch).await,
+                Provedor::Gmail => gmail::executar_em(http, gmail_base, "tok", ch).await,
+            },
+        }
+    }
+
+    async fn listar_gmail(
+        &self,
+        c: &Conta,
+        limite: usize,
+        busca: &str,
+        off: i64,
+    ) -> Result<Vec<super::outlook::Message>, String> {
+        match self {
+            Transporte::Producao => listar_gmail(c, limite, busca, off).await,
+            #[cfg(test)]
+            Transporte::Mock {
+                http, gmail_base, ..
+            } => {
+                let ids = gmail::ids(
+                    &gmail::executar_em(http, gmail_base, "tok", &gmail::listar_ids(limite, busca))
+                        .await?,
+                );
+                let mut out = Vec::with_capacity(ids.len());
+                for lote in ids.chunks(10) {
+                    let mut tarefas = tokio::task::JoinSet::new();
+                    for id in lote {
+                        let http = http.clone();
+                        let gmail_base = Arc::clone(gmail_base);
+                        let ch = gmail::cabecalhos(id);
+                        tarefas.spawn(async move {
+                            gmail::executar_em(&http, &gmail_base, "tok", &ch).await
+                        });
+                    }
+                    while let Some(r) = tarefas.join_next().await {
+                        if let Ok(Ok(v)) = r {
+                            out.extend(gmail::mensagem(&v, &c.id, &c.email, off));
+                        }
+                    }
+                }
+                Ok(out)
+            }
+        }
+    }
+}
+
+async fn listar_com_opcoes_em(
+    lista: &[Conta],
+    limite: usize,
+    busca: &str,
+    filtro: Filter,
+    incluir_contagem: bool,
+    tempo: (i64, i64),
+    transporte: Transporte,
+) -> Result<InboxListing, String> {
+    let (agora_ms, offset_min) = tempo;
     let limite = limite.clamp(1, 200);
     let termos = kql(busca);
-    let off = offset();
     listar_contas_com(
-        &lista,
+        lista,
         limite,
         filtro,
-        now_utc_ms(),
-        off,
+        agora_ms,
+        offset_min,
         |c, corte, recorte| {
             let termos = termos.clone();
             let busca = busca.to_string();
+            let transporte = transporte.clone();
             async move {
-                let msgs = match c.provedor {
-                    Provedor::Outlook => chamar(
-                        &c,
-                        &graph::listar_entrada(limite.min(100), &termos, &recorte),
-                    )
-                    .await
-                    .map(|v| graph::mensagens(&v, &c.id, &c.email, off))?,
-                    // O Gmail entende a busca como o dono escreveu (`from:`, `subject:`), com o recorte junto.
-                    Provedor::Gmail => {
-                        listar_gmail(
-                            &c,
-                            limite.min(100),
-                            &gmail::busca_com_recorte(&busca, filtro, corte),
-                            off,
-                        )
-                        .await?
+                let listar_fut = async {
+                    match c.provedor {
+                        Provedor::Outlook => transporte
+                            .chamar(
+                                &c,
+                                &graph::listar_entrada(limite.min(100), &termos, &recorte),
+                            )
+                            .await
+                            .map(|v| graph::mensagens(&v, &c.id, &c.email, offset_min)),
+                        // O Gmail entende a busca como o dono escreveu (`from:`, `subject:`), com o recorte junto.
+                        Provedor::Gmail => {
+                            transporte
+                                .listar_gmail(
+                                    &c,
+                                    limite.min(100),
+                                    &gmail::busca_com_recorte(&busca, filtro, corte),
+                                    offset_min,
+                                )
+                                .await
+                        }
                     }
                 };
-                let pedido = match c.provedor {
-                    Provedor::Outlook => graph::contagem_entrada(),
-                    Provedor::Gmail => gmail::contagem_entrada(),
+                let contagem_fut = async {
+                    if incluir_contagem && termos.is_empty() {
+                        let pedido = match c.provedor {
+                            Provedor::Outlook => graph::contagem_entrada(),
+                            Provedor::Gmail => gmail::contagem_entrada(),
+                        };
+                        transporte.chamar(&c, &pedido).await.ok()
+                    } else {
+                        None
+                    }
                 };
-                let contagem = if termos.is_empty() {
-                    chamar(&c, &pedido).await.ok()
-                } else {
-                    None
-                };
+                let (msgs, contagem) = tokio::join!(listar_fut, contagem_fut);
+                let msgs = msgs?;
                 let n = contagem
                     .as_ref()
                     .map(|v| match c.provedor {
@@ -464,6 +592,33 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
         },
     )
     .await
+}
+
+async fn listar_com_opcoes(
+    limite: usize,
+    busca: &str,
+    filtro: Filter,
+    incluir_contagem: bool,
+) -> Result<InboxListing, String> {
+    let lista = contas();
+    listar_com_opcoes_em(
+        &lista,
+        limite,
+        busca,
+        filtro,
+        incluir_contagem,
+        (now_utc_ms(), offset()),
+        Transporte::Producao,
+    )
+    .await
+}
+
+pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxListing, String> {
+    listar_com_opcoes(limite, busca, filtro, true).await
+}
+
+pub async fn buscar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxListing, String> {
+    listar_com_opcoes(limite, busca, filtro, false).await
 }
 
 async fn detalhe_com_token_em(
@@ -794,6 +949,118 @@ pub async fn rascunho(req: &DraftRequest) -> Result<DraftResult, String> {
         ),
         web_url,
     })
+}
+
+pub fn mime_do_arquivo(nome: &str) -> &'static str {
+    let ext = std::path::Path::new(nome)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("pdf") => "application/pdf",
+        Some("txt") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("json") => "application/json",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("zip") => "application/zip",
+        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn rascunho_com_anexo_com<FC, FT, Fut>(
+    arquivo: &std::path::Path,
+    assunto: &str,
+    carregar_contas: FC,
+    resolver_token: FT,
+    http: Option<&reqwest::Client>,
+    graph_base: &str,
+    gmail_base: &str,
+) -> Result<DraftResult, String>
+where
+    FC: FnOnce() -> Vec<Conta>,
+    FT: FnOnce(Conta) -> Fut,
+    Fut: Future<Output = Result<String, String>>,
+{
+    let meta = std::fs::metadata(arquivo)
+        .map_err(|e| format!("Não foi possível ler o arquivo para anexar: {e}"))?;
+    if meta.len() > MAX_ANEXO_RASCUNHO as u64 {
+        return Err(
+            "O arquivo passa de 3 MB (limite de anexo para rascunho direto). Anexe direto no Outlook ou Gmail."
+                .into(),
+        );
+    }
+    let bytes = std::fs::read(arquivo)
+        .map_err(|e| format!("Não foi possível ler o arquivo para anexar: {e}"))?;
+    if bytes.len() > MAX_ANEXO_RASCUNHO {
+        return Err(
+            "O arquivo passa de 3 MB (limite de anexo para rascunho direto). Anexe direto no Outlook ou Gmail."
+                .into(),
+        );
+    }
+    let nome_anexo = arquivo
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "anexo".into());
+    let mime = mime_do_arquivo(&nome_anexo);
+
+    let c = carregar_contas().into_iter().next().ok_or_else(|| {
+        "Nenhuma conta conectada para salvar o rascunho. Conecte o Outlook ou Gmail em E-mail → Contas conectadas."
+            .to_string()
+    })?;
+    let ch = match c.provedor {
+        Provedor::Outlook => {
+            graph::rascunho_novo_com_anexo("", assunto, "", &nome_anexo, mime, &bytes)
+        }
+        Provedor::Gmail => {
+            let raw = gmail::montar_rfc822_com_anexo("", assunto, "", &nome_anexo, mime, &bytes);
+            gmail::rascunho(&raw, None)
+        }
+    };
+    let tok = resolver_token(c.clone()).await?;
+    match (c.provedor, http) {
+        (Provedor::Outlook, Some(client)) => {
+            graph::executar_em(client, graph_base, &tok, &ch).await?
+        }
+        (Provedor::Outlook, None) => graph::executar(&tok, &ch).await?,
+        (Provedor::Gmail, Some(client)) => {
+            gmail::executar_em(client, gmail_base, &tok, &ch).await?
+        }
+        (Provedor::Gmail, None) => gmail::executar(&tok, &ch).await?,
+    };
+    Ok(DraftResult {
+        saved: true,
+        provider: STORE.into(),
+        compose_id: None,
+        opened_window: false,
+        web_url: None,
+        note: format!(
+            "Rascunho com anexo salvo em Rascunhos de {} para você revisar. Nada foi enviado.",
+            c.email
+        ),
+    })
+}
+
+/// Cria um rascunho com um arquivo anexado na primeira conta conectada (Outlook ou Gmail). Nunca envia.
+pub async fn rascunho_com_anexo(
+    arquivo: &std::path::Path,
+    assunto: &str,
+) -> Result<DraftResult, String> {
+    rascunho_com_anexo_com(
+        arquivo,
+        assunto,
+        contas,
+        |c| async move { token(&c).await },
+        None,
+        graph::GRAPH,
+        gmail::GMAIL,
+    )
+    .await
 }
 
 /// Resposta no Gmail: mesma conversa (`threadId`), `In-Reply-To` e "Re:" no assunto do original.
@@ -1370,6 +1637,7 @@ mod tests {
     struct MockStats {
         tcp_connections: std::sync::atomic::AtomicUsize,
         total_requests: std::sync::atomic::AtomicUsize,
+        count_requests: std::sync::atomic::AtomicUsize,
         in_flight: std::sync::atomic::AtomicUsize,
         peak_in_flight: std::sync::atomic::AtomicUsize,
     }
@@ -1379,6 +1647,7 @@ mod tests {
             Self {
                 tcp_connections: std::sync::atomic::AtomicUsize::new(0),
                 total_requests: std::sync::atomic::AtomicUsize::new(0),
+                count_requests: std::sync::atomic::AtomicUsize::new(0),
                 in_flight: std::sync::atomic::AtomicUsize::new(0),
                 peak_in_flight: std::sync::atomic::AtomicUsize::new(0),
             }
@@ -1460,8 +1729,73 @@ mod tests {
                         stats_conn.in_flight.fetch_sub(1, Ordering::SeqCst);
 
                         let rota = path.split('?').next().unwrap_or(&path);
-                        let (status, body) = if let Some(rest) = rota.strip_prefix("/me/messages/")
-                        {
+                        let (status, body) = if rota == "/me/mailFolders/inbox/messages" {
+                            (
+                                "200 OK",
+                                serde_json::json!({
+                                    "value": [
+                                        {
+                                            "id": "ms1",
+                                            "subject": "Assunto Outlook 1",
+                                            "from": {
+                                                "emailAddress": {
+                                                    "name": "Ana",
+                                                    "address": "ana@sintetico.test"
+                                                }
+                                            },
+                                            "receivedDateTime": "2026-12-12T12:00:00Z",
+                                            "isRead": false,
+                                            "flag": { "flagStatus": "notFlagged" }
+                                        },
+                                        {
+                                            "id": "ms2",
+                                            "subject": "Assunto Outlook 2",
+                                            "from": {
+                                                "emailAddress": {
+                                                    "name": "Beto",
+                                                    "address": "beto@sintetico.test"
+                                                }
+                                            },
+                                            "receivedDateTime": "2026-12-12T11:00:00Z",
+                                            "isRead": true,
+                                            "flag": { "flagStatus": "flagged" }
+                                        }
+                                    ]
+                                })
+                                .to_string(),
+                            )
+                        } else if rota == "/me/mailFolders/inbox" {
+                            stats_conn.count_requests.fetch_add(1, Ordering::SeqCst);
+                            (
+                                "200 OK",
+                                serde_json::json!({
+                                    "unreadItemCount": 5,
+                                    "totalItemCount": 42
+                                })
+                                .to_string(),
+                            )
+                        } else if rota == "/users/me/messages" {
+                            (
+                                "200 OK",
+                                serde_json::json!({
+                                    "messages": [
+                                        { "id": "gm1" },
+                                        { "id": "gm2" }
+                                    ]
+                                })
+                                .to_string(),
+                            )
+                        } else if rota == "/users/me/labels/INBOX" {
+                            stats_conn.count_requests.fetch_add(1, Ordering::SeqCst);
+                            (
+                                "200 OK",
+                                serde_json::json!({
+                                    "messagesUnread": 7,
+                                    "messagesTotal": 55
+                                })
+                                .to_string(),
+                            )
+                        } else if let Some(rest) = rota.strip_prefix("/me/messages/") {
                             if let Some(id) = rest.strip_suffix("/attachments") {
                                 if id.contains("anexo-erro") {
                                     (
@@ -1498,6 +1832,22 @@ mod tests {
                                 (
                                     "500 Internal Server Error",
                                     r#"{"error":{"message":"falha gmail"}}"#.to_string(),
+                                )
+                            } else if path.contains("format=metadata") {
+                                (
+                                    "200 OK",
+                                    serde_json::json!({
+                                        "id": id,
+                                        "labelIds": ["INBOX", "UNREAD"],
+                                        "internalDate": "1797073200000",
+                                        "payload": {
+                                            "headers": [
+                                                { "name": "From", "value": "Clara <clara@sintetico.test>" },
+                                                { "name": "Subject", "value": format!("Assunto Gmail {id}") }
+                                            ]
+                                        }
+                                    })
+                                    .to_string(),
                                 )
                             } else {
                                 let texto = format!("Corpo Gmail {id}");
@@ -1813,6 +2163,628 @@ mod tests {
         assert!(
             tempo_depois < tempo_antes,
             "lote concorrente deveria ser mais rápido: antes={tempo_antes:?}, depois={tempo_depois:?}"
+        );
+    }
+
+    async fn iniciar_mock_rascunho() -> (
+        String,
+        Arc<std::sync::Mutex<Vec<(String, String, String)>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let recebidos: Arc<std::sync::Mutex<Vec<(String, String, String)>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let rec_srv = Arc::clone(&recebidos);
+
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let rec = Arc::clone(&rec_srv);
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut parts = req_line.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts.next().unwrap_or("").to_string();
+                    let mut content_len = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).await.unwrap_or(0) == 0
+                            || line == "\r\n"
+                            || line == "\n"
+                        {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.eq_ignore_ascii_case("content-length") {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    let mut body_buf = vec![0u8; content_len];
+                    if content_len > 0 && reader.read_exact(&mut body_buf).await.is_err() {
+                        return;
+                    }
+                    let body_str = String::from_utf8_lossy(&body_buf).into_owned();
+                    rec.lock().unwrap().push((method, path, body_str));
+
+                    let resp_body = r#"{"id":"draft-1"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = reader.get_mut().write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        (format!("http://{addr}"), recebidos, handle)
+    }
+
+    #[tokio::test]
+    async fn rascunho_com_anexo_cria_draft_no_outlook_e_no_gmail_sem_enviar() {
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+        use base64::Engine;
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-nativo-draft-{}-{}",
+            std::process::id(),
+            now_utc_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let arquivo = dir.join("contrato.pdf");
+        std::fs::write(&arquivo, b"%PDF-1.7-sintetico").unwrap();
+
+        let (base_url, recebidos, server) = iniciar_mock_rascunho().await;
+        let url = reqwest::Url::parse(&base_url).unwrap();
+        let http = crate::net::client(&url, Duration::from_secs(10)).unwrap();
+
+        // 1. Outlook (Microsoft Graph POST /me/messages com fileAttachment)
+        let conta_ms = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@outlook.test");
+        let res_ms = rascunho_com_anexo_com(
+            &arquivo,
+            "contrato.pdf",
+            move || vec![conta_ms],
+            |_| async { Ok("tok-ms".into()) },
+            Some(&http),
+            &base_url,
+            &base_url,
+        )
+        .await
+        .expect("rascunho outlook");
+        assert!(res_ms.saved);
+        assert_eq!(res_ms.provider, STORE);
+        assert!(res_ms.note.contains("eu@outlook.test"));
+
+        // 2. Gmail (Gmail API POST /users/me/drafts com multipart/mixed base64url)
+        let conta_gm = conta_provedor("fedcba9876543210", Provedor::Gmail, "eu@gmail.test");
+        let res_gm = rascunho_com_anexo_com(
+            &arquivo,
+            "contrato.pdf",
+            move || vec![conta_gm],
+            |_| async { Ok("tok-gm".into()) },
+            Some(&http),
+            &base_url,
+            &base_url,
+        )
+        .await
+        .expect("rascunho gmail");
+        assert!(res_gm.saved);
+        assert_eq!(res_gm.provider, STORE);
+        assert!(res_gm.note.contains("eu@gmail.test"));
+
+        // 3. Sem contas conectadas retorna erro claro
+        let sem_conta = rascunho_com_anexo_com(
+            &arquivo,
+            "contrato.pdf",
+            Vec::new,
+            |_| async { Ok("tok".into()) },
+            Some(&http),
+            &base_url,
+            &base_url,
+        )
+        .await;
+        assert!(sem_conta.is_err());
+        assert!(sem_conta.unwrap_err().contains("Nenhuma conta conectada"));
+
+        // 4. Arquivo acima do limite (3 MB) é recusado antes de chamar a API
+        let grande = dir.join("grande.bin");
+        std::fs::write(&grande, vec![0u8; MAX_ANEXO_RASCUNHO + 1]).unwrap();
+        let conta_ms2 = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@outlook.test");
+        let err_grande = rascunho_com_anexo_com(
+            &grande,
+            "grande.bin",
+            move || vec![conta_ms2],
+            |_| async { Ok("tok".into()) },
+            Some(&http),
+            &base_url,
+            &base_url,
+        )
+        .await;
+        assert!(err_grande.is_err());
+        assert!(err_grande.unwrap_err().contains("3 MB"));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let log = recebidos.lock().unwrap();
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0].0, "POST");
+        assert_eq!(log[0].1, "/me/messages");
+        let body_ms: Value = serde_json::from_str(&log[0].2).unwrap();
+        assert_eq!(body_ms["subject"], "contrato.pdf");
+        assert_eq!(body_ms["attachments"][0]["name"], "contrato.pdf");
+        assert_eq!(body_ms["attachments"][0]["contentType"], "application/pdf");
+        assert_eq!(
+            body_ms["attachments"][0]["contentBytes"],
+            STANDARD.encode(b"%PDF-1.7-sintetico")
+        );
+
+        assert_eq!(log[1].0, "POST");
+        assert_eq!(log[1].1, "/users/me/drafts");
+        let body_gm: Value = serde_json::from_str(&log[1].2).unwrap();
+        let raw_b64 = body_gm["message"]["raw"].as_str().unwrap();
+        let raw = String::from_utf8(URL_SAFE_NO_PAD.decode(raw_b64).unwrap()).unwrap();
+        assert!(raw.contains("Subject: contrato.pdf\r\n"));
+        assert!(raw.contains("Content-Type: application/pdf; name=\"contrato.pdf\""));
+        assert!(raw.contains(&STANDARD.encode(b"%PDF-1.7-sintetico")));
+    }
+
+    #[tokio::test]
+    async fn listar_contas_com_executa_em_paralelo_com_limite_de_concorrencia() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::time::{Duration, Instant};
+
+        let contas_lista: Vec<Conta> = (0..6)
+            .map(|i| {
+                let mut c = conta_provedor(
+                    &format!("000000000000000{i}"),
+                    if i % 2 == 0 {
+                        Provedor::Outlook
+                    } else {
+                        Provedor::Gmail
+                    },
+                    &format!("conta{i}@sintetico.test"),
+                );
+                c.nome = format!("Conta {i}");
+                c
+            })
+            .collect();
+
+        let em_voo = Arc::new(AtomicUsize::new(0));
+        let pico = Arc::new(AtomicUsize::new(0));
+        let atraso = Duration::from_millis(35);
+
+        let t0 = Instant::now();
+        let ev = Arc::clone(&em_voo);
+        let pk = Arc::clone(&pico);
+        let res = listar_contas_com(
+            &contas_lista,
+            50,
+            Filter::All,
+            1_797_041_725_000,
+            -180,
+            move |_, _, _| {
+                let ev = Arc::clone(&ev);
+                let pk = Arc::clone(&pk);
+                async move {
+                    let atual = ev.fetch_add(1, Ordering::SeqCst) + 1;
+                    pk.fetch_max(atual, Ordering::SeqCst);
+                    tokio::time::sleep(atraso).await;
+                    ev.fetch_sub(1, Ordering::SeqCst);
+                    Ok(LeituraConta {
+                        mensagens: vec![],
+                        nao_lidas: 1,
+                        total_reportado: 1,
+                    })
+                }
+            },
+        )
+        .await
+        .expect("listagem paralela");
+        let duracao = t0.elapsed();
+
+        let pico_visto = pico.load(Ordering::SeqCst);
+        assert!(
+            (2..=CONTAS_CONCORRENCIA).contains(&pico_visto),
+            "pico de contas em voo fora do intervalo esperado (2..={CONTAS_CONCORRENCIA}): {pico_visto}"
+        );
+        assert!(
+            duracao < atraso * 5,
+            "6 contas com limite {CONTAS_CONCORRENCIA} deveriam terminar em ~2 ondas, levou {duracao:?}"
+        );
+        assert_eq!(res.unread, 6);
+        assert_eq!(res.accounts.len(), 6);
+    }
+
+    #[tokio::test]
+    async fn listar_contas_com_preserva_ordem_e_propaga_erros_e_panico() {
+        use std::time::Duration;
+
+        let mut c0 = conta_provedor("0000000000000000", Provedor::Outlook, "a0@sintetico.test");
+        c0.nome = "Primeira".into();
+        let mut c1 = conta_provedor("0000000000000001", Provedor::Gmail, "a1@sintetico.test");
+        c1.nome = "Segunda".into();
+        let mut c2 = conta_provedor("0000000000000002", Provedor::Outlook, "a2@sintetico.test");
+        c2.nome = "Terceira".into();
+        let contas_lista = vec![c0, c1, c2];
+
+        // 1. Contas posteriores terminam primeiro; out.accounts e agregação permanecem na ordem de lista.
+        let ok = listar_contas_com(
+            &contas_lista,
+            20,
+            Filter::All,
+            1_797_041_725_000,
+            -180,
+            |c, _, _| async move {
+                let (atraso_ms, data_ms, nao_lidas) = match c.email.as_str() {
+                    "a0@sintetico.test" => (45, 1_797_041_000_000, 3),
+                    "a1@sintetico.test" => (20, 1_797_042_000_000, 4),
+                    _ => (5, 1_797_043_000_000, 5),
+                };
+                tokio::time::sleep(Duration::from_millis(atraso_ms)).await;
+                Ok(LeituraConta {
+                    mensagens: vec![super::super::outlook::Message {
+                        entry_id: id_composto(c.provedor, &c.id, "m1"),
+                        store_id: STORE.into(),
+                        account: c.email.clone(),
+                        sender_name: "Remetente".into(),
+                        address: "r@sintetico.test".into(),
+                        subject: c.nome.clone(),
+                        date: data_ms,
+                        unread: true,
+                        flagged: false,
+                        local: String::new(),
+                    }],
+                    nao_lidas,
+                    total_reportado: 10,
+                })
+            },
+        )
+        .await
+        .expect("sucesso fora de ordem");
+
+        assert_eq!(
+            ok.accounts,
+            vec![
+                ("Primeira".to_string(), "a0@sintetico.test".to_string()),
+                ("Segunda".to_string(), "a1@sintetico.test".to_string()),
+                ("Terceira".to_string(), "a2@sintetico.test".to_string()),
+            ]
+        );
+        assert_eq!(ok.unread, 12);
+        assert_eq!(ok.total_reported, 30);
+        assert_eq!(
+            ok.messages
+                .iter()
+                .map(|m| m.account.as_str())
+                .collect::<Vec<_>>(),
+            vec![
+                "a2@sintetico.test",
+                "a1@sintetico.test",
+                "a0@sintetico.test"
+            ]
+        );
+
+        // 2. Falha parcial com a2 falhando antes de a0: erros são unidos na ordem de lista.
+        let err = listar_contas_com(
+            &contas_lista,
+            20,
+            Filter::All,
+            1_797_041_725_000,
+            -180,
+            |c, _, _| async move {
+                match c.email.as_str() {
+                    "a0@sintetico.test" => {
+                        tokio::time::sleep(Duration::from_millis(35)).await;
+                        Err("falha lenta".into())
+                    }
+                    "a1@sintetico.test" => {
+                        tokio::time::sleep(Duration::from_millis(15)).await;
+                        Ok(LeituraConta {
+                            mensagens: vec![],
+                            nao_lidas: 1,
+                            total_reportado: 1,
+                        })
+                    }
+                    _ => {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                        Err("falha rapida".into())
+                    }
+                }
+            },
+        )
+        .await
+        .expect_err("falha parcial deve retornar Err");
+
+        assert_eq!(
+            err,
+            "a0@sintetico.test: falha lenta | a2@sintetico.test: falha rapida"
+        );
+
+        // 3. Pânico em uma tarefa é convertido em erro da conta (nunca descartado em silêncio).
+        let err_panico = listar_contas_com(
+            &contas_lista,
+            20,
+            Filter::All,
+            1_797_041_725_000,
+            -180,
+            |c, _, _| async move {
+                if c.email == "a1@sintetico.test" {
+                    panic!("falha simulada na tarefa");
+                }
+                Ok(LeituraConta {
+                    mensagens: vec![],
+                    nao_lidas: 0,
+                    total_reportado: 0,
+                })
+            },
+        )
+        .await
+        .expect_err("pânico em tarefa deve retornar Err");
+
+        assert!(
+            err_panico.contains("a1@sintetico.test"),
+            "erro de pânico deveria identificar a conta: {err_panico}"
+        );
+    }
+
+    #[tokio::test]
+    async fn listar_sobrepoe_contagem_e_buscar_pula_contagem_em_filtro() {
+        use std::sync::atomic::Ordering;
+        use std::time::Duration;
+
+        let latencia = Duration::from_millis(25);
+        let conta_ms = conta_provedor("0123456789abcdef", Provedor::Outlook, "ms@sintetico.test");
+
+        // 1. listar (incluir_contagem = true) sobrepõe listagem e contagem_entrada numa mesma conta.
+        let (base_url, stats, server) = iniciar_mock_http(latencia).await;
+        let url = reqwest::Url::parse(&base_url).unwrap();
+        let http = crate::net::client(&url, Duration::from_secs(10)).unwrap();
+        let transporte = Transporte::Mock {
+            http,
+            graph_base: Arc::from(base_url.as_str()),
+            gmail_base: Arc::from(base_url.as_str()),
+        };
+
+        let listing = listar_com_opcoes_em(
+            std::slice::from_ref(&conta_ms),
+            20,
+            "",
+            Filter::All,
+            true,
+            (1_797_076_800_000, -180),
+            transporte.clone(),
+        )
+        .await
+        .expect("listar com contagem");
+        server.abort();
+
+        assert_eq!(listing.messages.len(), 2);
+        assert_eq!(listing.unread, 5);
+        assert_eq!(listing.total_reported, 42);
+        assert_eq!(stats.total_requests.load(Ordering::SeqCst), 2);
+        assert_eq!(stats.count_requests.load(Ordering::SeqCst), 1);
+        assert!(
+            stats.peak_in_flight.load(Ordering::SeqCst) >= 2,
+            "listar deveria sobrepor listagem e contagem_entrada (pico={})",
+            stats.peak_in_flight.load(Ordering::SeqCst)
+        );
+
+        // 2. buscar (incluir_contagem = false) pula contagem_entrada mesmo sem termo de texto (só filtro).
+        let (base_url_busca, stats_busca, server_busca) = iniciar_mock_http(latencia).await;
+        let url_busca = reqwest::Url::parse(&base_url_busca).unwrap();
+        let http_busca = crate::net::client(&url_busca, Duration::from_secs(10)).unwrap();
+        let transporte_busca = Transporte::Mock {
+            http: http_busca,
+            graph_base: Arc::from(base_url_busca.as_str()),
+            gmail_base: Arc::from(base_url_busca.as_str()),
+        };
+
+        let busca = listar_com_opcoes_em(
+            std::slice::from_ref(&conta_ms),
+            20,
+            "",
+            Filter::Unread,
+            false,
+            (1_797_076_800_000, -180),
+            transporte_busca,
+        )
+        .await
+        .expect("buscar sem contagem");
+        server_busca.abort();
+
+        assert_eq!(busca.messages.len(), 1);
+        assert_eq!(busca.unread, 1);
+        assert_eq!(stats_busca.total_requests.load(Ordering::SeqCst), 1);
+        assert_eq!(stats_busca.count_requests.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn benchmark_listar_multiplas_contas_antes_e_depois() {
+        use std::sync::atomic::Ordering;
+        use std::time::{Duration, Instant};
+
+        let latencia = Duration::from_millis(12);
+        let contas_lista = vec![
+            conta_provedor("0123456789abcdef", Provedor::Outlook, "ms1@sintetico.test"),
+            conta_provedor("fedcba9876543210", Provedor::Gmail, "gm1@sintetico.test"),
+            conta_provedor("1111111111111111", Provedor::Outlook, "ms2@sintetico.test"),
+            conta_provedor("2222222222222222", Provedor::Gmail, "gm2@sintetico.test"),
+        ];
+        let agora_ms = 1_797_076_800_000;
+        let off = -180;
+
+        // Baseline: contas em sequência + contagem_entrada após terminar a listagem de cada conta.
+        let (base_antes, stats_antes, srv_antes) = iniciar_mock_http(latencia).await;
+        let url_antes = reqwest::Url::parse(&base_antes).unwrap();
+        let http_antes = crate::net::client(&url_antes, Duration::from_secs(10)).unwrap();
+        let t0 = Instant::now();
+        let mut total_msgs_antes = 0usize;
+        let mut nao_lidas_antes = 0i64;
+        for c in &contas_lista {
+            let msgs = match c.provedor {
+                Provedor::Outlook => {
+                    let v = graph::executar_em(
+                        &http_antes,
+                        &base_antes,
+                        "tok",
+                        &graph::listar_entrada(20, "", &graph::Recorte::Tudo),
+                    )
+                    .await
+                    .unwrap();
+                    graph::mensagens(&v, &c.id, &c.email, off)
+                }
+                Provedor::Gmail => {
+                    let ids = gmail::ids(
+                        &gmail::executar_em(
+                            &http_antes,
+                            &base_antes,
+                            "tok",
+                            &gmail::listar_ids(20, ""),
+                        )
+                        .await
+                        .unwrap(),
+                    );
+                    let mut out = Vec::with_capacity(ids.len());
+                    let mut tarefas = tokio::task::JoinSet::new();
+                    for id in ids {
+                        let http = http_antes.clone();
+                        let base = base_antes.clone();
+                        let ch = gmail::cabecalhos(&id);
+                        tarefas.spawn(
+                            async move { gmail::executar_em(&http, &base, "tok", &ch).await },
+                        );
+                    }
+                    while let Some(r) = tarefas.join_next().await {
+                        if let Ok(Ok(v)) = r {
+                            out.extend(gmail::mensagem(&v, &c.id, &c.email, off));
+                        }
+                    }
+                    out
+                }
+            };
+            let pedido = match c.provedor {
+                Provedor::Outlook => graph::contagem_entrada(),
+                Provedor::Gmail => gmail::contagem_entrada(),
+            };
+            let contagem = match c.provedor {
+                Provedor::Outlook => graph::executar_em(&http_antes, &base_antes, "tok", &pedido)
+                    .await
+                    .ok(),
+                Provedor::Gmail => gmail::executar_em(&http_antes, &base_antes, "tok", &pedido)
+                    .await
+                    .ok(),
+            };
+            let n = contagem
+                .as_ref()
+                .map(|v| match c.provedor {
+                    Provedor::Outlook => graph::nao_lidas(v),
+                    Provedor::Gmail => gmail::nao_lidas(v),
+                })
+                .filter(|&n| n >= 0)
+                .unwrap_or_else(|| msgs.iter().filter(|m| m.unread).count() as i64);
+            nao_lidas_antes += n;
+            total_msgs_antes += msgs.len();
+        }
+        let tempo_antes = t0.elapsed();
+        let reqs_antes = stats_antes.total_requests.load(Ordering::SeqCst);
+        let contagens_antes = stats_antes.count_requests.load(Ordering::SeqCst);
+        srv_antes.abort();
+
+        // Pós-correção (listar): contas em paralelo + listagem e contagem sobrepostas.
+        let (base_depois, stats_depois, srv_depois) = iniciar_mock_http(latencia).await;
+        let url_depois = reqwest::Url::parse(&base_depois).unwrap();
+        let http_depois = crate::net::client(&url_depois, Duration::from_secs(10)).unwrap();
+        let t1 = Instant::now();
+        let out_depois = listar_com_opcoes_em(
+            &contas_lista,
+            20,
+            "",
+            Filter::All,
+            true,
+            (agora_ms, off),
+            Transporte::Mock {
+                http: http_depois,
+                graph_base: Arc::from(base_depois.as_str()),
+                gmail_base: Arc::from(base_depois.as_str()),
+            },
+        )
+        .await
+        .unwrap();
+        let tempo_depois = t1.elapsed();
+        let reqs_depois = stats_depois.total_requests.load(Ordering::SeqCst);
+        let contagens_depois = stats_depois.count_requests.load(Ordering::SeqCst);
+        let pico_depois = stats_depois.peak_in_flight.load(Ordering::SeqCst);
+        srv_depois.abort();
+
+        // Pós-correção (buscar por filtro sem termo): pula contagem_entrada em todas as contas.
+        let (base_busca, stats_busca, srv_busca) = iniciar_mock_http(latencia).await;
+        let url_busca = reqwest::Url::parse(&base_busca).unwrap();
+        let http_busca = crate::net::client(&url_busca, Duration::from_secs(10)).unwrap();
+        let t2 = Instant::now();
+        let out_busca = listar_com_opcoes_em(
+            &contas_lista,
+            20,
+            "",
+            Filter::Unread,
+            false,
+            (agora_ms, off),
+            Transporte::Mock {
+                http: http_busca,
+                graph_base: Arc::from(base_busca.as_str()),
+                gmail_base: Arc::from(base_busca.as_str()),
+            },
+        )
+        .await
+        .unwrap();
+        let tempo_busca = t2.elapsed();
+        let reqs_busca = stats_busca.total_requests.load(Ordering::SeqCst);
+        let contagens_busca = stats_busca.count_requests.load(Ordering::SeqCst);
+        srv_busca.abort();
+
+        println!(
+            "[bench nativo::listar 4 contas] antes: {:?} ({} reqs, {} contagens) | depois listar: {:?} ({} reqs, {} contagens, pico {} em voo) | depois buscar filtro: {:?} ({} reqs, {} contagens)",
+            tempo_antes,
+            reqs_antes,
+            contagens_antes,
+            tempo_depois,
+            reqs_depois,
+            contagens_depois,
+            pico_depois,
+            tempo_busca,
+            reqs_busca,
+            contagens_busca
+        );
+
+        assert_eq!(total_msgs_antes, 8);
+        assert_eq!(out_depois.messages.len(), 8);
+        assert_eq!(nao_lidas_antes, 24);
+        assert_eq!(out_depois.unread, 24);
+        assert_eq!(reqs_antes, 12);
+        assert_eq!(reqs_depois, 12);
+        assert_eq!(contagens_antes, 4);
+        assert_eq!(contagens_depois, 4);
+        assert_eq!(reqs_busca, 8);
+        assert_eq!(contagens_busca, 0);
+        assert_eq!(out_busca.messages.len(), 6);
+        assert!(
+            tempo_depois < tempo_antes,
+            "listar paralelo deveria ser mais rápido: antes={tempo_antes:?}, depois={tempo_depois:?}"
+        );
+        assert!(
+            tempo_busca < tempo_antes,
+            "buscar paralelo sem contagem deveria ser mais rápido: antes={tempo_antes:?}, busca={tempo_busca:?}"
         );
     }
 }

@@ -4,7 +4,7 @@
 // - taskReminder: lembrete acionável na Ilha (Adiar 10m / Concluir / Abrir)
 // - chatTodoProposalCard: card editável dentro da bolha do chat para ```lumen-todo
 
-import { clear, h, svg } from "./dom";
+import { clear, h, labeledField, setPressed, svg, toggleButton } from "./dom";
 import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { TasksBridge, onEvent } from "../core/bridge";
 import { washRGBA } from "../core/layout";
@@ -437,30 +437,34 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
   let busy = false;
   let statusError = "";
 
-  const input = h("input", {
-    type: "text",
-    class: "chat-input task-capture-input",
-    placeholder: "Ex.: enviar relatório sexta 14h",
-    spellcheck: "false",
-  }) as HTMLInputElement;
+  const captureField = labeledField({
+    label: "Nova tarefa",
+    visuallyHiddenLabel: true,
+    idPrefix: "task-capture",
+    attrs: {
+      type: "text",
+      class: "chat-input task-capture-input",
+      placeholder: "Ex.: enviar relatório sexta 14h",
+      spellcheck: "false",
+    },
+  });
+  const input = captureField.control;
 
-  const micBtn = h(
-    "button",
-    {
-      type: "button",
+  const micBtn = toggleButton({
+    pressed: false,
+    label: "Ditar tarefa",
+    attrs: {
       class: "dictate-btn task-capture-mic",
       title: "Ditar tarefa pelo microfone",
-      "aria-label": "Ditar tarefa",
-      onclick: () => void toggleVoice(),
     },
-    svg(MIC_ICON, 13, { stroke: 1.8 }),
-  ) as HTMLButtonElement;
+    children: [svg(MIC_ICON, 13, { stroke: 1.8 })],
+    onClick: () => void toggleVoice(),
+  });
 
   const proposeBtn = h("button", {
     type: "button",
     class: "btn primary task-propose-btn",
     title: "Gerar cartão editável",
-    "aria-label": "Propor tarefa",
     text: "Criar proposta",
     onclick: () => void submitText(),
   }) as HTMLButtonElement;
@@ -468,6 +472,7 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
   const bar = h(
     "div",
     { class: "task-capture-bar" },
+    captureField.label,
     input,
     micBtn,
     proposeBtn,
@@ -521,7 +526,7 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
   const el = h("div", { class: "view" }, taskCard("amber", body));
 
   function sync() {
-    micBtn.classList.toggle("on", recording);
+    setPressed(micBtn, recording);
     micBtn.disabled = busy;
     proposeBtn.disabled = busy || recording || input.value.trim().length === 0;
     input.disabled = busy || recording;

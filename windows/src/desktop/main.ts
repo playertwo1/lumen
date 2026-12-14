@@ -14,17 +14,27 @@ import {
   onEvent,
   type DesktopMode,
 } from "../core/bridge";
+import { ensureLiveRegions } from "../core/live-region";
 import { companionButton, h, svg } from "../views/dom";
-import { tl } from "../i18n/i18n";
+import {
+  onLanguageChange,
+  resolveLanguage,
+  setLanguage,
+  systemLanguages,
+  t,
+  tl,
+} from "../i18n/i18n";
 import {
   CompanionActionPopover,
   type DesktopCornerId,
   type NudgeDirection,
 } from "../views/companion-popover";
 import { ICONS } from "../views/icons";
-import type { BotEmoteName } from "../core/layout";
+import type { BotEmoteName, BotStateName } from "../core/layout";
+import type { Settings } from "../core/state";
 import { Sound } from "../core/sound";
 import { BotEngine } from "../mochi/engine";
+import { MINI_STATE_LABEL } from "../mochi/minibots";
 import { CALM } from "../mochi/mood";
 import {
   DESKTOP_EVENTS,
@@ -110,7 +120,7 @@ export class DesktopMochi {
       id: "desktop-companion-btn",
       canvas,
       label: tl("Lumen compass"),
-      title: "Lumen na área de trabalho",
+      title: tl("Lumen on desktop"),
       onClick: (e) => {
         e.stopPropagation();
         if (this.pointerClickHandled) {
@@ -124,14 +134,16 @@ export class DesktopMochi {
     });
     this.companionBtn = companion.button;
     this.canvas = companion.canvas;
+    this.syncCompanionLabel();
+    onLanguageChange(() => this.syncCompanionLabel());
 
     this.menuTrigger = h(
       "button",
       {
         type: "button",
         class: "desktop-menu-trigger hit-target",
-        title: "Ações do companheiro",
-        "aria-label": "Ações do companheiro",
+        title: tl("Companion actions"),
+        "aria-label": tl("Companion actions"),
         "aria-haspopup": "dialog",
         "aria-expanded": "false",
         onclick: (e) => {
@@ -144,12 +156,12 @@ export class DesktopMochi {
     );
 
     this.popover = new CompanionActionPopover({
-      label: "Ações do Lumen",
+      label: tl("Lumen actions"),
       variant: "desktop",
       actions: [
         {
           id: "poke",
-          label: "Cutucar",
+          label: tl("Poke"),
           icon: "poke",
           accentIcon: true,
           closeOnSelect: false,
@@ -157,7 +169,7 @@ export class DesktopMochi {
         },
         {
           id: "home",
-          label: "Voltar para a Ilha",
+          label: tl("Return to Island"),
           icon: "returnHome",
           onSelect: () => {
             this.cancelPoke();
@@ -166,7 +178,7 @@ export class DesktopMochi {
         },
         {
           id: "wardrobe",
-          label: "Guarda-roupa",
+          label: tl("Wardrobe"),
           icon: "wardrobe",
           onSelect: () => {
             void emitToWindow(ISLAND, DESKTOP_EVENTS.wardrobe);
@@ -179,6 +191,7 @@ export class DesktopMochi {
       desktopCorners: {
         onSelect: (corner) => this.moveToCorner(corner),
       },
+      getInertTargets: () => [this.slot],
       onOpenChange: (open) => this.onPopoverOpenChange(open),
     });
 
@@ -197,10 +210,17 @@ export class DesktopMochi {
   }
 
   async start() {
+    ensureLiveRegions();
     void Sound.preload();
+    const boot = await Bridge.boot();
+    setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
+    this.syncCompanionLabel();
     const info = await Bridge.desktopInfo();
     if (info) this.mode = info.mode;
 
+    await onEvent<Settings>("settings-changed", (s) => {
+      setLanguage(resolveLanguage(s.language, systemLanguages()));
+    });
     await onEvent<DesktopSnapshot>(DESKTOP_EVENTS.state, (s) =>
       this.onSnapshot(s),
     );
@@ -305,6 +325,14 @@ export class DesktopMochi {
 
   // ── State ───────────────────────────────────────────────────────────────────
 
+  private syncCompanionLabel() {
+    const state: BotStateName = this.asleep ? "sleeping" : this.snap.state;
+    this.companionBtn.setAttribute(
+      "aria-label",
+      `${t("Lumen compass")}: ${t(MINI_STATE_LABEL[state])}`,
+    );
+  }
+
   private onSnapshot(s: DesktopSnapshot) {
     this.snap = s;
     this.engine.moodTarget = s.moodTarget;
@@ -314,6 +342,7 @@ export class DesktopMochi {
     if (agentActive(s.state)) this.lastAgentActive = performance.now();
     if (!this.asleep) this.engine.setState(s.state);
     this.updateSleep(performance.now());
+    this.syncCompanionLabel();
     this.schedule();
   }
 
@@ -327,6 +356,7 @@ export class DesktopMochi {
       this.asleep = false;
       this.engine.setState(this.snap.state, true);
       this.engine.setOutfit(this.snap.outfit, false);
+      this.syncCompanionLabel();
       this.schedule();
       return;
     }
@@ -357,6 +387,7 @@ export class DesktopMochi {
     if (sleep === this.asleep) return;
     this.asleep = sleep;
     this.engine.setState(sleep ? "sleeping" : this.snap.state);
+    this.syncCompanionLabel();
     // Asleep, Rust stops the cursor poll; his whole little window then listens
     // for the pointer, and the first move over it wakes him.
     void Bridge.desktopSetAsleep(sleep);
@@ -451,7 +482,11 @@ export class DesktopMochi {
   private isPopoverOrTrigger(target: EventTarget | null): boolean {
     const el = target as HTMLElement | null;
     if (!el?.closest) return false;
-    return Boolean(el.closest(".companion-popover, .desktop-menu-trigger"));
+    return Boolean(
+      el.closest(
+        ".companion-popover, .companion-popover-scrim, .desktop-menu-trigger",
+      ),
+    );
   }
 
   private wireInput() {
@@ -619,5 +654,9 @@ export class DesktopMochi {
   }
 }
 
-const canvas = document.querySelector("canvas");
-if (canvas instanceof HTMLCanvasElement) void new DesktopMochi(canvas).start();
+const canvas = document.querySelector?.("canvas");
+if (
+  typeof HTMLCanvasElement !== "undefined" &&
+  canvas instanceof HTMLCanvasElement
+)
+  void new DesktopMochi(canvas).start();

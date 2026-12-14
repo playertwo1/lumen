@@ -17,6 +17,13 @@
   pointer-events: none;
 }
 
+.companion-popover-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 39;
+  background: transparent;
+}
+
 .companion-popover {
   position: absolute;
   z-index: 40;

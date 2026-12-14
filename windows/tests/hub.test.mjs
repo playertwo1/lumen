@@ -74,18 +74,15 @@ const everyPage = [
   ...MAIL_PAGES,
   ...ASSISTANT_PAGES,
 ];
-// The fake status has no Windows (no user agent): the buttons a Linux build draws, in the sidebar's order.
-const windowsOnly = new Set(
-  [...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES].map((page) => page.id),
-);
+// Pilot pages stay hidden when the pilot flag is off.
+const pilotOnly = new Set(PILOT_PAGES.map((page) => page.id));
 const pages = SIDEBAR_GROUPS.flatMap((group) => group.pages)
-  .filter((id) => !windowsOnly.has(id))
+  .filter((id) => !pilotOnly.has(id))
   .map((id) => everyPage.find((page) => page.id === id));
 const general = pages.findIndex((page) => page.id === "general");
 const dictation = pages.findIndex((page) => page.id === "dictation");
-// Linux has no "E-mail" group: these are the headings it draws.
 const headings = SIDEBAR_GROUPS.filter((group) =>
-  group.pages.some((id) => !windowsOnly.has(id)),
+  group.pages.some((id) => !pilotOnly.has(id)),
 );
 
 beforeEach(() => {
@@ -184,7 +181,7 @@ test("language redraw retains the latest dictation state and key in the status l
   try {
     const status = root.find(".hub-status")[0];
     emit("flow-prefs", { enabled: true, key: "right_ctrl" });
-    emit("speech-models", { parakeet: { state: "ready" } });
+    emit("speech-models", { whisper: { state: "ready" }, whisperMb: 1066 });
     const english = status.textContent;
     assert.match(english, /^Ready · hold /);
     calls.length = 0;
@@ -247,6 +244,7 @@ test("groups open and close, remember it, and the arrow keys walk only what is o
     getItem: (key) => stored.get(key) ?? null,
     setItem: (key, value) => stored.set(key, value),
   };
+  const mail = headings.findIndex((group) => group.id === "mail");
   try {
     const { root, hub, off, buttons } = await openHub();
     try {
@@ -254,23 +252,23 @@ test("groups open and close, remember it, and the arrow keys walk only what is o
       const toggles = root.find(".hub-group");
       const open = () =>
         sections.map((section) => section.classList.contains("open"));
-      const voice = headings.findIndex((group) => group.id === "voice");
+      const day = headings.findIndex((group) => group.id === "day");
       assert.deepEqual(
         sections.map((section) => section.getAttribute("aria-label")),
         headings.map((group) => group.title()),
       );
       assert.deepEqual(
         open(),
-        headings.map((group) => group.id === "voice"),
+        headings.map((group) => group.id === "day"),
         "only the shown page's group",
       );
-      assert.equal(toggles[voice].getAttribute("aria-expanded"), "true");
+      assert.equal(toggles[day].getAttribute("aria-expanded"), "true");
 
-      toggles[0].fire("click");
-      assert.equal(open()[0], true);
-      assert.equal(toggles[0].getAttribute("aria-expanded"), "true");
+      toggles[mail].fire("click");
+      assert.equal(open()[mail], true);
+      assert.equal(toggles[mail].getAttribute("aria-expanded"), "true");
       assert.deepEqual(JSON.parse(stored.get("lumen.sidebar.open")), [
-        headings[0].id,
+        headings[mail].id,
       ]);
 
       buttons[general].fire("click");
@@ -315,9 +313,9 @@ test("groups open and close, remember it, and the arrow keys walk only what is o
     const again = await openHub();
     try {
       assert.equal(
-        again.root.find(".hub-section")[0].classList.contains("open"),
-        false,
-        "closed stays closed",
+        again.root.find(".hub-section")[mail].classList.contains("open"),
+        true,
+        "opened stays opened",
       );
     } finally {
       again.off();
@@ -386,7 +384,7 @@ test("cartões de ação: com a flag ligada aparece o grupo Piloto, sem disparar
   }
 });
 
-test("the Hub opens on the conversation board on Windows, on Dictation elsewhere", async () => {
+test("the Hub opens on the conversation board", async () => {
   const invoke = internals.invoke;
   const status = (platform) => ({
     prefs: {
@@ -409,15 +407,13 @@ test("the Hub opens on the conversation board on Windows, on Dictation elsewhere
       voiceViaChat: false,
       muteOthers: true,
       oneTapHandsFree: false,
-      speechModel: "parakeet",
+      speechModel: "whisper",
       commandButtons: null,
       livePreview: false,
     },
     models: {
-      parakeet: { state: "missing" },
-      downloadMb: 700,
       whisper: { state: "missing" },
-      whisperMb: 1036,
+      whisperMb: 1066,
     },
     keys: "ok",
     hasClaudeKey: false,
@@ -440,15 +436,6 @@ test("the Hub opens on the conversation board on Windows, on Dictation elsewhere
     } finally {
       windows.off();
     }
-
-    internals.invoke = async (cmd, args) =>
-      cmd === "flow_status" ? status("linux") : invoke(cmd, args);
-    const linux = await openHub();
-    try {
-      assert.equal(linux.hub.current(), "dictation");
-    } finally {
-      linux.off();
-    }
   } finally {
     internals.invoke = invoke;
   }
@@ -457,7 +444,10 @@ test("the Hub opens on the conversation board on Windows, on Dictation elsewhere
 test("document.title updates on Hub initial load, sidebar navigation, and language changes", async () => {
   const { off, buttons } = await openHub();
   try {
-    assert.equal(document.title, `${t("Dictation")} - ${PRODUCT_NAME}`);
+    assert.equal(
+      document.title,
+      `${t("Conversation board")} - ${PRODUCT_NAME}`,
+    );
 
     buttons[general].fire("click");
     await settle();
@@ -564,7 +554,7 @@ test("sidebar exposes a single command palette trigger and palette searches Page
       .map((el) => el.textContent);
     assert.ok(ptTitles.includes("API da Anthropic"));
 
-    // Linux build omits Windows-only pages (mail, kanban) and pilot disabled omits actionCards.
+    // Pilot disabled omits actionCards.
     ptInput.value = "cartoes de acao";
     ptInput.fire("input");
     assert.equal(
@@ -580,15 +570,14 @@ test("sidebar exposes a single command palette trigger and palette searches Page
 });
 
 test("shell error boundary catches page renderer failures, supports Try again, and keeps sidebar responsive", async () => {
-  let failDictation = true;
+  let failKanban = true;
   const root = dom.root();
   const hub = await startHub(root, {
     version: "test",
     flowPages: {
-      dictation: async (container) => {
-        if (failDictation)
-          throw new Error("TypeError: internal_tauri_cmd boom");
-        container.append(h("h1", { text: "Dictation recovered" }));
+      kanban: async (container) => {
+        if (failKanban) throw new Error("TypeError: internal_tauri_cmd boom");
+        container.append(h("h1", { text: "Kanban recovered" }));
       },
       styles: (container) => {
         container.append(h("h1", { text: "Styles ok" }));
@@ -603,7 +592,7 @@ test("shell error boundary catches page renderer failures, supports Try again, a
   const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
   const generalBtn = buttons[general];
 
-  // Initial dictation page threw: fallback error card is shown without raw stack/error leak.
+  // Initial kanban page threw: fallback error card is shown without raw stack/error leak.
   const alertBox = root.find(".hub-state-error")[0];
   assert.ok(alertBox, "error card renders when initial page renderer throws");
   assert.equal(alertBox.getAttribute("role"), "alert");
@@ -614,7 +603,7 @@ test("shell error boundary catches page renderer failures, supports Try again, a
   );
 
   // Retry succeeds once the failure clears.
-  failDictation = false;
+  failKanban = false;
   const retryBtn = alertBox
     .find("button")
     .find((b) => b.textContent === "Try again");
@@ -622,7 +611,7 @@ test("shell error boundary catches page renderer failures, supports Try again, a
   retryBtn.fire("click");
   await settle();
   assert.equal(root.find(".hub-state-error").length, 0);
-  assert.equal(root.find("H1")[0].textContent, "Dictation recovered");
+  assert.equal(root.find("H1")[0].textContent, "Kanban recovered");
 
   // renderNotch throwing also renders the error boundary and sidebar navigation still works.
   generalBtn.fire("click");
@@ -682,6 +671,8 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
   const { root, off, buttons } = await openHub();
   try {
     const side = root.querySelector("#hub-side");
+    const drawerDialog = root.querySelector(".hub-drawer-dialog");
+    const skipLink = root.querySelector(".hub-skip-link");
     const panel = root.find(".hub-panel")[0];
     const toggle = root.find(".hub-nav-toggle")[0];
     const close = root.find(".hub-nav-close")[0];
@@ -690,32 +681,53 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     const paletteTrigger = root.find(".hub-palette-trigger")[0];
 
     assert.ok(side, "sidebar has id=hub-side");
+    assert.ok(drawerDialog, "sidebar is wrapped in .hub-drawer-dialog");
+    assert.equal(drawerDialog.contains(side), true);
+    assert.equal(drawerDialog.getAttribute("role"), null);
+    assert.equal(drawerDialog.getAttribute("aria-modal"), null);
+    assert.equal(side.getAttribute("aria-modal"), null);
     assert.ok(paletteTrigger, "sidebar has unified command palette trigger");
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.equal(toggle.getAttribute("aria-controls"), "hub-side");
     assert.equal(toggle.getAttribute("aria-label"), t("Open navigation"));
     assert.equal(close.getAttribute("aria-label"), t("Close navigation"));
-    assert.equal(topbarTitle.textContent, t("Dictation"));
+    assert.equal(topbarTitle.textContent, t("Conversation board"));
+    assert.equal(skipLink.hasAttribute("inert"), false);
     assert.equal(panel.hasAttribute("inert"), false);
 
     // Open drawer
     toggle.fire("click");
     assert.equal(toggle.getAttribute("aria-expanded"), "true");
     assert.equal(side.classList.contains("drawer-open"), true);
-    assert.equal(side.getAttribute("aria-modal"), "true");
+    assert.equal(
+      side.getAttribute("aria-modal"),
+      null,
+      "<nav id='hub-side'> must never receive aria-modal",
+    );
+    assert.equal(drawerDialog.getAttribute("role"), "dialog");
+    assert.equal(drawerDialog.getAttribute("aria-modal"), "true");
+    assert.ok((drawerDialog.getAttribute("aria-label") || "").length > 0);
     assert.equal(scrim.classList.contains("drawer-open"), true);
+    assert.equal(skipLink.hasAttribute("inert"), true);
+    assert.equal(skipLink.getAttribute("aria-hidden"), "true");
     assert.equal(panel.hasAttribute("inert"), true);
+    assert.equal(panel.getAttribute("aria-hidden"), "true");
     assert.equal(
       document.activeElement,
       close,
       "initial focus moves to drawer close button",
     );
 
-    // Escape closes drawer and restores focus to toggle
+    // Escape closes drawer, removes dialog semantics & inert, and restores focus to toggle
     side.fire("keydown", { key: "Escape" });
     assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(drawerDialog.getAttribute("role"), null);
+    assert.equal(drawerDialog.getAttribute("aria-modal"), null);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(skipLink.hasAttribute("inert"), false);
+    assert.equal(skipLink.getAttribute("aria-hidden"), null);
     assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(panel.getAttribute("aria-hidden"), null);
     assert.equal(document.activeElement, toggle);
 
     // Close via scrim click
@@ -723,6 +735,7 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(side.classList.contains("drawer-open"), true);
     scrim.fire("click");
     assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(skipLink.hasAttribute("inert"), false);
     assert.equal(panel.hasAttribute("inert"), false);
     assert.equal(document.activeElement, toggle);
 
@@ -733,16 +746,30 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(side.classList.contains("drawer-open"), false);
     assert.equal(document.activeElement, toggle);
 
-    // Close via page selection and update topbar title
+    // Close via page selection, update topbar title, and move focus to main#hub-main
     toggle.fire("click");
     assert.equal(side.classList.contains("drawer-open"), true);
     buttons[general].fire("click");
     await settle();
+    await new Promise((r) => setTimeout(r, 80));
     assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(drawerDialog.getAttribute("role"), null);
+    assert.equal(drawerDialog.getAttribute("aria-modal"), null);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(skipLink.hasAttribute("inert"), false);
     assert.equal(panel.hasAttribute("inert"), false);
-    assert.equal(document.activeElement, toggle);
+    assert.equal(panel.id, "hub-main");
+    assert.equal(
+      document.activeElement,
+      panel,
+      "selecting a page from the narrow drawer moves focus to main#hub-main",
+    );
     assert.equal(topbarTitle.textContent, t("General"));
+    const politeRegion = document.body.querySelector(
+      '[data-live-region="polite"]',
+    );
+    assert.ok(politeRegion, "polite live region announces destination page");
+    assert.equal(politeRegion.textContent, t("General"));
 
     // Language change updates drawer toggle and close button labels
     setLanguage("pt-BR");
@@ -1323,7 +1350,7 @@ test("voicePage and stylesPage Claude key banners link to chat in one click", as
         defaultStyle: "natural",
       },
       hasClaudeKey: false,
-      models: { parakeet: { state: "ready" } },
+      models: { whisper: { state: "ready" } },
       summaryBackends: {},
     };
     const makeCtx = () => ({

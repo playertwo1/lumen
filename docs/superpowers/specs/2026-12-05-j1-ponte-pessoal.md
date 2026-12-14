@@ -115,11 +115,10 @@ Branch `feat/j1b-audio-janela`. A decisão de cada item está aqui e o teste que
 
 Conferido no código do sherpa-onnx da versão que o Lumen usa (1.13.8: `offline-recognizer-transducer-nemo-impl.h` e `utils.cc`) e no wrapper Rust (`offline_asr.rs`):
 
-- O Parakeet TDT que o ditado usa (`model_type = "nemo_transducer"`) **aceita** hotwords, mas só com `decoding_method = "modified_beam_search"`; hoje o Lumen usa a busca gulosa (o padrão), que **não** usa hotwords. Mudar o modo vale para o ditado inteiro (mais lento, resultado diferente) e não pôde ser medido: o Parakeet não está instalado nesta máquina (só o Whisper).
-- Com um modelo SentencePiece como o Parakeet, as palavras precisam ser quebradas em pedaços com `modeling_unit = "bpe"` e **`bpe_vocab`**, um arquivo (`bpe.vocab`) que o download fixado do modelo (`encoder`, `decoder`, `joiner`, `tokens.txt`, com SHA-256) **não traz**; o repositório do modelo no Hugging Face também não o publica. Sem ele o `EncodeHotwords` usaria um codificador nulo. Exigiria um novo download com verificação, ou gerar o vocabulário a partir do `tokens.txt` (não verificável aqui).
+- Modelos transducer no sherpa-onnx aceitam hotwords apenas com `decoding_method = "modified_beam_search"` e um `bpe.vocab` separado; esse motor legado foi removido do Lumen.
 - O perfil **Whisper** (e o Arara pt-BR, que é Whisper) **não tem** hotwords na API do sherpa-onnx (`OfflineWhisperModelConfig` não tem o campo).
 
-Conclusão: não cabe sem trocar o modo de decodificação do ditado inteiro e acrescentar um arquivo de modelo, sem como validar aqui. Nada foi trocado. As palavras do dicionário continuam ajustando só a grafia **depois** do reconhecimento (`text::prepare`), e as substituições ficam como estão. **Se o dono quiser**, é um item à parte: baixar o `bpe.vocab` do Parakeet v3 (fixando revisão e SHA-256), ligar `modified_beam_search` com `hotwords_file` só para o Parakeet, e medir 10 frases sintéticas com nomes do dicionário antes e depois (acerto e tempo), como o aceite pede.
+Conclusão: não cabe no modelo Whisper atual sem trocar de motor. Nada foi trocado. As palavras do dicionário continuam ajustando só a grafia **depois** do reconhecimento (`text::prepare`), e as substituições ficam como estão.
 
 ### Arquivos
 

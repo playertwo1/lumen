@@ -900,6 +900,11 @@ export const Bridge = {
   /** Registra no broker Rust que este compromisso já foi avisado (só hash opaco em disco). */
   proativoMarcarCompromisso: (eventId: string) =>
     call<void>("proativo_marcar_compromisso", { eventId }),
+  /** Confirma ao broker Rust se o aviso `proativo-aviso` foi exibido, silenciado ou suprimido. */
+  proativoConfirmarEntrega: (
+    deliveryId: string,
+    status: "displayed" | "suppressed" | "muted",
+  ) => call<void>("proativo_confirmar_entrega", { deliveryId, status }),
   // ── Player de música de qualquer app (src-tauri/src/music.rs) ──────────────
   /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
   musicRefresh: () => call<MusicState | null>("music_refresh"),

@@ -45,8 +45,12 @@ export interface ShortcutHost {
   openPainelAt(area: PainelArea): void;
 }
 
-/** What the open view is asked to do: open the highlighted item, toggle the diff. */
-export type ViewCommand = "openSelection" | "toggleDiff";
+/** What the open view is asked to do: open the highlighted item, toggle the diff, or decide an approval. */
+export type ViewCommand =
+  | "openSelection"
+  | "toggleDiff"
+  | "approveAllow"
+  | "approveDeny";
 
 function focusPill(host: ShortcutHost, id: string | null, open: boolean) {
   if (!id) return;
@@ -272,6 +276,12 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
       break;
     case "togglePainel":
       host.togglePainel?.();
+      break;
+    case "approveDecision":
+      if (State.view !== "approval") return;
+      host.viewCommand(
+        action.decision === "allow" ? "approveAllow" : "approveDeny",
+      );
       break;
   }
 }

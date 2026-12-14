@@ -239,20 +239,36 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   };
   void loadTemplates();
+  interface NotesPageState {
+    view: NotesView;
+    query: string;
+    selected: string | null;
+    tab: "summary" | "transcript";
+  }
+
+  const savedState = ctx.getPageState?.<NotesPageState>("notes");
   const targetNote = navTarget?.noteId
     ? (state.notes.find((n) => n.id === navTarget.noteId) ?? null)
     : null;
+  const restoredSelected =
+    !targetNote &&
+    savedState?.selected &&
+    state.notes.some((n) => n.id === savedState.selected)
+      ? savedState.selected
+      : null;
   let selected: string | null =
-    targetNote?.id ?? state.recording ?? state.notes[0]?.id ?? null;
-  let tab: "summary" | "transcript" = "summary";
+    targetNote?.id ??
+    restoredSelected ??
+    state.recording ??
+    state.notes[0]?.id ??
+    null;
+  let tab: "summary" | "transcript" = savedState?.tab ?? "summary";
   // Revisar abre primeiro só se houver pendências; notas antigas ficam em Todas.
   let view: NotesView = targetNote
     ? targetNote.review === "archived"
       ? "archived"
       : "all"
-    : reviewCount(state.notes) > 0
-      ? "review"
-      : "all";
+    : (savedState?.view ?? (reviewCount(state.notes) > 0 ? "review" : "all"));
   let taskDraft: {
     id: string;
     title: string;
@@ -338,10 +354,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     "Dite ideias no microfone ou salve pensamentos em texto, com resumo e comentários das suas personas.";
   page.append(ctx.hero("notes", heroTitle, heroSubtitle, [], true));
 
-  // On Windows an idea also listens with the dictation model (Whisper or Arara), so Parakeet is not required.
-  const ideaModelReady =
-    LUMEN_WINDOWS && ctx.status.models.whisper?.state === "ready";
-  if (ctx.status.models.parakeet.state !== "ready" && !ideaModelReady) {
+  if (ctx.status.models.whisper?.state !== "ready") {
     page.append(
       glowCard(
         pageAccent(),
@@ -352,26 +365,37 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         h("div", {
           class: "hub-note",
           text: LUMEN_WINDOWS
-            ? `Notas em texto já funcionam agora. Para ditar ideias por voz offline, baixe o Parakeet (${ctx.status.models.downloadMb ?? 0} MB).`
+            ? `Notas em texto já funcionam agora. Para ditar ideias por voz offline, baixe o Whisper (${ctx.status.models.whisperMb ?? 1066} MB).`
             : t(
-                "Coucou writes your calls on this computer with Parakeet, and tells the voices apart with a second small model. Both are downloaded once (about {0} MB), then everything works offline.",
-                { 0: ctx.status.models.downloadMb },
+                "Coucou writes your calls on this computer with Whisper, and tells the voices apart with a second small model. Both are downloaded once (about {0} MB), then everything works offline.",
+                { 0: ctx.status.models.whisperMb ?? 1066 },
               ),
         }),
-        modelsControl(ctx, () => ctx.navigate("notes")),
+        modelsControl(ctx, () => ctx.navigate("notes"), "whisper"),
       ),
     );
   }
 
-  let query = "";
+  let query = targetNote ? "" : (savedState?.query ?? "");
+  function persistState() {
+    ctx.setPageState?.<NotesPageState>("notes", {
+      view,
+      query,
+      selected,
+      tab,
+    });
+  }
   const search = h("input", {
     class: "hub-input notes-search-input",
     placeholder: t("Search"),
     "aria-label": t("Search"),
     type: "search",
+    value: query,
   }) as HTMLInputElement;
+  search.value = query;
   search.addEventListener("input", () => {
     query = search.value;
+    persistState();
     if (query.trim() && !allNotesHydrated) {
       void hydrateAllNotesForSearch();
     }
@@ -852,6 +876,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     view,
     (v) => {
       view = v;
+      persistState();
       drawList();
     },
   );
@@ -3383,6 +3408,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       editingLine?.noteId === note.id &&
       editingLine.lineId === line.id;
     let saidEl: HTMLElement;
+    let lineEditBtn: HTMLElement | null = null;
     if (isEditing && editingLine) {
       const textarea = h("textarea", {
         class: "notes-inline-textarea notes-line-textarea",
@@ -3443,10 +3469,19 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           drawDetail();
         };
         saidEl.addEventListener("click", openLineEditor);
+        lineEditBtn = iconButton(
+          "pencil",
+          "Editar trecho da transcrição",
+          openLineEditor,
+        );
+        lineEditBtn.classList.add("notes-row-edit-btn");
       }
     }
     const slot = h("div", { class: "notes-event-slot" });
-    const bodyChildren: (HTMLElement | null)[] = [whoEl, saidEl, slot];
+    const saidNode = lineEditBtn
+      ? h("div", { class: "notes-line-said-row" }, saidEl, lineEditBtn)
+      : saidEl;
+    const bodyChildren: (HTMLElement | null)[] = [whoEl, saidNode, slot];
     const el = h(
       "div",
       { class: "hub-line" },
@@ -3579,6 +3614,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return true;
   }
 
+  if (query.trim() && !allNotesHydrated) {
+    void hydrateAllNotesForSearch();
+  }
   if (selected) {
     await loadSelectedNote(selected, false);
   }
@@ -3610,6 +3648,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     currentRecordBtn = next;
   }, 1000);
   ctx.onLeave = () => {
+    persistState();
     left = true;
     const quickDraft = getQuickDraft();
     if (quickDraft) {

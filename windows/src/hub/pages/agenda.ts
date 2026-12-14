@@ -12,6 +12,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
   AgendaBridge,
@@ -296,6 +297,14 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   const days = h("div", { class: "ag-days" });
   const proposalsBox = h("div", { class: "ag-proposals" });
   const planBox = h("div", { class: "ag-plan" });
+  planBox.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && plan) {
+      e.preventDefault();
+      e.stopPropagation();
+      plan = null;
+      drawPlan();
+    }
+  });
   page.append(
     message.el,
     bar,
@@ -315,32 +324,32 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   let left = false;
 
   function drawBar() {
-    clear(bar);
-    const step = mode === "day" ? 1 : 7;
-    const seg = h("div", {
-      class: "ag-mode",
-      role: "group",
-      "aria-label": t("View"),
-    });
-    for (const [id, label] of [
-      ["day", t("Day")],
-      ["week", t("Week")],
-    ] as const) {
-      const b = button(
-        label,
-        () => {
-          mode = id;
-          void load();
-        },
-        id === mode ? "primary" : "",
-        true,
-      );
-      b.setAttribute("aria-pressed", String(id === mode));
-      seg.append(b);
-    }
-    bar.append(
-      seg,
-      button(
+    preserveFocusAroundRedraw(bar, () => {
+      clear(bar);
+      const step = mode === "day" ? 1 : 7;
+      const seg = h("div", {
+        class: "ag-mode",
+        role: "group",
+        "aria-label": t("View"),
+      });
+      for (const [id, label] of [
+        ["day", t("Day")],
+        ["week", t("Week")],
+      ] as const) {
+        const b = button(
+          label,
+          () => {
+            mode = id;
+            void load();
+          },
+          id === mode ? "primary" : "",
+          true,
+        );
+        b.setAttribute("aria-pressed", String(id === mode));
+        b.setAttribute("data-focus-key", `agenda-mode-${id}`);
+        seg.append(b);
+      }
+      const prevBtn = button(
         t("Previous"),
         () => {
           anchor = addDays(anchor, -step);
@@ -348,8 +357,9 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         },
         "",
         true,
-      ),
-      button(
+      );
+      prevBtn.setAttribute("data-focus-key", "agenda-prev");
+      const todayBtn = button(
         t("Today"),
         () => {
           anchor = dateIn(Date.now(), OWNER_ZONE);
@@ -357,8 +367,9 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         },
         "",
         true,
-      ),
-      button(
+      );
+      todayBtn.setAttribute("data-focus-key", "agenda-today");
+      const nextBtn = button(
         t("Next"),
         () => {
           anchor = addDays(anchor, step);
@@ -366,9 +377,17 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         },
         "",
         true,
-      ),
-      button(t("Plan the day"), () => void loadPlan(), "primary", true),
-    );
+      );
+      nextBtn.setAttribute("data-focus-key", "agenda-next");
+      const planBtn = button(
+        t("Plan the day"),
+        () => void loadPlan(),
+        "primary",
+        true,
+      );
+      planBtn.setAttribute("data-focus-key", "agenda-plan");
+      bar.append(seg, prevBtn, todayBtn, nextBtn, planBtn);
+    });
   }
 
   /** O chip de uma fonte desconectada vira botão que leva ao "Conectar" dela. */
@@ -539,51 +558,62 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawPlan(outcome = "") {
-    clear(planBox);
-    if (!plan) return;
-    const p = plan;
-    planBox.append(
-      sectionHeading(`${t("Plan for")} ${dayTitle(p.date)}`),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "A proposal only. Nothing goes to your calendar until you accept. Quiet hours: {from}h to {to}h.",
-          { from: String(p.quiet.startHour), to: String(p.quiet.endHour) },
-        ),
-      }),
-    );
-    if (p.todoCount === 0) {
-      planBox.append(
-        h("div", {
-          class: "hub-note",
-          text: t("No cards in “To do” on the board. Nothing to plan."),
-        }),
-      );
-    }
-    if (!p.complete) {
-      planBox.append(
-        alertBanner({
-          class: "hub-warn",
-          text: t(
-            "A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.",
-          ),
-          dedupeKey: "agenda-plan-incomplete",
-        }),
-      );
-    } else {
-      resetBannerDedupe("agenda-plan-incomplete", "assertive");
-    }
-    const list = h("div", { class: "ag-blocks" });
-    blocks.forEach((b, i) => {
-      list.append(
-        h(
-          "div",
-          { class: "ag-block" },
-          h("span", { class: "ag-block-time", text: blockLabel(b) }),
-          h("span", { class: "ag-block-title", text: b.title }),
-          contextualButton("−15", b.title, () => move(i, -1), "", true),
-          contextualButton("+15", b.title, () => move(i, 1), "", true),
-          contextualButton(
+    preserveFocusAroundRedraw(
+      planBox,
+      () => {
+        clear(planBox);
+        if (!plan) return;
+        const p = plan;
+        planBox.append(
+          sectionHeading(`${t("Plan for")} ${dayTitle(p.date)}`),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "A proposal only. Nothing goes to your calendar until you accept. Quiet hours: {from}h to {to}h.",
+              { from: String(p.quiet.startHour), to: String(p.quiet.endHour) },
+            ),
+          }),
+        );
+        if (p.todoCount === 0) {
+          planBox.append(
+            h("div", {
+              class: "hub-note",
+              text: t("No cards in “To do” on the board. Nothing to plan."),
+            }),
+          );
+        }
+        if (!p.complete) {
+          planBox.append(
+            alertBanner({
+              class: "hub-warn",
+              text: t(
+                "A calendar did not answer, so the free times may be wrong. The plan cannot be accepted now.",
+              ),
+              dedupeKey: "agenda-plan-incomplete",
+            }),
+          );
+        } else {
+          resetBannerDedupe("agenda-plan-incomplete", "assertive");
+        }
+        const list = h("div", { class: "ag-blocks" });
+        blocks.forEach((b, i) => {
+          const minusBtn = contextualButton(
+            "−15",
+            b.title,
+            () => move(i, -1),
+            "",
+            true,
+          );
+          minusBtn.setAttribute("data-focus-key", `plan-block-${i}-minus`);
+          const plusBtn = contextualButton(
+            "+15",
+            b.title,
+            () => move(i, 1),
+            "",
+            true,
+          );
+          plusBtn.setAttribute("data-focus-key", `plan-block-${i}-plus`);
+          const removeBtn = contextualButton(
             t("Remove"),
             b.title,
             () => {
@@ -592,48 +622,56 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
             },
             "",
             true,
-          ),
-        ),
-      );
-    });
-    planBox.append(list);
-    if (p.leftOut.length > 0) {
-      planBox.append(
-        h("div", {
-          class: "hub-note",
-          text: t("Did not fit today: {titles}", {
-            titles: p.leftOut.map((l) => l.title).join(", "),
-          }),
-        }),
-      );
-    }
-    const fits = blocksFit(p, blocks, []);
-    if (blocks.length > 0 && !fits) {
-      planBox.append(
-        alertBanner({
-          class: "hub-warn",
-          text: t("Blocks must stay inside the working hours and not overlap."),
-          dedupeKey: "agenda-plan-fits",
-        }),
-      );
-    } else {
-      resetBannerDedupe("agenda-plan-fits", "assertive");
-    }
-    const accept = button(
-      t("Accept plan"),
-      () => void acceptPlan(),
-      "primary",
-      true,
-    );
-    const ok = blocks.length > 0 && fits && p.complete && !busy;
-    accept.disabled = !ok;
-    accept.setAttribute("aria-disabled", String(!ok));
-    planBox.append(
-      h(
-        "div",
-        { class: "ag-actions" },
-        accept,
-        button(
+          );
+          removeBtn.setAttribute("data-focus-key", `plan-block-${i}-remove`);
+          list.append(
+            h(
+              "div",
+              { class: "ag-block" },
+              h("span", { class: "ag-block-time", text: blockLabel(b) }),
+              h("span", { class: "ag-block-title", text: b.title }),
+              minusBtn,
+              plusBtn,
+              removeBtn,
+            ),
+          );
+        });
+        planBox.append(list);
+        if (p.leftOut.length > 0) {
+          planBox.append(
+            h("div", {
+              class: "hub-note",
+              text: t("Did not fit today: {titles}", {
+                titles: p.leftOut.map((l) => l.title).join(", "),
+              }),
+            }),
+          );
+        }
+        const fits = blocksFit(p, blocks, []);
+        if (blocks.length > 0 && !fits) {
+          planBox.append(
+            alertBanner({
+              class: "hub-warn",
+              text: t(
+                "Blocks must stay inside the working hours and not overlap.",
+              ),
+              dedupeKey: "agenda-plan-fits",
+            }),
+          );
+        } else {
+          resetBannerDedupe("agenda-plan-fits", "assertive");
+        }
+        const accept = button(
+          t("Accept plan"),
+          () => void acceptPlan(),
+          "primary",
+          true,
+        );
+        accept.setAttribute("data-focus-key", "plan-accept");
+        const ok = blocks.length > 0 && fits && p.complete && !busy;
+        accept.disabled = !ok;
+        accept.setAttribute("aria-disabled", String(!ok));
+        const closeBtn = button(
           t("Close"),
           () => {
             plan = null;
@@ -641,20 +679,28 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
           },
           "",
           true,
-        ),
-      ),
+        );
+        closeBtn.setAttribute("data-focus-key", "plan-close");
+        planBox.append(h("div", { class: "ag-actions" }, accept, closeBtn));
+        if (outcome) {
+          planBox.append(
+            statusBanner({
+              class: "hub-note",
+              text: outcome,
+              dedupeKey: "agenda-plan-outcome",
+            }),
+          );
+        } else {
+          resetBannerDedupe("agenda-plan-outcome", "polite");
+        }
+      },
+      {
+        fallback: () =>
+          bar.querySelector(
+            '[data-focus-key="agenda-plan"]',
+          ) as HTMLElement | null,
+      },
     );
-    if (outcome) {
-      planBox.append(
-        statusBanner({
-          class: "hub-note",
-          text: outcome,
-          dedupeKey: "agenda-plan-outcome",
-        }),
-      );
-    } else {
-      resetBannerDedupe("agenda-plan-outcome", "polite");
-    }
   }
 
   function move(i: number, steps: number) {

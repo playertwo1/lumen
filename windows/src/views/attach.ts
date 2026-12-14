@@ -2,7 +2,7 @@
 // vira um chip acima da caixa (com × para tirar) antes de enviar. Só o tipo e o id vão ao Rust,
 // que lê o conteúdo e o manda delimitado como dado, nunca como instrução.
 
-import { clear, h } from "./dom";
+import { clear, disclosureButton, h, setExpanded } from "./dom";
 import {
   Bridge,
   type ChatAttachable,
@@ -41,13 +41,6 @@ export function attachPicker(onChange: () => void): AttachPicker {
   let chosen: ChatAttachable | null = null;
   let items: ChatAttachable[] = [];
 
-  const button = h("button", {
-    type: "button",
-    class: "chat-attach-btn",
-    title: "Anexar uma tarefa ou nota",
-    "aria-label": "Anexar uma tarefa ou nota",
-    text: "📎",
-  }) as HTMLButtonElement;
   const search = h("input", {
     type: "text",
     class: "chat-attach-search",
@@ -57,7 +50,19 @@ export function attachPicker(onChange: () => void): AttachPicker {
   }) as HTMLInputElement;
   const results = h("div", { class: "chat-attach-results" });
   const menu = h("div", { class: "chat-attach-menu" }, search, results);
-  menu.hidden = true;
+  const button = disclosureButton({
+    expanded: false,
+    controls: menu,
+    controlsIdPrefix: "chat-attach-menu",
+    activeClass: "open",
+    syncTarget: "hidden",
+    label: "Anexar uma tarefa ou nota",
+    attrs: {
+      class: "chat-attach-btn",
+      title: "Anexar uma tarefa ou nota",
+    },
+    text: "📎",
+  });
   const chipRow = h("div", { class: "chip-row chat-attach-row" });
 
   function drawResults() {
@@ -127,13 +132,19 @@ export function attachPicker(onChange: () => void): AttachPicker {
   }
 
   function close() {
-    menu.hidden = true;
-    button.classList.remove("open");
+    setExpanded(button, false, {
+      controls: menu,
+      activeClass: "open",
+      syncTarget: "hidden",
+    });
   }
 
   async function open() {
-    menu.hidden = false;
-    button.classList.add("open");
+    setExpanded(button, true, {
+      controls: menu,
+      activeClass: "open",
+      syncTarget: "hidden",
+    });
     search.value = "";
     items = (await Bridge.chatAttachables()) ?? [];
     drawResults();

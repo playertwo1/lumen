@@ -4,6 +4,7 @@
 // entra na tela como texto (textContent), nunca como HTML.
 
 import { liveBannerSlot } from "../../core/live-region";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
   WebBridge,
@@ -42,6 +43,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   let config: WebConfig = { ligado: false, dominios: [] };
   let navegador: NavegadorView | null = null;
   let asking = false;
+  let pendingMasterFocus: "cancel" | "switch" | null = null;
   let typed = "";
 
   function show(result: WebResult<WebConfig>) {
@@ -71,13 +73,19 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       ),
       on: config.ligado,
       asking,
+      dedupeKey: "navegacaoweb-master-confirm",
       onAsk: () => {
         asking = true;
+        pendingMasterFocus = "cancel";
         draw();
       },
-      onConfirm: () => void WebBridge.ligar(true).then(show),
+      onConfirm: () => {
+        pendingMasterFocus = "switch";
+        void WebBridge.ligar(true).then(show);
+      },
       onCancel: () => {
         asking = false;
+        pendingMasterFocus = "switch";
         draw();
       },
       onTurnOff: () => void WebBridge.ligar(false).then(show),
@@ -134,20 +142,33 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function draw() {
-    clear(box);
-    box.append(master(), label(t("Agent Browser")));
-    box.append(
-      card(
-        h("div", {
-          class: "hub-note",
-          text: navegador
-            ? textoDoNavegador(navegador)
-            : t("Checking Agent Browser…"),
-        }),
-      ),
-    );
-    box.append(label(t("Your browser")), donoCard());
-    box.append(label(t("Allowed domains")), dominiosCard());
+    preserveFocusAroundRedraw(box, () => {
+      clear(box);
+      box.append(master(), label(t("Agent Browser")));
+      box.append(
+        card(
+          h("div", {
+            class: "hub-note",
+            text: navegador
+              ? textoDoNavegador(navegador)
+              : t("Checking Agent Browser…"),
+          }),
+        ),
+      );
+      box.append(label(t("Your browser")), donoCard());
+      box.append(label(t("Allowed domains")), dominiosCard());
+    });
+    if (pendingMasterFocus === "cancel") {
+      pendingMasterFocus = null;
+      (
+        box.querySelector('[data-confirm-cancel="true"]') as HTMLElement | null
+      )?.focus?.();
+    } else if (pendingMasterFocus === "switch") {
+      pendingMasterFocus = null;
+      (
+        box.querySelector('[data-master-switch="true"]') as HTMLElement | null
+      )?.focus?.();
+    }
   }
 
   show(await WebBridge.config());

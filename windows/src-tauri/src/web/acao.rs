@@ -30,6 +30,8 @@ use super::leitura::{abrir_permitida, erro as erro_tool, limpo, Vez};
 use super::pagina::{self, Achado, Pagina, Protegido};
 use crate::computer_use::adaptador::{Localizador, Processo, ProcessoReal};
 use crate::computer_use::bloqueio::{self, Cofre, CofreReal};
+pub use crate::computer_use::comum::Fim;
+use crate::computer_use::comum::{self, texto_a_digitar, texto_curto};
 use crate::mochi::registry::{
     ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
 };
@@ -101,30 +103,6 @@ fn invalido(m: &str) -> ToolError {
     ToolError::InvalidInput(m.into())
 }
 
-fn texto_curto(v: &Value, max: usize, campo: &str) -> Result<String, ToolError> {
-    let t = v
-        .as_str()
-        .ok_or_else(|| invalido(&format!("{campo} deve ser texto")))?
-        .trim();
-    if t.is_empty() || t.chars().count() > max || t.chars().any(char::is_control) {
-        return Err(invalido(&format!("{campo} inválido")));
-    }
-    Ok(t.to_string())
-}
-
-/// O texto a digitar: até 500 caracteres; quebra de linha e tabulação valem, os demais controles não.
-fn texto_a_digitar(v: &Value) -> Result<String, ToolError> {
-    let t = v.as_str().ok_or_else(|| invalido("texto deve ser texto"))?;
-    if t.is_empty()
-        || t.chars().count() > MAX_TEXTO_PASSO
-        || t.chars()
-            .any(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'))
-    {
-        return Err(invalido("texto inválido"));
-    }
-    Ok(t.to_string())
-}
-
 fn elemento(v: &Value) -> Result<Elemento, ToolError> {
     let o = v
         .as_object()
@@ -182,6 +160,7 @@ fn passo_de(p: &Value) -> Result<Passo, ToolError> {
             texto: texto_a_digitar(
                 obj.get("texto")
                     .ok_or_else(|| invalido("preencher exige o texto"))?,
+                MAX_TEXTO_PASSO,
             )?,
         },
         _ => return Err(invalido("a ação deve ser clicar ou preencher")),
@@ -260,6 +239,7 @@ pub fn planejar_envio(args: &Value) -> Result<Pedido, ToolError> {
                 texto: texto_a_digitar(
                     o.get("texto")
                         .ok_or_else(|| invalido("o campo exige o texto"))?,
+                    MAX_TEXTO_PASSO,
                 )?,
             },
             alvo: elemento(
@@ -432,14 +412,6 @@ pub struct Ambiente<'a> {
     pub cofre: &'a dyn Cofre,
     pub cancelado: &'a dyn Fn() -> bool,
     pub pausa: &'a dyn Fn(Duration),
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Fim {
-    Concluida,
-    Interrompida,
-    Recusada,
-    Falhou,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -731,12 +703,7 @@ impl Relatorio {
 }
 
 pub fn desfecho_da_ferramenta(rel: Relatorio) -> Result<Value, ToolError> {
-    match rel.fim {
-        Fim::Concluida => Ok(rel.como_json()),
-        Fim::Interrompida => Err(ToolError::Cancelled),
-        Fim::Recusada => Err(ToolError::PermissionDenied(rel.texto_de_falha())),
-        Fim::Falhou => Err(ToolError::ExecutionFailed(rel.texto_de_falha())),
-    }
+    comum::desfecho_da_ferramenta(rel.fim, || rel.como_json(), || rel.texto_de_falha())
 }
 
 /// A execução, com tudo injetado (os testes usam adaptador falso).
@@ -774,23 +741,8 @@ pub fn rodar(
 
 // ── As ferramentas ────────────────────────────────────────────────────────────
 
-fn verificar(_args: &Value, out: &Value) -> Result<(), ToolError> {
-    if out.get("ok") == Some(&json!(true))
-        && out
-            .get("passos")
-            .and_then(Value::as_array)
-            .is_some_and(|p| !p.is_empty())
-    {
-        Ok(())
-    } else {
-        Err(ToolError::VerificationFailed(
-            "a ação não terminou com efeito confirmado".into(),
-        ))
-    }
-}
-
 fn verificar_envio(args: &Value, out: &Value) -> Result<(), ToolError> {
-    verificar(args, out)?;
+    comum::verificar(args, out)?;
     if out.get("enviado") == Some(&json!(true)) {
         Ok(())
     } else {
@@ -802,25 +754,7 @@ fn verificar_envio(args: &Value, out: &Value) -> Result<(), ToolError> {
 
 /// Só a contagem e o resultado: nunca o endereço, o domínio, o nome do campo, o texto digitado nem a página.
 fn audit(args: &Value, res: &Result<Value, ToolError>) -> String {
-    let pedidos = args
-        .get("passos")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    match res {
-        Ok(v) => format!(
-            "agir na página: {} passos, efeito confirmado",
-            v.get("passos")
-                .and_then(Value::as_array)
-                .map_or(0, Vec::len)
-        ),
-        Err(ToolError::PermissionDenied(_)) => {
-            format!("agir na página: {pedidos} passos pedidos, recusado")
-        }
-        Err(ToolError::Cancelled) => {
-            format!("agir na página: {pedidos} passos pedidos, interrompido")
-        }
-        Err(_) => format!("agir na página: {pedidos} passos pedidos, falhou"),
-    }
+    comum::auditar_passos("agir na página", args, res)
 }
 
 fn audit_envio(args: &Value, res: &Result<Value, ToolError>) -> String {
@@ -951,7 +885,7 @@ pub fn tool() -> ToolDefinition {
         check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run,
         execute: exec,
-        verify: verificar,
+        verify: comum::verificar,
         audit_summary: audit,
     }
 }
@@ -1121,6 +1055,7 @@ mod tests {
     use super::super::adaptador::falsos as fa;
     use super::falsa::*;
     use super::*;
+    use crate::computer_use::comum::verificar;
     use crate::mochi::registry::ToolContext;
     use std::cell::Cell;
 

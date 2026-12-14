@@ -7,7 +7,7 @@
 // island/spotify.ts. A click changes the page's copy at once and Spotify
 // confirms it, as the Mac's controller does.
 
-import { h, svg, clear, dot } from "./dom";
+import { h, svg, clear, dot, setPressed, toggleButton } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import { State, type AgentTask } from "../core/state";
@@ -34,7 +34,7 @@ import {
 } from "./now-playing";
 import { createMiniBot } from "../mochi/minibots";
 import { pillDefinition } from "../core/pills";
-import { N_, t } from "../i18n/i18n";
+import { N_, t, tl } from "../i18n/i18n";
 
 function lighter(hex: string, amount: number): string {
   const v = parseInt(hex.replace("#", ""), 16);
@@ -108,7 +108,11 @@ function pillButton(
   icon: string,
   onClick: () => void,
 ): HTMLButtonElement {
-  const b = h("button", { type: "button", class: "np-pill-btn" }, svg(icon, 8));
+  const b = h(
+    "button",
+    { type: "button", class: "np-pill-btn hit-target" },
+    svg(icon, 8),
+  );
   b.style.borderColor = `${color}24`;
   b.addEventListener("click", (e) => {
     e.stopPropagation();
@@ -247,12 +251,14 @@ export function buildSpotifyCard(): SpotifyCardHost {
       State.view === "overview",
   });
 
-  const shuffle = nowPlayingIconButton(
-    ICONS.shuffle,
-    10,
-    () => setFlag("shuffle", !Spotify.state.shuffle),
-    { stroke: 2.2 },
-  );
+  const shuffle = toggleButton({
+    pressed: false,
+    activeClass: null,
+    label: tl("Shuffle"),
+    attrs: { class: "np-icon" },
+    children: [svg(ICONS.shuffle, 10, { stroke: 2.2 })],
+    onClick: () => setFlag("shuffle", !Spotify.state.shuffle),
+  });
   const prev = nowPlayingIconButton(
     ICONS.backward,
     11,
@@ -265,12 +271,14 @@ export function buildSpotifyCard(): SpotifyCardHost {
     () => void Bridge.spotifyControl("next"),
     { color: "#C5C8CD" },
   );
-  const repeat = nowPlayingIconButton(
-    ICONS.repeat,
-    10,
-    () => setFlag("repeat", !Spotify.state.repeat),
-    { stroke: 2.2 },
-  );
+  const repeat = toggleButton({
+    pressed: false,
+    activeClass: null,
+    label: tl("Repeat"),
+    attrs: { class: "np-icon" },
+    children: [svg(ICONS.repeat, 10, { stroke: 2.2 })],
+    onClick: () => setFlag("repeat", !Spotify.state.repeat),
+  });
   const play = buildNowPlayingPlayButton(togglePlay);
   const volIcon = h("span", { class: "np-vol-icon" });
   const volume = new NowPlayingBar(
@@ -345,11 +353,11 @@ export function buildSpotifyCard(): SpotifyCardHost {
     progress.paint();
 
     shuffle.style.color = s.shuffle ? green : "#6B7079";
-    const shuffleLabel = s.shuffle ? t("Shuffle on") : t("Shuffle off");
-    shuffle.title = shuffleLabel;
-    shuffle.setAttribute("aria-label", shuffleLabel);
+    shuffle.title = s.shuffle ? t("Shuffle on") : t("Shuffle off");
+    setPressed(shuffle, s.shuffle, null);
     repeat.style.color = s.repeat ? green : "#6B7079";
     repeat.title = s.repeat ? t("Repeat on") : t("Repeat off");
+    setPressed(repeat, s.repeat, null);
     prev.title = t("Previous");
     next.title = t("Next");
     play.sync(s.playing, s.playing ? t("Pause") : t("Play"));

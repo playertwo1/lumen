@@ -154,7 +154,7 @@ test("panel toggles, tags, and island launcher/notification accents resolve to c
 });
 
 test("integration_player uses copper-amber #E99A3D while preserving third-party brand colors", () => {
-  const settingsMain = readSrc("settings/main.ts");
+  const settingsMain = readSrc("settings/page-integrations.ts");
   const pillsTs = readSrc("core/pills.ts");
   const musicTs = readSrc("views/music.ts");
 

@@ -1,5 +1,7 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readdirSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls } from "./tauri.mjs";
@@ -34,24 +36,31 @@ document.visibilityState = "hidden";
 document.addEventListener = () => {};
 window.addEventListener = () => {};
 
-const { badgedControl, describeControl, h, relabel } = await import(
-  "../src/views/dom.ts"
-);
+const { badgedControl, describeControl, h, labeledField, relabel } =
+  await import("../src/views/dom.ts");
 const { setLanguage, tl, t } = await import("../src/i18n/i18n.ts");
 const hubUi = await import("../src/hub/ui.ts");
 const settingsParts = await import("../src/settings/parts.ts");
 const settingsMain = await import("../src/settings/main.ts");
+const { generalSection } = await import("../src/settings/page-general.ts");
 const { dictionaryPage, snippetsPage } = await import(
   "../src/hub/pages/words.ts"
 );
 const { whatsappSection } = await import("../src/settings/whatsapp.ts");
+const { whatsappPessoalSection } = await import(
+  "../src/settings/whatsapp-pessoal.ts"
+);
 const { buildClipboardView } = await import(
   "../src/views/area-transferencia.ts"
 );
 const { buildPrompt } = await import("../src/views/chat.ts");
+const { buildTaskCaptureView } = await import("../src/views/tasks.ts");
+const { buildLaunch } = await import("../src/views/launch.ts");
+const { buildCoucoudoroCard } = await import("../src/views/coucoudoro.ts");
+const { buildMailCard } = await import("../src/views/mail.ts");
 const { buildViews } = await import("../src/views/views.ts");
 const { State, DEFAULT_SETTINGS } = await import("../src/core/state.ts");
-const { MailChat } = await import("../src/core/mail.ts");
+const { MAIL_ID, MailChat } = await import("../src/core/mail.ts");
 const { Recap } = await import("../src/recap/recap.ts");
 
 beforeEach(() => {
@@ -277,7 +286,7 @@ test("settings toggle(), setSwitch(), labeledRow(), and generalSection() keep .o
   assert.equal(sw.getAttribute("aria-describedby"), hint.id);
 
   // generalSection wires all selects, inputs, and switches
-  const sec = settingsMain.generalSection();
+  const sec = generalSection();
   for (const s of sec.find("SELECT")) {
     const hasFor = sec
       .find("LABEL")
@@ -557,4 +566,391 @@ test("words.ts dictionaryPage, snippetsPage, and settings/whatsapp.ts pair nativ
     const paired = waLabels.find((l) => l.getAttribute("for") === ctrl.id);
     assert.ok(paired, "whatsapp control is paired with a <label for>");
   }
+});
+
+function accessibleNameForControl(root, ctrl) {
+  const ariaLabel = ctrl.getAttribute("aria-label")?.trim();
+  if (ariaLabel) return ariaLabel;
+  const labelledBy = ctrl.getAttribute("aria-labelledby")?.trim();
+  if (labelledBy) {
+    const text = labelledBy
+      .split(/\s+/)
+      .map((id) => root.querySelector(`#${id}`)?.textContent?.trim() ?? "")
+      .filter(Boolean)
+      .join(" ");
+    if (text) return text;
+  }
+  if (ctrl.id) {
+    const paired = root
+      .find("LABEL")
+      .find((l) => l.getAttribute("for") === ctrl.id);
+    const labelText = paired?.textContent?.trim();
+    if (labelText) return labelText;
+  }
+  let cur = ctrl.parentNode;
+  while (cur) {
+    if (cur.tagName === "LABEL") {
+      const text = cur.textContent?.trim();
+      if (text) return text;
+    }
+    cur = cur.parentNode;
+  }
+  return "";
+}
+
+test("labeledField generates unique IDs, pairs <label for>, supports .sr-only and <textarea>, and relabels live", () => {
+  const a = labeledField({
+    label: tl("What should the agent do?"),
+    visuallyHiddenLabel: true,
+    idPrefix: "test-input",
+    attrs: {
+      type: "text",
+      placeholder: tl("What should the agent do?"),
+    },
+  });
+  const b = labeledField({
+    tag: "textarea",
+    label: tl("What did you finish?"),
+    fieldClass: "custom-field",
+    labelClass: "custom-label",
+    idPrefix: "test-input",
+    attrs: {
+      rows: "3",
+      placeholder: tl("What did you finish?"),
+    },
+  });
+
+  assert.equal(a.control.tagName, "INPUT");
+  assert.equal(b.control.tagName, "TEXTAREA");
+  assert.ok(a.control.id.startsWith("test-input-"));
+  assert.ok(b.control.id.startsWith("test-input-"));
+  assert.notEqual(a.control.id, b.control.id);
+  assert.equal(a.label.getAttribute("for"), a.control.id);
+  assert.equal(b.label.getAttribute("for"), b.control.id);
+  assert.equal(a.label.classList.contains("sr-only"), true);
+  assert.equal(b.label.classList.contains("sr-only"), false);
+  assert.equal(b.label.classList.contains("custom-label"), true);
+  assert.equal(b.el.classList.contains("custom-field"), true);
+  assert.equal(a.label.textContent, t("What should the agent do?"));
+  assert.equal(
+    a.control.getAttribute("placeholder"),
+    t("What should the agent do?"),
+  );
+  assert.equal(b.label.textContent, t("What did you finish?"));
+
+  setLanguage("pt-BR");
+  relabel();
+  assert.equal(a.label.textContent, t("What should the agent do?"));
+  assert.equal(
+    a.control.getAttribute("placeholder"),
+    t("What should the agent do?"),
+  );
+  assert.equal(b.label.textContent, t("What did you finish?"));
+  assert.equal(
+    b.control.getAttribute("placeholder"),
+    t("What did you finish?"),
+  );
+});
+
+test("all five affected views expose programmatic accessible names on every input and textarea", () => {
+  // 1. tasks.ts — buildTaskCaptureView
+  const taskView = buildTaskCaptureView({
+    collapse: () => {},
+    keyboard: () => {},
+    holdOpen: () => {},
+    onHeightChange: () => {},
+  });
+  const taskInputs = [
+    ...taskView.el.find("INPUT"),
+    ...taskView.el.find("TEXTAREA"),
+  ];
+  assert.ok(taskInputs.length >= 1);
+  for (const ctrl of taskInputs) {
+    assert.ok(
+      accessibleNameForControl(taskView.el, ctrl).length > 0,
+      "task capture input has a non-empty accessible name",
+    );
+  }
+  const taskBarLabel = taskView.el
+    .querySelector(".task-capture-bar")
+    ?.find("LABEL")[0];
+  assert.ok(taskBarLabel, "task capture bar renders a native <label>");
+  assert.equal(taskBarLabel.classList.contains("sr-only"), true);
+  assert.equal(taskBarLabel.getAttribute("for"), taskInputs[0].id);
+
+  // 2. launch.ts — buildLaunch (island + big panel must produce distinct IDs and live relabel)
+  const launchActions = {
+    blip: () => {},
+    keyboard: () => {},
+    holdOpen: () => {},
+    launched: () => {},
+  };
+  const launchIsland = buildLaunch(launchActions, { variant: "island" });
+  const launchBig = buildLaunch(launchActions, { variant: "big" });
+  const islandInput = launchIsland.el.find("INPUT")[0];
+  const bigInput = launchBig.el.find("INPUT")[0];
+  assert.ok(islandInput.id);
+  assert.ok(bigInput.id);
+  assert.notEqual(
+    islandInput.id,
+    bigInput.id,
+    "repeated buildLaunch renders generate unique IDs",
+  );
+  assert.equal(
+    accessibleNameForControl(launchIsland.el, islandInput),
+    t("What should the agent do?"),
+  );
+  assert.equal(
+    accessibleNameForControl(launchBig.el, bigInput),
+    t("What should the agent do?"),
+  );
+
+  // 3. coucoudoro.ts — buildCoucoudoroCard
+  const cdCard = buildCoucoudoroCard({ keyboard: () => {} });
+  const cdInput = cdCard.el.find("INPUT")[0];
+  assert.ok(cdInput.id);
+  assert.equal(
+    accessibleNameForControl(cdCard.el, cdInput),
+    t("What did you finish?"),
+  );
+  const cdLabel = cdCard.el.find("LABEL")[0];
+  assert.equal(cdLabel.classList.contains("sr-only"), true);
+  assert.equal(cdLabel.getAttribute("for"), cdInput.id);
+
+  // Live language switch updates launch + coucoudoro labels and placeholders in place
+  setLanguage("pt-BR");
+  relabel();
+  assert.equal(
+    accessibleNameForControl(launchIsland.el, islandInput),
+    t("What should the agent do?"),
+  );
+  assert.equal(
+    islandInput.getAttribute("placeholder"),
+    t("What should the agent do?"),
+  );
+  assert.equal(
+    accessibleNameForControl(cdCard.el, cdInput),
+    t("What did you finish?"),
+  );
+  assert.equal(cdInput.getAttribute("placeholder"), t("What did you finish?"));
+  setLanguage("en");
+  relabel();
+
+  // 4. mail.ts — inline draft box inside buildMailCard
+  const prevMail = State.integrations[MAIL_ID];
+  State.integrations[MAIL_ID] = {
+    data: {
+      running: true,
+      windows: true,
+      backend: "mailcraft",
+      mode: "control",
+      unread: 0,
+      messages: [],
+    },
+  };
+  try {
+    const mailCard = buildMailCard({ keyboard: () => {} });
+    mailCard.sync();
+    const draftBtn = mailCard.el
+      .find("BUTTON")
+      .find((b) => b.textContent.trim() === "Rascunho");
+    assert.ok(draftBtn, "mail card renders Rascunho button");
+    draftBtn.fire("click");
+
+    const draftBox = mailCard.el.querySelector(".mail-draft-box");
+    assert.ok(draftBox, "clicking Rascunho opens .mail-draft-box");
+    const draftControls = [
+      ...draftBox.find("INPUT"),
+      ...draftBox.find("TEXTAREA"),
+    ];
+    assert.equal(draftControls.length, 3);
+    const draftLabels = draftBox.find("LABEL");
+    assert.equal(draftLabels.length, 3);
+    const seenIds = new Set();
+    for (const ctrl of draftControls) {
+      assert.ok(ctrl.id, "mail draft control has an id");
+      assert.equal(seenIds.has(ctrl.id), false, "mail draft IDs are unique");
+      seenIds.add(ctrl.id);
+      const paired = draftLabels.find((l) => l.getAttribute("for") === ctrl.id);
+      assert.ok(paired, "mail draft control is paired with <label for>");
+      assert.equal(
+        paired.classList.contains("sr-only"),
+        false,
+        "mail draft labels are visible",
+      );
+      assert.ok(paired.textContent.trim().length > 0);
+    }
+    assert.deepEqual(
+      draftLabels.map((l) => l.textContent.trim()),
+      ["Para", "Assunto", "Texto do rascunho"],
+    );
+  } finally {
+    if (prevMail === undefined) delete State.integrations[MAIL_ID];
+    else State.integrations[MAIL_ID] = prevMail;
+  }
+
+  // 5. settings/whatsapp-pessoal.ts — whatsappPessoalSection
+  const pessoalSec = whatsappPessoalSection({
+    toggle: (on, cb) => settingsMain.toggle(on, cb),
+  });
+  const pessoalLabels = pessoalSec.find("LABEL");
+  assert.ok(pessoalLabels.length > 0);
+  for (const lbl of pessoalLabels) {
+    assert.ok(
+      lbl.textContent.trim().length > 0,
+      "no empty <label> stubs remain in whatsappPessoalSection",
+    );
+  }
+  const pessoalInputs = [
+    ...pessoalSec.find("INPUT"),
+    ...pessoalSec.find("TEXTAREA"),
+  ];
+  assert.ok(pessoalInputs.length >= 3);
+  for (const ctrl of pessoalInputs) {
+    assert.ok(
+      accessibleNameForControl(pessoalSec, ctrl).length > 0,
+      "every input in whatsappPessoalSection has a non-empty accessible name",
+    );
+  }
+  const pathInput = pessoalInputs.find(
+    (i) => i.getAttribute("type") === "text",
+  );
+  assert.ok(pathInput, "pathInput is present in whatsappPessoalSection");
+  const pathLabel = pessoalLabels.find(
+    (l) => l.getAttribute("for") === pathInput.id,
+  );
+  assert.ok(pathLabel, "pathInput is paired with <label for>");
+  assert.equal(pathLabel.textContent, t("Bridge program"));
+  const describedBy = pathInput.getAttribute("aria-describedby");
+  assert.ok(describedBy, "pathInput links autoStartHint via aria-describedby");
+  assert.ok(
+    pessoalSec.querySelector(`#${describedBy}`),
+    "aria-describedby target exists in whatsappPessoalSection",
+  );
+
+  setLanguage("pt-BR");
+  relabel();
+  assert.equal(pathLabel.textContent, t("Bridge program"));
+  assert.equal(
+    pathInput.getAttribute("placeholder"),
+    t("Path to the bridge program (whatsapp-bridge.exe)"),
+  );
+});
+
+function findBalancedCallArgs(src, openParenIdx) {
+  let depth = 0;
+  let inStr = null;
+  let esc = false;
+  for (let i = openParenIdx; i < src.length; i++) {
+    const ch = src[i];
+    if (inStr) {
+      if (esc) {
+        esc = false;
+        continue;
+      }
+      if (ch === "\\") {
+        esc = true;
+        continue;
+      }
+      if (ch === inStr) inStr = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'" || ch === "`") {
+      inStr = ch;
+      continue;
+    }
+    if (ch === "(") depth++;
+    else if (ch === ")") {
+      depth--;
+      if (depth === 0) return src.slice(openParenIdx + 1, i);
+    }
+  }
+  return "";
+}
+
+function extractCalls(src, fnName) {
+  const results = [];
+  const re = new RegExp(`\\b${fnName}\\s*\\(`, "g");
+  for (const m of src.matchAll(re)) {
+    const openParen = m.index + m[0].length - 1;
+    results.push({
+      index: m.index,
+      args: findBalancedCallArgs(src, openParen),
+    });
+  }
+  return results;
+}
+
+test("static guard: no raw unlabeled h('input') / h('textarea') or empty <label> stubs in views/ or settings/", () => {
+  const srcRoot = new URL("../src/", import.meta.url);
+  const dirs = [new URL("views/", srcRoot), new URL("settings/", srcRoot)];
+  const violations = [];
+
+  for (const dirUrl of dirs) {
+    const dirLabel = dirUrl.pathname.endsWith("/views/")
+      ? "windows/src/views"
+      : "windows/src/settings";
+    for (const file of readdirSync(dirUrl)) {
+      if (!file.endsWith(".ts")) continue;
+      const src = readFileSync(new URL(file, dirUrl), "utf8");
+      const labeledRowArgs = extractCalls(src, "labeledRow").map((c) => c.args);
+      const hCalls = extractCalls(src, "h");
+      const hLabelArgs = hCalls
+        .filter((c) => /^\s*["']label["']/.test(c.args))
+        .map((c) => c.args);
+
+      for (const call of hCalls) {
+        const line = src.slice(0, call.index).split("\n").length;
+
+        // Flag empty <label> stubs such as h("label", { text: "" })
+        if (
+          /^\s*["']label["']\s*,\s*\{\s*text\s*:\s*["']\s*["']\s*\}\s*$/.test(
+            call.args,
+          )
+        ) {
+          violations.push(`${join(dirLabel, file)}:${line} empty <label> stub`);
+          continue;
+        }
+
+        const tagMatch = call.args.match(/^\s*["'](input|textarea)["']/);
+        if (!tagMatch) continue;
+
+        const before = src.slice(Math.max(0, call.index - 80), call.index);
+        const varMatch = before.match(/(?:const|let)\s+(\w+)\s*=\s*$/);
+        const varName = varMatch ? varMatch[1] : null;
+
+        const hasInlineAria = /["']aria-label(?:ledby)?["']\s*:/.test(
+          call.args,
+        );
+        const inLabeledRow =
+          varName != null &&
+          labeledRowArgs.some((a) => new RegExp(`\\b${varName}\\b`).test(a));
+        const inWrappingLabel =
+          varName != null &&
+          hLabelArgs.some((a) => new RegExp(`\\b${varName}\\b`).test(a));
+        const hasSetAria =
+          varName != null &&
+          new RegExp(`\\b${varName}\\.setAttribute\\(\\s*["']aria-label`).test(
+            src,
+          );
+
+        if (
+          !hasInlineAria &&
+          !inLabeledRow &&
+          !inWrappingLabel &&
+          !hasSetAria
+        ) {
+          violations.push(
+            `${join(dirLabel, file)}:${line} raw unlabeled h("${tagMatch[1]}")${varName ? ` (${varName})` : ""} — use labeledField(), labeledRow(), or aria-label`,
+          );
+        }
+      }
+    }
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Found unlabeled form inputs or empty labels:\n${violations.join("\n")}`,
+  );
 });

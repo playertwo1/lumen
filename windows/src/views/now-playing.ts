@@ -253,7 +253,7 @@ export function nowPlayingIconButton(
   onClick: () => void,
   options: NowPlayingIconButtonOptions = {},
 ): HTMLElement {
-  const attrs: Record<string, string> = { class: "np-icon" };
+  const attrs: Record<string, string> = { type: "button", class: "np-icon" };
   if (options.title) attrs.title = options.title;
   const b = h(
     "button",

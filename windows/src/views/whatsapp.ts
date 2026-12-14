@@ -13,6 +13,7 @@ import { h, svg, clear, dot, scrollableRegion } from "./dom";
 import { liveBannerSlot } from "../core/live-region";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
+import { pinToBottom } from "./stick-to-bottom";
 import { Bridge } from "../core/bridge";
 import { State } from "../core/state";
 import {
@@ -119,6 +120,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     h("div", { class: "wa-messages" }),
     "Mensagens do WhatsApp",
   );
+  const pin = pinToBottom(messages);
   const field = h("textarea", {
     class: "wa-field",
     rows: "1",
@@ -127,7 +129,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   }) as HTMLTextAreaElement;
   const sendBtn = h(
     "button",
-    { class: "wa-send", title: tl("Send") },
+    { class: "wa-send hit-target", title: tl("Send") },
     svg(ICONS.arrowUp, 12, { fill: "#0B0C0E" }),
   );
   const reply = h("div", { class: "wa-reply" }, field, sendBtn);
@@ -479,8 +481,6 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     const shown = lastMessages(c);
     const key = [language(), c.id, c.name, ...shown.map((m) => m.id)].join("~");
     if (key !== convoKey) {
-      const wasAtBottom =
-        messages.scrollHeight - messages.scrollTop - messages.clientHeight < 24;
       const first = convoKey === "";
       convoKey = key;
       clear(convoAvatar);
@@ -490,7 +490,8 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
       clear(messages);
       for (const m of shown) messages.append(bubble(m, c.isGroup));
       // The newest at the bottom, in view.
-      if (first || wasAtBottom) messages.scrollTop = messages.scrollHeight;
+      if (first) pin.stick();
+      else pin.follow();
     }
     field.placeholder = t("Reply…  (Shift+Enter: new line)");
     note.className = "wa-note";

@@ -10,7 +10,7 @@
 
 - Atalho global novo `voiceCommand`, padrão **Ctrl+Alt+V** ("voz"), ligado por padrão. Troca-se em **Notch → Atalhos**, como os outros (gravar outra tecla, desligar). V não é caractere de AltGr nos layouts verificados.
 - Apertar uma vez: a pílula mostra "ouvindo"; o Lumen grava até a pessoa parar de falar (1,2 s de silêncio) ou até 8 s. Se o tempo acabar no meio de uma fala, vale o que foi gravado.
-- O texto vem do modelo de ditado local (Parakeet ou Whisper). Nada sai do computador.
+- O texto vem do modelo de ditado local (Whisper). Nada sai do computador.
 - O texto é interpretado **localmente**, sem IA, por regras simples em pt-BR:
   - "brilho" (também "birlho", "brilo") + número em dígitos ("20", "20%") ou por extenso ("vinte por cento", "trinta e cinco") → ferramenta `brilho` com `nivel` (0–100).
   - "tirar/tira o som", "silenciar", "mudo", "sem som" → ferramenta `audio` com `silenciar`.

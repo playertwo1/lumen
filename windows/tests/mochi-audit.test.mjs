@@ -40,7 +40,7 @@ window.addEventListener = () => {};
 const { MochiBridge } = await import("../src/core/bridge.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { mochiAuditRows, mochiPermissionsRows, generalSection } = await import(
-  "../src/settings/main.ts"
+  "../src/settings/page-general.ts"
 );
 
 const originalInvoke = internals.invoke;

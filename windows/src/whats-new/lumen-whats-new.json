@@ -1,6 +1,56 @@
 {
   "releases": [
     {
+      "version": "0.8.9",
+      "items": [
+        {
+          "icon": "keyboard",
+          "title": { "pt-BR": "Foco e leitura mais certos" },
+          "detail": { "pt-BR": "Avisos falados em um só canal, diálogos acessíveis e o foco do teclado preservado no Hub e no Quadro." }
+        },
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Ditado mais confiável" },
+          "detail": { "pt-BR": "A captura de voz tem um árbitro único, e o texto só sai do buffer depois da confirmação do ditado." }
+        },
+        {
+          "icon": "bolt",
+          "title": { "pt-BR": "Avisos do Lumen em fila" },
+          "detail": { "pt-BR": "A ilha aparece em silêncio, os avisos seguem por prioridade e a entrega é confirmada." }
+        },
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "WhatsApp e e-mail" },
+          "detail": { "pt-BR": "A conversa não fica presa na última mensagem e o Outlook pessoal e o Gmail conectam direto." }
+        }
+      ]
+    },
+    {
+      "version": "0.8.8",
+      "items": [
+        {
+          "icon": "keyboard",
+          "title": { "pt-BR": "Mais acessível pelo teclado" },
+          "detail": { "pt-BR": "Foco visível, rótulos e alvos de clique melhores na ilha, no Hub e nos Ajustes, com paleta unificada." }
+        },
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Ditado e colagem mais seguros" },
+          "detail": { "pt-BR": "A colagem devolve o foco com segurança e a área de transferência é restaurada sem pisar em outra cópia." }
+        },
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Meu dia e proativo mais calmos" },
+          "detail": { "pt-BR": "Triagem do Quadro com atalhos e avisos do Lumen sob uma política única, sem insistir depois de dispensados." }
+        },
+        {
+          "icon": "bolt",
+          "title": { "pt-BR": "Leve no notebook" },
+          "detail": { "pt-BR": "0% de CPU em repouso, partida mais rápida e correções de Win32, e-mail Gmail e Outlook e zoom." }
+        }
+      ]
+    },
+    {
       "version": "0.8.7",
       "items": [
         {
@@ -521,7 +571,7 @@
         {
           "icon": "mic",
           "title": { "pt-BR": "Anotador usa o modelo do ditado" },
-          "detail": { "pt-BR": "Ditar ideia funciona com o Whisper ou o Arara PT-BR que você já usa, sem exigir o Parakeet." }
+          "detail": { "pt-BR": "Ditar ideia funciona diretamente com o Whisper ou o Arara PT-BR que você já usa." }
         }
       ]
     },
@@ -754,7 +804,7 @@
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado com Whisper sem baixar Parakeet" },
+          "title": { "pt-BR": "Ditado com Whisper local" },
           "detail": { "pt-BR": "O botão e a aba Ditado agora respeitam a escolha do Whisper quando o modelo já estiver baixado." }
         }
       ]

@@ -1,9 +1,10 @@
 // Shared on-demand action popover for both the Island companion and the
 // Desktop companion (WCAG 2.2 SC 2.1.1, SC 2.4.7, SC 2.5.7, SC 2.5.8, SC 4.1.2).
 
-import { trapFocus } from "./a11y";
-import { h, svg } from "./dom";
+import { createModalHost, type ModalHostHandle } from "./a11y";
+import { describeControl, h, setPressed, svg, toggleButton } from "./dom";
 import { ICONS } from "./icons";
+import { N_, tl, type Msg } from "../i18n/i18n";
 
 export type IslandCornerId =
   | "top"
@@ -25,7 +26,7 @@ export type NudgeDirection = "up" | "down" | "left" | "right";
 
 export interface CompanionPopoverAction {
   id: string;
-  label: string;
+  label: string | Msg;
   icon: keyof typeof ICONS;
   accentIcon?: boolean;
   disabled?: boolean;
@@ -34,10 +35,10 @@ export interface CompanionPopoverAction {
 }
 
 export interface CompanionActionPopoverOptions {
-  /** Accessible dialog label (default: "Ações do Lumen"). */
-  label?: string;
+  /** Accessible dialog label (default: localized "Lumen actions"). */
+  label?: string | Msg;
   /** Optional header title rendered at the top of the popover. */
-  title?: string;
+  title?: string | Msg;
   /** Extra CSS class on the dialog root (e.g. "island" or "desktop"). */
   variant?: "island" | "desktop";
   /** Primary action buttons. */
@@ -55,6 +56,10 @@ export interface CompanionActionPopoverOptions {
   desktopCorners?: {
     onSelect: (corner: DesktopCornerId) => void;
   };
+  /** Static sibling/background elements to mark `inert` while open. */
+  inertTargets?: readonly (HTMLElement | null | undefined)[];
+  /** Dynamic resolver for sibling/background elements to mark `inert` while open. */
+  getInertTargets?: () => readonly (HTMLElement | null | undefined)[];
   /** Called whenever open state changes (e.g. hold Island open, expand Desktop window). */
   onOpenChange?: (open: boolean) => void | Promise<void>;
 }
@@ -67,21 +72,22 @@ const ISLAND_CORNERS: readonly {
   shortLabel: string;
   fullLabel: string;
 }[] = [
-  { id: "topLeft", shortLabel: "Sup. esq.", fullLabel: "Superior esquerdo" },
-  { id: "top", shortLabel: "Topo", fullLabel: "Topo" },
-  { id: "topRight", shortLabel: "Sup. dir.", fullLabel: "Superior direito" },
+  { id: "topLeft", shortLabel: N_("Top L"), fullLabel: N_("Top left") },
+  { id: "top", shortLabel: N_("Top"), fullLabel: N_("Top") },
+  { id: "topRight", shortLabel: N_("Top R"), fullLabel: N_("Top right") },
+  // New edge positions: plain pt-BR labels (t() falls back to the key).
   { id: "left@0.5", shortLabel: "Esquerda", fullLabel: "Esquerda (meio)" },
   { id: "right@0.5", shortLabel: "Direita", fullLabel: "Direita (meio)" },
   {
     id: "bottomLeft",
-    shortLabel: "Inf. esq.",
-    fullLabel: "Inferior esquerdo",
+    shortLabel: N_("Bot L"),
+    fullLabel: N_("Bottom left"),
   },
   { id: "bottom@0.5", shortLabel: "Base", fullLabel: "Embaixo (centro)" },
   {
     id: "bottomRight",
-    shortLabel: "Inf. dir.",
-    fullLabel: "Inferior direito",
+    shortLabel: N_("Bot R"),
+    fullLabel: N_("Bottom right"),
   },
 ];
 
@@ -90,17 +96,17 @@ const DESKTOP_CORNERS: readonly {
   shortLabel: string;
   fullLabel: string;
 }[] = [
-  { id: "topLeft", shortLabel: "Sup. esq.", fullLabel: "Superior esquerdo" },
-  { id: "topRight", shortLabel: "Sup. dir.", fullLabel: "Superior direito" },
+  { id: "topLeft", shortLabel: N_("Top L"), fullLabel: N_("Top left") },
+  { id: "topRight", shortLabel: N_("Top R"), fullLabel: N_("Top right") },
   {
     id: "bottomLeft",
-    shortLabel: "Inf. esq.",
-    fullLabel: "Inferior esquerdo",
+    shortLabel: N_("Bot L"),
+    fullLabel: N_("Bottom left"),
   },
   {
     id: "bottomRight",
-    shortLabel: "Inf. dir.",
-    fullLabel: "Inferior direito",
+    shortLabel: N_("Bot R"),
+    fullLabel: N_("Bottom right"),
   },
 ];
 
@@ -108,7 +114,8 @@ export class CompanionActionPopover {
   readonly el: HTMLElement;
   private isOpen = false;
   private trigger: HTMLElement | null = null;
-  private releaseTrap: (() => void) | null = null;
+  private modalHost: ModalHostHandle;
+  private scrim: HTMLElement;
   private onOutsidePointerDown: ((e: Event) => void) | null = null;
   private onFocusIn: ((e: Event) => void) | null = null;
   private opts: CompanionActionPopoverOptions;
@@ -128,8 +135,28 @@ export class CompanionActionPopover {
       class: cls,
       role: "dialog",
       "aria-modal": "true",
-      "aria-label": opts.label ?? "Ações do Lumen",
+      "aria-label": opts.label ?? tl("Lumen actions"),
       hidden: true,
+    });
+
+    this.scrim = h("div", {
+      class: "companion-popover-scrim",
+      "aria-hidden": "true",
+    });
+    const dismissFromScrim = (e: Event) => {
+      e.stopPropagation();
+      this.close(false);
+    };
+    this.scrim.addEventListener("pointerdown", dismissFromScrim);
+    this.scrim.addEventListener("mousedown", dismissFromScrim);
+
+    this.modalHost = createModalHost({
+      container: this.el,
+      role: "dialog",
+      label: opts.label ?? tl("Lumen actions"),
+      onEscape: () => this.close(true),
+      inertTargets: opts.inertTargets,
+      getInertTargets: opts.getInertTargets,
     });
 
     // Prevent clicks/mousedowns inside the popover from bubbling to Island/Desktop drag handlers.
@@ -187,7 +214,7 @@ export class CompanionActionPopover {
       const grid = h("div", {
         class: "companion-pos-grid",
         role: "group",
-        "aria-label": "Posição da Ilha",
+        "aria-label": tl("Island position"),
       });
       for (let i = 0; i < ISLAND_CORNERS.length; i++) {
         const corner = ISLAND_CORNERS[i];
@@ -200,20 +227,29 @@ export class CompanionActionPopover {
             }),
           );
         }
-        const btn = h("button", {
-          type: "button",
-          class: "companion-pos-btn hit-target",
-          "data-corner": corner.id,
-          "aria-label": corner.fullLabel,
-          "aria-pressed": "false",
-          title: corner.fullLabel,
-          text: corner.shortLabel,
-          onclick: (e) => {
+        const btn = toggleButton({
+          pressed: false,
+          activeClass: "active",
+          attrs: {
+            class: "companion-pos-btn hit-target",
+            "data-corner": corner.id,
+            title: tl(corner.fullLabel),
+          },
+          text: tl(corner.shortLabel),
+          onClick: (e) => {
             e.stopPropagation();
             posOpts.onSelect(corner.id);
             this.sync();
           },
         });
+        if (corner.fullLabel !== corner.shortLabel) {
+          describeControl(
+            btn,
+            tl(corner.fullLabel),
+            grid,
+            "companion-corner-desc",
+          );
+        }
         this.cornerButtons.set(corner.id, btn);
         grid.append(btn);
       }
@@ -223,7 +259,7 @@ export class CompanionActionPopover {
           { class: "companion-popover-section" },
           h("div", {
             class: "companion-popover-section-label",
-            text: "Posição da Ilha",
+            text: tl("Island position"),
           }),
           grid,
         ),
@@ -232,7 +268,11 @@ export class CompanionActionPopover {
 
     if (opts.nudge) {
       const nudgeOpts = opts.nudge;
-      const mkNudge = (dir: NudgeDirection, label: string, iconPath: string) =>
+      const mkNudge = (
+        dir: NudgeDirection,
+        label: string | Msg,
+        iconPath: string,
+      ) =>
         h(
           "button",
           {
@@ -254,14 +294,14 @@ export class CompanionActionPopover {
         {
           class: "companion-nudge-grid",
           role: "group",
-          "aria-label": "Mover companheiro",
+          "aria-label": tl("Move companion"),
         },
         h("span", { "aria-hidden": "true" }),
-        mkNudge("up", "Mover para cima", ICONS.chevronUp),
+        mkNudge("up", tl("Move up"), ICONS.chevronUp),
         h("span", { "aria-hidden": "true" }),
-        mkNudge("left", "Mover para esquerda", ICONS.chevronLeft),
-        mkNudge("down", "Mover para baixo", ICONS.chevronDown),
-        mkNudge("right", "Mover para direita", ICONS.chevronRight),
+        mkNudge("left", tl("Move left"), ICONS.chevronLeft),
+        mkNudge("down", tl("Move down"), ICONS.chevronDown),
+        mkNudge("right", tl("Move right"), ICONS.chevronRight),
       );
       this.el.append(
         h(
@@ -269,7 +309,7 @@ export class CompanionActionPopover {
           { class: "companion-popover-section companion-nudge-row" },
           h("span", {
             class: "companion-popover-section-label",
-            text: "Mover",
+            text: tl("Move"),
           }),
           pad,
         ),
@@ -281,23 +321,29 @@ export class CompanionActionPopover {
       const grid = h("div", {
         class: "companion-corner-grid",
         role: "group",
-        "aria-label": "Cantos da tela",
+        "aria-label": tl("Screen corners"),
       });
       for (const corner of DESKTOP_CORNERS) {
-        grid.append(
-          h("button", {
-            type: "button",
-            class: "companion-pos-btn hit-target",
-            "data-desktop-corner": corner.id,
-            "aria-label": corner.fullLabel,
-            title: corner.fullLabel,
-            text: corner.shortLabel,
-            onclick: (e) => {
-              e.stopPropagation();
-              cornerOpts.onSelect(corner.id);
-            },
-          }),
-        );
+        const btn = h("button", {
+          type: "button",
+          class: "companion-pos-btn hit-target",
+          "data-desktop-corner": corner.id,
+          title: tl(corner.fullLabel),
+          text: tl(corner.shortLabel),
+          onclick: (e) => {
+            e.stopPropagation();
+            cornerOpts.onSelect(corner.id);
+          },
+        });
+        if (corner.fullLabel !== corner.shortLabel) {
+          describeControl(
+            btn,
+            tl(corner.fullLabel),
+            grid,
+            "desktop-corner-desc",
+          );
+        }
+        grid.append(btn);
       }
       this.el.append(
         h(
@@ -305,7 +351,7 @@ export class CompanionActionPopover {
           { class: "companion-popover-section" },
           h("div", {
             class: "companion-popover-section-label",
-            text: "Cantos",
+            text: tl("Corners"),
           }),
           grid,
         ),
@@ -321,11 +367,18 @@ export class CompanionActionPopover {
 
   updateAction(
     id: string,
-    patch: { label?: string; disabled?: boolean; hidden?: boolean },
+    patch: { label?: string | Msg; disabled?: boolean; hidden?: boolean },
   ) {
     const entry = this.actionButtons.get(id);
     if (!entry) return;
-    if (patch.label !== undefined) entry.labelEl.textContent = patch.label;
+    if (patch.label !== undefined) {
+      const next = h("span", {
+        class: "companion-popover-label",
+        text: patch.label,
+      });
+      entry.labelEl.replaceWith(next);
+      entry.labelEl = next;
+    }
     if (patch.disabled !== undefined) {
       entry.btn.disabled = patch.disabled;
       if (patch.disabled) entry.btn.setAttribute("disabled", "");
@@ -343,8 +396,7 @@ export class CompanionActionPopover {
       const active = this.opts.islandPosition.getCorner();
       for (const [id, btn] of this.cornerButtons) {
         const selected = active === id;
-        btn.classList.toggle("active", selected);
-        btn.setAttribute("aria-pressed", selected ? "true" : "false");
+        setPressed(btn, selected, "active");
       }
     }
   }
@@ -357,14 +409,17 @@ export class CompanionActionPopover {
       (document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null);
-    this.trigger?.setAttribute("aria-expanded", "true");
     this.sync();
+    if (this.el.parentNode && this.scrim.parentNode !== this.el.parentNode) {
+      this.el.parentNode.insertBefore(this.scrim, this.el);
+    }
     this.el.hidden = false;
     this.el.removeAttribute("hidden");
     void this.opts.onOpenChange?.(true);
 
-    this.releaseTrap = trapFocus(this.el, {
-      onEscape: () => this.close(true),
+    this.modalHost.activate({
+      trigger: this.trigger,
+      restoreFocus: this.trigger ?? true,
     });
 
     this.onOutsidePointerDown = (e: Event) => {
@@ -390,8 +445,6 @@ export class CompanionActionPopover {
   close(restoreFocus = true) {
     if (!this.isOpen) return;
     this.isOpen = false;
-    this.releaseTrap?.();
-    this.releaseTrap = null;
     if (this.onOutsidePointerDown) {
       if (typeof document.removeEventListener === "function") {
         document.removeEventListener(
@@ -408,13 +461,14 @@ export class CompanionActionPopover {
       }
       this.onFocusIn = null;
     }
+    if (this.scrim.parentNode) {
+      this.scrim.remove();
+    }
     this.el.hidden = true;
     this.el.setAttribute("hidden", "");
-    const trigger = this.trigger;
     this.trigger = null;
-    trigger?.setAttribute("aria-expanded", "false");
+    this.modalHost.deactivate({ restoreFocus });
     void this.opts.onOpenChange?.(false);
-    if (restoreFocus && trigger) trigger.focus();
   }
 
   toggle(trigger: HTMLElement | null = null) {
