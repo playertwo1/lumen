@@ -22,9 +22,12 @@ import {
   type SummaryTemplate,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
+import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
 import { glowCard } from "../hero";
 import {
   button,
+  contextualButton,
+  createInlineConfirmScope,
   emptyState,
   icon,
   iconButton,
@@ -40,6 +43,13 @@ import {
   statusBanner,
 } from "../../core/live-region";
 import { proposalCard } from "./agenda";
+
+const NOTES_QUICK_DRAFT_KEY = "notes.quick";
+
+interface QuickNoteDraft {
+  title: string;
+  text: string;
+}
 
 const lang = () =>
   document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
@@ -245,6 +255,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   } | null = null;
   let reviewBusy = false;
   let showPersonas = false;
+  const personaDeleteConfirm = createInlineConfirmScope();
+  const noteDeleteConfirm = createInlineConfirmScope();
   let startError = "";
   let quickError = "";
   let commentError = "";
@@ -368,6 +380,52 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     placeholder: "Escreva uma ideia ou pensamento rápido…",
     "aria-label": "Texto da nova nota rápida",
   }) as HTMLTextAreaElement;
+
+  let draftRestored = false;
+  const savedQuickDraft = hubDrafts.load<Partial<QuickNoteDraft>>(
+    NOTES_QUICK_DRAFT_KEY,
+  );
+  if (savedQuickDraft && typeof savedQuickDraft === "object") {
+    const savedTitle =
+      typeof savedQuickDraft.title === "string" ? savedQuickDraft.title : "";
+    const savedText =
+      typeof savedQuickDraft.text === "string" ? savedQuickDraft.text : "";
+    if (savedTitle.trim() || savedText.trim()) {
+      quickTitle.value = savedTitle;
+      quickText.value = savedText;
+      draftRestored = true;
+    }
+  }
+
+  function getQuickDraft(): QuickNoteDraft | null {
+    const title = quickTitle.value ?? "";
+    const text = quickText.value ?? "";
+    return title.trim() || text.trim() ? { title, text } : null;
+  }
+
+  let draftStripEl: HTMLElement | null = null;
+  function syncDraftStrip() {
+    if (!draftStripEl) return;
+    draftStripEl.hidden = !draftRestored;
+    if (draftRestored) draftStripEl.removeAttribute("hidden");
+    else draftStripEl.setAttribute("hidden", "");
+  }
+
+  function onQuickInput() {
+    const current = getQuickDraft();
+    if (current) {
+      hubDrafts.schedule(NOTES_QUICK_DRAFT_KEY, getQuickDraft);
+    } else {
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      if (draftRestored) {
+        draftRestored = false;
+        syncDraftStrip();
+      }
+    }
+  }
+
+  quickTitle.addEventListener("input", onQuickInput);
+  quickText.addEventListener("input", onQuickInput);
 
   const listEl = h("div", { class: "hub-notes-list" });
   const detail = h("div", { class: "hub-note-detail" });
@@ -523,6 +581,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       quickTitle.value = "";
       quickText.value = "";
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      draftRestored = false;
+      syncDraftStrip();
       if (created?.id) selected = created.id;
       showPersonas = false;
       await reloadNote(created?.id ?? "");
@@ -627,6 +688,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   );
   saveBtn.classList.add("notes-save-btn");
   let quickErrorEl: HTMLElement | null = null;
+  draftStripEl = createDraftRecoveryStrip(
+    "Rascunho restaurado",
+    "Descartar",
+    () => {
+      quickTitle.value = "";
+      quickText.value = "";
+      quickError = "";
+      draftRestored = false;
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      syncDraftStrip();
+      syncSidebarControls();
+      quickText.focus();
+    },
+  );
+  syncDraftStrip();
   const composerEl = h(
     "div",
     { class: "notes-composer" },
@@ -636,6 +712,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "hub-group", text: "Nova nota rápida" }),
       h("span", { class: "notes-kbd-hint", text: "Ctrl+Enter" }),
     ),
+    draftStripEl,
     quickTitle,
     quickText,
     saveBtn,
@@ -1010,6 +1087,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function renderPersonasManager() {
+    personaDeleteConfirm.close(false);
     clear(detail);
     const settings: CommentSettings = personasState.settings;
     const enableBox = h("input", {
@@ -1260,6 +1338,32 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const grid = h("div", { class: "notes-personas-grid" });
     for (const p of personasState.personas) {
+      const confirmSlot = h("div", { class: "hub-confirm-slot" });
+      const deletePersonaBtn = contextualButton(
+        t("Delete"),
+        p.name,
+        () => {
+          personaDeleteConfirm.open({
+            message: t("Delete persona “{name}”? This cannot be undone.", {
+              name: p.name,
+            }),
+            trigger: deletePersonaBtn,
+            host: confirmSlot,
+            onConfirm: async () => {
+              personaError = "";
+              try {
+                personasState = await FlowBridge.deletePersona(p.id);
+                drawList();
+              } catch (err) {
+                personaError = String(err).replace(/^Error:\s*/, "");
+              }
+              renderPersonasManager();
+            },
+          });
+        },
+        "danger",
+        true,
+      );
       const cardEl = h(
         "div",
         {
@@ -1382,22 +1486,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                 true,
               )
             : null,
-          button(
-            t("Delete"),
-            async () => {
-              personaError = "";
-              try {
-                personasState = await FlowBridge.deletePersona(p.id);
-                drawList();
-              } catch (err) {
-                personaError = String(err).replace(/^Error:\s*/, "");
-              }
-              renderPersonasManager();
-            },
-            "danger",
-            true,
-          ),
+          deletePersonaBtn,
         ),
+        confirmSlot,
       );
       grid.append(cardEl);
     }
@@ -1596,6 +1687,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawDetail() {
+    noteDeleteConfirm.close(false);
     liveDetail = null;
     if (showPersonas) {
       renderPersonasManager();
@@ -1700,7 +1792,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       politeness: "polite",
     });
     const tools = h("div", { class: "notes-doc-actions" });
-    const confirm = h("div", {});
+    const deleteConfirmSlot = h("div", { class: "hub-confirm-slot" });
+    const confirm = h("div", {}, deleteConfirmSlot);
     if (note.status === "ready") {
       const noteId = note.id;
       tools.append(
@@ -1779,29 +1872,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       }
     }
     if (note.status !== "recording") {
-      tools.append(
-        iconButton("trash", t("Delete"), () => {
-          clear(confirm);
-          const confirmText = "Excluir esta anotação e seus comentários?";
-          confirm.append(
-            alertBanner(
-              { class: "hub-warn notes-confirm-banner", silent: true },
-              h("span", {
-                class: "notes-confirm-text",
-                text: confirmText,
-              }),
-              button(
-                t("Delete"),
-                () => reportActionError(FlowBridge.deleteNote(note.id)),
-                "danger",
-                true,
-              ),
-              button(t("Cancel"), () => clear(confirm), "", true),
-            ),
-          );
-          announce(confirmText, { politeness: "assertive" });
-        }),
-      );
+      const deleteNoteBtn = iconButton("trash", t("Delete"), () => {
+        noteDeleteConfirm.open({
+          message: t("Delete note “{name}” and its comments?", {
+            name: note.title?.trim() || t("(no title)"),
+          }),
+          trigger: deleteNoteBtn,
+          host: deleteConfirmSlot,
+          onConfirm: () => reportActionError(FlowBridge.deleteNote(note.id)),
+        });
+      });
+      tools.append(deleteNoteBtn);
     }
     tools.append(copied.el);
 
@@ -3379,6 +3460,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }, 1000);
   ctx.onLeave = () => {
     left = true;
+    const quickDraft = getQuickDraft();
+    if (quickDraft) {
+      hubDrafts.save(NOTES_QUICK_DRAFT_KEY, quickDraft);
+    } else {
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+    }
     unlistenNotes();
     unlistenPersonas();
     unlistenTemplates();

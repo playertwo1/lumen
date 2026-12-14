@@ -43,6 +43,7 @@ import {
   button,
   contextualButton,
   contextualLabel,
+  createInlineConfirmScope,
   emptyState,
   errorState,
   sectionHeading,
@@ -122,6 +123,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   let view: VigiaView | null = null;
   let left = false;
   let loading = false;
+  const deleteConfirm = createInlineConfirmScope();
   // O que o dono está escrevendo no formulário de novo vigia; não se perde ao redesenhar.
   let draft: { kind: VigiaKind; target: string; interval: number } = {
     kind: "message",
@@ -431,6 +433,24 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         card.append(h("div", { class: "hub-note vg-tabular", text: detail }));
     }
     const actionBtns = h("div", { class: "vg-action-btns" });
+    const confirmSlot = h("div", { class: "hub-confirm-slot" });
+    const removeBtn = contextualButton(
+      t("Remove watcher"),
+      context,
+      () => {
+        deleteConfirm.open({
+          message: t(
+            "Remove watcher “{name}”? Its run history will also be erased.",
+            { name: context },
+          ),
+          trigger: removeBtn,
+          host: confirmSlot,
+          onConfirm: () => void VigiaBridge.remove(w.id).then(show),
+        });
+      },
+      "danger",
+      true,
+    );
     if (w.offByFailures) {
       actionBtns.append(
         contextualButton(
@@ -458,16 +478,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (checkingId === w.id) {
       checkBtn.setAttribute("aria-busy", "true");
     }
-    actionBtns.append(
-      checkBtn,
-      contextualButton(
-        t("Remove watcher"),
-        context,
-        () => void VigiaBridge.remove(w.id).then(show),
-        "danger",
-        true,
-      ),
-    );
+    actionBtns.append(checkBtn, removeBtn);
     card.append(
       h(
         "div",
@@ -481,6 +492,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ),
         actionBtns,
       ),
+      confirmSlot,
     );
     const next = nextLabel(w);
     if (next)
@@ -496,6 +508,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawList(v: VigiaView) {
+    deleteConfirm.close(false);
     clear(listBox);
     listBox.append(
       h(
