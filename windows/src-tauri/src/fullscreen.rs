@@ -26,11 +26,27 @@ pub struct FullscreenControl {
     pending: Arc<AtomicBool>,
     /// O app da frente tem o perfil "Esconder a ilha" (app_profiles.rs): a mesma saída da tela cheia.
     pub profile_hide: Arc<AtomicBool>,
+    /// A ilha está escondida neste momento por tela cheia ou perfil "Esconder a ilha".
+    hidden: Arc<AtomicBool>,
 }
 
 impl FullscreenControl {
     pub fn set_pending(&self, pending: bool) {
         self.pending.store(pending, Ordering::Relaxed);
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn set_hidden(&self, hidden: bool) {
+        self.hidden.store(hidden, Ordering::Relaxed);
+    }
+
+    /// Verdadeiro quando a ilha está escondida por tela cheia ou perfil de app (sem aprovação pendente).
+    pub fn is_hidden(&self) -> bool {
+        self.hidden.load(Ordering::Relaxed)
+            || should_hide_island(
+                self.profile_hide.load(Ordering::Relaxed),
+                self.pending.load(Ordering::Relaxed),
+            )
     }
 }
 
@@ -55,6 +71,7 @@ pub fn start(app: AppHandle, control: FullscreenControl) {
                     let result = if should_hide { win.hide() } else { win.show() };
                     if result.is_ok() {
                         hidden = should_hide;
+                        control.set_hidden(should_hide);
                     }
                 }
             }
@@ -172,6 +189,21 @@ mod tests {
         assert!(should_hide_island(hidden_by_context(false, true), false));
         assert!(!should_hide_island(hidden_by_context(false, true), true));
         assert!(!should_hide_island(hidden_by_context(false, false), false));
+    }
+
+    #[test]
+    fn fullscreen_control_reports_hidden_state_for_broker_fallback() {
+        let ctrl = FullscreenControl::default();
+        assert!(!ctrl.is_hidden());
+        ctrl.set_hidden(true);
+        assert!(ctrl.is_hidden());
+        ctrl.set_hidden(false);
+        assert!(!ctrl.is_hidden());
+
+        ctrl.profile_hide.store(true, Ordering::Relaxed);
+        assert!(ctrl.is_hidden());
+        ctrl.set_pending(true);
+        assert!(!ctrl.is_hidden());
     }
 
     #[test]

@@ -12,12 +12,13 @@
 
 use std::collections::BTreeMap;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::dose::{Clock, Doser, SystemClock};
+use super::dose::Doser;
 use super::estado::{self, hash_id};
 use super::motor::{day_string, Released};
 use super::politica::{self, AlertType, Outcome, PolicyState};
@@ -135,7 +136,6 @@ pub struct VigiaPlan {
     pub disabled_items: Vec<Pend>,
     pub befores: Vec<Pend>,
     pub skipped: Vec<(AlertType, Option<String>)>,
-    pub state_changed: bool,
 }
 
 impl VigiaPlan {
@@ -153,6 +153,35 @@ pub fn is_muted(caladas: &BTreeMap<String, i64>, category: &str, now_ms: i64) ->
     caladas
         .get(category)
         .is_some_and(|&until_ms| until_ms > now_ms)
+}
+
+/// A ilha só está disponível como superfície de entrega quando a janela está visível,
+/// não minimizada e não escondida por tela cheia ou perfil "Esconder a ilha".
+pub fn island_is_available(
+    window_visible: bool,
+    window_minimized: bool,
+    fullscreen_or_profile_hidden: bool,
+) -> bool {
+    window_visible && !window_minimized && !fullscreen_or_profile_hidden
+}
+
+/// Escolhe uma única superfície para alertas diretos (tarefas e cotas), respeitando pausa e
+/// horário de silêncio e evitando disparo duplicado (Ilha + Toast ao mesmo tempo).
+pub fn pick_direct_surface(
+    avail: SurfaceAvailability,
+    paused: bool,
+    quiet: bool,
+) -> Option<Surface> {
+    if paused || quiet {
+        return None;
+    }
+    if avail.island_available {
+        Some(Surface::Island)
+    } else if avail.toast_available {
+        Some(Surface::Toast)
+    } else {
+        None
+    }
 }
 
 /// Escolhe uma única superfície para `proativo`: ilha primeiro (cartão interativo), depois chat
@@ -213,8 +242,9 @@ pub fn plan_proativo(
 
 /// Decide o que entregar de `vigia` respeitando `falaCaladas` e `proativo::politica`,
 /// deduplicando resumo do dia e compromissos já entregues, e escolhendo uma única superfície.
+/// Não marca entrega no estado: a confirmação só é gravada em `broker.json` após `commit_vigia_delivery`.
 pub fn plan_vigia(
-    broker: &mut BrokerState,
+    broker: &BrokerState,
     policy: &PolicyState,
     released: &[Pend],
     caladas: &BTreeMap<String, i64>,
@@ -280,22 +310,10 @@ pub fn plan_vigia(
             disabled_items: Vec::new(),
             befores: Vec::new(),
             skipped,
-            state_changed: false,
         };
     }
 
     let surface = pick_vigia_surface(avail);
-    let mut state_changed = false;
-    if surface.is_some() {
-        if deliver_summary && broker.mark_briefing(&day) {
-            state_changed = true;
-        }
-        for p in &befores {
-            if broker.mark_meeting_key(&p.who) {
-                state_changed = true;
-            }
-        }
-    }
 
     VigiaPlan {
         surface,
@@ -306,8 +324,27 @@ pub fn plan_vigia(
         disabled_items,
         befores,
         skipped,
-        state_changed,
     }
+}
+
+/// Registra em `BrokerState` apenas o que foi realmente entregue com confirmação.
+/// Retorna `true` se o estado mudou e precisa ser persistido em `broker.json`.
+pub fn commit_vigia_delivery(
+    broker: &mut BrokerState,
+    day: &str,
+    delivered_summary: bool,
+    delivered_meetings: &[String],
+) -> bool {
+    let mut changed = false;
+    if delivered_summary && broker.mark_briefing(day) {
+        changed = true;
+    }
+    for key in delivered_meetings {
+        if broker.mark_meeting_key(key) {
+            changed = true;
+        }
+    }
+    changed
 }
 
 /// Registra `Outcome::Pulou` na política para itens filtrados por silêncio ou regras ativas.
@@ -383,9 +420,19 @@ fn current_caladas(app: &AppHandle) -> BTreeMap<String, i64> {
 }
 
 fn availability(app: &AppHandle) -> SurfaceAvailability {
-    let island_available = app
+    let (window_visible, window_minimized) = app
         .get_webview_window(crate::island::WINDOW_LABEL)
-        .is_some();
+        .map(|win| {
+            (
+                win.is_visible().unwrap_or(false),
+                win.is_minimized().unwrap_or(false),
+            )
+        })
+        .unwrap_or((false, false));
+    let fullscreen_hidden = app
+        .try_state::<crate::fullscreen::FullscreenControl>()
+        .is_some_and(|fc| fc.is_hidden());
+    let island_available = island_is_available(window_visible, window_minimized, fullscreen_hidden);
     let self_chat_enabled = crate::chat_proprio::enabled();
     let toast_available = app
         .try_state::<crate::permission_notifications::PermissionToasts>()
@@ -397,19 +444,33 @@ fn availability(app: &AppHandle) -> SurfaceAvailability {
     }
 }
 
-fn emit_island(app: &AppHandle, notice: IslandNotice) {
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, "proativo-aviso", notice);
+/// Superfície única para alertas diretos (tarefas e cotas), aplicando pausa e horário de silêncio.
+pub(crate) fn direct_surface_for_app(app: &AppHandle) -> Option<Surface> {
+    let paused = crate::integrations::PAUSED.load(Ordering::Relaxed);
+    let quiet = super::is_quiet_now();
+    pick_direct_surface(availability(app), paused, quiet)
 }
 
-fn emit_toast(app: &AppHandle, title: String, msg: String) {
+fn emit_island(app: &AppHandle, notice: IslandNotice) -> bool {
+    app.emit_to(crate::island::WINDOW_LABEL, "proativo-aviso", notice)
+        .is_ok()
+}
+
+fn emit_toast(app: &AppHandle, title: String, msg: String) -> bool {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::show_aviso(&toasts, title, msg);
+        true
+    } else {
+        false
     }
 }
 
-fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static str) {
+fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static str) -> bool {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::show_aviso_page(&toasts, title, msg, page);
+        true
+    } else {
+        false
     }
 }
 
@@ -417,6 +478,13 @@ fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static s
 /// o plano efetivamente executado.
 pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> ProativoPlan {
     let _ = app.emit("proativo-changed", ());
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        return ProativoPlan {
+            surface: None,
+            waiting: 0,
+            others: 0,
+        };
+    }
     let caladas = current_caladas(app);
     let avail = availability(app);
     let plan = plan_proativo(out.urgent.len(), out.group.len(), &caladas, now_ms, avail);
@@ -428,40 +496,50 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
         plan.waiting, plan.others
     ));
     match plan.surface {
-        Some(Surface::Island) => emit_island(
-            app,
-            IslandNotice {
-                waiting: plan.waiting,
-                others: plan.others,
-                source: IslandNoticeSource::Proativo,
-            },
-        ),
+        Some(Surface::Island) => {
+            let _ = emit_island(
+                app,
+                IslandNotice {
+                    waiting: plan.waiting,
+                    others: plan.others,
+                    source: IslandNoticeSource::Proativo,
+                },
+            );
+        }
         Some(Surface::SelfChat) => {
             crate::chat_proprio::notify_avisos(plan.waiting, plan.others);
         }
         Some(Surface::Toast) => {
             let (title, msg) = super::toast_text(plan.waiting, plan.others);
-            emit_toast(app, title, msg);
+            let _ = emit_toast(app, title, msg);
         }
         None => {}
     }
     plan
 }
 
-/// Planeja a entrega do `vigia` sob o lock do broker (atualizando o registro de resumo e
-/// compromissos entregues) para que `vigia::deliver` só monte os textos realmente necessários.
+/// Planeja a entrega do `vigia` sob o lock do broker (sem gravar em `broker.json` ainda) para que
+/// `vigia::deliver` só monte os textos realmente necessários.
 pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64) -> VigiaPlan {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        return VigiaPlan {
+            surface: None,
+            deliver_summary: false,
+            alerts: 0,
+            alert_items: Vec::new(),
+            disabled: 0,
+            disabled_items: Vec::new(),
+            befores: Vec::new(),
+            skipped: Vec::new(),
+        };
+    }
     let caladas = current_caladas(app);
     let avail = availability(app);
     let plan = {
-        let mut guard = lock();
-        let plan = politica::with_policy(|policy| {
-            plan_vigia(&mut guard, policy, released, &caladas, now_ms, ZONE, avail)
-        });
-        if plan.state_changed {
-            persist(&guard);
-        }
-        plan
+        let guard = lock();
+        politica::with_policy(|policy| {
+            plan_vigia(&guard, policy, released, &caladas, now_ms, ZONE, avail)
+        })
     };
     if !plan.skipped.is_empty() {
         politica::with_policy_mut(|policy| record_vigia_skipped(policy, &plan, now_ms));
@@ -469,45 +547,58 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
     plan
 }
 
-/// Executa a entrega planejada do `vigia` na única superfície selecionada.
-pub(crate) fn execute_vigia(
+/// Executa a entrega planejada do `vigia` na única superfície selecionada e só grava em
+/// `broker.json` os itens cuja entrega foi realmente confirmada.
+pub(crate) async fn execute_vigia(
     app: &AppHandle,
     plan: &VigiaPlan,
+    now_ms: i64,
     summary_msg: Option<&str>,
     alerts_msg: Option<&str>,
     before_msgs: &[String],
-) {
+) -> bool {
     if plan.is_empty() {
-        return;
+        return false;
     }
-    crate::log::line(format!(
-        "vigia: entregue resumo={} alertas={} desligados={} antes={}",
-        u8::from(plan.deliver_summary),
-        plan.alerts,
-        plan.disabled,
-        plan.befores.len()
-    ));
+    let mut summary_delivered = false;
+    let mut delivered_meetings: Vec<String> = Vec::new();
+    let mut any_delivered = false;
+
     match plan.surface {
         Some(Surface::SelfChat) => {
-            if let Some(msg) = summary_msg {
-                crate::chat_proprio::notify_text(msg);
+            if plan.deliver_summary {
+                if let Some(msg) = summary_msg {
+                    if crate::chat_proprio::notify_text(msg).await {
+                        summary_delivered = true;
+                        any_delivered = true;
+                    }
+                }
             }
             if let Some(msg) = alerts_msg {
-                crate::chat_proprio::notify_text(msg);
+                if crate::chat_proprio::notify_text(msg).await {
+                    any_delivered = true;
+                }
             }
-            for msg in before_msgs {
-                crate::chat_proprio::notify_text(msg);
+            for (pend, msg) in plan.befores.iter().zip(before_msgs.iter()) {
+                if crate::chat_proprio::notify_text(msg).await {
+                    delivered_meetings.push(pend.who.clone());
+                    any_delivered = true;
+                }
             }
         }
         Some(Surface::Island) => {
-            emit_island(
+            if emit_island(
                 app,
                 IslandNotice {
                     waiting: 0,
                     others: plan.total(),
                     source: IslandNoticeSource::Vigia,
                 },
-            );
+            ) {
+                summary_delivered = plan.deliver_summary;
+                delivered_meetings = plan.befores.iter().map(|p| p.who.clone()).collect();
+                any_delivered = true;
+            }
         }
         Some(Surface::Toast) => {
             let (title, msg) = crate::vigia::toast_text(
@@ -516,37 +607,105 @@ pub(crate) fn execute_vigia(
                 plan.disabled,
                 plan.befores.len(),
             );
-            emit_toast_page(app, title, msg, "vigia");
+            if emit_toast_page(app, title, msg, "vigia") {
+                summary_delivered = plan.deliver_summary;
+                delivered_meetings = plan.befores.iter().map(|p| p.who.clone()).collect();
+                any_delivered = true;
+            }
         }
         None => {}
     }
-    let now_ms = SystemClock.now_ms();
-    politica::with_policy_mut(|policy| record_vigia_delivered(policy, plan, now_ms));
+    if summary_delivered || !delivered_meetings.is_empty() {
+        let day = day_string(now_ms, ZONE);
+        let mut guard = lock();
+        if commit_vigia_delivery(&mut guard, &day, summary_delivered, &delivered_meetings) {
+            persist(&guard);
+        }
+    }
+
+    if any_delivered {
+        politica::with_policy_mut(|policy| record_vigia_delivered(policy, plan, now_ms));
+        crate::log::line(format!(
+            "vigia: entregue resumo={} alertas={} desligados={} antes={}",
+            u8::from(summary_delivered),
+            plan.alerts,
+            plan.disabled,
+            delivered_meetings.len()
+        ));
+    } else {
+        crate::log::line("vigia: entrega não confirmada");
+    }
+    any_delivered
 }
 
 /// Entrega do "Enviar o resumo agora" (clique manual do dono no Hub): escolhe uma única superfície,
 /// sem marcar o dia automático como feito.
-pub(crate) fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str) {
+pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str) -> bool {
+    let avail = availability(app);
+    match pick_vigia_surface(avail) {
+        Some(Surface::SelfChat) => crate::chat_proprio::notify_text(summary_msg).await,
+        Some(Surface::Island) => emit_island(
+            app,
+            IslandNotice {
+                waiting: 0,
+                others: 1,
+                source: IslandNoticeSource::Vigia,
+            },
+        ),
+        Some(Surface::Toast) => {
+            let (title, msg) = crate::vigia::toast_text(true, 0, 0, 0);
+            emit_toast_page(app, title, msg, "vigia")
+        }
+        None => false,
+    }
+}
+
+/// Notifica o dono quando uma rotina agendada falha, evitando que falhas fiquem silenciosas.
+pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        return false;
+    }
     let avail = availability(app);
     match pick_vigia_surface(avail) {
         Some(Surface::SelfChat) => {
-            crate::chat_proprio::notify_text(summary_msg);
+            if crate::chat_proprio::notify_text(msg).await {
+                return true;
+            }
+            if avail.toast_available {
+                return emit_toast_page(
+                    app,
+                    crate::i18n::t("Lumen notice"),
+                    msg.to_string(),
+                    "rotinas",
+                );
+            }
+            if avail.island_available {
+                return emit_island(
+                    app,
+                    IslandNotice {
+                        waiting: 0,
+                        others: 1,
+                        source: IslandNoticeSource::Proativo,
+                    },
+                );
+            }
+            false
         }
-        Some(Surface::Island) => {
-            emit_island(
-                app,
-                IslandNotice {
-                    waiting: 0,
-                    others: 1,
-                    source: IslandNoticeSource::Vigia,
-                },
-            );
-        }
-        Some(Surface::Toast) => {
-            let (title, msg) = crate::vigia::toast_text(true, 0, 0, 0);
-            emit_toast_page(app, title, msg, "vigia");
-        }
-        None => {}
+        Some(Surface::Island) => emit_island(
+            app,
+            IslandNotice {
+                waiting: 0,
+                others: 1,
+                source: IslandNoticeSource::Proativo,
+            },
+        ),
+        Some(Surface::Toast) => emit_toast_page(
+            app,
+            crate::i18n::t("Lumen notice"),
+            msg.to_string(),
+            "rotinas",
+        ),
+        None => false,
     }
 }
 
@@ -817,10 +976,10 @@ mod tests {
             assert!(p_mixed.surface.is_some());
 
             // Muted "compromisso" blocks Before meeting alert on every surface.
-            let mut broker = BrokerState::default();
+            let broker = BrokerState::default();
             let policy = PolicyState::default();
             let v = plan_vigia(
-                &mut broker,
+                &broker,
                 &policy,
                 &[pend("b1", What::Before, "ev-1", now, now + 1_800_000)],
                 &caladas,
@@ -843,10 +1002,10 @@ mod tests {
         assert_eq!(p_after.surface, Some(Surface::Island));
         assert_eq!(p_after.waiting, 1);
 
-        let mut broker = BrokerState::default();
+        let broker = BrokerState::default();
         let policy = PolicyState::default();
         let v_after = plan_vigia(
-            &mut broker,
+            &broker,
             &policy,
             &[pend(
                 "b1",
@@ -879,10 +1038,10 @@ mod tests {
             plan_proativo(1, 0, &empty, now, all).surface,
             Some(Surface::Island)
         );
-        let mut broker = BrokerState::default();
+        let broker = BrokerState::default();
         let policy = PolicyState::default();
         let v_all = plan_vigia(
-            &mut broker,
+            &broker,
             &policy,
             &[pend("s1", What::Summary, "resumo", now, 0)],
             &empty,
@@ -898,9 +1057,9 @@ mod tests {
             toast_available: true,
             self_chat_enabled: false,
         };
-        let mut broker2 = BrokerState::default();
+        let broker2 = BrokerState::default();
         let v_island = plan_vigia(
-            &mut broker2,
+            &broker2,
             &policy,
             &[pend("s1", What::Summary, "resumo", now, 0)],
             &empty,
@@ -920,9 +1079,9 @@ mod tests {
             plan_proativo(1, 0, &empty, now, only_toast).surface,
             Some(Surface::Toast)
         );
-        let mut broker3 = BrokerState::default();
+        let broker3 = BrokerState::default();
         let v_toast = plan_vigia(
-            &mut broker3,
+            &broker3,
             &policy,
             &[pend("s1", What::Summary, "resumo", now, 0)],
             &empty,
@@ -934,7 +1093,7 @@ mod tests {
     }
 
     #[test]
-    fn daily_briefing_and_meeting_deliveries_are_tracked_and_never_repeated() {
+    fn daily_briefing_and_meeting_deliveries_are_tracked_only_after_confirmation() {
         let now = FakeClock::at(2026, 12, 10, 8, 0).now_ms();
         let day = day_string(now, TZ);
         let empty = BTreeMap::new();
@@ -944,11 +1103,11 @@ mod tests {
             self_chat_enabled: true,
         };
 
-        // vigia delivers daily summary -> broker records today so Falas.checkBomDia skips it.
+        // 1) Planning alone NEVER marks briefing or meeting as delivered (e.g. Wi-Fi offline fails send).
         let mut broker = BrokerState::default();
         let policy = PolicyState::default();
         let first = plan_vigia(
-            &mut broker,
+            &broker,
             &policy,
             &[pend("s1", What::Summary, "resumo", now, 0)],
             &empty,
@@ -957,25 +1116,43 @@ mod tests {
             avail,
         );
         assert!(first.deliver_summary);
-        assert!(first.state_changed);
-        assert!(broker.briefing_delivered(&day));
+        assert!(
+            !broker.briefing_delivered(&day),
+            "planejar sem confirmar envio não grava entrega"
+        );
 
-        // Second summary on the same day is suppressed.
-        let second = plan_vigia(
-            &mut broker,
+        // Retry still plans the summary while delivery was not confirmed.
+        let retry = plan_vigia(
+            &broker,
             &policy,
-            &[pend("s2", What::Summary, "resumo", now + 60_000, 0)],
+            &[pend("s1", What::Summary, "resumo", now + 60_000, 0)],
             &empty,
             now + 60_000,
             TZ,
             avail,
         );
+        assert!(retry.deliver_summary);
+
+        // 2) Confirming delivery records today so Falas.checkBomDia and subsequent ticks skip it.
+        assert!(commit_vigia_delivery(&mut broker, &day, true, &[]));
+        assert!(broker.briefing_delivered(&day));
+
+        // Second summary on the same day is suppressed.
+        let second = plan_vigia(
+            &broker,
+            &policy,
+            &[pend("s2", What::Summary, "resumo", now + 120_000, 0)],
+            &empty,
+            now + 120_000,
+            TZ,
+            avail,
+        );
         assert!(second.is_empty());
 
-        // Meeting delivered by vigia (30 min before) is marked -> IlhaInfo (10 min before) skips it.
+        // 3) Meeting delivered by vigia (30 min before) is marked only after confirmation.
         let ev_key = hash_id("ev", "google-evt-42");
         let m1 = plan_vigia(
-            &mut broker,
+            &broker,
             &policy,
             &[pend("b1", What::Before, &ev_key, now, now + 1_800_000)],
             &empty,
@@ -984,11 +1161,19 @@ mod tests {
             avail,
         );
         assert_eq!(m1.befores.len(), 1);
+        assert!(!broker.meeting_delivered(&ev_key));
+
+        assert!(commit_vigia_delivery(
+            &mut broker,
+            &day,
+            false,
+            std::slice::from_ref(&ev_key),
+        ));
         assert!(broker.meeting_delivered(&ev_key));
 
         // Repeating the same meeting key is suppressed.
         let m2 = plan_vigia(
-            &mut broker,
+            &broker,
             &policy,
             &[pend(
                 "b2",
@@ -1014,6 +1199,69 @@ mod tests {
         let raw = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
         assert!(!raw.contains("google-evt-42"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn hidden_or_fullscreen_island_falls_back_to_self_chat_and_toast() {
+        assert!(island_is_available(true, false, false));
+        assert!(!island_is_available(false, false, false));
+        assert!(!island_is_available(true, true, false));
+        assert!(!island_is_available(true, false, true));
+
+        // Island hidden by fullscreen: proativo falls back to SelfChat, then Toast.
+        let avail_fullscreen_with_chat = SurfaceAvailability {
+            island_available: island_is_available(true, false, true),
+            toast_available: true,
+            self_chat_enabled: true,
+        };
+        assert_eq!(
+            pick_proativo_surface(avail_fullscreen_with_chat),
+            Some(Surface::SelfChat)
+        );
+
+        let avail_fullscreen_no_chat = SurfaceAvailability {
+            island_available: island_is_available(true, false, true),
+            toast_available: true,
+            self_chat_enabled: false,
+        };
+        assert_eq!(
+            pick_proativo_surface(avail_fullscreen_no_chat),
+            Some(Surface::Toast)
+        );
+        assert_eq!(
+            pick_vigia_surface(avail_fullscreen_no_chat),
+            Some(Surface::Toast)
+        );
+    }
+
+    #[test]
+    fn direct_surface_enforces_pause_quiet_hours_and_single_surface() {
+        let both = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+        };
+        // Normal: Island only (never Toast at the same time).
+        assert_eq!(
+            pick_direct_surface(both, false, false),
+            Some(Surface::Island)
+        );
+        // Paused or quiet hours: suppressed completely.
+        assert_eq!(pick_direct_surface(both, true, false), None);
+        assert_eq!(pick_direct_surface(both, false, true), None);
+        assert_eq!(pick_direct_surface(both, true, true), None);
+
+        // Island hidden/fullscreen: falls back to Toast.
+        let hidden = SurfaceAvailability {
+            island_available: false,
+            toast_available: true,
+            self_chat_enabled: true,
+        };
+        assert_eq!(
+            pick_direct_surface(hidden, false, false),
+            Some(Surface::Toast)
+        );
+        assert_eq!(pick_direct_surface(hidden, false, true), None);
     }
 
     #[test]
@@ -1111,10 +1359,10 @@ mod tests {
                 self_chat_enabled: false,
             },
         ] {
-            let mut broker = BrokerState::default();
+            let broker = BrokerState::default();
             let mut policy = PolicyState::default();
             let plan = plan_vigia(
-                &mut broker,
+                &broker,
                 &policy,
                 &[pend("s1", What::Summary, "resumo", now, 0)],
                 &caladas,
@@ -1177,9 +1425,9 @@ mod tests {
                 self_chat_enabled: false,
             },
         ] {
-            let mut broker = BrokerState::default();
+            let broker = BrokerState::default();
             let mut policy = paused_policy.clone();
-            let plan = plan_vigia(&mut broker, &policy, &released, &empty, now, TZ, avail);
+            let plan = plan_vigia(&broker, &policy, &released, &empty, now, TZ, avail);
             assert!(plan.is_empty(), "AutoPause must block {avail:?}");
             assert!(!broker.briefing_delivered(&day));
             assert!(!broker.meeting_delivered(&ev_key));
@@ -1195,14 +1443,14 @@ mod tests {
         // 2) Type-level Mute blocks only the matching AlertType and lets others pass.
         let mut muted_resumo = PolicyState::default();
         muted_resumo.record(AlertType::Resumo, None, Outcome::Calou, now);
-        let mut broker = BrokerState::default();
+        let broker = BrokerState::default();
         let island_only = SurfaceAvailability {
             island_available: true,
             toast_available: false,
             self_chat_enabled: false,
         };
         let plan = plan_vigia(
-            &mut broker,
+            &broker,
             &muted_resumo,
             &released,
             &empty,
@@ -1221,9 +1469,9 @@ mod tests {
         for _ in 0..politica::BACKOFF_THRESHOLD {
             backoff_vigia.record(AlertType::Vigia, None, Outcome::Dispensou, now);
         }
-        let mut broker2 = BrokerState::default();
+        let broker2 = BrokerState::default();
         let plan2 = plan_vigia(
-            &mut broker2,
+            &broker2,
             &backoff_vigia,
             &released,
             &empty,
@@ -1277,7 +1525,7 @@ mod tests {
         assert_eq!(v_state.pending.len(), 1);
         let mut policy = PolicyState::default();
         let held_plan = plan_vigia(
-            &mut broker,
+            &broker,
             &policy,
             &out.released,
             &empty,
@@ -1304,9 +1552,9 @@ mod tests {
         };
         for day_idx in 0..6 {
             let ts = now + day_idx * politica::DAY_MS;
-            let mut b = BrokerState::default();
+            let b = BrokerState::default();
             let p = plan_vigia(
-                &mut b,
+                &b,
                 &self_chat_policy,
                 &[pend("a1", What::Alert, "vg-1", ts, 0)],
                 &empty,
@@ -1339,10 +1587,10 @@ mod tests {
                 },
             ),
         ] {
-            let mut b = BrokerState::default();
+            let b = BrokerState::default();
             let mut pol = PolicyState::default();
             let p = plan_vigia(
-                &mut b,
+                &b,
                 &pol,
                 &[
                     pend("s1", What::Summary, "resumo", now, 0),

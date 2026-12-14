@@ -878,12 +878,16 @@ fn permission_toast_show(
 #[cfg(windows)]
 #[tauri::command]
 fn plan_alert_toast_show(
+    app: AppHandle,
     toasts: State<'_, permission_notifications::PermissionToasts>,
     provider: String,
     window_key: String,
     title: String,
     body: String,
 ) -> bool {
+    if proativo::broker::direct_surface_for_app(&app) != Some(proativo::broker::Surface::Toast) {
+        return false;
+    }
     permission_notifications::show_plan_alert(&toasts, provider, window_key, title, body)
 }
 
@@ -1742,9 +1746,11 @@ pub fn run() {
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
             vigia::vigia_add,
+            vigia::vigia_update,
             vigia::vigia_set_enabled,
             vigia::vigia_set_interval,
             vigia::vigia_remove,
+            vigia::vigia_check_now,
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
             rotinas::rotinas_view,

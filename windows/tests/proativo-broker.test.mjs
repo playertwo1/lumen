@@ -45,7 +45,9 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
-const { Falas, handleProativoAviso } = await import("../src/core/bom-dia.ts");
+const { Falas, handleProativoAviso, hasScheduledFalas } = await import(
+  "../src/core/bom-dia.ts"
+);
 const { CALAR_MS } = await import("../src/core/falas.ts");
 const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 const { State } = await import("../src/core/state.ts");
@@ -118,6 +120,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  Falas.stopScheduler();
   mock.timers.reset();
   mock.restoreAll();
   internals.invoke = defaultInvoke;
@@ -334,6 +337,64 @@ test("IlhaInfo.checkHeadsUp skips meeting already delivered by vigia in Rust bro
   await IlhaInfo.checkHeadsUp();
   assert.deepEqual(fired, ["evt-fresh"]);
   assert.equal(meetingDelivered.has("evt-fresh"), true);
+});
+
+test("Falas.startScheduler fires bom-dia automatically even while the island is hidden and untouched", async () => {
+  assert.equal(
+    hasScheduledFalas({
+      falaBomDia: false,
+      falaFecharDia: false,
+      falaInstrucoes: [],
+    }),
+    false,
+  );
+  assert.equal(
+    hasScheduledFalas({
+      falaBomDia: false,
+      falaFecharDia: false,
+      falaInstrucoes: [
+        {
+          id: "i1",
+          texto: "checar",
+          hora: 10,
+          minuto: 0,
+          diasUteis: true,
+          ligada: true,
+        },
+      ],
+    }),
+    true,
+  );
+
+  mock.timers.reset();
+  mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: NOW });
+
+  const shown = [];
+  const host = {
+    alert: (view) => {
+      shown.push(view);
+      return true;
+    },
+  };
+
+  State.mode = "hidden";
+  State.paused = false;
+  State.settings.falaBomDia = true;
+  State.settings.falaBomDiaHora = 8;
+  State.settings.falaFecharDia = false;
+  State.settings.falaInstrucoes = [];
+
+  Falas.startScheduler(host, 60_000);
+  // Advance one scheduler interval without touching the island -> checkBomDia runs and schedules show.
+  mock.timers.tick(60_000);
+  await new Promise((r) => setImmediate(r));
+  mock.timers.tick(1_500);
+  assert.deepEqual(shown, ["fala"]);
+
+  // Turning off all scheduled speeches stops the scheduler cleanly.
+  State.settings.falaBomDia = false;
+  Falas.syncScheduler(host, 60_000);
+  Falas.stopScheduler();
 });
 
 test("clicking a Vigia compact notice in Island records Outcome::Clicou", () => {

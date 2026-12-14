@@ -1083,9 +1083,26 @@ mod tests {
 
     #[tokio::test]
     async fn runtime_aborts_running_tool_on_cancellation() {
+        static STARTED: std::sync::OnceLock<Arc<tokio::sync::Notify>> = std::sync::OnceLock::new();
+        let started = Arc::new(tokio::sync::Notify::new());
+        let _ = STARTED.set(Arc::clone(&started));
+        let started = Arc::clone(STARTED.get().unwrap());
+
+        fn notified_slow_exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
+            Box::pin(async move {
+                if let Some(n) = STARTED.get() {
+                    n.notify_one();
+                }
+                let ms = args.get("delayMs").and_then(Value::as_u64).unwrap_or(2000);
+                tokio::time::sleep(Duration::from_millis(ms)).await;
+                Ok(json!({ "done": true }))
+            })
+        }
+
         let mut registry = ToolRegistry::with_default_tools();
         let mut slow = slow_probe_tool();
         slow.timeout = Duration::from_secs(5);
+        slow.execute = notified_slow_exec;
         registry.register_and_enable(slow).unwrap();
 
         let (_temp, runtime) = runtime_with_valid_perms("cancel", registry);
@@ -1093,7 +1110,9 @@ mod tests {
         let (tx, rx) = watch::channel(false);
 
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::timeout(Duration::from_secs(2), started.notified())
+                .await
+                .expect("slow_probe should start executing");
             let _ = tx.send(true);
         });
 
@@ -1496,10 +1515,14 @@ mod tests {
         static EXECUTED: AtomicBool = AtomicBool::new(false);
         EXECUTED.store(false, Ordering::SeqCst);
 
-        struct SlowRequester;
+        struct SlowRequester {
+            started: Arc<tokio::sync::Notify>,
+        }
         impl ApprovalRequester for SlowRequester {
             fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                let started = Arc::clone(&self.started);
                 Box::pin(async move {
+                    started.notify_one();
                     tokio::time::sleep(Duration::from_secs(5)).await;
                     UserApprovalReply::AllowOnce
                 })
@@ -1534,14 +1557,20 @@ mod tests {
         let (_temp, runtime) = runtime_with_valid_perms("cancel_wait", registry);
         let ctx = ToolContext::new();
         let (tx, rx) = watch::channel(false);
+        let started = Arc::new(tokio::sync::Notify::new());
+        let requester = SlowRequester {
+            started: Arc::clone(&started),
+        };
 
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            tokio::time::timeout(Duration::from_secs(2), started.notified())
+                .await
+                .expect("approval request should start");
             let _ = tx.send(true);
         });
 
         let err = runtime
-            .invoke_tool("slow_auth_probe", json!({}), &ctx, &SlowRequester, rx)
+            .invoke_tool("slow_auth_probe", json!({}), &ctx, &requester, rx)
             .await
             .unwrap_err();
         assert_eq!(err, ToolError::Cancelled);

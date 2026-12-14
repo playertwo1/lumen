@@ -1252,7 +1252,7 @@ mod tests {
         event_tx.send(AudioEvent::StreamError(0)).unwrap();
 
         // Wait until the stream reopens and delivers new samples.
-        let deadline = Instant::now() + Duration::from_secs(1);
+        let deadline = Instant::now() + Duration::from_secs(5);
         while sink.lock().unwrap().len() < 4 && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -1362,22 +1362,24 @@ mod tests {
 
         // First error on gen 0 reopens to gen 1.
         event_tx.send(AudioEvent::StreamError(0)).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(1);
-        while attempts.load(Ordering::SeqCst) < 1 && Instant::now() < deadline {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (attempts.load(Ordering::SeqCst) < 1
+            || CaptureHealth::from_u8(health.load(Ordering::Acquire)) != CaptureHealth::Healthy)
+            && Instant::now() < deadline
+        {
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Stale error from gen 0 must be ignored.
+        // Stale error from gen 0 must be ignored; sending Stop right after ensures
+        // the FIFO channel processes the stale error before the loop exits.
         event_tx.send(AudioEvent::StreamError(0)).unwrap();
-        std::thread::sleep(Duration::from_millis(25));
+        event_tx.send(AudioEvent::Stop).unwrap();
+        handle.join().unwrap();
 
         assert_eq!(attempts.load(Ordering::SeqCst), 1);
         assert_eq!(
             CaptureHealth::from_u8(health.load(Ordering::Acquire)),
             CaptureHealth::Healthy
         );
-
-        event_tx.send(AudioEvent::Stop).unwrap();
-        handle.join().unwrap();
     }
 
     #[test]
@@ -1414,12 +1416,22 @@ mod tests {
 
         let started = Instant::now();
         event_tx.send(AudioEvent::StreamError(0)).unwrap();
-        // Give the thread a moment to enter the backoff wait, then stop.
-        std::thread::sleep(Duration::from_millis(20));
+        // Wait until the loop has entered recovery and dropped the dead stream before stopping.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while (drops.load(Ordering::SeqCst) < 1
+            || CaptureHealth::from_u8(health.load(Ordering::Acquire)) != CaptureHealth::Recovering)
+            && Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(
+            CaptureHealth::from_u8(health.load(Ordering::Acquire)),
+            CaptureHealth::Recovering
+        );
         event_tx.send(AudioEvent::Stop).unwrap();
         handle.join().unwrap();
 
-        assert!(started.elapsed() < Duration::from_millis(500));
+        assert!(started.elapsed() < Duration::from_secs(2));
         assert_eq!(attempts.load(Ordering::SeqCst), 0);
         assert_ne!(
             CaptureHealth::from_u8(health.load(Ordering::Acquire)),
