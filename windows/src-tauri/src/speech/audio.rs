@@ -268,25 +268,9 @@ fn open_device(source: &Source) -> Option<cpal::Device> {
     }
 }
 
-#[cfg(windows)]
 fn system_device(host: &cpal::Host) -> Option<cpal::Device> {
     // WASAPI turns an output opened for input into its loopback.
     host.default_output_device()
-}
-
-#[cfg(not(windows))]
-fn system_device(host: &cpal::Host) -> Option<cpal::Device> {
-    let sink = host.default_output_device()?;
-    let sink_id = device_id(&sink);
-    let wanted = format!("{}.monitor", sink_id.rsplit(':').next().unwrap_or(&sink_id));
-    let mut monitors: Vec<cpal::Device> = host.input_devices().ok()?.filter(is_monitor).collect();
-    let pos = monitors
-        .iter()
-        .position(|d| device_id(d).ends_with(&wanted));
-    match pos {
-        Some(i) => Some(monitors.swap_remove(i)),
-        None => monitors.into_iter().next(),
-    }
 }
 
 /// Health of an active [`Capture`] stream, read lock-free by callers.

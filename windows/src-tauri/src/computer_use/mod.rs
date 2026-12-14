@@ -15,6 +15,7 @@ pub mod acao;
 pub mod adaptador;
 pub mod autorizacao;
 pub mod bloqueio;
+pub(crate) mod comum;
 pub mod esc;
 pub mod leitura;
 pub mod resultado;

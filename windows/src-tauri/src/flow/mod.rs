@@ -4,7 +4,7 @@
 // One thread owns the dictation: the key's events come in from the OS listener
 // (os_windows.rs / os_linux.rs) and the pill's buttons, KeyLogic turns them
 // into start / lock / finish / cancel, the microphone is opened on the first
-// press, and when you let go the words go to Parakeet on this computer, then
+// press, and when you let go the words go to Whisper on this computer, then
 // through the dictionary, the snippets and (if turned on) Claude's clean-up,
 // and are pasted. The thread sleeps on its channel while nothing happens.
 
@@ -19,14 +19,8 @@ pub mod store;
 pub mod telemetry;
 pub mod text;
 
-#[cfg(windows)]
 #[path = "os_windows.rs"]
 pub mod os;
-#[cfg(target_os = "linux")]
-#[path = "os_linux.rs"]
-pub mod os;
-#[cfg(target_os = "linux")]
-pub mod wayland;
 
 use crate::sync_ext::LockExt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -124,10 +118,7 @@ fn effective_cancel_key(prefs: &Prefs) -> String {
 }
 
 fn apply_cancel_key(prefs: &Prefs) {
-    #[cfg(windows)]
     os::set_cancel_key(&effective_cancel_key(prefs));
-    #[cfg(not(windows))]
-    let _ = prefs;
 }
 
 struct Running {
@@ -218,17 +209,9 @@ fn filter_foreground_target(
     (app_front, window_front)
 }
 
-fn is_terminal(id: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        os::is_terminal(id)
-    }
-    #[cfg(windows)]
-    {
-        // Windows Terminal, conhost and the rest paste with Ctrl+V.
-        let _ = id;
-        false
-    }
+fn is_terminal(_id: &str) -> bool {
+    // Windows Terminal, conhost and the rest paste with Ctrl+V.
+    false
 }
 
 // ── Setup, on and off ─────────────────────────────────────────────────────────
@@ -244,7 +227,6 @@ pub fn setup(app: &AppHandle) {
         listening: Arc::new(AtomicBool::new(false)),
     });
     app.manage(flow.clone());
-
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Sound left muted by a Coucou that quit while listening comes back.
@@ -252,9 +234,6 @@ pub fn setup(app: &AppHandle) {
         let loaded = Store::load();
         let prefs = loaded.prefs.clone();
         *flow.store.lock_or_recover() = loaded;
-        speech::set_dictation_model(
-            DictationProfile::from_pref(&prefs.speech_model).uses_whisper(),
-        );
         pill::update(&app, |s| {
             s.edge = pill::edge_name(prefs.edge).into();
             s.offset = prefs.pill_offset;
@@ -306,10 +285,6 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
                 None
             }
         },
-        #[cfg(target_os = "linux")]
-        Err("wayland") => {
-            wayland::listen(tx.clone()).map(|h| Box::new(h) as Box<dyn std::any::Any + Send>)
-        }
         Err(why) => {
             crate::log::line(format!(
                 "flow: no key on this desktop ({why}); the pill's buttons still work"
@@ -1633,7 +1608,7 @@ pub fn flow_status(flow: State<Arc<Flow>>, shared: State<crate::Shared>) -> Flow
         has_claude_key: cleanup::has_key(),
         summary_backends: crate::chat::summary_backends(&settings),
         mics: audio::input_devices(),
-        platform: if cfg!(windows) { "windows" } else { "linux" },
+        platform: "windows",
         autostarted: crate::launched_at_login(),
         user_name: crate::platform::user_full_name()
             .and_then(|n| n.split_whitespace().next().map(String::from))
@@ -1673,7 +1648,6 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
     }
     if before.speech_model != prefs.speech_model {
         let profile = DictationProfile::from_pref(&prefs.speech_model);
-        speech::set_dictation_model(profile.uses_whisper());
         if prefs.enabled {
             speech::preload_profile(profile);
         }
@@ -1909,12 +1883,12 @@ pub fn flow_mic_test_stop(app: AppHandle, flow: State<Arc<Flow>>) {
 
 #[tauri::command]
 pub fn flow_models_download(app: AppHandle, model: Option<String>) {
-    speech::download(app, model.as_deref().unwrap_or("parakeet"));
+    speech::download(app, model.as_deref().unwrap_or("whisper"));
 }
 
 #[tauri::command]
 pub fn flow_models_remove(app: AppHandle, model: Option<String>) {
-    speech::remove(&app, model.as_deref().unwrap_or("parakeet"));
+    speech::remove(&app, model.as_deref().unwrap_or("whisper"));
 }
 
 #[tauri::command]
@@ -1957,10 +1931,6 @@ pub fn pill_hot(app: AppHandle, rects: Vec<(f64, f64, f64, f64)>) {
 pub fn pill_hover(app: AppHandle, inside: bool) {
     if let Some(p) = pill::get(&app) {
         p.hovered.store(inside, Ordering::Relaxed);
-    }
-    #[cfg(target_os = "linux")]
-    if inside {
-        pill::watch_pointer_leave(&app);
     }
 }
 
@@ -2090,7 +2060,7 @@ mod take_tests {
 
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, -0.2, 0.3],
-            profile: DictationProfile::Parakeet,
+            profile: DictationProfile::Whisper,
             boost: false,
             seconds: 1.5,
             preview: Some(pill::LivePreview {
@@ -2474,7 +2444,7 @@ mod take_tests {
         assert!(mic_err.boost_used);
 
         let capture_err = build_capture_failure_event(
-            DictationProfile::Parakeet,
+            DictationProfile::Whisper,
             true,
             Some("chatgpt"),
             420,

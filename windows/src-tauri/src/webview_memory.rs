@@ -10,7 +10,6 @@ use tauri::WebviewWindow;
 
 /// Asks WebView2 to keep `win`'s webview small (`low`) or normal. Best effort: an old
 /// WebView2 runtime without the setting, or a window that is not ready yet, is left as is.
-#[cfg(windows)]
 pub fn set_low(win: &WebviewWindow, low: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::{
         ICoreWebView2_19, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW,
@@ -38,6 +37,3 @@ pub fn set_low(win: &WebviewWindow, low: bool) {
         crate::log::line(format!("webview memory: with_webview failed: {err}"));
     }
 }
-
-#[cfg(not(windows))]
-pub fn set_low(_win: &WebviewWindow, _low: bool) {}

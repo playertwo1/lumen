@@ -127,7 +127,7 @@ async function openNotes(t, notes, handlers = {}) {
   const ctx = {
     hero: () => root(),
     navigate: () => {},
-    status: { models: { parakeet: { state: "ready" } } },
+    status: { models: { whisper: { state: "ready" } } },
   };
   await notesPage(page, ctx);
   t.after(() => ctx.onLeave());

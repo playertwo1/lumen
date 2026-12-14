@@ -130,11 +130,6 @@ fn put_in_place(binary: &[u8]) -> Result<(), String> {
         f.write_all(binary)?;
         f.flush()?;
         drop(f);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&temp, std::fs::Permissions::from_mode(0o755))?;
-        }
         process::stop_now();
         let _ = std::fs::remove_file(&dest);
         std::fs::rename(&temp, &dest)

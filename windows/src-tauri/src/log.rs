@@ -1,6 +1,5 @@
-// Small append-only log at %LOCALAPPDATA%\Coucou\coucou.log (Windows) or
-// ~/.local/share/coucou/coucou.log (Linux) — the equivalent of nbLog() in
-// HookServer.swift. Nothing leaves the machine.
+// Small append-only log at %LOCALAPPDATA%\Coucou\coucou.log — the equivalent
+// of nbLog() in HookServer.swift. Nothing leaves the machine.
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufWriter, Write};
@@ -37,9 +36,6 @@ impl Logger {
     fn open_append(path: &Path) -> std::io::Result<File> {
         let mut options = OpenOptions::new();
         options.create(true).append(true);
-        // Readable by us only, like the macOS log.
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
         options.open(path)
     }
 

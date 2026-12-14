@@ -9,7 +9,6 @@
       "windows/synthetic/**/*.{ts,mjs,js}",
       "windows/dev/**/*.{ts,mjs,js}",
       "android/relay/**/*.{ts,mjs,js}",
-      "relay/**/*.{ts,mjs,js}",
       "!**/node_modules",
       "!**/dist",
       "!**/target",
