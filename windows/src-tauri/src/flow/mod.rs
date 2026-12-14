@@ -364,6 +364,8 @@ struct Listening {
     window: Option<u64>,
     /// The model was asked for during this listen.
     preloaded: bool,
+    /// The prior failed take and sticky retry banner were cleared for this listen.
+    retry_cleared: bool,
     /// Whether the speech model was already loaded in memory when listening began.
     model_warm: bool,
     profile: DictationProfile,
@@ -546,10 +548,22 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
         }
         // The pill's dots, about 30 times a second while you speak.
         if let Some(l) = &mut listening {
+            let elapsed_secs = l.started.elapsed().as_secs_f64();
             // Held past a tap, it is a dictation and not Alt+Tab: load the model (freed when idle) while the user speaks.
-            if !l.preloaded && l.started.elapsed().as_secs_f64() >= logic::HOLD_THRESHOLD {
+            if !l.preloaded && elapsed_secs >= logic::HOLD_THRESHOLD {
                 l.preloaded = true;
                 speech::preload_profile(l.profile);
+            }
+            if !l.retry_cleared
+                && should_clear_retry_on_dictation(
+                    logic.is_holding(),
+                    logic.is_locked(),
+                    elapsed_secs,
+                )
+            {
+                l.retry_cleared = true;
+                flow.clear_last_failed();
+                dismiss_retry_announcement(&app);
             }
             let preview_enabled = {
                 let store = flow.store.lock_or_recover();
@@ -650,7 +664,6 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     match capture {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
-            flow.clear_last_failed();
             flow.listening.store(true, Ordering::SeqCst);
             pill::update(app, |s| {
                 s.phase = "listening".into();
@@ -674,6 +687,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                 app: app_front,
                 window: window_front,
                 preloaded: false,
+                retry_cleared: false,
                 model_warm,
                 profile,
                 boost,
@@ -721,6 +735,10 @@ fn record_telemetry(flow: &Arc<Flow>, event: &telemetry::AttemptEvent) {
     if let Err(err) = telemetry::record(&folder, event) {
         crate::log::line(format!("flow: could not record telemetry: {err}"));
     }
+}
+
+fn should_clear_retry_on_dictation(is_holding: bool, is_locked: bool, elapsed_secs: f64) -> bool {
+    is_locked || (is_holding && elapsed_secs >= logic::HOLD_THRESHOLD)
 }
 
 fn should_record_cancel_telemetry(
@@ -919,6 +937,11 @@ fn finish(
     pending: Arc<AtomicUsize>,
     release_at: Instant,
 ) {
+    if !l.retry_cleared {
+        l.retry_cleared = true;
+        flow.clear_last_failed();
+        dismiss_retry_announcement(app);
+    }
     let preview_snapshot = pill::get(app).and_then(|p| p.state().live_preview);
     drop(l.preview.take());
     l.capture.stop();
@@ -2590,5 +2613,112 @@ mod take_tests {
 
         assert_eq!(winners.load(Ordering::SeqCst), 1);
         assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn begin_does_not_eagerly_clear_last_failed() {
+        let src = include_str!("mod.rs");
+        let begin_body = src
+            .split("fn begin(")
+            .nth(1)
+            .and_then(|s| s.split("const MAX_TAKE_SAMPLES").next())
+            .expect("begin body");
+        assert!(
+            !begin_body.contains("clear_last_failed"),
+            "begin must not clear last_failed before dictation confirms"
+        );
+    }
+
+    #[test]
+    fn retry_clearing_preserves_buffer_across_alt_tab_and_tap_wait_and_clears_on_confirm() {
+        // Alt+Tab: key_down starts Holding, other_key cancels before HOLD_THRESHOLD.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert!(logic.is_holding());
+        assert!(!logic.is_locked());
+        assert!(!should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.05
+        ));
+        assert_eq!(logic.other_key(), Action::Cancel);
+        assert!(!logic.is_holding());
+        assert!(!logic.is_locked());
+
+        // Brief tap entering TapWait: elapsed exceeds HOLD_THRESHOLD during DOUBLE_TAP_WINDOW,
+        // but is_holding is false so retry buffer stays intact until TapWait expires.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert_eq!(logic.key_up(0.1), Action::None);
+        assert!(!logic.is_holding());
+        assert!(!logic.is_locked());
+        assert!(!should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            logic::HOLD_THRESHOLD + 0.15
+        ));
+        assert_eq!(logic.tick(0.65), Action::Cancel);
+
+        // Unconfirmed Restart after an expired TapWait starts a new Holding phase below threshold.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert_eq!(logic.key_up(0.1), Action::None);
+        assert_eq!(logic.key_down(2.0), Action::Restart);
+        assert!(logic.is_holding());
+        assert!(!logic.is_locked());
+        assert!(!should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.05
+        ));
+
+        // Confirmed hold: Holding at or past HOLD_THRESHOLD clears retry state.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert!(!should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            logic::HOLD_THRESHOLD - 0.01
+        ));
+        assert!(should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            logic::HOLD_THRESHOLD
+        ));
+
+        // Hands-free lock via double-tap clears retry state immediately.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert_eq!(logic.key_up(0.1), Action::None);
+        assert_eq!(logic.key_down(0.2), Action::Lock);
+        assert!(!logic.is_holding());
+        assert!(logic.is_locked());
+        assert!(should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.2
+        ));
+
+        // Hands-free lock via one_tap clears retry state immediately.
+        let mut logic = KeyLogic::default();
+        logic.one_tap = true;
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert_eq!(logic.key_up(0.1), Action::Lock);
+        assert!(logic.is_locked());
+        assert!(should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.1
+        ));
+
+        // Direct hands-free lock (pill mic button) clears retry state immediately.
+        let mut logic = KeyLogic::default();
+        logic.lock();
+        assert!(logic.is_locked());
+        assert!(should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.0
+        ));
     }
 }
