@@ -33,7 +33,7 @@ const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
-const { emptyState, glowCard, hero } = await import("../src/hub/hero.ts");
+const { glowCard, hero } = await import("../src/hub/hero.ts");
 const { buildWardrobe } = await import("../src/views/wardrobe.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
 const { UploadCanvas } = await import("../src/upload/canvas.ts");
@@ -325,9 +325,6 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
 
   const glowEl = glowCard("#4F8EF7", h("div", { text: "Hi" }));
   assert.equal(glowEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
-
-  const emptyEl = emptyState("Nothing here");
-  assert.equal(emptyEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
 
   const wardrobe = buildWardrobe({
     setView() {},
