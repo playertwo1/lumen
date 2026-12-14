@@ -1291,6 +1291,12 @@ pub(crate) mod test_support {
                             if !delay.is_zero() {
                                 std::thread::sleep(delay);
                             }
+                            // Decrement before sending the response so the client cannot observe
+                            // completion and open the next bounded request before this thread
+                            // updates `in_flight`.
+                            if is_msg_req {
+                                stats.in_flight.fetch_sub(1, Ordering::SeqCst);
+                            }
                             let head = format!(
                                 "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                                 body.len()
@@ -1302,11 +1308,11 @@ pub(crate) mod test_support {
                             if !delay.is_zero() {
                                 std::thread::sleep(delay);
                             }
+                            if is_msg_req {
+                                stats.in_flight.fetch_sub(1, Ordering::SeqCst);
+                            }
                             drop(conn);
                         }
-                    }
-                    if is_msg_req {
-                        stats.in_flight.fetch_sub(1, Ordering::SeqCst);
                     }
                 });
             }
