@@ -47,7 +47,7 @@ fn mudar(
 /// A lista de repositórios com algum ajudante ligado (a que não está na lista está tudo desligado).
 #[tauri::command]
 pub fn ajudantes_listar(window: WebviewWindow) -> Result<Vec<RepoConfig>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(config::carregar_de(&config::dir()))
 }
 
@@ -59,7 +59,7 @@ pub fn ajudantes_gravar(
     window: WebviewWindow,
     config: RepoConfig,
 ) -> Result<Vec<RepoConfig>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let lista = mudar(|l| config::aplicar(l, config))?;
     crate::vigia::agendador::ensure(&app);
     Ok(lista)
@@ -67,7 +67,7 @@ pub fn ajudantes_gravar(
 
 #[tauri::command]
 pub fn ajudantes_remover(window: WebviewWindow, repo: String) -> Result<Vec<RepoConfig>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let lista = mudar(|l| config::remover(l, &repo))?;
     let dir = config::dir();
     let mut assoc = pastas::carregar_de(&dir);
@@ -108,7 +108,7 @@ fn pastas_view() -> PastasView {
 
 #[tauri::command]
 pub fn ajudantes_pastas(window: WebviewWindow) -> Result<PastasView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(pastas_view())
 }
 
@@ -119,7 +119,7 @@ pub fn ajudantes_associar(
     repo: String,
     pasta: Option<String>,
 ) -> Result<PastasView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let _guarda = GRAVANDO
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -138,14 +138,6 @@ pub fn ajudantes_associar(
 
 // ── As propostas (a fila) ────────────────────────────────────────────────────
 
-fn hub_ou_ilha(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 /// O PR em rascunho pede um clique de risco alto na ilha: só a janela da ilha o pede.
 fn so_ilha(window: &WebviewWindow) -> Result<(), String> {
     if window.label() == crate::island::WINDOW_LABEL {
@@ -161,7 +153,7 @@ fn agora() -> u64 {
 
 #[tauri::command]
 pub fn ajudantes_propostas(window: WebviewWindow) -> Result<Vec<fila::Proposta>, String> {
-    hub_ou_ilha(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     Ok(fila::com_fila(|f| f.lista(agora())))
 }
 
@@ -171,7 +163,7 @@ pub fn ajudantes_descartar(
     window: WebviewWindow,
     id: String,
 ) -> Result<Vec<fila::Proposta>, String> {
-    hub_ou_ilha(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     fila::com_fila(|f| f.descartar(&id, agora()).map(|()| f.lista(agora()))).map_err(str::to_string)
 }
 
@@ -182,7 +174,7 @@ pub async fn ajudantes_publicar(
     window: WebviewWindow,
     id: String,
 ) -> Result<Vec<fila::Proposta>, String> {
-    hub_ou_ilha(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let live = publicar::Live::novo()?;
     publicar::por_clique(&live, &fila::FILA, &id, agora())
         .await
@@ -223,7 +215,7 @@ pub async fn ajudantes_abrir_pr(
 /// "Rodar agora": lê o GitHub e roda o que houver de novo, em segundo plano. Devolve na hora.
 #[tauri::command]
 pub fn ajudantes_rodar_agora(app: AppHandle, window: WebviewWindow) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if pausado() {
         return Err("Lumen está em pausa.".into());
     }
@@ -496,8 +488,20 @@ mod tests {
         }
         let codigo = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         // Configuração, pastas e "Rodar agora": só o Hub. As propostas também aparecem na ilha (aba Agentes).
-        assert_eq!(codigo.matches("crate::only_hub(&window)?;").count(), 6);
-        assert_eq!(codigo.matches("hub_ou_ilha(&window)?;").count(), 3);
+        assert_eq!(
+            codigo
+                .matches("crate::window_guard::only_hub(&window)?;")
+                .count(),
+            6
+        );
+        assert_eq!(
+            codigo
+                .matches(
+                    "crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;",
+                )
+                .count(),
+            3
+        );
         // O PR em rascunho só atende a ilha, onde está o clique de risco alto.
         assert_eq!(codigo.matches("so_ilha(&window)?;").count(), 1);
         assert_eq!(codigo.matches("#[tauri::command]").count(), todos.len());

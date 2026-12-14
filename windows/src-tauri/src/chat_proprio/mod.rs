@@ -569,7 +569,7 @@ fn view() -> ChatProprioView {
 
 #[tauri::command]
 pub fn chat_proprio_settings(window: WebviewWindow) -> Result<ChatProprioView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(view())
 }
 
@@ -578,7 +578,7 @@ pub fn chat_proprio_set_enabled(
     window: WebviewWindow,
     enabled: bool,
 ) -> Result<ChatProprioView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     {
         let mut s = rt();
         s.prefs.enabled = enabled;
@@ -599,7 +599,7 @@ pub fn chat_proprio_set_pin(
     window: WebviewWindow,
     pin_text: String,
 ) -> Result<ChatProprioView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let mut vault = pin::CredVault;
     pin::set(&mut vault, &pin_text, pin::ITERATIONS)?;
     crate::log::line("chat-proprio: PIN definido");
@@ -608,7 +608,7 @@ pub fn chat_proprio_set_pin(
 
 #[tauri::command]
 pub fn chat_proprio_clear_pin(window: WebviewWindow) -> Result<ChatProprioView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let mut vault = pin::CredVault;
     pin::remove(&mut vault)?;
     crate::log::line("chat-proprio: PIN removido");
@@ -617,7 +617,7 @@ pub fn chat_proprio_clear_pin(window: WebviewWindow) -> Result<ChatProprioView, 
 
 #[tauri::command]
 pub fn chat_proprio_unlock(window: WebviewWindow) -> Result<ChatProprioView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let mut vault = pin::CredVault;
     pin::unlock(&mut vault)?;
     crate::log::line("chat-proprio: risco alto desbloqueado");
