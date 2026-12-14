@@ -55,6 +55,7 @@
       window.__tasks = [
         tarefa("ta1", "Pagar o boleto da oficina", diaISO(-1), null, "high"),
         tarefa("ta2", "Enviar a nota fiscal", diaISO(-2), "09:00"),
+        tarefa("t1", "Ligar para o cliente", diaISO(0), "15:00", "high"),
         tarefa("ta3", "Ligar para a loja", diaISO(0), "16:00"),
         tarefa("ta4", "Revisar o contrato de locação", diaISO(0), null, "urgent"),
         tarefa("ta5", "Separar os materiais", diaISO(0), "11:30"),
@@ -91,6 +92,21 @@
           return { item: x, next_occurrence: null };
         },
         tasks_snooze: (a) => (window.__calls.push("tasks_snooze:" + a.id + ":" + a.minutes), window.__tasks.find((i) => i.id === a.id) ?? null),
+        tasks_update: (a) => {
+          window.__calls.push("tasks_update:" + a.input.id);
+          const x = window.__tasks.find((i) => i.id === a.input.id);
+          if (x) {
+            if (typeof a.input.text === "string") x.text = a.input.text;
+            if ("due_date" in a.input) x.due_date = a.input.due_date;
+            if ("due_time" in a.input) x.due_time = a.input.due_time;
+            if (a.input.priority) x.priority = a.input.priority;
+            if (a.input.clear_snooze) x.snoozed_until = null;
+          }
+          return x ?? null;
+        },
+        tasks_open_page: (a) => (window.__calls.push("tasks_open_page:" + (a?.taskId ?? "")), null),
+        open_session: (a) => (window.__calls.push("open_session:" + (a?.sessionId ?? "") + ":" + (a?.path ?? "")), true),
+        open_codex_session: (a) => (window.__calls.push("open_codex_session:" + (a?.sessionId ?? "")), true),
         tasks_propose_from_text: (a) => ({ id: "p-prev", title: a.text.replace(/\s+às.*$/, ""), date_state: "explicit", due_date: new Date(Date.now() + 864e5).toISOString().slice(0, 10), date_phrase: "amanhã", time_state: "explicit", due_time: "14:30", time_phrase: "às 14h30", priority: "normal" }),
         tasks_confirm_proposal: (a) => {
           window.__calls.push("tasks_confirm_proposal:" + a.input.text);

@@ -9,6 +9,7 @@ import { announce, statusBanner } from "../core/live-region";
 import {
   LUMEN_WINDOWS,
   PRODUCT_NAME,
+  language,
   t,
   tl,
   onLanguageChange,
@@ -250,26 +251,34 @@ function saveOpenGroups(open: Set<string>) {
 const WINDOWS_ONLY = new Set<PageId>(
   [...MAIL_PAGES, ...ASSISTANT_PAGES].map((p) => p.id),
 );
+const ALL_BY_ID = new Map<PageId, PageDef>(ALL.map((p) => [p.id, p]));
+const PILOT_PAGE_IDS = new Set<PageId>(PILOT_PAGES.map((p) => p.id));
 
 /**
  * Derives live top-level page descriptors for sidebar search directly from ALL and SIDEBAR_GROUPS,
  * filtered to the pages available on the current platform and pilot configuration.
  */
+const visibleSearchPagesCache = new Map<string, PageSearchDescriptor[]>();
+
 export function visibleSearchPages(
   platform: "windows" | "linux",
   pilotOn: boolean,
 ): PageSearchDescriptor[] {
+  const cacheKey = `${platform}:${pilotOn}:${language()}`;
+  const cached = visibleSearchPagesCache.get(cacheKey);
+  if (cached) return cached;
+
   const out: PageSearchDescriptor[] = [];
   for (const group of SIDEBAR_GROUPS) {
     const pages = group.pages.filter(
       (id) =>
         (platform === "windows" || !WINDOWS_ONLY.has(id)) &&
-        (pilotOn || !PILOT_PAGES.some((p) => p.id === id)),
+        (pilotOn || !PILOT_PAGE_IDS.has(id)),
     );
     if (pages.length === 0) continue;
     const groupTitle = group.title();
     for (const id of pages) {
-      const def = ALL.find((p) => p.id === id);
+      const def = ALL_BY_ID.get(id);
       if (!def) continue;
       out.push({
         id: def.id,
@@ -279,6 +288,7 @@ export function visibleSearchPages(
       });
     }
   }
+  visibleSearchPagesCache.set(cacheKey, out);
   return out;
 }
 

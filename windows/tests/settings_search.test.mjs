@@ -670,6 +670,325 @@ test("CommandIndex - defaultLoadLocalData invokes notes_list instead of notes_st
   }
 });
 
+test("CommandIndex - active tasks sort before done tasks and groups truncate at MAX_PER_GROUP (6)", async () => {
+  const makeTask = (id, text, done) => ({
+    id,
+    text,
+    due: null,
+    due_date: null,
+    due_time: null,
+    time_zone: "America/Sao_Paulo",
+    alert_minutes: 0,
+    priority: "normal",
+    subtasks: [],
+    recurrence: null,
+    series_id: null,
+    done,
+    created_at: "2026-12-13T10:00:00Z",
+    done_at: done ? "2026-12-13T11:00:00Z" : null,
+    snoozed_until: null,
+    version: 1,
+    deleted_at: null,
+  });
+
+  try {
+    setLanguage("pt-BR");
+    const winPages = visibleSearchPages("windows", false);
+    const visible = new Set(winPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => winPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => false,
+      loadLocalData: async () => ({
+        tasks: [
+          makeTask("done-1", "Relatório alfa 1", true),
+          makeTask("done-2", "Relatório alfa 2", true),
+          makeTask("active-1", "Relatório alfa 3", false),
+          makeTask("active-2", "Relatório alfa 4", false),
+          makeTask("active-3", "Relatório alfa 5", false),
+          makeTask("active-4", "Relatório alfa 6", false),
+          makeTask("active-5", "Relatório alfa 7", false),
+          makeTask("done-3", "Relatório alfa 8", true),
+        ],
+        notes: Array.from({ length: 10 }, (_, i) => ({
+          id: `n-${i}`,
+          title: `Relatório nota ${i}`,
+          titleEdited: true,
+          start: Date.UTC(2026, 11, 12, 14, i),
+          status: "ready",
+          speakers: [],
+          lines: [],
+          summary: "Resumo",
+          keyPoints: [],
+          todos: [],
+          startLocal: "Ontem",
+        })),
+        snippets: Array.from({ length: 10 }, (_, i) => ({
+          id: `s-${i}`,
+          trigger: `/relatorio${i}`,
+          text: `Texto do relatório ${i}`,
+        })),
+        words: [
+          "RelatórioA",
+          "RelatórioB",
+          "RelatórioC",
+          "RelatórioD",
+          "RelatórioE",
+        ],
+        replacements: [
+          { id: "r1", from: "rel1", to: "Relatório Um" },
+          { id: "r2", from: "rel2", to: "Relatório Dois" },
+          { id: "r3", from: "rel3", to: "Relatório Três" },
+        ],
+      }),
+    });
+
+    await index.ensureLoaded();
+
+    // Active tasks come first, then done tasks, truncated to 6.
+    const taskGroup = index.query("#relatorio", "all")[0];
+    assert.equal(taskGroup.items.length, 6);
+    assert.deepEqual(
+      taskGroup.items.map((item) => item.itemId),
+      ["active-1", "active-2", "active-3", "active-4", "active-5", "done-1"],
+    );
+
+    // Empty term in tasks scope also respects active-first order and MAX_PER_GROUP.
+    const allTasksGroup = index.query("", "tasks")[0];
+    assert.equal(allTasksGroup.items.length, 6);
+    assert.deepEqual(
+      allTasksGroup.items.map((item) => item.itemId),
+      ["active-1", "active-2", "active-3", "active-4", "active-5", "done-1"],
+    );
+
+    // Notes, snippets, and dictionary (5 words + 1 replacement) truncate to 6.
+    const allGroups = index.query("relatorio", "all");
+    const byId = new Map(allGroups.map((g) => [g.id, g.items]));
+    assert.equal(byId.get("notes").length, 6);
+    assert.equal(byId.get("snippets").length, 6);
+    assert.equal(byId.get("dictionary").length, 6);
+    assert.equal(byId.get("dictionary")[0].id, "dict.word.relatorioa");
+    assert.equal(byId.get("dictionary")[5].id, "dict.rep.r1");
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("CommandIndex - invalidate refreshes indexed snapshot and failed loader resets to empty", async () => {
+  let phase = 0;
+  try {
+    setLanguage("pt-BR");
+    const winPages = visibleSearchPages("windows", false);
+    const visible = new Set(winPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => winPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => false,
+      loadLocalData: async () => {
+        phase += 1;
+        if (phase === 1) {
+          return {
+            tasks: [],
+            notes: [],
+            snippets: [{ id: "s1", trigger: "/antigo", text: "Versão antiga" }],
+            words: ["PalavraAntiga"],
+            replacements: [],
+          };
+        }
+        if (phase === 2) {
+          return {
+            tasks: [],
+            notes: [],
+            snippets: [{ id: "s2", trigger: "/novo", text: "Versão nova" }],
+            words: ["PalavraNova"],
+            replacements: [],
+          };
+        }
+        throw new Error("bridge offline");
+      },
+    });
+
+    assert.equal(await index.ensureLoaded(), true);
+    assert.equal(index.query("/antigo", "all").length, 1);
+    assert.equal(index.query("/novo", "all").length, 0);
+
+    // invalidate() forces reload and rebuilds pre-normalized snapshot.
+    index.invalidate();
+    assert.equal(await index.ensureLoaded(), true);
+    assert.equal(index.query("/antigo", "all").length, 0);
+    assert.equal(index.query("/novo", "all")[0].items[0].itemId, "s2");
+    assert.equal(
+      index.query("palavranova", "all").find((g) => g.id === "dictionary")
+        ?.items[0].id,
+      "dict.word.palavranova",
+    );
+
+    // Failed loader resets indexed snapshot to empty arrays.
+    index.invalidate();
+    assert.equal(await index.ensureLoaded(), false);
+    assert.deepEqual(index.query("/novo", "all"), []);
+    assert.equal(
+      index.query("palavranova", "all").find((g) => g.id === "dictionary"),
+      undefined,
+    );
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("SettingsSearch - caches entries and visible pages per platform/language and refreshes after setLanguage", () => {
+  const getPageTitle = (id) =>
+    ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
+
+  // buildSettingsEntries returns a stable cached array per platform.
+  assert.equal(
+    buildSettingsEntries("windows"),
+    buildSettingsEntries("windows"),
+  );
+  assert.equal(buildSettingsEntries("linux"), buildSettingsEntries("linux"));
+  assert.notEqual(
+    buildSettingsEntries("windows"),
+    buildSettingsEntries("linux"),
+  );
+
+  try {
+    setLanguage("en");
+    const enPages1 = visibleSearchPages("windows", false);
+    const enPages2 = visibleSearchPages("windows", false);
+    assert.equal(enPages1, enPages2, "same (platform, pilot, lang) is cached");
+
+    const enHits = searchSettings("Shortcut", getPageTitle, {
+      pages: enPages1,
+      visiblePages: new Set(enPages1.map((p) => p.id)),
+      platform: "windows",
+    });
+    assert.ok(
+      enHits.some((h) => h.kind === "page" && h.entry.title === "Shortcuts"),
+    );
+
+    // Switching language invalidates visibleSearchPages and searchSettings caches.
+    setLanguage("pt-BR");
+    const ptPages = visibleSearchPages("windows", false);
+    assert.notEqual(
+      ptPages,
+      enPages1,
+      "language switch returns fresh localized page descriptors",
+    );
+
+    const ptHits = searchSettings("Atalhos", getPageTitle, {
+      pages: ptPages,
+      visiblePages: new Set(ptPages.map((p) => p.id)),
+      platform: "windows",
+    });
+    assert.ok(
+      ptHits.some((h) => h.kind === "page" && h.entry.page === "shortcuts"),
+    );
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("CommandIndex and SettingsSearch - caches avoid per-keystroke corpus and metadata re-normalization", async () => {
+  const origNormalize = String.prototype.normalize;
+  let normalizeCalls = 0;
+
+  try {
+    setLanguage("pt-BR");
+    const pages = visibleSearchPages("windows", false);
+    const visible = new Set(pages.map((p) => p.id));
+
+    const index = createCommandIndex({
+      getPages: () => visibleSearchPages("windows", false),
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => true,
+      loadLocalData: async () => ({
+        tasks: Array.from({ length: 500 }, (_, i) => ({
+          id: `t-${i}`,
+          text: `Tarefa de revisão comercial ${i}`,
+          due: null,
+          due_date: null,
+          due_time: null,
+          time_zone: "America/Sao_Paulo",
+          alert_minutes: 0,
+          priority: "normal",
+          subtasks: [],
+          recurrence: null,
+          series_id: null,
+          done: i % 2 === 0,
+          created_at: "2026-12-13T10:00:00Z",
+          done_at: null,
+          snoozed_until: null,
+          version: 1,
+          deleted_at: null,
+        })),
+        notes: Array.from({ length: 100 }, (_, i) => ({
+          id: `n-${i}`,
+          title: `Anotação técnica ${i}`,
+          titleEdited: true,
+          start: Date.UTC(2026, 11, 12, 14, 0),
+          status: "ready",
+          speakers: [],
+          lines: [],
+          summary: "Resumo",
+          keyPoints: [],
+          todos: [],
+          startLocal: "Ontem",
+        })),
+        snippets: Array.from({ length: 50 }, (_, i) => ({
+          id: `s-${i}`,
+          trigger: `/modelo${i}`,
+          text: `Conteúdo do modelo ${i}`,
+        })),
+        words: Array.from({ length: 200 }, (_, i) => `TermoEspecifico${i}`),
+        replacements: [],
+      }),
+    });
+
+    await index.ensureLoaded();
+    // Warm up the searchSettings WeakMap caches with one query.
+    index.query("revisao comercial", "all");
+
+    String.prototype.normalize = function (...args) {
+      normalizeCalls += 1;
+      return origNormalize.apply(this, args);
+    };
+
+    const queries = [
+      "revisao comercial",
+      "anotacao tecnica",
+      "modelo comercial",
+      "termo inexistente",
+      "ditado atalhos",
+    ];
+    for (const q of queries) {
+      index.query(q, "all");
+    }
+
+    // Without pre-normalization and WeakMap caching, 5 queries over 850 records
+    // plus pages & settings would invoke String.prototype.normalize > 5,000 times.
+    // With caching, only query words, 3 static actions, and per-page titles normalize.
+    assert.ok(
+      normalizeCalls < 300,
+      `expected < 300 normalize() calls across 5 queries, got ${normalizeCalls}`,
+    );
+  } finally {
+    String.prototype.normalize = origNormalize;
+    setLanguage("en");
+  }
+});
+
 test("CommandIndex - indexes Open My Day, open Board cards (ACTIVE_COLUMNS only), and recent agent sessions", async () => {
   const prevStorage = globalThis.localStorage;
   globalThis.localStorage = { getItem: () => null, setItem: () => {} };
