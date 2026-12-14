@@ -26,8 +26,9 @@ pub mod quadro;
 pub mod store;
 pub mod triage;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -66,6 +67,9 @@ impl<'a> Drop for BusyGuard<'a> {
 
 const INBOX_SNAPSHOT_TTL_MS: i64 = 120_000;
 const CLASSIFY_BATCH_SIZE: usize = 25;
+const MAX_PLANS: usize = 32;
+const MAX_CANCELLED: usize = 128;
+const ORPHAN_PLAN_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotConsumer {
@@ -97,13 +101,79 @@ struct Runtime {
     accounts: Vec<(String, String)>,
     last_error: Option<String>,
     plans: HashMap<String, PlanRun>,
+    plan_order: VecDeque<String>,
     cancelled: HashSet<String>,
+    cancelled_order: VecDeque<String>,
     /// A última triagem do MailCraft, para a página mostrar ao voltar.
     classified: Vec<classify::Item>,
     /// Itens removidos de `classified` por delete/junk, para restaurar no "Desfazer" sem apagar o restante.
     deleted_classified: HashMap<String, (usize, classify::Item)>,
     /// Leitura compartilhada da caixa do MailCraft (evita reler ao acionar Resumo e Triagem em sequência).
     inbox_cache: Option<InboxSnapshot>,
+}
+
+impl Runtime {
+    fn insert_plan(&mut self, id: String, run: PlanRun) -> Vec<PathBuf> {
+        self.insert_plan_capped(id, run, MAX_PLANS)
+    }
+
+    fn insert_plan_capped(&mut self, id: String, run: PlanRun, max_plans: usize) -> Vec<PathBuf> {
+        let mut evicted_dirs = Vec::new();
+        if let Some(prev) = self.plans.insert(id.clone(), run) {
+            // Replacing the same id (e.g. Preparing -> Ready): keep position at back.
+            self.plan_order.retain(|k| k != &id);
+            let _ = prev;
+        }
+        self.plan_order.push_back(id);
+        while self.plans.len() > max_plans {
+            // Prefer evicting the oldest inactive plan; fall back to oldest overall.
+            let pos = self
+                .plan_order
+                .iter()
+                .position(|k| {
+                    self.plans.get(k).is_none_or(|p| {
+                        !matches!(
+                            p.phase,
+                            Phase::Preparing | Phase::Countdown { .. } | Phase::Running { .. }
+                        )
+                    })
+                })
+                .unwrap_or(0);
+            let Some(evict_id) = self.plan_order.remove(pos) else {
+                break;
+            };
+            if let Some(old) = self.plans.remove(&evict_id) {
+                evicted_dirs.extend(old.temp_dirs);
+            }
+            if self.cancelled.remove(&evict_id) {
+                self.cancelled_order.retain(|k| k != &evict_id);
+            }
+        }
+        evicted_dirs
+    }
+
+    fn mark_cancelled(&mut self, id: String) {
+        self.mark_cancelled_capped(id, MAX_CANCELLED);
+    }
+
+    fn mark_cancelled_capped(&mut self, id: String, max_cancelled: usize) {
+        if self.cancelled.insert(id.clone()) {
+            self.cancelled_order.push_back(id);
+            while self.cancelled.len() > max_cancelled {
+                if let Some(oldest) = self.cancelled_order.pop_front() {
+                    self.cancelled.remove(&oldest);
+                } else {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn clear_cancelled(&mut self, id: &str) {
+        if self.cancelled.remove(id) {
+            self.cancelled_order.retain(|k| k != id);
+        }
+    }
 }
 
 fn rt() -> MutexGuard<'static, Runtime> {
@@ -118,7 +188,9 @@ fn rt() -> MutexGuard<'static, Runtime> {
             accounts: Vec::new(),
             last_error: None,
             plans: HashMap::new(),
+            plan_order: VecDeque::new(),
             cancelled: HashSet::new(),
+            cancelled_order: VecDeque::new(),
             classified: Vec::new(),
             deleted_classified: HashMap::new(),
             inbox_cache: None,
@@ -247,7 +319,9 @@ fn emit_card(app: &AppHandle, running: bool) {
 // ── Polling ──────────────────────────────────────────────────────────────────
 
 pub fn start(app: AppHandle) {
-    let _ = std::fs::remove_dir_all(work_dir());
+    tauri::async_runtime::spawn_blocking(|| {
+        let _ = std::fs::remove_dir_all(work_dir());
+    });
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
@@ -256,6 +330,10 @@ pub fn start(app: AppHandle) {
             poll(&app).await;
         }
     });
+}
+
+pub fn shutdown() {
+    let _ = std::fs::remove_dir_all(work_dir());
 }
 
 /// With the island hidden and no automatic sorting, nobody sees the Outlook count: the cycle
@@ -1563,6 +1641,8 @@ pub struct PlanRun {
     test_sent_to: Option<String>,
     my_address: Option<String>,
     step_count: usize,
+    #[serde(skip)]
+    temp_dirs: Vec<PathBuf>,
 }
 
 impl PlanRun {
@@ -1578,6 +1658,7 @@ impl PlanRun {
             test_sent_to: None,
             my_address: None,
             step_count: 0,
+            temp_dirs: Vec::new(),
         }
     }
 
@@ -1607,8 +1688,51 @@ fn set_phase(app: &AppHandle, id: &str, phase: Phase) {
     emit_plan(app, id);
 }
 
-fn work_dir() -> std::path::PathBuf {
+fn work_dir() -> PathBuf {
     std::env::temp_dir().join("coucou-mail-plans")
+}
+
+fn remove_plan_temp_dirs(dirs: Vec<PathBuf>) {
+    if dirs.is_empty() {
+        return;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        for dir in dirs {
+            let _ = std::fs::remove_dir_all(dir);
+        }
+    });
+}
+
+/// Remove subpastas órfãs em `coucou-mail-plans` mais antigas que `max_age`.
+fn cleanup_orphaned_plan_dirs(base: &Path, max_age: Duration) -> usize {
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return 0;
+    };
+    let now = std::time::SystemTime::now();
+    let mut removed = 0;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let Ok(modified) = meta.modified() else {
+            continue;
+        };
+        let Ok(age) = now.duration_since(modified) else {
+            continue;
+        };
+        if age >= max_age {
+            let ok = if meta.is_dir() {
+                std::fs::remove_dir_all(&path).is_ok()
+            } else {
+                std::fs::remove_file(&path).is_ok()
+            };
+            if ok {
+                removed += 1;
+            }
+        }
+    }
+    removed
 }
 
 /// The card of a chat answer holding a plan: prepared once, then its state.
@@ -1620,19 +1744,27 @@ pub async fn mail_plan_show(app: AppHandle, id: String, text: String) -> Result<
     let (_, plan, error) = plan::extract(&text);
     let plan = plan.ok_or(error.unwrap_or_else(|| "no plan".into()))?;
     let run = PlanRun::new(plan.summary.clone());
-    rt().plans.insert(id.clone(), run.clone());
+    let evicted = rt().insert_plan(id.clone(), run.clone());
+    remove_plan_temp_dirs(evicted);
+    tauri::async_runtime::spawn_blocking(|| {
+        let _ = cleanup_orphaned_plan_dirs(&work_dir(), ORPHAN_PLAN_MAX_AGE);
+    });
     let app2 = app.clone();
     let id2 = id.clone();
     tauri::async_runtime::spawn(async move {
         let mut run = prepare(plan).await;
         run.phase = Phase::Ready;
         run.step_count = run.count();
-        run.my_address = rt()
-            .accounts
-            .iter()
-            .map(|a| a.1.clone())
-            .find(|a| !a.is_empty());
-        rt().plans.insert(id2.clone(), run);
+        let evicted = {
+            let mut r = rt();
+            run.my_address = r
+                .accounts
+                .iter()
+                .map(|a| a.1.clone())
+                .find(|a| !a.is_empty());
+            r.insert_plan(id2.clone(), run)
+        };
+        remove_plan_temp_dirs(evicted);
         emit_plan(&app2, &id2);
     });
     Ok(run)
@@ -1676,14 +1808,15 @@ fn safe_attachment_paths(dir: &std::path::Path, saved: &Value) -> Vec<String> {
         .unwrap_or_default()
 }
 
-async fn save_attachments(m: &Message, only: Option<&str>) -> Vec<String> {
+async fn save_attachments(m: &Message, only: Option<&str>) -> (Vec<String>, PathBuf) {
     let dir = work_dir().join(new_id());
     let folder = dir.to_string_lossy().to_string();
     let (source, input) = outlook::save_attachments_script(&m.entry_id, &m.store_id, &folder, only);
-    match outlook::run(source, input, TIMEOUT).await {
+    let paths = match outlook::run(source, input, TIMEOUT).await {
         Ok(v) => safe_attachment_paths(&dir, &v["saved"]),
         Err(_) => Vec::new(),
-    }
+    };
+    (paths, dir)
 }
 
 fn expand(path: &str) -> String {
@@ -1730,7 +1863,9 @@ async fn prepare(plan: Plan) -> PlanRun {
             Step::Send(out) => {
                 let mut files = Vec::new();
                 if let Some(m) = out.attachments_from.and_then(|n| message(n, &mut run)) {
-                    files.extend(save_attachments(&m, None).await);
+                    let (saved, temp_dir) = save_attachments(&m, None).await;
+                    run.temp_dirs.push(temp_dir);
+                    files.extend(saved);
                 }
                 for f in &out.files {
                     let p = expand(f);
@@ -1789,7 +1924,9 @@ async fn prepare_merge(merge: plan::Merge, source: Option<Message>, run: &mut Pl
             });
         }
         if let Some(name) = name {
-            pdf = save_attachments(m, Some(&name)).await.into_iter().next();
+            let (saved, temp_dir) = save_attachments(m, Some(&name)).await;
+            run.temp_dirs.push(temp_dir);
+            pdf = saved.into_iter().next();
         }
         if pdf.is_none() {
             run.notes.push(PlanNote {
@@ -1805,6 +1942,7 @@ async fn prepare_merge(merge: plan::Merge, source: Option<Message>, run: &mut Pl
     if let (Some(path), true) = (&pdf, merge.split_pages) {
         let path = std::path::PathBuf::from(path);
         let dir = work_dir().join(new_id());
+        run.temp_dirs.push(dir.clone());
         match tauri::async_runtime::spawn_blocking(move || pdf::split(&path, &dir)).await {
             Ok(Ok(p)) => pages = p,
             _ => run.notes.push(PlanNote {
@@ -1903,7 +2041,7 @@ pub async fn mail_plan_test(app: AppHandle, id: String) -> Result<(), String> {
 pub async fn mail_plan_start(app: AppHandle, id: String) -> Result<(), String> {
     let run = {
         let mut r = rt();
-        r.cancelled.remove(&id);
+        r.clear_cancelled(&id);
         r.plans.get(&id).cloned().ok_or("no plan")?
     };
     if !matches!(run.phase, Phase::Ready | Phase::Cancelled) {
@@ -1931,7 +2069,7 @@ pub async fn mail_plan_start(app: AppHandle, id: String) -> Result<(), String> {
 pub fn mail_plan_cancel(app: AppHandle, id: String) {
     let countdown = {
         let mut r = rt();
-        r.cancelled.insert(id.clone());
+        r.mark_cancelled(id.clone());
         matches!(
             r.plans.get(&id).map(|p| &p.phase),
             Some(Phase::Countdown { .. })
@@ -2041,6 +2179,14 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
         }
     }
     set_phase(app, id, Phase::Done { ok, failed });
+    let temp_dirs = {
+        let mut r = rt();
+        r.plans
+            .get_mut(id)
+            .map(|p| std::mem::take(&mut p.temp_dirs))
+            .unwrap_or(run.temp_dirs)
+    };
+    remove_plan_temp_dirs(temp_dirs);
     if pill_on(app) {
         emit_card(app, true);
     }
@@ -2435,7 +2581,9 @@ mod tests {
             accounts: Vec::new(),
             last_error: None,
             plans: HashMap::new(),
+            plan_order: VecDeque::new(),
             cancelled: HashSet::new(),
+            cancelled_order: VecDeque::new(),
             classified: Vec::new(),
             deleted_classified: HashMap::new(),
             inbox_cache: None,
@@ -2540,5 +2688,77 @@ mod tests {
         assert!(!use_outlook_com_for_plan(&outlook_cfg, "mailcraft"));
         assert!(!use_outlook_com_for_plan(&outlook_cfg, nativo::STORE));
         assert!(use_outlook_com_for_plan(&outlook_cfg, "0000STORE"));
+    }
+
+    #[test]
+    fn runtime_plans_and_cancelled_are_bounded_in_ram() {
+        let mut runtime = Runtime {
+            store: Store::default(),
+            shown: KEEP,
+            last: Vec::new(),
+            last_unread: 0,
+            numbered: HashMap::new(),
+            accounts: Vec::new(),
+            last_error: None,
+            plans: HashMap::new(),
+            plan_order: VecDeque::new(),
+            cancelled: HashSet::new(),
+            cancelled_order: VecDeque::new(),
+            classified: Vec::new(),
+            deleted_classified: HashMap::new(),
+            inbox_cache: None,
+        };
+
+        let mut active = PlanRun::new("active".into());
+        active.phase = Phase::Running { done: 0, total: 1 };
+        runtime.insert_plan_capped("p-active".into(), active, 3);
+
+        for i in 0..5 {
+            let mut run = PlanRun::new(format!("plan-{i}"));
+            run.phase = Phase::Done { ok: 1, failed: 0 };
+            run.temp_dirs.push(PathBuf::from(format!("tmp-{i}")));
+            let evicted = runtime.insert_plan_capped(format!("p-{i}"), run, 3);
+            if i >= 2 {
+                assert_eq!(evicted.len(), 1);
+            }
+        }
+        assert_eq!(runtime.plans.len(), 3);
+        assert!(
+            runtime.plans.contains_key("p-active"),
+            "active running plan should not be evicted before finished ones"
+        );
+
+        for i in 0..10 {
+            runtime.mark_cancelled_capped(format!("c-{i}"), 4);
+        }
+        assert_eq!(runtime.cancelled.len(), 4);
+        assert!(runtime.cancelled.contains("c-9"));
+        assert!(!runtime.cancelled.contains("c-0"));
+    }
+
+    #[test]
+    fn cleanup_orphaned_plan_dirs_removes_stale_entries() {
+        let base =
+            std::env::temp_dir().join(format!("coucou-mail-plans-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let child = base.join("orphan-1");
+        std::fs::create_dir_all(&child).unwrap();
+        std::fs::write(child.join("a.pdf"), b"pdf").unwrap();
+
+        assert_eq!(
+            cleanup_orphaned_plan_dirs(&base, Duration::from_secs(3600)),
+            0,
+            "fresh directories must be kept"
+        );
+        assert!(child.exists());
+
+        assert_eq!(
+            cleanup_orphaned_plan_dirs(&base, Duration::ZERO),
+            1,
+            "entries older than max_age must be removed"
+        );
+        assert!(!child.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

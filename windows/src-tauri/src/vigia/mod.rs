@@ -441,16 +441,6 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
         };
         let out = broker::with_doser(|doser| motor::tick(state, doser, &env, &gathered));
         ci.extend(gathered.ci.clone());
-        for h in state.history.iter().rev().take_while(|h| h.at_ms == now) {
-            if let Some(outcome) = h.result.to_outcome() {
-                let alert_type = match h.id.as_str() {
-                    "resumo" => crate::proativo::politica::AlertType::Resumo,
-                    "antes" => crate::proativo::politica::AlertType::Antes,
-                    _ => crate::proativo::politica::AlertType::Vigia,
-                };
-                crate::proativo::politica::record_now(alert_type, Some(&h.id), outcome);
-            }
-        }
         if out.changed {
             persist(state);
         }
@@ -556,6 +546,22 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     for (id, _) in &out.fired {
         crate::rotinas::disparar_por_vigia_em_segundo_plano(app, id);
     }
+    if !out.skipped.is_empty() {
+        crate::proativo::politica::with_policy_mut(|policy| {
+            for id in &out.skipped {
+                policy.record(
+                    crate::proativo::politica::AlertType::Vigia,
+                    Some(id),
+                    crate::proativo::politica::Outcome::Pulou,
+                    now,
+                );
+            }
+        });
+    }
+    if crate::proativo::politica::evaluate_auto_pause_now(now) {
+        let _ = app.emit_to(crate::island::WINDOW_LABEL, "proativo-pausa", ());
+        let _ = app.emit("proativo-changed", ());
+    }
     if out.released.is_empty() {
         if out.changed {
             let _ = app.emit("vigia-changed", ());
@@ -575,7 +581,9 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         None
     };
     let lines = if plan.alerts > 0 || plan.disabled > 0 {
-        alert_lines(&out.released)
+        let mut allowed_pends = plan.alert_items.clone();
+        allowed_pends.extend(plan.disabled_items.iter().cloned());
+        alert_lines(&allowed_pends)
     } else {
         Vec::new()
     };
@@ -619,18 +627,8 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let followup_days = crate::proativo::followup_days();
     let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
-        let waiting = store
-            .chat_ids()
-            .iter()
-            .filter(|c| {
-                kanban::column_of(store, c) == Some(Column::NeedsYou)
-                    && resposta::effective(store, c) == Effective::Needs
-            })
-            .count();
-        let waiting_other = crate::proativo::motor::waiting_other_count(store, now, followup_days);
-        (waiting, waiting_other)
+        crate::proativo::summary_chat_counts(store, now)
     })
     .map_or((None, None), |(w, o)| (Some(w), Some(o)));
     let tasks_today = today_tasks(app, now).map(|v| v.len());
