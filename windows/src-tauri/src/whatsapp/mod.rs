@@ -603,24 +603,62 @@ fn start_listener(gen: u64, port: u16, kind: Kind, secret: String) {
     }
 }
 
+/// Detecta salto de relógio de parede (sleep/hibernação): no Windows `Instant` pode pausar ou
+/// divergir durante suspensão, enquanto `SystemTime` reflete o tempo real decorrido.
+fn detect_sleep_gap(
+    last: std::time::SystemTime,
+    now: std::time::SystemTime,
+    threshold: Duration,
+) -> bool {
+    now.duration_since(last)
+        .map(|elapsed| elapsed > threshold)
+        .unwrap_or(false)
+}
+
+fn reset_webhook_after_wake() -> bool {
+    let mut c = ctl();
+    if c.provider.is_none() {
+        return false;
+    }
+    if c.webhook == WebhookState::Registered {
+        c.webhook = WebhookState::Listening;
+    }
+    c.last_webhook = None;
+    true
+}
+
+/// Retomada pós-sleep/hibernação (WM_POWERBROADCAST): revalida o webhook e o estado da ponte.
+pub fn on_system_wake() {
+    if reset_webhook_after_wake() && !crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        refresh();
+    }
+}
+
+/// Retorno de conectividade de rede: força rechecagem se o WhatsApp estiver ligado.
+pub fn on_network_online() {
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        return;
+    }
+    if ctl().provider.is_some() {
+        refresh();
+    }
+}
+
 fn spawn_ticker(gen: u64) {
     spawn(async move {
-        let mut last = Instant::now();
+        let mut last = std::time::SystemTime::now();
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
             if ctl().generation != gen {
                 break;
             }
-            // Back from sleep (the 5 s took far longer): nothing is trusted, the gateway may have
-            // restarted without Coucou's webhook.
-            if last.elapsed() > Duration::from_secs(30) {
-                let mut c = ctl();
-                if c.webhook == WebhookState::Registered {
-                    c.webhook = WebhookState::Listening;
-                }
-                c.last_webhook = None;
+            let now = std::time::SystemTime::now();
+            // Back from sleep (wall clock jumped far past 5 s): nothing is trusted, the gateway
+            // may have restarted without Coucou's webhook.
+            if detect_sleep_gap(last, now, Duration::from_secs(30)) {
+                reset_webhook_after_wake();
             }
-            last = Instant::now();
+            last = now;
             on_tick();
         }
     });
@@ -2564,6 +2602,32 @@ mod tests {
             seq20_ms, conc20_ms, stats20.max_in_flight(),
             seq40_ms, conc40_ms, stats40.max_in_flight(),
         );
+    }
+
+    #[test]
+    fn detect_sleep_gap_uses_wall_clock_and_handles_backwards_clock() {
+        let base = std::time::SystemTime::UNIX_EPOCH + Duration::from_secs(1_000_000);
+        assert!(!detect_sleep_gap(
+            base,
+            base + Duration::from_secs(5),
+            Duration::from_secs(30),
+        ));
+        assert!(!detect_sleep_gap(
+            base,
+            base + Duration::from_secs(30),
+            Duration::from_secs(30),
+        ));
+        assert!(detect_sleep_gap(
+            base,
+            base + Duration::from_secs(31),
+            Duration::from_secs(30),
+        ));
+        // Relógio ajustado para trás não dispara falso positivo.
+        assert!(!detect_sleep_gap(
+            base + Duration::from_secs(60),
+            base,
+            Duration::from_secs(30),
+        ));
     }
 
     #[test]

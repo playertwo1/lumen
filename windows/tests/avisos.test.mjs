@@ -685,12 +685,46 @@ test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e Apagar r
     { id: "sug:agenda:ev-1", action: "muteSuggestion" },
   ]);
 
-  // Clica em "Apagar" na primeira regra aprendida.
+  // Clica em "Apagar" na primeira regra aprendida: abre confirmação inline sem apagar ainda.
   const deleteButtons = page
     .find("button")
     .filter((b) => b.textContent === "Apagar");
   assert.equal(deleteButtons.length, 2);
   deleteButtons[0].fire("click");
+  await flush();
+  assert.equal(
+    calls.filter(([c]) => c === "proativo_delete_rule").length,
+    0,
+    "primeiro clique não apaga a regra aprendida",
+  );
+  let banners = page.find(".hub-confirm-banner");
+  assert.equal(banners.length, 1);
+  assert.equal(banners[0].getAttribute("role"), "alert");
+  assert.match(
+    banners[0].textContent,
+    /Não avisar mais sobre a conversa com Ana Sintetica/,
+  );
+
+  // Abrir confirmação na segunda regra fecha a primeira; Escape fecha e restaura o foco.
+  deleteButtons[1].fire("click");
+  banners = page.find(".hub-confirm-banner");
+  assert.equal(banners.length, 1);
+  assert.match(
+    banners[0].textContent,
+    /Não avisar mais sobre sugestões de agenda/,
+  );
+  document.activeElement.fire("keydown", { key: "Escape" });
+  assert.equal(page.find(".hub-confirm-banner").length, 0);
+  assert.equal(document.activeElement, deleteButtons[1]);
+  assert.equal(calls.filter(([c]) => c === "proativo_delete_rule").length, 0);
+
+  // Reabre na primeira regra e clica em "Confirmar exclusão".
+  deleteButtons[0].fire("click");
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Confirmar exclusão")
+    .fire("click");
   await flush();
   assert.deepEqual(calls.at(-1), ["proativo_delete_rule", { id: "rl-chat" }]);
   assert.doesNotMatch(
@@ -798,5 +832,79 @@ test("Não foi útil em followUp abre menu inline com silenciar conversa, apenas
     "proativo_feedback",
     { id: "cobrar:c2:m-out", action: "notUseful" },
   ]);
+  internals.invoke = originalInvoke;
+});
+
+test("botões Abrir o quadro e Abrir a Agenda registram clicou antes de navegar", async () => {
+  const events = [];
+  const agendaSug = {
+    id: "sug:agenda:ev-2",
+    kind: "suggestion",
+    sub: "agenda",
+    atMs: 2,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    events.push(["invoke", cmd, args]);
+    if (cmd === "proativo_view") return view({ avisos: [waiting, agendaSug] });
+    return undefined;
+  };
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    navigate: (id) => events.push(["navigate", id]),
+  };
+  await avisosPage(page, ctx);
+  await flush();
+
+  const openBoard = page
+    .find("button")
+    .find((b) => b.textContent === "Abrir o quadro");
+  assert.ok(openBoard, "botão Abrir o quadro presente no aviso waiting");
+  openBoard.fire("click");
+  await flush();
+
+  const openAgenda = page
+    .find("button")
+    .find((b) => b.textContent === "Abrir a Agenda");
+  assert.ok(openAgenda, "botão Abrir a Agenda presente na sugestão de agenda");
+  openAgenda.fire("click");
+  await flush();
+
+  const boardIdx = events.findIndex(
+    (e) => e[0] === "navigate" && e[1] === "kanban",
+  );
+  const boardRegIdx = events.findIndex(
+    (e) =>
+      e[0] === "invoke" &&
+      e[1] === "proativo_registrar" &&
+      e[2]?.alertType === "waiting" &&
+      e[2]?.outcome === "clicou",
+  );
+  assert.ok(boardRegIdx >= 0, "registrou clicou para waiting");
+  assert.ok(
+    boardIdx > boardRegIdx,
+    "registrou clicou antes de navegar ao kanban",
+  );
+
+  const agendaIdx = events.findIndex(
+    (e) => e[0] === "navigate" && e[1] === "agenda",
+  );
+  const agendaRegIdx = events.findIndex(
+    (e) =>
+      e[0] === "invoke" &&
+      e[1] === "proativo_registrar" &&
+      e[2]?.alertType === "suggestion" &&
+      e[2]?.outcome === "clicou",
+  );
+  assert.ok(agendaRegIdx >= 0, "registrou clicou para suggestion");
+  assert.ok(
+    agendaIdx > agendaRegIdx,
+    "registrou clicou antes de navegar à agenda",
+  );
   internals.invoke = originalInvoke;
 });

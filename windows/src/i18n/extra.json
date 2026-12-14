@@ -5326,20 +5326,20 @@
       "ko": "Coucou는 Parakeet으로 이 컴퓨터에서 통화를 받아 적고, 작은 모델 하나로 목소리를 구분해요. 두 모델을 한 번만 받으면(약 {0}MB) 그다음부턴 전부 오프라인으로 돌아가요.",
       "ja": "Coucou はこのパソコン上で Parakeet を使って通話を書き起こし、2 つ目の小さなモデルで声を聞き分けます。どちらも 1 回だけダウンロード（約 {0} MB）すれば、すべてオフラインで動作します。"
     },
-    "The clean-up uses your Claude key. Add it in Notch → Chat.": {
-      "zh-Hans": "清理功能使用你的 Claude 密钥。请在“Notch → 聊天”中添加。",
-      "hi": "सफ़ाई आपकी Claude कुंजी इस्तेमाल करती है। इसे Notch → चैट में जोड़ें।",
-      "es": "La limpieza usa tu clave de Claude. Añádela en Notch → Chat.",
-      "ar": "يستخدم التنظيف مفتاح Claude الخاص بك. أضفه في Notch ← الدردشة.",
-      "fr": "Le nettoyage utilise ta clé Claude. Ajoute-la dans Notch → Chat.",
-      "bn": "পরিষ্কার করতে আপনার Claude কী লাগে। Notch → চ্যাট-এ যোগ করুন।",
-      "pt-BR": "A limpeza usa sua chave do Claude. Adicione-a em Notch → Chat.",
-      "ru": "Для очистки нужен ваш ключ Claude. Добавьте его в Notch → Чат.",
-      "id": "Pembersihan memakai kunci Claude-mu. Tambahkan di Notch → Obrolan.",
-      "de": "Die Überarbeitung nutzt deinen Claude-Schlüssel. Füge ihn unter Notch → Chat hinzu.",
-      "tr": "Düzenleme, Claude anahtarını kullanır. Çentik → Sohbet bölümünden ekle.",
-      "ko": "다듬기에는 Claude 키가 필요해요. 노치 → 채팅에서 넣어 주세요.",
-      "ja": "整える機能は Claude のキーを使います。ノッチ → チャットで追加してください。"
+    "The clean-up uses your Claude key. Add it in Agents and connections → Chat.": {
+      "zh-Hans": "清理功能使用你的 Claude 密钥。请在“代理与连接 → 聊天”中添加。",
+      "hi": "सफ़ाई आपकी Claude कुंजी इस्तेमाल करती है। इसे एजेंट और कनेक्शन → चैट में जोड़ें।",
+      "es": "La limpieza usa tu clave de Claude. Añádela en Agentes y conexiones → Chat.",
+      "ar": "يستخدم التنظيف مفتاح Claude الخاص بك. أضفه في الوكلاء والاتصالات ← الدردشة.",
+      "fr": "Le nettoyage utilise ta clé Claude. Ajoute-la dans Agents et connexions → Chat.",
+      "bn": "পরিষ্কার করতে আপনার Claude কী লাগে। এজেন্ট ও সংযোগ → চ্যাট-এ যোগ করুন।",
+      "pt-BR": "A limpeza usa sua chave do Claude. Adicione-a em Agentes e conexões → Chat.",
+      "ru": "Для очистки нужен ваш ключ Claude. Добавьте его в Агенты и подключения → Чат.",
+      "id": "Pembersihan memakai kunci Claude-mu. Tambahkan di Agen dan koneksi → Obrolan.",
+      "de": "Die Überarbeitung nutzt deinen Claude-Schlüssel. Füge ihn unter Agenten und Verbindungen → Chat hinzu.",
+      "tr": "Düzenleme, Claude anahtarını kullanır. Ajanlar ve bağlantılar → Sohbet bölümünden ekle.",
+      "ko": "다듬기에는 Claude 키가 필요해요. 에이전트 및 연결 → 채팅에서 넣어 주세요.",
+      "ja": "整える機能は Claude のキーを使います。エージェントと接続 → チャットで追加してください。"
     },
     "With the clean-up on, the text (never your voice) goes to Anthropic with your Claude key. Off, everything stays on this computer.": {
       "zh-Hans": "开启清理后，文字（绝不包括你的声音）会通过你的 Claude 密钥发送给 Anthropic。关闭时，一切都留在这台电脑上。",
@@ -5626,20 +5626,20 @@
       "ko": "인터넷 없이 여기서 « OK Coucou »를 알아들어요.",
       "ja": "インターネットなしで、ここで「OK Coucou」を聞き取ります。"
     },
-    "Coucou answers with Claude: add your Claude key in Notch → Chat.": {
-      "zh-Hans": "Coucou 用 Claude 回答：请在 Notch → 聊天 中添加你的 Claude 密钥。",
-      "hi": "Coucou Claude से जवाब देता है: Notch → चैट में अपनी Claude कुंजी जोड़ें।",
-      "es": "Coucou responde con Claude: añade tu clave de Claude en Notch → Chat.",
-      "ar": "يجيب Coucou باستخدام Claude: أضف مفتاح Claude الخاص بك في Notch ← الدردشة.",
-      "fr": "Coucou répond avec Claude : ajoute ta clé Claude dans Notch → Chat.",
-      "bn": "Coucou Claude দিয়ে উত্তর দেয়: Notch → চ্যাট-এ আপনার Claude কী যোগ করুন।",
-      "pt-BR": "O Coucou responde com o Claude: adicione sua chave do Claude em Notch → Chat.",
-      "ru": "Coucou отвечает с помощью Claude: добавьте свой ключ Claude в Notch → Чат.",
-      "id": "Coucou menjawab dengan Claude: tambahkan kunci Claude-mu di Notch → Obrolan.",
-      "de": "Coucou antwortet mit Claude: Füge deinen Claude-Schlüssel unter Notch → Chat hinzu.",
-      "tr": "Coucou, Claude ile yanıt verir: Çentik → Sohbet bölümünden Claude anahtarını ekle.",
-      "ko": "Coucou는 Claude로 답해요. 노치 → 채팅에서 Claude 키를 넣어 주세요.",
-      "ja": "Coucou は Claude で答えます：ノッチ → チャットで Claude のキーを追加してください。"
+    "Coucou answers with Claude: add your Claude key in Agents and connections → Chat.": {
+      "zh-Hans": "Coucou 用 Claude 回答：请在代理与连接 → 聊天中添加你的 Claude 密钥。",
+      "hi": "Coucou Claude से जवाब देता है: एजेंट और कनेक्शन → चैट में अपनी Claude कुंजी जोड़ें।",
+      "es": "Coucou responde con Claude: añade tu clave de Claude en Agentes y conexiones → Chat.",
+      "ar": "يجيب Coucou باستخدام Claude: أضف مفتاح Claude الخاص بك في الوكلاء والاتصالات ← الدردشة.",
+      "fr": "Coucou répond avec Claude : ajoute ta clé Claude dans Agents et connexions → Chat.",
+      "bn": "Coucou Claude দিয়ে উত্তর দেয়: এজেন্ট ও সংযোগ → চ্যাট-এ আপনার Claude কী যোগ করুন।",
+      "pt-BR": "O Coucou responde com o Claude: adicione sua chave do Claude em Agentes e conexões → Chat.",
+      "ru": "Coucou отвечает с помощью Claude: добавьте свой ключ Claude в Агенты и подключения → Чат.",
+      "id": "Coucou menjawab dengan Claude: tambahkan kunci Claude-mu di Agen dan koneksi → Obrolan.",
+      "de": "Coucou antwortet mit Claude: Füge deinen Claude-Schlüssel unter Agenten und Verbindungen → Chat hinzu.",
+      "tr": "Coucou, Claude ile yanıt verir: Ajanlar ve bağlantılar → Sohbet bölümünden Claude anahtarını ekle.",
+      "ko": "Coucou는 Claude로 답해요. 에이전트 및 연결 → 채팅에서 Claude 키를 넣어 주세요.",
+      "ja": "Coucou は Claude で答えます：エージェントと接続 → チャットで Claude のキーを追加してください。"
     },
     "Download the voice model so Coucou can hear you.": {
       "zh-Hans": "下载语音模型，Coucou 才能听到你。",
@@ -5776,20 +5776,20 @@
       "ko": "Coucou는 이메일을 직접 보내지 않아요. 내용이 채워진 메일 앱이 열리면 직접 보내 주세요.",
       "ja": "Coucou がメールを送ることはありません：書かれた状態でメールアプリが開き、あなたが送信します。"
     },
-    "Coucou couldn't answer: check your Claude key in Notch → Chat.": {
-      "zh-Hans": "Coucou 无法回答：请检查 Notch → 聊天 中的 Claude 密钥。",
-      "hi": "Coucou जवाब नहीं दे सका: Notch → चैट में अपनी Claude कुंजी जाँचें।",
-      "es": "Coucou no pudo responder: revisa tu clave de Claude en Notch → Chat.",
-      "ar": "تعذّر على Coucou الإجابة: تحقّق من مفتاح Claude في Notch ← الدردشة.",
-      "fr": "Coucou n'a pas pu répondre : vérifie ta clé Claude dans Notch → Chat.",
-      "bn": "Coucou উত্তর দিতে পারেনি: Notch → চ্যাট-এ আপনার Claude কী যাচাই করুন।",
-      "pt-BR": "O Coucou não conseguiu responder: verifique sua chave do Claude em Notch → Chat.",
-      "ru": "Coucou не смог ответить: проверьте ключ Claude в Notch → Чат.",
-      "id": "Coucou tidak bisa menjawab: periksa kunci Claude-mu di Notch → Obrolan.",
-      "de": "Coucou konnte nicht antworten: Prüfe deinen Claude-Schlüssel unter Notch → Chat.",
-      "tr": "Coucou yanıt veremedi: Çentik → Sohbet bölümündeki Claude anahtarını kontrol et.",
-      "ko": "Coucou가 답하지 못했어요. 노치 → 채팅에서 Claude 키를 확인해 주세요.",
-      "ja": "Coucou は答えられませんでした：ノッチ → チャットで Claude のキーを確認してください。"
+    "Coucou couldn't answer: check your Claude key in Agents and connections → Chat.": {
+      "zh-Hans": "Coucou 无法回答：请检查代理与连接 → 聊天中的 Claude 密钥。",
+      "hi": "Coucou जवाब नहीं दे सका: एजेंट और कनेक्शन → चैट में अपनी Claude कुंजी जाँचें।",
+      "es": "Coucou no pudo responder: revisa tu clave de Claude en Agentes y conexiones → Chat.",
+      "ar": "تعذّر على Coucou الإجابة: تحقّق من مفتاح Claude في الوكلاء والاتصالات ← الدردشة.",
+      "fr": "Coucou n'a pas pu répondre : vérifie ta clé Claude dans Agents et connexions → Chat.",
+      "bn": "Coucou উত্তর দিতে পারেনি: এজেন্ট ও সংযোগ → চ্যাট-এ আপনার Claude কী যাচাই করুন।",
+      "pt-BR": "O Coucou não conseguiu responder: verifique sua chave do Claude em Agentes e conexões → Chat.",
+      "ru": "Coucou не смог ответить: проверьте ключ Claude в Агенты и подключения → Чат.",
+      "id": "Coucou tidak bisa menjawab: periksa kunci Claude-mu di Agen dan koneksi → Obrolan.",
+      "de": "Coucou konnte nicht antworten: Prüfe deinen Claude-Schlüssel unter Agenten und Verbindungen → Chat.",
+      "tr": "Coucou yanıt veremedi: Ajanlar ve bağlantılar → Sohbet bölümündeki Claude anahtarını kontrol et.",
+      "ko": "Coucou가 답하지 못했어요. 에이전트 및 연결 → 채팅에서 Claude 키를 확인해 주세요.",
+      "ja": "Coucou は答えられませんでした：エージェントと接続 → チャットで Claude のキーを確認してください。"
     },
     "Show clock in the island": {
       "zh-Hans": "在灵动岛中显示时钟",
@@ -8719,8 +8719,8 @@
     "Conversation board": {
       "pt-BR": "Quadro de conversas"
     },
-    "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.": {
-      "pt-BR": "Conversas que esperam você, com resumo de uma linha e rascunho de resposta. Nada sai sem a sua aprovação no Approval Gate."
+    "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your explicit approval.": {
+      "pt-BR": "Conversas que esperam você, com resumo de uma linha e rascunho de resposta. Nada sai sem a sua aprovação explícita."
     },
     "Summary on the way": {
       "pt-BR": "Resumo a caminho"
@@ -9079,8 +9079,8 @@
     "Reply to PJ client": {
       "pt-BR": "Responder cliente PJ"
     },
-    "Opens Orbit. Nothing is sent from here; PJ messages go only through Orbit's Approval Gate.": {
-      "pt-BR": "Abre o Orbit. Nada é enviado daqui; as mensagens PJ passam só pelo Approval Gate do Orbit."
+    "Opens Orbit. Nothing is sent from here; PJ messages are only sent after your approval in Orbit.": {
+      "pt-BR": "Abre o Orbit. Nada é enviado daqui; as mensagens PJ só saem depois da sua aprovação no Orbit."
     },
     "Orbit opened. Nothing was sent.": {
       "pt-BR": "Orbit aberto. Nada foi enviado."
@@ -9130,8 +9130,8 @@
     "New pendency in Orbit": {
       "pt-BR": "Nova pendência no Orbit"
     },
-    "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.": {
-      "pt-BR": "Criada no Orbit pelo MCP dele; o Orbit registra na auditoria dele. Com data, o Orbit também a põe no Google Agenda dele. Pede o seu OK na primeira vez."
+    "Created directly in Orbit, which logs it in its history. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.": {
+      "pt-BR": "Criada diretamente no Orbit, que registra no próprio histórico. Com data, o Orbit também a põe no Google Agenda dele. Pede o seu OK na primeira vez."
     },
     "{count} h": {
       "pt-BR": "{count} h"
@@ -9661,8 +9661,8 @@
     "Daily summary": {
       "pt-BR": "Resumo do dia"
     },
-    "Every {count} min": {
-      "pt-BR": "A cada {count} min"
+    "Every": {
+      "pt-BR": "A cada"
     },
     "Interval in minutes": {
       "pt-BR": "Intervalo em minutos"
@@ -9733,11 +9733,11 @@
     "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.": {
       "pt-BR": "O chat “Mensagem para você” está desligado. Os resumos e avisos aparecem aqui no Hub."
     },
-    "Latest briefs (in memory)": {
-      "pt-BR": "Últimos resumos (em memória)"
+    "Latest briefs": {
+      "pt-BR": "Últimos resumos"
     },
-    "No briefs in memory yet": {
-      "pt-BR": "Nenhum resumo em memória ainda"
+    "No briefs yet": {
+      "pt-BR": "Nenhum resumo ainda"
     },
     "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.": {
       "pt-BR": "Resumos do dia, avisos de 30 minutos antes de compromissos e alertas de vigias aparecem aqui conforme rodam, mesmo com o chat “Mensagem para você” desligado."
@@ -10480,11 +10480,20 @@
     "Helper": {
       "pt-BR": "Ajudante"
     },
+    "Helpers": {
+      "pt-BR": "Ajudantes"
+    },
+    "See {n} more": {
+      "pt-BR": "Ver mais {n}"
+    },
+    "Show less": {
+      "pt-BR": "Mostrar menos"
+    },
+    "Filter by category": {
+      "pt-BR": "Filtrar por categoria"
+    },
     "Open on the board": {
       "pt-BR": "Abrir no quadro"
-    },
-    "No tasks to show right now.": {
-      "pt-BR": "Nenhuma tarefa para mostrar agora."
     },
     "Nothing late or due today.": {
       "pt-BR": "Nada atrasado nem para hoje."
@@ -10836,10 +10845,26 @@
     "Copy snippet to clipboard": { "pt-BR": "Copiar trecho para a área de transferência" },
     "Snippet copied to clipboard": { "pt-BR": "Trecho copiado para a área de transferência" },
     "Could not copy snippet": { "pt-BR": "Não foi possível copiar o trecho" },
-    "Open command palette (Ctrl+P)": { "pt-BR": "Abrir paleta de comandos (Ctrl+P)" },
+    "Open command palette": { "pt-BR": "Abrir paleta de comandos" },
+    "Open command palette (Ctrl+K)": { "pt-BR": "Abrir paleta de comandos (Ctrl+K)" },
+    "Search or run…": { "pt-BR": "Buscar ou executar…" },
+    "Filter": { "pt-BR": "Filtrar" },
+    "Global": { "pt-BR": "Global" },
+    "Go to daily summary": { "pt-BR": "Ir para o resumo diário" },
+    "Open clipboard history": { "pt-BR": "Abrir histórico de transferência" },
+    "View recently copied items": { "pt-BR": "Ver itens copiados recentemente" },
+    "Chat with the assistant in the Hub": { "pt-BR": "Conversar com o assistente no Hub" },
+    "Open email overview": { "pt-BR": "Abrir visão geral do e-mail" },
+    "Open Shortcuts": { "pt-BR": "Abrir Atalhos" },
+    "View and configure keyboard shortcuts": { "pt-BR": "Ver e configurar atalhos de teclado" },
     "Replacement for {0}": { "pt-BR": "Substituição para {0}" },
     "Dictionary word": { "pt-BR": "Termo do dicionário" },
     "Task completed": { "pt-BR": "Concluída" },
+    "Open Chat": { "pt-BR": "Abrir Chat" },
+    "{badge} unread in the Island (inbox: {inbox})": { "pt-BR": "{badge} não lidos na Ilha (caixa: {inbox})" },
+    "Clear unread notification from the Island": { "pt-BR": "Limpar notificação de não lidos da Ilha" },
+    "Connect your account in Hub → Mail → Connected accounts.": { "pt-BR": "Conecte sua conta em Hub → E-mail → Contas conectadas." },
+    "Connect MailCraft in Hub → Mail.": { "pt-BR": "Conecte o MailCraft em Hub → E-mail." },
     "Moved \"{title}\" to {column}": { "pt-BR": "Movido \"{title}\" para {column}" },
     "Restored \"{title}\" to {column}": { "pt-BR": "\"{title}\" voltou para {column}" },
     "More actions": {
@@ -10874,6 +10899,30 @@
     },
     "Magenta": {
       "zh-Hans": "洋红色", "hi": "मैजेंटा", "es": "Magenta", "ar": "أرجواني فاقع", "fr": "Magenta", "bn": "ম্যাজেন্টা", "pt-BR": "Magenta", "ru": "Пурпурный", "id": "Magenta", "de": "Magenta", "tr": "Macenta", "ko": "마젠타", "ja": "マゼンタ"
+    },
+    "Confirm deletion": {
+      "pt-BR": "Confirmar exclusão"
+    },
+    "Delete routine “{name}”? This cannot be undone.": {
+      "pt-BR": "Excluir a rotina “{name}”? Esta ação não pode ser desfeita."
+    },
+    "Remove watcher “{name}”? Its run history will also be erased.": {
+      "pt-BR": "Remover o vigia “{name}”? O histórico de execuções também será apagado."
+    },
+    "Delete learned rule “{name}”?": {
+      "pt-BR": "Apagar a regra aprendida “{name}”?"
+    },
+    "Delete persona “{name}”? This cannot be undone.": {
+      "pt-BR": "Excluir a persona “{name}”? Esta ação não pode ser desfeita."
+    },
+    "Delete note “{name}” and its comments?": {
+      "pt-BR": "Excluir a anotação “{name}” e seus comentários?"
+    },
+    "Inbox filters": {
+      "zh-Hans": "收件箱筛选", "hi": "इनबॉक्स फ़िल्टर", "es": "Filtros de la bandeja de entrada", "ar": "مرشحات صندوق الوارد", "fr": "Filtres de la boîte de réception", "bn": "ইনবক্স ফিল্টার", "pt-BR": "Filtros da caixa de entrada", "ru": "Фильтры входящих", "id": "Filter kotak masuk", "de": "Posteingangsfilter", "tr": "Gelen kutusu filtreleri", "ko": "받은편지함 필터", "ja": "受信トレイのフィルター"
+    },
+    "Triage filters": {
+      "zh-Hans": "分拣筛选", "hi": "ट्राइएज फ़िल्टर", "es": "Filtros de clasificación", "ar": "مرشحات الفرز", "fr": "Filtres de tri", "bn": "ট্রায়াজ ফিল্টার", "pt-BR": "Filtros da triagem", "ru": "Фильтры сортировки", "id": "Filter triase", "de": "Triage-Filter", "tr": "Önceliklendirme filtreleri", "ko": "분류 필터", "ja": "トリアージのフィルター"
     }
   }
 }

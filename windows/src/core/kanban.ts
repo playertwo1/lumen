@@ -37,13 +37,14 @@ export type KanbanSourceFilter =
   | "orbit"
   | "sessao";
 
-/** Conversa (J2) e e-mail (J3); tarefa e promessa chegam depois e já têm o seu tipo. */
+/** Conversa (J2), e-mail (J3), sessão (J11.4), Orbit (J5.2 read-only na Ilha), tarefa e promessa. */
 export type KanbanKind =
   | "conversa"
   | "tarefa"
   | "promessa"
   | "email"
-  | "sessao";
+  | "sessao"
+  | "orbit";
 
 export type KanbanStatus =
   | "ready"
@@ -165,12 +166,17 @@ export function isMailCard(card: KanbanCard): boolean {
   return card.kind === "email" && card.mail !== null && card.mail !== undefined;
 }
 
+export function isOrbitCard(card: KanbanCard): boolean {
+  return card.kind === "orbit";
+}
+
 /** Origem do cartão do quadro para os filtros da barra superior. */
 export function cardSource(
   card: KanbanCard,
-): Exclude<KanbanSourceFilter, "all" | "orbit"> {
+): Exclude<KanbanSourceFilter, "all"> {
   if (isMailCard(card)) return "email";
   if (isSessionCard(card)) return "sessao";
+  if (isOrbitCard(card)) return "orbit";
   return "whatsapp";
 }
 
@@ -330,6 +336,8 @@ export function groupByColumn(
 
 /** Para onde o cartão pode ir: toda coluna, menos a que ele já está. */
 export function moveTargets(card: KanbanCard): KanbanColumn[] {
+  // Cartões do Orbit no Kanban da Ilha são somente leitura (sem token de escrita).
+  if (isOrbitCard(card)) return [];
   // Sessão delegada (J11.4): só em andamento (A fazer), Feito ou Não vou fazer.
   const allowed = isSessionCard(card)
     ? COLUMN_ORDER.filter((c) => c === "afazer" || c === "feito" || c === "nao")

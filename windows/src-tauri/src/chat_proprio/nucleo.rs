@@ -92,7 +92,7 @@ fn say(s: &str) -> Vec<Action> {
     vec![Action::Say(s.to_string())]
 }
 
-pub const HELP: &str = "Posso responder: \"o que espera por mim?\", \"resume a conversa com NOME\" e \"rodar NOME\" (uma rotina aprovada). Para um pedido de permissão: 1 permite, 2 nega (1a, 2a quando há mais de um). Risco alto: 1 e depois o PIN de 4 dígitos.";
+pub const HELP: &str = "Posso responder: \"o que espera por mim?\", \"resume a conversa com NOME\" e \"rodar NOME\" (uma rotina aprovada). Para um pedido de permissão: 1 permite, 2 nega (1a, 2a quando há mais de um). Risco alto: \"1 <PIN>\" (ou 1 e depois o PIN de 4 dígitos).";
 
 impl Core {
     /// A pergunta ainda vale? Vencida, é descartada e o dono é avisado.

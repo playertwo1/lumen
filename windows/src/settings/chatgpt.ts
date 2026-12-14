@@ -6,19 +6,23 @@ import { alertBanner, statusBanner } from "../core/live-region";
 import type { Settings } from "../core/state";
 import { clear, h } from "../views/dom";
 
-export interface ChatGptSectionDeps {
-  settings: Settings;
+export type ChatGptSectionDeps = (
+  | { getSettings: () => Settings; settings?: undefined }
+  | { settings: Settings; getSettings?: undefined }
+) & {
   save: () => Promise<void>;
   onUpdated?: () => void;
   registerView?: (draw: () => void) => void;
-}
+};
 
 export function chatGptAccountSection(
   initial: ChatGptAccountStatus | null,
   initialError: string | null,
   deps: ChatGptSectionDeps,
 ): HTMLElement {
-  const { settings, save, onUpdated, registerView } = deps;
+  const { save, onUpdated, registerView } = deps;
+  const currentSettings = (): Settings =>
+    deps.getSettings ? deps.getSettings() : deps.settings;
   const add = h("button", {
     class: "primary chatgpt-signin-btn",
     text: "Continuar com ChatGPT",
@@ -92,13 +96,13 @@ export function chatGptAccountSection(
         const dotClass = !account.connected
           ? "chatgpt-dot off"
           : account.planEnabled
-            ? account.active && settings.chatProvider === "chatgpt"
+            ? account.active && currentSettings().chatProvider === "chatgpt"
               ? "chatgpt-dot ok"
               : "chatgpt-dot ready"
             : "chatgpt-dot warn";
         const actions = h("div", { class: "chatgpt-account-actions" });
         if (account.connected && account.planEnabled && account.active) {
-          const inUse = settings.chatProvider === "chatgpt";
+          const inUse = currentSettings().chatProvider === "chatgpt";
           const useInChat = h("button", {
             class: inUse ? "chatgpt-inuse-btn" : "primary",
             text: inUse ? "Em uso" : "Usar no chat",
@@ -108,7 +112,7 @@ export function chatGptAccountSection(
             "click",
             () =>
               void run(async () => {
-                settings.chatProvider = "chatgpt";
+                currentSettings().chatProvider = "chatgpt";
                 await save();
                 onUpdated?.();
               }),
@@ -218,8 +222,8 @@ export function chatGptAccountSection(
       const anyActive = Boolean(
         status?.accounts?.some((a) => a.connected && a.planEnabled),
       );
-      if (!anyActive && settings.chatProvider === "chatgpt") {
-        settings.chatProvider = "anthropic";
+      if (!anyActive && currentSettings().chatProvider === "chatgpt") {
+        currentSettings().chatProvider = "anthropic";
         await save();
       }
       notice = result.localCleared

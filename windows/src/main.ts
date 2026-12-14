@@ -178,6 +178,14 @@ async function main() {
     island.ensureRunning();
   });
 
+  await onEvent<number>("system-wake", () => {
+    void IlhaInfo.onSystemWake();
+  });
+
+  await onEvent<null>("network-online", () => {
+    void IlhaInfo.onSystemWake();
+  });
+
   // A query only matches the ratio it was made for: once it changes, watch the
   // new one, or the next monitor's scale goes unnoticed and the zoom stays wrong.
   // One frame redraws Mochi at the new ratio, even while the loop is idle.
@@ -246,6 +254,8 @@ async function main() {
     // A new main tool comes to the front, as on macOS.
     if (State.mainPillId !== previousMain) State.setFocus(State.mainPillId);
     void refreshConfigured();
+    Falas.syncScheduler(island);
+    Falas.checkAgendadas(island);
   });
 
   registerHookHandlers(island);
@@ -289,12 +299,11 @@ async function main() {
   // What's new, once after an update: when the greeting is over, or a few
   // seconds in when there is no greeting (the card waits for a quiet island).
   const whatsNew = () => void WhatsNew.launch(island);
-  // Bom dia (falas do Lumen): os mesmos momentos do resumo de segunda, sem timer próprio.
+  // Bom dia, fechar o dia e checagens com IA: disparam nos eventos da ilha e pelo agendador próprio.
   const checkBomDia = () => {
-    void Falas.checkBomDia(island);
-    void Falas.checkFecharDia(island);
-    void Falas.checkInstrucoes(island);
+    Falas.checkAgendadas(island);
   };
+  Falas.startScheduler(island);
   island.onGreetingDone = () => {
     checkRecap();
     whatsNew();

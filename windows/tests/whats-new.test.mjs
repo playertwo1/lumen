@@ -330,3 +330,97 @@ test("All changes and the coffee", () => {
   );
   assert.ok(site.includes(COFFEE_URL), "the same link as the Coucou page");
 });
+
+test("WhatsNewController.launch invokes notes_list instead of notes_state", async (t) => {
+  const { internals } = await import("./tauri.mjs");
+  const { Updates } = await import("../src/island/update.ts");
+  const { WhatsNew } = await import("../src/whats-new/controller.ts");
+  const originalInvoke = internals.invoke;
+  const invoked = [];
+
+  const prevStatus = Updates.status;
+  const prevStorage = window.localStorage;
+  const prevSetTimeout = window.setTimeout;
+  const whatsNewFile = JSON.parse(
+    readFileSync(
+      new URL("../src/whats-new/whats-new.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const targetVersion = whatsNewFile.releases[0].version;
+  const storage = new Map([["coucou.whatsNew.lastVersion", "0.0.1"]]);
+
+  window.localStorage = {
+    getItem: (k) => storage.get(k) ?? null,
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: (k) => storage.delete(k),
+  };
+  window.setTimeout = () => 1;
+  Updates.status = {
+    ...NO_UPDATE,
+    consent: true,
+    current: targetVersion,
+  };
+
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    invoked.push(cmd);
+    if (cmd === "recap_history") {
+      return { turns: [], decisions: [], prefs: {} };
+    }
+    if (cmd === "flow_stats") {
+      return {
+        all: { words: 100, minutesSaved: 2, dictations: 4 },
+        week: { words: 100, minutesSaved: 2, dictations: 4 },
+      };
+    }
+    if (cmd === "notes_list") {
+      return {
+        notes: [
+          {
+            id: "n1",
+            title: "Ready note",
+            start: 1,
+            startLocal: "",
+            status: "ready",
+            summary: null,
+            keyPoints: [],
+            todos: [],
+            commentCount: 0,
+          },
+          {
+            id: "n2",
+            title: "Processing note",
+            start: 2,
+            startLocal: "",
+            status: "processing",
+            summary: null,
+            keyPoints: [],
+            todos: [],
+            commentCount: 0,
+          },
+        ],
+        recording: null,
+        working: [],
+      };
+    }
+    return originalInvoke(cmd, args);
+  });
+
+  try {
+    await WhatsNew.launch({ alert: () => {}, collapse: () => {} });
+    assert.ok(
+      invoked.includes("notes_list"),
+      "WhatsNewController.launch must invoke notes_list",
+    );
+    assert.ok(
+      !invoked.includes("notes_state"),
+      "WhatsNewController.launch must not invoke notes_state",
+    );
+    const callsStat = WhatsNew.stats.find((s) => s.kind === "calls");
+    assert.deepEqual(callsStat, { kind: "calls", value: 1 });
+  } finally {
+    Updates.status = prevStatus;
+    window.localStorage = prevStorage;
+    window.setTimeout = prevSetTimeout;
+  }
+});

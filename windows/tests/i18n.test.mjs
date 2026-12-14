@@ -15,6 +15,7 @@ const {
   LANGUAGES,
   LANGUAGE_CODES,
   N_,
+  brandText,
   dayMonth,
   isComplete,
   isRtl,
@@ -112,6 +113,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Open My Day — {count} overdue tasks",
   "Nothing needs you right now.",
   "Helper",
+  "Helpers",
+  "See {n} more",
+  "Show less",
+  "Filter by category",
   "Board",
   "Show finished",
   "Full board",
@@ -251,7 +256,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "{count} blocks added to your calendar",
   "{count} created; stopped: {error}",
   "{count} min",
-  "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.",
+  "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your explicit approval.",
   "Summary on the way",
   "A newer message arrived; the draft stays hidden until the summary is redone",
   "No quota: both subscriptions are under 10%",
@@ -315,7 +320,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "This item changed in Orbit and is no longer on the board. Nothing was written.",
   "Complete in Orbit",
   "Reply to PJ client",
-  "Opens Orbit. Nothing is sent from here; PJ messages go only through Orbit's Approval Gate.",
+  "Opens Orbit. Nothing is sent from here; PJ messages are only sent after your approval in Orbit.",
   "Orbit opened. Nothing was sent.",
   "Completing…",
   "Pendency completed in Orbit.",
@@ -332,7 +337,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Time (optional)",
   "Create in Orbit",
   "New pendency in Orbit",
-  "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
+  "Created directly in Orbit, which logs it in its history. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
   "{count} h",
   "A conversation",
   "{name} is waiting for your reply",
@@ -566,7 +571,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Could not read",
   "Counts of what needs you: conversations, tasks, appointments, e-mails, Orbit, quota, CI and local builds. If the computer was off, it goes out the first time Lumen opens after the chosen time.",
   "Daily summary",
-  "Every {count} min",
+  "Every",
   "Interval in minutes",
   "It goes to the island and to the “Message yourself” chat.",
   "Last run cancelled, skipped or none",
@@ -591,8 +596,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Summary minute",
   "The limit of watchers was reached.",
   "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.",
-  "Latest briefs (in memory)",
-  "No briefs in memory yet",
+  "Latest briefs",
+  "No briefs yet",
   "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.",
   "In {min} min: {title}",
   "Linked tasks",
@@ -729,7 +734,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Connect agenda",
   "Nothing on the agenda today.",
   "Open on the board",
-  "No tasks to show right now.",
   "Nothing late or due today.",
   "Overdue tasks",
   "See all",
@@ -784,10 +788,32 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Copy snippet to clipboard",
   "Snippet copied to clipboard",
   "Could not copy snippet",
-  "Open command palette (Ctrl+P)",
+  "Open command palette",
+  "Open command palette (Ctrl+K)",
+  "Search or run…",
+  "Filter",
+  "Global",
+  "Go to daily summary",
+  "Open clipboard history",
+  "View recently copied items",
+  "Chat with the assistant in the Hub",
+  "Open email overview",
+  "Open Shortcuts",
+  "View and configure keyboard shortcuts",
   "Replacement for {0}",
   "Dictionary word",
   "Task completed",
+  "Confirm deletion",
+  "Delete routine “{name}”? This cannot be undone.",
+  "Remove watcher “{name}”? Its run history will also be erased.",
+  "Delete learned rule “{name}”?",
+  "Delete persona “{name}”? This cannot be undone.",
+  "Delete note “{name}” and its comments?",
+  "Open Chat",
+  "{badge} unread in the Island (inbox: {inbox})",
+  "Clear unread notification from the Island",
+  "Connect your account in Hub → Mail → Connected accounts.",
+  "Connect MailCraft in Hub → Mail.",
   'Moved "{title}" to {column}',
   'Restored "{title}" to {column}',
 ]);
@@ -1516,4 +1542,73 @@ test("no known user-facing English literal outside t() in the views and settings
     }
   }
   assert.deepEqual(offenders, []);
+});
+
+test("brandText maps residual Notch → Chat paths to Agentes e conexões → Chat", () => {
+  assert.equal(
+    brandText("Adicione sua chave em Notch → Chat.", true),
+    "Adicione sua chave em Agentes e conexões → Chat.",
+  );
+  assert.equal(
+    brandText("Add it in Notch → Chat.", false),
+    "Add it in Notch → Chat.",
+  );
+});
+
+test("user-facing strings block stale Notch paths and internal jargon", () => {
+  const stalePathPattern = /\bNotch\s*→\s*Chat\b/i;
+  const blockedKeyPatterns = [
+    stalePathPattern,
+    /\b(?:ler_tela|agir_na_tela|ler_pagina|agir_na_pagina)\b/,
+    /--control\s+7991\s+ou\s+MCP/i,
+  ];
+  const extraOffenders = [];
+  for (const [key, entry] of Object.entries(EXTRA.strings)) {
+    const texts = [key, entry["pt-BR"]].filter((v) => typeof v === "string");
+    for (const value of texts) {
+      for (const re of blockedKeyPatterns) {
+        if (re.test(value)) {
+          extraOffenders.push(`extra.json: ${JSON.stringify(value)}`);
+        }
+      }
+    }
+  }
+  assert.deepEqual(extraOffenders, []);
+
+  const fileRules = [
+    {
+      path: "src/hub/pages/voice.ts",
+      blocked: [stalePathPattern],
+    },
+    {
+      path: "src/hub/pages/styles.ts",
+      blocked: [stalePathPattern, /Ajustes\s*→\s*Chat/],
+    },
+    {
+      path: "src-tauri/src/voice/mod.rs",
+      blocked: [stalePathPattern],
+    },
+    {
+      path: "src/views/mail.ts",
+      blocked: [/\bnotch\b/i, /--control\s+7991/i, /\bMCP\b/],
+    },
+    {
+      path: "src/hub/pages/vigia.ts",
+      blocked: [/\bin memory\b/i, /\bem memória\b/i, /Every \{count\} min/],
+    },
+    {
+      path: "src/hub/pages/kanban.ts",
+      blocked: [/\bApproval Gate\b/i, /\bMCP\b/],
+    },
+  ];
+  const sourceOffenders = [];
+  for (const { path: rel, blocked } of fileRules) {
+    const stripped = code(join(WINDOWS, rel));
+    for (const re of blocked) {
+      if (re.test(stripped)) {
+        sourceOffenders.push(`${rel}: matched ${re}`);
+      }
+    }
+  }
+  assert.deepEqual(sourceOffenders, []);
 });

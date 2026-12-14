@@ -106,6 +106,8 @@ struct Runtime {
     cancelled_order: VecDeque<String>,
     /// A última triagem do MailCraft, para a página mostrar ao voltar.
     classified: Vec<classify::Item>,
+    /// Itens removidos de `classified` por delete/junk, para restaurar no "Desfazer" sem apagar o restante.
+    deleted_classified: HashMap<String, (usize, classify::Item)>,
     /// Leitura compartilhada da caixa do MailCraft (evita reler ao acionar Resumo e Triagem em sequência).
     inbox_cache: Option<InboxSnapshot>,
 }
@@ -177,8 +179,10 @@ impl Runtime {
 fn rt() -> MutexGuard<'static, Runtime> {
     static RT: OnceLock<Mutex<Runtime>> = OnceLock::new();
     RT.get_or_init(|| {
+        let store = Store::load(crate::platform::config_dir().join("mail"));
+        let classified = store.classified.clone();
         Mutex::new(Runtime {
-            store: Store::load(crate::platform::config_dir().join("mail")),
+            store,
             shown: KEEP,
             last: Vec::new(),
             last_unread: 0,
@@ -189,12 +193,69 @@ fn rt() -> MutexGuard<'static, Runtime> {
             plan_order: VecDeque::new(),
             cancelled: HashSet::new(),
             cancelled_order: VecDeque::new(),
-            classified: Vec::new(),
+            classified,
+            deleted_classified: HashMap::new(),
             inbox_cache: None,
         })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
+}
+
+const MAX_DELETED_CLASSIFIED_UNDO: usize = 200;
+
+fn record_deleted_in_runtime(r: &mut Runtime, message: &Message) {
+    let msg_id = message.id();
+    if r.last.iter().any(|x| x.id() == msg_id && x.unread) {
+        r.last_unread = (r.last_unread - 1).max(0);
+    }
+    r.last.retain(|x| x.id() != msg_id);
+    if let Some(pos) = r.classified.iter().position(|c| c.message.id() == msg_id) {
+        let item = r.classified.remove(pos);
+        if r.deleted_classified.len() >= MAX_DELETED_CLASSIFIED_UNDO {
+            r.deleted_classified.clear();
+        }
+        r.deleted_classified.insert(msg_id.clone(), (pos, item));
+        let snapshot = r.classified.clone();
+        r.store.save_classified(&snapshot);
+    }
+    if let Some(cache) = r.inbox_cache.as_mut() {
+        if cache.messages.iter().any(|x| x.id() == msg_id && x.unread) {
+            cache.unread = (cache.unread - 1).max(0);
+        }
+        let before = cache.messages.len();
+        cache.messages.retain(|x| x.id() != msg_id);
+        if cache.messages.len() < before {
+            cache.total_reported = cache.total_reported.saturating_sub(1);
+        }
+    }
+}
+
+fn restore_undeleted_in_runtime(r: &mut Runtime, message: &Message) {
+    let msg_id = message.id();
+    r.inbox_cache = None;
+    if let Some((pos, item)) = r.deleted_classified.remove(&msg_id) {
+        if !r.classified.iter().any(|c| c.message.id() == msg_id) {
+            let idx = pos.min(r.classified.len());
+            r.classified.insert(idx, item);
+            let snapshot = r.classified.clone();
+            r.store.save_classified(&snapshot);
+        }
+    }
+    if !r.last.iter().any(|x| x.id() == msg_id) {
+        if message.unread {
+            r.last_unread += 1;
+        }
+        r.last.push(message.clone());
+        r.last.sort_by_key(|a| std::cmp::Reverse(a.date));
+        let keep = r.shown.max(KEEP);
+        r.last.truncate(keep);
+    }
+}
+
+pub(super) fn emit_board_changed(app: &AppHandle) {
+    let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
 }
 
 fn now_ms() -> i64 {
@@ -275,6 +336,7 @@ pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
             poll(&app).await;
@@ -286,8 +348,8 @@ pub fn shutdown() {
     let _ = std::fs::remove_dir_all(work_dir());
 }
 
-/// With the island hidden and no automatic sorting, nobody sees the Outlook count: the cycle
-/// (a PowerShell per minute) is not worth it.
+/// With the island hidden and no automatic sorting, nobody sees the inbox count: skip polling
+/// (MailCraft, provedor nativo e Outlook) until the island is shown again.
 fn skip_while_hidden(auto_sort: bool, island_hidden: bool) -> bool {
     island_hidden && !auto_sort
 }
@@ -301,15 +363,22 @@ pub fn island_shown(app: &AppHandle) {
     }
 }
 
-/// Lê as caixas de entrada pelo provedor ativo (MailCraft principal ou Outlook clássico secundário).
+/// Lê as caixas de entrada pelo provedor ativo (MailCraft principal, provedor nativo ou Outlook clássico).
 pub async fn poll(app: &AppHandle) {
     if crate::integrations::PAUSED.load(Ordering::Relaxed) {
         return;
     }
     let pill = pill_on(app);
     let backend = active_backend();
+    let hidden = app
+        .try_state::<crate::Shared>()
+        .is_some_and(|s| s.gate.collapsed.load(Ordering::Relaxed));
     if backend.is_mailcraft() {
         if !pill {
+            return;
+        }
+        if skip_while_hidden(false, hidden) {
+            SKIPPED.store(true, Ordering::Release);
             return;
         }
         if BUSY.swap(true, Ordering::AcqRel) {
@@ -352,9 +421,6 @@ pub async fn poll(app: &AppHandle) {
     if !pill && !auto {
         return;
     }
-    let hidden = app
-        .try_state::<crate::Shared>()
-        .is_some_and(|s| s.gate.collapsed.load(Ordering::Relaxed));
     if skip_while_hidden(auto, hidden) {
         SKIPPED.store(true, Ordering::Release);
         return;
@@ -575,7 +641,7 @@ pub async fn mail_open(message: Message, reply: bool) -> Result<(), String> {
         } else {
             format!("Re: {}", message.subject)
         };
-        mailcraft::prepare_draft(
+        let draft = mailcraft::prepare_draft(
             &backend,
             &mailcraft::DraftRequest {
                 reply_to_id: Some(message.entry_id),
@@ -584,8 +650,14 @@ pub async fn mail_open(message: Message, reply: bool) -> Result<(), String> {
                 body: String::new(),
             },
         )
-        .await
-        .map(|_| ())?;
+        .await?;
+        if let Some(url) = draft
+            .web_url
+            .as_deref()
+            .filter(|u| nativo::url_rascunho_segura(u))
+        {
+            crate::platform::open_url(url);
+        }
         return Ok(());
     }
     let body = reply.then_some("");
@@ -646,10 +718,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.unread = false);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.unread = false);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.unread = false;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     if cache.messages.iter().any(|x| x.id() == msg_id && x.unread) {
                         cache.unread = (cache.unread - 1).max(0);
@@ -669,10 +746,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.flagged = true);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.flagged = true);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.flagged = true;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     cache
                         .messages
@@ -689,10 +771,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.flagged = false);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.flagged = false);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.flagged = false;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     cache
                         .messages
@@ -705,24 +792,9 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
             "delete" | "junk" => {
                 mailcraft::discard(&backend, &message.entry_id, kind == "junk").await?;
                 let mut r = rt();
-                let msg_id = message.id();
-                if r.last.iter().any(|x| x.id() == msg_id && x.unread) {
-                    r.last_unread = (r.last_unread - 1).max(0);
-                }
-                r.last.retain(|x| x.id() != msg_id);
-                r.classified.retain(|c| c.message.id() != msg_id);
-                if let Some(cache) = r.inbox_cache.as_mut() {
-                    if cache.messages.iter().any(|x| x.id() == msg_id && x.unread) {
-                        cache.unread = (cache.unread - 1).max(0);
-                    }
-                    let before = cache.messages.len();
-                    cache.messages.retain(|x| x.id() != msg_id);
-                    if cache.messages.len() < before {
-                        cache.total_reported = cache.total_reported.saturating_sub(1);
-                    }
-                }
+                record_deleted_in_runtime(&mut r, &message);
             }
-            // "Desfazer" do Apagar/Spam acima: a mensagem volta para a Entrada.
+            // "Desfazer" do Apagar/Spam acima: a mensagem volta para a Entrada sem limpar o restante da triagem.
             "undelete" | "unjunk" => {
                 mailcraft::restore(
                     &backend,
@@ -732,8 +804,7 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                 )
                 .await?;
                 let mut r = rt();
-                r.inbox_cache = None;
-                r.classified.clear();
+                restore_undeleted_in_runtime(&mut r, &message);
             }
             _ => {
                 return Err(
@@ -743,6 +814,9 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
             }
         }
         emit_card(&app, true);
+        if matches!(kind.as_str(), "delete" | "junk" | "undelete" | "unjunk") {
+            emit_board_changed(&app);
+        }
         return Ok(());
     }
     match kind.as_str() {
@@ -791,8 +865,11 @@ pub async fn mail_config_set(
         let mut r = rt();
         r.inbox_cache = None;
         r.classified.clear();
+        r.deleted_classified.clear();
+        r.store.save_classified(&[]);
         r.store.set_backend(config)
     };
+    emit_board_changed(&app);
     poll(&app).await;
     saved
 }
@@ -807,14 +884,30 @@ pub async fn mail_test_connection(
     mailcraft::status(&cfg).await
 }
 
-/// Abre ou traz à frente o cliente de e-mail configurado (MailCraft ou Outlook).
+fn nativo_client_url(contas: &[nativo::Conta], personal: Option<&str>) -> Option<String> {
+    let escolhida = personal
+        .map(str::trim)
+        .filter(|p| !p.is_empty())
+        .and_then(|p| contas.iter().find(|c| c.email.eq_ignore_ascii_case(p)))
+        .or_else(|| contas.first())?;
+    Some(match escolhida.provedor {
+        nativo::Provedor::Gmail => nativo::gmail::link_caixa(&escolhida.email),
+        nativo::Provedor::Outlook => "https://outlook.live.com/mail/".to_string(),
+    })
+}
+
+/// Abre ou traz à frente o cliente de e-mail configurado (MailCraft, Contas conectadas ou Outlook).
 pub fn open_mail_client_sync(backend: &str, port: u16) -> bool {
     if backend == "outlook" {
         return crate::platform::open_outlook_app();
     }
     if backend == "nativo" {
-        // Contas conectadas: não há programa para abrir; o Outlook na web.
-        crate::platform::open_url("https://outlook.live.com/mail/");
+        let contas = nativo::contas();
+        let personal = rt().store.kanban.personal.clone();
+        let Some(url) = nativo_client_url(&contas, personal.as_deref()) else {
+            return false;
+        };
+        crate::platform::open_url(&url);
         return true;
     }
     if crate::platform::focus_app("mailcraft.exe") {
@@ -1240,7 +1333,13 @@ pub async fn mail_classify(app: AppHandle, limit: Option<usize>) -> Result<Class
         })
         .collect();
     let total_reported_opt = (total_reported > items.len()).then_some(total_reported);
-    rt().classified = items.clone();
+    {
+        let mut r = rt();
+        r.classified = items.clone();
+        r.deleted_classified.clear();
+        r.store.save_classified(&items);
+    }
+    emit_board_changed(&app);
     Ok(ClassifyResult {
         items,
         note,
@@ -1307,6 +1406,7 @@ pub async fn mail_prepare_draft(
         opened_window: true,
         note: "Rascunho aberto no Outlook clássico para revisão manual. Nada foi enviado."
             .to_string(),
+        web_url: None,
     })
 }
 
@@ -2027,6 +2127,10 @@ pub fn mail_plan_cancel(app: AppHandle, id: String) {
     }
 }
 
+fn use_outlook_com_for_plan(backend: &mailcraft::BackendConfig, store_id: &str) -> bool {
+    !backend.is_mailcraft() && !mailcraft::via_api(store_id)
+}
+
 async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
     let total = run.count();
     let (mut ok, mut failed) = (0, 0);
@@ -2047,6 +2151,7 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
     };
     set_phase(app, id, Phase::Running { done: 0, total });
     let stopped = || rt().cancelled.contains(id);
+    let backend = active_backend();
     for s in &run.sorts {
         for m in &s.messages {
             if stopped() {
@@ -2060,11 +2165,25 @@ async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
         }
     }
     for (m, body) in &run.replies {
+        if stopped() {
+            break;
+        }
+        if !use_outlook_com_for_plan(&backend, &m.store_id) {
+            step(false, &mut ok, &mut failed);
+            continue;
+        }
         let (source, input) = outlook::open_script(&m.entry_id, &m.store_id, Some(body));
         let r = outlook::run(source, input, TIMEOUT).await;
         step(r.is_ok(), &mut ok, &mut failed);
     }
     for (m, folder) in &run.saves {
+        if stopped() {
+            break;
+        }
+        if !use_outlook_com_for_plan(&backend, &m.store_id) {
+            step(false, &mut ok, &mut failed);
+            continue;
+        }
         let (source, input) =
             outlook::save_attachments_script(&m.entry_id, &m.store_id, folder, None);
         let r = outlook::run(source, input, TIMEOUT).await;
@@ -2523,6 +2642,128 @@ mod tests {
         );
     }
 
+    fn runtime_for_test() -> Runtime {
+        let dir = std::env::temp_dir().join(format!("lumen-mail-rt-test-{}", new_id()));
+        Runtime {
+            store: Store::load(dir),
+            shown: KEEP,
+            last: Vec::new(),
+            last_unread: 0,
+            numbered: HashMap::new(),
+            accounts: Vec::new(),
+            last_error: None,
+            plans: HashMap::new(),
+            plan_order: VecDeque::new(),
+            cancelled: HashSet::new(),
+            cancelled_order: VecDeque::new(),
+            classified: Vec::new(),
+            deleted_classified: HashMap::new(),
+            inbox_cache: None,
+        }
+    }
+
+    #[test]
+    fn undelete_restores_only_the_undone_item_and_preserves_other_classified_items() {
+        let mut r = runtime_for_test();
+        let item1 = cartoes::testing::item(1, "eu@sintetico.test", "importante", "manter", "m1");
+        let item2 = cartoes::testing::item(2, "eu@sintetico.test", "conta", "manter", "m2");
+        let item3 = cartoes::testing::item(3, "eu@sintetico.test", "promocao", "apagar", "m3");
+        let msg2 = item2.message.clone();
+        r.classified = vec![item1.clone(), item2.clone(), item3.clone()];
+        r.last = vec![
+            item1.message.clone(),
+            item2.message.clone(),
+            item3.message.clone(),
+        ];
+        r.last_unread = r.last.iter().filter(|m| m.unread).count() as i64;
+
+        record_deleted_in_runtime(&mut r, &msg2);
+        assert_eq!(r.classified.len(), 2);
+        assert_eq!(r.store.classified.len(), 2);
+        assert!(r.classified.iter().all(|c| c.message.id() != msg2.id()));
+        assert_eq!(r.last.len(), 2);
+
+        restore_undeleted_in_runtime(&mut r, &msg2);
+        assert_eq!(r.classified.len(), 3);
+        assert_eq!(r.store.classified.len(), 3);
+        assert_eq!(r.classified[0].message.id(), item1.message.id());
+        assert_eq!(r.classified[1].message.id(), item2.message.id());
+        assert_eq!(r.classified[2].message.id(), item3.message.id());
+        assert_eq!(r.last.len(), 3);
+        assert!(r.deleted_classified.is_empty());
+
+        // Mesmo quando o item não estava salvo em deleted_classified, undelete não limpa classified.
+        let extra = cartoes::testing::item(4, "eu@sintetico.test", "outros", "ler", "m4").message;
+        restore_undeleted_in_runtime(&mut r, &extra);
+        assert_eq!(r.classified.len(), 3);
+    }
+
+    #[test]
+    fn nativo_client_url_selects_gmail_or_outlook_from_connected_accounts() {
+        let gmail = nativo::Conta {
+            id: "1111111111111111".into(),
+            provedor: nativo::Provedor::Gmail,
+            email: "eu@gmail.test".into(),
+            nome: "Eu".into(),
+            conectada_em: 0,
+            client_id: String::new(),
+        };
+        let outlook = nativo::Conta {
+            id: "2222222222222222".into(),
+            provedor: nativo::Provedor::Outlook,
+            email: "eu@outlook.test".into(),
+            nome: "Eu".into(),
+            conectada_em: 0,
+            client_id: String::new(),
+        };
+
+        assert_eq!(nativo_client_url(&[], None), None);
+        assert_eq!(
+            nativo_client_url(std::slice::from_ref(&gmail), None).as_deref(),
+            Some("https://mail.google.com/mail/u/eu%40gmail.test/")
+        );
+        assert_eq!(
+            nativo_client_url(std::slice::from_ref(&outlook), None).as_deref(),
+            Some("https://outlook.live.com/mail/")
+        );
+        // Com ambas conectadas, respeita a conta pessoal escolhida.
+        let ambas = vec![outlook.clone(), gmail.clone()];
+        assert_eq!(
+            nativo_client_url(&ambas, Some("eu@gmail.test")).as_deref(),
+            Some("https://mail.google.com/mail/u/eu%40gmail.test/")
+        );
+        assert_eq!(
+            nativo_client_url(&ambas, Some("eu@outlook.test")).as_deref(),
+            Some("https://outlook.live.com/mail/")
+        );
+        assert_eq!(
+            nativo_client_url(&ambas, None).as_deref(),
+            Some("https://outlook.live.com/mail/")
+        );
+    }
+
+    #[test]
+    fn execute_avoids_outlook_com_when_mailcraft_or_nativo_is_active() {
+        let mailcraft_cfg = mailcraft::BackendConfig {
+            backend: "mailcraft".into(),
+            ..Default::default()
+        };
+        let nativo_cfg = mailcraft::BackendConfig {
+            backend: "nativo".into(),
+            ..Default::default()
+        };
+        let outlook_cfg = mailcraft::BackendConfig {
+            backend: "outlook".into(),
+            ..Default::default()
+        };
+
+        assert!(!use_outlook_com_for_plan(&mailcraft_cfg, "0000STORE"));
+        assert!(!use_outlook_com_for_plan(&nativo_cfg, "0000STORE"));
+        assert!(!use_outlook_com_for_plan(&outlook_cfg, "mailcraft"));
+        assert!(!use_outlook_com_for_plan(&outlook_cfg, nativo::STORE));
+        assert!(use_outlook_com_for_plan(&outlook_cfg, "0000STORE"));
+    }
+
     #[test]
     fn runtime_plans_and_cancelled_are_bounded_in_ram() {
         let mut runtime = Runtime {
@@ -2538,6 +2779,7 @@ mod tests {
             cancelled: HashSet::new(),
             cancelled_order: VecDeque::new(),
             classified: Vec::new(),
+            deleted_classified: HashMap::new(),
             inbox_cache: None,
         };
 

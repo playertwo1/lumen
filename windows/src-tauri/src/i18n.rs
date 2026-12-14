@@ -236,6 +236,7 @@ fn brand_text(text: &str, lumen_windows: bool) -> String {
         .replace("Coucou para Android", "Segunda Mente")
         .replace("Open the wardrobe", "Abrir detalhes da bússola")
         .replace("Abrir o guarda-roupa", "Abrir detalhes da bússola")
+        .replace("Notch → Chat", "Agentes e conexões → Chat")
         .replace("Coucoudoro", "Foco")
         .replace("coucoudoro", "Foco")
         .replace("Coucou", "Lumen")
@@ -283,6 +284,10 @@ mod tests {
             "coucou-hook.exe e “coucou”"
         );
         assert_eq!(brand_text("Coucou for Android", true), "Segunda Mente");
+        assert_eq!(
+            brand_text("Adicione em Notch → Chat.", true),
+            "Adicione em Agentes e conexões → Chat."
+        );
     }
 
     #[test]
@@ -369,6 +374,10 @@ mod tests {
             "All states",
             "Filter by agent",
             "Filter by state",
+            "Helpers",
+            "See {n} more",
+            "Show less",
+            "Filter by category",
             "Last 24 h",
             "All time",
             "Clear filters",
@@ -489,7 +498,7 @@ mod tests {
             "{count} blocks added to your calendar",
             "{count} created; stopped: {error}",
             "{count} min",
-            "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.",
+            "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your explicit approval.",
             "Summary on the way",
             "A newer message arrived; the draft stays hidden until the summary is redone",
             "No quota: both subscriptions are under 10%",
@@ -555,7 +564,7 @@ mod tests {
             "This item changed in Orbit and is no longer on the board. Nothing was written.",
             "Complete in Orbit",
             "Reply to PJ client",
-            "Opens Orbit. Nothing is sent from here; PJ messages go only through Orbit's Approval Gate.",
+            "Opens Orbit. Nothing is sent from here; PJ messages are only sent after your approval in Orbit.",
             "Orbit opened. Nothing was sent.",
             "Completing…",
             "Pendency completed in Orbit.",
@@ -572,7 +581,7 @@ mod tests {
             "Time (optional)",
             "Create in Orbit",
             "New pendency in Orbit",
-            "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
+            "Created directly in Orbit, which logs it in its history. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
             "{count} h",
             "A conversation",
             "{name} is waiting for your reply",
@@ -797,7 +806,7 @@ mod tests {
             "Could not read",
             "Counts of what needs you: conversations, tasks, appointments, e-mails, Orbit, quota, CI and local builds. If the computer was off, it goes out the first time Lumen opens after the chosen time.",
             "Daily summary",
-            "Every {count} min",
+            "Every",
             "Interval in minutes",
             "It goes to the island and to the “Message yourself” chat.",
             "Last run cancelled, skipped or none",
@@ -822,8 +831,8 @@ mod tests {
             "Summary minute",
             "The limit of watchers was reached.",
             "WhatsApp self-chat is off. Summaries and briefs appear here in the Hub.",
-            "Latest briefs (in memory)",
-            "No briefs in memory yet",
+            "Latest briefs",
+            "No briefs yet",
             "Summaries, 30-minute appointment briefs, and watcher alerts appear here as they run, even when WhatsApp self-chat is off.",
             "In {min} min: {title}",
             "Linked tasks",
@@ -1047,16 +1056,38 @@ mod tests {
             "Copy snippet to clipboard",
             "Snippet copied to clipboard",
             "Could not copy snippet",
-            "Open command palette (Ctrl+P)",
+            "Open command palette",
+            "Open command palette (Ctrl+K)",
+            "Search or run…",
+            "Filter",
+            "Global",
+            "Go to daily summary",
+            "Open clipboard history",
+            "View recently copied items",
+            "Chat with the assistant in the Hub",
+            "Open email overview",
+            "Open Shortcuts",
+            "View and configure keyboard shortcuts",
             "Replacement for {0}",
             "Dictionary word",
             "Task completed",
+            "Open Chat",
+            "{badge} unread in the Island (inbox: {inbox})",
+            "Clear unread notification from the Island",
+            "Connect your account in Hub → Mail → Connected accounts.",
+            "Connect MailCraft in Hub → Mail.",
             "Moved \"{title}\" to {column}",
             "Restored \"{title}\" to {column}",
             "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.",
             "GitHub requires SSO authorization for an organization.",
             "GitHub returned an error while loading your data.",
             "GitHub returned an invalid response.",
+            "Confirm deletion",
+            "Delete routine “{name}”? This cannot be undone.",
+            "Remove watcher “{name}”? Its run history will also be erased.",
+            "Delete learned rule “{name}”?",
+            "Delete persona “{name}”? This cannot be undone.",
+            "Delete note “{name}” and its comments?",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

@@ -17,7 +17,9 @@ pub mod command;
 pub mod via_chat;
 pub mod wake;
 
+use std::collections::hash_map::DefaultHasher;
 use std::collections::HashMap;
+use std::hash::{Hash, Hasher};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
@@ -55,16 +57,34 @@ fn pending() -> &'static Mutex<HashMap<u64, mpsc::Sender<String>>> {
 }
 static NEXT_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Whether « OK Coucou » can run: the voice model and a Claude key.
-pub fn requirements_met() -> bool {
-    speech::is_ready() && crate::secrets::present(crate::claude::KEY)
+fn requirements_met_with(speech_ready: bool, has_claude_key: bool, voice_via_chat: bool) -> bool {
+    speech_ready && (voice_via_chat || has_claude_key)
+}
+
+/// Whether « OK Lumen » can run: a local speech model is ready, and either
+/// spoken requests go through the chat (`voice_via_chat`) or a Claude API key is present.
+pub fn requirements_met(voice_via_chat: bool) -> bool {
+    requirements_met_with(
+        speech::is_ready(),
+        crate::secrets::present(crate::claude::KEY),
+        voice_via_chat,
+    )
 }
 
 /// Starts or stops listening to follow the preference.
 pub fn sync(app: &AppHandle) {
-    let wanted = crate::flow::get(app).is_some_and(|f| f.store.lock().unwrap().prefs.voice);
+    let (wanted, via_chat, profile) = crate::flow::get(app)
+        .map(|f| {
+            let p = &f.store.lock().unwrap().prefs;
+            (
+                p.voice,
+                p.voice_via_chat,
+                speech::DictationProfile::from_pref(&p.speech_model),
+            )
+        })
+        .unwrap_or((false, false, speech::DictationProfile::Whisper));
     let mut running = RUNNING.lock().unwrap();
-    match (wanted && requirements_met(), running.is_some()) {
+    match (wanted && requirements_met(via_chat), running.is_some()) {
         (true, false) => {
             let stop = Arc::new(AtomicBool::new(false));
             let app2 = app.clone();
@@ -74,7 +94,13 @@ pub fn sync(app: &AppHandle) {
                 .spawn(move || run(app2, stop2))
                 .ok();
             *running = Some(Running { stop });
-            speech::preload();
+            if speech::profile_ready(profile) {
+                speech::preload_profile(profile);
+            } else if speech::WHISPER.is_present() {
+                speech::preload_profile(speech::DictationProfile::Whisper);
+            } else {
+                speech::preload();
+            }
             crate::log::line("voice: « OK Coucou » listening");
         }
         (false, true) => {
@@ -276,7 +302,20 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
             if segment.len() < speech::SAMPLE_RATE as usize * 35 / 100 {
                 continue;
             }
-            let Some(heard) = speech::transcribe(&segment).map(|t| t.text.trim().to_string())
+            let profile = crate::flow::get(&app)
+                .map(|f| {
+                    speech::DictationProfile::from_pref(&f.store.lock().unwrap().prefs.speech_model)
+                })
+                .unwrap_or(speech::DictationProfile::Whisper);
+            let Some(heard) = speech::transcribe_profile(profile, &segment)
+                .or_else(|| {
+                    if profile.uses_whisper() {
+                        None
+                    } else {
+                        speech::transcribe_profile(speech::DictationProfile::Whisper, &segment)
+                    }
+                })
+                .map(|t| t.text.trim().to_string())
             else {
                 continue;
             };
@@ -351,7 +390,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                             "✓".into()
                         } else {
                             crate::i18n::t(
-                                "Coucou couldn't answer: check your Claude key in Notch → Chat.",
+                                "Coucou couldn't answer: check your Claude key in Agents and connections → Chat.",
                             )
                         },
                     }),
@@ -470,13 +509,21 @@ fn pode_falar_fala(ativo: bool, ditando: bool, gravando: bool, silencio: bool) -
     !ativo && !ditando && !gravando && !silencio
 }
 
+fn saida_de_voz_ativa(output: &str) -> bool {
+    output != "off"
+}
+
 /// Falas do Lumen (spec docs/superpowers/specs/2026-12-12-lumen-proativo.md): lê em voz alta a fala que a
 /// ilha abriu, pela mesma saída da voz (sistema ou ElevenLabs; "desligada" não fala). Não fala por cima de
 /// outra voz em ação, com o Anotador gravando nem no silêncio configurado. Devolve se falou.
 #[tauri::command]
 pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
     let text = texto_da_fala(&text);
+    let output = crate::flow::get(&app)
+        .map(|f| f.store.lock().unwrap().prefs.voice_output.clone())
+        .unwrap_or_else(|| "system".into());
     if text.is_empty()
+        || !saida_de_voz_ativa(&output)
         || !pode_falar_fala(
             ativo(),
             pill::dictating(&app),
@@ -527,6 +574,72 @@ pub async fn voice_say_native(text: String, lang: Option<String>) -> bool {
     .unwrap_or(false)
 }
 
+const ELEVENLABS_VOICES_TTL: Duration = Duration::from_secs(30 * 60);
+
+#[derive(Clone)]
+struct CachedVoices {
+    key_hash: u64,
+    fetched_at: Instant,
+    voices: Vec<Value>,
+}
+
+fn hash_secret_key(key: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+fn cached_voices_hit(
+    cache: &Option<CachedVoices>,
+    key_hash: u64,
+    now: Instant,
+) -> Option<Vec<Value>> {
+    let entry = cache.as_ref()?;
+    if entry.key_hash == key_hash
+        && now.saturating_duration_since(entry.fetched_at) < ELEVENLABS_VOICES_TTL
+        && !entry.voices.is_empty()
+    {
+        Some(entry.voices.clone())
+    } else {
+        None
+    }
+}
+
+fn elevenlabs_voices_cache() -> &'static Mutex<Option<CachedVoices>> {
+    static CACHE: OnceLock<Mutex<Option<CachedVoices>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(None))
+}
+
+async fn fetch_elevenlabs_voices(client: &reqwest::Client, key: &str) -> Option<Vec<Value>> {
+    let key_hash = hash_secret_key(key);
+    let now = Instant::now();
+    if let Some(cached) =
+        cached_voices_hit(&elevenlabs_voices_cache().lock().unwrap(), key_hash, now)
+    {
+        return Some(cached);
+    }
+    let response = client
+        .get("https://api.elevenlabs.io/v1/voices")
+        .header("xi-api-key", key)
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        crate::log::line(format!("voice: ElevenLabs voices {}", response.status()));
+        return None;
+    }
+    let payload: Value = response.json().await.ok()?;
+    let voices = payload["voices"].as_array()?.clone();
+    if !voices.is_empty() {
+        *elevenlabs_voices_cache().lock().unwrap() = Some(CachedVoices {
+            key_hash,
+            fetched_at: Instant::now(),
+            voices: voices.clone(),
+        });
+    }
+    Some(voices)
+}
+
 /// ElevenLabs' MP3 for `text`, with the user's key; None and the system voice speaks.
 fn elevenlabs(text: &str, gender: &str) -> Option<Vec<u8>> {
     let key = crate::secrets::get("elevenlabs-api-key")?;
@@ -535,16 +648,8 @@ fn elevenlabs(text: &str, gender: &str) -> Option<Vec<u8>> {
             .timeout(Duration::from_secs(10))
             .build()
             .ok()?;
-        let voices: Value = client
-            .get("https://api.elevenlabs.io/v1/voices")
-            .header("xi-api-key", &key)
-            .send()
-            .await
-            .ok()?
-            .json()
-            .await
-            .ok()?;
-        let voice = pick_voice(voices["voices"].as_array()?, gender)?;
+        let voices = fetch_elevenlabs_voices(&client, &key).await?;
+        let voice = pick_voice(&voices, gender)?;
         let response = client
             .post(format!(
                 "https://api.elevenlabs.io/v1/text-to-speech/{voice}?output_format=mp3_44100_128"
@@ -563,10 +668,51 @@ fn elevenlabs(text: &str, gender: &str) -> Option<Vec<u8>> {
     })
 }
 
-/// First English voice of the gender (a young one first for a man); else any
-/// voice of the gender; else the first one. Same choice as the Mac.
+/// Prefers PT-BR voices of the gender, then any Portuguese voice of the gender,
+/// then English (a young one first for a man, same as the Mac), else any voice
+/// of the gender, else the first one.
 pub fn pick_voice(voices: &[Value], gender: &str) -> Option<String> {
     let label = |v: &Value, k: &str| v["labels"][k].as_str().unwrap_or("").to_lowercase();
+    let has_verified_pt = |v: &Value, br_only: bool| {
+        v["verified_languages"].as_array().is_some_and(|list| {
+            list.iter().any(|item| {
+                let lang = item["language"].as_str().unwrap_or("").to_lowercase();
+                let accent = item["accent"].as_str().unwrap_or("").to_lowercase();
+                let is_pt = lang == "pt" || lang.starts_with("pt-") || lang.starts_with("pt_");
+                if !is_pt {
+                    return false;
+                }
+                if br_only {
+                    lang == "pt-br"
+                        || lang == "pt_br"
+                        || accent.contains("brazil")
+                        || accent.contains("brasileir")
+                } else {
+                    true
+                }
+            })
+        })
+    };
+    let is_pt_br = |v: &Value| {
+        let lang = label(v, "language");
+        let accent = label(v, "accent");
+        lang == "pt-br"
+            || lang == "pt_br"
+            || accent.contains("brazil")
+            || accent.contains("brasileir")
+            || has_verified_pt(v, true)
+    };
+    let is_pt = |v: &Value| {
+        let lang = label(v, "language");
+        let accent = label(v, "accent");
+        is_pt_br(v)
+            || lang == "pt"
+            || lang.starts_with("pt-")
+            || lang.starts_with("pt_")
+            || lang.contains("portugues")
+            || accent.contains("portugues")
+            || has_verified_pt(v, false)
+    };
     let english = |v: &Value| {
         let lang = label(v, "language");
         if !lang.is_empty() {
@@ -586,22 +732,32 @@ pub fn pick_voice(voices: &[Value], gender: &str) -> Option<String> {
             .iter()
             .any(|a| accent.contains(a))
     };
+    fn pick_preferred<'a>(pool: &[&'a Value], gender: &str) -> Option<&'a Value> {
+        let young = if gender == "male" {
+            pool.iter()
+                .find(|v| {
+                    v["labels"]["age"]
+                        .as_str()
+                        .unwrap_or("")
+                        .to_lowercase()
+                        .contains("young")
+                })
+                .copied()
+        } else {
+            None
+        };
+        young.or_else(|| pool.first().copied())
+    }
     let of_gender: Vec<&Value> = voices
         .iter()
         .filter(|v| label(v, "gender") == gender)
         .collect();
-    let english_ones: Vec<&&Value> = of_gender.iter().filter(|v| english(v)).collect();
-    let young = if gender == "male" {
-        english_ones
-            .iter()
-            .find(|v| label(v, "age").contains("young"))
-            .copied()
-    } else {
-        None
-    };
-    let v = young
-        .or_else(|| english_ones.first().copied())
-        .copied()
+    let pt_br_ones: Vec<&Value> = of_gender.iter().copied().filter(|v| is_pt_br(v)).collect();
+    let pt_ones: Vec<&Value> = of_gender.iter().copied().filter(|v| is_pt(v)).collect();
+    let english_ones: Vec<&Value> = of_gender.iter().copied().filter(|v| english(v)).collect();
+    let v = pick_preferred(&pt_br_ones, gender)
+        .or_else(|| pick_preferred(&pt_ones, gender))
+        .or_else(|| pick_preferred(&english_ones, gender))
         .or_else(|| of_gender.first().copied())
         .or_else(|| voices.first())?;
     v["voice_id"].as_str().map(String::from)
@@ -742,24 +898,32 @@ fn music(app: &AppHandle, input: &Value) -> (String, bool) {
     }
 }
 
-/// Opens an app whose name matches: a Start menu shortcut on Windows, a
-/// .desktop entry on Linux. Nothing else is ever run.
+/// Opens an app whose name matches: on Windows reuses the unified `mochi::tools::apps`
+/// launcher (Start menu, Notepad, Store apps, aliases, Claude Code CLI, App Paths/PATH);
+/// on Linux uses `.desktop` entries. Nothing else is ever run.
 fn open_app(name: &str) -> (String, bool) {
-    let wanted = wake::normalize(name);
-    if wanted.is_empty() {
-        return ("no name".into(), false);
+    #[cfg(windows)]
+    {
+        crate::mochi::tools::apps::open_app_for_voice(name)
     }
-    match find_app(&wanted) {
-        Some((label, launch)) => {
-            launch();
-            (format!("{label} opened"), true)
+    #[cfg(not(windows))]
+    {
+        let wanted = wake::normalize(name);
+        if wanted.is_empty() {
+            return ("no name".into(), false);
         }
-        None => (format!("No app named {name} on this computer."), false),
+        match find_app(&wanted) {
+            Some((label, launch)) => {
+                launch();
+                (format!("{label} opened"), true)
+            }
+            None => (format!("No app named {name} on this computer."), false),
+        }
     }
 }
 
 /// The Start menu folders: the user's and the all-users one.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub(crate) fn start_menu_roots() -> Vec<std::path::PathBuf> {
     let mut roots = Vec::new();
     if let Some(p) = std::env::var_os("APPDATA") {
@@ -772,7 +936,7 @@ pub(crate) fn start_menu_roots() -> Vec<std::path::PathBuf> {
 }
 
 /// Every `.lnk` under the Start menu folders, in the order the scan finds them.
-#[cfg(windows)]
+#[cfg(all(windows, not(test)))]
 pub(crate) fn start_menu_shortcuts() -> Vec<std::path::PathBuf> {
     let mut found = Vec::new();
     let mut stack = start_menu_roots();
@@ -793,34 +957,6 @@ pub(crate) fn start_menu_shortcuts() -> Vec<std::path::PathBuf> {
         }
     }
     found
-}
-
-#[cfg(windows)]
-fn find_app(wanted: &str) -> Option<(String, Box<dyn FnOnce()>)> {
-    let mut best: Option<(usize, std::path::PathBuf)> = None;
-    for path in start_menu_shortcuts() {
-        let stem = wake::normalize(&path.file_stem().unwrap_or_default().to_string_lossy());
-        let score = if stem == wanted {
-            0
-        } else if stem.starts_with(wanted) {
-            1
-        } else if stem.contains(wanted) {
-            2
-        } else {
-            continue;
-        };
-        if best.as_ref().is_none_or(|(s, p)| {
-            score < *s || (score == *s && path.as_os_str().len() < p.as_os_str().len())
-        }) {
-            best = Some((score, path));
-        }
-    }
-    let (_, path) = best?;
-    let label = path.file_stem()?.to_string_lossy().to_string();
-    Some((
-        label,
-        Box::new(move || crate::platform::reveal_folder(&path.to_string_lossy())),
-    ))
 }
 
 #[cfg(target_os = "linux")]
@@ -975,6 +1111,74 @@ mod tests {
         assert!(!should_process_voice(true, false, false));
         assert!(!should_process_voice(false, true, false));
         assert!(!should_process_voice(false, false, true));
+    }
+
+    #[test]
+    fn requirements_met_allows_voice_via_chat_without_claude_key() {
+        assert!(requirements_met_with(true, false, true));
+        assert!(requirements_met_with(true, true, false));
+        assert!(requirements_met_with(true, true, true));
+        assert!(!requirements_met_with(true, false, false));
+        assert!(!requirements_met_with(false, false, true));
+        assert!(!requirements_met_with(false, true, false));
+    }
+
+    #[test]
+    fn voice_say_fala_respects_voice_output_off() {
+        assert!(!saida_de_voz_ativa("off"));
+        assert!(saida_de_voz_ativa("system"));
+        assert!(saida_de_voz_ativa("elevenlabs"));
+    }
+
+    #[test]
+    fn pick_voice_prefers_pt_br_over_portuguese_and_english() {
+        let voices: Vec<Value> = serde_json::from_str(
+            r#"[
+            {"voice_id":"en_f","labels":{"gender":"female","accent":"american"}},
+            {"voice_id":"pt_pt_f","labels":{"gender":"female","language":"pt","accent":"portuguese"}},
+            {"voice_id":"pt_br_f","labels":{"gender":"female","language":"pt","accent":"brazilian"}},
+            {"voice_id":"en_m","labels":{"gender":"male","accent":"british","age":"young"}},
+            {"voice_id":"pt_br_m","labels":{"gender":"male"},"verified_languages":[{"language":"pt","accent":"brazilian"}]}
+        ]"#,
+        )
+        .unwrap();
+        assert_eq!(pick_voice(&voices, "female").as_deref(), Some("pt_br_f"));
+        assert_eq!(pick_voice(&voices, "male").as_deref(), Some("pt_br_m"));
+
+        // Without Brazilian Portuguese, generic Portuguese still wins over English.
+        let pt_only: Vec<Value> = serde_json::from_str(
+            r#"[
+            {"voice_id":"en_f","labels":{"gender":"female","accent":"american"}},
+            {"voice_id":"pt_pt_f","labels":{"gender":"female","language":"pt"}}
+        ]"#,
+        )
+        .unwrap();
+        assert_eq!(pick_voice(&pt_only, "female").as_deref(), Some("pt_pt_f"));
+    }
+
+    #[test]
+    fn elevenlabs_voices_cache_hits_invalidates_on_key_change_and_expires() {
+        let now = Instant::now();
+        let key_a = hash_secret_key("key-a");
+        let key_b = hash_secret_key("key-b");
+        let voices = vec![json!({"voice_id": "pt_br_f"})];
+        let cache = Some(CachedVoices {
+            key_hash: key_a,
+            fetched_at: now,
+            voices: voices.clone(),
+        });
+        assert_eq!(
+            cached_voices_hit(&cache, key_a, now + Duration::from_secs(60)),
+            Some(voices)
+        );
+        assert_eq!(
+            cached_voices_hit(&cache, key_b, now + Duration::from_secs(60)),
+            None
+        );
+        assert_eq!(
+            cached_voices_hit(&cache, key_a, now + ELEVENLABS_VOICES_TTL),
+            None
+        );
     }
 }
 

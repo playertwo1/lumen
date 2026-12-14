@@ -133,6 +133,8 @@ pub struct DraftResult {
     pub compose_id: Option<u64>,
     pub opened_window: bool,
     pub note: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub web_url: Option<String>,
 }
 
 impl BackendConfig {
@@ -1981,6 +1983,7 @@ pub async fn prepare_draft_with_key_dir(
         compose_id,
         opened_window: true,
         note: "Rascunho salvo no MailCraft para revisão. Nada foi enviado.".to_string(),
+        web_url: None,
     })
 }
 

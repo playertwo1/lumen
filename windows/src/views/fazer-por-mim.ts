@@ -61,21 +61,38 @@ export function situacao(
     : { tipo: "autorizar", alvo: dominio };
 }
 
-/** A mensagem que vai ao chat: destino e tarefa explícitos e a ferramenta certa. `null` sem tarefa. */
+export interface MensagemFazerPorMim {
+  display: string;
+  prompt: string;
+}
+
+/** A mensagem que vai ao chat: texto limpo para o balão e prompt com a ferramenta certa para o cérebro. `null` sem tarefa. */
 export function montarMensagem(
   modo: Modo,
   alvo: string,
   tarefa: string,
-): string | null {
+): MensagemFazerPorMim | null {
   const limpa = tarefa.replace(/\s+/g, " ").trim();
   if (!limpa || !alvo) return null;
   if (modo === "pc" && alvo === QUALQUER_APP) {
-    return `Em qualquer app do PC: ${limpa} (Use as ferramentas ler_tela e agir_na_tela, no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)`;
+    const display = `Em qualquer app do PC: ${limpa}`;
+    return {
+      display,
+      prompt: `${display} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)`,
+    };
   }
   if (modo === "pc") {
-    return `No app ${alvo}: ${limpa} (Use as ferramentas ler_tela e agir_na_tela, só neste app.)`;
+    const display = `No app ${alvo}: ${limpa}`;
+    return {
+      display,
+      prompt: `${display} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela só neste app.)`,
+    };
   }
-  return `No site ${alvo}: ${limpa} (Use as ferramentas ler_pagina e agir_na_pagina, só neste site.)`;
+  const display = `No site ${alvo}: ${limpa}`;
+  return {
+    display,
+    prompt: `${display} (Use as ferramentas ler_pagina e agir_na_pagina, só neste site.)`,
+  };
 }
 
 const TEXTOS = {
@@ -112,7 +129,7 @@ export interface FazerPorMim {
 export interface FazerPorMimOpts {
   onChange(): void;
   /** Manda a mensagem ao chat, pelo mesmo caminho de quando o dono digita. */
-  enviar(texto: string): void;
+  enviar(texto: MensagemFazerPorMim): void;
   /** O chat está respondendo (ou executando): a tarefa nova espera. */
   ocupado(): boolean;
 }
