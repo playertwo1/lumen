@@ -1144,12 +1144,20 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
       "#hub-palette-results must preserve role=listbox",
     );
 
+    const panel = mount.querySelector("#hub-palette-panel");
+    assert.ok(panel, "palette must render #hub-palette-panel");
+    assert.equal(
+      panel.getAttribute("role"),
+      "tabpanel",
+      "#hub-palette-panel must expose role=tabpanel",
+    );
+
     const tabs = mount.querySelectorAll('[role="tab"]');
     assert.equal(tabs.length, 5);
     assert.equal(tabs[0].id, "hub-palette-tab-all");
     assert.equal(tabs[1].id, "hub-palette-tab-actions");
     for (const tab of tabs) {
-      assert.equal(tab.getAttribute("aria-controls"), "hub-palette-results");
+      assert.equal(tab.getAttribute("aria-controls"), "hub-palette-panel");
     }
     assert.equal(tabs[0].getAttribute("tabindex"), "0");
     assert.equal(tabs[0].getAttribute("aria-selected"), "true");
