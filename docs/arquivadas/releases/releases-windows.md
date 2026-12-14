@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.8 — as 90 mudanças integradas depois da 0.8.7
+
+- [x] Pedido do dono em 2026-12-14: publicar uma nova release Windows (.exe) depois de mesclar as PRs pendentes na `main`. Notas por PR: [windows-v0.8.8-notes.md](windows-v0.8.8-notes.md). Tag `windows-v0.8.8`.
+- [x] Integração pelo PR #372 (versão, CHANGELOG, README, notas e What's new; merge `bd290bd7`). A tag leva as 90 mudanças da `main` depois de `windows-v0.8.7`. As PRs abertas #269, #276, #278, #289, #338, #344, #351 e #362 não entram.
+- [x] Validações locais: pre-commit `--all-files`, `test-whats-new windows`, `npm run lint`, `format:check`, `tsc`, 1639 testes JS, `build`, `synthetic:build`, `cargo fmt`, `cargo clippy -D warnings` e 2484 testes Rust (15 ignorados).
+- [x] Windows CI da `main` (`c5966bb3`) verde e checks do PR #372 verdes. Preflight do workflow `Windows` por `workflow_dispatch` na `main` ([run `49223054120`](https://github.com/playertwo1/lumen/actions/runs/49223054120)) verde.
+- [x] [Workflow da tag `49227459478`](https://github.com/playertwo1/lumen/actions/runs/49227459478) (evento push em `windows-v0.8.8`) verde, com build e publish. Release publicada em 2026-12-14T06:53:19Z; `windows-latest` atualizado com os instaladores 0.8.8 e o `SHA256SUMS`. Hashes conferidos com o `SHA256SUMS`; `gh attestation verify` aprovado nos dois instaladores; Defender (assinaturas `1.465.81.0`) sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.8-setup.exe` (23473145 bytes): `ffb7f7cac16fcc7bd78b6205916a99dee0679b69894898cdb19f872b3a797cf5`
+  - MSI `Lumen-Windows-0.8.8.msi` (28438528 bytes): `2e3fa0a587dd7a489592582ad327a00e9c0b337638a2640dd6864ccf86460804`
+- [ ] **NOT_RUN:** validação real no PC do dono: ditado e colagem (microfone, voz, "OK Lumen", Ctrl+Alt+V, devolução de foco, janela elevada, restauração da área de transferência), UI Automation (menu aberto), leitor de tela e foco visível (WCAG), atalhos novos da paleta de comandos e do Meu dia/Quadro, e-mail Gmail/Outlook com contas reais, zoom do WebView2, 0% de CPU e suspensão/retomada no notebook, e o proativo com a política única (pausa automática, silêncio, entrega e rotinas).
+
 ### Windows 0.8.7 — Codex sem travar e as PRs integradas depois da 0.8.6
 
 - [x] Pedido do dono em 2026-12-13: corrigir o Lumen travando o Codex e publicar; depois, publicar a release com tudo o que está na `main`. Notas por PR: [windows-v0.8.7-notes.md](windows-v0.8.7-notes.md). Tag `windows-v0.8.7`.

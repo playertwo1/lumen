@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.8.8",
+      "items": [
+        {
+          "icon": "keyboard",
+          "title": { "pt-BR": "Mais acessível pelo teclado" },
+          "detail": { "pt-BR": "Foco visível, rótulos e alvos de clique melhores na ilha, no Hub e nos Ajustes, com paleta unificada." }
+        },
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Ditado e colagem mais seguros" },
+          "detail": { "pt-BR": "A colagem devolve o foco com segurança e a área de transferência é restaurada sem pisar em outra cópia." }
+        },
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Meu dia e proativo mais calmos" },
+          "detail": { "pt-BR": "Triagem do Quadro com atalhos e avisos do Lumen sob uma política única, sem insistir depois de dispensados." }
+        },
+        {
+          "icon": "bolt",
+          "title": { "pt-BR": "Leve no notebook" },
+          "detail": { "pt-BR": "0% de CPU em repouso, partida mais rápida e correções de Win32, e-mail Gmail e Outlook e zoom." }
+        }
+      ]
+    },
+    {
       "version": "0.8.7",
       "items": [
         {

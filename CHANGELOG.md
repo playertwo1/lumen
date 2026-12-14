@@ -1,5 +1,20 @@
 # Changelog
 
+## Windows 0.8.8 — 14 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as 90 mudanças que entraram na `main` depois da tag da 0.8.7. A lista por PR está em [windows-v0.8.8-notes.md](docs/arquivadas/releases/windows-v0.8.8-notes.md).
+
+- **Acessibilidade (WCAG 2.2 AA):** primitivos compartilhados (menu, listbox, combobox, aba, região rolável), foco visível e cores unificadas, alvos de clique mínimos, rótulos acessíveis e avisos falados na ilha, no Hub, nos Ajustes e no painel.
+- **Paleta de comandos unificada:** Ctrl+P / Ctrl+K com navegação, descoberta e atalho global; índice pré-normalizado para busca mais rápida.
+- **Meu dia e Quadro:** retomada de sessão na própria tela, edição de tarefa, triagem compartilhada com arrastar e soltar, atalhos, Concluir e Desfazer de movimento, e limite de "Precisa de você" por categoria.
+- **Lumen proativo com política única:** uma só autoridade para pausa automática e filtragem, registro de cliques, "Esperar mais" sem contar como dispensa, entrega confiável (fallback, confirmação, agendador e rotina) e vigia editável no lugar.
+- **Ditado e colagem mais seguros:** colagem assíncrona com devolução de foco validada e proteção contra janela elevada, entregas e restauração da área de transferência serializadas num único ator, reaberturas da captura limitadas, fila de decodificação por prioridade e máscara rápida que respeita o layout do teclado.
+- **E-mail Gmail/Outlook:** contas conectadas corrigidas e triagem de e-mail persistida; Desfazer no painel.
+- **0% de CPU no notebook:** ciclo de vida do notebook Windows, partida mais rápida, memória e disco limitados, log com buffer e clientes HTTP reaproveitados.
+- **Correções Win32, COM e persistência:** nove correções críticas (Win32, COM, UTF-8 e gravação atômica), melhor abertura de aplicativos, caminho único de voz e segurança, permissões, pausa rápida e agentes reforçados.
+- **Zoom do WebView2** persistido, com atalhos e controle nos Ajustes; área de transferência com imagens fixadas, aplicativos ignorados e retenção; rascunhos do Hub salvos localmente; menu lateral recolhível no Hub abaixo de 720 px.
+- **Testes e CI:** testes Rust instáveis eliminados, `phone-link.yml` corrigido, cache do Rust no CI e verificação do SHA-256 do `agent-desktop.exe`.
+
 ## Windows 0.8.7 — 13 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **O Lumen não trava mais o Codex:** com o Lumen aberto, cada chamada de ferramenta MCP do Codex (por exemplo o `delegate_task` do T3) ficava parada até um clique em Permitir na ilha, mesmo com o Codex em acesso total. Agora o Lumen não segura os pedidos de permissão do Codex: ele segue na hora pela própria configuração de permissões, como quando o Lumen está fechado. As sessões do Codex continuam aparecendo na ilha; Claude Code, Copilot CLI, Muse Code e OpenCode continuam com Permitir / Negar na ilha.
