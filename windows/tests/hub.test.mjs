@@ -184,7 +184,7 @@ test("language redraw retains the latest dictation state and key in the status l
   try {
     const status = root.find(".hub-status")[0];
     emit("flow-prefs", { enabled: true, key: "right_ctrl" });
-    emit("speech-models", { parakeet: { state: "ready" } });
+    emit("speech-models", { whisper: { state: "ready" }, whisperMb: 1066 });
     const english = status.textContent;
     assert.match(english, /^Ready · hold /);
     calls.length = 0;
@@ -409,15 +409,13 @@ test("the Hub opens on the conversation board on Windows, on Dictation elsewhere
       voiceViaChat: false,
       muteOthers: true,
       oneTapHandsFree: false,
-      speechModel: "parakeet",
+      speechModel: "whisper",
       commandButtons: null,
       livePreview: false,
     },
     models: {
-      parakeet: { state: "missing" },
-      downloadMb: 700,
       whisper: { state: "missing" },
-      whisperMb: 1036,
+      whisperMb: 1066,
     },
     keys: "ok",
     hasClaudeKey: false,
@@ -1323,7 +1321,7 @@ test("voicePage and stylesPage Claude key banners link to chat in one click", as
         defaultStyle: "natural",
       },
       hasClaudeKey: false,
-      models: { parakeet: { state: "ready" } },
+      models: { whisper: { state: "ready" } },
       summaryBackends: {},
     };
     const makeCtx = () => ({

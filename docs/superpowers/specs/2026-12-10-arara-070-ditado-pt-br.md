@@ -4,7 +4,7 @@
 
 ## 1. Resultado esperado e ordem de trabalho
 
-No Galaxy Book do Rafael, o fluxo continua **segurar Alt → ditar → soltar → texto no campo em que estava digitando**, sem precisar de Ctrl+V num app compatível nem enviar a mensagem sozinho. Preservar prévia cinza/branco, ararinhas, histórico/configurações existentes, estilos por aplicativo, Parakeet, Whisper e perfil local Arara PT-BR.
+No Galaxy Book do Rafael, o fluxo continua **segurar Alt → ditar → soltar → texto no campo em que estava digitando**, sem precisar de Ctrl+V num app compatível nem enviar a mensagem sozinho. Preservar prévia cinza/branco, ararinhas, histórico/configurações existentes, estilos por aplicativo, Whisper e perfil local Arara PT-BR.
 
 1. **Áudio baixo:** opção local e reversível de normalizar volume, com prova comparativa de português.
 2. **Frase-atalho em modo exato:** reaproveitar os trechos locais e permitir disparar somente quando ditados sozinhos.
@@ -30,7 +30,7 @@ O agente deve fatiar a implementação por fase, com commits independentes. A au
 **Comportamento:**
 - Preferência em **Ditado → Voz e captura → Melhorar gravações baixas**, inicialmente OFF, independente do motor. A prévia e a transcrição final devem usar a mesma política quando a opção estiver ativa, com ganho estável em trechos sucessivos. Não mudar o áudio original usado por gravações, reuniões, voz de agente ou medidor do microfone. Não salvar amostras para aplicar ganho.
 - Função local testável: entrada e saída no mesmo formato; só elevar voz baixa dentro de teto. Ignorar silêncio e entradas inválidas; limitador impede clipping novo; não aumentar gravação já alta nem alterar duração. Usar ganho máximo de até +20 dB e pico alvo de no máximo -3 dBFS como limites do piloto, com piso e ganho efetivos justificados por fixtures. Um pico isolado de ruído não deve ser tratado como voz.
-- Antes de habilitar por padrão: ensaio A/B com pelo menos 30 trechos PT-BR não sensíveis (10 baixos, 10 normais e 10 silêncio/ruído sem fala). Usar exatamente os mesmos arquivos, modelo, idioma, dispositivo e parâmetros. Avaliar primeiro Arara PT-BR/Whisper e, se a opção for oferecida no Parakeet, medir nele também. Reportar taxa de erro de palavras (WER), número de saídas inventadas em trechos sem fala e tempo entre soltar Alt e texto disponível/colado (p50/p95, pelo menos 20 pares para tempo; partida fria separada do modelo aquecido). Fixar critérios antes de olhar resultados.
+- Antes de habilitar por padrão: ensaio A/B com pelo menos 30 trechos PT-BR não sensíveis (10 baixos, 10 normais e 10 silêncio/ruído sem fala). Usar exatamente os mesmos arquivos, modelo, idioma, dispositivo e parâmetros. Avaliar Arara PT-BR/Whisper. Reportar taxa de erro de palavras (WER), número de saídas inventadas em trechos sem fala e tempo entre soltar Alt e texto disponível/colado (p50/p95, pelo menos 20 pares para tempo; partida fria separada do modelo aquecido). Fixar critérios antes de olhar resultados.
 
 **PASS:** opção OFF preserva saída/fluxo; nenhuma amostra nova satura; silêncio permanece sem saída espúria; grupo baixo reduz WER em ≥10% relativo, grupo normal piora no máximo 1 ponto percentual e p95 aquecido não sobe mais de 150 ms no aparelho de referência. Se a função estiver estável mas o ganho de qualidade não atingir o limiar, não habilitar por padrão e registrar **FAIL de benefício**.   
 **FAIL:** ruído/silêncio gera texto novo, áudio já normal piora além do limite, recorte de amostra muda duração, prévia fica instável ou exige nuvem. Resultado sem referência, pareamento A/B ou aparelho = **NOT RUN** para o respectivo gate.
@@ -78,4 +78,4 @@ Implementada a função local `boost_quiet_voice` (`windows/src-tauri/src/speech
 
 - **Testes unitários:** PASS (voz baixa sobe, áudio normal e silêncio intactos, NaN/vazio, pico isolado, sem clipping, mesma duração, ganho estável, padrão OFF).
 - **A/B de 30 trechos PT-BR (WER, saídas inventadas, p50/p95):** **NOT RUN**. Sem esse ensaio a opção **permanece OFF por padrão** e nada aqui é prova de benefício.
-- Piso (-50 dBFS), RMS alvo (-20 dBFS) e limite de voz já alta (-26 dBFS) são pontos de partida a calibrar com fixtures reais; **NOT RUN** em Parakeet, Whisper e Arara PT-BR no Galaxy Book.
+- Piso (-50 dBFS), RMS alvo (-20 dBFS) e limite de voz já alta (-26 dBFS) são pontos de partida a calibrar com fixtures reais; **NOT RUN** em Whisper e Arara PT-BR no Galaxy Book.

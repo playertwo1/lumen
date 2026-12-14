@@ -15,9 +15,14 @@ document.documentElement = { dir: "ltr", lang: "en", dataset: {} };
 
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { h } = await import("../src/views/dom.ts");
-const { errorText, reviewDiffChange } = await import(
-  "../src/settings/parts.ts"
-);
+const {
+  DIFF_REVIEW_TEXT,
+  diffItemSection,
+  diffManagedBlock,
+  errorText,
+  reviewDiffChange,
+  statusDot,
+} = await import("../src/settings/parts.ts");
 
 beforeEach(() => {
   setLanguage("en");
@@ -354,4 +359,207 @@ test("reviewDiffChange supports custom formatApplyError", async () => {
     container.querySelector(".notice.err")?.textContent,
     "disk full",
   );
+});
+
+test("DIFF_REVIEW_TEXT returns translated copy and omits trailing space when done note is empty", () => {
+  assert.equal(DIFF_REVIEW_TEXT.install, "Install…");
+  assert.equal(DIFF_REVIEW_TEXT.reinstall, "Reinstall…");
+  assert.equal(
+    DIFF_REVIEW_TEXT.relayMissing,
+    "The relay isn't installed yet. Restart Coucou.",
+  );
+  assert.equal(
+    DIFF_REVIEW_TEXT.previewInstall("Codex"),
+    "This is exactly what changes for Codex. Nothing else is touched.",
+  );
+  assert.equal(
+    DIFF_REVIEW_TEXT.previewRemove,
+    "This removes Coucou's entries only. Everything else stays.",
+  );
+  assert.equal(DIFF_REVIEW_TEXT.backup("/tmp/a.bak"), "Backup → /tmp/a.bak");
+  assert.equal(
+    DIFF_REVIEW_TEXT.backup(""),
+    "No existing file — nothing to back up.",
+  );
+  assert.equal(DIFF_REVIEW_TEXT.confirmInstall, "Back up and write");
+  assert.equal(DIFF_REVIEW_TEXT.confirmRemove, "Back up and remove");
+
+  assert.equal(DIFF_REVIEW_TEXT.done(""), "Done.");
+  assert.equal(DIFF_REVIEW_TEXT.done("", ""), "Done.");
+  assert.equal(
+    DIFF_REVIEW_TEXT.done("", "Restart the agent."),
+    "Done. Restart the agent.",
+  );
+  assert.equal(
+    DIFF_REVIEW_TEXT.done("/tmp/a.bak\n/tmp/b.bak"),
+    "Done. Previous version saved as /tmp/a.bak, /tmp/b.bak.",
+  );
+  assert.equal(
+    DIFF_REVIEW_TEXT.done("/tmp/a.bak", "Restart the agent."),
+    "Done. Previous version saved as /tmp/a.bak. Restart the agent.",
+  );
+
+  setLanguage("pt-BR");
+  assert.equal(DIFF_REVIEW_TEXT.install, "Instalar…");
+  assert.equal(DIFF_REVIEW_TEXT.reinstall, "Reinstalar…");
+  assert.equal(DIFF_REVIEW_TEXT.confirmInstall, "Fazer backup e gravar");
+  assert.equal(DIFF_REVIEW_TEXT.confirmRemove, "Fazer backup e remover");
+});
+
+test("diffItemSection renders header, intro, empty fallback, and mapped items", () => {
+  const emptyNull = diffItemSection({
+    title: "Tools",
+    intro: "Manage tools.",
+    emptyText: "Nothing found.",
+    items: null,
+    renderItem: (name) => h("div", { class: "item", text: name }),
+  });
+  assert.equal(emptyNull.tagName, "SECTION");
+  assert.equal(emptyNull.find("h2")[0]?.textContent, "Tools");
+  assert.equal(emptyNull.find(".hint")[0]?.textContent, "Manage tools.");
+  assert.equal(emptyNull.find(".hint")[1]?.textContent, "Nothing found.");
+  assert.equal(emptyNull.find(".item").length, 0);
+
+  const emptyArr = diffItemSection({
+    title: "Tools",
+    intro: "Manage tools.",
+    emptyText: "Nothing found.",
+    items: [],
+    renderItem: (name) => h("div", { class: "item", text: name }),
+  });
+  assert.equal(emptyArr.find(".hint")[1]?.textContent, "Nothing found.");
+
+  const populated = diffItemSection({
+    title: "Tools",
+    intro: "Manage tools.",
+    emptyText: "Nothing found.",
+    items: ["Alpha", "Beta"],
+    renderItem: (name) => h("div", { class: "item", text: name }),
+  });
+  assert.equal(populated.find(".hint").length, 1);
+  assert.deepEqual(
+    populated.find(".item").map((el) => el.textContent),
+    ["Alpha", "Beta"],
+  );
+});
+
+test("diffManagedBlock renders status, disabled state, extraBody, and refreshes after apply", async () => {
+  let state = {
+    name: "Codex",
+    path: "/tmp/codex.toml",
+    installed: false,
+    hookReady: false,
+    note: "Restart Codex.",
+  };
+  let refreshCalls = 0;
+
+  const disabledBlock = diffManagedBlock({
+    initial: state,
+    name: (item) => item.name,
+    path: (item) => item.path,
+    statusOk: (item) => item.installed,
+    statusHint: (item) => (item.installed ? "Ready" : "Not installed"),
+    primaryLabel: (item) =>
+      item.installed ? DIFF_REVIEW_TEXT.reinstall : DIFF_REVIEW_TEXT.install,
+    primaryDisabled: (item) => !item.hookReady,
+    canRemove: (item) => item.installed,
+    removeLabel: () => "Uninstall…",
+    preview: async () => null,
+    apply: async () => "",
+    refresh: async () => state,
+    extraBody: () => [
+      h("div", { class: "extra", text: "extra-content" }),
+      null,
+    ],
+  });
+
+  const primaryDisabledBtn = disabledBlock
+    .find("button")
+    .find((b) => b.textContent === "Install…");
+  assert.ok(primaryDisabledBtn);
+  assert.equal(primaryDisabledBtn.disabled, true);
+  assert.equal(primaryDisabledBtn.title, DIFF_REVIEW_TEXT.relayMissing);
+  assert.equal(disabledBlock.find("button").length, 1);
+  assert.equal(
+    disabledBlock.querySelector(".dot")?.className,
+    statusDot(false).className,
+  );
+  assert.equal(
+    disabledBlock.querySelector(".extra")?.textContent,
+    "extra-content",
+  );
+
+  // Enabled block with refreshOnMount and full install -> apply -> refresh cycle.
+  state = { ...state, hookReady: true };
+  const previewCalls = [];
+  const applyCalls = [];
+
+  const block = diffManagedBlock({
+    initial: state,
+    name: (item) => item.name,
+    path: (item) => item.path,
+    statusOk: (item) => item.installed,
+    statusHint: (item) => (item.installed ? "Ready" : "Not installed"),
+    primaryLabel: (item) =>
+      item.installed ? DIFF_REVIEW_TEXT.reinstall : DIFF_REVIEW_TEXT.install,
+    primaryDisabled: (item) => !item.hookReady,
+    canRemove: (item) => item.installed,
+    removeLabel: () => "Uninstall…",
+    preview: async (item, install) => {
+      previewCalls.push([item.name, install]);
+      return {
+        diff: "+hook",
+        backup: "/tmp/codex.toml.bak",
+        fingerprint: "fp-codex",
+      };
+    },
+    apply: async (item, install, fingerprint) => {
+      applyCalls.push([item.name, install, fingerprint]);
+      state = { ...state, installed: install };
+      return "/tmp/codex.toml.bak";
+    },
+    refresh: async () => {
+      refreshCalls += 1;
+      return state;
+    },
+    doneNote: (item, install) => (install ? item.note : ""),
+    refreshOnMount: true,
+  });
+
+  await settle();
+  assert.equal(refreshCalls, 1);
+
+  const installBtn = block
+    .find("button")
+    .find((b) => b.textContent === "Install…");
+  assert.ok(installBtn);
+  assert.ok(!installBtn.disabled);
+
+  await installBtn.fire("click");
+  await settle();
+  assert.deepEqual(previewCalls, [["Codex", true]]);
+  assert.match(
+    block.textContent,
+    /This is exactly what changes for Codex\. Nothing else is touched\./,
+  );
+
+  const confirmBtn = block
+    .find("button")
+    .find((b) => b.textContent === "Back up and write");
+  assert.ok(confirmBtn);
+  await confirmBtn.fire("click");
+  await settle();
+
+  assert.deepEqual(applyCalls, [["Codex", true, "fp-codex"]]);
+  assert.equal(
+    block.querySelector(".notice.ok")?.textContent,
+    "Done. Previous version saved as /tmp/codex.toml.bak. Restart Codex.",
+  );
+
+  mock.timers.tick(2600);
+  await settle();
+  assert.equal(refreshCalls, 2);
+  assert.ok(block.find("button").find((b) => b.textContent === "Reinstall…"));
+  assert.ok(block.find("button").find((b) => b.textContent === "Uninstall…"));
+  assert.match(block.textContent, /Ready/);
 });

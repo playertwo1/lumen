@@ -1,7 +1,7 @@
 import Foundation
 
 /// Without headphones, the others' voices come out of the speakers and back into the microphone,
-/// and Parakeet writes them as yours (often heard a little differently, so comparing the words is
+/// and speech recognition writes them as yours (often heard a little differently, so comparing the words is
 /// not enough). The Mac's own sound is the reference: where the microphone holds no more energy
 /// than the echo of that sound explains, what it heard is the others, not you.
 /// Pure functions on 16 kHz samples (tests/NoteModelsTests.swift).

@@ -354,10 +354,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     "Dite ideias no microfone ou salve pensamentos em texto, com resumo e comentários das suas personas.";
   page.append(ctx.hero("notes", heroTitle, heroSubtitle, [], true));
 
-  // On Windows an idea also listens with the dictation model (Whisper or Arara), so Parakeet is not required.
-  const ideaModelReady =
-    LUMEN_WINDOWS && ctx.status.models.whisper?.state === "ready";
-  if (ctx.status.models.parakeet.state !== "ready" && !ideaModelReady) {
+  if (ctx.status.models.whisper?.state !== "ready") {
     page.append(
       glowCard(
         pageAccent(),
@@ -368,13 +365,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         h("div", {
           class: "hub-note",
           text: LUMEN_WINDOWS
-            ? `Notas em texto já funcionam agora. Para ditar ideias por voz offline, baixe o Parakeet (${ctx.status.models.downloadMb ?? 0} MB).`
+            ? `Notas em texto já funcionam agora. Para ditar ideias por voz offline, baixe o Whisper (${ctx.status.models.whisperMb ?? 1066} MB).`
             : t(
-                "Coucou writes your calls on this computer with Parakeet, and tells the voices apart with a second small model. Both are downloaded once (about {0} MB), then everything works offline.",
-                { 0: ctx.status.models.downloadMb },
+                "Coucou writes your calls on this computer with Whisper, and tells the voices apart with a second small model. Both are downloaded once (about {0} MB), then everything works offline.",
+                { 0: ctx.status.models.whisperMb ?? 1066 },
               ),
         }),
-        modelsControl(ctx, () => ctx.navigate("notes")),
+        modelsControl(ctx, () => ctx.navigate("notes"), "whisper"),
       ),
     );
   }
