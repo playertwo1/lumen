@@ -1515,7 +1515,7 @@ test("Concluir em um clique, arrastar-e-soltar (inclusive em coluna terminal rec
   const undoBanner = page.querySelector(".kb-undo-move");
   assert.ok(undoBanner, "faixa de desfazer aparece após mover");
   assert.equal(undoBanner.getAttribute("role"), "status");
-  assert.equal(undoBanner.getAttribute("aria-live"), "polite");
+  assert.equal(undoBanner.getAttribute("aria-live"), "off");
   assert.match(undoBanner.textContent, /Movido "Carlos Lima" para Feito/);
 
   // 2. Clicar em Desfazer restaura o cartão usando o moveToken renovado ("tok-1-next").

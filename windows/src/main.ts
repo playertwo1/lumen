@@ -2,6 +2,7 @@
 
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
+import { ensureLiveRegions } from "./core/live-region";
 import { Falas, handleProativoAviso } from "./core/bom-dia";
 import { falaAutoPausa } from "./core/falas";
 import { Sound } from "./core/sound";
@@ -61,6 +62,7 @@ function applyLanguage() {
 async function main() {
   const root = document.getElementById("root");
   if (!root) return;
+  ensureLiveRegions();
 
   void Sound.preload();
 

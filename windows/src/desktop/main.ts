@@ -14,6 +14,7 @@ import {
   onEvent,
   type DesktopMode,
 } from "../core/bridge";
+import { ensureLiveRegions } from "../core/live-region";
 import { companionButton, h, svg } from "../views/dom";
 import {
   onLanguageChange,
@@ -208,6 +209,7 @@ export class DesktopMochi {
   }
 
   async start() {
+    ensureLiveRegions();
     void Sound.preload();
     const boot = await Bridge.boot();
     setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));

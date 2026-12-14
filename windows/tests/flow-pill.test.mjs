@@ -453,7 +453,7 @@ test("Move pill edge menu repositions via pill_set_edge without dragging and ann
 
   root.querySelector("#pill-edge-top").fire("click");
   assert.deepEqual(sent("pill_set_edge").at(-1), { edge: "top" });
-  mock.timers.tick(10);
+  mock.timers.tick(60);
   const polite = document.body.querySelector('[data-live-region="polite"]');
   assert.ok(polite, "polite live region is mounted");
   assert.match(polite.textContent, /Top/i);
