@@ -7,6 +7,7 @@
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
 import { h, scrollableRegion, svg } from "../views/dom";
+import { itemActionLabel, paneHead, sectionHeading } from "./acessibilidade";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { createProposalEditor } from "../views/tasks";
@@ -125,19 +126,6 @@ function empty(text: string): HTMLElement {
   return h("div", { class: "pn-empty", text });
 }
 
-function itemActionLabel(
-  action: string,
-  title: string,
-  detail?: string,
-): string {
-  const trimmed = title.trim();
-  if (!trimmed) return action;
-  const trimmedDetail = detail?.trim();
-  return trimmedDetail
-    ? `${action}: ${trimmed}, ${trimmedDetail}`
-    : `${action}: ${trimmed}`;
-}
-
 function button(
   label: string,
   run: () => void,
@@ -157,7 +145,7 @@ function button(
 }
 
 function group(title: string, action?: HTMLElement | null): HTMLElement {
-  const heading = h("h3", { class: "pn-group", text: title });
+  const heading = sectionHeading(title);
   if (!action) return heading;
   return h("div", { class: "pn-dia-group-head" }, heading, action);
 }
@@ -167,16 +155,7 @@ function pane(
   icon: string,
   ...children: (HTMLElement | null)[]
 ): HTMLElement {
-  const el = h(
-    "div",
-    { class: "pn-pane pn-list" },
-    h(
-      "div",
-      { class: "pn-pane-head" },
-      svg(icon, 22, { stroke: 1.7 }),
-      h("h2", { class: "pn-pane-title", text: title }),
-    ),
-  );
+  const el = h("div", { class: "pn-pane pn-list" }, paneHead(title, icon));
   for (const c of children) if (c) el.append(c);
   return el;
 }
