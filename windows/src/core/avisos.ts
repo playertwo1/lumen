@@ -90,6 +90,7 @@ export interface IslandNotice {
   waiting: number;
   others: number;
   source?: IslandNoticeSource;
+  deliveryId?: string;
 }
 
 export type AvisosResult<T> = AskResult<T>;

@@ -19,6 +19,11 @@ import {
   type CompactNotice,
 } from "../core/compact";
 import {
+  CompactNoticeQueue,
+  type CompactNoticePriority,
+  type QueuedCompactNotice,
+} from "../core/compact-queue";
+import {
   CLOSED_BOT_D,
   CLOSED_H,
   closedContent,
@@ -267,8 +272,9 @@ export class Island {
   private compactTodos: TodoItem[] = [];
   private compactNotice: CompactNotice | null = null;
   private compactNoticeTimer: number | null = null;
-  private planAlertQueue: PlanThresholdAlert[] = [];
-  private activePlanAlert: PlanThresholdAlert | null = null;
+  private compactNoticeQueue = new CompactNoticeQueue();
+  private activeCompactNotice: QueuedCompactNotice | null = null;
+  private revealedForCompactNotice = false;
   private lastCompactW = COMPACT_W;
   private wakeStrip!: HTMLElement;
 
@@ -915,7 +921,26 @@ export class Island {
     // Folding all the way: the closed island's width for what it will show.
     if (mode === "hidden") this.updateClosed();
     else this.closedEl.classList.remove("on");
-    if (mode === "compact") this.lastCompactW = this.targetSize().w;
+    if (mode !== "compact") {
+      this.revealedForCompactNotice = false;
+      if (this.compactNoticeTimer != null) {
+        window.clearTimeout(this.compactNoticeTimer);
+        this.compactNoticeTimer = null;
+      }
+      if (mode === "hidden") {
+        this.compactNotice = null;
+        this.activeCompactNotice = null;
+      }
+    }
+    if (mode === "compact") {
+      this.lastCompactW = this.targetSize().w;
+      if (
+        this.activeCompactNotice == null &&
+        this.compactNoticeQueue.size > 0
+      ) {
+        this.pumpCompactNoticeQueue();
+      }
+    }
     this.syncClockTimer();
     // Agenda e clima só leem e só andam com a ilha à vista; escondida, fica só o próximo limite.
     IlhaInfo.setVisible(mode !== "hidden");
@@ -1080,12 +1105,17 @@ export class Island {
     this.fsm.reveal();
   }
 
-  /** Music started playing: the compact island, without the peek sound (musicReveal). */
-  revealSilently() {
-    if (!popAllowed(State.quietApp, null)) return;
+  /** Reveals the compact island without sound or focus stealing (subject to quietApp and paused). */
+  revealSilently(): boolean {
+    if (State.paused || !popAllowed(State.quietApp, null)) return false;
+    const wasHidden = State.mode === "hidden";
     this.silentReveal = true;
     this.fsm.reveal();
     this.silentReveal = false;
+    if (wasHidden && State.mode === "compact") {
+      this.revealedForCompactNotice = true;
+    }
+    return State.mode === "compact";
   }
 
   /** Right-click on Mochi: wardrobe open ↔ back to the usual view. */
@@ -1272,6 +1302,8 @@ export class Island {
       "#F5A524",
       { kind: "view", view: "agenda" },
       12_000,
+      false,
+      "alert",
     );
     this.ensureRunning();
   }
@@ -1288,20 +1320,6 @@ export class Island {
 
   pushPlanAlert(alert: PlanThresholdAlert) {
     if (State.paused) return;
-    // A queue that is still waiting (behind a plain notice) keeps its order.
-    if (this.activePlanAlert || this.planAlertQueue.length > 0) {
-      const idx = this.planAlertQueue.findIndex(
-        (x) => x.provider === alert.provider && x.windowKey === alert.windowKey,
-      );
-      if (idx >= 0) this.planAlertQueue[idx] = alert;
-      else this.planAlertQueue.push(alert);
-      return;
-    }
-    this.showPlanAlertNow(alert);
-  }
-
-  private showPlanAlertNow(alert: PlanThresholdAlert) {
-    if (State.paused) return;
     if (State.mode === "hidden") this.revealSilently();
     this.pushCompactNotice(
       alert.islandText,
@@ -1309,11 +1327,13 @@ export class Island {
       { kind: "plan", provider: alert.provider },
       alert.style.ttlMs,
       alert.style.urgent,
+      "alert",
+      `plan:${alert.provider}:${alert.windowKey}`,
+      () => {
+        Sound.play(alert.style.sound);
+        if (alert.style.urgent) this.engine.triggerEmote("surprised", 1.3);
+      },
     );
-    this.activePlanAlert = alert;
-    Sound.play(alert.style.sound);
-    if (alert.style.urgent) this.engine.triggerEmote("surprised", 1.3);
-    this.ensureRunning();
   }
 
   pushCompactNotice(
@@ -1322,40 +1342,82 @@ export class Island {
     action: CompactCenterAction | null = null,
     ttlMs = 7000,
     urgent = false,
-  ) {
-    if (this.compactNoticeTimer != null)
-      window.clearTimeout(this.compactNoticeTimer);
-    this.activePlanAlert = null;
-    this.compactNotice = {
+    priority: CompactNoticePriority = "routine",
+    dedupeKey?: string,
+    onShow?: () => void,
+  ): boolean {
+    const item: QueuedCompactNotice = {
       text,
       color,
-      expiresAt: Date.now() + ttlMs,
-      urgent,
       action,
+      ttlMs,
+      urgent,
+      priority,
+      dedupeKey,
+      onShow,
     };
+    if (State.mode !== "compact") {
+      this.compactNoticeQueue.enqueue(item);
+      return false;
+    }
+    if (this.activeCompactNotice != null) {
+      this.compactNoticeQueue.enqueue(item);
+      return true;
+    }
+    this.displayCompactNotice(item);
+    return true;
+  }
+
+  private displayCompactNotice(item: QueuedCompactNotice) {
+    if (this.compactNoticeTimer != null) {
+      window.clearTimeout(this.compactNoticeTimer);
+      this.compactNoticeTimer = null;
+    }
+    this.activeCompactNotice = item;
+    this.compactNotice = {
+      text: item.text,
+      color: item.color,
+      expiresAt: Date.now() + item.ttlMs,
+      urgent: item.urgent,
+      action: item.action,
+    };
+    item.onShow?.();
     this.compactNoticeTimer = window.setTimeout(() => {
       this.compactNoticeTimer = null;
       this.compactNotice = null;
-      this.activePlanAlert = null;
-      // The notice area is free: resume the queue even if a plain notice
-      // ("Nota salva") had replaced the quota alert that was showing.
-      if (this.planAlertQueue.length > 0) {
-        if (!State.paused) {
-          const next = this.planAlertQueue.shift();
-          if (next) {
-            this.showPlanAlertNow(next);
-            return;
-          }
-        }
-        this.planAlertQueue.length = 0; // paused: island quota alerts are muted, as in pushPlanAlert
+      this.activeCompactNotice = null;
+      if (State.paused) {
+        this.compactNoticeQueue.clear();
+      } else if (State.mode === "compact" && this.pumpCompactNoticeQueue()) {
+        return;
       }
       this.dirty = true;
-      if (State.mode === "compact") this.animateGeometry(true);
+      if (State.mode === "compact") {
+        if (
+          this.revealedForCompactNotice &&
+          !this.wasInIsland &&
+          !this.fsm.pinned
+        ) {
+          this.revealedForCompactNotice = false;
+          this.fsm.forceHidden();
+          return;
+        }
+        this.animateGeometry(true);
+      }
       this.ensureRunning();
-    }, ttlMs + 50);
+    }, item.ttlMs + 50);
     this.dirty = true;
-    if (State.mode === "compact") this.animateGeometry(false);
+    this.animateGeometry(false);
     this.ensureRunning();
+  }
+
+  private pumpCompactNoticeQueue(): boolean {
+    if (State.mode !== "compact" || State.paused) return false;
+    if (this.activeCompactNotice != null) return false;
+    const next = this.compactNoticeQueue.dequeue();
+    if (!next) return false;
+    this.displayCompactNotice(next);
+    return true;
   }
 
   /** Ctrl+P: keep the open island from folding away, or let it fold again. */
@@ -2474,6 +2536,7 @@ export class Island {
     const wasIn = this.wasInIsland;
     this.wasInIsland = inIsland;
     if (inIsland && !wasIn) {
+      this.revealedForCompactNotice = false;
       if (this.fsm.state === "coucou") this.greeting.hover();
       this.fsm.mouseEntered();
     }
