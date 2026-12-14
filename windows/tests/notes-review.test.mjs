@@ -4,6 +4,7 @@ import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 import { notesForView, reviewCount } from "../src/core/flow.ts";
+import { setLanguage } from "../src/i18n/i18n.ts";
 
 beforeEach(resetCalls);
 
@@ -62,7 +63,31 @@ async function openPage(t, notes, handlers = {}) {
   t.mock.method(globalThis, "clearInterval", () => {});
   const seen = [];
   t.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "notes_state") return { notes, recording: null, working: [] };
+    if (cmd === "notes_list") {
+      return {
+        notes: notes.map((n) => ({
+          id: n.id,
+          title: n.title,
+          start: n.start,
+          startLocal: n.startLocal ?? "",
+          status: n.status,
+          summary: n.summary ?? null,
+          keyPoints: n.keyPoints ?? [],
+          todos: n.todos ?? [],
+          review: n.review,
+          commentCount: n.comments?.length ?? 0,
+        })),
+        recording: null,
+        working: [],
+      };
+    }
+    if (cmd === "notes_get") {
+      return {
+        note: notes.find((n) => n.id === args?.id) ?? null,
+        recording: null,
+        working: [],
+      };
+    }
     if (handlers[cmd]) {
       seen.push([cmd, args]);
       return handlers[cmd](args);
@@ -150,4 +175,154 @@ test("cancelar a confirmação não cria tarefa e a falha mantém a nota pendent
   assert.match(page.textContent, /Tarefas indisponíveis/);
   assert.match(page.textContent, /Revisar \(1\)/);
   assert.ok(btn("Criar tarefa"), "dá para tentar de novo");
+});
+
+test("excluir anotação usa o banner inline compartilhado, foca Cancelar, cancela com Escape e só apaga ao confirmar", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const notes = [mk("a", "kept", { title: "Reunião de produto" })];
+  const { page, seen } = await openPage(t, notes, {
+    notes_delete: () => undefined,
+  });
+
+  const deleteNoteBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Apagar");
+  assert.ok(deleteNoteBtn, "botão de excluir nota existe");
+
+  deleteNoteBtn.fire("click");
+  await flush();
+  assert.equal(
+    seen.filter(([c]) => c === "notes_delete").length,
+    0,
+    "primeiro clique não chama notes_delete",
+  );
+  const banner = page.find(".hub-confirm-banner")[0];
+  assert.ok(banner);
+  assert.equal(banner.getAttribute("role"), "alert");
+  assert.match(banner.textContent, /Reunião de produto/);
+  assert.match(banner.textContent, /comentários/);
+  const cancelBtn = banner
+    .find("button")
+    .find((b) => b.textContent === "Cancelar");
+  assert.equal(document.activeElement, cancelBtn);
+
+  // Escape fecha e devolve o foco ao botão da lixeira.
+  cancelBtn.fire("keydown", { key: "Escape" });
+  assert.equal(page.find(".hub-confirm-banner").length, 0);
+  assert.equal(document.activeElement, deleteNoteBtn);
+  assert.equal(seen.filter(([c]) => c === "notes_delete").length, 0);
+
+  // Confirmar exclusão chama notes_delete.
+  deleteNoteBtn.fire("click");
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Confirmar exclusão")
+    .fire("click");
+  await flush();
+  assert.deepEqual(seen.at(-1), ["notes_delete", { id: "a" }]);
+});
+
+test("excluir persona personalizada pede confirmação inline, mantém um banner aberto por vez e só chama notes_delete_persona ao confirmar", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  let personas = [
+    {
+      id: "clara",
+      name: "Clara",
+      role: "Estrategista",
+      identity: "",
+      userProfile: "",
+      rules: "",
+      tags: [],
+      interestFilter: "",
+      firstMessage: "",
+      mesExample: "",
+      color: "#E99A3D",
+      avatar: "",
+      enabled: true,
+      isPrimaryCompanion: true,
+    },
+    {
+      id: "bruno",
+      name: "Bruno",
+      role: "Revisor",
+      identity: "",
+      userProfile: "",
+      rules: "",
+      tags: [],
+      interestFilter: "",
+      firstMessage: "",
+      mesExample: "",
+      color: "#3B9EFF",
+      avatar: "",
+      enabled: true,
+      isPrimaryCompanion: false,
+    },
+  ];
+  const personasPayload = () => ({
+    personas,
+    settings: {
+      enableCharacterComment: true,
+      maxCommentsPerNote: 3,
+      commentTone: "balanced",
+    },
+  });
+  const { page, seen } = await openPage(t, [mk("a", "kept")], {
+    personas_state: () => personasPayload(),
+    personas_delete: ({ id }) => {
+      personas = personas.filter((p) => p.id !== id);
+      return personasPayload();
+    },
+  });
+
+  const personasBtn = page
+    .find("button")
+    .find((b) => b.textContent.startsWith("Personas"));
+  assert.ok(personasBtn, "botão de Personas existe");
+  personasBtn.fire("click");
+  await flush();
+
+  const deleteBtns = page
+    .find("button")
+    .filter((b) => b.textContent === "Apagar");
+  assert.equal(deleteBtns.length, 2);
+
+  // Primeiro clique abre confirmação para Clara e não chama personas_delete.
+  deleteBtns[0].fire("click");
+  await flush();
+  assert.equal(seen.filter(([c]) => c === "personas_delete").length, 0);
+  let banners = page.find(".hub-confirm-banner");
+  assert.equal(banners.length, 1);
+  assert.equal(banners[0].getAttribute("role"), "alert");
+  assert.match(banners[0].textContent, /Clara/);
+  assert.equal(
+    document.activeElement,
+    banners[0].find("button").find((b) => b.textContent === "Cancelar"),
+  );
+
+  // Abrir na segunda persona fecha a primeira.
+  deleteBtns[1].fire("click");
+  banners = page.find(".hub-confirm-banner");
+  assert.equal(banners.length, 1);
+  assert.match(banners[0].textContent, /Bruno/);
+
+  // Escape fecha e devolve o foco ao botão de Bruno.
+  document.activeElement.fire("keydown", { key: "Escape" });
+  assert.equal(page.find(".hub-confirm-banner").length, 0);
+  assert.equal(document.activeElement, deleteBtns[1]);
+  assert.equal(seen.filter(([c]) => c === "personas_delete").length, 0);
+
+  // Confirmar exclusão chama personas_delete e remove Bruno da tela.
+  deleteBtns[1].fire("click");
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Confirmar exclusão")
+    .fire("click");
+  await flush();
+  assert.deepEqual(seen.at(-1), ["personas_delete", { id: "bruno" }]);
+  assert.doesNotMatch(page.textContent, /Bruno \(@bruno\)/);
+  assert.match(page.textContent, /Clara \(@clara\)/);
 });
