@@ -86,7 +86,7 @@ test("companionButton strips role='img' when adopting an existing <canvas>", () 
   assert.equal(host.contains(button), true);
 });
 
-test("buildHeader exposes Painel grande and companion menu buttons with .hit-target", () => {
+test("buildHeader exposes Mais menu trigger and Painel grande / companion menu items with .hit-target", () => {
   let toggledPainel = 0;
   let menuTrigger = null;
   const header = buildHeader({
@@ -122,24 +122,31 @@ test("buildHeader exposes Painel grande and companion menu buttons with .hit-tar
     openPainelAt: () => {},
   });
 
-  const painelBtn = header.el.querySelector(".header-painel-btn");
-  assert.ok(painelBtn, "Painel grande button should exist in header");
+  const maisBtn = header.el.querySelector(".header-mais-btn");
+  assert.ok(maisBtn, "Mais trigger button should exist in header");
+  assert.equal(maisBtn.tagName, "BUTTON");
+  assert.equal(maisBtn.getAttribute("type"), "button");
+  assert.equal(maisBtn.getAttribute("aria-haspopup"), "menu");
+  assert.equal(maisBtn.getAttribute("aria-expanded"), "false");
+  assert.ok(maisBtn.classList.contains("hit-target"));
+
+  const painelBtn = header.menuEl.querySelector(".header-painel-btn");
+  assert.ok(painelBtn, "Painel grande item should exist in Mais menu");
   assert.equal(painelBtn.tagName, "BUTTON");
   assert.equal(painelBtn.getAttribute("type"), "button");
-  assert.equal(painelBtn.getAttribute("aria-label"), "Painel grande");
+  assert.equal(painelBtn.getAttribute("role"), "menuitem");
   assert.ok(painelBtn.classList.contains("hit-target"));
   painelBtn.fire("click");
   assert.equal(toggledPainel, 1);
 
-  const menuBtn = header.el.querySelector(".header-companion-menu-btn");
-  assert.ok(menuBtn, "Companion menu trigger button should exist in header");
+  const menuBtn = header.menuEl.querySelector(".header-companion-menu-btn");
+  assert.ok(menuBtn, "Companion menu item should exist in Mais menu");
   assert.equal(menuBtn.tagName, "BUTTON");
   assert.equal(menuBtn.getAttribute("type"), "button");
-  assert.equal(menuBtn.getAttribute("aria-haspopup"), "dialog");
-  assert.equal(menuBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(menuBtn.getAttribute("role"), "menuitem");
   assert.ok(menuBtn.classList.contains("hit-target"));
   menuBtn.fire("click");
-  assert.equal(menuTrigger, menuBtn);
+  assert.equal(menuTrigger, maisBtn);
 });
 
 test("CompanionActionPopover in Island mode traps focus, restores on Escape, and saves islandCorner", () => {
