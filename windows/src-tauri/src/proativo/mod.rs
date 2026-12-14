@@ -123,14 +123,6 @@ fn open_promises_in(state: &State, chat_ids: &[String]) -> usize {
         .count()
 }
 
-fn hub_or_island(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 fn persist(state: &State) {
     if !estado::save_to(&estado::dir(), state) {
         crate::log::line("proativo: não foi possível gravar o estado");
@@ -616,7 +608,7 @@ fn resume_auto_pause(app: &AppHandle) {
 
 #[tauri::command]
 pub fn proativo_view(window: WebviewWindow) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(current_view())
 }
 
@@ -633,7 +625,7 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let (kind, chat_id) = mutate_state(|state| {
         let aviso = state
             .avisos
@@ -658,7 +650,7 @@ pub fn proativo_registrar(
     outcome: politica::Outcome,
     target_hash: Option<String>,
 ) -> Result<(), String> {
-    hub_or_island(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     politica::record_now(alert_type, target_hash.as_deref(), outcome);
     Ok(())
 }
@@ -669,7 +661,7 @@ pub fn proativo_pode_avisar(
     window: WebviewWindow,
     alert_type: politica::AlertType,
 ) -> Result<politica::DeliveryDecision, String> {
-    hub_or_island(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     ensure_legacy_migrated();
     Ok(politica::check_delivery_now(alert_type, None))
 }
@@ -677,7 +669,7 @@ pub fn proativo_pode_avisar(
 /// Lista todas as regras ativas (manuais e aprendidas) como frases simples para Ajustes.
 #[tauri::command]
 pub fn proativo_regras(window: WebviewWindow) -> Result<Vec<politica::RuleView>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     ensure_legacy_migrated();
     Ok(politica::active_rules_now())
 }
@@ -688,7 +680,7 @@ pub fn proativo_apagar_regra(
     window: WebviewWindow,
     id: String,
 ) -> Result<Vec<politica::RuleView>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if id == politica::AUTO_PAUSE_RULE_ID || politica::is_auto_pause_rule_now(&id) {
         resume_auto_pause(window.app_handle());
         return Ok(politica::active_rules_now());
@@ -699,7 +691,7 @@ pub fn proativo_apagar_regra(
 /// "Religar": encerra a pausa automática global e restaura os avisos proativos.
 #[tauri::command]
 pub fn proativo_religar(window: WebviewWindow) -> Result<View, String> {
-    hub_or_island(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     resume_auto_pause(window.app_handle());
     Ok(current_view())
 }
@@ -707,7 +699,7 @@ pub fn proativo_religar(window: WebviewWindow) -> Result<View, String> {
 /// "Avisar agora" (O3): libera na hora um aviso que a dose segurou e grava a chave no estado.
 #[tauri::command]
 pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     let released = {
         let mut rt = runtime();
@@ -725,7 +717,7 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
 /// "Religar" (O4): sai da pausa automática, zera a contagem de inatividade e limpa chaves antigas.
 #[tauri::command]
 pub fn proativo_resume(window: WebviewWindow) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     resume_auto_pause(window.app_handle());
     Ok(current_view())
 }
@@ -737,7 +729,7 @@ pub fn proativo_promise_close(
     id: String,
     done: bool,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let chat_id = mutate_state(|state| {
         let promise = state.promise_mut(&id).ok_or("promessa não encontrada")?;
         promise.state = if done {
@@ -758,7 +750,7 @@ pub fn proativo_promise_date(
     id: String,
     date: String,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     let chat_id = mutate_state(|state| {
         motor::set_promise_date(state, &id, date.trim(), now, ZONE).map_err(String::from)?;
@@ -780,7 +772,7 @@ pub fn proativo_set_limit(
     chat_id: String,
     hours: i64,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| {
         if chat_id.is_empty() || chat_id.len() > 32 {
             return Err("conversa inválida".into());
@@ -891,7 +883,7 @@ fn routine_proposal_for_aviso(
 /// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
 #[tauri::command]
 pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let chat_id = {
         let rt = runtime();
         let aviso = rt
@@ -917,7 +909,7 @@ pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View
 /// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).
 #[tauri::command]
 pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let aviso = {
         let rt = runtime();
         let aviso = rt
@@ -943,7 +935,7 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
 /// O limite de "esperando resposta do outro", em dias (1 a 30; padrão 3).
 #[tauri::command]
 pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| {
         let clamped = estado::clamp_followup_days(days);
         state.followup_days = if clamped == estado::DEFAULT_FOLLOWUP_DAYS {
@@ -958,7 +950,7 @@ pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<Vi
 /// O silêncio: de `start` (1 a 24) até `end` (0 a 23) do dia seguinte. Valor inválido é recusado.
 #[tauri::command]
 pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| {
         if !(1..=24).contains(&start) || !(0..=23).contains(&end) || start == end {
             return Err("horário inválido".into());
@@ -1067,7 +1059,7 @@ pub fn proativo_feedback(
     id: String,
     action: String,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     let target_info = mutate_state(|state| {
         let info = state
@@ -1095,7 +1087,7 @@ pub fn proativo_feedback(
 /// Apaga uma regra da lista "O que o Lumen aprendeu".
 #[tauri::command]
 pub fn proativo_delete_rule(window: WebviewWindow, id: String) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| delete_rule(state, &id).map_err(String::from))
 }
 
