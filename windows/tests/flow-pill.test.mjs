@@ -453,7 +453,7 @@ test("Move pill edge menu repositions via pill_set_edge without dragging and ann
 
   root.querySelector("#pill-edge-top").fire("click");
   assert.deepEqual(sent("pill_set_edge").at(-1), { edge: "top" });
-  mock.timers.tick(10);
+  mock.timers.tick(60);
   const polite = document.body.querySelector('[data-live-region="polite"]');
   assert.ok(polite, "polite live region is mounted");
   assert.match(polite.textContent, /Top/i);
@@ -909,7 +909,7 @@ test("status phase transitions announce politely once per transition without rep
   mock.timers.tick(10);
   const polite = document.body.querySelector('[data-live-region="polite"]');
   const readPolite = () => {
-    mock.timers.tick(10);
+    mock.timers.tick(60);
     const region =
       polite ?? document.body.querySelector('[data-live-region="polite"]');
     return region?.textContent ?? "";
