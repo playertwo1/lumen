@@ -96,8 +96,56 @@ function isEditableFocusTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+function isOverlayOrPopoverOpen(
+  fieldsHandle: ScheduleFieldsHandle | null,
+): boolean {
+  if (fieldsHandle?.hasOpenPopover()) return true;
+  if (typeof document === "undefined") return false;
+  const paletteScrim = document.querySelector?.(
+    ".hub-palette-scrim",
+  ) as HTMLElement | null;
+  if (paletteScrim && !paletteScrim.hidden) return true;
+  const openPopover = document.querySelector?.(
+    ".tasks-calendar-popover, .tasks-clock-popover",
+  ) as HTMLElement | null;
+  if (openPopover && !openPopover.hidden) return true;
+  return false;
+}
+
+function isInsideInspector(target: EventTarget | null): boolean {
+  let cur = target as HTMLElement | null;
+  while (cur) {
+    if (cur.classList?.contains("tasks-inspector")) return true;
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+function isInteractiveControlTarget(target: EventTarget | null): boolean {
+  let cur = target as HTMLElement | null;
+  while (cur) {
+    const tag = (cur.tagName ?? "").toUpperCase();
+    if (
+      tag === "BUTTON" ||
+      tag === "INPUT" ||
+      tag === "A" ||
+      tag === "SELECT" ||
+      tag === "TEXTAREA"
+    ) {
+      return true;
+    }
+    if (cur.classList?.contains("tasks-item")) return false;
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
 function undoMessage(action: TaskUndoAction): string {
   switch (action.kind) {
+    case "create":
+      return action.dueSummary
+        ? `Tarefa criada: ${action.title} · ${action.dueSummary}`
+        : `Tarefa criada: ${action.title}`;
     case "complete":
       return `Tarefa concluída: "${action.title}"`;
     case "delete":
@@ -712,6 +760,10 @@ export async function tasksPage(
     });
   }
   let focusTaskId: string | null = navTarget?.taskId ?? null;
+  let activeTaskId: string | null = navTarget?.taskId ?? null;
+  const selectedIds = new Set<string>();
+  let selectionAnchorId: string | null = null;
+  let visibleOrder: TodoItem[] = [];
   let draftTargetKey: string | null = null;
   let activeDraft: ScheduleFieldValues | null = null;
   let activeFieldsHandle: ScheduleFieldsHandle | null = null;
@@ -769,7 +821,9 @@ export async function tasksPage(
     class: "tasks-banner info",
     hideWhenEmpty: true,
   });
+  const captureConfirmSlot = h("div", { class: "tasks-capture-confirm-slot" });
   const undoSlot = h("div");
+  const bulkSlot = h("div", { class: "tasks-bulk-slot", hidden: true });
   const filterSlot = h("div");
   const listSlot = h("div", { class: "tasks-sections" });
   const inspectorSlot = h("aside", {
@@ -1166,11 +1220,51 @@ export async function tasksPage(
 
   function renderUndo() {
     clear(undoSlot);
+    clear(captureConfirmSlot);
     if (!undoAction) {
       resetBannerDedupe("tasks-undo", "polite");
       return;
     }
     const current = undoAction;
+    if (current.kind === "create") {
+      const highlightText = current.dueSummary
+        ? `${current.title} · ${current.dueSummary}`
+        : current.title;
+      captureConfirmSlot.append(
+        statusBanner(
+          { class: "tasks-capture-confirm-strip", dedupeKey: "tasks-undo" },
+          h(
+            "div",
+            { class: "tasks-capture-confirm-copy" },
+            h("span", {
+              class: "tasks-undo-dot",
+              "aria-hidden": "true",
+            }),
+            h(
+              "span",
+              { class: "tasks-undo-text" },
+              "Tarefa criada: ",
+              h("span", {
+                class: "tasks-capture-confirm-highlight",
+                text: highlightText,
+              }),
+            ),
+          ),
+          h(
+            "div",
+            { class: "tasks-capture-confirm-actions" },
+            button("Editar", () => openTaskInspector(current.taskId), "", true),
+            h("span", {
+              class: "tasks-capture-confirm-sep",
+              "aria-hidden": "true",
+              text: "•",
+            }),
+            button("Desfazer (Ctrl+Z)", () => void executeUndo(), "", true),
+          ),
+        ),
+      );
+      return;
+    }
     undoSlot.append(
       statusBanner(
         { class: "tasks-undo-bar", dedupeKey: "tasks-undo" },
@@ -1203,6 +1297,198 @@ export async function tasksPage(
         ),
       ),
     );
+  }
+
+  function renderBulkBar() {
+    clear(bulkSlot);
+    const selectedItems = snap.items.filter(
+      (it) => !it.deleted_at && selectedIds.has(it.id),
+    );
+    if (selectedItems.length === 0) {
+      setElementHidden(bulkSlot, true);
+      listSlot.classList.remove("has-selection");
+      return;
+    }
+    setElementHidden(bulkSlot, false);
+    listSlot.classList.add("has-selection");
+    const count = selectedItems.length;
+    const countLabel = count === 1 ? "1 selecionada" : `${count} selecionadas`;
+
+    bulkSlot.append(
+      h(
+        "div",
+        {
+          class: "tasks-bulk-bar",
+          role: "region",
+          "aria-label": "Ações em lote",
+        },
+        h(
+          "div",
+          { class: "tasks-bulk-left" },
+          h("span", { class: "tasks-bulk-count", text: countLabel }),
+          h("span", { class: "tasks-bulk-divider", "aria-hidden": "true" }),
+          h(
+            "div",
+            { class: "tasks-bulk-actions" },
+            button(
+              "Hoje",
+              () =>
+                void handleBulkReschedule(
+                  selectedItems,
+                  todayIsoLocal(),
+                  "hoje",
+                  true,
+                ),
+              "",
+              true,
+            ),
+            button(
+              "Amanhã",
+              () =>
+                void handleBulkReschedule(
+                  selectedItems,
+                  dateForShortcut("tomorrow"),
+                  "amanhã",
+                  true,
+                ),
+              "",
+              true,
+            ),
+            button(
+              "Próx. segunda",
+              () =>
+                void handleBulkReschedule(
+                  selectedItems,
+                  dateForShortcut("nextMonday"),
+                  "próxima segunda",
+                  true,
+                ),
+              "",
+              true,
+            ),
+            button(
+              "Excluir",
+              () => void handleBulkDeleteSelected(selectedItems),
+              "danger",
+              true,
+            ),
+          ),
+        ),
+        h("button", {
+          type: "button",
+          class: "tasks-bulk-deselect",
+          text: "Desmarcar",
+          title: "Desmarcar seleção (Esc)",
+          onclick: () => clearSelection(),
+        }),
+      ),
+    );
+  }
+
+  function syncRowSelectionClasses() {
+    renderBulkBar();
+    const rows = listSlot.querySelectorAll?.(".tasks-item") ?? [];
+    for (const el of Array.from(rows) as HTMLElement[]) {
+      const id = el.getAttribute("data-task-id") ?? "";
+      const isSelected = selectedIds.has(id);
+      el.classList.toggle("selected", isSelected);
+      const cb = el.querySelector?.(
+        ".tasks-select-checkbox",
+      ) as HTMLInputElement | null;
+      if (cb) cb.checked = isSelected;
+    }
+  }
+
+  function clearSelection() {
+    selectedIds.clear();
+    selectionAnchorId = null;
+    syncRowSelectionClasses();
+  }
+
+  function toggleTaskSelection(id: string, shiftKey = false) {
+    if (shiftKey && selectionAnchorId) {
+      const fromIdx = visibleOrder.findIndex(
+        (it) => it.id === selectionAnchorId,
+      );
+      const toIdx = visibleOrder.findIndex((it) => it.id === id);
+      if (fromIdx >= 0 && toIdx >= 0) {
+        const start = Math.min(fromIdx, toIdx);
+        const end = Math.max(fromIdx, toIdx);
+        for (let i = start; i <= end; i++) {
+          selectedIds.add(visibleOrder[i].id);
+        }
+        syncRowSelectionClasses();
+        return;
+      }
+    }
+    if (selectedIds.has(id)) {
+      selectedIds.delete(id);
+    } else {
+      selectedIds.add(id);
+    }
+    selectionAnchorId = id;
+    syncRowSelectionClasses();
+  }
+
+  function setActiveTask(
+    id: string | null,
+    opts: { focus?: boolean; scroll?: boolean } = {},
+  ) {
+    activeTaskId = id;
+    const rovingId =
+      id && visibleOrder.some((it) => it.id === id)
+        ? id
+        : (visibleOrder[0]?.id ?? null);
+    const rows = listSlot.querySelectorAll?.(".tasks-item") ?? [];
+    let activeRow: HTMLElement | null = null;
+    for (const el of Array.from(rows) as HTMLElement[]) {
+      const rowId = el.getAttribute("data-task-id") ?? "";
+      const isRoving = rowId === rovingId;
+      const isActive = id !== null && rowId === id;
+      el.setAttribute("tabindex", isRoving ? "0" : "-1");
+      el.classList.toggle("kb-active", isActive);
+      if (isActive) activeRow = el;
+    }
+    if (activeRow) {
+      if (opts.focus && typeof activeRow.focus === "function") {
+        activeRow.focus();
+      }
+      if (opts.scroll && typeof activeRow.scrollIntoView === "function") {
+        activeRow.scrollIntoView({ block: "nearest" });
+      }
+    }
+  }
+
+  function moveActiveRow(delta: 1 | -1, extendSelection = false) {
+    if (visibleOrder.length === 0) return;
+    const curIdx = activeTaskId
+      ? visibleOrder.findIndex((it) => it.id === activeTaskId)
+      : -1;
+    const nextIdx =
+      curIdx === -1
+        ? delta > 0
+          ? 0
+          : visibleOrder.length - 1
+        : Math.max(0, Math.min(visibleOrder.length - 1, curIdx + delta));
+    if (extendSelection) {
+      const anchorIdx = curIdx >= 0 ? curIdx : nextIdx;
+      selectedIds.add(visibleOrder[anchorIdx].id);
+      selectedIds.add(visibleOrder[nextIdx].id);
+      if (!selectionAnchorId) {
+        selectionAnchorId = visibleOrder[anchorIdx].id;
+      }
+      syncRowSelectionClasses();
+    }
+    setActiveTask(visibleOrder[nextIdx].id, { focus: true, scroll: true });
+  }
+
+  function getActiveTask(): TodoItem | null {
+    if (visibleOrder.length === 0) return null;
+    if (activeTaskId) {
+      const found = visibleOrder.find((it) => it.id === activeTaskId);
+      if (found) return found;
+    }
+    return visibleOrder[0] ?? null;
   }
 
   async function saveTimePreset(
@@ -1284,9 +1570,14 @@ export async function tasksPage(
     if (returnKey?.kind === "capture" || (hadProposal && restoreFocus)) {
       captureInput.focus();
     } else if (returnKey?.kind === "edit") {
-      const btn = listSlot.querySelector(
-        `[data-task-id="${returnKey.taskId}"] .tasks-edit-btn`,
-      ) as HTMLElement | null;
+      const row = Array.from(
+        (listSlot.querySelectorAll?.(".tasks-item") ??
+          []) as Iterable<HTMLElement>,
+      ).find((el) => el.getAttribute("data-task-id") === returnKey.taskId);
+      const btn =
+        (row?.querySelector?.(".tasks-edit-btn") as HTMLElement | null) ??
+        row ??
+        null;
       btn?.focus();
     }
   }
@@ -1868,8 +2159,27 @@ export async function tasksPage(
     renderList();
   }
 
-  function renderTaskCard(item: TodoItem): HTMLElement {
+  function renderTaskCard(
+    item: TodoItem,
+    isRovingTabTarget: boolean,
+  ): HTMLElement {
     const isEditing = !draftProposal && editingId === item.id;
+    const isSelected = selectedIds.has(item.id);
+    const isKbActive = activeTaskId === item.id;
+
+    const selectCheck = h("input", {
+      type: "checkbox",
+      class: "tasks-select-checkbox",
+      "aria-label": `Selecionar ${item.text}`,
+      title: "Selecionar tarefa (x ou Shift+Clique)",
+      onclick: (e: Event) => {
+        e.stopPropagation();
+        activeTaskId = item.id;
+        toggleTaskSelection(item.id, Boolean((e as MouseEvent).shiftKey));
+      },
+    }) as HTMLInputElement;
+    selectCheck.checked = isSelected;
+
     const check = h("input", {
       type: "checkbox",
       class: "tasks-checkbox",
@@ -2046,18 +2356,28 @@ export async function tasksPage(
           item.done ? "done" : "",
           isEditing ? "editing" : "",
           focusTaskId === item.id ? "focused" : "",
+          isKbActive ? "kb-active" : "",
+          isSelected ? "selected" : "",
         ]
           .filter(Boolean)
           .join(" "),
         "data-task-id": item.id,
+        tabindex: isRovingTabTarget ? "0" : "-1",
+        onfocus: () => {
+          if (activeTaskId !== item.id) {
+            setActiveTask(item.id, { focus: false, scroll: false });
+          }
+        },
         onclick: (e: Event) => {
           if (isInteractiveRowTarget(e.target, row)) return;
+          activeTaskId = item.id;
           openTaskInspector(item.id);
         },
       },
       h(
         "div",
         { class: "tasks-item-top" },
+        selectCheck,
         check,
         h(
           "div",
@@ -2089,6 +2409,11 @@ export async function tasksPage(
     const visibleSections = sections.filter((s) =>
       filter === "all" ? s.items.length > 0 : s.key === filter,
     );
+    visibleOrder = visibleSections.flatMap((s) => s.items);
+    if (activeTaskId && !visibleOrder.some((it) => it.id === activeTaskId)) {
+      activeTaskId = visibleOrder[0]?.id ?? null;
+    }
+    const rovingId = activeTaskId ?? visibleOrder[0]?.id ?? null;
 
     if (
       visibleSections.length === 0 ||
@@ -2254,7 +2579,7 @@ export async function tasksPage(
           h(
             "div",
             { class: "hub-card tasks-group-card" },
-            ...sec.items.map(renderTaskCard),
+            ...sec.items.map((it) => renderTaskCard(it, it.id === rovingId)),
           ),
         ),
       );
@@ -2301,11 +2626,21 @@ export async function tasksPage(
       snap = fresh;
       recording = fresh.recording;
     }
+    const liveIds = new Set(
+      snap.items.filter((it) => !it.deleted_at).map((it) => it.id),
+    );
+    for (const id of Array.from(selectedIds)) {
+      if (!liveIds.has(id)) selectedIds.delete(id);
+    }
+    if (selectionAnchorId && !liveIds.has(selectionAnchorId)) {
+      selectionAnchorId = null;
+    }
     pruneStaleEditDrafts(snap.items);
     renderBanners();
     updateCaptureButtons();
     renderInspector();
     renderUndo();
+    renderBulkBar();
     renderList();
     void _ctx?.refreshCounters?.();
   }
@@ -2364,6 +2699,7 @@ export async function tasksPage(
     items: TodoItem[],
     targetDate: string,
     targetLabel: string,
+    clearSel = false,
   ) {
     if (items.length === 0) return;
     const previous: BulkRescheduleEntry[] = items.map((item) => ({
@@ -2379,6 +2715,10 @@ export async function tasksPage(
     }));
     await runMutation(async () => {
       await TasksBridge.bulkReschedule(entries);
+      if (clearSel) {
+        selectedIds.clear();
+        selectionAnchorId = null;
+      }
       const count = items.length;
       undoAction = {
         kind: "bulk_reschedule",
@@ -2387,6 +2727,23 @@ export async function tasksPage(
             ? `1 tarefa reagendada para ${targetLabel}`
             : `${count} tarefas reagendadas para ${targetLabel}`,
         previous,
+      };
+    });
+  }
+
+  async function handleBulkDeleteSelected(items: TodoItem[]) {
+    if (items.length === 0) return;
+    const ids = items.map((item) => item.id);
+    await runMutation(async () => {
+      await TasksBridge.bulkDelete(ids);
+      selectedIds.clear();
+      selectionAnchorId = null;
+      if (editingId && ids.includes(editingId)) editingId = null;
+      const count = ids.length;
+      undoAction = {
+        kind: "bulk_delete",
+        label: count === 1 ? "1 tarefa removida" : `${count} tarefas removidas`,
+        taskIds: ids,
       };
     });
   }
@@ -2442,6 +2799,10 @@ export async function tasksPage(
     renderUndo();
     await runMutation(async () => {
       switch (action.kind) {
+        case "create":
+          await TasksBridge.delete(action.taskId);
+          if (editingId === action.taskId) editingId = null;
+          break;
         case "complete":
           await TasksBridge.undoComplete(
             action.taskId,
@@ -2476,7 +2837,40 @@ export async function tasksPage(
     updateCaptureButtons();
     try {
       flushActiveEditDraft();
-      draftProposal = await TasksBridge.proposeFromText(raw);
+      const proposal = await TasksBridge.proposeFromText(raw);
+      const isUnambiguous =
+        proposal.date_state !== "ambiguous" &&
+        proposal.time_state !== "ambiguous";
+      if (isUnambiguous) {
+        const created = await TasksBridge.confirmProposal({
+          text: proposal.title,
+          due_date:
+            proposal.date_state === "explicit" ? proposal.due_date : null,
+          due_time:
+            proposal.time_state === "explicit" ? proposal.due_time : null,
+          alert_minutes: snap.shortcuts.default_alert_minutes,
+          priority: proposal.priority ?? "normal",
+          recurrence: null,
+        });
+        Sound.play("approve");
+        draftProposal = null;
+        editingId = null;
+        restoredEditId = null;
+        pendingCaptureText = "";
+        captureInput.value = "";
+        hubDrafts.clear(TASKS_CAPTURE_DRAFT_KEY);
+        focusTaskId = created.id;
+        activeTaskId = created.id;
+        undoAction = {
+          kind: "create",
+          taskId: created.id,
+          title: created.text,
+          dueSummary: created.due_date ? formatDueLabel(created) : null,
+        };
+        await reload();
+        return;
+      }
+      draftProposal = proposal;
       editingId = null;
       restoredEditId = null;
       lastInvokerKey = { kind: "capture" };
@@ -2538,6 +2932,9 @@ export async function tasksPage(
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void handleProposeText();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      captureInput.blur?.();
     }
   });
   inspectorSlot.addEventListener("keydown", (e) => {
@@ -2558,22 +2955,36 @@ export async function tasksPage(
     persistState();
     renderList();
   });
+  searchInput.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      e.preventDefault();
+      searchInput.blur?.();
+    }
+  });
 
   const searchWrap = h(
     "div",
     { class: "tasks-search-wrap" },
     icon("search"),
     searchInput,
+    h("kbd", { class: "tasks-search-kbd", "aria-hidden": "true", text: "/" }),
   );
   const mainCol = h(
     "div",
     { class: "tasks-main" },
     undoSlot,
     h("div", { class: "tasks-toolbar" }, filterSlot, searchWrap),
+    bulkSlot,
     listSlot,
     googleSlot,
   );
   workspaceEl.append(mainCol, inspectorSlot);
+
+  const shortcutHintsBar = h("div", {
+    class: "tasks-shortcut-hints",
+    "aria-hidden": "true",
+    text: "j/k navegar · x selecionar · d concluir · s adiar · / buscar · c capturar",
+  });
 
   const pageHeader =
     typeof _ctx?.hero === "function"
@@ -2602,6 +3013,7 @@ export async function tasksPage(
           micBtn,
           proposeBtn,
         ),
+        captureConfirmSlot,
         h(
           "div",
           { class: "tasks-capture-meta" },
@@ -2615,6 +3027,7 @@ export async function tasksPage(
         pageStatusBanner.el,
       ),
       workspaceEl,
+      shortcutHintsBar,
     ),
   );
 
@@ -2642,25 +3055,125 @@ export async function tasksPage(
   }
 
   const onDocumentKeydown = (e: KeyboardEvent) => {
-    if (!undoAction) return;
+    if (e.defaultPrevented) return;
+    const activeEl =
+      typeof document !== "undefined" ? document.activeElement : null;
+    const inEditable =
+      isEditableFocusTarget(e.target) || isEditableFocusTarget(activeEl);
+
     if (
-      !(e.ctrlKey || e.metaKey) ||
-      e.shiftKey ||
-      e.altKey ||
-      e.key.toLowerCase() !== "z"
+      (e.ctrlKey || e.metaKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.key.toLowerCase() === "z"
     ) {
+      if (!undoAction || inEditable) return;
+      e.preventDefault();
+      void executeUndo();
       return;
     }
-    if (
-      isEditableFocusTarget(e.target) ||
-      isEditableFocusTarget(
-        typeof document !== "undefined" ? document.activeElement : null,
-      )
-    ) {
+
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (inEditable) return;
+    if (isOverlayOrPopoverOpen(activeFieldsHandle)) {
+      if (e.key === "Escape" && activeFieldsHandle?.hasOpenPopover()) {
+        e.preventDefault();
+        activeFieldsHandle.closePopover(true);
+      }
       return;
     }
-    e.preventDefault();
-    void executeUndo();
+
+    if (e.key === "Escape") {
+      if (selectedIds.size > 0) {
+        e.preventDefault();
+        clearSelection();
+        return;
+      }
+      if (draftProposal || editingId) {
+        e.preventDefault();
+        closeInspector(true);
+      }
+      return;
+    }
+
+    if (isInsideInspector(e.target) || isInsideInspector(activeEl)) return;
+
+    const lower = e.key.toLowerCase();
+    if (e.key === "/") {
+      e.preventDefault();
+      searchInput.focus();
+      searchInput.select?.();
+      return;
+    }
+    if (lower === "c" && !e.shiftKey) {
+      e.preventDefault();
+      captureInput.focus();
+      return;
+    }
+    if (lower === "j" || e.key === "ArrowDown") {
+      e.preventDefault();
+      moveActiveRow(1, Boolean(e.shiftKey));
+      return;
+    }
+    if (lower === "k" || e.key === "ArrowUp") {
+      e.preventDefault();
+      moveActiveRow(-1, Boolean(e.shiftKey));
+      return;
+    }
+
+    const interactiveControl = isInteractiveControlTarget(e.target);
+    if (
+      (lower === "x" && !e.shiftKey) ||
+      (e.key === " " && !interactiveControl)
+    ) {
+      const target = getActiveTask();
+      if (!target) return;
+      e.preventDefault();
+      if (activeTaskId !== target.id) {
+        setActiveTask(target.id, { focus: true, scroll: true });
+      }
+      toggleTaskSelection(target.id, Boolean(e.shiftKey));
+      return;
+    }
+
+    if (
+      (lower === "e" && !e.shiftKey) ||
+      (e.key === "Enter" && !interactiveControl)
+    ) {
+      const target = getActiveTask();
+      if (!target) return;
+      e.preventDefault();
+      activeTaskId = target.id;
+      openTaskInspector(target.id);
+      return;
+    }
+
+    if (lower === "d" && !e.shiftKey) {
+      const target = getActiveTask();
+      if (!target) return;
+      e.preventDefault();
+      void handleToggleDone(target);
+      return;
+    }
+
+    if (lower === "s" && !e.shiftKey) {
+      const target = getActiveTask();
+      if (!target || target.done) return;
+      e.preventDefault();
+      void handleSnooze(target);
+      return;
+    }
+
+    if (e.key === "Delete" || e.key === "Backspace") {
+      const target = getActiveTask();
+      if (!target) return;
+      e.preventDefault();
+      const idx = visibleOrder.findIndex((it) => it.id === target.id);
+      const nextFallback =
+        visibleOrder[idx + 1]?.id ?? visibleOrder[idx - 1]?.id ?? null;
+      activeTaskId = nextFallback;
+      void handleDelete(target.id);
+    }
   };
   const keyTarget =
     typeof window !== "undefined" &&
