@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
   FilaAtencao,
+  NOMES_FONTE,
   grupoLinha,
   resumoTitulo,
   silencioDe,
@@ -148,5 +149,55 @@ test("as frases do resumo", () => {
       ultimo: 0,
     }),
     "WhatsApp",
+  );
+});
+
+test("FilaAtencao aceita itens proativos e agrupa no ResumoAtencao ao liberar", () => {
+  assert.equal(NOMES_FONTE.proativo, "Lumen");
+  const fila = new FilaAtencao(4000);
+  assert.equal(
+    fila.oferecer(
+      item("proativo", NOMES_FONTE.proativo, "Avisos", 10, "p1"),
+      "nao-perturbe",
+      10,
+      false,
+    ),
+    "fila",
+  );
+  assert.equal(
+    fila.oferecer(
+      item("proativo", NOMES_FONTE.proativo, "Avisos", 20, "p2"),
+      "apresentacao",
+      20,
+      false,
+    ),
+    "fila",
+  );
+  assert.equal(
+    fila.oferecer(
+      item("proativo", NOMES_FONTE.proativo, "Daily", 30, "m1"),
+      "tela-cheia",
+      30,
+      false,
+    ),
+    "fila",
+  );
+  const resumo = fila.liberar(100);
+  assert.ok(resumo);
+  assert.equal(resumo.total, 3);
+  assert.deepEqual(
+    resumo.grupos.map((g) => [g.fonte, g.app, g.conversa, g.total]),
+    [
+      ["proativo", "Lumen", "Daily", 1],
+      ["proativo", "Lumen", "Avisos", 2],
+    ],
+  );
+  assert.deepEqual(resumo.grupos.map(grupoLinha), [
+    "Lumen, Daily",
+    "Lumen, Avisos: 2",
+  ]);
+  assert.deepEqual(
+    resumo.ultimos.map((i) => i.carga),
+    ["p2", "m1"],
   );
 });

@@ -328,6 +328,24 @@ pub fn parar_antes_da_cota(
     None
 }
 
+/// Combina o silêncio configurado pelo dono com o silêncio reportado pelo Windows antes de gastar cota.
+pub fn parar_por_silencio_ou_estado(
+    pausado: bool,
+    silencio_horario: bool,
+    silencio_os: bool,
+    instrucao_ligada: bool,
+    uso: &Uso,
+    dia: &str,
+) -> Option<&'static str> {
+    parar_antes_da_cota(
+        pausado,
+        silencio_horario || silencio_os,
+        instrucao_ligada,
+        uso,
+        dia,
+    )
+}
+
 /// A escolha do motor para a checagem. Diferente do WhatsApp (`pick_engine`, que vale 50 % quando a cota não
 /// foi lida), aqui sem cota lida e fresca ninguém é chamado: falha fechado (D23).
 pub fn escolher_motor(engines: Engines) -> Result<Engine, NoBrain> {
@@ -389,8 +407,11 @@ pub async fn falas_instrucao_rodar(
         },
     };
     let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
-    let silencio = crate::proativo::is_quiet_now();
-    if let Some(fim) = parar_antes_da_cota(pausado, silencio, ligada, &uso, &dia) {
+    let silencio_horario = crate::proativo::is_quiet_now();
+    let silencio_os = crate::avisos_windows::is_os_quiet();
+    if let Some(fim) =
+        parar_por_silencio_ou_estado(pausado, silencio_horario, silencio_os, ligada, &uso, &dia)
+    {
         return Resultado::fim(fim);
     }
     let Some(instrucao) = instrucao else {
@@ -790,5 +811,28 @@ mod tests {
         std::fs::write(&path, b"{nope").unwrap();
         assert_eq!(ler_uso(&path), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fala_instrucao_stops_early_when_os_quiet_is_active() {
+        let hoje = "2026-12-10";
+        assert_eq!(
+            parar_por_silencio_ou_estado(false, false, false, true, &Uso::default(), hoje),
+            None
+        );
+        assert_eq!(
+            parar_por_silencio_ou_estado(false, false, true, true, &Uso::default(), hoje),
+            Some("silencio"),
+            "silêncio do Windows barra a chamada ao modelo antes da cota"
+        );
+        assert_eq!(
+            parar_por_silencio_ou_estado(false, true, false, true, &Uso::default(), hoje),
+            Some("silencio")
+        );
+        assert_eq!(
+            parar_por_silencio_ou_estado(true, false, true, true, &Uso::default(), hoje),
+            Some("pausada"),
+            "pausa rápida continua tendo precedência"
+        );
     }
 }

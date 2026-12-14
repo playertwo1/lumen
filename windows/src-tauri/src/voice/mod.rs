@@ -509,13 +509,23 @@ fn pode_falar_fala(ativo: bool, ditando: bool, gravando: bool, silencio: bool) -
     !ativo && !ditando && !gravando && !silencio
 }
 
+fn pode_falar_fala_agora(
+    ativo: bool,
+    ditando: bool,
+    gravando: bool,
+    silencio_horario: bool,
+    silencio_os: bool,
+) -> bool {
+    pode_falar_fala(ativo, ditando, gravando, silencio_horario || silencio_os)
+}
+
 fn saida_de_voz_ativa(output: &str) -> bool {
     output != "off"
 }
 
 /// Falas do Lumen (spec docs/superpowers/specs/2026-12-12-lumen-proativo.md): lê em voz alta a fala que a
 /// ilha abriu, pela mesma saída da voz (sistema ou ElevenLabs; "desligada" não fala). Não fala por cima de
-/// outra voz em ação, com o Anotador gravando nem no silêncio configurado. Devolve se falou.
+/// outra voz em ação, com o Anotador gravando nem no silêncio configurado ou do Windows. Devolve se falou.
 #[tauri::command]
 pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
     let text = texto_da_fala(&text);
@@ -524,11 +534,12 @@ pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
         .unwrap_or_else(|| "system".into());
     if text.is_empty()
         || !saida_de_voz_ativa(&output)
-        || !pode_falar_fala(
+        || !pode_falar_fala_agora(
             ativo(),
             pill::dictating(&app),
             crate::notes::is_recording(&app),
             crate::proativo::is_quiet_now(),
+            crate::avisos_windows::is_os_quiet(),
         )
     {
         return false;
@@ -1128,6 +1139,17 @@ mod tests {
         assert!(!saida_de_voz_ativa("off"));
         assert!(saida_de_voz_ativa("system"));
         assert!(saida_de_voz_ativa("elevenlabs"));
+    }
+
+    #[test]
+    fn voice_say_fala_stops_early_when_os_quiet_is_active() {
+        assert!(pode_falar_fala_agora(false, false, false, false, false));
+        assert!(
+            !pode_falar_fala_agora(false, false, false, false, true),
+            "silêncio do Windows (bloqueio, tela cheia, apresentação ou não perturbe) cala a fala automática"
+        );
+        assert!(!pode_falar_fala_agora(false, false, false, true, false));
+        assert!(!pode_falar_fala_agora(false, false, false, true, true));
     }
 
     #[test]

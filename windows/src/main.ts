@@ -29,7 +29,7 @@ import { applyMusic, registerMusicHandlers } from "./island/music";
 import { PLAYER_ID } from "./core/music";
 import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
-import { registerAtencaoHandlers } from "./island/atencao";
+import { registerAtencaoHandlers, silencioAgora } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
@@ -281,7 +281,16 @@ async function main() {
     State.notify();
   });
   registerWhatsAppHandlers(island);
-  registerAtencaoHandlers(island);
+  // Monday recap: app start (greeting over), an agent starting work, waking up, or leaving OS quiet.
+  const checkRecap = () => void Recap.check(island);
+  // Bom dia, fechar o dia e checagens com IA: disparam nos eventos da ilha, ao sair do silêncio e pelo agendador próprio.
+  const checkBomDia = () => {
+    Falas.checkAgendadas(island);
+  };
+  registerAtencaoHandlers(island, () => {
+    checkRecap();
+    checkBomDia();
+  });
   registerAvisosWindowsHandlers(island);
   // New versions: Rust offers the card, the island opens it when nothing else waits.
   await Updates.register(island);
@@ -294,15 +303,9 @@ async function main() {
     void Bridge.musicRefresh().then((s) => s && applyMusic(s));
   }
 
-  // Monday recap: app start (greeting over), an agent starting work, waking up.
-  const checkRecap = () => void Recap.check(island);
   // What's new, once after an update: when the greeting is over, or a few
   // seconds in when there is no greeting (the card waits for a quiet island).
   const whatsNew = () => void WhatsNew.launch(island);
-  // Bom dia, fechar o dia e checagens com IA: disparam nos eventos da ilha e pelo agendador próprio.
-  const checkBomDia = () => {
-    Falas.checkAgendadas(island);
-  };
   Falas.startScheduler(island);
   island.onGreetingDone = () => {
     checkRecap();
@@ -364,8 +367,10 @@ async function main() {
     await handleProativoAviso(island, notice);
   });
 
-  await onEvent("proativo-pausa", () => {
-    if (!State.paused) Falas.show(island, falaAutoPausa());
+  await onEvent("proativo-pausa", async () => {
+    if (!State.paused && (await silencioAgora()) === null) {
+      Falas.show(island, falaAutoPausa());
+    }
   });
 
   island.launch();

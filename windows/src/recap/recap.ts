@@ -11,6 +11,7 @@
 import { Bridge, IS_TAURI } from "../core/bridge";
 import type { IslandViewName } from "../core/layout";
 import { State } from "../core/state";
+import { estaBloqueada, silencioAgora } from "../island/atencao";
 import {
   DEFAULT_PREFS,
   dayKey,
@@ -25,7 +26,7 @@ import {
 
 /** What the recap needs from the island. */
 export interface RecapHost {
-  alert(view: IslandViewName): void;
+  alert(view: IslandViewName): boolean;
 }
 
 /** Views the Monday card may replace; anything else is the user busy with something. */
@@ -70,18 +71,35 @@ class RecapController {
     if (this.checking || !shouldAutoShow(now, "") || !this.quiet()) return;
     this.checking = true;
     try {
+      if (await this.emSilencio()) return;
       const prefs = IS_TAURI ? await Bridge.recapPrefs() : null;
       if (!prefs?.enabled || !shouldAutoShow(now, prefs.lastShownWeek)) return;
       if (!(await this.load(now))) return;
+      // Re-check clock quiet hours and OS quiet state right before scheduling/marking shown.
+      if (await this.emSilencio()) return;
       const week = dayKey(mondayOf(now));
       window.setTimeout(() => {
-        if (!this.quiet()) return;
-        host.alert("recap");
+        if (!this.quiet() || estaBloqueada()) return;
+        if (host.alert("recap") === false) return;
         void Bridge.recapMarkShown(week);
         this.prefs.lastShownWeek = week;
       }, SHOW_DELAY_MS);
     } finally {
       this.checking = false;
+    }
+  }
+
+  private async emSilencio(): Promise<boolean> {
+    if (!IS_TAURI) return false;
+    try {
+      if ((await Bridge.proativoEmSilencio()) === true) return true;
+    } catch {
+      return true;
+    }
+    try {
+      return (await silencioAgora()) !== null;
+    } catch {
+      return false;
     }
   }
 

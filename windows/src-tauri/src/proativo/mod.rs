@@ -1536,6 +1536,7 @@ mod tests {
             island_available: true,
             toast_available: false,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         let no_surface = broker::SurfaceAvailability::default();
 
