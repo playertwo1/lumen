@@ -2,10 +2,10 @@
 // abas com dados sintéticos. O que o Rust faz (o tamanho da janela, os comandos, a recusa de outra
 // janela) está testado em src-tauri/src/island.rs, painel/mod.rs e mail/painel.rs.
 
-import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { flush } from "./helpers.mjs";
+import { beforeEach, mock, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
+import { flush } from "./helpers.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
@@ -2130,8 +2130,21 @@ test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item
   const aba = await import("../src/core/aba-github.ts");
   assert.equal(aba.githubConnection(undefined).kind, "connect");
   assert.equal(
+    aba.githubConnection({ configured: true, error: null, data: {} }, false)
+      .kind,
+    "disabled",
+  );
+  assert.equal(
     aba.githubConnection({ configured: true, error: null, data: {} }).kind,
     "loading",
+  );
+  assert.deepEqual(
+    aba.githubConnection({
+      configured: false,
+      error: "O GitHub CLI não está logado.",
+      data: {},
+    }),
+    { kind: "error", text: "O GitHub CLI não está logado." },
   );
   assert.deepEqual(
     aba.githubConnection({
@@ -2944,6 +2957,9 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   const now = Date.now();
   const hoje = todayIsoLocal();
   const ontem = formatLocalDate(new Date(now - 864e5));
+  // Nos 10 primeiros minutos do dia (UTC no CI) o "-10 min" caía em ontem e a agenda de hoje ficava
+  // sem o evento: o início não sai do dia de hoje.
+  const inicioDoDia = new Date(now).setHours(0, 0, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -2951,7 +2967,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
       id: "ev1",
       source: "google",
       title: "Revisão sintética",
-      startMs: now - 10 * 60e3,
+      startMs: Math.max(now - 10 * 60e3, inicioDoDia),
       endMs: now + 20 * 60e3,
       allDay: false,
       tz: null,
@@ -3898,6 +3914,108 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
   assert.ok(
     !sent.some(([c]) => /send|approve/.test(c)),
     "nada é enviado nem aprovado",
+  );
+  painel.setShown(false);
+});
+
+test("aba Quadro: arrastar-e-soltar, atalhos de teclado e Desfazer via flash usam moveToken renovado sem envios", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let currentCards = [
+    card({
+      id: "c-ana",
+      title: "Ana Sintetica",
+      column: "precisa",
+      moveToken: "tok-p1",
+    }),
+    card({
+      id: "s-codex",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · painel",
+      summary: null,
+      draft: null,
+      moveToken: "tok-s1",
+    }),
+  ];
+  const moves = [];
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: currentCards },
+    messages: { messages: [], more: "" },
+    on: {
+      painel_move: (args) => {
+        moves.push(args);
+        currentCards = currentCards.map((c) =>
+          c.id === args.id
+            ? { ...c, column: args.to, moveToken: `${args.token}-fresh` }
+            : c,
+        );
+        return { available: true, brain: "ok", cards: currentCards };
+      },
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+
+  // 1. Arrastar sessão delegada sobre Precisa de você é rejeitado.
+  const sesEl = page.querySelector('[data-card-id="s-codex"]');
+  const precisaCol = page.querySelector('[data-column="precisa"]');
+  const afazerCol = page.querySelector('[data-column="afazer"]');
+  assert.ok(sesEl && precisaCol && afazerCol);
+  const dt = { effectAllowed: "", dropEffect: "", setData() {} };
+  sesEl.fire("dragstart", { dataTransfer: dt });
+  const invalidOver = precisaCol.fire("dragover", { dataTransfer: dt });
+  assert.equal(invalidOver.defaultPrevented, false);
+  precisaCol.fire("drop", { dataTransfer: dt });
+  await flush();
+  assert.equal(moves.length, 0, "sessão delegada não cai em Precisa de você");
+
+  // 2. Arrastar conversa de Precisa de você para A fazer move e exibe flash com Desfazer.
+  const anaEl = page.querySelector('[data-card-id="c-ana"]');
+  anaEl.fire("dragstart", { dataTransfer: dt });
+  const validOver = afazerCol.fire("dragover", { dataTransfer: dt });
+  assert.equal(validOver.defaultPrevented, true);
+  afazerCol.fire("drop", { dataTransfer: dt });
+  await flush();
+  assert.deepEqual(moves[0], { id: "c-ana", token: "tok-p1", to: "afazer" });
+  const flash = page.querySelector(".pn-flash");
+  assert.ok(flash);
+  assert.equal(flash.getAttribute("role"), "status");
+  assert.equal(flash.getAttribute("aria-live"), "off");
+  assert.match(flash.textContent, /Movido "Ana Sintetica" para A fazer/);
+
+  // 3. Clicar em Desfazer no flash restaura usando o moveToken renovado.
+  const undoBtn = flash
+    .find("button")
+    .find((b) => b.textContent === "Desfazer");
+  assert.ok(undoBtn, "barra flash oferece Desfazer");
+  undoBtn.fire("click");
+  await flush();
+  assert.deepEqual(moves[1], {
+    id: "c-ana",
+    token: "tok-p1-fresh",
+    to: "precisa",
+  });
+
+  // 4. Após Desfazer, c-ana está focado; j avança para s-codex, d move para Feito, Ctrl+Z desfaz.
+  const pnEl = page.querySelector(".pn");
+  pnEl.fire("keydown", { key: "j" });
+  pnEl.fire("keydown", { key: "d" });
+  await flush();
+  assert.deepEqual(moves[2], { id: "s-codex", token: "tok-s1", to: "feito" });
+  pnEl.fire("keydown", { key: "z", ctrlKey: true });
+  await flush();
+  assert.deepEqual(moves[3], {
+    id: "s-codex",
+    token: "tok-s1-fresh",
+    to: "afazer",
+  });
+  assert.ok(
+    !sent.some(([c]) => /send|approve/.test(c)),
+    "triagem e desfazer no painel nunca disparam envios",
   );
   painel.setShown(false);
 });

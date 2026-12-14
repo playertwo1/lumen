@@ -15,15 +15,14 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tokio::io::AsyncWriteExt;
 
 use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo};
 use crate::i18n::tf;
+use crate::platform::subprocess::{RelayOptions, SubprocessError};
 use crate::settings::Settings;
 use crate::{agents, claude_code, config_file, platform, secrets, settings};
 
@@ -550,8 +549,6 @@ fn gemini_no_web_policy() -> PathBuf {
 
 /// Runs the tool once and returns the text of its answer.
 async fn ask(cli: Cli, exe: &Path, r: &Request<'_>) -> Result<String, String> {
-    let workdir = settings::local_dir().join("relay");
-    std::fs::create_dir_all(&workdir).map_err(|e| e.to_string())?;
     let stdin_prompt = prompt_on_stdin(cli, exe);
     let clamped_prompt =
         (!stdin_prompt && cfg!(windows)).then(|| clamp_prompt_for_arg(r.system, r.prompt));
@@ -559,48 +556,26 @@ async fn ask(cli: Cli, exe: &Path, r: &Request<'_>) -> Result<String, String> {
         prompt: clamped_prompt.as_deref().unwrap_or(r.prompt),
         ..*r
     };
+    let stdin_payload = stdin_prompt.then(|| full_prompt(r));
 
-    let mut cmd = tokio::process::Command::new(exe);
-    cmd.args(args(cli, &bounded, !stdin_prompt))
-        .current_dir(&workdir)
-        .env_remove("CLAUDECODE")
-        .env("NO_COLOR", "1")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    // An npm install is a node script: its own folder first on PATH so it finds its Node.
-    if let Some(dir) = exe.parent() {
-        let mut dirs = vec![dir.to_path_buf()];
-        if let Some(path) = std::env::var_os("PATH") {
-            dirs.extend(std::env::split_paths(&path));
-        }
-        if let Ok(joined) = std::env::join_paths(dirs) {
-            cmd.env("PATH", joined);
-        }
-    }
-    platform::no_console(cmd.as_std_mut());
-
-    let mut child = cmd.spawn().map_err(|e| {
-        tf(
+    let output = platform::subprocess::run_relay(
+        exe,
+        &args(cli, &bounded, !stdin_prompt),
+        RelayOptions {
+            env: &[("NO_COLOR", "1")],
+            stdin: stdin_payload.as_deref().map(str::as_bytes),
+            timeout: CHAT_TIMEOUT,
+        },
+    )
+    .await
+    .map_err(|err| match err {
+        SubprocessError::Spawn(e) => tf(
             "Could not start {tool}: {error}",
             &[("tool", cli.name()), ("error", &e.to_string())],
-        )
+        ),
+        SubprocessError::Timeout => tf("{tool} took too long to answer.", &[("tool", cli.name())]),
+        SubprocessError::Wait(e) => e.to_string(),
     })?;
-    crate::platform::job::adopt_tokio(&child);
-    if let Some(mut stdin) = child.stdin.take() {
-        if stdin_prompt {
-            stdin
-                .write_all(full_prompt(r).as_bytes())
-                .await
-                .map_err(|e| e.to_string())?;
-        }
-        drop(stdin);
-    }
-    let output = tokio::time::timeout(CHAT_TIMEOUT, child.wait_with_output())
-        .await
-        .map_err(|_| tf("{tool} took too long to answer.", &[("tool", cli.name())]))?
-        .map_err(|e| e.to_string())?;
     parse(cli, &output.stdout, &output.stderr, output.status.success())
 }
 
@@ -657,27 +632,14 @@ enum Failure {
 /// Claude Code and Cursor: `{"result": …, "is_error": …}`.
 fn parse_result_object(cli: Cli, stdout: &[u8]) -> Result<String, Failure> {
     let json = last_json_object(stdout).ok_or(Failure::NoAnswer)?;
-    let text = json
-        .get("result")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim()
-        .to_string();
-    if json
-        .get("is_error")
-        .and_then(Value::as_bool)
-        .unwrap_or(false)
-    {
-        return Err(Failure::Said(if text.is_empty() {
-            tf("{tool} could not answer.", &[("tool", cli.name())])
-        } else {
-            text
-        }));
-    }
-    if text.is_empty() {
-        Err(Failure::NoAnswer)
-    } else {
-        Ok(text)
+    match claude_code::extract_json_result(&json) {
+        claude_code::JsonResult::Ok(text) => Ok(text),
+        claude_code::JsonResult::Error(Some(why)) => Err(Failure::Said(why)),
+        claude_code::JsonResult::Error(None) => Err(Failure::Said(tf(
+            "{tool} could not answer.",
+            &[("tool", cli.name())],
+        ))),
+        claude_code::JsonResult::Empty => Err(Failure::NoAnswer),
     }
 }
 
@@ -956,54 +918,31 @@ fn chat_prompt(
     context: Option<&ChatContext>,
     query: &str,
 ) -> String {
-    let mut out = String::new();
-    if !history.is_empty() {
-        out.push_str("The conversation so far:\n<conversation>\n");
-        for turn in history {
-            let role = turn.get("role").and_then(Value::as_str).unwrap_or("user");
-            let text = turn.get("content").and_then(Value::as_str).unwrap_or("");
-            out.push_str(&format!("<{role}>\n{text}\n</{role}>\n"));
-        }
-        out.push_str("</conversation>\n\nThe user's new message:\n");
-    }
-    match chat::for_turn(first, context) {
-        Some(ChatContext::File { name, path }) => match inline_text(Path::new(path)) {
-            Some(body) => {
-                out.push_str(&chat::file_context_block(name, Some(&body)));
-                out.push_str("\n\n");
-            }
-            None => {
-                let clean_name = crate::mochi::sanitize::sanitize_external_text(name, 200);
-                out.push_str(&crate::mochi::sanitize::format_untrusted_context(
-                    "file",
-                    &[
-                        ("name", clean_name.as_str()),
-                        ("note", "contents can't be read here"),
-                    ],
-                ));
-                out.push_str("\n\n");
+    chat::cli_chat_prompt(
+        history,
+        first,
+        context,
+        query,
+        |attachment| match attachment {
+            chat::CliAttachment::File { name, path } => match inline_text(Path::new(path)) {
+                Some(body) => chat::file_context_block(name, Some(&body)),
+                None => {
+                    let clean_name = crate::mochi::sanitize::sanitize_external_text(name, 200);
+                    crate::mochi::sanitize::format_untrusted_context(
+                        "file",
+                        &[
+                            ("name", clean_name.as_str()),
+                            ("note", "contents can't be read here"),
+                        ],
+                    )
+                }
+            },
+            // These tools get no image: they hear only that a capture exists.
+            chat::CliAttachment::Capture { name, .. } => {
+                chat::capture_context_block(name, Some(chat::CAPTURE_NOT_READ))
             }
         },
-        Some(ChatContext::Window {
-            app_name,
-            title,
-            url,
-        }) => {
-            out.push_str(&chat::window_line(app_name, title, url.as_deref()));
-            out.push_str("\n\n");
-        }
-        // These tools get no image: they hear only that a capture exists.
-        Some(ChatContext::Capture { name, .. }) => {
-            out.push_str(&chat::capture_context_block(
-                name,
-                Some(chat::CAPTURE_NOT_READ),
-            ));
-            out.push_str("\n\n");
-        }
-        None => {}
-    }
-    out.push_str(query);
-    out
+    )
 }
 
 /// A text file's contents, up to MAX_INLINE_TEXT; nothing for anything else.

@@ -16,198 +16,210 @@
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import "./painel.css";
-import { badgedControl, clear, h, scrollableRegion, svg } from "../views/dom";
-import {
-  filterGroup,
-  itemActionLabel,
-  paneHead,
-  sectionHeading,
-} from "./acessibilidade";
-import {
-  alertBanner,
-  liveBannerSlot,
-  resetBannerDedupe,
-  statusBanner,
-} from "../core/live-region";
-import { trapFocus, wireTablist, type TabItem } from "../views/a11y";
-import { buildPill } from "../views/pills";
-import { pruneMiniBots } from "../mochi/minibots";
-import { renderMarkdown } from "../views/markdown";
-import { ICONS } from "../views/icons";
-import { Bridge, TasksBridge } from "../core/bridge";
-import { MOOD_LABEL } from "../core/session-mood";
-import { State, type AgentTask, type ApprovalInfo } from "../core/state";
-import {
-  MAIL_ID,
-  MailBridge,
-  messageId,
-  type ClassifiedMail,
-  type ClassifyResult,
-  type InboxSummaryResult,
-  type MailCardData,
-  type MailMessage,
-} from "../core/mail";
-import {
-  SILENCE_OPTIONS,
-  WHATSAPP_ID,
-  WhatsApp,
-  canSend,
-  canSendNow,
-  preview,
-  previewParts,
-  sendErrorLabel,
-  sendReply,
-  silenceLabel,
-  silenceUntil,
-  type WaConversation,
-  type WaMessage,
-} from "../core/whatsapp";
-import {
-  approveHint,
-  canApprove,
-  expiresLabel,
-  lastLabel,
-  receiptLine,
-  shownDraft,
-  statusNote,
-  type KanbanBoard,
-  type KanbanCard,
-  type KanbanColumn,
-} from "../core/kanban";
-import {
-  AREAS,
-  PainelBridge,
-  agentRows,
-  agentsNote,
-  initials,
-  liveChats,
-  LIVE_PREFIX,
-  mailAreaNote,
-  mailCards,
-  mailDate,
-  messageTime,
-  senderName,
-  sessionStatus,
-  sortRows,
-  stateLabel,
-  statusLabel,
-  summarySections,
-  triageRows,
-  triageTag,
-  unreadMails,
-  whatsappCards,
-  whatsappLinkWarning,
-  whatsappNote,
-  TRIAGE_FILTERS,
-  type AgentRow,
-  type MailBody,
-  type MailState,
-  type PainelArea,
-  type PanelMedia,
-  type PanelMessages,
-  type PanelChatRow,
-  type PanelConversation,
-  type MediaEntry,
-  LIVE_CHAT_MS,
-  LIVE_MESSAGES,
-  asConversation,
-  authorHue,
-  chatTime,
-  clock,
-  filterCards,
-  filterChats,
-  filterMailItems,
-  groupByDay,
-  isChatList,
-  isConversation,
-  liveMediaKind,
-  mergeLive,
-  mergeMessages,
-  rowsFromView,
-  groupByDayAt,
-  groupMails,
-  agentsTabLabel,
-  headerBadgeSignature,
-  hojeCounts,
-  keepMail,
-  mailGroupLabel,
-  mailKey,
-  matchSessionCard,
-  tabRenderSignature,
-  tagsByMail,
-  MAIL_FILTERS,
-  type HojeCounts,
-  type MailFilter,
-  showsAuthor,
-  sortChats,
-  MAX_MEDIA_DOWNLOADS,
-  dropMedia,
-  mediaUrl,
-  type TriageFilter,
-  type TriageTag,
-} from "../core/painel";
-import {
-  AjudantesBridge,
-  alvoDaProposta,
-  podeAbrirPrRascunho,
-  podePublicar,
-  situacaoDaProposta,
-  tipoDaProposta,
-  type Proposta,
-} from "../core/ajudantes";
-import { githubAttentionCount, githubConnection } from "../core/aba-github";
-import {
-  IlhaBridge,
-  IlhaInfo,
-  countdown,
-  eventTime,
-  nextEvent,
-  nothingConnected,
-  weatherLine,
-} from "../core/ilha-info";
 import {
   cotasDosAgentes,
   delegatedSessions,
   tokensDeHoje,
 } from "../core/aba-agentes-hoje";
 import {
+  type AgendaState,
   agendaHoje,
   contadorTarefas,
   emAndamento,
   entradaDaProposta,
+  type ProposalOverrides,
   pendencias,
   precisaDeVoce,
   propostaPronta,
+  type Remetente,
   remetentesMais,
   SNOOZE_MINUTES,
   tarefasDeHoje,
   textoDaConversa,
   textoDoEmail,
-  type AgendaState,
-  type ProposalOverrides,
-  type Remetente,
 } from "../core/aba-dia";
+import { githubAttentionCount, githubConnection } from "../core/aba-github";
+import type { HistorySession } from "../core/agent-usage";
 import {
-  dateForShortcut,
-  todayIsoLocal,
+  AjudantesBridge,
+  alvoDaProposta,
+  type Proposta,
+  podeAbrirPrRascunho,
+  podePublicar,
+  situacaoDaProposta,
+  tipoDaProposta,
+} from "../core/ajudantes";
+import type { AskResult } from "../core/ask";
+import { Bridge, TasksBridge } from "../core/bridge";
+import {
+  countdown,
+  eventTime,
+  IlhaBridge,
+  IlhaInfo,
+  nextEvent,
+  nothingConnected,
+  weatherLine,
+} from "../core/ilha-info";
+import {
+  approveHint,
+  canApprove,
+  expiresLabel,
+  type KanbanBoard,
+  type KanbanCard,
+  type KanbanColumn,
+  lastLabel,
+  receiptLine,
+  shownDraft,
+  statusNote,
+} from "../core/kanban";
+import {
+  canDropCard,
+  createKanbanTriageController,
+  isEditableTarget,
+  movedBannerText,
+  recordMoveUndo,
+  resolveAfterMoveFocus,
+  resolveTriageShortcut,
+  resolveUndoMove,
+  type TriageColumnList,
+  undoneBannerText,
+} from "../core/kanban-triage";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
+import {
+  type ClassifiedMail,
+  type ClassifyResult,
+  type InboxSummaryResult,
+  MAIL_ID,
+  MailBridge,
+  type MailCardData,
+  type MailMessage,
+  messageId,
+} from "../core/mail";
+import {
+  type AgentRow,
+  AREAS,
+  agentRows,
+  agentsNote,
+  agentsTabLabel,
+  asConversation,
+  authorHue,
+  chatTime,
+  clock,
+  dropMedia,
+  filterCards,
+  filterChats,
+  filterMailItems,
+  groupByDay,
+  groupByDayAt,
+  groupMails,
+  type HojeCounts,
+  headerBadgeSignature,
+  hojeCounts,
+  initials,
+  isChatList,
+  isConversation,
+  keepMail,
+  LIVE_CHAT_MS,
+  LIVE_MESSAGES,
+  LIVE_PREFIX,
+  liveChats,
+  liveMediaKind,
+  MAIL_FILTERS,
+  MAX_MEDIA_DOWNLOADS,
+  type MailBody,
+  type MailFilter,
+  type MailState,
+  type MediaEntry,
+  mailAreaNote,
+  mailCards,
+  mailDate,
+  mailGroupLabel,
+  mailKey,
+  matchSessionCard,
+  mediaUrl,
+  mergeLive,
+  mergeMessages,
+  messageTime,
+  type PainelArea,
+  PainelBridge,
+  type PanelChatRow,
+  type PanelConversation,
+  type PanelMedia,
+  type PanelMessages,
+  rowsFromView,
+  senderName,
+  sessionStatus,
+  showsAuthor,
+  sortChats,
+  sortRows,
+  stateLabel,
+  statusLabel,
+  summarySections,
+  TRIAGE_FILTERS,
+  type TriageFilter,
+  type TriageTag,
+  tabRenderSignature,
+  tagsByMail,
+  triageRows,
+  triageTag,
+  unreadMails,
+  whatsappCards,
+  whatsappLinkWarning,
+  whatsappNote,
+} from "../core/painel";
+import { ageLabel } from "../core/plan";
+import { MOOD_LABEL } from "../core/session-mood";
+import { type AgentTask, type ApprovalInfo, State } from "../core/state";
+import {
   type BulkRescheduleEntry,
+  dateForShortcut,
   type TodoItem,
   type TodoProposal,
   type TodoShortcutSettings,
   type ToggleDoneOutcome,
+  todayIsoLocal,
 } from "../core/tasks";
-import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
-import type { HistorySession } from "../core/agent-usage";
-import { ageLabel } from "../core/plan";
-import { githubTab } from "./aba-github";
-import { diaTab, propostaBloco } from "./aba-dia";
-import { abaQuadro } from "./aba-quadro";
-import { buildPrompt } from "../views/chat";
-import { cotasPane, isCodexAgent, todayAgentsDetail } from "./aba-agentes-hoje";
+import { type TodayUsage, UsoHoje } from "../core/uso-hoje";
+import {
+  canSend,
+  canSendNow,
+  preview,
+  previewParts,
+  SILENCE_OPTIONS,
+  sendErrorLabel,
+  sendReply,
+  silenceLabel,
+  silenceUntil,
+  type WaConversation,
+  type WaMessage,
+  WHATSAPP_ID,
+  WhatsApp,
+} from "../core/whatsapp";
 import { t, tl } from "../i18n/i18n";
+import { pruneMiniBots } from "../mochi/minibots";
+import { type TabItem, trapFocus, wireTablist } from "../views/a11y";
+import { buildPrompt } from "../views/chat";
+import { badgedControl, clear, h, scrollableRegion, svg } from "../views/dom";
+import { ICONS } from "../views/icons";
 import { buildLaunch, type LaunchHost } from "../views/launch";
+import { renderMarkdown } from "../views/markdown";
+import { buildPill } from "../views/pills";
 import type { ViewActions, ViewHost } from "../views/views";
-import type { AskResult } from "../core/ask";
+import { cotasPane, isCodexAgent, todayAgentsDetail } from "./aba-agentes-hoje";
+import { diaTab, propostaBloco } from "./aba-dia";
+import { githubTab } from "./aba-github";
+import { abaQuadro, colunasDoQuadro } from "./aba-quadro";
+import {
+  filterGroup,
+  itemActionLabel,
+  paneHead,
+  sectionHeading,
+} from "./acessibilidade";
 
 /** O intervalo de leitura do WhatsApp e do e-mail enquanto o painel está à mostra (ms). */
 export const REFRESH_MS = 20_000;
@@ -557,6 +569,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let priorFocus: HTMLElement | null = null;
   let chat: ViewHost | null = null;
   let chatOpen = false;
+  const quadroTriage = createKanbanTriageController();
+  const handledQuadroKeys = new WeakSet<Event>();
   let chatTrigger: HTMLElement | null = null;
   let releaseChatTrap: ((opts?: { restoreFocus?: boolean }) => void) | null =
     null;
@@ -636,6 +650,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function refresh() {
     if (!shown) return;
+    if (area === "quadro" && !quadroTriage.requestRefresh()) return;
     const activeArea = area;
     const seq = ++refreshSeq;
     if (activeArea === "dia") {
@@ -1192,8 +1207,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  function isGithubEnabled(): boolean {
+    return State.settings.activeIntegrations.includes("integration_github");
+  }
+
   function currentGithubPending(): number {
-    const ghConn = githubConnection(State.integrations["integration_github"]);
+    const ghConn = githubConnection(
+      State.integrations["integration_github"],
+      isGithubEnabled(),
+    );
     return githubAttentionCount(
       ghConn.kind === "ready" ? ghConn.pulse : null,
       st.proposals,
@@ -3150,6 +3172,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawGithub(): HTMLElement {
     return githubTab({
       info: State.integrations["integration_github"],
+      enabled: isGithubEnabled(),
       proposals: st.proposals,
       selected: st.githubSelected,
       select: (key) => {
@@ -3287,6 +3310,29 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     select("quadro");
   }
 
+  function quadroColumnsList(): TriageColumnList {
+    const cards = st.board?.cards ?? [];
+    const cols = colunasDoQuadro(st.quadroDone);
+    return cols.map((column) => ({
+      column,
+      cardIds: cards.filter((c) => c.column === column).map((c) => c.id),
+    }));
+  }
+
+  function focusQuadroCard(cardId: string, focusDom = true) {
+    quadroTriage.setFocused(cardId);
+    const allCards = body.querySelectorAll?.(".pn-q-card") ?? [];
+    let targetEl: HTMLElement | null = null;
+    for (const node of allCards) {
+      const el = node as HTMLElement;
+      const match = el.getAttribute("data-card-id") === cardId;
+      el.classList.toggle("pn-q-card-focused", match);
+      el.setAttribute("tabindex", match ? "0" : "-1");
+      if (match) targetEl = el;
+    }
+    if (focusDom) targetEl?.focus?.();
+  }
+
   function drawQuadro(): HTMLElement {
     return abaQuadro({
       board: st.board,
@@ -3294,6 +3340,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       busy,
       error: st.quadroError,
       highlightCardId: st.quadroHighlight,
+      focusedCardId: quadroTriage.focusedCardId,
       open: (card, to) => {
         if (to === "whatsapp") st.waSelected = card.id;
         if (to === "email") st.mailSelected = card.id;
@@ -3314,26 +3361,115 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.quadroDone = !st.quadroDone;
         draw();
       },
+      onFocusCard: (cardId) => quadroTriage.setFocused(cardId),
+      onDragStateChange: (dragging) => {
+        if (dragging) {
+          quadroTriage.startDrag("__panel__");
+        } else {
+          const { shouldFlushRefresh } = quadroTriage.endDrag();
+          if (shouldFlushRefresh && shown && area === "quadro") {
+            void refresh();
+          }
+        }
+      },
     });
   }
 
   /** "Mover para…" na aba Quadro: o Rust devolve o quadro com os tokens novos; em erro, lê de novo. */
-  async function moveCard(card: KanbanCard, to: KanbanColumn) {
+  async function moveCard(
+    card: KanbanCard,
+    to: KanbanColumn,
+    opts?: { isUndo?: boolean; restoreFocus?: boolean },
+  ) {
     if (busy) return;
+    if (!canDropCard(card, to)) return;
+    const previousColumns = quadroColumnsList();
     busy = true;
     st.quadroError = "";
     draw();
     const r = await PainelBridge.move(card, to);
     busy = false;
     if (!shown) return;
-    if (r.ok) st.board = r.value;
-    else {
+    if (r.ok) {
+      st.board = r.value;
+      if (opts?.isUndo) {
+        quadroTriage.clearUndo();
+        setFlash(undoneBannerText(card.title, to));
+      } else {
+        quadroTriage.setUndo(recordMoveUndo(card, to));
+        setFlash(
+          movedBannerText(card.title, to),
+          () => void undoBoardMove(),
+          t("Undo"),
+        );
+      }
+    } else {
       st.quadroError = failureText(r.error);
       const b = await PainelBridge.board();
       if (!shown) return;
       if (b.ok) st.board = b.value;
     }
     draw();
+    if (r.ok && opts?.restoreFocus && area === "quadro") {
+      const nextFocus = opts.isUndo
+        ? card.id
+        : resolveAfterMoveFocus(previousColumns, quadroColumnsList(), card.id);
+      if (nextFocus) focusQuadroCard(nextFocus, true);
+    }
+  }
+
+  async function undoBoardMove() {
+    if (busy || !shown) return;
+    const resolved = resolveUndoMove(quadroTriage.pendingUndo, st.board);
+    if (!resolved) {
+      quadroTriage.clearUndo();
+      setFlash("");
+      return;
+    }
+    await moveCard(resolved.card, resolved.to, {
+      isUndo: true,
+      restoreFocus: true,
+    });
+  }
+
+  function handleQuadroKeydown(event: Event) {
+    if (
+      !shown ||
+      area !== "quadro" ||
+      chatOpen ||
+      busy ||
+      st.zoomKey ||
+      zoomDialog.open ||
+      handledQuadroKeys.has(event)
+    )
+      return;
+    handledQuadroKeys.add(event);
+    const e = event as KeyboardEvent;
+    const cards = st.board?.cards ?? [];
+    const focusedCard = quadroTriage.focusedCardId
+      ? (cards.find((c) => c.id === quadroTriage.focusedCardId) ?? null)
+      : null;
+    const action = resolveTriageShortcut({
+      key: e.key,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+      shiftKey: e.shiftKey,
+      editable: isEditableTarget(e.target),
+      columns: quadroColumnsList(),
+      focusedCard,
+      hasUndo: quadroTriage.pendingUndo !== null,
+    });
+    if (!action) return;
+    e.preventDefault();
+    if (action.kind === "focus") {
+      focusQuadroCard(action.cardId, true);
+    } else if (action.kind === "move") {
+      const target = cards.find((c) => c.id === action.cardId);
+      if (target) void moveCard(target, action.to, { restoreFocus: true });
+    } else if (action.kind === "undo") {
+      void undoBoardMove();
+    }
   }
 
   /** "Pergunte ao Lumen": o chat abre dentro do painel, com o foco no campo. O mesmo histórico do chat da ilha. */
@@ -3406,7 +3542,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
   function ghKey(): string {
     const info = State.integrations["integration_github"];
-    const conn = githubConnection(info);
+    const enabled = isGithubEnabled();
+    const conn = githubConnection(info, enabled);
     const data =
       conn.kind === "ready"
         ? [
@@ -3418,6 +3555,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           ]
         : conn.kind;
     return JSON.stringify([
+      enabled,
       info?.configured ?? false,
       info?.error ?? null,
       data,
@@ -4331,6 +4469,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     stopTimer();
     syncLiveTimer();
     clearBoardHighlight();
+    quadroTriage.reset();
     markOpen(null);
     dropMedia(st.media);
     st = initialState();
@@ -4355,7 +4494,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   window.addEventListener(
     "keydown",
     (e) => {
-      if (e.key !== "Escape" || !shown) return;
+      if (!shown) return;
+      if (e.key !== "Escape") {
+        handleQuadroKeydown(e);
+        return;
+      }
       // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
       if (
         st.zoomKey ||
@@ -4386,6 +4529,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     },
     true,
   );
+  pn.addEventListener("keydown", handleQuadroKeydown);
 
   // A ilha avisa o que mudou; o painel só se desenha de novo quando o que ele mostra mudou.
   State.subscribe(() => {
