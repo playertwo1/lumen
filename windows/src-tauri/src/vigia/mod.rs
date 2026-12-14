@@ -1255,16 +1255,10 @@ pub async fn vigia_check_now(
     let out = {
         let mut rt = runtime();
         let Runtime { state, ci, .. } = &mut *rt;
-        let (res, out) =
+        // O resultado (Mostrou/Pulou) é registrado pela entrega (deliver), depois da superfície escolhida.
+        let (_res, out) =
             apply_manual_check(state, ci, &id, &snapshot.target, reading, ci_info, now)?;
         if out.changed {
-            if let Some(outcome) = res.to_outcome() {
-                crate::proativo::politica::record_now(
-                    crate::proativo::politica::AlertType::Vigia,
-                    Some(&id),
-                    outcome,
-                );
-            }
             persist(state);
         }
         out
