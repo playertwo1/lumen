@@ -6330,13 +6330,30 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   word-break: break-word;
 }
 
+/* ── Blocking alertdialog focus ring & inert header dimming ── */
+#header[inert] {
+  opacity: 0.45;
+  pointer-events: none;
+  transition: opacity 0.18s ease;
+}
+
+.card[role="alertdialog"]:focus,
+.card[role="alertdialog"]:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: -2px;
+}
+
 /* ── WCAG 2.2 SC 2.5.8 hit-target expansion (shared --target-min from core/targets.css) ── */
 .header-actions button,
 .icon-btn,
 .diff-head .icon-btn,
 .switch,
 .np-icon,
-.np-play {
+.np-play,
+.link-btn,
+.mochi-pause-btn,
+.mochi-cancel-btn,
+.model-btn {
   position: relative;
 }
 
@@ -6345,7 +6362,12 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .diff-head .icon-btn::before,
 .switch::before,
 .np-icon::before,
-.np-play::before {
+.np-play::before,
+.link-btn::before,
+#compact-plan::before,
+.mochi-pause-btn::before,
+.mochi-cancel-btn::before,
+.model-btn::before {
   content: "";
   position: absolute;
   top: 50%;
@@ -6367,7 +6389,12 @@ input[type="range"]:focus-visible,
 .wa-send:focus-visible,
 .mail-icon:focus-visible,
 .cb-preview-close:focus-visible,
-.cb-limit-btn:focus-visible {
+.cb-limit-btn:focus-visible,
+.link-btn:focus-visible,
+#compact-plan:focus-visible,
+.mochi-pause-btn:focus-visible,
+.mochi-cancel-btn:focus-visible,
+.model-btn:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
 }

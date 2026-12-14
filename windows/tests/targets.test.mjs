@@ -35,6 +35,11 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".switch::before",
     ".np-icon::before",
     ".np-play::before",
+    ".link-btn::before",
+    "#compact-plan::before",
+    ".mochi-pause-btn::before",
+    ".mochi-cancel-btn::before",
+    ".model-btn::before",
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
@@ -51,6 +56,11 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".mail-icon:focus-visible",
     ".cb-preview-close:focus-visible",
     ".cb-limit-btn:focus-visible",
+    ".link-btn:focus-visible",
+    "#compact-plan:focus-visible",
+    ".mochi-pause-btn:focus-visible",
+    ".mochi-cancel-btn:focus-visible",
+    ".model-btn:focus-visible",
   ]) {
     assert.ok(css.includes(sel), `style.css should style ${sel}`);
   }

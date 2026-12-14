@@ -256,6 +256,11 @@ class FakeElement {
   focus() {
     document.activeElement = this;
   }
+  blur() {
+    if (document.activeElement === this) {
+      document.activeElement = document.body;
+    }
+  }
   select() {}
   /** Every descendant element, depth first. */
   *walk() {

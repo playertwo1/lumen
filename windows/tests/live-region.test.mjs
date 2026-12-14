@@ -291,6 +291,14 @@ test("Island approval, question, error, finished, and note views announce withou
   views.get("question").sync();
   await wait();
   assert.match(regions.assertive.textContent, /Deseja continuar\?/);
+  const questionDialog = views
+    .get("question")
+    .el.querySelector('[role="alertdialog"]');
+  assert.equal(
+    docA.activeElement,
+    questionDialog,
+    "question initially focuses its alertdialog container",
+  );
 
   // Error -> assertive
   State.tasks = [
@@ -336,7 +344,7 @@ test("Island approval, question, error, finished, and note views announce withou
   );
   assert.equal(
     docA.activeElement,
-    approvalDialog,
+    questionDialog,
     "non-modal announcements must not steal focus from the alertdialog",
   );
 });

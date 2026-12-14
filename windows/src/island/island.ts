@@ -89,6 +89,7 @@ import {
   refreshAgyPlanUsage,
   refreshCodexPlanUsage,
 } from "../views/usage";
+import { setSubtreeActive } from "../views/a11y";
 import {
   buildHeader,
   buildViews,
@@ -194,7 +195,7 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   taskCapture: N_("Tasks"),
   taskConfirm: N_("Tasks"),
   taskReminder: N_("Tasks"),
-  fala: N_("Dictation"),
+  fala: N_("Lumen notice"),
   capture: N_("Capture part of the screen"),
   settings: N_("Settings"),
   greeting: N_("Island"),
@@ -756,13 +757,16 @@ export class Island {
   private buildContent(actions: ViewActions) {
     this.viewsEl = h("main", { id: "views" });
     this.header = buildHeader(actions, this.viewsEl);
-    this.views = buildViews(actions, () => this.animateGeometry(false));
+    this.views = buildViews(actions, () => this.animateGeometry(false), {
+      headerEl: this.header.el,
+    });
     this.viewHeading = h("h1", {
       class: "sr-only",
       text: t(ISLAND_VIEW_TITLES[State.view]),
     });
     this.viewsEl.append(this.viewHeading);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
+    setSubtreeActive(this.contentEl, false);
 
     this.sessionDrop = buildSessionDropList();
   }
@@ -3016,16 +3020,35 @@ export class Island {
   private mountView(view: ViewHost) {
     if (this.mountedViews.has(view)) return;
     this.mountedViews.add(view);
+    setSubtreeActive(view.el, false);
     this.viewsEl.append(view.el);
   }
 
-  private showMountedView(target: IslandViewName, view: ViewHost) {
+  private showMountedView(
+    target: IslandViewName,
+    view: ViewHost,
+    live: boolean,
+  ) {
     this.mountView(view);
+    if (live) {
+      for (const [name, v] of this.views.mounted()) {
+        if (name !== target) v.setActive?.(false);
+      }
+      // Make the target subtree interactive before sync so dialog focus calls succeed.
+      setSubtreeActive(view.el, true);
+    } else {
+      for (const [, v] of this.views.mounted()) {
+        v.setActive?.(false, { restoreFocus: false });
+      }
+    }
     // Sync before toggling `.on` so the newly mounted view has up-to-date DOM with zero flicker.
     view.sync();
     for (const [name, v] of this.views.mounted()) {
-      v.el.classList.toggle("on", name === target);
+      const on = name === target;
+      v.el.classList.toggle("on", on);
+      setSubtreeActive(v.el, on);
     }
+    if (live) view.setActive?.(true);
   }
 
   private scheduleTypingFocus(target: IslandViewName) {
@@ -3035,7 +3058,7 @@ export class Island {
     }, 120);
   }
 
-  private syncActiveView() {
+  private syncActiveView(live: boolean) {
     const target = State.view;
     const viewChanged = this.lastSyncedView !== target;
     if (viewChanged) {
@@ -3052,8 +3075,11 @@ export class Island {
     if (target === "greeting") {
       this.viewRequestToken++;
       this.pendingView = null;
-      for (const [, v] of this.views.mounted())
+      for (const [, v] of this.views.mounted()) {
+        v.setActive?.(false, { restoreFocus: false });
         v.el.classList.toggle("on", false);
+        setSubtreeActive(v.el, false);
+      }
       return;
     }
 
@@ -3061,8 +3087,8 @@ export class Island {
     if (existing) {
       this.viewRequestToken++;
       this.pendingView = null;
-      this.showMountedView(target, existing);
-      if (viewChanged) this.scheduleTypingFocus(target);
+      this.showMountedView(target, existing, live);
+      if (viewChanged && live) this.scheduleTypingFocus(target);
       return;
     }
 
@@ -3075,8 +3101,9 @@ export class Island {
         if (token !== this.viewRequestToken || State.view !== target) return;
         this.pendingView = null;
         if (!loaded) return;
-        this.showMountedView(target, loaded);
-        this.scheduleTypingFocus(target);
+        const stillLive = State.mode === "expanded";
+        this.showMountedView(target, loaded, stillLive);
+        if (stillLive) this.scheduleTypingFocus(target);
         this.ensureRunning();
       })
       .catch((err) => {
@@ -3092,12 +3119,22 @@ export class Island {
     const greetingActive = expanded && State.view === "greeting";
 
     const live = expanded && !greetingActive;
+    if (!live) {
+      for (const [, v] of this.views.mounted()) {
+        v.setActive?.(false, { restoreFocus: false });
+      }
+    }
     this.contentEl.style.opacity = live ? "1" : "0";
     // While the drop sequence owns the body its buttons are painted on the canvas
     // underneath, so only the header may keep taking clicks up here.
     this.contentEl.style.pointerEvents =
       live && !this.uploadActive ? "auto" : "none";
     this.header.el.style.pointerEvents = live ? "auto" : "none";
+    setSubtreeActive(
+      this.contentEl,
+      live,
+      live ? undefined : State.mode === "compact" ? this.botButton : null,
+    );
     this.greetingCanvas.style.display = greetingActive ? "block" : "none";
 
     // Leaving the greeting, however it ends, lets its sound fade out.
@@ -3111,7 +3148,7 @@ export class Island {
     this.viewHeading.textContent = t(ISLAND_VIEW_TITLES[State.view]);
     if (State.view === "painel") this.viewsEl.setAttribute("role", "none");
     else this.viewsEl.setAttribute("role", "tabpanel");
-    this.syncActiveView();
+    this.syncActiveView(live);
 
     // Compact mini grid
     const showGrid = State.mode === "compact";
@@ -3136,6 +3173,7 @@ export class Island {
     const showPlan = claudeCompactPillVisible();
     this.compactPlan.style.opacity = showPlan ? "1" : "0";
     this.compactPlan.style.pointerEvents = showPlan ? "auto" : "none";
+    setSubtreeActive(this.compactPlan, showPlan);
     const compactOthers = State.otherTasks.slice(0, 4);
     if (showPlan) {
       this.compactPlan.style.right = compactOthers.length > 0 ? "58px" : "20px";
@@ -3186,6 +3224,7 @@ export class Island {
     this.positionCompactCenter();
     this.compactCenterEl.style.pointerEvents = centerItem ? "auto" : "none";
     this.compactCenterEl.tabIndex = centerItem ? 0 : -1;
+    setSubtreeActive(this.compactCenterEl, centerItem != null);
     const opensInbox =
       centerItem?.kind === "whatsapp" ||
       centerItem?.kind === "mail" ||
