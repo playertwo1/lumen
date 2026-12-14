@@ -8,14 +8,20 @@ import { ICONS } from "./icons";
 import { Bridge, onEvent } from "../core/bridge";
 import {
   CLIPBOARD_CLOSE_HINT,
+  CLIPBOARD_FILTER_TABS,
   CLIPBOARD_FOOTER_HINTS,
+  CLIPBOARD_KIND_FILES,
+  CLIPBOARD_RETENTION_OPTIONS,
   ClipboardBridge,
   clipboardKeyCommand,
   detalhe,
+  normalizeAppId,
+  resumoArquivos,
   umaLinha,
+  type ClipboardFilterTabId,
   type ClipboardItem,
   type ClipboardItemDetail,
-  type ClipboardKindFilter,
+  type ClipboardPrefs,
   type ClipboardSearchResult,
 } from "../core/area-transferencia";
 import {
@@ -34,19 +40,8 @@ const CONFIRM_MS = 4000;
 /** Atraso curto para não disparar um IPC a cada tecla digitada rápido. */
 const SEARCH_DEBOUNCE_MS = 90;
 
-type FilterTabId = "all" | "text" | "image" | "pinned";
-
-const FILTER_TABS: readonly {
-  id: FilterTabId;
-  label: string;
-  kind: ClipboardKindFilter;
-  pinnedOnly: boolean;
-}[] = [
-  { id: "all", label: "Todos", kind: "all", pinnedOnly: false },
-  { id: "text", label: "Texto", kind: "text", pinnedOnly: false },
-  { id: "image", label: "Imagens", kind: "image", pinnedOnly: false },
-  { id: "pinned", label: "Fixados", kind: "all", pinnedOnly: true },
-];
+const FILTER_TABS = CLIPBOARD_FILTER_TABS;
+type FilterTabId = ClipboardFilterTabId;
 
 function kbdHint(keys: string, label: string): HTMLElement {
   return h(
@@ -66,6 +61,12 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     type: "button",
     class: "btn secondary cb-btn",
     text: "Pausar histórico",
+  }) as HTMLButtonElement;
+  const settingsBtn = h("button", {
+    type: "button",
+    class: "btn secondary cb-btn cb-settings-btn",
+    text: "Ajustes",
+    "aria-expanded": "false",
   }) as HTMLButtonElement;
   const clearBtn = h("button", {
     type: "button",
@@ -87,6 +88,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     note.el,
     h("span", { class: "cb-spacer" }),
     toggle,
+    settingsBtn,
     clearBtn,
     clearAllBtn,
   );
@@ -135,6 +137,63 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
 
   const toolbar = h("div", { class: "cb-toolbar" }, searchWrap, filterNav);
 
+  // Painel recolhível inline de Ajustes (limite de retenção + apps ignorados)
+  const limitButtons = new Map<number, HTMLButtonElement>();
+  const limitGroup = h("div", {
+    class: "cb-limit-group",
+    role: "group",
+    "aria-label": "Limite do histórico",
+  });
+  for (const limit of CLIPBOARD_RETENTION_OPTIONS) {
+    const btn = h("button", {
+      type: "button",
+      class: limit === 50 ? "cb-limit-btn on" : "cb-limit-btn",
+      text: String(limit),
+      "aria-pressed": limit === 50 ? "true" : "false",
+    }) as HTMLButtonElement;
+    btn.addEventListener("click", () => {
+      void updateRetentionLimit(limit);
+    });
+    limitButtons.set(limit, btn);
+    limitGroup.append(btn);
+  }
+
+  const excludeInput = h("input", {
+    type: "text",
+    value: "",
+    class: "cb-exclude-input",
+    placeholder: "Nome do app (ex: keepassxc)",
+    "aria-label": "Nome do app para ignorar",
+    autocomplete: "off",
+    spellcheck: "false",
+  }) as HTMLInputElement;
+  const excludeAddBtn = h("button", {
+    type: "button",
+    class: "cb-exclude-add",
+    text: "Adicionar",
+  }) as HTMLButtonElement;
+  const chipsContainer = h("div", { class: "cb-chips" });
+
+  const settingsPanel = h(
+    "section",
+    { class: "cb-settings", "aria-label": "Ajustes da área de transferência" },
+    h(
+      "div",
+      { class: "cb-settings-row" },
+      h("span", { class: "cb-settings-label", text: "Limite do histórico" }),
+      limitGroup,
+    ),
+    h("div", { class: "cb-settings-sep" }),
+    h(
+      "div",
+      { class: "cb-settings-row" },
+      h("span", { class: "cb-settings-label", text: "Apps ignorados" }),
+      h("div", { class: "cb-exclude-form" }, excludeInput, excludeAddBtn),
+    ),
+    chipsContainer,
+  );
+  settingsPanel.style.display = "none";
+
   const list = h("div", {
     class: "picker-list cb-list",
     role: "listbox",
@@ -146,6 +205,12 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     text: "Prévia completa",
   });
   const previewMeta = h("span", { class: "cb-preview-meta" });
+  const ignoreAppBtn = h("button", {
+    type: "button",
+    class: "btn secondary cb-btn cb-ignore-app",
+    text: "Ignorar app",
+  }) as HTMLButtonElement;
+  ignoreAppBtn.style.display = "none";
   const previewClose = h(
     "button",
     {
@@ -168,6 +233,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       { class: "cb-preview-head" },
       previewTitle,
       previewMeta,
+      ignoreAppBtn,
       previewClose,
     ),
     previewBody,
@@ -190,6 +256,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     { class: "cb-wrap" },
     head,
     toolbar,
+    settingsPanel,
     list,
     previewPanel,
     footer,
@@ -198,6 +265,13 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   const el = h("div", { class: "view" }, card);
 
   let data: ClipboardSearchResult | null = null;
+  let prefs: ClipboardPrefs = {
+    enabled: true,
+    maxItems: 50,
+    excludedApps: [],
+  };
+  let prefsLoaded = false;
+  let settingsOpen = false;
   let loadError = false;
   let lastRefresh = 0;
   let requestSeq = 0;
@@ -241,6 +315,81 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       const on = tab.id === activeFilter;
       btn.classList.toggle("on", on);
       btn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+  }
+
+  function drawSettings() {
+    settingsBtn.classList.toggle("on", settingsOpen);
+    settingsBtn.setAttribute("aria-expanded", settingsOpen ? "true" : "false");
+    settingsPanel.style.display = settingsOpen ? "" : "none";
+
+    for (const [limit, btn] of limitButtons) {
+      const on = prefs.maxItems === limit;
+      btn.classList.toggle("on", on);
+      btn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+
+    clear(chipsContainer);
+    for (const app of prefs.excludedApps) {
+      const rmBtn = h("button", {
+        type: "button",
+        class: "cb-chip-rm",
+        text: "×",
+        "aria-label": `Remover ${app}`,
+      }) as HTMLButtonElement;
+      rmBtn.addEventListener("click", () => {
+        void removeExcludedApp(app);
+      });
+      chipsContainer.append(
+        h("span", { class: "cb-chip" }, h("span", { text: app }), rmBtn),
+      );
+    }
+  }
+
+  async function loadPrefs(force = false) {
+    if (prefsLoaded && !force) return;
+    const res = await ClipboardBridge.getPrefs();
+    if (res) {
+      prefs = res;
+      prefsLoaded = true;
+      drawSettings();
+    }
+  }
+
+  async function updateRetentionLimit(limit: number) {
+    const res = await ClipboardBridge.setPrefs({ maxItems: limit });
+    if (res) {
+      prefs = res;
+      prefsLoaded = true;
+      drawSettings();
+      say(`Limite: ${res.maxItems} itens`);
+      void refresh(true);
+    }
+  }
+
+  async function addExcludedApp(raw: string, displayLabel?: string) {
+    const norm = normalizeAppId(raw);
+    if (!norm) return;
+    await loadPrefs();
+    const next = prefs.excludedApps.includes(norm)
+      ? prefs.excludedApps
+      : [...prefs.excludedApps, norm];
+    const res = await ClipboardBridge.setPrefs({ excludedApps: next });
+    if (res) {
+      prefs = res;
+      prefsLoaded = true;
+      drawSettings();
+      say(`App ignorado: ${displayLabel || norm}`);
+    }
+  }
+
+  async function removeExcludedApp(app: string) {
+    const next = prefs.excludedApps.filter((a) => a !== app);
+    const res = await ClipboardBridge.setPrefs({ excludedApps: next });
+    if (res) {
+      prefs = res;
+      prefsLoaded = true;
+      drawSettings();
     }
   }
 
@@ -310,6 +459,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     }
     previewPanel.style.display = "";
     clear(previewBody);
+    ignoreAppBtn.style.display = "none";
     if (previewLoading) {
       previewMeta.textContent = "";
       previewBody.append(
@@ -328,8 +478,15 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       );
       return;
     }
+    if (detail.sourceApp?.trim()) {
+      ignoreAppBtn.style.display = "";
+      ignoreAppBtn.title = `Ignorar novas cópias de ${detail.sourceApp}`;
+    }
     if (detail.kind === "image") {
-      previewMeta.textContent = `imagem ${detail.width}×${detail.height}`;
+      const appPrefix = detail.sourceApp?.trim()
+        ? `${detail.sourceApp.trim()} · `
+        : "";
+      previewMeta.textContent = `${appPrefix}imagem ${detail.width}×${detail.height}`;
       previewBody.append(
         h(
           "div",
@@ -343,11 +500,25 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       );
       return;
     }
+    if (detail.kind === CLIPBOARD_KIND_FILES) {
+      const files = detail.files ?? [];
+      const appPrefix = detail.sourceApp?.trim()
+        ? `${detail.sourceApp.trim()} · `
+        : "";
+      previewMeta.textContent = `${appPrefix}${files.length} ${files.length === 1 ? "arquivo" : "arquivos"}`;
+      previewBody.append(
+        h("pre", { class: "cb-preview-pre", text: files.join("\n") }),
+      );
+      return;
+    }
     const linesLabel = detail.lines > 1 ? ` · ${detail.lines} linhas` : "";
     const charsLabel = `${detail.chars} ${detail.chars === 1 ? "caractere" : "caracteres"}`;
+    const appPrefix = detail.sourceApp?.trim()
+      ? `${detail.sourceApp.trim()} · `
+      : "";
     previewMeta.textContent = query.trim()
-      ? `${query.trim()} · ${charsLabel}${linesLabel}`
-      : `${charsLabel}${linesLabel}`;
+      ? `${query.trim()} · ${appPrefix}${charsLabel}${linesLabel}`
+      : `${appPrefix}${charsLabel}${linesLabel}`;
     previewBody.append(
       h("pre", { class: "cb-preview-pre", text: detail.text }),
     );
@@ -395,9 +566,19 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   }
 
   async function togglePin(item: ClipboardItem) {
-    const ok = await ClipboardBridge.pin(item.id, !item.pinned);
-    if (!ok) say("Já são 20 itens fixos", true);
-    void refresh(true);
+    const nextPinned = !item.pinned;
+    const ok = await ClipboardBridge.pin(item.id, nextPinned);
+    if (!ok) {
+      say("Já são 20 itens fixos", true);
+      return;
+    }
+    await refresh(true);
+    if (nextPinned && item.kind === "image") {
+      const updated = data?.items.find((i) => i.id === item.id);
+      if (updated?.pinned && updated.persisted === false) {
+        say("Imagem fixada só nesta sessão");
+      }
+    }
   }
 
   async function removeItem(item: ClipboardItem) {
@@ -428,6 +609,9 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     }
     loadError = false;
     data = res;
+    if (typeof res.maxItems === "number") {
+      prefs.maxItems = res.maxItems;
+    }
     if (res.items.length === 0) {
       selectedId = null;
       previewOpen = false;
@@ -455,12 +639,20 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
               { class: "cb-lead pin-lead", "aria-hidden": "true" },
               svg(ICONS.pin, 13),
             )
-          : h("span", { class: "cb-lead", "aria-hidden": "true", text: "T" });
+          : item.kind === CLIPBOARD_KIND_FILES
+            ? h(
+                "span",
+                { class: "cb-lead", "aria-hidden": "true" },
+                svg(ICONS.doc, 13),
+              )
+            : h("span", { class: "cb-lead", "aria-hidden": "true", text: "T" });
 
     const displayText =
       item.kind === "image"
         ? "Imagem"
-        : umaLinha(item.snippet || item.preview) || "(só espaços)";
+        : item.kind === CLIPBOARD_KIND_FILES
+          ? resumoArquivos(item.files ?? [])
+          : umaLinha(item.snippet || item.preview) || "(só espaços)";
 
     const main = h(
       "button",
@@ -548,6 +740,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   function draw() {
     clear(list);
     rowEls.clear();
+    drawSettings();
 
     if (loadError) {
       count.textContent = "";
@@ -581,11 +774,12 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       : "Voltar a guardar o que você copia";
 
     const filtered = query.trim().length > 0 || activeFilter !== "all";
+    const maxCap = data.maxItems ?? prefs.maxItems;
     count.textContent =
       data.totalItems > 0
         ? filtered
           ? `${data.totalMatches}/${data.totalItems}`
-          : `${data.totalItems}`
+          : `${data.totalItems}/${maxCap}`
         : "";
 
     const hasUnpinned = data.totalItems > data.pinnedCount;
@@ -633,6 +827,39 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       () => void refresh(true),
       SEARCH_DEBOUNCE_MS,
     );
+  });
+
+  settingsBtn.addEventListener("click", () => {
+    settingsOpen = !settingsOpen;
+    drawSettings();
+    if (settingsOpen) {
+      void loadPrefs(true);
+    }
+  });
+
+  excludeAddBtn.addEventListener("click", () => {
+    const val = excludeInput.value.trim();
+    if (!val) return;
+    excludeInput.value = "";
+    void addExcludedApp(val);
+  });
+
+  excludeInput.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      e.stopPropagation();
+      const val = excludeInput.value.trim();
+      if (!val) return;
+      excludeInput.value = "";
+      void addExcludedApp(val);
+    }
+  });
+
+  ignoreAppBtn.addEventListener("click", () => {
+    const appName = previewDetail?.sourceApp?.trim();
+    if (!appName) return;
+    const appId = previewDetail?.sourceAppId?.trim() || appName;
+    void addExcludedApp(appId, appName);
   });
 
   function closePreview(restoreFocus: boolean) {
@@ -693,6 +920,17 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   });
 
   el.addEventListener("keydown", (e: KeyboardEvent) => {
+    const inExclude =
+      e.target === excludeInput || document.activeElement === excludeInput;
+    if (inExclude) {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        settingsOpen = false;
+        drawSettings();
+      }
+      return;
+    }
     const inSearch =
       e.target === searchInput || document.activeElement === searchInput;
     const target = e.target as HTMLElement | null;
@@ -728,6 +966,9 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
         searchInput.value = "";
         window.clearTimeout(searchTimer);
         void refresh(true);
+      } else if (settingsOpen) {
+        settingsOpen = false;
+        drawSettings();
       } else if (previewOpen) {
         closePreview(false);
       } else {

@@ -44,12 +44,12 @@ export interface QuadroOpts {
   onDragStateChange?: (dragging: boolean) => void;
 }
 
-/** A aba em que o cartão abre no painel; tarefa e promessa abrem em Meu dia. */
+/** A aba em que o cartão abre no painel; tarefa abre o editor inline em Meu dia e promessa permanece no Quadro. */
 export function areaDoCartao(card: KanbanCard): PainelArea | null {
   if (isMailCard(card)) return card.mail ? "email" : null;
   if (isSessionCard(card)) return "agentes";
   if (card.kind === "conversa") return "whatsapp";
-  if (card.kind === "tarefa" || card.kind === "promessa") return "dia";
+  if (card.kind === "tarefa") return "dia";
   return null;
 }
 

@@ -448,8 +448,84 @@
 }
 
 .pn-error {
-  font: 500 14px var(--font);
+  font: 500 14px / 1.5 var(--font);
   color: var(--red-text);
+  overflow-wrap: anywhere;
+}
+
+/* Cartão reutilizável de recuperação de erro (DESIGN.md: hub-card, borda hairline,
+   alerta coral, botão primário âmbar e secundário translúcido com raio de 10 px). */
+.pn-error-card {
+  max-width: 560px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line-strong);
+}
+
+.pn-error-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.pn-error-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--red-text);
+}
+
+.pn-error-content {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pn-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.pn-error-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font: 600 13.5px / 1.2 var(--font);
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.pn-error-btn.primary {
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  border: 1px solid transparent;
+}
+
+.pn-error-btn.primary:hover,
+.pn-error-btn.primary:focus-visible {
+  opacity: 0.9;
+}
+
+.pn-error-btn.secondary {
+  background: rgba(243, 238, 230, 0.08);
+  color: var(--hub-text);
+  border: 1px solid var(--hub-line-strong);
+  font-weight: 500;
+}
+
+.pn-error-btn.secondary:hover,
+.pn-error-btn.secondary:focus-visible {
+  background: rgba(243, 238, 230, 0.14);
 }
 
 /* ── Botões ── */
@@ -2013,6 +2089,78 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 
 .pn-dia-row.on {
   background: rgba(255, 255, 255, 0.06);
+}
+
+.pn-dia-row.editing {
+  background: rgba(233, 154, 61, 0.08);
+}
+
+.pn-dia-task-item.editing {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.pn-dia-task-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 4px 4px 28px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(233, 154, 61, 0.35);
+  color-scheme: dark;
+}
+
+.pn-dia-edit-input,
+.pn-dia-edit-field {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(15, 16, 19, 0.78);
+  color: var(--ink);
+  font: 500 12.5px/1.3 var(--font);
+  color-scheme: dark;
+}
+
+.pn-dia-edit-input:focus-visible,
+.pn-dia-edit-field:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: 1px;
+}
+
+.pn-dia-edit-field:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pn-dia-task-editor-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1.1fr) minmax(0, 0.95fr);
+  gap: 6px;
+}
+
+.pn-dia-task-editor-acts {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.pn-dia-task-editor-acts .pn-dia-edit-hub {
+  margin-left: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pn-dia-task-editor,
+  .pn-dia-edit-input,
+  .pn-dia-edit-field {
+    transition: none;
+  }
 }
 
 .pn-dia-row .pn-row-text {
