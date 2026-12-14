@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.8.9",
+      "items": [
+        {
+          "icon": "keyboard",
+          "title": { "pt-BR": "Foco e leitura mais certos" },
+          "detail": { "pt-BR": "Avisos falados em um só canal, diálogos acessíveis e o foco do teclado preservado no Hub e no Quadro." }
+        },
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Ditado mais confiável" },
+          "detail": { "pt-BR": "A captura de voz tem um árbitro único, e o texto só sai do buffer depois da confirmação do ditado." }
+        },
+        {
+          "icon": "bolt",
+          "title": { "pt-BR": "Avisos do Lumen em fila" },
+          "detail": { "pt-BR": "A ilha aparece em silêncio, os avisos seguem por prioridade e a entrega é confirmada." }
+        },
+        {
+          "icon": "chat",
+          "title": { "pt-BR": "WhatsApp e e-mail" },
+          "detail": { "pt-BR": "A conversa não fica presa na última mensagem e o Outlook pessoal e o Gmail conectam direto." }
+        }
+      ]
+    },
+    {
       "version": "0.8.8",
       "items": [
         {
