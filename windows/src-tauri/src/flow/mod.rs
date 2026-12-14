@@ -1554,7 +1554,10 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
             speech::preload_profile(profile);
         }
     }
-    if before.voice != prefs.voice || before.mic != prefs.mic {
+    if before.voice != prefs.voice
+        || before.voice_via_chat != prefs.voice_via_chat
+        || before.mic != prefs.mic
+    {
         if before.mic != prefs.mic {
             stop_mic_test(&app, &flow);
             crate::voice::restart(&app);
