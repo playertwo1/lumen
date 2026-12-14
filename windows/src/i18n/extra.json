@@ -10399,6 +10399,12 @@
     "No conversation matches your search.": {
       "zh-Hans": "没有符合搜索的对话。", "hi": "खोज से कोई बातचीत मेल नहीं खाती।", "es": "Ninguna conversación coincide con la búsqueda.", "ar": "لا توجد محادثة تطابق البحث.", "fr": "Aucune conversation ne correspond à la recherche.", "bn": "অনুসন্ধানের সাথে কোনো কথোপকথন মেলেনি।", "pt-BR": "Nenhuma conversa corresponde à busca.", "ru": "Нет чатов, подходящих под запрос.", "id": "Tidak ada percakapan yang cocok dengan pencarian.", "de": "Keine Unterhaltung passt zur Suche.", "tr": "Aramayla eşleşen sohbet yok.", "ko": "검색과 일치하는 대화가 없습니다.", "ja": "検索に一致する会話はありません。"
     },
+    "No items match the current filter.": {
+      "zh-Hans": "没有符合当前筛选条件的项目。", "hi": "वर्तमान फ़िल्टर से कोई आइटम मेल नहीं खाता।", "es": "Ningún elemento coincide con el filtro actual.", "ar": "لا توجد عناصر تطابق عامل التصفية الحالي.", "fr": "Aucun élément ne correspond au filtre actuel.", "bn": "বর্তমান ফিল্টারের সাথে কোনো আইটেম মেলেনি।", "pt-BR": "Nenhum item corresponde ao filtro atual.", "ru": "Нет элементов, соответствующих текущему фильтру.", "id": "Tidak ada item yang cocok dengan filter saat ini.", "de": "Kein Element entspricht dem aktuellen Filter.", "tr": "Geçerli filtreyle eşleşen öğe yok.", "ko": "현재 필터와 일치하는 항목이 없습니다.", "ja": "現在のフィルターに一致する項目はありません。"
+    },
+    "Filters cleared.": {
+      "zh-Hans": "筛选已清除。", "hi": "फ़िल्टर साफ़ किए गए।", "es": "Filtros borrados.", "ar": "تم مسح عوامل التصفية.", "fr": "Filtres effacés.", "bn": "ফিল্টার মুছে ফেলা হয়েছে।", "pt-BR": "Filtros limpos.", "ru": "Фильтры очищены.", "id": "Filter dibersihkan.", "de": "Filter zurückgesetzt.", "tr": "Filtreler temizlendi.", "ko": "필터가 초기화되었습니다.", "ja": "フィルターをクリアしました。"
+    },
     "My day": {
       "pt-BR": "Meu dia"
     },
