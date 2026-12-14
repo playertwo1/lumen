@@ -343,7 +343,10 @@ export interface HubOptions {
   version: string;
   flowPages: Partial<Record<PageId, FlowPageRenderer>>;
   /** Draws the island's settings for one of the Notch pages into `container`. */
-  renderNotch(page: PageId, container: HTMLElement): Promise<void>;
+  renderNotch(
+    page: PageId,
+    container: HTMLElement,
+  ): Promise<void> | Promise<() => void>;
   /** Returns user-configured global shortcut bindings for displaying badges in the command palette. */
   getShortcutBindings?: () => Bindings | undefined;
 }
@@ -633,7 +636,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         page_.append(hero(def.id, def.title(), def.subtitle?.() ?? null));
         const container = h("div", { id: "settings-root" });
         page_.append(container);
-        await opts.renderNotch(def.id, container);
+        const cleanup = await opts.renderNotch(def.id, container);
+        if (typeof cleanup === "function") ctx.onLeave = cleanup;
       }
     } catch {
       failed = true;
