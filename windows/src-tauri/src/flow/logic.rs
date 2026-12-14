@@ -78,6 +78,10 @@ impl KeyLogic {
         self.phase != Phase::Idle
     }
 
+    pub fn is_holding(&self) -> bool {
+        matches!(self.phase, Phase::Holding { .. })
+    }
+
     pub fn key_down(&mut self, t: f64) -> Action {
         // Down again while held: autorepeat, unless the gap says the release was lost.
         let repeat = self.held && t - self.last_down <= STUCK_GAP;

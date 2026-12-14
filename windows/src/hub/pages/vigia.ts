@@ -130,6 +130,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     target: "",
     interval: 5,
   };
+  let editingId: string | null = null;
+  let editTarget = "";
+  let checkingId: string | null = null;
 
   function show(result: VigiaResult<VigiaView>) {
     if (left) return;
@@ -158,8 +161,57 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     }
     clear(stateBox);
     view = result.value;
+    if (editingId && !view.vigias.some((w) => w.id === editingId)) {
+      editingId = null;
+      editTarget = "";
+    }
     recordUnseenBriefs(view);
     draw();
+  }
+
+  function startEdit(w: Watcher) {
+    message.clear();
+    editingId = w.id;
+    editTarget = w.targetId || w.target;
+    draw();
+    const field = listBox.querySelector?.(
+      ".vg-edit-row input, .vg-edit-row select",
+    ) as HTMLElement | null;
+    field?.focus?.();
+  }
+
+  function cancelEdit() {
+    message.clear();
+    editingId = null;
+    editTarget = "";
+    draw();
+  }
+
+  function saveEdit(w: Watcher) {
+    const problem = targetError(w.kind, editTarget);
+    if (problem) {
+      message.show(problem, { force: true });
+      return;
+    }
+    void VigiaBridge.update(w.id, editTarget.trim()).then((r) => {
+      if (r.ok) {
+        editingId = null;
+        editTarget = "";
+      }
+      show(r);
+    });
+  }
+
+  function checkNow(id: string) {
+    if (checkingId === id) return;
+    checkingId = id;
+    message.clear();
+    draw();
+    void VigiaBridge.checkNow(id).then((r) => {
+      if (checkingId === id) checkingId = null;
+      show(r);
+      if (!r.ok) draw();
+    });
   }
 
   function numberInput(
@@ -315,7 +367,63 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       ),
     );
     card.append(head);
-    if (w.target) card.append(h("div", { class: "av-quote", text: w.target }));
+    const isEditing = editingId === w.id && needsTarget(w.kind);
+    if (isEditing) {
+      const editRow = h("div", { class: "vg-edit-row" });
+      if (w.kind === "message") {
+        const chats = view?.chats ?? [];
+        const options: [string, string][] = [
+          ["", t("Choose the conversation")],
+          ...chats.map((c): [string, string] => [c.chatId, c.name]),
+        ];
+        if (editTarget && !chats.some((c) => c.chatId === editTarget)) {
+          options.push([editTarget, w.target || editTarget]);
+        }
+        const chatSelect = select(
+          options,
+          editTarget,
+          (id) => {
+            editTarget = id;
+          },
+          contextualLabel(t("Conversation"), context),
+        );
+        editRow.append(chatSelect);
+      } else {
+        const placeholder =
+          w.kind === "ci"
+            ? t("Repository (owner/name)")
+            : t("Sender address (part of it)");
+        const input = h("input", {
+          type: "text",
+          class: "hub-input vg-edit-input",
+          placeholder,
+          "aria-label": contextualLabel(placeholder, context),
+          value: editTarget,
+        }) as HTMLInputElement;
+        input.value = editTarget;
+        input.addEventListener("input", () => {
+          editTarget = input.value;
+        });
+        input.addEventListener("keydown", (e: KeyboardEvent) => {
+          if (e.key === "Enter") saveEdit(w);
+          else if (e.key === "Escape") cancelEdit();
+        });
+        editRow.append(input);
+      }
+      editRow.append(
+        contextualButton(
+          t("Save"),
+          context,
+          () => saveEdit(w),
+          "primary",
+          true,
+        ),
+        contextualButton(t("Cancel"), context, cancelEdit, "", true),
+      );
+      card.append(editRow);
+    } else if (w.target) {
+      card.append(h("div", { class: "av-quote", text: w.target }));
+    }
     if (w.ci) {
       const ciClass =
         w.ci.state === "failed" ? "hub-note vg-val-danger" : "hub-note";
@@ -324,6 +432,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       if (detail)
         card.append(h("div", { class: "hub-note vg-tabular", text: detail }));
     }
+    const actionBtns = h("div", { class: "vg-action-btns" });
     const confirmSlot = h("div", { class: "hub-confirm-slot" });
     const removeBtn = contextualButton(
       t("Remove watcher"),
@@ -342,15 +451,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       "danger",
       true,
     );
-    const actions = h(
-      "div",
-      { class: "av-actions" },
-      h("span", { text: t("Every") }),
-      interval,
-      h("span", { text: t("min") }),
-    );
     if (w.offByFailures) {
-      actions.append(
+      actionBtns.append(
         contextualButton(
           "Reativar vigia",
           context,
@@ -360,8 +462,38 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
-    actions.append(removeBtn);
-    card.append(actions, confirmSlot);
+    if (needsTarget(w.kind) && !isEditing) {
+      actionBtns.append(
+        contextualButton(t("Edit"), context, () => startEdit(w), "", true),
+      );
+    }
+    const checkBtn = contextualButton(
+      t("Check now"),
+      context,
+      () => checkNow(w.id),
+      "",
+      true,
+    );
+    checkBtn.disabled = checkingId === w.id;
+    if (checkingId === w.id) {
+      checkBtn.setAttribute("aria-busy", "true");
+    }
+    actionBtns.append(checkBtn, removeBtn);
+    card.append(
+      h(
+        "div",
+        { class: "av-actions vg-watcher-actions" },
+        h(
+          "div",
+          { class: "vg-interval-group" },
+          h("span", { text: t("Every") }),
+          interval,
+          h("span", { text: t("min") }),
+        ),
+        actionBtns,
+      ),
+      confirmSlot,
+    );
     const next = nextLabel(w);
     if (next)
       card.append(h("div", { class: "hub-note vg-tabular", text: next }));

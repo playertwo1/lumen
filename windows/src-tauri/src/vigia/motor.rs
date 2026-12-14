@@ -113,7 +113,7 @@ pub fn summary_due(state: &State, now_ms: i64, zone: &str) -> bool {
 }
 
 /// Aplica a leitura a um vigia: devolve o resultado e se avisa ou se foi desligado.
-fn evaluate(v: &mut Vigia, reading: Reading, now_ms: i64) -> (Res, bool, bool) {
+pub(crate) fn evaluate(v: &mut Vigia, reading: Reading, now_ms: i64) -> (Res, bool, bool) {
     v.next_ms = now_ms + v.interval_ms();
     fn fail(v: &mut Vigia) -> bool {
         v.failures += 1;

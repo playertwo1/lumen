@@ -47,7 +47,7 @@ object Pills {
         PillDefinition("integration_stripe", "Stripe", "#0570DE", PillCategory.SERVICE),
         PillDefinition("integration_spotify", "Spotify", "#1DB954", PillCategory.SERVICE),
         PillDefinition("integration_youtubemusic", "YouTube Music", "#FF0033", PillCategory.SERVICE),
-        PillDefinition("integration_player", "Player de música", "#8B5CF6", PillCategory.SERVICE),
+        PillDefinition("integration_player", "Player de música", "#E99A3D", PillCategory.SERVICE),
         PillDefinition("integration_mail", "Mail", "#2F8CFF", PillCategory.SERVICE),
         PillDefinition("integration_whatsapp", "WhatsApp", "#25D366", PillCategory.SERVICE),
         PillDefinition("integration_avisos_windows", "Avisos do Windows", "#8B93FF", PillCategory.SERVICE),

@@ -11,8 +11,8 @@ pub mod audio;
 mod fetch;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -298,12 +298,12 @@ pub fn status() -> ModelsStatus {
 }
 
 pub fn is_ready() -> bool {
-    PARAKEET.is_present()
+    PARAKEET.is_present() || WHISPER.is_present()
 }
 
 /// A model can turn a dictation into text.
 pub fn dictation_ready() -> bool {
-    PARAKEET.is_present() || whisper_chosen()
+    PARAKEET.is_present() || WHISPER.is_present()
 }
 
 fn emit_status(app: &AppHandle) {
@@ -707,41 +707,96 @@ pub fn unload() {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DecodePriority {
     Final,
+    Background,
     Preview,
 }
 
-/// Coordinates final vs. preview transcriptions and serializes ONNX recognizer decodes.
+/// Outcome of a transcription attempt against `DecodeGate`.
+#[derive(Debug, Clone)]
+pub enum DecodeOutcome {
+    Transcript(Transcript),
+    Yielded,
+    Unavailable,
+}
+
+struct GateState {
+    final_pending: usize,
+    decoding: bool,
+}
+
+/// Coordinates final, background, and preview transcriptions and serializes ONNX recognizer decodes.
 struct DecodeGate {
-    final_pending: AtomicUsize,
-    decode_lock: Mutex<()>,
+    state: Mutex<GateState>,
+    cvar: Condvar,
 }
 
 impl DecodeGate {
     fn new() -> Self {
         Self {
-            final_pending: AtomicUsize::new(0),
-            decode_lock: Mutex::new(()),
+            state: Mutex::new(GateState {
+                final_pending: 0,
+                decoding: false,
+            }),
+            cvar: Condvar::new(),
         }
     }
 
     fn begin_final(&self) -> FinalGuard<'_> {
-        self.final_pending.fetch_add(1, Ordering::SeqCst);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.final_pending += 1;
+        // Wake any preview caller waiting on an in-flight decode so it yields immediately.
+        self.cvar.notify_all();
         FinalGuard { gate: self }
     }
 
     fn has_final_pending(&self) -> bool {
-        self.final_pending.load(Ordering::Acquire) > 0
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .final_pending
+            > 0
     }
 
-    fn acquire_decode(&self, priority: DecodePriority) -> Option<std::sync::MutexGuard<'_, ()>> {
-        if priority == DecodePriority::Preview && self.has_final_pending() {
-            return None;
+    fn acquire_decode(&self, priority: DecodePriority) -> Option<DecodeGuard<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match priority {
+            DecodePriority::Final => {
+                while state.decoding {
+                    state = self.cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+                }
+                state.decoding = true;
+                Some(DecodeGuard { gate: self })
+            }
+            DecodePriority::Background => {
+                while state.decoding || state.final_pending > 0 {
+                    state = self.cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+                }
+                state.decoding = true;
+                Some(DecodeGuard { gate: self })
+            }
+            DecodePriority::Preview => loop {
+                if state.final_pending > 0 {
+                    return None;
+                }
+                if !state.decoding {
+                    state.decoding = true;
+                    return Some(DecodeGuard { gate: self });
+                }
+                state = self.cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+            },
         }
-        let guard = self.decode_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if priority == DecodePriority::Preview && self.has_final_pending() {
-            return None;
-        }
-        Some(guard)
+    }
+}
+
+struct DecodeGuard<'a> {
+    gate: &'a DecodeGate,
+}
+
+impl Drop for DecodeGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.decoding = false;
+        self.gate.cvar.notify_all();
     }
 }
 
@@ -751,7 +806,9 @@ pub(crate) struct FinalGuard<'a> {
 
 impl Drop for FinalGuard<'_> {
     fn drop(&mut self) {
-        self.gate.final_pending.fetch_sub(1, Ordering::SeqCst);
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.final_pending = state.final_pending.saturating_sub(1);
+        self.gate.cvar.notify_all();
     }
 }
 
@@ -768,6 +825,56 @@ pub fn is_final_pending() -> bool {
 #[cfg(test)]
 pub(crate) fn final_guard_for_test() -> FinalGuard<'static> {
     decode_gate().begin_final()
+}
+
+#[cfg(test)]
+type TestChunkDecoder = Arc<dyn Fn(&[f32]) -> Option<ChunkResult> + Send + Sync>;
+
+#[cfg(test)]
+fn test_decoder_slot() -> &'static Mutex<Option<TestChunkDecoder>> {
+    static SLOT: OnceLock<Mutex<Option<TestChunkDecoder>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(test)]
+fn active_test_decoder() -> Option<TestChunkDecoder> {
+    test_decoder_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+#[cfg(test)]
+pub(crate) struct TestDecoderGuard;
+
+#[cfg(test)]
+impl Drop for TestDecoderGuard {
+    fn drop(&mut self) {
+        *test_decoder_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// Installs a deterministic mock chunk decoder for cross-module concurrency tests
+/// without requiring ONNX model files on disk. Callers must hold `test_global_lock()`.
+#[cfg(test)]
+pub(crate) fn set_test_decoder<F>(decode: F) -> TestDecoderGuard
+where
+    F: Fn(&[f32]) -> Option<(String, Vec<String>, Vec<f32>)> + Send + Sync + 'static,
+{
+    let wrapped: TestChunkDecoder = Arc::new(move |audio| {
+        let (text, tokens, timestamps) = decode(audio)?;
+        Some(ChunkResult {
+            text,
+            tokens,
+            timestamps,
+        })
+    });
+    *test_decoder_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(wrapped);
+    TestDecoderGuard
 }
 
 /// A dictation into text, with the model picked for dictation.
@@ -790,18 +897,57 @@ pub fn transcribe_profile(profile: DictationProfile, samples: &[f32]) -> Option<
     }
 }
 
-/// Like `transcribe_profile`, but never swaps the engine: None when the
-/// profile's own model is missing, fails to load, or yields to pending final
-/// dictation (used by the live preview).
+/// Like `transcribe_profile`, but never swaps the engine and runs at background
+/// priority: waits behind pending final dictation instead of dropping transcripts,
+/// returning `None` only when the profile's own model is missing or fails to load.
 pub fn transcribe_profile_exact(profile: DictationProfile, samples: &[f32]) -> Option<Transcript> {
-    if decode_gate().has_final_pending() || !profile_ready(profile) {
+    #[cfg(test)]
+    if let Some(decoder) = active_test_decoder() {
+        return match transcribe_chunks(samples, decode_gate(), DecodePriority::Background, |a| {
+            decoder(a)
+        }) {
+            DecodeOutcome::Transcript(t) => Some(t),
+            DecodeOutcome::Yielded | DecodeOutcome::Unavailable => None,
+        };
+    }
+    if !profile_ready(profile) {
         return None;
     }
     let rec = match profile.exact_engine() {
         Engine::Whisper => whisper_recognizer(profile_language(profile))?,
         Engine::Parakeet => recognizer()?,
     };
-    transcribe_with(&rec, samples, DecodePriority::Preview)
+    transcribe_with(&rec, samples, DecodePriority::Background)
+}
+
+/// Best-effort transcription for live preview: never swaps the engine, yields
+/// immediately when final dictation is pending, and distinguishes yielding from
+/// model unavailability via `DecodeOutcome`.
+pub fn transcribe_profile_preview(profile: DictationProfile, samples: &[f32]) -> DecodeOutcome {
+    if decode_gate().has_final_pending() {
+        return DecodeOutcome::Yielded;
+    }
+    #[cfg(test)]
+    if let Some(decoder) = active_test_decoder() {
+        return transcribe_chunks(samples, decode_gate(), DecodePriority::Preview, |a| {
+            decoder(a)
+        });
+    }
+    if !profile_ready(profile) {
+        return DecodeOutcome::Unavailable;
+    }
+    let rec = match profile.exact_engine() {
+        Engine::Whisper => whisper_recognizer(profile_language(profile)),
+        Engine::Parakeet => recognizer(),
+    };
+    let Some(rec) = rec else {
+        return if decode_gate().has_final_pending() {
+            DecodeOutcome::Yielded
+        } else {
+            DecodeOutcome::Unavailable
+        };
+    };
+    transcribe_with_outcome(&rec, samples, DecodePriority::Preview)
 }
 
 /// What was said, and each word with its place in the audio.
@@ -855,6 +1001,17 @@ fn transcribe_with(
     samples: &[f32],
     priority: DecodePriority,
 ) -> Option<Transcript> {
+    match transcribe_with_outcome(rec, samples, priority) {
+        DecodeOutcome::Transcript(t) => Some(t),
+        DecodeOutcome::Yielded | DecodeOutcome::Unavailable => None,
+    }
+}
+
+fn transcribe_with_outcome(
+    rec: &OfflineRecognizer,
+    samples: &[f32],
+    priority: DecodePriority,
+) -> DecodeOutcome {
     transcribe_chunks(samples, decode_gate(), priority, |audio| {
         let stream = rec.create_stream();
         stream.accept_waveform(SAMPLE_RATE as i32, audio);
@@ -873,12 +1030,12 @@ fn transcribe_chunks<F>(
     gate: &DecodeGate,
     priority: DecodePriority,
     mut decode_chunk: F,
-) -> Option<Transcript>
+) -> DecodeOutcome
 where
     F: FnMut(&[f32]) -> Option<ChunkResult>,
 {
     if priority == DecodePriority::Preview && gate.has_final_pending() {
-        return None;
+        return DecodeOutcome::Yielded;
     }
     let mut out = Transcript::default();
     for (offset, chunk) in audio::split_for_model(samples, SAMPLE_RATE, MAX_CHUNK_SECONDS) {
@@ -887,7 +1044,9 @@ where
         }
         let audio = padded(chunk);
         let result = {
-            let _decode_guard = gate.acquire_decode(priority)?;
+            let Some(_decode_guard) = gate.acquire_decode(priority) else {
+                return DecodeOutcome::Yielded;
+            };
             decode_chunk(&audio)
         };
         let Some(result) = result else {
@@ -917,7 +1076,7 @@ where
         out.words.extend(words);
     }
     touch();
-    Some(out)
+    DecodeOutcome::Transcript(out)
 }
 
 /// Parakeet's tokens (" Ne", " vous", " dem", "ande", "z") → words with times.
@@ -1108,7 +1267,7 @@ mod tests {
                 timestamps: vec![0.0],
             })
         });
-        assert!(preview.is_none());
+        assert!(matches!(preview, DecodeOutcome::Yielded));
         assert!(!called);
 
         // Still blocked until every pending final request completes.
@@ -1128,11 +1287,127 @@ mod tests {
             })
         });
         assert!(called);
-        assert_eq!(preview.unwrap().text, "olá");
+        match preview {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "olá"),
+            other => panic!("expected Transcript, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn background_decode_waits_for_final_guard_and_completes_after_drop() {
+        let gate = Arc::new(DecodeGate::new());
+        let final_guard = gate.begin_final();
+        let started = Arc::new(AtomicBool::new(false));
+        let decoded = Arc::new(AtomicBool::new(false));
+
+        let gate_bg = Arc::clone(&gate);
+        let started_bg = Arc::clone(&started);
+        let decoded_bg = Arc::clone(&decoded);
+        let handle = std::thread::spawn(move || {
+            let samples = vec![0.1f32; SAMPLE_RATE as usize];
+            started_bg.store(true, Ordering::SeqCst);
+            transcribe_chunks(&samples, &gate_bg, DecodePriority::Background, |_| {
+                decoded_bg.store(true, Ordering::SeqCst);
+                Some(ChunkResult {
+                    text: "nota".into(),
+                    tokens: vec!["nota".into()],
+                    timestamps: vec![0.0],
+                })
+            })
+        });
+
+        while !started.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            !decoded.load(Ordering::SeqCst),
+            "background decode must wait while FinalGuard is active"
+        );
+
+        drop(final_guard);
+        match handle.join().unwrap() {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "nota"),
+            other => panic!("expected Transcript, got {other:?}"),
+        }
+        assert!(decoded.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn final_decode_runs_ahead_of_queued_background_and_preview_yields() {
+        use std::sync::mpsc;
+
+        let gate = Arc::new(DecodeGate::new());
+        let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+
+        // Hold the decode slot with an in-flight chunk so both Background and Final queue up.
+        let active_decode = gate
+            .acquire_decode(DecodePriority::Background)
+            .expect("initial slot");
+
+        let (bg_ready_tx, bg_ready_rx) = mpsc::channel();
+        let gate_bg = Arc::clone(&gate);
+        let order_bg = Arc::clone(&order);
+        let bg_handle = std::thread::spawn(move || {
+            let samples = vec![0.1f32; SAMPLE_RATE as usize];
+            bg_ready_tx.send(()).unwrap();
+            transcribe_chunks(&samples, &gate_bg, DecodePriority::Background, |_| {
+                order_bg.lock().unwrap().push("background");
+                Some(ChunkResult {
+                    text: "bg".into(),
+                    tokens: vec!["bg".into()],
+                    timestamps: vec![0.0],
+                })
+            })
+        });
+        bg_ready_rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+
+        // Final arrives while the initial decode is still running: must beat queued Background.
+        let (final_ready_tx, final_ready_rx) = mpsc::channel();
+        let gate_final = Arc::clone(&gate);
+        let order_final = Arc::clone(&order);
+        let final_handle = std::thread::spawn(move || {
+            let samples = vec![0.1f32; SAMPLE_RATE as usize];
+            let _guard = gate_final.begin_final();
+            final_ready_tx.send(()).unwrap();
+            transcribe_chunks(&samples, &gate_final, DecodePriority::Final, |_| {
+                order_final.lock().unwrap().push("final");
+                Some(ChunkResult {
+                    text: "final".into(),
+                    tokens: vec!["final".into()],
+                    timestamps: vec![0.0],
+                })
+            })
+        });
+        final_ready_rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+
+        // Preview yields immediately while Final is pending.
+        let preview_samples = vec![0.1f32; SAMPLE_RATE as usize];
+        let preview_outcome =
+            transcribe_chunks(&preview_samples, &gate, DecodePriority::Preview, |_| {
+                panic!("preview must not run while final is pending");
+            });
+        assert!(matches!(preview_outcome, DecodeOutcome::Yielded));
+
+        // Release the initial decode slot: Final must acquire before queued Background.
+        drop(active_decode);
+
+        match final_handle.join().unwrap() {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "final"),
+            other => panic!("expected final Transcript, got {other:?}"),
+        }
+        match bg_handle.join().unwrap() {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "bg"),
+            other => panic!("expected background Transcript, got {other:?}"),
+        }
+        assert_eq!(*order.lock().unwrap(), vec!["final", "background"]);
     }
 
     #[test]
     fn decode_gate_serializes_concurrent_decodes() {
+        use std::sync::atomic::AtomicUsize;
         use std::sync::Barrier;
 
         let gate = Arc::new(DecodeGate::new());
@@ -1163,7 +1438,10 @@ mod tests {
             }));
         }
         for handle in handles {
-            assert_eq!(handle.join().unwrap().unwrap().text, "ok");
+            match handle.join().unwrap() {
+                DecodeOutcome::Transcript(t) => assert_eq!(t.text, "ok"),
+                other => panic!("expected Transcript, got {other:?}"),
+            }
         }
         assert_eq!(max_concurrent.load(Ordering::SeqCst), 1);
     }
@@ -1178,7 +1456,6 @@ mod tests {
 
         let mut finished_at = None;
         let transcript = transcribe_chunks(&samples, &gate, DecodePriority::Final, |_| {
-            std::thread::sleep(Duration::from_millis(15));
             finished_at = Some(Instant::now());
             Some(ChunkResult {
                 text: "teste".into(),
@@ -1187,7 +1464,10 @@ mod tests {
             })
         });
 
-        assert_eq!(transcript.unwrap().text, "teste");
+        match transcript {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "teste"),
+            other => panic!("expected Transcript, got {other:?}"),
+        }
         let updated = *last_use().lock().unwrap();
         assert!(updated > stale);
         assert!(updated >= finished_at.unwrap());
