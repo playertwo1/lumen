@@ -10,6 +10,7 @@ import {
   columnTitle,
   groupByColumn,
   isMailCard,
+  isOrbitCard,
   isSessionCard,
   type KanbanBoard,
   type KanbanCard,
@@ -44,12 +45,12 @@ export interface QuadroOpts {
   onDragStateChange?: (dragging: boolean) => void;
 }
 
-/** A aba em que o cartão abre no painel; tarefa e promessa abrem em Meu dia. */
+/** A aba em que o cartão abre no painel; tarefa abre o editor inline em Meu dia e promessa permanece no Quadro. */
 export function areaDoCartao(card: KanbanCard): PainelArea | null {
   if (isMailCard(card)) return card.mail ? "email" : null;
   if (isSessionCard(card)) return "agentes";
   if (card.kind === "conversa") return "whatsapp";
-  if (card.kind === "tarefa" || card.kind === "promessa") return "dia";
+  if (card.kind === "tarefa") return "dia";
   return null;
 }
 
@@ -61,6 +62,7 @@ export function colunasDoQuadro(showDone: boolean): KanbanColumn[] {
 export function kindLabel(card: KanbanCard): string {
   if (isMailCard(card)) return t("E-mail");
   if (isSessionCard(card)) return t("Agent");
+  if (isOrbitCard(card)) return "Orbit";
   if (card.kind === "tarefa") return t("Task");
   if (card.kind === "promessa") return t("Promise");
   return card.group ? t("Group chat") : "WhatsApp";
@@ -138,20 +140,30 @@ function cardView(
       )
     : h("div", { class: "pn-q-open still" }, body);
   const highlighted = !!o.highlightCardId && card.id === o.highlightCardId;
-  const done = OPEN_COLUMNS.includes(card.column)
-    ? h("button", {
-        type: "button",
-        class: "pn-q-done",
-        "aria-label": itemActionLabel(t("Mark done"), card.title),
-        text: t("Mark done"),
-        disabled: o.busy,
-        onclick: (e: Event) => {
-          e.stopPropagation();
-          o.move(card, "feito");
-        },
-        onkeydown: (e: Event) => e.stopPropagation(),
-      })
-    : null;
+  const readOnly = isOrbitCard(card);
+  const done =
+    !readOnly && OPEN_COLUMNS.includes(card.column)
+      ? h("button", {
+          type: "button",
+          class: "pn-q-done",
+          "aria-label": itemActionLabel(t("Mark done"), card.title),
+          text: t("Mark done"),
+          disabled: o.busy,
+          onclick: (e: Event) => {
+            e.stopPropagation();
+            o.move(card, "feito");
+          },
+          onkeydown: (e: Event) => e.stopPropagation(),
+        })
+      : null;
+  const foot = readOnly
+    ? null
+    : h(
+        "div",
+        { class: "pn-q-foot" },
+        done,
+        moveMenu(card, o.busy, (to) => o.move(card, to)),
+      );
   const classes = ["pn-q-card"];
   if (highlighted) classes.push("pn-q-card-highlight");
   if (triage.isFocused) classes.push("pn-q-card-focused");
@@ -162,20 +174,15 @@ function cardView(
       "data-card-id": card.id,
       "data-status": card.status,
       tabindex: triage.isTabbable ? "0" : "-1",
-      draggable: "true",
+      draggable: readOnly ? "false" : "true",
     },
     main,
-    h(
-      "div",
-      { class: "pn-q-foot" },
-      done,
-      moveMenu(card, o.busy, (to) => o.move(card, to)),
-    ),
+    foot,
   );
   el.addEventListener("focus", () => triage.onFocus());
   el.addEventListener("focusin", () => triage.onFocus());
   el.addEventListener("dragstart", (event) => {
-    if (o.busy || isEditableTarget(event.target)) {
+    if (readOnly || o.busy || isEditableTarget(event.target)) {
       event.preventDefault();
       return;
     }

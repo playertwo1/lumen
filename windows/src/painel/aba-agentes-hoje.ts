@@ -76,12 +76,12 @@ export function isCodexAgent(name: string): boolean {
   return name.trim().toLocaleLowerCase("pt-BR").includes("codex");
 }
 
-function defaultOpenRecent(s: HistorySession) {
+export function defaultOpenRecent(s: HistorySession) {
   if (isCodexAgent(s.agent)) void Bridge.openCodexSession(s.sessionId);
   else void Bridge.openSession(s.sessionId || null, s.project ?? null);
 }
 
-function defaultOpenDelegated(c: KanbanCard) {
+export function defaultOpenDelegated(c: KanbanCard) {
   const parts = c.title.split(" · ").map((p) => p.trim());
   const agent = parts[0] ?? "";
   const project = parts.length >= 2 ? parts.slice(1).join(" · ") : null;

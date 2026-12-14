@@ -8,22 +8,44 @@
 
 use serde::{Deserialize, Serialize};
 
-/// The most items kept, pinned ones included.
+/// Default maximum items kept, pinned ones included.
 pub const MAX_ITEMS: usize = 50;
+/// Lowest configurable retention limit.
+pub const MIN_MAX_ITEMS: usize = 50;
+/// Highest configurable retention limit.
+pub const MAX_MAX_ITEMS: usize = 500;
+/// Maximum file paths kept for a single `Kind::Files` copy.
+pub const MAX_FILES: usize = 50;
 /// Pinned items never fall out of the ring; this many at most, so there is always room for new copies.
 pub const MAX_PINNED: usize = 20;
 /// A text longer than this (in characters) is not kept.
 pub const MAX_TEXT_CHARS: usize = 100_000;
 /// One picture, as PNG bytes.
 pub const MAX_IMAGE_BYTES: usize = 8 * 1024 * 1024;
-/// All the pictures together, as PNG bytes (they live in memory only).
+/// All the pictures together, as PNG bytes (unpinned ones live in memory only).
 pub const MAX_IMAGES_TOTAL: usize = 48 * 1024 * 1024;
+
+/// Clamps the retention limit to the supported `[50, 500]` range.
+pub fn clamp_max_items(limit: usize) -> usize {
+    limit.clamp(MIN_MAX_ITEMS, MAX_MAX_ITEMS)
+}
+
+/// Extracts the file or folder basename from a Windows or POSIX path.
+pub fn file_basename(path: &str) -> &str {
+    let trimmed = path.trim().trim_end_matches(['\\', '/']);
+    trimmed
+        .rsplit(['\\', '/'])
+        .next()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(trimmed)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     Text,
     Image,
+    Files,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -33,24 +55,31 @@ pub enum KindFilter {
     All,
     Text,
     Image,
+    Files,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub id: u64,
     pub kind: Kind,
-    /// The copied text; empty for a picture.
+    /// The copied text; empty for a picture or file list.
     pub text: String,
-    /// A picture's small preview, as a `data:image/png;base64,…` address; empty for text.
+    /// A picture's small preview, as a `data:image/png;base64,…` address; empty for text or files.
     pub thumb: String,
     pub width: u32,
     pub height: u32,
-    /// What tells one picture from another (a hash of its bytes); 0 for text.
+    /// What tells one picture from another (a hash of its bytes); 0 for text or files.
     pub key: u64,
-    /// A picture's PNG size, for the memory budget; 0 for text.
+    /// A picture's PNG size, for the memory budget; 0 for text or files.
     pub bytes: usize,
     pub pinned: bool,
     pub at_ms: u64,
+    /// Human-readable source application name (e.g. "Figma", "VS Code"), if known.
+    pub source_app: Option<String>,
+    /// Normalized lowercase source application identifier (process stem), if known.
+    pub source_app_id: Option<String>,
+    /// Copied file paths for `Kind::Files` entries (paths only, capped at `MAX_FILES`).
+    pub files: Vec<String>,
 }
 
 /// What the clipboard says about the copy's privacy (see `skip`).
@@ -69,34 +98,54 @@ pub struct Marks {
     /// `ExcludeClipboardContentFromMonitorProcessing` is on the clipboard: what password managers set.
     pub exclude_monitor: bool,
     pub history: HistoryMark,
-    /// Files copied in the Explorer: not a text or a picture to keep.
+    /// Files copied in the Explorer (`CF_HDROP`). Recorded as `Kind::Files` unless privacy marks block it.
     pub has_files: bool,
 }
 
 /// Whether this copy must not be recorded: a password manager asked for it
-/// (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0), or it is a list of files.
+/// (`ExcludeClipboardContentFromMonitorProcessing`, `CanIncludeInClipboardHistory` = 0 or unreadable).
 pub fn skip(marks: &Marks) -> bool {
     marks.exclude_monitor
-        || marks.has_files
         || matches!(
             marks.history,
             HistoryMark::Value(0) | HistoryMark::Unreadable
         )
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct History {
     /// Newest first.
     items: Vec<Item>,
     next_id: u64,
+    max_items: usize,
+}
+
+impl Default for History {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl History {
     pub fn new() -> Self {
+        Self::with_max_items(MAX_ITEMS)
+    }
+
+    pub fn with_max_items(max_items: usize) -> Self {
         History {
             items: Vec::new(),
             next_id: 1,
+            max_items: clamp_max_items(max_items),
         }
+    }
+
+    pub fn max_items(&self) -> usize {
+        self.max_items
+    }
+
+    pub fn set_max_items(&mut self, max_items: usize) {
+        self.max_items = clamp_max_items(max_items);
+        self.trim();
     }
 
     /// Newest first, in the order they were last copied.
@@ -128,7 +177,19 @@ impl History {
 
     /// A text copy. None when it is blank or too long to keep. The same text again moves to the front
     /// (keeping its pin) instead of making a second item.
+    #[allow(dead_code)]
     pub fn add_text(&mut self, text: &str, now_ms: u64) -> Option<u64> {
+        self.add_text_with_source(text, now_ms, None, None)
+    }
+
+    /// A text copy with optional source application metadata.
+    pub fn add_text_with_source(
+        &mut self,
+        text: &str,
+        now_ms: u64,
+        source_app: Option<String>,
+        source_app_id: Option<String>,
+    ) -> Option<u64> {
         if text.trim().is_empty() || text.chars().count() > MAX_TEXT_CHARS {
             return None;
         }
@@ -137,7 +198,7 @@ impl History {
             .iter()
             .position(|i| i.kind == Kind::Text && i.text == text)
         {
-            return Some(self.bring_to_front(pos, now_ms));
+            return Some(self.bring_to_front_with_source(pos, now_ms, source_app, source_app_id));
         }
         let id = self.new_id();
         self.items.insert(
@@ -153,6 +214,9 @@ impl History {
                 bytes: 0,
                 pinned: false,
                 at_ms: now_ms,
+                source_app,
+                source_app_id,
+                files: Vec::new(),
             },
         );
         self.trim();
@@ -160,6 +224,7 @@ impl History {
     }
 
     /// A picture copy (its PNG bytes are kept by the caller under the returned id).
+    #[allow(dead_code)]
     pub fn add_image(
         &mut self,
         key: u64,
@@ -169,6 +234,22 @@ impl History {
         thumb: String,
         now_ms: u64,
     ) -> Option<u64> {
+        self.add_image_with_source(key, bytes, width, height, thumb, now_ms, None, None)
+    }
+
+    /// A picture copy with optional source application metadata.
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_image_with_source(
+        &mut self,
+        key: u64,
+        bytes: usize,
+        width: u32,
+        height: u32,
+        thumb: String,
+        now_ms: u64,
+        source_app: Option<String>,
+        source_app_id: Option<String>,
+    ) -> Option<u64> {
         if bytes == 0 || bytes > MAX_IMAGE_BYTES {
             return None;
         }
@@ -177,7 +258,7 @@ impl History {
             .iter()
             .position(|i| i.kind == Kind::Image && i.key == key)
         {
-            return Some(self.bring_to_front(pos, now_ms));
+            return Some(self.bring_to_front_with_source(pos, now_ms, source_app, source_app_id));
         }
         let id = self.new_id();
         self.items.insert(
@@ -193,6 +274,56 @@ impl History {
                 bytes,
                 pinned: false,
                 at_ms: now_ms,
+                source_app,
+                source_app_id,
+                files: Vec::new(),
+            },
+        );
+        self.trim();
+        Some(id)
+    }
+
+    /// A `CF_HDROP` file-list copy (paths only, capped at `MAX_FILES`).
+    pub fn add_files(
+        &mut self,
+        files: Vec<String>,
+        now_ms: u64,
+        source_app: Option<String>,
+        source_app_id: Option<String>,
+    ) -> Option<u64> {
+        let cleaned: Vec<String> = files
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .take(MAX_FILES)
+            .collect();
+        if cleaned.is_empty() {
+            return None;
+        }
+        if let Some(pos) = self
+            .items
+            .iter()
+            .position(|i| i.kind == Kind::Files && i.files == cleaned)
+        {
+            return Some(self.bring_to_front_with_source(pos, now_ms, source_app, source_app_id));
+        }
+        let id = self.new_id();
+        self.items.insert(
+            0,
+            Item {
+                id,
+                kind: Kind::Files,
+                text: String::new(),
+                thumb: String::new(),
+                width: 0,
+                height: 0,
+                key: 0,
+                bytes: 0,
+                pinned: false,
+                at_ms: now_ms,
+                source_app,
+                source_app_id,
+                files: cleaned,
             },
         );
         self.trim();
@@ -202,6 +333,26 @@ impl History {
     fn bring_to_front(&mut self, pos: usize, now_ms: u64) -> u64 {
         let mut item = self.items.remove(pos);
         item.at_ms = now_ms;
+        let id = item.id;
+        self.items.insert(0, item);
+        id
+    }
+
+    fn bring_to_front_with_source(
+        &mut self,
+        pos: usize,
+        now_ms: u64,
+        source_app: Option<String>,
+        source_app_id: Option<String>,
+    ) -> u64 {
+        let mut item = self.items.remove(pos);
+        item.at_ms = now_ms;
+        if source_app.is_some() {
+            item.source_app = source_app;
+        }
+        if source_app_id.is_some() {
+            item.source_app_id = source_app_id;
+        }
         let id = item.id;
         self.items.insert(0, item);
         id
@@ -247,8 +398,9 @@ impl History {
         before - self.items.len()
     }
 
-    /// Searches all stored items (full in-memory text up to `MAX_TEXT_CHARS`) in display order
-    /// (pinned first, then newest), filtered by `kind` and `pinned_only`.
+    /// Searches all stored items (full in-memory text up to `MAX_TEXT_CHARS`, image dimensions,
+    /// file basenames, and source app names) in display order (pinned first, then newest),
+    /// filtered by `kind` and `pinned_only`.
     pub fn search(&self, query: &str, kind: KindFilter, pinned_only: bool) -> Vec<&Item> {
         let needle = query.trim().to_lowercase();
         self.display_order()
@@ -261,10 +413,22 @@ impl History {
                     KindFilter::All => true,
                     KindFilter::Text => item.kind == Kind::Text,
                     KindFilter::Image => item.kind == Kind::Image,
+                    KindFilter::Files => item.kind == Kind::Files,
                 }
             })
             .filter(|item| {
                 if needle.is_empty() {
+                    return true;
+                }
+                let app_matches = item
+                    .source_app
+                    .as_deref()
+                    .is_some_and(|app| app.to_lowercase().contains(&needle))
+                    || item
+                        .source_app_id
+                        .as_deref()
+                        .is_some_and(|id| id.to_lowercase().contains(&needle));
+                if app_matches {
                     return true;
                 }
                 match item.kind {
@@ -276,6 +440,14 @@ impl History {
                         );
                         meta.contains(&needle)
                     }
+                    Kind::Files => {
+                        let meta = format!("{} arquivos arquivo", item.files.len());
+                        meta.contains(&needle)
+                            || item
+                                .files
+                                .iter()
+                                .any(|p| file_basename(p).to_lowercase().contains(&needle))
+                    }
                 }
             })
             .collect()
@@ -285,9 +457,9 @@ impl History {
         self.items.iter().map(|i| i.bytes).sum()
     }
 
-    /// Drops the oldest unpinned items past 50, and the oldest unpinned pictures past the memory budget.
+    /// Drops the oldest unpinned items past `max_items`, and the oldest unpinned pictures past the memory budget.
     fn trim(&mut self) {
-        while self.items.len() > MAX_ITEMS {
+        while self.items.len() > self.max_items {
             match self.items.iter().rposition(|i| !i.pinned) {
                 Some(pos) => {
                     self.items.remove(pos);
@@ -309,7 +481,8 @@ impl History {
         }
     }
 
-    /// The text items, newest first, for the sealed file (pictures are never saved).
+    /// The text items, newest first (legacy helper).
+    #[allow(dead_code)]
     pub fn stored_texts(&self) -> Vec<StoredText> {
         self.items
             .iter()
@@ -318,16 +491,71 @@ impl History {
                 text: i.text.clone(),
                 pinned: i.pinned,
                 at_ms: i.at_ms,
+                source_app: i.source_app.clone(),
+                source_app_id: i.source_app_id.clone(),
             })
             .collect()
     }
 
-    /// Rebuilds the list from what was saved (newest first). Anything that no longer passes the rules is left out.
+    /// Full serializable snapshot: texts, file lists, and metadata for pinned images.
+    pub fn stored_history(&self) -> StoredHistory {
+        let mut texts = Vec::new();
+        let mut pinned_images = Vec::new();
+        let mut files = Vec::new();
+        for i in &self.items {
+            match i.kind {
+                Kind::Text => texts.push(StoredText {
+                    text: i.text.clone(),
+                    pinned: i.pinned,
+                    at_ms: i.at_ms,
+                    source_app: i.source_app.clone(),
+                    source_app_id: i.source_app_id.clone(),
+                }),
+                Kind::Image if i.pinned => pinned_images.push(StoredPinnedImage {
+                    key: i.key,
+                    width: i.width,
+                    height: i.height,
+                    at_ms: i.at_ms,
+                    source_app: i.source_app.clone(),
+                    source_app_id: i.source_app_id.clone(),
+                }),
+                Kind::Image => {}
+                Kind::Files => files.push(StoredFiles {
+                    files: i.files.clone(),
+                    pinned: i.pinned,
+                    at_ms: i.at_ms,
+                    source_app: i.source_app.clone(),
+                    source_app_id: i.source_app_id.clone(),
+                }),
+            }
+        }
+        StoredHistory {
+            version: 2,
+            texts,
+            pinned_images,
+            files,
+        }
+    }
+
+    /// Rebuilds the list from legacy `Vec<StoredText>` (newest first). Anything that no longer passes the rules is left out.
+    #[allow(dead_code)]
     pub fn from_stored(stored: Vec<StoredText>) -> Self {
-        let mut history = History::new();
+        Self::from_stored_with_limit(stored, MAX_ITEMS)
+    }
+
+    /// Rebuilds the list from legacy `Vec<StoredText>` with a configurable retention limit.
+    #[allow(dead_code)]
+    pub fn from_stored_with_limit(stored: Vec<StoredText>, max_items: usize) -> Self {
+        let limit = clamp_max_items(max_items);
+        let mut history = History::with_max_items(limit);
         // Oldest first, so each add lands in front of the older ones.
-        for entry in stored.into_iter().take(MAX_ITEMS).rev() {
-            if let Some(id) = history.add_text(&entry.text, entry.at_ms) {
+        for entry in stored.into_iter().take(limit).rev() {
+            if let Some(id) = history.add_text_with_source(
+                &entry.text,
+                entry.at_ms,
+                entry.source_app,
+                entry.source_app_id,
+            ) {
                 if entry.pinned {
                     history.set_pinned(id, true);
                 }
@@ -345,6 +573,74 @@ pub struct StoredText {
     pub pinned: bool,
     #[serde(default)]
     pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_app_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredPinnedImage {
+    pub key: u64,
+    #[serde(default)]
+    pub width: u32,
+    #[serde(default)]
+    pub height: u32,
+    #[serde(default)]
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_app_id: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredFiles {
+    pub files: Vec<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default)]
+    pub at_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_app: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_app_id: Option<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StoredHistory {
+    #[serde(default)]
+    pub version: u32,
+    #[serde(default)]
+    pub texts: Vec<StoredText>,
+    #[serde(default)]
+    pub pinned_images: Vec<StoredPinnedImage>,
+    #[serde(default)]
+    pub files: Vec<StoredFiles>,
+}
+
+impl StoredHistory {
+    /// Parses either the v2 `StoredHistory` object or a legacy `Vec<StoredText>` array.
+    pub fn from_json_slice(plain: &[u8]) -> Option<Self> {
+        if let Ok(stored) = serde_json::from_slice::<StoredHistory>(plain) {
+            return Some(stored);
+        }
+        serde_json::from_slice::<Vec<StoredText>>(plain)
+            .ok()
+            .map(|texts| StoredHistory {
+                version: 1,
+                texts,
+                pinned_images: Vec::new(),
+                files: Vec::new(),
+            })
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.texts.is_empty() && self.pinned_images.is_empty() && self.files.is_empty()
+    }
 }
 
 /// Counts non-empty lines in `text`.
@@ -560,7 +856,13 @@ mod tests {
             history: HistoryMark::Value(1),
             ..open
         }));
+        // CF_HDROP files are now recorded unless OS privacy marks block them.
+        assert!(!skip(&Marks {
+            has_files: true,
+            ..open
+        }));
         assert!(skip(&Marks {
+            exclude_monitor: true,
             has_files: true,
             ..open
         }));
@@ -588,11 +890,15 @@ mod tests {
                 text: "  ".into(),
                 pinned: true,
                 at_ms: 0,
+                source_app: None,
+                source_app_id: None,
             },
             StoredText {
                 text: "ok".into(),
                 pinned: false,
                 at_ms: 0,
+                source_app: None,
+                source_app_id: None,
             },
         ];
         let h = History::from_stored(junk);
@@ -602,9 +908,108 @@ mod tests {
                 text: format!("{n}"),
                 pinned: false,
                 at_ms: 0,
+                source_app: None,
+                source_app_id: None,
             })
             .collect();
         assert_eq!(History::from_stored(many).items().len(), MAX_ITEMS);
+    }
+
+    #[test]
+    fn max_items_clamps_between_50_and_500_and_trims_when_lowered() {
+        assert_eq!(clamp_max_items(10), MIN_MAX_ITEMS);
+        assert_eq!(clamp_max_items(200), 200);
+        assert_eq!(clamp_max_items(9999), MAX_MAX_ITEMS);
+
+        let mut h = History::with_max_items(200);
+        assert_eq!(h.max_items(), 200);
+        let pinned = h.add_text("fixo", 0).unwrap();
+        assert!(h.set_pinned(pinned, true));
+        for n in 1..120 {
+            h.add_text(&format!("item {n}"), n);
+        }
+        assert_eq!(h.items().len(), 120);
+
+        h.set_max_items(50);
+        assert_eq!(h.max_items(), 50);
+        assert_eq!(h.items().len(), 50);
+        assert!(
+            h.contains(pinned),
+            "pinned item survives lowering max_items"
+        );
+    }
+
+    #[test]
+    fn files_items_dedupe_cap_at_50_and_search_by_basename_and_source_app() {
+        let mut h = History::new();
+        let many: Vec<String> = (0..70)
+            .map(|i| format!(r"C:\Users\Public\doc-{i}.pdf"))
+            .collect();
+        let id = h
+            .add_files(many, 10, Some("Explorer".into()), Some("explorer".into()))
+            .unwrap();
+        let item = h.get(id).unwrap();
+        assert_eq!(item.kind, Kind::Files);
+        assert_eq!(item.files.len(), MAX_FILES);
+        assert_eq!(item.source_app.as_deref(), Some("Explorer"));
+
+        // Duplicate list moves to front keeping same id
+        let dup = h
+            .add_files(
+                item.files.clone(),
+                20,
+                Some("Explorer".into()),
+                Some("explorer".into()),
+            )
+            .unwrap();
+        assert_eq!(dup, id);
+        assert_eq!(h.items().len(), 1);
+
+        // Search by basename, source app, and kind filter
+        assert_eq!(h.search("doc-49.pdf", KindFilter::All, false).len(), 1);
+        assert_eq!(h.search("explorer", KindFilter::All, false).len(), 1);
+        assert_eq!(h.search("", KindFilter::Files, false).len(), 1);
+        assert_eq!(h.search("", KindFilter::Text, false).len(), 0);
+    }
+
+    #[test]
+    fn stored_history_parses_v2_and_legacy_vec_stored_text() {
+        let legacy_json = br#"[{"text":"legado","pinned":true,"atMs":42}]"#;
+        let migrated = StoredHistory::from_json_slice(legacy_json).unwrap();
+        assert_eq!(migrated.version, 1);
+        assert_eq!(migrated.texts.len(), 1);
+        assert_eq!(migrated.texts[0].text, "legado");
+        assert!(migrated.texts[0].pinned);
+        assert_eq!(migrated.texts[0].at_ms, 42);
+        assert!(migrated.pinned_images.is_empty());
+        assert!(migrated.files.is_empty());
+
+        let mut h = History::new();
+        let img = h
+            .add_image_with_source(
+                99,
+                100,
+                640,
+                480,
+                "thumb".into(),
+                10,
+                Some("Figma".into()),
+                Some("figma".into()),
+            )
+            .unwrap();
+        h.set_pinned(img, true);
+        h.add_files(
+            vec![r"C:\relatorio.pdf".into()],
+            11,
+            Some("Explorer".into()),
+            Some("explorer".into()),
+        );
+        let snap = h.stored_history();
+        let json = serde_json::to_vec(&snap).unwrap();
+        let parsed = StoredHistory::from_json_slice(&json).unwrap();
+        assert_eq!(parsed, snap);
+        assert_eq!(parsed.pinned_images.len(), 1);
+        assert_eq!(parsed.files.len(), 1);
     }
 
     #[test]
