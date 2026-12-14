@@ -610,31 +610,41 @@ pub fn approval_requester(app: &tauri::AppHandle) -> TauriApprovalRequester {
 
 /// Inicializa permissões do Mochi e o servidor MCP local na partida do Tauri.
 pub fn setup(app: &tauri::AppHandle) {
-    let config_path = permissions::default_config_path();
-    let marker_path = permissions::default_init_marker_path();
-    if let Err(err) = permissions::bootstrap_default_if_first_run(&config_path, &marker_path) {
-        crate::log::line(format!("mochi permissions bootstrap failed: {err}"));
-    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = tauri::async_runtime::spawn_blocking(|| {
+            let config_path = permissions::default_config_path();
+            let marker_path = permissions::default_init_marker_path();
+            if let Err(err) =
+                permissions::bootstrap_default_if_first_run(&config_path, &marker_path)
+            {
+                crate::log::line(format!("mochi permissions bootstrap failed: {err}"));
+            }
+        })
+        .await;
 
-    if let Some(runtime) = app.try_state::<MochiRuntime>() {
-        let status = runtime.permissions.status();
-        if !status.healthy {
-            if let Some(reason) = status.fail_closed_reason {
-                crate::log::line(format!("mochi permissions fail-closed: {reason}"));
+        if let Some(runtime) = app.try_state::<MochiRuntime>() {
+            let status = runtime.permissions.status();
+            if !status.healthy {
+                if let Some(reason) = status.fail_closed_reason {
+                    crate::log::line(format!("mochi permissions fail-closed: {reason}"));
+                }
+            }
+
+            let endpoint_path = mcp_server::default_endpoint_path();
+            let runtime_clone = runtime.inner().clone();
+            match mcp_server::McpServerHandle::start(
+                runtime_clone,
+                Some(app.clone()),
+                endpoint_path,
+            )
+            .await
+            {
+                Ok(handle) => runtime.set_mcp_handle(handle),
+                Err(err) => crate::log::line(format!("mochi mcp server start failed: {err}")),
             }
         }
-
-        let endpoint_path = mcp_server::default_endpoint_path();
-        let runtime_clone = runtime.inner().clone();
-        match tauri::async_runtime::block_on(mcp_server::McpServerHandle::start(
-            runtime_clone,
-            Some(app.clone()),
-            endpoint_path,
-        )) {
-            Ok(handle) => runtime.set_mcp_handle(handle),
-            Err(err) => crate::log::line(format!("mochi mcp server start failed: {err}")),
-        }
-    }
+    });
 }
 
 /// Encerra o servidor MCP local do Mochi e remove o arquivo de descoberta.

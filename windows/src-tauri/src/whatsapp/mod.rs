@@ -1584,11 +1584,40 @@ pub struct ConversationView {
 
 type Previews = std::collections::HashMap<String, Message>;
 
+/// Limite de prévias mantidas em memória para evitar crescimento sem fim em sessões longas.
+const MAX_PANEL_PREVIEWS: usize = 200;
+
 /// O que a lista do gateway e as últimas mensagens lidas ficam guardando, só em memória.
 #[derive(Default)]
 struct PanelCache {
     chats: Vec<(String, String, i64)>,
     previews: Previews,
+}
+
+impl PanelCache {
+    fn insert_preview(&mut self, key: String, message: Message) {
+        self.insert_preview_capped(key, message, MAX_PANEL_PREVIEWS);
+    }
+
+    fn insert_preview_capped(&mut self, key: String, message: Message, max: usize) {
+        if max == 0 {
+            self.previews.clear();
+            return;
+        }
+        self.previews.insert(key, message);
+        if self.previews.len() > max {
+            let excess = self.previews.len() - max;
+            let mut order: Vec<(i64, String)> = self
+                .previews
+                .iter()
+                .map(|(k, m)| (m.date, k.clone()))
+                .collect();
+            order.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            for (_, evict_key) in order.into_iter().take(excess) {
+                self.previews.remove(&evict_key);
+            }
+        }
+    }
 }
 
 static PANEL_CACHE: LazyLock<Mutex<PanelCache>> =
@@ -1729,7 +1758,7 @@ pub async fn panel_chats() -> Result<Vec<ChatRow>, String> {
     let mut cache = panel_cache();
     for preview in fetched_previews {
         if let Ok((chat, Some(m))) = preview {
-            cache.previews.insert(model::normalized(&chat), m);
+            cache.insert_preview(model::normalized(&chat), m);
         }
     }
     let rows = merge_rows(
@@ -2599,5 +2628,30 @@ mod tests {
             base,
             Duration::from_secs(30),
         ));
+    }
+
+    #[test]
+    fn panel_cache_previews_evicts_oldest_entries_beyond_cap() {
+        let mut cache = PanelCache::default();
+        for i in 0..10i64 {
+            let key = format!("55000000000{i:02}@s.whatsapp.net");
+            let m = Message::new(&format!("m{i}"), &key, &key, "hi", 1000 + i * 10);
+            cache.insert_preview_capped(key, m, 5);
+        }
+        assert_eq!(cache.previews.len(), 5);
+        for evicted in 0..5 {
+            let key = format!("55000000000{evicted:02}@s.whatsapp.net");
+            assert!(
+                !cache.previews.contains_key(&key),
+                "oldest preview {key} should have been evicted"
+            );
+        }
+        for kept in 5..10 {
+            let key = format!("55000000000{kept:02}@s.whatsapp.net");
+            assert!(
+                cache.previews.contains_key(&key),
+                "newest preview {key} should be retained"
+            );
+        }
     }
 }

@@ -6,7 +6,7 @@
 #[cfg(all(test, target_os = "windows", target_env = "msvc"))]
 std::arch::global_asm!(
     ".section .drectve,\"yn\"",
-    ".ascii \" /MANIFEST:EMBED /MANIFESTDEPENDENCY:\\\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\\\" \"",
+    ".ascii \" /MANIFESTDEPENDENCY:\\\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\\\" \"",
 );
 
 mod action_cards;
@@ -1955,16 +1955,7 @@ pub fn run() {
             create_settings_window(&handle);
             // Same rule for Mochi's desktop window and the dictation pill.
             desktop::setup(&handle);
-            flow::setup(&handle);
-            notes::setup(&handle);
-            tasks::setup(&handle);
-            google::setup(&handle);
-            mochi::setup(&handle);
-            rotinas::start(&handle);
-            delegar::setup(&handle);
-            computer_use::acao::setup(&handle);
-            uso_agentes::setup(&handle);
-            clipboard::setup(&handle);
+            flow::pill::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the
@@ -2006,7 +1997,20 @@ pub fn run() {
                 "--- Coucou {} started ---",
                 env!("CARGO_PKG_VERSION")
             ));
-            hooks::ensure_hook_exe(&handle);
+            flow::setup(&handle);
+            notes::setup(&handle);
+            tasks::setup(&handle);
+            google::setup(&handle);
+            mochi::setup(&handle);
+            rotinas::start(&handle);
+            delegar::setup(&handle);
+            computer_use::acao::setup(&handle);
+            uso_agentes::setup(&handle);
+            clipboard::setup(&handle);
+            {
+                let hook_handle = handle.clone();
+                tauri::async_runtime::spawn_blocking(move || hooks::ensure_hook_exe(&hook_handle));
+            }
             pipe::start(handle.clone());
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
@@ -2029,15 +2033,12 @@ pub fn run() {
             // New versions: nothing goes to GitHub until the user agrees (update.rs).
             update::start(handle.clone());
             if loaded.autostart {
-                // Login items written before 0.5 start Coucou without --autostart:
-                // writing it again adds it, so the window stays hidden at login.
-                let _ = handle.autolaunch().enable();
-            }
-            let open_window = flow::get(&handle)
-                .map(|f| f.store.lock().unwrap().prefs.open_at_launch)
-                .unwrap_or(true);
-            if open_window && !launched_at_login() {
-                show_hub(&handle, None);
+                let manager = handle.autolaunch();
+                if !manager.is_enabled().unwrap_or(false) {
+                    // Login items written before 0.5 start Coucou without --autostart:
+                    // writing it again adds it, so the window stays hidden at login.
+                    let _ = manager.enable();
+                }
             }
             Ok(())
         })
@@ -2061,6 +2062,8 @@ pub fn run() {
                 tasks::shutdown(app);
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
+                mail::shutdown();
+                log::flush();
             }
         });
 }
@@ -2149,6 +2152,30 @@ mod tests {
                 super::check_hub_label(other),
                 Err("not from this window".into()),
                 "{other}"
+            );
+        }
+    }
+
+    #[test]
+    fn browser_args_match_tauri_conf() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("app.windows array in tauri.conf.json");
+        assert!(
+            !windows.is_empty(),
+            "expected at least one window in tauri.conf.json"
+        );
+        for win in windows {
+            let label = win["label"].as_str().unwrap_or("<unnamed>");
+            let args = win["additionalBrowserArgs"]
+                .as_str()
+                .unwrap_or_else(|| panic!("window {label} missing additionalBrowserArgs"));
+            assert_eq!(
+                args,
+                super::BROWSER_ARGS,
+                "window {label} additionalBrowserArgs must match lib::BROWSER_ARGS"
             );
         }
     }
