@@ -1826,6 +1826,7 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "finish" => flow.send(KeyEvent::Finish),
         "cancel" => flow.send(KeyEvent::Cancel),
         "note" => crate::notes::toggle(&app),
+        "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
         "stopNote" => crate::notes::stop(&app),
         "hub" => crate::show_hub(&app, None),
         "retryLast" => retry_last(&app, &flow),

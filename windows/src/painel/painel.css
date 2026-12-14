@@ -448,8 +448,84 @@
 }
 
 .pn-error {
-  font: 500 14px var(--font);
+  font: 500 14px / 1.5 var(--font);
   color: var(--red-text);
+  overflow-wrap: anywhere;
+}
+
+/* Cartão reutilizável de recuperação de erro (DESIGN.md: hub-card, borda hairline,
+   alerta coral, botão primário âmbar e secundário translúcido com raio de 10 px). */
+.pn-error-card {
+  max-width: 560px;
+  padding: 18px 20px;
+  border-radius: 14px;
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line-strong);
+}
+
+.pn-error-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.pn-error-icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--red-text);
+}
+
+.pn-error-content {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pn-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.pn-error-btn {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  padding: 8px 14px;
+  border-radius: 10px;
+  font: 600 13.5px / 1.2 var(--font);
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease, opacity 120ms ease;
+}
+
+.pn-error-btn.primary {
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  border: 1px solid transparent;
+}
+
+.pn-error-btn.primary:hover,
+.pn-error-btn.primary:focus-visible {
+  opacity: 0.9;
+}
+
+.pn-error-btn.secondary {
+  background: rgba(243, 238, 230, 0.08);
+  color: var(--hub-text);
+  border: 1px solid var(--hub-line-strong);
+  font-weight: 500;
+}
+
+.pn-error-btn.secondary:hover,
+.pn-error-btn.secondary:focus-visible {
+  background: rgba(243, 238, 230, 0.14);
 }
 
 /* ── Botões ── */

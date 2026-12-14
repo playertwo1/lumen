@@ -20,13 +20,14 @@ use windows::Win32::System::DataExchange::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, KillTimer, PostMessageW,
     PostQuitMessage, RegisterClassW, SetTimer, TranslateMessage, HWND_MESSAGE, MSG,
     WINDOW_EX_STYLE, WINDOW_STYLE, WM_CLOSE, WM_DESTROY, WM_TIMER, WNDCLASSW,
 };
 
-use super::history::{skip, HistoryMark, Marks, MAX_IMAGE_BYTES, MAX_TEXT_CHARS};
+use super::history::{skip, HistoryMark, Marks, MAX_FILES, MAX_IMAGE_BYTES, MAX_TEXT_CHARS};
 use super::image;
 
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
@@ -38,10 +39,16 @@ const CF_UNICODETEXT: u32 = 13;
 const CF_DIB: u32 = 8;
 const CF_HDROP: u32 = 15;
 
+pub struct CopyMeta {
+    pub source_app_id: Option<String>,
+    pub source_app: Option<String>,
+}
+
 /// What one copy held.
 pub enum Copied {
-    Text(String),
-    Png { bytes: Vec<u8> },
+    Text { text: String, meta: CopyMeta },
+    Png { bytes: Vec<u8>, meta: CopyMeta },
+    Files { files: Vec<String>, meta: CopyMeta },
 }
 
 static RUNNING: AtomicBool = AtomicBool::new(false);
@@ -215,18 +222,34 @@ fn format(name: PCWSTR) -> u32 {
 }
 
 fn read(hwnd: HWND) -> Read {
+    let fg = crate::flow::os::foreground_app();
+    if let Some((ref app_id, _)) = fg {
+        if super::is_excluded_app(app_id) {
+            return Read::Skip;
+        }
+    }
+    let meta = match fg {
+        Some((id, name)) => CopyMeta {
+            source_app_id: Some(id),
+            source_app: Some(name),
+        },
+        None => CopyMeta {
+            source_app_id: None,
+            source_app: None,
+        },
+    };
     unsafe {
         if OpenClipboard(Some(hwnd)).is_err() {
             return Read::Busy;
         }
-        let out = read_open();
+        let out = read_open(meta);
         let _ = CloseClipboard();
         out
     }
 }
 
 /// The clipboard is open.
-unsafe fn read_open() -> Read {
+unsafe fn read_open(meta: CopyMeta) -> Read {
     let marks = Marks {
         exclude_monitor: IsClipboardFormatAvailable(format(w!(
             "ExcludeClipboardContentFromMonitorProcessing"
@@ -241,7 +264,9 @@ unsafe fn read_open() -> Read {
     // Text first: a copy from a spreadsheet or a page carries a picture too, and the text is what was meant.
     if IsClipboardFormatAvailable(CF_UNICODETEXT).is_ok() {
         match read_text() {
-            Some(text) if !text.trim().is_empty() => return Read::Copied(Copied::Text(text)),
+            Some(text) if !text.trim().is_empty() => {
+                return Read::Copied(Copied::Text { text, meta })
+            }
             Some(_) => {}
             None => return Read::Skip,
         }
@@ -250,7 +275,7 @@ unsafe fn read_open() -> Read {
     if IsClipboardFormatAvailable(png).is_ok() {
         if let Some(bytes) = read_bytes(png, MAX_IMAGE_BYTES) {
             if image::png_size(&bytes).is_some_and(|(w, h)| image::size_ok(w, h)) {
-                return Read::Copied(Copied::Png { bytes });
+                return Read::Copied(Copied::Png { bytes, meta });
             }
         }
         return Read::Skip;
@@ -260,13 +285,45 @@ unsafe fn read_open() -> Read {
             if let Some((rgba, w, h)) = image::dib_to_rgba(&dib) {
                 if let Some(bytes) = image::encode_png(&rgba, w, h) {
                     if bytes.len() <= MAX_IMAGE_BYTES {
-                        return Read::Copied(Copied::Png { bytes });
+                        return Read::Copied(Copied::Png { bytes, meta });
                     }
                 }
             }
         }
     }
+    if marks.has_files {
+        if let Some(files) = read_files() {
+            return Read::Copied(Copied::Files { files, meta });
+        }
+    }
     Read::Skip
+}
+
+/// Reads copied file paths from `CF_HDROP` (paths only, capped at `MAX_FILES`).
+unsafe fn read_files() -> Option<Vec<String>> {
+    let handle = GetClipboardData(CF_HDROP).ok()?;
+    let hdrop = HDROP(handle.0);
+    let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
+    if count == 0 {
+        return None;
+    }
+    let limit = (count as usize).min(MAX_FILES);
+    let mut out = Vec::with_capacity(limit);
+    for i in 0..limit {
+        let len = DragQueryFileW(hdrop, i as u32, None);
+        if len == 0 {
+            continue;
+        }
+        let mut buf = vec![0u16; (len + 1) as usize];
+        let written = DragQueryFileW(hdrop, i as u32, Some(&mut buf));
+        if written > 0 {
+            let path = String::from_utf16_lossy(&buf[..written as usize]);
+            if !path.trim().is_empty() {
+                out.push(path);
+            }
+        }
+    }
+    (!out.is_empty()).then_some(out)
 }
 
 unsafe fn history_mark() -> HistoryMark {
