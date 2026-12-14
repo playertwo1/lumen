@@ -786,4 +786,50 @@ pub(super) mod tests {
         let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(compact.contains("\"-protocol_whitelist\",\"file\""));
     }
+
+    #[test]
+    fn transcribe_bytes_waits_for_concurrent_final_dictation_without_empty_drop() {
+        let _global = speech::test_global_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _decoder = speech::set_test_decoder(|_| {
+            Some((
+                "recado recebido".into(),
+                vec!["recado".into(), " recebido".into()],
+                vec![0.0, 0.4],
+            ))
+        });
+
+        let dir = temp_dir("concurrent-final");
+        let env = Env {
+            tmp_dir: dir.join("voz-tmp"),
+            ffmpeg: PathBuf::from("ffmpeg-nao-existe"),
+            transcribe: Arc::new(|samples| {
+                speech::transcribe_profile_exact(DictationProfile::Whisper, samples).map(|t| t.text)
+            }),
+        };
+        let wav = tone_wav(16_000, 1, 1.0);
+
+        let final_guard = speech::final_guard_for_test();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done_bg = Arc::clone(&done);
+        let handle = std::thread::spawn(move || {
+            let res = transcribe_bytes(&wav, &env);
+            done_bg.store(true, Ordering::SeqCst);
+            res
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(
+            !done.load(Ordering::SeqCst),
+            "WhatsApp voice transcription must wait for active FinalGuard instead of dropping"
+        );
+
+        drop(final_guard);
+        let text = handle
+            .join()
+            .unwrap()
+            .expect("WhatsApp voice job must not fail with Code::Empty");
+        assert_eq!(text, "recado recebido");
+    }
 }

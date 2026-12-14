@@ -720,6 +720,7 @@ pub(super) fn changed() {
     let Some(app) = APP.get() else { return };
     let view = st().view();
     let _ = app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, view);
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, SETTINGS_EVENT, ());
 }
 
 /// Abre o armazenamento com a chave do Credential Manager. Um arquivo que não abre é posto de lado
@@ -2768,6 +2769,22 @@ mod tests {
             stats.message_requests() < chat_count,
             "expected remaining queued chats to be cancelled, got {}",
             stats.message_requests()
+        );
+    }
+
+    #[test]
+    fn changed_emits_board_update_to_hub_and_island() {
+        let code = include_str!("pessoal.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            code.contains("app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, view)"),
+            "deve emitir para o Hub"
+        );
+        assert!(
+            code.contains("app.emit_to(crate::island::WINDOW_LABEL, SETTINGS_EVENT, ())"),
+            "deve emitir também para a Ilha sem expor PessoalView"
         );
     }
 }

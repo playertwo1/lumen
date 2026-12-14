@@ -370,7 +370,7 @@ test("tasks.ts empty states distinguish buckets, search query, and empty list wi
 test("notes.ts, vigia.ts, and rotinas.ts show actionable empty states and routine template chips only open the draft form", async () => {
   // 1. notes.ts with zero notes
   internals.invoke = async (cmd, args) => {
-    if (cmd === "notes_state")
+    if (cmd === "notes_list")
       return { notes: [], recording: null, working: [] };
     if (cmd === "personas_state") return null;
     return originalInvoke(cmd, args);

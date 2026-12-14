@@ -36,8 +36,30 @@ async function recordingPage(t, todos = []) {
     todos,
   };
   t.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "notes_state")
-      return { notes: [note], recording: null, working: [] };
+    if (cmd === "notes_list")
+      return {
+        notes: [
+          {
+            id: note.id,
+            title: note.title,
+            start: note.start,
+            startLocal: "",
+            status: note.status,
+            summary: note.summary,
+            keyPoints: note.keyPoints,
+            todos: note.todos,
+            commentCount: 0,
+          },
+        ],
+        recording: null,
+        working: [],
+      };
+    if (cmd === "notes_get")
+      return {
+        note: args?.id === note.id ? note : null,
+        recording: null,
+        working: [],
+      };
     return originalInvoke(cmd, args);
   });
   const page = root();
@@ -301,8 +323,30 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
   };
 
   t.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "notes_state")
-      return { notes: [note], recording: null, working: [] };
+    if (cmd === "notes_list")
+      return {
+        notes: [
+          {
+            id: note.id,
+            title: note.title,
+            start: note.start,
+            startLocal: "",
+            status: note.status,
+            summary: note.summary,
+            keyPoints: note.keyPoints,
+            todos: note.todos,
+            commentCount: note.comments?.length ?? 0,
+          },
+        ],
+        recording: null,
+        working: [],
+      };
+    if (cmd === "notes_get")
+      return {
+        note: args?.id === note.id ? note : null,
+        recording: null,
+        working: [],
+      };
     if (cmd === "personas_state")
       return {
         personas: [persona],
@@ -508,8 +552,30 @@ test("Anotador valida nota vazia, adapta contraste de avatar, marca persona desa
   };
 
   t.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "notes_state")
-      return { notes: [note], recording: null, working: [] };
+    if (cmd === "notes_list")
+      return {
+        notes: [
+          {
+            id: note.id,
+            title: note.title,
+            start: note.start,
+            startLocal: "",
+            status: note.status,
+            summary: note.summary,
+            keyPoints: note.keyPoints,
+            todos: note.todos,
+            commentCount: note.comments?.length ?? 0,
+          },
+        ],
+        recording: null,
+        working: [],
+      };
+    if (cmd === "notes_get")
+      return {
+        note: args?.id === note.id ? note : null,
+        recording: null,
+        working: [],
+      };
     if (cmd === "personas_state")
       return {
         personas,

@@ -110,7 +110,10 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       ),
       toggle(
         prefs.voiceViaChat,
-        (on) => void ctx.setPrefs((p) => (p.voiceViaChat = on)),
+        (on) =>
+          void ctx
+            .setPrefs((p) => (p.voiceViaChat = on))
+            .then(() => ctx.navigate("voice")),
       ),
     ),
     divider(),
@@ -120,14 +123,18 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       modelsControl(ctx, () => ctx.navigate("voice"), "whisper"),
     ),
   );
-  if (prefs.voice && !status.hasClaudeKey) {
+  if (prefs.voice && !prefs.voiceViaChat && !status.hasClaudeKey) {
     main.append(
-      h("div", {
-        class: "hub-warn",
-        text: t(
-          "Coucou answers with Claude: add your Claude key in Notch → Chat.",
-        ),
-      }),
+      h(
+        "div",
+        { class: "hub-warn hub-warn-action" },
+        h("span", {
+          text: t(
+            "Coucou answers with Claude: add your Claude key in Agents and connections → Chat.",
+          ),
+        }),
+        button(t("Open Chat"), () => void ctx.navigate("chat"), "", true),
+      ),
     );
   } else if (prefs.voice && !ready) {
     main.append(

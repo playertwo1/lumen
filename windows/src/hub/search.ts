@@ -3,7 +3,7 @@
 // Port of SettingsSearch.swift and SettingsSearchMatch.swift, extended with
 // Record<PageId, PageSearchMeta> exhaustiveness and live page derivation.
 
-import { N_, t } from "../i18n/i18n";
+import { language, N_, t, type Language } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
 import type { PageId } from "./shell";
 
@@ -948,10 +948,18 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
   },
 };
 
+const settingsEntriesCache = new Map<
+  "windows" | "linux",
+  SettingsSearchEntry[]
+>();
+
 /** Flattens PAGE_SEARCH_META into SettingsSearchEntry[] for a given platform. */
 export function buildSettingsEntries(
   platform: "windows" | "linux" = HOST_OS === "windows" ? "windows" : "linux",
 ): SettingsSearchEntry[] {
+  const cached = settingsEntriesCache.get(platform);
+  if (cached) return cached;
+
   const entries: SettingsSearchEntry[] = [];
   for (const [page, meta] of Object.entries(PAGE_SEARCH_META) as [
     PageId,
@@ -969,10 +977,152 @@ export function buildSettingsEntries(
       });
     }
   }
+  settingsEntriesCache.set(platform, entries);
   return entries;
 }
 
 export const SETTINGS_ENTRIES: SettingsSearchEntry[] = buildSettingsEntries();
+
+interface PreparedPageDescriptor {
+  page: PageSearchDescriptor;
+  titleNorm: string;
+  haystackNorm: string;
+}
+
+interface PreparedSettingEntry {
+  entry: SettingsSearchEntry;
+  titleNorm: string;
+  labelTexts: string[];
+  labelNorms: string[];
+  labelAllNorm: string;
+  keywordsNorm: string | null;
+}
+
+const preparedPagesCache = new WeakMap<
+  readonly PageSearchDescriptor[],
+  PreparedPageDescriptor[]
+>();
+
+const preparedEntriesCache = new WeakMap<
+  readonly SettingsSearchEntry[],
+  Map<Language, PreparedSettingEntry[]>
+>();
+
+function getPreparedPages(
+  pages: readonly PageSearchDescriptor[],
+): PreparedPageDescriptor[] {
+  const cached = preparedPagesCache.get(pages);
+  if (cached) return cached;
+
+  const prepared = pages.map((page) => {
+    const meta = PAGE_SEARCH_META[page.id];
+    return {
+      page,
+      titleNorm: normalize(page.title),
+      haystackNorm: normalize(
+        [
+          page.title,
+          page.subtitle ?? "",
+          page.groupTitle,
+          ...(meta?.synonyms ?? []),
+        ].join(" "),
+      ),
+    };
+  });
+  preparedPagesCache.set(pages, prepared);
+  return prepared;
+}
+
+function getPreparedEntries(
+  entries: readonly SettingsSearchEntry[],
+  lang: Language,
+): PreparedSettingEntry[] {
+  let byLang = preparedEntriesCache.get(entries);
+  if (!byLang) {
+    byLang = new Map();
+    preparedEntriesCache.set(entries, byLang);
+  }
+  const cached = byLang.get(lang);
+  if (cached) return cached;
+
+  const prepared = entries.map((entry) => {
+    const titleNorm = normalize(t(entry.title));
+    const labelTexts = entry.terms.map((k) => t(k));
+    const labelNorms = labelTexts.map(normalize);
+    return {
+      entry,
+      titleNorm,
+      labelTexts,
+      labelNorms,
+      labelAllNorm: labelNorms.join(" "),
+      keywordsNorm: entry.keywords?.length
+        ? normalize(entry.keywords.join(" "))
+        : null,
+    };
+  });
+  byLang.set(lang, prepared);
+  return prepared;
+}
+
+function matchPreparedSetting(
+  qWords: string[],
+  prepared: PreparedSettingEntry,
+  pageNorm: string,
+): MatchResult | null {
+  const { titleNorm, labelTexts, labelNorms, labelAllNorm, keywordsNorm } =
+    prepared;
+
+  let allInHead = true;
+  let allInHeadOrLabels = true;
+  for (let i = 0; i < qWords.length; i++) {
+    const w = qWords[i];
+    const inHead = titleNorm.includes(w) || pageNorm.includes(w);
+    if (!inHead) {
+      allInHead = false;
+      if (!labelAllNorm.includes(w)) {
+        allInHeadOrLabels = false;
+        break;
+      }
+    }
+  }
+
+  if (allInHead) return { kind: "box" };
+
+  if (allInHeadOrLabels) {
+    let bestIndex = -1;
+    let bestCount = 0;
+    for (let i = 0; i < labelNorms.length; i++) {
+      const text = labelNorms[i];
+      let count = 0;
+      for (let j = 0; j < qWords.length; j++) {
+        if (text.includes(qWords[j])) count++;
+      }
+      if (count > 0 && count > bestCount) {
+        bestIndex = i;
+        bestCount = count;
+      }
+    }
+    if (bestIndex < 0) return { kind: "box" };
+    return { kind: "label", label: labelTexts[bestIndex] };
+  }
+
+  if (keywordsNorm !== null) {
+    for (let i = 0; i < qWords.length; i++) {
+      const w = qWords[i];
+      if (
+        !titleNorm.includes(w) &&
+        !pageNorm.includes(w) &&
+        !labelAllNorm.includes(w) &&
+        !keywordsNorm.includes(w)
+      ) {
+        return null;
+      }
+    }
+    return { kind: "box" };
+  }
+
+  return null;
+}
 
 /**
  * Searches visible Hub pages and settings given a query string and page title resolver.
@@ -998,19 +1148,10 @@ export function searchSettings(
   const directPages: SettingsSearchHit[] = [];
   const indirectPages: SettingsSearchHit[] = [];
   if (options.pages) {
-    for (const page of options.pages) {
+    const preparedPages = getPreparedPages(options.pages);
+    for (const { page, titleNorm, haystackNorm } of preparedPages) {
       if (visiblePages && !visiblePages.has(page.id)) continue;
-      const meta = PAGE_SEARCH_META[page.id];
-      const titleNorm = normalize(page.title);
-      const haystack = normalize(
-        [
-          page.title,
-          page.subtitle ?? "",
-          page.groupTitle,
-          ...(meta?.synonyms ?? []),
-        ].join(" "),
-      );
-      if (!qWords.every((w) => haystack.includes(w))) continue;
+      if (!qWords.every((w) => haystackNorm.includes(w))) continue;
       const hit: SettingsSearchHit = {
         kind: "page",
         id: `page.${page.id}`,
@@ -1033,22 +1174,19 @@ export function searchSettings(
   // 2. Setting section hits filtered by visiblePages and platform.
   const boxes: SettingsSearchHit[] = [];
   const labels: SettingsSearchHit[] = [];
+  const preparedEntries = getPreparedEntries(entries, language());
+  const pageTitleNormCache = new Map<PageId, string>();
 
-  for (const entry of entries) {
+  for (const prepared of preparedEntries) {
+    const { entry } = prepared;
     if (visiblePages && !visiblePages.has(entry.page)) continue;
     if (entry.windowsOnly && platform !== "windows") continue;
-    const titleText = t(entry.title);
-    const pageText = getPageTitle(entry.page);
-    const labelTexts = entry.terms.map((k) => t(k));
-    let res = match(qWords, titleText, pageText, labelTexts);
-    if (!res && entry.keywords?.length) {
-      const keywordHaystack = normalize(
-        [titleText, pageText, ...labelTexts, ...entry.keywords].join(" "),
-      );
-      if (qWords.every((w) => keywordHaystack.includes(w))) {
-        res = { kind: "box" };
-      }
+    let pageNorm = pageTitleNormCache.get(entry.page);
+    if (pageNorm === undefined) {
+      pageNorm = normalize(getPageTitle(entry.page));
+      pageTitleNormCache.set(entry.page, pageNorm);
     }
+    const res = matchPreparedSetting(qWords, prepared, pageNorm);
     if (!res) continue;
     if (res.kind === "box") {
       boxes.push({ kind: "setting", entry, id: entry.id });

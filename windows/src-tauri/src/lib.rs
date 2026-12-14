@@ -1376,6 +1376,21 @@ fn open_settings_window(app: AppHandle, page: Option<String>) {
     show_hub(&app, Some(page.as_deref().unwrap_or("general")));
 }
 
+#[tauri::command]
+fn open_hub_palette(app: AppHandle) {
+    shortcuts::dispatch(&app, "openPalette");
+}
+
+#[tauri::command]
+fn trigger_shortcut(app: AppHandle, action: String) {
+    if matches!(
+        action.as_str(),
+        "openMeuDia" | "clipboardHistory" | "openPalette"
+    ) {
+        shortcuts::dispatch(&app, &action);
+    }
+}
+
 pub fn run() {
     // COM may launch the registered local server for an old toast after Coucou exits.
     // The class is only available in the live process; a new process must not open the app.
@@ -1443,6 +1458,8 @@ pub fn run() {
             clipboard::clipboard_clear,
             clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
+            clipboard::clipboard_get_prefs,
+            clipboard::clipboard_set_prefs,
             ocr::ocr_begin,
             ocr::ocr_copy,
             mail::mail_refresh,
@@ -1602,6 +1619,8 @@ pub fn run() {
             github_drafts::github_create_draft,
             open_n8n,
             open_settings_window,
+            open_hub_palette,
+            trigger_shortcut,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,
@@ -1825,6 +1844,7 @@ pub fn run() {
             flow::pill_focus,
             flow::pill_action,
             notes::notes_state,
+            notes::notes_list,
             notes::notes_get,
             notes::notes_start,
             notes::notes_idea,
@@ -1842,6 +1862,15 @@ pub fn run() {
             notes::personas_sync_adb,
             notes::notes_rename,
             notes::notes_rename_speaker,
+            notes::notes_update_summary,
+            notes::notes_update_key_points,
+            notes::notes_add_todo,
+            notes::notes_update_todo,
+            notes::notes_delete_todo,
+            notes::notes_update_line,
+            notes::notes_templates_list,
+            notes::notes_templates_save,
+            notes::notes_templates_delete,
             notes::notes_toggle_todo,
             notes::notes_virar_tarefa,
             notes::notes_set_review,
