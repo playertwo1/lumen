@@ -3925,7 +3925,7 @@ async function render() {
       rawStatus,
       agents,
       mcpAgents,
-      { agentsSection },
+      { liveAgentSessionsSection, agentsSection },
       { orcaAgentSection },
       { mcpSection },
     ] = await Promise.all([
@@ -3946,6 +3946,7 @@ async function render() {
     };
     const orca = Bridge.orcaState();
     buildSections = () => [
+      liveAgentSessionsSection(),
       claudeSection(status),
       agentsSection(agents),
       whenOrcaAnswers(

@@ -685,12 +685,32 @@ export async function tasksPage(
   activeCleanup?.();
   activeCleanup = null;
 
+  interface TasksPageState {
+    filter: FilterKind;
+    query: string;
+    editingId: string | null;
+  }
+
   const navTarget = _ctx?.consumeNavigationTarget?.() ?? null;
+  const savedState = _ctx?.getPageState?.<TasksPageState>("tasks");
   let snap: TasksSnapshot = (await TasksBridge.state()) ?? emptySnapshot();
-  let filter: FilterKind = "all";
-  let query = "";
+  let filter: FilterKind = savedState?.filter ?? "all";
+  let query = savedState?.query ?? "";
   let draftProposal: TodoProposal | null = null;
-  let editingId: string | null = null;
+  let editingId: string | null =
+    !navTarget?.taskId &&
+    savedState?.editingId &&
+    snap.items.some((item) => item.id === savedState.editingId)
+      ? savedState.editingId
+      : null;
+
+  function persistState() {
+    _ctx?.setPageState?.<TasksPageState>("tasks", {
+      filter,
+      query,
+      editingId,
+    });
+  }
   let focusTaskId: string | null = navTarget?.taskId ?? null;
   let draftTargetKey: string | null = null;
   let activeDraft: ScheduleFieldValues | null = null;
@@ -2269,6 +2289,7 @@ export async function tasksPage(
         filter,
         (next) => {
           filter = next;
+          persistState();
           renderList();
         },
       ),
@@ -2286,6 +2307,7 @@ export async function tasksPage(
     renderInspector();
     renderUndo();
     renderList();
+    void _ctx?.refreshCounters?.();
   }
 
   async function reload() {
@@ -2533,6 +2555,7 @@ export async function tasksPage(
   });
   searchInput.addEventListener("input", () => {
     query = searchInput.value ?? "";
+    persistState();
     renderList();
   });
 
@@ -2669,6 +2692,7 @@ export async function tasksPage(
   );
   void refreshGoogleState();
   activeCleanup = () => {
+    persistState();
     const captureDraft = captureDraftValue();
     if (captureDraft) {
       hubDrafts.save(TASKS_CAPTURE_DRAFT_KEY, captureDraft);

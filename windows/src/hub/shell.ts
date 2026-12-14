@@ -30,6 +30,11 @@ import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
 import type { PageSearchDescriptor } from "./search";
 import { createCommandIndex } from "./command-index";
 import { createCommandPalette } from "./command-palette";
+import {
+  fetchSidebarCounts,
+  groupCounterTotal,
+  type SidebarCounts,
+} from "./counters";
 import { ActionCardsBridge } from "../core/action-cards";
 
 export type PageId =
@@ -300,6 +305,7 @@ interface SidebarGroup {
   section: HTMLElement;
   heading: HTMLElement;
   label: HTMLElement;
+  countEl: HTMLElement;
 }
 
 /** Optional record/action target passed when deep-linking to a Hub page. */
@@ -332,6 +338,12 @@ export interface HubContext {
   ): HTMLElement;
   /** Set by a page: called when the page is left. */
   onLeave?: () => void;
+  /** Reads transient in-memory view state saved for a Hub page during this window's lifetime. */
+  getPageState?<T>(page: PageId): T | undefined;
+  /** Saves transient in-memory view state for a Hub page during this window's lifetime. */
+  setPageState?<T>(page: PageId, state: T): void;
+  /** Re-queries sidebar pending counters after a user resolves or updates an item. */
+  refreshCounters?(): Promise<void>;
 }
 
 export type FlowPageRenderer = (
@@ -436,10 +448,16 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let current: PageId = status.platform === "windows" ? "kanban" : "dictation";
   const pilotOn = await ActionCardsBridge.enabled();
   const items = new Map<PageId, HTMLElement>();
+  const itemCounts = new Map<PageId, HTMLElement>();
   const groups: SidebarGroup[] = [];
   const openGroups = readOpenGroups();
   const labels = new Map<PageId, HTMLElement>();
   const visiblePages = new Set<PageId>();
+  const pageStates = new Map<PageId, unknown>();
+  const pageScrollTop = new Map<PageId, number>();
+  let hasMountedPage = false;
+  let sidebarCounts: SidebarCounts = {};
+  let countersRefreshToken = 0;
   const statusLine = statusBanner({
     tag: "button",
     type: "button",
@@ -473,6 +491,49 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     el.focus?.({ preventScroll: true });
   };
 
+  function applySidebarCounts(counts: SidebarCounts) {
+    sidebarCounts = counts;
+    for (const [id, countEl] of itemCounts) {
+      const value = counts[id] ?? 0;
+      const itemEl = items.get(id);
+      const def = ALL_BY_ID.get(id);
+      if (value > 0) {
+        countEl.textContent = String(value);
+        countEl.hidden = false;
+        countEl.removeAttribute("hidden");
+        if (itemEl && def) {
+          itemEl.setAttribute("aria-label", `${def.title()} (${value})`);
+        }
+      } else {
+        countEl.textContent = "";
+        countEl.hidden = true;
+        countEl.setAttribute("hidden", "");
+        itemEl?.removeAttribute("aria-label");
+      }
+    }
+    for (const group of groups) {
+      const total = groupCounterTotal(group.pages, counts);
+      if (total > 0) {
+        group.countEl.textContent = String(total);
+        group.countEl.hidden = false;
+        group.countEl.removeAttribute("hidden");
+        group.heading.setAttribute("aria-label", `${group.title()} (${total})`);
+      } else {
+        group.countEl.textContent = "";
+        group.countEl.hidden = true;
+        group.countEl.setAttribute("hidden", "");
+        group.heading.removeAttribute("aria-label");
+      }
+    }
+  }
+
+  async function refreshCounters(): Promise<void> {
+    const token = ++countersRefreshToken;
+    const next = await fetchSidebarCounts(status.platform);
+    if (token !== countersRefreshToken) return;
+    applySidebarCounts(next);
+  }
+
   const ctx: HubContext = {
     get status() {
       return status;
@@ -498,6 +559,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     },
     hero: (page, title, subtitle, actions = [], compact = false) =>
       hero(page, title, subtitle, actions, compact),
+    getPageState: <T>(page: PageId) => pageStates.get(page) as T | undefined,
+    setPageState: <T>(page: PageId, state: T) => {
+      pageStates.set(page, state);
+    },
+    refreshCounters,
   };
 
   async function activateStatus() {
@@ -602,6 +668,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     options: { userInitiated?: boolean; target?: HubNavigationTarget } = {},
   ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
+    if (hasMountedPage) {
+      pageScrollTop.set(current, scroll.scrollTop ?? 0);
+    }
     ctx.onLeave?.();
     ctx.onLeave = undefined;
     pendingTarget = options.target ?? null;
@@ -666,6 +735,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
     clear(scroll);
     scroll.append(page_);
+    hasMountedPage = true;
     let focusTarget: HTMLElement = mainPanel;
     if (targetAnchor) {
       const el = page_.querySelector(
@@ -681,10 +751,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         el.classList.add("hub-card-glowing");
         focusTarget = el;
       } else {
-        scroll.scrollTop = 0;
+        scroll.scrollTop = pageScrollTop.get(def.id) ?? 0;
       }
     } else {
-      scroll.scrollTop = 0;
+      scroll.scrollTop = pageScrollTop.get(def.id) ?? 0;
     }
     if (options.userInitiated) {
       announce(def.title(), { politeness: "polite" });
@@ -851,6 +921,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (pages.length === 0) continue;
     for (const id of pages) visiblePages.add(id);
     const label = h("span", { text: group.title() });
+    const countEl = h("span", {
+      class: "hub-group-count",
+      "aria-hidden": "true",
+      hidden: true,
+    });
     const heading = h(
       "button",
       {
@@ -859,6 +934,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         "aria-controls": `hub-group-${group.id}`,
       },
       label,
+      countEl,
       icon("chevronRight"),
     );
     const list = h("div", { class: "hub-section-list" });
@@ -880,6 +956,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       section,
       heading,
       label,
+      countEl,
     };
     groups.push(entry);
     groupsContainer.append(section);
@@ -896,8 +973,14 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         },
       });
       const itemLabel = h("span", { text: p.title() });
-      b.append(icon(p.icon), itemLabel);
+      const itemCount = h("span", {
+        class: "hub-count",
+        "aria-hidden": "true",
+        hidden: true,
+      });
+      b.append(icon(p.icon), itemLabel, itemCount);
       items.set(p.id, b);
+      itemCounts.set(p.id, itemCount);
       labels.set(p.id, itemLabel);
       list.append(b);
     }
@@ -1007,15 +1090,29 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   root.append(skipLink, scrim, side, mainPanel);
   drawStatus();
   await show(current);
+  void refreshCounters();
 
   void onEvent<boolean>("hub-visible", (visible) => {
-    if (visible) palette.invalidate();
+    if (visible) {
+      palette.invalidate();
+      void refreshCounters();
+    }
   });
   void onEvent("hub-open-palette", () => {
     palette.open();
   });
   void onEvent("tasks-changed", () => {
     palette.invalidate();
+    void refreshCounters();
+  });
+  void onEvent("whatsapp-pessoal", () => {
+    void refreshCounters();
+  });
+  void onEvent("proativo-changed", () => {
+    void refreshCounters();
+  });
+  void onEvent("mail-changed", () => {
+    void refreshCounters();
   });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
@@ -1039,11 +1136,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         group.label.textContent = group.title();
         group.section.setAttribute("aria-label", group.title());
       }
+      applySidebarCounts(sidebarCounts);
       drawStatus();
       void show(current);
     },
     current: () => current,
     openPalette: () => palette.open(),
     closePalette: () => palette.close(),
+    refreshCounters,
   };
 }
