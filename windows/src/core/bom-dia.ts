@@ -43,6 +43,8 @@ import {
   type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
+import { NOMES_FONTE } from "./atencao";
+import { estaBloqueada, portao, silencioAgora } from "../island/atencao";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
 import { registerFalaLeaveHandler } from "./bom-dia-slot";
 
@@ -296,9 +298,10 @@ class FalasController {
       return;
     this.checking = true;
     try {
-      // O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta conta como silêncio.
-      // Quem fica de fora tenta de novo no próximo momento; o dia só é marcado quando a fala aparece.
+      // O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu) e o silêncio do Windows:
+      // quem fica de fora tenta de novo no próximo momento; o dia só é marcado quando a fala aparece.
       if (await this.emSilencio("bomDia")) return;
+      if (await this.emSilencioOs()) return;
       if (!(await this.permitidoPelaPolitica(host, "bomDia"))) return;
       const day = dayKey(now);
       // Se o resumo do dia já saiu pelo broker Rust (ex.: vigia), não repete o bom dia na ilha.
@@ -318,12 +321,13 @@ class FalasController {
       });
       // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
       if (!fala) return;
+      if ((await this.emSilencio()) || (await this.emSilencioOs())) return;
       window.setTimeout(() => {
-        // O dono pode ter começado algo nesse meio-tempo, ou outra volta já ter mostrado.
-        if (!this.quiet() || lastDay() === day) return;
+        // O dono pode ter começado algo nesse meio-tempo, bloqueado a tela, ou outra volta já ter mostrado.
+        if (!this.quiet() || estaBloqueada() || lastDay() === day) return;
+        if (!this.show(host, fala)) return;
         markDay(day);
         void Bridge.proativoMarcarBriefing(day);
-        this.show(host, fala);
       }, SHOW_DELAY_MS);
     } finally {
       this.checking = false;
@@ -358,6 +362,7 @@ class FalasController {
         this.checking = true;
         try {
           if (await this.emSilencio("instrucao")) return;
+          if (await this.emSilencioOs()) return;
           if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
           const atual = this.pendente;
           if (!atual || !this.quiet()) return;
@@ -400,6 +405,7 @@ class FalasController {
     this.checking = true;
     try {
       if (await this.emSilencio("instrucao")) return;
+      if (await this.emSilencioOs()) return;
       if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
@@ -422,12 +428,14 @@ class FalasController {
       } catch {
         // Uma leitura que quebrou conta como falha: espera e tenta de novo.
       }
+      const osQuietNow = await this.emSilencioOs();
+      if (osQuietNow && (!r || r.fim === "silencio")) return;
       const proxima = depoisDaTentativa(r?.fim, tentativas[devida.id], now);
       guardarTentativa(devida.id, proxima);
       if (!proxima) marcarInstrucao(devida.id, hoje);
       if (r?.fim !== "avisou" || !r.texto) return;
       const fala = falaDaInstrucao(r.texto, devida.id);
-      if (this.quiet()) this.show(host, fala);
+      if (this.quiet() && !osQuietNow) this.show(host, fala);
       else this.pendente = { fala, day: hoje };
     } finally {
       this.checking = false;
@@ -486,6 +494,7 @@ class FalasController {
     this.checking = true;
     try {
       if (await this.emSilencio("fecharDia")) return;
+      if (await this.emSilencioOs()) return;
       if (!(await this.permitidoPelaPolitica(host, "fecharDia"))) return;
       const snap = await TasksBridge.state();
       if (!snap) return;
@@ -494,10 +503,12 @@ class FalasController {
       // criada depois ainda pode fechar o dia. O dia só é marcado quando a fala aparece.
       const fala = fecharDia(snap.items ?? [], now);
       if (!fala) return;
+      if ((await this.emSilencio()) || (await this.emSilencioOs())) return;
       window.setTimeout(() => {
-        if (!this.quiet() || lastDay(LAST_CLOSE_KEY) === day) return;
+        if (!this.quiet() || estaBloqueada() || lastDay(LAST_CLOSE_KEY) === day)
+          return;
+        if (!this.show(host, fala)) return;
         markDay(day, LAST_CLOSE_KEY);
-        this.show(host, fala);
       }, SHOW_DELAY_MS);
     } finally {
       this.checking = false;
@@ -587,6 +598,7 @@ class FalasController {
     // "Só avisos importantes" barra a fala: então nada conta no teto e o aviso curto de sempre sai.
     if (!popAllowed(State.quietApp, "fala")) return "fallback";
     if (await this.emSilencio(fala.kind)) return "muted";
+    if (await this.emSilencioOs()) return "muted";
     if (!(await this.permitidoPelaPolitica(host, fala.kind))) return "fallback";
     const count = readCount();
     if (
@@ -703,12 +715,12 @@ class FalasController {
   }
 
   /** Abre a vista com esta fala (também usada pela prévia). */
-  show(host: FalaHost, fala: Fala) {
+  show(host: FalaHost, fala: Fala): boolean {
     if (fala.kind !== "adiadas") this.undo = [];
     this.pendenteResultado = null;
     this.current = fala;
     this.version++;
-    const abriu = host.alert("fala");
+    const abriu = Boolean(host.alert("fala"));
     if (abriu && isFalaSilenciavel(fala.kind)) {
       this.pendenteResultado = fala.kind;
       const targetHash =
@@ -718,13 +730,14 @@ class FalasController {
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
     if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, false))
       void this.dizer(fala);
+    return abriu;
   }
 
   /** A fala está sendo lida agora (a voz do app ainda não terminou). */
   private falando = false;
 
   private async dizer(fala: Fala) {
-    const silencio = await this.emSilencio();
+    const silencio = (await this.emSilencio()) || (await this.emSilencioOs());
     if (!podeFalar(State.settings.falaVoz ?? false, fala, silencio)) return;
     if (this.current !== fala) return;
     this.falando = true;
@@ -761,6 +774,15 @@ class FalasController {
       return emSilencio !== false;
     } catch {
       return true;
+    }
+  }
+
+  /** O estado de foco do Windows (tela bloqueada, tela cheia, apresentação ou "não perturbe"). */
+  private async emSilencioOs(): Promise<boolean> {
+    try {
+      return (await silencioAgora()) !== null;
+    } catch {
+      return false;
     }
   }
 
@@ -801,22 +823,38 @@ export async function handleProativoAviso(
     others: notice.others,
     source: notice.source,
   };
-  // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
-  if (effective.waiting > 0 && effective.others === 0) {
-    const outcome = await Falas.cutucarConversaResultado(
-      island,
-      effective.waiting,
-      now,
+  const entregar = async () => {
+    if (State.paused) return;
+    // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
+    if (effective.waiting > 0 && effective.others === 0) {
+      const outcome = await Falas.cutucarConversaResultado(
+        island,
+        effective.waiting,
+        now,
+      );
+      if (outcome === "shown" || outcome === "muted") return;
+    }
+    island.pushCompactNotice(
+      islandText(effective),
+      "#38BDF8",
+      effective.source === "vigia"
+        ? { kind: "hubPage", page: "vigia" }
+        : { kind: "hubPage", page: "avisos" },
+      9000,
+      effective.waiting > 0,
     );
-    if (outcome === "shown" || outcome === "muted") return;
-  }
-  island.pushCompactNotice(
-    islandText(effective),
-    "#38BDF8",
-    effective.source === "vigia"
-      ? { kind: "hubPage", page: "vigia" }
-      : { kind: "hubPage", page: "avisos" },
-    9000,
-    effective.waiting > 0,
+  };
+  const decisao = await portao(
+    {
+      fonte: "proativo",
+      app: NOMES_FONTE.proativo,
+      conversa: effective.source === "vigia" ? "Vigias" : "Avisos",
+    },
+    () => {
+      void entregar();
+    },
+    false,
   );
+  if (decisao === "fila") return;
+  await entregar();
 }

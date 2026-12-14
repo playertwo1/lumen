@@ -52,6 +52,8 @@ import { Sound } from "../core/sound";
 import { State, clampIslandZoom, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { popAllowed } from "../core/music";
+import { NOMES_FONTE } from "../core/atencao";
+import { portao } from "./atencao";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
@@ -1297,37 +1299,53 @@ export class Island {
     } catch {
       return;
     }
-    // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).
-    // Se "compromisso" foi calado com "Menos disso", fica em silêncio e a ilha escondida continua dormindo.
-    // Passado o teto do dia ou com a ilha ocupada, cai no aviso curto de sempre.
-    this.silentReveal = true;
-    let outcome: "shown" | "muted" | "fallback" = "fallback";
-    try {
-      const [{ Falas }, { cutucadaCompromisso }] = await Promise.all([
-        loadBomDia(),
-        loadFalas(),
-      ]);
-      outcome = await Falas.cutucarResultado(
-        this,
-        cutucadaCompromisso(event, Date.now()),
+    const entregar = async () => {
+      if (State.paused || State.pendingApproval) return;
+      // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).
+      // Se "compromisso" foi calado com "Menos disso", fica em silêncio e a ilha escondida continua dormindo.
+      // Passado o teto do dia ou com a ilha ocupada, cai no aviso curto de sempre.
+      this.silentReveal = true;
+      let outcome: "shown" | "muted" | "fallback" = "fallback";
+      try {
+        const [{ Falas }, { cutucadaCompromisso }] = await Promise.all([
+          loadBomDia(),
+          loadFalas(),
+        ]);
+        outcome = await Falas.cutucarResultado(
+          this,
+          cutucadaCompromisso(event, Date.now()),
+        );
+      } finally {
+        this.silentReveal = false;
+      }
+      if (outcome === "shown" || outcome === "muted") return;
+      if (State.paused || State.pendingApproval) return;
+      const minutes = Math.max(
+        1,
+        Math.ceil((event.startMs - Date.now()) / 60_000),
       );
-    } finally {
-      this.silentReveal = false;
-    }
-    if (outcome === "shown" || outcome === "muted") return;
-    if (State.paused || State.pendingApproval) return;
-    const minutes = Math.max(
-      1,
-      Math.ceil((event.startMs - Date.now()) / 60_000),
+      if (State.mode === "hidden") this.revealSilently();
+      this.pushCompactNotice(
+        `Em ${minutes} min · ${event.title}`,
+        "#F5A524",
+        { kind: "view", view: "agenda" },
+        12_000,
+      );
+      this.ensureRunning();
+    };
+    const decisao = await portao(
+      {
+        fonte: "proativo",
+        app: NOMES_FONTE.proativo,
+        conversa: event.title || "Compromisso",
+      },
+      () => {
+        void entregar();
+      },
+      false,
     );
-    if (State.mode === "hidden") this.revealSilently();
-    this.pushCompactNotice(
-      `Em ${minutes} min · ${event.title}`,
-      "#F5A524",
-      { kind: "view", view: "agenda" },
-      12_000,
-    );
-    this.ensureRunning();
+    if (decisao === "fila") return;
+    await entregar();
   }
 
   setCompactTodos(items: TodoItem[]) {

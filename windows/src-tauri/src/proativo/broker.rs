@@ -50,6 +50,8 @@ pub struct SurfaceAvailability {
     pub island_available: bool,
     pub toast_available: bool,
     pub self_chat_enabled: bool,
+    /// O Windows reporta tela bloqueada, tela cheia, apresentação ou "não perturbe".
+    pub os_quiet: bool,
 }
 
 /// Origem do aviso na ilha: permite texto específico e abrir a página certa no Hub.
@@ -165,14 +167,14 @@ pub fn island_is_available(
     window_visible && !window_minimized && !fullscreen_or_profile_hidden
 }
 
-/// Escolhe uma única superfície para alertas diretos (tarefas e cotas), respeitando pausa e
-/// horário de silêncio e evitando disparo duplicado (Ilha + Toast ao mesmo tempo).
+/// Escolhe uma única superfície para alertas diretos (tarefas e cotas), respeitando pausa,
+/// horário de silêncio e estado silencioso do Windows, evitando disparo duplicado (Ilha + Toast).
 pub fn pick_direct_surface(
     avail: SurfaceAvailability,
     paused: bool,
     quiet: bool,
 ) -> Option<Surface> {
-    if paused || quiet {
+    if paused || quiet || avail.os_quiet {
         return None;
     }
     if avail.island_available {
@@ -185,13 +187,13 @@ pub fn pick_direct_surface(
 }
 
 /// Escolhe uma única superfície para `proativo`: ilha primeiro (cartão interativo), depois chat
-/// próprio, por último Windows Toast.
+/// próprio, por último Windows Toast. No silêncio do Windows, superfícies desktop ficam bloqueadas.
 pub fn pick_proativo_surface(avail: SurfaceAvailability) -> Option<Surface> {
-    if avail.island_available {
+    if !avail.os_quiet && avail.island_available {
         Some(Surface::Island)
     } else if avail.self_chat_enabled {
         Some(Surface::SelfChat)
-    } else if avail.toast_available {
+    } else if !avail.os_quiet && avail.toast_available {
         Some(Surface::Toast)
     } else {
         None
@@ -199,13 +201,13 @@ pub fn pick_proativo_surface(avail: SurfaceAvailability) -> Option<Surface> {
 }
 
 /// Escolhe uma única superfície para `vigia`: chat próprio primeiro (texto completo do resumo e dos
-/// alertas), depois ilha, por último Windows Toast.
+/// alertas), depois ilha, por último Windows Toast. No silêncio do Windows, só o chat próprio segue elegível.
 pub fn pick_vigia_surface(avail: SurfaceAvailability) -> Option<Surface> {
     if avail.self_chat_enabled {
         Some(Surface::SelfChat)
-    } else if avail.island_available {
+    } else if !avail.os_quiet && avail.island_available {
         Some(Surface::Island)
-    } else if avail.toast_available {
+    } else if !avail.os_quiet && avail.toast_available {
         Some(Surface::Toast)
     } else {
         None
@@ -419,7 +421,7 @@ fn current_caladas(app: &AppHandle) -> BTreeMap<String, i64> {
     }
 }
 
-fn availability(app: &AppHandle) -> SurfaceAvailability {
+fn availability_with_os_quiet(app: &AppHandle, os_quiet: bool) -> SurfaceAvailability {
     let (window_visible, window_minimized) = app
         .get_webview_window(crate::island::WINDOW_LABEL)
         .map(|win| {
@@ -441,7 +443,12 @@ fn availability(app: &AppHandle) -> SurfaceAvailability {
         island_available,
         toast_available,
         self_chat_enabled,
+        os_quiet,
     }
+}
+
+fn availability(app: &AppHandle) -> SurfaceAvailability {
+    availability_with_os_quiet(app, crate::avisos_windows::is_os_quiet())
 }
 
 /// Superfície única para alertas diretos (tarefas e cotas), aplicando pausa e horário de silêncio.
@@ -639,9 +646,9 @@ pub(crate) async fn execute_vigia(
 }
 
 /// Entrega do "Enviar o resumo agora" (clique manual do dono no Hub): escolhe uma única superfície,
-/// sem marcar o dia automático como feito.
+/// sem marcar o dia automático como feito e sem bloquear por silêncio automático do sistema.
 pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str) -> bool {
-    let avail = availability(app);
+    let avail = availability_with_os_quiet(app, false);
     match pick_vigia_surface(avail) {
         Some(Surface::SelfChat) => crate::chat_proprio::notify_text(summary_msg).await,
         Some(Surface::Island) => emit_island(
@@ -671,7 +678,7 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
             if crate::chat_proprio::notify_text(msg).await {
                 return true;
             }
-            if avail.toast_available {
+            if !avail.os_quiet && avail.toast_available {
                 return emit_toast_page(
                     app,
                     crate::i18n::t("Lumen notice"),
@@ -679,7 +686,7 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
                     "rotinas",
                 );
             }
-            if avail.island_available {
+            if !avail.os_quiet && avail.island_available {
                 return emit_island(
                     app,
                     IslandNotice {
@@ -953,16 +960,19 @@ mod tests {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: true,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: false,
                 toast_available: true,
                 self_chat_enabled: true,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: false,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
         ] {
             // Muted "conversa" blocks waiting-only proativo alert on every surface.
@@ -997,6 +1007,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         let p_after = plan_proativo(1, 0, &caladas, after_mute, avail);
         assert_eq!(p_after.surface, Some(Surface::Island));
@@ -1033,6 +1044,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         assert_eq!(
             plan_proativo(1, 0, &empty, now, all).surface,
@@ -1056,6 +1068,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         let broker2 = BrokerState::default();
         let v_island = plan_vigia(
@@ -1074,6 +1087,7 @@ mod tests {
             island_available: false,
             toast_available: true,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         assert_eq!(
             plan_proativo(1, 0, &empty, now, only_toast).surface,
@@ -1101,6 +1115,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
 
         // 1) Planning alone NEVER marks briefing or meeting as delivered (e.g. Wi-Fi offline fails send).
@@ -1213,6 +1228,7 @@ mod tests {
             island_available: island_is_available(true, false, true),
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         assert_eq!(
             pick_proativo_surface(avail_fullscreen_with_chat),
@@ -1223,6 +1239,7 @@ mod tests {
             island_available: island_is_available(true, false, true),
             toast_available: true,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         assert_eq!(
             pick_proativo_surface(avail_fullscreen_no_chat),
@@ -1240,6 +1257,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         // Normal: Island only (never Toast at the same time).
         assert_eq!(
@@ -1256,6 +1274,7 @@ mod tests {
             island_available: false,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         assert_eq!(
             pick_direct_surface(hidden, false, false),
@@ -1347,16 +1366,19 @@ mod tests {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: true,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: true,
                 toast_available: false,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: false,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
         ] {
             let broker = BrokerState::default();
@@ -1413,16 +1435,19 @@ mod tests {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: true,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: false,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
         ] {
             let broker = BrokerState::default();
@@ -1448,6 +1473,7 @@ mod tests {
             island_available: true,
             toast_available: false,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         let plan = plan_vigia(
             &broker,
@@ -1535,6 +1561,7 @@ mod tests {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
         );
         record_vigia_delivered(&mut policy, &held_plan, night);
@@ -1549,6 +1576,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         for day_idx in 0..6 {
             let ts = now + day_idx * politica::DAY_MS;
@@ -1576,6 +1604,7 @@ mod tests {
                     island_available: true,
                     toast_available: true,
                     self_chat_enabled: false,
+                    os_quiet: false,
                 },
             ),
             (
@@ -1584,6 +1613,7 @@ mod tests {
                     island_available: false,
                     toast_available: true,
                     self_chat_enabled: false,
+                    os_quiet: false,
                 },
             ),
         ] {
@@ -1647,5 +1677,81 @@ mod tests {
                 "source": "vigia",
             })
         );
+    }
+
+    #[test]
+    fn os_quiet_suppresses_desktop_surfaces_preserves_self_chat_and_does_not_mark_state() {
+        let now = FakeClock::at(2026, 12, 10, 9, 0).now_ms();
+        let day = day_string(now, TZ);
+        let empty = BTreeMap::new();
+        let ev_key = hash_id("ev", "evt-os-quiet");
+        let released = vec![
+            pend("s1", What::Summary, "resumo", now, 0),
+            pend("b1", What::Before, &ev_key, now, now + 1_800_000),
+            pend("a1", What::Alert, "vg-1", now, 0),
+        ];
+
+        // 1) OS quiet without SelfChat: Island and Toast are suppressed; briefing_day, meeting_keys, and Mostrou stay untouched.
+        let quiet_desktop_only = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: true,
+        };
+        assert_eq!(pick_direct_surface(quiet_desktop_only, false, false), None);
+
+        let p_quiet = plan_proativo(2, 1, &empty, now, quiet_desktop_only);
+        assert_eq!(p_quiet.surface, None);
+        assert!(p_quiet.is_empty());
+
+        let broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let v_quiet = plan_vigia(
+            &broker,
+            &policy,
+            &released,
+            &empty,
+            now,
+            TZ,
+            quiet_desktop_only,
+        );
+        assert_eq!(v_quiet.surface, None);
+        assert!(v_quiet.is_empty());
+        assert!(!broker.briefing_delivered(&day));
+        assert!(!broker.meeting_delivered(&ev_key));
+        record_vigia_delivered(&mut policy, &v_quiet, now);
+        assert!(
+            policy.entries.is_empty(),
+            "OS quiet suppression must not record Mostrou"
+        );
+
+        // 2) OS quiet with SelfChat enabled: desktop surfaces are skipped, SelfChat stays eligible.
+        let quiet_with_self_chat = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: true,
+        };
+        assert_eq!(
+            pick_direct_surface(quiet_with_self_chat, false, false),
+            None
+        );
+
+        let p_chat = plan_proativo(1, 0, &empty, now, quiet_with_self_chat);
+        assert_eq!(p_chat.surface, Some(Surface::SelfChat));
+        assert!(!p_chat.is_empty());
+
+        let v_chat = plan_vigia(
+            &broker,
+            &policy,
+            &released,
+            &empty,
+            now,
+            TZ,
+            quiet_with_self_chat,
+        );
+        assert_eq!(v_chat.surface, Some(Surface::SelfChat));
+        assert!(v_chat.deliver_summary);
+        assert_eq!(v_chat.befores.len(), 1);
     }
 }

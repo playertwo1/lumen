@@ -479,6 +479,17 @@ pub fn avisos_windows_copy(window: WebviewWindow, text: String) -> Result<bool, 
     Ok(sys::copiar(&text))
 }
 
+/// Combina bloqueio de tela e estado de "ocupado" do Windows (`tela-cheia`, `apresentacao`, `nao-perturbe`).
+pub(crate) fn os_quiet_from(locked: bool, busy: Option<&str>) -> bool {
+    locked || busy.is_some()
+}
+
+/// Se o Windows reporta silêncio neste instante (tela bloqueada, tela cheia, apresentação ou "não perturbe").
+/// Perguntado sob demanda, sem timer nem laço.
+pub(crate) fn is_os_quiet() -> bool {
+    os_quiet_from(sys::tela_bloqueada(), sys::ocupado())
+}
+
 /// Em que estado o Windows está agora: a página pergunta quando chega algo e enquanto há fila, nunca em laço.
 #[tauri::command]
 pub fn avisos_quiet_state(window: WebviewWindow) -> Result<QuietView, String> {
@@ -598,5 +609,15 @@ mod tests {
         };
         assert_eq!(to_notice(&anonimo).app_name, "Outro aplicativo");
         assert_eq!(to_notice(&anonimo).title, "Outro aplicativo");
+    }
+
+    #[test]
+    fn os_quiet_combines_lock_and_busy_states() {
+        assert!(!os_quiet_from(false, None));
+        assert!(os_quiet_from(true, None));
+        assert!(os_quiet_from(false, Some("tela-cheia")));
+        assert!(os_quiet_from(false, Some("apresentacao")));
+        assert!(os_quiet_from(false, Some("nao-perturbe")));
+        assert!(os_quiet_from(true, Some("nao-perturbe")));
     }
 }

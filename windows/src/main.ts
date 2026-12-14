@@ -28,7 +28,7 @@ import { applyMusic, registerMusicHandlers } from "./island/music";
 import { PLAYER_ID } from "./core/music";
 import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
-import { registerAtencaoHandlers } from "./island/atencao";
+import { registerAtencaoHandlers, silencioAgora } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
@@ -296,7 +296,16 @@ async function main() {
     State.notify();
   });
   registerWhatsAppHandlers(island);
-  registerAtencaoHandlers(island);
+  // Monday recap: app start (greeting over), an agent starting work, waking up, or leaving OS quiet.
+  const checkRecap = () =>
+    void loadRecap().then(({ Recap }) => Recap.check(island));
+  // Bom dia, fechar o dia e checagens com IA: em série nos eventos da ilha, ao sair do silêncio e no heartbeat "falas-tick" do vigia.
+  const runFalas = () =>
+    void loadBomDia().then(({ Falas }) => Falas.runChecks(island));
+  registerAtencaoHandlers(island, () => {
+    checkRecap();
+    runFalas();
+  });
   registerAvisosWindowsHandlers(island);
   // New versions: Rust offers the card, the island opens it when nothing else waits.
   await Updates.register(island);
@@ -309,16 +318,10 @@ async function main() {
     void Bridge.musicRefresh().then((s) => s && applyMusic(s));
   }
 
-  // Monday recap: app start (greeting over), an agent starting work, waking up.
-  const checkRecap = () =>
-    void loadRecap().then(({ Recap }) => Recap.check(island));
   // What's new, once after an update: when the greeting is over, or a few
   // seconds in when there is no greeting (the card waits for a quiet island).
   const whatsNew = () =>
     void loadWhatsNew().then(({ WhatsNew }) => WhatsNew.launch(island));
-  // Bom dia, fechar o dia e checagens com IA: em série nos eventos da ilha e no heartbeat "falas-tick" do vigia.
-  const runFalas = () =>
-    void loadBomDia().then(({ Falas }) => Falas.runChecks(island));
   island.onGreetingDone = () => {
     checkRecap();
     whatsNew();
@@ -387,7 +390,9 @@ async function main() {
       loadBomDia(),
       loadFalas(),
     ]);
-    if (!State.paused) Falas.show(island, falaAutoPausa());
+    if (!State.paused && (await silencioAgora()) === null) {
+      Falas.show(island, falaAutoPausa());
+    }
   });
 
   island.launch();

@@ -32,13 +32,43 @@ const fila = new FilaAtencao<() => void>();
 let bloqueada = false;
 let timer: number | null = null;
 let host: AtencaoHost | null = null;
+let aoLiberarSilencio: (() => void) | null = null;
 
-export function registerAtencaoHandlers(island: AtencaoHost) {
+export function registerAtencaoHandlers(
+  island: AtencaoHost,
+  onQuietReleased?: () => void,
+) {
   host = island;
+  aoLiberarSilencio = onQuietReleased ?? null;
   void onEvent<boolean>("quiet-lock", (locked) => {
     bloqueada = locked;
-    if (!locked) void verificar();
+    if (!locked) void aoDesbloquear();
   });
+}
+
+/** Se o último evento `quiet-lock` reportou a tela bloqueada. */
+export function estaBloqueada(): boolean {
+  return bloqueada;
+}
+
+/** Limpa fila e estado pendente (usado em testes). */
+export function limparFilaAtencao() {
+  fila.limpar();
+  bloqueada = false;
+  if (timer != null && typeof window !== "undefined") {
+    window.clearTimeout(timer);
+  }
+  timer = null;
+}
+
+async function aoDesbloquear() {
+  if (!fila.vazia) {
+    await verificar();
+    return;
+  }
+  if ((await silencioAgora()) === null) {
+    aoLiberarSilencio?.();
+  }
 }
 
 /** O estado de agora: o bloqueio que o Rust anunciou e o que o Windows diz neste instante. */
@@ -99,6 +129,7 @@ async function verificar() {
   if (resumo.total === 1 || !task) {
     // Sem o cartão dos avisos na ilha, cada origem aparece como aparecia: o último de cada uma.
     for (const item of resumo.ultimos) item.carga();
+    aoLiberarSilencio?.();
     return;
   }
   AvisosWindows.resumo = {
@@ -116,4 +147,5 @@ async function verificar() {
     host?.reveal();
   }
   State.notify();
+  aoLiberarSilencio?.();
 }
