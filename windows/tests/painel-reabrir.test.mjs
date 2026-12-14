@@ -145,7 +145,7 @@ test("primeira abertura preguiçosa preenche .pn-tabs e #pn-body em Meu dia sem 
     island.alert("overview");
     await island.openPainel();
     await flush();
-    assert.equal(painel.area(), "dia");
+    assert.equal(painel.area(), "whatsapp");
 
     island.closePainel();
     await flush();

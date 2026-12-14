@@ -185,17 +185,50 @@ class FalasController {
   current: Fala | null = null;
   version = 0;
   private checking = false;
+  private runPromise: Promise<void> | null = null;
+  private pendingRun: { host: FalaHost; now?: Date } | null = null;
   private schedulerTimer: number | null = null;
   private schedulerHost: FalaHost | null = null;
   /** Fala silenciável aberta aguardando resultado único (evita duplicidade ao sair). */
   private pendenteResultado: FalaSilenciavel | null = null;
 
-  /** Confere bom-dia, fechar-dia e checagens agendadas com IA de uma só vez. */
-  checkAgendadas(host: FalaHost, now = new Date()) {
+  /**
+   * Executa bom-dia, fechar-dia e checagens com IA em série (sem disputarem a trava `checking`),
+   * coalescendo disparos sobrepostos em uma única passada seguinte.
+   */
+  async runChecks(host: FalaHost, now?: Date): Promise<void> {
     if (!LUMEN_WINDOWS || State.paused) return;
-    void this.checkBomDia(host, now);
-    void this.checkFecharDia(host, now);
-    void this.checkInstrucoes(host, now);
+    if (this.runPromise) {
+      this.pendingRun = { host, now };
+      return this.runPromise;
+    }
+    this.runPromise = (async () => {
+      let next: { host: FalaHost; now?: Date } | null = { host, now };
+      try {
+        while (next) {
+          const current = next;
+          next = null;
+          if (!LUMEN_WINDOWS || State.paused) break;
+          const ts = current.now ?? new Date();
+          await this.checkBomDia(current.host, ts);
+          await this.checkFecharDia(current.host, ts);
+          await this.checkInstrucoes(current.host, ts);
+          if (this.pendingRun) {
+            next = this.pendingRun;
+            this.pendingRun = null;
+          }
+        }
+      } finally {
+        this.runPromise = null;
+        this.pendingRun = null;
+      }
+    })();
+    return this.runPromise;
+  }
+
+  /** Confere bom-dia, fechar-dia e checagens agendadas com IA em série. */
+  checkAgendadas(host: FalaHost, now?: Date) {
+    void this.runChecks(host, now);
   }
 
   /**
@@ -297,8 +330,8 @@ class FalasController {
     }
   }
 
-  /** Uma checagem que achou algo enquanto o dono estava ocupado: sai na próxima volta tranquila. */
-  private pendente: Fala | null = null;
+  /** Uma checagem que achou algo enquanto o dono estava ocupado: sai na próxima volta tranquila do mesmo dia. */
+  private pendente: { fala: Fala; day: string } | null = null;
 
   /**
    * Checagens com instrução (fala 5, L-LB3): roda no máximo uma por volta, a primeira devida. O Rust lê a
@@ -307,20 +340,47 @@ class FalasController {
   async checkInstrucoes(host: FalaHost, now = new Date()) {
     // Com o Lumen pausado nada é checado nem chamado (o Rust também não chama o modelo).
     if (!LUMEN_WINDOWS || State.paused) return;
-    // Uma fala achada espera a vez de sair: enquanto ela estiver pendente, nenhuma checagem nova gasta a cota,
-    // e a pendente nunca é trocada por outra.
+    const hoje = dayKey(now);
+    const nowMs = now.getTime();
+    // Uma fala achada espera a vez de sair: enquanto ela estiver pendente e válida, nenhuma checagem nova
+    // gasta a cota. Se ficar velha (outro dia) ou for calada, é limpa para não bloquear checagens novas.
     if (this.pendente) {
-      if (
-        this.quiet() &&
-        !(await this.emSilencio()) &&
-        this.pendente &&
-        this.quiet()
-      ) {
-        const fala = this.pendente;
+      const { fala, day } = this.pendente;
+      const caladas = State.settings.falaCaladas;
+      const silenciada =
+        calada(caladas, "instrucao", nowMs) ||
+        (fala.instrucaoId != null &&
+          calada(caladas, chaveCaladaInstrucao(fala.instrucaoId), nowMs));
+      if (day !== hoje || silenciada) {
         this.pendente = null;
-        this.show(host, fala);
+      } else {
+        if (!this.quiet() || this.checking || !IS_TAURI) return;
+        this.checking = true;
+        try {
+          if (await this.emSilencio("instrucao")) return;
+          if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
+          const atual = this.pendente;
+          if (!atual || !this.quiet()) return;
+          const caladasAgora = State.settings.falaCaladas;
+          const silenciadaAgora =
+            calada(caladasAgora, "instrucao", nowMs) ||
+            (atual.fala.instrucaoId != null &&
+              calada(
+                caladasAgora,
+                chaveCaladaInstrucao(atual.fala.instrucaoId),
+                nowMs,
+              ));
+          if (atual.day !== hoje || silenciadaAgora) {
+            this.pendente = null;
+            return;
+          }
+          this.pendente = null;
+          this.show(host, atual.fala);
+        } finally {
+          this.checking = false;
+        }
+        return;
       }
-      return;
     }
     const tentativas = tentativasInstrucoes();
     const devida = instrucoesDevidas(
@@ -334,7 +394,7 @@ class FalasController {
       this.checking ||
       !IS_TAURI ||
       !devida ||
-      calada(State.settings.falaCaladas, "instrucao", now.getTime())
+      calada(State.settings.falaCaladas, "instrucao", nowMs)
     )
       return;
     this.checking = true;
@@ -356,7 +416,7 @@ class FalasController {
         r = await Bridge.falaInstrucao(
           devida.id,
           contexto,
-          dayKey(now),
+          hoje,
           agoraEmPalavras(now),
         );
       } catch {
@@ -364,11 +424,11 @@ class FalasController {
       }
       const proxima = depoisDaTentativa(r?.fim, tentativas[devida.id], now);
       guardarTentativa(devida.id, proxima);
-      if (!proxima) marcarInstrucao(devida.id, dayKey(now));
+      if (!proxima) marcarInstrucao(devida.id, hoje);
       if (r?.fim !== "avisou" || !r.texto) return;
       const fala = falaDaInstrucao(r.texto, devida.id);
       if (this.quiet()) this.show(host, fala);
-      else this.pendente = fala;
+      else this.pendente = { fala, day: hoje };
     } finally {
       this.checking = false;
     }
@@ -651,7 +711,9 @@ class FalasController {
     const abriu = host.alert("fala");
     if (abriu && isFalaSilenciavel(fala.kind)) {
       this.pendenteResultado = fala.kind;
-      void Bridge.proativoRegistrar(fala.kind, "mostrou");
+      const targetHash =
+        fala.kind === "instrucao" ? (fala.instrucaoId ?? null) : null;
+      void Bridge.proativoRegistrar(fala.kind, "mostrou", targetHash);
     }
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
     if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, false))

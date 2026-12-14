@@ -9,7 +9,15 @@
 //
 // Built once and synced in place: the search field keeps its text and the keyboard.
 
-import { h, svg, clear, dot, iconButton, scrollableRegion } from "./dom";
+import {
+  h,
+  svg,
+  clear,
+  dot,
+  iconButton,
+  labeledField,
+  scrollableRegion,
+} from "./dom";
 import { wirePopupMenu } from "./a11y";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
@@ -392,19 +400,43 @@ export function buildMailCard(host: MailCardHost): MailCard {
         title: "Preparar rascunho sem enviar",
         text: "Rascunho",
         onclick: () => {
-          const toInput = h("input", {
-            class: "mail-search-input",
-            placeholder: "Para (ex.: pessoa@exemplo.com)",
-          }) as HTMLInputElement;
-          const subjInput = h("input", {
-            class: "mail-search-input",
-            placeholder: "Assunto",
-          }) as HTMLInputElement;
-          const bodyInput = h("textarea", {
-            class: "mail-search-input",
-            placeholder: "Texto do rascunho (nunca envia sozinho)",
-            rows: "3",
-          }) as HTMLTextAreaElement;
+          const toField = labeledField({
+            label: "Para",
+            fieldClass: "mail-draft-field",
+            labelClass: "mail-draft-label",
+            idPrefix: "mail-draft-to",
+            attrs: {
+              type: "text",
+              class: "mail-search-input",
+              placeholder: "Para (ex.: pessoa@exemplo.com)",
+            },
+          });
+          const toInput = toField.control;
+          const subjField = labeledField({
+            label: "Assunto",
+            fieldClass: "mail-draft-field",
+            labelClass: "mail-draft-label",
+            idPrefix: "mail-draft-subject",
+            attrs: {
+              type: "text",
+              class: "mail-search-input",
+              placeholder: "Assunto",
+            },
+          });
+          const subjInput = subjField.control;
+          const bodyField = labeledField({
+            tag: "textarea",
+            label: "Texto do rascunho",
+            fieldClass: "mail-draft-field",
+            labelClass: "mail-draft-label",
+            idPrefix: "mail-draft-body",
+            attrs: {
+              class: "mail-search-input",
+              placeholder: "Texto do rascunho (nunca envia sozinho)",
+              rows: "3",
+            },
+          });
+          const bodyInput = bodyField.control;
           const noteEl = h("div", { class: "mail-empty", text: "" });
           const saveBtn = h("button", {
             class: "link-btn accent",
@@ -432,9 +464,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
             h(
               "div",
               { class: "mail-draft-box" },
-              toInput,
-              subjInput,
-              bodyInput,
+              toField.el,
+              subjField.el,
+              bodyField.el,
               h(
                 "div",
                 { class: "mail-actions" },

@@ -212,7 +212,12 @@ import {
 } from "../core/whatsapp";
 import { t, tl } from "../i18n/i18n";
 import { pruneMiniBots } from "../mochi/minibots";
-import { type TabItem, trapFocus, wireTablist } from "../views/a11y";
+import {
+  type TabItem,
+  trapFocus,
+  wireMasterList,
+  wireTablist,
+} from "../views/a11y";
 import { buildPrompt } from "../views/chat";
 import { badgedControl, clear, h, scrollableRegion, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
@@ -245,6 +250,13 @@ export const CLICK_GUARD_MS = 600;
 const INBOX_LIMIT = 50;
 /** Quantas fotos e áudios da conversa ao vivo são baixados (os mais recentes). */
 const MAX_LIVE_MEDIA = 12;
+const GITHUB_ID = "integration_github";
+const MEDIA_PILL_IDS = new Set([
+  "integration_spotify",
+  "integration_youtubemusic",
+  "integration_music",
+  "integration_player",
+]);
 
 const AREA_NAMES: Record<PainelArea, () => string> = {
   dia: () => t("My day"),
@@ -305,12 +317,25 @@ export interface PainelHandle {
   focus(): void;
 }
 
-/** O que o painel guarda enquanto está à mostra: escondê-lo recomeça de initialState(). */
-interface PainelState {
+/** Estado de navegação preservado durante a sessão do painel (sem dados sensíveis de mensagens). */
+export interface PainelNavState {
+  area: PainelArea;
+  chatQuery: string;
+  mailQuery: string;
+  mailFilter: MailFilter;
+  mailFrom: string | null;
+  githubQuery: string;
+  waSelected: string | null;
+  mailSelected: string | null;
+  agentSelected: string | null;
+  githubSelected: string | null;
+}
+
+/** Payloads sensíveis e efêmeros do painel: sempre descartados em `setShown(false)`. */
+interface PainelPayloadState {
   board: KanbanBoard | null;
   mailState: MailState | null;
   loadedOnce: boolean;
-  waSelected: string | null;
   /** Aba Quadro: "Mostrar concluídas", cartão destacado e o motivo de um "Mover" que não saiu. */
   quadroDone: boolean;
   quadroHighlight: string | null;
@@ -327,13 +352,6 @@ interface PainelState {
   /** As conversas silenciadas (lidas ao abrir a aba Conversas e a cada mudança), e se a lista delas está aberta. */
   ignored: { id: string; name: string }[];
   ignoredOpen: boolean;
-  mailSelected: string | null;
-  /** O filtro da lista de e-mails (Todas, Não lidas e, depois da triagem, Importantes e Revisar). */
-  mailFilter: MailFilter;
-  /** O que o dono digitou na busca da aba E-mails. */
-  mailQuery: string;
-  /** O que o dono digitou na busca da aba GitHub. */
-  githubQuery: string;
   mailBody: AsyncPaneState<MailBody>;
   /** O e-mail cujo corpo falhou ao carregar: não se tenta de novo a cada leitura de fundo. */
   mailFailed: string | null;
@@ -347,13 +365,10 @@ interface PainelState {
   triageError: string;
   triageFilter: TriageFilter;
   mailBusy: "summary" | "triage" | null;
-  agentSelected: string | null;
   /** Aba Agentes: escolha explícita do resumo "Hoje nos agentes" (preserva null em keepSelection). */
   agentToday: boolean;
   /** Aba Agentes: o cartão "Nova sessão" só expande sob demanda pelo botão "+ Nova sessão". */
   launchOpen: boolean;
-  /** O item escolhido na aba GitHub ("pr:…", "repo:…", "prop:…"); sem ele, a atividade. */
-  githubSelected: string | null;
   /** A aba GitHub já pediu a leitura nesta abertura do painel (uma vez só). */
   githubAsked: boolean;
   /** A chave dos dados do GitHub: a aba só redesenha quando ela muda. */
@@ -385,8 +400,6 @@ interface PainelState {
   editingTaskError: string;
   /** De onde veio a proposta na tela: "dia" (Meu dia), "conversa:<id>" ou "email:<id>". Só o cartão de lá a mostra. */
   propostaDe: string;
-  /** O remetente escolhido em "Quem mais escreveu" (filtra a lista de e-mails); `null` quando não há filtro. */
-  mailFrom: string | null;
   /** O MailCraft está sendo reaberto com o canal de controle (o botão do aviso fica desativado). */
   restarting: boolean;
   /** O pedido de permissão que está à mostra e desde quando (o guarda de cliques). */
@@ -415,8 +428,6 @@ interface PainelState {
   scrollEnd: boolean;
   /** Todas as conversas do WhatsApp lidas do gateway (null enquanto não vieram: vale o cartão pequeno). */
   chats: PanelChatRow[] | null;
-  /** O que o dono digitou na busca do topo da lista. */
-  chatQuery: string;
   /** A conversa ao vivo aberta, lida do gateway de novo a cada poucos segundos com o painel à mostra. */
   liveThread: PanelConversation | null;
   /** O que mudou nas mensagens dela: só redesenha (e rola) quando muda. */
@@ -426,12 +437,28 @@ interface PainelState {
   genError: string;
 }
 
-function initialState(): PainelState {
+type PainelState = PainelPayloadState & Omit<PainelNavState, "area">;
+
+function initialNavState(): PainelNavState {
+  return {
+    area: "dia",
+    chatQuery: "",
+    mailQuery: "",
+    mailFilter: "todas",
+    mailFrom: null,
+    githubQuery: "",
+    waSelected: null,
+    mailSelected: null,
+    agentSelected: null,
+    githubSelected: null,
+  };
+}
+
+function initialPayloadState(): PainelPayloadState {
   return {
     board: null,
     mailState: null,
     loadedOnce: false,
-    waSelected: null,
     quadroDone: false,
     quadroHighlight: null,
     quadroError: "",
@@ -443,10 +470,6 @@ function initialState(): PainelState {
     waDndOpen: false,
     ignored: [],
     ignoredOpen: false,
-    mailSelected: null,
-    mailFilter: "todas",
-    mailQuery: "",
-    githubQuery: "",
     mailBody: paneLoading(),
     mailFailed: null,
     deletedLive: new Set<string>(),
@@ -457,10 +480,8 @@ function initialState(): PainelState {
     triageError: "",
     triageFilter: "todas",
     mailBusy: null,
-    agentSelected: null,
     agentToday: false,
     launchOpen: false,
-    githubSelected: null,
     githubAsked: false,
     ghKey: "",
     todayUsage: null,
@@ -482,7 +503,6 @@ function initialState(): PainelState {
     editingTaskSaving: false,
     editingTaskError: "",
     propostaDe: "",
-    mailFrom: null,
     restarting: false,
     shownFor: null,
     agentsKey: "",
@@ -501,7 +521,6 @@ function initialState(): PainelState {
     zoomKey: null,
     scrollEnd: true,
     chats: null,
-    chatQuery: "",
     liveThread: null,
     liveKey: "",
     generating: false,
@@ -509,14 +528,62 @@ function initialState(): PainelState {
   };
 }
 
+function createPainelState(nav: PainelNavState): PainelState {
+  return {
+    ...initialPayloadState(),
+    chatQuery: nav.chatQuery,
+    mailQuery: nav.mailQuery,
+    mailFilter: nav.mailFilter,
+    mailFrom: nav.mailFrom,
+    githubQuery: nav.githubQuery,
+    waSelected: nav.waSelected,
+    mailSelected: nav.mailSelected,
+    agentSelected: nav.agentSelected,
+    githubSelected: nav.githubSelected,
+  };
+}
+
 export function buildPainel(actions: PainelActions): PainelHandle {
-  let area: PainelArea = "dia";
+  const nav: PainelNavState = initialNavState();
+  let area: PainelArea = nav.area;
   let shown = false;
+  let hasClosedOnce = false;
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
   let liveTimer: number | null = null;
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
-  let st = initialState();
+  let st = createPainelState(nav);
+
+  function saveNavState() {
+    nav.area = area;
+    nav.chatQuery = st.chatQuery;
+    nav.mailQuery = st.mailQuery;
+    nav.mailFilter = st.mailFilter;
+    nav.mailFrom = st.mailFrom;
+    nav.githubQuery = st.githubQuery;
+    nav.waSelected = st.waSelected;
+    nav.mailSelected = st.mailSelected;
+    nav.agentSelected = st.agentSelected;
+    nav.githubSelected = st.githubSelected;
+  }
+
+  function restoredContextBanner(): string {
+    const details: string[] = [];
+    if (area === "email") {
+      if (st.mailFilter !== "todas")
+        details.push(`filtro ${MAIL_FILTER_NAMES[st.mailFilter]()} ativo`);
+      if (st.mailFrom) details.push(`remetente ${st.mailFrom}`);
+      if (st.mailQuery.trim()) details.push(`busca "${st.mailQuery.trim()}"`);
+    } else if (area === "whatsapp") {
+      if (st.chatQuery.trim()) details.push(`busca "${st.chatQuery.trim()}"`);
+    } else if (area === "github") {
+      if (st.githubQuery.trim())
+        details.push(`busca "${st.githubQuery.trim()}"`);
+    }
+    if (area === "dia" && details.length === 0) return "";
+    const base = `Contexto restaurado em ${AREA_NAMES[area]()}`;
+    return details.length > 0 ? `${base} · ${details.join(" · ")}` : base;
+  }
 
   /** A conversa da ligação aberta no painel (marcada como lida, como no cartão da ilha). */
   let waOpened: string | null = null;
@@ -794,7 +861,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ...whatsappCards(st.board).map((c) => c.id),
       ...liveRows().map((r) => LIVE_PREFIX + r.id),
     ];
-    if (!wa.some((id) => id === st.waSelected)) {
+    const waitingLiveChats =
+      Boolean(st.waSelected?.startsWith(LIVE_PREFIX)) && st.chats === null;
+    const hasWaData = st.board !== null || st.chats !== null;
+    if (
+      hasWaData &&
+      !waitingLiveChats &&
+      !wa.some((id) => id === st.waSelected)
+    ) {
       st.waSelected = wa[0] ?? null;
       st.scrollEnd = true;
       st.messagesKey = "";
@@ -810,7 +884,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ...mailCards(st.board).map((c) => c.id),
       ...liveMail().map(mailLiveId),
     ];
-    if (!mail.some((id) => id === st.mailSelected)) {
+    const hasMailData = st.board !== null || liveMail().length > 0;
+    if (hasMailData && !mail.some((id) => id === st.mailSelected)) {
       // Sem e-mail escolhido, o painel mostra a Caixa de entrada (nada é escolhido sozinho).
       st.mailSelected = null;
       st.mailBody = paneLoading();
@@ -1454,6 +1529,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     (tabs.querySelector(".pn-tab.on") as HTMLElement | null)?.focus();
   }
 
+  function pillRole(
+    x: AgentTask,
+    rows: AgentRow[],
+  ): "nav" | "idle-agent" | "media" | "info" {
+    if (x.id === MAIL_ID || x.id === WHATSAPP_ID || x.id === GITHUB_ID)
+      return "nav";
+    if (MEDIA_PILL_IDS.has(x.id)) return "media";
+    if (x.source === "agent" || x.source === "claudeCode") {
+      return rows.some((r) => r.id === x.id) ? "nav" : "idle-agent";
+    }
+    return "info";
+  }
+
   /** As pílulas do canto: as mesmas da ilha mais o agente focado quando ativo, até 4; o clique leva para a aba delas. */
   function drawPills() {
     const focused = State.tasks.find((x) => x.id === State.focusId) ?? null;
@@ -1469,18 +1557,32 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const tasks = focusedActive
       ? [...State.otherTasks.slice(0, 3), focused]
       : State.otherTasks.slice(0, 4);
+    const rows = roundRows ?? currentRows();
     const key = tasks
       .map(
         (x) =>
-          `${x.id}:${x.color}:${x.pillBadge ?? ""}:${x.id === State.focusId ? "1" : "0"}:${x.state}`,
+          `${x.id}:${x.color}:${x.pillBadge ?? ""}:${x.id === State.focusId ? "1" : "0"}:${x.state}:${pillRole(x, rows)}`,
       )
       .join("|");
     if (key === st.pillsKey) return;
     st.pillsKey = key;
     clear(pills);
     for (const x of tasks) {
+      const role = pillRole(x, rows);
       const pill = buildPill(x, () => pickPill(x));
       if (x.id === State.focusId) pill.classList.add("focused");
+      if (role === "idle-agent") {
+        pill.classList.add("pn-pill-idle");
+        pill.setAttribute("aria-label", `${x.name} — Ocioso`);
+        pill.title = `${x.name} — Ocioso`;
+        pill.append(h("span", { class: "pn-pill-state", text: "Ocioso" }));
+      } else if (role === "media" || role === "info") {
+        pill.classList.add("pn-pill-info");
+        pill.setAttribute("aria-disabled", "true");
+        pill.setAttribute("aria-label", `${x.name} — Na ilha`);
+        pill.title = `${x.name} é acompanhado pela ilha`;
+        pill.append(h("span", { class: "pn-pill-state", text: "Na ilha" }));
+      }
       pills.append(pill);
     }
     pruneMiniBots();
@@ -1489,12 +1591,26 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function pickPill(x: AgentTask) {
     if (x.id === MAIL_ID) return select("email");
     if (x.id === WHATSAPP_ID) return select("whatsapp");
+    if (x.id === GITHUB_ID) return select("github");
+    if (MEDIA_PILL_IDS.has(x.id)) {
+      setFlash(`${x.name} é controlado pela ilha e não tem aba no painel.`);
+      return;
+    }
     const rows = currentRows();
     if (rows.some((r) => r.id === x.id)) {
       st.agentSelected = x.id;
       st.agentToday = false;
       select("agentes");
+      return;
     }
+    if (x.source === "agent" || x.source === "claudeCode") {
+      st.agentSelected = null;
+      st.agentToday = true;
+      select("agentes");
+      setFlash(`${x.name} está ocioso no momento.`);
+      return;
+    }
+    setFlash(`${x.name} é acompanhado pela ilha.`);
   }
 
   function empty(text: string): HTMLElement {
@@ -2019,6 +2135,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         type: "button",
         class: `pn-row pn-chat${on ? " on" : ""}${r.unread > 0 ? " unread" : ""}`,
         "aria-current": on ? "true" : undefined,
+        "data-focus-key": `wa:chat:${r.id}`,
         onclick: () => pickLive(r),
       },
       avatar,
@@ -2111,6 +2228,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         type: "button",
         class: on ? "pn-row pn-chat on" : "pn-row pn-chat",
         "aria-current": on ? "true" : undefined,
+        "data-focus-key": `wa:card:${c.id}`,
         onclick: () => pickCard(c),
       },
       avatarOf(c.title, c.id),
@@ -2385,9 +2503,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-rows" }),
       "Lista de conversas",
     );
+    const masterList = wireMasterList({ list: rows });
     // "Esperando você" são os cartões em "precisa" (bate com o contador da aba); os demais abertos ("afazer", "esperando") ficam em "Em andamento".
     const waiting = cards.filter((c) => c.column === "precisa");
     const inProgress = cards.filter((c) => c.column !== "precisa");
+    const clearBtn = h("button", {
+      type: "button",
+      class: "pn-clear-filters",
+      "data-focus-key": "wa:clear-filters",
+      text: "Limpar filtros",
+      onclick: () => {
+        st.chatQuery = "";
+        search.value = "";
+        syncClear();
+        fill();
+        search.focus();
+      },
+    });
+    const clearBar = h(
+      "div",
+      { class: "pn-filters-bar pn-filters-bar-end" },
+      clearBtn,
+    );
+    const syncClear = () => {
+      const active = st.chatQuery.trim().length > 0;
+      clearBar.hidden = !active;
+      clearBar.style.display = active ? "" : "none";
+    };
+    syncClear();
     const fill = () => {
       clear(rows);
       const shownWaiting = filterCards(waiting, st.chatQuery);
@@ -2420,10 +2563,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         );
       // No fim da lista, as conversas silenciadas (para reativar), se houver.
       if (st.ignored.length > 0) rows.append(ignoredBlock());
+      masterList.sync();
     };
     fill();
     search.addEventListener("input", () => {
       st.chatQuery = search.value;
+      syncClear();
       fill();
     });
     search.addEventListener("blur", (e) => {
@@ -2439,6 +2584,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       { class: "pn-search-wrap" },
       svg(PATHS.search, 16, { stroke: 1.8 }),
       search,
+      h("kbd", { class: "pn-search-kbd", "aria-hidden": "true", text: "/" }),
     );
     if (!warning) resetBannerDedupe("painel-wa-warning", "polite");
     const list = pane(
@@ -2453,6 +2599,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           })
         : null,
       searchBox,
+      clearBar,
       rows,
     );
     const detail = h("div", { class: "pn-pane pn-detail" });
@@ -2506,6 +2653,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         type: "button",
         class: on ? "pn-row pn-mail on" : "pn-row pn-mail",
         "aria-current": on ? "true" : undefined,
+        "data-focus-key": `mail:row:${x.id}`,
         onclick: () => pickMail(x),
       },
       h("span", {
@@ -2615,6 +2763,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
               type: "button",
               class: st.mailFrom === s.name ? "pn-chip on" : "pn-chip",
               "aria-pressed": st.mailFrom === s.name ? "true" : "false",
+              "data-focus-key": `mail:sender:${s.name}`,
               text: `${s.name} · ${s.count}`,
               onclick: () => pickSender(s.name),
             }),
@@ -2756,6 +2905,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       { class: "pn-search-wrap" },
       svg(PATHS.search, 16, { stroke: 1.8 }),
       search,
+      h("kbd", { class: "pn-search-kbd", "aria-hidden": "true", text: "/" }),
     );
     const chips = filterGroup(
       t("Inbox filters"),
@@ -2765,6 +2915,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           type: "button",
           class: f === st.mailFilter ? "pn-chip on" : "pn-chip",
           "aria-pressed": f === st.mailFilter ? "true" : "false",
+          "data-focus-key": `mail:filter:${f}`,
           text: MAIL_FILTER_NAMES[f](),
           onclick: () => {
             st.mailFilter = f;
@@ -2779,15 +2930,41 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           type: "button",
           class: "pn-chip on",
           "aria-pressed": "true",
+          "data-focus-key": `mail:from:${st.mailFrom}`,
           text: t("From: {name}", { name: st.mailFrom }),
           onclick: () => pickSender(st.mailFrom ?? ""),
         }),
       );
     }
+    const clearMailBtn = h("button", {
+      type: "button",
+      class: "pn-clear-filters",
+      "data-focus-key": "mail:clear-filters",
+      text: "Limpar filtros",
+      onclick: () => {
+        st.mailQuery = "";
+        st.mailFilter = "todas";
+        st.mailFrom = null;
+        draw();
+      },
+    });
+    const syncClearMail = () => {
+      const hasFilter =
+        st.mailQuery.trim().length > 0 ||
+        st.mailFilter !== "todas" ||
+        st.mailFrom !== null;
+      if (hasFilter) {
+        if (clearMailBtn.parentNode !== chips) chips.append(clearMailBtn);
+      } else {
+        clearMailBtn.remove();
+      }
+    };
+    syncClearMail();
     const rows = scrollableRegion(
       h("div", { class: "pn-rows" }),
       "Lista de e-mails",
     );
+    const masterList = wireMasterList({ list: rows });
     const fill = () => {
       clear(rows);
       const visible = filterMailItems(byFilter, st.mailQuery, (tag) =>
@@ -2814,10 +2991,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             text: t("No e-mail matches this filter."),
           }),
         );
+      masterList.sync();
     };
     fill();
     search.addEventListener("input", () => {
       st.mailQuery = search.value;
+      syncClearMail();
       fill();
     });
     const list = pane(t("Inbox"), ICONS.envelope, searchBox, chips, rows);
@@ -3093,6 +3272,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             type: "button",
             class: f === st.triageFilter ? "pn-chip on" : "pn-chip",
             "aria-pressed": f === st.triageFilter ? "true" : "false",
+            "data-focus-key": `mail:triage-filter:${f}`,
             text: FILTER_NAMES[f](),
             onclick: () => {
               st.triageFilter = f;
@@ -3196,6 +3376,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-row-title", text: t("Today in the agents") }),
     );
     todayBtn.classList.add("pn-agent-today");
+    todayBtn.setAttribute("data-focus-key", "agent:today");
     const list: HTMLElement[] = [
       todayBtn,
       ...rows.map((r) => {
@@ -3215,6 +3396,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           moodTag(r),
         );
         li.classList.add(`st-${status}`);
+        li.setAttribute("data-focus-key", `agent:row:${r.id}`);
         li.append(
           h("span", {
             class: `pn-chip-status ${status}`,
@@ -3245,14 +3427,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           onOpenDelegated: openDelegatedSession,
         }),
       );
-    const sessions = pane(
-      t("Sessions"),
-      null,
-      scrollableRegion(
-        h("div", { class: "pn-rows" }, ...list),
-        "Sessões dos agentes",
-      ),
+    const agentRows = scrollableRegion(
+      h("div", { class: "pn-rows" }, ...list),
+      "Sessões dos agentes",
     );
+    wireMasterList({ list: agentRows });
+    const sessions = pane(t("Sessions"), null, agentRows);
     const toggle = h(
       "button",
       {
@@ -4077,6 +4257,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const keepTabFocus = Boolean(active && tabs.contains(active));
     const keepFocus =
       bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
+    const keepFocusKey =
+      active && body.contains(active)
+        ? (active.getAttribute?.("data-focus-key") ?? null)
+        : null;
     const keepDiaFilter =
       area === "dia" && active && body.contains(active)
         ? active.getAttribute?.("data-dia-filter")
@@ -4102,7 +4286,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
                 : drawAgents(),
     );
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
-    else if (keepDiaFilter && area === "dia") {
+    else if (keepFocusKey) {
+      const restored =
+        Array.from(body.querySelectorAll<HTMLElement>("[data-focus-key]")).find(
+          (el) => el.getAttribute("data-focus-key") === keepFocusKey,
+        ) ?? null;
+      if (restored) {
+        restored.focus();
+      } else if (
+        keepFocusKey.endsWith(":clear-filters") ||
+        keepFocusKey.startsWith("mail:from:")
+      ) {
+        (
+          body.querySelector<HTMLElement>(".pn-chip") ??
+          body.querySelector<HTMLElement>(".pn-search")
+        )?.focus();
+      }
+    } else if (keepDiaFilter && area === "dia") {
       Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
         .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
         ?.focus();
@@ -4120,6 +4320,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function select(next: PainelArea) {
     area = next;
+    nav.area = next;
     if (next !== "quadro") clearBoardHighlight();
     if (next !== "dia") {
       st.editingTaskId = null;
@@ -4800,9 +5001,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     isolate(next);
     if (next) {
+      area = nav.area;
+      if (hasClosedOnce) {
+        const restored = restoredContextBanner();
+        if (restored) {
+          st.flashText = restored;
+          st.flashUndo = null;
+        }
+      }
       withRows(() => {
-        area =
-          area === "agentes" && (roundRows ?? []).length === 0 ? "dia" : area;
         st.scrollEnd = true;
         draw();
       });
@@ -4812,11 +5019,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       void refresh();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
       if (area === "whatsapp") void loadIgnored();
+      if (area === "github" && !st.githubAsked) {
+        st.githubAsked = true;
+        void Bridge.githubRefresh("pulse");
+      }
       return;
     }
-    // Escondido: nenhum timer e nenhum texto de conversa ou e-mail guardado na página. A próxima
-    // abertura começa em Meu dia, a aba padrão, e não na última usada.
-    area = "dia";
+    // Escondido: nenhum timer e nenhum texto de conversa, e-mail ou mídia fica em memória ou no DOM;
+    // apenas o estado de navegação da sessão (aba, buscas, filtros e IDs selecionados) é preservado.
+    saveNavState();
+    hasClosedOnce = true;
     closeZoom(false);
     closeChat(false);
     stopTimer();
@@ -4826,7 +5038,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     quadroTriage.reset();
     markOpen(null);
     dropMedia(st.media);
-    st = initialState();
+    st = createPainelState(nav);
     clear(body);
     clear(pills);
     clear(tabs);
@@ -4923,6 +5135,43 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             ".pn-dia-input",
           ) as HTMLInputElement | null;
           input?.focus();
+          return;
+        }
+
+        const isF =
+          (typeof e.key === "string" && e.key.toLowerCase() === "f") ||
+          e.code === "KeyF";
+        if (isF && !isEditableTarget(e.target)) {
+          const searchInput = body.querySelector(
+            ".pn-search",
+          ) as HTMLInputElement | null;
+          if (searchInput) {
+            e.stopImmediatePropagation();
+            e.preventDefault();
+            searchInput.focus();
+            searchInput.select?.();
+            return;
+          }
+        }
+      }
+
+      if (
+        e.key === "/" &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        !e.metaKey &&
+        !hasOpenDialog &&
+        !chatOpen &&
+        !isEditableTarget(e.target)
+      ) {
+        const searchInput = body.querySelector(
+          ".pn-search",
+        ) as HTMLInputElement | null;
+        if (searchInput) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          searchInput.focus();
+          searchInput.select?.();
           return;
         }
       }

@@ -5,6 +5,7 @@
 
 import "./settings.css";
 import { Bridge, onEvent, type ShortcutsReport } from "../core/bridge";
+import { ensureLiveRegions } from "../core/live-region";
 import { sanitizeDeclared } from "../core/pills";
 import type { Settings } from "../core/state";
 import type { UpdateStatus } from "../core/update";
@@ -110,6 +111,7 @@ function applyDirection() {
 
 async function main() {
   if (!windowRoot) return;
+  ensureLiveRegions();
   const boot = await Bridge.boot();
   if (boot) {
     settingsState.settings = { ...settingsState.settings, ...boot.settings };

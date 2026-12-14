@@ -310,6 +310,7 @@ function googleSection(
     // 1) Client ID / JSON OAuth do projeto Google Cloud próprio
     const clientInput = h("textarea", {
       rows: "2",
+      "aria-label": "Client ID ou JSON OAuth do Google Cloud",
       placeholder: status.configured
         ? `Client ID salvo (${status.clientIdPreview ?? ""}) — cole outro Client ID ou JSON para substituir`
         : "Cole seu Client ID (.apps.googleusercontent.com) ou o JSON OAuth baixado do Google Cloud Console",
@@ -318,6 +319,7 @@ function googleSection(
     }) as HTMLTextAreaElement;
     const secretInput = h("input", {
       type: "password",
+      "aria-label": "Client Secret do Google Cloud (opcional)",
       placeholder: status.hasClientSecret
         ? STORED_PLACEHOLDER()
         : "Client Secret (opcional se já vier no JSON)",

@@ -2,6 +2,7 @@
 
 import "./style.css";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
+import { ensureLiveRegions } from "./core/live-region";
 import { Sound } from "./core/sound";
 import {
   ISLAND_ZOOM_MIN,
@@ -75,6 +76,7 @@ function applyLanguage() {
 async function main() {
   const root = document.getElementById("root");
   if (!root) return;
+  ensureLiveRegions();
 
   void Sound.preload();
 
@@ -250,8 +252,6 @@ async function main() {
     void Sound.reload().then(() => Sound.play("pop"));
   });
 
-  let falasSchedulerStarted = false;
-
   // The settings window writes preferences; apply them here without a restart.
   await onEvent<Settings>("settings-changed", (s) => {
     const previousMain = State.mainPillId;
@@ -270,11 +270,7 @@ async function main() {
     // A new main tool comes to the front, as on macOS.
     if (State.mainPillId !== previousMain) State.setFocus(State.mainPillId);
     void refreshConfigured();
-    void loadBomDia().then(({ Falas }) => {
-      falasSchedulerStarted = true;
-      Falas.syncScheduler(island);
-      Falas.checkAgendadas(island);
-    });
+    void loadBomDia().then(({ Falas }) => Falas.runChecks(island));
   });
 
   registerHookHandlers(island);
@@ -320,27 +316,21 @@ async function main() {
   // seconds in when there is no greeting (the card waits for a quiet island).
   const whatsNew = () =>
     void loadWhatsNew().then(({ WhatsNew }) => WhatsNew.launch(island));
-  // Bom dia, fechar o dia e checagens com IA: disparam nos eventos da ilha e pelo agendador próprio.
-  const checkBomDia = () => {
-    void loadBomDia().then(({ Falas }) => {
-      if (!falasSchedulerStarted) {
-        falasSchedulerStarted = true;
-        Falas.startScheduler(island);
-      }
-      Falas.checkAgendadas(island);
-    });
-  };
+  // Bom dia, fechar o dia e checagens com IA: em série nos eventos da ilha e no heartbeat "falas-tick" do vigia.
+  const runFalas = () =>
+    void loadBomDia().then(({ Falas }) => Falas.runChecks(island));
   island.onGreetingDone = () => {
     checkRecap();
     whatsNew();
-    checkBomDia();
+    runFalas();
   };
   window.setTimeout(whatsNew, 8000);
-  window.setTimeout(checkBomDia, 8000);
+  window.setTimeout(runFalas, 8000);
   island.onWake = () => {
     checkRecap();
-    checkBomDia();
+    runFalas();
   };
+  await onEvent<null>("falas-tick", runFalas);
   await onEvent<null>("recap-check", checkRecap);
   await onEvent<string>("note-created", () => island.noteCreated());
   await onEvent("tasks-changed", () => void island.refreshTasks());
@@ -348,7 +338,7 @@ async function main() {
   // A agenda mudou: o bom dia que não coube na hora (ilha ocupada) tenta de novo.
   IlhaInfo.onChange(() => {
     island.infoChanged();
-    checkBomDia();
+    runFalas();
   });
   IlhaInfo.headsUp = (event) => {
     void island.eventHeadsUp(event);

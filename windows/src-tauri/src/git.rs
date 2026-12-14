@@ -170,9 +170,7 @@ fn parse_status(bytes: &[u8]) -> GitStatus {
     }
 }
 
-#[tauri::command]
-pub fn git_status(path: String) -> Result<GitStatus, String> {
-    let path = Path::new(&path);
+fn git_status_sync(path: &Path) -> Result<GitStatus, String> {
     let Some(root) = repository_root(path)? else {
         return Ok(no_repository());
     };
@@ -196,8 +194,13 @@ pub fn git_status(path: String) -> Result<GitStatus, String> {
 }
 
 #[tauri::command]
-pub fn git_diff(path: String) -> Result<GitDiff, String> {
-    let path = Path::new(&path);
+pub async fn git_status(path: String) -> Result<GitStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || git_status_sync(Path::new(&path)))
+        .await
+        .map_err(|_| "Could not read Git status".to_owned())?
+}
+
+fn git_diff_sync(path: &Path) -> Result<GitDiff, String> {
     let Some(root) = repository_root(path)? else {
         return Err("No Git repository found".into());
     };
@@ -247,6 +250,13 @@ pub fn git_diff(path: String) -> Result<GitDiff, String> {
     bytes.truncate(MAX_DIFF_BYTES);
     let text = String::from_utf8_lossy(&bytes).into_owned();
     Ok(GitDiff { text, truncated })
+}
+
+#[tauri::command]
+pub async fn git_diff(path: String) -> Result<GitDiff, String> {
+    tauri::async_runtime::spawn_blocking(move || git_diff_sync(Path::new(&path)))
+        .await
+        .map_err(|_| "Could not read Git diff".to_owned())?
 }
 
 #[cfg(test)]
@@ -309,13 +319,15 @@ mod tests {
         output
     }
 
-    #[test]
-    fn reads_clean_modified_untracked_and_detached_states_without_writing() {
+    #[tokio::test]
+    async fn reads_clean_modified_untracked_and_detached_states_without_writing() {
         let repo = TempRepo::new("states");
         let head = git(&repo.0, &["rev-parse", "HEAD"]).stdout;
         let index = fs::read(repo.0.join(".git/index")).unwrap();
 
-        let clean = git_status(repo.0.to_string_lossy().into_owned()).unwrap();
+        let clean = git_status(repo.0.to_string_lossy().into_owned())
+            .await
+            .unwrap();
         assert!(clean.repository);
         assert_eq!(clean.branch.as_deref(), Some("main"));
         assert!(clean.files.is_empty());
@@ -324,7 +336,9 @@ mod tests {
 
         fs::write(repo.0.join("tracked.txt"), "changed\n").unwrap();
         fs::write(repo.0.join("new.txt"), "untracked\n").unwrap();
-        let changed = git_status(repo.0.to_string_lossy().into_owned()).unwrap();
+        let changed = git_status(repo.0.to_string_lossy().into_owned())
+            .await
+            .unwrap();
         assert_eq!(changed.files.len(), 2);
         assert!(changed.files.iter().any(|file| file.path == "tracked.txt"));
         assert!(changed
@@ -332,7 +346,9 @@ mod tests {
             .iter()
             .any(|file| file.path == "new.txt" && file.status == "??"));
 
-        let diff = git_diff(repo.0.to_string_lossy().into_owned()).unwrap();
+        let diff = git_diff(repo.0.to_string_lossy().into_owned())
+            .await
+            .unwrap();
         assert!(diff.text.contains("+changed"));
         assert!(!diff.text.contains("untracked"));
         assert_eq!(git(&repo.0, &["rev-parse", "HEAD"]).stdout, head);
@@ -343,13 +359,15 @@ mod tests {
         );
 
         git(&repo.0, &["checkout", "--quiet", "--detach", "HEAD"]);
-        let detached = git_status(repo.0.to_string_lossy().into_owned()).unwrap();
+        let detached = git_status(repo.0.to_string_lossy().into_owned())
+            .await
+            .unwrap();
         assert!(detached.detached);
         assert!(detached.branch.is_none());
     }
 
-    #[test]
-    fn reports_ahead_and_behind_from_local_tracking_refs() {
+    #[tokio::test]
+    async fn reports_ahead_and_behind_from_local_tracking_refs() {
         let local = TempRepo::new("local");
         let remote = std::env::temp_dir().join(format!(
             "coucou-git-remote-{}-{}",
@@ -401,7 +419,9 @@ mod tests {
         );
         git(&local.0, &["fetch", "--quiet", "origin"]);
 
-        let status = git_status(local.0.to_string_lossy().into_owned()).unwrap();
+        let status = git_status(local.0.to_string_lossy().into_owned())
+            .await
+            .unwrap();
         assert_eq!(status.upstream.as_deref(), Some("origin/main"));
         assert_eq!(status.ahead, Some(1));
         assert_eq!(status.behind, Some(1));
@@ -410,31 +430,185 @@ mod tests {
         let _ = fs::remove_dir_all(remote);
     }
 
-    #[test]
-    fn missing_folder_and_non_repository_are_explicit() {
+    #[tokio::test]
+    async fn missing_folder_and_non_repository_are_explicit() {
         let folder = std::env::temp_dir().join(format!(
             "coucou-git-empty-{}-{}",
             std::process::id(),
             NEXT.fetch_add(1, Ordering::Relaxed)
         ));
         fs::create_dir_all(&folder).unwrap();
-        let empty = git_status(folder.to_string_lossy().into_owned()).unwrap();
+        let empty = git_status(folder.to_string_lossy().into_owned())
+            .await
+            .unwrap();
         assert!(!empty.repository);
         assert!(empty.files.is_empty());
         fs::remove_dir_all(&folder).unwrap();
 
-        let missing = git_status(folder.to_string_lossy().into_owned()).unwrap();
+        let missing = git_status(folder.to_string_lossy().into_owned())
+            .await
+            .unwrap();
         assert!(!missing.repository);
     }
 
-    #[test]
-    fn diff_output_is_bounded_before_it_enters_memory() {
+    #[tokio::test]
+    async fn diff_output_is_bounded_before_it_enters_memory() {
         let repo = TempRepo::new("large-diff");
         fs::write(repo.0.join("tracked.txt"), vec![b'x'; MAX_DIFF_BYTES * 2]).unwrap();
 
-        let diff = git_diff(repo.0.to_string_lossy().into_owned()).unwrap();
+        let diff = git_diff(repo.0.to_string_lossy().into_owned())
+            .await
+            .unwrap();
 
         assert!(diff.truncated);
         assert_eq!(diff.text.len(), MAX_DIFF_BYTES);
+    }
+
+    #[test]
+    fn async_commands_do_not_block_current_thread_runtime() {
+        use std::{
+            future::Future,
+            pin::pin,
+            sync::{
+                atomic::{AtomicBool, AtomicUsize},
+                Arc,
+            },
+            task::{Context, Poll, Waker},
+            time::{Duration, Instant},
+        };
+
+        let repo = TempRepo::new("async-nonblocking");
+        let tracked_dir = repo.0.join("tracked");
+        let untracked_dir = repo.0.join("untracked");
+        fs::create_dir_all(&tracked_dir).unwrap();
+        fs::create_dir_all(&untracked_dir).unwrap();
+
+        for i in 0..2_000 {
+            fs::write(
+                tracked_dir.join(format!("file-{i:04}.txt")),
+                format!("line {i}\n"),
+            )
+            .unwrap();
+        }
+        git(&repo.0, &["add", "tracked"]);
+        git(
+            &repo.0,
+            &["commit", "--quiet", "--no-gpg-sign", "-m", "bulk tracked"],
+        );
+        for i in 0..200 {
+            fs::write(
+                tracked_dir.join(format!("file-{i:04}.txt")),
+                format!("modified line {i}\n"),
+            )
+            .unwrap();
+        }
+        for i in 0..1_000 {
+            fs::write(
+                untracked_dir.join(format!("extra-{i:04}.txt")),
+                format!("untracked {i}\n"),
+            )
+            .unwrap();
+        }
+
+        let repo_path = repo.0.to_string_lossy().into_owned();
+
+        // Baseline synchronous caller-thread block duration.
+        let sync_status_start = Instant::now();
+        let sync_status = git_status_sync(&repo.0).unwrap();
+        let sync_status_elapsed = sync_status_start.elapsed();
+        assert_eq!(sync_status.files.len(), 1_200);
+
+        let sync_diff_start = Instant::now();
+        let sync_diff = git_diff_sync(&repo.0).unwrap();
+        let sync_diff_elapsed = sync_diff_start.elapsed();
+        assert!(sync_diff.text.contains("+modified line 0"));
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            // Verify first poll of git_status hands off immediately without blocking caller thread,
+            // and a concurrent timer task ticks on the current-thread runtime while it executes.
+            let stop_status_timer = Arc::new(AtomicBool::new(false));
+            let status_ticks = Arc::new(AtomicUsize::new(0));
+            let timer_stop = Arc::clone(&stop_status_timer);
+            let timer_ticks = Arc::clone(&status_ticks);
+            let status_timer = tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_millis(1));
+                ticker.tick().await;
+                while !timer_stop.load(Ordering::Relaxed) {
+                    ticker.tick().await;
+                    timer_ticks.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+
+            let mut status_fut = pin!(git_status(repo_path.clone()));
+            let waker = Waker::noop();
+            let mut cx = Context::from_waker(waker);
+            let handoff_status_start = Instant::now();
+            let first_poll = status_fut.as_mut().poll(&mut cx);
+            let handoff_status_elapsed = handoff_status_start.elapsed();
+            assert!(
+                matches!(first_poll, Poll::Pending),
+                "git_status should yield immediately while running on spawn_blocking"
+            );
+
+            let status = status_fut.await.unwrap();
+            stop_status_timer.store(true, Ordering::Relaxed);
+            status_timer.await.unwrap();
+
+            assert!(status.repository);
+            assert_eq!(status.files.len(), 1_200);
+            let status_tick_count = status_ticks.load(Ordering::Relaxed);
+            assert!(
+                status_tick_count > 0,
+                "expected concurrent timer task to tick while git_status ran off-thread"
+            );
+
+            // Verify the same non-blocking behavior for git_diff.
+            let stop_diff_timer = Arc::new(AtomicBool::new(false));
+            let diff_ticks = Arc::new(AtomicUsize::new(0));
+            let timer_stop = Arc::clone(&stop_diff_timer);
+            let timer_ticks = Arc::clone(&diff_ticks);
+            let diff_timer = tokio::spawn(async move {
+                let mut ticker = tokio::time::interval(Duration::from_millis(1));
+                ticker.tick().await;
+                while !timer_stop.load(Ordering::Relaxed) {
+                    ticker.tick().await;
+                    timer_ticks.fetch_add(1, Ordering::Relaxed);
+                }
+            });
+
+            let mut diff_fut = pin!(git_diff(repo_path.clone()));
+            let handoff_diff_start = Instant::now();
+            let first_poll = diff_fut.as_mut().poll(&mut cx);
+            let handoff_diff_elapsed = handoff_diff_start.elapsed();
+            assert!(
+                matches!(first_poll, Poll::Pending),
+                "git_diff should yield immediately while running on spawn_blocking"
+            );
+
+            let diff = diff_fut.await.unwrap();
+            stop_diff_timer.store(true, Ordering::Relaxed);
+            diff_timer.await.unwrap();
+
+            assert!(diff.text.contains("+modified line 0"));
+            let diff_tick_count = diff_ticks.load(Ordering::Relaxed);
+            assert!(
+                diff_tick_count > 0,
+                "expected concurrent timer task to tick while git_diff ran off-thread"
+            );
+
+            eprintln!(
+                "git_status caller-thread block: sync={:?}, async_handoff={:?}, concurrent_ticks={}",
+                sync_status_elapsed, handoff_status_elapsed, status_tick_count
+            );
+            eprintln!(
+                "git_diff caller-thread block: sync={:?}, async_handoff={:?}, concurrent_ticks={}",
+                sync_diff_elapsed, handoff_diff_elapsed, diff_tick_count
+            );
+        });
     }
 }
