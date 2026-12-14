@@ -56,7 +56,7 @@ pub fn agente_view(e: adaptador::Estado) -> AgenteView {
 
 #[tauri::command]
 pub fn computador_config(window: WebviewWindow) -> Result<Config, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(autorizacao::carregar_de(&autorizacao::arquivo()))
 }
 
@@ -83,7 +83,7 @@ fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
 /// O clique do dono na chave geral.
 #[tauri::command]
 pub fn computador_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     mudar(|c| c.ligado = ligado)
 }
 
@@ -91,14 +91,14 @@ pub fn computador_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, S
 /// administrador e cofre continuam valendo nos dois.
 #[tauri::command]
 pub fn computador_todos_apps(window: WebviewWindow, todos: bool) -> Result<Config, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     mudar(|c| c.todos_apps = todos)
 }
 
 /// "Aprovação": cada passo (padrão), o plano uma vez ou nunca. Mudar a escolha esquece um plano já aprovado.
 #[tauri::command]
 pub fn computador_aprovacao(window: WebviewWindow, aprovacao: Aprovacao) -> Result<Config, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     acao::esquecer_plano();
     mudar(|c| c.aprovacao = aprovacao)
 }
@@ -106,7 +106,7 @@ pub fn computador_aprovacao(window: WebviewWindow, aprovacao: Aprovacao) -> Resu
 /// "Segure Shift direito para pedir ao Lumen": liga ou desliga o gancho de teclado na hora.
 #[tauri::command]
 pub fn computador_shift_direito(window: WebviewWindow, ligado: bool) -> Result<Config, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let c = mudar(|c| c.shift_direito = ligado)?;
     crate::flow::agente::sincronizar(window.app_handle());
     Ok(c)
@@ -115,14 +115,14 @@ pub fn computador_shift_direito(window: WebviewWindow, ligado: bool) -> Result<C
 /// A lista inteira de aplicativos autorizados (o Rust revalida cada nome).
 #[tauri::command]
 pub fn computador_apps(window: WebviewWindow, apps: Vec<String>) -> Result<Config, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     mudar(|c| c.apps = apps)
 }
 
 /// Instalado ou ausente. Roda `version` uma vez, quando a página abre; nada mais é tentado.
 #[tauri::command]
 pub async fn computador_diagnostico(window: WebviewWindow) -> Result<AgenteView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     tokio::task::spawn_blocking(|| {
         agente_view(adaptador::diagnostico(
             &adaptador::LocalizadorReal,

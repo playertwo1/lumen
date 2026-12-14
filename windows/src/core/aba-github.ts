@@ -56,8 +56,9 @@ export interface GhSection {
   items: GhItem[];
 }
 
-/** Como a aba está: sem GitHub conectado, com erro, lendo a primeira vez, ou com os dados. */
+/** Como a aba está: desativada em Ajustes, sem GitHub conectado, com erro, lendo a primeira vez, ou com os dados. */
 export type GhConnection =
+  | { kind: "disabled" }
   | { kind: "connect" }
   | { kind: "error"; text: string }
   | { kind: "loading" }
@@ -83,7 +84,7 @@ export function reviewWord(review: ReviewState): string | null {
   }
 }
 
-/** O estado da conexão a partir da integração da ilha: os dados do pulso mandam; sem eles, conectar, erro ou carregar. */
+/** O estado da conexão a partir da integração da ilha: desativada em Ajustes, dados do pulso, erro real, conectar ou carregar. */
 export function githubConnection(
   info:
     | {
@@ -92,14 +93,15 @@ export function githubConnection(
         data: Record<string, unknown>;
       }
     | undefined,
+  enabled = true,
 ): GhConnection {
+  if (!enabled) return { kind: "disabled" };
   const data = info?.data ?? {};
   const pulse = readPulse(data);
   if (!pulse) {
+    if (info?.error) return { kind: "error", text: info.error };
     if (!info?.configured) return { kind: "connect" };
-    return info.error
-      ? { kind: "error", text: info.error }
-      : { kind: "loading" };
+    return { kind: "loading" };
   }
   return {
     kind: "ready",
