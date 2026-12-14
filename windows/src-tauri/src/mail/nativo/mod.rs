@@ -886,6 +886,7 @@ where
         provider: STORE.into(),
         compose_id: None,
         opened_window: false,
+        web_url: None,
         note: format!(
             "Rascunho com anexo salvo em Rascunhos de {} para você revisar. Nada foi enviado.",
             c.email
