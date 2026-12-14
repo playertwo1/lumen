@@ -1,5 +1,5 @@
 {
-  "about": "What's new, shown once in the island after Coucou updates itself (src/whats-new/). Every Windows and Linux release adds its entry here, in the 14 languages: 1 to 4 items, a short title and one line each, an icon from scripts/test-whats-new.py. python3 scripts/test-whats-new.py checks it.",
+  "about": "What's new, shown once in the island after Coucou updates itself (src/whats-new/). Every Windows release adds its entry here, in the 14 languages: 1 to 4 items, a short title and one line each, an icon from scripts/test-whats-new.py. python3 scripts/test-whats-new.py checks it.",
   "releases": [
     {
       "version": "0.6.12",
@@ -1777,39 +1777,6 @@
             "de": "Optional, in der Mitte der kompakten Insel.",
             "tr": "İsteğe bağlı, kompakt adanın ortasında.",
             "ja": "コンパクトなアイランドの中央に、オプションで。"
-          }
-        },
-        {
-          "icon": "bolt",
-          "title": {
-            "en": "Lighter on Linux",
-            "zh-Hans": "Linux 上更轻快",
-            "hi": "Linux पर हल्का",
-            "es": "Más ligero en Linux",
-            "ar": "أخف على Linux",
-            "fr": "Plus léger sous Linux",
-            "bn": "Linux-এ আরও হালকা",
-            "pt-BR": "Mais leve no Linux",
-            "ru": "Легче на Linux",
-            "id": "Lebih ringan di Linux",
-            "de": "Leichter unter Linux",
-            "tr": "Linux'ta daha hafif",
-            "ja": "Linux でより軽く"
-          },
-          "detail": {
-            "en": "The closed window no longer keeps a processor core busy on KDE.",
-            "zh-Hans": "在 KDE 上，关闭的窗口不再占用一个处理器核心。",
-            "hi": "KDE पर बंद विंडो अब प्रोसेसर का एक कोर व्यस्त नहीं रखती।",
-            "es": "La ventana cerrada ya no mantiene ocupado un núcleo en KDE.",
-            "ar": "لم تعد النافذة المغلقة تُشغل نواة معالج على KDE.",
-            "fr": "La fenêtre fermée n'occupe plus un cœur du processeur sous KDE.",
-            "bn": "KDE-তে বন্ধ উইন্ডো আর প্রসেসরের একটি কোর ব্যস্ত রাখে না।",
-            "pt-BR": "A janela fechada não ocupa mais um núcleo no KDE.",
-            "ru": "Закрытое окно больше не занимает ядро процессора в KDE.",
-            "id": "Jendela yang ditutup tak lagi menyibukkan satu inti prosesor di KDE.",
-            "de": "Das geschlossene Fenster hält unter KDE keinen Prozessorkern mehr beschäftigt.",
-            "tr": "Kapalı pencere KDE'de artık bir işlemci çekirdeğini meşgul etmiyor.",
-            "ja": "KDE で閉じたウインドウがプロセッサのコアを占有しなくなりました。"
           }
         }
       ]

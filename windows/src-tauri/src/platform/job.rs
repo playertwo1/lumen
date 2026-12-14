@@ -10,7 +10,6 @@
 /// Cria o job do Lumen. Chamar uma vez, cedo, na partida. Sem job (falha do sistema) os auxiliares
 /// continuam como antes: nada quebra.
 pub fn init() {
-    #[cfg(windows)]
     imp::init();
 }
 
@@ -25,18 +24,9 @@ pub fn adopt_tokio(child: &tokio::process::Child) -> bool {
 }
 
 pub fn adopt_pid(pid: u32) -> bool {
-    #[cfg(windows)]
-    {
-        imp::adopt(pid)
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = pid;
-        false
-    }
+    imp::adopt(pid)
 }
 
-#[cfg(windows)]
 mod imp {
     use std::sync::OnceLock;
 

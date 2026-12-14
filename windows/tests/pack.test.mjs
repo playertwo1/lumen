@@ -77,7 +77,6 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
       { file: ".github/workflows/windows.yml", expectedCount: 1 },
       { file: ".github/workflows/windows-ci.yml", expectedCount: 1 },
       { file: ".github/workflows/phone-link.yml", expectedCount: 3 },
-      { file: ".github/workflows/linux.yml", expectedCount: 1 },
     ];
     const sharedKeys = new Set();
     let totalBlocks = 0;
@@ -116,7 +115,7 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
         totalBlocks += 1;
       }
     }
-    assert.equal(totalBlocks, 6);
+    assert.equal(totalBlocks, 5);
   });
 
   it("verifies agent-desktop.exe SHA-256 before calling Get-VersaoDoExe", () => {

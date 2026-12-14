@@ -745,21 +745,11 @@ function setup(
     t("Microphone"),
   );
 
-  // Arara needs the shared Whisper download even when it is not yet installed.
-  const arara =
-    status.platform === "windows" && status.prefs.speechModel === "arara_pt_br";
-  const modelRow =
-    arara || dictationModel(status) === status.models.whisper
-      ? row(
-          "Whisper Large v3 Turbo",
-          null,
-          modelsControl(ctx, () => ctx.navigate("dictation"), "whisper"),
-        )
-      : row(
-          "Parakeet offline",
-          null,
-          modelsControl(ctx, () => ctx.navigate("dictation")),
-        );
+  const modelRow = row(
+    "Whisper Large v3 Turbo",
+    null,
+    modelsControl(ctx, () => ctx.navigate("dictation"), "whisper"),
+  );
 
   const leftCol = h(
     "div",

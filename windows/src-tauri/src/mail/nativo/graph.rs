@@ -11,6 +11,8 @@
 use std::sync::LazyLock;
 use std::time::Duration;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine;
 use reqwest::{Method, Url};
 use serde_json::{json, Value};
 
@@ -258,6 +260,39 @@ pub fn rascunho_novo(para: &str, assunto: &str, texto: &str) -> Chamada {
             "subject": assunto,
             "body": { "contentType": "Text", "content": texto },
             "toRecipients": destinatarios,
+        })),
+        texto_puro: false,
+    }
+}
+
+/// Rascunho novo com anexo embutido (`#microsoft.graph.fileAttachment`), sem enviar.
+pub fn rascunho_novo_com_anexo(
+    para: &str,
+    assunto: &str,
+    texto: &str,
+    nome_anexo: &str,
+    mime: &str,
+    conteudo: &[u8],
+) -> Chamada {
+    let destinatarios: Vec<Value> = para
+        .split([',', ';'])
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|a| json!({ "emailAddress": { "address": a } }))
+        .collect();
+    Chamada {
+        metodo: Method::POST,
+        caminho: "/me/messages".into(),
+        corpo: Some(json!({
+            "subject": assunto,
+            "body": { "contentType": "Text", "content": texto },
+            "toRecipients": destinatarios,
+            "attachments": [{
+                "@odata.type": "#microsoft.graph.fileAttachment",
+                "name": nome_anexo,
+                "contentType": mime,
+                "contentBytes": STANDARD.encode(conteudo),
+            }],
         })),
         texto_puro: false,
     }
@@ -629,6 +664,22 @@ mod tests {
             2
         );
         assert!(chamada_permitida(&n).is_ok());
+
+        let com_anexo = rascunho_novo_com_anexo(
+            "",
+            "relatorio.pdf",
+            "",
+            "relatorio.pdf",
+            "application/pdf",
+            b"PDF-DATA",
+        );
+        assert_eq!(com_anexo.caminho, "/me/messages");
+        assert!(chamada_permitida(&com_anexo).is_ok());
+        let anexo = &com_anexo.corpo.as_ref().unwrap()["attachments"][0];
+        assert_eq!(anexo["@odata.type"], "#microsoft.graph.fileAttachment");
+        assert_eq!(anexo["name"], "relatorio.pdf");
+        assert_eq!(anexo["contentType"], "application/pdf");
+        assert_eq!(anexo["contentBytes"], STANDARD.encode(b"PDF-DATA"));
     }
 
     #[test]

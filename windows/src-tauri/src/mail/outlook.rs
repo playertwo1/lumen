@@ -537,15 +537,6 @@ pub async fn run(
     .unwrap_or_else(|e| Err(RunError::Failed(e.to_string())))
 }
 
-#[cfg(not(windows))]
-pub async fn run(
-    _source: String,
-    _input: Value,
-    _timeout: std::time::Duration,
-) -> Result<Value, RunError> {
-    Err(RunError::Unsupported)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

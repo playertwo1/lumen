@@ -2776,18 +2776,6 @@ pub fn find_adb_executable() -> PathBuf {
         }
         PathBuf::from("adb")
     }
-    #[cfg(not(windows))]
-    {
-        for var in ["ANDROID_HOME", "ANDROID_SDK_ROOT"] {
-            if let Some(sdk) = std::env::var_os(var) {
-                let candidate = PathBuf::from(sdk).join("platform-tools").join("adb");
-                if candidate.is_file() {
-                    return candidate;
-                }
-            }
-        }
-        crate::platform::find_on_path("adb").unwrap_or_else(|| PathBuf::from("adb"))
-    }
 }
 
 fn run_adb(adb: &Path, serial: Option<&str>, args: &[&str]) -> Result<Vec<u8>, String> {

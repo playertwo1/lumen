@@ -36,10 +36,8 @@ test("OK Lumen with voiceViaChat and Whisper ready shows no missing-key or missi
     },
     hasClaudeKey: false,
     models: {
-      parakeet: { state: "missing" },
-      downloadMb: 0,
       whisper: { state: "ready" },
-      whisperMb: 1000,
+      whisperMb: 1066,
     },
   };
   const page = root();
@@ -49,7 +47,7 @@ test("OK Lumen with voiceViaChat and Whisper ready shows no missing-key or missi
   assert.deepEqual(
     page.find(".hub-warn"),
     [],
-    "voiceViaChat + Whisper ready should not warn about Claude key or Parakeet",
+    "voiceViaChat + Whisper ready should not warn about Claude key or missing speech model",
   );
 });
 
@@ -64,10 +62,8 @@ test("OK Lumen warns about Claude key only when voiceViaChat is off, and re-navi
     },
     hasClaudeKey: false,
     models: {
-      parakeet: { state: "missing" },
-      downloadMb: 0,
       whisper: { state: "ready" },
-      whisperMb: 1000,
+      whisperMb: 1066,
     },
   };
   const page = root();
@@ -99,10 +95,8 @@ test("OK Lumen with voiceViaChat on still warns when no speech model is download
     },
     hasClaudeKey: false,
     models: {
-      parakeet: { state: "missing" },
-      downloadMb: 0,
       whisper: { state: "missing" },
-      whisperMb: 1000,
+      whisperMb: 1066,
     },
   };
   const page = root();

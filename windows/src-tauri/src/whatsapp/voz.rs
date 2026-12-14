@@ -690,7 +690,7 @@ pub(super) mod tests {
     /// Aceite da J1.6 (real, com o modelo de ditado instalado): 30 s de fala sintética viram texto,
     /// sem nenhuma chamada de rede (o código não tem nenhuma; para provar, rode com a rede desligada).
     ///
-    /// Ignorado por padrão porque precisa do modelo (Whisper ou Parakeet, baixado em Lumen → Ajustes
+    /// Ignorado por padrão porque precisa do modelo (Whisper, baixado em Lumen → Ajustes
     /// → Reconhecimento) e de uma voz pt-BR do Windows (SAPI, "Microsoft Maria Desktop"). Para rodar:
     /// `cargo test --lib real_dictation_model -- --ignored --nocapture` em `windows/src-tauri`.
     #[test]
@@ -722,7 +722,7 @@ pub(super) mod tests {
             "a fala sintética tem {seconds:.1} s"
         );
 
-        let transcribe = [DictationProfile::Parakeet, DictationProfile::Whisper]
+        let transcribe = [DictationProfile::Whisper]
             .into_iter()
             .find_map(dictation_transcriber)
             .expect("nenhum modelo de ditado instalado (Lumen → Ajustes → Reconhecimento)");
@@ -805,8 +805,7 @@ pub(super) mod tests {
             tmp_dir: dir.join("voz-tmp"),
             ffmpeg: PathBuf::from("ffmpeg-nao-existe"),
             transcribe: Arc::new(|samples| {
-                speech::transcribe_profile_exact(DictationProfile::Parakeet, samples)
-                    .map(|t| t.text)
+                speech::transcribe_profile_exact(DictationProfile::Whisper, samples).map(|t| t.text)
             }),
         };
         let wav = tone_wav(16_000, 1, 1.0);

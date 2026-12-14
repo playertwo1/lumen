@@ -33,12 +33,9 @@ pub const RELEASES_URL: &str = "https://api.github.com/repos/playertwo1/lumen/re
 /// Where "What's new" goes when no release is known.
 pub const RELEASES_PAGE: &str = "https://github.com/playertwo1/lumen/releases";
 
-/// This platform's release tags: `windows-vX.Y.Z` / `linux-vX.Y.Z`. Never the
-/// rolling `windows-latest` / `linux-latest`, nor the Mac's `v…` or Android's.
-#[cfg(windows)]
+/// This platform's release tags: `windows-vX.Y.Z`. Never the
+/// rolling `windows-latest`, nor the Mac's `v…` or Android's.
 pub const TAG_PREFIX: &str = "windows-v";
-#[cfg(not(windows))]
-pub const TAG_PREFIX: &str = "linux-v";
 
 /// Once allowed, a look every 6 hours (GitHub allows 60 unauthenticated calls an hour).
 pub const CHECK_INTERVAL: i64 = 6 * 3600;
@@ -603,31 +600,23 @@ fn save_prefs(prefs: &Prefs) {
 
 /// How this copy was installed, for "Update now".
 pub fn this_install() -> InstallKind {
-    #[cfg(windows)]
-    {
-        let Ok(exe) = std::env::current_exe() else {
-            return InstallKind::Manual;
-        };
-        let has_uninstaller = exe
-            .parent()
-            .is_some_and(|d| d.join("uninstall.exe").is_file());
-        let env = |k: &str| std::env::var(k).ok();
-        let program_files: Vec<String> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
-            .iter()
-            .filter_map(|k| env(k))
-            .collect();
-        install_kind(
-            &exe.to_string_lossy(),
-            has_uninstaller,
-            env("LOCALAPPDATA").as_deref(),
-            &program_files,
-        )
-    }
-    // Linux: AppImage, .deb, .rpm and the Arch package update the way they were installed.
-    #[cfg(not(windows))]
-    {
-        InstallKind::Manual
-    }
+    let Ok(exe) = std::env::current_exe() else {
+        return InstallKind::Manual;
+    };
+    let has_uninstaller = exe
+        .parent()
+        .is_some_and(|d| d.join("uninstall.exe").is_file());
+    let env = |k: &str| std::env::var(k).ok();
+    let program_files: Vec<String> = ["ProgramFiles", "ProgramW6432", "ProgramFiles(x86)"]
+        .iter()
+        .filter_map(|k| env(k))
+        .collect();
+    install_kind(
+        &exe.to_string_lossy(),
+        has_uninstaller,
+        env("LOCALAPPDATA").as_deref(),
+        &program_files,
+    )
 }
 
 fn can_install(latest: Option<&Release>) -> bool {
@@ -656,7 +645,7 @@ pub fn status() -> Status {
             (CheckState::RateLimited, Some(until)) => Some(rate_limit_message(until)),
             _ => None,
         },
-        platform: if cfg!(windows) { "windows" } else { "linux" },
+        platform: "windows",
     }
 }
 
