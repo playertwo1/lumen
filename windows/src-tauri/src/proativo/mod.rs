@@ -1290,7 +1290,12 @@ mod tests {
     }
 
     fn store() -> Store {
-        let dir = std::env::temp_dir().join(format!("lumen-proativo-view-{}", std::process::id()));
+        // Uma pasta por chamada: os testes rodam em paralelo e uma pasta
+        // compartilhada dava AlreadyExists numa corrida entre eles.
+        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir =
+            std::env::temp_dir().join(format!("lumen-proativo-view-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         Store::open(&dir.join("pessoal.lumen"), [4u8; 32]).unwrap()
