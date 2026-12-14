@@ -1161,6 +1161,10 @@ mod tests {
             "Task completed",
             "Moved \"{title}\" to {column}",
             "Restored \"{title}\" to {column}",
+            "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.",
+            "GitHub requires SSO authorization for an organization.",
+            "GitHub returned an error while loading your data.",
+            "GitHub returned an invalid response.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
