@@ -2440,7 +2440,7 @@ mod take_tests {
         assert!(mic_err.boost_used);
 
         let capture_err = build_capture_failure_event(
-            DictationProfile::Parakeet,
+            DictationProfile::Whisper,
             true,
             Some("chatgpt"),
             420,
