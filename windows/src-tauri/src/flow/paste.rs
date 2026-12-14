@@ -2,16 +2,11 @@
 // history and the cloud), then Ctrl+V in the app in front. They stay on the
 // clipboard, so Ctrl+V pastes them again anywhere.
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 
 use arboard::Clipboard;
-
-/// One clipboard for the app's whole life: on X11 the text stays served only
-/// while its owner lives.
-static CLIPBOARD: Mutex<Option<Clipboard>> = Mutex::new(None);
 
 /// Backoff delays (ms) between retries when `arboard::Error::ClipboardOccupied` occurs.
 /// First attempt has 0 ms wait; total retry wait is capped at 100 ms (5 attempts total).
@@ -24,12 +19,29 @@ struct RetryOutcome<T> {
     waited_ms: u64,
 }
 
-fn retry_occupied<T>(
+#[derive(Debug)]
+struct GuardedRetryOutcome<T> {
+    outcome: RetryOutcome<T>,
+    aborted: bool,
+}
+
+fn retry_occupied_guarded<T>(
     mut op: impl FnMut() -> Result<T, arboard::Error>,
     mut sleep: impl FnMut(u64),
-) -> RetryOutcome<T> {
+    mut should_continue: impl FnMut() -> bool,
+) -> GuardedRetryOutcome<T> {
     let mut retries = 0usize;
     let mut waited_ms = 0u64;
+    if !should_continue() {
+        return GuardedRetryOutcome {
+            outcome: RetryOutcome {
+                result: Err(arboard::Error::ClipboardOccupied),
+                retries: 0,
+                waited_ms: 0,
+            },
+            aborted: true,
+        };
+    }
     let mut result = op();
     for &delay in CLIPBOARD_RETRY_BACKOFF_MS {
         if !matches!(result, Err(arboard::Error::ClipboardOccupied)) {
@@ -37,22 +49,34 @@ fn retry_occupied<T>(
         }
         sleep(delay);
         waited_ms += delay;
+        if !should_continue() {
+            return GuardedRetryOutcome {
+                outcome: RetryOutcome {
+                    result,
+                    retries,
+                    waited_ms,
+                },
+                aborted: true,
+            };
+        }
         retries += 1;
         result = op();
     }
-    RetryOutcome {
-        result,
-        retries,
-        waited_ms,
+    GuardedRetryOutcome {
+        outcome: RetryOutcome {
+            result,
+            retries,
+            waited_ms,
+        },
+        aborted: false,
     }
 }
 
-fn with_clipboard<T>(f: impl FnOnce(&mut Clipboard) -> T) -> Option<T> {
-    let mut slot = CLIPBOARD.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.is_none() {
-        *slot = Clipboard::new().ok();
-    }
-    slot.as_mut().map(f)
+fn retry_occupied<T>(
+    op: impl FnMut() -> Result<T, arboard::Error>,
+    sleep: impl FnMut(u64),
+) -> RetryOutcome<T> {
+    retry_occupied_guarded(op, sleep, || true).outcome
 }
 
 fn log_clipboard_retry<T>(phase: &str, outcome: &RetryOutcome<T>) {
@@ -86,57 +110,9 @@ fn set_text(clipboard: &mut Clipboard, text: &str) -> Result<(), arboard::Error>
     }
 }
 
-fn set_text_system(phase: &str, text: &str) -> bool {
-    let ok = with_clipboard(|c| {
-        let outcome = retry_occupied(
-            || set_text(c, text),
-            |ms| std::thread::sleep(Duration::from_millis(ms)),
-        );
-        log_clipboard_retry(phase, &outcome);
-        outcome.result.is_ok()
-    })
-    .unwrap_or(false);
-    if ok {
-        crate::clipboard::mark_own();
-    }
-    ok
-}
-
-fn clear_system(phase: &str) -> bool {
-    let ok = with_clipboard(|c| {
-        let outcome = retry_occupied(
-            || c.clear(),
-            |ms| std::thread::sleep(Duration::from_millis(ms)),
-        );
-        log_clipboard_retry(phase, &outcome);
-        outcome.result.is_ok()
-    })
-    .unwrap_or(false);
-    if ok {
-        crate::clipboard::mark_own();
-    }
-    ok
-}
-
-fn current_text_system(phase: &str) -> Option<String> {
-    with_clipboard(|c| {
-        let outcome = retry_occupied(
-            || c.get_text(),
-            |ms| std::thread::sleep(Duration::from_millis(ms)),
-        );
-        if outcome.retries > 0 {
-            log_clipboard_retry(phase, &outcome);
-        }
-        outcome.result.ok()
-    })
-    .flatten()
-}
-
 /// Copies `text` and leaves it there (the dictation could not be pasted).
 pub fn copy(text: &str) -> bool {
-    cancel_pending_restore();
-    let _guard = crate::clipboard::suppress_watch();
-    set_text_system("copy", text)
+    delivery_actor().copy(text.to_string())
 }
 
 /// What happened to the words.
@@ -150,22 +126,41 @@ pub enum Outcome {
 
 /// Pastes `text` in the app in front. `shift` sends Ctrl+Shift+V (terminals).
 pub fn paste(text: &str, shift: bool) -> Outcome {
-    cancel_pending_restore();
-    let _guard = crate::clipboard::suppress_watch();
-    if !set_text_system("paste", text) {
-        return Outcome::Failed;
-    }
-    // Give the clipboard a moment to be announced before the app reads it.
-    std::thread::sleep(Duration::from_millis(ANNOUNCE_DELAY_MS));
-    if super::os::foreground_is_elevated() {
-        crate::log::line("flow: paste skipped, target_elevated=true");
-        return Outcome::Copied;
-    }
-    if let Err(err) = super::os::send_paste(shift) {
-        crate::log::line(format!("flow: paste keystroke failed: {err}"));
-        return Outcome::Copied;
-    }
-    Outcome::Pasted
+    delivery_actor().paste(text.to_string(), shift)
+}
+
+/// Callback checked inside the delivery actor before touching the clipboard and right before `send_paste`.
+pub type CancelCheck = Arc<dyn Fn() -> bool + Send + Sync>;
+
+/// Submits a dictation delivery to the dedicated serialized delivery actor and awaits its reply.
+pub fn deliver_system(
+    text: &str,
+    shift: bool,
+    target: Option<&str>,
+    window: Option<u64>,
+    keep_dictated: bool,
+    keys: Vec<String>,
+    cancelled: Option<CancelCheck>,
+) -> (Delivery, Restore) {
+    delivery_actor().deliver_ex(
+        text.to_string(),
+        shift,
+        target.map(str::to_string),
+        window,
+        keep_dictated,
+        keys,
+        cancelled,
+    )
+}
+
+/// Submits a focus-guarded "Paste again" request to the dedicated serialized delivery actor.
+pub fn deliver_again_system(
+    text: &str,
+    shift: bool,
+    keep_dictated: bool,
+    keys: Vec<String>,
+) -> (Delivery, Restore) {
+    delivery_actor().deliver_again(text.to_string(), shift, keep_dictated, keys)
 }
 
 // ── Dictation delivery ───────────────────────────────────────────────────────
@@ -192,83 +187,427 @@ pub struct PendingRestore {
     pub delay_ms: u64,
 }
 
-/// Coordinates cancellable deferred clipboard restores with a monotonic delivery epoch.
-pub struct RestoreCoordinator {
-    epoch: AtomicU64,
-    cancel_tx: Mutex<Option<mpsc::Sender<()>>>,
+/// Tracks the user's original pre-dictation clipboard across chained deliveries
+/// inside the dedicated delivery actor thread.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct OriginalClipboardSession {
+    saved: Saved,
+    dictated_text: String,
+    seq_after_write: Option<u32>,
+    deadline: Instant,
+    scheduled_at: Instant,
 }
 
-impl Default for RestoreCoordinator {
-    fn default() -> Self {
-        Self::new()
+enum ActorCommand {
+    DeliverEx {
+        text: String,
+        shift: bool,
+        target: Option<String>,
+        window: Option<u64>,
+        keep_dictated: bool,
+        keys: Vec<String>,
+        cancelled: Option<CancelCheck>,
+        reply: mpsc::Sender<(Delivery, Restore)>,
+    },
+    DeliverAgain {
+        text: String,
+        shift: bool,
+        keep_dictated: bool,
+        keys: Vec<String>,
+        reply: mpsc::Sender<(Delivery, Restore)>,
+    },
+    Paste {
+        text: String,
+        shift: bool,
+        reply: mpsc::Sender<Outcome>,
+    },
+    Copy {
+        text: String,
+        reply: mpsc::Sender<bool>,
+    },
+    CancelPendingRestore {
+        ack: Option<mpsc::Sender<()>>,
+    },
+}
+
+trait ActorBackend: Env + Send + 'static {
+    fn set_request_context(&mut self, _keys: Vec<String>, _cancelled: Option<CancelCheck>) {}
+    fn clear_request_context(&mut self) {}
+    fn on_deferred_restore(&mut self, _result: Restore, _elapsed_ms: u128) {}
+}
+
+struct ActorEnvAdapter<'a, E: Env> {
+    inner: &'a mut E,
+    session: &'a mut Option<OriginalClipboardSession>,
+    restore_delay_ms: u64,
+    cancelled: Option<&'a CancelCheck>,
+}
+
+impl<E: Env> Env for ActorEnvAdapter<'_, E> {
+    fn begin_delivery(&mut self) {
+        self.inner.begin_delivery();
+    }
+    fn begin_suppress(&mut self) {
+        self.inner.begin_suppress();
+    }
+    fn end_suppress(&mut self) {
+        self.inner.end_suppress();
+    }
+    fn save_clipboard(&mut self) -> Saved {
+        if let Some(active) = self.session.as_ref() {
+            if is_clipboard_still_ours(self.inner, active.seq_after_write, &active.dictated_text) {
+                return active.saved.clone();
+            }
+            // The user modified the clipboard between takes; discard the stale session.
+            *self.session = None;
+        }
+        self.inner.save_clipboard()
+    }
+    fn current_text(&mut self) -> Option<String> {
+        self.inner.current_text()
+    }
+    fn clipboard_sequence(&mut self) -> Option<u32> {
+        self.inner.clipboard_sequence()
+    }
+    fn set_text(&mut self, text: &str) -> bool {
+        let ok = self.inner.set_text(text);
+        if ok {
+            // Once we overwrite the clipboard, any prior deferred restore is superseded
+            // until (and unless) this delivery schedules a refreshed deadline.
+            *self.session = None;
+        }
+        ok
+    }
+    fn clear(&mut self) -> bool {
+        let ok = self.inner.clear();
+        if ok {
+            *self.session = None;
+        }
+        ok
+    }
+    fn restore_clipboard(&mut self, saved: &Saved, expected_seq: Option<u32>) -> Restore {
+        self.inner.restore_clipboard(saved, expected_seq)
+    }
+    fn wait_released(&mut self) -> bool {
+        self.inner.wait_released()
+    }
+    fn front_id(&mut self) -> Option<String> {
+        self.inner.front_id()
+    }
+    fn front_window(&mut self) -> Option<u64> {
+        self.inner.front_window()
+    }
+    fn target_elevated(&mut self) -> bool {
+        self.inner.target_elevated()
+    }
+    fn front_target(&mut self) -> (Option<String>, Option<u64>) {
+        self.inner.front_target()
+    }
+    fn requires_target(&self) -> bool {
+        self.inner.requires_target()
+    }
+    fn in_menu_mode(&mut self) -> bool {
+        self.inner.in_menu_mode()
+    }
+    fn send_paste(&mut self, shift: bool) -> Result<(), String> {
+        self.inner.send_paste(shift)
+    }
+    fn cancelled(&mut self) -> bool {
+        self.cancelled.is_some_and(|f| f()) || self.inner.cancelled()
+    }
+    fn sleep(&mut self, ms: u64) {
+        self.inner.sleep(ms);
+    }
+    fn schedule_restore(&mut self, pending: PendingRestore) -> Option<Restore> {
+        let now = Instant::now();
+        *self.session = Some(OriginalClipboardSession {
+            saved: pending.saved,
+            dictated_text: pending.dictated_text,
+            seq_after_write: pending.seq_after_write,
+            deadline: now + Duration::from_millis(self.restore_delay_ms),
+            scheduled_at: now,
+        });
+        None
+    }
+    fn note(&mut self, message: &str) {
+        self.inner.note(message);
     }
 }
 
-impl RestoreCoordinator {
-    pub const fn new() -> Self {
-        Self {
-            epoch: AtomicU64::new(0),
-            cancel_tx: Mutex::new(None),
-        }
+fn execute_paste<E: Env>(env: &mut E, text: &str, shift: bool) -> Outcome {
+    let scope = SuppressScope::enter(env);
+    if !scope.env.set_text(text) {
+        return Outcome::Failed;
     }
-
-    pub fn is_current(&self, token: u64) -> bool {
-        self.epoch.load(Ordering::SeqCst) == token
+    // Give the clipboard a moment to be announced before the app reads it.
+    scope.env.sleep(ANNOUNCE_DELAY_MS);
+    if scope.env.target_elevated() {
+        scope.env.note("paste skipped, target_elevated=true");
+        return Outcome::Copied;
     }
-
-    /// Advances the epoch and wakes any pending restore timer so it exits immediately.
-    pub fn cancel(&self) -> u64 {
-        let next = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        if let Some(tx) = self
-            .cancel_tx
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .take()
-        {
-            let _ = tx.send(());
-        }
-        next
+    if let Err(err) = scope.env.send_paste(shift) {
+        scope.env.note(&format!("paste keystroke failed: {err}"));
+        return Outcome::Copied;
     }
+    Outcome::Pasted
+}
 
-    /// Schedules `on_fire` after `delay_ms` unless cancelled or superseded by a newer epoch.
-    pub fn schedule<F>(self: &Arc<Self>, delay_ms: u64, on_fire: F) -> u64
-    where
-        F: FnOnce(u64) + Send + 'static,
-    {
-        let token = self.epoch.fetch_add(1, Ordering::SeqCst) + 1;
-        let (tx, rx) = mpsc::channel::<()>();
-        {
-            let mut slot = self.cancel_tx.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(prev) = slot.replace(tx) {
-                let _ = prev.send(());
+fn run_actor_deferred_restore<E: ActorBackend>(env: &mut E, session: OriginalClipboardSession) {
+    let pending = PendingRestore {
+        saved: session.saved,
+        dictated_text: session.dictated_text,
+        seq_after_write: session.seq_after_write,
+        delay_ms: 0,
+    };
+    let result = execute_restore(env, &pending);
+    env.on_deferred_restore(result, session.scheduled_at.elapsed().as_millis());
+}
+
+fn run_delivery_actor_loop<E: ActorBackend>(
+    mut env: E,
+    rx: mpsc::Receiver<ActorCommand>,
+    restore_delay_ms: u64,
+) {
+    let mut session: Option<OriginalClipboardSession> = None;
+    loop {
+        let cmd = match session.as_ref() {
+            Some(active) => {
+                let now = Instant::now();
+                match active.deadline.checked_duration_since(now) {
+                    Some(remaining) if !remaining.is_zero() => match rx.recv_timeout(remaining) {
+                        Ok(cmd) => cmd,
+                        Err(RecvTimeoutError::Timeout) => {
+                            if let Some(expired) = session.take() {
+                                run_actor_deferred_restore(&mut env, expired);
+                            }
+                            continue;
+                        }
+                        Err(RecvTimeoutError::Disconnected) => break,
+                    },
+                    _ => {
+                        if let Some(expired) = session.take() {
+                            run_actor_deferred_restore(&mut env, expired);
+                        }
+                        continue;
+                    }
+                }
+            }
+            None => match rx.recv() {
+                Ok(cmd) => cmd,
+                Err(_) => break,
+            },
+        };
+
+        match cmd {
+            ActorCommand::DeliverEx {
+                text,
+                shift,
+                target,
+                window,
+                keep_dictated,
+                keys,
+                cancelled,
+                reply,
+            } => {
+                env.set_request_context(keys, cancelled.clone());
+                let res = {
+                    let mut adapter = ActorEnvAdapter {
+                        inner: &mut env,
+                        session: &mut session,
+                        restore_delay_ms,
+                        cancelled: cancelled.as_ref(),
+                    };
+                    deliver_ex(
+                        &mut adapter,
+                        &text,
+                        shift,
+                        target.as_deref(),
+                        window,
+                        keep_dictated,
+                    )
+                };
+                env.clear_request_context();
+                let _ = reply.send(res);
+            }
+            ActorCommand::DeliverAgain {
+                text,
+                shift,
+                keep_dictated,
+                keys,
+                reply,
+            } => {
+                env.set_request_context(keys, None);
+                let res = {
+                    let mut adapter = ActorEnvAdapter {
+                        inner: &mut env,
+                        session: &mut session,
+                        restore_delay_ms,
+                        cancelled: None,
+                    };
+                    deliver_again(&mut adapter, &text, shift, keep_dictated)
+                };
+                env.clear_request_context();
+                let _ = reply.send(res);
+            }
+            ActorCommand::Paste { text, shift, reply } => {
+                session = None;
+                let res = execute_paste(&mut env, &text, shift);
+                let _ = reply.send(res);
+            }
+            ActorCommand::Copy { text, reply } => {
+                session = None;
+                let scope = SuppressScope::enter(&mut env);
+                let ok = scope.env.set_text(&text);
+                drop(scope);
+                let _ = reply.send(ok);
+            }
+            ActorCommand::CancelPendingRestore { ack } => {
+                session = None;
+                if let Some(ack) = ack {
+                    let _ = ack.send(());
+                }
             }
         }
-        let coord = Arc::clone(self);
-        let _ = std::thread::Builder::new()
-            .name("lumen-clipboard-restore".into())
-            .spawn(move || {
-                match rx.recv_timeout(Duration::from_millis(delay_ms)) {
-                    Err(RecvTimeoutError::Timeout) => {
-                        if coord.is_current(token) {
-                            on_fire(token);
-                        }
-                    }
-                    // Cancelled or superseded before the delay elapsed.
-                    Ok(()) | Err(RecvTimeoutError::Disconnected) => {}
-                }
-            });
-        token
     }
 }
 
-fn restore_coordinator() -> &'static Arc<RestoreCoordinator> {
-    static RESTORE: OnceLock<Arc<RestoreCoordinator>> = OnceLock::new();
-    RESTORE.get_or_init(|| Arc::new(RestoreCoordinator::new()))
+/// Handle to the single dedicated delivery and clipboard transaction actor thread.
+struct DeliveryActor {
+    tx: mpsc::Sender<ActorCommand>,
 }
 
-/// Cancels any pending deferred clipboard restore immediately (e.g. when a new dictation starts or cancels).
+impl DeliveryActor {
+    fn spawn_named<E: ActorBackend>(name: &str, env: E, restore_delay_ms: u64) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let _ = std::thread::Builder::new()
+            .name(name.into())
+            .spawn(move || run_delivery_actor_loop(env, rx, restore_delay_ms));
+        Self { tx }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn deliver_ex(
+        &self,
+        text: String,
+        shift: bool,
+        target: Option<String>,
+        window: Option<u64>,
+        keep_dictated: bool,
+        keys: Vec<String>,
+        cancelled: Option<CancelCheck>,
+    ) -> (Delivery, Restore) {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(ActorCommand::DeliverEx {
+                text,
+                shift,
+                target,
+                window,
+                keep_dictated,
+                keys,
+                cancelled,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return (Delivery::ClipboardFailed, Restore::NotApplicable);
+        }
+        reply_rx
+            .recv()
+            .unwrap_or((Delivery::ClipboardFailed, Restore::NotApplicable))
+    }
+
+    fn deliver_again(
+        &self,
+        text: String,
+        shift: bool,
+        keep_dictated: bool,
+        keys: Vec<String>,
+    ) -> (Delivery, Restore) {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(ActorCommand::DeliverAgain {
+                text,
+                shift,
+                keep_dictated,
+                keys,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return (Delivery::ClipboardFailed, Restore::NotApplicable);
+        }
+        reply_rx
+            .recv()
+            .unwrap_or((Delivery::ClipboardFailed, Restore::NotApplicable))
+    }
+
+    fn paste(&self, text: String, shift: bool) -> Outcome {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(ActorCommand::Paste {
+                text,
+                shift,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return Outcome::Failed;
+        }
+        reply_rx.recv().unwrap_or(Outcome::Failed)
+    }
+
+    fn copy(&self, text: String) -> bool {
+        let (reply_tx, reply_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(ActorCommand::Copy {
+                text,
+                reply: reply_tx,
+            })
+            .is_err()
+        {
+            return false;
+        }
+        reply_rx.recv().unwrap_or(false)
+    }
+
+    fn cancel_pending_restore(&self) {
+        let _ = self
+            .tx
+            .send(ActorCommand::CancelPendingRestore { ack: None });
+    }
+
+    #[cfg(test)]
+    fn cancel_pending_restore_sync(&self) {
+        let (ack_tx, ack_rx) = mpsc::channel();
+        if self
+            .tx
+            .send(ActorCommand::CancelPendingRestore { ack: Some(ack_tx) })
+            .is_ok()
+        {
+            let _ = ack_rx.recv();
+        }
+    }
+}
+
+fn delivery_actor() -> &'static DeliveryActor {
+    static ACTOR: OnceLock<DeliveryActor> = OnceLock::new();
+    ACTOR.get_or_init(|| {
+        DeliveryActor::spawn_named(
+            "lumen-delivery-actor",
+            ActorSystemEnv::new(),
+            RESTORE_DELAY_MS,
+        )
+    })
+}
+
+/// Clears any pending deferred clipboard restore (used on `disable`).
 pub fn cancel_pending_restore() {
-    restore_coordinator().cancel();
+    delivery_actor().cancel_pending_restore();
 }
 
 /// The outside world of one delivery.
@@ -287,6 +626,25 @@ pub trait Env {
     }
     fn set_text(&mut self, text: &str) -> bool;
     fn clear(&mut self) -> bool;
+    /// Writes `saved` back to the clipboard during deferred restore, re-verifying
+    /// `expected_seq` before every `ClipboardOccupied` retry when supported.
+    fn restore_clipboard(&mut self, saved: &Saved, expected_seq: Option<u32>) -> Restore {
+        if let (Some(expected), Some(now)) = (expected_seq, self.clipboard_sequence()) {
+            if now != expected {
+                return Restore::UserCopyKept;
+            }
+        }
+        let ok = match saved {
+            Saved::Text(prev) => self.set_text(prev),
+            Saved::Empty => self.clear(),
+            Saved::Other => return Restore::Unsupported,
+        };
+        if ok {
+            Restore::Restored
+        } else {
+            Restore::NotApplicable
+        }
+    }
     /// `true` when the dictation keys are up; `false` when the wait ran out.
     fn wait_released(&mut self) -> bool;
     /// Transient id of the app in front (never stored or logged).
@@ -416,13 +774,11 @@ pub fn execute_restore<E: Env>(env: &mut E, pending: &PendingRestore) -> Restore
         return Restore::UserCopyKept;
     }
     let scope = SuppressScope::enter(env);
-    let ok = put_back(scope.env, pending.saved.clone());
+    let result = scope
+        .env
+        .restore_clipboard(&pending.saved, pending.seq_after_write);
     drop(scope);
-    if ok {
-        Restore::Restored
-    } else {
-        Restore::NotApplicable
-    }
+    result
 }
 
 /// Puts `text` on the clipboard and pastes it once, in the app that was in
@@ -596,80 +952,120 @@ fn has_non_text(_c: &mut Clipboard) -> bool {
     }
 }
 
-/// The real thing: arboard, SendInput, GetForegroundWindow.
-pub struct SystemEnv<'a> {
-    pub keys: &'a [String],
-    /// Says true once the dictation was cancelled.
-    pub cancelled: Option<&'a dyn Fn() -> bool>,
+/// The real OS environment, owned exclusively by the dedicated delivery actor thread:
+/// arboard `Clipboard` (one instance for the app's whole life), `SendInput`, and `GetForegroundWindow`.
+struct ActorSystemEnv {
+    clipboard: Option<Clipboard>,
+    keys: Vec<String>,
+    cancelled: Option<CancelCheck>,
     suppression: Option<crate::clipboard::WatchSuppression>,
 }
 
-impl<'a> SystemEnv<'a> {
-    pub fn new(keys: &'a [String], cancelled: Option<&'a dyn Fn() -> bool>) -> Self {
+impl ActorSystemEnv {
+    fn new() -> Self {
         Self {
-            keys,
-            cancelled,
+            clipboard: None,
+            keys: Vec::new(),
+            cancelled: None,
             suppression: None,
         }
     }
+
+    fn with_clipboard<T>(&mut self, f: impl FnOnce(&mut Clipboard) -> T) -> Option<T> {
+        if self.clipboard.is_none() {
+            self.clipboard = Clipboard::new().ok();
+        }
+        self.clipboard.as_mut().map(f)
+    }
+
+    fn set_text_phase(&mut self, phase: &str, text: &str) -> bool {
+        let ok = self
+            .with_clipboard(|c| {
+                let outcome = retry_occupied(
+                    || set_text(c, text),
+                    |ms| std::thread::sleep(Duration::from_millis(ms)),
+                );
+                log_clipboard_retry(phase, &outcome);
+                outcome.result.is_ok()
+            })
+            .unwrap_or(false);
+        if ok {
+            crate::clipboard::mark_own();
+        }
+        ok
+    }
+
+    fn clear_phase(&mut self, phase: &str) -> bool {
+        let ok = self
+            .with_clipboard(|c| {
+                let outcome = retry_occupied(
+                    || c.clear(),
+                    |ms| std::thread::sleep(Duration::from_millis(ms)),
+                );
+                log_clipboard_retry(phase, &outcome);
+                outcome.result.is_ok()
+            })
+            .unwrap_or(false);
+        if ok {
+            crate::clipboard::mark_own();
+        }
+        ok
+    }
+
+    fn restore_guarded_op(
+        &mut self,
+        phase: &str,
+        expected_seq: Option<u32>,
+        mut op: impl FnMut(&mut Clipboard) -> Result<(), arboard::Error>,
+    ) -> Restore {
+        let Some(guarded) = self.with_clipboard(|c| {
+            let guarded = retry_occupied_guarded(
+                || op(c),
+                |ms| std::thread::sleep(Duration::from_millis(ms)),
+                || match (expected_seq, crate::clipboard::sequence()) {
+                    (Some(expected), Some(now)) => now == expected,
+                    _ => true,
+                },
+            );
+            if !guarded.aborted {
+                log_clipboard_retry(phase, &guarded.outcome);
+            }
+            guarded
+        }) else {
+            return Restore::NotApplicable;
+        };
+        if guarded.aborted {
+            return Restore::UserCopyKept;
+        }
+        if guarded.outcome.result.is_ok() {
+            crate::clipboard::mark_own();
+            Restore::Restored
+        } else {
+            Restore::NotApplicable
+        }
+    }
 }
 
-fn run_deferred_restore(
-    coord: &RestoreCoordinator,
-    token: u64,
-    pending: PendingRestore,
-    started: Instant,
-) {
-    if !coord.is_current(token) {
-        return;
+impl ActorBackend for ActorSystemEnv {
+    fn set_request_context(&mut self, keys: Vec<String>, cancelled: Option<CancelCheck>) {
+        self.keys = keys;
+        self.cancelled = cancelled;
     }
-    // Check lock-free sequence number first so we skip OpenClipboard if the user copied something.
-    if let (Some(expected), Some(now)) = (pending.seq_after_write, crate::clipboard::sequence()) {
-        if now != expected {
-            crate::log::line(format!(
-                "flow: clipboard restore result=UserCopyKept seq_changed=true elapsed_ms={}",
-                started.elapsed().as_millis()
-            ));
-            return;
-        }
+
+    fn clear_request_context(&mut self) {
+        self.keys.clear();
+        self.cancelled = None;
     }
-    let _guard = crate::clipboard::suppress_watch();
-    if !coord.is_current(token) {
-        return;
-    }
-    let still_ours = match (pending.seq_after_write, crate::clipboard::sequence()) {
-        (Some(expected), Some(now)) => now == expected,
-        _ => {
-            current_text_system("restore_check").as_deref() == Some(pending.dictated_text.as_str())
-        }
-    };
-    if !still_ours {
+
+    fn on_deferred_restore(&mut self, result: Restore, elapsed_ms: u128) {
+        let seq_changed = result == Restore::UserCopyKept;
         crate::log::line(format!(
-            "flow: clipboard restore result=UserCopyKept seq_changed=true elapsed_ms={}",
-            started.elapsed().as_millis()
+            "flow: clipboard restore result={result:?} seq_changed={seq_changed} elapsed_ms={elapsed_ms}"
         ));
-        return;
     }
-    let ok = match pending.saved {
-        Saved::Text(prev) => set_text_system("restore_set", &prev),
-        Saved::Empty => clear_system("restore_clear"),
-        Saved::Other => false,
-    };
-    let result = if ok {
-        Restore::Restored
-    } else {
-        Restore::NotApplicable
-    };
-    crate::log::line(format!(
-        "flow: clipboard restore result={result:?} seq_changed=false elapsed_ms={}",
-        started.elapsed().as_millis()
-    ));
 }
 
-impl Env for SystemEnv<'_> {
-    fn begin_delivery(&mut self) {
-        cancel_pending_restore();
-    }
+impl Env for ActorSystemEnv {
     fn begin_suppress(&mut self) {
         self.suppression = Some(crate::clipboard::suppress_watch());
     }
@@ -677,7 +1073,7 @@ impl Env for SystemEnv<'_> {
         self.suppression = None;
     }
     fn save_clipboard(&mut self) -> Saved {
-        with_clipboard(|c| {
+        self.with_clipboard(|c| {
             let outcome = retry_occupied(
                 || c.get_text(),
                 |ms| std::thread::sleep(Duration::from_millis(ms)),
@@ -690,19 +1086,38 @@ impl Env for SystemEnv<'_> {
         .unwrap_or(Saved::Other)
     }
     fn current_text(&mut self) -> Option<String> {
-        current_text_system("current_text")
+        self.with_clipboard(|c| {
+            let outcome = retry_occupied(
+                || c.get_text(),
+                |ms| std::thread::sleep(Duration::from_millis(ms)),
+            );
+            if outcome.retries > 0 {
+                log_clipboard_retry("current_text", &outcome);
+            }
+            outcome.result.ok()
+        })
+        .flatten()
     }
     fn clipboard_sequence(&mut self) -> Option<u32> {
         crate::clipboard::sequence()
     }
     fn set_text(&mut self, text: &str) -> bool {
-        set_text_system("set_text", text)
+        self.set_text_phase("set_text", text)
     }
     fn clear(&mut self) -> bool {
-        clear_system("clear")
+        self.clear_phase("clear")
+    }
+    fn restore_clipboard(&mut self, saved: &Saved, expected_seq: Option<u32>) -> Restore {
+        match saved {
+            Saved::Text(prev) => {
+                self.restore_guarded_op("restore_set", expected_seq, |c| set_text(c, prev))
+            }
+            Saved::Empty => self.restore_guarded_op("restore_clear", expected_seq, |c| c.clear()),
+            Saved::Other => Restore::Unsupported,
+        }
     }
     fn wait_released(&mut self) -> bool {
-        super::os::wait_key_released(self.keys)
+        super::os::wait_key_released(&self.keys)
     }
     fn front_id(&mut self) -> Option<String> {
         super::os::foreground_app().map(|(id, _)| id)
@@ -734,20 +1149,10 @@ impl Env for SystemEnv<'_> {
         super::os::send_paste(shift)
     }
     fn cancelled(&mut self) -> bool {
-        self.cancelled.is_some_and(|f| f())
+        self.cancelled.as_ref().is_some_and(|f| f())
     }
     fn sleep(&mut self, ms: u64) {
         std::thread::sleep(Duration::from_millis(ms));
-    }
-    fn schedule_restore(&mut self, pending: PendingRestore) -> Option<Restore> {
-        let coord = Arc::clone(restore_coordinator());
-        let started = Instant::now();
-        let delay_ms = pending.delay_ms;
-        let coord_for_cb = Arc::clone(&coord);
-        coord.schedule(delay_ms, move |token| {
-            run_deferred_restore(&coord_for_cb, token, pending, started);
-        });
-        None
     }
     fn note(&mut self, message: &str) {
         crate::log::line(format!("flow: {message}"));
@@ -1651,44 +2056,540 @@ mod tests {
         assert_eq!(f.suppress_events, ["begin", "end"]);
     }
 
-    #[test]
-    fn epoch_cancels_first_restore_when_two_dictations_overlap() {
-        let coord = Arc::new(RestoreCoordinator::new());
-        let fired = Arc::new(Mutex::new(Vec::<u64>::new()));
+    // ── Dedicated delivery actor tests ───────────────────────────────────────
 
-        let f1 = Arc::clone(&fired);
-        let first_epoch = coord.schedule(80, move |ep| {
-            f1.lock().unwrap().push(ep);
-        });
+    struct SharedActorState {
+        clip: Option<String>,
+        seq: u32,
+        events: Vec<String>,
+        restores: Vec<Restore>,
+        in_flight: usize,
+        max_in_flight: usize,
+        step_delay_ms: u64,
+        /// When set, the first restore attempt returns ClipboardOccupied and simulates an external user copy.
+        user_copy_on_restore_occupied: Option<String>,
+    }
 
-        // Second dictation overlaps before the first timer fires.
-        let f2 = Arc::clone(&fired);
-        let second_epoch = coord.schedule(30, move |ep| {
-            f2.lock().unwrap().push(ep);
-        });
-        assert!(second_epoch > first_epoch);
-        assert!(!coord.is_current(first_epoch));
-        assert!(coord.is_current(second_epoch));
+    impl SharedActorState {
+        fn new(initial_clip: Option<&str>) -> Arc<std::sync::Mutex<Self>> {
+            Arc::new(std::sync::Mutex::new(Self {
+                clip: initial_clip.map(str::to_string),
+                seq: 10,
+                events: Vec::new(),
+                restores: Vec::new(),
+                in_flight: 0,
+                max_in_flight: 0,
+                step_delay_ms: 0,
+                user_copy_on_restore_occupied: None,
+            }))
+        }
+    }
 
-        std::thread::sleep(Duration::from_millis(120));
-        assert_eq!(*fired.lock().unwrap(), vec![second_epoch]);
+    struct ActorFakeEnv {
+        state: Arc<std::sync::Mutex<SharedActorState>>,
+        front: Option<String>,
+        window: Option<u64>,
+        restore_signal: Option<mpsc::Sender<Restore>>,
+    }
+
+    impl ActorFakeEnv {
+        fn new(
+            state: Arc<std::sync::Mutex<SharedActorState>>,
+            restore_signal: Option<mpsc::Sender<Restore>>,
+        ) -> Self {
+            Self {
+                state,
+                front: Some("chrome".into()),
+                window: Some(7),
+                restore_signal,
+            }
+        }
+    }
+
+    impl ActorBackend for ActorFakeEnv {
+        fn on_deferred_restore(&mut self, result: Restore, _elapsed_ms: u128) {
+            self.state.lock().unwrap().restores.push(result);
+            if let Some(tx) = &self.restore_signal {
+                let _ = tx.send(result);
+            }
+        }
+    }
+
+    impl Env for ActorFakeEnv {
+        fn save_clipboard(&mut self) -> Saved {
+            let mut s = self.state.lock().unwrap();
+            s.events.push("save".into());
+            s.clip.clone().map_or(Saved::Empty, Saved::Text)
+        }
+        fn current_text(&mut self) -> Option<String> {
+            self.state.lock().unwrap().clip.clone()
+        }
+        fn clipboard_sequence(&mut self) -> Option<u32> {
+            Some(self.state.lock().unwrap().seq)
+        }
+        fn set_text(&mut self, text: &str) -> bool {
+            let delay = {
+                let mut s = self.state.lock().unwrap();
+                s.in_flight += 1;
+                s.max_in_flight = s.max_in_flight.max(s.in_flight);
+                s.events.push(format!("set_start:{text}"));
+                s.clip = Some(text.into());
+                s.seq += 1;
+                s.step_delay_ms
+            };
+            if delay > 0 {
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+            let mut s = self.state.lock().unwrap();
+            s.events.push(format!("set_end:{text}"));
+            s.in_flight -= 1;
+            true
+        }
+        fn clear(&mut self) -> bool {
+            let mut s = self.state.lock().unwrap();
+            s.events.push("clear".into());
+            s.clip = None;
+            s.seq += 1;
+            true
+        }
+        fn restore_clipboard(&mut self, saved: &Saved, expected_seq: Option<u32>) -> Restore {
+            let mut first_attempt = true;
+            let state = Arc::clone(&self.state);
+            let guarded = retry_occupied_guarded(
+                || {
+                    let mut s = state.lock().unwrap();
+                    if first_attempt {
+                        first_attempt = false;
+                        if let Some(user_text) = s.user_copy_on_restore_occupied.take() {
+                            // Another app holds the clipboard and completes a user copy before retry.
+                            s.clip = Some(user_text);
+                            s.seq += 1;
+                            return Err(arboard::Error::ClipboardOccupied);
+                        }
+                    }
+                    match saved {
+                        Saved::Text(prev) => {
+                            s.events.push(format!("restore_set:{prev}"));
+                            s.clip = Some(prev.clone());
+                            s.seq += 1;
+                            Ok(())
+                        }
+                        Saved::Empty => {
+                            s.events.push("restore_clear".into());
+                            s.clip = None;
+                            s.seq += 1;
+                            Ok(())
+                        }
+                        Saved::Other => Err(arboard::Error::ContentNotAvailable),
+                    }
+                },
+                |_| {},
+                || {
+                    let s = state.lock().unwrap();
+                    expected_seq.is_none_or(|expected| s.seq == expected)
+                },
+            );
+            if guarded.aborted {
+                Restore::UserCopyKept
+            } else if guarded.outcome.result.is_ok() {
+                Restore::Restored
+            } else {
+                Restore::NotApplicable
+            }
+        }
+        fn wait_released(&mut self) -> bool {
+            true
+        }
+        fn front_id(&mut self) -> Option<String> {
+            self.front.clone()
+        }
+        fn front_window(&mut self) -> Option<u64> {
+            self.window
+        }
+        fn send_paste(&mut self, shift: bool) -> Result<(), String> {
+            let delay = {
+                let mut s = self.state.lock().unwrap();
+                s.in_flight += 1;
+                s.max_in_flight = s.max_in_flight.max(s.in_flight);
+                let cur = s.clip.clone().unwrap_or_default();
+                s.events.push(format!("paste_start:{cur}:{shift}"));
+                s.step_delay_ms
+            };
+            if delay > 0 {
+                std::thread::sleep(Duration::from_millis(delay));
+            }
+            let mut s = self.state.lock().unwrap();
+            let cur = s.clip.clone().unwrap_or_default();
+            s.events.push(format!("paste_end:{cur}:{shift}"));
+            s.in_flight -= 1;
+            Ok(())
+        }
+        fn sleep(&mut self, _ms: u64) {}
     }
 
     #[test]
-    fn explicit_cancel_aborts_pending_restore_immediately() {
-        let coord = Arc::new(RestoreCoordinator::new());
-        let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let flag = Arc::clone(&fired);
-        let ep = coord.schedule(60, move |_| {
-            flag.store(true, Ordering::SeqCst);
+    fn simultaneous_deliveries_serialize_with_zero_interleaving() {
+        let state = SharedActorState::new(Some("original"));
+        state.lock().unwrap().step_delay_ms = 15;
+        let actor = Arc::new(DeliveryActor::spawn_named(
+            "test-actor-concurrent",
+            ActorFakeEnv::new(Arc::clone(&state), None),
+            500,
+        ));
+
+        let barrier = Arc::new(std::sync::Barrier::new(2));
+        let mut handles = Vec::new();
+        for text in ["frase um", "frase dois"] {
+            let a = Arc::clone(&actor);
+            let b = Arc::clone(&barrier);
+            handles.push(std::thread::spawn(move || {
+                b.wait();
+                a.deliver_ex(
+                    text.into(),
+                    false,
+                    Some("chrome".into()),
+                    Some(7),
+                    false,
+                    vec![],
+                    None,
+                )
+            }));
+        }
+
+        for h in handles {
+            assert_eq!(h.join().unwrap(), (Delivery::Sent, Restore::Deferred));
+        }
+
+        let s = state.lock().unwrap();
+        assert_eq!(
+            s.max_in_flight, 1,
+            "clipboard writes and send_paste must never overlap"
+        );
+        // Verify each take completed set_start -> set_end -> paste_start -> paste_end contiguously.
+        let non_save: Vec<&str> = s
+            .events
+            .iter()
+            .map(String::as_str)
+            .filter(|e| *e != "save")
+            .collect();
+        assert_eq!(non_save.len(), 8);
+        let (chunks, remainder) = non_save.as_chunks::<4>();
+        assert!(remainder.is_empty());
+        for chunk in chunks {
+            let word = chunk[0]
+                .strip_prefix("set_start:")
+                .expect("expected set_start");
+            assert_eq!(chunk[1], format!("set_end:{word}"));
+            assert_eq!(chunk[2], format!("paste_start:{word}:false"));
+            assert_eq!(chunk[3], format!("paste_end:{word}:false"));
+        }
+    }
+
+    #[test]
+    fn chained_deliveries_preserve_original_text_and_restore_once_after_last_take() {
+        let state = SharedActorState::new(Some("link original"));
+        let (restore_tx, restore_rx) = mpsc::channel();
+        let actor = DeliveryActor::spawn_named(
+            "test-actor-chain-text",
+            ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
+            90,
+        );
+
+        assert_eq!(
+            actor.deliver_ex(
+                "primeira frase".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+
+        // Second dictation arrives before the 90 ms restore deadline expires.
+        std::thread::sleep(Duration::from_millis(25));
+        assert_eq!(
+            actor.deliver_ex(
+                "segunda frase".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+
+        let result = restore_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("deferred restore must fire once after quiet window");
+        assert_eq!(result, Restore::Restored);
+
+        // Ensure no second restore fires afterwards.
+        assert!(restore_rx.recv_timeout(Duration::from_millis(120)).is_err());
+
+        let s = state.lock().unwrap();
+        assert_eq!(s.clip.as_deref(), Some("link original"));
+        assert_eq!(s.restores, vec![Restore::Restored]);
+        assert_eq!(
+            s.events.iter().filter(|e| *e == "save").count(),
+            1,
+            "second chained delivery should reuse OriginalClipboardSession without re-saving"
+        );
+    }
+
+    #[test]
+    fn chained_deliveries_preserve_empty_clipboard_and_clear_once_after_last_take() {
+        let state = SharedActorState::new(None);
+        let (restore_tx, restore_rx) = mpsc::channel();
+        let actor = DeliveryActor::spawn_named(
+            "test-actor-chain-empty",
+            ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
+            90,
+        );
+
+        assert_eq!(
+            actor.deliver_ex(
+                "primeira".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+        std::thread::sleep(Duration::from_millis(20));
+        assert_eq!(
+            actor.deliver_ex(
+                "segunda".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+
+        let result = restore_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("deferred restore must clear empty clipboard");
+        assert_eq!(result, Restore::Restored);
+        assert!(restore_rx.recv_timeout(Duration::from_millis(120)).is_err());
+
+        let s = state.lock().unwrap();
+        assert_eq!(s.clip, None);
+        assert_eq!(s.restores, vec![Restore::Restored]);
+        assert_eq!(s.events.iter().filter(|e| *e == "restore_clear").count(), 1);
+    }
+
+    #[test]
+    fn explicit_cancel_and_copy_clear_pending_restore_while_epoch_cancel_preserves_it() {
+        // 1. Explicit cancel_pending_restore (used by `disable`) aborts pending restore.
+        let state = SharedActorState::new(Some("original"));
+        let (restore_tx, restore_rx) = mpsc::channel();
+        let actor = DeliveryActor::spawn_named(
+            "test-actor-explicit-cancel",
+            ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
+            70,
+        );
+        assert_eq!(
+            actor.deliver_ex(
+                "ditado".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+        actor.cancel_pending_restore_sync();
+        assert!(restore_rx.recv_timeout(Duration::from_millis(130)).is_err());
+        assert_eq!(state.lock().unwrap().clip.as_deref(), Some("ditado"));
+
+        // 2. Explicit copy clears pending restore and leaves copied text intact.
+        let state2 = SharedActorState::new(Some("original"));
+        let (restore_tx2, restore_rx2) = mpsc::channel();
+        let actor2 = DeliveryActor::spawn_named(
+            "test-actor-copy-clears",
+            ActorFakeEnv::new(Arc::clone(&state2), Some(restore_tx2)),
+            70,
+        );
+        assert_eq!(
+            actor2.deliver_ex(
+                "ditado".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+        assert!(actor2.copy("copiado".into()));
+        assert!(restore_rx2
+            .recv_timeout(Duration::from_millis(130))
+            .is_err());
+        assert_eq!(state2.lock().unwrap().clip.as_deref(), Some("copiado"));
+
+        // 3. CancelEpoch::cancel_all() (used by `user_cancel`) does NOT cancel an already-pending restore.
+        let state3 = SharedActorState::new(Some("original"));
+        let (restore_tx3, restore_rx3) = mpsc::channel();
+        let actor3 = DeliveryActor::spawn_named(
+            "test-actor-epoch-cancel",
+            ActorFakeEnv::new(Arc::clone(&state3), Some(restore_tx3)),
+            70,
+        );
+        let epoch = Arc::new(crate::flow::logic::CancelEpoch::default());
+        let token = epoch.token();
+        let epoch_cb = Arc::clone(&epoch);
+        assert_eq!(
+            actor3.deliver_ex(
+                "ditado".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                Some(Arc::new(move || !epoch_cb.is_live(token))),
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+        // Simulate Escape / user_cancel right after paste completed.
+        epoch.cancel_all();
+        let result = restore_rx3
+            .recv_timeout(Duration::from_secs(1))
+            .expect("user_cancel must not abandon pending restore");
+        assert_eq!(result, Restore::Restored);
+        assert_eq!(state3.lock().unwrap().clip.as_deref(), Some("original"));
+    }
+
+    #[test]
+    fn sequence_change_during_retry_occupied_aborts_restore_and_keeps_user_copy() {
+        // Direct unit test of retry_occupied_guarded.
+        let mut attempts = 0usize;
+        let seq = std::cell::Cell::new(10u32);
+        let guarded = retry_occupied_guarded(
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    // External user copy completes while clipboard was occupied.
+                    seq.set(seq.get() + 1);
+                    Err(arboard::Error::ClipboardOccupied)
+                } else {
+                    Ok(())
+                }
+            },
+            |_| {},
+            || seq.get() == 10,
+        );
+        assert!(guarded.aborted);
+        assert_eq!(attempts, 1, "must abort before second write attempt");
+
+        // End-to-end actor deferred restore test.
+        let state = SharedActorState::new(Some("original"));
+        state.lock().unwrap().user_copy_on_restore_occupied = Some("nova copia do usuario".into());
+        let (restore_tx, restore_rx) = mpsc::channel();
+        let actor = DeliveryActor::spawn_named(
+            "test-actor-retry-abort",
+            ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
+            50,
+        );
+        assert_eq!(
+            actor.deliver_ex(
+                "ditado".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+
+        let result = restore_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("deferred restore must run");
+        assert_eq!(result, Restore::UserCopyKept);
+        assert_eq!(
+            state.lock().unwrap().clip.as_deref(),
+            Some("nova copia do usuario")
+        );
+    }
+
+    #[test]
+    fn cancelled_queued_delivery_exits_without_modifying_clipboard_or_pasting() {
+        let state = SharedActorState::new(Some("original"));
+        state.lock().unwrap().step_delay_ms = 35;
+        let (restore_tx, restore_rx) = mpsc::channel();
+        let actor = Arc::new(DeliveryActor::spawn_named(
+            "test-actor-cancelled-queue",
+            ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
+            80,
+        ));
+
+        let cancelled_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
+        let a1 = Arc::clone(&actor);
+        let t1 = std::thread::spawn(move || {
+            a1.deliver_ex(
+                "take um".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            )
         });
-        assert!(coord.is_current(ep));
 
-        coord.cancel();
-        assert!(!coord.is_current(ep));
+        // Wait briefly so take 1 is executing on the actor thread, then queue take 2 and cancel it.
+        std::thread::sleep(Duration::from_millis(10));
+        let a2 = Arc::clone(&actor);
+        let flag_for_actor = Arc::clone(&cancelled_flag);
+        let t2 = std::thread::spawn(move || {
+            a2.deliver_ex(
+                "take dois cancelado".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                Some(Arc::new(move || {
+                    flag_for_actor.load(std::sync::atomic::Ordering::SeqCst)
+                })),
+            )
+        });
+        cancelled_flag.store(true, std::sync::atomic::Ordering::SeqCst);
 
-        std::thread::sleep(Duration::from_millis(100));
-        assert!(!fired.load(Ordering::SeqCst));
+        assert_eq!(t1.join().unwrap(), (Delivery::Sent, Restore::Deferred));
+        assert_eq!(
+            t2.join().unwrap(),
+            (Delivery::Cancelled, Restore::NotApplicable)
+        );
+
+        // Take 1's pending restore must still fire and restore "original".
+        let result = restore_rx
+            .recv_timeout(Duration::from_secs(1))
+            .expect("take 1 pending restore must still complete");
+        assert_eq!(result, Restore::Restored);
+
+        let s = state.lock().unwrap();
+        assert_eq!(s.clip.as_deref(), Some("original"));
+        assert!(
+            !s.events.iter().any(|e| e.contains("take dois cancelado")),
+            "cancelled queued take must not touch clipboard or send Ctrl+V"
+        );
     }
 
     // ── Real clipboard (Windows, `cargo test -- --include-ignored`) ──────────
@@ -1702,9 +2603,9 @@ mod tests {
         static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
 
         /// Runs `body` with the real clipboard, then restores the original text.
-        fn with_original_restored(body: impl FnOnce(&mut SystemEnv<'static>)) {
+        fn with_original_restored(body: impl FnOnce(&mut ActorSystemEnv)) {
             let _lock = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-            let mut env = SystemEnv::new(&[], None);
+            let mut env = ActorSystemEnv::new();
             let original = env.save_clipboard();
             if original == Saved::Other {
                 eprintln!("clipboard holds non-text content: test skipped to keep it");
@@ -1750,11 +2651,12 @@ mod tests {
         #[ignore = "uses the real clipboard"]
         fn file_list_is_not_taken_for_empty() {
             with_original_restored(|env| {
-                let ok = with_clipboard(|c| {
-                    let _ = c.clear();
-                    c.set().file_list(&[std::env::temp_dir()]).is_ok()
-                })
-                .unwrap_or(false);
+                let ok = env
+                    .with_clipboard(|c| {
+                        let _ = c.clear();
+                        c.set().file_list(&[std::env::temp_dir()]).is_ok()
+                    })
+                    .unwrap_or(false);
                 assert!(ok, "could not put a file list on the clipboard");
                 assert_eq!(env.save_clipboard(), Saved::Other);
             });
