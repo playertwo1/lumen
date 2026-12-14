@@ -298,12 +298,12 @@ pub fn status() -> ModelsStatus {
 }
 
 pub fn is_ready() -> bool {
-    PARAKEET.is_present()
+    PARAKEET.is_present() || WHISPER.is_present()
 }
 
 /// A model can turn a dictation into text.
 pub fn dictation_ready() -> bool {
-    PARAKEET.is_present() || whisper_chosen()
+    PARAKEET.is_present() || WHISPER.is_present()
 }
 
 fn emit_status(app: &AppHandle) {
