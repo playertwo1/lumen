@@ -23,7 +23,7 @@ import {
 import { WHATSAPP_GREEN } from "../core/whatsapp";
 import { chatProprioSection } from "./chat-proprio";
 import { h } from "../views/dom";
-import { t } from "../i18n/i18n";
+import { t, tl } from "../i18n/i18n";
 import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
@@ -86,7 +86,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   }) as HTMLInputElement;
   const pathInput = h("input", {
     type: "text",
-    placeholder: t("Path to the bridge program (whatsapp-bridge.exe)"),
+    placeholder: tl("Path to the bridge program (whatsapp-bridge.exe)"),
     autocomplete: "off",
     spellcheck: "false",
     style: "flex:1 1 auto;min-width:0",
@@ -365,7 +365,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     labeledRow(t("Bridge port"), portInput),
     labeledRow(t("Approval Gate port"), approvalInput),
     labeledRow(t("Start the bridge automatically"), autoStartSwitch),
-    h("div", { class: "row" }, h("label", { text: "" }), pathInput),
+    labeledRow(tl("Bridge program"), pathInput, { describedBy: autoStartHint }),
     autoStartHint,
     h("div", { class: "row" }, saveBtn),
   );
