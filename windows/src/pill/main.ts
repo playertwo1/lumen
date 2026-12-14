@@ -19,6 +19,7 @@ import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { reducedMotion } from "../core/motion";
 import {
+  LUMEN_WINDOWS,
   PRODUCT_NAME,
   resolveLanguage,
   setLanguage,
@@ -358,8 +359,11 @@ function collapseToolbar(restorePrior = true) {
   tooltipDismissedForId = null;
   pendingFocusId = null;
   if (wasHovered) void FlowBridge.pillHover(false);
-  if (wasFocused) void FlowBridge.pillFocus(false, restorePrior);
+  const focusReleased = wasFocused
+    ? FlowBridge.pillFocus(false, restorePrior)
+    : Promise.resolve();
   render();
+  return focusReleased;
 }
 
 function expandFromKeyboard() {
@@ -380,9 +384,9 @@ function expandFromKeyboard() {
   render();
 }
 
-function runPillAction(action: string, id?: number) {
+async function runPillAction(action: string, id?: number) {
   if (keyboardActive) {
-    collapseToolbar(action !== "hub");
+    await collapseToolbar(action !== "hub");
   }
   void FlowBridge.pillAction(action, id);
 }
@@ -464,7 +468,11 @@ function toolbarLabel(l: Look): string | null {
     case "handsFree":
       return t("Hands-free dictation");
     case "note":
-      return t("Call recording");
+      return LUMEN_WINDOWS
+        ? state.noteMode === "idea"
+          ? "Ditando ideia (microfone)"
+          : "Gravando reunião (microfone e áudio do sistema)"
+        : t("Call recording");
     default:
       return null;
   }
@@ -483,7 +491,11 @@ function content(l: Look): HTMLElement {
       trigger.setAttribute("aria-expanded", "false");
       trigger.addEventListener("click", (e) => {
         e.stopPropagation();
-        expandFromKeyboard();
+        if (e.detail > 0) {
+          setHovered(true);
+        } else {
+          expandFromKeyboard();
+        }
       });
       return trigger;
     }
@@ -499,10 +511,17 @@ function content(l: Look): HTMLElement {
           () => runPillAction("dictate"),
           { id: "pill-btn-dictate", label: t("Dictate") },
         ),
-        pillButton("record", t("Record a call"), () => runPillAction("note"), {
-          id: "pill-btn-note",
-          label: t("Record a call"),
-        }),
+        pillButton(
+          "record",
+          LUMEN_WINDOWS
+            ? "Gravar reunião (microfone e áudio do sistema)"
+            : t("Record a call"),
+          () => runPillAction("note"),
+          {
+            id: "pill-btn-note",
+            label: LUMEN_WINDOWS ? "Gravar reunião" : t("Record a call"),
+          },
+        ),
         pillButton(
           "copy",
           "Copiar último ditado",

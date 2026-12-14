@@ -122,12 +122,16 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
   );
   if (prefs.voice && !status.hasClaudeKey) {
     main.append(
-      h("div", {
-        class: "hub-warn",
-        text: t(
-          "Coucou answers with Claude: add your Claude key in Notch → Chat.",
-        ),
-      }),
+      h(
+        "div",
+        { class: "hub-warn hub-warn-action" },
+        h("span", {
+          text: t(
+            "Coucou answers with Claude: add your Claude key in Agents and connections → Chat.",
+          ),
+        }),
+        button(t("Open Chat"), () => void ctx.navigate("chat"), "", true),
+      ),
     );
   } else if (prefs.voice && !ready) {
     main.append(
