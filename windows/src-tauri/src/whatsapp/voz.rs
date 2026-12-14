@@ -690,7 +690,7 @@ pub(super) mod tests {
     /// Aceite da J1.6 (real, com o modelo de ditado instalado): 30 s de fala sintética viram texto,
     /// sem nenhuma chamada de rede (o código não tem nenhuma; para provar, rode com a rede desligada).
     ///
-    /// Ignorado por padrão porque precisa do modelo (Whisper ou Parakeet, baixado em Lumen → Ajustes
+    /// Ignorado por padrão porque precisa do modelo (Whisper, baixado em Lumen → Ajustes
     /// → Reconhecimento) e de uma voz pt-BR do Windows (SAPI, "Microsoft Maria Desktop"). Para rodar:
     /// `cargo test --lib real_dictation_model -- --ignored --nocapture` em `windows/src-tauri`.
     #[test]
@@ -722,7 +722,7 @@ pub(super) mod tests {
             "a fala sintética tem {seconds:.1} s"
         );
 
-        let transcribe = [DictationProfile::Parakeet, DictationProfile::Whisper]
+        let transcribe = [DictationProfile::Whisper]
             .into_iter()
             .find_map(dictation_transcriber)
             .expect("nenhum modelo de ditado instalado (Lumen → Ajustes → Reconhecimento)");
@@ -785,5 +785,51 @@ pub(super) mod tests {
         }
         let compact: String = code.chars().filter(|c| !c.is_whitespace()).collect();
         assert!(compact.contains("\"-protocol_whitelist\",\"file\""));
+    }
+
+    #[test]
+    fn transcribe_bytes_waits_for_concurrent_final_dictation_without_empty_drop() {
+        let _global = speech::test_global_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let _decoder = speech::set_test_decoder(|_| {
+            Some((
+                "recado recebido".into(),
+                vec!["recado".into(), " recebido".into()],
+                vec![0.0, 0.4],
+            ))
+        });
+
+        let dir = temp_dir("concurrent-final");
+        let env = Env {
+            tmp_dir: dir.join("voz-tmp"),
+            ffmpeg: PathBuf::from("ffmpeg-nao-existe"),
+            transcribe: Arc::new(|samples| {
+                speech::transcribe_profile_exact(DictationProfile::Whisper, samples).map(|t| t.text)
+            }),
+        };
+        let wav = tone_wav(16_000, 1, 1.0);
+
+        let final_guard = speech::final_guard_for_test();
+        let done = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let done_bg = Arc::clone(&done);
+        let handle = std::thread::spawn(move || {
+            let res = transcribe_bytes(&wav, &env);
+            done_bg.store(true, Ordering::SeqCst);
+            res
+        });
+
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        assert!(
+            !done.load(Ordering::SeqCst),
+            "WhatsApp voice transcription must wait for active FinalGuard instead of dropping"
+        );
+
+        drop(final_guard);
+        let text = handle
+            .join()
+            .unwrap()
+            .expect("WhatsApp voice job must not fail with Code::Empty");
+        assert_eq!(text, "recado recebido");
     }
 }

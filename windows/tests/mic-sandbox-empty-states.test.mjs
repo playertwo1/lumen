@@ -111,7 +111,7 @@ function makeStatus(overrides = {}) {
       voiceViaChat: false,
       muteOthers: true,
       oneTapHandsFree: false,
-      speechModel: "parakeet",
+      speechModel: "whisper",
       commandButtons: null,
       livePreview: false,
       cancelKey: "Escape",
@@ -119,10 +119,8 @@ function makeStatus(overrides = {}) {
       ...(overrides.prefs ?? {}),
     },
     models: {
-      parakeet: { state: "missing" },
-      downloadMb: 700,
       whisper: { state: "missing" },
-      whisperMb: 1036,
+      whisperMb: 1066,
       ...(overrides.models ?? {}),
     },
     keys: overrides.keys ?? "ok",
@@ -136,7 +134,7 @@ function makeStatus(overrides = {}) {
 test("status footer is a keyboard-accessible button that routes to setup, settings, or focuses the inline test box", async () => {
   const statusData = makeStatus({
     prefs: { enabled: false },
-    models: { parakeet: { state: "missing" } },
+    models: { whisper: { state: "missing" } },
   });
   internals.invoke = async (cmd, args) => {
     if (cmd === "flow_status") return statusData;
@@ -179,7 +177,7 @@ test("status footer is a keyboard-accessible button that routes to setup, settin
 
   // 2. Shortcut unsupported -> Enter key navigates to flowsettings
   emit("flow-prefs", { ...statusData.prefs, enabled: true });
-  emit("speech-models", { ...statusData.models, parakeet: { state: "ready" } });
+  emit("speech-models", { ...statusData.models, whisper: { state: "ready" } });
   statusData.keys = "no-display";
   // Simulate keys issue via fresh hub status
   const container2 = root();
@@ -194,7 +192,7 @@ test("status footer is a keyboard-accessible button that routes to setup, settin
   });
   const statusBtn2 = container2.find(".hub-status")[0];
   emit("flow-prefs", { ...statusData.prefs, enabled: true });
-  emit("speech-models", { ...statusData.models, parakeet: { state: "ready" } });
+  emit("speech-models", { ...statusData.models, whisper: { state: "ready" } });
   statusBtn2.fire("keydown", { key: "Enter", preventDefault() {} });
   await settle();
   assert.equal(hub2.current(), "flowsettings");
@@ -220,7 +218,7 @@ test("status footer is a keyboard-accessible button that routes to setup, settin
     renderNotch: async () => {},
   });
   emit("flow-prefs", { ...statusData.prefs, enabled: true });
-  emit("speech-models", { ...statusData.models, parakeet: { state: "ready" } });
+  emit("speech-models", { ...statusData.models, whisper: { state: "ready" } });
   const statusBtn3 = container3.find(".hub-status")[0];
   statusBtn3.fire("keydown", { key: " ", preventDefault() {} });
   await settle();
@@ -372,7 +370,7 @@ test("tasks.ts empty states distinguish buckets, search query, and empty list wi
 test("notes.ts, vigia.ts, and rotinas.ts show actionable empty states and routine template chips only open the draft form", async () => {
   // 1. notes.ts with zero notes
   internals.invoke = async (cmd, args) => {
-    if (cmd === "notes_state")
+    if (cmd === "notes_list")
       return { notes: [], recording: null, working: [] };
     if (cmd === "personas_state") return null;
     return originalInvoke(cmd, args);

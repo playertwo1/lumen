@@ -86,7 +86,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
     ),
   );
 
-  const ready = status.models.parakeet.state === "ready";
+  const ready = status.models.whisper?.state === "ready";
   page.append(label(t("Listening")));
   const main = card(
     row(
@@ -110,24 +110,31 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       ),
       toggle(
         prefs.voiceViaChat,
-        (on) => void ctx.setPrefs((p) => (p.voiceViaChat = on)),
+        (on) =>
+          void ctx
+            .setPrefs((p) => (p.voiceViaChat = on))
+            .then(() => ctx.navigate("voice")),
       ),
     ),
     divider(),
     row(
-      t("Parakeet, on your computer"),
+      t("Whisper, on your computer"),
       t("Hears « OK Coucou » here, without the internet."),
-      modelsControl(ctx, () => ctx.navigate("voice")),
+      modelsControl(ctx, () => ctx.navigate("voice"), "whisper"),
     ),
   );
-  if (prefs.voice && !status.hasClaudeKey) {
+  if (prefs.voice && !prefs.voiceViaChat && !status.hasClaudeKey) {
     main.append(
-      h("div", {
-        class: "hub-warn",
-        text: t(
-          "Coucou answers with Claude: add your Claude key in Notch → Chat.",
-        ),
-      }),
+      h(
+        "div",
+        { class: "hub-warn hub-warn-action" },
+        h("span", {
+          text: t(
+            "Coucou answers with Claude: add your Claude key in Agents and connections → Chat.",
+          ),
+        }),
+        button(t("Open Chat"), () => void ctx.navigate("chat"), "", true),
+      ),
     );
   } else if (prefs.voice && !ready) {
     main.append(
@@ -186,7 +193,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       h("div", {
         class: "hub-note",
         text: t(
-          "Your voice never leaves this computer: Parakeet turns it into text here. Only the words after « OK Coucou » go to Anthropic with your Claude key, and to ElevenLabs if you picked it for the answers.",
+          "Your voice never leaves this computer: Whisper turns it into text here. Only the words after « OK Coucou » go to Anthropic with your Claude key, and to ElevenLabs if you picked it for the answers.",
         ),
       }),
       divider(),

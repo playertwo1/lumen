@@ -82,6 +82,33 @@ pub fn filtrar_apps(lista: &[String]) -> Vec<String> {
     out
 }
 
+/// Chave canônica do aplicativo para comparação e aliases conhecidos no Windows em pt-BR
+/// (por exemplo, `"Bloco de Notas"` ↔ `"Notepad"` / `"Notepad.exe"`).
+pub fn chave_app(app: &str) -> String {
+    let base = app.trim().to_lowercase();
+    let sem_exe = base.strip_suffix(".exe").unwrap_or(&base).trim();
+    match sem_exe {
+        "bloco de notas" | "notepad" => "notepad".to_string(),
+        outro => outro.to_string(),
+    }
+}
+
+/// Dois nomes de aplicativo se referem ao mesmo programa (sem diferenciar caixa, `.exe` nem aliases)?
+pub fn mesmo_app(a: &str, b: &str) -> bool {
+    let ca = chave_app(a);
+    !ca.is_empty() && ca == chave_app(b)
+}
+
+/// Nome enviado ao Agent Desktop (`--app`): traduz aliases pt-BR conhecidos para o nome de processo/app
+/// que o Agent Desktop reconhece no Windows.
+pub fn nome_para_adaptador(app: &str) -> String {
+    if chave_app(app) == "notepad" {
+        "Notepad".to_string()
+    } else {
+        app.trim().to_string()
+    }
+}
+
 impl Config {
     pub fn autoriza(&self, app: &str) -> Result<(), Recusa> {
         if !self.ligado {
@@ -91,7 +118,7 @@ impl Config {
         if self.todos_apps && normalizar_app(alvo).is_some() {
             return Ok(());
         }
-        if alvo.is_empty() || !self.apps.iter().any(|a| a.eq_ignore_ascii_case(alvo)) {
+        if alvo.is_empty() || !self.apps.iter().any(|a| mesmo_app(a, alvo)) {
             return Err(Recusa::ForaDaLista(
                 alvo.chars()
                     .take(MAX_NOME)
@@ -168,8 +195,21 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(c.autoriza("notepad"), Ok(()));
+        assert_eq!(c.autoriza("Bloco de Notas"), Ok(()));
+        assert_eq!(c.autoriza("Notepad.exe"), Ok(()));
         assert!(c.autoriza("Notepad2").is_err());
         assert!(c.autoriza("  ").is_err());
+
+        let pt = Config {
+            ligado: true,
+            apps: vec!["Bloco de Notas".into()],
+            ..Default::default()
+        };
+        assert_eq!(pt.autoriza("Notepad"), Ok(()));
+        assert_eq!(pt.autoriza("notepad.exe"), Ok(()));
+        assert_eq!(nome_para_adaptador("Bloco de Notas"), "Notepad");
+        assert_eq!(nome_para_adaptador("Notepad.exe"), "Notepad");
+        assert_eq!(nome_para_adaptador("Calculadora"), "Calculadora");
     }
 
     #[test]

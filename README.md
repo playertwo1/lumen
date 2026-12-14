@@ -7,7 +7,7 @@
 **Ilha flutuante inteligente para Windows que acompanha seus agentes de IA, permissões, ditado offline, anotações e integrações sem tirar você do foco.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.7"><img src="https://img.shields.io/badge/release-windows--v0.8.7-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.7"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.8"><img src="https://img.shields.io/badge/release-windows--v0.8.8-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.8"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.8.8`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.8) | 14 dez. 2026 | Acessibilidade WCAG, paleta de comandos unificada, Meu dia, proativo com política única, ditado e colagem mais seguros, e-mail Gmail/Outlook, 0% de CPU no notebook e correções Win32 — veja as notas por PR |
 | [`windows-v0.8.7`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.7) | 13 dez. 2026 | O Lumen não trava mais o Codex; paleta de comandos, Quadro adaptativo, proativo e ditado mais robustos — veja as notas por PR |
 | [`windows-v0.8.6`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.6) | 12 dez. 2026 | Melhorias de acessibilidade, desempenho, busca, persistência, relay e segurança — veja as notas por PR |
 | [`windows-v0.8.5`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.5) | 12 dez. 2026 | Lumen proativo (bom dia, cutucadas, fechar o dia), e-mail nativo do Outlook e do Gmail, chat e Quadro na ilha grande |
@@ -121,7 +122,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 | [`windows-v0.7.26`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.26) | 24 nov. 2026 | Personagens voltam a trabalhar com o Claude Code no terminal e no Orca, também com várias sessões na mesma pílula |
 | [`windows-v0.7.25`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.25) | 24 nov. 2026 | Avisos progressivos de cota (50% a 10% restantes, 5h e semana) com cores de urgência para Claude, Codex e Antigravity |
 | [`windows-v0.7.24`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.24) | 24 nov. 2026 | Triagem do MailCraft: botão Excluir ao lado de Abrir nos e-mails mantidos e prioritários |
-| [`windows-v0.7.23`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.23) | 24 nov. 2026 | Triagem completa e resumo rápido estruturado no MailCraft (Master-Detail); ditado com Whisper sem pedir Parakeet |
+| [`windows-v0.7.23`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.23) | 24 nov. 2026 | Triagem completa e resumo rápido estruturado no MailCraft (Master-Detail); ditado com Whisper sem pedir outro modelo |
 | [`windows-v0.7.22`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.22) | 23 nov. 2026 | Comando de voz: Ctrl+Alt+V para brilho e som |
 | [`windows-v0.7.21`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.21) | 23 nov. 2026 | WhatsApp e MailCraft na ilha, teclado e limites do Antigravity |
 | [`windows-v0.7.20`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.20) | 22 nov. 2026 | Teste: interface sem GPU, ~120 MB a menos de RAM |
@@ -173,7 +174,7 @@ Consulte também o [CHANGELOG.md](CHANGELOG.md) e o guia de plataforma em [`wind
 - 📧 **E-mail nativo:** conecte o **Outlook pessoal** ou o **Gmail** direto no Lumen, sem o MailCraft aberto. Só leitura, marcar, mover e rascunho: nada é enviado sem você.
 - 🪟 **Ilha grande com chat e Quadro:** converse com o Lumen e veja o Quadro dentro da própria ilha grande; o não perturbe do WhatsApp fica à vista no painel.
 - 💬 **Chat integrado e Plano ChatGPT:** converse usando **Plano ChatGPT** (OAuth no navegador com busca web e localização opcional), **Anthropic**, **Google AI**, **OpenAI**, **Ollama**, **LM Studio** ou pelas próprias CLIs assinadas na máquina.
-- 🎙️ **Flow (ditado offline) e Anotador:** segure `Ctrl` da direita em qualquer app para ditar com **Parakeet** offline ou use `Ctrl+Alt+I` para registrar ideias rápidas com comentários locais de personas (`@menção`).
+- 🎙️ **Flow (ditado offline) e Anotador:** segure `Ctrl` da direita em qualquer app para ditar com **Whisper** offline ou use `Ctrl+Alt+I` para registrar ideias rápidas com comentários locais de personas (`@menção`).
 - 🔌 **Serviços, e-mail e celular:** acompanhe GitHub, GitLab/Gitea, Vercel, Stripe, n8n, Resend, Notion, Cal.com, Outlook clássico, YouTube Music, WhatsApp (via gateway local opcional) e ligação local por Wi-Fi com [Android](android/README.md).
 - 🔒 **Privacidade por padrão:** zero telemetria; credenciais e tokens ficam somente no **Windows Credential Manager**, nunca em texto plano no repositório. Nada (e-mail, mensagem ou aprovação) sai sem clique explícito.
 

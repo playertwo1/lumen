@@ -332,6 +332,60 @@ describe("Worker only", () => {
     expect(tableCount).toBe(0);
   });
 
+  it("prunes stale mailbox_daily_usage rows older than 30 days on writes", async () => {
+    const h = await harness();
+    const room = randomRoom();
+    const proof = proofOf(8);
+    // Create the mailbox tables with an initial message.
+    const post1 = await h.http(
+      `/v1/mailbox/${room}/messages?to=phone`,
+      "POST",
+      {
+        headers: {
+          Authorization: `Bearer ${ACCESS}`,
+          "X-Lumen-Join": proof,
+          "X-Lumen-Msg-Id": "prune-daily-01",
+        },
+        body: new Uint8Array([1, 2, 3]),
+      },
+    );
+    expect(post1.status).toBe(201);
+
+    // Seed an old row (>30 days ago) and evict so the DO runs its once-per-day prune on next write.
+    const stub = env.ROOM.get(env.ROOM.idFromName(room));
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "INSERT OR REPLACE INTO mailbox_daily_usage (day, writes, requests, enqueued_bytes) VALUES ('2020-01-01', 5, 5, 100)",
+      );
+    });
+    await evictDurableObject(stub);
+
+    const post2 = await h.http(
+      `/v1/mailbox/${room}/messages?to=phone`,
+      "POST",
+      {
+        headers: {
+          Authorization: `Bearer ${ACCESS}`,
+          "X-Lumen-Join": proof,
+          "X-Lumen-Msg-Id": "prune-daily-02",
+        },
+        body: new Uint8Array([4, 5, 6]),
+      },
+    );
+    expect(post2.status).toBe(201);
+
+    const oldRows = await runInDurableObject(
+      env.ROOM.get(env.ROOM.idFromName(room)),
+      (_instance, state) =>
+        state.storage.sql
+          .exec<{ c: number }>(
+            "SELECT COUNT(*) AS c FROM mailbox_daily_usage WHERE day = '2020-01-01'",
+          )
+          .one().c,
+    );
+    expect(oldRows).toBe(0);
+  });
+
   it("uses covering indexes with zero full table scans across GET, POST, ack, and pruneExpired", async () => {
     const h = await harness();
     const room = randomRoom();

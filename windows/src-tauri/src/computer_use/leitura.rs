@@ -157,7 +157,10 @@ pub fn executar(
         Pedido::Elementos { app, janela } => {
             cfg.autoriza(app).map_err(recusa)?;
             let a = adaptador::conectar(loc, proc).map_err(erro)?;
-            let data = a.snapshot(app, janela.as_deref()).map_err(erro)?;
+            let app_adaptador = autorizacao::nome_para_adaptador(app);
+            let data = a
+                .snapshot(&app_adaptador, janela.as_deref())
+                .map_err(erro)?;
             Ok(resposta_elementos(app, &data))
         }
         Pedido::Janelas { app } => {
@@ -167,7 +170,8 @@ pub fn executar(
                 return Err(recusa(autorizacao::Recusa::Desligado));
             }
             let a: AgentDesktop = adaptador::conectar(loc, proc).map_err(erro)?;
-            let todas = a.listar_janelas(app.as_deref()).map_err(erro)?;
+            let app_adaptador = app.as_deref().map(autorizacao::nome_para_adaptador);
+            let todas = a.listar_janelas(app_adaptador.as_deref()).map_err(erro)?;
             // Janelas de apps fora da lista nem aparecem.
             let janelas: Vec<Value> = todas
                 .iter()
@@ -435,6 +439,44 @@ mod tests {
         .unwrap();
         assert_eq!(r["janelas"].as_array().unwrap().len(), 1);
         assert!(!r.to_string().contains("TITULO-SECRETO"));
+    }
+
+    #[test]
+    fn alias_bloco_de_notas_conversa_com_notepad_no_adaptador() {
+        let p = Fake::novo(vec![versao("1.4.1"), ok(ARVORE)]);
+        let r = executar(
+            &Pedido::Elementos {
+                app: "Bloco de Notas".into(),
+                janela: None,
+            },
+            &cfg(&["Bloco de Notas"]),
+            &exe(),
+            &p,
+        )
+        .unwrap();
+        assert_eq!(r["ok"], true);
+        let chamadas = p.chamadas.borrow();
+        assert!(
+            chamadas[1].windows(2).any(|w| w == ["--app", "Notepad"]),
+            "{:?}",
+            chamadas[1]
+        );
+
+        let lista = r#"{"ok":true,"data":{"windows":[{"id":"w-1","app":"Notepad.exe","title":"Sem título"}]}}"#;
+        let p = Fake::novo(vec![versao("1.4.1"), ok(lista)]);
+        let r = executar(
+            &Pedido::Janelas {
+                app: Some("Bloco de Notas".into()),
+            },
+            &cfg(&["Bloco de Notas"]),
+            &exe(),
+            &p,
+        )
+        .unwrap();
+        assert_eq!(r["janelas"].as_array().unwrap().len(), 1);
+        assert!(p.chamadas.borrow()[1]
+            .windows(2)
+            .any(|w| w == ["--app", "Notepad"]));
     }
 
     #[test]

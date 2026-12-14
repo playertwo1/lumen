@@ -911,9 +911,11 @@ function permissionReply(permission, projectDir) {
     }
     let out = '';
     let settled = false;
+    let timer;
     const done = (status) => {
       if (settled) return;
       settled = true;
+      clearTimeout(timer);
       resolve(status);
     };
     p.on('error', () => done('ask'));
@@ -923,7 +925,10 @@ function permissionReply(permission, projectDir) {
     });
     p.stdout.on('end', () => done(parseDecision(out) ?? 'ask'));
     p.on('exit', () => done(parseDecision(out) ?? 'ask'));
-    setTimeout(() => done('ask'), DECISION_TIMEOUT_MS);
+    timer = setTimeout(() => {
+      try { p.kill(); } catch {}
+      done('ask');
+    }, DECISION_TIMEOUT_MS);
     p.stdin.on('error', () => {});
     p.stdin.end(JSON.stringify({
       hook_event_name: 'PermissionRequest',
@@ -1058,6 +1063,7 @@ _current_session_id = ''
 def _fire(fields):
     """Non-blocking: start the relay and return at once. Reaps it in a thread."""
     def _run():
+        p = None
         try:
             extra = {'start_new_session': True} if os.name != 'nt' else {
                 'creationflags': getattr(subprocess, 'CREATE_NO_WINDOW', 0)}
@@ -1066,8 +1072,20 @@ def _fire(fields):
             p.stdin.write(json.dumps(fields).encode() + b'\n')
             p.stdin.close()
             p.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            if p is not None:
+                try:
+                    p.kill()
+                    p.wait(timeout=2)
+                except Exception:
+                    pass
         except Exception:
-            pass
+            if p is not None and p.poll() is None:
+                try:
+                    p.kill()
+                    p.wait(timeout=2)
+                except Exception:
+                    pass
     threading.Thread(target=_run, daemon=True).start()
 
 
@@ -1081,8 +1099,10 @@ def register(ctx):
 
     def on_session_end(**kwargs):
         # Stop comes from post_llm_call, which has the last answer.
+        sid = kwargs.get('session_id', '') or _current_session_id
         if kwargs.get('interrupted'):
-            _fire({'hook_event_name': 'StopFailure', 'session_id': kwargs.get('session_id', '')})
+            _fire({'hook_event_name': 'StopFailure', 'session_id': sid})
+        _fire({'hook_event_name': 'SessionEnd', 'session_id': sid})
 
     def post_llm_call(**kwargs):
         _fire({'hook_event_name': 'Stop',
@@ -1640,5 +1660,17 @@ mod tests {
         assert!(plugin.contains("setup: async (ctx = {}) => {"));
         assert!(plugin.contains("return CoucouPlugin(ctx);"));
         assert!(is_our_plugin(plugin));
+    }
+
+    #[test]
+    fn opencode_and_hermes_reap_hook_on_timeout_and_hermes_emits_session_end() {
+        let opencode = &Agent::OpenCode.plugin(&windows(WIN_SPACE)).unwrap()[0];
+        assert!(opencode.contains("clearTimeout(timer);"));
+        assert!(opencode.contains("p.kill()"));
+
+        let hermes = &Agent::Hermes.plugin(&windows(WIN_SPACE)).unwrap()[0];
+        assert!(hermes.contains("except subprocess.TimeoutExpired:"));
+        assert!(hermes.contains("p.kill()"));
+        assert!(hermes.contains("'hook_event_name': 'SessionEnd'"));
     }
 }
