@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { Bridge, IS_TAURI } from "../core/bridge";
+import { liveBannerSlot } from "../core/live-region";
 import { h } from "./dom";
 import { t } from "../i18n/i18n";
 
@@ -76,10 +77,11 @@ async function openDraftForm() {
   });
   const title = h("input", { style, maxlength: 150, required: true });
   const body = h("textarea", { style, maxlength: 5000, rows: 4 });
-  const status = h("p", {
-    role: "status",
-    text: t("Loading your repositories…"),
+  const status = liveBannerSlot({
+    tag: "p",
+    politeness: "polite",
   });
+  status.show(t("Loading your repositories…"));
   const base = h("span", { text: t("Destination: {branch}", { branch: "—" }) });
   const more = h("button", {
     type: "button",
@@ -107,7 +109,7 @@ async function openDraftForm() {
     h("label", {}, t("Source branch"), head),
     h("label", {}, t("PR title"), title),
     h("label", {}, t("Description to publish"), body),
-    status,
+    status.el,
     submit,
     cancel,
   );
@@ -155,16 +157,20 @@ async function openDraftForm() {
       repos = [
         ...new Map([...repos, ...next.repos].map((r) => [r.name, r])).values(),
       ];
-      status.textContent = repos.length
-        ? ""
-        : t("No repository is available for this token.");
+      if (repos.length) {
+        status.clear();
+      } else {
+        status.show(t("No repository is available for this token."));
+      }
       more.hidden = !next.hasNext;
       page++;
       updateSelect();
     } catch (error) {
       if (dialog.open)
-        status.textContent =
-          typeof error === "string" ? error : t("Could not list the projects.");
+        status.show(
+          typeof error === "string" ? error : t("Could not list the projects."),
+          { politeness: "assertive", force: true },
+        );
     } finally {
       more.disabled = false;
     }

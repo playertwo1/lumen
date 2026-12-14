@@ -4,6 +4,12 @@
 // edição completa de tarefas sem vazar controles comprimidos da Ilha.
 
 import { clear, h, scrollableRegion } from "../../views/dom";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
 import { trapFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import {
@@ -42,8 +48,12 @@ import {
   type TodoShortcutSettings,
 } from "../../core/tasks";
 import type { HubContext } from "../shell";
-import { button, emptyState, icon, segmented } from "../ui";
+import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
+import { button, emptyState, fieldRow, icon, segmented, select } from "../ui";
 import { createCalendarPopover, createClockPopover } from "../schedule-picker";
+
+const TASKS_CAPTURE_DRAFT_KEY = "tasks.capture";
+const TASKS_EDIT_DRAFT_PREFIX = "tasks.edit.";
 
 type FilterKind = "all" | TodoBucket;
 
@@ -155,6 +165,44 @@ interface ScheduleFieldValues {
   priority: TodoPriority;
   alertMinutes: number;
   recurrenceFreq: string;
+}
+
+function baselineForItem(item: TodoItem): ScheduleFieldValues {
+  return {
+    title: item.text,
+    dueDate: item.due_date ?? null,
+    dueTime: item.due_time ?? null,
+    priority: item.priority,
+    alertMinutes: item.alert_minutes,
+    recurrenceFreq: item.recurrence?.frequency ?? "",
+  };
+}
+
+function isScheduleDirty(
+  a: ScheduleFieldValues,
+  b: ScheduleFieldValues,
+): boolean {
+  return (
+    a.title !== b.title ||
+    a.dueDate !== b.dueDate ||
+    a.dueTime !== b.dueTime ||
+    a.priority !== b.priority ||
+    a.alertMinutes !== b.alertMinutes ||
+    a.recurrenceFreq !== b.recurrenceFreq
+  );
+}
+
+function isValidScheduleDraft(value: unknown): value is ScheduleFieldValues {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Partial<ScheduleFieldValues>;
+  return (
+    typeof v.title === "string" &&
+    (v.dueDate === null || typeof v.dueDate === "string") &&
+    (v.dueTime === null || typeof v.dueTime === "string") &&
+    typeof v.priority === "string" &&
+    typeof v.alertMinutes === "number" &&
+    typeof v.recurrenceFreq === "string"
+  );
 }
 
 interface ScheduleFieldsHandle {
@@ -648,6 +696,8 @@ export async function tasksPage(
   let activeDraft: ScheduleFieldValues | null = null;
   let activeFieldsHandle: ScheduleFieldsHandle | null = null;
   let activeSubmit: (() => void) | null = null;
+  let pendingCaptureText = "";
+  let restoredEditId: string | null = null;
   let lastInvokerKey:
     | { kind: "capture" }
     | { kind: "edit"; taskId: string }
@@ -687,23 +737,19 @@ export async function tasksPage(
     () => void handleToggleVoice(),
   );
 
-  const syncBar = h("div", {
+  const syncBar = statusBanner({
     class: "tasks-sync-bar",
-    role: "status",
-    "aria-live": "polite",
   });
-  const errorBanner = h("div", {
+  const errorBanner = liveBannerSlot({
     class: "tasks-banner warn",
-    role: "alert",
-    hidden: true,
+    politeness: "assertive",
+    hideWhenEmpty: true,
   });
-  const statusBanner = h("div", {
+  const pageStatusBanner = liveBannerSlot({
     class: "tasks-banner info",
-    role: "status",
-    "aria-live": "polite",
-    hidden: true,
+    hideWhenEmpty: true,
   });
-  const undoSlot = h("div", { role: "status", "aria-live": "polite" });
+  const undoSlot = h("div");
   const filterSlot = h("div");
   const listSlot = h("div", { class: "tasks-sections" });
   const inspectorSlot = h("aside", {
@@ -923,11 +969,21 @@ export async function tasksPage(
     }
 
     const noticeEl = googleNotice
-      ? h("div", { class: "tasks-banner info", text: googleNotice })
+      ? statusBanner({
+          class: "tasks-banner info",
+          text: googleNotice,
+          dedupeKey: "tasks-google-notice",
+        })
       : null;
+    if (!googleNotice) resetBannerDedupe("tasks-google-notice", "polite");
     const errEl = googleErr
-      ? h("div", { class: "tasks-banner warn", text: googleErr })
+      ? alertBanner({
+          class: "tasks-banner warn",
+          text: googleErr,
+          dedupeKey: "tasks-google-err",
+        })
       : null;
+    if (!googleErr) resetBannerDedupe("tasks-google-err", "assertive");
     googleSlot.append(head, metaRow, eventsWrap);
     if (confirmRestoreBox) googleSlot.append(confirmRestoreBox);
     if (noticeEl) googleSlot.append(noticeEl);
@@ -977,8 +1033,8 @@ export async function tasksPage(
     micBtn.disabled = busy;
     captureInput.disabled = busy || recording;
     if (syncNowBtn) syncNowBtn.disabled = syncing || busy;
-    errorBanner.textContent = statusError;
-    setElementHidden(errorBanner, !statusError);
+    if (statusError) errorBanner.show(statusError);
+    else errorBanner.clear();
   }
 
   function renderSyncBar() {
@@ -1062,7 +1118,11 @@ export async function tasksPage(
     }
     if (notices.length > 0) {
       syncBar.append(
-        h("div", { class: "tasks-sync-notice", text: notices.join(" · ") }),
+        statusBanner({
+          class: "tasks-sync-notice",
+          text: notices.join(" · "),
+          dedupeKey: "tasks:sync-notice",
+        }),
       );
     }
   }
@@ -1080,18 +1140,20 @@ export async function tasksPage(
         "Notificações nativas do Windows indisponíveis nesta sessão — avisos abrem direto na Ilha.",
       );
     }
-    statusBanner.textContent = notes.join(" ");
-    setElementHidden(statusBanner, notes.length === 0);
+    if (notes.length > 0) pageStatusBanner.show(notes.join(" "));
+    else pageStatusBanner.clear();
   }
 
   function renderUndo() {
     clear(undoSlot);
-    if (!undoAction) return;
+    if (!undoAction) {
+      resetBannerDedupe("tasks-undo", "polite");
+      return;
+    }
     const current = undoAction;
     undoSlot.append(
-      h(
-        "div",
-        { class: "tasks-undo-bar" },
+      statusBanner(
+        { class: "tasks-undo-bar", dedupeKey: "tasks-undo" },
         h(
           "div",
           { class: "tasks-undo-copy" },
@@ -1153,8 +1215,37 @@ export async function tasksPage(
     return saved;
   }
 
+  function pruneStaleEditDrafts(items: TodoItem[]) {
+    const activeIds = new Set(
+      items.filter((it) => !it.deleted_at).map((it) => it.id),
+    );
+    hubDrafts.prune(TASKS_EDIT_DRAFT_PREFIX, activeIds);
+  }
+
+  function captureDraftValue(): string | null {
+    const value = captureInput.value || pendingCaptureText;
+    return value.trim() ? value : null;
+  }
+
+  function flushActiveEditDraft() {
+    if (!editingId) return;
+    const key = `${TASKS_EDIT_DRAFT_PREFIX}${editingId}`;
+    const item = snap.items.find((it) => it.id === editingId && !it.deleted_at);
+    if (!item || !activeDraft) {
+      hubDrafts.flush(key);
+      return;
+    }
+    if (isScheduleDirty(activeDraft, baselineForItem(item))) {
+      hubDrafts.save(key, activeDraft);
+    } else {
+      hubDrafts.clear(key);
+    }
+  }
+
   function closeInspector(restoreFocus = false) {
     const returnKey = restoreFocus ? lastInvokerKey : null;
+    const hadProposal = draftProposal !== null;
+    flushActiveEditDraft();
     draftProposal = null;
     editingId = null;
     draftTargetKey = null;
@@ -1162,9 +1253,15 @@ export async function tasksPage(
     activeFieldsHandle = null;
     activeSubmit = null;
     lastInvokerKey = null;
+    restoredEditId = null;
+    if (hadProposal && pendingCaptureText) {
+      captureInput.value = pendingCaptureText;
+      pendingCaptureText = "";
+      updateCaptureButtons();
+    }
     renderInspector();
     renderList();
-    if (returnKey?.kind === "capture") {
+    if (returnKey?.kind === "capture" || (hadProposal && restoreFocus)) {
       captureInput.focus();
     } else if (returnKey?.kind === "edit") {
       const btn = listSlot.querySelector(
@@ -1195,12 +1292,11 @@ export async function tasksPage(
       );
     }
 
-    const errBox = h("div", {
+    const errBox = liveBannerSlot({
       class: "tasks-banner warn",
-      role: "alert",
-      hidden: true,
+      politeness: "assertive",
+      hideWhenEmpty: true,
     });
-    setElementHidden(errBox, true);
 
     const confirmBtn = button(
       "Confirmar tarefa",
@@ -1248,7 +1344,7 @@ export async function tasksPage(
       const vals = fields.getValues();
       if (!vals.title || saving) return;
       saving = true;
-      setElementHidden(errBox, true);
+      errBox.clear();
       syncSubmitState(vals.title);
       try {
         const item = await TasksBridge.confirmProposal({
@@ -1266,11 +1362,14 @@ export async function tasksPage(
         activeFieldsHandle = null;
         activeSubmit = null;
         lastInvokerKey = null;
+        pendingCaptureText = "";
+        captureInput.value = "";
+        hubDrafts.clear(TASKS_CAPTURE_DRAFT_KEY);
+        updateCaptureButtons();
         focusTaskId = item.id;
         await reload();
       } catch (err) {
-        errBox.textContent = String(err).replace(/^Error:\s*/, "");
-        setElementHidden(errBox, false);
+        errBox.show(String(err).replace(/^Error:\s*/, ""), { force: true });
         Sound.play("error");
       } finally {
         saving = false;
@@ -1306,7 +1405,7 @@ export async function tasksPage(
               text: "Revise dia, horário e prioridade antes de gravar.",
             }),
         fields.el,
-        errBox,
+        errBox.el,
       ),
       "Detalhes da proposta",
     );
@@ -1325,12 +1424,11 @@ export async function tasksPage(
 
   function buildEditInspector(item: TodoItem, key: string): HTMLElement[] {
     let saving = false;
-    const errBox = h("div", {
+    const errBox = liveBannerSlot({
       class: "tasks-banner warn",
-      role: "alert",
-      hidden: true,
+      politeness: "assertive",
+      hideWhenEmpty: true,
     });
-    setElementHidden(errBox, true);
 
     const saveBtn = button(
       "Salvar alterações",
@@ -1358,17 +1456,24 @@ export async function tasksPage(
       saveBtn.textContent = saving ? "Salvando…" : "Salvar alterações";
     }
 
-    const initialValues: ScheduleFieldValues =
-      draftTargetKey === key && activeDraft
-        ? activeDraft
-        : {
-            title: item.text,
-            dueDate: item.due_date ?? null,
-            dueTime: item.due_time ?? null,
-            priority: item.priority,
-            alertMinutes: item.alert_minutes,
-            recurrenceFreq: item.recurrence?.frequency ?? "",
-          };
+    const baseline = baselineForItem(item);
+    const draftKey = `${TASKS_EDIT_DRAFT_PREFIX}${item.id}`;
+    let initialValues: ScheduleFieldValues;
+    if (draftTargetKey === key && activeDraft) {
+      initialValues = activeDraft;
+    } else {
+      const savedDraft = hubDrafts.load<unknown>(draftKey);
+      if (
+        isValidScheduleDraft(savedDraft) &&
+        isScheduleDirty(savedDraft, baseline)
+      ) {
+        initialValues = { ...savedDraft };
+        restoredEditId = item.id;
+      } else {
+        initialValues = { ...baseline };
+        if (restoredEditId === item.id) restoredEditId = null;
+      }
+    }
     draftTargetKey = key;
     activeDraft = { ...initialValues };
 
@@ -1379,6 +1484,15 @@ export async function tasksPage(
       onChange: (vals) => {
         draftTargetKey = key;
         activeDraft = vals;
+        if (isScheduleDirty(vals, baseline)) {
+          hubDrafts.schedule(draftKey, () =>
+            activeDraft && isScheduleDirty(activeDraft, baseline)
+              ? activeDraft
+              : null,
+          );
+        } else {
+          hubDrafts.clear(draftKey);
+        }
       },
       onSavePreset: saveTimePreset,
       onRemovePreset: removeTimePreset,
@@ -1390,7 +1504,7 @@ export async function tasksPage(
       const vals = fields.getValues();
       if (!vals.title || saving) return;
       saving = true;
-      setElementHidden(errBox, true);
+      errBox.clear();
       syncSaveState(vals.title);
       try {
         await TasksBridge.update({
@@ -1403,6 +1517,8 @@ export async function tasksPage(
           recurrence: buildRecurrence(vals.recurrenceFreq, vals.dueDate),
           clear_snooze: true,
         });
+        hubDrafts.clear(draftKey);
+        restoredEditId = null;
         editingId = null;
         draftTargetKey = null;
         activeDraft = null;
@@ -1412,8 +1528,7 @@ export async function tasksPage(
         focusTaskId = item.id;
         await reload();
       } catch (err) {
-        errBox.textContent = String(err).replace(/^Error:\s*/, "");
-        setElementHidden(errBox, false);
+        errBox.show(String(err).replace(/^Error:\s*/, ""), { force: true });
       } finally {
         saving = false;
         syncSaveState(fields.titleInput.value);
@@ -1503,11 +1618,11 @@ export async function tasksPage(
       icon("x"),
     );
 
-    const calStatusMsg = h("div", {
+    const calStatusMsg = liveBannerSlot({
       class: "tasks-privacy-caption",
-      hidden: true,
+      politeness: "polite",
+      hideWhenEmpty: true,
     });
-    setElementHidden(calStatusMsg, true);
     const calConfirmHost = h("div", {
       class: "tasks-calendar-confirm-host",
       hidden: true,
@@ -1517,23 +1632,25 @@ export async function tasksPage(
     const openCalPreviewBtn = googleStatus?.connected
       ? button("Agendar no Google Calendar", () => {
           clear(calConfirmHost);
-          setElementHidden(errBox, true);
+          errBox.clear();
           const live = fields.getValues();
           if (!live.dueDate) {
-            errBox.textContent =
-              "Defina uma data acima antes de enviar ao Google Calendar.";
-            setElementHidden(errBox, false);
+            errBox.show(
+              "Defina uma data acima antes de enviar ao Google Calendar.",
+              { force: true },
+            );
             return;
           }
-          const durationSelect = h("select", {
-            class: "hub-input tasks-cal-duration",
-          }) as HTMLSelectElement;
-          for (const mins of [15, 30, 60, 90]) {
-            durationSelect.append(
-              h("option", { value: String(mins), text: `${mins} min` }),
-            );
-          }
-          durationSelect.value = "30";
+          const durationSelect = select(
+            [15, 30, 60, 90].map((mins): [string, string] => [
+              String(mins),
+              `${mins} min`,
+            ]),
+            "30",
+            () => {},
+            { labelledByRow: true },
+          );
+          durationSelect.className = "hub-input tasks-cal-duration";
 
           const titlePreview = fields.titleInput.value.trim() || item.text;
           const timeLabel = live.dueTime ? `${live.dueTime}` : "Dia inteiro";
@@ -1543,7 +1660,7 @@ export async function tasksPage(
               void (async () => {
                 confirmBtn.disabled = true;
                 cancelBtn.disabled = true;
-                setElementHidden(errBox, true);
+                errBox.clear();
                 try {
                   const ev = await GoogleBridge.createEventFromTask({
                     taskId: item.id,
@@ -1554,12 +1671,15 @@ export async function tasksPage(
                   });
                   calConfirmHost.hidden = true;
                   clear(calConfirmHost);
-                  calStatusMsg.textContent = `Evento criado no Calendar: ${ev.summary}.`;
-                  setElementHidden(calStatusMsg, false);
+                  calStatusMsg.show(
+                    `Evento criado no Calendar: ${ev.summary}.`,
+                    { force: true },
+                  );
                   void refreshGoogleState();
                 } catch (err) {
-                  errBox.textContent = String(err).replace(/^Error:\s*/, "");
-                  setElementHidden(errBox, false);
+                  errBox.show(String(err).replace(/^Error:\s*/, ""), {
+                    force: true,
+                  });
                   confirmBtn.disabled = false;
                   cancelBtn.disabled = false;
                 }
@@ -1580,12 +1700,10 @@ export async function tasksPage(
           );
           if (live.dueTime) {
             calConfirmHost.append(
-              h(
-                "div",
-                { class: "tasks-google-actions" },
-                h("span", { class: "tasks-field-label", text: "Duração" }),
-                durationSelect,
-              ),
+              fieldRow("Duração", durationSelect, {
+                rowClass: "tasks-google-actions",
+                labelClass: "tasks-field-label",
+              }),
             );
           }
           calConfirmHost.append(
@@ -1611,14 +1729,30 @@ export async function tasksPage(
                 text: "Conecte sua conta Google em Ajustes → Integrações para enviar tarefas ao Calendar.",
               }),
           calConfirmHost,
-          calStatusMsg,
+          calStatusMsg.el,
         )
       : null;
+
+    const recoveryStrip =
+      restoredEditId === item.id
+        ? createDraftRecoveryStrip(
+            "Rascunho local restaurado",
+            "Descartar alterações",
+            () => {
+              hubDrafts.clear(draftKey);
+              restoredEditId = null;
+              activeDraft = { ...baseline };
+              draftTargetKey = key;
+              renderInspector(true);
+            },
+          )
+        : null;
 
     const body = scrollableRegion(
       h(
         "div",
         { class: "tasks-inspector-body" },
+        recoveryStrip,
         fields.el,
         previewBtn
           ? h(
@@ -1639,7 +1773,7 @@ export async function tasksPage(
           h("div", { class: "tasks-subtask-add" }, subInput, addSubBtn),
         ),
         calendarSection,
-        errBox,
+        errBox.el,
       ),
       "Detalhes da tarefa",
     );
@@ -1700,7 +1834,14 @@ export async function tasksPage(
   }
 
   function openTaskInspector(taskId: string) {
+    flushActiveEditDraft();
+    if (draftProposal && pendingCaptureText && !captureInput.value) {
+      captureInput.value = pendingCaptureText;
+      pendingCaptureText = "";
+      updateCaptureButtons();
+    }
     draftProposal = null;
+    restoredEditId = null;
     editingId = taskId;
     lastInvokerKey = { kind: "edit", taskId };
     renderInspector(true);
@@ -2139,6 +2280,7 @@ export async function tasksPage(
       snap = fresh;
       recording = fresh.recording;
     }
+    pruneStaleEditDrafts(snap.items);
     renderBanners();
     updateCaptureButtons();
     renderInspector();
@@ -2304,15 +2446,20 @@ export async function tasksPage(
   }
 
   async function handleProposeText() {
-    const raw = captureInput.value.trim();
+    const rawInput = captureInput.value;
+    const raw = rawInput.trim();
     if (!raw || busy || recording) return;
     busy = true;
     statusError = "";
     updateCaptureButtons();
     try {
+      flushActiveEditDraft();
       draftProposal = await TasksBridge.proposeFromText(raw);
       editingId = null;
+      restoredEditId = null;
       lastInvokerKey = { kind: "capture" };
+      pendingCaptureText = rawInput;
+      hubDrafts.save(TASKS_CAPTURE_DRAFT_KEY, rawInput);
       captureInput.value = "";
       renderInspector(true);
       renderList();
@@ -2356,7 +2503,15 @@ export async function tasksPage(
     }
   }
 
-  captureInput.addEventListener("input", updateCaptureButtons);
+  captureInput.addEventListener("input", () => {
+    pendingCaptureText = "";
+    updateCaptureButtons();
+    if (captureInput.value.trim()) {
+      hubDrafts.schedule(TASKS_CAPTURE_DRAFT_KEY, captureDraftValue);
+    } else {
+      hubDrafts.clear(TASKS_CAPTURE_DRAFT_KEY);
+    }
+  });
   captureInput.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -2433,12 +2588,25 @@ export async function tasksPage(
           }),
           syncBar,
         ),
-        errorBanner,
-        statusBanner,
+        errorBanner.el,
+        pageStatusBanner.el,
       ),
       workspaceEl,
     ),
   );
+
+  pruneStaleEditDrafts(snap.items);
+  if (navTarget?.captureText !== undefined) {
+    captureInput.value = navTarget.captureText;
+    if (navTarget.captureText.trim()) {
+      hubDrafts.save(TASKS_CAPTURE_DRAFT_KEY, navTarget.captureText);
+    }
+  } else {
+    const savedCapture = hubDrafts.load<unknown>(TASKS_CAPTURE_DRAFT_KEY);
+    if (typeof savedCapture === "string" && savedCapture.trim()) {
+      captureInput.value = savedCapture;
+    }
+  }
 
   renderBanners();
   updateCaptureButtons();
@@ -2447,8 +2615,6 @@ export async function tasksPage(
   renderList();
 
   if (navTarget?.captureText !== undefined) {
-    captureInput.value = navTarget.captureText;
-    updateCaptureButtons();
     captureInput.focus();
   }
 
@@ -2503,6 +2669,13 @@ export async function tasksPage(
   );
   void refreshGoogleState();
   activeCleanup = () => {
+    const captureDraft = captureDraftValue();
+    if (captureDraft) {
+      hubDrafts.save(TASKS_CAPTURE_DRAFT_KEY, captureDraft);
+    } else {
+      hubDrafts.clear(TASKS_CAPTURE_DRAFT_KEY);
+    }
+    flushActiveEditDraft();
     keyTarget?.removeEventListener?.(
       "keydown",
       onDocumentKeydown as EventListener,

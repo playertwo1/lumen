@@ -37,6 +37,8 @@ export interface ShortcutHost {
   canLeaveIsland(): boolean;
   /** Mochi out to the desktop, or home (DesktopMochiController.flyOutOrHome). */
   flyOutOrHome(): void;
+  /** Opens or closes the Big Panel from the Island. */
+  togglePainel?(): void;
   /** Hands Ctrl+O / Ctrl+E to the view on screen (the Mac posts notifications). */
   viewCommand(command: ViewCommand): void;
   /** Opens the big panel on a specific tab (e.g. "dia" for Meu Dia). */
@@ -196,6 +198,15 @@ export function runGlobalShortcut(
       host.takeKeyboard();
       break;
 
+    case "togglePainel":
+      resume();
+      if (State.mode !== "expanded") {
+        host.alert(State.defaultView());
+        host.takeKeyboard();
+      }
+      host.togglePainel?.();
+      break;
+
     // wardrobeToggle and attachFrontWindow never come this way (Rust sends
     // `open-wardrobe` and `window-context`).
     default:
@@ -237,6 +248,9 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
     case "meuDia":
       host.openPainelAt("dia");
       break;
+    case "palette":
+      void Bridge.openHubPalette();
+      break;
     case "newChat":
       // Not while an answer is on its way: it would land in the new chat.
       if (State.stateOverride === "thinking") return;
@@ -255,6 +269,9 @@ export function runIslandKey(host: ShortcutHost, action: IslandKeyAction) {
       // A permission card keeps the island pinned until it is answered.
       if (State.pendingApproval) return;
       host.setPinned(!State.isPinned);
+      break;
+    case "togglePainel":
+      host.togglePainel?.();
       break;
   }
 }

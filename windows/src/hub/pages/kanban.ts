@@ -17,14 +17,19 @@
 // no Orbit, nada é gravado e a tela mostra o estado atual. Sem o Orbit, o quadro segue sem esses
 // cartões e diz "Orbit não conectado".
 
-import { clear, h } from "../../views/dom";
-import { onEvent } from "../../core/bridge";
-import { orbitConnector } from "../conectar";
+import { onEvent, TasksBridge } from "../../core/bridge";
 import {
-  KanbanBridge,
-  TERMINAL_COLUMNS,
+  dictationModel,
+  FlowBridge,
+  type FlowStatus,
+  flowKeyId,
+} from "../../core/flow";
+import {
   approveHint,
   brainNote,
+  type CardSource,
+  type CleanupGroup,
+  type CleanupView,
   canApprove,
   checkedIds,
   cleanupItemCount,
@@ -34,7 +39,13 @@ import {
   groupTitle,
   isMailCard,
   isSessionCard,
+  type KanbanBoard,
+  KanbanBridge,
+  type KanbanCard,
+  type KanbanColumn,
+  type KanbanSourceFilter,
   lastLabel,
+  type MailAccounts,
   mailNote,
   matchesKanbanCard,
   matchesOrbitCard,
@@ -46,34 +57,212 @@ import {
   sourceFor,
   statusNote,
   summaryPieces,
+  TERMINAL_COLUMNS,
   visibleColumns,
-  type CardSource,
-  type CleanupGroup,
-  type CleanupView,
-  type KanbanBoard,
-  type KanbanCard,
-  type KanbanColumn,
-  type KanbanSourceFilter,
-  type MailAccounts,
 } from "../../core/kanban";
 import {
-  OrbitBridge,
+  canDropCard,
+  canQuickComplete,
+  createKanbanTriageController,
+  isEditableTarget,
+  MOVE_UNDO_TTL_MS,
+  movedBannerText,
+  recordMoveUndo,
+  resolveAfterMoveFocus,
+  resolveTriageShortcut,
+  resolveUndoMove,
+  type TriageColumnList,
+  undoneBannerText,
+} from "../../core/kanban-triage";
+import {
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
+import {
   canComplete,
   canCreate,
   conflictNote,
   connected,
   dueLabel,
   inColumn,
-  orbitNote,
-  overdueLabel,
   type OrbitActionResult,
   type OrbitBoard,
+  OrbitBridge,
   type OrbitCard,
   type OrbitClient,
+  orbitNote,
+  overdueLabel,
 } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
+import { clear, h } from "../../views/dom";
+import { orbitConnector } from "../conectar";
+import { hasMicTested } from "../mic-sandbox";
 import type { HubContext } from "../shell";
-import { button, emptyState, icon, loadingState } from "../ui";
+import {
+  assistantCard,
+  button,
+  cardHeading,
+  contextualButton,
+  contextualLabel,
+  emptyState,
+  icon,
+  keyLabel,
+  loadingState,
+  sectionHeading,
+  setContextualLabel,
+} from "../ui";
+
+export const ONBOARDING_DISMISSED_KEY = "lumen.hub.onboarding.dismissed";
+
+export function isOnboardingDismissed(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(ONBOARDING_DISMISSED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export function dismissOnboarding(): void {
+  try {
+    globalThis.localStorage?.setItem(ONBOARDING_DISMISSED_KEY, "1");
+  } catch {
+    // Blocked storage: the checklist stays hidden for this page render.
+  }
+}
+
+export interface OnboardingChecklistInput {
+  status: Partial<FlowStatus> | null | undefined;
+  hasMicTest: boolean;
+  hasDictations: boolean;
+  hasTasksOrNotes: boolean;
+  hasConnectedAccount: boolean;
+}
+
+export interface OnboardingStepState {
+  id: "dictation" | "mic" | "tasks" | "connect";
+  title: string;
+  detail: string;
+  actionLabel: string;
+  done: boolean;
+}
+
+export function computeOnboardingSteps(
+  input: OnboardingChecklistInput,
+): OnboardingStepState[] {
+  const status = input.status;
+  const prefs = status?.prefs;
+  const models = status?.models;
+  const dictationReady =
+    Boolean(prefs?.enabled) &&
+    Boolean(models) &&
+    prefs !== undefined &&
+    models !== undefined &&
+    dictationModel({
+      prefs,
+      models,
+      platform: status?.platform,
+    }).state === "ready";
+  const keyText = prefs
+    ? keyLabel(
+        status?.keys === "wayland" ? "wayland" : flowKeyId(prefs),
+        status?.platform ?? "windows",
+      )
+    : "Ctrl direito";
+
+  return [
+    {
+      id: "dictation",
+      title: "Ativar ditado local e modelo offline",
+      detail: "Transcreva voz no seu PC sem enviar áudio para a nuvem.",
+      actionLabel: dictationReady ? "Abrir ditado" : "Configurar ditado",
+      done: dictationReady,
+    },
+    {
+      id: "mic",
+      title: "Testar microfone e atalho",
+      detail: `Verifique o nível de voz e segure ${keyText} para testar.`,
+      actionLabel: "Abrir teste",
+      done: dictationReady && (input.hasMicTest || input.hasDictations),
+    },
+    {
+      id: "tasks",
+      title: "Organizar Tarefas ou Anotador",
+      detail: "Capture tarefas rápidas ou grave uma reunião localmente.",
+      actionLabel: "Abrir Tarefas",
+      done: input.hasTasksOrNotes,
+    },
+    {
+      id: "connect",
+      title: "Conectar E-mail ou Integrações",
+      detail: "Opcional: resuma conversas do Outlook clássico ou WhatsApp.",
+      actionLabel: "Conectar",
+      done: input.hasConnectedAccount,
+    },
+  ];
+}
+
+function onboardingChecklistCard(
+  steps: OnboardingStepState[],
+  handlers: {
+    onAction: (id: OnboardingStepState["id"]) => void;
+    onDismiss: () => void;
+  },
+): HTMLElement {
+  const firstPendingId = steps.find((s) => !s.done)?.id ?? null;
+  const rows = h("div", { class: "kb-onboarding-list" });
+
+  for (const step of steps) {
+    const isPrimary = step.id === firstPendingId;
+    const indicator = h("span", {
+      class: step.done ? "kb-onboarding-check is-done" : "kb-onboarding-check",
+      "aria-hidden": "true",
+    });
+    if (step.done) indicator.append(icon("check"));
+
+    const rowEl = h(
+      "div",
+      {
+        class: step.done ? "kb-onboarding-row is-done" : "kb-onboarding-row",
+        "data-onboarding-step": step.id,
+        "data-done": String(step.done),
+      },
+      h(
+        "div",
+        { class: "kb-onboarding-copy" },
+        indicator,
+        h(
+          "div",
+          { class: "kb-onboarding-text" },
+          h("span", { class: "kb-onboarding-step-title", text: step.title }),
+          h("span", { class: "kb-onboarding-step-detail", text: step.detail }),
+        ),
+      ),
+      button(
+        step.actionLabel,
+        () => handlers.onAction(step.id),
+        isPrimary ? "primary" : "",
+        true,
+      ),
+    );
+    rows.append(rowEl);
+  }
+
+  return h(
+    "section",
+    {
+      class: "kb-onboarding",
+      "aria-label": "Primeiros passos",
+    },
+    h(
+      "div",
+      { class: "kb-onboarding-head" },
+      h("h2", { class: "kb-onboarding-title", text: "Primeiros passos" }),
+      button("Pular por agora", handlers.onDismiss, "subtle", true),
+    ),
+    rows,
+  );
+}
 
 function moveMenu(
   card: KanbanCard,
@@ -81,7 +270,10 @@ function moveMenu(
 ): HTMLElement {
   const select = h("select", {
     class: "kb-move",
-    "aria-label": t("Move to…"),
+    "aria-label": contextualLabel(
+      t("Move to…"),
+      card.mail?.sender || card.title,
+    ),
   }) as HTMLSelectElement;
   select.append(h("option", { value: "", text: t("Move to…") }));
   for (const column of moveTargets(card))
@@ -142,9 +334,12 @@ function summaryView(card: KanbanCard): HTMLElement {
       const cite = h("button", {
         type: "button",
         class: "kb-cite",
-        "aria-label": t("Open the cited message {number}", {
-          number: String(part.number),
-        }),
+        "aria-label": contextualLabel(
+          t("Open the cited message {number}", {
+            number: String(part.number),
+          }),
+          card.title,
+        ),
         text: `[${part.number}]`,
       }) as HTMLButtonElement;
       cite.addEventListener("click", () => {
@@ -172,24 +367,75 @@ interface CardActions {
   /** "Retomar sessão" num cartão de sessão delegada: foca o terminal ou abre a pasta. */
   onResume: () => void;
   busy: () => boolean;
+  isFocused: boolean;
+  isTabbable: boolean;
+  onFocus: () => void;
+  onDragStart: (event: Event, el: HTMLElement) => void;
+  onDragEnd: (el: HTMLElement) => void;
+}
+
+/** Botão de conclusão rápida ("Concluir") para cartões em colunas abertas. */
+function completeButton(
+  card: KanbanCard,
+  actions: CardActions,
+): HTMLElement | null {
+  if (!canQuickComplete(card)) return null;
+  const done = contextualButton(
+    t("Mark done"),
+    card.mail?.sender || card.title,
+    () => {
+      if (actions.busy()) return;
+      actions.onMove("feito");
+    },
+    "subtle",
+    true,
+  );
+  done.classList.add("kb-done-btn");
+  return done;
+}
+
+/** Liga foco navegável por teclado e arrastar-e-soltar num cartão movível do quadro. */
+function attachCardTriage(
+  box: HTMLElement,
+  card: KanbanCard,
+  actions: CardActions,
+): HTMLElement {
+  box.setAttribute("data-card-id", card.id);
+  box.setAttribute("tabindex", actions.isTabbable ? "0" : "-1");
+  box.setAttribute("draggable", "true");
+  if (actions.isFocused) box.classList.add("kb-card-focused");
+  box.addEventListener("focus", () => actions.onFocus());
+  box.addEventListener("focusin", () => actions.onFocus());
+  box.addEventListener("dragstart", (event) => {
+    if (actions.busy() || isEditableTarget(event.target)) {
+      event.preventDefault();
+      return;
+    }
+    actions.onDragStart(event, box);
+  });
+  box.addEventListener("dragend", () => actions.onDragEnd(box));
+  return box;
 }
 
 /** O cartão de e-mail: quem escreveu, o assunto, a linha de resumo da triagem e a hora. */
 function mailCardView(card: KanbanCard, actions: CardActions): HTMLElement {
-  const box = h(
-    "div",
-    {
-      class: "kb-card kb-mail-card",
+  const title = card.mail?.sender || card.title;
+  const { el: box, heading } = assistantCard(title, {
+    className: "kb-card kb-mail-card",
+    headingClassName: "kb-title",
+    attrs: {
       "data-status": card.status,
       "data-kind": card.kind,
     },
+  });
+  box.append(
     h(
       "div",
       { class: "kb-head" },
       h(
         "div",
         { class: "kb-head-main" },
-        h("b", { class: "kb-title", text: card.mail?.sender || card.title }),
+        heading,
         h("span", { class: "hub-tag", text: t("Mail") }),
       ),
       h("span", {
@@ -202,8 +448,9 @@ function mailCardView(card: KanbanCard, actions: CardActions): HTMLElement {
     box.append(h("div", { class: "kb-mail-subject", text: card.mail.subject }));
   if (card.summary)
     box.append(h("div", { class: "hub-note kb-summary", text: card.summary }));
-  const reply = button(
+  const reply = contextualButton(
     t("Reply"),
+    title,
     () => {
       if (actions.busy()) return;
       actions.onReply();
@@ -214,30 +461,30 @@ function mailCardView(card: KanbanCard, actions: CardActions): HTMLElement {
   reply.title = t(
     "Opens the reply draft in your mail app. Nothing is sent from here.",
   );
+  const done = completeButton(card, actions);
   box.append(
     h(
       "div",
       { class: "kb-foot" },
-      h("div", { class: "kb-actions" }, reply),
+      h("div", { class: "kb-actions" }, reply, done),
       moveMenu(card, actions.onMove),
     ),
   );
-  return box;
+  return attachCardTriage(box, card, actions);
 }
 
 /** O cartão de uma sessão delegada (J11.4): agente e projeto, o estado e a retomada direta. */
 function sessionCardView(card: KanbanCard, actions: CardActions): HTMLElement {
-  const box = h(
-    "div",
-    {
-      class: "kb-card kb-session-card",
-      "data-status": card.status,
-      "data-kind": card.kind,
-    },
+  const { el: box, heading } = assistantCard(card.title, {
+    className: "kb-card kb-session-card",
+    headingClassName: "kb-title",
+    attrs: { "data-status": card.status, "data-kind": card.kind },
+  });
+  box.append(
     h(
       "div",
       { class: "kb-head" },
-      h("b", { class: "kb-title", text: card.title }),
+      heading,
       h("span", { class: "hub-tag", text: t("Delegated session") }),
     ),
   );
@@ -258,25 +505,27 @@ function sessionCardView(card: KanbanCard, actions: CardActions): HTMLElement {
     "primary",
     true,
   );
+  const done = completeButton(card, actions);
   box.append(
     h(
       "div",
       { class: "kb-foot" },
-      h("div", { class: "kb-actions" }, resume),
+      h("div", { class: "kb-actions" }, resume, done),
       moveMenu(card, actions.onMove),
     ),
   );
-  return box;
+  return attachCardTriage(box, card, actions);
 }
 
 function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
   if (isMailCard(card)) return mailCardView(card, actions);
   if (isSessionCard(card)) return sessionCardView(card, actions);
-  const headMain = h(
-    "div",
-    { class: "kb-head-main" },
-    h("b", { class: "kb-title", text: card.title }),
-  );
+  const { el: box, heading } = assistantCard(card.title, {
+    className: "kb-card",
+    headingClassName: "kb-title",
+    attrs: { "data-status": card.status, "data-kind": card.kind },
+  });
+  const headMain = h("div", { class: "kb-head-main" }, heading);
   if (card.group)
     headMain.append(h("span", { class: "hub-tag", text: t("Group chat") }));
   const head = h(
@@ -285,11 +534,7 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
     headMain,
     h("span", { class: "hub-note kb-time", text: lastLabel(card.lastTs) }),
   );
-  const box = h(
-    "div",
-    { class: "kb-card", "data-status": card.status, "data-kind": card.kind },
-    head,
-  );
+  box.append(head);
   box.append(summaryView(card));
   const draft = shownDraft(card);
   if (draft) {
@@ -300,11 +545,15 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
     const field = h("textarea", {
       class: "kb-draft kb-draft-edit",
       rows: "3",
-      "aria-label": t("Edit the draft before approving"),
+      "aria-label": contextualLabel(
+        t("Edit the draft before approving"),
+        card.title,
+      ),
     }) as HTMLTextAreaElement;
     field.value = draft;
-    const copy = button(
+    const copy = contextualButton(
       t("Copy draft"),
+      card.title,
       () => {
         void navigator.clipboard
           ?.writeText(field.value)
@@ -313,8 +562,9 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
       "",
       true,
     );
-    const approve = button(
+    const approve = contextualButton(
       t("Approve"),
+      card.title,
       () => {
         if (
           actions.busy() ||
@@ -352,13 +602,16 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
         }),
       );
     editor.hidden = true;
-    const toggleEdit = button(
+    const toggleEdit = contextualButton(
       t("Edit draft"),
+      card.title,
       () => {
         const opening = editor.hidden;
         editor.hidden = !opening;
         preview.hidden = opening;
-        toggleEdit.textContent = opening ? t("Hide draft") : t("Edit draft");
+        const label = opening ? t("Hide draft") : t("Edit draft");
+        toggleEdit.textContent = label;
+        setContextualLabel(toggleEdit, label, card.title);
         toggleEdit.setAttribute("aria-expanded", String(opening));
         if (opening) field.focus?.();
       },
@@ -366,17 +619,18 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
       true,
     );
     toggleEdit.setAttribute("aria-expanded", "false");
+    const done = completeButton(card, actions);
     box.append(
       preview,
       editor,
       h(
         "div",
         { class: "kb-foot" },
-        h("div", { class: "kb-actions" }, approve, toggleEdit),
+        h("div", { class: "kb-actions" }, approve, toggleEdit, done),
         moveMenu(card, actions.onMove),
       ),
     );
-    return box;
+    return attachCardTriage(box, card, actions);
   } else if (card.receipt) {
     box.append(
       h("div", {
@@ -389,8 +643,16 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
     if (note && card.summary)
       box.append(h("div", { class: "hub-note", text: note }));
   }
-  box.append(h("div", { class: "kb-foot" }, moveMenu(card, actions.onMove)));
-  return box;
+  const done = completeButton(card, actions);
+  box.append(
+    h(
+      "div",
+      { class: "kb-foot" },
+      done ? h("div", { class: "kb-actions" }, done) : null,
+      moveMenu(card, actions.onMove),
+    ),
+  );
+  return attachCardTriage(box, card, actions);
 }
 
 interface OrbitActions {
@@ -401,17 +663,19 @@ interface OrbitActions {
 
 /** O cartão do Orbit: a pendência, o cliente, o prazo e as duas ações. Nada daqui envia mensagem. */
 function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
-  const box = h(
-    "div",
-    {
-      class: "kb-card kb-orbit-card",
+  const { el: box, heading } = assistantCard(card.title, {
+    className: "kb-card kb-orbit-card",
+    headingClassName: "kb-title",
+    attrs: {
       "data-kind": "orbit",
       "data-column": card.column,
     },
+  });
+  box.append(
     h(
       "div",
       { class: "kb-head" },
-      h("b", { class: "kb-title", text: card.title }),
+      heading,
       h("span", { class: "hub-tag", text: "Orbit" }),
     ),
   );
@@ -431,8 +695,9 @@ function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
   const foot = h("div", { class: "kb-actions" });
   if (canComplete(card)) {
     foot.append(
-      button(
+      contextualButton(
         t("Complete in Orbit"),
+        card.title,
         () => {
           if (!actions.busy()) actions.onComplete();
         },
@@ -441,8 +706,9 @@ function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
       ),
     );
   }
-  const reply = button(
+  const reply = contextualButton(
     t("Reply to PJ client"),
+    card.title,
     () => {
       if (!actions.busy()) actions.onOpen();
     },
@@ -450,7 +716,7 @@ function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
     true,
   );
   reply.title = t(
-    "Opens Orbit. Nothing is sent from here; PJ messages go only through Orbit's Approval Gate.",
+    "Opens Orbit. Nothing is sent from here; PJ messages are only sent after your approval in Orbit.",
   );
   foot.append(reply);
   box.append(h("div", { class: "kb-foot" }, foot));
@@ -463,7 +729,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       "kanban",
       t("Conversation board"),
       t(
-        "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.",
+        "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your explicit approval.",
       ),
       [],
       true,
@@ -471,10 +737,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   );
   const toolbar = h("div", { class: "kb-toolbar" });
   const undoSlot = h("div", { class: "kb-undo-slot" });
-  const note = h("div", { class: "hub-note kb-note", role: "status" });
-  const message = h("div", {
+  const note = liveBannerSlot({ class: "hub-note kb-note" });
+  const message = liveBannerSlot({
     class: "hub-note ac-error kb-message",
-    role: "alert",
+    politeness: "assertive",
   });
   const mailBox = h("div", { class: "kb-mail kb-drawer" });
   mailBox.hidden = true;
@@ -485,8 +751,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     toolbar,
     undoSlot,
-    note,
-    message,
+    note.el,
+    message.el,
     mailBox,
     orbitBox,
     stateBox,
@@ -508,6 +774,124 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let busy = false;
   let loaded = false;
   let left = false;
+  let onboardingDismissed = isOnboardingDismissed();
+  let hasTasksOrNotes = false;
+  let hasDictations = false;
+  let onboardingSignalsLoaded = false;
+
+  const triage = createKanbanTriageController();
+  let visibleTriageColumns: TriageColumnList = [];
+  const visibleCardsById = new Map<string, KanbanCard>();
+  const cardElements = new Map<string, HTMLElement>();
+  let dropZones: Array<{ el: HTMLElement; col: KanbanColumn }> = [];
+  let draggingEl: HTMLElement | null = null;
+  let moveUndoTimer: ReturnType<typeof setTimeout> | null = null;
+  let undoNoticeTimer: ReturnType<typeof setTimeout> | null = null;
+  let undoAnnouncement = "";
+  const handledKeyEvents = new WeakSet<Event>();
+
+  function clearMoveUndoTimer() {
+    if (moveUndoTimer !== null) {
+      clearTimeout(moveUndoTimer);
+      moveUndoTimer = null;
+    }
+  }
+
+  function clearUndoNoticeTimer() {
+    if (undoNoticeTimer !== null) {
+      clearTimeout(undoNoticeTimer);
+      undoNoticeTimer = null;
+    }
+  }
+
+  function draggingCard(): KanbanCard | null {
+    const id = triage.draggingCardId;
+    if (!id) return null;
+    return (
+      visibleCardsById.get(id) ?? board?.cards.find((c) => c.id === id) ?? null
+    );
+  }
+
+  function clearDropVisuals() {
+    if (draggingEl) {
+      draggingEl.classList.remove("kb-card-dragging");
+      draggingEl = null;
+    }
+    for (const zone of dropZones) {
+      zone.el.classList.remove("kb-drop-valid");
+      zone.el.classList.remove("kb-drop-over");
+    }
+  }
+
+  function startCardDrag(card: KanbanCard, event: Event, el: HTMLElement) {
+    triage.startDrag(card.id);
+    draggingEl = el;
+    el.classList.add("kb-card-dragging");
+    const dt = (event as DragEvent).dataTransfer;
+    if (dt) {
+      dt.effectAllowed = "move";
+      dt.setData?.("text/plain", card.id);
+    }
+    for (const zone of dropZones) {
+      zone.el.classList.toggle("kb-drop-valid", canDropCard(card, zone.col));
+      zone.el.classList.remove("kb-drop-over");
+    }
+  }
+
+  function finishCardDrag(flushPending: boolean) {
+    clearDropVisuals();
+    const { shouldFlushRefresh } = triage.endDrag();
+    if (flushPending && shouldFlushRefresh && !busy && !left) {
+      void load();
+    }
+  }
+
+  function wireDropZone(el: HTMLElement, col: KanbanColumn) {
+    dropZones.push({ el, col });
+    el.addEventListener("dragover", (event) => {
+      const card = draggingCard();
+      const dt = (event as DragEvent).dataTransfer;
+      if (!card || !canDropCard(card, col)) {
+        if (dt) dt.dropEffect = "none";
+        el.classList.remove("kb-drop-over");
+        return;
+      }
+      event.preventDefault();
+      if (dt) dt.dropEffect = "move";
+      triage.setOverColumn(col);
+      el.classList.add("kb-drop-over");
+    });
+    el.addEventListener("dragleave", (event) => {
+      const related = (event as DragEvent).relatedTarget as Node | null;
+      if (related && el.contains?.(related)) return;
+      el.classList.remove("kb-drop-over");
+      if (triage.overColumn === col) triage.setOverColumn(null);
+    });
+    el.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const card = draggingCard();
+      finishCardDrag(false);
+      if (card && canDropCard(card, col)) {
+        void move(card, col);
+      }
+    });
+  }
+
+  function syncFocusedCard(cardId: string | null, shouldFocusDom = false) {
+    triage.setFocused(cardId);
+    const firstId = visibleTriageColumns.find((c) => c.cardIds.length > 0)
+      ?.cardIds[0];
+    const tabbableId =
+      cardId && cardElements.has(cardId) ? cardId : (firstId ?? null);
+    for (const [id, el] of cardElements) {
+      const focused = id === cardId;
+      el.classList.toggle("kb-card-focused", focused);
+      el.setAttribute("tabindex", id === tabbableId ? "0" : "-1");
+    }
+    if (shouldFocusDom && cardId) {
+      cardElements.get(cardId)?.focus?.();
+    }
+  }
 
   const searchInput = h("input", {
     type: "search",
@@ -631,12 +1015,48 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   function drawUndoBanner() {
     clear(undoSlot);
-    if (!cleanup?.undo) return;
+    const moveUndo = triage.pendingUndo;
+    if (moveUndo) {
+      const undoBtn = h(
+        "button",
+        {
+          type: "button",
+          class: "hub-btn sm kb-undo-btn",
+          "data-undo-move": "true",
+          "aria-label": `${t("Undo")} (Ctrl+Z)`,
+          onclick: () => void undoMove(),
+        },
+        h("span", { text: t("Undo") }),
+        h("kbd", { class: "kb-kbd", text: "Ctrl+Z" }),
+      );
+      undoSlot.append(
+        statusBanner(
+          { class: "kb-undo kb-undo-move", dedupeKey: "kanban-move-undo" },
+          h("span", {
+            class: "kb-undo-text",
+            text: movedBannerText(moveUndo.title, moveUndo.to),
+          }),
+          undoBtn,
+        ),
+      );
+    } else if (undoAnnouncement) {
+      undoSlot.append(
+        statusBanner(
+          { class: "kb-undo kb-undo-done", dedupeKey: "kanban-move-undo" },
+          h("span", { class: "kb-undo-text", text: undoAnnouncement }),
+        ),
+      );
+    } else {
+      resetBannerDedupe("kanban-move-undo", "polite");
+    }
+    if (!cleanup?.undo) {
+      resetBannerDedupe("kanban-mail-undo", "polite");
+      return;
+    }
     const { batch, count } = cleanup.undo;
     undoSlot.append(
-      h(
-        "div",
-        { class: "kb-undo", role: "status" },
+      statusBanner(
+        { class: "kb-undo", dedupeKey: "kanban-mail-undo" },
         h("span", {
           class: "kb-time",
           text: t("{count} messages archived", { count: String(count) }),
@@ -666,16 +1086,24 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         terminalOverrides.set(col, !active);
         draw();
       });
+      wireDropZone(btn, col);
       terminalToggles.append(btn);
     }
   }
 
   function draw() {
     clear(columns);
+    dropZones = [];
+    cardElements.clear();
+    visibleCardsById.clear();
+    visibleTriageColumns = [];
     syncDrawers();
+    drawUndoBanner();
     const brain = board ? (brainNote(board) ?? "") : "";
-    note.textContent =
+    const noteText =
       brain || (openDrawer !== "orbit" && orbitMessage ? orbitMessage : "");
+    if (noteText) note.show(noteText);
+    else note.clear();
     const boardCards = Array.isArray(board?.cards) ? board.cards : [];
     const orbitCardsAll = Array.isArray(orbit?.cards) ? orbit.cards : [];
     if (!loaded) {
@@ -687,27 +1115,61 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (boardCards.length === 0 && orbitCardsAll.length === 0) {
       clear(stateBox);
       clear(terminalToggles);
-      stateBox.append(
-        emptyState(
-          t("No conversations yet"),
-          t(
-            "Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval.",
-          ),
-          [
-            button(
-              t("Connect E-mail"),
-              () => ctx.navigate("mailOverview"),
-              "primary",
-            ),
-            button(
-              t("Open Integrations"),
-              () => ctx.navigate("integrations"),
-              "",
-            ),
-            button(t("Check again"), () => void load(true), "subtle"),
-          ],
+      const showChecklist = !onboardingDismissed;
+      const stack = h("div", { class: "kb-empty-stack" });
+      if (showChecklist) {
+        const hasConnectedAccount = Boolean(
+          accounts?.personal || board?.mailPersonal || connected(orbit),
+        );
+        const steps = computeOnboardingSteps({
+          status: ctx.status,
+          hasMicTest: hasMicTested(),
+          hasDictations,
+          hasTasksOrNotes,
+          hasConnectedAccount,
+        });
+        stack.append(
+          onboardingChecklistCard(steps, {
+            onAction: (id) => {
+              if (id === "dictation") ctx.navigate("dictation");
+              else if (id === "mic")
+                ctx.navigate("dictation", {
+                  expandSetup: true,
+                  focusTestBox: true,
+                });
+              else if (id === "tasks") ctx.navigate("tasks");
+              else ctx.navigate("integrations");
+            },
+            onDismiss: () => {
+              onboardingDismissed = true;
+              dismissOnboarding();
+              draw();
+            },
+          }),
+        );
+      }
+      const emptyCard = emptyState(
+        t("No conversations yet"),
+        t(
+          "Connect E-mail, WhatsApp, or Orbit so Lumen can summarize incoming messages and draft replies for your approval.",
         ),
+        [
+          button(
+            t("Connect E-mail"),
+            () => ctx.navigate("mailOverview"),
+            showChecklist ? "" : "primary",
+          ),
+          button(
+            t("Open Integrations"),
+            () => ctx.navigate("integrations"),
+            "",
+          ),
+          button(t("Check again"), () => void load(true), "subtle"),
+        ],
       );
+      if (showChecklist) emptyCard.classList.add("hub-state-compact");
+      stack.append(emptyCard);
+      stateBox.append(stack);
       return;
     }
     clear(stateBox);
@@ -729,6 +1191,27 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     };
     const shownColumns = visibleColumns(counts, terminalOverrides);
     drawTerminalToggles(counts, shownColumns);
+    const nextTriageColumns: Array<{
+      column: KanbanColumn;
+      cardIds: string[];
+    }> = [];
+    for (const column of shownColumns) {
+      const colCards = groups[column];
+      nextTriageColumns.push({
+        column,
+        cardIds: colCards.map((c) => c.id),
+      });
+      for (const c of colCards) visibleCardsById.set(c.id, c);
+    }
+    visibleTriageColumns = nextTriageColumns;
+    const firstVisibleId =
+      nextTriageColumns.find((c) => c.cardIds.length > 0)?.cardIds[0] ?? null;
+    const activeFocusId =
+      triage.focusedCardId && visibleCardsById.has(triage.focusedCardId)
+        ? triage.focusedCardId
+        : null;
+    const tabbableId = activeFocusId ?? firstVisibleId;
+
     for (const column of shownColumns) {
       const cards = groups[column];
       const orbitCards = inColumn(filteredOrbit, column);
@@ -738,16 +1221,22 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           h("div", { class: "hub-note kb-empty", text: t("Nothing here") }),
         );
       for (const card of cards) {
-        body.append(
-          cardView(card, {
-            onMove: (to) => void move(card, to),
-            onCopied: (text) => (message.textContent = text),
-            onApprove: (text) => void approve(card, text),
-            onReply: () => void reply(card),
-            onResume: () => void resumeSession(card),
-            busy: () => busy,
-          }),
-        );
+        const el = cardView(card, {
+          onMove: (to) => void move(card, to),
+          onCopied: (text) =>
+            message.show(text, { politeness: "polite", force: true }),
+          onApprove: (text) => void approve(card, text),
+          onReply: () => void reply(card),
+          onResume: () => void resumeSession(card),
+          busy: () => busy,
+          isFocused: card.id === activeFocusId,
+          isTabbable: card.id === tabbableId,
+          onFocus: () => syncFocusedCard(card.id, false),
+          onDragStart: (event, cardEl) => startCardDrag(card, event, cardEl),
+          onDragEnd: () => finishCardDrag(true),
+        });
+        cardElements.set(card.id, el);
+        body.append(el);
       }
       for (const oc of orbitCards) {
         body.append(
@@ -758,35 +1247,55 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           }),
         );
       }
-      columns.append(
+      const section = h(
+        "section",
+        {
+          class: "kb-column",
+          "data-column": column,
+          "aria-label": columnTitle(column),
+        },
         h(
-          "section",
-          {
-            class: "kb-column",
-            "data-column": column,
-            "aria-label": columnTitle(column),
-          },
-          h(
-            "div",
-            { class: "kb-column-head" },
-            h("b", { text: columnTitle(column) }),
-            h("span", {
-              class:
-                column === "precisa" && counts[column] > 0
-                  ? "hub-tag kb-count kb-count-accent"
-                  : "hub-tag kb-count",
-              text: String(counts[column]),
-            }),
-          ),
-          body,
+          "div",
+          { class: "kb-column-head" },
+          sectionHeading(columnTitle(column), "kb-col-title"),
+          h("span", {
+            class:
+              column === "precisa" && counts[column] > 0
+                ? "hub-tag kb-count kb-count-accent"
+                : "hub-tag kb-count",
+            text: String(counts[column]),
+          }),
         ),
+        body,
       );
+      wireDropZone(section, column);
+      columns.append(section);
     }
+  }
+
+  async function loadOnboardingSignals() {
+    if (onboardingDismissed || onboardingSignalsLoaded) return;
+    onboardingSignalsLoaded = true;
+    const [tasksState, notesState, flowStats] = await Promise.all([
+      TasksBridge.state().catch(() => null),
+      FlowBridge.notes().catch(() => null),
+      FlowBridge.stats().catch(() => null),
+    ]);
+    if (left) return;
+    const activeTasks = Array.isArray(tasksState?.items)
+      ? tasksState.items.filter((item) => !item.deleted_at).length
+      : 0;
+    const notesCount = Array.isArray(notesState?.notes)
+      ? notesState.notes.length
+      : 0;
+    hasTasksOrNotes = activeTasks > 0 || notesCount > 0;
+    hasDictations = (flowStats?.all?.dictations ?? 0) > 0;
+    draw();
   }
 
   async function load(showLoading = false) {
     if (showLoading) {
-      message.textContent = "";
+      message.clear();
       const hasCards =
         (board?.cards?.length ?? 0) + (orbit?.cards?.length ?? 0) > 0;
       if (!hasCards) {
@@ -797,10 +1306,16 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const r = await KanbanBridge.board();
     if (left) return;
     if (r.ok) board = r.value;
-    else message.textContent = r.error;
+    else message.show(r.error, { politeness: "assertive", force: true });
     loaded = true;
     draw();
-    await Promise.all([loadMail(), loadOrbit()]);
+    const isEmpty =
+      (board?.cards?.length ?? 0) === 0 && (orbit?.cards?.length ?? 0) === 0;
+    await Promise.all([
+      loadMail(),
+      loadOrbit(),
+      isEmpty ? loadOnboardingSignals() : Promise.resolve(),
+    ]);
   }
 
   async function loadOrbit() {
@@ -881,16 +1396,23 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     syncDrawers();
     // Sem resposta do Rust (fora do aplicativo) a área nem aparece; só o erro, se houver.
     if (!orbit) {
-      if (orbitMessage)
+      if (orbitMessage) {
         orbitBox.append(
-          h("div", { class: "hub-note", role: "status", text: orbitMessage }),
+          statusBanner({
+            class: "hub-note",
+            text: orbitMessage,
+            dedupeKey: "kanban-orbit-msg",
+          }),
         );
+      } else {
+        resetBannerDedupe("kanban-orbit-msg", "polite");
+      }
       return;
     }
     const head = h(
       "div",
       { class: "kb-mail-account kb-drawer-head" },
-      h("b", { text: t("Orbit (work)") }),
+      sectionHeading(t("Orbit (work)")),
     );
     const headActions = h("div", { class: "kb-actions" });
     if (orbit && orbit.state !== "notConfigured")
@@ -898,8 +1420,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         button(t("Turn off Orbit"), () => void chooseRoot(null), "", true),
       );
     headActions.append(
-      button(
+      contextualButton(
         t("Close"),
+        t("Orbit (work)"),
         () => {
           openDrawer = null;
           syncDrawers();
@@ -912,18 +1435,28 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     orbitBox.append(head, orbitConnect.el);
     void orbitConnect.update(orbit);
     const why = orbitNote(orbit);
-    if (why)
+    if (why) {
       orbitBox.append(
-        h("div", {
+        statusBanner({
           class: "hub-note kb-orbit-note",
-          role: "status",
           text: why,
+          dedupeKey: "kanban-orbit-note",
         }),
       );
-    if (orbitMessage)
+    } else {
+      resetBannerDedupe("kanban-orbit-note", "polite");
+    }
+    if (orbitMessage) {
       orbitBox.append(
-        h("div", { class: "hub-note", role: "status", text: orbitMessage }),
+        statusBanner({
+          class: "hub-note",
+          text: orbitMessage,
+          dedupeKey: "kanban-orbit-msg",
+        }),
       );
+    } else {
+      resetBannerDedupe("kanban-orbit-msg", "polite");
+    }
     if (!connected(orbit)) return;
     orbitBox.append(orbitForm());
   }
@@ -949,10 +1482,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }) as HTMLInputElement;
     const date = h("input", {
       type: "date",
+      class: "kb-account",
       "aria-label": t("Date (optional)"),
     }) as HTMLInputElement;
     const time = h("input", {
       type: "time",
+      class: "kb-account",
       "aria-label": t("Time (optional)"),
     }) as HTMLInputElement;
     const create = button(
@@ -1007,7 +1542,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     return h(
       "div",
       { class: "kb-clean" },
-      h("b", { class: "kb-title", text: t("New pendency in Orbit") }),
+      cardHeading(t("New pendency in Orbit"), "kb-title"),
       h(
         "div",
         { class: "kb-actions" },
@@ -1019,7 +1554,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       h("div", {
         class: "hub-note",
         text: t(
-          "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
+          "Created directly in Orbit, which logs it in its history. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
         ),
       }),
     );
@@ -1045,7 +1580,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const head = h(
       "div",
       { class: "kb-mail-account kb-drawer-head" },
-      h("b", { text: t("Personal e-mail account") }),
+      sectionHeading(t("Personal e-mail account")),
     );
     const headControls = h("div", { class: "kb-actions" });
     if (accounts && (accounts.accounts.length > 0 || personal)) {
@@ -1064,8 +1599,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       headControls.append(select);
     }
     headControls.append(
-      button(
+      contextualButton(
         t("Close"),
+        t("Personal e-mail account"),
         () => {
           openDrawer = null;
           syncDrawers();
@@ -1101,7 +1637,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const groups = cleanup?.state === "ok" ? cleanup.groups : [];
     if (groups.length > 0) {
       mailBox.append(
-        h("b", { class: "kb-clean-head", text: t("Proposed cleanup") }),
+        sectionHeading(t("Proposed cleanup"), "kb-clean-head"),
         h("div", {
           class: "hub-note",
           text: t(
@@ -1115,12 +1651,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   /** Um grupo: o título com a contagem, a lista com caixas e o botão "Arquivar N". */
   function groupView(group: CleanupGroup): HTMLElement {
+    const title = groupTitle(group.id, group.items.length);
     const off = unchecked.get(group.id) ?? new Set<string>();
     unchecked.set(group.id, off);
     const archive = button("", () => void archiveGroup(group), "primary", true);
     const sync = () => {
       const n = checkedIds(group.items, off).length;
-      archive.textContent = t("Archive {count}", { count: String(n) });
+      const label = t("Archive {count}", { count: String(n) });
+      archive.textContent = label;
+      setContextualLabel(archive, label, title);
       archive.disabled = n === 0;
       archive.setAttribute("aria-disabled", String(n === 0));
     };
@@ -1144,7 +1683,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           h(
             "span",
             { class: "kb-clean-text" },
-            h("b", { text: item.sender }),
+            h("span", { class: "kb-clean-sender", text: item.sender }),
             h("span", { text: item.subject }),
           ),
           h("span", { class: "hub-note", text: shortTime(item.date) }),
@@ -1152,18 +1691,13 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       );
     }
     sync();
-    return h(
-      "div",
-      { class: "kb-clean", "data-group": group.id },
-      h(
-        "div",
-        { class: "kb-head" },
-        h("b", {
-          class: "kb-title",
-          text: groupTitle(group.id, group.items.length),
-        }),
-        archive,
-      ),
+    const { el: cardEl, heading } = assistantCard(title, {
+      className: "kb-clean",
+      headingClassName: "kb-title",
+      attrs: { "data-group": group.id },
+    });
+    cardEl.append(
+      h("div", { class: "kb-head" }, heading, archive),
       h(
         "details",
         { class: "kb-clean-list", open: true },
@@ -1171,44 +1705,54 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         list,
       ),
     );
+    return cardEl;
   }
 
   async function choosePersonal(account: string | null) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.setPersonal(account);
     busy = false;
     if (!r.ok)
-      message.textContent = t("Could not save the account: {error}", {
-        error: r.error,
-      });
+      message.show(
+        t("Could not save the account: {error}", {
+          error: r.error,
+        }),
+        { politeness: "assertive", force: true },
+      );
     await load();
   }
 
   async function reply(card: KanbanCard) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.reply(card);
     busy = false;
-    message.textContent = r.ok
-      ? t("Reply draft opened. Nothing was sent.")
-      : t("Could not open the reply: {error}", { error: r.error });
+    message.show(
+      r.ok
+        ? t("Reply draft opened. Nothing was sent.")
+        : t("Could not open the reply: {error}", { error: r.error }),
+      { politeness: r.ok ? "polite" : "assertive", force: true },
+    );
   }
 
   async function resumeSession(card: KanbanCard) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.openSession(card);
     busy = false;
     if (r.ok) {
-      note.textContent = t("Session window opened.");
+      note.show(t("Session window opened."), { force: true });
     } else {
-      message.textContent = t("Could not resume the session: {error}", {
-        error: r.error,
-      });
+      message.show(
+        t("Could not resume the session: {error}", {
+          error: r.error,
+        }),
+        { politeness: "assertive", force: true },
+      );
     }
   }
 
@@ -1218,21 +1762,30 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const ids = checkedIds(group.items, off);
     if (ids.length === 0) return;
     busy = true;
-    message.textContent = t("Archiving…");
+    message.show(t("Archiving…"), { politeness: "polite", force: true });
     const keep = group.items.filter((i) => off.has(i.id)).map((i) => i.id);
     const r = await KanbanBridge.archive(group, ids, keep);
     busy = false;
     if (!r.ok) {
-      message.textContent = t("Could not archive: {error}", { error: r.error });
+      message.show(t("Could not archive: {error}", { error: r.error }), {
+        politeness: "assertive",
+        force: true,
+      });
     } else if (r.value?.error) {
-      message.textContent = t("{count} archived; stopped: {error}", {
-        count: String(r.value.archived),
-        error: r.value.error,
-      });
+      message.show(
+        t("{count} archived; stopped: {error}", {
+          count: String(r.value.archived),
+          error: r.value.error,
+        }),
+        { politeness: "assertive", force: true },
+      );
     } else {
-      message.textContent = t("{count} messages archived", {
-        count: String(r.value?.archived ?? 0),
-      });
+      message.show(
+        t("{count} messages archived", {
+          count: String(r.value?.archived ?? 0),
+        }),
+        { politeness: "polite", force: true },
+      );
     }
     unchecked.delete(group.id);
     await load();
@@ -1241,64 +1794,167 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   async function undo(batch: string) {
     if (busy) return;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.undo(batch);
     busy = false;
     if (!r.ok) {
-      message.textContent = t("Could not undo: {error}", { error: r.error });
+      message.show(t("Could not undo: {error}", { error: r.error }), {
+        politeness: "assertive",
+        force: true,
+      });
     } else {
       const back = t("{count} messages back in the inbox", {
         count: String(r.value?.restored ?? 0),
       });
-      message.textContent =
-        r.value && r.value.failed > 0
-          ? `${back}. ${t("{count} could not be returned; try again.", { count: String(r.value.failed) })}`
-          : back;
+      const failed = Boolean(r.value && r.value.failed > 0);
+      message.show(
+        failed
+          ? `${back}. ${t("{count} could not be returned; try again.", { count: String(r.value?.failed ?? 0) })}`
+          : back,
+        { politeness: failed ? "assertive" : "polite", force: true },
+      );
     }
     await load();
   }
 
-  async function move(card: KanbanCard, to: KanbanColumn) {
+  async function move(
+    card: KanbanCard,
+    to: KanbanColumn,
+    opts?: { isUndo?: boolean; restoreFocus?: boolean },
+  ) {
     if (busy) return;
+    if (!canDropCard(card, to)) return;
+    const previousColumns = visibleTriageColumns;
     busy = true;
-    message.textContent = "";
+    message.clear();
     const r = await KanbanBridge.move(card, to);
     busy = false;
+    if (left) return;
     if (r.ok) {
       board = r.value;
+      clearMoveUndoTimer();
+      clearUndoNoticeTimer();
+      if (opts?.isUndo) {
+        triage.clearUndo();
+        undoAnnouncement = undoneBannerText(card.title, to);
+        undoNoticeTimer = setTimeout(() => {
+          undoNoticeTimer = null;
+          undoAnnouncement = "";
+          if (!left) drawUndoBanner();
+        }, 4000);
+      } else {
+        undoAnnouncement = "";
+        triage.setUndo(recordMoveUndo(card, to));
+        moveUndoTimer = setTimeout(() => {
+          moveUndoTimer = null;
+          triage.clearUndo();
+          if (!left) drawUndoBanner();
+        }, MOVE_UNDO_TTL_MS);
+      }
       draw();
+      if (opts?.restoreFocus) {
+        const nextFocus = opts.isUndo
+          ? card.id
+          : resolveAfterMoveFocus(
+              previousColumns,
+              visibleTriageColumns,
+              card.id,
+            );
+        if (nextFocus) syncFocusedCard(nextFocus, true);
+      }
     } else {
-      message.textContent = t("Could not move the card: {error}", {
-        error: r.error,
-      });
+      message.show(
+        t("Could not move the card: {error}", {
+          error: r.error,
+        }),
+        { politeness: "assertive", force: true },
+      );
       await load();
     }
   }
 
+  async function undoMove() {
+    if (busy) return;
+    const resolved = resolveUndoMove(triage.pendingUndo, board);
+    if (!resolved) {
+      clearMoveUndoTimer();
+      triage.clearUndo();
+      drawUndoBanner();
+      return;
+    }
+    await move(resolved.card, resolved.to, {
+      isUndo: true,
+      restoreFocus: true,
+    });
+  }
+
+  function handleKeydown(event: Event) {
+    if (left || busy || handledKeyEvents.has(event)) return;
+    handledKeyEvents.add(event);
+    const e = event as KeyboardEvent;
+    const focusedCard = triage.focusedCardId
+      ? (visibleCardsById.get(triage.focusedCardId) ?? null)
+      : null;
+    const action = resolveTriageShortcut({
+      key: e.key,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+      shiftKey: e.shiftKey,
+      editable: isEditableTarget(e.target),
+      columns: visibleTriageColumns,
+      focusedCard,
+      hasUndo: triage.pendingUndo !== null,
+    });
+    if (!action) return;
+    e.preventDefault();
+    if (action.kind === "focus") {
+      syncFocusedCard(action.cardId, true);
+    } else if (action.kind === "move") {
+      const targetCard = visibleCardsById.get(action.cardId);
+      if (targetCard) void move(targetCard, action.to, { restoreFocus: true });
+    } else if (action.kind === "undo") {
+      void undoMove();
+    }
+  }
+
+  page.addEventListener("keydown", handleKeydown);
+  document.addEventListener("keydown", handleKeydown);
+
   async function approve(card: KanbanCard, text: string) {
     if (busy) return;
     busy = true;
-    message.textContent = t("Approving…");
+    message.show(t("Approving…"), { politeness: "polite", force: true });
     const r = await KanbanBridge.approve(card, text);
     busy = false;
     if (r.ok) {
       board = r.value;
-      message.textContent = t(
-        "Confirmation window opened. Confirm the sending there.",
+      message.show(
+        t("Confirmation window opened. Confirm the sending there."),
+        { politeness: "polite", force: true },
       );
       draw();
     } else {
-      message.textContent = t("Could not approve: {error}", { error: r.error });
+      message.show(t("Could not approve: {error}", { error: r.error }), {
+        politeness: "assertive",
+        force: true,
+      });
       await load();
     }
   }
 
   // O Rust avisa o Hub a cada ciclo de leitura e a cada resumo novo; o quadro se refaz sozinho.
+  // Enquanto um arraste estiver ativo, pausamos o redesenho e aplicamos a atualização ao soltar.
   const unlisten = await onEvent<unknown>("whatsapp-pessoal", () => {
-    if (!busy && !left) void load();
+    if (!busy && !left && triage.requestRefresh()) void load();
   });
   ctx.onLeave = () => {
     left = true;
+    clearMoveUndoTimer();
+    clearUndoNoticeTimer();
+    page.removeEventListener("keydown", handleKeydown);
+    document.removeEventListener("keydown", handleKeydown);
+    triage.reset();
     unlisten();
   };
 

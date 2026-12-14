@@ -7,22 +7,29 @@ import { onEvent } from "../../core/bridge";
 import {
   FlowBridge,
   clock,
+  matchesSearch,
   noteMatches,
   notesForView,
   reviewCount,
   speakerColor,
+  type CaptureMode,
   type CommentSettings,
   type Note,
   type NoteLine,
+  type NoteSummary,
+  type NotesList,
   type NotesView,
   type ReviewAction,
-  type NotesState,
   type PersonasState,
+  type SummaryTemplate,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
+import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
 import { glowCard } from "../hero";
 import {
   button,
+  contextualButton,
+  createInlineConfirmScope,
   emptyState,
   icon,
   iconButton,
@@ -31,7 +38,20 @@ import {
 } from "../ui";
 import { modelsControl } from "./flowsettings";
 import { AgendaBridge } from "../../core/agenda";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../../core/live-region";
 import { proposalCard } from "./agenda";
+
+const NOTES_QUICK_DRAFT_KEY = "notes.quick";
+
+interface QuickNoteDraft {
+  title: string;
+  text: string;
+}
 
 const lang = () =>
   document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
@@ -62,6 +82,51 @@ function defaultPersonasState(): PersonasState {
     settings: { enableCharacterComment: true, maxCommentCharacters: 15 },
   };
 }
+
+const DEFAULT_SUMMARY_TEMPLATES: SummaryTemplate[] = [
+  {
+    id: "default",
+    name: "Padrão",
+    description: "Resumo equilibrado com decisões, pontos principais e ações.",
+    instructions:
+      "Destaque o contexto central, o que foi decidido e por quê. Liste até 6 pontos principais claros e todas as ações com responsável e prazo quando mencionados.",
+    builtin: true,
+  },
+  {
+    id: "one_on_one",
+    name: "Reunião 1:1",
+    description:
+      "Alinhamento individual, feedbacks, bloqueios e próximos passos.",
+    instructions:
+      "Estruture o resumo como uma reunião 1:1: destaque alinhamentos, feedbacks trocados, bloqueios ou riscos levantados e próximos passos acordados.",
+    builtin: true,
+  },
+  {
+    id: "standup",
+    name: "Standup",
+    description: "Progresso recente, foco do dia e impedimentos.",
+    instructions:
+      "Resuma no estilo daily/standup: o que avançou, foco atual, impedimentos e ações imediatas.",
+    builtin: true,
+  },
+  {
+    id: "interview",
+    name: "Entrevista",
+    description:
+      "Síntese de perfil, pontos fortes, sinais de atenção e próximos passos.",
+    instructions:
+      "Resuma como notas de entrevista: perfil discutido, pontos fortes, sinais de atenção e próximos passos.",
+    builtin: true,
+  },
+  {
+    id: "quick_idea",
+    name: "Ideia Rápida",
+    description: "Tese central, insights-chave e próximos experimentos curtos.",
+    instructions:
+      "Capture a tese central em 2 a 3 frases diretas, destaque os principais insights e transforme próximos passos em ações.",
+    builtin: true,
+  },
+];
 
 /** Escolhe tinta escura (#0b0c0e) ou clara (#F3EEE6) conforme luminância relativa WCAG. */
 function contrastInk(color: string): string {
@@ -153,13 +218,27 @@ function personaAvatar(
 
 export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const navTarget = ctx.consumeNavigationTarget?.() ?? null;
-  let state: NotesState = (await FlowBridge.notes()) ?? {
+  let state: NotesList = (await FlowBridge.notesList()) ?? {
     notes: [],
     recording: null,
     working: [],
   };
   let personasState: PersonasState =
     (await FlowBridge.personasState()) ?? defaultPersonasState();
+  const fullNotes = new Map<string, Note>();
+  let allNotesHydrated = false;
+  let searchHydratePromise: Promise<void> | null = null;
+  let selectionToken = 0;
+  let templates: SummaryTemplate[] = DEFAULT_SUMMARY_TEMPLATES;
+  const loadTemplates = async () => {
+    const loaded = await FlowBridge.listNoteTemplates().catch(() => null);
+    if (left) return;
+    if (Array.isArray(loaded) && loaded.length > 0) {
+      templates = loaded;
+      drawDetail();
+    }
+  };
+  void loadTemplates();
   const targetNote = navTarget?.noteId
     ? (state.notes.find((n) => n.id === navTarget.noteId) ?? null)
     : null;
@@ -182,6 +261,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   } | null = null;
   let reviewBusy = false;
   let showPersonas = false;
+  const personaDeleteConfirm = createInlineConfirmScope();
+  const noteDeleteConfirm = createInlineConfirmScope();
   let startError = "";
   let quickError = "";
   let commentError = "";
@@ -194,6 +275,63 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     exporting = false,
     savingText = false;
   let exportResult: { id: string; path?: string; error?: string } | null = null;
+  let editingSummaryNoteId: string | null = null;
+  let summaryDraft = "";
+  let editingPoint: { noteId: string; index: number; draft: string } | null =
+    null;
+  let addingPointNoteId: string | null = null;
+  let newPointDraft = "";
+  let editingTodo: {
+    noteId: string;
+    todoId: string;
+    text: string;
+    owner: string;
+    due: string;
+  } | null = null;
+  let addingTodoNoteId: string | null = null;
+  let newTodoText = "";
+  let newTodoOwner = "";
+  let newTodoDue = "";
+  let editingLine: { noteId: string; lineId: string; draft: string } | null =
+    null;
+  let inlineEditError = "";
+  let savingEdit = false;
+  const selectedTemplateByNote = new Map<string, string>();
+  const customInstructionByNote = new Map<string, string>();
+  let confirmRegenerateNoteId: string | null = null;
+  let showTemplatesManager = false;
+  let templateForm: {
+    id: string | null;
+    name: string;
+    description: string;
+    instructions: string;
+  } = { id: null, name: "", description: "", instructions: "" };
+  let templateError = "";
+  let templateBusy = false;
+
+  const resetInlineEditors = () => {
+    editingSummaryNoteId = null;
+    summaryDraft = "";
+    editingPoint = null;
+    addingPointNoteId = null;
+    newPointDraft = "";
+    editingTodo = null;
+    addingTodoNoteId = null;
+    newTodoText = "";
+    newTodoOwner = "";
+    newTodoDue = "";
+    editingLine = null;
+    inlineEditError = "";
+    confirmRegenerateNoteId = null;
+  };
+
+  const applyUpdatedNote = (updated: Note) => {
+    mergeNoteIntoState(updated.id, updated);
+    if (!left) {
+      drawList(false, [updated.id]);
+      drawDetail();
+    }
+  };
 
   const heroTitle = LUMEN_WINDOWS ? "Anotador" : t("Notetaker");
   const heroSubtitle =
@@ -234,6 +372,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }) as HTMLInputElement;
   search.addEventListener("input", () => {
     query = search.value;
+    if (query.trim() && !allNotesHydrated) {
+      void hydrateAllNotesForSearch();
+    }
     drawList(true);
   });
 
@@ -248,6 +389,52 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     placeholder: "Escreva uma ideia ou pensamento rápido…",
     "aria-label": "Texto da nova nota rápida",
   }) as HTMLTextAreaElement;
+
+  let draftRestored = false;
+  const savedQuickDraft = hubDrafts.load<Partial<QuickNoteDraft>>(
+    NOTES_QUICK_DRAFT_KEY,
+  );
+  if (savedQuickDraft && typeof savedQuickDraft === "object") {
+    const savedTitle =
+      typeof savedQuickDraft.title === "string" ? savedQuickDraft.title : "";
+    const savedText =
+      typeof savedQuickDraft.text === "string" ? savedQuickDraft.text : "";
+    if (savedTitle.trim() || savedText.trim()) {
+      quickTitle.value = savedTitle;
+      quickText.value = savedText;
+      draftRestored = true;
+    }
+  }
+
+  function getQuickDraft(): QuickNoteDraft | null {
+    const title = quickTitle.value ?? "";
+    const text = quickText.value ?? "";
+    return title.trim() || text.trim() ? { title, text } : null;
+  }
+
+  let draftStripEl: HTMLElement | null = null;
+  function syncDraftStrip() {
+    if (!draftStripEl) return;
+    draftStripEl.hidden = !draftRestored;
+    if (draftRestored) draftStripEl.removeAttribute("hidden");
+    else draftStripEl.setAttribute("hidden", "");
+  }
+
+  function onQuickInput() {
+    const current = getQuickDraft();
+    if (current) {
+      hubDrafts.schedule(NOTES_QUICK_DRAFT_KEY, getQuickDraft);
+    } else {
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      if (draftRestored) {
+        draftRestored = false;
+        syncDraftStrip();
+      }
+    }
+  }
+
+  quickTitle.addEventListener("input", onQuickInput);
+  quickText.addEventListener("input", onQuickInput);
 
   const listEl = h("div", { class: "hub-notes-list" });
   const detail = h("div", { class: "hub-note-detail" });
@@ -285,27 +472,126 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     titleEl: HTMLElement;
   } | null = null;
 
+  function toNoteSummary(note: Note): NoteSummary {
+    return {
+      id: note.id,
+      title: note.title,
+      start: note.start,
+      startLocal: note.startLocal ?? "",
+      status: note.status,
+      summary: note.summary ?? null,
+      keyPoints: note.keyPoints ?? [],
+      todos: note.todos ?? [],
+      review: note.review,
+      origin: note.origin ?? null,
+      commentCount: note.comments?.length ?? 0,
+    };
+  }
+
+  function noteSummaryMatches(note: NoteSummary, q: string): boolean {
+    const full = fullNotes.get(note.id);
+    if (full) return noteMatches(full, q);
+    return matchesSearch(
+      [
+        note.title,
+        note.summary ?? "",
+        ...note.keyPoints,
+        ...note.todos.map((x) => x.text),
+      ].join("\n"),
+      q,
+    );
+  }
+
+  function hydrateAllNotesForSearch(): Promise<void> {
+    if (allNotesHydrated) return Promise.resolve();
+    if (searchHydratePromise) return searchHydratePromise;
+    const startGen = fullReloadGen;
+    const req = (async () => {
+      const fullState = await FlowBridge.notes();
+      if (left || startGen !== fullReloadGen) return;
+      if (fullState?.notes) {
+        for (const fullNote of fullState.notes) {
+          fullNotes.set(fullNote.id, fullNote);
+        }
+        allNotesHydrated = true;
+        if (query.trim()) drawList();
+      }
+    })().finally(() => {
+      if (searchHydratePromise === req) searchHydratePromise = null;
+    });
+    searchHydratePromise = req;
+    return req;
+  }
+
   function mergeNoteIntoState(id: string, note: Note | null): void {
     if (note === null) {
       state.notes = state.notes.filter((n) => n.id !== id);
+      fullNotes.delete(id);
       eventDetectCache.delete(id);
       return;
     }
+    fullNotes.set(note.id, note);
+    const summaryNote = toNoteSummary(note);
     const idx = state.notes.findIndex((n) => n.id === note.id);
     if (idx !== -1 && state.notes[idx].start === note.start) {
-      state.notes[idx] = note;
+      state.notes[idx] = summaryNote;
       return;
     }
     if (idx !== -1) state.notes.splice(idx, 1);
     const ins = state.notes.findIndex((n) => n.start < note.start);
-    if (ins === -1) state.notes.push(note);
-    else state.notes.splice(ins, 0, note);
+    if (ins === -1) state.notes.push(summaryNote);
+    else state.notes.splice(ins, 0, summaryNote);
+  }
+
+  async function loadSelectedNote(
+    id: string | null,
+    render = true,
+  ): Promise<void> {
+    let targetId = id;
+    while (targetId) {
+      if (fullNotes.has(targetId)) return;
+      const token = ++selectionToken;
+      const startGen = fullReloadGen;
+      const snap = await FlowBridge.note(targetId);
+      if (
+        left ||
+        startGen !== fullReloadGen ||
+        token !== selectionToken ||
+        selected !== targetId
+      ) {
+        return;
+      }
+      if (!snap) return;
+      state.recording = snap.recording;
+      state.working = snap.working;
+      if (snap.note === null) {
+        mergeNoteIntoState(targetId, null);
+        selected = state.notes[0]?.id ?? null;
+        if (render) drawList();
+        targetId = selected;
+        if (!targetId) {
+          if (render) drawDetail();
+          return;
+        }
+        continue;
+      }
+      mergeNoteIntoState(targetId, snap.note);
+      if (render) {
+        drawList(false, [targetId]);
+        drawDetail();
+      }
+      return;
+    }
   }
 
   const reloadAll = async () => {
     const gen = ++fullReloadGen;
-    const next = await FlowBridge.notes();
+    selectionToken++;
+    const next = await FlowBridge.notesList();
     if (left || gen !== fullReloadGen) return;
+    fullNotes.clear();
+    allNotesHydrated = false;
+    searchHydratePromise = null;
     if (next) state = next;
     const keepIds = new Set(state.notes.map((n) => n.id));
     for (const cachedId of eventDetectCache.keys()) {
@@ -315,6 +601,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       selected = state.notes[0]?.id ?? null;
     } else if (!selected && state.notes.length > 0) {
       selected = state.recording ?? state.notes[0]?.id ?? null;
+    }
+    if (selected) {
+      await loadSelectedNote(selected, false);
+      if (left || gen !== fullReloadGen) return;
+    }
+    if (query.trim()) {
+      void hydrateAllNotesForSearch();
     }
     drawList();
     drawDetail();
@@ -350,7 +643,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             selected = state.notes[0]?.id ?? null;
           }
           drawList();
-          if (selected !== prevSel) drawDetail();
+          if (selected !== prevSel) {
+            drawDetail();
+            if (selected && !fullNotes.has(selected)) {
+              void loadSelectedNote(selected);
+            }
+          }
         } else {
           const wasSelected = selected === id;
           state.recording = snap.recording;
@@ -371,10 +669,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               (wasSelected && snap.note === null) ||
               selectedChanged)
           ) {
-            const activeNote =
-              state.notes.find((n) => n.id === selected) ?? null;
+            const activeNote = selected
+              ? (fullNotes.get(selected) ?? null)
+              : null;
             if (!(activeNote && patchLiveTranscript(activeNote))) {
               drawDetail();
+              if (selected && !fullNotes.has(selected)) {
+                void loadSelectedNote(selected);
+              }
             }
           }
         }
@@ -403,6 +705,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       quickTitle.value = "";
       quickText.value = "";
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      draftRestored = false;
+      syncDraftStrip();
       if (created?.id) selected = created.id;
       showPersonas = false;
       await reloadNote(created?.id ?? "");
@@ -422,12 +727,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   });
 
-  function startVoiceRecording() {
+  function startCapture(mode: CaptureMode) {
     startError = "";
-    FlowBridge.startNote().then(
+    FlowBridge.startNote(mode).then(
       (id) => {
         selected = id;
         showPersonas = false;
+        resetInlineEditors();
         void reloadNote(id);
       },
       (err) => {
@@ -437,9 +743,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
-  function recordButton(): HTMLElement {
+  function captureControls(): HTMLElement {
     if (state.recording) {
       const rec = state.notes.find((n) => n.id === state.recording);
+      const isMeeting = rec?.origin === "meeting";
       const b = button(
         `■  ${t("Stop")} · ${clock((Date.now() - (rec?.start ?? Date.now())) / 1000)}`,
         () => void FlowBridge.stopNote(),
@@ -447,16 +754,37 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       b.classList.add("notes-rail-primary");
       b.dataset.ticking = "1";
-      return b;
+      b.title = isMeeting
+        ? "Gravando reunião (microfone e áudio do sistema)"
+        : "Ditando ideia (apenas microfone)";
+      return h("div", { class: "notes-capture-group" }, b);
     }
-    const b = button("Ditar ideia", startVoiceRecording, "primary");
-    b.classList.add("notes-rail-primary");
-    b.prepend(h("span", { class: "hub-rec on-accent" }));
-    return b;
+    const meetingBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "hub-btn primary notes-rail-primary notes-capture-meeting",
+        onclick: () => startCapture("meeting"),
+      },
+      h("span", { class: "hub-rec on-accent" }),
+      h(
+        "span",
+        { class: "notes-capture-copy" },
+        h("span", { class: "notes-capture-title", text: "Gravar reunião" }),
+        h("span", {
+          class: "notes-capture-sub",
+          text: "Microfone + áudio do sistema",
+        }),
+      ),
+    );
+    const ideaBtn = button("Ditar ideia", () => startCapture("idea"), "", true);
+    ideaBtn.classList.add("notes-rail-secondary");
+    ideaBtn.title = "Apenas microfone";
+    return h("div", { class: "notes-capture-group" }, meetingBtn, ideaBtn);
   }
 
   // Static sidebar controls stay mounted across updates so inputs keep focus and cursor state.
-  let currentRecordBtn = recordButton();
+  let currentRecordBtn = captureControls();
   let renderedRecordState: string | null = state.recording;
   const personasBtn = button(
     "",
@@ -484,6 +812,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   );
   saveBtn.classList.add("notes-save-btn");
   let quickErrorEl: HTMLElement | null = null;
+  draftStripEl = createDraftRecoveryStrip(
+    "Rascunho restaurado",
+    "Descartar",
+    () => {
+      quickTitle.value = "";
+      quickText.value = "";
+      quickError = "";
+      draftRestored = false;
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      syncDraftStrip();
+      syncSidebarControls();
+      quickText.focus();
+    },
+  );
+  syncDraftStrip();
   const composerEl = h(
     "div",
     { class: "notes-composer" },
@@ -493,6 +836,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "hub-group", text: "Nova nota rápida" }),
       h("span", { class: "notes-kbd-hint", text: "Ctrl+Enter" }),
     ),
+    draftStripEl,
     quickTitle,
     quickText,
     saveBtn,
@@ -532,13 +876,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const itemsWrap = h("div", { class: "notes-items" });
   const railFootEl = h("div", {
     class: "notes-rail-foot",
-    text: "Tudo fica salvo localmente. Notas por voz usam apenas o microfone e seu provedor ativo.",
+    text: "Tudo fica salvo localmente. Reuniões gravam microfone e áudio do sistema; ideias usam só o microfone.",
   });
   listEl.append(actionsRow, composerEl, itemsWrap, railFootEl);
 
   function syncSidebarControls() {
     if (state.recording !== renderedRecordState) {
-      const next = recordButton();
+      const next = captureControls();
       currentRecordBtn.replaceWith(next);
       currentRecordBtn = next;
       renderedRecordState = state.recording;
@@ -557,14 +901,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (quickError) {
       if (!quickErrorEl) {
-        quickErrorEl = h("div", {
+        quickErrorEl = alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: quickError,
+          dedupeKey: "notes:quick-error",
         });
         composerEl.insertBefore(quickErrorEl, saveBtn);
       } else if (quickErrorEl.textContent !== quickError) {
         quickErrorEl.textContent = quickError;
+        announce(quickError, { politeness: "assertive" });
       }
     } else if (quickErrorEl) {
       quickErrorEl.remove();
@@ -599,14 +944,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (startError) {
       if (!startErrorEl) {
-        startErrorEl = h("div", {
+        startErrorEl = alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: startError,
+          dedupeKey: "notes:start-error",
         });
         listEl.insertBefore(startErrorEl, itemsWrap);
       } else if (startErrorEl.textContent !== startError) {
         startErrorEl.textContent = startError;
+        announce(startError, { politeness: "assertive" });
       }
     } else if (startErrorEl) {
       startErrorEl.remove();
@@ -621,8 +967,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let renderedWorking = new Set<string>(state.working);
   let renderedRecordingForItems: string | null = state.recording;
 
-  function noteItemMeta(n: Note): string {
-    const commentCount = n.comments?.length ?? 0;
+  function noteItemMeta(n: NoteSummary): string {
+    const commentCount = n.commentCount ?? 0;
     const meta =
       n.status === "recording"
         ? t("Recording…")
@@ -640,7 +986,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return reviewText + meta;
   }
 
-  function updateNoteItem(item: HTMLButtonElement, n: Note): void {
+  function updateNoteItem(item: HTMLButtonElement, n: NoteSummary): void {
     const isCurrent = n.id === selected && !showPersonas;
     item.className = isCurrent ? "hub-note-item on" : "hub-note-item";
     if (isCurrent) item.setAttribute("aria-current", "true");
@@ -662,7 +1008,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  function createNoteItem(n: Note): HTMLButtonElement {
+  function createNoteItem(n: NoteSummary): HTMLButtonElement {
     const noteId = n.id;
     const item = h(
       "button",
@@ -675,8 +1021,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           showPersonas = false;
           replyToId = null;
           commentError = "";
+          resetInlineEditors();
           drawList();
-          drawDetail();
+          if (fullNotes.has(noteId)) {
+            selectionToken++;
+            drawDetail();
+          } else {
+            drawDetail();
+            void loadSelectedNote(noteId);
+          }
         },
       },
       h("span", { class: "t" }, h("span", { class: "t-label", text: n.title })),
@@ -690,9 +1043,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     syncSidebarControls();
     if (typing) search.focus();
 
+    if (query.trim() && !allNotesHydrated) {
+      void hydrateAllNotesForSearch();
+    }
+
     const inView =
       state.notes.length > 0 ? notesForView(state.notes, view) : [];
-    const filtered = inView.filter((x) => noteMatches(x, query));
+    const filtered = inView.filter((x) => noteSummaryMatches(x, query));
     const nextIds = filtered.map((n) => n.id);
     const nextDays = filtered.map((n) => new Date(n.start).toDateString());
     const nextSelectedId = showPersonas ? null : selected;
@@ -751,12 +1108,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
         [
           button(
-            "Nova nota em texto",
-            () => quickText.focus?.(),
+            "Gravar reunião",
+            () => startCapture("meeting"),
             "primary",
             true,
           ),
-          button("Ditar ideia", startVoiceRecording, "", true),
+          button("Ditar ideia", () => startCapture("idea"), "", true),
+          button("Nova nota em texto", () => quickText.focus?.(), "", true),
         ],
       );
       emptyCard.classList.add("hub-state-compact");
@@ -863,6 +1221,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function renderPersonasManager() {
+    personaDeleteConfirm.close(false);
     clear(detail);
     const settings: CommentSettings = personasState.settings;
     const enableBox = h("input", {
@@ -1085,14 +1444,18 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           sampleBtn,
         ),
         personaFeedback
-          ? h("div", {
+          ? statusBanner({
               class: "hub-note notes-personas-feedback",
-              role: "status",
               text: personaFeedback,
+              dedupeKey: "notes:persona-feedback",
             })
           : null,
         personaError
-          ? h("div", { class: "hub-warn", role: "alert", text: personaError })
+          ? alertBanner({
+              class: "hub-warn",
+              text: personaError,
+              dedupeKey: "notes:persona-error",
+            })
           : null,
       ),
     );
@@ -1109,6 +1472,32 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const grid = h("div", { class: "notes-personas-grid" });
     for (const p of personasState.personas) {
+      const confirmSlot = h("div", { class: "hub-confirm-slot" });
+      const deletePersonaBtn = contextualButton(
+        t("Delete"),
+        p.name,
+        () => {
+          personaDeleteConfirm.open({
+            message: t("Delete persona “{name}”? This cannot be undone.", {
+              name: p.name,
+            }),
+            trigger: deletePersonaBtn,
+            host: confirmSlot,
+            onConfirm: async () => {
+              personaError = "";
+              try {
+                personasState = await FlowBridge.deletePersona(p.id);
+                drawList();
+              } catch (err) {
+                personaError = String(err).replace(/^Error:\s*/, "");
+              }
+              renderPersonasManager();
+            },
+          });
+        },
+        "danger",
+        true,
+      );
       const cardEl = h(
         "div",
         {
@@ -1231,22 +1620,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                 true,
               )
             : null,
-          button(
-            t("Delete"),
-            async () => {
-              personaError = "";
-              try {
-                personasState = await FlowBridge.deletePersona(p.id);
-                drawList();
-              } catch (err) {
-                personaError = String(err).replace(/^Error:\s*/, "");
-              }
-              renderPersonasManager();
-            },
-            "danger",
-            true,
-          ),
+          deletePersonaBtn,
         ),
+        confirmSlot,
       );
       grid.append(cardEl);
     }
@@ -1300,7 +1676,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (commentError) {
       section.append(
-        h("div", { class: "hub-warn", role: "alert", text: commentError }),
+        alertBanner({
+          class: "hub-warn",
+          text: commentError,
+          dedupeKey: `notes:comment-error:${note.id}`,
+        }),
       );
     }
 
@@ -1441,22 +1821,34 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawDetail() {
+    noteDeleteConfirm.close(false);
     liveDetail = null;
     if (showPersonas) {
       renderPersonasManager();
       return;
     }
     clear(detail);
-    const note = state.notes.find((n) => n.id === selected);
+    const note = selected ? (fullNotes.get(selected) ?? null) : null;
+    if (!note && selected && state.notes.some((n) => n.id === selected)) {
+      detail.append(
+        h(
+          "div",
+          { class: "hub-card notes-doc-sheet" },
+          loadingState("Carregando anotação…"),
+        ),
+      );
+      return;
+    }
     if (!note) {
       const actions: HTMLElement[] = [
         button(
-          "Nova nota em texto",
-          () => quickText.focus?.(),
+          "Gravar reunião",
+          () => startCapture("meeting"),
           "primary",
           true,
         ),
-        button("Ditar ideia", startVoiceRecording, "", true),
+        button("Ditar ideia", () => startCapture("idea"), "", true),
+        button("Nova nota em texto", () => quickText.focus?.(), "", true),
       ];
       if (query.trim() || view !== "all") {
         actions.push(
@@ -1490,7 +1882,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (actionError)
       detail.append(
-        h("div", { class: "hub-warn", role: "alert", text: actionError }),
+        alertBanner({
+          class: "hub-warn",
+          text: actionError,
+          dedupeKey: `notes:action-error:${note.id}`,
+        }),
       );
     const docSheet = h("div", { class: "hub-card notes-doc-sheet" });
     detail.append(docSheet);
@@ -1534,13 +1930,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       hour: "2-digit",
       minute: "2-digit",
     });
-    const copied = h("span", {
+    const copied = liveBannerSlot({
+      tag: "span",
       class: "notes-copy-status",
-      role: "status",
-      "aria-live": "polite",
+      politeness: "polite",
     });
     const tools = h("div", { class: "notes-doc-actions" });
-    const confirm = h("div", {});
+    const deleteConfirmSlot = h("div", { class: "hub-confirm-slot" });
+    const confirm = h("div", {}, deleteConfirmSlot);
     if (note.status === "ready") {
       const noteId = note.id;
       tools.append(
@@ -1549,8 +1946,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           async () => {
             const md = await FlowBridge.markdown(note.id);
             if (md && (await FlowBridge.copy(md))) {
-              copied.textContent = t("Copied");
-              setTimeout(() => (copied.textContent = ""), 1500);
+              copied.show(t("Copied"), { force: true });
+              setTimeout(() => copied.clear(), 1500);
             }
           },
           "",
@@ -1619,30 +2016,19 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       }
     }
     if (note.status !== "recording") {
-      tools.append(
-        iconButton("trash", t("Delete"), () => {
-          clear(confirm);
-          confirm.append(
-            h(
-              "div",
-              { class: "hub-warn notes-confirm-banner", role: "alert" },
-              h("span", {
-                class: "notes-confirm-text",
-                text: "Excluir esta anotação e seus comentários?",
-              }),
-              button(
-                t("Delete"),
-                () => reportActionError(FlowBridge.deleteNote(note.id)),
-                "danger",
-                true,
-              ),
-              button(t("Cancel"), () => clear(confirm), "", true),
-            ),
-          );
-        }),
-      );
+      const deleteNoteBtn = iconButton("trash", t("Delete"), () => {
+        noteDeleteConfirm.open({
+          message: t("Delete note “{name}” and its comments?", {
+            name: note.title?.trim() || t("(no title)"),
+          }),
+          trigger: deleteNoteBtn,
+          host: deleteConfirmSlot,
+          onConfirm: () => reportActionError(FlowBridge.deleteNote(note.id)),
+        });
+      });
+      tools.append(deleteNoteBtn);
     }
-    tools.append(copied);
+    tools.append(copied.el);
 
     const reviewStatus =
       note.review === "pending"
@@ -1652,13 +2038,16 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           : "";
     if (reviewStatus)
       confirm.append(
-        h("div", { class: "hub-note", role: "status", text: reviewStatus }),
+        statusBanner({
+          class: "hub-note",
+          text: reviewStatus,
+          dedupeKey: `notes:review:${note.id}`,
+        }),
       );
     if (note.taskId) {
       confirm.append(
-        h(
-          "div",
-          { class: "hub-note", role: "status" },
+        statusBanner(
+          { class: "hub-note", dedupeKey: `notes:task:${note.id}` },
           "Tarefa criada a partir desta nota. ",
           button("Abrir Tarefas", () => ctx.navigate("tasks"), "", true),
         ),
@@ -1708,7 +2097,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       if (draft.error)
         confirm.append(
-          h("div", { class: "hub-warn", role: "alert", text: draft.error }),
+          alertBanner({
+            class: "hub-warn",
+            text: draft.error,
+            dedupeKey: `notes:draft-error:${note.id}`,
+          }),
         );
     }
 
@@ -1780,14 +2173,32 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
 
     if (note.status === "recording") {
+      const isMeeting = note.origin === "meeting";
+      const captureDetail = isMeeting
+        ? note.audioNotice
+          ? "Gravando reunião · Apenas microfone"
+          : "Gravando reunião · Microfone + áudio do sistema"
+        : "Ditando ideia · Apenas microfone";
       docSheet.append(
-        h(
-          "div",
-          { class: "notes-recording-banner" },
+        statusBanner(
+          {
+            class: "notes-recording-banner",
+            dedupeKey: `notes:recording:${note.id}`,
+          },
           h("span", { class: "hub-rec" }),
           h("b", { text: t("Live") }),
+          h("span", { class: "notes-recording-mode", text: captureDetail }),
         ),
       );
+      if (note.audioNotice) {
+        docSheet.append(
+          alertBanner({
+            class: "hub-warn",
+            text: note.audioNotice,
+            dedupeKey: `notes:audio-notice:${note.id}`,
+          }),
+        );
+      }
       const emptyText = t("The words show up here as people speak.");
       const built = buildTranscript(note, emptyText);
       docSheet.append(built.el);
@@ -1803,6 +2214,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       };
       return;
     }
+    if (note.audioNotice) {
+      docSheet.append(
+        statusBanner({
+          class: "hub-warn",
+          text: note.audioNotice,
+          dedupeKey: `notes:audio-notice-done:${note.id}`,
+        }),
+      );
+    }
     if (
       note.status === "processing" ||
       (state.working.includes(note.id) && note.lines.length === 0)
@@ -1812,10 +2232,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
     if (note.status === "failed") {
       docSheet.append(
-        h("div", {
+        alertBanner({
           class: "hub-warn",
-          role: "alert",
           text: `Não foi possível processar esta gravação. ${note.error ?? ""}`,
+          dedupeKey: `notes:failed:${note.id}`,
         }),
       );
       docSheet.append(
@@ -1876,7 +2296,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     actionError = "";
     try {
       const next = await FlowBridge.setNoteReview(id, action);
-      state.notes = state.notes.map((n) => (n.id === id ? next : n));
+      mergeNoteIntoState(id, next);
     } catch (err) {
       actionError = String(err).replace(/^Error:\s*/, "");
     } finally {
@@ -1901,7 +2321,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     drawDetail();
     try {
       const next = await FlowBridge.noteToTask(draft.id, draft.title);
-      state.notes = state.notes.map((n) => (n.id === draft.id ? next : n));
+      mergeNoteIntoState(draft.id, next);
       taskDraft = null;
     } catch (err) {
       draft.busy = false;
@@ -1921,128 +2341,929 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
-  function summary(note: Note): HTMLElement {
-    const el = h("div", { class: "notes-summary" });
-    const busy = state.working.includes(note.id);
-    if (
-      !note.summary &&
-      note.keyPoints.length === 0 &&
-      note.todos.length === 0
-    ) {
-      const rawText = note.lines.map((l) => l.text).join("\n");
-      if (rawText) {
-        el.append(h("p", { class: "notes-summary-prose", text: rawText }));
+  async function runInlineEdit(
+    action: () => Promise<Note>,
+    onSuccess: () => void,
+  ): Promise<void> {
+    if (savingEdit) return;
+    savingEdit = true;
+    inlineEditError = "";
+    try {
+      const updated = await action();
+      onSuccess();
+      applyUpdatedNote(updated);
+    } catch (err) {
+      inlineEditError = String(err).replace(/^Error:\s*/, "");
+      if (!left) drawDetail();
+    } finally {
+      savingEdit = false;
+    }
+  }
+
+  function resolveNoteTemplateId(note: Note): string {
+    const picked =
+      selectedTemplateByNote.get(note.id) ?? note.templateId ?? "default";
+    return templates.some((tpl) => tpl.id === picked)
+      ? picked
+      : (templates[0]?.id ?? "default");
+  }
+
+  function triggerSummarize(note: Note, confirmed = false): void {
+    if (note.summaryEdited && !confirmed) {
+      confirmRegenerateNoteId = note.id;
+      drawDetail();
+      return;
+    }
+    confirmRegenerateNoteId = null;
+    const tplId = resolveNoteTemplateId(note);
+    const extra = (customInstructionByNote.get(note.id) ?? "").trim();
+    void FlowBridge.summarize(note.id, tplId, extra || null);
+    drawDetail();
+  }
+
+  function buildTemplateManager(): HTMLElement {
+    const panel = h("div", {
+      class: "notes-templates-panel",
+      role: "region",
+      "aria-label": "Modelos de resumo",
+    });
+    const list = h("div", { class: "notes-templates-list" });
+    for (const tpl of templates) {
+      const rowActions = h("div", { class: "notes-template-row-actions" });
+      if (!tpl.builtin) {
+        rowActions.append(
+          button(
+            "Editar",
+            () => {
+              templateForm = {
+                id: tpl.id,
+                name: tpl.name,
+                description: tpl.description,
+                instructions: tpl.instructions,
+              };
+              templateError = "";
+              drawDetail();
+            },
+            "",
+            true,
+          ),
+          button(
+            "Excluir",
+            async () => {
+              if (templateBusy) return;
+              templateBusy = true;
+              templateError = "";
+              try {
+                templates = await FlowBridge.deleteNoteTemplate(tpl.id);
+                if (templateForm.id === tpl.id) {
+                  templateForm = {
+                    id: null,
+                    name: "",
+                    description: "",
+                    instructions: "",
+                  };
+                }
+              } catch (err) {
+                templateError = String(err).replace(/^Error:\s*/, "");
+              } finally {
+                templateBusy = false;
+                if (!left) drawDetail();
+              }
+            },
+            "danger",
+            true,
+          ),
+        );
       } else {
-        el.append(
-          h("div", {
-            class: "hub-note",
-            text: busy ? "Gerando resumo…" : "Ainda sem resumo automático.",
-          }),
+        rowActions.append(
+          h("span", { class: "notes-template-tag", text: "Padrão" }),
         );
       }
-      if (note.error) {
-        el.append(
-          h("div", { class: "hub-warn", role: "alert", text: note.error }),
-        );
-      }
-      if (!busy) {
-        el.append(
+      list.append(
+        h(
+          "div",
+          { class: "notes-template-row" },
           h(
             "div",
-            { class: "notes-summary-foot" },
-            button(
-              "Gerar resumo",
-              () => void FlowBridge.summarize(note.id),
-              "primary",
-              true,
-            ),
+            { class: "notes-template-meta" },
+            h("strong", { text: tpl.name }),
+            tpl.description
+              ? h("span", {
+                  class: "notes-template-desc",
+                  text: tpl.description,
+                })
+              : null,
           ),
-        );
-      }
-      return el;
-    }
-    if (note.summary) {
-      el.append(h("p", { class: "notes-summary-prose", text: note.summary }));
-    }
-    if (note.keyPoints.length) {
-      const ul = h("ul", { class: "notes-points" });
-      for (const p of note.keyPoints) ul.append(h("li", { text: p }));
-      el.append(
-        h(
-          "div",
-          { class: "notes-section-block" },
-          h("h2", { class: "hub-label", text: "Pontos principais" }),
-          ul,
+          rowActions,
         ),
       );
     }
-    if (note.todos.length) {
-      const todosWrap = h("div", { class: "notes-todos" });
-      for (const todo of note.todos) {
-        const box = h("input", { type: "checkbox" }) as HTMLInputElement;
-        box.checked = todo.done;
-        box.addEventListener(
-          "change",
-          () => void FlowBridge.toggleTodo(note.id, todo.id),
-        );
-        const extra = [todo.owner, todo.due].filter(Boolean).join(" · ");
-        const linked = Boolean(todo.taskId);
-        const virar = button(
-          linked ? "Virou tarefa" : "Virar tarefa",
-          () => convertTodo(note.id, todo.id),
+
+    const nameInput = h("input", {
+      class: "hub-input",
+      type: "text",
+      placeholder: "Nome do modelo (ex.: Discovery Cliente)",
+      "aria-label": "Nome do modelo",
+    }) as HTMLInputElement;
+    nameInput.value = templateForm.name;
+    nameInput.addEventListener("input", () => {
+      templateForm.name = nameInput.value;
+    });
+
+    const descInput = h("input", {
+      class: "hub-input",
+      type: "text",
+      placeholder: "Descrição curta opcional",
+      "aria-label": "Descrição do modelo",
+    }) as HTMLInputElement;
+    descInput.value = templateForm.description;
+    descInput.addEventListener("input", () => {
+      templateForm.description = descInput.value;
+    });
+
+    const instrInput = h("textarea", {
+      class: "hub-input notes-template-textarea",
+      rows: "3",
+      placeholder:
+        "Instruções para a IA (ex.: Foque em dores relatadas, riscos e próximos passos).",
+      "aria-label": "Instruções do modelo",
+    }) as HTMLTextAreaElement;
+    instrInput.value = templateForm.instructions;
+    instrInput.addEventListener("input", () => {
+      templateForm.instructions = instrInput.value;
+    });
+
+    const saveTplBtn = button(
+      templateBusy
+        ? "Salvando…"
+        : templateForm.id
+          ? "Atualizar modelo"
+          : "Criar modelo",
+      async () => {
+        if (templateBusy) return;
+        templateBusy = true;
+        templateError = "";
+        drawDetail();
+        try {
+          templates = await FlowBridge.saveNoteTemplate({
+            id: templateForm.id,
+            name: templateForm.name,
+            description: templateForm.description,
+            instructions: templateForm.instructions,
+          });
+          templateForm = {
+            id: null,
+            name: "",
+            description: "",
+            instructions: "",
+          };
+        } catch (err) {
+          templateError = String(err).replace(/^Error:\s*/, "");
+        } finally {
+          templateBusy = false;
+          if (!left) drawDetail();
+        }
+      },
+      "primary",
+      true,
+    );
+    saveTplBtn.disabled = templateBusy;
+
+    const formActions = h("div", { class: "notes-inline-actions" });
+    if (templateForm.id) {
+      formActions.append(
+        button(
+          "Cancelar edição",
+          () => {
+            templateForm = {
+              id: null,
+              name: "",
+              description: "",
+              instructions: "",
+            };
+            templateError = "";
+            drawDetail();
+          },
           "",
           true,
-        );
-        virar.classList.add("notes-todo-task");
-        virar.disabled = linked;
-        todosWrap.append(
-          h(
-            "label",
-            { class: "hub-todo" },
-            box,
-            h(
-              "span",
-              {},
-              h("span", {
-                class: todo.done ? "notes-todo-text done" : "notes-todo-text",
-                text: todo.text,
-              }),
-              extra ? h("div", { class: "who", text: extra }) : null,
-            ),
-            virar,
-          ),
-        );
-      }
-      el.append(
-        h(
-          "div",
-          { class: "notes-section-block" },
-          h("h2", { class: "hub-label", text: "Ações / To-do" }),
-          todosWrap,
         ),
       );
-      if (todoTaskError)
-        el.append(
-          h("div", { class: "hub-warn", role: "alert", text: todoTaskError }),
-        );
     }
-    if (note.error) {
-      el.append(
-        h("div", { class: "hub-warn", role: "alert", text: note.error }),
-      );
-    }
-    el.append(
+    formActions.append(saveTplBtn);
+
+    panel.append(
       h(
         "div",
-        { class: "notes-summary-foot" },
+        { class: "notes-templates-head" },
+        h("span", { class: "hub-label", text: "Modelos de resumo" }),
         button(
-          busy ? "Gerando resumo…" : "Regerar resumo",
-          () => void FlowBridge.summarize(note.id),
+          "Fechar",
+          () => {
+            showTemplatesManager = false;
+            templateError = "";
+            drawDetail();
+          },
           "",
           true,
         ),
       ),
+      list,
+      h(
+        "div",
+        { class: "notes-template-form" },
+        h("div", {
+          class: "hub-label",
+          text: templateForm.id
+            ? "Editar modelo personalizado"
+            : "Novo modelo personalizado",
+        }),
+        nameInput,
+        descInput,
+        instrInput,
+        templateError
+          ? alertBanner({
+              class: "hub-warn",
+              text: templateError,
+              dedupeKey: "notes:template-error",
+            })
+          : null,
+        formActions,
+      ),
     );
+    return panel;
+  }
+
+  function buildSummaryFooter(
+    note: Note,
+    busy: boolean,
+    empty: boolean,
+  ): HTMLElement {
+    const wrap = h("div", { class: "notes-summary-foot-wrap" });
+
+    if (confirmRegenerateNoteId === note.id) {
+      const confirmText =
+        "Você editou este resumo manualmente. Regerar vai substituir suas alterações.";
+      wrap.append(
+        alertBanner(
+          { class: "hub-warn notes-confirm-banner", silent: true },
+          h("span", {
+            class: "notes-confirm-text",
+            text: confirmText,
+          }),
+          button(
+            "Substituir resumo",
+            () => triggerSummarize(note, true),
+            "primary",
+            true,
+          ),
+          button(
+            "Cancelar",
+            () => {
+              confirmRegenerateNoteId = null;
+              drawDetail();
+            },
+            "",
+            true,
+          ),
+        ),
+      );
+      announce(confirmText, { politeness: "assertive" });
+    }
+
+    const activeTemplateId = resolveNoteTemplateId(note);
+    const tplSelect = h("select", {
+      class: "hub-input notes-template-select",
+      "aria-label": "Modelo de resumo",
+    }) as HTMLSelectElement;
+    for (const tpl of templates) {
+      const opt = h("option", {
+        value: tpl.id,
+        text: tpl.name,
+      }) as HTMLOptionElement;
+      if (tpl.id === activeTemplateId) opt.selected = true;
+      tplSelect.append(opt);
+    }
+    tplSelect.value = activeTemplateId;
+    tplSelect.addEventListener("change", () => {
+      selectedTemplateByNote.set(note.id, tplSelect.value);
+    });
+
+    const extraInput = h("input", {
+      class: "hub-input notes-custom-instruction",
+      type: "text",
+      placeholder: "Instrução extra opcional…",
+      "aria-label": "Instrução extra opcional",
+    }) as HTMLInputElement;
+    extraInput.value = customInstructionByNote.get(note.id) ?? "";
+    extraInput.addEventListener("input", () => {
+      customInstructionByNote.set(note.id, extraInput.value);
+    });
+    extraInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !busy) {
+        e.preventDefault();
+        triggerSummarize(note);
+      }
+    });
+
+    const regenBtn = button(
+      busy ? "Gerando resumo…" : empty ? "Gerar resumo" : "Regerar resumo",
+      () => triggerSummarize(note),
+      empty ? "primary" : "",
+      true,
+    );
+    regenBtn.disabled = busy;
+
+    const manageBtn = button(
+      "Modelos",
+      () => {
+        showTemplatesManager = !showTemplatesManager;
+        templateError = "";
+        drawDetail();
+      },
+      "",
+      true,
+    );
+    manageBtn.classList.add("notes-templates-toggle");
+    manageBtn.setAttribute("aria-expanded", String(showTemplatesManager));
+
+    wrap.append(
+      h(
+        "div",
+        { class: "notes-summary-foot" },
+        tplSelect,
+        extraInput,
+        regenBtn,
+        manageBtn,
+      ),
+    );
+    if (showTemplatesManager) {
+      wrap.append(buildTemplateManager());
+    }
+    return wrap;
+  }
+
+  function summary(note: Note): HTMLElement {
+    const el = h("div", { class: "notes-summary" });
+    const busy = state.working.includes(note.id);
+    const hasStructured =
+      Boolean(note.summary) ||
+      note.keyPoints.length > 0 ||
+      note.todos.length > 0;
+
+    if (inlineEditError) {
+      el.append(
+        alertBanner({
+          class: "hub-warn",
+          text: inlineEditError,
+          dedupeKey: `notes:inline-edit-error:${note.id}`,
+        }),
+      );
+    }
+
+    // ── Resumo paragraph (inline editable) ──────────────────────────────────
+    const summaryBlock = h(
+      "div",
+      { class: "notes-section-block" },
+      h("h2", { class: "hub-label", text: "Resumo" }),
+    );
+    if (editingSummaryNoteId === note.id) {
+      const textarea = h("textarea", {
+        class: "notes-inline-textarea",
+        rows: "4",
+        "aria-label": "Editar resumo",
+      }) as HTMLTextAreaElement;
+      textarea.value = summaryDraft;
+      textarea.addEventListener("input", () => {
+        summaryDraft = textarea.value;
+      });
+      const commitSummary = () =>
+        void runInlineEdit(
+          () => FlowBridge.updateNoteSummary(note.id, summaryDraft),
+          () => {
+            editingSummaryNoteId = null;
+            summaryDraft = "";
+          },
+        );
+      const cancelSummary = () => {
+        editingSummaryNoteId = null;
+        summaryDraft = "";
+        inlineEditError = "";
+        drawDetail();
+      };
+      textarea.addEventListener("keydown", (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+          e.preventDefault();
+          commitSummary();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          cancelSummary();
+        }
+      });
+      summaryBlock.append(
+        h(
+          "div",
+          { class: "notes-inline-editor" },
+          textarea,
+          h(
+            "div",
+            { class: "notes-inline-actions" },
+            button("Cancelar", cancelSummary, "", true),
+            button("Salvar", commitSummary, "primary", true),
+          ),
+        ),
+      );
+      queueMicrotask(() => textarea.focus?.());
+    } else {
+      const openSummaryEditor = () => {
+        editingSummaryNoteId = note.id;
+        summaryDraft =
+          note.summary ??
+          (hasStructured ? "" : note.lines.map((l) => l.text).join("\n"));
+        inlineEditError = "";
+        drawDetail();
+      };
+      const displayText =
+        note.summary ||
+        (!hasStructured ? note.lines.map((l) => l.text).join("\n") : "");
+      const prose = displayText
+        ? h("p", {
+            class: "notes-summary-prose",
+            text: displayText,
+            title: "Clique para editar o resumo",
+          })
+        : h("div", {
+            class: "hub-note",
+            text: busy
+              ? "Gerando resumo…"
+              : "Ainda sem resumo automático. Clique para escrever ou gere com um modelo abaixo.",
+          });
+      prose.addEventListener("click", openSummaryEditor);
+      const editBtn = iconButton("pencil", "Editar resumo", openSummaryEditor);
+      editBtn.classList.add("notes-row-edit-btn");
+      summaryBlock.append(
+        h("div", { class: "notes-summary-view" }, prose, editBtn),
+      );
+    }
+    el.append(summaryBlock);
+
+    // ── Pontos principais (inline editable + add/remove) ───────────────────
+    const pointsBlock = h(
+      "div",
+      { class: "notes-section-block" },
+      h("h2", { class: "hub-label", text: "Pontos principais" }),
+    );
+    if (note.keyPoints.length > 0) {
+      const ul = h("ul", { class: "notes-points" });
+      note.keyPoints.forEach((p, idx) => {
+        if (
+          editingPoint &&
+          editingPoint.noteId === note.id &&
+          editingPoint.index === idx
+        ) {
+          const input = h("input", {
+            class: "hub-input notes-point-input",
+            type: "text",
+            "aria-label": "Editar ponto principal",
+          }) as HTMLInputElement;
+          input.value = editingPoint.draft;
+          input.addEventListener("input", () => {
+            if (editingPoint) editingPoint.draft = input.value;
+          });
+          const commitPoint = () => {
+            const next = [...note.keyPoints];
+            const val = (editingPoint?.draft ?? "").trim();
+            if (val) next[idx] = val;
+            else next.splice(idx, 1);
+            void runInlineEdit(
+              () => FlowBridge.updateNoteKeyPoints(note.id, next),
+              () => {
+                editingPoint = null;
+              },
+            );
+          };
+          const removePoint = () => {
+            const next = note.keyPoints.filter((_, i) => i !== idx);
+            void runInlineEdit(
+              () => FlowBridge.updateNoteKeyPoints(note.id, next),
+              () => {
+                editingPoint = null;
+              },
+            );
+          };
+          const cancelPoint = () => {
+            editingPoint = null;
+            inlineEditError = "";
+            drawDetail();
+          };
+          input.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commitPoint();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              cancelPoint();
+            }
+          });
+          ul.append(
+            h(
+              "li",
+              { class: "notes-point-row editing" },
+              input,
+              h(
+                "div",
+                { class: "notes-inline-actions" },
+                button("Remover", removePoint, "danger", true),
+                button("Cancelar", cancelPoint, "", true),
+                button("Salvar", commitPoint, "primary", true),
+              ),
+            ),
+          );
+          queueMicrotask(() => input.focus?.());
+        } else {
+          const openPoint = () => {
+            editingPoint = { noteId: note.id, index: idx, draft: p };
+            inlineEditError = "";
+            drawDetail();
+          };
+          const textEl = h("span", {
+            class: "notes-point-text",
+            text: p,
+            title: "Clique para editar",
+          });
+          textEl.addEventListener("click", openPoint);
+          const editBtn = iconButton("pencil", "Editar ponto", openPoint);
+          editBtn.classList.add("notes-row-edit-btn");
+          ul.append(
+            h(
+              "li",
+              { class: "notes-point-row" },
+              h("span", { class: "notes-point-dot" }),
+              textEl,
+              editBtn,
+            ),
+          );
+        }
+      });
+      pointsBlock.append(ul);
+    }
+    if (addingPointNoteId === note.id) {
+      const addInput = h("input", {
+        class: "hub-input notes-point-input",
+        type: "text",
+        placeholder: "Escreva um ponto principal…",
+        "aria-label": "Novo ponto principal",
+      }) as HTMLInputElement;
+      addInput.value = newPointDraft;
+      addInput.addEventListener("input", () => {
+        newPointDraft = addInput.value;
+      });
+      const commitNewPoint = () => {
+        const val = newPointDraft.trim();
+        if (!val) {
+          addingPointNoteId = null;
+          drawDetail();
+          return;
+        }
+        void runInlineEdit(
+          () =>
+            FlowBridge.updateNoteKeyPoints(note.id, [...note.keyPoints, val]),
+          () => {
+            addingPointNoteId = null;
+            newPointDraft = "";
+          },
+        );
+      };
+      const cancelNewPoint = () => {
+        addingPointNoteId = null;
+        newPointDraft = "";
+        drawDetail();
+      };
+      addInput.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          commitNewPoint();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          cancelNewPoint();
+        }
+      });
+      pointsBlock.append(
+        h(
+          "div",
+          { class: "notes-inline-editor compact" },
+          addInput,
+          h(
+            "div",
+            { class: "notes-inline-actions" },
+            button("Cancelar", cancelNewPoint, "", true),
+            button("Adicionar", commitNewPoint, "primary", true),
+          ),
+        ),
+      );
+      queueMicrotask(() => addInput.focus?.());
+    } else {
+      const addPointBtn = h("button", {
+        type: "button",
+        class: "notes-inline-add-btn",
+        text: "+ Adicionar ponto",
+        onclick: () => {
+          addingPointNoteId = note.id;
+          newPointDraft = "";
+          inlineEditError = "";
+          drawDetail();
+        },
+      });
+      pointsBlock.append(addPointBtn);
+    }
+    el.append(pointsBlock);
+
+    // ── Ações / To-do (inline edit, add, delete, Virar tarefa) ─────────────
+    const todosBlock = h(
+      "div",
+      { class: "notes-section-block" },
+      h("h2", { class: "hub-label", text: "Ações / To-do" }),
+    );
+    if (note.todos.length > 0) {
+      const todosWrap = h("div", { class: "notes-todos" });
+      for (const todo of note.todos) {
+        if (
+          editingTodo &&
+          editingTodo.noteId === note.id &&
+          editingTodo.todoId === todo.id
+        ) {
+          const textInput = h("input", {
+            class: "hub-input",
+            type: "text",
+            placeholder: "Descrição da ação",
+            "aria-label": "Editar texto da ação",
+          }) as HTMLInputElement;
+          textInput.value = editingTodo.text;
+          textInput.addEventListener("input", () => {
+            if (editingTodo) editingTodo.text = textInput.value;
+          });
+          const ownerInput = h("input", {
+            class: "hub-input notes-todo-meta-input",
+            type: "text",
+            placeholder: "Responsável",
+            "aria-label": "Responsável da ação",
+          }) as HTMLInputElement;
+          ownerInput.value = editingTodo.owner;
+          ownerInput.addEventListener("input", () => {
+            if (editingTodo) editingTodo.owner = ownerInput.value;
+          });
+          const dueInput = h("input", {
+            class: "hub-input notes-todo-meta-input",
+            type: "text",
+            placeholder: "Prazo",
+            "aria-label": "Prazo da ação",
+          }) as HTMLInputElement;
+          dueInput.value = editingTodo.due;
+          dueInput.addEventListener("input", () => {
+            if (editingTodo) editingTodo.due = dueInput.value;
+          });
+
+          const commitTodo = () => {
+            if (!editingTodo) return;
+            const { text, owner, due } = editingTodo;
+            void runInlineEdit(
+              () =>
+                FlowBridge.updateNoteTodo(
+                  note.id,
+                  todo.id,
+                  text,
+                  owner || null,
+                  due || null,
+                ),
+              () => {
+                editingTodo = null;
+              },
+            );
+          };
+          const removeTodo = () => {
+            void runInlineEdit(
+              () => FlowBridge.deleteNoteTodo(note.id, todo.id),
+              () => {
+                editingTodo = null;
+              },
+            );
+          };
+          const cancelTodo = () => {
+            editingTodo = null;
+            inlineEditError = "";
+            drawDetail();
+          };
+          for (const inp of [textInput, ownerInput, dueInput]) {
+            inp.addEventListener("keydown", (e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                commitTodo();
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                cancelTodo();
+              }
+            });
+          }
+          todosWrap.append(
+            h(
+              "div",
+              { class: "notes-inline-editor compact" },
+              textInput,
+              h("div", { class: "notes-todo-meta-row" }, ownerInput, dueInput),
+              h(
+                "div",
+                { class: "notes-inline-actions" },
+                button("Excluir", removeTodo, "danger", true),
+                button("Cancelar", cancelTodo, "", true),
+                button("Salvar", commitTodo, "primary", true),
+              ),
+            ),
+          );
+          queueMicrotask(() => textInput.focus?.());
+        } else {
+          const box = h("input", {
+            type: "checkbox",
+            "aria-label": `Concluir ${todo.text}`,
+          }) as HTMLInputElement;
+          box.checked = todo.done;
+          box.addEventListener(
+            "change",
+            () => void FlowBridge.toggleTodo(note.id, todo.id),
+          );
+          const openTodo = () => {
+            editingTodo = {
+              noteId: note.id,
+              todoId: todo.id,
+              text: todo.text,
+              owner: todo.owner ?? "",
+              due: todo.due ?? "",
+            };
+            inlineEditError = "";
+            drawDetail();
+          };
+          const extra = [todo.owner, todo.due].filter(Boolean).join(" · ");
+          const linked = Boolean(todo.taskId);
+          const virar = button(
+            linked ? "Virou tarefa" : "Virar tarefa",
+            () => convertTodo(note.id, todo.id),
+            "",
+            true,
+          );
+          virar.classList.add("notes-todo-task");
+          virar.disabled = linked;
+          const editBtn = iconButton("pencil", "Editar ação", openTodo);
+          editBtn.classList.add("notes-row-edit-btn");
+          const bodySpan = h(
+            "span",
+            {
+              class: "notes-todo-body",
+              title: "Clique para editar a ação",
+            },
+            h("span", {
+              class: todo.done ? "notes-todo-text done" : "notes-todo-text",
+              text: todo.text,
+            }),
+            extra ? h("div", { class: "who", text: extra }) : null,
+          );
+          bodySpan.addEventListener("click", openTodo);
+          todosWrap.append(
+            h(
+              "div",
+              { class: "hub-todo notes-todo-row" },
+              box,
+              bodySpan,
+              editBtn,
+              virar,
+            ),
+          );
+        }
+      }
+      todosBlock.append(todosWrap);
+      if (todoTaskError)
+        todosBlock.append(
+          alertBanner({
+            class: "hub-warn",
+            text: todoTaskError,
+            dedupeKey: `notes:todo-error:${note.id}`,
+          }),
+        );
+    }
+
+    if (addingTodoNoteId === note.id) {
+      const textInput = h("input", {
+        class: "hub-input",
+        type: "text",
+        placeholder: "Nova ação…",
+        "aria-label": "Texto da nova ação",
+      }) as HTMLInputElement;
+      textInput.value = newTodoText;
+      textInput.addEventListener("input", () => {
+        newTodoText = textInput.value;
+      });
+      const ownerInput = h("input", {
+        class: "hub-input notes-todo-meta-input",
+        type: "text",
+        placeholder: "Responsável (opcional)",
+        "aria-label": "Responsável da nova ação",
+      }) as HTMLInputElement;
+      ownerInput.value = newTodoOwner;
+      ownerInput.addEventListener("input", () => {
+        newTodoOwner = ownerInput.value;
+      });
+      const dueInput = h("input", {
+        class: "hub-input notes-todo-meta-input",
+        type: "text",
+        placeholder: "Prazo (opcional)",
+        "aria-label": "Prazo da nova ação",
+      }) as HTMLInputElement;
+      dueInput.value = newTodoDue;
+      dueInput.addEventListener("input", () => {
+        newTodoDue = dueInput.value;
+      });
+      const commitNewTodo = () => {
+        const text = newTodoText.trim();
+        if (!text) {
+          addingTodoNoteId = null;
+          drawDetail();
+          return;
+        }
+        void runInlineEdit(
+          () =>
+            FlowBridge.addNoteTodo(
+              note.id,
+              text,
+              newTodoOwner.trim() || null,
+              newTodoDue.trim() || null,
+            ),
+          () => {
+            addingTodoNoteId = null;
+            newTodoText = "";
+            newTodoOwner = "";
+            newTodoDue = "";
+          },
+        );
+      };
+      const cancelNewTodo = () => {
+        addingTodoNoteId = null;
+        newTodoText = "";
+        newTodoOwner = "";
+        newTodoDue = "";
+        drawDetail();
+      };
+      for (const inp of [textInput, ownerInput, dueInput]) {
+        inp.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commitNewTodo();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            cancelNewTodo();
+          }
+        });
+      }
+      todosBlock.append(
+        h(
+          "div",
+          { class: "notes-inline-editor compact" },
+          textInput,
+          h("div", { class: "notes-todo-meta-row" }, ownerInput, dueInput),
+          h(
+            "div",
+            { class: "notes-inline-actions" },
+            button("Cancelar", cancelNewTodo, "", true),
+            button("Adicionar", commitNewTodo, "primary", true),
+          ),
+        ),
+      );
+      queueMicrotask(() => textInput.focus?.());
+    } else {
+      todosBlock.append(
+        h("button", {
+          type: "button",
+          class: "notes-inline-add-btn",
+          text: "+ Adicionar ação",
+          onclick: () => {
+            addingTodoNoteId = note.id;
+            newTodoText = "";
+            newTodoOwner = "";
+            newTodoDue = "";
+            inlineEditError = "";
+            drawDetail();
+          },
+        }),
+      );
+    }
+    el.append(todosBlock);
+
+    if (note.error) {
+      el.append(
+        alertBanner({
+          class: "hub-warn",
+          text: note.error,
+          dedupeKey: `notes:body-error:${note.id}`,
+        }),
+      );
+    }
+    el.append(buildSummaryFooter(note, busy, !hasStructured));
     return el;
   }
 
@@ -2084,9 +3305,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         open.disabled = false;
         if (left) return;
         if (!p.ok) {
-          slot.append(
-            h("div", { class: "hub-warn", role: "alert", text: p.error }),
-          );
+          slot.append(alertBanner({ class: "hub-warn", text: p.error }));
           return;
         }
         clear(slot);
@@ -2155,13 +3374,80 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       style: `color:${sp.color}`,
       text: sp.name,
     });
-    const saidEl = h("div", { class: "said", text: line.text });
+    const isEditing =
+      note.status !== "recording" &&
+      editingLine?.noteId === note.id &&
+      editingLine.lineId === line.id;
+    let saidEl: HTMLElement;
+    if (isEditing && editingLine) {
+      const textarea = h("textarea", {
+        class: "notes-inline-textarea notes-line-textarea",
+        rows: "2",
+        "aria-label": "Editar trecho da transcrição",
+      }) as HTMLTextAreaElement;
+      textarea.value = editingLine.draft;
+      textarea.addEventListener("input", () => {
+        if (editingLine) editingLine.draft = textarea.value;
+      });
+      const commitLine = () => {
+        if (!editingLine) return;
+        const nextText = editingLine.draft;
+        void runInlineEdit(
+          () => FlowBridge.updateNoteLine(note.id, line.id, nextText),
+          () => {
+            editingLine = null;
+          },
+        );
+      };
+      const cancelLine = () => {
+        editingLine = null;
+        inlineEditError = "";
+        drawDetail();
+      };
+      textarea.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" && !e.shiftKey) {
+          e.preventDefault();
+          commitLine();
+        } else if (e.key === "Escape") {
+          e.preventDefault();
+          cancelLine();
+        }
+      });
+      saidEl = h(
+        "div",
+        { class: "notes-inline-editor compact" },
+        textarea,
+        h(
+          "div",
+          { class: "notes-inline-actions" },
+          button("Cancelar", cancelLine, "", true),
+          button("Salvar", commitLine, "primary", true),
+        ),
+      );
+      queueMicrotask(() => textarea.focus?.());
+    } else {
+      saidEl = h("div", {
+        class:
+          note.status !== "recording" ? "said notes-line-editable" : "said",
+        text: line.text,
+        title: note.status !== "recording" ? "Clique para editar o trecho" : "",
+      });
+      if (note.status !== "recording" && line.id) {
+        const openLineEditor = () => {
+          editingLine = { noteId: note.id, lineId: line.id, draft: line.text };
+          inlineEditError = "";
+          drawDetail();
+        };
+        saidEl.addEventListener("click", openLineEditor);
+      }
+    }
     const slot = h("div", { class: "notes-event-slot" });
+    const bodyChildren: (HTMLElement | null)[] = [whoEl, saidEl, slot];
     const el = h(
       "div",
       { class: "hub-line" },
       tsEl,
-      h("div", {}, whoEl, saidEl, slot),
+      h("div", { class: "notes-line-content" }, ...bodyChildren),
     );
     return {
       el,
@@ -2289,6 +3575,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return true;
   }
 
+  if (selected) {
+    await loadSelectedNote(selected, false);
+  }
   drawList();
   drawDetail();
   if (targetNote) {
@@ -2304,16 +3593,29 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const unlistenPersonas = await onEvent<unknown>("personas-changed", () => {
     void reloadPersonas();
   });
+  const unlistenTemplates = await onEvent<unknown>(
+    "notes-templates-changed",
+    () => {
+      void loadTemplates();
+    },
+  );
   const timer = window.setInterval(() => {
     if (!state.recording) return;
-    const next = recordButton();
+    const next = captureControls();
     currentRecordBtn.replaceWith(next);
     currentRecordBtn = next;
   }, 1000);
   ctx.onLeave = () => {
     left = true;
+    const quickDraft = getQuickDraft();
+    if (quickDraft) {
+      hubDrafts.save(NOTES_QUICK_DRAFT_KEY, quickDraft);
+    } else {
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+    }
     unlistenNotes();
     unlistenPersonas();
+    unlistenTemplates();
     window.clearInterval(timer);
   };
 }

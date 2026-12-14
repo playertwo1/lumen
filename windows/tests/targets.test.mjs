@@ -29,6 +29,7 @@ test("all five window stylesheets import core/targets.css", () => {
 test("Island controls expand via ::before, range sliders are 24px tall, and tight clusters keep >= 24px spacing", () => {
   const css = read("style.css");
   for (const sel of [
+    ".header-actions button::before",
     ".icon-btn::before",
     ".diff-head .icon-btn::before",
     ".switch::before",
@@ -39,6 +40,37 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
+  assert.ok(
+    css.includes(".header-actions button:focus-visible"),
+    "style.css should style .header-actions button:focus-visible",
+  );
+  assert.match(
+    css,
+    /\.tab\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".tab must meet 24px minimum height via --target-min",
+  );
+  assert.match(
+    css,
+    /\.ticker\s*\{[^}]*height:\s*48px/s,
+    ".ticker must accommodate two 24px rows",
+  );
+  assert.match(
+    css,
+    /\.ticker-row\s*\{[^}]*height:\s*var\(--target-min\)/s,
+    ".ticker-row must be 24px tall via --target-min",
+  );
+  const tickerTs = read("views/ticker.ts");
+  assert.match(tickerTs, /const ROW_H = 24;/);
+  assert.match(
+    tickerTs,
+    /row\.el\.style\.transform = `translateY\(\$\{y\}px\)`;/,
+    ".ticker-row button itself must not be scaled below 24px",
+  );
+  assert.match(
+    tickerTs,
+    /row\.content\.style\.transform = `translateX\(\$\{-phase \* 10\}px\) scale\(\$\{scale\}\)`;/,
+    "COMPLETED_SCALE must apply only to inner ticker content",
+  );
   assert.match(
     css,
     /\.switch::after\s*\{/,
@@ -60,6 +92,8 @@ test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
   const css = read("hub/hub.css");
   for (const sel of [
     ".hub-search-clear::before",
+    ".hub-search-kbd::before",
+    ".hub-palette-clear::before",
     '.hub-todo input[type="checkbox"]::before',
     ".notes-checkbox::before",
     ".tasks-checkbox::before",
@@ -69,6 +103,26 @@ test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
   ]) {
     assert.ok(css.includes(sel), `hub.css should expand ${sel}`);
   }
+  assert.match(
+    css,
+    /\.hub-search-kbd\s*\{[^}]*position:\s*relative\s*;/s,
+    ".hub-search-kbd must set position: relative for ::before hit-target expansion",
+  );
+  assert.match(
+    css,
+    /\.hub-palette-clear\s*\{[^}]*position:\s*relative\s*;/s,
+    ".hub-palette-clear must set position: relative for ::before hit-target expansion",
+  );
+  assert.match(
+    css,
+    /\.hub-palette-input\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".hub-palette-input must meet 24px minimum height via --target-min",
+  );
+  assert.match(
+    css,
+    /\.hub-palette-input-wrap\s*\{[^}]*padding:\s*8px\s+14px\s*;/s,
+    ".hub-palette-input-wrap must use 8px vertical padding to balance 24px input height",
+  );
   assert.match(css, /\.notes-checkbox:checked::after\s*\{/);
   assert.match(css, /\.tasks-checkbox:checked::after\s*\{/);
   assert.match(
@@ -105,6 +159,16 @@ test("Settings, Painel, and Pill controls expand via ::before without clipping",
     painel.includes(".pn-check::before"),
     "painel.css should expand .pn-check::before",
   );
+  assert.match(
+    painel,
+    /\.pn-dia-task-link\s*\{[^}]*display:\s*inline-flex\s*;[^}]*min-width:\s*var\(--target-min\)\s*;[^}]*min-height:\s*var\(--target-min\)\s*;/s,
+    ".pn-dia-task-link must meet 24px minimum target size via --target-min",
+  );
+  assert.match(
+    painel,
+    /\.pn-dia-group-act\s*\{[^}]*min-width:\s*var\(--target-min\)\s*;[^}]*min-height:\s*var\(--target-min\)\s*;/s,
+    ".pn-dia-group-act must meet 24px minimum target size via --target-min",
+  );
 
   const pill = read("pill/pill.css");
   for (const sel of [
@@ -118,5 +182,57 @@ test("Settings, Painel, and Pill controls expand via ::before without clipping",
     pill,
     /\.capsule\.open\s*\{[^}]*overflow:\s*visible\s*;/s,
     "open .capsule must not clip hit targets",
+  );
+});
+
+test("Hub sidebar scroll-padding, Hub chips, and Mail filter chips reuse .hit-target and --target-min", () => {
+  const hubCss = read("hub/hub.css");
+  assert.match(
+    hubCss,
+    /\.hub-groups\s*\{[^}]*scroll-padding-top:\s*36px\s*;/s,
+    ".hub-groups must offset scrolled focus targets below sticky .hub-group headers",
+  );
+  assert.match(
+    hubCss,
+    /\.hub-chip\s+button:focus-visible\b/,
+    ".hub-chip button must have an explicit :focus-visible outline",
+  );
+
+  const styleCss = read("style.css");
+  assert.match(
+    styleCss,
+    /\.mail-filters\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".mail-filters must reserve at least --target-min height so overflow-x: auto does not clip ::before targets",
+  );
+  assert.match(
+    styleCss,
+    /\.mail-chip\s*\{[^}]*min-width:\s*var\(--target-min\)/s,
+    ".mail-chip must enforce at least --target-min width",
+  );
+  assert.doesNotMatch(
+    styleCss,
+    /button\.gh-cell\b/,
+    "style.css should no longer style individual button.gh-cell targets",
+  );
+  assert.match(
+    styleCss,
+    /\.gh-cell\.active\s*\{/,
+    "style.css should highlight the active heatmap day",
+  );
+
+  assert.match(
+    read("hub/pages/words.ts"),
+    /class:\s*["']hit-target["']/,
+    "words.ts chip remove buttons should reuse .hit-target",
+  );
+  assert.match(
+    read("hub/pages/mail.ts"),
+    /class:\s*["']hit-target["']/,
+    "hub/pages/mail.ts chip remove buttons should reuse .hit-target",
+  );
+  assert.match(
+    read("views/mail.ts"),
+    /mail-chip hit-target/,
+    "views/mail.ts filter chips should reuse .hit-target",
   );
 });

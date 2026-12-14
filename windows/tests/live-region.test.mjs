@@ -1,5 +1,8 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals } from "./tauri.mjs";
@@ -33,9 +36,14 @@ beforeEach(() => {
   docA = globalThis.document;
 });
 
-const { announce, alertBanner, ensureLiveRegions, statusBanner } = await import(
-  "../src/core/live-region.ts"
-);
+const {
+  announce,
+  alertBanner,
+  ensureLiveRegions,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} = await import("../src/core/live-region.ts");
 
 test("ensureLiveRegions mounts persistent polite and assertive visually-hidden regions per Document", () => {
   const first = ensureLiveRegions(docA);
@@ -506,14 +514,18 @@ test("Hub exposes role=status on hub-status and announces debounced search resul
   assert.equal(statusLine.getAttribute("role"), "status");
   assert.equal(statusLine.getAttribute("aria-live"), "polite");
 
-  const searchInput = root.querySelector(".hub-search-input");
+  const trigger = root.querySelector(".hub-palette-trigger");
+  assert.ok(trigger);
+  trigger.fire("click");
+
+  const searchInput = docA.body.querySelector(".hub-palette-input");
   assert.ok(searchInput);
 
-  // Empty search result announces politely after debounce
-  searchInput.value = "zzzz-nonexistent-setting-xyz";
+  // Empty search result announces politely after debounce (use # scope to omit contextual new-task row)
+  searchInput.value = "#zzzz-nonexistent-task-xyz";
   searchInput.fire("input");
   await wait(300);
-  const emptyEl = root.querySelector(".hub-search-empty");
+  const emptyEl = docA.body.querySelector(".hub-palette-empty");
   assert.ok(emptyEl);
   assert.equal(emptyEl.getAttribute("role"), "status");
   assert.equal(regions.polite.textContent, emptyEl.textContent);
@@ -523,4 +535,347 @@ test("Hub exposes role=status on hub-status and announces debounced search resul
   searchInput.fire("input");
   await wait(300);
   assert.match(regions.polite.textContent, /resultado/);
+  searchInput.fire("keydown", { key: "Escape" });
+});
+
+test("liveBannerSlot sets aria-live=off, routes speech via announce, supports children/dedupe/force/silent/clear", async () => {
+  const regions = ensureLiveRegions(docA);
+  assert.ok(regions);
+
+  const slot = liveBannerSlot({
+    class: "pn-flash",
+    activeClass: "on",
+    emptyClass: "is-empty",
+    hideWhenEmpty: true,
+    politeness: "polite",
+    doc: docA,
+  });
+
+  assert.equal(slot.el.getAttribute("role"), "status");
+  assert.equal(slot.el.getAttribute("aria-live"), "off");
+  assert.equal(slot.el.hidden, true);
+  assert.equal(slot.el.style.display, "none");
+  assert.ok(slot.el.classList.contains("is-empty"));
+
+  // Polite update shows element, toggles active/empty classes, and announces once.
+  slot.show("Tarefa concluída.");
+  assert.equal(slot.el.hidden, false);
+  assert.equal(slot.el.style.display, "");
+  assert.ok(slot.el.classList.contains("on"));
+  assert.ok(!slot.el.classList.contains("is-empty"));
+  assert.equal(slot.el.textContent, "Tarefa concluída.");
+  await wait(15);
+  assert.equal(regions.polite.textContent, "Tarefa concluída.");
+
+  // Identical repeat without force does NOT re-clear or re-announce.
+  slot.show("Tarefa concluída.");
+  assert.equal(
+    regions.polite.textContent,
+    "Tarefa concluída.",
+    "deduped identical update does not clear-and-reannounce",
+  );
+
+  // Explicit force DOES clear synchronously and re-announce.
+  slot.show("Tarefa concluída.", { force: true });
+  assert.equal(regions.polite.textContent, "");
+  await wait(15);
+  assert.equal(regions.polite.textContent, "Tarefa concluída.");
+
+  // Assertive override switches role to alert and announces on assertive channel.
+  const undoBtn = docA.createElement("button");
+  undoBtn.textContent = "Desfazer";
+  slot.show("Falha ao concluir.", {
+    politeness: "assertive",
+    children: [undoBtn],
+  });
+  assert.equal(slot.el.getAttribute("role"), "alert");
+  assert.equal(slot.el.getAttribute("aria-live"), "off");
+  assert.ok(slot.el.textContent.includes("Falha ao concluir."));
+  assert.ok(slot.el.textContent.includes("Desfazer"));
+  await wait(15);
+  assert.equal(regions.assertive.textContent, "Falha ao concluir.");
+
+  // keepRole keeps role="status" while announcing assertively.
+  slot.show("Erro com papel status.", {
+    politeness: "assertive",
+    keepRole: true,
+  });
+  assert.equal(slot.el.getAttribute("role"), "status");
+  await wait(15);
+  assert.equal(regions.assertive.textContent, "Erro com papel status.");
+
+  // Silent update changes DOM without touching live region.
+  slot.show("Silencioso", { silent: true });
+  await wait(15);
+  assert.equal(slot.el.textContent, "Silencioso");
+  assert.notEqual(regions.polite.textContent, "Silencioso");
+
+  // Clear resets visibility, classes, role, and dedupe memory.
+  slot.clear();
+  assert.equal(slot.el.hidden, true);
+  assert.equal(slot.el.style.display, "none");
+  assert.ok(!slot.el.classList.contains("on"));
+  assert.ok(slot.el.classList.contains("is-empty"));
+  assert.equal(slot.el.getAttribute("role"), "status");
+});
+
+test("statusBanner and alertBanner support silent, dedupeKey, resetBannerDedupe, and tag", async () => {
+  const regions = ensureLiveRegions(docA);
+  assert.ok(regions);
+
+  const quiet = statusBanner({
+    class: "hub-note",
+    text: "Apenas visual",
+    silent: true,
+    tag: "span",
+  });
+  assert.equal(quiet.tagName, "SPAN");
+  assert.equal(quiet.getAttribute("role"), "status");
+  await wait(15);
+  assert.equal(regions.polite.textContent, "");
+
+  // dedupeKey announces on first render, skips identical redraws, re-announces on change.
+  alertBanner({
+    class: "notice err",
+    text: "Token expirado",
+    dedupeKey: "test:auth",
+  });
+  await wait(15);
+  assert.equal(regions.assertive.textContent, "Token expirado");
+
+  // Identical redraw with same dedupeKey should not clear/re-announce.
+  alertBanner({
+    class: "notice err",
+    text: "Token expirado",
+    dedupeKey: "test:auth",
+  });
+  assert.equal(regions.assertive.textContent, "Token expirado");
+
+  // Changed text with same dedupeKey announces.
+  alertBanner({
+    class: "notice err",
+    text: "Sem internet",
+    dedupeKey: "test:auth",
+  });
+  assert.equal(regions.assertive.textContent, "");
+  await wait(15);
+  assert.equal(regions.assertive.textContent, "Sem internet");
+
+  // resetBannerDedupe allows the same text to announce again.
+  resetBannerDedupe("test:auth", undefined, docA);
+  alertBanner({
+    class: "notice err",
+    text: "Sem internet",
+    dedupeKey: "test:auth",
+  });
+  assert.equal(regions.assertive.textContent, "");
+  await wait(15);
+  assert.equal(regions.assertive.textContent, "Sem internet");
+});
+
+test("Weekly Recap .recap-status announces saving, saved, copied, and error states without stealing focus", async () => {
+  const { buildRecap } = await import("../src/views/recap.ts");
+  const { Recap } = await import("../src/recap/recap.ts");
+  const { Bridge } = await import("../src/core/bridge.ts");
+  const regions = ensureLiveRegions(docA);
+  assert.ok(regions);
+
+  const origCreateElement = docA.createElement.bind(docA);
+  docA.createElement = (tag) => {
+    const el = origCreateElement(tag);
+    if (String(tag).toLowerCase() === "canvas") {
+      el.getContext = () =>
+        new Proxy(
+          {},
+          {
+            get(_, prop) {
+              if (prop === "measureText")
+                return (s) => ({ width: String(s).length * 8 });
+              if (
+                prop === "createLinearGradient" ||
+                prop === "createRadialGradient"
+              ) {
+                return () => ({ addColorStop() {} });
+              }
+              return () => {};
+            },
+          },
+        );
+      el.toDataURL = () => "data:image/png;base64,AA==";
+    }
+    return el;
+  };
+
+  const origSummary = Recap.summary;
+  const origSavePng = Bridge.recapSavePng;
+  const origPath2D = globalThis.Path2D;
+  globalThis.Path2D = class {
+    moveTo() {}
+    lineTo() {}
+    bezierCurveTo() {}
+    quadraticCurveTo() {}
+    closePath() {}
+    arc() {}
+    ellipse() {}
+    roundRect() {}
+    rect() {}
+  };
+  let shouldFailSave = false;
+  Bridge.recapSavePng = async () => {
+    if (shouldFailSave) throw new Error("Disco cheio");
+    return "C:\\recap-2026-04-06.png";
+  };
+
+  try {
+    Recap.summary = {
+      weekStart: new Date(2026, 3, 6),
+      weekEnd: new Date(2026, 3, 12),
+      totalMinutes: 120,
+      sessionCount: 4,
+      filesChanged: 9,
+      projects: [{ name: "lumen", minutes: 120 }],
+      dailyMinutes: [20, 30, 10, 20, 40, 0, 0],
+      longestStreakDays: 5,
+      busiestDayIndex: 4,
+    };
+    const host = buildRecap({ collapse: () => {} });
+    host.sync();
+    docA.body.append(host.el);
+
+    // Open share mode
+    const shareBtn = host.el
+      .find("button")
+      .find((b) => /compartilhar|share/i.test(b.textContent ?? ""));
+    assert.ok(shareBtn);
+    shareBtn.fire("click");
+
+    const statusEl = host.el.querySelector(".recap-status");
+    assert.ok(statusEl);
+    assert.equal(statusEl.getAttribute("role"), "status");
+    assert.equal(statusEl.getAttribute("aria-live"), "off");
+
+    const focusBtn = docA.createElement("button");
+    docA.activeElement = focusBtn;
+
+    const saveBtn = host.el
+      .find("button")
+      .find((b) => /salvar|save/i.test(b.textContent ?? ""));
+    assert.ok(saveBtn);
+
+    // Save success -> polite
+    saveBtn.fire("click");
+    await tick();
+    await wait(15);
+    assert.equal(statusEl.getAttribute("role"), "status");
+    assert.match(regions.polite.textContent, /recap-2026-04-06\.png/);
+    assert.equal(
+      docA.activeElement,
+      focusBtn,
+      "save success must not steal focus",
+    );
+
+    // Save error -> assertive
+    shouldFailSave = true;
+    saveBtn.fire("click");
+    await tick();
+    await wait(15);
+    assert.equal(statusEl.getAttribute("role"), "alert");
+    assert.match(regions.assertive.textContent, /Disco cheio/);
+    assert.equal(
+      docA.activeElement,
+      focusBtn,
+      "save error must not steal focus",
+    );
+  } finally {
+    Recap.summary = origSummary;
+    Bridge.recapSavePng = origSavePng;
+    if (origPath2D === undefined) delete globalThis.Path2D;
+    else globalThis.Path2D = origPath2D;
+  }
+});
+
+test("Hub shared helpers (loadingState, errorState, pageSave) and Settings banner route announcements through core/live-region", async () => {
+  const { loadingState, errorState } = await import("../src/hub/ui.ts");
+  const { pageSave } = await import("../src/hub/save.ts");
+  const { reviewDiffChange } = await import("../src/settings/parts.ts");
+  const regions = ensureLiveRegions(docA);
+  assert.ok(regions);
+
+  const loading = loadingState("Carregando agenda…");
+  assert.equal(loading.getAttribute("role"), "status");
+  await wait(15);
+  assert.equal(regions.polite.textContent, "Carregando agenda…");
+
+  const errCard = errorState("Serviço offline");
+  assert.equal(errCard.getAttribute("role"), "alert");
+  await wait(15);
+  assert.equal(regions.assertive.textContent, "Serviço offline");
+
+  // pageSave error slot announces assertively on failure
+  const savePage = docA.createElement("div");
+  const save = pageSave(savePage);
+  const saveWarn = savePage.querySelector(".hub-warn");
+  assert.ok(saveWarn);
+  assert.equal(saveWarn.getAttribute("role"), "alert");
+  assert.equal(saveWarn.getAttribute("aria-live"), "off");
+  save(async () => {
+    throw new Error("Permissão negada");
+  });
+  await tick();
+  await wait(25);
+  assert.match(regions.assertive.textContent, /Permissão negada/);
+
+  // Settings parts.reviewDiffChange() announces preview errors assertively via alertBanner
+  const previewBox = docA.createElement("div");
+  await reviewDiffChange({
+    container: previewBox,
+    preview: async () => {
+      throw new Error("Arquivo bloqueado");
+    },
+    apply: async () => "",
+    onApplied: async () => {},
+    onCancel: () => {},
+    backupText: () => "",
+    confirmLabel: "Aplicar",
+    confirmClass: "primary",
+  });
+  const errNotice = previewBox.querySelector(".notice.err");
+  assert.ok(errNotice);
+  assert.equal(errNotice.getAttribute("role"), "alert");
+  await wait(15);
+  assert.equal(regions.assertive.textContent, "Arquivo bloqueado");
+});
+
+test("Static regression guard: no raw role=status or role=alert nodes outside core/live-region.ts", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const srcDir = path.resolve(here, "../src");
+  const rawRolePattern =
+    /role:\s*["'](status|alert)["']|setAttribute\(\s*["']role["']\s*,\s*["'](status|alert)["']\s*\)/;
+
+  const violations = [];
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        walk(full);
+        continue;
+      }
+      if (!entry.name.endsWith(".ts")) continue;
+      const rel = path.relative(srcDir, full).replace(/\\/g, "/");
+      if (rel === "core/live-region.ts") continue;
+      const lines = fs.readFileSync(full, "utf8").split("\n");
+      lines.forEach((line, idx) => {
+        if (rawRolePattern.test(line)) {
+          violations.push(`${rel}:${idx + 1}: ${line.trim()}`);
+        }
+      });
+    }
+  };
+  walk(srcDir);
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Found raw status/alert roles outside core/live-region.ts:\n${violations.join("\n")}`,
+  );
 });

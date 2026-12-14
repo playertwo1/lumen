@@ -7,7 +7,12 @@
 // models of the chosen provider, asked for only once it is picked.
 
 import { h, svg, clear, scrollableRegion } from "./dom";
-import { alertBanner, announce, statusBanner } from "../core/live-region";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../core/live-region";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
 import { renderMarkdown } from "./markdown";
@@ -51,7 +56,7 @@ import { mailPlanCard } from "./mailplan";
 import { splitReceipt, splitTodoProposal } from "../core/tasks";
 import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
-import { fazerPorMim } from "./fazer-por-mim";
+import { fazerPorMim, type MensagemFazerPorMim } from "./fazer-por-mim";
 
 /** Remove blocos intermediários `<mochi_tool_call>` e `<mochi_tool_result>` da interface. */
 export function stripMochiToolMarkup(raw: string): string {
@@ -123,13 +128,11 @@ function bubble(message: ChatMessage): HTMLElement {
 }
 
 function typingDots(): HTMLElement {
-  return h(
-    "div",
+  return statusBanner(
     {
       class: "chat-row",
-      role: "status",
-      "aria-live": "polite",
       "aria-label": t(MOCHI_RUN_LABEL_KEY[MOCHI_RUN_THINKING_PHASE]),
+      silent: true,
     },
     h("div", { class: "typing" }, h("i"), h("i"), h("i")),
   );
@@ -445,10 +448,10 @@ export function buildPrompt(
       : null;
   if (fazer) modelRow.prepend(fazer.button);
 
-  const runStatus = h("span", {
+  const runStatus = liveBannerSlot({
+    tag: "span",
     class: "mochi-run-status",
-    role: "status",
-    "aria-live": "polite",
+    politeness: "polite",
   });
   const cancelBtn = h("button", {
     class: "mochi-cancel-btn",
@@ -469,7 +472,7 @@ export function buildPrompt(
   const statusRow = h(
     "div",
     { class: "mochi-status-row" },
-    runStatus,
+    runStatus.el,
     statusActions,
   );
   const errorBanner = alertBanner({
@@ -511,19 +514,18 @@ export function buildPrompt(
     if (run) {
       const label = t(MOCHI_RUN_LABEL_KEY[run.state]);
       const statusText = run.tool ? `${label} (${run.tool})` : label;
-      runStatus.textContent = statusText;
-      runStatus.dataset.phase = run.state;
-      runStatus.className = `mochi-run-status phase-${run.state}`;
-      runStatus.style.display = "inline-flex";
+      runStatus.el.dataset.phase = run.state;
+      runStatus.el.className = `mochi-run-status phase-${run.state}`;
+      runStatus.el.style.display = "inline-flex";
+      runStatus.show(statusText, { silent: statusText === lastRunStatus });
       if (statusText !== lastRunStatus) {
         lastRunStatus = statusText;
-        announce(statusText, { politeness: "polite" });
       }
     } else {
-      runStatus.textContent = "";
-      delete runStatus.dataset.phase;
-      runStatus.className = "mochi-run-status";
-      runStatus.style.display = "none";
+      runStatus.clear();
+      delete runStatus.el.dataset.phase;
+      runStatus.el.className = "mochi-run-status";
+      runStatus.el.style.display = "none";
       lastRunStatus = "";
     }
 
@@ -620,9 +622,14 @@ export function buildPrompt(
   let sentCapture: string | null = null;
 
   /** `texto` vem do "Fazer por mim": vai como se o dono tivesse digitado, sem tocar no que ele já escrevia. */
-  async function submit(texto?: string) {
-    const query = (texto ?? input.value).trim();
-    if (!query || sending) return;
+  async function submit(texto?: string | MensagemFazerPorMim) {
+    const display = (
+      typeof texto === "string" ? texto : texto ? texto.display : input.value
+    ).trim();
+    const prompt = (
+      typeof texto === "string" ? texto : texto ? texto.prompt : input.value
+    ).trim();
+    if (!display || !prompt || sending) return;
     if (picker.isOpen) picker.close();
     fazer?.close();
     if (texto === undefined) input.value = "";
@@ -631,7 +638,11 @@ export function buildPrompt(
     drawModelButton();
     Sound.play("send");
 
-    const userMsg: ChatMessage = { id: nextId++, role: "user", content: query };
+    const userMsg: ChatMessage = {
+      id: nextId++,
+      role: "user",
+      content: display,
+    };
     State.chatHistory.push(userMsg);
     State.applyMochiRunState({
       state: MOCHI_RUN_THINKING_PHASE,
@@ -654,7 +665,7 @@ export function buildPrompt(
     let completedReply = "";
     try {
       const reply = await Bridge.chatSend(
-        query,
+        prompt,
         context,
         MailChat.on && HOST_OS === "windows",
         anexo,
@@ -724,6 +735,10 @@ export function buildPrompt(
     } else if (key === "Escape" && picker.isOpen) {
       e.preventDefault();
       picker.close();
+      e.stopPropagation();
+      return;
+    } else if (key === "Tab" || (key === "Escape" && options.embedded)) {
+      return;
     }
     e.stopPropagation(); // Escape closes the island, not the chat
   });

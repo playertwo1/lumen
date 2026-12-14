@@ -6,7 +6,7 @@
 #[cfg(all(test, target_os = "windows", target_env = "msvc"))]
 std::arch::global_asm!(
     ".section .drectve,\"yn\"",
-    ".ascii \" /MANIFEST:EMBED /MANIFESTDEPENDENCY:\\\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\\\" \"",
+    ".ascii \" /MANIFESTDEPENDENCY:\\\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\\\" \"",
 );
 
 mod action_cards;
@@ -82,6 +82,7 @@ mod secrets;
 mod session_window;
 mod settings;
 mod shortcuts;
+mod smtc;
 mod sounds;
 mod speech;
 mod spotify;
@@ -100,6 +101,7 @@ mod webview_drop;
 mod webview_memory;
 mod whatsapp;
 mod window_context;
+mod window_guard;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -158,14 +160,16 @@ fn boot(app: AppHandle, shared: State<Shared>) -> BootInfo {
 
 #[tauri::command]
 fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
-    let (settings, screen_changed, autostart_changed, shortcuts_changed) = {
+    let (settings, screen_changed, zoom_changed, autostart_changed, shortcuts_changed) = {
         let mut current = shared.settings.lock().unwrap();
+        let mut settings = settings;
+        settings.island_zoom = settings::clamp_island_zoom(settings.island_zoom);
         let screen_changed =
             current.screen != settings.screen || current.island_corner != settings.island_corner;
+        let zoom_changed = (current.island_zoom - settings.island_zoom).abs() > f64::EPSILON;
         let autostart_changed = current.autostart != settings.autostart;
         let shortcuts_changed = current.shortcuts != settings.shortcuts;
         // Where Mochi sits on the desktop is desktop.rs's to say, not a webview's.
-        let mut settings = settings.clone();
         settings.desktop_mochi = current.desktop_mochi.clone();
         // Same for the phone link: only its own commands turn it on or off.
         settings.phone_link = current.phone_link;
@@ -187,10 +191,14 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         (
             current.clone(),
             screen_changed,
+            zoom_changed,
             autostart_changed,
             shortcuts_changed,
         )
     };
+    if zoom_changed {
+        shared.gate.set_zoom(settings.island_zoom);
+    }
     if let Err(err) = settings::save(&settings) {
         log::line(format!("could not save settings: {err}"));
     }
@@ -205,10 +213,11 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
             eprintln!("[coucou] autostart: {err}");
         }
     }
-    if screen_changed {
+    if screen_changed || zoom_changed {
         let collapsed = shared.gate.collapsed.load(Ordering::Relaxed);
         let size = *shared.gate.collapsed_size.lock().unwrap();
         island::apply_geometry(&app, &settings.screen, collapsed.then_some(size));
+        island::refresh_click_through(&app, &shared.gate);
     }
     integrations::settings_saved(&app, &settings.active_integrations);
     spotify::sync(&app, &settings.active_integrations);
@@ -319,14 +328,17 @@ fn fullscreen_set_pending(pending: bool) {
     let _ = pending;
 }
 
-/// The front end pushes the island shape; Rust decides click-through from it.
+/// The front end pushes the island shape (in window-logical px); Rust decides click-through from it.
 #[tauri::command]
 fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64) {
+    if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
+        return;
+    }
     shared.gate.set_rect(island::IslandRect {
         x,
         y,
-        w: width,
-        h: height,
+        w: width.max(0.0),
+        h: height.max(0.0),
     });
     // Without the cursor poll the input region is the click-through: it follows the island.
     if !platform::CURSOR_POLL {
@@ -356,21 +368,24 @@ fn reposition(app: AppHandle, shared: State<Shared>) {
     island::apply_geometry(&app, &pref, collapsed.then_some(size));
 }
 
-/// The panel is laid out in CSS px against the window's own scale. If the webview
-/// reports a different devicePixelRatio (it ends up bigger than the window and gets
-/// cut), correct its zoom so one CSS px is one logical px again.
+/// The panel is laid out in CSS px against `scale * island_zoom`. If the webview
+/// reports a different devicePixelRatio (system text scaling, multi-monitor DPI
+/// mismatch, or a changed `island_zoom`), adjust its zoom so 1 CSS px matches
+/// `island_zoom` logical px on the active monitor.
 #[tauri::command]
-fn fit_zoom(app: AppHandle, dpr: f64) -> bool {
+fn fit_zoom(app: AppHandle, shared: State<Shared>, dpr: f64) -> bool {
     let Some(win) = island::window(&app) else {
         return false;
     };
     let scale = win.scale_factor().unwrap_or(1.0);
+    let island_zoom = settings::clamp_island_zoom(shared.settings.lock().unwrap().island_zoom);
     static ZOOM: std::sync::Mutex<f64> = std::sync::Mutex::new(1.0);
     let mut zoom = ZOOM.lock().unwrap();
-    if let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr) {
+    if let Some(new_zoom) = island::calculate_zoom_correction(*zoom, scale, dpr, island_zoom) {
         *zoom = new_zoom;
         log::line(format!(
-            "webview dpr {dpr} != window scale {scale} — setting zoom {new_zoom:.3}"
+            "webview dpr {dpr} != target {:.3} (scale {scale} * zoom {island_zoom:.2}) — setting zoom {new_zoom:.3}",
+            scale * island_zoom
         ));
         let _ = win.set_zoom(new_zoom);
         true
@@ -1361,6 +1376,21 @@ fn open_settings_window(app: AppHandle, page: Option<String>) {
     show_hub(&app, Some(page.as_deref().unwrap_or("general")));
 }
 
+#[tauri::command]
+fn open_hub_palette(app: AppHandle) {
+    shortcuts::dispatch(&app, "openPalette");
+}
+
+#[tauri::command]
+fn trigger_shortcut(app: AppHandle, action: String) {
+    if matches!(
+        action.as_str(),
+        "openMeuDia" | "clipboardHistory" | "openPalette"
+    ) {
+        shortcuts::dispatch(&app, &action);
+    }
+}
+
 pub fn run() {
     // COM may launch the registered local server for an old toast after Coucou exits.
     // The class is only available in the live process; a new process must not open the app.
@@ -1377,6 +1407,7 @@ pub fn run() {
     let loaded = settings::load();
     i18n::set_picked(&loaded.language);
     let gate = Arc::new(PollGate::new());
+    gate.set_zoom(loaded.island_zoom);
 
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _cwd| {
@@ -1427,6 +1458,8 @@ pub fn run() {
             clipboard::clipboard_clear,
             clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
+            clipboard::clipboard_get_prefs,
+            clipboard::clipboard_set_prefs,
             ocr::ocr_begin,
             ocr::ocr_copy,
             mail::mail_refresh,
@@ -1586,6 +1619,8 @@ pub fn run() {
             github_drafts::github_create_draft,
             open_n8n,
             open_settings_window,
+            open_hub_palette,
+            trigger_shortcut,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,
@@ -1636,6 +1671,8 @@ pub fn run() {
             desktop::desktop_mochi_fly_out,
             desktop::desktop_mochi_fly_home,
             desktop::desktop_mochi_set_asleep,
+            desktop::desktop_mochi_move_step,
+            desktop::desktop_mochi_set_popover_open,
             sounds::custom_sounds,
             sounds::custom_sound,
             sounds::reveal_sounds_folder,
@@ -1807,6 +1844,7 @@ pub fn run() {
             flow::pill_focus,
             flow::pill_action,
             notes::notes_state,
+            notes::notes_list,
             notes::notes_get,
             notes::notes_start,
             notes::notes_idea,
@@ -1824,6 +1862,15 @@ pub fn run() {
             notes::personas_sync_adb,
             notes::notes_rename,
             notes::notes_rename_speaker,
+            notes::notes_update_summary,
+            notes::notes_update_key_points,
+            notes::notes_add_todo,
+            notes::notes_update_todo,
+            notes::notes_delete_todo,
+            notes::notes_update_line,
+            notes::notes_templates_list,
+            notes::notes_templates_save,
+            notes::notes_templates_delete,
             notes::notes_toggle_todo,
             notes::notes_virar_tarefa,
             notes::notes_set_review,
@@ -1909,16 +1956,7 @@ pub fn run() {
             create_settings_window(&handle);
             // Same rule for Mochi's desktop window and the dictation pill.
             desktop::setup(&handle);
-            flow::setup(&handle);
-            notes::setup(&handle);
-            tasks::setup(&handle);
-            google::setup(&handle);
-            mochi::setup(&handle);
-            rotinas::start(&handle);
-            delegar::setup(&handle);
-            computer_use::acao::setup(&handle);
-            uso_agentes::setup(&handle);
-            clipboard::setup(&handle);
+            flow::pill::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the
@@ -1958,7 +1996,20 @@ pub fn run() {
                 "--- Coucou {} started ---",
                 env!("CARGO_PKG_VERSION")
             ));
-            hooks::ensure_hook_exe(&handle);
+            flow::setup(&handle);
+            notes::setup(&handle);
+            tasks::setup(&handle);
+            google::setup(&handle);
+            mochi::setup(&handle);
+            rotinas::start(&handle);
+            delegar::setup(&handle);
+            computer_use::acao::setup(&handle);
+            uso_agentes::setup(&handle);
+            clipboard::setup(&handle);
+            {
+                let hook_handle = handle.clone();
+                tauri::async_runtime::spawn_blocking(move || hooks::ensure_hook_exe(&hook_handle));
+            }
             pipe::start(handle.clone());
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
@@ -1979,15 +2030,12 @@ pub fn run() {
             // New versions: nothing goes to GitHub until the user agrees (update.rs).
             update::start(handle.clone());
             if loaded.autostart {
-                // Login items written before 0.5 start Coucou without --autostart:
-                // writing it again adds it, so the window stays hidden at login.
-                let _ = handle.autolaunch().enable();
-            }
-            let open_window = flow::get(&handle)
-                .map(|f| f.store.lock().unwrap().prefs.open_at_launch)
-                .unwrap_or(true);
-            if open_window && !launched_at_login() {
-                show_hub(&handle, None);
+                let manager = handle.autolaunch();
+                if !manager.is_enabled().unwrap_or(false) {
+                    // Login items written before 0.5 start Coucou without --autostart:
+                    // writing it again adds it, so the window stays hidden at login.
+                    let _ = manager.enable();
+                }
             }
             Ok(())
         })
@@ -2008,6 +2056,8 @@ pub fn run() {
                 tasks::shutdown(app);
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
+                mail::shutdown();
+                log::flush();
             }
         });
 }
@@ -2086,5 +2136,29 @@ mod tests {
         assert!(!super::accepts_approval_decision("always", false));
         assert!(super::accepts_approval_decision("always", true));
         assert!(!super::accepts_approval_decision("other", true));
+    }
+
+    #[test]
+    fn browser_args_match_tauri_conf() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("app.windows array in tauri.conf.json");
+        assert!(
+            !windows.is_empty(),
+            "expected at least one window in tauri.conf.json"
+        );
+        for win in windows {
+            let label = win["label"].as_str().unwrap_or("<unnamed>");
+            let args = win["additionalBrowserArgs"]
+                .as_str()
+                .unwrap_or_else(|| panic!("window {label} missing additionalBrowserArgs"));
+            assert_eq!(
+                args,
+                super::BROWSER_ARGS,
+                "window {label} additionalBrowserArgs must match lib::BROWSER_ARGS"
+            );
+        }
     }
 }

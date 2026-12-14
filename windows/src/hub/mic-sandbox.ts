@@ -3,10 +3,30 @@
 
 import { onEvent } from "../core/bridge";
 import { FlowBridge } from "../core/flow";
+import { liveBannerSlot } from "../core/live-region";
 import { h } from "../views/dom";
 import type { HubContext } from "./shell";
 
 export const MIC_METER_SEGMENTS = 14;
+export const ONBOARDING_MIC_TESTED_KEY = "lumen.hub.onboarding.micTested";
+
+/** Records locally that the user tested the microphone or dictation sandbox. */
+export function markMicTested(): void {
+  try {
+    globalThis.localStorage?.setItem(ONBOARDING_MIC_TESTED_KEY, "1");
+  } catch {
+    // Blocked storage: ignore silently.
+  }
+}
+
+/** Returns true if this WebView2 profile has recorded a local microphone/dictation test. */
+export function hasMicTested(): boolean {
+  try {
+    return globalThis.localStorage?.getItem(ONBOARDING_MIC_TESTED_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 /** Maps `flow-bands` levels (0..1) to the number of lit copper meter bars. */
 export function litSegmentsFromBands(bands: number[]): number {
@@ -23,6 +43,19 @@ export function litSegmentsFromBands(bands: number[]): number {
 export function focusDictationTestBox(
   scope: { querySelector?: (sel: string) => Element | null } = document,
 ): boolean {
+  const collapsed = scope.querySelector?.('[data-setup-collapsed="true"]') as
+    | (HTMLElement & { __expandSetup?: () => void })
+    | null;
+  if (collapsed) {
+    if (typeof collapsed.__expandSetup === "function") {
+      collapsed.__expandSetup();
+    } else {
+      const toggleBtn = scope.querySelector?.(
+        "[data-setup-expand]",
+      ) as HTMLElement | null;
+      toggleBtn?.click?.();
+    }
+  }
   const box = scope.querySelector?.(
     "[data-dictation-test-box]",
   ) as HTMLElement | null;
@@ -68,10 +101,10 @@ export function createMicTestControl(
     meter.append(bar);
   }
 
-  const errorLine = h("div", {
+  const errorLine = liveBannerSlot({
     class: "hub-note ac-error hub-mic-test-error",
-    role: "alert",
-    hidden: true,
+    politeness: "assertive",
+    hideWhenEmpty: true,
   });
 
   const btn = h("button", {
@@ -117,8 +150,7 @@ export function createMicTestControl(
 
   const start = async (overrideMic?: string) => {
     const seq = ++startSeq;
-    errorLine.textContent = "";
-    errorLine.hidden = true;
+    errorLine.clear();
     testing = true;
     btn.textContent = "Parar teste";
     btn.setAttribute("aria-pressed", "true");
@@ -148,12 +180,14 @@ export function createMicTestControl(
 
       const micName = overrideMic ?? getMic?.() ?? ctx.status.prefs.mic;
       await FlowBridge.startMicTest(micName || null);
+      markMicTested();
     } catch {
       if (seq !== startSeq) return;
       await stop(false);
-      errorLine.textContent =
-        "Não foi possível abrir o microfone. Confira a permissão ou escolha outro dispositivo.";
-      errorLine.hidden = false;
+      errorLine.show(
+        "Não foi possível abrir o microfone. Confira a permissão ou escolha outro dispositivo.",
+        { force: true },
+      );
     }
   };
 
@@ -173,7 +207,7 @@ export function createMicTestControl(
     "div",
     { class: "hub-mic-test" },
     h("div", { class: "hub-mic-test-row" }, btn, meter),
-    errorLine,
+    errorLine.el,
   );
 
   return {
@@ -215,6 +249,9 @@ export function createDictationTestBox(keyLabelText: string): {
     placeholder: `Clique aqui, segure ${keyLabelText} e fale uma frase para testar`,
     "aria-label": "Caixa de teste de ditado",
   }) as HTMLTextAreaElement;
+  textarea.addEventListener("input", () => {
+    if ((textarea.value ?? "").trim().length > 0) markMicTested();
+  });
   const el = h("div", { class: "hub-dictation-test" }, labelEl, textarea);
   return { el, textarea };
 }

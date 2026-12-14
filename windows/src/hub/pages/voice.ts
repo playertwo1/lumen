@@ -2,11 +2,20 @@
 // out loud, and what leaves the computer. Port of the Mac's Settings → Voice.
 
 import { h, clear } from "../../views/dom";
-import { PRODUCT_NAME, t } from "../../i18n/i18n";
+import { PRODUCT_NAME, t, tl } from "../../i18n/i18n";
 import { Bridge } from "../../core/bridge";
 import type { VoiceOutput } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { button, card, divider, label, row, segmented, toggle } from "../ui";
+import {
+  button,
+  card,
+  divider,
+  label,
+  row,
+  segmented,
+  textInput,
+  toggle,
+} from "../ui";
 import { modelsControl } from "./flowsettings";
 
 const ELEVEN = "elevenlabs-api-key";
@@ -36,14 +45,16 @@ function elevenKey(): HTMLElement {
       );
       return;
     }
-    const input = h("input", {
-      class: "hub-input",
+    const keyField = textInput(tl("ElevenLabs key"), {
       type: "password",
-      placeholder: t("ElevenLabs key"),
+      placeholder: tl("ElevenLabs key"),
       autocomplete: "off",
-      spellcheck: "false",
-      style: "width:220px",
-    }) as HTMLInputElement;
+      spellcheck: false,
+      inputStyle: "width:220px",
+      visuallyHiddenLabel: true,
+      onEnter: () => save.click(),
+    });
+    const input = keyField.input;
     const save = button(
       t("Save key"),
       () => {
@@ -56,10 +67,7 @@ function elevenKey(): HTMLElement {
       "primary",
       true,
     );
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") save.click();
-    });
-    box.append(input, save);
+    box.append(keyField.el, save);
   };
   void draw();
   return box;
@@ -114,12 +122,16 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
   );
   if (prefs.voice && !status.hasClaudeKey) {
     main.append(
-      h("div", {
-        class: "hub-warn",
-        text: t(
-          "Coucou answers with Claude: add your Claude key in Notch → Chat.",
-        ),
-      }),
+      h(
+        "div",
+        { class: "hub-warn hub-warn-action" },
+        h("span", {
+          text: t(
+            "Coucou answers with Claude: add your Claude key in Agents and connections → Chat.",
+          ),
+        }),
+        button(t("Open Chat"), () => void ctx.navigate("chat"), "", true),
+      ),
     );
   } else if (prefs.voice && !ready) {
     main.append(

@@ -5,6 +5,11 @@
 // escolhas mais livres pedem uma confirmação curta com o risco. Sem timer: lê quando abre e redesenha depois de cada clique. O nome do
 // aplicativo entra na tela como texto (textContent), nunca como HTML.
 
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   ComputadorBridge,
@@ -21,7 +26,17 @@ import {
   type Mudanca,
 } from "../../core/computador";
 import type { HubContext } from "../shell";
-import { button, card, divider, label, row, select, toggle } from "../ui";
+import {
+  allowListCard,
+  button,
+  card,
+  confirmSwitchCard,
+  divider,
+  label,
+  row,
+  select,
+  toggle,
+} from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function computadorPage(page: HTMLElement, ctx: HubContext) {
@@ -36,9 +51,12 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const box = h("div", { class: "av-list" });
-  page.append(message, box);
+  page.append(message.el, box);
 
   let config: Required<ComputadorConfig> = configCompleta(null);
   /** Uma escolha livre à espera da confirmação curta. */
@@ -48,58 +66,38 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   let typed = "";
 
   function show(result: ComputadorResult<ComputadorConfig>) {
-    message.textContent = result.ok ? "" : result.error;
     if (result.ok) {
+      message.clear();
       config = configCompleta(result.value);
       asking = false;
+    } else {
+      message.show(result.error, { force: true });
     }
     draw();
   }
 
   function master(): HTMLElement {
-    if (asking && !config.ligado) {
-      return card(
-        h("div", {
-          class: "hub-note",
-          text: t(
-            'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
-          ),
-        }),
-        h(
-          "div",
-          { class: "av-actions" },
-          button(
-            t("Yes, turn on"),
-            () => void ComputadorBridge.ligar(true).then(show),
-            "primary",
-            true,
-          ),
-          button(
-            t("Cancel"),
-            () => {
-              asking = false;
-              draw();
-            },
-            "",
-            true,
-          ),
-        ),
-      );
-    }
-    return card(
-      row(
-        t("Can control this PC"),
-        t(
-          "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.",
-        ),
-        toggle(config.ligado, (on) => {
-          if (on) {
-            asking = true;
-            draw();
-          } else void ComputadorBridge.ligar(false).then(show);
-        }),
+    return confirmSwitchCard({
+      title: t("Can control this PC"),
+      detail: t(
+        "Master switch. While it is off, Lumen reads, clicks and types nothing, even in authorized apps.",
       ),
-    );
+      confirmText: t(
+        'Turn on "Can control this PC"? Lumen will be able to read, click and type in the apps on the list below, always after your click on the card. You can turn it off here at any time.',
+      ),
+      on: config.ligado,
+      asking,
+      onAsk: () => {
+        asking = true;
+        draw();
+      },
+      onConfirm: () => void ComputadorBridge.ligar(true).then(show),
+      onCancel: () => {
+        asking = false;
+        draw();
+      },
+      onTurnOff: () => void ComputadorBridge.ligar(false).then(show),
+    });
   }
 
   function aplicar(m: Mudanca) {
@@ -134,6 +132,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           ],
           config.todosApps ? "todos" : "lista",
           (v) => pedir({ tipo: "todos", valor: v === "todos" }),
+          { labelledByRow: true },
         ),
       ),
       divider(),
@@ -142,8 +141,11 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
         t(
           'How much you approve before Lumen acts. "Never" runs straight away and the Esc key stops it between steps.',
         ),
-        select<Aprovacao>(opcoesDeAprovacao(), config.aprovacao, (v) =>
-          pedir({ tipo: "aprovacao", valor: v }),
+        select<Aprovacao>(
+          opcoesDeAprovacao(),
+          config.aprovacao,
+          (v) => pedir({ tipo: "aprovacao", valor: v }),
+          { labelledByRow: true },
         ),
       ),
       divider(),
@@ -161,7 +163,11 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     if (confirmando && risco) {
       c.append(
         divider(),
-        h("div", { class: "hub-note", role: "alert", text: risco }),
+        alertBanner({
+          class: "hub-note",
+          text: risco,
+          dedupeKey: "computador-risco",
+        }),
         h(
           "div",
           { class: "av-actions" },
@@ -184,81 +190,43 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           ),
         ),
       );
+    } else {
+      resetBannerDedupe("computador-risco", "assertive");
     }
     return c;
   }
 
   function appsCard(): HTMLElement {
-    const c = card(
-      h("div", { class: "av-title", text: t("Authorized apps") }),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
-        ),
-      }),
-    );
-    if (config.apps.length === 0)
-      c.append(
-        h("div", { class: "hub-note", text: t("No app authorized yet.") }),
-      );
-    for (const nome of config.apps) {
-      c.append(
-        divider(),
-        row(
-          nome,
-          null,
-          button(
-            t("Remove"),
-            () =>
-              void ComputadorBridge.apps(semApp(config.apps, nome)).then(show),
-            "danger",
-            true,
-          ),
-        ),
-      );
-    }
-    const input = h("input", {
-      type: "text",
-      class: "hub-input",
-      placeholder: t("App name"),
-      "aria-label": t("App name"),
-      value: typed,
-    }) as HTMLInputElement;
-    input.addEventListener("input", () => {
-      typed = input.value;
-    });
-    const add = () => {
-      const r = comApp(config.apps, typed);
-      if ("error" in r) {
-        message.textContent = r.error;
-        return;
-      }
-      typed = "";
-      void ComputadorBridge.apps(r.apps).then(show);
-    };
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") add();
-    });
-    c.append(
-      divider(),
-      h(
-        "div",
-        { class: "av-actions" },
-        input,
-        button(t("Add"), add, "primary", true),
+    return allowListCard({
+      title: t("Authorized apps"),
+      intro: t(
+        'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
       ),
-    );
-    c.append(
-      divider(),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.",
-        ),
-      }),
-    );
-    return c;
+      emptyText: t("No app authorized yet."),
+      emptyDetail:
+        "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele.",
+      emptyActionLabel: "Autorizar aplicativo",
+      items: config.apps,
+      placeholder: t("App name"),
+      value: typed,
+      onInput: (value) => {
+        typed = value;
+      },
+      onAdd: () => {
+        const r = comApp(config.apps, typed);
+        if ("error" in r) {
+          message.show(r.error, { force: true });
+          return;
+        }
+        typed = "";
+        void ComputadorBridge.apps(r.apps).then(show);
+      },
+      onRemove: (nome) =>
+        void ComputadorBridge.apps(semApp(config.apps, nome)).then(show),
+      footer: t(
+        "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.",
+      ),
+    });
   }
 
   function draw() {

@@ -600,3 +600,196 @@ test("GitHub, GitLab and Gitea cards coexist and keep their own navigation", asy
     State.integrations = oldIntegrations;
   }
 });
+
+test("GitHub activity heatmap supports spatial pointer mapping, click toggle, and arrow-key navigation", async () => {
+  const { installFakeDom } = await import("./fakedom.mjs");
+  installFakeDom();
+  const { githubDetail, githubPulseCard } = await import(
+    "../src/views/github.ts"
+  );
+  const pulse = {
+    login: "me",
+    fetchedAt: 1,
+    myPRs: [],
+    toReview: [],
+    mainCI: [],
+  };
+  const stats = { totalRepos: 8, totalStars: 3 };
+  const card = githubPulseCard(pulse, stats, activity, () => {});
+  card.find(".gh-spark")[0].fire("click");
+
+  const detail = githubDetail(pulse, stats, activity, () => {});
+  const grid = detail.find(".gh-grid")[0];
+  const header = detail.find(".gh-head-right")[0];
+  const buttonCells = detail
+    .find("BUTTON")
+    .filter((b) => b.classList.contains("gh-cell"));
+  assert.equal(buttonCells.length, 0);
+  assert.equal(grid.getAttribute("tabindex"), "0");
+  assert.equal(header.getAttribute("aria-live"), "polite");
+  assert.equal(header.textContent, "42 past year · 8 repos");
+
+  // Mock layout geometry: 2 columns * 8.5px - 1.5px = 15.5px wide, 58px tall
+  grid.getBoundingClientRect = () => ({
+    left: 10,
+    top: 20,
+    width: 194,
+    height: 58,
+    right: 204,
+    bottom: 78,
+  });
+
+  const activeCount = () =>
+    detail.find(".gh-cell").filter((c) => c.classList.contains("active"))
+      .length;
+
+  // Hover over column 0, row 4 (Jan 9 · 12 contributions): x = 10 + 2, y = 20 + 4*8.5 + 2
+  grid.fire("pointermove", { clientX: 12, clientY: 56 });
+  assert.equal(header.textContent, "Jan 9 · 12 contributions");
+  assert.equal(activeCount(), 1);
+
+  // Leaving unpinned grid restores yearly summary
+  grid.fire("pointerleave");
+  assert.equal(header.textContent, "42 past year · 8 repos");
+  assert.equal(activeCount(), 0);
+
+  // Click pins column 1, row 1 (Jan 13 · 10 contributions)
+  grid.fire("click", { clientX: 10 + 8.5 + 2, clientY: 20 + 8.5 + 2 });
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+  grid.fire("pointerleave");
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+
+  // Clicking the same pinned day toggles it off
+  grid.fire("click", { clientX: 10 + 8.5 + 2, clientY: 20 + 8.5 + 2 });
+  assert.equal(header.textContent, "42 past year · 8 repos");
+
+  // Keyboard navigation: focus starts at newest day (Jan 13)
+  grid.fire("focus");
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+
+  // ArrowLeft moves to previous week, same weekday (Jan 6 · 1 contribution)
+  grid.fire("keydown", { key: "ArrowLeft" });
+  assert.equal(header.textContent, "Jan 6 · 1 contribution");
+
+  // ArrowDown moves to next day (Jan 7 · 4 contributions)
+  grid.fire("keydown", { key: "ArrowDown" });
+  assert.equal(header.textContent, "Jan 7 · 4 contributions");
+
+  // ArrowUp moves back (Jan 6 · 1 contribution)
+  grid.fire("keydown", { key: "ArrowUp" });
+  assert.equal(header.textContent, "Jan 6 · 1 contribution");
+
+  // ArrowRight moves to next week, same weekday (Jan 13 · 10 contributions)
+  grid.fire("keydown", { key: "ArrowRight" });
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+
+  // Home jumps to first day (Jan 5 · No contributions)
+  grid.fire("keydown", { key: "Home" });
+  assert.equal(header.textContent, "Jan 5 · No contributions");
+
+  // End jumps to last day (Jan 13 · 10 contributions)
+  grid.fire("keydown", { key: "End" });
+  assert.equal(header.textContent, "Jan 13 · 10 contributions");
+
+  // Blur clears unpinned active day
+  grid.fire("blur");
+  assert.equal(header.textContent, "42 past year · 8 repos");
+  assert.equal(activeCount(), 0);
+
+  // Restore default section
+  card.find(".gh-stat")[0].fire("click");
+});
+
+test("refreshConfigured recognizes gh CLI account from the island", async () => {
+  const { internals } = await import("./tauri.mjs");
+  const { refreshConfigured } = await import("../src/island/integrations.ts");
+  const prevInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "agent_hooks_status") return {};
+    if (cmd === "key_ready") return false;
+    if (cmd === "github_conta_estado")
+      return { fonte: "gh", gh: "logado", login: "octocat", erro: null };
+    return prevInvoke(cmd, args);
+  };
+  try {
+    await refreshConfigured();
+    assert.equal(State.integrations[GITHUB]?.configured, true);
+  } finally {
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("githubTab shows clear disabled notice and error banner instead of connect/loading", async (t) => {
+  const { installFakeDom } = await import("./fakedom.mjs");
+  installFakeDom();
+  const { setLanguage } = await import("../src/i18n/i18n.ts");
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const { githubTab } = await import("../src/painel/aba-github.ts");
+
+  let openedSettings = 0;
+  const disabledView = githubTab({
+    info: { configured: true, error: null, loaded: false, data: {} },
+    enabled: false,
+    proposals: [],
+    selected: null,
+    select: () => {},
+    connect: () => {
+      openedSettings++;
+    },
+    proposalDetail: () => [],
+    copyLink: () => {},
+  });
+  assert.match(disabledView.textContent, /desativada em Ajustes/);
+  disabledView.find("button")[0].fire("click");
+  assert.equal(openedSettings, 1);
+
+  const errorView = githubTab({
+    info: {
+      configured: false,
+      error: "O GitHub exige autorização SSO para uma organização.",
+      loaded: false,
+      data: {},
+    },
+    enabled: true,
+    proposals: [],
+    selected: null,
+    select: () => {},
+    connect: () => {
+      openedSettings++;
+    },
+    proposalDetail: () => [],
+    copyLink: () => {},
+  });
+  assert.match(errorView.textContent, /autorização SSO/);
+  assert.doesNotMatch(errorView.textContent, /Conecte o GitHub para ver/);
+});
+
+test("a partial GitHub error keeps the data that arrived with it", () => {
+  const pulse = { myPRs: [], toReview: [], mainCI: [], fetchedAt: 0 };
+  emit("integration", {
+    id: GITHUB,
+    data: { pulse },
+    error: "GitHub requires SSO authorization for an organization.",
+  });
+  const info = State.integrations[GITHUB];
+  assert.deepEqual(info.data.pulse, pulse);
+  assert.equal(info.loaded, true);
+  assert.equal(info.configured, true);
+  assert.equal(
+    info.error,
+    "GitHub requires SSO authorization for an organization.",
+  );
+});
+
+test("a GitHub error without data still replaces the view with the error", () => {
+  delete State.integrations[GITHUB];
+  emit("integration", {
+    id: GITHUB,
+    data: {},
+    error: "GitHub returned an invalid response.",
+  });
+  const info = State.integrations[GITHUB];
+  assert.equal(info.data.pulse, undefined);
+  assert.equal(info.error, "GitHub returned an invalid response.");
+});

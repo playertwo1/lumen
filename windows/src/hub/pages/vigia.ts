@@ -3,8 +3,9 @@
 // quando abre e quando o Rust avisa que mudou. O nome de uma conversa e qualquer conteúdo de
 // compromisso, tarefa ou e-mail entram na tela como texto (textContent), nunca como HTML.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
-import { onEvent } from "../../core/bridge";
+import { Bridge, onEvent } from "../../core/bridge";
 import {
   KINDS,
   VigiaBridge,
@@ -37,7 +38,54 @@ import {
 } from "../../core/vigia";
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
-import { button, emptyState, select, toggle } from "../ui";
+import {
+  assistantCard,
+  button,
+  contextualButton,
+  contextualLabel,
+  createInlineConfirmScope,
+  emptyState,
+  errorState,
+  sectionHeading,
+  select,
+  toggle,
+} from "../ui";
+
+const seenBriefs = {
+  resumo: 0,
+  antes: 0,
+  vigia: 0,
+};
+
+/** @internal Reinicia o rastreamento de resumos/alertas já vistos na sessão (uso em testes). */
+export function resetSeenBriefs() {
+  seenBriefs.resumo = 0;
+  seenBriefs.antes = 0;
+  seenBriefs.vigia = 0;
+}
+
+function recordUnseenBriefs(v: VigiaView) {
+  if (v.latestSummary && v.latestSummary.atMs > seenBriefs.resumo) {
+    seenBriefs.resumo = v.latestSummary.atMs;
+    void Bridge.proativoRegistrar("resumo", "clicou");
+  }
+  let maxBefore = 0;
+  for (const b of v.recentBefores ?? []) {
+    if (b.atMs > maxBefore) maxBefore = b.atMs;
+  }
+  if (maxBefore > seenBriefs.antes) {
+    seenBriefs.antes = maxBefore;
+    void Bridge.proativoRegistrar("antes", "clicou");
+  }
+  let maxAlert = 0;
+  for (const a of v.recentAlerts ?? []) {
+    if (a.atMs > maxAlert) maxAlert = a.atMs;
+  }
+  if (maxAlert > seenBriefs.vigia) {
+    seenBriefs.vigia = maxAlert;
+    void Bridge.proativoRegistrar("vigia", "clicou");
+  }
+}
 
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -51,7 +99,11 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
+  const stateBox = h("div", { class: "hub-state-slot" });
   const summaryBox = h("div", { class: "vg-card" });
   const beforeBox = h("div", { class: "vg-card" });
   const listBox = h("div", { class: "vg-card" });
@@ -66,10 +118,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   );
   const feedCol = h("section", { class: "vg-feed" });
   const layout = h("div", { class: "vg-layout" }, configCol, feedCol);
-  page.append(message, layout);
+  page.append(message.el, stateBox, layout);
 
   let view: VigiaView | null = null;
   let left = false;
+  let loading = false;
+  const deleteConfirm = createInlineConfirmScope();
   // O que o dono está escrevendo no formulário de novo vigia; não se perde ao redesenhar.
   let draft: { kind: VigiaKind; target: string; interval: number } = {
     kind: "message",
@@ -78,12 +132,33 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   };
 
   function show(result: VigiaResult<VigiaView>) {
-    message.textContent = "";
+    if (left) return;
+    message.clear();
     if (!result.ok) {
-      message.textContent = result.error;
+      if (!view) {
+        clear(summaryBox);
+        clear(beforeBox);
+        clear(listBox);
+        clear(addBox);
+        clear(feedCol);
+        clear(stateBox);
+        stateBox.append(
+          errorState(
+            "Não foi possível carregar os vigias",
+            result.error ||
+              "Não foi possível carregar o resumo e os vigias agora. Tente novamente em instantes.",
+            () => reload(),
+            "Tentar de novo",
+          ),
+        );
+      } else {
+        message.show(result.error, { force: true });
+      }
       return;
     }
+    clear(stateBox);
     view = result.value;
+    recordUnseenBriefs(view);
     draw();
   }
 
@@ -124,7 +199,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "vg-card-head" },
-        h("h2", { class: "vg-card-title", text: t("Daily summary") }),
+        sectionHeading(t("Daily summary"), "vg-card-title"),
         toggle(v.summaryOn, (on) => save(on), t("Daily summary")),
       ),
       h("div", {
@@ -183,10 +258,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "vg-card-head" },
-        h("h2", {
-          class: "vg-card-title",
-          text: t("Notice before an appointment"),
-        }),
+        sectionHeading(t("Notice before an appointment"), "vg-card-title"),
         toggle(
           v.beforeOn,
           (on) => void VigiaBridge.setBefore(on).then(show),
@@ -210,11 +282,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function watcherCard(w: Watcher): HTMLElement {
+    const title = kindLabel(w.kind);
+    const context = w.target ? `${title} (${w.target})` : title;
     const interval = numberInput(
       w.intervalMin,
       view?.minInterval ?? 1,
       view?.maxInterval ?? 1440,
-      t("Interval in minutes"),
+      contextualLabel(t("Interval in minutes"), context),
       (n) => {
         void VigiaBridge.setInterval(
           w.id,
@@ -222,19 +296,22 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         ).then(show);
       },
     );
-    const card = h("div", {
-      class: "vg-watcher-row",
-      "data-kind": w.kind,
-      "data-state": w.enabled ? "on" : "off",
+    const { el: card, heading } = assistantCard(title, {
+      className: "vg-watcher-row",
+      headingClassName: "av-title",
+      attrs: {
+        "data-kind": w.kind,
+        "data-state": w.enabled ? "on" : "off",
+      },
     });
     const head = h(
       "div",
       { class: "vg-watcher-head" },
-      h("div", { class: "av-title", text: kindLabel(w.kind) }),
+      heading,
       toggle(
         w.enabled,
         (on) => void VigiaBridge.setEnabled(w.id, on).then(show),
-        kindLabel(w.kind),
+        context,
       ),
     );
     card.append(head);
@@ -247,20 +324,44 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       if (detail)
         card.append(h("div", { class: "hub-note vg-tabular", text: detail }));
     }
-    card.append(
-      h(
-        "div",
-        { class: "av-actions" },
-        h("span", { text: t("Every {count} min", { count: "" }).trim() }),
-        interval,
-        button(
-          t("Remove watcher"),
-          () => void VigiaBridge.remove(w.id).then(show),
-          "danger",
+    const confirmSlot = h("div", { class: "hub-confirm-slot" });
+    const removeBtn = contextualButton(
+      t("Remove watcher"),
+      context,
+      () => {
+        deleteConfirm.open({
+          message: t(
+            "Remove watcher “{name}”? Its run history will also be erased.",
+            { name: context },
+          ),
+          trigger: removeBtn,
+          host: confirmSlot,
+          onConfirm: () => void VigiaBridge.remove(w.id).then(show),
+        });
+      },
+      "danger",
+      true,
+    );
+    const actions = h(
+      "div",
+      { class: "av-actions" },
+      h("span", { text: t("Every") }),
+      interval,
+      h("span", { text: t("min") }),
+    );
+    if (w.offByFailures) {
+      actions.append(
+        contextualButton(
+          "Reativar vigia",
+          context,
+          () => void VigiaBridge.setEnabled(w.id, true).then(show),
+          "primary",
           true,
         ),
-      ),
-    );
+      );
+    }
+    actions.append(removeBtn);
+    card.append(actions, confirmSlot);
     const next = nextLabel(w);
     if (next)
       card.append(h("div", { class: "hub-note vg-tabular", text: next }));
@@ -275,12 +376,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawList(v: VigiaView) {
+    deleteConfirm.close(false);
     clear(listBox);
     listBox.append(
       h(
         "div",
         { class: "vg-card-head" },
-        h("h2", { class: "vg-card-title", text: t("Watchers") }),
+        sectionHeading(t("Watchers"), "vg-card-title"),
       ),
       h("div", {
         class: "hub-note",
@@ -319,9 +421,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
 
   function drawAdd(v: VigiaView) {
     clear(addBox);
-    addBox.append(
-      h("h2", { class: "vg-card-title", text: t("Add a watcher") }),
-    );
+    addBox.append(sectionHeading(t("Add a watcher"), "vg-card-title"));
     const kinds = select(
       KINDS.map((k): [VigiaKind, string] => [k, kindLabel(k)]),
       draft.kind,
@@ -329,8 +429,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         draft = { kind: k, target: "", interval: v.defaults[k] };
         draw();
       },
+      t("Watcher type"),
     );
-    kinds.setAttribute("aria-label", t("Watcher type"));
     addBox.append(
       kinds,
       h("div", { class: "hub-note", text: kindNote(draft.kind) }),
@@ -346,8 +446,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           (id) => {
             draft.target = id;
           },
+          t("Conversation"),
         );
-        chats.setAttribute("aria-label", t("Conversation"));
         addBox.append(chats);
       } else {
         const placeholder =
@@ -380,8 +480,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "av-actions" },
-        h("span", { text: t("Every {count} min", { count: "" }).trim() }),
+        h("span", { text: t("Every") }),
         every,
+        h("span", { text: t("min") }),
         button(t("Add watcher"), add, "", true),
       ),
     );
@@ -570,7 +671,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     feedCol.append(
       h("div", {
         class: "vg-eyebrow",
-        text: t("Latest briefs (in memory)"),
+        text: t("Latest briefs"),
       }),
     );
 
@@ -585,7 +686,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           { class: "vg-card vg-empty" },
           h("h3", {
             class: "vg-card-title",
-            text: t("No briefs in memory yet"),
+            text: t("No briefs yet"),
           }),
           h("p", {
             class: "hub-note",
@@ -612,14 +713,14 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   function add() {
     if (!view) return;
     if (view.vigias.length >= view.maxVigias) {
-      message.textContent = t("The limit of watchers was reached.");
+      message.show(t("The limit of watchers was reached."), { force: true });
       return;
     }
     const problem = needsTarget(draft.kind)
       ? targetError(draft.kind, draft.target)
       : null;
     if (problem) {
-      message.textContent = problem;
+      message.show(problem, { force: true });
       return;
     }
     void VigiaBridge.add(
@@ -647,12 +748,17 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   const reload = () => {
-    if (!left)
-      void VigiaBridge.view().then((r) => {
+    if (left || loading) return;
+    loading = true;
+    void VigiaBridge.view()
+      .then((r) => {
         // Uma leitura nova não apaga o que o dono estava escrevendo no formulário.
         if (r.ok && !view)
           draft = { ...draft, interval: r.value.defaults[draft.kind] };
         show(r);
+      })
+      .finally(() => {
+        loading = false;
       });
   };
   const unlisten = await onEvent("vigia-changed", reload);

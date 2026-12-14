@@ -3,6 +3,7 @@
 // daqui. Não há timer: lê quando abre e redesenha com a resposta de cada clique. O nome do
 // repositório entra na tela como texto (textContent), nunca como HTML.
 
+import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   AJUDANTES,
@@ -21,7 +22,14 @@ import {
   type RepoConfig,
 } from "../../core/ajudantes";
 import type { HubContext } from "../shell";
-import { button, errorState, loadingState, select, toggle } from "../ui";
+import {
+  button,
+  emptyState,
+  errorState,
+  loadingState,
+  select,
+  toggle,
+} from "../ui";
 import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
 
@@ -37,11 +45,14 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = h("div", { class: "hub-note ac-error", role: "alert" });
+  const message = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
   const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = h("div", { class: "av-list" });
   const addBox = h("div", { class: "av-settings" });
-  page.append(githubContaSection(), message, stateBox, listBox, addBox);
+  page.append(githubContaSection(), message.el, stateBox, listBox, addBox);
 
   let configured: RepoConfig[] = [];
   let loaded = false;
@@ -55,7 +66,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
 
   function showFolders(result: AjudantesResult<PastasView>) {
     if (!result.ok) {
-      message.textContent = result.error;
+      message.show(result.error, { force: true });
       return;
     }
     const v = result.value;
@@ -66,7 +77,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       Array.isArray(v?.semPasta)
         ? v
         : { sessoes: [], associacoes: [], semPasta: [] };
-    message.textContent = "";
+    message.clear();
     draw();
   }
 
@@ -134,7 +145,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
 
   function show(result: AjudantesResult<RepoConfig[]>) {
     if (left) return;
-    message.textContent = "";
+    message.clear();
     if (!result.ok || !Array.isArray(result.value)) {
       if (!loaded) {
         clear(listBox);
@@ -151,9 +162,10 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
           ),
         );
       } else {
-        message.textContent = !result.ok
-          ? result.error
-          : t("Could not load repository helpers");
+        message.show(
+          !result.ok ? result.error : t("Could not load repository helpers"),
+          { force: true },
+        );
       }
       return;
     }
@@ -245,6 +257,8 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     return card;
   }
 
+  let addInput: HTMLInputElement | null = null;
+
   function draw() {
     clear(listBox);
     listBox.append(
@@ -263,10 +277,28 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       }),
     );
     const all = cards();
-    if (all.length === 0)
-      listBox.append(
-        h("div", { class: "hub-note", text: t("No repository yet.") }),
+    if (all.length === 0) {
+      const emptyCard = emptyState(
+        t("No repository yet."),
+        "Adicione um repositório no formato dono/nome abaixo para ligar revisores, triagem de issues ou plano de PR localmente.",
+        [
+          button(
+            "Adicionar repositório",
+            () => {
+              addInput?.scrollIntoView?.({
+                behavior: "smooth",
+                block: "center",
+              });
+              addInput?.focus?.();
+            },
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      listBox.append(emptyCard);
+    }
     for (const c of all) listBox.append(repoCard(c));
     drawAdd();
   }
@@ -280,6 +312,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       "aria-label": t("Repository (owner/name)"),
       value: typed,
     }) as HTMLInputElement;
+    addInput = input;
     input.addEventListener("input", () => {
       typed = input.value;
     });
@@ -293,14 +326,14 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   function add() {
     const problem = repoError(typed);
     if (problem) {
-      message.textContent = problem;
+      message.show(problem, { force: true });
       return;
     }
     if (cards().length >= MAX_REPOS) {
-      message.textContent = t("The repository limit was reached.");
+      message.show(t("The repository limit was reached."), { force: true });
       return;
     }
-    message.textContent = "";
+    message.clear();
     const repo = typed.trim();
     if (!cards().some((c) => c.repo.toLowerCase() === repo.toLowerCase()))
       pending = [...pending, repo];

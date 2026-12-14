@@ -33,7 +33,8 @@ const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
-const { emptyState, glowCard, hero } = await import("../src/hub/hero.ts");
+const { paneReady } = await import("../src/core/async-pane.ts");
+const { glowCard, hero } = await import("../src/hub/hero.ts");
 const { buildWardrobe } = await import("../src/views/wardrobe.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
 const { UploadCanvas } = await import("../src/upload/canvas.ts");
@@ -326,9 +327,6 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   const glowEl = glowCard("#4F8EF7", h("div", { text: "Hi" }));
   assert.equal(glowEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
 
-  const emptyEl = emptyState("Nothing here");
-  assert.equal(emptyEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
-
   const wardrobe = buildWardrobe({
     setView() {},
     collapse() {},
@@ -376,12 +374,10 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   assert.equal(icon("mic").getAttribute("aria-hidden"), "true");
 });
 
-test("lumen.html #compass canvas has static role='img' and aria-label", () => {
+test("lumen.html #compass canvas is aria-hidden='true' (wrapped by interactive companion button)", () => {
   const html = readFileSync(join(WINDOWS, "lumen.html"), "utf8");
-  assert.match(
-    html,
-    /<canvas\s+id="compass"[^>]*role="img"[^>]*aria-label="[^"]+"/,
-  );
+  assert.match(html, /<canvas\s+id="compass"[^>]*aria-hidden="true"/);
+  assert.doesNotMatch(html, /<canvas\s+id="compass"[^>]*role="img"/);
 });
 
 test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-title fallback", () => {
@@ -437,6 +433,36 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     permissaoCard: null,
     precisa: [
       {
+        id: "wa:c1",
+        kind: "conversa",
+        title: "Maria Silva",
+        sub: `${t("Conversation")} · ${t("Draft ready")}`,
+        actionLabel: t("Open"),
+        target: { area: "whatsapp", id: "c1" },
+        priority: 20,
+        ts: now,
+      },
+      {
+        id: "mail:m1",
+        kind: "email",
+        title: "Maria Silva",
+        sub: `${t("E-mail")} · Contrato Q4`,
+        actionLabel: t("Open"),
+        target: { area: "email", id: "m1" },
+        priority: 25,
+        ts: now,
+      },
+      {
+        id: "mail:m2",
+        kind: "email",
+        title: "Maria Silva",
+        sub: `${t("E-mail")} · Nota fiscal`,
+        actionLabel: t("Open"),
+        target: { area: "email", id: "m2" },
+        priority: 45,
+        ts: now,
+      },
+      {
         id: "quadro:p1",
         kind: "quadro",
         title: "Enviar a proposta",
@@ -458,10 +484,12 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
       },
     ],
     agentes: [],
-    tarefas: {
+    // Mostra a lista inteira: sem isso o limite de 3 itens esconde os cartões do quadro.
+    needsExpanded: true,
+    tarefas: paneReady({
       atrasadas: [makeTask("t1", "Pagar o boleto", "2026-12-11")],
       hoje: [makeTask("t2", "   ", "2026-12-12")],
-    },
+    }),
     texto: "",
     pensando: false,
     proposta: null,
@@ -485,19 +513,19 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     assert.equal(h2.find("BUTTON").length, 0, "Action buttons stay outside h2");
   }
 
-  // Semantic h3 headings for task groups
+  // Semantic h3 headings for Today's agenda and task groups
   const h3s = view.find("H3");
   assert.equal(
     h3s.length,
-    2,
-    "Meu Dia renders h3 for Overdue and Today groups",
+    3,
+    "Meu Dia renders h3 for Today's agenda, Overdue, and Today groups",
   );
   assert.deepEqual(
     h3s.map((el) => el.textContent),
-    [t("Overdue tasks"), t("Today")],
+    [t("Today's agenda"), t("Overdue tasks"), t("Today")],
   );
 
-  // Contextual aria-labels on all four repeated button types (+ empty-title fallback)
+  // Contextual aria-labels on all repeated button types (+ empty-title fallback)
   const buttons = view.find("BUTTON");
   const byText = (txt) => buttons.filter((b) => b.textContent === txt);
 
@@ -507,10 +535,31 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     [`${t("Join")}: Revisão da oficina`, t("Join")],
   );
 
-  const openBtns = byText(t("Board"));
+  const needsOpenBtns = byText(t("Open"));
+  const needsOpenLabels = needsOpenBtns.map((b) =>
+    b.getAttribute("aria-label"),
+  );
+  assert.deepEqual(needsOpenLabels, [
+    `${t("Open")}: Maria Silva, ${t("Conversation")} · ${t("Draft ready")}`,
+    `${t("Open")}: Maria Silva, ${t("E-mail")} · Contrato Q4`,
+    `${t("Open")}: Maria Silva, ${t("E-mail")} · Nota fiscal`,
+  ]);
+  assert.equal(
+    new Set(needsOpenLabels).size,
+    needsOpenLabels.length,
+    "Needs you Open buttons for the same person have unique aria-labels",
+  );
+
+  // O chip de categoria "Quadro" tem o mesmo texto: só interessam os botões das linhas.
+  const openBtns = byText(t("Board")).filter(
+    (b) => !b.className.includes("pn-dia-filter"),
+  );
   assert.deepEqual(
     openBtns.map((b) => b.getAttribute("aria-label")),
-    [`${t("Open on the board")}: Enviar a proposta`, t("Open on the board")],
+    [
+      `${t("Open on the board")}: Enviar a proposta, Quadro · A fazer`,
+      t("Open on the board"),
+    ],
   );
 
   const checkBtns = view.find(".pn-check");

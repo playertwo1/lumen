@@ -34,7 +34,9 @@ use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionR
 use self::motor::Env;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 use crate::whatsapp::kanban::{self, Column};
-use crate::whatsapp::resposta::{self, Status, KIND_COLUMN, KIND_DRAFT, KIND_SEEN, KIND_SUMMARY};
+use crate::whatsapp::resposta::{
+    self, Effective, Status, KIND_COLUMN, KIND_DRAFT, KIND_SEEN, KIND_SUMMARY,
+};
 use crate::whatsapp::store::Store;
 
 const ZONE: &str = TODO_TIME_ZONE;
@@ -47,8 +49,17 @@ struct Runtime {
 }
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
+    let mut state = estado::load_from(&estado::dir());
+    if state.auto_paused {
+        let now = SystemClock.now_ms();
+        let (state_changed, _) =
+            politica::with_policy_mut(|policy| migrate_legacy_auto_pause(&mut state, policy, now));
+        if state_changed {
+            persist(&state);
+        }
+    }
     Mutex::new(Runtime {
-        state: estado::load_from(&estado::dir()),
+        state,
         held: Vec::new(),
     })
 });
@@ -65,9 +76,30 @@ pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
     dose::quiet_of(rt.state.quiet_start, rt.state.quiet_end)
 }
 
-/// L-DU10: quantos dias sem resposta do outro disparam a cobrança (padrão 3).
-pub(crate) fn followup_days() -> i64 {
-    runtime().state.followup_days()
+/// Contagens do WhatsApp para o resumo do dia (J9.1): conversas esperando você e conversas esperando
+/// o outro, excluindo conversas silenciadas. Deve ser chamado dentro de `pessoal::with_store` para
+/// preservar a ordem de travamentos (`with_store` antes de `proativo::runtime()`).
+pub(crate) fn summary_chat_counts(store: &Store, now_ms: i64) -> (usize, usize) {
+    let rt = runtime();
+    summary_chat_counts_with_state(store, &rt.state, now_ms)
+}
+
+pub(crate) fn summary_chat_counts_with_state(
+    store: &Store,
+    state: &State,
+    now_ms: i64,
+) -> (usize, usize) {
+    let waiting = store
+        .chat_ids()
+        .iter()
+        .filter(|c| {
+            !state.is_chat_muted(&kanban::card_id(c))
+                && kanban::column_of(store, c) == Some(Column::NeedsYou)
+                && resposta::effective(store, c) == Effective::Needs
+        })
+        .count();
+    let waiting_other = motor::waiting_other_count(store, state, now_ms);
+    (waiting, waiting_other)
 }
 
 /// Se o silêncio configurado pelo dono vale agora (22h às 7h por padrão, ou o que ele escolheu).
@@ -90,22 +122,6 @@ fn open_promises_in(state: &State, chat_ids: &[String]) -> usize {
         .count()
 }
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
-fn hub_or_island(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 fn persist(state: &State) {
     if !estado::save_to(&estado::dir(), state) {
         crate::log::line("proativo: não foi possível gravar o estado");
@@ -113,6 +129,54 @@ fn persist(state: &State) {
 }
 
 // ── O ciclo ───────────────────────────────────────────────────────────────────
+
+/// Migra o campo legado `State::auto_paused` para `politica::PolicyState` e limpa o campo em `State`.
+/// Devolve `(state_changed, policy_changed)`.
+pub(crate) fn migrate_legacy_auto_pause(
+    state: &mut State,
+    policy: &mut politica::PolicyState,
+    now_ms: i64,
+) -> (bool, bool) {
+    if !state.auto_paused {
+        return (false, false);
+    }
+    let policy_changed = policy.adopt_legacy_auto_pause(now_ms);
+    state.auto_paused = false;
+    state.avisos.retain(|a| a.kind != Kind::AutoPaused);
+    (true, policy_changed)
+}
+
+/// Registra `Outcome::Mostrou` apenas quando `broker::deliver_proativo` entregou numa superfície e
+/// somente para categorias com contagem entregue maior que zero (excluindo `Kind::Waiting` quando
+/// `plan.waiting == 0`).
+fn record_delivered_mostrou(
+    out: &motor::Released,
+    plan: &broker::ProativoPlan,
+    mut record: impl FnMut(politica::AlertType, Option<&str>),
+) {
+    if plan.surface.is_none() {
+        return;
+    }
+    if plan.waiting > 0 {
+        for a in &out.urgent {
+            if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+                let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+                record(alert_type, target);
+            }
+        }
+    }
+    if plan.others > 0 {
+        for a in &out.group {
+            if a.kind == Kind::Waiting && plan.waiting == 0 {
+                continue;
+            }
+            if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
+                let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
+                record(alert_type, target);
+            }
+        }
+    }
+}
 
 /// Chamado no fim de cada ciclo de leitura da ponte pessoal (o de 60 s). Sem a cópia aberta não faz
 /// nada. Não cria timer nem tarefa de fundo.
@@ -122,6 +186,7 @@ pub fn after_cycle(app: &AppHandle) {
         let _ = app.emit_to("island", "proativo-pausa", ());
         let _ = app.emit("proativo-changed", ());
     }
+    let auto_paused = politica::is_auto_paused_now();
     let want = motor::wants_suggestions(&runtime().state, now);
     // As propostas da J4 abrem a cópia por conta própria: lidas antes de pegar a cópia aqui.
     let proposals = want.then(crate::agenda::pending_proposal_ids);
@@ -134,41 +199,9 @@ pub fn after_cycle(app: &AppHandle) {
             zone: ZONE,
             quota,
             proposals: proposals.as_deref(),
+            auto_paused,
         };
-        let mut out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
-        let mut blocked_keys: Vec<(String, politica::AlertType, String)> = Vec::new();
-        out.urgent.retain(|a| {
-            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
-                return true;
-            };
-            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-            if politica::is_blocked_now(alert_type, target, now) {
-                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
-                false
-            } else {
-                true
-            }
-        });
-        out.group.retain(|a| {
-            let Some(alert_type) = politica::AlertType::from_kind(a.kind) else {
-                return true;
-            };
-            let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-            if politica::is_blocked_now(alert_type, target, now) {
-                blocked_keys.push((a.key.clone(), alert_type, a.chat_id.clone()));
-                false
-            } else {
-                true
-            }
-        });
-        for (key, alert_type, chat_id) in &blocked_keys {
-            if let Some(a) = rt.state.avisos.iter_mut().find(|a| a.key == *key) {
-                a.state = AState::Dismissed;
-                out.changed = true;
-            }
-            let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
-            politica::record_now(*alert_type, target, politica::Outcome::Pulou);
-        }
+        let out = broker::with_doser(|doser| motor::tick(store, &mut rt.state, doser, &env));
         if out.changed {
             persist(&rt.state);
         }
@@ -176,16 +209,21 @@ pub fn after_cycle(app: &AppHandle) {
         rt.held = out.held.clone();
         out
     });
-    if let Some(out) = released.filter(|o| o.count() > 0) {
-        for a in out.urgent.iter().chain(out.group.iter()) {
+    if let Some(out) = released {
+        for a in &out.blocked {
             if let Some(alert_type) = politica::AlertType::from_kind(a.kind) {
                 let target = (!a.chat_id.is_empty()).then_some(a.chat_id.as_str());
-                politica::record_now(alert_type, target, politica::Outcome::Mostrou);
+                politica::record_now(alert_type, target, politica::Outcome::Pulou);
             }
         }
-        broker::deliver_proativo(app, &out, now);
-    } else if held_changed {
-        let _ = app.emit("proativo-changed", ());
+        if out.count() > 0 {
+            let plan = broker::deliver_proativo(app, &out, now);
+            record_delivered_mostrou(&out, &plan, |alert_type, target| {
+                politica::record_now(alert_type, target, politica::Outcome::Mostrou);
+            });
+        } else if held_changed {
+            let _ = app.emit("proativo-changed", ());
+        }
     }
 }
 
@@ -358,18 +396,7 @@ fn aviso_view(store: &Store, state: &State, a: &Aviso, now: i64) -> AvisoView {
     let mut has_draft = false;
     let mut sub = "";
     match a.kind {
-        Kind::Waiting => {
-            if let Some(l) = &loc {
-                text = l
-                    .copy
-                    .messages
-                    .last()
-                    .map(|m| excerpt(&m.text))
-                    .unwrap_or_default();
-                has_draft = resposta::live_draft(store, &l.chat, now).is_some();
-            }
-        }
-        Kind::FollowUp => {
+        Kind::Waiting | Kind::FollowUp => {
             if let Some(l) = &loc {
                 text = l
                     .copy
@@ -558,7 +585,7 @@ fn current_view() -> View {
             brain: "idle",
         }
     });
-    view.auto_paused = view.auto_paused || politica_paused;
+    view.auto_paused = politica_paused;
     view
 }
 
@@ -575,7 +602,7 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
 
 #[tauri::command]
 pub fn proativo_view(window: WebviewWindow) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(current_view())
 }
 
@@ -592,7 +619,7 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let mut dismissed: Option<(Kind, String)> = None;
     let res = change(|state| {
         let aviso = state
@@ -621,7 +648,7 @@ pub fn proativo_registrar(
     outcome: politica::Outcome,
     target_hash: Option<String>,
 ) -> Result<(), String> {
-    hub_or_island(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     politica::record_now(alert_type, target_hash.as_deref(), outcome);
     Ok(())
 }
@@ -632,47 +659,100 @@ pub fn proativo_pode_avisar(
     window: WebviewWindow,
     alert_type: politica::AlertType,
 ) -> Result<politica::DeliveryDecision, String> {
-    hub_or_island(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     Ok(politica::check_delivery_now(alert_type, None))
 }
 
 /// Lista todas as regras ativas (manuais e aprendidas) como frases simples para Ajustes.
 #[tauri::command]
 pub fn proativo_regras(window: WebviewWindow) -> Result<Vec<politica::RuleView>, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(politica::active_rules_now())
+}
+
+/// Núcleo puro de reativação compartilhado entre `proativo_religar`, `proativo_resume` e
+/// `proativo_apagar_regra` (para regras `RuleKind::AutoPause`).
+pub(crate) fn resume_auto_pause_in(
+    state: &mut State,
+    policy: &mut politica::PolicyState,
+    now_ms: i64,
+) {
+    policy.resume_auto_pause(now_ms);
+    motor::resume(state, now_ms);
+}
+
+/// Núcleo puro de `proativo_apagar_regra`: quando a regra é `AutoPause` (ou id `"auto-pause"`),
+/// passa pela rotina única de reativação para limpar `politica` e qualquer flag legada em `estado`.
+pub(crate) fn delete_policy_rule_in(
+    state: &mut State,
+    policy: &mut politica::PolicyState,
+    id: &str,
+    now_ms: i64,
+    zone: &str,
+) -> (Vec<politica::RuleView>, bool) {
+    let is_auto_pause = id == politica::AUTO_PAUSE_RULE_ID
+        || policy
+            .rules
+            .iter()
+            .any(|r| r.id == id && r.kind == politica::RuleKind::AutoPause);
+    if is_auto_pause {
+        resume_auto_pause_in(state, policy, now_ms);
+        return (policy.active_rules(now_ms, zone), true);
+    }
+    policy.delete_rule(id, now_ms);
+    (policy.active_rules(now_ms, zone), false)
+}
+
+/// Rotina única de reativação em runtime: limpa a pausa automática em `politica`, limpa qualquer
+/// resquício legado em `estado` e emite `proativo-changed` para manter Hub e Ajustes sincronizados.
+/// Ordem de travamentos preservada: `proativo::RUNTIME` -> `politica::POLICY` (trava folha).
+fn resume_auto_pause_runtime(app: &AppHandle) {
+    let now = SystemClock.now_ms();
+    {
+        let mut rt = runtime();
+        politica::with_policy_mut(|policy| resume_auto_pause_in(&mut rt.state, policy, now));
+        persist(&rt.state);
+    }
+    let _ = app.emit("proativo-changed", ());
 }
 
 /// Apaga uma regra ativa em Ajustes e restaura a entrega na hora.
 #[tauri::command]
 pub fn proativo_apagar_regra(
+    app: AppHandle,
     window: WebviewWindow,
     id: String,
 ) -> Result<Vec<politica::RuleView>, String> {
-    only_hub(&window)?;
-    Ok(politica::delete_rule_now(&id))
+    crate::window_guard::only_hub(&window)?;
+    let now = SystemClock.now_ms();
+    let (rules, resumed) = {
+        let mut rt = runtime();
+        let (rules, resumed) = politica::with_policy_mut(|policy| {
+            delete_policy_rule_in(&mut rt.state, policy, &id, now, ZONE)
+        });
+        if resumed {
+            persist(&rt.state);
+        }
+        (rules, resumed)
+    };
+    if resumed {
+        let _ = app.emit("proativo-changed", ());
+    }
+    Ok(rules)
 }
 
 /// "Religar": encerra a pausa automática global e restaura os avisos proativos.
 #[tauri::command]
-pub fn proativo_religar(window: WebviewWindow) -> Result<View, String> {
-    hub_or_island(&window)?;
-    politica::resume_auto_pause_now();
-    let now = SystemClock.now_ms();
-    {
-        let mut rt = runtime();
-        if rt.state.auto_paused {
-            motor::resume(&mut rt.state, now);
-            persist(&rt.state);
-        }
-    }
+pub fn proativo_religar(app: AppHandle, window: WebviewWindow) -> Result<View, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    resume_auto_pause_runtime(&app);
     Ok(current_view())
 }
 
 /// "Avisar agora" (O3): libera na hora um aviso que a dose segurou e grava a chave no estado.
 #[tauri::command]
 pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     {
         let mut rt = runtime();
@@ -685,14 +765,10 @@ pub fn proativo_release_held(window: WebviewWindow, id: String) -> Result<View, 
 
 /// "Religar" (O4): sai da pausa automática, zera a contagem de inatividade e limpa chaves antigas.
 #[tauri::command]
-pub fn proativo_resume(window: WebviewWindow) -> Result<View, String> {
-    only_hub(&window)?;
-    politica::resume_auto_pause_now();
-    let now = SystemClock.now_ms();
-    change(|state| {
-        motor::resume(state, now);
-        Ok(())
-    })
+pub fn proativo_resume(app: AppHandle, window: WebviewWindow) -> Result<View, String> {
+    crate::window_guard::only_hub(&window)?;
+    resume_auto_pause_runtime(&app);
+    Ok(current_view())
 }
 
 /// "Feita" ou "Dispensar" numa promessa.
@@ -702,7 +778,7 @@ pub fn proativo_promise_close(
     id: String,
     done: bool,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| {
         let promise = state.promise_mut(&id).ok_or("promessa não encontrada")?;
         promise.state = if done {
@@ -721,7 +797,7 @@ pub fn proativo_promise_date(
     id: String,
     date: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     change(|state| {
         motor::set_promise_date(state, &id, date.trim(), now, ZONE).map_err(String::from)
@@ -735,7 +811,7 @@ pub fn proativo_set_limit(
     chat_id: String,
     hours: i64,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| {
         if chat_id.is_empty() || chat_id.len() > 32 {
             return Err("conversa inválida".into());
@@ -846,7 +922,7 @@ fn routine_proposal_for_aviso(
 /// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
 #[tauri::command]
 pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let chat_id = {
         let rt = runtime();
         let aviso = rt
@@ -871,7 +947,7 @@ pub fn proativo_followup_draft(window: WebviewWindow, id: String) -> Result<View
 /// "Criar rotina": envia uma proposta em memória para `rotinas` (nunca salva nem aprova sozinha).
 #[tauri::command]
 pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let aviso = {
         let rt = runtime();
         let aviso = rt
@@ -896,7 +972,7 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
 /// O limite de "esperando resposta do outro", em dias (1 a 30; padrão 3).
 #[tauri::command]
 pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| {
         let clamped = estado::clamp_followup_days(days);
         state.followup_days = if clamped == estado::DEFAULT_FOLLOWUP_DAYS {
@@ -911,7 +987,7 @@ pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<Vi
 /// O silêncio: de `start` (1 a 24) até `end` (0 a 23) do dia seguinte. Valor inválido é recusado.
 #[tauri::command]
 pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| {
         if !(1..=24).contains(&start) || !(0..=23).contains(&end) || start == end {
             return Err("horário inválido".into());
@@ -1020,7 +1096,7 @@ pub fn proativo_feedback(
     id: String,
     action: String,
 ) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     let mut target_info: Option<(Kind, String)> = None;
     let res = change(|state| {
@@ -1046,7 +1122,7 @@ pub fn proativo_feedback(
 /// Apaga uma regra da lista "O que o Lumen aprendeu".
 #[tauri::command]
 pub fn proativo_delete_rule(window: WebviewWindow, id: String) -> Result<View, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(|state| delete_rule(state, &id).map_err(String::from))
 }
 
@@ -1098,8 +1174,9 @@ mod tests {
             zone: TZ,
             quota: Status::Ok,
             proposals: None,
+            auto_paused: false,
         };
-        let out = motor::tick(&store, &mut state, &mut doser, &env);
+        let out = motor::tick_with_policy(&store, &mut state, &mut doser, &env, |_, _, _| false);
         let view = build_view(&store, &state, &out.held, now, Status::Ok);
         assert!(view.held.is_empty());
         assert!(!view.auto_paused);
@@ -1138,7 +1215,7 @@ mod tests {
         let mut doser = dose::Doser::default();
         let chat_ids = vec![kanban::card_id(A)];
 
-        motor::tick(
+        motor::tick_with_policy(
             &store,
             &mut state,
             &mut doser,
@@ -1147,7 +1224,9 @@ mod tests {
                 zone: TZ,
                 quota: Status::Ok,
                 proposals: None,
+                auto_paused: false,
             },
+            |_, _, _| false,
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 1);
         assert_eq!(
@@ -1160,7 +1239,7 @@ mod tests {
         // Sexta: lembrete sai.
         clock.advance_min(48 * 60);
         let fri = clock.now_ms();
-        motor::tick(
+        motor::tick_with_policy(
             &store,
             &mut state,
             &mut doser,
@@ -1169,7 +1248,9 @@ mod tests {
                 zone: TZ,
                 quota: Status::Ok,
                 proposals: None,
+                auto_paused: false,
             },
+            |_, _, _| false,
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 1);
         let before_done = build_view(&store, &state, &[], fri, Status::Ok);
@@ -1180,7 +1261,7 @@ mod tests {
         clock.advance_min(15);
         let done_ts = clock.now_ms();
         store.upsert(A, "", vec![msg("a2", true, "Pronto, enviei!", done_ts)]);
-        motor::tick(
+        motor::tick_with_policy(
             &store,
             &mut state,
             &mut doser,
@@ -1189,7 +1270,9 @@ mod tests {
                 zone: TZ,
                 quota: Status::Ok,
                 proposals: None,
+                auto_paused: false,
             },
+            |_, _, _| false,
         );
         assert_eq!(open_promises_in(&state, &chat_ids), 0);
         let after_done = build_view(&store, &state, &[], done_ts, Status::Ok);
@@ -1409,5 +1492,304 @@ mod tests {
         assert!(delete_rule(&mut state, &rule_id).is_ok());
         assert!(!state.is_chat_muted(&chat_id));
         assert!(delete_rule(&mut state, &rule_id).is_err());
+    }
+
+    #[test]
+    fn record_delivered_mostrou_skips_suppressed_and_undelivered_items() {
+        use std::collections::BTreeMap;
+
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let chat_id = kanban::card_id(A);
+        let waiting_aviso = Aviso {
+            key: format!("espera:{chat_id}:m1"),
+            kind: Kind::Waiting,
+            chat_id: chat_id.clone(),
+            ref_id: "m1".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let promise_aviso = Aviso {
+            key: "promessa:pr-1".into(),
+            kind: Kind::Promise,
+            chat_id: chat_id.clone(),
+            ref_id: "pr-1".into(),
+            at_ms: now,
+            state: AState::New,
+        };
+        let island_avail = broker::SurfaceAvailability {
+            island_available: true,
+            toast_available: false,
+            self_chat_enabled: false,
+        };
+        let no_surface = broker::SurfaceAvailability::default();
+
+        // 1) falaCaladas mutes "conversa" with waiting-only -> zero Mostrou entries.
+        let mut caladas = BTreeMap::new();
+        caladas.insert("conversa".to_string(), now + 7 * 86_400_000);
+        let waiting_only = motor::Released {
+            urgent: vec![waiting_aviso.clone()],
+            ..motor::Released::default()
+        };
+        let plan_muted_only = broker::plan_proativo(1, 0, &caladas, now, island_avail);
+        assert!(plan_muted_only.surface.is_none());
+        let mut policy = politica::PolicyState::default();
+        record_delivered_mostrou(&waiting_only, &plan_muted_only, |at, tg| {
+            policy.record(at, tg, politica::Outcome::Mostrou, now);
+        });
+        assert!(
+            policy.entries.is_empty(),
+            "suppressed waiting-only must record zero Mostrou"
+        );
+
+        // 2) falaCaladas mutes "conversa" with waiting + promise -> Mostrou only for Promise.
+        let mixed = motor::Released {
+            urgent: vec![waiting_aviso.clone()],
+            group: vec![promise_aviso.clone()],
+            ..motor::Released::default()
+        };
+        let plan_mixed = broker::plan_proativo(1, 1, &caladas, now, island_avail);
+        assert_eq!(plan_mixed.surface, Some(broker::Surface::Island));
+        assert_eq!(plan_mixed.waiting, 0);
+        assert_eq!(plan_mixed.others, 1);
+        record_delivered_mostrou(&mixed, &plan_mixed, |at, tg| {
+            policy.record(at, tg, politica::Outcome::Mostrou, now);
+        });
+        assert_eq!(policy.entries.len(), 1);
+        assert_eq!(policy.entries[0].alert_type, politica::AlertType::Promise);
+
+        // 3) pick_proativo_surface returns None -> zero Mostrou entries even when unmuted.
+        let empty_caladas = BTreeMap::new();
+        let plan_none = broker::plan_proativo(1, 1, &empty_caladas, now, no_surface);
+        assert!(plan_none.surface.is_none());
+        let mut policy_none = politica::PolicyState::default();
+        record_delivered_mostrou(&mixed, &plan_none, |at, tg| {
+            policy_none.record(at, tg, politica::Outcome::Mostrou, now);
+        });
+        assert!(
+            policy_none.entries.is_empty(),
+            "undelivered notice with surface None must record zero Mostrou"
+        );
+
+        // 4) Unmuted with available surface -> records Mostrou for both Waiting and Promise.
+        let plan_full = broker::plan_proativo(1, 1, &empty_caladas, now, island_avail);
+        assert_eq!(plan_full.surface, Some(broker::Surface::Island));
+        let mut policy_full = politica::PolicyState::default();
+        record_delivered_mostrou(&mixed, &plan_full, |at, tg| {
+            policy_full.record(at, tg, politica::Outcome::Mostrou, now);
+        });
+        assert_eq!(policy_full.entries.len(), 2);
+        assert_eq!(
+            policy_full.entries[0].alert_type,
+            politica::AlertType::Waiting
+        );
+        assert_eq!(
+            policy_full.entries[1].alert_type,
+            politica::AlertType::Promise
+        );
+    }
+
+    #[test]
+    fn legacy_estado_auto_paused_migrates_into_politica_and_clears_legacy_flag() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let legacy_json = r#"{"quietStart":22,"quietEnd":7,"limits":{},"promises":[],"avisos":[{"key":"pausa-auto","kind":"autoPaused","chatId":"","refId":"","atMs":100,"state":"new"}],"scanMs":10,"suggestMs":20,"quotaTold":false,"autoPaused":true}"#;
+        let mut state: State = serde_json::from_str(legacy_json).unwrap();
+        assert!(state.auto_paused);
+        let mut policy = politica::PolicyState::default();
+
+        let (state_changed, policy_changed) =
+            migrate_legacy_auto_pause(&mut state, &mut policy, now);
+        assert!(state_changed);
+        assert!(policy_changed);
+        assert!(
+            !state.auto_paused,
+            "legacy flag must be cleared on migration"
+        );
+        assert!(state.avisos.iter().all(|a| a.kind != Kind::AutoPaused));
+        assert!(policy.is_auto_paused(now));
+        assert!(policy.resume_notice_sent);
+
+        // Idempotent on second run.
+        assert_eq!(
+            migrate_legacy_auto_pause(&mut state, &mut policy, now),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn all_three_reactivation_paths_clear_politica_and_legacy_estado_auto_pause() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Pode mandar hoje?", now - 5 * 3_600_000)],
+        );
+
+        // Path 1: Settings `proativo_apagar_regra("auto-pause")` via `delete_policy_rule_in`.
+        let mut state = State {
+            auto_paused: true,
+            ..State::default()
+        };
+        let mut policy = politica::PolicyState::default();
+        policy.adopt_legacy_auto_pause(now);
+        policy.record(
+            politica::AlertType::BomDia,
+            None,
+            politica::Outcome::Calou,
+            now,
+        );
+        assert!(policy.is_auto_paused(now));
+
+        // Deleting a non-auto-pause rule leaves auto-pause intact.
+        let (rules_after_mute, resumed_mute) =
+            delete_policy_rule_in(&mut state, &mut policy, "mute:bomDia", now, TZ);
+        assert!(!resumed_mute);
+        assert!(policy.is_auto_paused(now));
+        assert_eq!(rules_after_mute.len(), 1);
+        assert_eq!(rules_after_mute[0].kind, politica::RuleKind::AutoPause);
+
+        // Deleting "auto-pause" clears both PolicyState and legacy State.auto_paused.
+        let (rules_after_auto, resumed_auto) = delete_policy_rule_in(
+            &mut state,
+            &mut policy,
+            politica::AUTO_PAUSE_RULE_ID,
+            now,
+            TZ,
+        );
+        assert!(resumed_auto);
+        assert!(rules_after_auto.is_empty());
+        assert!(!policy.is_auto_paused(now));
+        assert!(!state.auto_paused);
+
+        // Next motor::tick runs normally after reactivation.
+        let mut doser = dose::Doser::default();
+        let env = Env {
+            now_ms: now,
+            zone: TZ,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: policy.is_auto_paused(now),
+        };
+        let out = motor::tick_with_policy(&store, &mut state, &mut doser, &env, |at, tg, ms| {
+            policy.is_blocked(at, tg, ms)
+        });
+        assert_eq!(out.urgent.len(), 1, "next tick resumes alerts normally");
+
+        // Paths 2 & 3: Island `proativo_religar` and Hub `proativo_resume` both use
+        // `resume_auto_pause_in`, clearing PolicyState and legacy State.auto_paused identically.
+        let mut state_island = State {
+            auto_paused: true,
+            ..State::default()
+        };
+        let mut policy_island = politica::PolicyState::default();
+        policy_island.adopt_legacy_auto_pause(now);
+        resume_auto_pause_in(&mut state_island, &mut policy_island, now);
+        assert!(!policy_island.is_auto_paused(now));
+        assert!(!state_island.auto_paused);
+        assert_eq!(policy_island.resumed_at_ms, now);
+        assert_eq!(state_island.last_interaction_ms, Some(now));
+    }
+
+    #[test]
+    fn aviso_view_waiting_resolves_ref_id_and_falls_back_to_last_when_evicted() {
+        let clock = FakeClock::at(2026, 12, 7, 14, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![
+                msg(
+                    "m1",
+                    false,
+                    "Pode mandar o contrato até sexta?",
+                    now - 6 * 3_600_000,
+                ),
+                msg("m2", true, "Mando ainda hoje!", now - 1_000),
+            ],
+        );
+        let chat_id = kanban::card_id(A);
+        let state = State::default();
+
+        let matched = aviso_view(
+            &store,
+            &state,
+            &Aviso {
+                key: format!("espera:{chat_id}:m1"),
+                kind: Kind::Waiting,
+                chat_id: chat_id.clone(),
+                ref_id: "m1".into(),
+                at_ms: now,
+                state: AState::New,
+            },
+            now,
+        );
+        assert_eq!(matched.text, "Pode mandar o contrato até sexta?");
+
+        let evicted = aviso_view(
+            &store,
+            &state,
+            &Aviso {
+                key: format!("espera:{chat_id}:old"),
+                kind: Kind::Waiting,
+                chat_id,
+                ref_id: "evicted-id".into(),
+                at_ms: now,
+                state: AState::New,
+            },
+            now,
+        );
+        assert_eq!(evicted.text, "Mando ainda hoje!");
+    }
+
+    #[test]
+    fn summary_chat_counts_excludes_muted_chats() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let b = "5500000000002@s.whatsapp.net";
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Pode mandar o contrato?",
+                now - 5 * 3_600_000,
+            )],
+        );
+        store.upsert(
+            b,
+            "Bruno Sintetico",
+            vec![msg(
+                "b1",
+                true,
+                "Conseguiu revisar o orçamento?",
+                now - 4 * 86_400_000,
+            )],
+        );
+        let mut state = State::default();
+        assert_eq!(summary_chat_counts_with_state(&store, &state, now), (1, 1));
+
+        let a_id = kanban::card_id(A);
+        let b_id = kanban::card_id(b);
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{b_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id: b_id,
+            at_ms: now,
+        });
+        assert_eq!(summary_chat_counts_with_state(&store, &state, now), (1, 0));
+
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{a_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id: a_id,
+            at_ms: now,
+        });
+        assert_eq!(summary_chat_counts_with_state(&store, &state, now), (0, 0));
     }
 }

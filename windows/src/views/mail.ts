@@ -14,6 +14,7 @@ import { wirePopupMenu } from "./a11y";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { State } from "../core/state";
+import { liveBannerSlot, statusBanner } from "../core/live-region";
 import { effectiveMailUnread } from "../core/compact";
 import {
   MAIL_BLUE,
@@ -319,19 +320,23 @@ export function buildMailCard(host: MailCardHost): MailCard {
       if (restoreSearchFocus) field.focus();
     } else {
       head.append(h("span", { class: "mail-inbox-label", text: t("Inbox") }));
-      // Mostra a contagem de avisos pendentes no notch + botão Limpar para silenciar o acumulado sem alterar a caixa.
+      // Mostra a contagem de avisos pendentes na Ilha + botão Limpar para silenciar o acumulado sem alterar a caixa.
       unreadTag.textContent =
         badgeUnread > 9999 ? "9999+" : String(badgeUnread);
-      unreadTag.title = `${badgeUnread} não lidos no notch (caixa: ${d.unread})`;
+      unreadTag.title = t("{badge} unread in the Island (inbox: {inbox})", {
+        badge: badgeUnread,
+        inbox: d.unread,
+      });
       unreadTag.style.display = badgeUnread > 0 ? "" : "none";
+      const clearUnreadLabel = t("Clear unread notification from the Island");
       const clearBtn =
         badgeUnread > 0
           ? h(
               "button",
               {
                 class: "mail-clear-btn",
-                title: "Limpar notificação de não lidos do notch",
-                "aria-label": "Limpar notificação de não lidos do notch",
+                title: clearUnreadLabel,
+                "aria-label": clearUnreadLabel,
                 onclick: () => State.dismissMailUnread(d.unread),
               },
               svg(ICONS.bellSlash, 10, { stroke: 2 }),
@@ -461,7 +466,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
     for (const f of MAIL_FILTERS) {
       filters.append(
         h("button", {
-          class: f === filter ? "mail-chip on" : "mail-chip",
+          type: "button",
+          class:
+            f === filter ? "mail-chip hit-target on" : "mail-chip hit-target",
           text: filterTitle(f),
           onclick: () => {
             filter = f;
@@ -485,20 +492,19 @@ export function buildMailCard(host: MailCardHost): MailCard {
     if (!d.running) {
       const msg = isNativo
         ? d.error?.trim() ||
-          "Conecte sua conta em Central → E-mail → Contas conectadas."
+          t("Connect your account in Hub → Mail → Connected accounts.")
         : isMailCraft
-          ? d.error?.trim() ||
-            "Conecte o MailCraft (--control 7991 ou MCP local) em Central → E-mail."
+          ? d.error?.trim() || t("Connect MailCraft in Hub → Mail.")
           : t("Open Outlook (the classic one) to see your mail here.");
       listBody.append(h("div", { class: "mail-empty", text: msg }));
       return;
     }
     if (searchFailed) {
       listBody.append(
-        h("div", {
+        statusBanner({
           class: "mail-empty",
-          role: "status",
           text: "Não foi possível buscar os e-mails.",
+          dedupeKey: "views:mail:search-failed",
         }),
         h("button", {
           class: "link-btn mail-retry",
@@ -575,7 +581,11 @@ export function buildMailCard(host: MailCardHost): MailCard {
           : preview.text.trim() || " ";
     const isMc = m.storeId === "mailcraft" || m.storeId === "nativo";
     const actions = h("div", { class: "mail-actions" });
-    const openError = h("span", { class: "mail-empty", role: "status" });
+    const openError = liveBannerSlot({
+      tag: "span",
+      class: "mail-empty",
+      politeness: "assertive",
+    });
     actions.append(
       h("button", {
         id: "mail-detail-open",
@@ -587,11 +597,13 @@ export function buildMailCard(host: MailCardHost): MailCard {
               ? "Abrir no MailCraft"
               : t("Open in Outlook"),
         onclick: () => {
-          openError.remove();
+          openError.clear();
+          openError.el.remove();
           void MailBridge.openChecked(m).catch(() => {
-            openError.textContent =
-              "Não foi possível abrir a mensagem no aplicativo.";
-            actions.append(openError);
+            openError.show("Não foi possível abrir a mensagem no aplicativo.", {
+              force: true,
+            });
+            actions.append(openError.el);
           });
         },
       }),
@@ -676,6 +688,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
       if (menuOpen) moreMenu.open({ focus: !restoreFocus });
       actions.append(h("span", { class: "mail-dots-wrap" }, dots, more));
     }
+    const clearDetailLabel = t("Clear unread notification from the Island");
     const clearDetailBtn =
       badgeUnread > 0
         ? h(
@@ -683,8 +696,8 @@ export function buildMailCard(host: MailCardHost): MailCard {
             {
               id: "mail-detail-clear",
               class: "mail-clear-btn detail",
-              title: "Limpar notificação de não lidos do notch",
-              "aria-label": "Limpar notificação de não lidos do notch",
+              title: clearDetailLabel,
+              "aria-label": clearDetailLabel,
               onclick: () => {
                 State.dismissMailUnread(d.unread);
                 drawDetail();
@@ -715,7 +728,12 @@ export function buildMailCard(host: MailCardHost): MailCard {
       h(
         "div",
         { class: "mail-detail-text" },
-        h("div", { ...(preview ? {} : { role: "status" }), text }),
+        preview
+          ? h("div", { text })
+          : statusBanner({
+              text,
+              dedupeKey: `views:mail:preview:${m.entryId}`,
+            }),
       ),
       m.subject || "Corpo do e-mail",
     );
