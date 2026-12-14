@@ -20,6 +20,13 @@ export const COLUMN_ORDER: KanbanColumn[] = [
   "nao",
 ];
 
+/** Colunas ativas sempre visíveis acima da dobra. */
+export const ACTIVE_COLUMNS: KanbanColumn[] = [
+  "precisa",
+  "afazer",
+  "esperando",
+];
+
 /** Colunas terminais recolhidas quando vazias, com alternador compacto na barra superior. */
 export const TERMINAL_COLUMNS: KanbanColumn[] = ["feito", "nao"];
 
