@@ -924,7 +924,6 @@ test("CommandIndex and SettingsSearch - caches avoid per-keystroke corpus and me
   }
 });
 
-
 test("CommandIndex - indexes Open My Day, open Board cards (ACTIVE_COLUMNS only), and recent agent sessions", async () => {
   const prevStorage = globalThis.localStorage;
   globalThis.localStorage = { getItem: () => null, setItem: () => {} };

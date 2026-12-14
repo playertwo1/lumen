@@ -260,21 +260,21 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
     boardCards: (data.boardCards ?? [])
       .filter((card) => ACTIVE_COLUMN_SET.has(card.column))
       .map((card) => ({
-      card,
-      norm: normalize(
-        [
-          card.title,
-          card.summary ?? "",
-          card.mail?.sender ?? "",
-          card.mail?.subject ?? "",
-          columnTitle(card.column),
-          "quadro",
-          "kanban",
-          "cartao",
-          isSessionCard(card) ? "sessao" : "",
-        ].join(" "),
-      ),
-    })),
+        card,
+        norm: normalize(
+          [
+            card.title,
+            card.summary ?? "",
+            card.mail?.sender ?? "",
+            card.mail?.subject ?? "",
+            columnTitle(card.column),
+            "quadro",
+            "kanban",
+            "cartao",
+            isSessionCard(card) ? "sessao" : "",
+          ].join(" "),
+        ),
+      })),
     sessions: sortedSessions.map((session) => ({
       session,
       norm: normalize(
