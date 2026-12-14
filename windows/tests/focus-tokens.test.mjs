@@ -58,6 +58,11 @@ test("focus-tokens.css defines shared tokens, global two-color :focus-visible, a
     /--focus-ring-separator:\s*(#[0-9a-fA-F]{6})/,
   )?.[1];
   assert.ok(ringColor && sepColor);
+  assert.equal(
+    ringColor.toUpperCase(),
+    "#E99A3D",
+    `expected --focus-ring-color to be copper-amber #E99A3D, got ${ringColor}`,
+  );
 
   // Outer ring against dark card surfaces (#141518, #18191c, #1f2024, #0b0c0e).
   for (const darkSurface of ["#0b0c0e", "#141518", "#18191c", "#1f2024"]) {
@@ -77,6 +82,32 @@ test("focus-tokens.css defines shared tokens, global two-color :focus-visible, a
     contrastRatio(ringColor, sepColor) >= 3,
     `expected ${ringColor} against ${sepColor} to meet 3:1 contrast`,
   );
+});
+
+test("no :focus-visible rule hardcodes banned teal, blue, indigo, or translucent white focus colors", () => {
+  const files = [
+    "style.css",
+    "settings/settings.css",
+    "hub/hub.css",
+    "painel/painel.css",
+  ];
+  const bannedFocusColor =
+    /(#5eead4|#2dd4bf|#60a5fa|#818cf8|#8b93ff|#6e56cf|#8b5cf6|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0?\.5\s*\))/i;
+
+  for (const file of files) {
+    const css = readCss(file).replace(/\/\*[\s\S]*?\*\//g, "");
+    const ruleRegex = /([^{}]+)\{([^{}]*)\}/g;
+    for (const match of css.matchAll(ruleRegex)) {
+      const selector = match[1].trim();
+      const body = match[2];
+      if (!selector.includes(":focus-visible")) continue;
+      assert.doesNotMatch(
+        body,
+        bannedFocusColor,
+        `Banned hardcoded focus color in ${file} on selector: ${selector}`,
+      );
+    }
+  }
 });
 
 test("all four entry stylesheets import focus-tokens.css at the top", () => {
@@ -183,4 +214,25 @@ test("pill.css imports focus-tokens.css and does not override :focus-visible wit
     /\.pbtn:focus-visible/,
     "pill/pill.css should inherit the shared two-color :focus-visible ring",
   );
+});
+
+test("lumen.html and mochi.html import focus-tokens.css and targets.css without outline suppression", () => {
+  for (const htmlFile of ["../lumen.html", "../mochi.html"]) {
+    const html = readCss(htmlFile);
+    assert.match(
+      html,
+      /<link\s+rel="stylesheet"\s+href="\/src\/focus-tokens\.css"\s*\/?>/,
+      `${htmlFile} should import /src/focus-tokens.css`,
+    );
+    assert.match(
+      html,
+      /<link\s+rel="stylesheet"\s+href="\/src\/core\/targets\.css"\s*\/?>/,
+      `${htmlFile} should import /src/core/targets.css`,
+    );
+    assert.doesNotMatch(
+      html,
+      /outline\s*:\s*(none|0)\b/i,
+      `${htmlFile} must not suppress focus outlines`,
+    );
+  }
 });

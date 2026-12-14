@@ -1,6 +1,7 @@
 // Ajustes → Geral → Backup: "Fazer backup das configurações" e "Restaurar backup…". Tudo por cliques: o
 // seletor de arquivos do sistema abre no Rust, a tela só mostra o que vai mudar e o botão "Restaurar".
 
+import { alertBanner, statusBanner } from "../core/live-region";
 import { h, clear } from "../views/dom";
 import {
   BackupBridge,
@@ -32,11 +33,9 @@ export function backupRows(): HTMLElement[] {
   function say(kind: "ok" | "err" | "warn", text: string) {
     clear(body);
     body.append(
-      h("div", {
-        class: `notice ${kind}`,
-        role: kind === "err" ? "alert" : "status",
-        text,
-      }),
+      kind === "err"
+        ? alertBanner({ class: `notice ${kind}`, text })
+        : statusBanner({ class: `notice ${kind}`, text }),
     );
   }
 
@@ -62,7 +61,7 @@ export function backupRows(): HTMLElement[] {
       ),
     );
     if (view.note)
-      body.append(h("div", { class: "notice warn", text: view.note }));
+      body.append(statusBanner({ class: "notice warn", text: view.note }));
     const row = h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" });
     if (view.canRestore) {
       body.append(
@@ -111,9 +110,8 @@ export function backupRows(): HTMLElement[] {
     if (!r.ok) return say("err", r.error);
     clear(body);
     body.append(
-      h("div", {
+      statusBanner({
         class: "notice ok",
-        role: "status",
         text: restoredLine(r.value),
       }),
     );

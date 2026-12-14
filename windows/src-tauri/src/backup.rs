@@ -343,48 +343,6 @@ pub fn preview(config_dir: &Path, incoming: &Incoming) -> Vec<Item> {
         .collect()
 }
 
-/// Grava cada arquivo por um temporário e uma troca.
-#[allow(dead_code)]
-pub fn write_files(
-    config_dir: &Path,
-    files: &[(String, Value, Option<Value>)],
-) -> Result<usize, String> {
-    write_files_with(config_dir, files, |path, bytes| {
-        std::fs::write(path, bytes)?;
-        Ok(())
-    })
-}
-
-#[allow(dead_code)]
-fn write_files_with<F>(
-    config_dir: &Path,
-    files: &[(String, Value, Option<Value>)],
-    mut write: F,
-) -> Result<usize, String>
-where
-    F: FnMut(&Path, &[u8]) -> std::io::Result<()>,
-{
-    let mut written = 0;
-    for (name, value, _) in files {
-        if !is_allowed(name) {
-            continue;
-        }
-        let dest = config_dir.join(name);
-        let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-        let temp = dest.with_extension(format!("json.lumen-{}", std::process::id()));
-        crate::platform::ensure_private_dir(config_dir)
-            .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
-        write(&temp, &bytes)
-            .and_then(|()| std::fs::rename(&temp, &dest))
-            .map_err(|_| {
-                let _ = std::fs::remove_file(&temp);
-                "Não consegui gravar os arquivos.".to_string()
-            })?;
-        written += 1;
-    }
-    Ok(written)
-}
-
 type FileSnapshots = Vec<(String, Option<Vec<u8>>)>;
 
 /// Snapshot every target before writing; a failed read aborts before any mutation.
@@ -540,14 +498,6 @@ where
 
 // ── Telas ─────────────────────────────────────────────────────────────────────
 
-fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 fn stamp() -> (String, String) {
     let t = crate::platform::local_time();
     (
@@ -590,7 +540,7 @@ pub struct Made {
 /// "Fazer backup das configurações": o seletor do sistema para salvar, e o zip.
 #[tauri::command]
 pub async fn backup_criar(window: WebviewWindow, app: AppHandle) -> Result<Option<Made>, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let (human, file_stamp) = stamp();
     let suggested = format!("Lumen-backup-{}.zip", &file_stamp[..8]);
     let picked = tauri::async_runtime::spawn_blocking(move || {
@@ -631,7 +581,7 @@ pub async fn backup_abrir(
     window: WebviewWindow,
     app: AppHandle,
 ) -> Result<Option<Preview>, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let picked = tauri::async_runtime::spawn_blocking(move || {
         crate::platform::pick_zip_file(&app, "Escolher o backup do Lumen")
     })
@@ -653,7 +603,7 @@ pub async fn backup_abrir(
 /// "Desistir" na lista do que vai mudar.
 #[tauri::command]
 pub fn backup_cancelar(window: WebviewWindow) -> Result<(), String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     *pending() = None;
     Ok(())
 }
@@ -669,7 +619,7 @@ pub struct Restored {
 /// "Restaurar": guarda um zip datado do que há agora e só então grava.
 #[tauri::command]
 pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restored, String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     let Some(incoming) = pending().take() else {
         return Err("Escolha o backup de novo.".into());
     };
@@ -719,7 +669,7 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
 /// "Reiniciar o Lumen" depois de restaurar.
 #[tauri::command]
 pub fn backup_reiniciar(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
-    so_hub(&window)?;
+    crate::only_hub(&window)?;
     app.restart()
 }
 
@@ -820,8 +770,7 @@ mod tests {
         let originals = snapshot_files(&dir, &files).unwrap();
         let result =
             write_files_with_rollback_using(&dir, &files, &originals, |dir, items, changed| {
-                write_files_with(dir, &items[..1], |path, bytes| std::fs::write(path, bytes))?;
-                changed.push("settings.json".into());
+                write_files_tracked(dir, &items[..1], changed)?;
                 Err("Falha simulada na segunda gravação.".into())
             });
         assert!(result.is_err());
@@ -979,7 +928,11 @@ mod tests {
         let items = preview(&config, &back);
         assert!(items.iter().all(|i| i.state == State::New));
         let planned = final_files(&config, &back);
-        assert_eq!(write_files(&config, &planned).unwrap(), 2);
+        let mut changed = Vec::new();
+        assert_eq!(
+            write_files_tracked(&config, &planned, &mut changed).unwrap(),
+            2
+        );
         assert_eq!(
             read_json(&config.join("orbit.json")).unwrap(),
             json!({ "root": "x", "webPort": 1 })
