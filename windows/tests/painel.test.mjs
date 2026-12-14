@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { beforeEach, mock, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush } from "./helpers.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -3022,11 +3022,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
     "o contador da aba Meu dia leva as atrasadas e as de hoje",
   );
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
-  const concluir = page
-    .find("button")
-    .filter((b) =>
-      (b.getAttribute("aria-label") ?? "").startsWith("Concluir:"),
-    );
+  const concluir = page.find(".pn-check");
   assert.equal(concluir.length, 2);
   assert.deepEqual(
     concluir.map((b) => b.getAttribute("aria-label")),
@@ -3729,11 +3725,13 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     0,
     "o cartão separado do Lumen deixou de existir",
   );
-  // Pendência do quadro aparece em Precisa de você com rótulo Quadro e aria-label completo.
+  // Pendência do quadro aparece em Precisa de você com botões Concluir e Quadro.
   const precisa = colunas[0].find(".pn-dia-needs")[0];
   assert.ok(precisa, "Precisa de você usa classe dedicada");
-  const abrirBtn = precisa.find("button")[0];
-  assert.equal(abrirBtn.textContent, "Quadro");
+  const abrirBtn = precisa
+    .find("button")
+    .find((b) => b.textContent === "Quadro");
+  assert.ok(abrirBtn, "botão Quadro presente na linha da pendência");
   assert.match(
     abrirBtn.getAttribute("aria-label") ?? "",
     /Abrir no quadro: Enviar a proposta/,
@@ -4060,7 +4058,7 @@ test("Meu dia: Abrir no quadro troca para a aba Quadro no painel e destaca o car
   const destaqueBtn = abrirBtns.find(
     (b) =>
       b.getAttribute("aria-label") ===
-      "Abrir no quadro: Enviar contrato revisado",
+      "Abrir no quadro: Enviar contrato revisado, Quadro · Esperando alguém · Aguardando retorno.",
   );
   assert.ok(destaqueBtn, "encontra botão do cartão pr-destaque");
   destaqueBtn.fire("click");
@@ -4217,18 +4215,30 @@ test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagen
   painel.select("dia");
   await flush();
 
-  // Clique no título abre a tarefa em Tarefas via tasks_open_page(id)
+  // Clique no título expande o editor inline (sem abrir o Hub) e Abrir no Hub aciona tasks_open_page(id)
   const linkBtn = page
     .find(".pn-dia-task-link")
     .find((b) => b.textContent === "Revisar contrato");
   assert.ok(linkBtn, "título da tarefa é clicável");
   linkBtn.fire("click");
   await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "tasks_open_page").length,
+    0,
+    "clique no título abre editor inline em vez do Hub",
+  );
+  const editor = page.find(".pn-dia-task-editor")[0];
+  assert.ok(editor, "editor inline aparece na linha clicada");
+  editor
+    .find("button")
+    .find((b) => b.textContent === "Abrir no Hub")
+    .fire("click");
+  await flush();
   assert.ok(
     sent.some(
       ([c, a]) => c === "tasks_open_page" && a?.taskId === "t-atrasada",
     ),
-    "clique no título abre a tarefa no Hub",
+    "ação explícita Abrir no Hub abre a tarefa no Hub",
   );
 
   // Adiar 1 h traz Desfazer no flash
@@ -4714,7 +4724,16 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   assert.match(text, /Café com Nina/);
   assert.match(text, /Pagar o boleto/);
   assert.match(text, /Revisão do cadastro/);
-  assert.match(text, /Enviar a proposta/);
+  assert.match(
+    text,
+    /Ver mais 1/,
+    "exibe os 3 prioritários por padrão e botão Ver mais para o restante",
+  );
+  assert.doesNotMatch(
+    text,
+    /Enviar a proposta/,
+    "4º item fica oculto até expandir ou filtrar",
+  );
 
   // Permissão embutida respeita CLICK_GUARD_MS e aciona actions.decide().
   const perm = page.find(".pn-perm-inline")[0];
@@ -4783,6 +4802,9 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
 
   painel.select("dia");
   await flush();
+  button(page, "Ver mais 1").fire("click");
+  await flush();
+  assert.match(page.textContent, /Mostrar menos/);
   const boardRow = page
     .find(".pn-dia-row")
     .find((r) => /Enviar a proposta/.test(r.textContent));
@@ -4798,6 +4820,250 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   assert.equal(painel.timers(), 1, "nenhum timer novo foi criado");
   painel.setShown(false);
   assert.equal(painel.timers(), 0);
+});
+
+test("Meu dia: categoriasPrecisa e filtrarPrecisa aplicam limite de 3, contagem e fallback", () => {
+  const item = (id, kind, priority) => ({
+    id,
+    kind,
+    title: id,
+    sub: kind,
+    actionLabel: "Abrir",
+    target: { area: "whatsapp", id },
+    priority,
+    ts: 1000,
+  });
+  const singleKind = [item("w1", "conversa", 20), item("w2", "conversa", 40)];
+  assert.deepEqual(
+    diaCore.categoriasPrecisa(singleKind),
+    [],
+    "categoria única não exibe barra de filtros",
+  );
+
+  const mixed = [
+    item("w1", "conversa", 20),
+    item("e1", "email", 25),
+    item("p1", "proposta", 30),
+    item("q1", "quadro", 35),
+    item("e2", "email", 45),
+    item("e3", "email", 46),
+    item("e4", "email", 47),
+  ];
+  assert.deepEqual(diaCore.categoriasPrecisa(mixed), [
+    { id: "all", count: 7 },
+    { id: "conversa", count: 1 },
+    { id: "email", count: 4 },
+    { id: "proposta", count: 1 },
+    { id: "quadro", count: 1 },
+  ]);
+
+  const collapsed = diaCore.filtrarPrecisa(mixed, "all", false);
+  assert.equal(collapsed.effectiveFilter, "all");
+  assert.equal(collapsed.total, 7);
+  assert.equal(collapsed.visible.length, 3);
+  assert.equal(collapsed.hiddenCount, 4);
+
+  const emailCollapsed = diaCore.filtrarPrecisa(mixed, "email", false);
+  assert.equal(emailCollapsed.effectiveFilter, "email");
+  assert.equal(emailCollapsed.total, 4);
+  assert.equal(emailCollapsed.visible.length, 3);
+  assert.equal(emailCollapsed.hiddenCount, 1);
+
+  const emailExpanded = diaCore.filtrarPrecisa(mixed, "email", true);
+  assert.equal(emailExpanded.visible.length, 4);
+  assert.equal(emailExpanded.hiddenCount, 0);
+
+  const fallback = diaCore.filtrarPrecisa(mixed, "agente", false);
+  assert.equal(
+    fallback.effectiveFilter,
+    "all",
+    "categoria sem itens volta para Tudo",
+  );
+  assert.equal(fallback.total, 7);
+});
+
+test("Meu dia: coluna esquerda usa scrollableRegion único, filtros atualizam contador preservando foco e estado sobrevive a redesenhos", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  const now = Date.now();
+  // Os compromissos ficam dentro do dia de hoje: perto da meia-noite (CI em UTC) "agora + 25 min" caía amanhã.
+  const inicioDoDia = new Date(now);
+  inicioDoDia.setHours(0, 0, 0, 0);
+  const fimDoDia = new Date(now);
+  fimDoDia.setHours(23, 59, 0, 0);
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Agenda", state: "ok" }];
+  IlhaInfo.events = [
+    {
+      id: "ev-past",
+      source: "google",
+      title: "Café anterior",
+      startMs: Math.max(now - 3000e3, inicioDoDia.getTime()),
+      endMs: Math.max(now - 2400e3, inicioDoDia.getTime() + 60e3),
+      allDay: false,
+      tz: null,
+    },
+    {
+      id: "ev-next",
+      source: "google",
+      title: "Revisão da oficina",
+      startMs: Math.min(now + 1500e3, fimDoDia.getTime() - 60e3),
+      endMs: Math.min(now + 3300e3, fimDoDia.getTime()),
+      allDay: false,
+      tz: null,
+    },
+  ];
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      cards: [
+        card({
+          id: "c1",
+          kind: "conversa",
+          column: "precisa",
+          title: "Lia Valverde",
+          draft: "Posso levar.",
+        }),
+        card({
+          id: "e1",
+          kind: "email",
+          column: "precisa",
+          title: "Assunto 1",
+          lastTs: now - 1000,
+          mail: { sender: "Clara Fontes", subject: "Assunto 1" },
+        }),
+        card({
+          id: "e2",
+          kind: "email",
+          column: "precisa",
+          title: "Assunto 2",
+          lastTs: now - 2000,
+          mail: { sender: "Davi Ramos", subject: "Assunto 2" },
+        }),
+        card({
+          id: "e3",
+          kind: "email",
+          column: "precisa",
+          title: "Assunto 3",
+          lastTs: now - 3000,
+          mail: { sender: "Bia Martins", subject: "Assunto 3" },
+        }),
+        card({
+          id: "e4",
+          kind: "email",
+          column: "precisa",
+          title: "Assunto 4",
+          lastTs: now - 4000,
+          mail: { sender: "Rui Campos", subject: "Assunto 4" },
+        }),
+        card({
+          id: "p1",
+          kind: "promessa",
+          column: "afazer",
+          title: "Enviar proposta",
+        }),
+      ],
+    },
+    on: {
+      tasks_state: () => snapshot([]),
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => {
+    painel.setShown(false);
+    State.mode = "compact";
+    State.view = "idle";
+  });
+  painel.setShown(true);
+  await flush();
+
+  // Rolagem única em .pn-dia-left com scrollableRegion() e sem scrollableRegion aninhado em .pn-dia-needs-list.
+  const left = page.find(".pn-dia-left")[0];
+  assert.equal(left.getAttribute("tabindex"), "0");
+  assert.equal(left.getAttribute("role"), "region");
+  assert.equal(left.getAttribute("aria-label"), "Meu dia");
+  const needsList = page.find(".pn-dia-needs-list")[0];
+  assert.equal(needsList.getAttribute("tabindex"), null);
+  assert.equal(needsList.getAttribute("role"), null);
+
+  // Compromisso destacado aparece primeiro na lista de Agenda de hoje.
+  const agendaRows = page.find(".pn-dia-agenda-list")[0].find(".pn-dia-row");
+  assert.match(agendaRows[0].textContent, /Revisão da oficina/);
+
+  // Contador numérico no cabeçalho e chips com roving tabindex.
+  assert.equal(page.find(".pn-dia-count")[0].textContent, "6");
+  const initialChips = page.find(".pn-dia-filter");
+  assert.deepEqual(
+    initialChips.map((c) => c.textContent),
+    ["Tudo", "Conversas", "E-mails", "Quadro"],
+  );
+  assert.equal(initialChips[0].getAttribute("tabindex"), "0");
+  assert.equal(initialChips[1].getAttribute("tabindex"), "-1");
+  assert.equal(
+    page.find(".pn-dia-needs-list")[0].find(".pn-dia-row").length,
+    3,
+  );
+  assert.equal(page.find(".pn-dia-needs-more")[0].textContent, "Ver mais 3");
+
+  // Selecionar filtro E-mails atualiza lista + contador e preserva foco no chip selecionado.
+  const emailChip = initialChips.find(
+    (c) => c.getAttribute("data-dia-filter") === "email",
+  );
+  emailChip.fire("click");
+  await flush();
+  assert.equal(page.find(".pn-dia-count")[0].textContent, "4");
+  assert.equal(
+    page.find(".pn-dia-needs-list")[0].find(".pn-dia-row").length,
+    3,
+  );
+  assert.equal(page.find(".pn-dia-needs-more")[0].textContent, "Ver mais 1");
+  assert.equal(
+    document.activeElement?.getAttribute?.("data-dia-filter"),
+    "email",
+    "foco permanece no chip selecionado após redesenho",
+  );
+
+  // Expandir para Mostrar menos e redesenhar em segundo plano preserva filtro e expansão.
+  page.find(".pn-dia-needs-more")[0].fire("click");
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-needs-list")[0].find(".pn-dia-row").length,
+    4,
+  );
+  assert.equal(page.find(".pn-dia-needs-more")[0].textContent, "Mostrar menos");
+
+  // Redesenhar (trocar de aba e voltar) enquanto o painel permanece aberto preserva filtro e expansão.
+  painel.select("quadro");
+  await flush();
+  painel.select("dia");
+  await flush();
+  assert.equal(
+    page.find(".pn-dia-count")[0].textContent,
+    "4",
+    "filtro persiste após redesenho",
+  );
+  assert.equal(
+    page.find(".pn-dia-needs-list")[0].find(".pn-dia-row").length,
+    4,
+    "expansão persiste após redesenho",
+  );
+
+  // Teclado ArrowRight no chip ativo avança para a próxima categoria (Quadro).
+  const activeEmailChip = page
+    .find(".pn-dia-filter")
+    .find((c) => c.getAttribute("data-dia-filter") === "email");
+  activeEmailChip.fire("keydown", { key: "ArrowRight", preventDefault() {} });
+  await flush();
+  assert.equal(page.find(".pn-dia-count")[0].textContent, "1");
+  assert.equal(
+    document.activeElement?.getAttribute?.("data-dia-filter"),
+    "quadro",
+  );
+
+  painel.setShown(false);
 });
 
 test("Proposta ambígua inline em Conversas e E-mails: Confirmar só habilita após escolha e grava via confirmProposal", async (t) => {
@@ -5052,7 +5318,7 @@ test("Meu dia: Quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, 
   const openBtn = button(page.find(".pn-dia-needs")[0], "Quadro");
   assert.equal(
     openBtn.getAttribute("aria-label"),
-    "Abrir no quadro: Enviar proposta sintética",
+    "Abrir no quadro: Enviar proposta sintética, Quadro · A fazer · Prometeu enviar até sexta.",
   );
   openBtn.fire("click");
   await flush();
@@ -6107,4 +6373,181 @@ test("Triagem de E-mails: Abrir exibe mensagem no painel sem disparar mail_open 
     "ação secundária na mensagem dispara mail_open",
   );
   painel.setShown(false);
+});
+
+test("select('quadro') dispara painel_board imediatamente e evento whatsapp-pessoal sincroniza em tempo real", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-inicial", title: "Inicial Sintetica" })],
+  };
+  const sent = fakeRust({
+    on: {
+      painel_board: () => currentBoard,
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // Ao selecionar a aba quadro, dispara painel_board imediatamente e exibe os cartões atualizados.
+  currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-aba", title: "Atualizada ao Abrir Aba" })],
+  };
+  let mark = sent.length;
+  painel.select("quadro");
+  await flush();
+  await flush();
+  assert.ok(
+    sent.slice(mark).some(([cmd]) => cmd === "painel_board"),
+    "select('quadro') dispara painel_board imediatamente",
+  );
+  assert.match(page.textContent, /Atualizada ao Abrir Aba/);
+
+  // Evento em tempo real do Rust atualiza o quadro imediatamente sem esperar o polling de 20 s.
+  currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-rt", title: "Sincronizada Tempo Real" })],
+  };
+  mark = sent.length;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  await flush();
+  assert.ok(
+    sent.slice(mark).some(([cmd]) => cmd === "painel_board"),
+    "evento whatsapp-pessoal dispara painel_board imediatamente",
+  );
+  assert.match(page.textContent, /Sincronizada Tempo Real/);
+
+  // Com o painel fechado, o evento não dispara leitura de fundo.
+  painel.setShown(false);
+  await flush();
+  mark = sent.length;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  assert.equal(
+    sent.slice(mark).filter(([cmd]) => cmd === "painel_board").length,
+    0,
+    "com o painel escondido não dispara painel_board",
+  );
+});
+
+test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura seguinte volta a funcionar", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let failBoard = true;
+  fakeRust({
+    on: {
+      painel_board: () => {
+        if (failBoard)
+          return Promise.reject("Falha sintética ao ler o quadro.");
+        return {
+          available: true,
+          brain: "ok",
+          cards: [card({ id: "c-ok", title: "Cartão Recuperado" })],
+        };
+      },
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  await flush();
+
+  const errEl = page.find(".pn-q-error")[0];
+  assert.ok(errEl, "exibe alerta de erro na aba Quadro");
+  assert.match(errEl.textContent, /Falha sintética ao ler o quadro\./);
+
+  // Quando o quadro volta a responder, o erro some e os cartões entram na tela.
+  failBoard = false;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  await flush();
+  assert.equal(
+    page.find(".pn-q-error").length,
+    0,
+    "erro é limpo após recarga com sucesso",
+  );
+  assert.match(page.textContent, /Cartão Recuperado/);
+});
+
+test("aba Quadro: cartões do Orbit aparecem com rótulo Orbit em modo somente leitura (sem Concluir nem Mover)", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: {
+      available: false,
+      brain: "ok",
+      cards: [
+        card({
+          id: "orbit-42",
+          kind: "orbit",
+          column: "precisa",
+          title: "Revisar proposta PJ",
+          summary: "Cliente Sintético · Prazo 15/12 · Atrasada",
+          moveToken: "",
+        }),
+        card({
+          id: "c-wa",
+          kind: "conversa",
+          column: "precisa",
+          title: "Ana Sintetica",
+          moveToken: "tok-wa",
+        }),
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  await flush();
+
+  const orbitCard = page
+    .find(".pn-q-card")
+    .find((el) => el.getAttribute("data-card-id") === "orbit-42");
+  assert.ok(orbitCard, "cartão do Orbit aparece na coluna");
+  assert.match(orbitCard.textContent, /Orbit/);
+  assert.match(orbitCard.textContent, /Revisar proposta PJ/);
+  assert.match(
+    orbitCard.textContent,
+    /Cliente Sintético · Prazo 15\/12 · Atrasada/,
+  );
+  assert.equal(
+    orbitCard.find(".pn-q-done").length,
+    0,
+    "cartão Orbit não expõe botão Concluir na Ilha",
+  );
+  assert.equal(
+    orbitCard.find(".pn-q-move").length,
+    0,
+    "cartão Orbit não expõe menu Mover para na Ilha",
+  );
+  assert.equal(
+    orbitCard
+      .find(".pn-q-open")
+      .filter((b) => b.getAttribute("type") === "button").length,
+    0,
+    "cartão Orbit é somente leitura na Ilha",
+  );
+
+  // O cartão de conversa ao lado continua interativo normalmente.
+  const waCard = page
+    .find(".pn-q-card")
+    .find((el) => el.getAttribute("data-card-id") === "c-wa");
+  assert.ok(waCard);
+  assert.equal(waCard.find(".pn-q-done").length, 1);
+  assert.equal(waCard.find(".pn-q-move").length, 1);
 });

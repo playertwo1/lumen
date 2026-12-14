@@ -527,6 +527,152 @@ test("recovery banner renders with both actions even when live preview and masco
   ]);
 });
 
+test("recovery banner supports pill-focus entry, arrow navigation, focus preservation across pill-state updates, and Escape dismissal", async (context) => {
+  const recovery = {
+    id: 55,
+    icon: "error",
+    tint: "#FF6B6B",
+    text: "Não foi possível transcrever o áudio.",
+    action: "Tentar de novo",
+    actionId: "retryLast",
+    secondaryAction: "Abrir ajustes",
+    secondaryActionId: "openSettings",
+  };
+  await boot(context, { ...idle, enabled: true, announcement: recovery });
+
+  // pill-focus enters the first active banner button and wires role=toolbar
+  emit("pill-focus", true);
+  const banner = root.find(".bubble")[0];
+  assert.ok(banner, "recovery banner is mounted");
+  assert.equal(banner.getAttribute("role"), "toolbar");
+  assert.equal(banner.getAttribute("aria-orientation"), "horizontal");
+  assert.equal(banner.getAttribute("aria-label"), recovery.text);
+  assert.equal(
+    root.children[0],
+    banner,
+    "banner precedes capsule in natural DOM order",
+  );
+
+  const actionBtn = root.querySelector("#pill-announce-action");
+  const secondaryBtn = root.querySelector("#pill-announce-secondary");
+  const closeBtn = root.querySelector("#pill-announce-close");
+  assert.ok(actionBtn && secondaryBtn && closeBtn);
+  assert.equal(document.activeElement, actionBtn);
+  assert.equal(actionBtn.getAttribute("tabindex"), "0");
+  assert.equal(secondaryBtn.getAttribute("tabindex"), "-1");
+  assert.equal(closeBtn.getAttribute("tabindex"), "-1");
+
+  // Horizontal arrow, End, Home navigation inside banner toolbar
+  actionBtn.fire("keydown", { key: "ArrowRight", bubbles: true });
+  assert.equal(document.activeElement, secondaryBtn);
+  assert.equal(secondaryBtn.getAttribute("tabindex"), "0");
+  assert.equal(actionBtn.getAttribute("tabindex"), "-1");
+
+  secondaryBtn.fire("keydown", { key: "End", bubbles: true });
+  assert.equal(document.activeElement, closeBtn);
+  closeBtn.fire("keydown", { key: "ArrowLeft", bubbles: true });
+  assert.equal(document.activeElement, secondaryBtn);
+
+  // Unchanged banner stays mounted and keeps focus across pill-state updates
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    phase: "listening",
+    micOpen: true,
+    mascot: "caninde",
+    livePreview: { confirmed: "Teste", provisional: " ao vivo" },
+    announcement: { ...recovery },
+  });
+  assert.equal(
+    root.find(".bubble")[0],
+    banner,
+    "unchanged banner DOM node is preserved across renders",
+  );
+  assert.equal(root.children[0], banner);
+  assert.equal(document.activeElement, secondaryBtn);
+  assert.equal(document.activeElement?.id, "pill-announce-secondary");
+
+  // Escape from the banner dismisses the announcement and releases focus
+  calls.length = 0;
+  secondaryBtn.fire("keydown", { key: "Escape", bubbles: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent("pill_action"), [{ action: "dismiss", id: 55 }]);
+  assert.deepEqual(sent("pill_focus").at(-1), {
+    focused: false,
+    restorePrior: true,
+  });
+
+  // Escape from the capsule toolbar also dismisses an active announcement
+  emit("pill-state", { ...idle, enabled: true, announcement: recovery });
+  emit("pill-focus", true);
+  const dictateBtn = root.querySelector("#pill-btn-dictate");
+  assert.ok(dictateBtn);
+  dictateBtn.focus();
+  dictateBtn.fire("focusin");
+  calls.length = 0;
+  dictateBtn.fire("keydown", { key: "Escape", bubbles: true });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(sent("pill_action"), [{ action: "dismiss", id: 55 }]);
+});
+
+test("recovery banner handles close-only focus, replacement fallback, and clear fallback to capsule toolbar", async (context) => {
+  // Close-only announcement: pill-focus lands on #pill-announce-close
+  await boot(context, {
+    ...idle,
+    enabled: true,
+    announcement: {
+      id: 70,
+      icon: "check",
+      tint: "#4ADE80",
+      text: "Copiado para a área de transferência.",
+    },
+  });
+  emit("pill-focus", true);
+  assert.equal(document.activeElement?.id, "pill-announce-close");
+
+  // Upgrade to a two-action banner, move focus to secondary button
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    announcement: {
+      id: 71,
+      icon: "error",
+      tint: "#FF6B6B",
+      text: "Falha temporária.",
+      action: "Tentar de novo",
+      secondaryAction: "Abrir ajustes",
+    },
+  });
+  const sec = root.querySelector("#pill-announce-secondary");
+  assert.ok(sec);
+  sec.focus();
+  sec.fire("focusin");
+  assert.equal(document.activeElement?.id, "pill-announce-secondary");
+
+  // Replacement announcement removes the focused secondary button -> falls back to first banner button
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    announcement: {
+      id: 72,
+      icon: "error",
+      tint: "#FF6B6B",
+      text: "Nova falha.",
+      action: "Tentar de novo",
+    },
+  });
+  assert.equal(document.activeElement?.id, "pill-announce-action");
+
+  // Clearing the banner while keyboardActive is true falls back to capsule toolbar first button
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    announcement: null,
+  });
+  assert.equal(root.find(".bubble").length, 0);
+  assert.equal(document.activeElement?.id, "pill-btn-dictate");
+});
+
 test("hovering the resting pill shows Copiar último ditado and dispatches copyLast", async (context) => {
   await boot(context, { ...idle, enabled: true });
   shown();

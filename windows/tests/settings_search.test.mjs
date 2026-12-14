@@ -15,6 +15,7 @@ import {
   parsePaletteQuery,
   RECENT_ITEMS_KEY,
 } from "../src/hub/command-index.ts";
+import { createCommandPalette } from "../src/hub/command-palette.ts";
 import { setLanguage, t } from "../src/i18n/i18n.ts";
 
 installFakeDom();
@@ -600,6 +601,645 @@ test("CommandIndex - falls back gracefully when Tauri bridges return null in bro
     assert.deepEqual(index.query("#qualquer", "all"), []);
   } finally {
     setLanguage("en");
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
+});
+
+test("CommandIndex - active tasks sort before done tasks and groups truncate at MAX_PER_GROUP (6)", async () => {
+  const makeTask = (id, text, done) => ({
+    id,
+    text,
+    due: null,
+    due_date: null,
+    due_time: null,
+    time_zone: "America/Sao_Paulo",
+    alert_minutes: 0,
+    priority: "normal",
+    subtasks: [],
+    recurrence: null,
+    series_id: null,
+    done,
+    created_at: "2026-12-13T10:00:00Z",
+    done_at: done ? "2026-12-13T11:00:00Z" : null,
+    snoozed_until: null,
+    version: 1,
+    deleted_at: null,
+  });
+
+  try {
+    setLanguage("pt-BR");
+    const winPages = visibleSearchPages("windows", false);
+    const visible = new Set(winPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => winPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => false,
+      loadLocalData: async () => ({
+        tasks: [
+          makeTask("done-1", "Relatório alfa 1", true),
+          makeTask("done-2", "Relatório alfa 2", true),
+          makeTask("active-1", "Relatório alfa 3", false),
+          makeTask("active-2", "Relatório alfa 4", false),
+          makeTask("active-3", "Relatório alfa 5", false),
+          makeTask("active-4", "Relatório alfa 6", false),
+          makeTask("active-5", "Relatório alfa 7", false),
+          makeTask("done-3", "Relatório alfa 8", true),
+        ],
+        notes: Array.from({ length: 10 }, (_, i) => ({
+          id: `n-${i}`,
+          title: `Relatório nota ${i}`,
+          titleEdited: true,
+          start: Date.UTC(2026, 11, 12, 14, i),
+          status: "ready",
+          speakers: [],
+          lines: [],
+          summary: "Resumo",
+          keyPoints: [],
+          todos: [],
+          startLocal: "Ontem",
+        })),
+        snippets: Array.from({ length: 10 }, (_, i) => ({
+          id: `s-${i}`,
+          trigger: `/relatorio${i}`,
+          text: `Texto do relatório ${i}`,
+        })),
+        words: [
+          "RelatórioA",
+          "RelatórioB",
+          "RelatórioC",
+          "RelatórioD",
+          "RelatórioE",
+        ],
+        replacements: [
+          { id: "r1", from: "rel1", to: "Relatório Um" },
+          { id: "r2", from: "rel2", to: "Relatório Dois" },
+          { id: "r3", from: "rel3", to: "Relatório Três" },
+        ],
+      }),
+    });
+
+    await index.ensureLoaded();
+
+    // Active tasks come first, then done tasks, truncated to 6.
+    const taskGroup = index.query("#relatorio", "all")[0];
+    assert.equal(taskGroup.items.length, 6);
+    assert.deepEqual(
+      taskGroup.items.map((item) => item.itemId),
+      ["active-1", "active-2", "active-3", "active-4", "active-5", "done-1"],
+    );
+
+    // Empty term in tasks scope also respects active-first order and MAX_PER_GROUP.
+    const allTasksGroup = index.query("", "tasks")[0];
+    assert.equal(allTasksGroup.items.length, 6);
+    assert.deepEqual(
+      allTasksGroup.items.map((item) => item.itemId),
+      ["active-1", "active-2", "active-3", "active-4", "active-5", "done-1"],
+    );
+
+    // Notes, snippets, and dictionary (5 words + 1 replacement) truncate to 6.
+    const allGroups = index.query("relatorio", "all");
+    const byId = new Map(allGroups.map((g) => [g.id, g.items]));
+    assert.equal(byId.get("notes").length, 6);
+    assert.equal(byId.get("snippets").length, 6);
+    assert.equal(byId.get("dictionary").length, 6);
+    assert.equal(byId.get("dictionary")[0].id, "dict.word.relatorioa");
+    assert.equal(byId.get("dictionary")[5].id, "dict.rep.r1");
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("CommandIndex - invalidate refreshes indexed snapshot and failed loader resets to empty", async () => {
+  let phase = 0;
+  try {
+    setLanguage("pt-BR");
+    const winPages = visibleSearchPages("windows", false);
+    const visible = new Set(winPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => winPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => false,
+      loadLocalData: async () => {
+        phase += 1;
+        if (phase === 1) {
+          return {
+            tasks: [],
+            notes: [],
+            snippets: [{ id: "s1", trigger: "/antigo", text: "Versão antiga" }],
+            words: ["PalavraAntiga"],
+            replacements: [],
+          };
+        }
+        if (phase === 2) {
+          return {
+            tasks: [],
+            notes: [],
+            snippets: [{ id: "s2", trigger: "/novo", text: "Versão nova" }],
+            words: ["PalavraNova"],
+            replacements: [],
+          };
+        }
+        throw new Error("bridge offline");
+      },
+    });
+
+    assert.equal(await index.ensureLoaded(), true);
+    assert.equal(index.query("/antigo", "all").length, 1);
+    assert.equal(index.query("/novo", "all").length, 0);
+
+    // invalidate() forces reload and rebuilds pre-normalized snapshot.
+    index.invalidate();
+    assert.equal(await index.ensureLoaded(), true);
+    assert.equal(index.query("/antigo", "all").length, 0);
+    assert.equal(index.query("/novo", "all")[0].items[0].itemId, "s2");
+    assert.equal(
+      index.query("palavranova", "all").find((g) => g.id === "dictionary")
+        ?.items[0].id,
+      "dict.word.palavranova",
+    );
+
+    // Failed loader resets indexed snapshot to empty arrays.
+    index.invalidate();
+    assert.equal(await index.ensureLoaded(), false);
+    assert.deepEqual(index.query("/novo", "all"), []);
+    assert.equal(
+      index.query("palavranova", "all").find((g) => g.id === "dictionary"),
+      undefined,
+    );
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("SettingsSearch - caches entries and visible pages per platform/language and refreshes after setLanguage", () => {
+  const getPageTitle = (id) =>
+    ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
+
+  // buildSettingsEntries returns a stable cached array per platform.
+  assert.equal(
+    buildSettingsEntries("windows"),
+    buildSettingsEntries("windows"),
+  );
+  assert.equal(buildSettingsEntries("linux"), buildSettingsEntries("linux"));
+  assert.notEqual(
+    buildSettingsEntries("windows"),
+    buildSettingsEntries("linux"),
+  );
+
+  try {
+    setLanguage("en");
+    const enPages1 = visibleSearchPages("windows", false);
+    const enPages2 = visibleSearchPages("windows", false);
+    assert.equal(enPages1, enPages2, "same (platform, pilot, lang) is cached");
+
+    const enHits = searchSettings("Shortcut", getPageTitle, {
+      pages: enPages1,
+      visiblePages: new Set(enPages1.map((p) => p.id)),
+      platform: "windows",
+    });
+    assert.ok(
+      enHits.some((h) => h.kind === "page" && h.entry.title === "Shortcuts"),
+    );
+
+    // Switching language invalidates visibleSearchPages and searchSettings caches.
+    setLanguage("pt-BR");
+    const ptPages = visibleSearchPages("windows", false);
+    assert.notEqual(
+      ptPages,
+      enPages1,
+      "language switch returns fresh localized page descriptors",
+    );
+
+    const ptHits = searchSettings("Atalhos", getPageTitle, {
+      pages: ptPages,
+      visiblePages: new Set(ptPages.map((p) => p.id)),
+      platform: "windows",
+    });
+    assert.ok(
+      ptHits.some((h) => h.kind === "page" && h.entry.page === "shortcuts"),
+    );
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("CommandIndex and SettingsSearch - caches avoid per-keystroke corpus and metadata re-normalization", async () => {
+  const origNormalize = String.prototype.normalize;
+  let normalizeCalls = 0;
+
+  try {
+    setLanguage("pt-BR");
+    const pages = visibleSearchPages("windows", false);
+    const visible = new Set(pages.map((p) => p.id));
+
+    const index = createCommandIndex({
+      getPages: () => visibleSearchPages("windows", false),
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => true,
+      loadLocalData: async () => ({
+        tasks: Array.from({ length: 500 }, (_, i) => ({
+          id: `t-${i}`,
+          text: `Tarefa de revisão comercial ${i}`,
+          due: null,
+          due_date: null,
+          due_time: null,
+          time_zone: "America/Sao_Paulo",
+          alert_minutes: 0,
+          priority: "normal",
+          subtasks: [],
+          recurrence: null,
+          series_id: null,
+          done: i % 2 === 0,
+          created_at: "2026-12-13T10:00:00Z",
+          done_at: null,
+          snoozed_until: null,
+          version: 1,
+          deleted_at: null,
+        })),
+        notes: Array.from({ length: 100 }, (_, i) => ({
+          id: `n-${i}`,
+          title: `Anotação técnica ${i}`,
+          titleEdited: true,
+          start: Date.UTC(2026, 11, 12, 14, 0),
+          status: "ready",
+          speakers: [],
+          lines: [],
+          summary: "Resumo",
+          keyPoints: [],
+          todos: [],
+          startLocal: "Ontem",
+        })),
+        snippets: Array.from({ length: 50 }, (_, i) => ({
+          id: `s-${i}`,
+          trigger: `/modelo${i}`,
+          text: `Conteúdo do modelo ${i}`,
+        })),
+        words: Array.from({ length: 200 }, (_, i) => `TermoEspecifico${i}`),
+        replacements: [],
+      }),
+    });
+
+    await index.ensureLoaded();
+    // Warm up the searchSettings WeakMap caches with one query.
+    index.query("revisao comercial", "all");
+
+    String.prototype.normalize = function (...args) {
+      normalizeCalls += 1;
+      return origNormalize.apply(this, args);
+    };
+
+    const queries = [
+      "revisao comercial",
+      "anotacao tecnica",
+      "modelo comercial",
+      "termo inexistente",
+      "ditado atalhos",
+    ];
+    for (const q of queries) {
+      index.query(q, "all");
+    }
+
+    // Without pre-normalization and WeakMap caching, 5 queries over 850 records
+    // plus pages & settings would invoke String.prototype.normalize > 5,000 times.
+    // With caching, only query words, 3 static actions, and per-page titles normalize.
+    assert.ok(
+      normalizeCalls < 300,
+      `expected < 300 normalize() calls across 5 queries, got ${normalizeCalls}`,
+    );
+  } finally {
+    String.prototype.normalize = origNormalize;
+    setLanguage("en");
+  }
+});
+
+test("CommandIndex - indexes Open My Day, open Board cards (ACTIVE_COLUMNS only), and recent agent sessions", async () => {
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  try {
+    setLanguage("pt-BR");
+    const winPages = visibleSearchPages("windows", false);
+    const visible = new Set(winPages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => winPages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => false,
+      loadLocalData: async () => ({
+        tasks: [],
+        notes: [],
+        snippets: [],
+        words: [],
+        replacements: [],
+        boardCards: [
+          {
+            id: "card-open-1",
+            kind: "conversa",
+            column: "precisa",
+            title: "Aprovar cronograma com Marina",
+            group: false,
+            summary: "Aguardando retorno sobre prazos",
+            summaryParts: [],
+            sources: [],
+            draft: null,
+            draftExpiresAt: null,
+            receipt: null,
+            lastTs: Date.now(),
+            status: "ready",
+            moveToken: "tok-1",
+            mail: null,
+          },
+          {
+            id: "card-session-1",
+            kind: "sessao",
+            column: "afazer",
+            title: "Codex · lumen-palette",
+            group: false,
+            summary: "Ajuste de acessibilidade na paleta",
+            summaryParts: [],
+            sources: [],
+            draft: null,
+            draftExpiresAt: null,
+            receipt: null,
+            lastTs: Date.now(),
+            status: "ready",
+            moveToken: "tok-2",
+            mail: null,
+          },
+          {
+            id: "card-done-1",
+            kind: "conversa",
+            column: "feito",
+            title: "Aprovar cronograma arquivado",
+            group: false,
+            summary: "Ja finalizado",
+            summaryParts: [],
+            sources: [],
+            draft: null,
+            draftExpiresAt: null,
+            receipt: null,
+            lastTs: Date.now(),
+            status: "ready",
+            moveToken: "tok-3",
+            mail: null,
+          },
+        ],
+        sessions: [
+          {
+            sessionId: "sess-older",
+            date: "2026-12-12",
+            project: "lumen-docs",
+            agent: "codex",
+            state: "done",
+            lastActiveAt: "2026-12-12T10:00:00Z",
+          },
+          {
+            sessionId: "sess-newer",
+            date: "2026-12-13",
+            project: "lumen-hub",
+            agent: "codex",
+            state: "active",
+            lastActiveAt: "2026-12-13T11:30:00Z",
+          },
+        ],
+      }),
+    });
+
+    await index.ensureLoaded();
+
+    // "meu dia" surfaces the Open My Day action.
+    const myDayGroups = index.query("meu dia", "all");
+    const actionsGroup = myDayGroups.find((g) => g.id === "actions");
+    assert.ok(actionsGroup, 'query "meu dia" should return actions group');
+    assert.ok(
+      actionsGroup.items.some((i) => i.actionId === "open-meu-dia"),
+      'query "meu dia" should include open-meu-dia action',
+    );
+
+    // Open board cards match; terminal "feito" cards are excluded.
+    const boardGroups = index.query("cronograma", "all");
+    const boardGroup = boardGroups.find((g) => g.id === "board");
+    assert.ok(boardGroup, 'query "cronograma" should return board group');
+    assert.deepEqual(
+      boardGroup.items.map((i) => i.itemId),
+      ["card-open-1"],
+    );
+
+    // "quadro" matches both open board cards (and not the finished one).
+    const allBoard = index.query("quadro", "all").find((g) => g.id === "board");
+    assert.ok(allBoard);
+    assert.deepEqual(
+      allBoard.items.map((i) => i.itemId),
+      ["card-open-1", "card-session-1"],
+    );
+
+    // Recent sessions match "sessao" / project name and sort most recent first.
+    const sessionGroups = index.query("sessao", "all");
+    const sessionsGroup = sessionGroups.find((g) => g.id === "sessions");
+    assert.ok(sessionsGroup, 'query "sessao" should return sessions group');
+    assert.deepEqual(
+      sessionsGroup.items.map((i) => i.itemId),
+      ["sess-newer", "sess-older"],
+    );
+  } finally {
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
+  }
+});
+
+test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, arrow navigation, and executes new items", async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  globalThis.__TAURI_INTERNALS__ = undefined;
+
+  const navigations = [];
+  const mount = document.createElement("div");
+  document.body.append(mount);
+
+  setLanguage("pt-BR");
+  const winPages = visibleSearchPages("windows", false);
+  const visible = new Set(winPages.map((p) => p.id));
+  const index = createCommandIndex({
+    getPages: () => winPages,
+    getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+    getPageIcon: (id) => ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+    getVisiblePages: () => visible,
+    getPlatform: () => "windows",
+    getDictationEnabled: () => false,
+    loadLocalData: async () => ({
+      tasks: [],
+      notes: [],
+      snippets: [],
+      words: [],
+      replacements: [],
+      boardCards: [
+        {
+          id: "card-42",
+          kind: "conversa",
+          column: "precisa",
+          title: "Responder cliente Beta",
+          group: false,
+          summary: "Resumo",
+          summaryParts: [],
+          sources: [],
+          draft: null,
+          draftExpiresAt: null,
+          receipt: null,
+          lastTs: Date.now(),
+          status: "ready",
+          moveToken: "tok",
+          mail: null,
+        },
+      ],
+      sessions: [
+        {
+          sessionId: "sess-99",
+          date: "2026-12-13",
+          project: "orbit-sync",
+          agent: "codex",
+          state: "active",
+          lastActiveAt: "2026-12-13T12:00:00Z",
+        },
+      ],
+    }),
+  });
+
+  const palette = createCommandPalette({
+    index,
+    navigate: (page, anchor, target) => {
+      navigations.push({ page, anchor, target });
+    },
+    setPrefs: async () => {},
+    getDictationEnabled: () => false,
+    mountTarget: mount,
+  });
+
+  try {
+    palette.open();
+    await index.ensureLoaded();
+
+    const tablist = mount.querySelector('[role="tablist"]');
+    assert.ok(tablist, "palette must render role=tablist");
+
+    const results = mount.querySelector("#hub-palette-results");
+    assert.ok(results, "palette must render #hub-palette-results");
+    assert.equal(
+      results.getAttribute("role"),
+      "listbox",
+      "#hub-palette-results must preserve role=listbox",
+    );
+
+    const panel = mount.querySelector("#hub-palette-panel");
+    assert.ok(panel, "palette must render #hub-palette-panel");
+    assert.equal(
+      panel.getAttribute("role"),
+      "tabpanel",
+      "#hub-palette-panel must expose role=tabpanel",
+    );
+
+    const tabs = mount.querySelectorAll('[role="tab"]');
+    assert.equal(tabs.length, 5);
+    assert.equal(tabs[0].id, "hub-palette-tab-all");
+    assert.equal(tabs[1].id, "hub-palette-tab-actions");
+    for (const tab of tabs) {
+      assert.equal(tab.getAttribute("aria-controls"), "hub-palette-panel");
+    }
+    assert.equal(tabs[0].getAttribute("tabindex"), "0");
+    assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[1].getAttribute("tabindex"), "-1");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "false");
+
+    // ArrowRight moves selection & roving tabindex from "all" to "actions".
+    tabs[0].fire("keydown", { key: "ArrowRight" });
+    assert.equal(tabs[0].getAttribute("tabindex"), "-1");
+    assert.equal(tabs[0].getAttribute("aria-selected"), "false");
+    assert.equal(tabs[1].getAttribute("tabindex"), "0");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+
+    // End jumps to the last tab ("snippets"); Home jumps back to "all".
+    tabs[1].fire("keydown", { key: "End" });
+    assert.equal(tabs[4].getAttribute("tabindex"), "0");
+    assert.equal(tabs[4].getAttribute("aria-selected"), "true");
+
+    tabs[4].fire("keydown", { key: "Home" });
+    assert.equal(tabs[0].getAttribute("tabindex"), "0");
+    assert.equal(tabs[0].getAttribute("aria-selected"), "true");
+
+    // Typing ">" syncs tablist to "actions".
+    const input = mount.querySelector(".hub-palette-input");
+    input.value = ">meu dia";
+    input.fire("input");
+    assert.equal(tabs[1].getAttribute("tabindex"), "0");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+
+    // Executing "open-meu-dia" closes palette without throwing outside Tauri.
+    const rows = mount.querySelectorAll(".hub-palette-row");
+    const myDayRow = rows.find((r) => r.textContent.includes(t("Open My Day")));
+    assert.ok(myDayRow, "Open My Day row should be rendered");
+    myDayRow.fire("click");
+    assert.equal(palette.isOpen(), false);
+
+    // Reopen and click board-card -> navigates to kanban with { cardId }.
+    palette.open();
+    await index.ensureLoaded();
+    const input2 = mount.querySelector(".hub-palette-input");
+    input2.value = "Responder cliente Beta";
+    input2.fire("input");
+    const cardRow = mount
+      .querySelectorAll(".hub-palette-row")
+      .find(
+        (r) =>
+          r.querySelector(".hub-palette-row-title")?.textContent ===
+          "Responder cliente Beta",
+      );
+    assert.ok(cardRow, "board card row should be rendered");
+    cardRow.fire("click");
+    assert.deepEqual(navigations[0], {
+      page: "kanban",
+      anchor: undefined,
+      target: { cardId: "card-42" },
+    });
+
+    // Reopen and click recent session -> navigates to insights.
+    palette.open();
+    await index.ensureLoaded();
+    const input3 = mount.querySelector(".hub-palette-input");
+    input3.value = "orbit-sync";
+    input3.fire("input");
+    const sessRow = mount
+      .querySelectorAll(".hub-palette-row")
+      .find(
+        (r) =>
+          r.querySelector(".hub-palette-row-title")?.textContent ===
+          "orbit-sync",
+      );
+    assert.ok(sessRow, "recent session row should be rendered");
+    sessRow.fire("click");
+    assert.deepEqual(navigations[1], {
+      page: "insights",
+      anchor: undefined,
+      target: undefined,
+    });
+  } finally {
+    palette.destroy();
+    mount.remove();
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
     globalThis.__TAURI_INTERNALS__ = prevTauri;
   }
 });
