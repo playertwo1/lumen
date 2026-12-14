@@ -733,77 +733,22 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
     if delivery_id.is_empty() {
         return;
     }
-    let pending = {
+    let avail = if outcome == IslandAckOutcome::Suppressed {
+        availability(app)
+    } else {
+        SurfaceAvailability::default()
+    };
+    let action = {
         let mut guard = lock();
-        guard.take_pending_island(delivery_id)
-    };
-    let Some(pending) = pending else {
-        return;
-    };
-    match outcome {
-        IslandAckOutcome::Displayed => match pending.kind {
-            PendingDeliveryKind::Proativo {
-                mostrou_items,
-                now_ms,
-                ..
-            } => {
-                record_proativo_mostrou_items(&mostrou_items, now_ms);
-            }
-            PendingDeliveryKind::Vigia { plan, now_ms } => {
-                let meetings: Vec<String> = plan.befores.iter().map(|p| p.who.clone()).collect();
-                if plan.deliver_summary || !meetings.is_empty() {
-                    let day = day_string(now_ms, ZONE);
-                    let mut guard = lock();
-                    if commit_vigia_delivery(&mut guard, &day, plan.deliver_summary, &meetings) {
-                        persist(&guard);
-                    }
-                }
-                politica::with_policy_mut(|policy| record_vigia_delivered(policy, &plan, now_ms));
-                crate::log::line(format!(
-                    "vigia: entregue ilha resumo={} alertas={} desligados={} antes={}",
-                    u8::from(plan.deliver_summary),
-                    plan.alerts,
-                    plan.disabled,
-                    meetings.len()
-                ));
-            }
-        },
-        IslandAckOutcome::Muted => {}
-        IslandAckOutcome::Suppressed => {
-            let avail = availability(app);
-            let action = match pending.kind {
-                PendingDeliveryKind::Proativo {
-                    plan,
-                    mostrou_items,
-                    now_ms,
-                } => match pick_proativo_fallback(avail) {
-                    Some(Surface::SelfChat) => FallbackAction::ProativoSelfChat {
-                        waiting: plan.waiting,
-                        others: plan.others,
-                    },
-                    Some(Surface::Toast) => FallbackAction::ProativoToast {
-                        waiting: plan.waiting,
-                        others: plan.others,
-                        mostrou_items,
-                        now_ms,
-                    },
-                    _ => FallbackAction::None,
-                },
-                PendingDeliveryKind::Vigia { plan, now_ms } => match pick_vigia_fallback(avail) {
-                    Some(Surface::Toast) => {
-                        let mut fallback_plan = plan;
-                        fallback_plan.surface = Some(Surface::Toast);
-                        FallbackAction::VigiaToast {
-                            plan: fallback_plan,
-                            now_ms,
-                        }
-                    }
-                    _ => FallbackAction::None,
-                },
-            };
-            let _ = execute_fallback_action(app, action);
+        let (broker_changed, action) = politica::with_policy_mut(|policy| {
+            resolve_island_ack(&mut guard, policy, delivery_id, outcome, avail, ZONE)
+        });
+        if broker_changed {
+            persist(&guard);
         }
-    }
+        action
+    };
+    let _ = execute_fallback_action(app, action);
 }
 
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície e devolve
