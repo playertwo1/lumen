@@ -24,6 +24,13 @@ import { setSwitch, textField } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
+interface PermissionToggleConfig {
+  label: string;
+  hint: string;
+  getStatus: () => Promise<{ enabled: boolean } | null>;
+  setEnabled: (enabled: boolean) => Promise<unknown>;
+}
+
 function sectionDivider(): HTMLElement {
   return h("div", { class: "phone-divider" });
 }
@@ -183,15 +190,50 @@ export function phoneSection(
           }),
         ),
       ),
-      answersBlock(makeToggle),
+      permissionToggleBlock(makeToggle, {
+        label: t("Let the phone answer Claude Code's questions"),
+        hint: t(
+          "The phone shows each question with its options. Every answer is confirmed with the phone's fingerprint or screen lock.",
+        ),
+        getStatus: Bridge.phoneAnswersStatus,
+        setEnabled: Bridge.phoneAnswersSetEnabled,
+      }),
       sectionDivider(),
-      detailsBlock(makeToggle),
+      permissionToggleBlock(makeToggle, {
+        label: t("Show session details on the phone"),
+        hint: t(
+          "Sends the last steps (as shown on the island, so they can include commands), the final line, the project's folder name and the colour. Never a path.",
+        ),
+        getStatus: Bridge.phoneDetailsStatus,
+        setEnabled: Bridge.phoneDetailsSetEnabled,
+      }),
       sectionDivider(),
-      diffsBlock(makeToggle),
+      permissionToggleBlock(makeToggle, {
+        label: t("Show the files an agent changed on the phone"),
+        hint: t(
+          "The phone lists the files each agent changed and, when you tap one, shows what changed in it (200 lines at most, long lines cut). File names and lines go only to your paired phone, over the pinned encrypted link, and only when it asks.",
+        ),
+        getStatus: Bridge.phoneDiffsStatus,
+        setEnabled: Bridge.phoneDiffsSetEnabled,
+      }),
       sectionDivider(),
-      usageBlock(makeToggle),
+      permissionToggleBlock(makeToggle, {
+        label: t("Show my plan usage on the phone"),
+        hint: t(
+          "The phone shows how much of your Claude and Codex plans is used and when they reset: the same percentages as the pills here, nothing else.",
+        ),
+        getStatus: Bridge.phoneUsageStatus,
+        setEnabled: Bridge.phoneUsageSetEnabled,
+      }),
       sectionDivider(),
-      recapBlock(makeToggle),
+      permissionToggleBlock(makeToggle, {
+        label: t("Show my weekly recap on the phone"),
+        hint: t(
+          "The phone shows last week's recap: time coding, sessions, files, lines, commands, permissions and the agent you used most. Counts only. The project's name is added only if you also show session details.",
+        ),
+        getStatus: Bridge.phoneRecapStatus,
+        setEnabled: Bridge.phoneRecapSetEnabled,
+      }),
     );
 
     const extrasCard = h(
@@ -452,25 +494,28 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
 }
 
 /**
- * Session details for the phone (the steps, the last line, the folder name, the colour): off until the
- * user turns it on. The phone is told only if it asks; Rust re-reads this switch for every connection.
+ * A single phone permission toggle: off until the user turns it on, hydrated from Rust's status,
+ * and rolled back to off with the error message if saving fails.
  */
-function detailsBlock(makeToggle: Toggle): HTMLElement {
+function permissionToggleBlock(
+  makeToggle: Toggle,
+  config: PermissionToggleConfig,
+): HTMLElement {
   const note = h("div", { class: "hint" });
   const switchEl = makeToggle(false, (next) => {
     void (async () => {
       note.textContent = "";
       try {
-        await Bridge.phoneDetailsSetEnabled(next);
+        await config.setEnabled(next);
       } catch (err) {
         setSwitch(switchEl, false);
         note.textContent = String(err);
       }
     })();
   });
-  switchEl.setAttribute("aria-label", t("Show session details on the phone"));
+  switchEl.setAttribute("aria-label", config.label);
   // The switch shows what Rust says, not what the page remembers.
-  void Bridge.phoneDetailsStatus().then((status) => {
+  void config.getStatus().then((status) => {
     if (!status) return;
     setSwitch(switchEl, status.enabled);
   });
@@ -483,60 +528,10 @@ function detailsBlock(makeToggle: Toggle): HTMLElement {
       h(
         "div",
         { class: "phone-perm-copy" },
-        h("label", { text: t("Show session details on the phone") }),
+        h("label", { text: config.label }),
         h("div", {
           class: "hint",
-          text: t(
-            "Sends the last steps (as shown on the island, so they can include commands), the final line, the project's folder name and the colour. Never a path.",
-          ),
-        }),
-      ),
-      switchEl,
-    ),
-    note,
-  );
-}
-
-/**
- * Answering the questions Claude Code asks, from the phone: off until the user turns it on. The phone shows the question
- * and its options; its screen lock confirms every answer. Rust re-reads this switch for every connection.
- */
-function answersBlock(makeToggle: Toggle): HTMLElement {
-  const note = h("div", { class: "hint" });
-  const switchEl = makeToggle(false, (next) => {
-    void (async () => {
-      note.textContent = "";
-      try {
-        await Bridge.phoneAnswersSetEnabled(next);
-      } catch (err) {
-        setSwitch(switchEl, false);
-        note.textContent = String(err);
-      }
-    })();
-  });
-  switchEl.setAttribute(
-    "aria-label",
-    t("Let the phone answer Claude Code's questions"),
-  );
-  void Bridge.phoneAnswersStatus().then((status) => {
-    if (!status) return;
-    setSwitch(switchEl, status.enabled);
-  });
-  return h(
-    "div",
-    { class: "phone-perm-item" },
-    h(
-      "div",
-      { class: "phone-perm-row" },
-      h(
-        "div",
-        { class: "phone-perm-copy" },
-        h("label", { text: t("Let the phone answer Claude Code's questions") }),
-        h("div", {
-          class: "hint",
-          text: t(
-            "The phone shows each question with its options. Every answer is confirmed with the phone's fingerprint or screen lock.",
-          ),
+          text: config.hint,
         }),
       ),
       switchEl,
@@ -613,145 +608,6 @@ function servicesBlock(): HTMLElement {
       ),
     }),
     h("div", { class: "phone-service-grid" }, ...boxes.map((b) => b.itemLabel)),
-    note,
-  );
-}
-
-/**
- * The plan usage on the phone: off until the user turns it on. Only the percentages and reset times the pills show,
- * for the Claude and Codex plans. Rust re-reads this switch for every connection.
- */
-function usageBlock(makeToggle: Toggle): HTMLElement {
-  const note = h("div", { class: "hint" });
-  const switchEl = makeToggle(false, (next) => {
-    void (async () => {
-      note.textContent = "";
-      try {
-        await Bridge.phoneUsageSetEnabled(next);
-      } catch (err) {
-        setSwitch(switchEl, false);
-        note.textContent = String(err);
-      }
-    })();
-  });
-  switchEl.setAttribute("aria-label", t("Show my plan usage on the phone"));
-  void Bridge.phoneUsageStatus().then((status) => {
-    if (!status) return;
-    setSwitch(switchEl, status.enabled);
-  });
-  return h(
-    "div",
-    { class: "phone-perm-item" },
-    h(
-      "div",
-      { class: "phone-perm-row" },
-      h(
-        "div",
-        { class: "phone-perm-copy" },
-        h("label", { text: t("Show my plan usage on the phone") }),
-        h("div", {
-          class: "hint",
-          text: t(
-            "The phone shows how much of your Claude and Codex plans is used and when they reset: the same percentages as the pills here, nothing else.",
-          ),
-        }),
-      ),
-      switchEl,
-    ),
-    note,
-  );
-}
-
-/**
- * Last week's recap on the phone: off until the user turns it on. Only counts (minutes, sessions, files, lines, commands, permissions) and the
- * name of the busiest agent; the project's folder name only reaches a phone that also shows session details. Rust re-reads this switch for every
- * connection.
- */
-function recapBlock(makeToggle: Toggle): HTMLElement {
-  const note = h("div", { class: "hint" });
-  const switchEl = makeToggle(false, (next) => {
-    void (async () => {
-      note.textContent = "";
-      try {
-        await Bridge.phoneRecapSetEnabled(next);
-      } catch (err) {
-        setSwitch(switchEl, false);
-        note.textContent = String(err);
-      }
-    })();
-  });
-  switchEl.setAttribute("aria-label", t("Show my weekly recap on the phone"));
-  void Bridge.phoneRecapStatus().then((status) => {
-    if (!status) return;
-    setSwitch(switchEl, status.enabled);
-  });
-  return h(
-    "div",
-    { class: "phone-perm-item" },
-    h(
-      "div",
-      { class: "phone-perm-row" },
-      h(
-        "div",
-        { class: "phone-perm-copy" },
-        h("label", { text: t("Show my weekly recap on the phone") }),
-        h("div", {
-          class: "hint",
-          text: t(
-            "The phone shows last week's recap: time coding, sessions, files, lines, commands, permissions and the agent you used most. Counts only. The project's name is added only if you also show session details.",
-          ),
-        }),
-      ),
-      switchEl,
-    ),
-    note,
-  );
-}
-
-/**
- * The files an agent changed, on the phone: off until the user turns it on. The list (names and counts) rides on the
- * session; the lines of a file are sent only when the phone asks for that file. Rust re-reads this switch for every connection.
- */
-function diffsBlock(makeToggle: Toggle): HTMLElement {
-  const note = h("div", { class: "hint" });
-  const switchEl = makeToggle(false, (next) => {
-    void (async () => {
-      note.textContent = "";
-      try {
-        await Bridge.phoneDiffsSetEnabled(next);
-      } catch (err) {
-        setSwitch(switchEl, false);
-        note.textContent = String(err);
-      }
-    })();
-  });
-  switchEl.setAttribute(
-    "aria-label",
-    t("Show the files an agent changed on the phone"),
-  );
-  void Bridge.phoneDiffsStatus().then((status) => {
-    if (!status) return;
-    setSwitch(switchEl, status.enabled);
-  });
-  return h(
-    "div",
-    { class: "phone-perm-item" },
-    h(
-      "div",
-      { class: "phone-perm-row" },
-      h(
-        "div",
-        { class: "phone-perm-copy" },
-        h("label", { text: t("Show the files an agent changed on the phone") }),
-        h("div", {
-          class: "hint",
-          text: t(
-            "The phone lists the files each agent changed and, when you tap one, shows what changed in it (200 lines at most, long lines cut). File names and lines go only to your paired phone, over the pinned encrypted link, and only when it asks.",
-          ),
-        }),
-      ),
-      switchEl,
-    ),
     note,
   );
 }
