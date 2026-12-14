@@ -31,7 +31,7 @@ use self::modelo::{Entrada, Horario, Loja, Passo, UltimaExecucao};
 use crate::mochi::approval_bridge::TauriApprovalRequester;
 use crate::mochi::chat_bridge::ASK_CAPABILITY;
 use crate::mochi::guardas::PRAZO_TURNO;
-use crate::mochi::registry::{Availability, RiskLevel, ToolDefinition, ToolError, ToolRegistry};
+use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError, ToolRegistry};
 use crate::mochi::MochiRuntime;
 use crate::whatsapp::gateway::now_ms;
 
@@ -126,13 +126,7 @@ pub fn propor_tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: std::time::Duration::from_secs(5),
-        check_availability: |ctx| {
-            if ctx.has_capability(ASK_CAPABILITY) {
-                Availability::Available
-            } else {
-                Availability::Unavailable { reason: "só no chat do Lumen".into() }
-            }
-        },
+        check_availability: |ctx| ctx.require_lumen_chat_capability(ASK_CAPABILITY),
         dry_run: |_| Ok("Propor uma rotina ao dono (nada é salvo sem a aprovação dele).".to_string()),
         execute: exec,
         verify: |_, out| {
@@ -668,6 +662,7 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mochi::registry::Availability;
 
     #[test]
     fn the_proposal_tool_is_hidden_outside_the_lumen_chat_and_never_saves() {
