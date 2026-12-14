@@ -1207,10 +1207,10 @@ mod tests {
             total: 10,
             step: "conexao",
         };
-        let d = e.diagnostic("parakeet");
+        let d = e.diagnostic("whisper");
         assert_eq!(
             d,
-            "modelo=parakeet arquivo=model.bin etapa=conexao status=403 bytes=5/10 codigo=http_403"
+            "modelo=whisper arquivo=model.bin etapa=conexao status=403 bytes=5/10 codigo=http_403"
         );
         assert!(!d.contains("SECRET") && !d.contains("Users") && !d.contains("://"));
     }

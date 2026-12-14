@@ -121,7 +121,7 @@ answer on one line, still, until the next prompt.
 Coucou has its own window (tray → Open, or launch Coucou again): **Flow** on the
 left (Dictation, Notetaker, Statistics, Dictionary, Snippets, Styles, Settings),
 then **Notch**, the island's settings. Everything below runs on
-[Parakeet](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) through
+[Whisper Large v3 Turbo](https://huggingface.co/openai/whisper-large-v3-turbo) through
 [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), on your CPU and offline;
 nothing is downloaded until you click **Download** (about 700 MB, once, checked
 against its SHA-256, kept in Coucou's data folder under `Models`).
@@ -631,15 +631,15 @@ on; other agents and Claude Desktop ask in their own window.
   RemoteDesktop portal types the paste, asked once and remembered. Desktops
   without those portals (older GNOME) dictate from the pill's microphone and
   leave the words on the clipboard. The Mac's fn key and Apple's own
-  recognition have no equivalent: Parakeet is the only engine.
+  recognition have no equivalent: Whisper is the local engine.
 - **The Notetaker** records what the computer plays through WASAPI loopback on
   Windows and the default output's monitor on Linux (PulseAudio or PipeWire).
   The people in a call are told apart by
   [pyannote](https://github.com/pyannote/pyannote-audio)'s segmentation and
   3D-Speaker's voice prints, also on the CPU. Summaries are Claude's only:
   there is no Apple Intelligence here.
-- **« OK Coucou »** listens with a small energy detector and Parakeet instead of
-  the Mac's speech recognizer, so it understands Parakeet's 25 languages.
+- **« OK Coucou »** listens with a small energy detector and Whisper instead of
+  the Mac's speech recognizer.
   Emails open in your default mail app through a `mailto:` link, with no
   contact lookup and no attachment; « play » something on Spotify opens its
   search rather than starting a track; apps open from the Start menu's

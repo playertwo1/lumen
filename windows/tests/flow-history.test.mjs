@@ -56,7 +56,7 @@ async function fixture(t, render) {
   const page = root();
   const status = {
     prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
-    models: { parakeet: { state: "ready" }, downloadMb: 700 },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
     mics: [],
     keys: "ok",
     platform: "windows",
@@ -180,7 +180,7 @@ test("summaries selector offers Claude, ChatGPT/Codex OAuth/CLI, Antigravity/Gem
       mic: "",
       summaryEngine: "claude",
     },
-    models: { parakeet: { state: "ready" }, downloadMb: 700 },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
     mics: [],
     keys: "ok",
     platform: "windows",
@@ -250,8 +250,8 @@ test("Windows recognition settings show and save the Arara PT-BR choice", async 
   const select = page
     .find("select")
     .find((el) => el.textContent.includes("Arara PT-BR"));
-  assert.ok(select, "the third choice is exposed in the existing selector");
-  assert.match(select.textContent, /Parakeet/);
+  assert.ok(select, "the Arara choice is exposed in the existing selector");
+  assert.equal(select.find("option").length, 2);
   assert.match(select.textContent, /Whisper/);
   select.value = "arara_pt_br";
   select.fire("change");
@@ -286,7 +286,7 @@ test("inline history correction promotes tokens to Dictionary or Replacements wi
   const page = root();
   const status = {
     prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
-    models: { parakeet: { state: "ready" }, downloadMb: 700 },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
     mics: [],
     keys: "ok",
     platform: "windows",
@@ -390,7 +390,7 @@ test("history search folds accents across text and app, and paginates 100 rows a
   const page = root();
   const status = {
     prefs: { enabled: true, key: "right_ctrl", keepDays: 30, mic: "" },
-    models: { parakeet: { state: "ready" }, downloadMb: 700 },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
     mics: [],
     keys: "ok",
     platform: "windows",

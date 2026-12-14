@@ -1,4 +1,4 @@
-// The wake phrase: hearing it in what Parakeet wrote, and telling
+// The wake phrase: hearing it in what the speech model wrote, and telling
 // speech from silence on the microphone. Nothing here touches the OS.
 
 /// Lower case, accents gone, everything but letters and digits a space.
@@ -30,7 +30,7 @@ fn is_ok(word: &str) -> bool {
     )
 }
 
-/// How Parakeet may write "coucou", in one word. Said with a Brazilian
+/// How the speech model may write "coucou", in one word. Said with a Brazilian
 /// Portuguese accent it comes out as "cocku" (#813), with a Spanish accent as
 /// "coco" (the Mac's spotter takes "coco" too); the others are the close spellings
 /// of those accents. Not "cool": "okay, cool" is too common to wake on, nor
@@ -118,7 +118,7 @@ fn is_assistant_pair(a: &str, b: &str) -> bool {
 }
 
 /// When `text` holds the wake phrase, what was said after it (maybe nothing).
-/// The words keep their case and punctuation, as Parakeet wrote them.
+/// The words keep their case and punctuation, as the speech model wrote them.
 pub fn after_wake(text: &str) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let norm: Vec<String> = words.iter().map(|w| normalize(w)).collect();
@@ -291,7 +291,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_wake_phrase_however_parakeet_writes_it() {
+    fn the_wake_phrase_however_speech_writes_it() {
         if cfg!(windows) {
             assert_eq!(
                 after_wake("OK Lumen, play some music.").as_deref(),
@@ -324,7 +324,7 @@ mod tests {
                 after_wake("Hey coucou, ça va ?").as_deref(),
                 Some("ça va ?")
             );
-            // A Brazilian speaker's « OK Coucou », as Parakeet wrote it (#813).
+            // A Brazilian speaker's « OK Coucou », as speech recognition wrote it (#813).
             assert_eq!(after_wake("Okay, cocku.").as_deref(), Some(""));
             assert_eq!(
                 after_wake("Ok, cocku, que horas são?").as_deref(),
@@ -334,7 +334,7 @@ mod tests {
             // "cool" stays out: it is what people say, not the wake phrase.
             assert_eq!(after_wake("Okay, cool."), None);
             assert_eq!(after_wake("Okay, cool cool."), None);
-            // A Spanish speaker's « OK Coucou », as Parakeet wrote it.
+            // A Spanish speaker's « OK Coucou », as speech recognition wrote it.
             assert_eq!(after_wake("Okay, coco.").as_deref(), Some(""));
             assert_eq!(
                 after_wake("Okay, Co Co, ¿qué hora es?").as_deref(),

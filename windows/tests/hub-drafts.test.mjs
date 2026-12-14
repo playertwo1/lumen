@@ -470,7 +470,7 @@ test("Hub Notes: persiste quickTitle e quickText entre trocas de página, exibe 
 
   const makeNotesCtx = () => ({
     ...makeCtx(),
-    status: { models: { parakeet: { state: "ready" } } },
+    status: { models: { whisper: { state: "ready" } } },
   });
 
   let container = dom.root();
