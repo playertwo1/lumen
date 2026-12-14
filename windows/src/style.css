@@ -369,6 +369,22 @@ body {
   letter-spacing: -0.005em;
 }
 
+#compact-center .compact-center-extra {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid rgba(233, 154, 61, 0.35);
+  background: rgba(233, 154, 61, 0.16);
+  color: #e99a3d;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
 /* The closed island's one line (core/closed.ts): the time, the plan, the song. */
 #island-closed {
   position: absolute;
@@ -554,6 +570,106 @@ body {
   font-size: 10px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
+}
+
+.header-actions .header-mais-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  border: 1px solid transparent;
+}
+
+.header-actions .header-mais-btn.on {
+  background: #181818;
+  border-color: rgba(245, 240, 232, 0.12);
+  color: var(--ink);
+}
+
+.header-mais-menu {
+  position: absolute;
+  top: 40px;
+  right: 40px;
+  z-index: 42;
+  width: 220px;
+  padding: 5px;
+  border-radius: 12px;
+  background: #141518;
+  border: 1px solid rgba(245, 240, 232, 0.12);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.56);
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  box-sizing: border-box;
+}
+
+.header-mais-menu[hidden] {
+  display: none;
+}
+
+.header-mais-item {
+  width: 100%;
+  min-height: 25px;
+  padding: 3px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: #f5f0e8;
+  font: 400 12.5px/1.3 var(--font);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.header-mais-item:hover {
+  background: #1f2024;
+  color: #ffffff;
+}
+
+.header-mais-item.on {
+  background: rgba(233, 154, 61, 0.14);
+  color: #e99a3d;
+}
+
+.header-mais-item--muted {
+  color: #9a938b;
+}
+
+.header-mais-item--muted:hover {
+  color: #f5f0e8;
+}
+
+.header-mais-item:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: -2px;
+}
+
+.header-mais-icon {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #9a938b;
+}
+
+.header-mais-item:hover .header-mais-icon,
+.header-mais-item.on .header-mais-icon {
+  color: currentColor;
+}
+
+.header-mais-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.header-mais-sep {
+  height: 1px;
+  margin: 4px 6px;
+  background: rgba(245, 240, 232, 0.09);
+  flex: 0 0 auto;
 }
 
 #views {

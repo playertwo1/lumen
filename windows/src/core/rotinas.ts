@@ -13,6 +13,7 @@ export interface PassoView {
   descricao: string;
   risco: Risco | null;
   argumentos: Record<string, unknown>;
+  previa?: string;
 }
 
 export interface Horario {

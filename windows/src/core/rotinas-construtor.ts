@@ -200,6 +200,20 @@ const CATALOGO: Record<string, Catalogo> = {
     icone: "wave",
     resumo: () => "testar a conexão",
   },
+  whatsapp_preparar_rascunho: {
+    nome: "Preparar rascunho no WhatsApp",
+    descricao:
+      "Prepara um rascunho local no quadro de conversas a partir de uma resposta anterior. Nada é enviado sem seu clique.",
+    icone: "chat",
+    rotulos: {
+      chat_id: "Conversa (ID)",
+      msg_id: "Mensagem de referência (ID)",
+    },
+    resumo: (a) =>
+      txt(a.chat_id)
+        ? "preparar rascunho local no quadro de conversas"
+        : "preparar rascunho no WhatsApp",
+  },
 };
 
 export function nomeFerramenta(id: string): string {

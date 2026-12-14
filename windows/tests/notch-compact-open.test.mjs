@@ -216,7 +216,7 @@ test("compactCenter retorna null quando ocioso e respeita prioridades de context
   assert.equal(withApproval?.text, "Aprovação · Claude Code");
 });
 
-test("header do Notch aberto tem 10 abas somente icônicas incluindo tarefas, Agenda, Anotador, E-mail, área de transferência e texto da tela", () => {
+test("header do Notch aberto tem 4 abas primárias icônicas e menu Mais com utilitários e atalhos do Hub", () => {
   const actionsDone = [];
   const hubPages = [];
   const header = buildHeader({
@@ -250,33 +250,35 @@ test("header do Notch aberto tem 10 abas somente icônicas incluindo tarefas, Ag
   });
 
   const tabs = header.el.find(".tab");
-  assert.equal(tabs.length, 10);
+  assert.equal(tabs.length, 4);
   for (const tab of tabs) {
     assert.equal(tab.textContent, "");
     assert.equal(tab.find("svg").length, 1);
   }
 
-  const tasksTab = tabs[4];
+  const tasksTab = tabs[2];
   assert.equal(tasksTab.getAttribute("title"), "Nova tarefa");
   tasksTab.fire("click");
   assert.deepEqual(actionsDone, ["taskCapture"]);
 
-  const agendaTab = tabs[5];
+  const agendaTab = tabs[3];
   assert.equal(agendaTab.getAttribute("title"), "Agenda");
   agendaTab.fire("click");
   assert.deepEqual(actionsDone, ["taskCapture", "agenda"]);
   State.view = "taskCapture";
 
-  const clipboardTab = tabs[6];
-  assert.equal(clipboardTab.getAttribute("title"), "Área de transferência");
+  const maisBtn = header.el.querySelector("#header-mais-btn");
+  assert.ok(maisBtn);
+  maisBtn.fire("click", { stopPropagation() {} });
+  assert.equal(header.menuEl.hidden, false);
 
-  const notesTab = tabs[7];
-  assert.equal(notesTab.getAttribute("title"), "Abrir Anotador");
-  notesTab.fire("click");
+  const notesItem = header.menuEl.querySelector('[data-mais-action="notes"]');
+  assert.match(notesItem.textContent, /Anotador/);
+  notesItem.fire("click", { stopPropagation() {} });
 
-  const mailTab = tabs[8];
-  assert.equal(mailTab.getAttribute("title"), "Abrir E-mail (Visão geral)");
-  mailTab.fire("click");
+  const mailItem = header.menuEl.querySelector('[data-mais-action="mail"]');
+  assert.match(mailItem.textContent, /E-mail/);
+  mailItem.fire("click", { stopPropagation() {} });
   assert.deepEqual(hubPages, ["notes", "mailOverview"]);
 
   header.sync();
@@ -291,9 +293,14 @@ test("header do Notch aberto tem 10 abas somente icônicas incluindo tarefas, Ag
   assert.equal(tasksTab.classList.contains("on"), false);
   assert.equal(tabs[0].classList.contains("on"), true);
 
-  clipboardTab.fire("click");
+  const clipboardItem = header.menuEl.querySelector(
+    '[data-mais-action="clipboard"]',
+  );
+  clipboardItem.fire("click", { stopPropagation() {} });
   assert.equal(State.view, "clipboard");
-  assert.equal(tabs[9].getAttribute("title"), "Copiar texto da tela");
+
+  const ocrItem = header.menuEl.querySelector('[data-mais-action="ocr"]');
+  assert.match(ocrItem.textContent, /Copiar texto da tela/);
   State.view = "overview";
 });
 
@@ -438,15 +445,13 @@ test("faixa do WhatsApp exige integração ativa e conectada e abre o cartão pe
       "a abertura automática não deve tirar a faixa antes do clique",
     );
 
-    // Clique no Centro Contextual abre o Notch expandido focado no WhatsApp
+    // Clique no Centro Contextual abre o Painel Grande direto na aba WhatsApp
+    const openedAreas = [];
+    island.openPainelAt = async (area) => {
+      openedAreas.push(area);
+    };
     centerBtn.fire("click");
-    assert.equal(State.mode, "expanded");
-    assert.equal(State.view, "overview");
-    assert.equal(State.focusId, "integration_whatsapp");
-    island.syncDom();
-    await new Promise(setImmediate);
-    island.syncDom();
-    assert.equal(root.find(".wa-card").length, 1);
+    assert.deepEqual(openedAreas, ["whatsapp"]);
   } finally {
     island?.fsm.cancelTimers();
     globalThis.requestAnimationFrame = prevRaf;
@@ -515,7 +520,17 @@ test("faixa de e-mail mantém o clique disponível, abre a lista maior e permite
     island.onCursor(window.innerWidth / 2, 1);
     mock.timers.tick(500);
     assert.equal(State.mode, "compact");
+    const openedAreas = [];
+    island.openPainelAt = async (area) => {
+      openedAreas.push(area);
+    };
     center.fire("click");
+    assert.deepEqual(openedAreas, ["email"]);
+
+    // Ao focar o cartão de e-mail na Ilha expandida, a lista maior e leitura continuam funcionando
+    State.setFocus("integration_mail");
+    island.fsm.forceHome();
+    island.expand("overview");
     island.syncDom();
     assert.equal(State.focusId, "integration_mail");
     assert.equal(island.targetSize().h, 260);

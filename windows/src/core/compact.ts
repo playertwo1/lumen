@@ -3,6 +3,7 @@
 
 import type { TodoItem } from "./tasks";
 import { pad2 } from "./format";
+import type { PainelArea } from "./painel";
 import type { PlanProvider } from "./plan-alerts";
 
 export type CompactCenterAction =
@@ -10,6 +11,7 @@ export type CompactCenterAction =
   | { kind: "focus"; pillId: string }
   | { kind: "plan"; provider: PlanProvider }
   | { kind: "task"; taskId: string }
+  | { kind: "painel"; area: PainelArea }
   | { kind: "music" }
   | { kind: "hubPage"; page: string }
   | { kind: "view"; view: "overview" | "taskCapture" | "agenda" };
@@ -22,6 +24,18 @@ export interface CompactNotice {
   action?: CompactCenterAction | null;
 }
 
+export interface CompactGitHubInput {
+  failingCount: number;
+  reviewCount: number;
+  firstFailingLabel?: string | null;
+  firstReviewLabel?: string | null;
+}
+
+export interface CompactWorkingAgentInput {
+  id: string;
+  name: string;
+}
+
 export interface CompactInputs {
   now: Date;
   pendingApproval: {
@@ -29,12 +43,16 @@ export interface CompactInputs {
     agent?: string;
     questions?: unknown;
   } | null;
+  /** Quantidade de aprovações aguardando na fila além de `pendingApproval`. */
+  approvalQueueCount?: number;
   notice: CompactNotice | null;
   whatsapp: {
     unread: number;
     conversations: { name: string; unread: number }[];
   } | null;
   mailUnread: number;
+  github?: CompactGitHubInput | null;
+  workingAgents?: CompactWorkingAgentInput[];
   todos: TodoItem[];
   music: { title: string; artist: string } | null;
   /** O próximo compromisso das agendas conectadas (core/ilha-info.ts), já em texto. */
@@ -49,6 +67,8 @@ export interface CompactCenterItem {
     | "notice"
     | "whatsapp"
     | "mail"
+    | "github"
+    | "agent"
     | "task"
     | "music"
     | "event"
@@ -58,6 +78,8 @@ export interface CompactCenterItem {
   note: boolean;
   urgent: boolean;
   action: CompactCenterAction | null;
+  /** Quantidade de pendências adicionais ativas além do item principal exibido. */
+  extraCount: number;
 }
 
 const UPCOMING_WINDOW_MS = 2 * 3_600_000;
@@ -187,6 +209,42 @@ export function focusTargetLabel(
  * assuma o formato compacto enxuto (Opção 2A).
  */
 export function compactCenter(input: CompactInputs): CompactCenterItem | null {
+  const approvalsCount =
+    (input.pendingApproval ? 1 : 0) +
+    Math.max(0, Math.floor(input.approvalQueueCount ?? 0));
+  const overdueCount = countOverdueTodos(input.todos, input.now);
+  const waUnread =
+    input.whatsapp && input.whatsapp.unread > 0
+      ? Math.floor(input.whatsapp.unread)
+      : 0;
+  const mailUnread =
+    Number.isFinite(input.mailUnread) && input.mailUnread > 0
+      ? Math.floor(input.mailUnread)
+      : 0;
+  const ghFailing =
+    input.github && input.github.failingCount > 0
+      ? Math.floor(input.github.failingCount)
+      : 0;
+  const ghReviews =
+    input.github && input.github.reviewCount > 0
+      ? Math.floor(input.github.reviewCount)
+      : 0;
+  const ghTotal = ghFailing + ghReviews;
+  const workingAgents = (input.workingAgents ?? []).filter((a) =>
+    Boolean(a?.name?.trim()),
+  );
+  const agentsCount = workingAgents.length;
+  const totalPending =
+    approvalsCount +
+    overdueCount +
+    waUnread +
+    mailUnread +
+    ghTotal +
+    agentsCount;
+
+  const extraAfter = (covered: number): number =>
+    Math.max(0, totalPending - covered);
+
   if (input.pendingApproval) {
     const who = (
       input.pendingApproval.pillName ||
@@ -203,6 +261,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       note: false,
       urgent: true,
       action: { kind: "approval" },
+      extraCount: extraAfter(1),
     };
   }
 
@@ -219,6 +278,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       note: false,
       urgent: Boolean(input.notice.urgent),
       action: input.notice.action ?? null,
+      extraCount: totalPending,
     };
   }
 
@@ -232,10 +292,11 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       note: false,
       urgent: true,
       action: { kind: "task", taskId: item.id },
+      extraCount: extraAfter(1),
     };
   }
 
-  if (input.whatsapp && input.whatsapp.unread > 0) {
+  if (waUnread > 0 && input.whatsapp) {
     const unreadConvs = input.whatsapp.conversations.filter(
       (c) => c.unread > 0,
     );
@@ -244,7 +305,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       const c = unreadConvs[0];
       text = `WhatsApp · ${c.name}${c.unread > 1 ? ` (${c.unread})` : ""}`;
     } else {
-      text = `WhatsApp · ${input.whatsapp.unread} ${input.whatsapp.unread === 1 ? "nova" : "novas"}`;
+      text = `WhatsApp · ${waUnread} ${waUnread === 1 ? "nova" : "novas"}`;
     }
     return {
       kind: "whatsapp",
@@ -252,18 +313,67 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       dot: "#22C55E",
       note: false,
       urgent: false,
-      action: { kind: "focus", pillId: "integration_whatsapp" },
+      action: { kind: "painel", area: "whatsapp" },
+      extraCount: extraAfter(waUnread),
     };
   }
 
-  if (input.mailUnread > 0) {
+  if (mailUnread > 0) {
     return {
       kind: "mail",
-      text: `E-mail · ${input.mailUnread} ${input.mailUnread === 1 ? "não lido" : "não lidos"}`,
-      dot: "#38BDF8",
+      text: `E-mail · ${mailUnread} ${mailUnread === 1 ? "não lido" : "não lidos"}`,
+      dot: "#E99A3D",
       note: false,
       urgent: false,
-      action: { kind: "focus", pillId: "integration_mail" },
+      action: { kind: "painel", area: "email" },
+      extraCount: extraAfter(mailUnread),
+    };
+  }
+
+  if (ghTotal > 0) {
+    if (ghFailing > 0) {
+      const label = input.github?.firstFailingLabel?.trim();
+      const text =
+        ghFailing === 1
+          ? label
+            ? `GitHub · CI falhando (${label})`
+            : "GitHub · CI falhando"
+          : `GitHub · ${ghFailing} CIs falhando`;
+      return {
+        kind: "github",
+        text,
+        dot: "#F4505E",
+        note: false,
+        urgent: true,
+        action: { kind: "painel", area: "github" },
+        extraCount: extraAfter(ghFailing),
+      };
+    }
+    return {
+      kind: "github",
+      text: `GitHub · ${ghReviews} ${ghReviews === 1 ? "revisão" : "revisões"}`,
+      dot: "#E99A3D",
+      note: false,
+      urgent: false,
+      action: { kind: "painel", area: "github" },
+      extraCount: extraAfter(ghReviews),
+    };
+  }
+
+  if (agentsCount > 0) {
+    const first = workingAgents[0];
+    const text =
+      agentsCount === 1
+        ? `${first.name.trim()} · trabalhando`
+        : `Agentes · ${agentsCount} trabalhando`;
+    return {
+      kind: "agent",
+      text,
+      dot: "#E99A3D",
+      note: false,
+      urgent: false,
+      action: { kind: "painel", area: "agentes" },
+      extraCount: extraAfter(agentsCount),
     };
   }
 
@@ -271,10 +381,11 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     return {
       kind: "event",
       text: input.event.text.trim(),
-      dot: input.event.soon ? "#F5A524" : "#A78BFA",
+      dot: input.event.soon ? "#F5A524" : "#E99A3D",
       note: false,
       urgent: false,
       action: { kind: "view", view: "agenda" },
+      extraCount: 0,
     };
   }
 
@@ -283,10 +394,11 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
     return {
       kind: "task",
       text: `${item.due_time} · ${item.text}`,
-      dot: "#22D3EE",
+      dot: "#E99A3D",
       note: false,
       urgent: false,
       action: { kind: "task", taskId: item.id },
+      extraCount: 0,
     };
   }
 
@@ -300,6 +412,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       note: true,
       urgent: false,
       action: { kind: "music" },
+      extraCount: 0,
     };
   }
 
@@ -311,6 +424,7 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       note: false,
       urgent: false,
       action: { kind: "view", view: "agenda" },
+      extraCount: 0,
     };
   }
 
