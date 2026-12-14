@@ -981,10 +981,19 @@ pub fn padded(chunk: &[f32]) -> Vec<f32> {
     out
 }
 
-/// Transcribes 16 kHz mono audio.
+/// Transcribes 16 kHz mono audio at background priority behind pending final dictation.
 pub fn transcribe(samples: &[f32]) -> Option<Transcript> {
+    #[cfg(test)]
+    if let Some(decoder) = active_test_decoder() {
+        return match transcribe_chunks(samples, decode_gate(), DecodePriority::Background, |a| {
+            decoder(a)
+        }) {
+            DecodeOutcome::Transcript(t) => Some(t),
+            DecodeOutcome::Yielded | DecodeOutcome::Unavailable => None,
+        };
+    }
     let rec = recognizer()?;
-    transcribe_with(&rec, samples, DecodePriority::Final)
+    transcribe_with(&rec, samples, DecodePriority::Background)
 }
 
 /// Minimum chunk length worth sending to the model (50 ms; `padded` adds 0.8 s of silence).
@@ -1330,6 +1339,43 @@ mod tests {
             DecodeOutcome::Transcript(t) => assert_eq!(t.text, "nota"),
             other => panic!("expected Transcript, got {other:?}"),
         }
+        assert!(decoded.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn transcribe_waits_for_final_guard_and_completes_after_drop() {
+        let _global = test_global_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let decoded = Arc::new(AtomicBool::new(false));
+        let decoded_cb = Arc::clone(&decoded);
+        let _decoder = set_test_decoder(move |_| {
+            decoded_cb.store(true, Ordering::SeqCst);
+            Some(("chamada".into(), vec!["chamada".into()], vec![0.0]))
+        });
+
+        let final_guard = final_guard_for_test();
+        let started = Arc::new(AtomicBool::new(false));
+        let started_bg = Arc::clone(&started);
+        let handle = std::thread::spawn(move || {
+            let samples = vec![0.1f32; SAMPLE_RATE as usize];
+            started_bg.store(true, Ordering::SeqCst);
+            transcribe(&samples)
+        });
+
+        while !started.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            !decoded.load(Ordering::SeqCst),
+            "speech::transcribe must wait while FinalGuard is active"
+        );
+
+        drop(final_guard);
+        let transcript = handle
+            .join()
+            .unwrap()
+            .expect("speech::transcribe must complete after FinalGuard drops");
+        assert_eq!(transcript.text, "chamada");
         assert!(decoded.load(Ordering::SeqCst));
     }
 
