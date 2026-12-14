@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.9 — as mudanças dos lotes A a D e a correção do WhatsApp
+
+- [x] Pedido do dono em 2026-12-14: publicar a release Windows 0.8.9 com o que entrou na `main` depois da 0.8.8. Notas por PR: [windows-v0.8.9-notes.md](windows-v0.8.9-notes.md). Tag `windows-v0.8.9`.
+- [x] Integração pelo PR #409 (versão, CHANGELOG, README, notas e What's new; merge `5048f090`). A tag leva os lotes #404, #406, #407 e #408 e a #405 (conversa do WhatsApp presa na última mensagem).
+- [x] Validações locais: `test-whats-new windows`, `npm run lint`, `format:check`, `tsc`, 1718 testes JS, `build`, `synthetic:build`, `cargo fmt`, `cargo clippy -D warnings` e 2550 testes Rust (15 ignorados). Não rodados: `pre-commit-check.py --all-files` e os testes do hook e do host sintético.
+- [x] Windows CI da `main` (`5362c568`) verde e checks do PR #409 verdes. Preflight do workflow `Windows` por `workflow_dispatch` na `main` ([run `49300193358`](https://github.com/playertwo1/lumen/actions/runs/49300193358)) verde.
+- [x] [Workflow da tag `49307619916`](https://github.com/playertwo1/lumen/actions/runs/49307619916) (evento push em `windows-v0.8.9`) verde, com build e publish. Release publicada em 2026-12-14T14:40:34Z; `windows-latest` atualizado com os instaladores e o `SHA256SUMS`. Hashes conferidos com `sha256sum -c SHA256SUMS`; `gh attestation verify` aprovado nos dois instaladores; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.9-setup.exe` (23522944 bytes): `db4d492d4895a361020b2166dea70bff94206173e603c4abd74954ea41f552fc`
+  - MSI `Lumen-Windows-0.8.9.msi` (28491776 bytes): `4cf41add2f6058b6a8826d2f03894c81f695822380fbd807fdfc64a7ac065f41`
+- [ ] **NOT_RUN:** validação real no PC do dono: acessibilidade (leitor de tela, anunciador ao vivo, foco nos diálogos e no Hub), ditado e captura de voz (árbitro de sessão, estabilização pós-colagem, retry, "ditar de novo"), proativo (ilha silenciosa, fila de avisos, entrega confirmada, rascunhos de WhatsApp), conversa do WhatsApp com rolagem, e-mail direto do Outlook pessoal e do Gmail, e o painel e o Hub com sinais de atenção e contadores.
+
 ### Windows 0.8.8 — as 90 mudanças integradas depois da 0.8.7
 
 - [x] Pedido do dono em 2026-12-14: publicar uma nova release Windows (.exe) depois de mesclar as PRs pendentes na `main`. Notas por PR: [windows-v0.8.8-notes.md](windows-v0.8.8-notes.md). Tag `windows-v0.8.8`.
