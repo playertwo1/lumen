@@ -18,6 +18,8 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 | Integração Google, L6.5, Anotador A2, ideias do LangBot (L-LB1, L-LB2, L-LB5) e do Dot, Muse e Claude Duet (L-DU1 a L-DU12, [estudo](superpowers/specs/2026-12-12-estudo-dot-muse-duet.md)) e do OpenMausBot (L-MB1 a L-MB10, [estudo](superpowers/specs/2026-12-12-estudo-openmausbot.md); L-MB1 a L-MB4 e L-MB9 em PR) | Próximo trabalho novo, só depois da validação e das decisões |
 | 0, 1, 2, 2B, 2C | Pausadas (D-053) |
 
+**Mission Control** entrou como [trabalho novo em 12 etapas](ROADMAP-FORK.md#mission-control). MC00 aguarda pesquisa e parecer. A prioridade atual de validação real permanece.
+
 ## Próxima ação
 
 1. **[Próxima release](ROADMAP-FORK.md#1-próxima-release)** (0.7.56) com a correção do painel (PR #91). `NOT_RUN` no uso real: na 0.7.55, a ilha trocar para o agente que começa a trabalhar (Antigravity pelo terminal, pelo T3 e pelo app) sem roubar o foco de outro agente ocupado; na 0.7.56, as conversas, a resposta pelo painel e o Excluir nos e-mails não lidos.
