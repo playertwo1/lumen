@@ -60,11 +60,30 @@
   --hub-secondary: #AAA6A0;
   --hub-muted: #9b968e;  /* 5.98:1 on #18191c, 5.29:1 on #232426 */
   --hub-accent: #E99A3D;
+  --hub-accent-hover: #F0A852;
   --hub-accent-soft: rgba(233, 154, 61, 0.14);
   --hub-on-accent: #160D02;
   --hub-green: #34D399;
   --hub-red: #FF5A4E;
   --hub-danger: var(--hub-red);
+
+  /* Opaque WCAG 2.2 AA (>= 4.5:1) semantic status chip tokens */
+  --hub-chip-fail-fg: #fda4af;
+  --hub-chip-fail-bg: #4c0f15;
+  --hub-chip-success-fg: #4ade80;
+  --hub-chip-success-bg: #0d2f1e;
+  --hub-chip-pending-fg: #fcd34d;
+  --hub-chip-pending-bg: #3b2608;
+  --hub-chip-unknown-fg: #d1d5db;
+  --hub-chip-unknown-bg: #262930;
+
+  /* Shared corner radius scale (DESIGN.md) */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+  --radius-xl: 18px;
+  --radius-panel: 22px;
+  --radius-pill: 999px;
 }
 
 .sr-only {

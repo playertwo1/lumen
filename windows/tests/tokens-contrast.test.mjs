@@ -385,23 +385,57 @@ test("painel .pn-row.on uses soft amber and GitHub CI chips meet WCAG 2.2 AA (>=
     ".pn-row.on must not use legacy green selection tint",
   );
 
+  const tokens = parseTokens(tokensCss);
+
+  const onAccentRgb = hexToRgb(resolveColor(tokens, "var(--hub-on-accent)"));
+  const accentHoverRgb = hexToRgb(
+    resolveColor(tokens, "var(--hub-accent-hover)"),
+  );
+  const accentHoverRatio = contrastRatio(onAccentRgb, accentHoverRgb);
+  assert.ok(
+    accentHoverRatio >= 4.5,
+    `--hub-on-accent on --hub-accent-hover has contrast ${accentHoverRatio.toFixed(2)}:1 (< 4.5:1)`,
+  );
+
   const ciChipPairs = [
-    [".pn-gh-chip.ci.ci-failure", "#fda4af", "#4c0f15"],
-    [".pn-gh-chip.ci.ci-success", "#4ade80", "#0d2f1e"],
-    [".pn-gh-chip.ci.ci-pending", "#fcd34d", "#3b2608"],
-    [".pn-gh-chip.ci.ci-unknown", "#d1d5db", "#262930"],
+    [".pn-gh-chip.ci.ci-failure", "--hub-chip-fail-fg", "--hub-chip-fail-bg"],
+    [
+      ".pn-gh-chip.ci.ci-success",
+      "--hub-chip-success-fg",
+      "--hub-chip-success-bg",
+    ],
+    [
+      ".pn-gh-chip.ci.ci-pending",
+      "--hub-chip-pending-fg",
+      "--hub-chip-pending-bg",
+    ],
+    [
+      ".pn-gh-chip.ci.ci-unknown",
+      "--hub-chip-unknown-fg",
+      "--hub-chip-unknown-bg",
+    ],
   ];
 
-  for (const [selector, fgHex, bgHex] of ciChipPairs) {
+  for (const [selector, fgToken, bgToken] of ciChipPairs) {
     const escaped = selector.replace(/\./g, "\\.");
     const block =
       painelCss.match(new RegExp(`${escaped}\\s*\\{[^}]*\\}`))?.[0] ?? "";
-    assert.match(block, new RegExp(`color:\\s*${fgHex}`, "i"), selector);
-    assert.match(block, new RegExp(`background:\\s*${bgHex}`, "i"), selector);
+    assert.match(
+      block,
+      new RegExp(`color:\\s*var\\(${fgToken}\\)`, "i"),
+      selector,
+    );
+    assert.match(
+      block,
+      new RegExp(`background:\\s*var\\(${bgToken}\\)`, "i"),
+      selector,
+    );
+    const fgHex = resolveColor(tokens, `var(${fgToken})`);
+    const bgHex = resolveColor(tokens, `var(${bgToken})`);
     const ratio = contrastRatio(hexToRgb(fgHex), hexToRgb(bgHex));
     assert.ok(
       ratio >= 4.5,
-      `${selector} (${fgHex} on ${bgHex}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      `${selector} (${fgToken}=${fgHex} on ${bgToken}=${bgHex}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
     );
   }
 });
