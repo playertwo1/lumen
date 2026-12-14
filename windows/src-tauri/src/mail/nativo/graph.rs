@@ -20,6 +20,8 @@ use crate::net;
 use crate::tasks::model::civil_from_days;
 
 pub const GRAPH: &str = "https://graph.microsoft.com/v1.0";
+pub(crate) const ERRO_401: &str =
+    "A Microsoft recusou o acesso. Conecte a conta de novo em E-mail → Contas conectadas.";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPOSTA: usize = 8 * 1024 * 1024;
 const CAMPOS_LISTA: &str = "id,subject,from,receivedDateTime,isRead,flag";
@@ -105,14 +107,29 @@ impl Recorte {
 }
 
 /// Meia-noite UTC do dia de `ms`, em ms.
+#[cfg(test)]
 pub fn meia_noite_utc(ms: i64) -> i64 {
     ms.div_euclid(86_400_000) * 86_400_000
 }
 
+/// Meia-noite no fuso local (`offset_min` em minutos, ex.: -180 para Brasília), devolvida em ms UTC.
+pub fn meia_noite_local(ms: i64, offset_min: i64) -> i64 {
+    let off_ms = offset_min * 60_000;
+    let local_ms = ms + off_ms;
+    local_ms.div_euclid(86_400_000) * 86_400_000 - off_ms
+}
+
 /// `AAAA-MM-DDTHH:MM:SSZ` para um instante em ms (usado no `$filter` de "Hoje").
 pub fn desde_utc(ms: i64) -> String {
-    let (y, m, d) = civil_from_days(ms.div_euclid(86_400_000));
-    format!("{y:04}-{m:02}-{d:02}T00:00:00Z")
+    let secs = ms.div_euclid(1000);
+    let (y, m, d) = civil_from_days(secs.div_euclid(86_400));
+    let s = secs.rem_euclid(86_400);
+    format!(
+        "{y:04}-{m:02}-{d:02}T{:02}:{:02}:{:02}Z",
+        s / 3600,
+        (s % 3600) / 60,
+        s % 60
+    )
 }
 
 pub fn listar_entrada(limite: usize, busca: &str, recorte: &Recorte) -> Chamada {
@@ -412,10 +429,7 @@ pub(crate) async fn executar_em(
     let status = resp.status();
     let body = net::read_capped(resp, MAX_RESPOSTA).await?;
     if status.as_u16() == 401 {
-        return Err(
-            "A Microsoft recusou o acesso. Conecte a conta de novo em E-mail → Contas conectadas."
-                .into(),
-        );
+        return Err(ERRO_401.into());
     }
     if !status.is_success() {
         return Err(format!(
@@ -517,6 +531,22 @@ mod tests {
         let ms = 1_797_041_725_000;
         assert_eq!(desde_utc(meia_noite_utc(ms)), "2026-12-12T00:00:00Z");
         assert_eq!(meia_noite_utc(ms), 1_797_033_600_000);
+    }
+
+    #[test]
+    fn inicio_do_dia_local() {
+        // 2026-12-12T02:15:25Z == 2026-12-11 23:15:25 em UTC-3 (-180 min)
+        let ms = 1_797_041_725_000;
+        let corte_brt = meia_noite_local(ms, -180);
+        assert_eq!(desde_utc(corte_brt), "2026-12-11T03:00:00Z");
+        // Em UTC+3 (+180 min), 2026-12-12T22:00:00Z já é 2026-12-13 01:00 -> meia-noite em 2026-12-12T21:00:00Z
+        let ms_leste = 1_797_112_800_000;
+        assert_eq!(
+            desde_utc(meia_noite_local(ms_leste, 180)),
+            "2026-12-12T21:00:00Z"
+        );
+        // Offset 0 coincide com meia_noite_utc
+        assert_eq!(meia_noite_local(ms, 0), meia_noite_utc(ms));
     }
 
     #[test]

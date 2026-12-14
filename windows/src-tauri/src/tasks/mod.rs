@@ -11,7 +11,7 @@ pub use self::model::now_utc_ms as now_utc_ms_pub;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -38,6 +38,10 @@ use crate::speech::{self, audio};
 
 const MAX_VOICE_SAMPLES: usize = speech::SAMPLE_RATE as usize * 60;
 const TRIGGER_GRACE_MS: i64 = 5 * 60_000;
+/// Janela máxima de recuperação de lembretes perdidos durante sleep/hibernação (24 h).
+const MAX_WAKE_RECOVERY_MS: i64 = 24 * 60 * 60_000;
+/// Teto de espera quando há alarme futuro distante (WM_POWERBROADCAST acorda antes se dormir).
+const MAX_ALARM_WAIT_MS: i64 = 60 * 60_000;
 const SYNC_POLL_INTERVAL_SECS: u64 = 60;
 const SYNC_BACKOFF_STEPS_SECS: [u64; 6] = [5, 15, 30, 60, 120, 300];
 
@@ -380,6 +384,8 @@ pub struct TaskManager {
     stop_flag: Arc<AtomicBool>,
     /// J10.7: a última limpeza de lápides (no máximo uma por dia, sem timer próprio).
     purged_at_ms: Mutex<Option<i64>>,
+    /// Duração do último sleep reportado por `on_system_wake` (ms), consumida pelo scheduler.
+    pending_wake_slept_ms: AtomicI64,
 }
 
 const PURGE_EVERY_MS: i64 = 86_400_000;
@@ -528,6 +534,7 @@ pub fn setup(app: &AppHandle) {
         sync_runtime: Mutex::new(SyncRuntimeState::default()),
         stop_flag: stop_flag.clone(),
         purged_at_ms: Mutex::new(None),
+        pending_wake_slept_ms: AtomicI64::new(0),
     });
     app.manage(manager.clone());
     {
@@ -563,27 +570,89 @@ pub fn shutdown(app: &AppHandle) {
     let _ = mgr.sync_wake_tx.send(());
 }
 
+/// Acorda o agendador de lembretes (com janela de graça estendida para recuperar alarmes perdidos
+/// durante o sleep) e o laço de sync após retorno de sleep/hibernação.
+pub fn on_system_wake(app: &AppHandle, slept_ms: i64) {
+    let Some(mgr) = get(app) else { return };
+    if slept_ms > 0 {
+        let _ = mgr
+            .pending_wake_slept_ms
+            .fetch_max(slept_ms, Ordering::AcqRel);
+    }
+    let _ = mgr.wake_tx.send(());
+    let _ = mgr.sync_wake_tx.send(());
+}
+
+/// Acorda o laço de sync de tarefas (ao parear celular, ligar relay, despausar ou voltar rede).
+pub fn wake_sync(app: &AppHandle) {
+    let Some(mgr) = get(app) else { return };
+    let _ = mgr.sync_wake_tx.send(());
+}
+
+/// Janela de graça efetiva: 5 min em operação normal, ou `slept_ms + 5 min` (até 24 h) após wake.
+pub fn effective_grace_ms(slept_ms: Option<i64>) -> i64 {
+    match slept_ms {
+        Some(ms) if ms > 0 => ms
+            .saturating_add(TRIGGER_GRACE_MS)
+            .min(MAX_WAKE_RECOVERY_MS),
+        _ => TRIGGER_GRACE_MS,
+    }
+}
+
+/// Quanto tempo o agendador deve dormir até o próximo alarme, ou `None` quando não há nenhum
+/// alarme pendente (estaciona sem acordar até alguma tarefa mudar).
+pub fn next_scheduler_wait(soonest_ms: Option<i64>, now_ms: i64) -> Option<Duration> {
+    soonest_ms.map(|target| {
+        let delta_ms = (target - now_ms).clamp(500, MAX_ALARM_WAIT_MS) as u64;
+        Duration::from_millis(delta_ms)
+    })
+}
+
 fn scheduler_loop(
     app: AppHandle,
     mgr: Arc<TaskManager>,
     wake_rx: mpsc::Receiver<()>,
     stop_flag: Arc<AtomicBool>,
 ) {
+    let mut last_wall_ms = now_utc_ms();
     while !stop_flag.load(Ordering::Relaxed) {
         let now = now_utc_ms();
+        let reported_slept = mgr.pending_wake_slept_ms.swap(0, Ordering::AcqRel);
+        let wall_jump = now.saturating_sub(last_wall_ms);
+        let slept_ms = if reported_slept > 0 {
+            Some(reported_slept.max(wall_jump))
+        } else if wall_jump > TRIGGER_GRACE_MS {
+            Some(wall_jump)
+        } else {
+            None
+        };
+        last_wall_ms = now;
+        let grace_ms = effective_grace_ms(slept_ms);
+
         purge_tombstones_if_due(&app, &mgr, now, false);
-        let due_list = collect_due_alarms(&mgr, now);
-        for (item, trigger_ms) in due_list {
-            let mut fired = mgr.fired.lock().unwrap();
-            fired.insert(item.id.clone(), (item.version, trigger_ms));
-            drop(fired);
-            dispatch_reminder(&app, &item);
+        let paused = crate::integrations::PAUSED.load(Ordering::Relaxed);
+        let quiet = crate::proativo::is_quiet_now();
+        if !paused && !quiet {
+            let due_list = collect_due_alarms(&mgr, now, grace_ms);
+            for (item, trigger_ms) in due_list {
+                if dispatch_reminder(&app, &item) {
+                    let mut fired = mgr.fired.lock().unwrap();
+                    fired.insert(item.id.clone(), (item.version, trigger_ms));
+                }
+            }
         }
 
-        let wait = next_wait_duration(&mgr, now_utc_ms());
-        match wake_rx.recv_timeout(wait) {
-            Ok(()) | Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+        match next_wait_duration(&mgr, now_utc_ms()) {
+            Some(wait) => match wake_rx.recv_timeout(wait) {
+                Ok(()) => while wake_rx.try_recv().is_ok() {},
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            // Zero alarmes pendentes: estaciona completamente sem acordar a cada 15 s (0% CPU).
+            None => match wake_rx.recv() {
+                Ok(()) => while wake_rx.try_recv().is_ok() {},
+                Err(_) => break,
+            },
         }
     }
 }
@@ -657,19 +726,35 @@ fn sync_loop(
     stop_flag: Arc<AtomicBool>,
 ) {
     while !stop_flag.load(Ordering::Relaxed) {
+        if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+            // Pausado: estaciona sem acordar a cada 60 s (0% CPU).
+            match sync_wake_rx.recv() {
+                Ok(()) => while sync_wake_rx.try_recv().is_ok() {},
+                Err(_) => break,
+            }
+            continue;
+        }
         let wait = match run_sync_once_for_app(&app, &mgr, false) {
-            Ok(Some((_, next_wait))) => next_wait,
-            Ok(None) | Err(_) => Duration::from_secs(SYNC_POLL_INTERVAL_SECS),
+            Ok(Some((_, next_wait))) => Some(next_wait),
+            // Sem celular pareado / credenciais de mailbox ou pausado por erro fatal: estaciona.
+            Ok(None) => None,
+            Err(_) => Some(Duration::from_secs(SYNC_POLL_INTERVAL_SECS)),
         };
-        match sync_wake_rx.recv_timeout(wait) {
-            Ok(()) => while sync_wake_rx.try_recv().is_ok() {},
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+        match wait {
+            Some(wait) => match sync_wake_rx.recv_timeout(wait) {
+                Ok(()) => while sync_wake_rx.try_recv().is_ok() {},
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => break,
+            },
+            None => match sync_wake_rx.recv() {
+                Ok(()) => while sync_wake_rx.try_recv().is_ok() {},
+                Err(_) => break,
+            },
         }
     }
 }
 
-fn next_wait_duration(mgr: &TaskManager, now_ms: i64) -> Duration {
+fn next_wait_duration(mgr: &TaskManager, now_ms: i64) -> Option<Duration> {
     let items = mgr.local.lock().unwrap().store.active_items();
     let mut soonest: Option<i64> = None;
     for item in &items {
@@ -687,22 +772,16 @@ fn next_wait_duration(mgr: &TaskManager, now_ms: i64) -> Duration {
             soonest = Some(soonest.map_or(at, |cur| cur.min(at)));
         }
     }
-    match soonest {
-        Some(target) => {
-            let delta_ms = (target - now_ms).clamp(500, 15_000) as u64;
-            Duration::from_millis(delta_ms)
-        }
-        None => Duration::from_secs(15),
-    }
+    next_scheduler_wait(soonest, now_ms)
 }
 
-fn collect_due_alarms(mgr: &TaskManager, now_ms: i64) -> Vec<(TodoItem, i64)> {
+fn collect_due_alarms(mgr: &TaskManager, now_ms: i64, grace_ms: i64) -> Vec<(TodoItem, i64)> {
     let items = mgr.local.lock().unwrap().store.active_items();
     let fired = mgr.fired.lock().unwrap();
     let mut out = Vec::new();
     for item in items {
         let already = fired.get(&item.id).copied();
-        if let Some(trigger_ms) = due_trigger_for_now(&item, now_ms, already) {
+        if let Some(trigger_ms) = due_trigger_with_grace(&item, now_ms, already, grace_ms) {
             out.push((item, trigger_ms));
         }
     }
@@ -710,10 +789,21 @@ fn collect_due_alarms(mgr: &TaskManager, now_ms: i64) -> Vec<(TodoItem, i64)> {
 }
 
 /// Calcula se a tarefa deve disparar aviso em `now_ms`, evitando duplicidade para o mesmo `trigger_ms`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn due_trigger_for_now(
     item: &TodoItem,
     now_ms: i64,
     last_fired: Option<(u32, i64)>,
+) -> Option<i64> {
+    due_trigger_with_grace(item, now_ms, last_fired, TRIGGER_GRACE_MS)
+}
+
+/// Versão com janela de graça configurável (ex.: recuperação pós-sleep/hibernação).
+pub fn due_trigger_with_grace(
+    item: &TodoItem,
+    now_ms: i64,
+    last_fired: Option<(u32, i64)>,
+    grace_ms: i64,
 ) -> Option<i64> {
     if item.done || item.is_tombstoned() || !item.has_alarm_time() {
         return None;
@@ -735,7 +825,7 @@ pub fn due_trigger_for_now(
         }
     };
 
-    if trigger_ms <= now_ms && (now_ms - trigger_ms) <= TRIGGER_GRACE_MS {
+    if trigger_ms <= now_ms && (now_ms - trigger_ms) <= grace_ms.max(TRIGGER_GRACE_MS) {
         if last_fired.map(|(_, fired_ms)| fired_ms) == Some(trigger_ms) {
             return None;
         }
@@ -768,17 +858,10 @@ fn format_reminder_subtitle(item: &TodoItem) -> String {
     }
 }
 
-fn dispatch_reminder(app: &AppHandle, item: &TodoItem) {
-    let subtitle = format_reminder_subtitle(item);
-    #[cfg(windows)]
-    if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-        crate::permission_notifications::show_task_reminder(
-            &toasts,
-            item.id.clone(),
-            item.text.clone(),
-            subtitle,
-        );
-    }
+fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
+    let Some(surface) = crate::proativo::broker::direct_surface_for_app(app) else {
+        return false;
+    };
 
     let payload = TaskReminderPayload {
         id: item.id.clone(),
@@ -788,8 +871,41 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) {
         priority: item.priority,
         alert_minutes: item.alert_minutes,
     };
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-reminder", &payload);
-    let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
+
+    match surface {
+        crate::proativo::broker::Surface::Island => {
+            let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-reminder", &payload);
+            let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
+            true
+        }
+        crate::proativo::broker::Surface::Toast => {
+            #[cfg(windows)]
+            let shown = if let Some(toasts) =
+                app.try_state::<crate::permission_notifications::PermissionToasts>()
+            {
+                let subtitle = format_reminder_subtitle(item);
+                crate::permission_notifications::show_task_reminder(
+                    &toasts,
+                    item.id.clone(),
+                    item.text.clone(),
+                    subtitle,
+                );
+                true
+            } else {
+                false
+            };
+            #[cfg(not(windows))]
+            let shown = {
+                let _ = format_reminder_subtitle(item);
+                false
+            };
+            if shown {
+                let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
+            }
+            shown
+        }
+        crate::proativo::broker::Surface::SelfChat => false,
+    }
 }
 
 fn clear_task_toast(app: &AppHandle, task_id: &str) {
@@ -1568,6 +1684,36 @@ mod tests {
         let at_14_25 = utc_ms_from_local(2026, 11, 14, 14, 25, TODO_TIME_ZONE);
         assert_eq!(due_trigger_for_now(&item, at_14_24, None), None);
         assert_eq!(due_trigger_for_now(&item, at_14_25, None), Some(at_14_25));
+    }
+
+    #[test]
+    fn wake_recovery_fires_reminders_missed_during_long_sleep_and_parks_without_alarms() {
+        let item = sample_item("2026-11-14T16:00:00Z", "2026-11-14", "14:30", 20);
+        let trigger_14_10 = utc_ms_from_local(2026, 11, 14, 14, 10, TODO_TIME_ZONE);
+        // Acordou 45 min após o alarme (fora dos 5 min normais): sem wake é ignorado,
+        // com recuperação pós-sleep de 60 min dispara uma única vez.
+        let woke_at_14_55 = trigger_14_10 + 45 * 60_000;
+        assert_eq!(due_trigger_for_now(&item, woke_at_14_55, None), None);
+        let grace = effective_grace_ms(Some(60 * 60_000));
+        assert_eq!(
+            due_trigger_with_grace(&item, woke_at_14_55, None, grace),
+            Some(trigger_14_10)
+        );
+        assert_eq!(
+            due_trigger_with_grace(&item, woke_at_14_55, Some((1, trigger_14_10)), grace),
+            None
+        );
+        // Janela máxima de recuperação limitada a 24 h.
+        assert_eq!(
+            effective_grace_ms(Some(72 * 60 * 60_000)),
+            MAX_WAKE_RECOVERY_MS
+        );
+        // Zero alarmes pendentes -> None (estaciona sem acordar a cada 15 s).
+        assert_eq!(next_scheduler_wait(None, woke_at_14_55), None);
+        assert_eq!(
+            next_scheduler_wait(Some(woke_at_14_55 + 20 * 60_000), woke_at_14_55),
+            Some(Duration::from_secs(20 * 60))
+        );
     }
 
     #[test]

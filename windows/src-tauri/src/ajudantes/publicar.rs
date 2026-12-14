@@ -405,7 +405,7 @@ impl Gh for Live {
     }
 
     fn avisar(&self, texto: &str) {
-        crate::chat_proprio::notify_text(texto);
+        crate::chat_proprio::notify_text_background(texto);
     }
 
     fn registrar(&self, linha: &str) {

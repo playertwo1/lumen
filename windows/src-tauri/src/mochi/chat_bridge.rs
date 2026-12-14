@@ -21,7 +21,7 @@ use crate::{claude, cli_relay, local_chat, mail, openai_compat};
 
 use super::approval_bridge::TauriApprovalRequester;
 use super::guardas::{
-    self, chave_chamada, relato_parada, reparar_argumentos, resumo_resultado, Feito, Guardas,
+    self, chave_chamada, relato_parada, reparar_argumentos_de, resumo_resultado, Feito, Guardas,
     Parada, Prazo, PrazoObserver,
 };
 use super::permissions::ApprovalRequester;
@@ -526,13 +526,16 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
                 continue;
             }
             let args = match descriptors.iter().find(|d| d.id == previous.tool) {
-                Some(d) => reparar_argumentos(&d.input_schema, &previous.arguments),
+                Some(d) => {
+                    reparar_argumentos_de(&previous.tool, &d.input_schema, &previous.arguments)
+                }
                 None => previous.arguments.clone(),
             };
             guardas.lembrar(
                 chave_chamada(&previous.tool, &args),
                 resumo_resultado(result),
             );
+            guardas.apos_execucao(&previous.tool);
             feitos.push(Feito {
                 ferramenta: previous.tool,
                 ok: result.contains("ok=\"true\""),
@@ -652,7 +655,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
 
         // J9.8: só o trivial é consertado (20% vira 20); o que falta continua faltando.
         let arguments = match descriptors.iter().find(|d| d.id == call.tool) {
-            Some(d) => reparar_argumentos(&d.input_schema, &call.arguments),
+            Some(d) => reparar_argumentos_de(&call.tool, &d.input_schema, &call.arguments),
             None => call.arguments.clone(),
         };
         // J9.7: a mesma ferramenta com os mesmos argumentos não executa duas vezes no turno.
@@ -696,6 +699,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
                 }
                 let result_xml = format_tool_result_xml(&call.tool, &Ok(ok_outcome));
                 guardas.lembrar(chave, resumo_resultado(&result_xml));
+                guardas.apos_execucao(&call.tool);
                 feitos.push(Feito {
                     ferramenta: call.tool.clone(),
                     ok: true,
@@ -725,6 +729,7 @@ pub async fn run_tool_loop_configured<M: ToolLoopModel>(
                 }
                 let result_xml = format_tool_result_xml(&call.tool, &Err(err));
                 guardas.lembrar(chave, resumo_resultado(&result_xml));
+                guardas.apos_execucao(&call.tool);
                 feitos.push(Feito {
                     ferramenta: call.tool.clone(),
                     ok: false,
@@ -1799,9 +1804,17 @@ mod tests {
         };
 
         let rt_cancel = runtime.clone();
+        let sink_wait = sink.clone();
         let err = block_on(async move {
             let cancel_task = tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(30)).await;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                while !sink_wait.states().contains(&MochiRunState::Thinking) {
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "timed out waiting for Thinking state"
+                    );
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
                 assert!(rt_cancel.cancel_execution(None));
             });
             let res = run_tool_loop_with_model(
@@ -1859,7 +1872,12 @@ mod tests {
 
         let err = block_on(async move {
             let cancel_task = tokio::spawn(async move {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
                 while !seen_exec.load(AtomicOrdering::SeqCst) {
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "timed out waiting for Executing state"
+                    );
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 assert!(rt_cancel.cancel_execution(None));
@@ -2056,6 +2074,85 @@ mod tests {
             troca[1].1.contains("Já executada neste turno"),
             "{}",
             troca[1].1
+        );
+    }
+
+    #[test]
+    fn ler_tela_can_rerun_in_same_turn_after_apps_or_agir_na_tela() {
+        static LEITURAS: AtomicUsize = AtomicUsize::new(0);
+        fn ler_tela_fake(_args: Value, _ctx: ExecutionContext) -> ToolFuture {
+            let n = LEITURAS.fetch_add(1, AtomicOrdering::SeqCst) + 1;
+            Box::pin(async move { Ok(json!({ "ok": true, "leitura": n })) })
+        }
+        fn apps_fake(_args: Value, _ctx: ExecutionContext) -> ToolFuture {
+            Box::pin(async move { Ok(json!({ "ok": true, "aberto": "Notepad" })) })
+        }
+        let mut reg = ToolRegistry::new();
+        reg.register_and_enable(ToolDefinition {
+            id: "ler_tela",
+            description: "Leitura falsa",
+            risk: RiskLevel::Low,
+            check_availability: medium_check_available,
+            input_schema: json!({
+                "type": "object",
+                "properties": { "acao": { "type": "string" } },
+                "required": ["acao"],
+                "additionalProperties": false
+            }),
+            timeout: Duration::from_secs(5),
+            dry_run: medium_dry_run,
+            execute: ler_tela_fake,
+            verify: medium_verify,
+            audit_summary: |_, _| "ler_tela".into(),
+        })
+        .unwrap();
+        reg.register_and_enable(ToolDefinition {
+            id: "apps",
+            description: "Apps falso",
+            risk: RiskLevel::Low,
+            check_availability: medium_check_available,
+            input_schema: json!({
+                "type": "object",
+                "properties": { "nome": { "type": "string" } },
+                "required": ["nome"],
+                "additionalProperties": false
+            }),
+            timeout: Duration::from_secs(5),
+            dry_run: medium_dry_run,
+            execute: apps_fake,
+            verify: medium_verify,
+            audit_summary: |_, _| "apps".into(),
+        })
+        .unwrap();
+        let (_temp, runtime) = test_runtime("reread-after-apps", reg);
+        let sink = MemoryRunStateSink::default();
+        let antes = LEITURAS.load(AtomicOrdering::SeqCst);
+        let ler = "<mochi_tool_call>{\"tool\":\"ler_tela\",\"arguments\":{\"acao\":\"janelas\"}}</mochi_tool_call>";
+        let abrir = "<mochi_tool_call>{\"tool\":\"apps\",\"arguments\":{\"nome\":\"Notepad\"}}</mochi_tool_call>";
+        let mut model = ScriptedModel::new(vec![
+            Ok(ler.into()),
+            Ok(abrir.into()),
+            Ok(ler.into()),
+            Ok("pronto".into()),
+        ]);
+        let fim = block_on(run_tool_loop_configured(
+            &runtime,
+            &test_ctx(false),
+            |_| Box::new(AllowOnceRequester),
+            &sink,
+            &mut model,
+            None,
+            LoopConfig::default(),
+        ))
+        .unwrap();
+        assert!(matches!(fim, LoopEnd::Done(ref t) if t == "pronto"));
+        assert_eq!(LEITURAS.load(AtomicOrdering::SeqCst) - antes, 2);
+        let (_, _, troca) = &model.seen_requests[3];
+        assert!(troca[2].1.contains("ok=\"true\""), "{}", troca[2].1);
+        assert!(
+            !troca[2].1.contains("Já executada neste turno"),
+            "{}",
+            troca[2].1
         );
     }
 
@@ -2267,10 +2364,8 @@ mod tests {
             );
             let motorista = async {
                 // Espera o cartão abrir.
-                for _ in 0..200 {
-                    if rt_driver.has_pending_approval() {
-                        break;
-                    }
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                while !rt_driver.has_pending_approval() && tokio::time::Instant::now() < deadline {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 assert!(

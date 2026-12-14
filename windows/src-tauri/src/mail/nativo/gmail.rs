@@ -21,6 +21,8 @@ use crate::mail::triage::Filter;
 use crate::net;
 
 pub const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1";
+pub(crate) const ERRO_401: &str =
+    "O Google recusou o acesso ao Gmail. Ligue o Gmail de novo em E-mail → Contas conectadas.";
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPOSTA: usize = 16 * 1024 * 1024;
 const ROTULOS_PERMITIDOS: &[&str] = &["UNREAD", "STARRED", "INBOX", "SPAM"];
@@ -527,6 +529,32 @@ pub fn link(email: &str, id: &str) -> String {
     )
 }
 
+pub fn link_caixa(email: &str) -> String {
+    if email.trim().is_empty() {
+        "https://mail.google.com/mail/".to_string()
+    } else {
+        format!("https://mail.google.com/mail/u/{}/", esc(email.trim()))
+    }
+}
+
+pub fn link_rascunho(email: &str, thread_id: Option<&str>, message_id: Option<&str>) -> String {
+    if let Some(tid) = thread_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!(
+            "https://mail.google.com/mail/u/{}/#all/{}",
+            esc(email),
+            seg(tid)
+        );
+    }
+    if let Some(mid) = message_id.map(str::trim).filter(|s| !s.is_empty()) {
+        return format!(
+            "https://mail.google.com/mail/u/{}/#drafts/{}",
+            esc(email),
+            seg(mid)
+        );
+    }
+    format!("https://mail.google.com/mail/u/{}/#drafts", esc(email))
+}
+
 // ── HTTP ──────────────────────────────────────────────────────────────────────
 
 static CLIENTE: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
@@ -559,7 +587,7 @@ pub(crate) async fn executar_em(
     let status = resp.status();
     let body = net::read_capped(resp, MAX_RESPOSTA).await?;
     if status.as_u16() == 401 {
-        return Err("O Google recusou o acesso ao Gmail. Ligue o Gmail de novo em E-mail → Contas conectadas.".into());
+        return Err(ERRO_401.into());
     }
     if status.as_u16() == 403 {
         return Err(format!("O Google negou o Gmail ({}). Confira se a Gmail API está ativada no seu projeto do Google Cloud.", net::error_detail(&body)));
@@ -790,6 +818,23 @@ mod tests {
         assert_eq!(
             link("eu@gmail.test", "18c2a"),
             "https://mail.google.com/mail/u/eu%40gmail.test/#all/18c2a"
+        );
+        assert_eq!(
+            link_caixa("eu@gmail.test"),
+            "https://mail.google.com/mail/u/eu%40gmail.test/"
+        );
+        assert_eq!(link_caixa("  "), "https://mail.google.com/mail/");
+        assert_eq!(
+            link_rascunho("eu@gmail.test", Some("t1"), Some("m1")),
+            "https://mail.google.com/mail/u/eu%40gmail.test/#all/t1"
+        );
+        assert_eq!(
+            link_rascunho("eu@gmail.test", None, Some("m1")),
+            "https://mail.google.com/mail/u/eu%40gmail.test/#drafts/m1"
+        );
+        assert_eq!(
+            link_rascunho("eu@gmail.test", None, None),
+            "https://mail.google.com/mail/u/eu%40gmail.test/#drafts"
         );
     }
 }

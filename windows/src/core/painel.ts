@@ -965,6 +965,7 @@ export interface TabSignatureData {
   board: KanbanBoard | null;
   mailState: MailState | null;
   proposals: readonly Proposta[];
+  quadroError?: string;
 }
 
 /**
@@ -979,7 +980,7 @@ export function tabRenderSignature(
     case "dia":
       return JSON.stringify(["dia", data.board, data.proposals]);
     case "quadro":
-      return JSON.stringify(["quadro", data.board]);
+      return JSON.stringify(["quadro", data.board, data.quadroError ?? ""]);
     case "whatsapp":
       return JSON.stringify([
         "whatsapp",

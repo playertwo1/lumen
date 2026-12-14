@@ -24,6 +24,8 @@ pub const MUTE_DAYS: i64 = 7;
 pub const BACKOFF_THRESHOLD: usize = 3;
 /// Quantos dias ativos com avisos mostrados e zero cliques ativam a pausa automática (A3).
 pub const AUTO_PAUSE_DAYS: usize = 5;
+/// Identificador estável da regra global de pausa automática.
+pub const AUTO_PAUSE_RULE_ID: &str = "auto-pause";
 
 /// Todos os tipos de alerta proativo rastreados pelo registro local.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -417,7 +419,7 @@ impl PolicyState {
         }
         if active_days.len() >= AUTO_PAUSE_DAYS {
             self.upsert_rule(Rule {
-                id: "auto-pause".to_string(),
+                id: AUTO_PAUSE_RULE_ID.to_string(),
                 kind: RuleKind::AutoPause,
                 alert_type: None,
                 target_hash: None,
@@ -429,6 +431,26 @@ impl PolicyState {
             return true;
         }
         false
+    }
+
+    /// Migra o campo legado `estado::State::auto_paused` para a regra única de `politica`.
+    /// Devolve `true` se uma regra de pausa automática foi criada agora.
+    pub fn adopt_legacy_auto_pause(&mut self, now_ms: i64) -> bool {
+        self.prune_expired(now_ms);
+        if self.is_auto_paused(now_ms) {
+            return false;
+        }
+        self.upsert_rule(Rule {
+            id: AUTO_PAUSE_RULE_ID.to_string(),
+            kind: RuleKind::AutoPause,
+            alert_type: None,
+            target_hash: None,
+            created_at_ms: now_ms,
+            until_ms: None,
+            level: None,
+        });
+        self.resume_notice_sent = true;
+        true
     }
 
     pub fn active_rules(&mut self, now_ms: i64, zone: &str) -> Vec<RuleView> {
@@ -580,23 +602,6 @@ pub fn active_rules_now() -> Vec<RuleView> {
         persist(&state);
     }
     list
-}
-
-pub fn delete_rule_now(id: &str) -> Vec<RuleView> {
-    let now = SystemClock.now_ms();
-    let mut state = lock();
-    if state.delete_rule(id, now) {
-        persist(&state);
-    }
-    state.active_rules(now, ZONE)
-}
-
-pub fn resume_auto_pause_now() -> bool {
-    let now = SystemClock.now_ms();
-    let mut state = lock();
-    let changed = state.resume_auto_pause(now);
-    persist(&state);
-    changed
 }
 
 #[cfg(test)]

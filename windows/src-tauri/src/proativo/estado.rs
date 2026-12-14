@@ -115,7 +115,8 @@ pub struct State {
     pub quota_told: bool,
     /// Último clique do dono em qualquer ação dos avisos (ms UTC); nunca texto.
     pub last_interaction_ms: Option<i64>,
-    /// Avisos pausados automaticamente depois de dias sem clique (O4).
+    /// Campo legado de pausa automática: mantido só para leitura compatível de `proativo.json`
+    /// antigo e limpo automaticamente na migração ou ao religar (autoridade única em `politica`).
     pub auto_paused: bool,
 }
 

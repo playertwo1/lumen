@@ -931,16 +931,23 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
     let _ = win.set_always_on_top(true);
 
     // On Windows, moving across displays or waking from the strip can clamp or lag
-    // the resize. If the physical inner size differs from what was requested, retry once.
-    if let Ok(got) = win.inner_size() {
-        if got.width != pw || got.height != ph {
+    // the resize or position. If the physical inner size or outer position differs
+    // from what was requested, retry once.
+    let size_mismatch = win
+        .inner_size()
+        .is_ok_and(|got| got.width != pw || got.height != ph);
+    let pos_mismatch = win
+        .outer_position()
+        .is_ok_and(|got| got.x != x || got.y != y);
+    if size_mismatch || pos_mismatch {
+        if let Ok(got) = win.inner_size() {
             crate::log::line(format!(
-                "window size mismatch: wanted {pw}x{ph}, got {}x{} (scale {scale}, monitor {}x{})",
+                "window geometry mismatch: wanted {pw}x{ph}@{x},{y}, got {}x{} (scale {scale}, monitor {}x{})",
                 got.width, got.height, ms.width, ms.height
             ));
-            let _ = win.set_size(PhysicalSize::new(pw, ph));
-            let _ = win.set_position(PhysicalPosition::new(x, y));
         }
+        let _ = win.set_size(PhysicalSize::new(pw, ph));
+        let _ = win.set_position(PhysicalPosition::new(x, y));
     }
 }
 
@@ -957,9 +964,13 @@ pub fn clamp_collapsed((w, h): (f64, f64)) -> (f64, f64) {
     (ok(w, PANEL_W), ok(h, PANEL_H))
 }
 
-/// Position, size and scale of the monitor the island lives on. Any change here
-/// means the island has to be placed again.
-fn current_screen_key(app: &AppHandle) -> Option<(i32, i32, u32, u32, u64)> {
+type ScreenKey = (i32, i32, u32, u32, i32, i32, u32, u32, u64);
+
+static LAST_SCREEN: Mutex<Option<ScreenKey>> = Mutex::new(None);
+
+/// Position, size, work area and scale of the monitor the island lives on. Any
+/// change here means the island has to be placed again (even while collapsed).
+fn current_screen_key(app: &AppHandle) -> Option<ScreenKey> {
     let pref = app
         .try_state::<crate::Shared>()
         .map(|s| s.settings.lock().unwrap().screen.clone())
@@ -967,13 +978,47 @@ fn current_screen_key(app: &AppHandle) -> Option<(i32, i32, u32, u32, u64)> {
     let m = target_monitor(app, &pref)?;
     let p = m.position();
     let size = m.size();
+    let wa = m.work_area();
     Some((
         p.x,
         p.y + top_inset(&m),
         size.width,
         size.height,
+        wa.position.x,
+        wa.position.y,
+        wa.size.width,
+        wa.size.height,
         m.scale_factor().to_bits(),
     ))
+}
+
+/// Reposiciona a ilha para o monitor/DPI atual (inclusive recolhida) e avisa a página.
+pub fn on_display_change(app: &AppHandle) {
+    if let Some(key) = current_screen_key(app) {
+        *LAST_SCREEN.lock().unwrap() = Some(key);
+    }
+    if let Some(shared) = app.try_state::<crate::Shared>() {
+        let pref = shared.settings.lock().unwrap().screen.clone();
+        let collapsed = shared.gate.collapsed.load(Ordering::Relaxed);
+        let size = *shared.gate.collapsed_size.lock().unwrap();
+        apply_geometry(app, &pref, collapsed.then_some(size));
+        refresh_click_through(app, &shared.gate);
+    }
+    let _ = app.emit_to(WINDOW_LABEL, "screen-changed", ());
+}
+
+/// Compara o monitor atual com o último observado; devolve `true` quando houve mudança real.
+fn sync_screen_key_changed(app: &AppHandle) -> bool {
+    let Some(now) = current_screen_key(app) else {
+        return false;
+    };
+    let mut last = LAST_SCREEN.lock().unwrap();
+    if *last == Some(now) {
+        return false;
+    }
+    let first = last.is_none();
+    *last = Some(now);
+    !first
 }
 
 /// Emits `cursor` (window-logical coordinates) at ~60 Hz while the island is
@@ -981,9 +1026,7 @@ fn current_screen_key(app: &AppHandle) -> Option<(i32, i32, u32, u32, u64)> {
 pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
     std::thread::spawn(move || {
         let mut was_down = false;
-        // Remembered across wakes so a display change while hidden is noticed the
-        // moment the island comes back.
-        let mut last_screen: Option<(i32, i32, u32, u32, u64)> = None;
+        let _ = sync_screen_key_changed(&app);
         // Without a cursor to read (Linux) the loop only watches the display
         // layout, and twice a second is plenty for that: waking at 60 Hz just to
         // find no cursor costs CPU for nothing.
@@ -992,6 +1035,7 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
         } else {
             (500, 1)
         };
+        let mut parked_ticks: u32 = 0;
         loop {
             // Parked. Folded on Windows, a glance at the cursor four times a
             // second: on the closed island, it is told to wake up, whether or
@@ -1001,6 +1045,11 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                     break;
                 }
                 if platform::CURSOR_POLL && gate.collapsed.load(Ordering::Relaxed) {
+                    parked_ticks = parked_ticks.wrapping_add(1);
+                    if parked_ticks.is_multiple_of(4) && sync_screen_key_changed(&app) {
+                        crate::log::line("display layout changed while collapsed — repositioning");
+                        on_display_change(&app);
+                    }
                     wake_if_hovered(&app, &gate);
                 }
             }
@@ -1023,16 +1072,9 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 // nobody can reach. Checked about twice a second — the cursor poll
                 // is already running, so this costs one monitor query.
                 ticks = ticks.wrapping_add(1);
-                if ticks.is_multiple_of(screen_every) {
-                    let now = current_screen_key(&app);
-                    if now.is_some() && now != last_screen {
-                        let first = last_screen.is_none();
-                        last_screen = now;
-                        if !first {
-                            crate::log::line("display layout changed — repositioning");
-                            let _ = app.emit_to(WINDOW_LABEL, "screen-changed", ());
-                        }
-                    }
+                if ticks.is_multiple_of(screen_every) && sync_screen_key_changed(&app) {
+                    crate::log::line("display layout changed — repositioning");
+                    on_display_change(&app);
                 }
 
                 let Some(win) = window(&app) else { continue };
