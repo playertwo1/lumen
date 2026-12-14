@@ -28,7 +28,7 @@ host.__answers = {
   fit_zoom: false,
   custom_sounds: [],
   agent_hooks_status: {},
-  desktop_info: { mode: "off" },
+  desktop_mochi_info: { mode: "off" },
 };
 await import("../dev/tauri-mock");
 host.__answers.launch_agents = ["claude", "codex", "antigravity", "hermes"].map(

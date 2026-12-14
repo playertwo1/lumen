@@ -1029,7 +1029,7 @@ fn change(
 
 #[tauri::command]
 pub fn vigia_view(window: WebviewWindow) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(current_view())
 }
 
@@ -1043,7 +1043,7 @@ pub fn vigia_set_summary(
     hour: i64,
     minute: i64,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) {
         return Err("horário inválido".into());
     }
@@ -1071,7 +1071,7 @@ pub fn vigia_set_before(
     app: AppHandle,
     enabled: bool,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(&app, |state, _| {
         state.before_on = enabled;
         if !enabled {
@@ -1090,7 +1090,7 @@ pub fn vigia_add(
     target: String,
     interval_min: Option<i64>,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let target = estado::clean_target(kind, &target).map_err(String::from)?;
     let interval = interval_min.unwrap_or_else(|| kind.default_interval_min());
     if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&interval) {
@@ -1164,7 +1164,7 @@ pub fn vigia_update(
     id: String,
     target: String,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     {
         let mut rt = runtime();
         let Runtime { state, ci, .. } = &mut *rt;
@@ -1232,7 +1232,7 @@ pub async fn vigia_check_now(
     app: AppHandle,
     id: String,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if crate::integrations::PAUSED.load(Ordering::Relaxed) {
         return Err("integrações pausadas".into());
     }
@@ -1273,7 +1273,7 @@ pub fn vigia_set_enabled(
     id: String,
     enabled: bool,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(&app, |state, _| {
         let v = state.vigia_mut(&id).ok_or("vigia não encontrado")?;
         v.enabled = enabled;
@@ -1293,7 +1293,7 @@ pub fn vigia_set_interval(
     id: String,
     minutes: i64,
 ) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&minutes) {
         return Err("intervalo inválido".into());
     }
@@ -1307,7 +1307,7 @@ pub fn vigia_set_interval(
 
 #[tauri::command]
 pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     change(&app, |state, _| {
         let before = state.vigias.len();
         state.vigias.retain(|v| v.id != id);
@@ -1325,7 +1325,7 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
 /// "Enviar o resumo agora": um clique do dono, fora da dose. Não marca o dia como feito.
 #[tauri::command]
 pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<View, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
     let counts = summary_counts(&app, now).await;
     let summary_msg = resumo::summary_text(&counts);
@@ -1345,9 +1345,7 @@ pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<
 /// cancelado e desconhecido não contam). Só números, em memória, até o próximo resumo.
 #[tauri::command]
 pub fn vigia_note_build(window: WebviewWindow, status: u8) -> Result<(), String> {
-    if window.label() != crate::HUB_LABEL && window.label() != "island" {
-        return Err("not from this window".into());
-    }
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let mut rt = runtime();
     match status {
         0 => rt.builds_ok = rt.builds_ok.saturating_add(1),
@@ -1526,7 +1524,8 @@ mod tests {
         );
         let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         assert_eq!(
-            code.matches("crate::only_hub(&window)?;").count(),
+            code.matches("crate::window_guard::only_hub(&window)?;")
+                .count(),
             10,
             "todo comando, menos o dos builds, só atende o Hub"
         );
