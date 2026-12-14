@@ -166,17 +166,183 @@ test("once the answer is in, the field takes the focus back, enabled", async () 
   assert.deepEqual(focused, ["enabled"]);
 });
 
-test("a failed answer leaves the chat for the note without taking the focus", async () => {
+test("a failed answer stays in prompt view, restores the prompt, focuses input, and shows inline recovery actions", async () => {
   answers.chat_send = () => Promise.reject(new Error("no key"));
   const input = $(".chat-input");
   const focused = [];
-  input.focus = () => focused.push(true);
+  input.focus = () => focused.push(input.disabled ? "disabled" : "enabled");
   input.value = "hello";
   $(".send-btn").fire("click");
   await flush();
   await flush();
-  assert.equal(State.view, "note");
-  assert.deepEqual(focused, []);
+  view.sync();
+  assert.equal(State.view, "prompt");
+  assert.equal(input.value, "hello");
+  assert.equal(input.disabled, false);
+  assert.deepEqual(focused, ["enabled"]);
+  assert.equal($(".mochi-run-error").hidden, false);
+  assert.match($(".mochi-run-error").textContent, /no key/);
+  assert.ok($(".mochi-error-retry"), "shows Try again button");
+  assert.ok($(".mochi-error-switch"), "shows Switch model button");
+  assert.ok($(".mochi-error-settings"), "shows Open Settings for key error");
+  assert.ok($(".mochi-error-dismiss"), "shows Discard button");
+});
+
+test("prompt restore preserves a new draft typed while waiting for a failed send", async () => {
+  let rejectSend;
+  answers.chat_send = () => new Promise((_, reject) => (rejectSend = reject));
+  const input = $(".chat-input");
+  input.value = "first prompt";
+  $(".send-btn").fire("click");
+  await flush();
+  assert.equal(input.value, "");
+
+  input.value = "new draft";
+  rejectSend(new Error("rate limit"));
+  await flush();
+  await flush();
+  view.sync();
+
+  assert.equal(input.value, "new draft");
+  assert.ok($(".mochi-error-retry"));
+  assert.equal(
+    $(".mochi-error-settings"),
+    null,
+    "rate limit error does not show Open Settings",
+  );
+});
+
+test("clicking Try again resubmits saved prompt and context without duplicating history and clears the error", async () => {
+  let attempt = 0;
+  answers.chat_send = () => {
+    attempt += 1;
+    if (attempt === 1) return Promise.reject(new Error("timeout"));
+    return Promise.resolve({ text: "recovered answer" });
+  };
+  State.windowContext = {
+    appName: "Edge",
+    title: "Spec",
+    url: "example.com/spec",
+  };
+  const input = $(".chat-input");
+  input.value = "summarize this";
+  $(".send-btn").fire("click");
+  await flush();
+  await flush();
+  view.sync();
+
+  assert.equal(State.chatHistory.length, 0);
+  assert.equal(input.value, "summarize this");
+  assert.equal($(".mochi-run-error").hidden, false);
+
+  $(".mochi-error-retry").fire("click");
+  await flush();
+  await flush();
+  view.sync();
+
+  const reqs = sent("chat_send");
+  assert.equal(reqs.length, 2);
+  assert.equal(reqs[1].query, "summarize this");
+  assert.deepEqual(reqs[1].context, {
+    kind: "window",
+    appName: "Edge",
+    title: "Spec",
+    url: "example.com/spec",
+  });
+  assert.equal(State.chatHistory.length, 2);
+  assert.deepEqual(
+    State.chatHistory.map((m) => m.role),
+    ["user", "assistant"],
+  );
+  assert.equal($(".mochi-run-error").hidden, true);
+  assert.equal(input.value, "");
+});
+
+test("clicking Switch model opens the picker inline while keeping restored prompt intact", async () => {
+  answers.secret_present = false;
+  answers.claude_ready = false;
+  answers.chat_send = () => Promise.reject(new Error("overloaded"));
+  const input = $(".chat-input");
+  input.value = "keep my prompt";
+  $(".send-btn").fire("click");
+  await flush();
+  await flush();
+  view.sync();
+
+  $(".mochi-error-switch").fire("click");
+  await flush();
+  assert.ok($(".chat-body").classList.contains("picking"));
+  assert.equal(input.value, "keep my prompt");
+});
+
+test("clicking Open Settings opens settings and Discard hides the error banner", async () => {
+  answers.chat_send = () =>
+    Promise.reject(new Error("No API key — add it in Settings."));
+  $(".chat-input").value = "hello";
+  $(".send-btn").fire("click");
+  await flush();
+  await flush();
+  view.sync();
+
+  $(".mochi-error-settings").fire("click");
+  await flush();
+  assert.equal(sent("open_settings_window").length, 1);
+
+  $(".mochi-error-dismiss").fire("click");
+  await flush();
+  view.sync();
+  assert.equal($(".mochi-run-error").hidden, true);
+  assert.equal($(".mochi-run-error").textContent, "");
+});
+
+test("embedded Big Panel mode shows the same inline error recovery controls", async () => {
+  const embedded = buildPrompt(() => {}, {
+    active: () => true,
+    embedded: true,
+  });
+  embedded.sync();
+  answers.chat_send = () => Promise.reject(new Error("quota exceeded"));
+  const input = embedded.el.querySelector(".chat-input");
+  input.value = "embedded question";
+  embedded.el.querySelector(".send-btn").fire("click");
+  await flush();
+  await flush();
+  embedded.sync();
+
+  assert.equal(input.value, "embedded question");
+  const banner = embedded.el.querySelector(".mochi-run-error");
+  assert.equal(banner.hidden, false);
+  assert.ok(embedded.el.querySelector(".mochi-error-retry"));
+  assert.ok(embedded.el.querySelector(".mochi-error-switch"));
+  assert.ok(embedded.el.querySelector(".mochi-error-settings"));
+  assert.ok(embedded.el.querySelector(".mochi-error-dismiss"));
+});
+
+test("model picker loadModels error shows an inline Try again button that retries chat_models", async () => {
+  answers.secret_present = true;
+  answers.claude_ready = true;
+  let attempt = 0;
+  answers.chat_models = () => {
+    attempt += 1;
+    if (attempt === 1) return Promise.reject(new Error("connection timed out"));
+    return [{ id: "claude-opus-5", label: "Claude Opus 5" }];
+  };
+
+  $(".model-btn").fire("click");
+  await flush();
+  await flush();
+
+  assert.equal(sent("chat_models").length, 1);
+  assert.match($(".picker-status").textContent, /connection timed out/);
+  const retryBtn = $(".picker-retry");
+  assert.ok(retryBtn, "picker status renders inline Try again button");
+
+  retryBtn.fire("click");
+  await flush();
+  await flush();
+
+  assert.equal(sent("chat_models").length, 2);
+  assert.deepEqual(models(), ["Claude Opus 5"]);
 });
 
 // Mochi dropped on another app's window (desktop.rs → island/desktop.ts).
