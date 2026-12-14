@@ -17,9 +17,10 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
-use super::dose::Doser;
+use super::dose::{Clock, Doser, SystemClock};
 use super::estado::{self, hash_id};
 use super::motor::{day_string, Released};
+use super::politica::{self, AlertType, Outcome, PolicyState};
 use crate::tasks::model::TODO_TIME_ZONE;
 use crate::vigia::estado::{Pend, What};
 
@@ -33,6 +34,13 @@ pub enum Surface {
     Island,
     SelfChat,
     Toast,
+}
+
+impl Surface {
+    /// Superfícies desktop interativas onde o dono pode clicar no aviso (contam para pausa automática).
+    pub fn is_interactive_desktop(self) -> bool {
+        matches!(self, Surface::Island | Surface::Toast)
+    }
 }
 
 /// Quais superfícies estão disponíveis neste momento.
@@ -122,8 +130,11 @@ pub struct VigiaPlan {
     pub surface: Option<Surface>,
     pub deliver_summary: bool,
     pub alerts: usize,
+    pub alert_items: Vec<Pend>,
     pub disabled: usize,
+    pub disabled_items: Vec<Pend>,
     pub befores: Vec<Pend>,
+    pub skipped: Vec<(AlertType, Option<String>)>,
     pub state_changed: bool,
 }
 
@@ -200,10 +211,11 @@ pub fn plan_proativo(
     }
 }
 
-/// Decide o que entregar de `vigia` respeitando `falaCaladas`, deduplicando resumo do dia e
-/// compromissos já entregues, e escolhendo uma única superfície.
+/// Decide o que entregar de `vigia` respeitando `falaCaladas` e `proativo::politica`,
+/// deduplicando resumo do dia e compromissos já entregues, e escolhendo uma única superfície.
 pub fn plan_vigia(
     broker: &mut BrokerState,
+    policy: &PolicyState,
     released: &[Pend],
     caladas: &BTreeMap<String, i64>,
     now_ms: i64,
@@ -211,22 +223,51 @@ pub fn plan_vigia(
     avail: SurfaceAvailability,
 ) -> VigiaPlan {
     let day = day_string(now_ms, zone);
+    let mut skipped: Vec<(AlertType, Option<String>)> = Vec::new();
+
     let has_summary = released.iter().any(|p| p.what == What::Summary);
-    let deliver_summary = has_summary && !broker.briefing_delivered(&day);
+    let summary_deduped = has_summary && broker.briefing_delivered(&day);
+    let summary_blocked = has_summary
+        && !summary_deduped
+        && (is_muted(caladas, "bomDia", now_ms)
+            || policy.is_blocked(AlertType::Resumo, None, now_ms));
+    if summary_blocked {
+        skipped.push((AlertType::Resumo, None));
+    }
+    let deliver_summary = has_summary && !summary_deduped && !summary_blocked;
 
-    let alerts = released.iter().filter(|p| p.what == What::Alert).count();
-    let disabled = released.iter().filter(|p| p.what == What::Disabled).count();
+    let mut alert_items: Vec<Pend> = Vec::new();
+    for p in released.iter().filter(|p| p.what == What::Alert) {
+        if policy.is_blocked(AlertType::Vigia, Some(&p.who), now_ms) {
+            skipped.push((AlertType::Vigia, Some(p.who.clone())));
+        } else {
+            alert_items.push(p.clone());
+        }
+    }
+    let alerts = alert_items.len();
 
-    let meeting_muted = is_muted(caladas, "compromisso", now_ms);
-    let befores: Vec<Pend> = if meeting_muted {
-        Vec::new()
-    } else {
-        released
-            .iter()
-            .filter(|p| p.what == What::Before && !broker.meeting_delivered(&p.who))
-            .cloned()
-            .collect()
-    };
+    let disabled_items: Vec<Pend> = released
+        .iter()
+        .filter(|p| {
+            p.what == What::Disabled && !policy.is_blocked(AlertType::Vigia, Some(&p.who), now_ms)
+        })
+        .cloned()
+        .collect();
+    let disabled = disabled_items.len();
+
+    let meeting_blocked = is_muted(caladas, "compromisso", now_ms)
+        || policy.is_blocked(AlertType::Antes, None, now_ms);
+    let mut befores: Vec<Pend> = Vec::new();
+    for p in released.iter().filter(|p| p.what == What::Before) {
+        if broker.meeting_delivered(&p.who) {
+            continue;
+        }
+        if meeting_blocked {
+            skipped.push((AlertType::Antes, None));
+        } else {
+            befores.push(p.clone());
+        }
+    }
 
     let total = usize::from(deliver_summary) + alerts + disabled + befores.len();
     if total == 0 {
@@ -234,8 +275,11 @@ pub fn plan_vigia(
             surface: None,
             deliver_summary: false,
             alerts: 0,
+            alert_items: Vec::new(),
             disabled: 0,
+            disabled_items: Vec::new(),
             befores: Vec::new(),
+            skipped,
             state_changed: false,
         };
     }
@@ -257,9 +301,36 @@ pub fn plan_vigia(
         surface,
         deliver_summary,
         alerts,
+        alert_items,
         disabled,
+        disabled_items,
         befores,
+        skipped,
         state_changed,
+    }
+}
+
+/// Registra `Outcome::Pulou` na política para itens filtrados por silêncio ou regras ativas.
+pub fn record_vigia_skipped(policy: &mut PolicyState, plan: &VigiaPlan, now_ms: i64) {
+    for (alert_type, target) in &plan.skipped {
+        policy.record(*alert_type, target.as_deref(), Outcome::Pulou, now_ms);
+    }
+}
+
+/// Registra `Outcome::Mostrou` na política somente após entrega em superfície desktop interativa
+/// (`Island` ou `Toast`). Entregas em `SelfChat` ou planos vazios não entram na pausa automática.
+pub fn record_vigia_delivered(policy: &mut PolicyState, plan: &VigiaPlan, now_ms: i64) {
+    if plan.is_empty() || !plan.surface.is_some_and(Surface::is_interactive_desktop) {
+        return;
+    }
+    if plan.deliver_summary {
+        policy.record(AlertType::Resumo, None, Outcome::Mostrou, now_ms);
+    }
+    for p in &plan.alert_items {
+        policy.record(AlertType::Vigia, Some(&p.who), Outcome::Mostrou, now_ms);
+    }
+    for _ in &plan.befores {
+        policy.record(AlertType::Antes, None, Outcome::Mostrou, now_ms);
     }
 }
 
@@ -393,10 +464,18 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
 pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64) -> VigiaPlan {
     let caladas = current_caladas(app);
     let avail = availability(app);
-    let mut guard = lock();
-    let plan = plan_vigia(&mut guard, released, &caladas, now_ms, ZONE, avail);
-    if plan.state_changed {
-        persist(&guard);
+    let plan = {
+        let mut guard = lock();
+        let plan = politica::with_policy(|policy| {
+            plan_vigia(&mut guard, policy, released, &caladas, now_ms, ZONE, avail)
+        });
+        if plan.state_changed {
+            persist(&guard);
+        }
+        plan
+    };
+    if !plan.skipped.is_empty() {
+        politica::with_policy_mut(|policy| record_vigia_skipped(policy, &plan, now_ms));
     }
     plan
 }
@@ -452,6 +531,8 @@ pub(crate) fn execute_vigia(
         }
         None => {}
     }
+    let now_ms = SystemClock.now_ms();
+    politica::with_policy_mut(|policy| record_vigia_delivered(policy, plan, now_ms));
 }
 
 /// Entrega do "Enviar o resumo agora" (clique manual do dono no Hub): escolhe uma única superfície,
@@ -748,8 +829,10 @@ mod tests {
 
             // Muted "compromisso" blocks Before meeting alert on every surface.
             let mut broker = BrokerState::default();
+            let policy = PolicyState::default();
             let v = plan_vigia(
                 &mut broker,
+                &policy,
                 &[pend("b1", What::Before, "ev-1", now, now + 1_800_000)],
                 &caladas,
                 now,
@@ -772,8 +855,10 @@ mod tests {
         assert_eq!(p_after.waiting, 1);
 
         let mut broker = BrokerState::default();
+        let policy = PolicyState::default();
         let v_after = plan_vigia(
             &mut broker,
+            &policy,
             &[pend(
                 "b1",
                 What::Before,
@@ -806,8 +891,10 @@ mod tests {
             Some(Surface::Island)
         );
         let mut broker = BrokerState::default();
+        let policy = PolicyState::default();
         let v_all = plan_vigia(
             &mut broker,
+            &policy,
             &[pend("s1", What::Summary, "resumo", now, 0)],
             &empty,
             now,
@@ -825,6 +912,7 @@ mod tests {
         let mut broker2 = BrokerState::default();
         let v_island = plan_vigia(
             &mut broker2,
+            &policy,
             &[pend("s1", What::Summary, "resumo", now, 0)],
             &empty,
             now,
@@ -846,6 +934,7 @@ mod tests {
         let mut broker3 = BrokerState::default();
         let v_toast = plan_vigia(
             &mut broker3,
+            &policy,
             &[pend("s1", What::Summary, "resumo", now, 0)],
             &empty,
             now,
@@ -868,8 +957,10 @@ mod tests {
 
         // vigia delivers daily summary -> broker records today so Falas.checkBomDia skips it.
         let mut broker = BrokerState::default();
+        let policy = PolicyState::default();
         let first = plan_vigia(
             &mut broker,
+            &policy,
             &[pend("s1", What::Summary, "resumo", now, 0)],
             &empty,
             now,
@@ -883,6 +974,7 @@ mod tests {
         // Second summary on the same day is suppressed.
         let second = plan_vigia(
             &mut broker,
+            &policy,
             &[pend("s2", What::Summary, "resumo", now + 60_000, 0)],
             &empty,
             now + 60_000,
@@ -895,6 +987,7 @@ mod tests {
         let ev_key = hash_id("ev", "google-evt-42");
         let m1 = plan_vigia(
             &mut broker,
+            &policy,
             &[pend("b1", What::Before, &ev_key, now, now + 1_800_000)],
             &empty,
             now,
@@ -907,6 +1000,7 @@ mod tests {
         // Repeating the same meeting key is suppressed.
         let m2 = plan_vigia(
             &mut broker,
+            &policy,
             &[pend(
                 "b2",
                 What::Before,
@@ -935,8 +1029,6 @@ mod tests {
 
     #[test]
     fn blocked_proativo_non_urgent_item_does_not_delay_subsequent_vigia_notice() {
-        use crate::proativo::politica::{AlertType, Outcome, PolicyState};
-
         let clock = FakeClock::at(2026, 12, 7, 9, 0);
         let mut broker = BrokerState::default();
         let mut policy = PolicyState::default();
@@ -1004,6 +1096,287 @@ mod tests {
             "unblocked vigia alert must not wait 2 hours after a blocked proativo item"
         );
         assert_eq!(v_out.released[0].what, What::Alert);
+    }
+
+    #[test]
+    fn bom_dia_mute_blocks_vigia_summary_without_marking_day_and_records_pulou() {
+        let now = FakeClock::at(2026, 12, 10, 8, 0).now_ms();
+        let day = day_string(now, TZ);
+        let mut caladas = BTreeMap::new();
+        caladas.insert("bomDia".into(), now + 7 * 86_400_000);
+
+        for avail in [
+            SurfaceAvailability {
+                island_available: true,
+                toast_available: true,
+                self_chat_enabled: true,
+            },
+            SurfaceAvailability {
+                island_available: true,
+                toast_available: false,
+                self_chat_enabled: false,
+            },
+            SurfaceAvailability {
+                island_available: false,
+                toast_available: true,
+                self_chat_enabled: false,
+            },
+        ] {
+            let mut broker = BrokerState::default();
+            let mut policy = PolicyState::default();
+            let plan = plan_vigia(
+                &mut broker,
+                &policy,
+                &[pend("s1", What::Summary, "resumo", now, 0)],
+                &caladas,
+                now,
+                TZ,
+                avail,
+            );
+            assert!(plan.is_empty(), "bomDia mute must block {avail:?}");
+            assert!(!plan.deliver_summary);
+            assert!(
+                !broker.briefing_delivered(&day),
+                "briefing_day must stay unchanged when muted"
+            );
+            record_vigia_skipped(&mut policy, &plan, now);
+            assert_eq!(policy.entries.len(), 1);
+            assert_eq!(policy.entries[0].alert_type, AlertType::Resumo);
+            assert_eq!(policy.entries[0].outcome, Outcome::Pulou);
+        }
+    }
+
+    #[test]
+    fn policy_auto_pause_mute_and_backoff_block_vigia_on_every_surface() {
+        let now = FakeClock::at(2026, 12, 10, 9, 0).now_ms();
+        let day = day_string(now, TZ);
+        let empty = BTreeMap::new();
+        let ev_key = hash_id("ev", "evt-policy-1");
+        let released = vec![
+            pend("s1", What::Summary, "resumo", now, 0),
+            pend("b1", What::Before, &ev_key, now, now + 1_800_000),
+            pend("a1", What::Alert, "vg-ci-1", now, 0),
+        ];
+
+        // 1) Active AutoPause blocks Summary, Before, and Alert on Island, Toast, and SelfChat.
+        let mut paused_policy = PolicyState::default();
+        for d in 0..politica::AUTO_PAUSE_DAYS {
+            paused_policy.record(
+                AlertType::Vigia,
+                Some("vg-ci-1"),
+                Outcome::Mostrou,
+                now - ((politica::AUTO_PAUSE_DAYS - d) as i64) * politica::DAY_MS,
+            );
+        }
+        assert!(paused_policy.evaluate_auto_pause(now, TZ));
+        assert!(paused_policy.is_auto_paused(now));
+
+        for avail in [
+            SurfaceAvailability {
+                island_available: true,
+                toast_available: true,
+                self_chat_enabled: true,
+            },
+            SurfaceAvailability {
+                island_available: true,
+                toast_available: true,
+                self_chat_enabled: false,
+            },
+            SurfaceAvailability {
+                island_available: false,
+                toast_available: true,
+                self_chat_enabled: false,
+            },
+        ] {
+            let mut broker = BrokerState::default();
+            let mut policy = paused_policy.clone();
+            let plan = plan_vigia(&mut broker, &policy, &released, &empty, now, TZ, avail);
+            assert!(plan.is_empty(), "AutoPause must block {avail:?}");
+            assert!(!broker.briefing_delivered(&day));
+            assert!(!broker.meeting_delivered(&ev_key));
+            assert_eq!(plan.skipped.len(), 3);
+            let before_entries = policy.entries.len();
+            record_vigia_skipped(&mut policy, &plan, now);
+            assert_eq!(policy.entries.len(), before_entries + 3);
+            assert!(policy.entries[before_entries..]
+                .iter()
+                .all(|e| e.outcome == Outcome::Pulou));
+        }
+
+        // 2) Type-level Mute blocks only the matching AlertType and lets others pass.
+        let mut muted_resumo = PolicyState::default();
+        muted_resumo.record(AlertType::Resumo, None, Outcome::Calou, now);
+        let mut broker = BrokerState::default();
+        let island_only = SurfaceAvailability {
+            island_available: true,
+            toast_available: false,
+            self_chat_enabled: false,
+        };
+        let plan = plan_vigia(
+            &mut broker,
+            &muted_resumo,
+            &released,
+            &empty,
+            now,
+            TZ,
+            island_only,
+        );
+        assert!(!plan.deliver_summary);
+        assert!(!broker.briefing_delivered(&day));
+        assert_eq!(plan.alerts, 1);
+        assert_eq!(plan.befores.len(), 1);
+        assert_eq!(plan.skipped, vec![(AlertType::Resumo, None)]);
+
+        // 3) Backoff on AlertType::Vigia blocks What::Alert while Summary passes.
+        let mut backoff_vigia = PolicyState::default();
+        for _ in 0..politica::BACKOFF_THRESHOLD {
+            backoff_vigia.record(AlertType::Vigia, None, Outcome::Dispensou, now);
+        }
+        let mut broker2 = BrokerState::default();
+        let plan2 = plan_vigia(
+            &mut broker2,
+            &backoff_vigia,
+            &released,
+            &empty,
+            now,
+            TZ,
+            island_only,
+        );
+        assert!(plan2.deliver_summary);
+        assert_eq!(plan2.alerts, 0);
+        assert!(plan2.alert_items.is_empty());
+        assert_eq!(
+            plan2.skipped,
+            vec![(AlertType::Vigia, Some("vg-ci-1".to_string()))]
+        );
+    }
+
+    #[test]
+    fn desktop_delivery_records_mostrou_while_self_chat_and_held_alerts_do_not() {
+        let clock = FakeClock::at(2026, 12, 10, 9, 0);
+        let now = clock.now_ms();
+        let empty = BTreeMap::new();
+
+        // 1) Held alert waiting in state.pending during quiet hours produces zero Mostrou entries.
+        let night = FakeClock::at(2026, 12, 10, 23, 0).now_ms();
+        let mut broker = BrokerState::default();
+        let mut v_state = VigiaState::default();
+        v_state.vigias.push(Vigia {
+            id: "vg-held".into(),
+            kind: VigiaKind::Quota,
+            interval_min: 15,
+            enabled: true,
+            ..Vigia::default()
+        });
+        let mut readings = BTreeMap::new();
+        readings.insert("vg-held".into(), Reading::Quota(Some(10.0)));
+        let fontes = FakeFontes {
+            readings,
+            events: Vec::new(),
+        };
+        let out = vigia_motor::tick(
+            &mut v_state,
+            &mut broker.doser,
+            &VigiaEnv {
+                now_ms: night,
+                zone: TZ,
+                quiet: QUIET,
+            },
+            &fontes,
+        );
+        assert!(out.released.is_empty());
+        assert_eq!(v_state.pending.len(), 1);
+        let mut policy = PolicyState::default();
+        let held_plan = plan_vigia(
+            &mut broker,
+            &policy,
+            &out.released,
+            &empty,
+            night,
+            TZ,
+            SurfaceAvailability {
+                island_available: true,
+                toast_available: true,
+                self_chat_enabled: false,
+            },
+        );
+        record_vigia_delivered(&mut policy, &held_plan, night);
+        assert!(
+            policy.entries.is_empty(),
+            "held alert must produce zero Mostrou entries"
+        );
+
+        // 2) SelfChat delivery over 6 distinct days never records Mostrou or triggers AutoPause.
+        let mut self_chat_policy = PolicyState::default();
+        let self_chat_avail = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+        };
+        for day_idx in 0..6 {
+            let ts = now + day_idx * politica::DAY_MS;
+            let mut b = BrokerState::default();
+            let p = plan_vigia(
+                &mut b,
+                &self_chat_policy,
+                &[pend("a1", What::Alert, "vg-1", ts, 0)],
+                &empty,
+                ts,
+                TZ,
+                self_chat_avail,
+            );
+            assert_eq!(p.surface, Some(Surface::SelfChat));
+            record_vigia_delivered(&mut self_chat_policy, &p, ts);
+        }
+        assert!(self_chat_policy.entries.is_empty());
+        assert!(!self_chat_policy.evaluate_auto_pause(now + 6 * politica::DAY_MS, TZ));
+
+        // 3) Island and Toast deliveries record Mostrou once with opaque target hashes.
+        for (surface, avail) in [
+            (
+                Surface::Island,
+                SurfaceAvailability {
+                    island_available: true,
+                    toast_available: true,
+                    self_chat_enabled: false,
+                },
+            ),
+            (
+                Surface::Toast,
+                SurfaceAvailability {
+                    island_available: false,
+                    toast_available: true,
+                    self_chat_enabled: false,
+                },
+            ),
+        ] {
+            let mut b = BrokerState::default();
+            let mut pol = PolicyState::default();
+            let p = plan_vigia(
+                &mut b,
+                &pol,
+                &[
+                    pend("s1", What::Summary, "resumo", now, 0),
+                    pend("a1", What::Alert, "vg-secret-watcher", now, 0),
+                ],
+                &empty,
+                now,
+                TZ,
+                avail,
+            );
+            assert_eq!(p.surface, Some(surface));
+            record_vigia_delivered(&mut pol, &p, now);
+            assert_eq!(pol.entries.len(), 2);
+            assert_eq!(pol.entries[0].alert_type, AlertType::Resumo);
+            assert_eq!(pol.entries[0].outcome, Outcome::Mostrou);
+            assert_eq!(pol.entries[1].alert_type, AlertType::Vigia);
+            assert_eq!(pol.entries[1].outcome, Outcome::Mostrou);
+            assert_ne!(
+                pol.entries[1].target_hash.as_deref(),
+                Some("vg-secret-watcher"),
+                "watcher ID must be hashed opaquely"
+            );
+        }
     }
 
     #[test]

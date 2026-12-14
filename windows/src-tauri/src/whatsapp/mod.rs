@@ -1277,27 +1277,27 @@ fn install() {
 
 #[tauri::command]
 pub fn whatsapp_island(window: WebviewWindow) -> Result<IslandView, String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     Ok(ctl().island_view())
 }
 
 #[tauri::command]
 pub fn whatsapp_open(window: WebviewWindow, chat: String) -> Result<(), String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     open(&chat);
     Ok(())
 }
 
 #[tauri::command]
 pub fn whatsapp_close(window: WebviewWindow, chat: String) -> Result<(), String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     close(&chat);
     Ok(())
 }
 
 #[tauri::command]
 pub fn whatsapp_mark_all_read(window: WebviewWindow) -> Result<(), String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     ctl().inbox.mark_all_read();
     pill(PillEvent::Read);
     changed();
@@ -1308,7 +1308,7 @@ pub fn whatsapp_mark_all_read(window: WebviewWindow) -> Result<(), String> {
 /// went to WhatsApp Desktop rather than WhatsApp Web.
 #[tauri::command]
 pub fn whatsapp_open_app(window: WebviewWindow) -> Result<bool, String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     let chat = ctl().open_chat.clone();
     Ok(open_in_whatsapp(chat.as_deref()))
 }
@@ -1320,14 +1320,14 @@ pub async fn whatsapp_send(
     chat: String,
     text: String,
 ) -> Result<bool, String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     Ok(send(&chat, &text).await)
 }
 
 #[tauri::command]
 pub fn whatsapp_ignore(window: WebviewWindow, chat: String) -> Result<(), String> {
     if window.label() != crate::island::WINDOW_LABEL {
-        crate::only_hub(&window)?;
+        crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     }
     let chat = chat_from_entry(&chat).ok_or("not a chat")?;
     ignore(&chat);
@@ -1337,7 +1337,7 @@ pub fn whatsapp_ignore(window: WebviewWindow, chat: String) -> Result<(), String
 #[tauri::command]
 pub fn whatsapp_unignore(window: WebviewWindow, chat: String) -> Result<(), String> {
     if window.label() != crate::island::WINDOW_LABEL {
-        crate::only_hub(&window)?;
+        crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     }
     {
         let mut c = ctl();
@@ -1353,7 +1353,7 @@ pub fn whatsapp_unignore(window: WebviewWindow, chat: String) -> Result<(), Stri
 #[tauri::command]
 pub fn whatsapp_ignored(window: WebviewWindow) -> Result<Vec<IgnoredChat>, String> {
     if window.label() != crate::island::WINDOW_LABEL {
-        crate::only_hub(&window)?;
+        crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     }
     let ids = ctl().prefs.ignored.clone();
     let known: std::collections::HashMap<String, String> = {
@@ -1396,7 +1396,7 @@ fn ignored_rows(
 
 #[tauri::command]
 pub fn whatsapp_settings(window: WebviewWindow) -> Result<SettingsView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     Ok(ctl().settings_view())
 }
 
@@ -1405,7 +1405,7 @@ pub fn whatsapp_settings(window: WebviewWindow) -> Result<SettingsView, String> 
 #[tauri::command]
 pub fn whatsapp_set_silence(window: WebviewWindow, until: i64) -> Result<(), String> {
     if window.label() != crate::island::WINDOW_LABEL {
-        crate::only_hub(&window)?;
+        crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     }
     let (silenced, until) = {
         let mut c = ctl();
@@ -1434,7 +1434,7 @@ pub fn whatsapp_set_options(
     mute_groups: bool,
     mark_read_on_open: bool,
 ) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     let restart = {
         let mut c = ctl();
         let restart = c.prefs.enabled != enabled;
@@ -1464,7 +1464,7 @@ pub fn whatsapp_save_gateway(
     auto_start: bool,
     gowa_path: String,
 ) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     let url = url.trim().to_string();
     if url.len() > 512 || credential.as_ref().is_some_and(|c| c.len() > 1024) {
         return Err("too long".into());
@@ -1495,14 +1495,14 @@ pub fn whatsapp_save_gateway(
 
 #[tauri::command]
 pub async fn whatsapp_test(window: WebviewWindow) -> Result<TestResult, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     Ok(test_connection().await)
 }
 
 /// "Install WhatsApp" / "Update": the one network call to GitHub, on this click only.
 #[tauri::command]
 pub fn whatsapp_install(window: WebviewWindow) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     install();
     Ok(())
 }
@@ -1546,11 +1546,40 @@ pub struct ConversationView {
 
 type Previews = std::collections::HashMap<String, Message>;
 
+/// Limite de prévias mantidas em memória para evitar crescimento sem fim em sessões longas.
+const MAX_PANEL_PREVIEWS: usize = 200;
+
 /// O que a lista do gateway e as últimas mensagens lidas ficam guardando, só em memória.
 #[derive(Default)]
 struct PanelCache {
     chats: Vec<(String, String, i64)>,
     previews: Previews,
+}
+
+impl PanelCache {
+    fn insert_preview(&mut self, key: String, message: Message) {
+        self.insert_preview_capped(key, message, MAX_PANEL_PREVIEWS);
+    }
+
+    fn insert_preview_capped(&mut self, key: String, message: Message, max: usize) {
+        if max == 0 {
+            self.previews.clear();
+            return;
+        }
+        self.previews.insert(key, message);
+        if self.previews.len() > max {
+            let excess = self.previews.len() - max;
+            let mut order: Vec<(i64, String)> = self
+                .previews
+                .iter()
+                .map(|(k, m)| (m.date, k.clone()))
+                .collect();
+            order.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+            for (_, evict_key) in order.into_iter().take(excess) {
+                self.previews.remove(&evict_key);
+            }
+        }
+    }
 }
 
 static PANEL_CACHE: LazyLock<Mutex<PanelCache>> =
@@ -1691,7 +1720,7 @@ pub async fn panel_chats() -> Result<Vec<ChatRow>, String> {
     let mut cache = panel_cache();
     for preview in fetched_previews {
         if let Ok((chat, Some(m))) = preview {
-            cache.previews.insert(model::normalized(&chat), m);
+            cache.insert_preview(model::normalized(&chat), m);
         }
     }
     let rows = merge_rows(
@@ -2535,5 +2564,30 @@ mod tests {
             seq20_ms, conc20_ms, stats20.max_in_flight(),
             seq40_ms, conc40_ms, stats40.max_in_flight(),
         );
+    }
+
+    #[test]
+    fn panel_cache_previews_evicts_oldest_entries_beyond_cap() {
+        let mut cache = PanelCache::default();
+        for i in 0..10i64 {
+            let key = format!("55000000000{i:02}@s.whatsapp.net");
+            let m = Message::new(&format!("m{i}"), &key, &key, "hi", 1000 + i * 10);
+            cache.insert_preview_capped(key, m, 5);
+        }
+        assert_eq!(cache.previews.len(), 5);
+        for evicted in 0..5 {
+            let key = format!("55000000000{evicted:02}@s.whatsapp.net");
+            assert!(
+                !cache.previews.contains_key(&key),
+                "oldest preview {key} should have been evicted"
+            );
+        }
+        for kept in 5..10 {
+            let key = format!("55000000000{kept:02}@s.whatsapp.net");
+            assert!(
+                cache.previews.contains_key(&key),
+                "newest preview {key} should be retained"
+            );
+        }
     }
 }

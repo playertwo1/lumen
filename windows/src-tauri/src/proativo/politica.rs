@@ -539,6 +539,21 @@ fn persist(state: &PolicyState) {
     }
 }
 
+pub fn with_policy<R>(f: impl FnOnce(&PolicyState) -> R) -> R {
+    let state = lock();
+    f(&state)
+}
+
+pub fn with_policy_mut<R>(f: impl FnOnce(&mut PolicyState) -> R) -> R {
+    let mut state = lock();
+    let before = state.clone();
+    let res = f(&mut state);
+    if before != *state {
+        persist(&state);
+    }
+    res
+}
+
 pub fn record_now(alert_type: AlertType, target_hash: Option<&str>, outcome: Outcome) {
     let now = SystemClock.now_ms();
     let mut state = lock();
@@ -576,17 +591,6 @@ pub fn is_auto_paused_now() -> bool {
     let now = SystemClock.now_ms();
     let state = lock();
     state.is_auto_paused(now)
-}
-
-/// Executa uma mutação na política sob a trava folha `POLICY` e persiste se o estado mudou.
-pub(crate) fn with_policy_mut<R>(f: impl FnOnce(&mut PolicyState) -> R) -> R {
-    let mut state = lock();
-    let before = state.clone();
-    let out = f(&mut state);
-    if before != *state {
-        persist(&state);
-    }
-    out
 }
 
 pub fn active_rules_now() -> Vec<RuleView> {
