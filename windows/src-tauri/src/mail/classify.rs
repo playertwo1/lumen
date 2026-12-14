@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::mailcraft::{frame_untrusted_xml, DetailData};
@@ -23,7 +23,7 @@ pub const CATEGORIES: &[&str] = &[
 ];
 const ACTIONS: &[&str] = &["manter", "ler", "apagar"];
 
-#[derive(Serialize, Clone, Debug)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Item {
     pub message: Message,

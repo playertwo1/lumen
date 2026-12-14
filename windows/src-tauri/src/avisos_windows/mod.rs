@@ -383,13 +383,13 @@ pub fn start(app: &AppHandle) {
 
 #[tauri::command]
 pub fn avisos_windows_island(window: WebviewWindow) -> Result<IslandView, String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     Ok(ctl().island_view())
 }
 
 #[tauri::command]
 pub fn avisos_windows_settings(window: WebviewWindow) -> Result<SettingsView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     {
         let mut c = ctl();
         c.access = sys::acesso();
@@ -401,7 +401,7 @@ pub fn avisos_windows_settings(window: WebviewWindow) -> Result<SettingsView, St
 /// novo; então abre Configurações → Privacidade → Notificações, onde ele muda a escolha.
 #[tauri::command]
 pub fn avisos_windows_request_access(window: WebviewWindow) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     sys::pedir_acesso(|resultado| {
         if resultado == Acesso::Negado {
             crate::platform::open_url(PRIVACY_PAGE);
@@ -415,7 +415,7 @@ pub fn avisos_windows_request_access(window: WebviewWindow) -> Result<(), String
 /// Abre a página do Windows onde se muda a escolha (quando ela foi negada).
 #[tauri::command]
 pub fn avisos_windows_open_privacy(window: WebviewWindow) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     crate::platform::open_url(PRIVACY_PAGE);
     Ok(())
 }
@@ -426,7 +426,7 @@ pub fn avisos_windows_set_options(
     enabled: bool,
     skip_covered: bool,
 ) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     {
         let mut c = ctl();
         c.prefs.enabled = enabled;
@@ -440,7 +440,7 @@ pub fn avisos_windows_set_options(
 
 #[tauri::command]
 pub fn avisos_windows_set_app(window: WebviewWindow, app: String, on: bool) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     {
         let mut c = ctl();
         c.prefs.set_app(&app, on);
@@ -456,7 +456,7 @@ pub fn avisos_windows_set_app(window: WebviewWindow, app: String, on: bool) -> R
 /// O "x" de um aviso na ilha (ou "limpar tudo" com id vazio).
 #[tauri::command]
 pub fn avisos_windows_dismiss(window: WebviewWindow, id: String) -> Result<(), String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     {
         let mut c = ctl();
         if id.is_empty() {
@@ -472,9 +472,7 @@ pub fn avisos_windows_dismiss(window: WebviewWindow, id: String) -> Result<(), S
 /// "Copiar código": põe o código na área de transferência. Só vem de um clique da página.
 #[tauri::command]
 pub fn avisos_windows_copy(window: WebviewWindow, text: String) -> Result<bool, String> {
-    if window.label() != crate::island::WINDOW_LABEL && window.label() != crate::HUB_LABEL {
-        return Err("not from this window".into());
-    }
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     if text.is_empty() || text.chars().count() > 32 || text.chars().any(char::is_control) {
         return Ok(false);
     }
@@ -484,7 +482,7 @@ pub fn avisos_windows_copy(window: WebviewWindow, text: String) -> Result<bool, 
 /// Em que estado o Windows está agora: a página pergunta quando chega algo e enquanto há fila, nunca em laço.
 #[tauri::command]
 pub fn avisos_quiet_state(window: WebviewWindow) -> Result<QuietView, String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     Ok(QuietView {
         locked: sys::tela_bloqueada(),
         busy: sys::ocupado(),
