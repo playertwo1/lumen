@@ -909,7 +909,7 @@ test("status phase transitions announce politely once per transition without rep
   mock.timers.tick(10);
   const polite = document.body.querySelector('[data-live-region="polite"]');
   const readPolite = () => {
-    mock.timers.tick(10);
+    mock.timers.tick(60);
     const region =
       polite ?? document.body.querySelector('[data-live-region="polite"]');
     return region?.textContent ?? "";
