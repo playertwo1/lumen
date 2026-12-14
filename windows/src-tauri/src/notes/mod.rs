@@ -418,39 +418,53 @@ impl NoteTaker {
 }
 
 pub fn setup(app: &AppHandle) {
-    let mut notes: Vec<Note> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(folder()) {
-        for entry in entries.flatten() {
-            if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
-                if let Ok(note) = serde_json::from_str::<Note>(&text) {
-                    notes.push(note);
-                }
-            }
-        }
-    }
-    notes.sort_by_key(|a| std::cmp::Reverse(a.start));
-    // A call left recording or being written when Coucou last quit: written now.
-    let unfinished: Vec<String> = notes
-        .iter()
-        .filter(|n| matches!(n.status, Status::Recording | Status::Processing))
-        .map(|n| n.id.clone())
-        .collect();
-    for n in notes.iter_mut().filter(|n| n.status == Status::Recording) {
-        n.status = Status::Processing;
-        n.end.get_or_insert(n.start);
-    }
     let taker = Arc::new(NoteTaker {
-        notes: Mutex::new(notes),
+        notes: Mutex::new(Vec::new()),
         recording: Mutex::new(None),
         working: Mutex::new(Vec::new()),
         commenting: Mutex::new(HashSet::new()),
         starting: AtomicBool::new(false),
     });
     app.manage(taker.clone());
-    for id in unfinished {
-        let app = app.clone();
-        std::thread::spawn(move || process(&app, &id));
-    }
+
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut loaded: Vec<Note> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(folder()) {
+            for entry in entries.flatten() {
+                if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
+                    if let Ok(note) = serde_json::from_str::<Note>(&text) {
+                        loaded.push(note);
+                    }
+                }
+            }
+        }
+        // A call left recording or being written when Coucou last quit: written now.
+        let unfinished: Vec<String> = loaded
+            .iter()
+            .filter(|n| matches!(n.status, Status::Recording | Status::Processing))
+            .map(|n| n.id.clone())
+            .collect();
+        for n in loaded.iter_mut().filter(|n| n.status == Status::Recording) {
+            n.status = Status::Processing;
+            n.end.get_or_insert(n.start);
+        }
+        {
+            let mut notes = taker.notes.lock_or_recover();
+            let existing: HashSet<String> = notes.iter().map(|n| n.id.clone()).collect();
+            for note in loaded {
+                if !existing.contains(&note.id) {
+                    notes.push(note);
+                }
+            }
+            notes.sort_by_key(|a| std::cmp::Reverse(a.start));
+        }
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
+        for id in unfinished {
+            let app = app.clone();
+            std::thread::spawn(move || process(&app, &id));
+        }
+    });
 }
 
 /// Captura do Anotador: grava apenas o microfone em uma voz, sem áudio de reunião.
@@ -2253,9 +2267,7 @@ pub async fn notes_export(
     taker: State<'_, Arc<NoteTaker>>,
     id: String,
 ) -> Result<Option<String>, String> {
-    if window.label() != crate::HUB_LABEL {
-        return Err("Open the note in Coucou to export it.".into());
-    }
+    crate::window_guard::only_hub_with_error(&window, "Open the note in Coucou to export it.")?;
     let note = taker.note(&id).ok_or("no such note")?;
     let safe: String = note
         .title

@@ -24,6 +24,7 @@ use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
 pub const NINETY_DAYS_MS: i64 = 90 * 86_400 * 1000;
 const PULL_PAGE_LIMIT: u32 = 100;
+const OUTBOX_PERSIST_BATCH_SIZE: usize = 50;
 
 const KNOWN_TASK_KEYS: &[&str] = &[
     "id",
@@ -198,6 +199,8 @@ impl SyncFileState {
 pub struct SyncStore {
     dir: PathBuf,
     state: SyncFileState,
+    #[cfg(test)]
+    persist_count: std::sync::atomic::AtomicUsize,
 }
 
 impl SyncStore {
@@ -223,7 +226,12 @@ impl SyncStore {
             state.device_id = new_uuid_v4();
             needs_persist = true;
         }
-        let store = Self { dir, state };
+        let store = Self {
+            dir,
+            state,
+            #[cfg(test)]
+            persist_count: std::sync::atomic::AtomicUsize::new(0),
+        };
         if needs_persist {
             let _ = store.persist();
         }
@@ -233,6 +241,12 @@ impl SyncStore {
     #[cfg(test)]
     pub fn device_id(&self) -> &str {
         &self.state.device_id
+    }
+
+    #[cfg(test)]
+    pub fn persist_count(&self) -> usize {
+        self.persist_count
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn last_pc_seq(&self) -> u64 {
@@ -523,7 +537,7 @@ impl SyncStore {
         Ok(())
     }
 
-    fn mark_outbox_sent(&mut self, mutation_id: &str, sent_item: TodoItem) -> Result<(), String> {
+    fn mark_outbox_sent_in_memory(&mut self, mutation_id: &str, sent_item: TodoItem) {
         if self
             .state
             .outbox
@@ -546,7 +560,6 @@ impl SyncStore {
                 .base_copies
                 .insert(sent_item.id.clone(), sent_item);
         }
-        self.persist()
     }
 
     fn increment_outbox_attempt(&mut self, mutation_id: &str) -> Result<(), String> {
@@ -587,6 +600,9 @@ impl SyncStore {
     }
 
     pub fn persist(&self) -> Result<(), String> {
+        #[cfg(test)]
+        self.persist_count
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
         write_atomic(&self.dir.join("sync.json"), &bytes)
     }
@@ -803,7 +819,9 @@ where
         }
     }
 
-    // 2) Push FIFO da outbox
+    // 2) Push FIFO da outbox (persiste em lote a cada 50 itens ou no encerramento/erro)
+    let mut outbox_dirty = false;
+    let mut sent_since_persist = 0usize;
     loop {
         let mut front: Option<OutboxEntry> = None;
         with_local(&mut |_, sync| {
@@ -814,7 +832,15 @@ where
         })?;
         let Some(entry) = front else { break };
 
-        let json = serde_json::to_string(&entry.envelope).map_err(|e| e.to_string())?;
+        let json = match serde_json::to_string(&entry.envelope) {
+            Ok(json) => json,
+            Err(err) => {
+                if outbox_dirty {
+                    with_local(&mut |_, sync| sync.persist())?;
+                }
+                return Err(err.to_string());
+            }
+        };
         let sealed = match seal_mailbox(&km, &creds.room, MailboxRole::Phone, &json) {
             Ok(bytes) => bytes,
             Err(_) => {
@@ -841,11 +867,33 @@ where
             &sealed,
         ) {
             Ok(_) => {
-                let sent_item: TodoItem = serde_json::from_value(entry.envelope.payload.clone())
-                    .map_err(|e| e.to_string())?;
+                let sent_item: TodoItem =
+                    match serde_json::from_value(entry.envelope.payload.clone()) {
+                        Ok(item) => item,
+                        Err(err) => {
+                            if outbox_dirty {
+                                with_local(&mut |_, sync| sync.persist())?;
+                            }
+                            return Err(err.to_string());
+                        }
+                    };
+                sent_since_persist += 1;
+                let mut flushed = false;
                 with_local(&mut |_, sync| {
-                    sync.mark_outbox_sent(&entry.envelope.mutation_id, sent_item.clone())
+                    sync.mark_outbox_sent_in_memory(&entry.envelope.mutation_id, sent_item.clone());
+                    if sent_since_persist >= OUTBOX_PERSIST_BATCH_SIZE && !sync.outbox().is_empty()
+                    {
+                        sync.persist()?;
+                        flushed = true;
+                    }
+                    Ok(())
                 })?;
+                if flushed {
+                    outbox_dirty = false;
+                    sent_since_persist = 0;
+                } else {
+                    outbox_dirty = true;
+                }
             }
             Err(err) => {
                 with_local(&mut |_, sync| {
@@ -3578,5 +3626,367 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    fn spawn_keep_alive_relay_mock(
+        expected_posts: usize,
+    ) -> (
+        Target,
+        std::sync::Arc<std::sync::atomic::AtomicUsize>,
+        std::thread::JoinHandle<()>,
+    ) {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::Arc;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepts_bg = Arc::clone(&accepts);
+        let total_requests = expected_posts + 2; // 1 list + N posts + 1 stats
+
+        let server = std::thread::spawn(move || {
+            let mut served = 0usize;
+            while served < total_requests {
+                let (mut sock, _) = listener.accept().unwrap();
+                accepts_bg.fetch_add(1, Ordering::SeqCst);
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+
+                while served < total_requests {
+                    let Some(head_end) = (loop {
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break Some(pos);
+                        }
+                        let n = sock.read(&mut tmp).unwrap();
+                        if n == 0 {
+                            break None;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }) else {
+                        break;
+                    };
+                    let head = std::str::from_utf8(&buf[..head_end]).unwrap().to_string();
+                    let req_line = head.lines().next().unwrap();
+                    let cl: usize = head
+                        .lines()
+                        .find_map(|l| {
+                            l.split_once(':').and_then(|(k, v)| {
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                        })
+                        .unwrap_or(0);
+                    let total_len = head_end + 4 + cl;
+                    while buf.len() < total_len {
+                        let n = sock.read(&mut tmp).unwrap();
+                        assert!(n > 0, "unexpected EOF reading request body");
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    let (code, body) = if req_line.starts_with("GET /v1/mailbox/")
+                        && req_line.contains("/messages?")
+                    {
+                        (
+                            200,
+                            r#"{"messages":[],"latestSeq":0,"pendingCount":0}"#.to_string(),
+                        )
+                    } else if req_line.starts_with("POST /v1/mailbox/")
+                        && req_line.contains("/messages?")
+                    {
+                        (
+                            201,
+                            format!(
+                                r#"{{"seq":{},"id":"msg-{}","createdAt":1794668401000,"duplicate":false}}"#,
+                                served, served
+                            ),
+                        )
+                    } else if req_line.starts_with("GET /v1/mailbox/")
+                        && req_line.contains("/stats")
+                    {
+                        (
+                            200,
+                            r#"{"pendingPc":0,"pendingPhone":0,"storedBytes":0,"revoked":false}"#
+                                .to_string(),
+                        )
+                    } else {
+                        panic!("unexpected request: {req_line}");
+                    };
+                    buf.drain(..total_len);
+                    let resp = format!(
+                        "HTTP/1.1 {code} OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    sock.write_all(resp.as_bytes()).unwrap();
+                    sock.flush().unwrap();
+                    served += 1;
+                }
+            }
+        });
+
+        (
+            Target {
+                tls: false,
+                host: "127.0.0.1".into(),
+                port,
+            },
+            accepts,
+            server,
+        )
+    }
+
+    #[test]
+    fn benchmark_outbox_push_50_items_os_thread_and_spawn_blocking() {
+        use std::sync::atomic::Ordering;
+        use std::time::Instant;
+
+        let n = 50usize;
+        let now = 1_794_744_000_000;
+
+        let run_case = |label: &str, inside_tokio: bool| -> (std::time::Duration, usize, usize) {
+            let dir = temp_dir(&format!("bench-50-{label}"));
+            let mut store = TaskStore::load_at(dir.clone());
+            let mut sync = SyncStore::load_at(dir.clone());
+            let (_, creds) = test_creds(91);
+            sync.ensure_room(&creds.room, store.all_items(), now)
+                .unwrap();
+
+            for i in 0..n {
+                let item = store
+                    .create(
+                        CreateTaskInput {
+                            text: format!("Bench task {i}"),
+                            due: None,
+                            due_date: None,
+                            due_time: None,
+                            time_zone: None,
+                            alert_minutes: None,
+                            priority: None,
+                            subtasks: Vec::new(),
+                            recurrence: None,
+                            source: None,
+                        },
+                        now + i as i64,
+                    )
+                    .unwrap();
+                sync.enqueue_local_mutation(&item, 0, now + i as i64)
+                    .unwrap();
+            }
+
+            let (target, accepts, server) = spawn_keep_alive_relay_mock(n);
+            let writes_before = sync.persist_count();
+            let start = Instant::now();
+
+            let (outcome, writes_after, sync_state) = if inside_tokio {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                rt.block_on(async move {
+                    tokio::task::spawn_blocking(move || {
+                        let outcome = run_local_sync(
+                            &mut store,
+                            &mut sync,
+                            &target,
+                            &creds,
+                            &RelayMailboxTransport,
+                            now + 10_000,
+                        );
+                        (outcome, sync.persist_count(), sync.status(true).state)
+                    })
+                    .await
+                    .unwrap()
+                })
+            } else {
+                let outcome = run_local_sync(
+                    &mut store,
+                    &mut sync,
+                    &target,
+                    &creds,
+                    &RelayMailboxTransport,
+                    now + 10_000,
+                );
+                (outcome, sync.persist_count(), sync.status(true).state)
+            };
+
+            let elapsed = start.elapsed();
+            server.join().unwrap();
+            assert!(outcome.pause.is_none());
+            assert_eq!(sync_state, TaskSyncState::Synced);
+            let accept_count = accepts.load(Ordering::SeqCst);
+            let write_count = writes_after - writes_before;
+            let _ = fs::remove_dir_all(dir);
+            (elapsed, accept_count, write_count)
+        };
+
+        let (_os_elapsed, os_accepts, os_writes) = run_case("os-thread", false);
+        let (_tokio_elapsed, tokio_accepts, tokio_writes) = run_case("spawn-blocking", true);
+
+        assert_eq!(os_accepts, 1);
+        assert_eq!(os_writes, 1);
+        assert_eq!(tokio_accepts, 1);
+        assert_eq!(tokio_writes, 1);
+    }
+
+    #[test]
+    fn outbox_push_20_items_persists_once_on_success_and_flushes_on_mid_queue_failure() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct FailAfterNPosts {
+            inner: MemMailbox,
+            fail_on_post_index: usize,
+            posts: AtomicUsize,
+        }
+
+        impl MailboxTransport for FailAfterNPosts {
+            fn post(
+                &self,
+                target: &Target,
+                creds: &Credentials,
+                to: MailboxRole,
+                msg_id: &str,
+                body: &[u8],
+            ) -> Result<MailboxPostOutcome, MailboxHttpError> {
+                let idx = self.posts.fetch_add(1, Ordering::SeqCst);
+                if idx == self.fail_on_post_index {
+                    return Err(MailboxHttpError::Transport("relay unreachable".into()));
+                }
+                self.inner.post(target, creds, to, msg_id, body)
+            }
+
+            fn list(
+                &self,
+                target: &Target,
+                creds: &Credentials,
+                for_role: MailboxRole,
+                after_seq: u64,
+                limit: u32,
+            ) -> Result<MailboxListResponse, MailboxHttpError> {
+                self.inner.list(target, creds, for_role, after_seq, limit)
+            }
+
+            fn ack(
+                &self,
+                target: &Target,
+                creds: &Credentials,
+                for_role: MailboxRole,
+                upto_seq: u64,
+            ) -> Result<MailboxAckResponse, MailboxHttpError> {
+                self.inner.ack(target, creds, for_role, upto_seq)
+            }
+
+            fn stats(
+                &self,
+                target: &Target,
+                creds: &Credentials,
+            ) -> Result<MailboxStatsResponse, MailboxHttpError> {
+                self.inner.stats(target, creds)
+            }
+        }
+
+        let now = 1_794_744_000_000;
+
+        // 1) Success path: 20 outbox items -> exactly 1 Todo/sync.json write
+        let dir_ok = temp_dir("batch-outbox-20-ok");
+        let mut store_ok = TaskStore::load_at(dir_ok.clone());
+        let mut sync_ok = SyncStore::load_at(dir_ok.clone());
+        let (target, creds) = test_creds(92);
+        sync_ok
+            .ensure_room(&creds.room, store_ok.all_items(), now)
+            .unwrap();
+        for i in 0..20 {
+            let item = store_ok
+                .create(
+                    CreateTaskInput {
+                        text: format!("Batch ok {i}"),
+                        due: None,
+                        due_date: None,
+                        due_time: None,
+                        time_zone: None,
+                        alert_minutes: None,
+                        priority: None,
+                        subtasks: Vec::new(),
+                        recurrence: None,
+                        source: None,
+                    },
+                    now + i as i64,
+                )
+                .unwrap();
+            sync_ok
+                .enqueue_local_mutation(&item, 0, now + i as i64)
+                .unwrap();
+        }
+        let mailbox_ok = MemMailbox::default();
+        let writes_before = sync_ok.persist_count();
+        let outcome_ok = run_local_sync(
+            &mut store_ok,
+            &mut sync_ok,
+            &target,
+            &creds,
+            &mailbox_ok,
+            now + 1000,
+        );
+        assert!(outcome_ok.pause.is_none());
+        assert_eq!(sync_ok.persist_count() - writes_before, 1);
+        assert!(sync_ok.outbox().is_empty());
+
+        let reloaded_ok = SyncStore::load_at(dir_ok.clone());
+        assert!(reloaded_ok.outbox().is_empty());
+        assert_eq!(reloaded_ok.state.base_copies.len(), 20);
+        let _ = fs::remove_dir_all(dir_ok);
+
+        // 2) Mid-queue failure path: fails on 11th item -> first 10 persisted as sent, remaining 10 stay queued
+        let dir_fail = temp_dir("batch-outbox-20-fail");
+        let mut store_fail = TaskStore::load_at(dir_fail.clone());
+        let mut sync_fail = SyncStore::load_at(dir_fail.clone());
+        sync_fail
+            .ensure_room(&creds.room, store_fail.all_items(), now)
+            .unwrap();
+        for i in 0..20 {
+            let item = store_fail
+                .create(
+                    CreateTaskInput {
+                        text: format!("Batch fail {i}"),
+                        due: None,
+                        due_date: None,
+                        due_time: None,
+                        time_zone: None,
+                        alert_minutes: None,
+                        priority: None,
+                        subtasks: Vec::new(),
+                        recurrence: None,
+                        source: None,
+                    },
+                    now + i as i64,
+                )
+                .unwrap();
+            sync_fail
+                .enqueue_local_mutation(&item, 0, now + i as i64)
+                .unwrap();
+        }
+        let transport_fail = FailAfterNPosts {
+            inner: MemMailbox::default(),
+            fail_on_post_index: 10,
+            posts: AtomicUsize::new(0),
+        };
+        let outcome_fail = run_local_sync(
+            &mut store_fail,
+            &mut sync_fail,
+            &target,
+            &creds,
+            &transport_fail,
+            now + 1000,
+        );
+        assert_eq!(outcome_fail.pause, Some(SyncPauseReason::Backoff));
+        assert_eq!(sync_fail.outbox().len(), 10);
+        assert_eq!(sync_fail.outbox()[0].attempts, 1);
+
+        let reloaded_fail = SyncStore::load_at(dir_fail.clone());
+        assert_eq!(reloaded_fail.outbox().len(), 10);
+        assert_eq!(reloaded_fail.outbox()[0].attempts, 1);
+        assert_eq!(reloaded_fail.state.base_copies.len(), 10);
+        let _ = fs::remove_dir_all(dir_fail);
     }
 }
