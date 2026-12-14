@@ -169,6 +169,34 @@ export interface AppStyle {
   style: Style;
 }
 
+export type FlowAssetKind = "dictionary" | "snippets" | "styles";
+export type ConflictResolution = "skip" | "overwrite";
+
+export interface FlowExportResult {
+  fileName: string;
+  format: string;
+  count: number;
+}
+
+export interface FlowImportPreview {
+  previewId: string;
+  kind: FlowAssetKind;
+  fileName: string;
+  format: string;
+  added: number;
+  duplicates: number;
+  collisions: number;
+  invalid: number;
+  issues: string[];
+}
+
+export interface FlowImportApplied {
+  added: number;
+  overwritten: number;
+  skipped: number;
+  invalid: number;
+}
+
 export interface Speaker {
   id: string;
   name: string;
@@ -481,6 +509,8 @@ export const FlowBridge = {
   setPrefs: (prefs: FlowPrefs) => call<void>("flow_set_prefs", { prefs }),
   history: () => call<FlowEntry[]>("flow_history"),
   deleteEntry: (id: string) => callOrThrow<void>("flow_delete", { id }),
+  restoreEntry: (entry: FlowEntry) =>
+    callOrThrow<void>("flow_restore_entry", { entry }),
   clear: (everything: boolean) =>
     callOrThrow<void>("flow_clear", { everything }),
   stats: () => call<FlowStats>("flow_stats"),
@@ -494,6 +524,24 @@ export const FlowBridge = {
   styles: () => call<AppStyle[]>("flow_styles"),
   setStyles: (styles: AppStyle[]) =>
     callOrThrow<void>("flow_set_styles", { styles }),
+  exportAssets: (kind: FlowAssetKind, format?: "csv" | "json") =>
+    callOrThrow<FlowExportResult | null>("flow_export_assets", {
+      kind,
+      format: format ?? null,
+    }),
+  previewImport: (kind: FlowAssetKind) =>
+    callOrThrow<FlowImportPreview | null>("flow_preview_import", { kind }),
+  applyImport: (
+    kind: FlowAssetKind,
+    resolution: ConflictResolution,
+    previewId?: string | null,
+  ) =>
+    callOrThrow<FlowImportApplied>("flow_apply_import", {
+      kind,
+      resolution,
+      previewId: previewId ?? null,
+    }),
+  cancelImport: () => callOrThrow<void>("flow_cancel_import"),
   runningApps: () => call<{ id: string; name: string }[]>("flow_running_apps"),
   copy: (text: string) => call<boolean>("flow_copy", { text }),
   pasteAgain: () => call<void>("flow_paste_again"),

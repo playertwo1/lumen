@@ -18,6 +18,7 @@ pub mod pill;
 pub mod store;
 pub mod telemetry;
 pub mod text;
+pub mod transfer;
 
 #[path = "os_windows.rs"]
 pub mod os;
@@ -1949,6 +1950,11 @@ pub fn flow_delete(flow: State<Arc<Flow>>, id: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn flow_restore_entry(flow: State<Arc<Flow>>, entry: Entry) -> Result<(), String> {
+    flow.store.lock_or_recover().restore_entry(entry)
+}
+
+#[tauri::command]
 pub fn flow_clear(flow: State<Arc<Flow>>, everything: bool) -> Result<(), String> {
     flow.clear_last_failed();
     let mut store = flow.store.lock_or_recover();
@@ -2041,6 +2047,121 @@ pub fn flow_styles(flow: State<Arc<Flow>>) -> Vec<AppStyle> {
 #[tauri::command]
 pub fn flow_set_styles(flow: State<Arc<Flow>>, styles: Vec<AppStyle>) -> Result<(), String> {
     flow.store.lock_or_recover().set_styles(styles)
+}
+
+static PENDING_IMPORT: Mutex<Option<transfer::PendingImport>> = Mutex::new(None);
+
+#[tauri::command]
+pub async fn flow_export_assets(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    flow: State<'_, Arc<Flow>>,
+    kind: transfer::FlowAssetKind,
+    format: Option<String>,
+) -> Result<Option<transfer::FlowExportResult>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let prefer_csv = format
+        .as_deref()
+        .is_some_and(|f| f.eq_ignore_ascii_case("csv"));
+    let ext = if prefer_csv { "csv" } else { "json" };
+    let suggested = format!("{}.{ext}", kind.default_stem());
+    let title = kind.export_title().to_string();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::save_flow_asset_file(&app, &suggested, &title, prefer_csv)
+    })
+    .await
+    .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
+    let Some(dest) = picked else {
+        return Ok(None);
+    };
+    let path = std::path::PathBuf::from(&dest);
+    let chosen_format = transfer::format_from_path(&path, format.as_deref());
+    let (bytes, count) = {
+        let store = flow.store.lock_or_recover();
+        transfer::serialize_export(kind, chosen_format, &store)?
+    };
+    let write_path = path.clone();
+    tauri::async_runtime::spawn_blocking(move || std::fs::write(&write_path, &bytes))
+        .await
+        .map_err(|_| "Não consegui salvar o arquivo.".to_string())?
+        .map_err(|_| "Não consegui salvar o arquivo.".to_string())?;
+    let file_name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(Some(transfer::FlowExportResult {
+        file_name,
+        format: chosen_format.to_string(),
+        count,
+    }))
+}
+
+#[tauri::command]
+pub async fn flow_preview_import(
+    window: tauri::WebviewWindow,
+    app: AppHandle,
+    flow: State<'_, Arc<Flow>>,
+    kind: transfer::FlowAssetKind,
+) -> Result<Option<transfer::FlowImportPreview>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let title = kind.import_title().to_string();
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        crate::platform::pick_flow_asset_file(&app, &title)
+    })
+    .await
+    .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let path_buf = std::path::PathBuf::from(&path);
+    let file_name = path_buf
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let bytes = tauri::async_runtime::spawn_blocking(move || transfer::read_import_file(&path_buf))
+        .await
+        .map_err(|_| "Não consegui ler o arquivo selecionado.".to_string())??;
+    let (preview, pending) = {
+        let store = flow.store.lock_or_recover();
+        transfer::preview_import_bytes(kind, &file_name, &bytes, &store)?
+    };
+    *PENDING_IMPORT.lock_or_recover() = Some(pending);
+    Ok(Some(preview))
+}
+
+#[tauri::command]
+pub fn flow_apply_import(
+    window: tauri::WebviewWindow,
+    flow: State<Arc<Flow>>,
+    kind: transfer::FlowAssetKind,
+    resolution: transfer::ConflictResolution,
+    preview_id: Option<String>,
+) -> Result<transfer::FlowImportApplied, String> {
+    crate::window_guard::only_hub(&window)?;
+    let pending = PENDING_IMPORT
+        .lock_or_recover()
+        .clone()
+        .ok_or_else(|| "Escolha o arquivo para importar de novo.".to_string())?;
+    if pending.kind != kind
+        || preview_id
+            .as_deref()
+            .is_some_and(|id| id != pending.preview_id)
+    {
+        return Err("A prévia da importação expirou. Escolha o arquivo de novo.".into());
+    }
+    let applied = {
+        let mut store = flow.store.lock_or_recover();
+        transfer::apply_import(&pending, resolution, &mut store)?
+    };
+    *PENDING_IMPORT.lock_or_recover() = None;
+    Ok(applied)
+}
+
+#[tauri::command]
+pub fn flow_cancel_import(window: tauri::WebviewWindow) -> Result<(), String> {
+    crate::window_guard::only_hub(&window)?;
+    *PENDING_IMPORT.lock_or_recover() = None;
+    Ok(())
 }
 
 #[derive(Serialize, Deserialize)]

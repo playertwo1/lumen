@@ -120,7 +120,7 @@ test("pending deletion waits for disk, prevents duplicates and preserves incomin
   assert.match(f.page.textContent, /New dictation/);
 });
 
-test("erasing history reports disk failures and blocks duplicate requests until retry", async (t) => {
+test("erasing history asks for inline confirmation, reports disk failures, and blocks duplicate requests until retry", async (t) => {
   const f = await fixture(t, flowSettingsPage);
   let fail;
   f.write(
@@ -129,19 +129,40 @@ test("erasing history reports disk failures and blocks duplicate requests until 
         fail = reject;
       }),
   );
-  const erase = button(f.page, "Erase the history");
-  erase.fire("click");
+  // First click shows inline confirmation without erasing yet.
+  button(f.page, "Erase the history").fire("click");
+  assert.equal(sent("flow_clear").length, 0);
+  assert.match(f.page.textContent, /Apagar todo o histórico de ditados\?/);
+
+  // Cancel returns to the default action row without erasing.
+  button(f.page, "Cancel").fire("click");
+  assert.equal(sent("flow_clear").length, 0);
+  assert.doesNotMatch(
+    f.page.textContent,
+    /Apagar todo o histórico de ditados\?/,
+  );
+
+  // Open confirmation again and confirm.
+  button(f.page, "Erase the history").fire("click");
+  const confirmErase = button(f.page, "Erase the history");
+  confirmErase.fire("click");
   await flush();
-  assert.equal(erase.disabled, true);
-  erase.fire("click");
+  assert.equal(confirmErase.disabled, true);
+  confirmErase.fire("click");
   assert.equal(sent("flow_clear").length, 1);
+  assert.deepEqual(sent("flow_clear"), [{ everything: false }]);
   fail(new Error("History file is locked"));
   await flush();
-  assert.equal(erase.disabled, false);
+  assert.equal(confirmErase.disabled, false);
+  assert.match(f.page.textContent, /Apagar todo o histórico de ditados\?/);
   assert.match(f.page.querySelector(".hub-warn").textContent, /locked/);
   f.write(async () => {});
-  erase.fire("click");
+  confirmErase.fire("click");
   await flush();
+  assert.doesNotMatch(
+    f.page.textContent,
+    /Apagar todo o histórico de ditados\?/,
+  );
   assert.equal(f.page.querySelector(".hub-warn").hidden, true);
 });
 

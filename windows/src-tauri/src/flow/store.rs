@@ -475,6 +475,21 @@ impl Store {
         )
     }
 
+    /// Re-inserts a previously deleted entry in descending timestamp order and re-seals history.json.
+    pub fn restore_entry(&mut self, entry: Entry) -> Result<(), String> {
+        let mut next = self.history.clone();
+        if let Some(existing) = next.iter_mut().find(|e| e.id == entry.id) {
+            *existing = entry;
+        } else {
+            let pos = next
+                .iter()
+                .position(|e| e.date < entry.date)
+                .unwrap_or(next.len());
+            next.insert(pos, entry);
+        }
+        self.set_history(next)
+    }
+
     /// Empties the history; the numbers stay.
     pub fn clear_history(&mut self) -> Result<(), String> {
         self.set_history(Vec::new())?;
@@ -1109,5 +1124,59 @@ mod tests {
             serde_json::from_str::<SummaryEngine>("\"antigravity\"").unwrap(),
             SummaryEngine::Gemini
         );
+    }
+
+    #[test]
+    fn restore_entry_reinserts_in_timestamp_order_and_persists() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-flow-restore-entry-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut store = Store::load_from(dir.clone());
+        let day = Day {
+            year: 2026,
+            month: 12,
+            day: 14,
+        };
+        let first = store
+            .record("primeiro ditado", Some("Slack"), 1.0, day, 1_000)
+            .unwrap();
+        let second = store
+            .record("segundo ditado", Some("Slack"), 1.0, day, 2_000)
+            .unwrap();
+        let third = store
+            .record("terceiro ditado", Some("Slack"), 1.0, day, 3_000)
+            .unwrap();
+        store.delete(&second.id).unwrap();
+        assert_eq!(
+            store
+                .history
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![third.id.as_str(), first.id.as_str()]
+        );
+
+        store.restore_entry(second.clone()).unwrap();
+        assert_eq!(
+            store
+                .history
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![third.id.as_str(), second.id.as_str(), first.id.as_str()]
+        );
+
+        // Reload from disk to confirm history.json was persisted cleanly.
+        let reloaded = Store::load_from(dir.clone());
+        assert_eq!(
+            reloaded
+                .history
+                .iter()
+                .map(|e| e.id.as_str())
+                .collect::<Vec<_>>(),
+            vec![third.id.as_str(), second.id.as_str(), first.id.as_str()]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

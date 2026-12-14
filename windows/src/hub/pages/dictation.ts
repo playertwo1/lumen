@@ -23,7 +23,7 @@ import {
   createMicTestControl,
   focusDictationTestBox,
 } from "../mic-sandbox";
-import { pageSave } from "../save";
+import { pageSave, undoBanner } from "../save";
 import type { HubContext } from "../shell";
 import {
   button,
@@ -586,11 +586,36 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         correctBtn,
         copyIconButton(t("Copy"), () => void FlowBridge.copy(e.text)),
         iconButton("trash", t("Delete"), () => {
+          const removed = e;
           void saveHistory(async () => {
-            await FlowBridge.deleteEntry(e.id);
-            entries = entries.filter((x) => x.id !== e.id);
-            if (correctingId === e.id) correctingId = null;
+            await FlowBridge.deleteEntry(removed.id);
+            entries = entries.filter((x) => x.id !== removed.id);
+            if (correctingId === removed.id) correctingId = null;
             draw();
+          }).then((res) => {
+            if (res !== "saved") return;
+            undoHistory.show(
+              "Ditado removido do histórico.",
+              async () => {
+                const restored = await saveHistory(async () => {
+                  await FlowBridge.restoreEntry(removed);
+                  const without = entries.filter((x) => x.id !== removed.id);
+                  const pos = without.findIndex((x) => x.date < removed.date);
+                  if (pos === -1) {
+                    entries = [...without, removed];
+                  } else {
+                    entries = [
+                      ...without.slice(0, pos),
+                      removed,
+                      ...without.slice(pos),
+                    ];
+                  }
+                  draw();
+                });
+                return restored === "saved";
+              },
+              "Ditado restaurado no histórico.",
+            );
           });
         }),
       );
@@ -642,7 +667,8 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   );
   left.dataset.anchor = "flow.history";
   const saveHistory = pageSave(left);
-  left.append(list);
+  const undoHistory = undoBanner(left, { append: false });
+  left.append(undoHistory.el, list);
   const right = h(
     "div",
     { style: "display:flex;flex-direction:column;gap:14px" },
@@ -665,6 +691,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   });
   const prevLeave = ctx.onLeave;
   ctx.onLeave = () => {
+    undoHistory.clear();
     unlisten();
     prevLeave?.();
   };

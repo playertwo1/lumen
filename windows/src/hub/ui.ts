@@ -56,6 +56,8 @@ export const HUB_ICONS: Record<string, string> = {
   plus: "M12 5v14M5 12h14",
   pencil: "M4.5 19.5l4-1 10.5-10.5-3-3L5.5 15.5l-1 4z",
   download: "M12 4v11M7 10l5 5 5-5M5 20h14",
+  upload: "M12 15V4M7 9l5-5 5 5M5 20h14",
+  file: "M6 3.5h8l4 4V20.5H6zM14 3.5v4h4",
   check: "M5 12.5 9.5 17 19 7.5",
   dots: "M6 12h.01M12 12h.01M18 12h.01",
   lock: "M6.5 11h11v9h-11zM8.5 11V8a3.5 3.5 0 0 1 7 0v3",

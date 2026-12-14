@@ -28,13 +28,142 @@ const APP_NAME: &str = "Lumen";
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 64;
 
-/// Os arquivos (relativos a %APPDATA%\Coucou) que entram no backup, com o nome que a tela mostra.
+/// Os arquivos que entram no backup, com o nome que a tela mostra.
+/// `Flow/history.json` (selado com DPAPI) e `Flow/stats.json` nunca entram.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const INCLUDED: &[(&str, &str)] = &[
     ("settings.json", "Configurações gerais"),
     ("chat-proprio.json", "Chat do próprio Lumen"),
     ("github-conta.json", "Escolha da conta do GitHub"),
     ("orbit.json", "Pasta do Orbit"),
+    ("Flow/words.json", "Dicionário e substituições"),
+    ("Flow/snippets.json", "Frases-atalho"),
+    ("Flow/styles.json", "Estilos por app"),
+    ("Flow/prefs.json", "Preferências do ditado"),
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BackupRoot {
+    ConfigDir,
+    FlowDir,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JsonShape {
+    Object,
+    Array,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct BackupSpec {
+    archive_name: &'static str,
+    disk_name: &'static str,
+    label: &'static str,
+    root: BackupRoot,
+    shape: JsonShape,
+}
+
+const SPECS: &[BackupSpec] = &[
+    BackupSpec {
+        archive_name: "settings.json",
+        disk_name: "settings.json",
+        label: "Configurações gerais",
+        root: BackupRoot::ConfigDir,
+        shape: JsonShape::Object,
+    },
+    BackupSpec {
+        archive_name: "chat-proprio.json",
+        disk_name: "chat-proprio.json",
+        label: "Chat do próprio Lumen",
+        root: BackupRoot::ConfigDir,
+        shape: JsonShape::Object,
+    },
+    BackupSpec {
+        archive_name: "github-conta.json",
+        disk_name: "github-conta.json",
+        label: "Escolha da conta do GitHub",
+        root: BackupRoot::ConfigDir,
+        shape: JsonShape::Object,
+    },
+    BackupSpec {
+        archive_name: "orbit.json",
+        disk_name: "orbit.json",
+        label: "Pasta do Orbit",
+        root: BackupRoot::ConfigDir,
+        shape: JsonShape::Object,
+    },
+    BackupSpec {
+        archive_name: "Flow/words.json",
+        disk_name: "words.json",
+        label: "Dicionário e substituições",
+        root: BackupRoot::FlowDir,
+        shape: JsonShape::Object,
+    },
+    BackupSpec {
+        archive_name: "Flow/snippets.json",
+        disk_name: "snippets.json",
+        label: "Frases-atalho",
+        root: BackupRoot::FlowDir,
+        shape: JsonShape::Array,
+    },
+    BackupSpec {
+        archive_name: "Flow/styles.json",
+        disk_name: "styles.json",
+        label: "Estilos por app",
+        root: BackupRoot::FlowDir,
+        shape: JsonShape::Array,
+    },
+    BackupSpec {
+        archive_name: "Flow/prefs.json",
+        disk_name: "prefs.json",
+        label: "Preferências do ditado",
+        root: BackupRoot::FlowDir,
+        shape: JsonShape::Object,
+    },
+];
+
+fn spec_of(name: &str) -> Option<&'static BackupSpec> {
+    SPECS.iter().find(|s| s.archive_name == name)
+}
+
+#[derive(Clone, Debug)]
+pub struct BackupDirs {
+    pub config_dir: PathBuf,
+    pub flow_dir: PathBuf,
+}
+
+impl BackupDirs {
+    #[cfg(test)]
+    pub fn new(config_dir: impl Into<PathBuf>, flow_dir: impl Into<PathBuf>) -> Self {
+        Self {
+            config_dir: config_dir.into(),
+            flow_dir: flow_dir.into(),
+        }
+    }
+
+    pub fn system() -> Self {
+        Self {
+            config_dir: crate::platform::config_dir(),
+            flow_dir: crate::flow::store::Store::folder(),
+        }
+    }
+
+    #[cfg(test)]
+    fn for_config_only(config_dir: &Path) -> Self {
+        Self {
+            config_dir: config_dir.to_path_buf(),
+            flow_dir: config_dir.join("Flow"),
+        }
+    }
+
+    fn path_for(&self, archive_name: &str) -> Option<PathBuf> {
+        let spec = spec_of(archive_name)?;
+        Some(match spec.root {
+            BackupRoot::ConfigDir => self.config_dir.join(spec.disk_name),
+            BackupRoot::FlowDir => self.flow_dir.join(spec.disk_name),
+        })
+    }
+}
 
 /// Chaves do settings.json que dizem respeito a este computador ou dão poder ao app. Não saem no backup
 /// e a restauração mantém o valor de agora (os ajustes do celular são todos `phone*`).
@@ -64,7 +193,7 @@ fn has_userinfo(url: &str) -> bool {
 }
 
 pub fn label_of(name: &str) -> Option<&'static str> {
-    INCLUDED.iter().find(|(n, _)| *n == name).map(|(_, l)| *l)
+    spec_of(name).map(|s| s.label)
 }
 
 /// Só os nomes da lista fechada: nada de caminho, barra invertida ou `..`.
@@ -106,16 +235,73 @@ pub fn merged_settings(current: Option<&Value>, incoming: &Value) -> Value {
     Value::Object(out)
 }
 
-/// O arquivo como vai para o backup (só o settings.json é filtrado).
+/// O Flow/prefs.json como vai para o backup: sem o microfone específico deste computador (`mic`).
+pub fn portable_flow_prefs(value: &Value) -> Value {
+    let Value::Object(map) = value else {
+        return Value::Object(Map::new());
+    };
+    let mut out = Map::new();
+    for (key, v) in map {
+        if key == "mic" {
+            continue;
+        }
+        out.insert(key.clone(), v.clone());
+    }
+    Value::Object(out)
+}
+
+/// O Flow/prefs.json que a restauração grava: preserva o microfone local (`mic`) deste computador.
+pub fn merged_flow_prefs(current: Option<&Value>, incoming: &Value) -> Value {
+    let Value::Object(mut out) = portable_flow_prefs(incoming) else {
+        return Value::Object(Map::new());
+    };
+    if let Some(Value::Object(now)) = current {
+        if let Some(mic) = now.get("mic") {
+            out.insert("mic".into(), mic.clone());
+        }
+    }
+    Value::Object(out)
+}
+
+fn validate_value(name: &str, value: &Value) -> Result<(), String> {
+    let Some(spec) = spec_of(name) else {
+        return Err("O backup está danificado.".into());
+    };
+    let shape_ok = match spec.shape {
+        JsonShape::Object => value.is_object(),
+        JsonShape::Array => value.is_array(),
+    };
+    if !shape_ok {
+        return Err("O backup está danificado.".into());
+    }
+    match name {
+        "Flow/snippets.json" => {
+            let snippets: Vec<crate::flow::text::Snippet> =
+                serde_json::from_value(value.clone())
+                    .map_err(|_| "O backup de frases-atalho está danificado.".to_string())?;
+            crate::flow::text::validate_snippets(&snippets)?;
+        }
+        "Flow/words.json" => {
+            let _: crate::flow::store::Words = serde_json::from_value(value.clone())
+                .map_err(|_| "O backup do dicionário está danificado.".to_string())?;
+        }
+        "Flow/styles.json" => {
+            let _: Vec<crate::flow::store::AppStyle> = serde_json::from_value(value.clone())
+                .map_err(|_| "O backup de estilos está danificado.".to_string())?;
+        }
+        _ => {}
+    }
+    Ok(())
+}
+
+/// O arquivo como vai para o backup (`settings.json` e `Flow/prefs.json` são filtrados).
 fn exported(name: &str, bytes: &[u8]) -> Option<Vec<u8>> {
     let value: Value = serde_json::from_slice(bytes).ok()?;
-    if !value.is_object() {
-        return None;
-    }
-    let value = if name == "settings.json" {
-        portable_settings(&value)
-    } else {
-        value
+    validate_value(name, &value).ok()?;
+    let value = match name {
+        "settings.json" => portable_settings(&value),
+        "Flow/prefs.json" => portable_flow_prefs(&value),
+        _ => value,
     };
     serde_json::to_vec_pretty(&value).ok()
 }
@@ -185,15 +371,35 @@ pub struct Item {
     pub changed: usize,
 }
 
-/// Quantas chaves de primeiro nível diferem entre dois JSON (objetos).
+/// Quantas chaves de primeiro nível (ou itens, no caso de listas) diferem entre dois JSON.
 fn changed_keys(current: &Value, incoming: &Value) -> usize {
-    let (Value::Object(a), Value::Object(b)) = (current, incoming) else {
-        return usize::from(current != incoming);
-    };
-    let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
-    keys.sort();
-    keys.dedup();
-    keys.into_iter().filter(|k| a.get(*k) != b.get(*k)).count()
+    match (current, incoming) {
+        (Value::Object(a), Value::Object(b)) => {
+            let mut keys: Vec<&String> = a.keys().chain(b.keys()).collect();
+            keys.sort();
+            keys.dedup();
+            keys.into_iter().filter(|k| a.get(*k) != b.get(*k)).count()
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            if a == b {
+                0
+            } else {
+                let mut diff = 0usize;
+                for item in b {
+                    if !a.contains(item) {
+                        diff += 1;
+                    }
+                }
+                for item in a {
+                    if !b.contains(item) {
+                        diff += 1;
+                    }
+                }
+                diff.max(1)
+            }
+        }
+        _ => usize::from(current != incoming),
+    }
 }
 
 /// `current`: o que há agora em disco (None: não existe); `final_value`: o que será gravado.
@@ -216,15 +422,25 @@ pub fn plan_item(name: &str, current: Option<&Value>, final_value: &Value) -> Op
 
 // ── Zip ───────────────────────────────────────────────────────────────────────
 
-/// Os arquivos da lista que existem em `config_dir` e são JSON de objeto, já prontos para o backup.
-pub fn collect(config_dir: &Path) -> Vec<(String, Vec<u8>)> {
-    INCLUDED
+/// Os arquivos da lista que existem em `dirs` e são válidos, já prontos para o backup.
+pub fn collect_dirs(dirs: &BackupDirs) -> Vec<(String, Vec<u8>)> {
+    SPECS
         .iter()
-        .filter_map(|(name, _)| {
-            let bytes = std::fs::read(config_dir.join(name)).ok()?;
-            Some(((*name).to_string(), exported(name, &bytes)?))
+        .filter_map(|spec| {
+            let path = dirs.path_for(spec.archive_name)?;
+            let bytes = std::fs::read(path).ok()?;
+            Some((
+                spec.archive_name.to_string(),
+                exported(spec.archive_name, &bytes)?,
+            ))
         })
         .collect()
+}
+
+/// Os arquivos da lista que existem em `config_dir` (e `config_dir/Flow`), já prontos para o backup.
+#[cfg(test)]
+pub fn collect(config_dir: &Path) -> Vec<(String, Vec<u8>)> {
+    collect_dirs(&BackupDirs::for_config_only(config_dir))
 }
 
 pub fn write_zip(
@@ -302,9 +518,7 @@ pub fn read_zip(path: &Path) -> Result<Incoming, String> {
         } else {
             let value: Value = serde_json::from_slice(&bytes)
                 .map_err(|_| "O backup está danificado.".to_string())?;
-            if !value.is_object() {
-                return Err("O backup está danificado.".into());
-            }
+            validate_value(&name, &value)?;
             files.push((name, value));
         }
     }
@@ -320,41 +534,57 @@ fn read_json(path: &Path) -> Option<Value> {
 }
 
 /// O que será gravado para cada arquivo do backup, com o que há agora.
-pub fn final_files(config_dir: &Path, incoming: &Incoming) -> Vec<(String, Value, Option<Value>)> {
+pub fn final_files_dirs(
+    dirs: &BackupDirs,
+    incoming: &Incoming,
+) -> Vec<(String, Value, Option<Value>)> {
     incoming
         .files
         .iter()
-        .map(|(name, value)| {
-            let current = read_json(&config_dir.join(name));
-            let value = if name == "settings.json" {
-                merged_settings(current.as_ref(), value)
-            } else {
-                value.clone()
+        .filter_map(|(name, value)| {
+            let path = dirs.path_for(name)?;
+            let current = read_json(&path);
+            let value = match name.as_str() {
+                "settings.json" => merged_settings(current.as_ref(), value),
+                "Flow/prefs.json" => merged_flow_prefs(current.as_ref(), value),
+                _ => value.clone(),
             };
-            (name.clone(), value, current)
+            Some((name.clone(), value, current))
         })
         .collect()
 }
 
-pub fn preview(config_dir: &Path, incoming: &Incoming) -> Vec<Item> {
-    final_files(config_dir, incoming)
+#[cfg(test)]
+pub fn final_files(config_dir: &Path, incoming: &Incoming) -> Vec<(String, Value, Option<Value>)> {
+    final_files_dirs(&BackupDirs::for_config_only(config_dir), incoming)
+}
+
+pub fn preview_dirs(dirs: &BackupDirs, incoming: &Incoming) -> Vec<Item> {
+    final_files_dirs(dirs, incoming)
         .iter()
         .filter_map(|(name, value, current)| plan_item(name, current.as_ref(), value))
         .collect()
 }
 
+#[cfg(test)]
+pub fn preview(config_dir: &Path, incoming: &Incoming) -> Vec<Item> {
+    preview_dirs(&BackupDirs::for_config_only(config_dir), incoming)
+}
+
 type FileSnapshots = Vec<(String, Option<Vec<u8>>)>;
 
 /// Snapshot every target before writing; a failed read aborts before any mutation.
-fn snapshot_files(
-    config_dir: &Path,
+fn snapshot_files_dirs(
+    dirs: &BackupDirs,
     files: &[(String, Value, Option<Value>)],
 ) -> Result<FileSnapshots, String> {
     files
         .iter()
         .filter(|(name, _, _)| is_allowed(name))
         .map(|(name, _, _)| {
-            let path = config_dir.join(name);
+            let path = dirs
+                .path_for(name)
+                .ok_or_else(|| format!("Não consegui resolver {name}; nada foi mudado."))?;
             match std::fs::read(&path) {
                 Ok(bytes) => Ok((name.clone(), Some(bytes))),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((name.clone(), None)),
@@ -364,21 +594,32 @@ fn snapshot_files(
         .collect()
 }
 
-fn snapshot_error(
+#[cfg(test)]
+fn snapshot_files(
     config_dir: &Path,
     files: &[(String, Value, Option<Value>)],
 ) -> Result<FileSnapshots, String> {
-    snapshot_files(config_dir, files)
+    snapshot_files_dirs(&BackupDirs::for_config_only(config_dir), files)
+}
+
+fn snapshot_error_dirs(
+    dirs: &BackupDirs,
+    files: &[(String, Value, Option<Value>)],
+) -> Result<FileSnapshots, String> {
+    snapshot_files_dirs(dirs, files)
 }
 
 /// Restore originals after a partial write; retain the recovery ZIP regardless of rollback outcome.
-fn rollback_files(
-    config_dir: &Path,
+fn rollback_files_dirs(
+    dirs: &BackupDirs,
     originals: &[(String, Option<Vec<u8>>)],
 ) -> Result<(), String> {
     let mut failures = Vec::new();
     for (name, original) in originals.iter().rev() {
-        let path = config_dir.join(name);
+        let Some(path) = dirs.path_for(name) else {
+            failures.push(name.as_str());
+            continue;
+        };
         let result = match original {
             Some(bytes) => restore_file_atomic(&path, bytes),
             None => match std::fs::remove_file(&path) {
@@ -446,30 +687,37 @@ fn restore_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
-fn write_files_with_rollback(
-    config_dir: &Path,
+fn write_files_with_rollback_dirs(
+    dirs: &BackupDirs,
     files: &[(String, Value, Option<Value>)],
     originals: &[(String, Option<Vec<u8>>)],
 ) -> Result<usize, String> {
-    write_files_with_rollback_using(config_dir, files, originals, |dir, items, changed| {
-        write_files_tracked(dir, items, changed)
+    write_files_with_rollback_using_dirs(dirs, files, originals, |dirs, items, changed| {
+        write_files_tracked_dirs(dirs, items, changed)
     })
 }
 
-fn write_files_tracked(
-    config_dir: &Path,
+fn write_files_tracked_dirs(
+    dirs: &BackupDirs,
     files: &[(String, Value, Option<Value>)],
     changed: &mut Vec<String>,
 ) -> Result<usize, String> {
+    // Re-validate every file (including Flow/snippets.json) before mutating disk.
+    for (name, value, _) in files {
+        if is_allowed(name) {
+            validate_value(name, value)?;
+        }
+    }
     let mut written = 0;
     for (name, value, _) in files {
-        if !is_allowed(name) {
+        let Some(dest) = dirs.path_for(name) else {
             continue;
-        }
-        let dest = config_dir.join(name);
+        };
         let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-        crate::platform::ensure_private_dir(config_dir)
-            .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
+        if let Some(parent) = dest.parent() {
+            crate::platform::ensure_private_dir(parent)
+                .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
+        }
         restore_file_atomic(&dest, &bytes)
             .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
         changed.push(name.clone());
@@ -478,20 +726,33 @@ fn write_files_tracked(
     Ok(written)
 }
 
-fn write_files_with_rollback_using<F>(
+#[cfg(test)]
+fn write_files_tracked(
     config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+    changed: &mut Vec<String>,
+) -> Result<usize, String> {
+    write_files_tracked_dirs(&BackupDirs::for_config_only(config_dir), files, changed)
+}
+
+fn write_files_with_rollback_using_dirs<F>(
+    dirs: &BackupDirs,
     files: &[(String, Value, Option<Value>)],
     originals: &[(String, Option<Vec<u8>>)],
     write: F,
 ) -> Result<usize, String>
 where
-    F: FnOnce(&Path, &[(String, Value, Option<Value>)], &mut Vec<String>) -> Result<usize, String>,
+    F: FnOnce(
+        &BackupDirs,
+        &[(String, Value, Option<Value>)],
+        &mut Vec<String>,
+    ) -> Result<usize, String>,
 {
     let mut changed = Vec::new();
-    match write(config_dir, files, &mut changed) {
+    match write(dirs, files, &mut changed) {
         Ok(count) => Ok(count),
-        Err(error) => match rollback_files(
-            config_dir,
+        Err(error) => match rollback_files_dirs(
+            dirs,
             &originals
                 .iter()
                 .filter(|(name, _)| changed.contains(name))
@@ -502,6 +763,22 @@ where
             Err(rollback) => Err(format!("{error} {rollback}")),
         },
     }
+}
+
+#[cfg(test)]
+fn write_files_with_rollback_using<F>(
+    config_dir: &Path,
+    files: &[(String, Value, Option<Value>)],
+    originals: &[(String, Option<Vec<u8>>)],
+    write: F,
+) -> Result<usize, String>
+where
+    F: FnOnce(&Path, &[(String, Value, Option<Value>)], &mut Vec<String>) -> Result<usize, String>,
+{
+    let dirs = BackupDirs::for_config_only(config_dir);
+    write_files_with_rollback_using_dirs(&dirs, files, originals, |d, items, changed| {
+        write(&d.config_dir, items, changed)
+    })
 }
 
 // ── Telas ─────────────────────────────────────────────────────────────────────
@@ -557,7 +834,7 @@ pub async fn backup_criar(window: WebviewWindow, app: AppHandle) -> Result<Optio
     .await
     .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
     let Some(dest) = picked else { return Ok(None) };
-    let files = collect(&crate::platform::config_dir());
+    let files = collect_dirs(&BackupDirs::system());
     if files.is_empty() {
         return Err("Ainda não há configurações para guardar.".into());
     }
@@ -597,7 +874,7 @@ pub async fn backup_abrir(
     .map_err(|_| "Não foi possível abrir o seletor de arquivos.".to_string())?;
     let Some(path) = picked else { return Ok(None) };
     let incoming = read_zip(Path::new(&path))?;
-    let items = preview(&crate::platform::config_dir(), &incoming);
+    let items = preview_dirs(&BackupDirs::system(), &incoming);
     let result = Preview {
         created_at: incoming.manifest.created_at.clone(),
         version: incoming.manifest.version.clone(),
@@ -631,9 +908,9 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
     let Some(incoming) = pending().take() else {
         return Err("Escolha o backup de novo.".into());
     };
-    let config_dir = crate::platform::config_dir();
-    let files = final_files(&config_dir, &incoming);
-    let originals = snapshot_error(&config_dir, &files)?;
+    let dirs = BackupDirs::system();
+    let files = final_files_dirs(&dirs, &incoming);
+    let originals = snapshot_error_dirs(&dirs, &files)?;
 
     let (human, file_stamp) = stamp();
     let dir = safety_dir();
@@ -651,7 +928,7 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
     }
     // Nada grava as configurações da memória por cima do que está sendo restaurado.
     crate::settings::block_saves(true);
-    let count = match write_files_with_rollback(&config_dir, &files, &originals) {
+    let count = match write_files_with_rollback_dirs(&dirs, &files, &originals) {
         Ok(count) => count,
         Err(e) => {
             crate::settings::block_saves(false);
@@ -1029,5 +1306,162 @@ mod tests {
             .any(|e| e.file_name().to_string_lossy().contains("rollback"));
         assert!(!leftover);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn flow_files_are_collected_with_portable_prefs_and_history_stats_are_excluded() {
+        let config = temp_dir("flow-config");
+        let flow = temp_dir("flow-dir");
+        let dirs = BackupDirs::new(&config, &flow);
+
+        std::fs::write(config.join("settings.json"), br#"{"language":"pt-BR"}"#).unwrap();
+        std::fs::write(
+            flow.join("words.json"),
+            br#"{"words":["Supabase"],"replacements":[]}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            flow.join("snippets.json"),
+            r#"[{"id":"s1","trigger":"sig","text":"Abraços","mode":"inside"}]"#.as_bytes(),
+        )
+        .unwrap();
+        std::fs::write(
+            flow.join("styles.json"),
+            br#"[{"id":"slack","name":"Slack","style":"natural"}]"#,
+        )
+        .unwrap();
+        std::fs::write(
+            flow.join("prefs.json"),
+            br#"{"enabled":true,"mic":"USB Mic 1","keepDays":30}"#,
+        )
+        .unwrap();
+        std::fs::write(flow.join("history.json"), b"LUMEN-DPAPI-1\nsecret").unwrap();
+        std::fs::write(flow.join("stats.json"), br#"{"days":{},"apps":{}}"#).unwrap();
+
+        assert!(!is_allowed("Flow/history.json"));
+        assert!(!is_allowed("Flow/stats.json"));
+
+        let files = collect_dirs(&dirs);
+        let names: Vec<&str> = files.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "settings.json",
+                "Flow/words.json",
+                "Flow/snippets.json",
+                "Flow/styles.json",
+                "Flow/prefs.json"
+            ]
+        );
+        let prefs_bytes = files
+            .iter()
+            .find(|(n, _)| n == "Flow/prefs.json")
+            .unwrap()
+            .1
+            .as_slice();
+        let prefs_val: Value = serde_json::from_slice(prefs_bytes).unwrap();
+        assert!(prefs_val.get("mic").is_none());
+        assert_eq!(prefs_val.get("keepDays"), Some(&json!(30)));
+
+        let zip_path = config.join("flow-backup.zip");
+        write_zip(&zip_path, &files, "0.7.59", "2026-12-14 10:00").unwrap();
+        let incoming = read_zip(&zip_path).unwrap();
+
+        let target_config = temp_dir("flow-target-config");
+        let target_flow = temp_dir("flow-target-flow");
+        std::fs::write(
+            target_flow.join("prefs.json"),
+            br#"{"enabled":false,"mic":"Local Headset","keepDays":7}"#,
+        )
+        .unwrap();
+        let target_dirs = BackupDirs::new(&target_config, &target_flow);
+
+        let items = preview_dirs(&target_dirs, &incoming);
+        assert_eq!(items.len(), 5);
+        assert!(items
+            .iter()
+            .any(|i| i.name == "Flow/snippets.json" && i.state == State::New));
+        assert!(items
+            .iter()
+            .any(|i| i.name == "Flow/prefs.json" && i.state == State::Changes));
+
+        let planned = final_files_dirs(&target_dirs, &incoming);
+        let originals = snapshot_files_dirs(&target_dirs, &planned).unwrap();
+        let written = write_files_with_rollback_dirs(&target_dirs, &planned, &originals).unwrap();
+        assert_eq!(written, 5);
+
+        let restored_prefs = read_json(&target_flow.join("prefs.json")).unwrap();
+        assert_eq!(restored_prefs.get("mic"), Some(&json!("Local Headset")));
+        assert_eq!(restored_prefs.get("keepDays"), Some(&json!(30)));
+
+        let _ = std::fs::remove_dir_all(config);
+        let _ = std::fs::remove_dir_all(flow);
+        let _ = std::fs::remove_dir_all(target_config);
+        let _ = std::fs::remove_dir_all(target_flow);
+    }
+
+    #[test]
+    fn backup_rejects_invalid_flow_snippets_during_read_and_write() {
+        let dir = temp_dir("bad-snippets");
+        let path = dir.join("bad-snippets.zip");
+        zip_with(
+            &path,
+            &[
+                (MANIFEST_NAME, MANIFEST),
+                (
+                    "Flow/snippets.json",
+                    br#"[
+                        {"id":"1","trigger":"minha assinatura","text":"A","mode":"exact"},
+                        {"id":"2","trigger":"Minha Assinatura!","text":"B","mode":"exact"}
+                    ]"#,
+                ),
+            ],
+        );
+        assert!(read_zip(&path).is_err());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn flow_restore_rolls_back_across_config_and_flow_dirs_on_failure() {
+        let config = temp_dir("rb-config");
+        let flow = temp_dir("rb-flow");
+        let dirs = BackupDirs::new(&config, &flow);
+        std::fs::write(config.join("settings.json"), br#"{"before":true}"#).unwrap();
+        std::fs::write(
+            flow.join("words.json"),
+            br#"{"words":["Old"],"replacements":[]}"#,
+        )
+        .unwrap();
+        let files = vec![
+            ("settings.json".into(), json!({"before": false}), None),
+            (
+                "Flow/words.json".into(),
+                json!({"words": ["New"], "replacements": []}),
+                None,
+            ),
+            (
+                "Flow/styles.json".into(),
+                json!([{"id":"slack","name":"Slack","style":"natural"}]),
+                None,
+            ),
+        ];
+        let originals = snapshot_files_dirs(&dirs, &files).unwrap();
+        let res =
+            write_files_with_rollback_using_dirs(&dirs, &files, &originals, |d, items, changed| {
+                write_files_tracked_dirs(d, &items[..2], changed)?;
+                Err("Falha simulada em Flow/styles.json".into())
+            });
+        assert!(res.is_err());
+        assert_eq!(
+            std::fs::read(config.join("settings.json")).unwrap(),
+            br#"{"before":true}"#
+        );
+        assert_eq!(
+            std::fs::read(flow.join("words.json")).unwrap(),
+            br#"{"words":["Old"],"replacements":[]}"#
+        );
+        assert!(!flow.join("styles.json").exists());
+        let _ = std::fs::remove_dir_all(config);
+        let _ = std::fs::remove_dir_all(flow);
     }
 }
