@@ -1741,3 +1741,588 @@ test("Hub Tarefas: ações em lote em Atrasadas (Reagendar para hoje/amanhã) e 
 
   assert.deepEqual(sent("tasks_bulk_restore"), [{ ids: ["dn-1"] }]);
 });
+
+test("Hub Tarefas: triagem por teclado (j/k/setas, d, s, e/Enter, Delete, /, c, Escape) com tabindex movente e guardas de foco/overlay", async () => {
+  const keyListeners = [];
+  const origAdd = window.addEventListener;
+  const origRemove = window.removeEventListener;
+  window.addEventListener = (type, fn) => {
+    if (type === "keydown") keyListeners.push(fn);
+    return origAdd?.call(window, type, fn);
+  };
+  window.removeEventListener = (type, fn) => {
+    if (type === "keydown") {
+      const idx = keyListeners.indexOf(fn);
+      if (idx >= 0) keyListeners.splice(idx, 1);
+    }
+    return origRemove?.call(window, type, fn);
+  };
+  try {
+    const tOverdue = fakeTodo({
+      id: "kb-ov",
+      text: "Revisar contrato",
+      due_date: "2020-01-10",
+    });
+    const tToday = fakeTodo({
+      id: "kb-td",
+      text: "Preparar pauta",
+      due_date: dateForShortcut("today"),
+      due_time: "14:30",
+    });
+    const tFuture = fakeTodo({
+      id: "kb-up",
+      text: "Enviar relatório",
+      due_date: dateForShortcut("tomorrow"),
+    });
+    let currentItems = [tOverdue, tToday, tFuture];
+
+    const container = await openTasksPage(
+      makeSnapshot({ items: currentItems }),
+      {
+        tasks_state: () => makeSnapshot({ items: currentItems }),
+        tasks_toggle_done: ({ id, done }) => {
+          currentItems = currentItems.map((it) =>
+            it.id === id ? { ...it, done } : it,
+          );
+          return {
+            item: currentItems.find((it) => it.id === id),
+            next_occurrence: null,
+          };
+        },
+        tasks_snooze: ({ id }) => {
+          currentItems = currentItems.map((it) =>
+            it.id === id
+              ? { ...it, snoozed_until: "2026-11-14T15:00:00Z" }
+              : it,
+          );
+          return currentItems.find((it) => it.id === id);
+        },
+        tasks_delete: ({ id }) => {
+          const removed = currentItems.find((it) => it.id === id);
+          currentItems = currentItems.filter((it) => it.id !== id);
+          return removed;
+        },
+      },
+    );
+
+    const dispatchKey = (opts) => {
+      let prevented = false;
+      keyListeners[0]({
+        type: "keydown",
+        key: opts.key,
+        ctrlKey: Boolean(opts.ctrlKey),
+        metaKey: Boolean(opts.metaKey),
+        shiftKey: Boolean(opts.shiftKey),
+        altKey: Boolean(opts.altKey),
+        defaultPrevented: false,
+        target: opts.target ?? container,
+        preventDefault() {
+          prevented = true;
+        },
+      });
+      return prevented;
+    };
+
+    const scrolledIds = [];
+    for (const r of container.find(".tasks-item")) {
+      r.scrollIntoView = () => scrolledIds.push(r.getAttribute("data-task-id"));
+    }
+
+    // Primeiro item começa com tabindex="0" e os demais "-1"
+    const initialRows = container.find(".tasks-item");
+    assert.equal(initialRows[0].getAttribute("tabindex"), "0");
+    assert.equal(initialRows[1].getAttribute("tabindex"), "-1");
+    assert.equal(initialRows[2].getAttribute("tabindex"), "-1");
+
+    // j navega para o primeiro item e depois para o segundo (cruzando Atrasadas -> Hoje)
+    assert.equal(dispatchKey({ key: "j" }), true);
+    assert.equal(
+      container.find(".kb-active")[0].getAttribute("data-task-id"),
+      "kb-ov",
+    );
+    assert.equal(dispatchKey({ key: "ArrowDown" }), true);
+    assert.equal(
+      container.find(".kb-active")[0].getAttribute("data-task-id"),
+      "kb-td",
+    );
+    assert.equal(
+      container.find(".tasks-item")[1].getAttribute("tabindex"),
+      "0",
+    );
+    assert.equal(
+      container.find(".tasks-item")[0].getAttribute("tabindex"),
+      "-1",
+    );
+    assert.ok(
+      scrolledIds.includes("kb-td"),
+      "scrollIntoView chamado ao navegar",
+    );
+
+    // k / ArrowUp volta para a linha anterior
+    assert.equal(dispatchKey({ key: "k" }), true);
+    assert.equal(
+      container.find(".kb-active")[0].getAttribute("data-task-id"),
+      "kb-ov",
+    );
+    assert.equal(dispatchKey({ key: "j" }), true);
+    assert.equal(
+      container.find(".kb-active")[0].getAttribute("data-task-id"),
+      "kb-td",
+    );
+
+    // s adia 10 minutos
+    assert.equal(dispatchKey({ key: "s" }), true);
+    await flush();
+    await flush();
+    assert.deepEqual(sent("tasks_snooze"), [{ id: "kb-td", minutes: 10 }]);
+
+    // e abre o inspetor lateral; Escape fecha o inspetor e devolve o foco
+    assert.equal(dispatchKey({ key: "e" }), true);
+    const inspector = container.find(".tasks-inspector")[0];
+    assert.equal(inspector.hidden, false);
+    inspector.fire("keydown", { key: "Escape", preventDefault() {} });
+    assert.equal(inspector.hidden, true);
+
+    // / foca busca e c foca captura
+    const searchInput = container.find(".tasks-search-input")[0];
+    const captureInput = container.find(".tasks-capture-input")[0];
+    let searchFocused = false;
+    let captureFocused = false;
+    searchInput.focus = () => {
+      searchFocused = true;
+    };
+    captureInput.focus = () => {
+      captureFocused = true;
+    };
+    assert.equal(dispatchKey({ key: "/" }), true);
+    assert.equal(searchFocused, true);
+    assert.equal(dispatchKey({ key: "c" }), true);
+    assert.equal(captureFocused, true);
+
+    // Teclas dentro de input editável nunca disparam atalhos de triagem
+    assert.equal(dispatchKey({ key: "d", target: captureInput }), false);
+    assert.equal(dispatchKey({ key: "Delete", target: searchInput }), false);
+    assert.equal(sent("tasks_toggle_done").length, 0);
+    assert.equal(sent("tasks_delete").length, 0);
+
+    // Quando a paleta de comandos está aberta, atalhos de letra única são ignorados
+    const fakeScrim = initialDom.root();
+    fakeScrim.classList.add("hub-palette-scrim");
+    const origQuery = document.querySelector;
+    document.querySelector = (sel) =>
+      sel === ".hub-palette-scrim" ? fakeScrim : origQuery?.call(document, sel);
+    try {
+      assert.equal(dispatchKey({ key: "d" }), false);
+      assert.equal(sent("tasks_toggle_done").length, 0);
+    } finally {
+      document.querySelector = origQuery;
+    }
+
+    // d conclui tarefa ativa
+    assert.equal(dispatchKey({ key: "d" }), true);
+    await flush();
+    await flush();
+    assert.deepEqual(sent("tasks_toggle_done"), [{ id: "kb-td", done: true }]);
+
+    // Delete remove tarefa ativa
+    assert.equal(dispatchKey({ key: "Delete" }), true);
+    await flush();
+    await flush();
+    assert.equal(sent("tasks_delete").length, 1);
+  } finally {
+    window.addEventListener = origAdd;
+    window.removeEventListener = origRemove;
+  }
+});
+
+test("Hub Tarefas: multi-seleção arbitrária (x, Space, Shift+j, Shift+Clique), barra em lote com Ctrl+Z e limpeza de IDs obsoletos", async () => {
+  const keyListeners = [];
+  const origAdd = window.addEventListener;
+  const origRemove = window.removeEventListener;
+  window.addEventListener = (type, fn) => {
+    if (type === "keydown") keyListeners.push(fn);
+    return origAdd?.call(window, type, fn);
+  };
+  window.removeEventListener = (type, fn) => {
+    if (type === "keydown") {
+      const idx = keyListeners.indexOf(fn);
+      if (idx >= 0) keyListeners.splice(idx, 1);
+    }
+    return origRemove?.call(window, type, fn);
+  };
+  try {
+    const t1 = fakeTodo({
+      id: "ms-1",
+      text: "Atrasada A",
+      due_date: "2020-01-10",
+    });
+    const t2 = fakeTodo({
+      id: "ms-2",
+      text: "Atrasada B",
+      due_date: "2020-01-11",
+    });
+    const t3 = fakeTodo({
+      id: "ms-3",
+      text: "Hoje C",
+      due_date: dateForShortcut("today"),
+    });
+    let currentItems = [t1, t2, t3];
+
+    const container = await openTasksPage(
+      makeSnapshot({ items: currentItems }),
+      {
+        tasks_state: () => makeSnapshot({ items: currentItems }),
+        tasks_bulk_reschedule: ({ entries }) => {
+          const byId = new Map(entries.map((e) => [e.id, e]));
+          currentItems = currentItems.map((it) =>
+            byId.has(it.id)
+              ? { ...it, due_date: byId.get(it.id).due_date }
+              : it,
+          );
+          return currentItems;
+        },
+        tasks_bulk_delete: ({ ids }) => {
+          const removed = currentItems.filter((it) => ids.includes(it.id));
+          currentItems = currentItems.filter((it) => !ids.includes(it.id));
+          return removed;
+        },
+        tasks_bulk_restore: ({ ids }) => {
+          const originals = [t1, t2, t3].filter((it) => ids.includes(it.id));
+          currentItems = [...currentItems, ...originals];
+          return originals;
+        },
+      },
+    );
+
+    const dispatchKey = (opts) => {
+      keyListeners[0]({
+        type: "keydown",
+        key: opts.key,
+        ctrlKey: Boolean(opts.ctrlKey),
+        metaKey: Boolean(opts.metaKey),
+        shiftKey: Boolean(opts.shiftKey),
+        altKey: Boolean(opts.altKey),
+        defaultPrevented: false,
+        target: opts.target ?? container,
+        preventDefault() {},
+      });
+    };
+
+    // Barra em lote oculta inicialmente
+    assert.equal(container.find(".tasks-bulk-bar").length, 0);
+
+    // Seleciona primeiro item com x e estende seleção com Shift+j para o segundo
+    dispatchKey({ key: "j" });
+    dispatchKey({ key: "x" });
+    dispatchKey({ key: "j", shiftKey: true });
+    assert.equal(container.find(".tasks-bulk-bar").length, 1);
+    assert.match(
+      container.find(".tasks-bulk-count")[0].textContent,
+      /2 selecionadas/,
+    );
+
+    // Shift+Clique no terceiro checkbox seleciona o intervalo completo (3 tarefas entre seções)
+    const selectChecks = container.find(".tasks-select-checkbox");
+    assert.equal(selectChecks.length, 3);
+    selectChecks[2].fire("click", { shiftKey: true });
+    assert.match(
+      container.find(".tasks-bulk-count")[0].textContent,
+      /3 selecionadas/,
+    );
+
+    // Reagendar para Amanhã na barra em lote chama tasks_bulk_reschedule e limpa seleção
+    const bulkBar = container.find(".tasks-bulk-bar")[0];
+    const amanhaBtn = bulkBar
+      .find("BUTTON")
+      .find((b) => b.textContent === "Amanhã");
+    assert.ok(amanhaBtn);
+    amanhaBtn.fire("click");
+    await flush();
+    await flush();
+
+    assert.equal(sent("tasks_bulk_reschedule").length, 1);
+    assert.deepEqual(
+      sent("tasks_bulk_reschedule")[0].entries.map((e) => ({
+        id: e.id,
+        due_date: e.due_date,
+      })),
+      [
+        { id: "ms-1", due_date: dateForShortcut("tomorrow") },
+        { id: "ms-2", due_date: dateForShortcut("tomorrow") },
+        { id: "ms-3", due_date: dateForShortcut("tomorrow") },
+      ],
+    );
+    assert.equal(
+      container.find(".tasks-bulk-bar").length,
+      0,
+      "limpa seleção após ação em lote",
+    );
+
+    // Ctrl+Z desfaz reagendamento em lote
+    dispatchKey({ key: "z", ctrlKey: true });
+    await flush();
+    await flush();
+    assert.equal(sent("tasks_bulk_reschedule").length, 2);
+
+    // Seleciona com Space, depois exclui em lote e desfaz com Ctrl+Z
+    dispatchKey({ key: " " });
+    assert.equal(container.find(".tasks-bulk-bar").length, 1);
+    const delBtn = container
+      .find(".tasks-bulk-bar")[0]
+      .find("BUTTON")
+      .find((b) => b.textContent === "Excluir");
+    delBtn.fire("click");
+    await flush();
+    await flush();
+    assert.equal(sent("tasks_bulk_delete").length, 1);
+    assert.equal(container.find(".tasks-bulk-bar").length, 0);
+
+    dispatchKey({ key: "z", ctrlKey: true });
+    await flush();
+    await flush();
+    assert.equal(sent("tasks_bulk_restore").length, 1);
+
+    // Escape limpa seleção ativa
+    dispatchKey({ key: "x" });
+    assert.equal(container.find(".tasks-bulk-bar").length, 1);
+    dispatchKey({ key: "Escape" });
+    assert.equal(container.find(".tasks-bulk-bar").length, 0);
+  } finally {
+    window.addEventListener = origAdd;
+    window.removeEventListener = origRemove;
+  }
+});
+
+test("Hub Tarefas: captura em 1 passo para proposta inequívoca com Editar e Desfazer (Ctrl+Z), mantendo confirmação para ambíguas", async () => {
+  const keyListeners = [];
+  const origAdd = window.addEventListener;
+  const origRemove = window.removeEventListener;
+  window.addEventListener = (type, fn) => {
+    if (type === "keydown") keyListeners.push(fn);
+    return origAdd?.call(window, type, fn);
+  };
+  window.removeEventListener = (type, fn) => {
+    if (type === "keydown") {
+      const idx = keyListeners.indexOf(fn);
+      if (idx >= 0) keyListeners.splice(idx, 1);
+    }
+    return origRemove?.call(window, type, fn);
+  };
+  try {
+    let currentItems = [];
+    const container = await openTasksPage(
+      makeSnapshot({ items: currentItems }),
+      {
+        tasks_state: () => makeSnapshot({ items: currentItems }),
+        tasks_propose_from_text: ({ text }) => {
+          if (text.includes("sexta")) {
+            return {
+              id: "prop-amb",
+              title: "Ligar para o dentista",
+              date_state: "ambiguous",
+              due_date: null,
+              date_phrase: "sexta",
+              time_state: "ambiguous",
+              due_time: null,
+              time_phrase: "de manha",
+              priority: "normal",
+            };
+          }
+          return {
+            id: "prop-clear",
+            title: "Pagar conta",
+            date_state: "explicit",
+            due_date: dateForShortcut("today"),
+            date_phrase: "hoje",
+            time_state: "explicit",
+            due_time: "14:00",
+            time_phrase: "14:00",
+            priority: "normal",
+          };
+        },
+        tasks_confirm_proposal: ({ input }) => {
+          const created = fakeTodo({
+            id: "t-fast-1",
+            text: input.text,
+            due_date: input.due_date,
+            due_time: input.due_time,
+          });
+          currentItems = [created];
+          return created;
+        },
+        tasks_delete: ({ id }) => {
+          const removed = currentItems.find((it) => it.id === id);
+          currentItems = currentItems.filter((it) => it.id !== id);
+          return removed;
+        },
+      },
+    );
+
+    const captureInput = container.find(".tasks-capture-input")[0];
+    captureInput.value = "Pagar conta hoje às 14h";
+    captureInput.fire("keydown", { key: "Enter" });
+    await flush();
+    await flush();
+
+    // Salvou direto sem abrir o inspetor de confirmação
+    assert.equal(sent("tasks_confirm_proposal").length, 1);
+    assert.equal(sent("tasks_confirm_proposal")[0].input.text, "Pagar conta");
+    assert.equal(sent("tasks_confirm_proposal")[0].input.due_time, "14:00");
+    assert.equal(container.find(".tasks-inspector")[0].hidden, true);
+    assert.equal(captureInput.value, "");
+
+    // Exibe faixa não-bloqueante com Editar e Desfazer (Ctrl+Z)
+    const strip = container.find(".tasks-capture-confirm-strip")[0];
+    assert.ok(strip, "faixa de confirmação imediata aparece");
+    assert.match(strip.textContent, /Tarefa criada/);
+    assert.match(strip.textContent, /Pagar conta/);
+
+    // Botão Editar abre o inspetor da tarefa recém-criada; fechar inspetor devolve foco para a lista
+    const editBtn = strip
+      .find("BUTTON")
+      .find((b) => b.textContent === "Editar");
+    editBtn.fire("click");
+    assert.equal(container.find(".tasks-inspector")[0].hidden, false);
+    container
+      .find(".tasks-inspector")[0]
+      .fire("keydown", { key: "Escape", preventDefault() {} });
+    assert.equal(container.find(".tasks-inspector")[0].hidden, true);
+
+    // Ctrl+Z desfaz a criação chamando tasks_delete
+    keyListeners[0]({
+      type: "keydown",
+      key: "z",
+      ctrlKey: true,
+      shiftKey: false,
+      altKey: false,
+      defaultPrevented: false,
+      target: container,
+      preventDefault() {},
+    });
+    await flush();
+    await flush();
+    assert.deepEqual(sent("tasks_delete"), [{ id: "t-fast-1" }]);
+
+    // Proposta ambígua NUNCA salva direto e abre o inspetor de confirmação
+    captureInput.value = "Ligar para o dentista sexta de manhã";
+    captureInput.fire("keydown", { key: "Enter" });
+    await flush();
+    await flush();
+    assert.equal(
+      sent("tasks_confirm_proposal").length,
+      1,
+      "não salvou automaticamente",
+    );
+    assert.equal(container.find(".tasks-inspector")[0].hidden, false);
+    assert.match(
+      container.find(".tasks-inspector")[0].textContent,
+      /Confirmar proposta/,
+    );
+  } finally {
+    window.addEventListener = origAdd;
+    window.removeEventListener = origRemove;
+  }
+});
+
+test("Ilha taskCapture: salva em 1 passo quando inequívoca com Editar/Desfazer, e abre taskConfirm quando ambígua", async () => {
+  let currentView = "taskCapture";
+  let collapsed = 0;
+
+  customInvoke = (cmd, args) => {
+    if (cmd === "tasks_propose_from_text") {
+      if (args.text.includes("manhã")) {
+        return {
+          id: "isl-amb",
+          title: "Ligar para o dentista",
+          date_state: "explicit",
+          due_date: dateForShortcut("today"),
+          date_phrase: "hoje",
+          time_state: "ambiguous",
+          due_time: null,
+          time_phrase: "de manha",
+          priority: "normal",
+        };
+      }
+      return {
+        id: "isl-clear",
+        title: "Enviar relatório",
+        date_state: "explicit",
+        due_date: "2026-11-18",
+        date_phrase: "18/11",
+        time_state: "unspecified",
+        due_time: null,
+        time_phrase: null,
+        priority: "normal",
+      };
+    }
+    if (cmd === "tasks_state") return makeSnapshot();
+    if (cmd === "tasks_confirm_proposal") {
+      return fakeTodo({
+        id: "isl-saved-1",
+        text: args.input.text,
+        due_date: args.input.due_date,
+      });
+    }
+    if (cmd === "tasks_delete") {
+      return fakeTodo({ id: args.id, text: "Enviar relatório" });
+    }
+    if (cmd === "tasks_open_page") return null;
+    return undefined;
+  };
+
+  const actions = {
+    setView(v) {
+      currentView = v;
+    },
+    collapse() {
+      collapsed += 1;
+    },
+    holdOpen() {},
+    notify() {},
+    setHeight() {},
+    openSettings() {},
+    openPainel() {},
+  };
+
+  const capture = buildTaskCaptureView(actions);
+  const input = capture.el.find(".task-capture-input")[0];
+
+  // Inequívoca salva direto sem trocar para taskConfirm
+  input.value = "Enviar relatório 18/11";
+  input.fire("input");
+  input.fire("keydown", { key: "Enter" });
+  await flush();
+  await flush();
+
+  assert.equal(currentView, "taskCapture");
+  assert.equal(sent("tasks_confirm_proposal").length, 1);
+  assert.equal(
+    sent("tasks_confirm_proposal")[0].input.text,
+    "Enviar relatório",
+  );
+  assert.equal(sent("tasks_confirm_proposal")[0].input.due_date, "2026-11-18");
+  assert.equal(input.value, "");
+
+  const status = capture.el.find(".task-capture-status")[0];
+  assert.ok(status, "faixa de status aparece na Ilha");
+  assert.match(status.textContent, /Enviar relatório/);
+
+  // Desfazer chama tasks_delete
+  status
+    .find("BUTTON")
+    .find((b) => b.textContent === "Desfazer")
+    .fire("click");
+  await flush();
+  await flush();
+  assert.deepEqual(sent("tasks_delete"), [{ id: "isl-saved-1" }]);
+
+  // Hora ambígua abre taskConfirm sem salvar automaticamente
+  input.value = "Ligar para o dentista hoje de manhã";
+  input.fire("input");
+  input.fire("keydown", { key: "Enter" });
+  await flush();
+  await flush();
+  assert.equal(sent("tasks_confirm_proposal").length, 1);
+  assert.equal(currentView, "taskConfirm");
+  assert.equal(collapsed, 0);
+});

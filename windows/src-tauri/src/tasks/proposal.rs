@@ -132,8 +132,9 @@ pub fn parse_llm_proposal(raw: &str, original_input: &str) -> Result<TodoProposa
     Ok(proposal)
 }
 
-/// Fallback determinístico em pt-BR: só fixa `explicit` quando "hoje", "amanhã" ou "HH:mm"
-/// são inequívocos; palavras vagas ("sexta", "de manhã") ficam em `ambiguous`.
+/// Fallback determinístico em pt-BR: só fixa `explicit` quando "hoje", "amanhã",
+/// "DD/MM", "DD/MM/YYYY" ou "HH:mm"/"HHh" são inequívocos; palavras vagas ("sexta",
+/// "de manhã") ficam em `ambiguous`.
 pub fn fallback_proposal(
     input: &str,
     now_ms: i64,
@@ -147,12 +148,14 @@ pub fn fallback_proposal(
     let (y, m, d, _, _) = local_parts_at(now_ms, time_zone);
     let today_days = days_from_civil(y, m, d);
 
-    let (date_state, due_date, date_phrase) = if contains_word(&folded, "hoje") {
+    let (date_state, due_date, date_phrase, explicit_date_token) = if contains_word(&folded, "hoje")
+    {
         let (ny, nm, nd) = civil_from_days(today_days);
         (
             TodoProposalDateState::Explicit,
             Some(format!("{ny:04}-{nm:02}-{nd:02}")),
             Some("hoje".into()),
+            Some("hoje".to_string()),
         )
     } else if contains_word(&folded, "amanha") {
         let (ny, nm, nd) = civil_from_days(today_days + 1);
@@ -160,15 +163,24 @@ pub fn fallback_proposal(
             TodoProposalDateState::Explicit,
             Some(format!("{ny:04}-{nm:02}-{nd:02}")),
             Some("amanhã".into()),
+            Some("amanha".to_string()),
+        )
+    } else if let Some((iso, raw_tok)) = find_explicit_date(&folded, y, today_days) {
+        (
+            TodoProposalDateState::Explicit,
+            Some(iso),
+            Some(raw_tok.clone()),
+            Some(raw_tok),
         )
     } else if let Some(amb) = find_ambiguous_date(&folded) {
         (
             TodoProposalDateState::Ambiguous,
             None,
             Some(amb.to_string()),
+            None,
         )
     } else {
-        (TodoProposalDateState::Unspecified, None, None)
+        (TodoProposalDateState::Unspecified, None, None, None)
     };
 
     let explicit_time = find_explicit_time(&folded);
@@ -200,9 +212,16 @@ pub fn fallback_proposal(
         TodoPriority::Normal
     };
 
+    let title = strip_explicit_tokens(
+        trimmed,
+        explicit_date_token.as_deref(),
+        time_state == TodoProposalTimeState::Explicit,
+        priority == TodoPriority::Urgent,
+    );
+
     let proposal = TodoProposal {
         id: crate::flow::text::new_id(),
-        title: trimmed.to_string(),
+        title,
         date_state,
         due_date,
         date_phrase,
@@ -297,25 +316,166 @@ fn find_ambiguous_time(folded: &str) -> Option<&'static str> {
     .map(|v| v as _)
 }
 
-fn find_explicit_time(folded: &str) -> Option<String> {
+fn find_explicit_date(
+    folded: &str,
+    current_year: i64,
+    today_days: i64,
+) -> Option<(String, String)> {
     for token in folded.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
-        let tok = token.trim_matches(|c: char| !c.is_alphanumeric() && c != ':');
-        if let Some((h, m)) = tok.split_once(':') {
-            if let (Ok(hh), Ok(mm)) = (h.parse::<u8>(), m.parse::<u8>()) {
-                if hh < 24 && mm < 60 {
-                    return Some(format!("{hh:02}:{mm:02}"));
-                }
+        let tok = token.trim_matches(|c: char| !c.is_alphanumeric() && c != '/');
+        if let Some(iso) = parse_explicit_date_token(tok, current_year, today_days) {
+            return Some((iso, tok.to_string()));
+        }
+    }
+    None
+}
+
+fn parse_explicit_date_token(tok: &str, current_year: i64, today_days: i64) -> Option<String> {
+    let parts: Vec<&str> = tok.split('/').collect();
+    if parts.len() != 2 && parts.len() != 3 {
+        return None;
+    }
+    let day_str = parts[0];
+    let month_str = parts[1];
+    if day_str.is_empty() || day_str.len() > 2 || month_str.len() != 2 {
+        return None;
+    }
+    let dd: i64 = day_str.parse().ok()?;
+    let mm: i64 = month_str.parse().ok()?;
+    if !(1..=12).contains(&mm) || !(1..=31).contains(&dd) {
+        return None;
+    }
+
+    let year = if parts.len() == 3 {
+        let year_str = parts[2];
+        if year_str.len() != 4 {
+            return None;
+        }
+        let yy: i64 = year_str.parse().ok()?;
+        if !(1970..=2100).contains(&yy) {
+            return None;
+        }
+        yy
+    } else {
+        let candidate_days = days_from_civil(current_year, mm, dd);
+        let (cy, cm, cd) = civil_from_days(candidate_days);
+        if cy != current_year || cm != mm || cd != dd {
+            return None;
+        }
+        if candidate_days < today_days {
+            let next_year = current_year + 1;
+            let next_days = days_from_civil(next_year, mm, dd);
+            let (ny, nm, nd) = civil_from_days(next_days);
+            if ny == next_year && nm == mm && nd == dd {
+                next_year
+            } else {
+                current_year
+            }
+        } else {
+            current_year
+        }
+    };
+
+    let iso = format!("{year:04}-{mm:02}-{dd:02}");
+    is_valid_date(&iso).then_some(iso)
+}
+
+fn parse_explicit_time_token(tok: &str) -> Option<String> {
+    if let Some((h, m)) = tok.split_once(':') {
+        if let (Ok(hh), Ok(mm)) = (h.parse::<u8>(), m.parse::<u8>()) {
+            if hh < 24 && mm < 60 {
+                return Some(format!("{hh:02}:{mm:02}"));
             }
         }
-        if let Some(rest) = tok.strip_suffix('h') {
-            if let Ok(hh) = rest.parse::<u8>() {
-                if hh < 24 {
-                    return Some(format!("{hh:02}:00"));
-                }
+    }
+    if let Some(rest) = tok.strip_suffix('h') {
+        if let Ok(hh) = rest.parse::<u8>() {
+            if hh < 24 {
+                return Some(format!("{hh:02}:00"));
             }
         }
     }
     None
+}
+
+fn find_explicit_time(folded: &str) -> Option<String> {
+    for token in folded.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
+        let tok = token.trim_matches(|c: char| !c.is_alphanumeric() && c != ':');
+        if let Some(hhmm) = parse_explicit_time_token(tok) {
+            return Some(hhmm);
+        }
+    }
+    None
+}
+
+fn clean_token(word: &str) -> String {
+    fold_pt(word)
+        .trim_matches(|c: char| !c.is_alphanumeric() && c != ':' && c != '/')
+        .to_string()
+}
+
+fn strip_explicit_tokens(
+    trimmed: &str,
+    explicit_date_token: Option<&str>,
+    strip_explicit_time: bool,
+    strip_urgent: bool,
+) -> String {
+    if explicit_date_token.is_none() && !strip_explicit_time && !strip_urgent {
+        return trimmed.to_string();
+    }
+
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    let cleaned: Vec<String> = words.iter().map(|w| clean_token(w)).collect();
+    let mut removed = vec![false; words.len()];
+
+    if let Some(target_date) = explicit_date_token {
+        if let Some(idx) = cleaned.iter().position(|c| c == target_date) {
+            removed[idx] = true;
+            if idx >= 1 && matches!(cleaned[idx - 1].as_str(), "dia" | "para" | "em" | "ate") {
+                removed[idx - 1] = true;
+                if idx >= 2
+                    && cleaned[idx - 1] == "dia"
+                    && matches!(cleaned[idx - 2].as_str(), "no" | "para" | "ate")
+                {
+                    removed[idx - 2] = true;
+                }
+            }
+        }
+    }
+
+    if strip_explicit_time {
+        if let Some(idx) = cleaned
+            .iter()
+            .position(|c| parse_explicit_time_token(c).is_some())
+        {
+            removed[idx] = true;
+            if idx >= 1 && matches!(cleaned[idx - 1].as_str(), "as" | "a") {
+                removed[idx - 1] = true;
+            }
+        }
+    }
+
+    if strip_urgent {
+        if let Some(idx) = cleaned.iter().position(|c| c == "urgente") {
+            removed[idx] = true;
+        }
+    }
+
+    let kept: Vec<&str> = words
+        .into_iter()
+        .enumerate()
+        .filter_map(|(i, w)| (!removed[i]).then_some(w))
+        .collect();
+    let joined = kept.join(" ");
+    let normalized = joined
+        .trim_matches(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '-' | ':' | '·'))
+        .trim();
+
+    if normalized.is_empty() {
+        trimmed.to_string()
+    } else {
+        normalized.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -334,16 +494,60 @@ mod tests {
         assert_eq!(prop.time_state, TodoProposalTimeState::Ambiguous);
         assert_eq!(prop.due_time, None);
         assert_eq!(prop.time_phrase.as_deref(), Some("de manha"));
+        assert_eq!(prop.title, "Ligar para o dentista sexta de manhã");
     }
 
     #[test]
     fn fallback_extracts_explicit_today_and_hour() {
         let now = utc_ms_from_local(2026, 11, 14, 10, 0, TODO_TIME_ZONE);
         let prop = fallback_proposal("Pagar conta hoje às 14h", now, TODO_TIME_ZONE).unwrap();
+        assert_eq!(prop.title, "Pagar conta");
         assert_eq!(prop.date_state, TodoProposalDateState::Explicit);
         assert_eq!(prop.due_date.as_deref(), Some("2026-11-14"));
         assert_eq!(prop.time_state, TodoProposalTimeState::Explicit);
         assert_eq!(prop.due_time.as_deref(), Some("14:00"));
+    }
+
+    #[test]
+    fn fallback_extracts_dd_mm_and_dd_mm_yyyy_and_strips_tokens() {
+        let now = utc_ms_from_local(2026, 11, 14, 10, 0, TODO_TIME_ZONE);
+        let prop = fallback_proposal("Enviar relatório 18/11", now, TODO_TIME_ZONE).unwrap();
+        assert_eq!(prop.title, "Enviar relatório");
+        assert_eq!(prop.date_state, TodoProposalDateState::Explicit);
+        assert_eq!(prop.due_date.as_deref(), Some("2026-11-18"));
+        assert_eq!(prop.time_state, TodoProposalTimeState::Unspecified);
+
+        let full = fallback_proposal(
+            "Revisar contrato dia 05/03/2027 às 09:30 urgente",
+            now,
+            TODO_TIME_ZONE,
+        )
+        .unwrap();
+        assert_eq!(full.title, "Revisar contrato");
+        assert_eq!(full.date_state, TodoProposalDateState::Explicit);
+        assert_eq!(full.due_date.as_deref(), Some("2027-03-05"));
+        assert_eq!(full.time_state, TodoProposalTimeState::Explicit);
+        assert_eq!(full.due_time.as_deref(), Some("09:30"));
+        assert_eq!(full.priority, TodoPriority::Urgent);
+    }
+
+    #[test]
+    fn fallback_keeps_trimmed_input_when_stripping_empties_title() {
+        let now = utc_ms_from_local(2026, 11, 14, 10, 0, TODO_TIME_ZONE);
+        let prop = fallback_proposal("Hoje às 14h", now, TODO_TIME_ZONE).unwrap();
+        assert_eq!(prop.title, "Hoje às 14h");
+        assert_eq!(prop.date_state, TodoProposalDateState::Explicit);
+        assert_eq!(prop.due_date.as_deref(), Some("2026-11-14"));
+        assert_eq!(prop.due_time.as_deref(), Some("14:00"));
+    }
+
+    #[test]
+    fn fallback_ignores_invalid_calendar_dates() {
+        let now = utc_ms_from_local(2026, 11, 14, 10, 0, TODO_TIME_ZONE);
+        let prop = fallback_proposal("Conferir documento 31/02", now, TODO_TIME_ZONE).unwrap();
+        assert_eq!(prop.date_state, TodoProposalDateState::Unspecified);
+        assert_eq!(prop.due_date, None);
+        assert_eq!(prop.title, "Conferir documento 31/02");
     }
 
     #[test]

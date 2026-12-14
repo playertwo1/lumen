@@ -282,9 +282,10 @@ test("Hub Tasks: descartar proposta (Escape, Descartar ou fechar) restaura texto
       return {
         id: "prop-1",
         title: "Revisar relatório trimestral",
-        due_date: "2026-11-15",
+        due_date: null,
         due_time: "14:00",
-        date_state: "explicit",
+        date_state: "ambiguous",
+        date_phrase: "sexta",
         time_state: "explicit",
         priority: "normal",
       };

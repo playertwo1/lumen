@@ -479,6 +479,71 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
   );
   const errorEl = alertBanner({ class: "task-error", hidden: true });
   let lastAnnouncedError = "";
+  let createdFeedback: {
+    id: string;
+    text: string;
+    dueSummary: string | null;
+  } | null = null;
+  const statusSlot = h("div", {
+    class: "task-capture-status-slot",
+    hidden: true,
+  });
+
+  function renderCreatedStatus() {
+    clear(statusSlot);
+    if (!createdFeedback) {
+      statusSlot.hidden = true;
+      return;
+    }
+    const current = createdFeedback;
+    statusSlot.hidden = false;
+    const summary = current.dueSummary
+      ? `${current.text} · ${current.dueSummary}`
+      : current.text;
+    const editBtn = h("button", {
+      type: "button",
+      class: "task-capture-status-btn",
+      text: "Editar",
+      onclick: () => {
+        createdFeedback = null;
+        renderCreatedStatus();
+        void TasksBridge.openPage(current.id);
+        actions.holdOpen(false);
+        actions.collapse();
+      },
+    });
+    const undoBtn = h("button", {
+      type: "button",
+      class: "task-capture-status-btn primary",
+      text: "Desfazer",
+      onclick: () => {
+        void (async () => {
+          try {
+            await TasksBridge.delete(current.id);
+            createdFeedback = null;
+            renderCreatedStatus();
+            announce("Tarefa desfeita.", { politeness: "polite" });
+            sync();
+          } catch (err) {
+            statusError = String(err).replace(/^Error:\s*/, "");
+            Sound.play("error");
+            sync();
+          }
+        })();
+      },
+    });
+    statusSlot.append(
+      statusBanner(
+        { class: "task-capture-status", dedupeKey: "island-task-created" },
+        h(
+          "span",
+          { class: "task-capture-status-text" },
+          `Tarefa criada: ${summary}`,
+        ),
+        h("div", { class: "task-capture-status-actions" }, editBtn, undoBtn),
+      ),
+    );
+  }
 
   const openHubBtn = h("button", {
     type: "button",
@@ -495,6 +560,8 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
     text: "Fechar",
     onclick: () => {
       if (recording) void TasksBridge.voiceCancel();
+      createdFeedback = null;
+      renderCreatedStatus();
       actions.holdOpen(false);
       actions.collapse();
     },
@@ -520,6 +587,7 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
       h("span", { class: "task-shortcut-badge", text: "Ctrl+Alt+K" }),
     ),
     bar,
+    statusSlot,
     errorEl,
     footer,
   );
@@ -541,7 +609,12 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
     } else if (!statusError) {
       lastAnnouncedError = "";
     }
-    actions.holdOpen(recording || busy || input.value.trim().length > 0);
+    actions.holdOpen(
+      recording ||
+        busy ||
+        input.value.trim().length > 0 ||
+        createdFeedback !== null,
+    );
   }
 
   async function toggleVoice() {
@@ -590,6 +663,35 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
         TasksBridge.proposeFromText(raw),
         TasksBridge.state(),
       ]);
+      const isUnambiguous =
+        proposal.date_state !== "ambiguous" &&
+        proposal.time_state !== "ambiguous";
+      if (isUnambiguous) {
+        const created = await TasksBridge.confirmProposal({
+          text: proposal.title,
+          due_date:
+            proposal.date_state === "explicit" ? proposal.due_date : null,
+          due_time:
+            proposal.time_state === "explicit" ? proposal.due_time : null,
+          alert_minutes:
+            snap?.shortcuts?.default_alert_minutes ??
+            DEFAULT_SHORTCUT_SETTINGS.default_alert_minutes,
+          priority: proposal.priority ?? "normal",
+          recurrence: null,
+        });
+        Sound.play("approve");
+        pendingCaptureDraft = "";
+        input.value = "";
+        createdFeedback = {
+          id: created.id,
+          text: created.text,
+          dueSummary: created.due_date ? formatDueLabel(created) : null,
+        };
+        renderCreatedStatus();
+        return;
+      }
+      createdFeedback = null;
+      renderCreatedStatus();
       pendingCaptureDraft = input.value;
       setPendingTaskProposal(proposal, snap?.shortcuts);
       actions.holdOpen(false);
@@ -608,13 +710,21 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
     sync();
   });
 
-  input.addEventListener("input", sync);
+  input.addEventListener("input", () => {
+    if (createdFeedback && input.value.trim().length > 0) {
+      createdFeedback = null;
+      renderCreatedStatus();
+    }
+    sync();
+  });
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       void submitText();
     } else if (e.key === "Escape") {
       e.preventDefault();
+      createdFeedback = null;
+      renderCreatedStatus();
       actions.holdOpen(false);
       actions.collapse();
     }
