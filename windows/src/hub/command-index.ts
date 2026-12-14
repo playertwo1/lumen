@@ -4,6 +4,14 @@
 // snippets, dictionary) cached in memory with a short TTL.
 
 import type { HistorySession, HistoryState } from "../core/agent-usage";
+import {
+  CLIPBOARD_KIND_FILES,
+  ClipboardBridge,
+  detalhe,
+  resumoArquivos,
+  umaLinha,
+  type ClipboardItem,
+} from "../core/area-transferencia";
 import { Bridge, TasksBridge } from "../core/bridge";
 import {
   FlowBridge,
@@ -41,13 +49,20 @@ import {
 } from "./search";
 import type { PageId } from "./shell";
 
-export type PaletteScope = "all" | "actions" | "tasks" | "notes" | "snippets";
+export type PaletteScope =
+  | "all"
+  | "actions"
+  | "tasks"
+  | "notes"
+  | "snippets"
+  | "clipboard";
 
 export type PaletteItemKind =
   | "action"
   | "task"
   | "note"
   | "snippet"
+  | "clipboard"
   | "board-card"
   | "session"
   | "page"
@@ -82,6 +97,8 @@ export interface PaletteItem {
   actionId?: PaletteActionId;
   captureText?: string;
   snippetText?: string;
+  clipboardId?: number;
+  thumb?: string;
   keywords?: string[];
   score?: number;
   titleHighlights?: MatchRange[];
@@ -102,11 +119,12 @@ export interface PaletteLocalData {
   replacements: Replacement[];
   boardCards?: KanbanCard[];
   sessions?: HistorySession[];
+  clipboardItems?: ClipboardItem[];
 }
 
 export interface ParsedPaletteQuery {
   effectiveScope: PaletteScope;
-  prefix: ">" | "#" | "@" | "/" | null;
+  prefix: ">" | "#" | "@" | "/" | ":" | null;
   term: string;
 }
 
@@ -157,9 +175,10 @@ const PREFIX_SCOPES: Record<string, PaletteScope> = {
   "#": "tasks",
   "@": "notes",
   "/": "snippets",
+  ":": "clipboard",
 };
 
-/** Parses optional scope prefix (`>`, `#`, `@`, `/`) from a raw palette query. */
+/** Parses optional scope prefix (`>`, `#`, `@`, `/`, `:`) from a raw palette query. */
 export function parsePaletteQuery(
   rawQuery: string,
   explicitScope: PaletteScope,
@@ -169,7 +188,7 @@ export function parsePaletteQuery(
   if (first && first in PREFIX_SCOPES) {
     return {
       effectiveScope: PREFIX_SCOPES[first],
-      prefix: first as ">" | "#" | "@" | "/",
+      prefix: first as ">" | "#" | "@" | "/" | ":",
       term: trimmed.slice(1).trim(),
     };
   }
@@ -216,6 +235,13 @@ interface IndexedSession {
   norm: string;
 }
 
+interface IndexedClipboardItem {
+  item: ClipboardItem;
+  title: string;
+  icon: string;
+  norm: string;
+}
+
 interface IndexedLocalData {
   tasks: IndexedTask[];
   notes: IndexedNote[];
@@ -224,6 +250,7 @@ interface IndexedLocalData {
   replacements: IndexedReplacement[];
   boardCards: IndexedBoardCard[];
   sessions: IndexedSession[];
+  clipboard: IndexedClipboardItem[];
 }
 
 const ACTIVE_COLUMN_SET = new Set(ACTIVE_COLUMNS);
@@ -237,7 +264,26 @@ function emptyIndexedData(): IndexedLocalData {
     replacements: [],
     boardCards: [],
     sessions: [],
+    clipboard: [],
   };
+}
+
+function clipboardTitle(item: ClipboardItem): string {
+  if (item.kind === "image") {
+    const app = item.sourceApp?.trim();
+    return app ? `Imagem · ${app}` : "Imagem";
+  }
+  if (item.kind === CLIPBOARD_KIND_FILES) {
+    return resumoArquivos(item.files ?? []);
+  }
+  return umaLinha(item.snippet || item.preview) || "(só espaços)";
+}
+
+function clipboardIcon(item: ClipboardItem, title: string): string {
+  if (item.pinned) return "pin";
+  if (item.kind === CLIPBOARD_KIND_FILES) return "folder";
+  if (item.kind === "text" && /^https?:\/\//i.test(title)) return "link";
+  return "copy";
 }
 
 function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
@@ -315,19 +361,46 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
         ].join(" "),
       ),
     })),
+    clipboard: (data.clipboardItems ?? []).map((item) => {
+      const title = clipboardTitle(item);
+      return {
+        item,
+        title,
+        icon: clipboardIcon(item, title),
+        norm: normalize(
+          [
+            title,
+            item.preview,
+            item.snippet ?? "",
+            item.sourceApp ?? "",
+            item.sourceAppId ?? "",
+            ...(item.files ?? []),
+            item.kind === "image" ? `imagem ${item.width}x${item.height}` : "",
+          ].join(" "),
+        ),
+      };
+    }),
   };
 }
 
 async function defaultLoadLocalData(): Promise<PaletteLocalData> {
-  const [tasksRes, notesRes, snippetsRes, wordsRes, boardRes, usageRes] =
-    await Promise.allSettled([
-      TasksBridge.state(),
-      FlowBridge.notesList(),
-      FlowBridge.snippets(),
-      FlowBridge.words(),
-      KanbanBridge.board(),
-      Bridge.agentUsageRead(),
-    ]);
+  const [
+    tasksRes,
+    notesRes,
+    snippetsRes,
+    wordsRes,
+    boardRes,
+    usageRes,
+    clipboardRes,
+  ] = await Promise.allSettled([
+    TasksBridge.state(),
+    FlowBridge.notesList(),
+    FlowBridge.snippets(),
+    FlowBridge.words(),
+    KanbanBridge.board(),
+    Bridge.agentUsageRead(),
+    ClipboardBridge.search({ query: "", kind: "all", pinnedOnly: false }),
+  ]);
 
   const tasksSnap = tasksRes.status === "fulfilled" ? tasksRes.value : null;
   const notesState = notesRes.status === "fulfilled" ? notesRes.value : null;
@@ -339,6 +412,8 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
       ? boardRes.value.value
       : null;
   const usageSnap = usageRes.status === "fulfilled" ? usageRes.value : null;
+  const clipboardSnap =
+    clipboardRes.status === "fulfilled" ? clipboardRes.value : null;
 
   return {
     tasks: Array.isArray(tasksSnap?.items)
@@ -354,6 +429,9 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
       ? boardSnap.cards.filter((card) => ACTIVE_COLUMN_SET.has(card.column))
       : [],
     sessions: Array.isArray(usageSnap?.history) ? usageSnap.history : [],
+    clipboardItems: Array.isArray(clipboardSnap?.items)
+      ? clipboardSnap.items
+      : [],
   };
 }
 
@@ -363,6 +441,7 @@ function isValidPaletteItem(entry: unknown): entry is PaletteItem {
     typeof entry === "object" &&
     typeof (entry as PaletteItem).id === "string" &&
     typeof (entry as PaletteItem).kind === "string" &&
+    (entry as PaletteItem).kind !== "clipboard" &&
     typeof (entry as PaletteItem).title === "string"
   );
 }
@@ -985,6 +1064,27 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     return scored;
   }
 
+  function matchClipboard(qWords: string[]): PaletteItem[] {
+    const results: PaletteItem[] = [];
+    const ts = now();
+    for (const entry of indexedData.clipboard) {
+      if (qWords.length === 0 || scoreNormalized(qWords, entry.norm) !== null) {
+        const { item } = entry;
+        results.push({
+          id: `clipboard.${item.id}`,
+          kind: "clipboard",
+          clipboardId: item.id,
+          title: entry.title,
+          subtitle: detalhe(item, ts),
+          icon: entry.icon,
+          thumb: item.kind === "image" && item.thumb ? item.thumb : undefined,
+        });
+        if (results.length >= MAX_PER_GROUP) break;
+      }
+    }
+    return results;
+  }
+
   function matchBoardCards(qWords: string[], nowMs: number): ScoredItem[] {
     if (qWords.length === 0) return [];
     if (!opts.getVisiblePages().has("kanban")) return [];
@@ -1230,6 +1330,10 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         );
         return groups;
       }
+      if (effectiveScope === "clipboard") {
+        pushGroup("clipboard", t("Clipboard"), matchClipboard(qWords));
+        return groups;
+      }
 
       // Scope: "all"
       if (qWords.length === 0) {
@@ -1303,6 +1407,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       }
 
       pushGroup("actions", t("Actions"), rankScored(actionsScored, qWords, 20));
+      pushGroup("clipboard", t("Clipboard"), matchClipboard(qWords));
       pushGroup("board", t("Board"), rankScored(boardScored, qWords));
       pushGroup(
         "sessions",
@@ -1347,6 +1452,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     },
 
     recordRecent(item: PaletteItem) {
+      // DPAPI privacy guardrail: never persist clipboard history to localStorage.
+      if (item.kind === "clipboard") return;
       const nowMs = now();
       // Normalize dynamic new-task-query to the canonical new-task action for frecency.
       const stored: PaletteItem =

@@ -39,6 +39,8 @@ import type { ViewActions, ViewHost } from "./views";
 const REFRESH_MS = 1500;
 /** O botão de confirmar limpeza volta ao normal depois disso. */
 const CONFIRM_MS = 4000;
+/** Janela em que o banner de desfazer exclusão permanece visível (espelha UNDO_WINDOW_MS no Rust). */
+const UNDO_BANNER_MS = 8000;
 /** Atraso curto para não disparar um IPC a cada tecla digitada rápido. */
 const SEARCH_DEBOUNCE_MS = 90;
 
@@ -228,6 +230,17 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     },
     svg(ICONS.pin, 13),
   ) as HTMLButtonElement;
+  const activePlainPasteBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "cb-plain-paste-btn",
+      title: "Colar sem formatação (Ctrl+Shift+Enter)",
+      "aria-label": "Colar sem formatação",
+    },
+    svg(ICONS.copy, 12),
+    h("span", { text: "Colar sem formatação" }),
+  ) as HTMLButtonElement;
   const activePreviewBtn = h(
     "button",
     {
@@ -254,6 +267,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     "div",
     { class: "cb-active-actions" },
     activePinBtn,
+    activePlainPasteBtn,
     activePreviewBtn,
     activeDeleteBtn,
   );
@@ -263,7 +277,12 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     toolbar: activeActions,
     label: "Ações do item selecionado",
     orientation: "horizontal",
-    items: [activePinBtn, activePreviewBtn, activeDeleteBtn],
+    items: [
+      activePinBtn,
+      activePlainPasteBtn,
+      activePreviewBtn,
+      activeDeleteBtn,
+    ],
   });
 
   const previewTitle = h("span", {
@@ -306,6 +325,28 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   );
   previewPanel.style.display = "none";
 
+  const undoBtn = h("button", {
+    type: "button",
+    class: "cb-undo-btn",
+    text: "Desfazer (Ctrl+Z)",
+    "aria-label": "Desfazer remoção",
+  }) as HTMLButtonElement;
+  const undoBanner = statusBanner(
+    {
+      class: "cb-undo-banner",
+      silent: true,
+    },
+    h(
+      "span",
+      { class: "cb-undo-label" },
+      svg(ICONS.trash, 12, { stroke: 1.7 }),
+      h("span", { text: "Item removido" }),
+    ),
+    undoBtn,
+  );
+  undoBanner.hidden = true;
+  undoBanner.style.display = "none";
+
   const footer = h(
     "div",
     { class: "cb-footer" },
@@ -327,6 +368,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     list,
     activeActions,
     previewPanel,
+    undoBanner,
     footer,
   );
   const card = h("div", { class: "card cb-card" }, body);
@@ -349,9 +391,12 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   let previewOpen = false;
   let previewLoading = false;
   let previewDetail: ClipboardItemDetail | null = null;
+  let previewImageSrc: string | null = null;
   let previewReqSeq = 0;
   let confirmClear = false;
   let confirmTimer = 0;
+  let undoVisible = false;
+  let undoTimer = 0;
   let noteTimer = 0;
   let searchTimer = 0;
   const rowEls = new Map<number, HTMLElement>();
@@ -473,9 +518,13 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   function syncActiveActions() {
     const item = loadError ? null : selectedItem();
     const visible = item !== null;
+    const isText = item?.kind === "text";
     activeActions.hidden = !visible;
     activeActions.style.display = visible ? "" : "none";
     activePinBtn.disabled = !visible;
+    activePlainPasteBtn.disabled = !isText;
+    activePlainPasteBtn.hidden = !isText;
+    activePlainPasteBtn.style.display = isText ? "" : "none";
     activePreviewBtn.disabled = !visible;
     activeDeleteBtn.disabled = !visible;
     if (!item) return;
@@ -532,6 +581,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     const item = selectedItem();
     if (!previewOpen || !item) {
       previewPanel.style.display = "none";
+      previewPanel.classList.remove("cb-preview-image");
       return;
     }
     previewPanel.style.display = "";
@@ -542,11 +592,18 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     const seq = ++previewReqSeq;
     previewLoading = true;
     previewDetail = null;
+    previewImageSrc = null;
     drawPreview();
     const detail = await ClipboardBridge.getItem(item.id);
     if (seq !== previewReqSeq) return;
+    let fullImage: string | null = null;
+    if (detail && detail.kind === "image") {
+      fullImage = await ClipboardBridge.getImage(item.id);
+      if (seq !== previewReqSeq) return;
+    }
     previewLoading = false;
     previewDetail = detail;
+    previewImageSrc = fullImage;
     drawPreview();
   }
 
@@ -554,12 +611,14 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     const item = selectedItem();
     if (!previewOpen || !item) {
       previewPanel.style.display = "none";
+      previewPanel.classList.remove("cb-preview-image");
       return;
     }
     previewPanel.style.display = "";
     clear(previewBody);
     ignoreAppBtn.style.display = "none";
     if (previewLoading) {
+      previewPanel.classList.toggle("cb-preview-image", item.kind === "image");
       previewMeta.textContent = "";
       previewBody.append(
         h("div", { class: "cb-preview-empty", text: "Carregando prévia..." }),
@@ -568,6 +627,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     }
     const detail = previewDetail;
     if (!detail) {
+      previewPanel.classList.remove("cb-preview-image");
       previewMeta.textContent = "";
       previewBody.append(
         h("div", {
@@ -577,6 +637,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       );
       return;
     }
+    previewPanel.classList.toggle("cb-preview-image", detail.kind === "image");
     if (detail.sourceApp?.trim()) {
       ignoreAppBtn.style.display = "";
       ignoreAppBtn.title = `Ignorar novas cópias de ${detail.sourceApp}`;
@@ -592,7 +653,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
           { class: "cb-preview-img-wrap" },
           h("img", {
             class: "cb-preview-img",
-            src: detail.thumb,
+            src: previewImageSrc || detail.thumb,
             alt: `Imagem ${detail.width}×${detail.height}`,
           }),
         ),
@@ -640,8 +701,9 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     draw();
   }
 
-  async function pasteItem(item: ClipboardItem) {
-    const res = await ClipboardBridge.paste(item.id);
+  async function pasteItem(item: ClipboardItem, plain = false) {
+    const useShift = plain && item.kind === "text";
+    const res = await ClipboardBridge.paste(item.id, useShift);
     if (res?.pasted) {
       Sound.play("blip");
       actions.collapse();
@@ -649,7 +711,11 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     }
     if (res?.copied) {
       Sound.play("blip");
-      say("Copiado. Cole com Ctrl+V");
+      say(
+        useShift
+          ? "Copiado. Cole sem formatação com Ctrl+Shift+V"
+          : "Copiado. Cole com Ctrl+V",
+      );
       void refresh(true);
       return;
     }
@@ -680,12 +746,45 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     }
   }
 
+  function hideUndoBanner() {
+    window.clearTimeout(undoTimer);
+    undoVisible = false;
+    undoBanner.hidden = true;
+    undoBanner.style.display = "none";
+  }
+
+  function showUndoBanner() {
+    window.clearTimeout(undoTimer);
+    undoVisible = true;
+    undoBanner.hidden = false;
+    undoBanner.style.display = "";
+    undoTimer = window.setTimeout(() => {
+      hideUndoBanner();
+    }, UNDO_BANNER_MS);
+  }
+
   async function removeItem(item: ClipboardItem) {
     if (previewDetail?.id === item.id) {
       previewDetail = null;
+      previewImageSrc = null;
     }
-    await ClipboardBridge.remove(item.id);
+    const ok = await ClipboardBridge.remove(item.id);
+    if (ok) {
+      showUndoBanner();
+    }
     void refresh(true);
+  }
+
+  async function undoRemove() {
+    hideUndoBanner();
+    const ok = await ClipboardBridge.undoDelete();
+    if (ok) {
+      Sound.play("blip");
+      say("Item restaurado");
+      void refresh(true);
+    } else {
+      say("Tempo para desfazer expirou", true);
+    }
   }
 
   async function refresh(force = false) {
@@ -924,6 +1023,11 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     if (item) void togglePin(item);
   });
 
+  activePlainPasteBtn.addEventListener("click", () => {
+    const item = selectedItem();
+    if (item && item.kind === "text") void pasteItem(item, true);
+  });
+
   activePreviewBtn.addEventListener("click", () => {
     const item = selectedItem();
     if (item) togglePreview(item.id);
@@ -932,6 +1036,10 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   activeDeleteBtn.addEventListener("click", () => {
     const item = selectedItem();
     if (item) void removeItem(item);
+  });
+
+  undoBtn.addEventListener("click", () => {
+    void undoRemove();
   });
 
   settingsBtn.addEventListener("click", () => {
@@ -1001,6 +1109,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     }
     confirmClear = false;
     window.clearTimeout(confirmTimer);
+    hideUndoBanner();
     const hasUnpinned = data.totalItems > data.pinnedCount;
     if (hasUnpinned) {
       await ClipboardBridge.clearUnpinned();
@@ -1015,6 +1124,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   clearAllBtn.addEventListener("click", async () => {
     confirmClear = false;
     window.clearTimeout(confirmTimer);
+    hideUndoBanner();
     await ClipboardBridge.clear();
     say("Tudo apagado");
     void refresh(true);
@@ -1077,12 +1187,22 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       return;
     }
 
+    if (cmd.kind === "undo") {
+      if (!undoVisible) return;
+      e.preventDefault();
+      e.stopPropagation();
+      void undoRemove();
+      return;
+    }
+
     const item = selectedItem();
     if (!item) return;
     e.preventDefault();
     e.stopPropagation();
     if (cmd.kind === "paste") void pasteItem(item);
-    else if (cmd.kind === "copy") void copyItem(item);
+    else if (cmd.kind === "pastePlain") {
+      if (item.kind === "text") void pasteItem(item, true);
+    } else if (cmd.kind === "copy") void copyItem(item);
     else if (cmd.kind === "pin") void togglePin(item);
     else if (cmd.kind === "remove") void removeItem(item);
     else if (cmd.kind === "preview") togglePreview();

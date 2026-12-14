@@ -10817,7 +10817,12 @@
       "zh-Hans": "打开或关闭大面板", "hi": "बड़ा पैनल खोलें या बंद करें", "es": "Abrir o cerrar el panel grande", "ar": "فتح اللوحة الكبيرة أو إغلاقها", "fr": "Ouvrir ou fermer le grand panneau", "bn": "বড় প্যানেল খুলুন বা বন্ধ করুন", "pt-BR": "Abrir ou fechar o painel grande", "ru": "Открыть или закрыть большую панель", "id": "Buka atau tutup panel besar", "de": "Großes Panel öffnen oder schließen", "tr": "Büyük paneli aç veya kapat", "ko": "큰 패널 열기 또는 닫기", "ja": "大きいパネルを開くまたは閉じる"
     },
     "Command palette": { "pt-BR": "Paleta de comandos" },
-    "Search commands, tasks, notes and snippets": { "pt-BR": "Buscar comandos, tarefas, anotações e trechos" },
+    "Search commands, tasks, notes and snippets": { "pt-BR": "Buscar comandos, tarefas, notas ou área de transferência..." },
+    "Clipboard": { "pt-BR": "Área de transferência" },
+    "Clipboard short": { "pt-BR": "Área de transf." },
+    "Copied to clipboard": { "pt-BR": "Copiado para a área de transferência" },
+    "Could not copy clipboard item": { "pt-BR": "Não foi possível copiar o item" },
+    "Enter · Copy": { "pt-BR": "Enter · Copiar" },
     "Filter results by category": { "pt-BR": "Filtrar resultados por categoria" },
     "Actions": { "pt-BR": "Ações" },
     "Annotations": { "pt-BR": "Anotações" },

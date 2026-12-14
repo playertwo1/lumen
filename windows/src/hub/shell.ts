@@ -1193,6 +1193,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     palette?.invalidate();
     void refreshCounters();
   });
+  void onEvent("clipboard-changed", () => {
+    palette?.invalidate();
+  });
   void onEvent("whatsapp-pessoal", () => {
     void refreshCounters();
   });

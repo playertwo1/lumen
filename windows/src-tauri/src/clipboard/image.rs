@@ -193,6 +193,15 @@ pub fn thumbnail_data_url(png_bytes: &[u8]) -> Option<String> {
     ))
 }
 
+/// Encodes full-resolution PNG bytes as a `data:image/png;base64,...` URL on demand.
+pub fn png_data_url(png_bytes: &[u8]) -> Option<String> {
+    png_size(png_bytes)?;
+    Some(format!(
+        "data:image/png;base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(png_bytes)
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -309,5 +318,18 @@ mod tests {
     fn the_same_bytes_have_the_same_key() {
         assert_eq!(content_key(b"abc"), content_key(b"abc"));
         assert_ne!(content_key(b"abc"), content_key(b"abd"));
+    }
+
+    #[test]
+    fn png_data_url_preserves_full_resolution_bytes() {
+        let png = encode_png(&solid(300, 150, [20, 40, 60, 255]), 300, 150).unwrap();
+        let url = png_data_url(&png).unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(&url["data:image/png;base64,".len()..])
+            .unwrap();
+        assert_eq!(decoded, png);
+        assert_eq!(png_size(&decoded), Some((300, 150)));
+        assert_eq!(png_data_url(b"not-a-png"), None);
     }
 }

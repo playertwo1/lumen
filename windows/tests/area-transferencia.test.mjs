@@ -712,15 +712,17 @@ test("acessibilidade: combobox-listbox, linhas achatadas sem botões, barra de a
       assert.equal(listbox.contains(toolbar), false);
       assert.equal(toolbar.getAttribute("role"), "toolbar");
       assert.equal(toolbar.getAttribute("aria-orientation"), "horizontal");
-      const [pinBtn, previewBtn, delBtn] = toolbar.find("BUTTON");
+      const [pinBtn, plainPasteBtn, previewBtn, delBtn] =
+        toolbar.find("BUTTON");
       assert.equal(pinBtn.getAttribute("tabindex"), "0");
+      assert.equal(plainPasteBtn.getAttribute("tabindex"), "-1");
       assert.equal(previewBtn.getAttribute("tabindex"), "-1");
       assert.equal(delBtn.getAttribute("tabindex"), "-1");
 
       pinBtn.focus();
       toolbar.fire("keydown", { key: "ArrowRight", bubbles: true });
-      assert.equal(document.activeElement, previewBtn);
-      assert.equal(previewBtn.getAttribute("tabindex"), "0");
+      assert.equal(document.activeElement, plainPasteBtn);
+      assert.equal(plainPasteBtn.getAttribute("tabindex"), "0");
 
       // Toolbar buttons act on the active item (id 22)
       pinBtn.fire("click");
@@ -947,6 +949,199 @@ test(".cb-preview-body é focável, permite rolagem nativa com setas/Espaço e f
         searchInput.getAttribute("aria-activedescendant"),
         "cb-opt-1",
       );
+    },
+  );
+});
+
+test("clipboardKeyCommand reconhece Ctrl+Shift+Enter (pastePlain) e Ctrl+Z (undo)", () => {
+  const baseKey = {
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    isComposing: false,
+  };
+  const ctx = {
+    inSearch: true,
+    searchHasText: false,
+    isNonRowButton: false,
+    inPreview: false,
+  };
+  assert.deepEqual(
+    clipboardKeyCommand(
+      { ...baseKey, key: "Enter", ctrlKey: true, shiftKey: true },
+      ctx,
+    ),
+    { kind: "pastePlain" },
+  );
+  assert.deepEqual(
+    clipboardKeyCommand({ ...baseKey, key: "z", ctrlKey: true }, ctx),
+    { kind: "undo" },
+  );
+  // While editing non-empty search text, Ctrl+Z belongs to the text input.
+  assert.equal(
+    clipboardKeyCommand(
+      { ...baseKey, key: "z", ctrlKey: true },
+      { ...ctx, searchHasText: true },
+    ),
+    null,
+  );
+});
+
+test("Ilha suporta colar sem formatação, prévia de imagem em resolução completa e desfazer exclusão", async () => {
+  const FULL_PNG_URL = "data:image/png;base64,FULLRESPNGDATA==";
+  const THUMB_URL = "data:image/png;base64,THUMB96==";
+  const items = [
+    {
+      id: 10,
+      kind: "text",
+      preview: "Texto formatado do navegador",
+      snippet: "Texto formatado do navegador",
+      chars: 28,
+      lines: 1,
+      thumb: "",
+      width: 0,
+      height: 0,
+      pinned: false,
+      atMs: NOW - 10_000,
+      sourceApp: "Chrome",
+      sourceAppId: "chrome",
+      files: [],
+      persisted: true,
+    },
+    {
+      id: 11,
+      kind: "image",
+      preview: "",
+      snippet: "",
+      chars: 0,
+      lines: 0,
+      thumb: THUMB_URL,
+      width: 1280,
+      height: 720,
+      pinned: true,
+      atMs: NOW - 20_000,
+      sourceApp: "Figma",
+      sourceAppId: "figma",
+      files: [],
+      persisted: true,
+    },
+  ];
+  let deleted = null;
+
+  await withInvoke(
+    (cmd, args) => {
+      if (cmd === "clipboard_search") {
+        return {
+          enabled: true,
+          totalMatches: items.length,
+          totalItems: items.length,
+          pinnedCount: items.filter((i) => i.pinned).length,
+          maxItems: 50,
+          items: [...items],
+        };
+      }
+      if (cmd === "clipboard_paste") {
+        return { copied: true, pasted: true, reason: "pasted" };
+      }
+      if (cmd === "clipboard_get_item") {
+        const hit = items.find((i) => i.id === args.id);
+        return hit
+          ? { ...hit, text: hit.preview, lines: hit.lines ?? 0 }
+          : null;
+      }
+      if (cmd === "clipboard_get_image") {
+        return args.id === 11 ? FULL_PNG_URL : null;
+      }
+      if (cmd === "clipboard_delete") {
+        const idx = items.findIndex((i) => i.id === args.id);
+        if (idx < 0) return false;
+        [deleted] = items.splice(idx, 1);
+        return true;
+      }
+      if (cmd === "clipboard_undo_delete") {
+        if (!deleted) return false;
+        items.unshift(deleted);
+        deleted = null;
+        return true;
+      }
+      return null;
+    },
+    async () => {
+      const { actions } = makeActions();
+      const view = buildClipboardView(actions);
+      view.sync();
+      await flush();
+
+      // 1. Plain-text paste via button and Ctrl+Shift+Enter calls clipboard_paste with shift: true.
+      const plainBtn = view.el.querySelector(".cb-plain-paste-btn");
+      assert.ok(plainBtn, "plain-paste button must render");
+      assert.equal(plainBtn.disabled, false);
+      plainBtn.fire("click");
+      await flush();
+      assert.ok(
+        calls.some(
+          ([c, a]) =>
+            c === "clipboard_paste" && a.id === 10 && a.shift === true,
+        ),
+        "plain-paste button must call clipboard_paste with shift: true",
+      );
+
+      resetCalls();
+      view.el.fire(
+        "keydown",
+        keyEvent({ key: "Enter", ctrlKey: true, shiftKey: true }),
+      );
+      await flush();
+      assert.ok(
+        calls.some(
+          ([c, a]) =>
+            c === "clipboard_paste" && a.id === 10 && a.shift === true,
+        ),
+        "Ctrl+Shift+Enter must call clipboard_paste with shift: true",
+      );
+
+      // 2. Selecting image hides/disables plain-paste and preview fetches full-res PNG via clipboard_get_image.
+      view.el.fire("keydown", keyEvent({ key: "ArrowDown" }));
+      assert.equal(plainBtn.disabled, true);
+      assert.equal(plainBtn.hidden, true);
+
+      const previewBtn = view.el
+        .querySelector(".cb-active-actions")
+        .find("BUTTON")
+        .find((b) => b.getAttribute("aria-label") === "Prévia completa");
+      previewBtn.fire("click");
+      await flush();
+      await flush();
+
+      assert.ok(
+        calls.some(([c, a]) => c === "clipboard_get_image" && a.id === 11),
+        "image preview must fetch full PNG via clipboard_get_image",
+      );
+      const previewPanel = view.el.querySelector(".cb-preview");
+      assert.equal(previewPanel.classList.contains("cb-preview-image"), true);
+      const imgEl = view.el.querySelector(".cb-preview-img");
+      assert.ok(imgEl, "preview image element must render");
+      assert.equal(imgEl.getAttribute("src"), FULL_PNG_URL);
+
+      // 3. Deleting an item displays inline undo banner and Ctrl+Z restores it via clipboard_undo_delete.
+      view.el.fire("keydown", keyEvent({ key: "Delete" }));
+      await flush();
+      const undoBanner = view.el.querySelector(".cb-undo-banner");
+      assert.ok(undoBanner, "undo banner must exist");
+      assert.equal(undoBanner.hidden, false);
+      assert.equal(items.length, 1);
+
+      view.el.fire("keydown", keyEvent({ key: "z", ctrlKey: true }));
+      await flush();
+      assert.ok(
+        calls.some(([c]) => c === "clipboard_undo_delete"),
+        "Ctrl+Z must invoke clipboard_undo_delete",
+      );
+      assert.equal(undoBanner.hidden, true);
+      assert.equal(items.length, 2);
+      assert.equal(items[0].id, 11);
+      assert.equal(items[0].pinned, true);
     },
   );
 });

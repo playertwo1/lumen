@@ -460,10 +460,36 @@ impl History {
         }
     }
 
+    pub fn take(&mut self, id: u64) -> Option<Item> {
+        let pos = self.items.iter().position(|i| i.id == id)?;
+        Some(self.items.remove(pos))
+    }
+
     pub fn remove(&mut self, id: u64) -> bool {
-        let before = self.items.len();
-        self.items.retain(|i| i.id != id);
-        self.items.len() != before
+        self.take(id).is_some()
+    }
+
+    /// Restores a previously deleted item back into history in recency order,
+    /// preserving its pin state when under `MAX_PINNED` and enforcing `max_items`.
+    pub fn restore(&mut self, mut item: Item) -> bool {
+        if self.contains(item.id) {
+            return false;
+        }
+        if item.pinned {
+            let pinned_count = self.items.iter().filter(|i| i.pinned).count();
+            if pinned_count >= MAX_PINNED {
+                item.pinned = false;
+            }
+        }
+        self.next_id = self.next_id.max(item.id + 1);
+        let pos = self
+            .items
+            .iter()
+            .position(|existing| existing.at_ms <= item.at_ms)
+            .unwrap_or(self.items.len());
+        self.items.insert(pos, item);
+        self.trim();
+        true
     }
 
     pub fn clear(&mut self) {

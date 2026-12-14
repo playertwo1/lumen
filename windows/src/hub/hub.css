@@ -9540,6 +9540,16 @@ button.hub-icon.tasks-cal-close {
   stroke-linejoin: round;
 }
 
+.hub-palette-row-thumb {
+  width: 38px;
+  height: 28px;
+  flex: 0 0 38px;
+  border-radius: 7px;
+  border: 1px solid var(--hub-line-strong);
+  background: rgba(243, 238, 230, 0.04);
+  object-fit: cover;
+}
+
 .hub-palette-row-text {
   min-width: 0;
   flex: 1;
