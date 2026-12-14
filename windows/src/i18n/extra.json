@@ -10846,6 +10846,8 @@
     "Replacement for {0}": { "pt-BR": "Substituição para {0}" },
     "Dictionary word": { "pt-BR": "Termo do dicionário" },
     "Task completed": { "pt-BR": "Concluída" },
+    "Moved \"{title}\" to {column}": { "pt-BR": "Movido \"{title}\" para {column}" },
+    "Restored \"{title}\" to {column}": { "pt-BR": "\"{title}\" voltou para {column}" },
     "More actions": {
       "zh-Hans": "更多操作", "hi": "अधिक क्रियाएँ", "es": "Más acciones", "ar": "مزيد من الإجراءات", "fr": "Plus d’actions", "bn": "আরও কাজ", "pt-BR": "Mais ações", "ru": "Другие действия", "id": "Tindakan lainnya", "de": "Weitere Aktionen", "tr": "Diğer işlemler", "ko": "더 많은 작업", "ja": "その他の操作"
     },

@@ -1159,6 +1159,8 @@ mod tests {
             "Replacement for {0}",
             "Dictionary word",
             "Task completed",
+            "Moved \"{title}\" to {column}",
+            "Restored \"{title}\" to {column}",
             "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.",
             "GitHub requires SSO authorization for an organization.",
             "GitHub returned an error while loading your data.",
