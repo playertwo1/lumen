@@ -4058,7 +4058,7 @@ test("Meu dia: Abrir no quadro troca para a aba Quadro no painel e destaca o car
   const destaqueBtn = abrirBtns.find(
     (b) =>
       b.getAttribute("aria-label") ===
-      "Abrir no quadro: Enviar contrato revisado",
+      "Abrir no quadro: Enviar contrato revisado, Quadro · Esperando alguém · Aguardando retorno.",
   );
   assert.ok(destaqueBtn, "encontra botão do cartão pr-destaque");
   destaqueBtn.fire("click");
@@ -5313,7 +5313,7 @@ test("Meu dia: Quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, 
   const openBtn = button(page.find(".pn-dia-needs")[0], "Quadro");
   assert.equal(
     openBtn.getAttribute("aria-label"),
-    "Abrir no quadro: Enviar proposta sintética",
+    "Abrir no quadro: Enviar proposta sintética, Quadro · A fazer · Prometeu enviar até sexta.",
   );
   openBtn.fire("click");
   await flush();
