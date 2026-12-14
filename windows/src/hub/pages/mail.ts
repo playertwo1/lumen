@@ -2,7 +2,7 @@
 // leitura, resumo da caixa e preparo de rascunhos sem envio automático, além
 // de regras, palavras proibidas, VIPs e diário de triagem.
 
-import { h, clear, scrollableRegion } from "../../views/dom";
+import { h, clear, describeControl, scrollableRegion } from "../../views/dom";
 import { wirePopupMenu } from "../../views/a11y";
 import {
   alertBanner,
@@ -837,15 +837,21 @@ function mailCraftTriageCard(
         class: `mail-stat-tile mail-filter-tile${allOn ? " is-on" : ""}`,
         type: "button",
         "aria-pressed": String(allOn),
-        "aria-label": `${items.length} todas as mensagens`,
       },
       h("span", { class: "mail-stat", text: String(items.length) }),
+      " ",
       h(
         "span",
         { class: "mail-stat-label" },
         h("span", { class: "mail-stat-dot", "aria-hidden": "true" }),
         h("span", { text: "todas" }),
       ),
+    );
+    const allTileDesc = describeControl(
+      allTile,
+      "todas as mensagens",
+      null,
+      "mail-stat-desc",
     );
     allTile.addEventListener("click", () => setFilter(null));
     stats.append(allTile);
@@ -859,9 +865,9 @@ function mailCraftTriageCard(
           class: `mail-stat-tile mail-filter-tile${on ? " is-on" : ""}`,
           type: "button",
           "aria-pressed": String(on),
-          "aria-label": `${count} ${f.caption}`,
         },
         h("span", { class: "mail-stat", text: String(count) }),
+        " ",
         h(
           "span",
           { class: "mail-stat-label" },
@@ -875,6 +881,7 @@ function mailCraftTriageCard(
       tile.addEventListener("click", () => setFilter(on ? null : f.id));
       stats.append(tile);
     }
+    stats.append(allTileDesc);
 
     const active = TRIAGE_FILTERS.find((f) => f.id === filter);
     if (active) {
