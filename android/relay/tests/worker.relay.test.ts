@@ -331,4 +331,243 @@ describe("Worker only", () => {
     );
     expect(tableCount).toBe(0);
   });
+
+  it("uses covering indexes with zero full table scans across GET, POST, ack, and pruneExpired", async () => {
+    const h = await harness();
+    const room = randomRoom();
+    const proof = proofOf(8);
+    const headers = {
+      Authorization: `Bearer ${ACCESS}`,
+      "X-Lumen-Join": proof,
+    };
+
+    const post = await h.http(`/v1/mailbox/${room}/messages?to=phone`, "POST", {
+      headers: { ...headers, "X-Lumen-Msg-Id": "plan-check-0001" },
+      body: new Uint8Array([1, 2, 3, 4]),
+    });
+    expect(post.status).toBe(201);
+
+    const stub = env.ROOM.get(env.ROOM.idFromName(room));
+    const fullScanRe =
+      /\bSCAN mailbox_messages\b(?! USING (?:COVERING )?INDEX)/;
+
+    const plans = await runInDurableObject(stub, (_instance, state) => {
+      const explain = (sql: string, ...params: unknown[]) =>
+        state.storage.sql
+          .exec<{ detail: string }>(`EXPLAIN QUERY PLAN ${sql}`, ...params)
+          .toArray()
+          .map((r) => r.detail)
+          .join(" | ");
+      return {
+        list: explain(
+          "SELECT seq, recipient, msg_id, size_bytes, created_at, payload FROM mailbox_messages WHERE recipient = ? AND seq > ? AND created_at >= ? ORDER BY seq ASC LIMIT ?",
+          "phone",
+          0,
+          0,
+          50,
+        ),
+        count: explain(
+          "SELECT COUNT(*) AS c FROM mailbox_messages WHERE recipient = ?",
+          "phone",
+        ),
+        pendingStats: explain(
+          "SELECT COALESCE(SUM(CASE WHEN recipient = ? THEN 1 ELSE 0 END), 0) AS c, COALESCE(SUM(size_bytes), 0) AS b FROM mailbox_messages",
+          "phone",
+        ),
+        ack: explain(
+          "DELETE FROM mailbox_messages WHERE recipient = ? AND seq <= ? RETURNING 1 AS ok",
+          "phone",
+          1,
+        ),
+        pruneExpired: explain(
+          "DELETE FROM mailbox_messages WHERE created_at < ? RETURNING 1 AS ok",
+          Date.now(),
+        ),
+      };
+    });
+
+    expect(plans.list).toContain("idx_mailbox_recipient_seq");
+    expect(plans.count).toContain("idx_mailbox_recipient_seq");
+    expect(plans.pendingStats).toContain("idx_mailbox_recipient_seq");
+    expect(plans.ack).toContain("idx_mailbox_recipient_seq");
+    expect(plans.pruneExpired).toContain("idx_mailbox_created_at");
+    for (const detail of Object.values(plans)) {
+      expect(detail).not.toMatch(fullScanRe);
+    }
+  });
+
+  it("stays within SQLite query budgets on GET (<=5) and POST (<=6) with zero full table scans", async () => {
+    const h = await harness();
+    const room = randomRoom();
+    const proof = proofOf(9);
+    const headers = {
+      Authorization: `Bearer ${ACCESS}`,
+      "X-Lumen-Join": proof,
+    };
+
+    // Warm up room so tables exist and schema check is cached.
+    const seed = await h.http(`/v1/mailbox/${room}/messages?to=phone`, "POST", {
+      headers: { ...headers, "X-Lumen-Msg-Id": "budget-seed-001" },
+      body: new Uint8Array([9, 8, 7]),
+    });
+    expect(seed.status).toBe(201);
+
+    const stub = env.ROOM.get(env.ROOM.idFromName(room));
+    const fullScanRe =
+      /\bSCAN mailbox_messages\b(?! USING (?:COVERING )?INDEX)/;
+    const recorded: Array<{ sql: string; plan: string }> = [];
+
+    await runInDurableObject(stub, (_instance, state) => {
+      const sql = state.storage.sql;
+      const origExec = sql.exec.bind(sql);
+      (sql as unknown as { exec: typeof sql.exec }).exec = ((
+        query: string,
+        ...bindings: unknown[]
+      ) => {
+        let plan = "";
+        if (
+          /\bmailbox_messages\b/i.test(query) &&
+          /^\s*(SELECT|DELETE)\b/i.test(query)
+        ) {
+          plan = origExec<{ detail: string }>(
+            `EXPLAIN QUERY PLAN ${query}`,
+            ...bindings,
+          )
+            .toArray()
+            .map((r) => r.detail)
+            .join(" | ");
+        }
+        recorded.push({ sql: query, plan });
+        return origExec(query, ...bindings);
+      }) as typeof sql.exec;
+    });
+
+    // Steady-state GET /messages
+    recorded.length = 0;
+    const getRes = await h.http(
+      `/v1/mailbox/${room}/messages?for=phone&after=0&limit=50`,
+      "GET",
+      { headers },
+    );
+    expect(getRes.status).toBe(200);
+    expect(recorded.length).toBeLessThanOrEqual(5);
+    for (const q of recorded) {
+      expect(q.plan).not.toMatch(fullScanRe);
+    }
+
+    // Steady-state POST /messages (with X-Lumen-Msg-Id)
+    recorded.length = 0;
+    const postRes = await h.http(
+      `/v1/mailbox/${room}/messages?to=phone`,
+      "POST",
+      {
+        headers: { ...headers, "X-Lumen-Msg-Id": "budget-post-002" },
+        body: new Uint8Array([1, 2, 3, 4, 5]),
+      },
+    );
+    expect(postRes.status).toBe(201);
+    expect(recorded.length).toBeLessThanOrEqual(6);
+    for (const q of recorded) {
+      expect(q.plan).not.toMatch(fullScanRe);
+    }
+
+    // Steady-state POST /ack
+    recorded.length = 0;
+    const ackRes = await h.http(`/v1/mailbox/${room}/ack?for=phone`, "POST", {
+      headers,
+      body: JSON.stringify({ uptoSeq: 1 }),
+    });
+    expect(ackRes.status).toBe(200);
+    expect(JSON.parse(ackRes.text).deleted).toBe(1);
+    expect(recorded.length).toBeLessThanOrEqual(5);
+    for (const q of recorded) {
+      expect(q.plan).not.toMatch(fullScanRe);
+    }
+  });
+
+  it("backfills covering indexes on first access for older rooms created without them", async () => {
+    const h = await harness();
+    const room = randomRoom();
+    const proof = proofOf(10);
+    const headers = {
+      Authorization: `Bearer ${ACCESS}`,
+      "X-Lumen-Join": proof,
+    };
+
+    const post = await h.http(`/v1/mailbox/${room}/messages?to=phone`, "POST", {
+      headers: { ...headers, "X-Lumen-Msg-Id": "legacy-room-001" },
+      body: new Uint8Array([5, 6, 7]),
+    });
+    expect(post.status).toBe(201);
+
+    const stub = env.ROOM.get(env.ROOM.idFromName(room));
+    // Simulate a room created before covering indexes existed.
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec("DROP INDEX IF EXISTS idx_mailbox_recipient_seq");
+      state.storage.sql.exec("DROP INDEX IF EXISTS idx_mailbox_created_at");
+    });
+
+    await evictDurableObject(stub);
+
+    const pull = await h.http(
+      `/v1/mailbox/${room}/messages?for=phone&after=0`,
+      "GET",
+      { headers },
+    );
+    expect(pull.status).toBe(200);
+    expect(JSON.parse(pull.text).messages).toHaveLength(1);
+
+    const indexNames = await runInDurableObject(stub, (_instance, state) =>
+      state.storage.sql
+        .exec<{ name: string }>(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'mailbox_messages'",
+        )
+        .toArray()
+        .map((r) => r.name),
+    );
+    expect(indexNames).toContain("idx_mailbox_recipient_seq");
+    expect(indexNames).toContain("idx_mailbox_created_at");
+  });
+
+  it("filters expired messages in SQL so they do not consume GET /messages limit slots", async () => {
+    const h = await harness();
+    const room = randomRoom();
+    const proof = proofOf(11);
+    const headers = {
+      Authorization: `Bearer ${ACCESS}`,
+      "X-Lumen-Join": proof,
+    };
+
+    for (let i = 1; i <= 3; i++) {
+      const res = await h.http(
+        `/v1/mailbox/${room}/messages?to=phone`,
+        "POST",
+        {
+          headers: { ...headers, "X-Lumen-Msg-Id": `ttl-limit-msg-0${i}` },
+          body: new Uint8Array([i]),
+        },
+      );
+      expect(res.status).toBe(201);
+    }
+
+    const stub = env.ROOM.get(env.ROOM.idFromName(room));
+    const expiredAt = Date.now() - 31 * 24 * 60 * 60 * 1000;
+    await runInDurableObject(stub, (_instance, state) => {
+      state.storage.sql.exec(
+        "UPDATE mailbox_messages SET created_at = ? WHERE seq IN (1, 2)",
+        expiredAt,
+      );
+    });
+
+    const pull = await h.http(
+      `/v1/mailbox/${room}/messages?for=phone&after=0&limit=1`,
+      "GET",
+      { headers },
+    );
+    expect(pull.status).toBe(200);
+    const body = JSON.parse(pull.text);
+    expect(body.messages).toHaveLength(1);
+    expect(body.messages[0].seq).toBe(3);
+    expect(body.latestSeq).toBe(3);
+  });
 });
