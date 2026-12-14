@@ -286,6 +286,35 @@ Reply ONLY with JSON, no code block, in this exact shape:\n\
 {\"title\": \"a short title, 6 words at most\", \"summary\": \"2 to 4 sentences: what was decided and why\", \
 \"key_points\": [\"up to 6 short points\"], \"todos\": [{\"text\": \"the task\", \"owner\": \"the person's name as written in the transcript, or null\", \"due\": \"the deadline as said, or null\"}]}";
 
+/// Composes the system prompt for `summarize()`, keeping the exact JSON schema
+/// parsed by `parse_summary` while layering template focus and optional user
+/// instructions.
+pub fn compose_summary_prompt(
+    template_name: Option<&str>,
+    template_instructions: Option<&str>,
+    custom_instruction: Option<&str>,
+) -> String {
+    let mut prompt = String::from(SUMMARY_INSTRUCTIONS);
+    if let Some(instr) = template_instructions
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        prompt.push_str("\n\nTemplate");
+        if let Some(name) = template_name.map(str::trim).filter(|s| !s.is_empty()) {
+            prompt.push_str(" (");
+            prompt.push_str(name);
+            prompt.push(')');
+        }
+        prompt.push_str(": ");
+        prompt.push_str(instr);
+    }
+    if let Some(extra) = custom_instruction.map(str::trim).filter(|s| !s.is_empty()) {
+        prompt.push_str("\n\nAdditional user instruction: ");
+        prompt.push_str(extra);
+    }
+    prompt
+}
+
 /// Reads the model's JSON answer, even wrapped in a code block or with text
 /// around it. None when there is no JSON in it.
 pub fn parse_summary(reply: &str) -> Option<Summary> {
@@ -494,5 +523,20 @@ mod tests {
         let json = serde_json::to_string(&linked).unwrap();
         assert!(json.contains(r#""taskId":"t1""#));
         assert!(!serde_json::to_string(&old).unwrap().contains("taskId"));
+    }
+
+    #[test]
+    fn compose_summary_prompt_keeps_json_schema_and_layers_template_and_custom_instruction() {
+        let base = compose_summary_prompt(None, None, None);
+        assert_eq!(base, SUMMARY_INSTRUCTIONS);
+
+        let composed = compose_summary_prompt(
+            Some("Reunião 1:1"),
+            Some("Destaque alinhamentos e bloqueios."),
+            Some("Foque nas entregas de Q3."),
+        );
+        assert!(composed.starts_with(SUMMARY_INSTRUCTIONS));
+        assert!(composed.contains("Template (Reunião 1:1): Destaque alinhamentos e bloqueios."));
+        assert!(composed.contains("Additional user instruction: Foque nas entregas de Q3."));
     }
 }
