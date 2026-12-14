@@ -2,10 +2,10 @@
 // abas com dados sintéticos. O que o Rust faz (o tamanho da janela, os comandos, a recusa de outra
 // janela) está testado em src-tauri/src/island.rs, painel/mod.rs e mail/painel.rs.
 
-import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { flush } from "./helpers.mjs";
+import { beforeEach, mock, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
+import { flush } from "./helpers.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
@@ -2126,8 +2126,21 @@ test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item
   const aba = await import("../src/core/aba-github.ts");
   assert.equal(aba.githubConnection(undefined).kind, "connect");
   assert.equal(
+    aba.githubConnection({ configured: true, error: null, data: {} }, false)
+      .kind,
+    "disabled",
+  );
+  assert.equal(
     aba.githubConnection({ configured: true, error: null, data: {} }).kind,
     "loading",
+  );
+  assert.deepEqual(
+    aba.githubConnection({
+      configured: false,
+      error: "O GitHub CLI não está logado.",
+      data: {},
+    }),
+    { kind: "error", text: "O GitHub CLI não está logado." },
   );
   assert.deepEqual(
     aba.githubConnection({
@@ -2326,9 +2339,16 @@ test("a faixa Hoje: o próximo compromisso com Entrar, o clima e três contadore
     0,
     "não há mais a fileira de contadores",
   );
+  assert.equal(tabs[2].getAttribute("aria-label"), null);
+  assert.equal(
+    tabs[2].find(".pn-tab-badge")[0]?.getAttribute("aria-hidden"),
+    "true",
+  );
+  const waDescId = tabs[2].getAttribute("aria-describedby");
+  assert.ok(waDescId, "o leitor de tela ouve o contador com a aba");
   assert.match(
-    tabs[2].getAttribute("aria-label"),
-    /Conversas, 1 /,
+    page.querySelector(`#${waDescId}`)?.textContent ?? "",
+    /^1 /,
     "o leitor de tela ouve o contador com a aba",
   );
   // Clicar na aba com o contador leva à aba E-mails.
@@ -2933,6 +2953,9 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   const now = Date.now();
   const hoje = todayIsoLocal();
   const ontem = formatLocalDate(new Date(now - 864e5));
+  // Nos 10 primeiros minutos do dia (UTC no CI) o "-10 min" caía em ontem e a agenda de hoje ficava
+  // sem o evento: o início não sai do dia de hoje.
+  const inicioDoDia = new Date(now).setHours(0, 0, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -2940,7 +2963,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
       id: "ev1",
       source: "google",
       title: "Revisão sintética",
-      startMs: now - 10 * 60e3,
+      startMs: Math.max(now - 10 * 60e3, inicioDoDia),
       endMs: now + 20 * 60e3,
       allDay: false,
       tz: null,
@@ -2999,11 +3022,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
     "o contador da aba Meu dia leva as atrasadas e as de hoje",
   );
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
-  const concluir = page
-    .find("button")
-    .filter((b) =>
-      (b.getAttribute("aria-label") ?? "").startsWith("Concluir:"),
-    );
+  const concluir = page.find(".pn-check");
   assert.equal(concluir.length, 2);
   assert.deepEqual(
     concluir.map((b) => b.getAttribute("aria-label")),
@@ -3706,11 +3725,13 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     0,
     "o cartão separado do Lumen deixou de existir",
   );
-  // Pendência do quadro aparece em Precisa de você com rótulo Quadro e aria-label completo.
+  // Pendência do quadro aparece em Precisa de você com botões Concluir e Quadro.
   const precisa = colunas[0].find(".pn-dia-needs")[0];
   assert.ok(precisa, "Precisa de você usa classe dedicada");
-  const abrirBtn = precisa.find("button")[0];
-  assert.equal(abrirBtn.textContent, "Quadro");
+  const abrirBtn = precisa
+    .find("button")
+    .find((b) => b.textContent === "Quadro");
+  assert.ok(abrirBtn, "botão Quadro presente na linha da pendência");
   assert.match(
     abrirBtn.getAttribute("aria-label") ?? "",
     /Abrir no quadro: Enviar a proposta/,
@@ -3887,6 +3908,108 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
   assert.ok(
     !sent.some(([c]) => /send|approve/.test(c)),
     "nada é enviado nem aprovado",
+  );
+  painel.setShown(false);
+});
+
+test("aba Quadro: arrastar-e-soltar, atalhos de teclado e Desfazer via flash usam moveToken renovado sem envios", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let currentCards = [
+    card({
+      id: "c-ana",
+      title: "Ana Sintetica",
+      column: "precisa",
+      moveToken: "tok-p1",
+    }),
+    card({
+      id: "s-codex",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · painel",
+      summary: null,
+      draft: null,
+      moveToken: "tok-s1",
+    }),
+  ];
+  const moves = [];
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: currentCards },
+    messages: { messages: [], more: "" },
+    on: {
+      painel_move: (args) => {
+        moves.push(args);
+        currentCards = currentCards.map((c) =>
+          c.id === args.id
+            ? { ...c, column: args.to, moveToken: `${args.token}-fresh` }
+            : c,
+        );
+        return { available: true, brain: "ok", cards: currentCards };
+      },
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+
+  // 1. Arrastar sessão delegada sobre Precisa de você é rejeitado.
+  const sesEl = page.querySelector('[data-card-id="s-codex"]');
+  const precisaCol = page.querySelector('[data-column="precisa"]');
+  const afazerCol = page.querySelector('[data-column="afazer"]');
+  assert.ok(sesEl && precisaCol && afazerCol);
+  const dt = { effectAllowed: "", dropEffect: "", setData() {} };
+  sesEl.fire("dragstart", { dataTransfer: dt });
+  const invalidOver = precisaCol.fire("dragover", { dataTransfer: dt });
+  assert.equal(invalidOver.defaultPrevented, false);
+  precisaCol.fire("drop", { dataTransfer: dt });
+  await flush();
+  assert.equal(moves.length, 0, "sessão delegada não cai em Precisa de você");
+
+  // 2. Arrastar conversa de Precisa de você para A fazer move e exibe flash com Desfazer.
+  const anaEl = page.querySelector('[data-card-id="c-ana"]');
+  anaEl.fire("dragstart", { dataTransfer: dt });
+  const validOver = afazerCol.fire("dragover", { dataTransfer: dt });
+  assert.equal(validOver.defaultPrevented, true);
+  afazerCol.fire("drop", { dataTransfer: dt });
+  await flush();
+  assert.deepEqual(moves[0], { id: "c-ana", token: "tok-p1", to: "afazer" });
+  const flash = page.querySelector(".pn-flash");
+  assert.ok(flash);
+  assert.equal(flash.getAttribute("role"), "status");
+  assert.equal(flash.getAttribute("aria-live"), "off");
+  assert.match(flash.textContent, /Movido "Ana Sintetica" para A fazer/);
+
+  // 3. Clicar em Desfazer no flash restaura usando o moveToken renovado.
+  const undoBtn = flash
+    .find("button")
+    .find((b) => b.textContent === "Desfazer");
+  assert.ok(undoBtn, "barra flash oferece Desfazer");
+  undoBtn.fire("click");
+  await flush();
+  assert.deepEqual(moves[1], {
+    id: "c-ana",
+    token: "tok-p1-fresh",
+    to: "precisa",
+  });
+
+  // 4. Após Desfazer, c-ana está focado; j avança para s-codex, d move para Feito, Ctrl+Z desfaz.
+  const pnEl = page.querySelector(".pn");
+  pnEl.fire("keydown", { key: "j" });
+  pnEl.fire("keydown", { key: "d" });
+  await flush();
+  assert.deepEqual(moves[2], { id: "s-codex", token: "tok-s1", to: "feito" });
+  pnEl.fire("keydown", { key: "z", ctrlKey: true });
+  await flush();
+  assert.deepEqual(moves[3], {
+    id: "s-codex",
+    token: "tok-s1-fresh",
+    to: "afazer",
+  });
+  assert.ok(
+    !sent.some(([c]) => /send|approve/.test(c)),
+    "triagem e desfazer no painel nunca disparam envios",
   );
   painel.setShown(false);
 });
@@ -4092,18 +4215,30 @@ test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagen
   painel.select("dia");
   await flush();
 
-  // Clique no título abre a tarefa em Tarefas via tasks_open_page(id)
+  // Clique no título expande o editor inline (sem abrir o Hub) e Abrir no Hub aciona tasks_open_page(id)
   const linkBtn = page
     .find(".pn-dia-task-link")
     .find((b) => b.textContent === "Revisar contrato");
   assert.ok(linkBtn, "título da tarefa é clicável");
   linkBtn.fire("click");
   await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "tasks_open_page").length,
+    0,
+    "clique no título abre editor inline em vez do Hub",
+  );
+  const editor = page.find(".pn-dia-task-editor")[0];
+  assert.ok(editor, "editor inline aparece na linha clicada");
+  editor
+    .find("button")
+    .find((b) => b.textContent === "Abrir no Hub")
+    .fire("click");
+  await flush();
   assert.ok(
     sent.some(
       ([c, a]) => c === "tasks_open_page" && a?.taskId === "t-atrasada",
     ),
-    "clique no título abre a tarefa no Hub",
+    "ação explícita Abrir no Hub abre a tarefa no Hub",
   );
 
   // Adiar 1 h traz Desfazer no flash
@@ -4469,6 +4604,10 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
   });
   const now = Date.now();
   const hoje = todayIsoLocal();
+  // O evento tem de cair no dia de hoje. Perto das 23 h (o CI roda em UTC) o "+30 min" cruzava a
+  // meia-noite e a agenda de hoje ficava vazia: o limite do dia local segura o início e o fim.
+  const fimDoDia = new Date(now);
+  fimDoDia.setHours(23, 59, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -4476,8 +4615,8 @@ test("Meu dia operacional: renderiza todos os seis sinais, aplica CLICK_GUARD_MS
       id: "ev-dia",
       source: "google",
       title: "Café com Nina",
-      startMs: now + 30 * 60e3,
-      endMs: now + 60 * 60e3,
+      startMs: Math.min(now + 30 * 60e3, fimDoDia.getTime() - 60e3),
+      endMs: Math.min(now + 60 * 60e3, fimDoDia.getTime()),
       allDay: false,
       tz: null,
     },

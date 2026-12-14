@@ -55,6 +55,7 @@ const MAC_IDS = [
   "openMeuDia",
   "focusPill",
   "togglePainel",
+  "openPalette",
 ];
 
 // ── Defaults (testDefaultsExhaustive, testAllDefaultsHaveModifier, testNoDefaultDuplicates) ──
@@ -187,7 +188,12 @@ test("only the island toggle is off by default, and every action is ported", () 
       "openMeuDia",
       "focusPill",
       "togglePainel",
+      "openPalette",
     ],
+  );
+  assert.equal(
+    SHORTCUTS.find((d) => d.id === "openPalette")?.defaultKeys,
+    "Ctrl+Alt+R",
   );
   // The Mac's ⌃⌥D, on the same letter.
   assert.equal(
@@ -474,14 +480,38 @@ test("Ctrl stands in for ⌘ inside the island", () => {
     number: 9,
   });
   assert.equal(islandKeyAction(ctrl("0", "Digit0"), ctx), null);
-  assert.deepEqual(islandKeyAction(ctrl("p", "KeyP"), ctx), { kind: "pin" });
+  // Pin moved to Ctrl+Shift+P; bare Ctrl+P is unassigned in the island.
+  assert.equal(islandKeyAction(ctrl("p", "KeyP"), ctx), null);
+  assert.deepEqual(
+    islandKeyAction(
+      press({ key: "P", code: "KeyP", ctrlKey: true, shiftKey: true }),
+      ctx,
+    ),
+    { kind: "pin" },
+  );
   assert.deepEqual(islandKeyAction(ctrl(",", "Comma"), ctx), {
     kind: "settings",
   });
-  // Ctrl+K only means something in the chat.
-  assert.equal(islandKeyAction(ctrl("k", "KeyK"), ctx), null);
+  // Ctrl+K opens the Hub command palette from any island view; Ctrl+Shift+N starts a new chat in prompt view.
+  assert.deepEqual(islandKeyAction(ctrl("k", "KeyK"), ctx), {
+    kind: "palette",
+  });
   assert.deepEqual(
     islandKeyAction(ctrl("k", "KeyK"), { view: "prompt", inTextField: true }),
+    { kind: "palette" },
+  );
+  assert.equal(
+    islandKeyAction(
+      press({ key: "N", code: "KeyN", ctrlKey: true, shiftKey: true }),
+      ctx,
+    ),
+    null,
+  );
+  assert.deepEqual(
+    islandKeyAction(
+      press({ key: "N", code: "KeyN", ctrlKey: true, shiftKey: true }),
+      { view: "prompt", inTextField: true },
+    ),
     { kind: "newChat" },
   );
   // In a text field Ctrl+← → move by word.
@@ -489,6 +519,13 @@ test("Ctrl stands in for ⌘ inside the island", () => {
     islandKeyAction(ctrl("ArrowRight"), { view: "prompt", inTextField: true }),
     null,
   );
+  // Painel grande: Ctrl+1..9 e Ctrl+ArrowLeft/Right não disparam ações de pílulas da ilha.
+  const panelCtx = { view: "painel", inTextField: false };
+  assert.equal(islandKeyAction(ctrl("1", "Digit1"), panelCtx), null);
+  assert.equal(islandKeyAction(ctrl("2", "Digit2"), panelCtx), null);
+  assert.equal(islandKeyAction(ctrl("9", "Digit9"), panelCtx), null);
+  assert.equal(islandKeyAction(ctrl("ArrowLeft"), panelCtx), null);
+  assert.equal(islandKeyAction(ctrl("ArrowRight"), panelCtx), null);
   // Anything with another modifier, or no Ctrl, is left alone.
   assert.equal(
     islandKeyAction(
@@ -709,15 +746,20 @@ test("island keys are read before the chat field sees them, and only while open"
     };
     return e;
   };
-  const hidden = ev({ key: "p", code: "KeyP", ctrlKey: true });
+  const hidden = ev({ key: "P", code: "KeyP", ctrlKey: true, shiftKey: true });
   keydown.fn(hidden);
   assert.equal(hidden.prevented, false);
 
   State.mode = "expanded";
-  const pin = ev({ key: "p", code: "KeyP", ctrlKey: true });
+  const pin = ev({ key: "P", code: "KeyP", ctrlKey: true, shiftKey: true });
   keydown.fn(pin);
   assert.ok(pin.prevented && pin.stopped);
   assert.deepEqual(did, ["pin:true"]);
+
+  const palette = ev({ key: "k", code: "KeyK", ctrlKey: true });
+  keydown.fn(palette);
+  assert.ok(palette.prevented && palette.stopped);
+  assert.equal(sent("open_hub_palette").length, 1);
 
   // Typing in the chat is left alone, word jumps included.
   const word = ev({ key: "ArrowLeft", ctrlKey: true });

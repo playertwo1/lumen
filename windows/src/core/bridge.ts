@@ -474,6 +474,12 @@ export const Bridge = {
   openSettingsWindow: (page?: string) =>
     call<void>("open_settings_window", page ? { page } : undefined),
 
+  openHubPalette: () => call<void>("open_hub_palette"),
+
+  triggerShortcut: (
+    action: "openMeuDia" | "clipboardHistory" | "openPalette",
+  ) => call<void>("trigger_shortcut", { action }),
+
   /** Writes to %LOCALAPPDATA%\Coucou\coucou.log, next to the Rust lines. */
   log: (message: string) => call<void>("log_line", { message }),
 
@@ -1021,6 +1027,7 @@ export const Bridge = {
 /** Tarefas locais do Lumen (src-tauri/src/tasks). */
 export const TasksBridge = {
   state: () => call<TasksSnapshot>("tasks_state"),
+  stateOrThrow: () => callOrThrow<TasksSnapshot>("tasks_state"),
   proposeFromText: (text: string) =>
     callOrThrow<TodoProposal>("tasks_propose_from_text", { text }),
   voiceStart: () => callOrThrow<void>("tasks_voice_start"),
