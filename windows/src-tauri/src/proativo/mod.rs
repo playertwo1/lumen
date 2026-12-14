@@ -148,6 +148,19 @@ pub(crate) fn migrate_legacy_auto_pause(
     (true, policy_changed)
 }
 
+/// Coleta os pares `(AlertType, target)` elegíveis para `Outcome::Mostrou` de acordo com o plano
+/// entregue pelo broker (excluindo `Kind::Waiting` quando `plan.waiting == 0`).
+pub(crate) fn collect_mostrou_items(
+    out: &motor::Released,
+    plan: &broker::ProativoPlan,
+) -> Vec<(politica::AlertType, Option<String>)> {
+    let mut items = Vec::new();
+    record_delivered_mostrou(out, plan, |alert_type, target| {
+        items.push((alert_type, target.map(str::to_string)));
+    });
+    items
+}
+
 /// Registra `Outcome::Mostrou` apenas quando `broker::deliver_proativo` entregou numa superfície e
 /// somente para categorias com contagem entregue maior que zero (excluindo `Kind::Waiting` quando
 /// `plan.waiting == 0`).
@@ -219,10 +232,7 @@ pub fn after_cycle(app: &AppHandle) {
             }
         }
         if out.count() > 0 {
-            let plan = broker::deliver_proativo(app, &out, now);
-            record_delivered_mostrou(&out, &plan, |alert_type, target| {
-                politica::record_now(alert_type, target, politica::Outcome::Mostrou);
-            });
+            let _ = broker::deliver_proativo(app, &out, now);
         } else if held_changed {
             let _ = app.emit("proativo-changed", ());
         }

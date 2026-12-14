@@ -5,6 +5,7 @@
 
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import { islandText, type IslandNotice } from "./avisos";
+import type { CompactNoticePriority } from "./compact-queue";
 import type { IslandViewName } from "./layout";
 import { State, type Settings } from "./state";
 import { IlhaInfo } from "./ilha-info";
@@ -62,13 +63,15 @@ export interface FalaHost {
 export type CutucadaOutcome = "shown" | "muted" | "fallback";
 
 export interface ProativoAvisoHost extends FalaHost {
+  revealSilently?(): boolean | undefined;
   pushCompactNotice(
     text: string,
     color: string,
     action?: unknown,
     ttlMs?: number,
     urgent?: boolean,
-  ): void;
+    priority?: CompactNoticePriority,
+  ): boolean | undefined;
 }
 
 const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
@@ -797,34 +800,60 @@ class FalasController {
 export const Falas = new FalasController();
 registerFalaLeaveHandler(() => Falas.aoSair());
 
+export type ProativoAvisoDeliveryStatus = "displayed" | "suppressed" | "muted";
+
+function ackProativoEntrega(
+  deliveryId: string | undefined,
+  status: ProativoAvisoDeliveryStatus,
+): void {
+  if (!deliveryId) return;
+  void Bridge.proativoConfirmarEntrega(deliveryId, status);
+}
+
 /**
  * Trata o evento `proativo-aviso` vindo do broker Rust:
  * - se `"conversa"` está calada em `falaCaladas`, suprime `waiting` completamente (sem fallback curto);
- * - se teto diário ou ilha ocupada impedem a fala, permite o aviso curto de fallback.
+ * - se teto diário ou ilha ocupada impedem a fala, permite o aviso curto de fallback;
+ * - quando a ilha está escondida, tenta revelar silenciosamente (sem roubar foco e respeitando `quietApp`);
+ * - confirma ao broker Rust (`proativo_confirmar_entrega`) se o aviso foi exibido, silenciado ou suprimido.
  */
 export async function handleProativoAviso(
   island: ProativoAvisoHost,
   notice: IslandNotice,
   now = new Date(),
-): Promise<void> {
-  if (State.paused) return;
+): Promise<ProativoAvisoDeliveryStatus> {
+  if (State.paused) {
+    ackProativoEntrega(notice.deliveryId, "suppressed");
+    return "suppressed";
+  }
   try {
-    if ((await Bridge.proativoEmSilencio()) !== false) return;
+    if ((await Bridge.proativoEmSilencio()) !== false) {
+      ackProativoEntrega(notice.deliveryId, "muted");
+      return "muted";
+    }
   } catch {
-    return;
+    ackProativoEntrega(notice.deliveryId, "muted");
+    return "muted";
   }
   const waiting =
     notice.waiting > 0 && Falas.estaCalada("conversa", now)
       ? 0
       : notice.waiting;
-  if (waiting === 0 && notice.others === 0) return;
+  if (waiting === 0 && notice.others === 0) {
+    ackProativoEntrega(notice.deliveryId, "muted");
+    return "muted";
+  }
   const effective: IslandNotice = {
     waiting,
     others: notice.others,
     source: notice.source,
+    deliveryId: notice.deliveryId,
   };
-  const entregar = async () => {
-    if (State.paused) return;
+  const entregar = async (): Promise<ProativoAvisoDeliveryStatus> => {
+    if (State.paused) {
+      ackProativoEntrega(notice.deliveryId, "suppressed");
+      return "suppressed";
+    }
     // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
     if (effective.waiting > 0 && effective.others === 0) {
       const outcome = await Falas.cutucarConversaResultado(
@@ -832,9 +861,33 @@ export async function handleProativoAviso(
         effective.waiting,
         now,
       );
-      if (outcome === "shown" || outcome === "muted") return;
+      if (outcome === "shown") {
+        ackProativoEntrega(notice.deliveryId, "displayed");
+        return "displayed";
+      }
+      if (outcome === "muted") {
+        ackProativoEntrega(notice.deliveryId, "muted");
+        return "muted";
+      }
     }
-    island.pushCompactNotice(
+    if (State.mode === "expanded") {
+      ackProativoEntrega(notice.deliveryId, "suppressed");
+      return "suppressed";
+    }
+    if (State.mode === "hidden") {
+      if (typeof island.revealSilently === "function") {
+        const revealed = island.revealSilently();
+        const modeAfter: string = State.mode;
+        if (revealed === false || modeAfter !== "compact") {
+          ackProativoEntrega(notice.deliveryId, "suppressed");
+          return "suppressed";
+        }
+      } else if (!popAllowed(State.quietApp, null)) {
+        ackProativoEntrega(notice.deliveryId, "suppressed");
+        return "suppressed";
+      }
+    }
+    const shown = island.pushCompactNotice(
       islandText(effective),
       "#38BDF8",
       effective.source === "vigia"
@@ -842,7 +895,14 @@ export async function handleProativoAviso(
         : { kind: "hubPage", page: "avisos" },
       9000,
       effective.waiting > 0,
+      "alert",
     );
+    if (shown === false) {
+      ackProativoEntrega(notice.deliveryId, "suppressed");
+      return "suppressed";
+    }
+    ackProativoEntrega(notice.deliveryId, "displayed");
+    return "displayed";
   };
   const decisao = await portao(
     {
@@ -855,6 +915,7 @@ export async function handleProativoAviso(
     },
     false,
   );
-  if (decisao === "fila") return;
-  await entregar();
+  // Na fila do silêncio do Windows o aviso ainda não foi entregue: a confirmação ao broker sai quando ele aparecer.
+  if (decisao === "fila") return "suppressed";
+  return entregar();
 }

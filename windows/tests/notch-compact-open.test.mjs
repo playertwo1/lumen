@@ -799,22 +799,24 @@ test("fila de alertas de cota retoma depois de um aviso comum e mantém a ordem"
     State.mode = "compact";
     island = new Island(root);
 
-    // Interrupção: o segundo alerta aparece uma vez, depois do aviso comum.
+    // Fila com prioridade: aviso comum ("Nota salva") não sobrescreve o alerta de cota ativo;
+    // alertas novos entram à frente dos avisos comuns (mesmo provedor/janela substitui na fila).
     island.pushPlanAlert(alert("claude", "fiveHour", "A1"));
     island.pushPlanAlert(alert("codex", "fiveHour", "A2"));
     assert.equal(shown(), "A1");
     island.pushCompactNotice("Nota salva", "#34D399");
-    assert.equal(shown(), "Nota salva");
-    // Alerta novo durante o aviso entra atrás do que já esperava (mesmo provedor/janela substitui).
+    assert.equal(shown(), "A1", "aviso comum não sobrescreve alerta ativo");
     island.pushPlanAlert(alert("agy", "sevenDay", "A3"));
     island.pushPlanAlert(alert("codex", "fiveHour", "A2b"));
-    mock.timers.tick(7000);
-    assert.equal(shown(), "Nota salva", "o aviso comum mantém sua duração");
+    mock.timers.tick(8000);
+    assert.equal(shown(), "A1", "o alerta ativo mantém sua duração completa");
     mock.timers.tick(100);
     assert.equal(shown(), "A2b");
     mock.timers.tick(8100);
     assert.equal(shown(), "A3");
     mock.timers.tick(8100);
+    assert.equal(shown(), "Nota salva");
+    mock.timers.tick(7100);
     assert.equal(shown(), null);
 
     // Sem fila, um alerta novo segue aparecendo na hora.

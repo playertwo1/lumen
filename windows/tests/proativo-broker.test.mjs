@@ -507,3 +507,204 @@ test("handleProativoAviso routes compact notices to avisos or vigia based on sou
   assert.deepEqual(notices[5][2], { kind: "hubPage", page: "avisos" });
   assert.equal(notices[5][4], true);
 });
+
+test("hidden island silently reveals for proactive group and Vigia notices without stealing focus, displays 9000ms, acks displayed, and collapses back", async () => {
+  mock.method(Sound, "play", () => {});
+  const acks = [];
+  const focusCalls = [];
+  const prev = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_confirmar_entrega") {
+      acks.push(args);
+      return null;
+    }
+    if (cmd === "focus_window") {
+      focusCalls.push(args);
+      return null;
+    }
+    return prev(cmd, args);
+  };
+  const island = new Island(dom.root());
+  try {
+    State.mode = "hidden";
+    State.quietApp = false;
+    State.paused = false;
+
+    const status = await handleProativoAviso(
+      island,
+      { waiting: 0, others: 2, source: "proativo", deliveryId: "dlv-10" },
+      NOW,
+    );
+    assert.equal(status, "displayed");
+    assert.equal(State.mode, "compact");
+    assert.equal(island.compactNotice?.text, "Lumen: 2 avisos novos");
+    assert.deepEqual(acks, [{ deliveryId: "dlv-10", status: "displayed" }]);
+    assert.deepEqual(focusCalls, [], "silent reveal must never steal focus");
+
+    // Still visible just before 9000 ms.
+    mock.timers.tick(8900);
+    assert.equal(State.mode, "compact");
+    assert.equal(island.compactNotice?.text, "Lumen: 2 avisos novos");
+
+    // Collapses back to hidden after the 9000 ms display finishes.
+    mock.timers.tick(200);
+    assert.equal(island.compactNotice, null);
+    assert.equal(State.mode, "hidden");
+
+    // Vigia notice while hidden also reveals silently and acks displayed.
+    acks.length = 0;
+    const vigiaStatus = await handleProativoAviso(
+      island,
+      { waiting: 0, others: 1, source: "vigia", deliveryId: "dlv-11" },
+      NOW,
+    );
+    assert.equal(vigiaStatus, "displayed");
+    assert.equal(State.mode, "compact");
+    assert.equal(island.compactNotice?.text, "Lumen: 1 aviso dos vigias");
+    assert.deepEqual(acks, [{ deliveryId: "dlv-11", status: "displayed" }]);
+    mock.timers.tick(9100);
+    assert.equal(State.mode, "hidden");
+  } finally {
+    island.fsm.forceHidden();
+    island.fsm.cancelTimers();
+    internals.invoke = prev;
+  }
+});
+
+test("quietApp, paused, and expanded mode report suppressed delivery ack to Rust broker", async () => {
+  mock.method(Sound, "play", () => {});
+  const acks = [];
+  const prev = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_confirmar_entrega") {
+      acks.push(args);
+      return null;
+    }
+    return prev(cmd, args);
+  };
+  const island = new Island(dom.root());
+  try {
+    // 1) quietApp blocks silent reveal while hidden.
+    State.mode = "hidden";
+    State.quietApp = true;
+    State.paused = false;
+    const s1 = await handleProativoAviso(
+      island,
+      { waiting: 0, others: 2, source: "proativo", deliveryId: "dlv-q" },
+      NOW,
+    );
+    assert.equal(s1, "suppressed");
+    assert.equal(State.mode, "hidden");
+    assert.equal(island.compactNotice, null);
+
+    // 2) paused blocks delivery.
+    State.quietApp = false;
+    State.paused = true;
+    const s2 = await handleProativoAviso(
+      island,
+      { waiting: 0, others: 1, source: "vigia", deliveryId: "dlv-p" },
+      NOW,
+    );
+    assert.equal(s2, "suppressed");
+    assert.equal(State.mode, "hidden");
+
+    // 3) expanded island blocks compact notice delivery.
+    State.paused = false;
+    State.mode = "expanded";
+    State.view = "chat";
+    const s3 = await handleProativoAviso(
+      island,
+      { waiting: 0, others: 1, source: "vigia", deliveryId: "dlv-e" },
+      NOW,
+    );
+    assert.equal(s3, "suppressed");
+    assert.equal(island.compactNotice, null);
+
+    assert.deepEqual(acks, [
+      { deliveryId: "dlv-q", status: "suppressed" },
+      { deliveryId: "dlv-p", status: "suppressed" },
+      { deliveryId: "dlv-e", status: "suppressed" },
+    ]);
+  } finally {
+    island.fsm.forceHidden();
+    island.fsm.cancelTimers();
+    internals.invoke = prev;
+  }
+});
+
+test("noteCreated, taskCompleted, and second handleProativoAviso queue by priority instead of overwriting active alert", async () => {
+  mock.method(Sound, "play", () => {});
+  const island = new Island(dom.root());
+  try {
+    State.mode = "hidden";
+    State.quietApp = false;
+    State.paused = false;
+
+    await handleProativoAviso(
+      island,
+      { waiting: 0, others: 2, source: "proativo" },
+      NOW,
+    );
+    assert.equal(State.mode, "compact");
+    assert.equal(island.compactNotice?.text, "Lumen: 2 avisos novos");
+
+    // Routine toasts and a second proactive alert arrive while the first alert is active.
+    island.noteCreated();
+    island.taskCompleted();
+    await handleProativoAviso(
+      island,
+      { waiting: 0, others: 1, source: "vigia" },
+      NOW,
+    );
+
+    // First proactive alert stays intact for its full 9000 ms.
+    assert.equal(island.compactNotice?.text, "Lumen: 2 avisos novos");
+    mock.timers.tick(8900);
+    assert.equal(island.compactNotice?.text, "Lumen: 2 avisos novos");
+
+    // Next: high-priority Vigia alert plays ahead of routine status toasts.
+    mock.timers.tick(200);
+    assert.equal(island.compactNotice?.text, "Lumen: 1 aviso dos vigias");
+    mock.timers.tick(9100);
+
+    // Then routine toasts play in FIFO order.
+    assert.equal(island.compactNotice?.text, "Nota salva");
+    mock.timers.tick(7100);
+    assert.equal(island.compactNotice?.text, "Tarefa concluída");
+    mock.timers.tick(7100);
+
+    // Queue drained: silently revealed island collapses back to hidden.
+    assert.equal(island.compactNotice, null);
+    assert.equal(State.mode, "hidden");
+  } finally {
+    island.fsm.forceHidden();
+    island.fsm.cancelTimers();
+  }
+});
+
+test("compact notice timer does not start while hidden and begins full duration upon entering compact mode", () => {
+  mock.method(Sound, "play", () => {});
+  const island = new Island(dom.root());
+  try {
+    State.mode = "hidden";
+    const displayedNow = island.pushCompactNotice("Nota salva", "#34D399");
+    assert.equal(displayedNow, false);
+    assert.equal(island.compactNotice, null);
+
+    // Even after 20 seconds hidden, the queued notice has not expired.
+    mock.timers.tick(20_000);
+    assert.equal(island.compactNotice, null);
+
+    // Entering compact mode starts the full 7000 ms display timer.
+    island.reveal(true);
+    assert.equal(State.mode, "compact");
+    assert.equal(island.compactNotice?.text, "Nota salva");
+    mock.timers.tick(6900);
+    assert.equal(island.compactNotice?.text, "Nota salva");
+    mock.timers.tick(200);
+    assert.equal(island.compactNotice, null);
+  } finally {
+    island.fsm.forceHidden();
+    island.fsm.cancelTimers();
+  }
+});
