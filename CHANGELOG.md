@@ -1,5 +1,18 @@
 # Changelog
 
+## Windows 0.8.9 — 14 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.8, em quatro lotes de PRs (#404, #406, #407 e #408) mais a #405. A lista por PR está em [windows-v0.8.9-notes.md](docs/arquivadas/releases/windows-v0.8.9-notes.md).
+
+- **Acessibilidade:** anunciador ao vivo de canal único, rótulos de campos verificados por teste, alvos de clique compartilhados na ilha, camada inerte unificada com diálogos acessíveis e atalhos Y/N, modal compartilhado sobre o `trapFocus`, e foco preservado nos redesenhos do Hub e no Quadro.
+- **Ditado e voz:** janela de estabilização após a colagem, retry só limpo depois da confirmação, captura atômica no "ditar de novo", árbitro único da sessão de captura, thread de áudio cancelada no timeout, decodificação em segundo plano e gancho de teclado protegido contra modificadores estranhos.
+- **Ilha e painel:** sinais de atenção unificados com cabeçalho simplificado, painel que preserva foco e contexto de sessão, contadores na barra lateral do Hub com sessões em Agentes, e entradas da ilha e do Hub separadas em módulos.
+- **Proativo e rotinas:** vigia reaproveita o heartbeat do agendador com falas serializadas, silêncio do sistema unificado no broker, ilha revelada em silêncio com fila de avisos por prioridade e confirmação de entrega, e rascunhos contextuais locais com a ferramenta `whatsapp_preparar_rascunho`.
+- **WhatsApp:** a conversa não fica mais presa na última mensagem, payloads da ilha menores e renomeação de grupos agrupada.
+- **E-mail:** conexão direta do Outlook pessoal e do Gmail priorizada e listagem de contas e não lidas em paralelo.
+- **Desempenho:** `git_status` e `git_diff` fora da thread principal e busca da área de transferência assíncrona com metadados pré-calculados.
+- **Limpeza e CI:** código de macOS, Linux e do relay APNs da raiz removido, `phone-link.yml` migrado para Windows, `roundRect` nativo e auxiliares compartilhados de validação das ações; teste do MCP simulado do MailCraft e pasta temporária por teste do proativo estabilizados.
+
 ## Windows 0.8.8 — 14 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as 90 mudanças que entraram na `main` depois da tag da 0.8.7. A lista por PR está em [windows-v0.8.8-notes.md](docs/arquivadas/releases/windows-v0.8.8-notes.md).
