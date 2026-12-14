@@ -127,7 +127,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   }) as HTMLTextAreaElement;
   const sendBtn = h(
     "button",
-    { class: "wa-send", title: tl("Send") },
+    { class: "wa-send hit-target", title: tl("Send") },
     svg(ICONS.arrowUp, 12, { fill: "#0B0C0E" }),
   );
   const reply = h("div", { class: "wa-reply" }, field, sendBtn);

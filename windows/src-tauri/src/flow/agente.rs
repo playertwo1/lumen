@@ -107,13 +107,8 @@ pub fn pode_iniciar(pausado: bool) -> bool {
     !pausado
 }
 
-#[cfg(windows)]
 pub use real::sincronizar;
 
-#[cfg(not(windows))]
-pub fn sincronizar(_app: &tauri::AppHandle) {}
-
-#[cfg(windows)]
 mod real {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};

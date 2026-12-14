@@ -19,14 +19,8 @@ pub mod store;
 pub mod telemetry;
 pub mod text;
 
-#[cfg(windows)]
 #[path = "os_windows.rs"]
 pub mod os;
-#[cfg(target_os = "linux")]
-#[path = "os_linux.rs"]
-pub mod os;
-#[cfg(target_os = "linux")]
-pub mod wayland;
 
 use crate::sync_ext::LockExt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -124,10 +118,7 @@ fn effective_cancel_key(prefs: &Prefs) -> String {
 }
 
 fn apply_cancel_key(prefs: &Prefs) {
-    #[cfg(windows)]
     os::set_cancel_key(&effective_cancel_key(prefs));
-    #[cfg(not(windows))]
-    let _ = prefs;
 }
 
 struct Running {
@@ -218,17 +209,9 @@ fn filter_foreground_target(
     (app_front, window_front)
 }
 
-fn is_terminal(id: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        os::is_terminal(id)
-    }
-    #[cfg(windows)]
-    {
-        // Windows Terminal, conhost and the rest paste with Ctrl+V.
-        let _ = id;
-        false
-    }
+fn is_terminal(_id: &str) -> bool {
+    // Windows Terminal, conhost and the rest paste with Ctrl+V.
+    false
 }
 
 // ── Setup, on and off ─────────────────────────────────────────────────────────
@@ -302,10 +285,6 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
                 None
             }
         },
-        #[cfg(target_os = "linux")]
-        Err("wayland") => {
-            wayland::listen(tx.clone()).map(|h| Box::new(h) as Box<dyn std::any::Any + Send>)
-        }
         Err(why) => {
             crate::log::line(format!(
                 "flow: no key on this desktop ({why}); the pill's buttons still work"
@@ -1629,7 +1608,7 @@ pub fn flow_status(flow: State<Arc<Flow>>, shared: State<crate::Shared>) -> Flow
         has_claude_key: cleanup::has_key(),
         summary_backends: crate::chat::summary_backends(&settings),
         mics: audio::input_devices(),
-        platform: if cfg!(windows) { "windows" } else { "linux" },
+        platform: "windows",
         autostarted: crate::launched_at_login(),
         user_name: crate::platform::user_full_name()
             .and_then(|n| n.split_whitespace().next().map(String::from))
@@ -1952,10 +1931,6 @@ pub fn pill_hot(app: AppHandle, rects: Vec<(f64, f64, f64, f64)>) {
 pub fn pill_hover(app: AppHandle, inside: bool) {
     if let Some(p) = pill::get(&app) {
         p.hovered.store(inside, Ordering::Relaxed);
-    }
-    #[cfg(target_os = "linux")]
-    if inside {
-        pill::watch_pointer_leave(&app);
     }
 }
 

@@ -218,12 +218,6 @@ fn write_endpoint_file(path: &Path, endpoint: &McpEndpoint) -> Result<(), String
     let bytes = serde_json::to_vec(endpoint)
         .map_err(|e| format!("falha ao serializar endpoint MCP: {e}"))?;
     crate::tasks::store::write_atomic(path, &bytes)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-            .map_err(|e| format!("falha ao proteger permissões do endpoint MCP: {e}"))?;
-    }
     Ok(())
 }
 

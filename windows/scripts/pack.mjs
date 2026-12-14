@@ -67,11 +67,9 @@ function main() {
     readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8"),
   );
 
-  // What each platform ships: where Tauri puts it, how to recognise it, and the
+  // What Windows ships: where Tauri puts it, how to recognise it, and the
   // names it is published under (the rolling name, when there is one, always
   // points at the latest release).
-  const arch = process.arch === "arm64" ? "aarch64" : "x86_64";
-  const debArch = process.arch === "arm64" ? "arm64" : "amd64";
   const PACKAGES = {
     win32: [
       {
@@ -86,26 +84,6 @@ function main() {
         dir: "msi",
         suffix: ".msi",
         names: [`Lumen-Windows-${version}.msi`, "Lumen-Windows.msi"],
-      },
-    ],
-    linux: [
-      {
-        dir: "appimage",
-        suffix: ".AppImage",
-        names: [
-          `Coucou-Linux-${version}-${arch}.AppImage`,
-          `Coucou-Linux-${arch}.AppImage`,
-        ],
-      },
-      {
-        dir: "deb",
-        suffix: ".deb",
-        names: [`Coucou-Linux-${version}-${debArch}.deb`],
-      },
-      {
-        dir: "rpm",
-        suffix: ".rpm",
-        names: [`Coucou-Linux-${version}-${arch}.rpm`],
       },
     ],
   };

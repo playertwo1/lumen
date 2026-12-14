@@ -75,6 +75,7 @@ import {
   undoneBannerText,
 } from "../../core/kanban-triage";
 import {
+  announce,
   liveBannerSlot,
   resetBannerDedupe,
   statusBanner,
@@ -95,6 +96,7 @@ import {
   overdueLabel,
 } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
+import { getFocusable } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { orbitConnector } from "../conectar";
 import { hasMicTested } from "../mic-sandbox";
@@ -496,8 +498,9 @@ function sessionCardView(card: KanbanCard, actions: CardActions): HTMLElement {
         : "";
   if (state)
     box.append(h("div", { class: "hub-note kb-summary", text: state }));
-  const resume = button(
+  const resume = contextualButton(
     t("Resume this session"),
+    card.title,
     () => {
       if (actions.busy()) return;
       actions.onResume();
@@ -742,9 +745,19 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     class: "hub-note ac-error kb-message",
     politeness: "assertive",
   });
-  const mailBox = h("div", { class: "kb-mail kb-drawer" });
+  const mailBox = h("div", {
+    id: "kb-drawer-mail",
+    class: "kb-mail kb-drawer",
+    role: "region",
+    "aria-label": t("Personal e-mail account"),
+  });
   mailBox.hidden = true;
-  const orbitBox = h("div", { class: "kb-mail kb-orbit kb-drawer" });
+  const orbitBox = h("div", {
+    id: "kb-drawer-orbit",
+    class: "kb-mail kb-orbit kb-drawer",
+    role: "region",
+    "aria-label": t("Orbit (work)"),
+  });
   orbitBox.hidden = true;
   const stateBox = h("div", { class: "hub-state-slot" });
   const columns = h("div", { class: "kb-board" });
@@ -775,6 +788,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let orbitMessage = "";
   let sourceFilter: KanbanSourceFilter = savedState?.sourceFilter ?? "all";
   let searchQuery = savedState?.searchQuery ?? "";
+  let lastFilterEmptyKey = "";
   let openDrawer: "mail" | "orbit" | null = savedState?.openDrawer ?? null;
   const terminalOverrides = new Map<KanbanColumn, boolean>(
     savedState?.terminalOverrides ?? [],
@@ -969,24 +983,32 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     type: "button",
     class: "kb-tool-btn",
     "data-drawer": "mail",
+    "aria-controls": "kb-drawer-mail",
+    "aria-expanded": "false",
     text: t("E-mail"),
   }) as HTMLButtonElement;
   mailTrigger.addEventListener("click", () => {
-    openDrawer = openDrawer === "mail" ? null : "mail";
-    persistState();
-    syncDrawers();
+    if (openDrawer === "mail") {
+      setOpenDrawer(null, { restoreFocus: true });
+    } else {
+      setOpenDrawer("mail", { focusDrawer: true });
+    }
   });
 
   const orbitTrigger = h("button", {
     type: "button",
     class: "kb-tool-btn",
     "data-drawer": "orbit",
+    "aria-controls": "kb-drawer-orbit",
+    "aria-expanded": "false",
     text: "Orbit",
   }) as HTMLButtonElement;
   orbitTrigger.addEventListener("click", () => {
-    openDrawer = openDrawer === "orbit" ? null : "orbit";
-    persistState();
-    syncDrawers();
+    if (openDrawer === "orbit") {
+      setOpenDrawer(null, { restoreFocus: true });
+    } else {
+      setOpenDrawer("orbit", { focusDrawer: true });
+    }
   });
 
   const terminalToggles = h("div", { class: "kb-terminal-toggles" });
@@ -1036,6 +1058,32 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     orbitBox.hidden = !orbitOpen;
     orbitTrigger.classList.toggle("is-active", orbitOpen);
     orbitTrigger.setAttribute("aria-expanded", String(orbitOpen));
+  }
+
+  function focusDrawer(drawer: "mail" | "orbit") {
+    const box = drawer === "mail" ? mailBox : orbitBox;
+    if (box.hidden) return;
+    const target = getFocusable(box)[0] ?? box;
+    if (target === box && box.getAttribute("tabindex") === null) {
+      box.setAttribute("tabindex", "-1");
+    }
+    target.focus?.();
+  }
+
+  function setOpenDrawer(
+    next: "mail" | "orbit" | null,
+    opts?: { focusDrawer?: boolean; restoreFocus?: boolean },
+  ) {
+    const previous = openDrawer;
+    openDrawer = next;
+    persistState();
+    syncDrawers();
+    if (next !== null && opts?.focusDrawer) {
+      focusDrawer(next);
+    } else if (next === null && previous !== null && opts?.restoreFocus) {
+      const trigger = previous === "mail" ? mailTrigger : orbitTrigger;
+      if (!trigger.hidden) trigger.focus?.();
+    }
   }
 
   function drawUndoBanner() {
@@ -1205,6 +1253,38 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const filteredOrbit = orbitCardsAll.filter((c) =>
       matchesOrbitCard(c, sourceFilter, searchQuery),
     );
+    if (filteredBoard.length === 0 && filteredOrbit.length === 0) {
+      const emptyText = t("No items match the current filter.");
+      const clearBtn = button(
+        t("Clear filters"),
+        () => {
+          sourceFilter = "all";
+          searchQuery = "";
+          searchInput.value = "";
+          persistState();
+          syncFilterPills();
+          draw();
+          announce(t("Filters cleared."), { politeness: "polite" });
+          searchInput.focus?.();
+        },
+        "subtle",
+        true,
+      );
+      stateBox.append(
+        statusBanner(
+          { class: "kb-filter-empty", silent: true },
+          h("span", { class: "kb-filter-empty-text", text: emptyText }),
+          clearBtn,
+        ),
+      );
+      const filterKey = `${sourceFilter}|${searchQuery.trim()}`;
+      if (filterKey !== lastFilterEmptyKey) {
+        lastFilterEmptyKey = filterKey;
+        announce(emptyText, { politeness: "polite" });
+      }
+    } else {
+      lastFilterEmptyKey = "";
+    }
     const groups = groupByColumn(filteredBoard);
     const counts: Record<KanbanColumn, number> = {
       precisa:
@@ -1449,10 +1529,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       contextualButton(
         t("Close"),
         t("Orbit (work)"),
-        () => {
-          openDrawer = null;
-          syncDrawers();
-        },
+        () => setOpenDrawer(null, { restoreFocus: true }),
         "subtle",
         true,
       ),
@@ -1628,10 +1705,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       contextualButton(
         t("Close"),
         t("Personal e-mail account"),
-        () => {
-          openDrawer = null;
-          syncDrawers();
-        },
+        () => setOpenDrawer(null, { restoreFocus: true }),
         "subtle",
         true,
       ),
@@ -1916,9 +1990,16 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function handleKeydown(event: Event) {
-    if (left || busy || handledKeyEvents.has(event)) return;
+    if (left || handledKeyEvents.has(event)) return;
     handledKeyEvents.add(event);
     const e = event as KeyboardEvent;
+    if (e.key === "Escape" && openDrawer !== null && !e.defaultPrevented) {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpenDrawer(null, { restoreFocus: true });
+      return;
+    }
+    if (busy) return;
     const focusedCard = triage.focusedCardId
       ? (visibleCardsById.get(triage.focusedCardId) ?? null)
       : null;

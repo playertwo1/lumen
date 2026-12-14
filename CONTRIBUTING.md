@@ -1,57 +1,55 @@
-# Contributing to Coucou
+# Contributing to Lumen
 
-Thanks for wanting to help Mochi grow up! 🫶
+Thanks for wanting to contribute to Lumen!
 
 ## Getting started
 
-```bash
-brew install xcodegen
-cd NotchBuddy && xcodegen && open NotchBuddy.xcodeproj
-```
-
-Never edit `NotchBuddy.xcodeproj` by hand: change `project.yml` and run `xcodegen`.
-
-Check resting island dimensions on screens with and without a notch:
+Prerequisites on Windows: [Rust](https://rustup.rs), Node.js 22+, and MSVC Build Tools.
 
 ```bash
-bash scripts/test-screen-geometry.sh
-bash scripts/test-display-choice.sh
+cd windows
+npm ci
+npm test
+npx tsc --noEmit
 ```
 
-Check auto-close timing and live setting changes:
+To run the desktop app in development mode:
 
 ```bash
-bash scripts/test-auto-close.sh
+cd windows
+npm run tauri dev
 ```
 
-Check macOS translations:
+To run Rust unit tests:
 
 ```bash
-python3 scripts/test-localization.py
+cd windows/src-tauri && cargo test --lib
+cd windows/hook && cargo test
 ```
 
-Add English and Traditional Chinese entries for every new localized label. Keep
-format arguments and plural paths intact. This check does not replace building
-both Mac targets or checking the language and layout in the app.
+For Android companion and relay work:
+
+```bash
+cd android/relay && npm ci && npm test
+```
 
 ## Good first contributions
 
-- A new service integration (a poller + an entry in `PillCatalog.swift` in the `.service` category + a detail card). Look at `StripePoller.swift` for a compact example.
-- A new agent: any agent already gets its own automatic pill by sending `coucou_agent` in its hook payload (see `docs/AGENTS.md`). Add an entry in `PillCatalog.swift` in the `.agent` or `.workspace` category only if you want it to be declarable in Settings → Active pills.
-- A new emote or sound for Mochi.
+- A new service integration (poller + entry in `windows/src/core/pills.ts` + detail card).
+- A new agent: any agent gets an automatic pill by sending `coucou_agent` in its hook payload (see `docs/AGENTS.md`).
 - Bug fixes — please describe how to reproduce.
 
 ## Rules of the house
 
-- Swift 6, SwiftUI + AppKit, **no third-party dependencies** unless there's really no other way.
-- Secrets go in the Keychain, never on disk or in git.
+- Secrets go in the Windows Credential Manager, never on disk or in git.
 - No telemetry, no network calls except to services the user configured.
-- Never block Claude Code: if the app doesn't answer, the hook must exit right away.
+- Never block coding agents: if the app doesn't answer, `coucou-hook` must exit right away.
 - Never write `~/.claude/settings.json` without a backup and the user's confirmation.
 - Keep it light: 0 % CPU when the island is hidden.
 
 ## Pull requests
 
 - Enable the native pre-commit hooks once per clone (`python3 scripts/install-hooks.py`, which sets `core.hooksPath` only if unset) or run the full check manually before opening a PR (`python3 scripts/pre-commit-check.py --all-files`).
+- Verify `python3 scripts/test-whats-new.py` passes when touching release versions.
 - One topic per PR, with a short GIF or screenshot for anything visual.
-- Build must pass with no new warnings.
+- Build and tests must pass with no new warnings.

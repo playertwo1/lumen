@@ -250,12 +250,11 @@ export function showsUpdateHint(
 
 /** The release page of this version, for "All changes". */
 export function releasePage(
-  platform: "windows" | "linux",
+  platform: "windows",
   version: string,
   lumen = LUMEN_WINDOWS,
 ): string {
-  const repo =
-    lumen && platform === "windows" ? "playertwo1/lumen" : "Louis-CFM/coucou";
+  const repo = lumen ? "playertwo1/lumen" : "Louis-CFM/coucou";
   return `https://github.com/${repo}/releases/tag/${platform}-v${encodeURIComponent(version)}`;
 }
 

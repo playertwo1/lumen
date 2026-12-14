@@ -160,13 +160,6 @@ fn read(top: bool) -> Vitals {
     }
 }
 
-// shortcut: Linux reads nothing yet, so Mochi stays calm there; port /proc and /sys when Linux needs it.
-#[cfg(not(windows))]
-fn read(_top: bool) -> Vitals {
-    Vitals::default()
-}
-
-#[cfg(windows)]
 mod os {
     use windows::core::{w, BSTR};
     use windows::Win32::Foundation::{CloseHandle, FILETIME};

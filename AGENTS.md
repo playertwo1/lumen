@@ -22,13 +22,14 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | `windows/src-tauri/src/` | Backend Rust: ilha, chat, `flow/` (ditado), `notes/` (Anotador), `mail/` (Outlook e MailCraft), `tasks/`, `phone_link/` (ligação com o Android: LAN TLS e relay), `mochi/`, `speech/`, `voice/` |
 | `windows/src/` | Interface TypeScript; frases novas em `windows/src/i18n/extra.json` |
 | `windows/tests/`, `windows/synthetic/` | Testes e app sintético de validação |
-| `relay/`, `android/relay/` | Workers do Cloudflare (relay sem estado e a caixa de correio do sync) |
+| `shared/sounds/` | 29 arquivos `.wav` compartilhados entre os testes do Android e assets herdados |
+| `android/relay/` | Worker do Cloudflare (caixa de correio do sync com o celular) |
 | `docs/ANDROID_LINK.md`, `docs/RELAY_LINK.md` | Protocolo de ligação com o celular, base do sync com a Segunda Mente |
 | `docs/arquivadas/` | O registro do que já foi feito: etapas implementadas (`etapas/`, a etapa J em `etapas/ajudante.md` e `etapas/ajudante/`), fases pausadas guardadas como referência (`pausadas/`), STATE antigo (`state/`), registro de releases (`releases/`), decisões encerradas e ideias parqueadas (`decisoes/`), pesquisas já aproveitadas (`pesquisas/`) e specs/planos de etapas antigas (`superpowers/`). Nada pendente mora aqui: o que falta está no ROADMAP-FORK |
 | `docs/release-checklist.md` | Os passos para publicar uma versão Windows |
 | `docs/questionario/` | Decisões tomadas por questionário com o dono que ainda guiam etapas abertas |
 | `docs/superpowers/` | Specs e planos das etapas abertas ou pausadas |
-| `NotchBuddy/`, `android/`, `linux/` e os demais `docs/*.md` em inglês | Código e documentação do original (Mac, Android do Coucou, Linux); o fork não mexe sem pedido |
+| `android/` e demais `docs/*.md` em inglês | Código do app Android do Coucou e protocolos compartilhados; o fork não mexe sem pedido |
 
 ## Regras do fork
 
@@ -75,7 +76,7 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | Mudança | Comando |
 |---|---|
 | TypeScript e testes Windows | em `windows/`: `npx tsc --noEmit` e `npm test` |
-| Lint e formatação JS/TS (Biome) | em `windows/`, `relay/` ou `android/relay/`: `npm run lint`, `npm run format:check` e `npm run format` (configuração na raiz em `biome.json`) |
+| Lint e formatação JS/TS (Biome) | em `windows/` ou `android/relay/`: `npm run lint`, `npm run format:check` e `npm run format` (configuração na raiz em `biome.json`) |
 | UI e build | em `windows/`: `npm run build` e `npm run synthetic:build` |
 | Agent Desktop (recurso Windows) | em `windows/`: `pwsh -File scripts/fetch-agent-desktop.ps1` (baixa e verifica o SHA-256 do pacote, do `agent-desktop.exe` e da licença) |
 | Empacotamento (instaladores) | em `windows/`: `npm run pack` (limpa `target/release/bundle/`, gera os instaladores com Tauri e copia para `windows/release/`) |
@@ -83,13 +84,12 @@ Este arquivo é a porta de entrada para qualquer agente (Codex, Claude Code, Gem
 | Hook | em `windows/hook/`: `cargo test` |
 | Formatação e lint Rust | em `windows/`: `cargo fmt --all -- --check` e `cargo clippy --workspace --all-targets --locked -- -D warnings` |
 | Host sintético (`windows/synthetic/host/`) | em `windows/`: `cargo fmt --manifest-path synthetic/host/Cargo.toml -- --check`, `cargo clippy --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --all-targets --locked -- -D warnings` e `cargo test --manifest-path synthetic/host/Cargo.toml --target-dir target/synthetic-host --locked` (requer `npm run synthetic:build` antes) |
-| Relay | em `relay/`: `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npx wrangler deploy --dry-run`; em `android/relay/`: `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run vectors`, `npx wrangler deploy --dry-run` |
+| Relay Android | em `android/relay/`: `npm ci`, `npm run lint`, `npm run format:check`, `npm run typecheck`, `npm test`, `npm run vectors`, `npx wrangler deploy --dry-run` |
 | What's new | na raiz: `python3 scripts/test-whats-new.py` |
-| macOS (`NotchBuddy/`, `tests/`, `scripts/`) | `cd NotchBuddy && xcodegen` e `scripts/test-*.sh` (no CI, `.github/workflows/build.yml` roda apenas para mudanças em `NotchBuddy/**`, `tests/**`, `scripts/**` e `.github/workflows/build.yml`, ou sob demanda via `workflow_dispatch`) |
 | Hooks locais (instalação) | na raiz: `python3 scripts/install-hooks.py` (configura `core.hooksPath = .githooks` para `pre-commit` e `pre-push` sem sobrescrever hooks existentes) |
 | Verificação pré-commit | `.githooks/pre-commit` / `python3 scripts/pre-commit-check.py` (roda privacidade, pinagem por SHA das GitHub Actions, versões, paridade de workflows CI, What's new, Biome, `tsc` e `cargo fmt` nos projetos alterados; falha de forma estrita se `node_modules` ou ferramentas exigidas estiverem ausentes). Completa: `python3 scripts/pre-commit-check.py --all-files` (aceita `--project`, `--skip-project` e `--only-privacy-and-versions`) |
 | Verificação pré-push (Clippy) | `.githooks/pre-push` / `python3 scripts/pre-commit-check.py --pre-push` (roda `cargo clippy --workspace --all-targets --locked -- -D warnings` em `windows/` quando há mudanças Rust/Cargo nos commits enviados; requer `cargo build --release -p coucou-hook` e `./scripts/fetch-agent-desktop.ps1` em `windows/`) |
-| Paridade de filtros de workflows CI | na raiz: `python3 scripts/pre-commit-check.py --all-files` (valida `pull_request.paths` vs `push.paths` e entradas obrigatórias em `windows-ci.yml`, `phone-link.yml` e `relay.yml`; também roda no pré-commit quando arquivos em `.github/workflows/` estão em stage) |
+| Paridade de filtros de workflows CI | na raiz: `python3 scripts/pre-commit-check.py --all-files` (valida `pull_request.paths` vs `push.paths` e entradas obrigatórias em `windows-ci.yml` e `phone-link.yml`; também roda no pré-commit quando arquivos em `.github/workflows/` estão em stage) |
 | Teste manual | a lista de cenários do checkpoint; nunca substituir por typecheck ou teste unitário |
 
 ## Git e releases
