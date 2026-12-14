@@ -2,7 +2,7 @@
 // way to the Notetaker. Until dictation is set up, the steps to get there.
 // Port of FlowHubHome.swift.
 
-import { h, clear } from "../../views/dom";
+import { clear, h, setPressed, toggleButton } from "../../views/dom";
 import { t, tl } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
 import { liveBannerSlot } from "../../core/live-region";
@@ -331,20 +331,17 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       tokenBar.append(
         h("span", { class: "hub-correct-tokens-label", text: "Termos:" }),
       );
-      const chipButtons: HTMLElement[] = [];
+      const chipButtons: HTMLButtonElement[] = [];
       for (const tok of tokens) {
-        const chip = h("button", {
-          type: "button",
-          class:
-            correctionDraft.token === tok
-              ? "hub-correct-chip on"
-              : "hub-correct-chip",
+        const chip = toggleButton({
+          pressed: correctionDraft.token === tok,
+          attrs: { class: "hub-correct-chip" },
           text: tok,
         });
         chip.addEventListener("click", () => {
           correctionDraft.token = tok;
           for (const other of chipButtons) {
-            other.classList.toggle("on", other === chip);
+            setPressed(other, other === chip);
           }
           if (correctionMode === "dictionary") {
             wordInput.value = tok;

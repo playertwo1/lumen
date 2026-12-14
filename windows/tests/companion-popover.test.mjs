@@ -221,10 +221,17 @@ test("CompanionActionPopover in Island mode traps focus, restores on Escape, and
     );
   }
 
-  // Click "Bottom right" corner preset
+  // Click "Bottom right" corner preset (visible short text is the accessible name; fullLabel via aria-describedby)
   const bottomRight = popover.el.querySelector('[data-corner="bottomRight"]');
   assert.ok(bottomRight);
-  assert.equal(bottomRight.getAttribute("aria-label"), t("Bottom right"));
+  assert.equal(bottomRight.getAttribute("aria-label"), null);
+  assert.equal(bottomRight.textContent, t("Bot R"));
+  const bottomRightDescId = bottomRight.getAttribute("aria-describedby");
+  assert.ok(bottomRightDescId);
+  assert.equal(
+    popover.el.querySelector(`#${bottomRightDescId}`)?.textContent,
+    t("Bottom right"),
+  );
   bottomRight.fire("click");
   assert.equal(State.settings.islandCorner, "bottomRight");
   assert.equal(bottomRight.getAttribute("aria-pressed"), "true");
@@ -428,7 +435,7 @@ test("CompanionActionPopover relabels controls live on setLanguage()", (ctx) => 
   assert.equal(
     popover.el
       .querySelector('[data-corner="bottomRight"]')
-      .getAttribute("aria-label"),
+      .getAttribute("title"),
     "Bottom right",
   );
   assert.equal(
@@ -454,7 +461,7 @@ test("CompanionActionPopover relabels controls live on setLanguage()", (ctx) => 
   assert.equal(
     popover.el
       .querySelector('[data-corner="bottomRight"]')
-      .getAttribute("aria-label"),
+      .getAttribute("title"),
     "Inferior direito",
   );
   assert.equal(

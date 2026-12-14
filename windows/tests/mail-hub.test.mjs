@@ -532,13 +532,14 @@ test("Triagem do MailCraft substitui o cartão do Outlook, agrupa e recomenda se
 
   // Nos e-mails prioritários, "Excluir" fica ao lado de "Abrir" e também pede confirmação em dois cliques.
   const priorityDelete = () =>
-    page
-      .find("button")
-      .find(
-        (b) =>
-          b.getAttribute("aria-label") ===
-          "Excluir (vai para Excluídos): Conta de luz de novembro",
+    page.find("button").find((b) => {
+      const descId = b.getAttribute("aria-describedby");
+      const desc = descId ? page.querySelector(`#${descId}`) : null;
+      return (
+        desc?.textContent ===
+        "Excluir (vai para Excluídos): Conta de luz de novembro"
       );
+    });
   const deletesBeforePriority = deleteCalls().length;
   priorityDelete().fire("click");
   await flush();
