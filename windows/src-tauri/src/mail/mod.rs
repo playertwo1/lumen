@@ -336,6 +336,7 @@ pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             ticker.tick().await;
             poll(&app).await;
@@ -347,8 +348,8 @@ pub fn shutdown() {
     let _ = std::fs::remove_dir_all(work_dir());
 }
 
-/// With the island hidden and no automatic sorting, nobody sees the Outlook count: the cycle
-/// (a PowerShell per minute) is not worth it.
+/// With the island hidden and no automatic sorting, nobody sees the inbox count: skip polling
+/// (MailCraft, provedor nativo e Outlook) until the island is shown again.
 fn skip_while_hidden(auto_sort: bool, island_hidden: bool) -> bool {
     island_hidden && !auto_sort
 }
@@ -362,15 +363,22 @@ pub fn island_shown(app: &AppHandle) {
     }
 }
 
-/// Lê as caixas de entrada pelo provedor ativo (MailCraft principal ou Outlook clássico secundário).
+/// Lê as caixas de entrada pelo provedor ativo (MailCraft principal, provedor nativo ou Outlook clássico).
 pub async fn poll(app: &AppHandle) {
     if crate::integrations::PAUSED.load(Ordering::Relaxed) {
         return;
     }
     let pill = pill_on(app);
     let backend = active_backend();
+    let hidden = app
+        .try_state::<crate::Shared>()
+        .is_some_and(|s| s.gate.collapsed.load(Ordering::Relaxed));
     if backend.is_mailcraft() {
         if !pill {
+            return;
+        }
+        if skip_while_hidden(false, hidden) {
+            SKIPPED.store(true, Ordering::Release);
             return;
         }
         if BUSY.swap(true, Ordering::AcqRel) {
@@ -413,9 +421,6 @@ pub async fn poll(app: &AppHandle) {
     if !pill && !auto {
         return;
     }
-    let hidden = app
-        .try_state::<crate::Shared>()
-        .is_some_and(|s| s.gate.collapsed.load(Ordering::Relaxed));
     if skip_while_hidden(auto, hidden) {
         SKIPPED.store(true, Ordering::Release);
         return;

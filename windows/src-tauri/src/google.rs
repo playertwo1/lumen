@@ -10,7 +10,6 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
@@ -327,70 +326,131 @@ struct CalendarCreateEventPayload {
 
 pub struct GoogleRuntime {
     stop_flag: Arc<AtomicBool>,
-    wake_tx: Sender<()>,
+    running: Arc<AtomicBool>,
+    wake: Arc<tokio::sync::Notify>,
 }
 
 pub fn setup(app: &AppHandle) {
-    let (wake_tx, wake_rx) = mpsc::channel();
     let stop_flag = Arc::new(AtomicBool::new(false));
+    let running = Arc::new(AtomicBool::new(false));
+    let wake = Arc::new(tokio::sync::Notify::new());
     app.manage(GoogleRuntime {
-        stop_flag: stop_flag.clone(),
-        wake_tx,
+        stop_flag,
+        running,
+        wake,
     });
-    let app_handle = app.clone();
-    std::thread::Builder::new()
-        .name("lumen-google-backup".into())
-        .spawn(move || weekly_backup_loop(app_handle, wake_rx, stop_flag))
-        .ok();
+    // Só sobe a tarefa no runtime async do Tauri se já houver conta Google com backup semanal.
+    ensure_scheduler(app);
 }
 
 pub fn shutdown(app: &AppHandle) {
     if let Some(rt) = app.try_state::<GoogleRuntime>() {
         rt.stop_flag.store(true, Ordering::Relaxed);
-        let _ = rt.wake_tx.send(());
+        rt.wake.notify_one();
     }
 }
 
-fn wake_scheduler(app: &AppHandle) {
+pub fn wake_scheduler(app: &AppHandle) {
     if let Some(rt) = app.try_state::<GoogleRuntime>() {
-        let _ = rt.wake_tx.send(());
+        rt.wake.notify_one();
     }
+    ensure_scheduler(app);
 }
 
-fn weekly_backup_loop(app: AppHandle, wake_rx: mpsc::Receiver<()>, stop_flag: Arc<AtomicBool>) {
-    let rt = match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(rt) => rt,
-        Err(_) => return,
+fn has_connected_weekly_backup(store: &impl CredentialStore) -> bool {
+    if resolve_client_config(store).is_none() || read_account_meta(store).is_none() {
+        return false;
+    }
+    let has_refresh = store
+        .get(KEY_REFRESH_TOKEN)
+        .ok()
+        .flatten()
+        .is_some_and(|v| !v.is_empty());
+    let has_access = store
+        .get(KEY_ACCESS_TOKEN)
+        .ok()
+        .flatten()
+        .is_some_and(|v| !v.is_empty());
+    if !has_refresh && !has_access {
+        return false;
+    }
+    read_backup_meta(store).weekly_enabled
+}
+
+fn ensure_scheduler(app: &AppHandle) {
+    let Some(rt) = app.try_state::<GoogleRuntime>() else {
+        return;
     };
+    if rt.stop_flag.load(Ordering::Relaxed) || rt.running.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let app_handle = app.clone();
+    let stop_flag = rt.stop_flag.clone();
+    let running = rt.running.clone();
+    let wake = rt.wake.clone();
+    tauri::async_runtime::spawn(async move {
+        weekly_backup_loop(app_handle, wake, stop_flag, running).await;
+    });
+}
+
+async fn weekly_backup_loop(
+    app: AppHandle,
+    wake: Arc<tokio::sync::Notify>,
+    stop_flag: Arc<AtomicBool>,
+    running: Arc<AtomicBool>,
+) {
     while !stop_flag.load(Ordering::Relaxed) {
-        if should_run_weekly_backup(&SystemCredentialStore, now_utc_ms()) {
+        let connected =
+            tokio::task::spawn_blocking(|| has_connected_weekly_backup(&SystemCredentialStore))
+                .await
+                .unwrap_or(false);
+        if !connected {
+            // Sem conta Google conectada ou backup semanal desligado: encerra a tarefa (0% CPU).
+            running.store(false, Ordering::Release);
+            return;
+        }
+        if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+            wake.notified().await;
+            continue;
+        }
+        let due = tokio::task::spawn_blocking(|| {
+            should_run_weekly_backup(&SystemCredentialStore, now_utc_ms())
+        })
+        .await
+        .unwrap_or(false);
+        if due {
             if let Some(_in_flight) = BackupInFlightGuard::try_acquire(&BACKUP_IN_FLIGHT) {
-                let outcome = rt.block_on(async {
-                    run_backup_now(
-                        &SystemCredentialStore,
-                        &GoogleEndpoints::default(),
-                        &crate::tasks::folder(),
-                        &crate::notes::folder(),
-                        &crate::notes::personas::store_dir(),
-                        &crate::settings::config_dir(),
-                        now_utc_ms(),
-                    )
-                    .await
-                });
-                if let Ok(summary) = outcome {
-                    emit_backup_completed(&app, &summary);
+                let outcome = run_backup_now(
+                    &SystemCredentialStore,
+                    &GoogleEndpoints::default(),
+                    &crate::tasks::folder(),
+                    &crate::notes::folder(),
+                    &crate::notes::personas::store_dir(),
+                    &crate::settings::config_dir(),
+                    now_utc_ms(),
+                )
+                .await;
+                match outcome {
+                    Ok(summary) => emit_backup_completed(&app, &summary),
+                    Err(err) => {
+                        let msg = err.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            let mut meta = read_backup_meta(&SystemCredentialStore);
+                            meta.last_error = Some(msg);
+                            let _ = write_backup_meta(&SystemCredentialStore, &meta);
+                        })
+                        .await;
+                        emit_backup_failed(&app, &err);
+                    }
                 }
             }
         }
-        match wake_rx.recv_timeout(Duration::from_secs(SCHEDULER_POLL_SECS)) {
-            Ok(()) => while wake_rx.try_recv().is_ok() {},
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(SCHEDULER_POLL_SECS)) => {}
+            _ = wake.notified() => {}
         }
     }
+    running.store(false, Ordering::Release);
 }
 
 fn should_run_weekly_backup(store: &impl CredentialStore, now_ms: i64) -> bool {
@@ -430,6 +490,11 @@ fn emit_backup_completed(app: &AppHandle, summary: &GoogleBackupStatus) {
         summary,
     );
     let _ = app.emit_to(crate::HUB_LABEL, "google-backup-completed", summary);
+}
+
+fn emit_backup_failed(app: &AppHandle, error: &str) {
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "google-backup-failed", error);
+    let _ = app.emit_to(crate::HUB_LABEL, "google-backup-failed", error);
 }
 
 #[tauri::command]
@@ -568,21 +633,21 @@ async fn gmail_access_token_with_force(force_refresh: bool) -> Result<String, St
 }
 
 #[tauri::command]
-pub async fn google_sign_out() -> Result<GoogleStatus, String> {
-    disconnect_google(
+pub async fn google_sign_out(app: AppHandle) -> Result<GoogleStatus, String> {
+    let status = disconnect_google(
         &SystemCredentialStore,
         &GoogleEndpoints::default(),
         &AGENDA_CACHE,
     )
-    .await
+    .await?;
+    wake_scheduler(&app);
+    Ok(status)
 }
 
 #[tauri::command]
 pub fn google_set_weekly_backup(app: AppHandle, enabled: bool) -> Result<GoogleStatus, String> {
     set_weekly_backup_pref(&SystemCredentialStore, enabled)?;
-    if enabled {
-        wake_scheduler(&app);
-    }
+    wake_scheduler(&app);
     build_status(&SystemCredentialStore)
 }
 
