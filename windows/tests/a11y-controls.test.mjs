@@ -34,7 +34,9 @@ document.visibilityState = "hidden";
 document.addEventListener = () => {};
 window.addEventListener = () => {};
 
-const { h, relabel } = await import("../src/views/dom.ts");
+const { badgedControl, describeControl, h, relabel } = await import(
+  "../src/views/dom.ts"
+);
 const { setLanguage, tl, t } = await import("../src/i18n/i18n.ts");
 const hubUi = await import("../src/hub/ui.ts");
 const settingsParts = await import("../src/settings/parts.ts");
@@ -78,6 +80,68 @@ test("h() serializes boolean aria-* attributes as 'true'/'false' and preserves H
   setLanguage("fr");
   relabel();
   assert.equal(btn.getAttribute("aria-label"), t("Sound"));
+});
+
+test("describeControl attaches live .sr-only description via aria-describedby without overriding aria-label", () => {
+  const host = h("div");
+  const btn = h("button", { type: "button", text: "Ctrl+P" });
+  const desc = describeControl(
+    btn,
+    tl("Open command palette (Ctrl+P)"),
+    host,
+    "test-desc",
+  );
+
+  assert.equal(btn.getAttribute("aria-label"), null);
+  assert.equal(btn.textContent, "Ctrl+P");
+  assert.equal(desc.classList.contains("sr-only"), true);
+  assert.ok(desc.id.startsWith("test-desc-"));
+  assert.equal(btn.getAttribute("aria-describedby"), desc.id);
+  assert.equal(host.querySelector(`#${desc.id}`), desc);
+  assert.equal(desc.textContent, t("Open command palette (Ctrl+P)"));
+
+  setLanguage("pt-BR");
+  assert.equal(desc.textContent, t("Open command palette (Ctrl+P)"));
+
+  // Preserves existing aria-describedby tokens when attaching a second description.
+  const extra = describeControl(btn, "Extra detail", host, "test-extra");
+  assert.equal(btn.getAttribute("aria-describedby"), `${desc.id} ${extra.id}`);
+});
+
+test("badgedControl separates visible label from badge and hides badge when aria-describedby conveys full count", () => {
+  const host = h("div");
+  const withDesc = badgedControl({
+    attrs: { class: "pn-tab" },
+    label: "Agentes",
+    badge: 3,
+    badgeClass: "pn-tab-badge",
+    description: tl("Agents waiting"),
+    descriptionContainer: host,
+    idPrefix: "badge-desc",
+  });
+
+  assert.equal(withDesc.el.getAttribute("aria-label"), null);
+  assert.equal(withDesc.badge?.textContent, "3");
+  assert.equal(withDesc.badge?.getAttribute("aria-hidden"), "true");
+  assert.ok(withDesc.description);
+  assert.equal(
+    withDesc.el.getAttribute("aria-describedby"),
+    withDesc.description.id,
+  );
+  assert.equal(withDesc.description.textContent, t("Agents waiting"));
+
+  setLanguage("pt-BR");
+  assert.equal(withDesc.description.textContent, t("Agents waiting"));
+
+  const withoutDesc = badgedControl({
+    label: "Inbox",
+    badge: 12,
+    badgeClass: "count-badge",
+  });
+  assert.equal(withoutDesc.el.getAttribute("aria-label"), null);
+  assert.equal(withoutDesc.el.getAttribute("aria-describedby"), null);
+  assert.equal(withoutDesc.badge?.getAttribute("aria-hidden"), null);
+  assert.equal(withoutDesc.el.textContent, "Inbox 12");
 });
 
 test("hub/ui.ts toggle, segmented, select, and row wire ARIA roles, states, and unique IDs", () => {

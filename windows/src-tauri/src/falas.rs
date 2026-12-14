@@ -26,9 +26,6 @@ use crate::whatsapp::resposta::{
     Brain, Engine, EngineState, Engines, NoBrain, SystemBrain, LOW_QUOTA_PCT,
 };
 
-/// Quantas instruções o dono pode guardar.
-#[allow(dead_code)]
-pub const MAX_INSTRUCOES: usize = 5;
 /// O tamanho de uma instrução.
 pub const MAX_TEXTO: usize = 300;
 /// Chamadas ao modelo por dia, somando todas as instruções.

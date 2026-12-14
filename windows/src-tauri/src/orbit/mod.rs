@@ -52,14 +52,6 @@ static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::defaul
 #[cfg(test)]
 static TEST_TRANSPORT: Mutex<Option<Arc<dyn Transport>>> = Mutex::new(None);
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 fn config() -> Option<Config> {
     estado::load_config(&estado::config_path())
 }
@@ -131,14 +123,14 @@ async fn current_board() -> Board {
 /// As pendências do Orbit como cartões, e o estado ("ok", "notConfigured" ou "offline"). Só leitura.
 #[tauri::command]
 pub async fn orbit_board(window: WebviewWindow) -> Result<Board, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(current_board().await)
 }
 
 /// Guarda a pasta do Orbit (vazia desliga a integração). Só o caminho vai para disco.
 #[tauri::command]
 pub async fn orbit_set_root(window: WebviewWindow, root: Option<String>) -> Result<Board, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     estado::save_config(&estado::config_path(), root.as_deref())?;
     STATE
         .lock()
@@ -158,7 +150,7 @@ pub async fn orbit_set_root(window: WebviewWindow, root: Option<String>) -> Resu
 /// de uma pasta que passa na mesma validação do "Conectar"; não grava nada.
 #[tauri::command]
 pub async fn orbit_detect(window: WebviewWindow) -> Result<Option<String>, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     tauri::async_runtime::spawn_blocking(|| {
         let home = crate::platform::home_dir();
         let lines = detectar::running_deno_cmdlines();
@@ -171,7 +163,7 @@ pub async fn orbit_detect(window: WebviewWindow) -> Result<Option<String>, Strin
 /// Clientes do Orbit pelo nome, para o formulário de nova pendência. Só leitura.
 #[tauri::command]
 pub async fn orbit_clients(window: WebviewWindow, query: String) -> Result<Vec<ClientHit>, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let Some(t) = transport() else {
         return Err(mcp::OrbitError::NotConfigured.to_string());
     };
@@ -183,7 +175,7 @@ pub async fn orbit_clients(window: WebviewWindow, query: String) -> Result<Vec<C
 /// "Responder cliente PJ" (J5.5): abre o painel do Orbit no navegador. Nada é enviado daqui.
 #[tauri::command]
 pub fn orbit_open(window: WebviewWindow) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let cfg = config().ok_or_else(|| mcp::OrbitError::NotConfigured.to_string())?;
     crate::platform::open_url(&estado::panel_url(cfg.web_port));
     Ok(())
@@ -256,7 +248,7 @@ pub async fn orbit_complete(
     id: String,
     token: String,
 ) -> Result<ActionResult, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
@@ -283,7 +275,7 @@ pub async fn orbit_create(
     due_on: Option<String>,
     due_time: Option<String>,
 ) -> Result<ActionResult, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if token.len() > 128 || client_id.len() > 64 || action.len() > estado::MAX_ACTION * 4 {
         return Err("pedido inválido".into());
     }

@@ -660,14 +660,114 @@ test("shell error boundary ignores stale renderer errors after rapid sidebar nav
   assert.equal(root.find("H1")[0].textContent, "Dictionary ok");
 });
 
+test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dismisses via Escape, scrim, close button, and page selection", async () => {
+  const { root, off, buttons } = await openHub();
+  try {
+    const side = root.querySelector("#hub-side");
+    const panel = root.find(".hub-panel")[0];
+    const toggle = root.find(".hub-nav-toggle")[0];
+    const close = root.find(".hub-nav-close")[0];
+    const scrim = root.find(".hub-drawer-scrim")[0];
+    const topbarTitle = root.find(".hub-topbar-title")[0];
+    const searchInput = root.find(".hub-search-input")[0];
+
+    assert.ok(side, "sidebar has id=hub-side");
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(toggle.getAttribute("aria-controls"), "hub-side");
+    assert.equal(toggle.getAttribute("aria-label"), t("Open navigation"));
+    assert.equal(close.getAttribute("aria-label"), t("Close navigation"));
+    assert.equal(topbarTitle.textContent, t("Dictation"));
+    assert.equal(panel.hasAttribute("inert"), false);
+
+    // Open drawer
+    toggle.fire("click");
+    assert.equal(toggle.getAttribute("aria-expanded"), "true");
+    assert.equal(side.classList.contains("drawer-open"), true);
+    assert.equal(side.getAttribute("aria-modal"), "true");
+    assert.equal(scrim.classList.contains("drawer-open"), true);
+    assert.equal(panel.hasAttribute("inert"), true);
+    assert.equal(
+      document.activeElement,
+      close,
+      "initial focus moves to drawer close button",
+    );
+
+    // Escape inside non-empty search clears search without closing drawer
+    searchInput.value = "General";
+    searchInput.fire("input");
+    searchInput.fire("keydown", { key: "Escape" });
+    assert.equal(searchInput.value, "");
+    assert.equal(
+      side.classList.contains("drawer-open"),
+      true,
+      "first Escape clears search without closing drawer",
+    );
+
+    // Escape when search is empty closes drawer and restores focus to toggle
+    searchInput.fire("keydown", { key: "Escape" });
+    assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, toggle);
+
+    // Close via scrim click
+    toggle.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), true);
+    scrim.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, toggle);
+
+    // Close via close button click
+    toggle.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), true);
+    close.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(document.activeElement, toggle);
+
+    // Close via page selection and update topbar title
+    toggle.fire("click");
+    assert.equal(side.classList.contains("drawer-open"), true);
+    buttons[general].fire("click");
+    await settle();
+    assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(document.activeElement, toggle);
+    assert.equal(topbarTitle.textContent, t("General"));
+
+    // Language change updates drawer toggle and close button labels
+    setLanguage("pt-BR");
+    await settle();
+    assert.equal(toggle.getAttribute("aria-label"), "Abrir navegação");
+    assert.equal(close.getAttribute("aria-label"), "Fechar navegação");
+    assert.equal(topbarTitle.textContent, t("General"));
+  } finally {
+    off();
+  }
+});
+
 test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps focus, and restores focus on Escape", async () => {
   setLanguage("pt-BR");
   const { root, off, buttons } = await openHub();
   try {
-    // Sidebar shows visible Ctrl+P hint badge.
+    // Sidebar shows visible Ctrl+P hint badge with accessible shortcut and live description.
     const kbdBadge = root.find(".hub-search-kbd")[0];
     assert.ok(kbdBadge, "sidebar search box must display Ctrl+P badge");
     assert.equal(kbdBadge.textContent, "Ctrl+P");
+    assert.equal(kbdBadge.getAttribute("aria-label"), null);
+    assert.equal(kbdBadge.getAttribute("aria-keyshortcuts"), "Control+P");
+    const kbdDescId = kbdBadge.getAttribute("aria-describedby");
+    assert.ok(
+      kbdDescId,
+      "Ctrl+P badge must reference description via aria-describedby",
+    );
+    const kbdDesc = root.querySelector(`#${kbdDescId}`);
+    assert.equal(kbdDesc?.textContent, "Abrir paleta de comandos (Ctrl+P)");
+    setLanguage("en");
+    assert.equal(kbdDesc?.textContent, "Open command palette (Ctrl+P)");
+    setLanguage("pt-BR");
+    assert.equal(kbdDesc?.textContent, "Abrir paleta de comandos (Ctrl+P)");
 
     // Focus a page/sidebar element before opening so we can verify restoration.
     const priorBtn = buttons[0];
@@ -728,6 +828,39 @@ test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps 
     assert.equal(document.body.find(".hub-palette-scrim").length, 0);
   } finally {
     off();
+  }
+});
+
+test("resizing above 720px via matchMedia automatically closes drawer and clears inert", async () => {
+  const listeners = [];
+  const prevMatchMedia = window.matchMedia;
+  window.matchMedia = (query) => ({
+    matches: query === "(max-width: 720px)",
+    media: query,
+    addEventListener: (_type, fn) => listeners.push(fn),
+    removeEventListener: () => {},
+  });
+  try {
+    const { root, off } = await openHub();
+    try {
+      const side = root.querySelector("#hub-side");
+      const panel = root.find(".hub-panel")[0];
+      const toggle = root.find(".hub-nav-toggle")[0];
+
+      toggle.fire("click");
+      assert.equal(side.classList.contains("drawer-open"), true);
+      assert.equal(panel.hasAttribute("inert"), true);
+
+      // Simulate widening viewport above 720px
+      for (const fn of listeners) fn({ matches: false });
+      assert.equal(side.classList.contains("drawer-open"), false);
+      assert.equal(toggle.getAttribute("aria-expanded"), "false");
+      assert.equal(panel.hasAttribute("inert"), false);
+    } finally {
+      off();
+    }
+  } finally {
+    window.matchMedia = prevMatchMedia;
   }
 });
 
@@ -937,5 +1070,73 @@ test("command palette keyboard navigation executes actions, copies snippets with
     assert.equal(prefCalls[0].prefs.enabled, true);
   } finally {
     internals.invoke = originalInvoke;
+  }
+});
+
+test("voicePage and stylesPage Claude key banners link to chat in one click", async () => {
+  const { voicePage } = await import("../src/hub/pages/voice.ts");
+  const { stylesPage, cleanupDestination } = await import(
+    "../src/hub/pages/styles.ts"
+  );
+  setLanguage("pt-BR");
+  try {
+    assert.match(cleanupDestination("chat"), /Agentes e conexões → Chat/);
+    assert.doesNotMatch(cleanupDestination("chat"), /Ajustes → Chat/);
+
+    const navigated = [];
+    const baseStatus = {
+      prefs: {
+        voice: true,
+        voiceViaChat: false,
+        voiceOutput: "system",
+        voiceGender: "female",
+        cleanup: true,
+        cleanupEngine: "claude",
+        defaultStyle: "natural",
+      },
+      hasClaudeKey: false,
+      models: { parakeet: { state: "ready" } },
+      summaryBackends: {},
+    };
+    const makeCtx = () => ({
+      status: baseStatus,
+      refresh: async () => baseStatus,
+      setPrefs: async () => {},
+      navigate: async (id) => {
+        navigated.push(id);
+      },
+      hero: (_id, title, sub) => {
+        const el = document.createElement("div");
+        el.textContent = `${title} ${sub}`;
+        return el;
+      },
+    });
+
+    const vPage = document.createElement("div");
+    await voicePage(vPage, makeCtx());
+    const vWarn = vPage.find(".hub-warn")[0];
+    assert.ok(vWarn, "voice warning banner rendered");
+    assert.match(vWarn.textContent, /Agentes e conexões → Chat/);
+    const vBtn = vWarn
+      .find("button")
+      .find((b) => b.textContent === "Abrir Chat");
+    assert.ok(vBtn, "voice banner has Abrir Chat button");
+    vBtn.fire("click");
+    assert.deepEqual(navigated, ["chat"]);
+
+    navigated.length = 0;
+    const sPage = document.createElement("div");
+    await stylesPage(sPage, makeCtx());
+    const sWarn = sPage.find(".hub-warn-action")[0];
+    assert.ok(sWarn, "styles warning banner rendered");
+    assert.match(sWarn.textContent, /Agentes e conexões → Chat/);
+    const sBtn = sWarn
+      .find("button")
+      .find((b) => b.textContent === "Abrir Chat");
+    assert.ok(sBtn, "styles banner has Abrir Chat button");
+    sBtn.fire("click");
+    assert.deepEqual(navigated, ["chat"]);
+  } finally {
+    setLanguage("en");
   }
 });

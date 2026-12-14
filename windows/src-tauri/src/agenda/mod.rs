@@ -50,14 +50,6 @@ fn gate() -> std::sync::MutexGuard<'static, Gate> {
     GATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 /// As fontes de compromissos. A agenda do Orbit (J5.2) é a terceira linha; a visão, o plano e as
 /// propostas não mudam. Sem o Orbit configurado ou fora do ar ela responde "não conectada".
 fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
@@ -70,7 +62,7 @@ fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
 
 /// J9: os compromissos entre dois instantes, de todas as fontes conectadas. Só leitura.
 pub(crate) async fn upcoming_events(app: &AppHandle, from_ms: i64, to_ms: i64) -> Vec<AgendaEvent> {
-    let reports = fontes::read_all(&sources(app), from_ms, to_ms).await;
+    let reports = fontes::read_all(sources(app), from_ms, to_ms).await;
     fontes::merge(reports, from_ms, to_ms).events
 }
 
@@ -91,9 +83,9 @@ pub async fn agenda_view(
     view: String,
     date: Option<String>,
 ) -> Result<AgendaView, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let (from, to) = fontes::range_for(&view, date.as_deref(), now_utc_ms(), ZONE)?;
-    let reports = fontes::read_all(&sources(&app), from, to).await;
+    let reports = fontes::read_all(sources(&app), from, to).await;
     Ok(fontes::merge(reports, from, to))
 }
 
@@ -123,7 +115,7 @@ pub async fn agenda_island(
     if to_ms <= from_ms || to_ms - from_ms > ISLAND_MAX_SPAN_MS {
         return Err("Janela de datas inválida.".into());
     }
-    let reports = fontes::read_all(&sources(&app), from_ms, to_ms).await;
+    let reports = fontes::read_all(sources(&app), from_ms, to_ms).await;
     Ok(fontes::merge(reports, from_ms, to_ms))
 }
 
@@ -212,7 +204,7 @@ pub(crate) fn pending_proposal_ids() -> Vec<String> {
 /// As propostas de evento de agora, cada uma com o token de uso único. Só leitura: nada é criado.
 #[tauri::command]
 pub fn agenda_proposals(window: WebviewWindow) -> Result<Vec<Proposal>, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let ctx = ctx_now();
     let list = candidates(ctx.now_ms);
     let mut g = gate();
@@ -229,7 +221,7 @@ pub fn agenda_proposals(window: WebviewWindow) -> Result<Vec<Proposal>, String> 
 /// com o que for claro; o que for ambíguo fica para o dono. Nada é criado.
 #[tauri::command]
 pub fn agenda_propose_text(window: WebviewWindow, text: String) -> Result<Proposal, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if text.trim().is_empty() || text.chars().count() > MAX_TEXT_CHARS {
         return Err("pedido inválido".into());
     }
@@ -252,7 +244,7 @@ pub fn agenda_propose_text(window: WebviewWindow, text: String) -> Result<Propos
 /// Quais frases têm data ou hora (claras ou não): é o que decide onde o Anotador mostra "Virar evento".
 #[tauri::command]
 pub fn agenda_detect(window: WebviewWindow, texts: Vec<String>) -> Result<Vec<bool>, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if texts.len() > MAX_TEXTS {
         return Err("pedido inválido".into());
     }
@@ -266,7 +258,7 @@ pub fn agenda_detect(window: WebviewWindow, texts: Vec<String>) -> Result<Vec<bo
 /// "Dispensar": a proposta não volta. Precisa do token, como qualquer clique.
 #[tauri::command]
 pub fn agenda_dismiss(window: WebviewWindow, id: String, token: String) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
@@ -285,7 +277,7 @@ pub async fn agenda_create(
     window: WebviewWindow,
     input: CreateInput,
 ) -> Result<CreateOutcome, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if input.id.len() > 64 || input.token.len() > 128 || input.guests.len() > 40 {
         return Err("pedido inválido".into());
     }
@@ -347,7 +339,7 @@ pub async fn agenda_plan(
     app: AppHandle,
     date: Option<String>,
 ) -> Result<PlanView, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let now = now_utc_ms();
     let day = match date.as_deref() {
         Some(text) => parse_date(text).ok_or("Data inválida.")?,
@@ -362,7 +354,7 @@ pub async fn agenda_plan(
     };
     let date = date_text(day);
     let (from, to) = fontes::range_for("day", Some(&date), now, ZONE)?;
-    let view = fontes::merge(fontes::read_all(&sources(&app), from, to).await, from, to);
+    let view = fontes::merge(fontes::read_all(sources(&app), from, to).await, from, to);
     let todo = crate::whatsapp::kanban::todo_cards();
     let tasks: Vec<PlanTask> = todo
         .iter()
@@ -422,14 +414,14 @@ pub async fn agenda_plan_accept(
     app: AppHandle,
     input: PlanAcceptInput,
 ) -> Result<PlanOutcome, String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if input.token.len() > 128 || input.blocks.len() > plano::MAX_BLOCKS || input.date.len() > 10 {
         return Err("pedido inválido".into());
     }
     let day = parse_date(input.date.trim()).ok_or("Data inválida.")?;
     let now = now_utc_ms();
     let (from, to) = fontes::range_for("day", Some(&date_text(day)), now, ZONE)?;
-    let view = fontes::merge(fontes::read_all(&sources(&app), from, to).await, from, to);
+    let view = fontes::merge(fontes::read_all(sources(&app), from, to).await, from, to);
     let events: Vec<AgendaEvent> = view.events;
     Ok(criar::accept_plan(
         &GoogleCreator,
