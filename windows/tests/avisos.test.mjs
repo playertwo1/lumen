@@ -119,6 +119,18 @@ test("a ilha só recebe contagem: nem nome nem texto de conversa", () => {
     avisos.islandText({ waiting: 0, others: 1 }),
     "Lumen: 1 avisos novos",
   );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 2, source: "proativo" }),
+    "Lumen: 2 avisos novos",
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 1, source: "vigia" }),
+    "Lumen: 1 aviso dos vigias",
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 3, source: "vigia" }),
+    "Lumen: 3 avisos dos vigias",
+  );
 });
 
 test("a página mostra os avisos e as promessas abertas, e dispensar chama só o comando de dispensar", async () => {

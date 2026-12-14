@@ -118,7 +118,7 @@ pub fn prepare(
             };
         }
     }
-    let mut out = text.to_string();
+    let mut out: String = text.nfc().collect();
     let mut marks = BTreeMap::new();
     for (index, snippet) in snippets.iter().enumerate() {
         if snippet.text.is_empty() || snippet.mode == SnippetMode::Exact {
@@ -292,9 +292,9 @@ pub fn is_symbol_word(word: &str) -> bool {
     if trimmed.is_empty() || is_plain_word(trimmed) {
         return false;
     }
-    let has_alnum = trimmed.chars().any(|c| c.is_alphanumeric());
+    let has_alnum = trimmed.nfc().any(|c| c.is_alphanumeric());
     let has_symbol = trimmed
-        .chars()
+        .nfc()
         .any(|c| !c.is_alphanumeric() && !c.is_whitespace() && !matches!(c, '-' | '\'' | '’'));
     has_alnum && has_symbol
 }
@@ -303,15 +303,14 @@ pub fn is_symbol_word(word: &str) -> bool {
 /// (`C++`, `Node.js`, `Next.js`, `C#`, `CI/CD`, `@lumen`). Matches exact symbol sequences
 /// bounded by whitespace or non-alphanumeric delimiters so lone letters stay untouched.
 pub fn replacing_symbol_word(word: &str, text: &str) -> String {
-    let trimmed = word.trim();
-    let needle: Vec<char> = trimmed.chars().collect();
+    let needle: Vec<char> = word.trim().nfc().collect();
     if needle.is_empty() {
-        return text.to_string();
+        return text.nfc().collect();
     }
-    let hay: Vec<char> = text.chars().collect();
+    let hay: Vec<char> = text.nfc().collect();
     let n = needle.len();
     if hay.len() < n {
-        return text.to_string();
+        return hay.into_iter().collect();
     }
     let first_is_symbol = !needle[0].is_alphanumeric();
     let last_is_symbol = !needle[n - 1].is_alphanumeric();
@@ -326,7 +325,7 @@ pub fn replacing_symbol_word(word: &str, text: &str) -> String {
             && right_ok
             && (0..n).all(|k| hay[i + k].to_lowercase().eq(needle[k].to_lowercase()));
         if matches {
-            out.push_str(trimmed);
+            out.extend(&needle);
             i += n;
         } else {
             out.push(hay[i]);
@@ -682,6 +681,49 @@ mod tests {
         assert_eq!(
             apply(&format!("{nfd_acao} e {nfd_cafe}"), &words, &[], &[]),
             "Ação e Café"
+        );
+    }
+
+    #[test]
+    fn pt_br_nfd_prepare_and_symbol_helpers_normalize_to_nfc() {
+        let nfd_acao = "ac\u{0327}a\u{0303}o";
+        let nfd_e_acute = "e\u{0301}";
+        let nfd_at_joao_lower = "@joa\u{0303}o";
+        let nfd_at_joao_title = "@Joa\u{0303}o";
+
+        // Empty dictionary / replacements / snippets still normalizes prepare output to NFC.
+        let prepared = prepare(nfd_acao, &[], &[], &[]);
+        assert!(!prepared.exact);
+        assert_eq!(prepared.text, "ação");
+
+        // Single-letter NFD words must not be misclassified as symbol words.
+        assert!(!is_symbol_word(nfd_e_acute));
+        assert!(is_symbol_word("@João"));
+        assert!(is_symbol_word(nfd_at_joao_lower));
+
+        // Symbol-word replacement matches across NFC/NFD forms and emits NFC text.
+        assert_eq!(
+            replacing_symbol_word("@João", &format!("fala {nfd_at_joao_lower}!")),
+            "fala @João!"
+        );
+        assert_eq!(
+            replacing_symbol_word(nfd_at_joao_title, "fala @joão!"),
+            "fala @João!"
+        );
+        // Early returns (empty needle or short haystack) also return NFC text.
+        assert_eq!(replacing_symbol_word("   ", nfd_acao), "ação");
+        assert_eq!(replacing_symbol_word("@João", nfd_e_acute), "é");
+
+        // Full prepare/apply path matches NFD symbol words and leaves 1-letter NFD words alone.
+        let words = vec!["@João".to_string(), nfd_e_acute.to_string()];
+        assert_eq!(
+            apply(
+                &format!("{nfd_at_joao_lower} {nfd_e_acute} bom"),
+                &words,
+                &[],
+                &[]
+            ),
+            "@João é bom"
         );
     }
 
