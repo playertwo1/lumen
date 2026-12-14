@@ -17,7 +17,7 @@ struct NoteLine: Codable, Hashable, Identifiable, Sendable {
     var start: Double
     var end: Double
     var text: String
-    /// The words as Parakeet heard them, kept when the line was corrected (by Claude or by you).
+    /// The words as speech recognition heard them, kept when the line was corrected (by Claude or by you).
     var raw: String? = nil
 }
 

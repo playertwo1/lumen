@@ -37,7 +37,7 @@ Acompanhar a [especificação funcional](2026-12-10-arara-070-ditado-pt-br.md). 
 | P01 | Migrar perfis antigos sem as preferências novas; abrir/fechar/reabrir | Esc e recuperação do clipboard seguem padrão anterior; entradas legadas mantidas | Padrão muda ou configuração se perde |
 | P02 | Trocar tecla de cancelar, tentar tecla usada pelo ditado, cancelar com ASR simulado atrasado | Conflito informado, ação cancelada não reaparece nem cola | Não detecta conflito ou saída chega após cancelar |
 | P03 | Clipboard com texto antigo, opção OFF/ON; copiar outro texto após início; testar imagem/arquivo sem abrir conteúdo | Não sobrescreve a nova cópia; preserva suportados; limitação visível onde necessário | Perda silenciosa, histórico/sync inesperado, diz que restaurou sem conseguir |
-| C01 | Whisper, Parakeet e perfil Arara PT-BR conforme plataforma; atualização sem rede com modelos instalados | Modos e preferências antigas funcionam; nenhuma exigência de download/IA nova | Remove modo, exige nuvem ou força aceleração não demonstrada |
+| C01 | Whisper e perfil Arara PT-BR conforme plataforma; atualização sem rede com modelos instalados | Modos e preferências antigas funcionam; nenhuma exigência de download/IA nova | Remove modo, exige nuvem ou força aceleração não demonstrada |
 
 Para os testes que envolvem colagem, aprovar ver o texto final no alvo, não apenas o retorno “tecla enviada”. Executar com frase sintética e janelas de teste, sem abrir conversas ou arquivos de clientes. O PC deve estar com configurações comuns, sem executar apps como administrador só para o teste passar; campos elevados/incompatíveis entram como cenários de fallback em ambiente sintético.
 

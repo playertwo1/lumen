@@ -5,7 +5,6 @@ import SwiftUI
 /// Coucou Flow → Notetaker: the calls on the left, the one chosen on the right.
 struct HubNotesPage: View {
     @ObservedObject private var taker = NoteTaker.shared
-    @ObservedObject private var parakeet = Parakeet.shared
     @State private var selected: UUID?
 
     private var shown: Note? {
@@ -25,9 +24,7 @@ struct HubNotesPage: View {
                 .frame(width: 280)
                 .overlay(alignment: .trailing) { Rectangle().fill(Color.white.opacity(0.06)).frame(width: 1) }
             Group {
-                if !parakeet.isReady && taker.notes.isEmpty && taker.recording == nil {
-                    HubNotesSetup()
-                } else if let note = shown {
+                if let note = shown {
                     if note.id == taker.recording?.id {
                         HubLiveNote(note: note)
                     } else {
@@ -48,7 +45,6 @@ struct HubNotesPage: View {
 private struct HubNotesList: View {
     @Binding var selected: UUID?
     @ObservedObject private var taker = NoteTaker.shared
-    @ObservedObject private var parakeet = Parakeet.shared
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -121,7 +117,6 @@ private struct HubNoteGroup: Identifiable {
 struct HubRecordButton: View {
     var onStart: () -> Void = {}
     @ObservedObject private var taker = NoteTaker.shared
-    @ObservedObject private var parakeet = Parakeet.shared
 
     var body: some View {
         Button {
@@ -144,7 +139,6 @@ struct HubRecordButton: View {
             .frame(maxWidth: .infinity)
         }
         .buttonStyle(HubButtonStyle(primary: true))
-        .disabled(!parakeet.isReady && !taker.isRecording)
     }
 }
 
@@ -198,41 +192,6 @@ private struct HubNoteRow: View {
 }
 
 // MARK: - States
-
-private struct HubNotesSetup: View {
-    @ObservedObject private var parakeet = Parakeet.shared
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            HubLiveMochi(color: "#3B9EFF", size: 54, outfit: .roundGlasses)
-                .frame(height: 50)
-            HubCard(padding: 20) {
-                Text("notes.setup-title")
-                    .font(.system(size: 15, weight: .bold))
-                Text("notes.setup")
-                    .font(.system(size: 13))
-                    .foregroundColor(Color(hex: "#C7CAD0"))
-                    .fixedSize(horizontal: false, vertical: true)
-                switch parakeet.state {
-                case .unsupported:
-                    Text("hub.engine.unsupported")
-                        .font(.system(size: 13))
-                        .foregroundColor(HubTheme.accent)
-                case .downloading(let fraction):
-                    ProgressView(value: fraction)
-                        .progressViewStyle(.linear)
-                        .frame(maxWidth: 320)
-                default:
-                    Button(String(localized: "notes.setup-download")) { parakeet.download() }
-                        .buttonStyle(HubButtonStyle(primary: true))
-                }
-            }
-            .frame(maxWidth: 560)
-        }
-        .padding(.horizontal, 32)
-        .padding(.top, 20)
-    }
-}
 
 private struct HubNotesEmpty: View {
     var body: some View {
