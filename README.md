@@ -260,7 +260,7 @@ flowchart LR
 | [`windows/hook/`](windows/hook/) | Binário relay `coucou-hook.exe` com normalização de eventos de múltiplos agentes e zero bloqueio quando o app está fechado |
 | [`windows/synthetic/`](windows/synthetic/) | Variante desktop e suíte isolada de validação sintética sem dados pessoais |
 | [`docs/`](docs/) | Estado atual ([`STATE-FORK.md`](docs/STATE-FORK.md)), roadmap ([`ROADMAP-FORK.md`](docs/ROADMAP-FORK.md)), specs, planos e protocolos |
-| [`relay/`](relay/), [`NotchBuddy/`](NotchBuddy/), [`android/`](android/) | Relay de notificações e código herdado macOS/Android |
+| [`android/`](android/), [`android/relay/`](android/relay/), [`shared/sounds/`](shared/sounds/) | App Android do Coucou, relay de sync (Cloudflare Worker) e sons compartilhados |
 
 ---
 
@@ -297,7 +297,7 @@ cargo test
 
 ## 📜 Licença e Créditos
 
-- **Código-fonte:** licenciado sob a [Licença MIT](LICENSE). Código do app Windows/Linux e integrações originais preservam os devidos avisos de copyright (incluindo `@Rhytam23` no código Android e `phone_link` sob MIT).
+- **Código-fonte:** licenciado sob a [Licença MIT](LICENSE). Código do app Windows e integrações preservam os devidos avisos de copyright (incluindo `@Rhytam23` no código Android e `phone_link` sob MIT).
 - **Identidade visual e ativos do Lumen:** o nome **Lumen**, o ícone da Bússola de papel (`windows/src-tauri/icons/lumen/`) e os **12 personagens originais em Canvas 2D** (`windows/src/lumen/`) são ativos próprios do Lumen.
-- **Ativos do upstream Coucou:** os nomes *Coucou* / *Mochi*, sons originais e mídias antigas em `NotchBuddy/` e `docs/media/` pertencem a **Louis Raillé** e **não** estão cobertos pela MIT — consulte [LICENSE-ASSETS.md](LICENSE-ASSETS.md) antes de redistribuir qualquer asset herdado.
+- **Ativos do upstream Coucou:** os nomes *Coucou* / *Mochi*, sons originais em `shared/sounds/` e mídias antigas em `docs/media/` pertencem a **Louis Raillé** e **não** estão cobertos pela MIT — consulte [LICENSE-ASSETS.md](LICENSE-ASSETS.md) antes de redistribuir qualquer asset herdado.
 - **Origem:** fork construído sobre o projeto [Louis-CFM/coucou](https://github.com/Louis-CFM/coucou), criado por [Louis Raillé](https://louisraille.fr), com contribuições da comunidade.
