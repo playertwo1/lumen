@@ -115,6 +115,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
     clear(keyNote);
     keyNote.classList.toggle("hub-warn-action", next === "claude");
     if (next === "claude") {
+      const info = summaryAvailability(next, status.summaryBackends);
       keyNote.append(
         h("span", {
           text: t(
@@ -123,7 +124,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
         }),
         button(t("Open Chat"), () => void ctx.navigate("chat"), "", true),
       );
-      keyNote.style.display = status.hasClaudeKey ? "none" : "";
+      keyNote.style.display = info.ready || status.hasClaudeKey ? "none" : "";
     } else {
       const info = summaryAvailability(next, status.summaryBackends);
       keyNote.textContent = info.text;
