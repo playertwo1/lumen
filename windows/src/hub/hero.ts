@@ -8,7 +8,7 @@
 // the window is hidden, so a hidden window costs nothing, and skips the ones
 // scrolled out of sight.
 
-import { BotEngine, hexToRGB } from "../mochi/engine";
+import { BotEngine, hexToRGB } from "../lumen/compass-engine";
 import { decorativeCanvas } from "./ui";
 import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
 import { reducedMotion } from "../core/motion";

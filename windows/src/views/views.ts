@@ -2137,7 +2137,8 @@ export function buildViews(
     uploading: async () => (await loadUpload()).buildUploading(),
     choose: async () => (await loadUpload()).buildChoose(actions),
     recap: async () => (await import("./recap")).buildRecap(actions),
-    wardrobe: async () => (await import("./wardrobe")).buildWardrobe(actions),
+    wardrobe: async () =>
+      (await import("../lumen/compass-details")).buildWardrobe(actions),
     update: async () => (await import("./update")).buildUpdate(),
     whatsNew: async () =>
       (await import("./whatsnew")).buildWhatsNew({

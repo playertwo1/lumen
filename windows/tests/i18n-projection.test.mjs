@@ -94,10 +94,11 @@ test("a key with no pt-BR text keeps no text, so lookup falls back to the Englis
   assert.deepEqual(projected.strings.Hello, {});
 });
 
-test("the Vite config applies the projection only to the Windows build", () => {
+test("the Vite config applies the projection unconditionally", () => {
   const cfg = readFileSync(join(WINDOWS, "vite.config.ts"), "utf8");
+  assert.doesNotMatch(cfg, /process\.platform\s*[!=]==\s*"win32"/);
   assert.match(
     cfg,
-    /process\.platform !== "win32" \|\| !.*i18n.*return null;\s*\n\s*return JSON\.stringify\(projectCatalog\(/,
+    /!\/\[\\\\\/\]src\[\\\\\/\]i18n\[\\\\\/\]\(strings\|extra\)\\\.json\$\/\.test\(id\)\)[\s\S]*?return null;\s*\n\s*return JSON\.stringify\(\s*projectCatalog\(/,
   );
 });
