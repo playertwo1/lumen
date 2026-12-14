@@ -1044,7 +1044,7 @@ where
 
 enum GitHubFetch {
     Stats { total_repos: i64, stars: i64 },
-    Error(IntegrationUpdate),
+    Error(String),
 }
 
 async fn poll_github(app: AppHandle) {
@@ -1064,7 +1064,7 @@ async fn poll_github(app: AppHandle) {
             GITHUB.cache.lock().unwrap().stats = Some((total_repos, stars));
             emit_github(&app);
         }
-        GitHubFetch::Error(update) => emit(&app, update),
+        GitHubFetch::Error(err) => emit_github_error(&app, err),
     }
 }
 
@@ -1080,10 +1080,10 @@ async fn fetch_github_stats(http: &reqwest::Client, base: &str, token: &str) -> 
         Ok(r) => r,
         Err(e) => {
             log::line("github user: no connection");
-            return GitHubFetch::Error(github_error_update(crate::i18n::tf(
+            return GitHubFetch::Error(crate::i18n::tf(
                 "No connection: {error}",
                 &[("error", &e.to_string())],
-            )));
+            ));
         }
     };
     if !response.status().is_success() {
@@ -1095,12 +1095,7 @@ async fn fetch_github_stats(http: &reqwest::Client, base: &str, token: &str) -> 
             .and_then(|v| v.to_str().ok())
             .is_some_and(|v| v.trim() == "0");
         let body = response.json::<Value>().await.ok();
-        return GitHubFetch::Error(github_error_update(github_http_error(
-            status,
-            sso,
-            rate_zero,
-            body.as_ref(),
-        )));
+        return GitHubFetch::Error(github_http_error(status, sso, rate_zero, body.as_ref()));
     }
     let json: Value = response.json().await.unwrap_or(json!({}));
     let public = json
@@ -1298,16 +1293,6 @@ fn emit_github(app: &AppHandle) {
 
 fn emit_github_error(app: &AppHandle, error: String) {
     emit_github_with_error(app, Some(error));
-}
-
-/// Um erro do GitHub para a ilha: sem dados, só a mensagem que a aba mostra.
-fn github_error_update(error: String) -> IntegrationUpdate {
-    IntegrationUpdate {
-        id: GITHUB_ID,
-        data: json!({}),
-        error: Some(error),
-        event: None,
-    }
 }
 
 fn github_http_error(
