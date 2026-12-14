@@ -9,13 +9,14 @@
 // request goes anywhere the user has not configured.
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::sync::Notify;
+use tokio::sync::{Notify, Semaphore};
+use tokio::task::JoinSet;
 
 use crate::github::{
     self, CiState, ContributionDay, GitHubActivity, GitHubPr, GitHubPulse, GitHubRepoCi,
@@ -26,6 +27,7 @@ use crate::log;
 use crate::secrets;
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+const POLLER_CONCURRENCY: usize = 6;
 
 /// What the island receives. `event` is only set when something actually changed,
 /// which is what drives the pill badge and the sound.
@@ -50,11 +52,27 @@ pub(crate) fn emit(app: &AppHandle, update: IntegrationUpdate) {
     let _ = app.emit_to(WINDOW_LABEL, "integration", update);
 }
 
-fn client() -> reqwest::Client {
+static HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(TIMEOUT)
         .build()
         .unwrap_or_default()
+});
+
+static NO_REDIRECT_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(TIMEOUT)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .unwrap_or_default()
+});
+
+fn client() -> &'static reqwest::Client {
+    &HTTP_CLIENT
+}
+
+fn no_redirect_client() -> &'static reqwest::Client {
+    &NO_REDIRECT_CLIENT
 }
 
 /// Set from the tray's Pause item. While it is on, nothing reaches the network:
@@ -154,44 +172,82 @@ async fn poll_gitea(app: AppHandle) {
     let (Some(token), Some(base)) = (secrets::get("gitea-token"), gitea_api_base()) else {
         return;
     };
-    let Ok(http) = reqwest::Client::builder()
-        .timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    else {
-        return;
-    };
+    if let Some(update) = fetch_gitea_update(no_redirect_client(), &base, &token).await {
+        emit(&app, update);
+    }
+}
+
+async fn fetch_gitea_update(
+    http: &reqwest::Client,
+    base: &str,
+    token: &str,
+) -> Option<IntegrationUpdate> {
     let user = http
         .get(format!("{base}/user"))
         .header("Authorization", format!("token {token}"))
         .send()
         .await;
-    let Ok(response) = user else { return };
+    let Ok(response) = user else { return None };
     if !response.status().is_success() {
-        emit(
-            &app,
-            IntegrationUpdate {
-                id: "integration_gitea",
-                data: json!({}),
-                error: Some(status_error(
-                    response.status().as_u16(),
-                    &crate::i18n::t("Token lacks the needed scope"),
-                )),
-                event: None,
-            },
-        );
-        return;
+        return Some(IntegrationUpdate {
+            id: "integration_gitea",
+            data: json!({}),
+            error: Some(status_error(
+                response.status().as_u16(),
+                &crate::i18n::t("Token lacks the needed scope"),
+            )),
+            event: None,
+        });
     }
     let user: Value = response.json().await.unwrap_or(json!({}));
-    let repos_response = http
-        .get(format!("{base}/user/repos?limit=100&sort=updated"))
-        .header("Authorization", format!("token {token}"))
-        .send()
-        .await;
-    let repos: Vec<Value> = match repos_response {
-        Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
-        _ => Vec::new(),
+    let profile_url = user.get("html_url").and_then(Value::as_str).unwrap_or("");
+    // Gitea's heatmap API is the equivalent of GitHub's contribution calendar.
+    // The full year supplies the compact card and detail grid. This is optional
+    // on older/self-hosted instances, so a missing one never hides the stats.
+    let login = user.get("login").and_then(Value::as_str).unwrap_or("");
+
+    let repos_fut = async {
+        match http
+            .get(format!("{base}/user/repos?limit=100&sort=updated"))
+            .header("Authorization", format!("token {token}"))
+            .send()
+            .await
+        {
+            Ok(r) if r.status().is_success() => r.json::<Vec<Value>>().await.unwrap_or_default(),
+            _ => Vec::new(),
+        }
     };
+    let heatmap_fut = async {
+        if login.is_empty() {
+            Vec::new()
+        } else {
+            match http
+                .get(format!("{base}/users/{login}/heatmap"))
+                .header("Authorization", format!("token {token}"))
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => {
+                    r.json::<Vec<Value>>().await.unwrap_or_default()
+                }
+                _ => Vec::new(),
+            }
+        }
+    };
+    let my_raw_fut = gitea_get(
+        http,
+        token,
+        format!("{base}/repos/issues/search?state=open&type=pulls&created=true&limit=20"),
+    );
+    let review_raw_fut = gitea_get(
+        http,
+        token,
+        format!("{base}/repos/issues/search?state=open&type=pulls&review_requested=true&limit=20"),
+    );
+
+    let (repos, heatmap, my_raw, review_raw) =
+        tokio::join!(repos_fut, heatmap_fut, my_raw_fut, review_raw_fut);
+
     let stars: i64 = repos
         .iter()
         .filter_map(|r| r.get("stars_count").and_then(Value::as_i64))
@@ -200,40 +256,10 @@ async fn poll_gitea(app: AppHandle) {
         .iter()
         .filter_map(|r| r.get("open_pr_counter").and_then(Value::as_i64))
         .sum();
-    let profile_url = user.get("html_url").and_then(Value::as_str).unwrap_or("");
-    // Gitea's heatmap API is the equivalent of GitHub's contribution calendar.
-    // The full year supplies the compact card and detail grid. This is optional
-    // on older/self-hosted instances, so a missing one never hides the stats.
-    let login = user.get("login").and_then(Value::as_str).unwrap_or("");
-    let heatmap: Vec<Value> = if login.is_empty() {
-        Vec::new()
-    } else {
-        match http
-            .get(format!("{base}/users/{login}/heatmap"))
-            .header("Authorization", format!("token {token}"))
-            .send()
-            .await
-        {
-            Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
-            _ => Vec::new(),
-        }
-    };
     let activity = gitea_activity(&heatmap, now_ms());
-    let my_raw = gitea_get(
-        &http,
-        &token,
-        format!("{base}/repos/issues/search?state=open&type=pulls&created=true&limit=20"),
-    )
-    .await;
-    let review_raw = gitea_get(
-        &http,
-        &token,
-        format!("{base}/repos/issues/search?state=open&type=pulls&review_requested=true&limit=20"),
-    )
-    .await;
     let my_prs = gitea_prs(&my_raw);
     let to_review = gitea_prs(&review_raw);
-    let main_ci = gitea_main_ci(&http, &token, &base, &repos).await;
+    let main_ci = gitea_main_ci(http, token, base, &repos).await;
     let pulse = GitHubPulse {
         login: login.to_string(),
         my_prs,
@@ -241,18 +267,15 @@ async fn poll_gitea(app: AppHandle) {
         main_ci,
         fetched_at: now_ms(),
     };
-    emit(
-        &app,
-        IntegrationUpdate {
-            id: "integration_gitea",
-            data: json!({
-                "totalRepos": repos.len(), "totalStars": stars, "openPRs": open_prs,
-                "profileUrl": profile_url, "pulse": pulse, "activity": activity,
-            }),
-            error: None,
-            event: None,
-        },
-    );
+    Some(IntegrationUpdate {
+        id: "integration_gitea",
+        data: json!({
+            "totalRepos": repos.len(), "totalStars": stars, "openPRs": open_prs,
+            "profileUrl": profile_url, "pulse": pulse, "activity": activity,
+        }),
+        error: None,
+        event: None,
+    })
 }
 
 async fn gitea_get(http: &reqwest::Client, token: &str, url: String) -> Vec<Value> {
@@ -387,49 +410,79 @@ async fn gitea_main_ci(
     base: &str,
     repos: &[Value],
 ) -> Vec<GitHubRepoCi> {
-    let mut out = Vec::new();
-    for repo in repos.iter().take(20) {
-        let Some(name) = repo.get("full_name").and_then(Value::as_str) else {
+    let sem = Arc::new(Semaphore::new(POLLER_CONCURRENCY));
+    let mut join_set = JoinSet::new();
+
+    for (idx, repo) in repos.iter().take(20).enumerate() {
+        let Some(name) = repo
+            .get("full_name")
+            .and_then(Value::as_str)
+            .map(str::to_string)
+        else {
             continue;
         };
         let branch = repo
             .get("default_branch")
             .and_then(Value::as_str)
-            .unwrap_or("main");
-        let statuses = gitea_get(
-            http,
-            token,
-            format!("{base}/repos/{name}/commits/{branch}/statuses?limit=1&sort=recentupdate"),
-        )
-        .await;
-        let mut ci = gitea_ci(
-            statuses
-                .first()
-                .and_then(|s| s.get("state"))
-                .and_then(Value::as_str),
-        );
-        let mut head_sha = None;
-        if ci == CiState::Unknown {
-            if let Some((action_ci, action_sha)) =
-                gitea_actions_ci(http, token, base, name, branch).await
-            {
-                ci = action_ci;
-                head_sha = action_sha;
+            .unwrap_or("main")
+            .to_string();
+        let url = repo
+            .get("html_url")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+
+        let Ok(permit) = sem.clone().acquire_owned().await else {
+            break;
+        };
+        let http = http.clone();
+        let token = token.to_string();
+        let base = base.to_string();
+
+        join_set.spawn(async move {
+            let _permit = permit;
+            let statuses = gitea_get(
+                &http,
+                &token,
+                format!("{base}/repos/{name}/commits/{branch}/statuses?limit=1&sort=recentupdate"),
+            )
+            .await;
+            let mut ci = gitea_ci(
+                statuses
+                    .first()
+                    .and_then(|s| s.get("state"))
+                    .and_then(Value::as_str),
+            );
+            let mut head_sha = None;
+            if ci == CiState::Unknown {
+                if let Some((action_ci, action_sha)) =
+                    gitea_actions_ci(&http, &token, &base, &name, &branch).await
+                {
+                    ci = action_ci;
+                    head_sha = action_sha;
+                }
             }
-        }
-        out.push(GitHubRepoCi {
-            repo: name.to_string(),
-            url: repo
-                .get("html_url")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string(),
-            branch: branch.to_string(),
-            ci,
-            head_sha,
+            (
+                idx,
+                GitHubRepoCi {
+                    repo: name,
+                    url,
+                    branch,
+                    ci,
+                    head_sha,
+                },
+            )
         });
     }
-    out
+
+    let mut indexed = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(item) = res {
+            indexed.push(item);
+        }
+    }
+    indexed.sort_by_key(|(idx, _)| *idx);
+    indexed.into_iter().map(|(_, item)| item).collect()
 }
 
 fn gitea_activity(heatmap: &[Value], fetched_at: u64) -> GitHubActivity {
@@ -590,32 +643,31 @@ async fn poll_gitlab(app: AppHandle) {
     }
     let base = instance.as_str().trim_end_matches('/').to_string();
     // PRIVATE-TOKEN must never follow an instance redirect to another server.
-    let Ok(http) = reqwest::Client::builder()
-        .timeout(TIMEOUT)
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    else {
-        return;
-    };
-    let headers = |request: reqwest::RequestBuilder| request.header("PRIVATE-TOKEN", &token);
+    if let Some(update) = fetch_gitlab_update(no_redirect_client(), &base, &token).await {
+        emit(&app, update);
+    }
+}
+
+async fn fetch_gitlab_update(
+    http: &reqwest::Client,
+    base: &str,
+    token: &str,
+) -> Option<IntegrationUpdate> {
+    let headers = |request: reqwest::RequestBuilder| request.header("PRIVATE-TOKEN", token);
     let user = headers(http.get(format!("{base}/api/v4/user")))
         .send()
         .await;
-    let Ok(user) = user else { return };
+    let Ok(user) = user else { return None };
     if !user.status().is_success() {
-        emit(
-            &app,
-            IntegrationUpdate {
-                id: "integration_gitlab",
-                data: json!({}),
-                error: Some(status_error(
-                    user.status().as_u16(),
-                    &crate::i18n::t("Token lacks the needed scope"),
-                )),
-                event: None,
-            },
-        );
-        return;
+        return Some(IntegrationUpdate {
+            id: "integration_gitlab",
+            data: json!({}),
+            error: Some(status_error(
+                user.status().as_u16(),
+                &crate::i18n::t("Token lacks the needed scope"),
+            )),
+            event: None,
+        });
     }
     let user: Value = user.json().await.unwrap_or(json!({}));
     let login = user
@@ -628,59 +680,68 @@ async fn poll_gitlab(app: AppHandle) {
         .and_then(Value::as_str)
         .map(str::to_string);
 
-    // GitHub's overview counts repositories owned by the user, so GitLab does
-    // the same. Walk the pages for accurate repository and star totals; the
-    // first ten (ordered by recent activity) also drive default-branch CI.
-    let mut projects = Vec::new();
-    for page in 1..=10 {
-        let response = headers(http.get(format!("{base}/api/v4/projects")).query(&[
-            ("owned", "true"),
-            ("simple", "true"),
-            ("order_by", "last_activity_at"),
-            ("per_page", "100"),
-            ("page", &page.to_string()),
-        ]))
-        .send()
-        .await;
-        let batch: Vec<Value> = match response {
-            Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
-            _ => Vec::new(),
-        };
-        let done = batch.len() < 100;
-        projects.extend(batch);
-        if done {
-            break;
-        }
-    }
-    let list = |url: String| async {
+    let list = |url: String| async move {
         match headers(http.get(url)).send().await {
             Ok(v) if v.status().is_success() => v.json::<Vec<Value>>().await.unwrap_or_default(),
             _ => Vec::new(),
         }
     };
-    let mine = list(format!(
-        "{base}/api/v4/merge_requests?scope=created_by_me&state=opened&per_page=20"
-    ))
-    .await;
-    let review = list(format!(
-        "{base}/api/v4/merge_requests?scope=reviews_for_me&state=opened&per_page=20"
-    ))
-    .await;
-    let mut events = Vec::new();
-    let today = (now_ms() / 86_400_000) as i64;
-    let (year, month, day, _) = civil_day(today - 364);
-    let after = format!("{year:04}-{month:02}-{day:02}");
-    for page in 1..=10 {
-        let batch = list(format!(
-            "{base}/api/v4/events?scope=all&after={after}&per_page=100&page={page}"
-        ))
-        .await;
-        let done = batch.len() < 100;
-        events.extend(batch);
-        if done {
-            break;
+
+    // GitHub's overview counts repositories owned by the user, so GitLab does
+    // the same. Walk the pages for accurate repository and star totals; the
+    // first ten (ordered by recent activity) also drive default-branch CI.
+    let projects_fut = async {
+        let mut projects = Vec::new();
+        for page in 1..=10 {
+            let response = headers(http.get(format!("{base}/api/v4/projects")).query(&[
+                ("owned", "true"),
+                ("simple", "true"),
+                ("order_by", "last_activity_at"),
+                ("per_page", "100"),
+                ("page", &page.to_string()),
+            ]))
+            .send()
+            .await;
+            let batch: Vec<Value> = match response {
+                Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let done = batch.len() < 100;
+            projects.extend(batch);
+            if done {
+                break;
+            }
         }
-    }
+        projects
+    };
+    let mine_fut = list(format!(
+        "{base}/api/v4/merge_requests?scope=created_by_me&state=opened&per_page=20"
+    ));
+    let review_fut = list(format!(
+        "{base}/api/v4/merge_requests?scope=reviews_for_me&state=opened&per_page=20"
+    ));
+    let events_fut = async {
+        let mut events = Vec::new();
+        let today = (now_ms() / 86_400_000) as i64;
+        let (year, month, day, _) = civil_day(today - 364);
+        let after = format!("{year:04}-{month:02}-{day:02}");
+        for page in 1..=10 {
+            let batch = list(format!(
+                "{base}/api/v4/events?scope=all&after={after}&per_page=100&page={page}"
+            ))
+            .await;
+            let done = batch.len() < 100;
+            events.extend(batch);
+            if done {
+                break;
+            }
+        }
+        events
+    };
+
+    let (projects, mine, review, events) =
+        tokio::join!(projects_fut, mine_fut, review_fut, events_fut);
+
     let to_pr = |v: &Value| -> Option<GitHubPr> {
         let repo = v
             .get("references")?
@@ -706,43 +767,76 @@ async fn poll_gitlab(app: AppHandle) {
             head_sha: v.get("sha").and_then(Value::as_str).map(str::to_string),
         })
     };
-    let mut main_ci = Vec::new();
-    for project in projects.iter().take(10) {
+
+    let sem = Arc::new(Semaphore::new(POLLER_CONCURRENCY));
+    let mut join_set = JoinSet::new();
+    for (idx, project) in projects.iter().take(10).enumerate() {
         let (Some(id), Some(repo), Some(url)) = (
             project.get("id").and_then(Value::as_i64),
-            project.get("path_with_namespace").and_then(Value::as_str),
-            project.get("web_url").and_then(Value::as_str),
+            project
+                .get("path_with_namespace")
+                .and_then(Value::as_str)
+                .map(str::to_string),
+            project
+                .get("web_url")
+                .and_then(Value::as_str)
+                .map(str::to_string),
         ) else {
             continue;
         };
         let branch = project
             .get("default_branch")
             .and_then(Value::as_str)
-            .unwrap_or("main");
-        let pipelines: Vec<Value> = match http
-            .get(format!("{base}/api/v4/projects/{id}/pipelines"))
-            .query(&[("ref", branch), ("per_page", "1")])
-            .header("PRIVATE-TOKEN", &token)
-            .send()
-            .await
-        {
-            Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
-            _ => Vec::new(),
+            .unwrap_or("main")
+            .to_string();
+
+        let Ok(permit) = sem.clone().acquire_owned().await else {
+            break;
         };
-        let ci = gitlab_ci(
-            pipelines
-                .first()
-                .and_then(|p| p.get("status"))
-                .and_then(Value::as_str),
-        );
-        main_ci.push(GitHubRepoCi {
-            repo: repo.into(),
-            url: url.into(),
-            branch: branch.into(),
-            ci,
-            head_sha: None,
+        let http = http.clone();
+        let base = base.to_string();
+        let token = token.to_string();
+
+        join_set.spawn(async move {
+            let _permit = permit;
+            let pipelines: Vec<Value> = match http
+                .get(format!("{base}/api/v4/projects/{id}/pipelines"))
+                .query(&[("ref", branch.as_str()), ("per_page", "1")])
+                .header("PRIVATE-TOKEN", &token)
+                .send()
+                .await
+            {
+                Ok(r) if r.status().is_success() => r.json().await.unwrap_or_default(),
+                _ => Vec::new(),
+            };
+            let ci = gitlab_ci(
+                pipelines
+                    .first()
+                    .and_then(|p| p.get("status"))
+                    .and_then(Value::as_str),
+            );
+            (
+                idx,
+                GitHubRepoCi {
+                    repo,
+                    url,
+                    branch,
+                    ci,
+                    head_sha: None,
+                },
+            )
         });
     }
+
+    let mut indexed_ci = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(item) = res {
+            indexed_ci.push(item);
+        }
+    }
+    indexed_ci.sort_by_key(|(idx, _)| *idx);
+    let main_ci: Vec<GitHubRepoCi> = indexed_ci.into_iter().map(|(_, item)| item).collect();
+
     let fetched_at = now_ms();
     let pulse = GitHubPulse {
         login,
@@ -756,15 +850,12 @@ async fn poll_gitlab(app: AppHandle) {
         .iter()
         .filter_map(|p| p.get("star_count").and_then(Value::as_i64))
         .sum();
-    emit(
-        &app,
-        IntegrationUpdate {
-            id: "integration_gitlab",
-            data: json!({ "projects": projects.len(), "totalRepos": projects.len(), "totalStars": stars, "profileUrl": profile_url, "pulse": pulse, "activity": activity }),
-            error: None,
-            event: None,
-        },
-    );
+    Some(IntegrationUpdate {
+        id: "integration_gitlab",
+        data: json!({ "projects": projects.len(), "totalRepos": projects.len(), "totalStars": stars, "profileUrl": profile_url, "pulse": pulse, "activity": activity }),
+        error: None,
+        event: None,
+    })
 }
 
 /// Remembers the newest id per integration so an event fires once, not on every poll.
@@ -824,13 +915,32 @@ async fn poll_stripe(app: AppHandle) {
         "Basic {}",
         crate::claude::base64_for(format!("{key}:").as_bytes())
     );
-    let http = client();
+    if let Some(update) = fetch_stripe_update(client(), "https://api.stripe.com", &auth, |id| {
+        is_new("stripe", id)
+    })
+    .await
+    {
+        emit(&app, update);
+    }
+}
 
-    let balance = http
-        .get("https://api.stripe.com/v1/balance")
-        .header("Authorization", &auth)
-        .send()
-        .await;
+async fn fetch_stripe_update<F>(
+    http: &reqwest::Client,
+    base: &str,
+    auth: &str,
+    check_is_new: F,
+) -> Option<IntegrationUpdate>
+where
+    F: FnOnce(&str) -> bool,
+{
+    let (balance, charges) = tokio::join!(
+        http.get(format!("{base}/v1/balance"))
+            .header("Authorization", auth)
+            .send(),
+        http.get(format!("{base}/v1/charges?limit=3"))
+            .header("Authorization", auth)
+            .send(),
+    );
 
     let (amount, currency) = match balance {
         Ok(r) if r.status().is_success() => {
@@ -839,45 +949,32 @@ async fn poll_stripe(app: AppHandle) {
         }
         Ok(r) => {
             let code = r.status().as_u16();
-            emit(
-                &app,
-                IntegrationUpdate {
-                    id: "integration_stripe",
-                    data: json!({}),
-                    error: Some(status_error(
-                        code,
-                        &crate::i18n::t("Use a secret key (sk_live_… not pk_live_…)"),
-                    )),
-                    event: None,
-                },
-            );
-            return;
+            return Some(IntegrationUpdate {
+                id: "integration_stripe",
+                data: json!({}),
+                error: Some(status_error(
+                    code,
+                    &crate::i18n::t("Use a secret key (sk_live_… not pk_live_…)"),
+                )),
+                event: None,
+            });
         }
         Err(e) => {
-            emit(
-                &app,
-                IntegrationUpdate {
-                    id: "integration_stripe",
-                    data: json!({}),
-                    error: Some(crate::i18n::tf(
-                        "No connection: {error}",
-                        &[("error", &e.to_string())],
-                    )),
-                    event: None,
-                },
-            );
-            return;
+            return Some(IntegrationUpdate {
+                id: "integration_stripe",
+                data: json!({}),
+                error: Some(crate::i18n::tf(
+                    "No connection: {error}",
+                    &[("error", &e.to_string())],
+                )),
+                event: None,
+            });
         }
     };
 
-    let charges = http
-        .get("https://api.stripe.com/v1/charges?limit=3")
-        .header("Authorization", &auth)
-        .send()
-        .await;
-    let Ok(response) = charges else { return };
+    let Ok(response) = charges else { return None };
     if !response.status().is_success() {
-        return;
+        return None;
     }
     let json: Value = response.json().await.unwrap_or(json!({}));
     let payments: Vec<Value> = json
@@ -914,7 +1011,7 @@ async fn poll_stripe(app: AppHandle) {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let event = if !newest.is_empty() && is_new("stripe", &newest) {
+    let event = if !newest.is_empty() && check_is_new(&newest) {
         let label = payments[0]
             .get("description")
             .and_then(Value::as_str)
@@ -935,47 +1032,57 @@ async fn poll_stripe(app: AppHandle) {
         None
     };
 
-    emit(
-        &app,
-        IntegrationUpdate {
-            id: "integration_stripe",
-            data: json!({ "balance": amount, "currency": currency, "payments": payments }),
-            error: None,
-            event,
-        },
-    );
+    Some(IntegrationUpdate {
+        id: "integration_stripe",
+        data: json!({ "balance": amount, "currency": currency, "payments": payments }),
+        error: None,
+        event,
+    })
 }
 
 // ── GitHub ────────────────────────────────────────────────────────────────────
+
+enum GitHubFetch {
+    Stats { total_repos: i64, stars: i64 },
+    Error(IntegrationUpdate),
+    Silent,
+}
 
 async fn poll_github(app: AppHandle) {
     let Some(token) = crate::github_conta::token_leitura_async().await else {
         return;
     };
-    let http = client();
+    match fetch_github_stats(client(), "https://api.github.com", &token).await {
+        GitHubFetch::Stats { total_repos, stars } => {
+            GITHUB.cache.lock().unwrap().stats = Some((total_repos, stars));
+            emit_github(&app);
+        }
+        GitHubFetch::Error(update) => emit(&app, update),
+        GitHubFetch::Silent => {}
+    }
+}
 
+async fn fetch_github_stats(http: &reqwest::Client, base: &str, token: &str) -> GitHubFetch {
     let user = http
-        .get("https://api.github.com/user")
+        .get(format!("{base}/user"))
         .header("Authorization", format!("Bearer {token}"))
         .header("Accept", "application/vnd.github+json")
         .header("User-Agent", "Coucou")
         .send()
         .await;
-    let Ok(response) = user else { return };
+    let Ok(response) = user else {
+        return GitHubFetch::Silent;
+    };
     if !response.status().is_success() {
-        emit(
-            &app,
-            IntegrationUpdate {
-                id: "integration_github",
-                data: json!({}),
-                error: Some(status_error(
-                    response.status().as_u16(),
-                    &crate::i18n::t("Token lacks the needed scope"),
-                )),
-                event: None,
-            },
-        );
-        return;
+        return GitHubFetch::Error(IntegrationUpdate {
+            id: "integration_github",
+            data: json!({}),
+            error: Some(status_error(
+                response.status().as_u16(),
+                &crate::i18n::t("Token lacks the needed scope"),
+            )),
+            event: None,
+        });
     }
     let json: Value = response.json().await.unwrap_or(json!({}));
     let public = json
@@ -990,36 +1097,81 @@ async fn poll_github(app: AppHandle) {
 
     let total_repos = public + private;
     let max_pages = calculate_repo_pages(total_repos);
-    let mut stars: i64 = 0;
+
+    let sem = Arc::new(Semaphore::new(POLLER_CONCURRENCY));
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut join_set = JoinSet::new();
 
     for page in 1..=max_pages {
-        let url = format!(
-            "https://api.github.com/user/repos?per_page=100&affiliation=owner&sort=pushed&page={page}"
-        );
-        let resp = http
-            .get(&url)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", "Coucou")
-            .send()
-            .await;
-        match resp {
-            Ok(r) if r.status().is_success() => {
-                let Ok(list) = r.json::<Vec<Value>>().await else {
-                    break;
-                };
-                let count = list.len();
-                stars += sum_repo_stars(&list);
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        let Ok(permit) = sem.clone().acquire_owned().await else {
+            break;
+        };
+        if stop.load(Ordering::Acquire) {
+            break;
+        }
+        let http = http.clone();
+        let stop = stop.clone();
+        let url =
+            format!("{base}/user/repos?per_page=100&affiliation=owner&sort=pushed&page={page}");
+        let auth = format!("Bearer {token}");
+        join_set.spawn(async move {
+            let _permit = permit;
+            let resp = http
+                .get(&url)
+                .header("Authorization", auth)
+                .header("Accept", "application/vnd.github+json")
+                .header("User-Agent", "Coucou")
+                .send()
+                .await;
+            let page_result = match resp {
+                Ok(r) if r.status().is_success() => match r.json::<Vec<Value>>().await {
+                    Ok(list) => {
+                        let count = list.len();
+                        let page_stars = sum_repo_stars(&list);
+                        if count < 100 {
+                            stop.store(true, Ordering::Release);
+                        }
+                        Some((count, page_stars))
+                    }
+                    Err(_) => {
+                        stop.store(true, Ordering::Release);
+                        None
+                    }
+                },
+                _ => {
+                    stop.store(true, Ordering::Release);
+                    None
+                }
+            };
+            (page, page_result)
+        });
+    }
+
+    let mut page_results = Vec::new();
+    while let Some(res) = join_set.join_next().await {
+        if let Ok(item) = res {
+            page_results.push(item);
+        }
+    }
+    page_results.sort_by_key(|(page, _)| *page);
+
+    let mut stars: i64 = 0;
+    for (_, page_result) in page_results {
+        match page_result {
+            Some((count, page_stars)) => {
+                stars += page_stars;
                 if count < 100 {
                     break;
                 }
             }
-            _ => break,
+            None => break,
         }
     }
 
-    GITHUB.cache.lock().unwrap().stats = Some((total_repos, stars));
-    emit_github(&app);
+    GitHubFetch::Stats { total_repos, stars }
 }
 
 pub(crate) fn calculate_repo_pages(total_repos: i64) -> usize {
@@ -1951,5 +2103,671 @@ mod tests {
             );
             assert_eq!(weekday, (day + 4).rem_euclid(7) as u8);
         }
+    }
+
+    struct MockStats {
+        tcp_connections: std::sync::atomic::AtomicUsize,
+        active_requests: std::sync::atomic::AtomicUsize,
+        peak_requests: std::sync::atomic::AtomicUsize,
+        total_requests: std::sync::atomic::AtomicUsize,
+        paths: Mutex<Vec<String>>,
+    }
+
+    impl MockStats {
+        fn new() -> Self {
+            Self {
+                tcp_connections: std::sync::atomic::AtomicUsize::new(0),
+                active_requests: std::sync::atomic::AtomicUsize::new(0),
+                peak_requests: std::sync::atomic::AtomicUsize::new(0),
+                total_requests: std::sync::atomic::AtomicUsize::new(0),
+                paths: Mutex::new(Vec::new()),
+            }
+        }
+    }
+
+    struct MockResponse {
+        status: u16,
+        body: String,
+        headers: Vec<(String, String)>,
+    }
+
+    impl MockResponse {
+        fn ok_json(value: Value) -> Self {
+            Self {
+                status: 200,
+                body: value.to_string(),
+                headers: vec![("Content-Type".into(), "application/json".into())],
+            }
+        }
+
+        fn status_json(status: u16, value: Value) -> Self {
+            Self {
+                status,
+                body: value.to_string(),
+                headers: vec![("Content-Type".into(), "application/json".into())],
+            }
+        }
+
+        fn redirect(location: &str) -> Self {
+            Self {
+                status: 302,
+                body: String::new(),
+                headers: vec![("Location".into(), location.into())],
+            }
+        }
+    }
+
+    struct MockServer {
+        base_url: String,
+        stats: std::sync::Arc<MockStats>,
+        task: tokio::task::JoinHandle<()>,
+    }
+
+    impl Drop for MockServer {
+        fn drop(&mut self) {
+            self.task.abort();
+        }
+    }
+
+    async fn start_mock_server<F>(delay: Duration, handler: F) -> MockServer
+    where
+        F: Fn(&str) -> MockResponse + Send + Sync + 'static,
+    {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let stats = std::sync::Arc::new(MockStats::new());
+        let stats_bg = stats.clone();
+        let handler = std::sync::Arc::new(handler);
+
+        let task = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                stats_bg.tcp_connections.fetch_add(1, Ordering::SeqCst);
+                let stats_conn = stats_bg.clone();
+                let handler_conn = handler.clone();
+                tokio::spawn(async move {
+                    let (read_half, mut write_half) = stream.into_split();
+                    let mut reader = BufReader::new(read_half);
+                    loop {
+                        let mut request_line = String::new();
+                        match reader.read_line(&mut request_line).await {
+                            Ok(0) | Err(_) => break,
+                            Ok(_) => {}
+                        }
+                        let path = request_line
+                            .split_whitespace()
+                            .nth(1)
+                            .unwrap_or("/")
+                            .to_string();
+                        loop {
+                            let mut line = String::new();
+                            match reader.read_line(&mut line).await {
+                                Ok(0) | Err(_) => return,
+                                Ok(_) => {
+                                    if line == "\r\n" || line == "\n" {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+
+                        stats_conn.total_requests.fetch_add(1, Ordering::SeqCst);
+                        stats_conn.paths.lock().unwrap().push(path.clone());
+                        let active = stats_conn.active_requests.fetch_add(1, Ordering::SeqCst) + 1;
+                        stats_conn.peak_requests.fetch_max(active, Ordering::SeqCst);
+
+                        if !delay.is_zero() {
+                            tokio::time::sleep(delay).await;
+                        }
+                        let resp = handler_conn(&path);
+
+                        stats_conn.active_requests.fetch_sub(1, Ordering::SeqCst);
+
+                        let reason = match resp.status {
+                            200 => "OK",
+                            302 => "Found",
+                            401 => "Unauthorized",
+                            403 => "Forbidden",
+                            500 => "Internal Server Error",
+                            _ => "Status",
+                        };
+                        let mut raw = format!(
+                            "HTTP/1.1 {} {}\r\nContent-Length: {}\r\nConnection: keep-alive\r\n",
+                            resp.status,
+                            reason,
+                            resp.body.len()
+                        );
+                        for (k, v) in &resp.headers {
+                            raw.push_str(&format!("{k}: {v}\r\n"));
+                        }
+                        raw.push_str("\r\n");
+                        raw.push_str(&resp.body);
+                        if write_half.write_all(raw.as_bytes()).await.is_err() {
+                            break;
+                        }
+                        if write_half.flush().await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+
+        MockServer {
+            base_url: format!("http://{addr}"),
+            stats,
+            task,
+        }
+    }
+
+    #[tokio::test]
+    async fn shared_clients_reuse_singletons_and_block_redirects() {
+        assert!(std::ptr::eq(client(), client()));
+        assert!(std::ptr::eq(no_redirect_client(), no_redirect_client()));
+        assert!(!std::ptr::eq(client(), no_redirect_client()));
+
+        // Verify no_redirect_client does not follow 302 redirects and never leaks credentials.
+        let redirect_target_hit = Arc::new(AtomicBool::new(false));
+        let hit_bg = redirect_target_hit.clone();
+        let target_srv = start_mock_server(Duration::ZERO, move |_| {
+            hit_bg.store(true, Ordering::SeqCst);
+            MockResponse::ok_json(json!({ "login": "evil" }))
+        })
+        .await;
+        let target_url = format!("{}/user", target_srv.base_url);
+        let src_srv =
+            start_mock_server(Duration::ZERO, move |_| MockResponse::redirect(&target_url)).await;
+
+        let gitea_res = fetch_gitea_update(no_redirect_client(), &src_srv.base_url, "secret").await;
+        let gitea_update = gitea_res.expect("302 should emit an error update");
+        assert!(gitea_update.error.is_some());
+        assert!(
+            !redirect_target_hit.load(Ordering::SeqCst),
+            "no_redirect_client must not follow redirect in Gitea poller"
+        );
+
+        let gitlab_res =
+            fetch_gitlab_update(no_redirect_client(), &src_srv.base_url, "secret").await;
+        let gitlab_update = gitlab_res.expect("302 should emit an error update");
+        assert!(gitlab_update.error.is_some());
+        assert!(
+            !redirect_target_hit.load(Ordering::SeqCst),
+            "no_redirect_client must not follow redirect in GitLab poller"
+        );
+
+        // Verify TCP keep-alive connection reuse across two consecutive polls with shared client.
+        let keepalive_srv = start_mock_server(Duration::ZERO, |path| {
+            if path.starts_with("/v1/balance") {
+                MockResponse::ok_json(json!({
+                    "available": [{ "amount": 100, "currency": "usd" }],
+                    "pending": []
+                }))
+            } else {
+                MockResponse::ok_json(json!({ "data": [] }))
+            }
+        })
+        .await;
+        let _ = fetch_stripe_update(client(), &keepalive_srv.base_url, "Basic a", |_| false).await;
+        let conns_after_first = keepalive_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        let _ = fetch_stripe_update(client(), &keepalive_srv.base_url, "Basic a", |_| false).await;
+        let conns_after_second = keepalive_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        assert!(conns_after_first >= 1);
+        assert_eq!(
+            conns_after_second, conns_after_first,
+            "second poll must reuse pooled keep-alive TCP connections"
+        );
+    }
+
+    #[tokio::test]
+    async fn stripe_balance_401_emits_error_without_calling_is_new() {
+        let srv = start_mock_server(Duration::from_millis(20), |path| {
+            if path.starts_with("/v1/balance") {
+                MockResponse::status_json(401, json!({ "error": { "message": "Invalid API Key" } }))
+            } else {
+                MockResponse::ok_json(json!({
+                    "data": [{
+                        "id": "ch_should_not_notify",
+                        "amount": 1500,
+                        "currency": "usd",
+                        "description": "Order #1",
+                        "created": 1_700_000_000,
+                        "status": "succeeded"
+                    }]
+                }))
+            }
+        })
+        .await;
+
+        let called_is_new = Arc::new(AtomicBool::new(false));
+        let flag = called_is_new.clone();
+        let update = fetch_stripe_update(client(), &srv.base_url, "Basic bad", move |_| {
+            flag.store(true, Ordering::SeqCst);
+            true
+        })
+        .await
+        .expect("401 on balance must emit an error update");
+
+        assert_eq!(update.id, "integration_stripe");
+        assert!(update.error.is_some());
+        assert_eq!(update.data, json!({}));
+        assert!(update.event.is_none());
+        assert!(
+            !called_is_new.load(Ordering::SeqCst),
+            "is_new must not be called when /v1/balance fails"
+        );
+    }
+
+    #[tokio::test]
+    async fn stripe_poll_parallel_and_silent_on_charge_failure() {
+        let srv = start_mock_server(Duration::from_millis(50), |path| {
+            if path.starts_with("/v1/balance") {
+                MockResponse::ok_json(json!({
+                    "available": [{ "amount": 4200, "currency": "eur" }],
+                    "pending": [{ "amount": 800, "currency": "eur" }]
+                }))
+            } else {
+                MockResponse::ok_json(json!({
+                    "data": [{
+                        "id": "ch_42",
+                        "amount": 4200,
+                        "currency": "eur",
+                        "description": "Pro plan",
+                        "created": 1_700_000_000,
+                        "status": "succeeded"
+                    }]
+                }))
+            }
+        })
+        .await;
+
+        let t0 = std::time::Instant::now();
+        let update = fetch_stripe_update(client(), &srv.base_url, "Basic ok", |id| id == "ch_42")
+            .await
+            .expect("valid stripe poll should return update");
+        let elapsed = t0.elapsed();
+
+        assert!(
+            elapsed < Duration::from_millis(95),
+            "stripe balance + charges must run in parallel (took {elapsed:?})"
+        );
+        assert_eq!(srv.stats.peak_requests.load(Ordering::SeqCst), 2);
+        assert_eq!(update.data["balance"], json!(5000));
+        assert_eq!(update.data["currency"], json!("eur"));
+        assert_eq!(
+            update.event.as_ref().map(|e| e.label.as_str()),
+            Some("Pro plan")
+        );
+
+        // Silent return when /v1/charges fails even if /v1/balance succeeds.
+        let fail_charges_srv = start_mock_server(Duration::ZERO, |path| {
+            if path.starts_with("/v1/balance") {
+                MockResponse::ok_json(json!({
+                    "available": [{ "amount": 100, "currency": "usd" }],
+                    "pending": []
+                }))
+            } else {
+                MockResponse::status_json(500, json!({}))
+            }
+        })
+        .await;
+        let called = Arc::new(AtomicBool::new(false));
+        let flag = called.clone();
+        let res = fetch_stripe_update(
+            client(),
+            &fail_charges_srv.base_url,
+            "Basic ok",
+            move |_| {
+                flag.store(true, Ordering::SeqCst);
+                true
+            },
+        )
+        .await;
+        assert!(res.is_none(), "charge failure must return silently");
+        assert!(!called.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn gitea_main_ci_parallel_budget_order_and_actions_fallback() {
+        let srv = start_mock_server(Duration::from_millis(50), |path| {
+            if path.contains("/statuses") {
+                if path.contains("repo-03") {
+                    // Trigger fallback to gitea_actions_ci for repo-03
+                    MockResponse::ok_json(json!([]))
+                } else if path.contains("repo-07") {
+                    MockResponse::ok_json(json!([{ "state": "failure" }]))
+                } else {
+                    MockResponse::ok_json(json!([{ "state": "success" }]))
+                }
+            } else if path.contains("/actions/runs") && path.contains("repo-03") {
+                MockResponse::ok_json(json!({
+                    "workflow_runs": [{
+                        "head_branch": "main",
+                        "status": "completed",
+                        "conclusion": "success",
+                        "head_sha": "deadbeef"
+                    }]
+                }))
+            } else {
+                MockResponse::ok_json(json!([]))
+            }
+        })
+        .await;
+
+        let repos: Vec<Value> = (0..20)
+            .map(|i| {
+                json!({
+                    "full_name": format!("alice/repo-{i:02}"),
+                    "default_branch": "main",
+                    "html_url": format!("http://gitea/alice/repo-{i:02}")
+                })
+            })
+            .collect();
+
+        let t0 = std::time::Instant::now();
+        let out = gitea_main_ci(no_redirect_client(), "tok", &srv.base_url, &repos).await;
+        let elapsed = t0.elapsed();
+        let peak = srv.stats.peak_requests.load(Ordering::SeqCst);
+
+        assert!(
+            elapsed < Duration::from_millis(450),
+            "20 Gitea repos at 50ms each must finish under 450ms (took {elapsed:?})"
+        );
+        assert!(
+            peak > 1 && peak <= POLLER_CONCURRENCY,
+            "peak concurrency must be in 2..=6, got {peak}"
+        );
+        assert_eq!(out.len(), 20);
+        for (i, item) in out.iter().enumerate() {
+            assert_eq!(
+                item.repo,
+                format!("alice/repo-{i:02}"),
+                "repository order must be preserved"
+            );
+        }
+        assert_eq!(out[3].ci, CiState::Success);
+        assert_eq!(out[3].head_sha.as_deref(), Some("deadbeef"));
+        assert_eq!(out[7].ci, CiState::Failure);
+    }
+
+    #[tokio::test]
+    async fn gitlab_poll_parallel_bounded_concurrency_and_order() {
+        let srv = start_mock_server(Duration::from_millis(50), |path| {
+            if path == "/api/v4/user" {
+                MockResponse::ok_json(json!({
+                    "username": "alice",
+                    "web_url": "http://gitlab/alice"
+                }))
+            } else if path.starts_with("/api/v4/projects?") {
+                let projects: Vec<Value> = (0..10)
+                    .map(|i| {
+                        json!({
+                            "id": i + 1,
+                            "path_with_namespace": format!("alice/proj-{i:02}"),
+                            "web_url": format!("http://gitlab/alice/proj-{i:02}"),
+                            "default_branch": "main",
+                            "star_count": 3
+                        })
+                    })
+                    .collect();
+                MockResponse::ok_json(Value::Array(projects))
+            } else if path.contains("/pipelines") {
+                let status = if path.contains("/projects/4/") {
+                    "failed"
+                } else {
+                    "success"
+                };
+                MockResponse::ok_json(json!([{ "status": status }]))
+            } else {
+                MockResponse::ok_json(json!([]))
+            }
+        })
+        .await;
+
+        let t0 = std::time::Instant::now();
+        let update = fetch_gitlab_update(no_redirect_client(), &srv.base_url, "tok")
+            .await
+            .expect("gitlab poll should succeed");
+        let elapsed = t0.elapsed();
+        let peak = srv.stats.peak_requests.load(Ordering::SeqCst);
+
+        // Sequential would be 15 * 50ms = 750ms+; parallel should be ~4 * 50ms = ~200ms.
+        assert!(
+            elapsed < Duration::from_millis(380),
+            "gitlab poll must parallelize initial calls and pipelines (took {elapsed:?})"
+        );
+        assert!(
+            peak > 1 && peak <= POLLER_CONCURRENCY,
+            "peak concurrency must be in 2..=6, got {peak}"
+        );
+        assert_eq!(update.data["totalRepos"], json!(10));
+        assert_eq!(update.data["totalStars"], json!(30));
+        let main_ci = update.data["pulse"]["mainCI"].as_array().unwrap();
+        assert_eq!(main_ci.len(), 10);
+        for (i, item) in main_ci.iter().enumerate() {
+            assert_eq!(item["repo"], json!(format!("alice/proj-{i:02}")));
+        }
+        assert_eq!(main_ci[3]["ci"], json!("failure"));
+    }
+
+    #[tokio::test]
+    async fn github_poll_parallel_and_stops_early_on_short_page_or_error() {
+        // Case 1: 20 expected pages, page 3 returns < 100 items -> early stop skips remaining pages.
+        let short_srv = start_mock_server(Duration::from_millis(40), |path| {
+            if path == "/user" {
+                MockResponse::ok_json(json!({ "public_repos": 2000, "owned_private_repos": 0 }))
+            } else if path.contains("page=3") {
+                let repos: Vec<Value> = (0..25).map(|_| json!({ "stargazers_count": 2 })).collect();
+                MockResponse::ok_json(Value::Array(repos))
+            } else if path.starts_with("/user/repos") {
+                let repos: Vec<Value> =
+                    (0..100).map(|_| json!({ "stargazers_count": 1 })).collect();
+                MockResponse::ok_json(Value::Array(repos))
+            } else {
+                MockResponse::ok_json(json!([]))
+            }
+        })
+        .await;
+
+        let res = fetch_github_stats(client(), &short_srv.base_url, "tok").await;
+        // Page 1 (100 stars) + Page 2 (100 stars) + Page 3 (25 * 2 = 50 stars) = 250 stars.
+        assert!(matches!(
+            res,
+            GitHubFetch::Stats {
+                total_repos: 2000,
+                stars: 250
+            }
+        ));
+        let peak = short_srv.stats.peak_requests.load(Ordering::SeqCst);
+        assert!(
+            peak > 1 && peak <= POLLER_CONCURRENCY,
+            "peak concurrency must be in 2..=6, got {peak}"
+        );
+        let paths = short_srv.stats.paths.lock().unwrap().clone();
+        let repo_page_requests = paths
+            .iter()
+            .filter(|p| p.starts_with("/user/repos"))
+            .count();
+        assert!(
+            repo_page_requests < 15,
+            "early stop should skip launching remaining pages, got {repo_page_requests} requests"
+        );
+
+        // Case 2: Page 2 returns HTTP 500 -> stops early and only counts Page 1 stars.
+        let err_srv = start_mock_server(Duration::from_millis(30), |path| {
+            if path == "/user" {
+                MockResponse::ok_json(json!({ "public_repos": 1500, "owned_private_repos": 0 }))
+            } else if path.contains("page=2") {
+                MockResponse::status_json(500, json!({}))
+            } else if path.starts_with("/user/repos") {
+                let repos: Vec<Value> =
+                    (0..100).map(|_| json!({ "stargazers_count": 3 })).collect();
+                MockResponse::ok_json(Value::Array(repos))
+            } else {
+                MockResponse::ok_json(json!([]))
+            }
+        })
+        .await;
+
+        let err_res = fetch_github_stats(client(), &err_srv.base_url, "tok").await;
+        assert!(matches!(
+            err_res,
+            GitHubFetch::Stats {
+                total_repos: 1500,
+                stars: 300
+            }
+        ));
+        let err_paths = err_srv.stats.paths.lock().unwrap().clone();
+        let err_page_requests = err_paths
+            .iter()
+            .filter(|p| p.starts_with("/user/repos"))
+            .count();
+        assert!(
+            err_page_requests < 12,
+            "HTTP error should trigger early stop, got {err_page_requests} requests"
+        );
+    }
+
+    #[tokio::test]
+    async fn benchmark_pollers_50ms_mock() {
+        let delay = Duration::from_millis(50);
+
+        // 1. Stripe (2 calls)
+        let stripe_srv = start_mock_server(delay, |path| {
+            if path.starts_with("/v1/balance") {
+                MockResponse::ok_json(json!({
+                    "available": [{ "amount": 5000, "currency": "usd" }],
+                    "pending": []
+                }))
+            } else {
+                MockResponse::ok_json(json!({
+                    "data": [{ "id": "ch_1", "amount": 5000, "currency": "usd", "created": 1_700_000_000 }]
+                }))
+            }
+        })
+        .await;
+        let t0 = std::time::Instant::now();
+        let stripe_res =
+            fetch_stripe_update(client(), &stripe_srv.base_url, "Basic test", |_| false).await;
+        let stripe_ms = t0.elapsed().as_millis();
+        assert!(stripe_res.is_some());
+        let stripe_peak = stripe_srv.stats.peak_requests.load(Ordering::SeqCst);
+        let stripe_conns_1 = stripe_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        let _ = fetch_stripe_update(client(), &stripe_srv.base_url, "Basic test", |_| false).await;
+        let stripe_conns_2 = stripe_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        assert_eq!(stripe_conns_2, stripe_conns_1);
+
+        // 2. Gitea (5 initial + 20 CI calls)
+        let gitea_srv = start_mock_server(delay, |path| {
+            if path == "/user" {
+                MockResponse::ok_json(json!({ "login": "alice", "html_url": "http://gitea/alice" }))
+            } else if path.starts_with("/user/repos") {
+                let repos: Vec<Value> = (0..20)
+                    .map(|i| {
+                        json!({
+                            "full_name": format!("alice/repo-{i:02}"),
+                            "default_branch": "main",
+                            "html_url": format!("http://gitea/alice/repo-{i:02}"),
+                            "stars_count": 1,
+                            "open_pr_counter": 0
+                        })
+                    })
+                    .collect();
+                MockResponse::ok_json(Value::Array(repos))
+            } else if path.contains("/statuses") {
+                MockResponse::ok_json(json!([{ "state": "success" }]))
+            } else {
+                MockResponse::ok_json(json!([]))
+            }
+        })
+        .await;
+        let t0 = std::time::Instant::now();
+        let gitea_res = fetch_gitea_update(no_redirect_client(), &gitea_srv.base_url, "tok").await;
+        let gitea_ms = t0.elapsed().as_millis();
+        assert!(gitea_res.is_some());
+        let gitea_peak = gitea_srv.stats.peak_requests.load(Ordering::SeqCst);
+        let gitea_conns_1 = gitea_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        let _ = fetch_gitea_update(no_redirect_client(), &gitea_srv.base_url, "tok").await;
+        let gitea_conns_2 = gitea_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        assert_eq!(gitea_conns_2, gitea_conns_1);
+
+        // 3. GitLab (user + 2 MRs + projects + events + 10 pipelines)
+        let gitlab_srv = start_mock_server(delay, |path| {
+            if path == "/api/v4/user" {
+                MockResponse::ok_json(
+                    json!({ "username": "alice", "web_url": "http://gitlab/alice" }),
+                )
+            } else if path.starts_with("/api/v4/projects?") {
+                let projects: Vec<Value> = (0..10)
+                    .map(|i| {
+                        json!({
+                            "id": i + 1,
+                            "path_with_namespace": format!("alice/proj-{i:02}"),
+                            "web_url": format!("http://gitlab/alice/proj-{i:02}"),
+                            "default_branch": "main",
+                            "star_count": 2
+                        })
+                    })
+                    .collect();
+                MockResponse::ok_json(Value::Array(projects))
+            } else if path.contains("/pipelines") {
+                MockResponse::ok_json(json!([{ "status": "success" }]))
+            } else {
+                MockResponse::ok_json(json!([]))
+            }
+        })
+        .await;
+        let t0 = std::time::Instant::now();
+        let gitlab_res =
+            fetch_gitlab_update(no_redirect_client(), &gitlab_srv.base_url, "tok").await;
+        let gitlab_ms = t0.elapsed().as_millis();
+        assert!(gitlab_res.is_some());
+        let gitlab_peak = gitlab_srv.stats.peak_requests.load(Ordering::SeqCst);
+        let gitlab_conns_1 = gitlab_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        let _ = fetch_gitlab_update(no_redirect_client(), &gitlab_srv.base_url, "tok").await;
+        let gitlab_conns_2 = gitlab_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        assert_eq!(gitlab_conns_2, gitlab_conns_1);
+
+        // 4. GitHub (user + 12 repo pages)
+        let github_srv = start_mock_server(delay, |path| {
+            if path == "/user" {
+                MockResponse::ok_json(json!({ "public_repos": 1200, "owned_private_repos": 0 }))
+            } else if path.starts_with("/user/repos") {
+                let repos: Vec<Value> =
+                    (0..100).map(|_| json!({ "stargazers_count": 1 })).collect();
+                MockResponse::ok_json(Value::Array(repos))
+            } else {
+                MockResponse::ok_json(json!([]))
+            }
+        })
+        .await;
+        let t0 = std::time::Instant::now();
+        let gh_res = fetch_github_stats(client(), &github_srv.base_url, "tok").await;
+        let gh_ms = t0.elapsed().as_millis();
+        assert!(matches!(
+            gh_res,
+            GitHubFetch::Stats {
+                total_repos: 1200,
+                stars: 1200
+            }
+        ));
+        let gh_peak = github_srv.stats.peak_requests.load(Ordering::SeqCst);
+        let gh_conns_1 = github_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        let _ = fetch_github_stats(client(), &github_srv.base_url, "tok").await;
+        let gh_conns_2 = github_srv.stats.tcp_connections.load(Ordering::SeqCst);
+        assert_eq!(gh_conns_2, gh_conns_1);
+
+        assert!(stripe_peak > 1 && stripe_peak <= POLLER_CONCURRENCY);
+        assert!(gitea_peak > 1 && gitea_peak <= POLLER_CONCURRENCY);
+        assert!(gitlab_peak > 1 && gitlab_peak <= POLLER_CONCURRENCY);
+        assert!(gh_peak > 1 && gh_peak <= POLLER_CONCURRENCY);
+
+        println!("BENCH stripe: {stripe_ms}ms peak={stripe_peak} conns1={stripe_conns_1} conns2={stripe_conns_2}");
+        println!("BENCH gitea:  {gitea_ms}ms peak={gitea_peak} conns1={gitea_conns_1} conns2={gitea_conns_2}");
+        println!("BENCH gitlab: {gitlab_ms}ms peak={gitlab_peak} conns1={gitlab_conns_1} conns2={gitlab_conns_2}");
+        println!("BENCH github: {gh_ms}ms peak={gh_peak} conns1={gh_conns_1} conns2={gh_conns_2}");
     }
 }
