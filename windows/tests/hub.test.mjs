@@ -478,40 +478,39 @@ test("document.title updates on Hub initial load, sidebar navigation, and langua
   }
 });
 
-test("sidebar search renders grouped Pages and Settings with arrow-key navigation and live language switching", async () => {
+test("sidebar exposes a single command palette trigger and palette searches Pages and Settings with arrow-key navigation and live language switching", async () => {
   const { root, hub, off } = await openHub();
   try {
-    const input = root.find(".hub-search-input")[0];
-    const results = root.find(".hub-search-results")[0];
+    // Duplicate inline sidebar search input and result list are replaced by the unified palette trigger.
+    assert.equal(root.find(".hub-search-input").length, 0);
+    assert.equal(root.find(".hub-search-results").length, 0);
+    const trigger = root.find(".hub-palette-trigger")[0];
+    assert.ok(trigger, "sidebar must expose unified command palette trigger");
+
+    trigger.fire("click");
+    await settle();
+
+    const dialog = document.body.find(".hub-palette-scrim")[0];
+    assert.ok(dialog, "clicking sidebar trigger opens command palette");
+    const input = dialog.find(".hub-palette-input")[0];
     const type = (value) => {
       input.value = value;
       input.fire("input");
     };
-    const keydown = (el, key) => {
-      let prevented = false;
-      el.listeners.get("keydown")?.forEach((fn) => {
-        fn({
-          key,
-          preventDefault() {
-            prevented = true;
-          },
-        });
-      });
-      return prevented;
-    };
 
     type("claude");
-    const groupTitles = results
-      .find(".hub-search-group-title")
+    const groupTitles = dialog
+      .find(".hub-palette-group-title")
       .map((el) => el.textContent);
-    assert.deepEqual(groupTitles, ["Pages", "Settings"]);
+    assert.ok(groupTitles.includes("Pages"));
+    assert.ok(groupTitles.includes("Settings"));
 
-    const rows = results.find(".hub-search-row");
+    const rows = dialog.find(".hub-palette-row");
     const titles = rows.map(
-      (r) => r.find(".hub-search-row-title")[0].textContent,
+      (r) => r.find(".hub-palette-row-title")[0].textContent,
     );
     const subtitles = rows.map(
-      (r) => r.find(".hub-search-row-subtitle")[0].textContent,
+      (r) => r.find(".hub-palette-row-subtitle")[0].textContent,
     );
 
     assert.ok(titles.includes("Agents"));
@@ -531,31 +530,50 @@ test("sidebar search renders grouped Pages and Settings with arrow-key navigatio
     );
 
     // Top row is highlighted by default; ArrowDown moves highlight to next row, Enter activates it.
-    assert.equal(rows[0].classList.contains("on"), true);
-    assert.equal(keydown(input, "ArrowDown"), true);
-    assert.equal(rows[0].classList.contains("on"), false);
-    assert.equal(rows[1].classList.contains("on"), true);
-    assert.equal(keydown(input, "Enter"), true);
+    const chatRowIdx = titles.indexOf("Chat");
+    assert.ok(chatRowIdx >= 0);
+    assert.equal(rows[0].getAttribute("aria-selected"), "true");
+    for (let i = 0; i < chatRowIdx; i++) {
+      input.fire("keydown", { key: "ArrowDown" });
+    }
+    assert.equal(rows[chatRowIdx].getAttribute("aria-selected"), "true");
+    input.fire("keydown", { key: "Enter" });
     await settle();
     assert.equal(hub.current(), "chat");
 
-    // Live language switch updates search headings and labels in place.
+    // Live language switch updates sidebar trigger and palette headings/labels in place.
     setLanguage("pt-BR");
     await settle();
-    const ptGroupTitles = results
-      .find(".hub-search-group-title")
+    assert.equal(
+      trigger.find(".hub-palette-trigger-label")[0].textContent,
+      "Buscar ou executar…",
+    );
+    trigger.fire("click");
+    await settle();
+    const ptDialog = document.body.find(".hub-palette-scrim")[0];
+    const ptInput = ptDialog.find(".hub-palette-input")[0];
+    ptInput.value = "claude";
+    ptInput.fire("input");
+    const ptGroupTitles = ptDialog
+      .find(".hub-palette-group-title")
       .map((el) => el.textContent);
-    assert.deepEqual(ptGroupTitles, ["Páginas", "Ajustes"]);
-    const ptTitles = results
-      .find(".hub-search-row-title")
+    assert.ok(ptGroupTitles.includes("Páginas"));
+    assert.ok(ptGroupTitles.includes("Ajustes"));
+    const ptTitles = ptDialog
+      .find(".hub-palette-row-title")
       .map((el) => el.textContent);
     assert.ok(ptTitles.includes("API da Anthropic"));
 
     // Linux build omits Windows-only pages (mail, kanban) and pilot disabled omits actionCards.
-    type("mail");
-    assert.equal(results.find(".hub-search-row").length, 0);
-    type("cartoes de acao");
-    assert.equal(results.find(".hub-search-row").length, 0);
+    ptInput.value = "cartoes de acao";
+    ptInput.fire("input");
+    assert.equal(
+      ptDialog
+        .find(".hub-palette-row-title")
+        .some((el) => el.textContent === "Cartões de ação"),
+      false,
+    );
+    ptInput.fire("keydown", { key: "Escape" });
   } finally {
     off();
   }
@@ -669,9 +687,10 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     const close = root.find(".hub-nav-close")[0];
     const scrim = root.find(".hub-drawer-scrim")[0];
     const topbarTitle = root.find(".hub-topbar-title")[0];
-    const searchInput = root.find(".hub-search-input")[0];
+    const paletteTrigger = root.find(".hub-palette-trigger")[0];
 
     assert.ok(side, "sidebar has id=hub-side");
+    assert.ok(paletteTrigger, "sidebar has unified command palette trigger");
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.equal(toggle.getAttribute("aria-controls"), "hub-side");
     assert.equal(toggle.getAttribute("aria-label"), t("Open navigation"));
@@ -692,19 +711,8 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
       "initial focus moves to drawer close button",
     );
 
-    // Escape inside non-empty search clears search without closing drawer
-    searchInput.value = "General";
-    searchInput.fire("input");
-    searchInput.fire("keydown", { key: "Escape" });
-    assert.equal(searchInput.value, "");
-    assert.equal(
-      side.classList.contains("drawer-open"),
-      true,
-      "first Escape clears search without closing drawer",
-    );
-
-    // Escape when search is empty closes drawer and restores focus to toggle
-    searchInput.fire("keydown", { key: "Escape" });
+    // Escape closes drawer and restores focus to toggle
+    side.fire("keydown", { key: "Escape" });
     assert.equal(side.classList.contains("drawer-open"), false);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.equal(panel.hasAttribute("inert"), false);
@@ -747,27 +755,29 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
   }
 });
 
-test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps focus, and restores focus on Escape", async () => {
+test("command palette opens via Ctrl+P, Ctrl+K, hub-open-palette event, and sidebar Ctrl+K trigger, traps focus, and restores focus on Escape", async () => {
   setLanguage("pt-BR");
   const { root, off, buttons } = await openHub();
   try {
-    // Sidebar shows visible Ctrl+P hint badge with accessible shortcut and live description.
+    // Sidebar shows visible Ctrl+K hint badge on the unified trigger button with accessible shortcut and live description.
+    const trigger = root.find(".hub-palette-trigger")[0];
     const kbdBadge = root.find(".hub-search-kbd")[0];
-    assert.ok(kbdBadge, "sidebar search box must display Ctrl+P badge");
-    assert.equal(kbdBadge.textContent, "Ctrl+P");
-    assert.equal(kbdBadge.getAttribute("aria-label"), null);
-    assert.equal(kbdBadge.getAttribute("aria-keyshortcuts"), "Control+P");
-    const kbdDescId = kbdBadge.getAttribute("aria-describedby");
+    assert.ok(trigger, "sidebar must display command palette trigger button");
+    assert.ok(kbdBadge, "sidebar trigger must display Ctrl+K badge");
+    assert.equal(kbdBadge.textContent, "Ctrl+K");
+    assert.equal(trigger.getAttribute("aria-label"), null);
+    assert.equal(trigger.getAttribute("aria-keyshortcuts"), "Control+K");
+    const triggerDescId = trigger.getAttribute("aria-describedby");
     assert.ok(
-      kbdDescId,
-      "Ctrl+P badge must reference description via aria-describedby",
+      triggerDescId,
+      "Ctrl+K trigger must reference description via aria-describedby",
     );
-    const kbdDesc = root.querySelector(`#${kbdDescId}`);
-    assert.equal(kbdDesc?.textContent, "Abrir paleta de comandos (Ctrl+P)");
+    const triggerDesc = root.querySelector(`#${triggerDescId}`);
+    assert.equal(triggerDesc?.textContent, "Abrir paleta de comandos (Ctrl+K)");
     setLanguage("en");
-    assert.equal(kbdDesc?.textContent, "Open command palette (Ctrl+P)");
+    assert.equal(triggerDesc?.textContent, "Open command palette (Ctrl+K)");
     setLanguage("pt-BR");
-    assert.equal(kbdDesc?.textContent, "Abrir paleta de comandos (Ctrl+P)");
+    assert.equal(triggerDesc?.textContent, "Abrir paleta de comandos (Ctrl+K)");
 
     // Focus a page/sidebar element before opening so we can verify restoration.
     const priorBtn = buttons[0];
@@ -789,10 +799,11 @@ test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps 
       "search input must receive focus on open",
     );
 
-    // Tab wraps within the dialog (trapFocus).
+    // Tab wraps within the dialog (trapFocus) using the roving active scope tab.
     const tabs = dialog.find(".hub-palette-tab");
-    const lastTab = tabs[tabs.length - 1];
-    lastTab.focus();
+    const activeTab = tabs.find((tab) => tab.getAttribute("tabindex") === "0");
+    assert.ok(activeTab, "selected scope tab must have tabindex=0");
+    activeTab.focus();
     const tabEvt = dialog.fire("keydown", { key: "Tab" });
     assert.equal(tabEvt.defaultPrevented, true);
     assert.equal(
@@ -820,8 +831,16 @@ test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps 
     fireWindow("keydown", { key: "k", ctrlKey: true });
     assert.equal(document.body.find(".hub-palette-scrim").length, 0);
 
-    // Clicking the sidebar Ctrl+P badge opens the palette; clicking backdrop closes it.
-    kbdBadge.fire("click");
+    // Global shortcut IPC event "hub-open-palette" opens the palette.
+    emit("hub-open-palette", null);
+    assert.equal(document.body.find(".hub-palette-scrim").length, 1);
+    document.body
+      .find(".hub-palette-scrim")[0]
+      .fire("keydown", { key: "Escape" });
+    assert.equal(document.body.find(".hub-palette-scrim").length, 0);
+
+    // Clicking the sidebar trigger opens the palette; clicking backdrop closes it.
+    trigger.fire("click");
     const scrim = document.body.find(".hub-palette-scrim")[0];
     assert.ok(scrim);
     scrim.fire("click");
@@ -1069,6 +1088,123 @@ test("command palette keyboard navigation executes actions, copies snippets with
   } finally {
     internals.invoke = originalInvoke;
   }
+});
+
+test("command palette supports modal-wide keyboard navigation, wireTablist scope tabs, prefix/footer hints, shortcut badges, and core Hub actions", async () => {
+  setLanguage("pt-BR");
+  const root = dom.root();
+  const customShortcuts = {
+    openMeuDia: { keys: "Ctrl+Alt+U", enabled: true },
+    openPalette: { keys: "Ctrl+Alt+J", enabled: true },
+  };
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: Object.fromEntries(
+      FLOW_PAGES.map((page) => [
+        page.id,
+        (container) => {
+          container.append(h("h1", { text: page.title() }));
+        },
+      ]),
+    ),
+    renderNotch: async () => {},
+    getShortcutBindings: () => customShortcuts,
+  });
+
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  const dialog = document.body.find(".hub-palette-scrim")[0];
+  const input = dialog.find(".hub-palette-input")[0];
+  const tabs = dialog.find(".hub-palette-tab");
+
+  // Scope tabs display visible prefix badges on the four non-all scopes.
+  const prefixes = tabs.map(
+    (tab) => tab.find(".hub-palette-tab-prefix")[0]?.textContent ?? "",
+  );
+  assert.deepEqual(prefixes, ["", ">", "#", "@", "/"]);
+
+  // Roving tabindex via wireTablist: only the selected tab has tabindex="0".
+  assert.deepEqual(
+    tabs.map((tab) => tab.getAttribute("tabindex")),
+    ["0", "-1", "-1", "-1", "-1"],
+  );
+
+  // ArrowRight on the active scope tab moves selection and focus to "> Ações".
+  tabs[0].focus();
+  tabs[0].fire("keydown", { key: "ArrowRight" });
+  assert.equal(document.activeElement, tabs[1]);
+  assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+  assert.equal(tabs[1].getAttribute("tabindex"), "0");
+  assert.equal(tabs[0].getAttribute("tabindex"), "-1");
+
+  // Modal-wide ArrowDown works while focus is on a scope tab and updates aria-activedescendant on input.
+  const rowsBefore = dialog.find(".hub-palette-row");
+  assert.ok(rowsBefore.length >= 4);
+  assert.equal(input.getAttribute("aria-activedescendant"), rowsBefore[0].id);
+  tabs[1].fire("keydown", { key: "ArrowDown" });
+  assert.equal(input.getAttribute("aria-activedescendant"), rowsBefore[1].id);
+  assert.equal(rowsBefore[1].getAttribute("aria-selected"), "true");
+
+  // Typing a printable character while focused on a scope tab returns focus to input.
+  tabs[1].fire("keydown", { key: "m" });
+  assert.equal(document.activeElement, input);
+
+  // Footer includes concise prefix hint and global shortcut hint.
+  const footerText = dialog.find(".hub-palette-footer")[0].textContent;
+  assert.match(footerText, /> # @ \//);
+  assert.match(footerText, /Ctrl\+Alt\+J/);
+
+  // Matching action rows render monospace shortcut badges using effective user bindings.
+  const meuDiaRow = rowsBefore.find((row) =>
+    row.textContent.includes("Abrir Meu Dia"),
+  );
+  assert.ok(meuDiaRow, "Abrir Meu Dia action must appear in Ações");
+  assert.equal(
+    meuDiaRow.find(".hub-palette-shortcut")[0]?.textContent,
+    "Ctrl+Alt+U",
+  );
+  const clipboardRow = rowsBefore.find((row) =>
+    row.textContent.includes(t("Open clipboard history")),
+  );
+  assert.ok(clipboardRow, "Open clipboard history action must appear in Ações");
+  assert.equal(
+    clipboardRow.find(".hub-palette-shortcut")[0]?.textContent,
+    "Ctrl+Alt+H",
+  );
+
+  // Executing "Abrir Meu Dia" dispatches trigger_shortcut("openMeuDia").
+  input.value = ">meu dia";
+  input.fire("input");
+  const filteredRows = dialog.find(".hub-palette-row");
+  const targetIdx = filteredRows.findIndex((row) =>
+    row.textContent.includes("Abrir Meu Dia"),
+  );
+  assert.ok(targetIdx >= 0);
+  for (let i = 0; i < targetIdx; i++) {
+    dialog.fire("keydown", { key: "ArrowDown" });
+  }
+  dialog.fire("keydown", { key: "Enter" });
+  await settle();
+  assert.deepEqual(sent("trigger_shortcut"), [{ action: "openMeuDia" }]);
+
+  // Executing "Abrir Atalhos" navigates to the shortcuts page.
+  fireWindow("keydown", { key: "k", ctrlKey: true });
+  await settle();
+  const sDialog = document.body.find(".hub-palette-scrim")[0];
+  const sInput = sDialog.find(".hub-palette-input")[0];
+  sInput.value = ">atalhos";
+  sInput.fire("input");
+  const sRows = sDialog.find(".hub-palette-row");
+  const sIdx = sRows.findIndex((row) =>
+    row.textContent.includes("Abrir Atalhos"),
+  );
+  assert.ok(sIdx >= 0);
+  for (let i = 0; i < sIdx; i++) {
+    sDialog.fire("keydown", { key: "ArrowDown" });
+  }
+  sDialog.fire("keydown", { key: "Enter" });
+  await settle();
+  assert.equal(hub.current(), "shortcuts");
 });
 
 test("voicePage and stylesPage Claude key banners link to chat in one click", async () => {

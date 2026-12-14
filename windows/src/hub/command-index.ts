@@ -3,13 +3,29 @@
 // recent items in localStorage, and on-demand local records (tasks, notes,
 // snippets, dictionary) cached in memory with a short TTL.
 
-import { TasksBridge } from "../core/bridge";
+import type { HistorySession, HistoryState } from "../core/agent-usage";
+import { Bridge, TasksBridge } from "../core/bridge";
 import {
   FlowBridge,
   type NoteSummary,
   type Replacement,
   type Snippet,
 } from "../core/flow";
+import {
+  ACTIVE_COLUMNS,
+  columnTitle,
+  isSessionCard,
+  KanbanBridge,
+  type KanbanCard,
+  type KanbanKind,
+} from "../core/kanban";
+import {
+  SHORTCUTS,
+  displayKeys,
+  effective,
+  type Bindings,
+  type ShortcutId,
+} from "../core/shortcuts";
 import { formatDueLabel, type TodoItem } from "../core/tasks";
 import { t } from "../i18n/i18n";
 import {
@@ -27,6 +43,8 @@ export type PaletteItemKind =
   | "task"
   | "note"
   | "snippet"
+  | "board-card"
+  | "session"
   | "page"
   | "setting"
   | "dictionary";
@@ -34,7 +52,12 @@ export type PaletteItemKind =
 export type PaletteActionId =
   | "new-task"
   | "start-note"
+  | "open-meu-dia"
   | "sync-tasks"
+  | "open-clipboard"
+  | "open-chat"
+  | "open-mail"
+  | "open-shortcuts"
   | "toggle-dictation";
 
 export interface PaletteItem {
@@ -44,9 +67,11 @@ export interface PaletteItem {
   subtitle: string;
   icon: string;
   mono?: boolean;
+  shortcut?: string;
   page?: PageId;
   anchor?: string;
   itemId?: string;
+  boardCardKind?: KanbanKind;
   actionId?: PaletteActionId;
   captureText?: string;
   snippetText?: string;
@@ -65,6 +90,8 @@ export interface PaletteLocalData {
   snippets: Snippet[];
   words: string[];
   replacements: Replacement[];
+  boardCards?: KanbanCard[];
+  sessions?: HistorySession[];
 }
 
 export interface ParsedPaletteQuery {
@@ -80,6 +107,7 @@ export interface CommandIndexOptions {
   getVisiblePages: () => ReadonlySet<PageId>;
   getPlatform: () => "windows" | "linux";
   getDictationEnabled: () => boolean;
+  getShortcutBindings?: () => Bindings | undefined;
   ttlMs?: number;
   now?: () => number;
   loadLocalData?: () => Promise<PaletteLocalData>;
@@ -127,6 +155,8 @@ export function parsePaletteQuery(
   };
 }
 
+const ACTIVE_COLUMN_SET = new Set(ACTIVE_COLUMNS);
+
 function emptyLocalData(): PaletteLocalData {
   return {
     tasks: [],
@@ -134,22 +164,32 @@ function emptyLocalData(): PaletteLocalData {
     snippets: [],
     words: [],
     replacements: [],
+    boardCards: [],
+    sessions: [],
   };
 }
 
 async function defaultLoadLocalData(): Promise<PaletteLocalData> {
-  const [tasksRes, notesRes, snippetsRes, wordsRes] = await Promise.allSettled([
-    TasksBridge.state(),
-    FlowBridge.notesList(),
-    FlowBridge.snippets(),
-    FlowBridge.words(),
-  ]);
+  const [tasksRes, notesRes, snippetsRes, wordsRes, boardRes, usageRes] =
+    await Promise.allSettled([
+      TasksBridge.state(),
+      FlowBridge.notesList(),
+      FlowBridge.snippets(),
+      FlowBridge.words(),
+      KanbanBridge.board(),
+      Bridge.agentUsageRead(),
+    ]);
 
   const tasksSnap = tasksRes.status === "fulfilled" ? tasksRes.value : null;
   const notesState = notesRes.status === "fulfilled" ? notesRes.value : null;
   const snippetsList =
     snippetsRes.status === "fulfilled" ? snippetsRes.value : null;
   const wordsData = wordsRes.status === "fulfilled" ? wordsRes.value : null;
+  const boardSnap =
+    boardRes.status === "fulfilled" && boardRes.value.ok
+      ? boardRes.value.value
+      : null;
+  const usageSnap = usageRes.status === "fulfilled" ? usageRes.value : null;
 
   return {
     tasks: Array.isArray(tasksSnap?.items)
@@ -161,6 +201,10 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     replacements: Array.isArray(wordsData?.replacements)
       ? wordsData.replacements
       : [],
+    boardCards: Array.isArray(boardSnap?.cards)
+      ? boardSnap.cards.filter((card) => ACTIVE_COLUMN_SET.has(card.column))
+      : [],
+    sessions: Array.isArray(usageSnap?.history) ? usageSnap.history : [],
   };
 }
 
@@ -225,6 +269,35 @@ function formatTaskSubtitle(task: TodoItem): string {
   return dueLabel ? `${dueLabel} · ${tasksLabel}` : tasksLabel;
 }
 
+function formatBoardCardSubtitle(card: KanbanCard): string {
+  const col = columnTitle(card.column);
+  const board = t("Board");
+  return isSessionCard(card)
+    ? `${t("Resume session")} · ${col} · ${board}`
+    : `${col} · ${board}`;
+}
+
+function sessionStateLabel(state: HistoryState): string {
+  switch (state) {
+    case "active":
+      return t("Session in progress");
+    case "done":
+      return t("Session completed");
+    case "error":
+      return t("Ended with an error");
+    case "interrupted":
+      return t("Interrupted");
+    default:
+      return t("Unknown state");
+  }
+}
+
+function formatSessionSubtitle(session: HistorySession): string {
+  return [session.agent, sessionStateLabel(session.state), session.date]
+    .filter((part) => typeof part === "string" && part.trim().length > 0)
+    .join(" · ");
+}
+
 function matchesAllWords(qWords: string[], haystack: string): boolean {
   if (qWords.length === 0) return true;
   const norm = normalize(haystack);
@@ -242,9 +315,19 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
   let inFlight: Promise<boolean> | null = null;
   let recents: PaletteItem[] = readRecentsFromStorage();
 
+  function resolveShortcut(id: ShortcutId): string | undefined {
+    const def = SHORTCUTS.find((d) => d.id === id);
+    if (!def) return undefined;
+    const binding = effective(def, opts.getShortcutBindings?.());
+    if (!binding.enabled || !binding.keys.trim()) return undefined;
+    return displayKeys(binding.keys);
+  }
+
   function buildStaticActions(term: string): PaletteItem[] {
     const dictationOn = opts.getDictationEnabled();
+    const visiblePages = opts.getVisiblePages();
     const actions: PaletteItem[] = [];
+    const newTaskShortcut = resolveShortcut("captureTask");
 
     if (term.length > 0) {
       actions.push({
@@ -254,6 +337,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         title: t("New task: {0}", { 0: term }),
         subtitle: t("Open capture in Tasks"),
         icon: "plus",
+        shortcut: newTaskShortcut,
         captureText: term,
         keywords: ["nova tarefa", "criar tarefa", "new task", "add task"],
       });
@@ -265,6 +349,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         title: t("New task"),
         subtitle: t("Open capture in Tasks"),
         icon: "plus",
+        shortcut: newTaskShortcut,
         captureText: "",
         keywords: ["nova tarefa", "criar tarefa", "captura", "new task"],
       });
@@ -278,6 +363,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         title: t("Start voice note"),
         subtitle: t("Open Notetaker and start recording"),
         icon: "record",
+        shortcut: resolveShortcut("noteIdea"),
         keywords: [
           "iniciar anotacao",
           "gravar nota",
@@ -288,6 +374,22 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         ],
       },
       {
+        id: "action.open-meu-dia",
+        kind: "action",
+        actionId: "open-meu-dia",
+        title: t("Open My Day"),
+        subtitle: t("Go to daily summary"),
+        icon: "calendar",
+        shortcut: resolveShortcut("openMeuDia"),
+        keywords: [
+          "meu dia",
+          "resumo diario",
+          "hoje",
+          "my day",
+          "daily summary",
+        ],
+      },
+      {
         id: "action.sync-tasks",
         kind: "action",
         actionId: "sync-tasks",
@@ -295,6 +397,56 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         subtitle: t("Sync tasks now"),
         icon: "check",
         keywords: ["sincronizar", "tarefas", "sync", "tasks"],
+      },
+      {
+        id: "action.open-clipboard",
+        kind: "action",
+        actionId: "open-clipboard",
+        title: t("Open clipboard history"),
+        subtitle: t("View recently copied items"),
+        icon: "copy",
+        shortcut: resolveShortcut("clipboardHistory"),
+        keywords: [
+          "historico",
+          "transferencia",
+          "copiados",
+          "clipboard",
+          "paste",
+        ],
+      },
+      {
+        id: "action.open-chat",
+        kind: "action",
+        actionId: "open-chat",
+        title: t("Open Chat"),
+        subtitle: t("Chat with the assistant in the Hub"),
+        icon: "chat",
+        shortcut: resolveShortcut("openChat"),
+        keywords: ["chat", "conversa", "assistente", "ia", "claude"],
+      },
+    );
+
+    if (visiblePages.has("mailOverview")) {
+      actions.push({
+        id: "action.open-mail",
+        kind: "action",
+        actionId: "open-mail",
+        title: t("Open Mail"),
+        subtitle: t("Open email overview"),
+        icon: "tray",
+        keywords: ["email", "e-mail", "mail", "outlook", "caixa de entrada"],
+      });
+    }
+
+    actions.push(
+      {
+        id: "action.open-shortcuts",
+        kind: "action",
+        actionId: "open-shortcuts",
+        title: t("Open Shortcuts"),
+        subtitle: t("View and configure keyboard shortcuts"),
+        icon: "keyboard",
+        keywords: ["atalhos", "teclado", "hotkeys", "shortcuts", "keys"],
       },
       {
         id: "action.toggle-dictation",
@@ -406,6 +558,80 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       icon: "bolt",
       mono: true,
       snippetText: snippet.text,
+    }));
+  }
+
+  function matchBoardCards(qWords: string[]): PaletteItem[] {
+    if (qWords.length === 0) return [];
+    if (!opts.getVisiblePages().has("kanban")) return [];
+    const activeCards = (localData.boardCards ?? []).filter((card) =>
+      ACTIVE_COLUMN_SET.has(card.column),
+    );
+    const matched = activeCards.filter((card) =>
+      matchesAllWords(
+        qWords,
+        [
+          card.title,
+          card.summary ?? "",
+          card.mail?.sender ?? "",
+          card.mail?.subject ?? "",
+          columnTitle(card.column),
+          "quadro",
+          "kanban",
+          "cartao",
+          isSessionCard(card) ? "sessao" : "",
+        ].join(" "),
+      ),
+    );
+    return matched.slice(0, MAX_PER_GROUP).map((card) => ({
+      id: `board.${card.id}`,
+      kind: "board-card",
+      itemId: card.id,
+      boardCardKind: card.kind,
+      page: "kanban",
+      title: card.title,
+      subtitle: formatBoardCardSubtitle(card),
+      icon: isSessionCard(card) ? "terminal" : "columns",
+    }));
+  }
+
+  function matchSessions(qWords: string[]): PaletteItem[] {
+    if (qWords.length === 0) return [];
+    const sorted = [...(localData.sessions ?? [])].sort((a, b) => {
+      const ta = a.lastActiveAt ? Date.parse(a.lastActiveAt) : 0;
+      const tb = b.lastActiveAt ? Date.parse(b.lastActiveAt) : 0;
+      return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+    });
+    const matched = sorted.filter((session) =>
+      matchesAllWords(
+        qWords,
+        [
+          session.project ?? "",
+          session.agent,
+          session.date,
+          session.state,
+          sessionStateLabel(session.state),
+          "sessao",
+          "sessoes",
+          "session",
+          "sessions",
+          "agente",
+          "agentes",
+          "agent",
+        ].join(" "),
+      ),
+    );
+    return matched.slice(0, MAX_PER_GROUP).map((session) => ({
+      id: `session.${session.sessionId}`,
+      kind: "session",
+      itemId: session.sessionId,
+      page: "insights",
+      title:
+        session.project && session.project.trim().length > 0
+          ? session.project.trim()
+          : `${session.agent} · ${t("Project not identified")}`,
+      subtitle: formatSessionSubtitle(session),
+      icon: "terminal",
     }));
   }
 
@@ -542,6 +768,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       }
 
       pushGroup("actions", t("Actions"), matchActions(qWords, term));
+      pushGroup("board", t("Board"), matchBoardCards(qWords));
+      pushGroup("sessions", t("Recent sessions"), matchSessions(qWords));
       pushGroup("tasks", t("Tasks"), matchTasks(qWords));
       pushGroup("notes", t("Annotations"), matchNotes(qWords));
       pushGroup("snippets", t("Snippets"), matchSnippets(qWords));
@@ -591,6 +819,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
               title: t("New task"),
               subtitle: t("Open capture in Tasks"),
               icon: "plus",
+              shortcut: resolveShortcut("captureTask"),
               captureText: "",
             }
           : {
@@ -600,9 +829,11 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
               subtitle: item.subtitle,
               icon: item.icon,
               mono: item.mono,
+              shortcut: item.shortcut,
               page: item.page,
               anchor: item.anchor,
               itemId: item.itemId,
+              boardCardKind: item.boardCardKind,
               actionId: item.actionId,
               snippetText: item.snippetText,
             };

@@ -189,6 +189,29 @@ main#hub-main:focus-visible {
   box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
 }
 
+button.hub-palette-trigger {
+  width: calc(100% - 8px);
+  justify-content: space-between;
+  text-align: start;
+  color: var(--hub-secondary);
+  font: 500 12.5px/1.2 var(--font);
+  cursor: pointer;
+}
+
+button.hub-palette-trigger:hover {
+  background: var(--hub-surface);
+  color: var(--hub-text);
+  border-color: var(--hub-line-strong);
+}
+
+.hub-palette-trigger-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hub-search svg.hub-search-icon {
   width: 13px;
   height: 13px;
@@ -7825,6 +7848,8 @@ button.hub-icon.tasks-cal-close {
 
 /* ── WCAG 2.2 SC 2.5.8 hit-target expansion (shared --target-min from core/targets.css) ── */
 .hub-search-clear::before,
+.hub-search-kbd::before,
+.hub-palette-clear::before,
 .hub-todo input[type="checkbox"]::before,
 .notes-checkbox::before,
 .tasks-checkbox::before,
@@ -7856,6 +7881,7 @@ button.hub-icon.tasks-cal-close {
 
 /* ── Sidebar Ctrl+P hint badge ────────────────────────────────────────────── */
 .hub-search-kbd {
+  position: relative;
   flex-shrink: 0;
   padding: 2px 6px;
   border-radius: 5px;
@@ -7924,7 +7950,7 @@ button.hub-icon.tasks-cal-close {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 10px 14px;
+  padding: 8px 14px;
   border-radius: 12px;
   border: 1px solid var(--hub-line-strong);
   background: var(--hub-field);
@@ -7950,6 +7976,7 @@ button.hub-icon.tasks-cal-close {
 .hub-palette-input {
   flex: 1;
   min-width: 0;
+  min-height: var(--target-min);
   border: 0;
   background: transparent;
   color: var(--hub-text);
@@ -7971,6 +7998,7 @@ button.hub-icon.tasks-cal-close {
 }
 
 .hub-palette-clear {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -8022,25 +8050,44 @@ button.hub-icon.tasks-cal-close {
 }
 
 .hub-palette-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   flex-shrink: 0;
   padding: 4px 10px;
   border-radius: 8px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--hub-muted);
+  border: 1px solid var(--hub-line);
+  background: var(--hub-field);
+  color: var(--hub-secondary);
   font: 500 12px/1.3 var(--font);
   transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
+.hub-palette-tab-prefix {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(243, 238, 230, 0.06);
+  color: var(--hub-muted);
+  font: 500 10.5px/1.35 var(--mono);
+}
+
 .hub-palette-tab:hover {
-  background: rgba(243, 238, 230, 0.05);
+  background: rgba(243, 238, 230, 0.06);
   color: var(--hub-text);
 }
 
 .hub-palette-tab.active {
-  border-color: rgba(233, 154, 61, 0.38);
+  border-color: rgba(233, 154, 61, 0.45);
   background: var(--hub-accent-soft);
-  color: var(--hub-text);
+  color: var(--hub-accent);
+}
+
+.hub-palette-tab.active .hub-palette-tab-prefix {
+  background: rgba(233, 154, 61, 0.16);
+  color: var(--hub-accent);
 }
 
 .hub-palette-tab:focus-visible,
@@ -8092,6 +8139,7 @@ button.hub-icon.tasks-cal-close {
 .hub-palette-row.active {
   border-color: rgba(233, 154, 61, 0.28);
   background: var(--hub-accent-soft);
+  box-shadow: inset 2px 0 0 var(--hub-accent);
 }
 
 .hub-palette-row-main {
@@ -8161,14 +8209,32 @@ button.hub-icon.tasks-cal-close {
   color: var(--hub-secondary);
 }
 
+.hub-palette-row-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.hub-palette-shortcut {
+  flex-shrink: 0;
+  padding: 2px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--hub-line-strong);
+  background: rgba(243, 238, 230, 0.05);
+  color: var(--hub-secondary);
+  font: 500 10.5px/1.25 var(--mono);
+  letter-spacing: 0.01em;
+}
+
 .hub-palette-enter {
   flex-shrink: 0;
   padding: 2px 6px;
   border-radius: 5px;
-  border: 1px solid rgba(233, 154, 61, 0.35);
-  background: rgba(233, 154, 61, 0.12);
-  color: var(--hub-text);
-  font: 500 10px/1.25 var(--mono);
+  border: 1px solid rgba(233, 154, 61, 0.45);
+  background: rgba(233, 154, 61, 0.16);
+  color: var(--hub-accent);
+  font: 500 10.5px/1.25 var(--mono);
 }
 
 .hub-palette-empty {
@@ -8193,7 +8259,19 @@ button.hub-icon.tasks-cal-close {
 .hub-palette-footer-hints {
   display: flex;
   align-items: center;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 14px;
+}
+
+.hub-palette-footer-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.hub-palette-footer-sep {
+  color: var(--hub-line-strong);
 }
 
 .hub-palette-hint {
