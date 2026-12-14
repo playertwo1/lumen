@@ -318,7 +318,7 @@ fn find_ambiguous_time(folded: &str) -> Option<&'static str> {
 
 fn find_explicit_date(
     folded: &str,
-    current_year: i32,
+    current_year: i64,
     today_days: i64,
 ) -> Option<(String, String)> {
     for token in folded.split(|c: char| c.is_whitespace() || c == ',' || c == ';') {
@@ -330,7 +330,7 @@ fn find_explicit_date(
     None
 }
 
-fn parse_explicit_date_token(tok: &str, current_year: i32, today_days: i64) -> Option<String> {
+fn parse_explicit_date_token(tok: &str, current_year: i64, today_days: i64) -> Option<String> {
     let parts: Vec<&str> = tok.split('/').collect();
     if parts.len() != 2 && parts.len() != 3 {
         return None;
@@ -340,8 +340,8 @@ fn parse_explicit_date_token(tok: &str, current_year: i32, today_days: i64) -> O
     if day_str.is_empty() || day_str.len() > 2 || month_str.len() != 2 {
         return None;
     }
-    let dd: u32 = day_str.parse().ok()?;
-    let mm: u32 = month_str.parse().ok()?;
+    let dd: i64 = day_str.parse().ok()?;
+    let mm: i64 = month_str.parse().ok()?;
     if !(1..=12).contains(&mm) || !(1..=31).contains(&dd) {
         return None;
     }
@@ -351,7 +351,7 @@ fn parse_explicit_date_token(tok: &str, current_year: i32, today_days: i64) -> O
         if year_str.len() != 4 {
             return None;
         }
-        let yy: i32 = year_str.parse().ok()?;
+        let yy: i64 = year_str.parse().ok()?;
         if !(1970..=2100).contains(&yy) {
             return None;
         }
