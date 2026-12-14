@@ -337,6 +337,10 @@ const REOPEN_BACKOFFS: [Duration; 3] = [
     Duration::from_millis(450),
 ];
 
+/// Maximum number of stream reopens allowed in a single capture session before
+/// treating a flapping device as unrecoverably failed.
+const MAX_SESSION_REOPENS: u64 = 3;
+
 /// An open input. Dropping it (or `stop`) closes the device.
 pub struct Capture {
     stop: Option<mpsc::Sender<AudioEvent>>,
@@ -388,6 +392,7 @@ impl Capture {
                     thread_tx,
                     thread_health,
                     &REOPEN_BACKOFFS,
+                    MAX_SESSION_REOPENS,
                     stream,
                     |stream_gen, tx| open_and_play_stream(&source, &gate, &tx, stream_gen),
                 );
@@ -464,12 +469,13 @@ fn stop_requested(event_rx: &mpsc::Receiver<AudioEvent>) -> bool {
 }
 
 /// Event loop for `coucou-audio`: waits for stop or stream errors, dropping dead
-/// streams and attempting bounded reopens with backoff.
+/// streams and attempting bounded reopens with backoff up to `max_reopens` per session.
 fn run_capture_loop<S, F>(
     event_rx: mpsc::Receiver<AudioEvent>,
     event_tx: mpsc::Sender<AudioEvent>,
     health: Arc<AtomicU8>,
     backoffs: &[Duration],
+    max_reopens: u64,
     initial_stream: S,
     mut open_stream: F,
 ) where
@@ -487,13 +493,20 @@ fn run_capture_loop<S, F>(
                     continue;
                 }
                 err_count += 1;
+                // Drop the dead stream before attempting reopen (or failing) so WASAPI releases it.
+                drop(stream.take());
+                if err_count > max_reopens {
+                    health.store(CaptureHealth::Failed.as_u8(), Ordering::Release);
+                    crate::log::line(format!(
+                        "audio: reopen_cap_exhausted gen={stream_gen} err_count={err_count} max_reopens={max_reopens}"
+                    ));
+                    return;
+                }
                 let started = Instant::now();
                 health.store(CaptureHealth::Recovering.as_u8(), Ordering::Release);
                 crate::log::line(format!(
                     "audio: stream_error gen={stream_gen} err_count={err_count}"
                 ));
-                // Drop the dead stream before attempting reopen so WASAPI releases it.
-                drop(stream.take());
 
                 let mut recovered = false;
                 for (idx, &delay) in backoffs.iter().enumerate() {
@@ -1234,6 +1247,7 @@ mod tests {
                 thread_tx,
                 thread_health,
                 &backoffs,
+                MAX_SESSION_REOPENS,
                 initial,
                 move |_gen, _tx| {
                     let n = thread_attempts.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1307,6 +1321,7 @@ mod tests {
                 thread_tx,
                 thread_health,
                 &backoffs,
+                MAX_SESSION_REOPENS,
                 initial,
                 move |_gen, _tx| {
                     thread_attempts.fetch_add(1, Ordering::SeqCst);
@@ -1350,6 +1365,7 @@ mod tests {
                 thread_tx,
                 thread_health,
                 &backoffs,
+                MAX_SESSION_REOPENS,
                 initial,
                 move |_gen, _tx| {
                     thread_attempts.fetch_add(1, Ordering::SeqCst);
@@ -1405,6 +1421,7 @@ mod tests {
                 thread_tx,
                 thread_health,
                 &backoffs,
+                MAX_SESSION_REOPENS,
                 initial,
                 move |_gen, _tx| {
                     thread_attempts.fetch_add(1, Ordering::SeqCst);
@@ -1433,6 +1450,125 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         assert_eq!(attempts.load(Ordering::SeqCst), 0);
         assert_ne!(
+            CaptureHealth::from_u8(health.load(Ordering::Acquire)),
+            CaptureHealth::Failed
+        );
+    }
+
+    #[test]
+    fn flapping_stream_fails_after_session_reopen_cap_is_exhausted() {
+        use std::sync::atomic::AtomicUsize;
+
+        let (event_tx, event_rx) = mpsc::channel::<AudioEvent>();
+        let health = Arc::new(AtomicU8::new(CaptureHealth::Healthy.as_u8()));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        let initial = FakeStream {
+            drops: drops.clone(),
+        };
+        let thread_tx = event_tx.clone();
+        let thread_health = health.clone();
+        let thread_drops = drops.clone();
+        let thread_attempts = attempts.clone();
+        let backoffs = [Duration::from_millis(2)];
+
+        let handle = std::thread::spawn(move || {
+            run_capture_loop(
+                event_rx,
+                thread_tx,
+                thread_health,
+                &backoffs,
+                MAX_SESSION_REOPENS,
+                initial,
+                move |_gen, _tx| {
+                    thread_attempts.fetch_add(1, Ordering::SeqCst);
+                    Ok(FakeStream {
+                        drops: thread_drops.clone(),
+                    })
+                },
+            );
+        });
+
+        // Reopen succeeds up to MAX_SESSION_REOPENS times across generations 0, 1, 2.
+        for gen in 0..MAX_SESSION_REOPENS {
+            event_tx.send(AudioEvent::StreamError(gen)).unwrap();
+            let expected = (gen + 1) as usize;
+            let deadline = Instant::now() + Duration::from_secs(1);
+            while attempts.load(Ordering::SeqCst) < expected && Instant::now() < deadline {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            assert_eq!(attempts.load(Ordering::SeqCst), expected);
+            assert_eq!(
+                CaptureHealth::from_u8(health.load(Ordering::Acquire)),
+                CaptureHealth::Healthy
+            );
+        }
+
+        // Next error exceeds the session cap: drop stream, mark Failed, and exit without reopening.
+        event_tx
+            .send(AudioEvent::StreamError(MAX_SESSION_REOPENS))
+            .unwrap();
+        handle.join().unwrap();
+
+        assert_eq!(
+            attempts.load(Ordering::SeqCst),
+            MAX_SESSION_REOPENS as usize
+        );
+        assert_eq!(
+            drops.load(Ordering::SeqCst),
+            (MAX_SESSION_REOPENS + 1) as usize,
+            "initial stream plus all reopened streams must be dropped"
+        );
+        assert_eq!(
+            CaptureHealth::from_u8(health.load(Ordering::Acquire)),
+            CaptureHealth::Failed
+        );
+    }
+
+    #[test]
+    fn zero_reopen_cap_fails_immediately_on_first_stream_error() {
+        use std::sync::atomic::AtomicUsize;
+
+        let (event_tx, event_rx) = mpsc::channel::<AudioEvent>();
+        let health = Arc::new(AtomicU8::new(CaptureHealth::Healthy.as_u8()));
+        let drops = Arc::new(AtomicUsize::new(0));
+        let attempts = Arc::new(AtomicUsize::new(0));
+
+        let initial = FakeStream {
+            drops: drops.clone(),
+        };
+        let thread_tx = event_tx.clone();
+        let thread_health = health.clone();
+        let thread_drops = drops.clone();
+        let thread_attempts = attempts.clone();
+        let backoffs = [Duration::from_secs(5)];
+
+        let handle = std::thread::spawn(move || {
+            run_capture_loop(
+                event_rx,
+                thread_tx,
+                thread_health,
+                &backoffs,
+                0,
+                initial,
+                move |_gen, _tx| {
+                    thread_attempts.fetch_add(1, Ordering::SeqCst);
+                    Ok(FakeStream {
+                        drops: thread_drops.clone(),
+                    })
+                },
+            );
+        });
+
+        let started = Instant::now();
+        event_tx.send(AudioEvent::StreamError(0)).unwrap();
+        handle.join().unwrap();
+
+        assert!(started.elapsed() < Duration::from_millis(500));
+        assert_eq!(attempts.load(Ordering::SeqCst), 0);
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        assert_eq!(
             CaptureHealth::from_u8(health.load(Ordering::Acquire)),
             CaptureHealth::Failed
         );
