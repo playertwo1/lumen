@@ -222,13 +222,60 @@ pub fn ref_valida(r: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '_' | '-'))
 }
 
-/// Tecla ou atalho para `press` (`Enter`, `Ctrl+S`, `Ctrl+Shift+N`): ASCII, sem espaços nem controles.
+/// Teclas soltas permitidas em `press` (lista fechada; nada de Alt, Win nem teclas de sistema).
+const TECLAS_SOLTAS: [&str; 17] = [
+    "Enter",
+    "Tab",
+    "Escape",
+    "Backspace",
+    "Delete",
+    "Space",
+    "Home",
+    "End",
+    "PageUp",
+    "PageDown",
+    "Up",
+    "Down",
+    "Left",
+    "Right",
+    "F2",
+    "F5",
+    "F3",
+];
+/// Letras permitidas com Ctrl (copiar, colar, salvar, abrir, novo, buscar, desfazer...). Sem W, Q, P.
+const LETRAS_CTRL: [char; 11] = ['A', 'C', 'F', 'N', 'O', 'S', 'V', 'X', 'Y', 'Z', 'H'];
+/// Teclas de navegação que aceitam Shift para selecionar.
+const TECLAS_SHIFT: [&str; 7] = ["Tab", "Home", "End", "Up", "Down", "Left", "Right"];
+
+/// Forma canônica de uma tecla ou atalho para `press`, só da lista fechada acima; `None` se fora dela.
+/// O risco da ferramenta é fixo no registro; esta lista limita o que o modelo consegue enviar.
+pub fn tecla_canonica(t: &str) -> Option<String> {
+    let partes: Vec<&str> = t.trim().split('+').collect();
+    let acha =
+        |lista: &[&'static str], p: &str| lista.iter().find(|k| k.eq_ignore_ascii_case(p)).copied();
+    match partes.as_slice() {
+        [k] => acha(&TECLAS_SOLTAS, k).map(String::from),
+        [m, k] if m.eq_ignore_ascii_case("ctrl") && k.chars().count() == 1 => {
+            let c = k.chars().next()?.to_ascii_uppercase();
+            LETRAS_CTRL.contains(&c).then(|| format!("Ctrl+{c}"))
+        }
+        [m, k] if m.eq_ignore_ascii_case("shift") => {
+            acha(&TECLAS_SHIFT, k).map(|k| format!("Shift+{k}"))
+        }
+        [m1, m2, k]
+            if m1.eq_ignore_ascii_case("ctrl")
+                && m2.eq_ignore_ascii_case("shift")
+                && k.chars().count() == 1 =>
+        {
+            let c = k.chars().next()?.to_ascii_uppercase();
+            matches!(c, 'N' | 'S' | 'Z').then(|| format!("Ctrl+Shift+{c}"))
+        }
+        _ => None,
+    }
+}
+
 pub fn tecla_valida(t: &str) -> bool {
-    !t.is_empty()
-        && t.len() <= 40
-        && !t.starts_with('-')
-        && t.split('+')
-            .all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    tecla_canonica(t).is_some()
 }
 
 pub struct AgentDesktop<'a> {

@@ -198,9 +198,11 @@ fn planejar_passo(p: &Value) -> Result<Passo, ToolError> {
                 40,
                 "tecla",
             )?;
-            if !adaptador::tecla_valida(&tecla) {
-                return Err(invalido("tecla inválida"));
-            }
+            let Some(tecla) = adaptador::tecla_canonica(&tecla) else {
+                return Err(invalido(
+                    "tecla fora da lista permitida (Enter, Tab, Escape, setas, Ctrl+A/C/F/N/O/S/V/X/Y/Z...)",
+                ));
+            };
             (Acao::Pressionar { tecla }, Alvo::default())
         }
         _ => return Err(invalido("a ação deve ser clicar, digitar ou pressionar")),
@@ -2956,6 +2958,33 @@ mod tests {
             "passos": [{"acao": "pressionar", "tecla": "Ctrl+S; calc"}]
         }))
         .is_err());
+        // Lista fechada: atalhos de sistema e de fechar janela nunca passam.
+        for ruim in [
+            "Win+R",
+            "Alt+F4",
+            "Ctrl+W",
+            "Ctrl+Alt+Delete",
+            "Ctrl+Shift+Escape",
+            "Meta+E",
+            "Ctrl+P",
+            "F4",
+            "Ctrl+",
+            "",
+        ] {
+            assert!(
+                planejar(&json!({
+                    "app": "Notepad",
+                    "passos": [{"acao": "pressionar", "tecla": ruim}]
+                }))
+                .is_err(),
+                "{ruim} deveria ser recusada"
+            );
+        }
+        assert_eq!(
+            adaptador::tecla_canonica("ctrl+s").as_deref(),
+            Some("Ctrl+S")
+        );
+        assert_eq!(adaptador::tecla_canonica("enter").as_deref(), Some("Enter"));
         // `pressionar` atua na janela inteira e recusa `elemento`.
         let err_elem = planejar(&json!({
             "app": "Notepad",
