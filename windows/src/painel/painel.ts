@@ -229,6 +229,12 @@ import {
 import { diaTab, propostaBloco } from "./aba-dia";
 import { githubTab } from "./aba-github";
 import { abaQuadro, colunasDoQuadro } from "./aba-quadro";
+import {
+  filterGroup,
+  itemActionLabel,
+  paneHead,
+  sectionHeading,
+} from "./acessibilidade";
 import { paneErrorView } from "./pane-error";
 
 /** O intervalo de leitura do WhatsApp e do e-mail enquanto o painel está à mostra (ms). */
@@ -1520,16 +1526,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     iconPath: string | null,
     ...children: (HTMLElement | null)[]
   ): HTMLElement {
-    const head = h(
-      "div",
-      { class: "pn-pane-head" },
-      iconPath ? svg(iconPath, 22, { stroke: 1.7 }) : null,
-      h("span", { text: title }),
-    );
     const el = h(
       "aside",
       { class: "pn-pane pn-list", "aria-label": title },
-      head,
+      paneHead(title, iconPath),
     );
     for (const c of children) if (c) el.append(c);
     return el;
@@ -1545,10 +1545,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     kind: "primary" | "plain" | "danger" = "plain",
     icon?: string,
     disabled = false,
+    ariaLabel?: string,
   ): HTMLButtonElement {
     const b = h(
       "button",
-      { type: "button", class: `pn-btn ${kind}`, onclick: run },
+      {
+        type: "button",
+        class: `pn-btn ${kind}`,
+        "aria-label": ariaLabel,
+        onclick: run,
+      },
       icon ? svg(icon, 16, { stroke: 1.8 }) : null,
       h("span", { text: label }),
     );
@@ -1557,10 +1563,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   /** "Excluir" age no primeiro clique: a mensagem vai para Excluídos e o aviso traz o "Restaurar". */
-  function deleteButton(run: () => void): HTMLButtonElement {
+  function deleteButton(
+    run: () => void,
+    ariaLabel?: string,
+  ): HTMLButtonElement {
     return h(
       "button",
-      { type: "button", class: "pn-btn danger", onclick: run },
+      {
+        type: "button",
+        class: "pn-btn danger",
+        "aria-label": ariaLabel,
+        onclick: run,
+      },
       svg(PATHS.trash, 16, { stroke: 1.8 }),
       h("span", { text: t("Delete e-mail") }),
     ) as HTMLButtonElement;
@@ -2053,12 +2067,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Um cabeçalho de seção da lista (o mesmo da aba GitHub): o título e a contagem. */
   function sectionHead(title: string, count: number): HTMLElement {
-    return h(
-      "div",
-      { class: "pn-group" },
-      h("span", { text: title }),
-      h("span", { class: "pn-group-count", text: String(count) }),
-    );
+    return sectionHeading(title, count);
   }
 
   /** O avatar de uma pessoa: as iniciais na cor de quem é (a mesma cor em toda a ilha). */
@@ -2748,9 +2757,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       svg(PATHS.search, 16, { stroke: 1.8 }),
       search,
     );
-    const chips = h(
-      "div",
-      { class: "pn-chips pn-mail-filters" },
+    const chips = filterGroup(
+      t("Inbox filters"),
+      "pn-chips pn-mail-filters",
       ...choices.map((f) =>
         h("button", {
           type: "button",
@@ -3076,9 +3085,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.triage.note)
       out.push(h("div", { class: "pn-small", text: st.triage.note }));
     out.push(
-      h(
-        "div",
-        { class: "pn-chips" },
+      filterGroup(
+        t("Triage filters"),
+        "pn-chips",
         ...TRIAGE_FILTERS.map((f) =>
           h("button", {
             type: "button",
@@ -3100,23 +3109,37 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     for (const item of triageRows(st.triage.items, st.triageFilter)) {
       const tag = triageTag(item);
       const m = item.message;
+      const from = senderName(m);
+      const itemSubject = [from.trim(), m.subject.trim()]
+        .filter(Boolean)
+        .join(" — ");
       list.append(
         h(
           "div",
           { class: "pn-triage-row" },
-          h("span", { class: "pn-avatar sm", text: initials(senderName(m)) }),
+          h("span", { class: "pn-avatar sm", text: initials(from) }),
           h(
             "div",
             { class: "pn-triage-who" },
-            h("span", { class: "pn-from-name", text: senderName(m) }),
+            h("span", { class: "pn-from-name", text: from }),
             h("span", { class: "pn-triage-subject pn-small", text: m.subject }),
           ),
           h(
             "div",
             { class: "pn-triage-actions" },
             h("span", { class: `pn-tag ${tag}`, text: TAG_NAMES[tag]() }),
-            actionButton(t("Open"), () => void openTriage(item), "plain"),
-            deleteButton(() => void deleteTriage(item)),
+            actionButton(
+              t("Open"),
+              () => void openTriage(item),
+              "plain",
+              undefined,
+              false,
+              itemActionLabel(t("Open"), itemSubject),
+            ),
+            deleteButton(
+              () => void deleteTriage(item),
+              itemActionLabel(t("Delete e-mail"), itemSubject),
+            ),
           ),
           h("div", { class: "pn-triage-why pn-small", text: item.reason }),
         ),
