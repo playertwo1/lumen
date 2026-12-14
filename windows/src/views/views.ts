@@ -4,7 +4,7 @@
 
 import { h, svg, clear, dot, highlightRow, listRows, openRow } from "./dom";
 import { announce } from "../core/live-region";
-import { trapFocus, wireTablist } from "./a11y";
+import { createModalHost, wireTablist } from "./a11y";
 import { ICONS } from "./icons";
 import { Ticker } from "./ticker";
 import { State, type AgentTask } from "../core/state";
@@ -90,6 +90,10 @@ export interface ViewActions {
 export interface ViewHost {
   el: HTMLElement;
   sync(): void;
+  /** Called when the view becomes the active expanded Island view. */
+  onEnter?(): void;
+  /** Called when the view stops being the active expanded Island view. */
+  onLeave?(): void;
   /** Called when the view becomes active, for views with a text field. */
   focus?(): void;
   /** Called every frame while the view is on screen. True = needs another frame. */
@@ -1289,7 +1293,14 @@ const MOCHI_RISK_LABELS: Record<"low" | "medium" | "high", string> = {
   high: N_("Risk: High"),
 };
 
-function buildApproval(actions: ViewActions): ViewHost {
+type ModalInertTargetResolver = (
+  viewEl: HTMLElement,
+) => readonly (HTMLElement | null | undefined)[];
+
+function buildApproval(
+  actions: ViewActions,
+  getModalInertTargets?: ModalInertTargetResolver,
+): ViewHost {
   const who = h("div", { id: "approval-title" });
   const code = h("div", { id: "approval-desc", class: "code" });
   const row = h("div", { class: "actions" });
@@ -1298,13 +1309,20 @@ function buildApproval(actions: ViewActions): ViewHost {
     stack(116, 16, who, code, row),
     foldButton(actions),
   );
-  approvalCard.setAttribute("role", "alertdialog");
-  approvalCard.setAttribute("aria-modal", "true");
-  approvalCard.setAttribute("aria-labelledby", "approval-title");
-  approvalCard.setAttribute("aria-describedby", "approval-desc");
   approvalCard.setAttribute("tabindex", "-1");
-  trapFocus(approvalCard, { autoFocus: false });
   const el = h("div", { class: "view" }, approvalCard);
+  const modalHost = createModalHost({
+    container: approvalCard,
+    role: "alertdialog",
+    labelledBy: "approval-title",
+    describedBy: "approval-desc",
+    initialFocus: approvalCard,
+    onEscape: () => actions.foldApproval(),
+    restoreFocus: true,
+    getInertTargets: getModalInertTargets
+      ? () => getModalInertTargets(el)
+      : undefined,
+  });
   let rowKey = "";
   // The card pops up under a cursor that was busy with something else: a click
   // meant for the window underneath must not land on Allow. Clicks in the first
@@ -1351,6 +1369,12 @@ function buildApproval(actions: ViewActions): ViewHost {
   return {
     el,
     focus: focusCard,
+    onEnter() {
+      modalHost.activate();
+    },
+    onLeave() {
+      modalHost.deactivate();
+    },
     sync() {
       const pending = State.pendingApproval;
       const req = pending?.requestId ?? null;
@@ -1430,16 +1454,35 @@ function buildApproval(actions: ViewActions): ViewHost {
 
 // ── Question ──────────────────────────────────────────────────────────────────
 
-function buildQuestion(actions: ViewActions): ViewHost {
+function buildQuestion(
+  actions: ViewActions,
+  getModalInertTargets?: ModalInertTargetResolver,
+): ViewHost {
   const who = h("div");
-  const title = h("div", { class: "title question-text" });
+  const title = h("div", {
+    id: "question-title",
+    class: "title question-text",
+  });
   const row = h("div", { class: "actions options" });
   const fold = foldButton(actions);
-  const el = h(
-    "div",
-    { class: "view" },
-    card("cyan", stack(116, 16, who, title, row), fold),
-  );
+  const questionCard = card("cyan", stack(116, 16, who, title, row), fold);
+  questionCard.setAttribute("tabindex", "-1");
+  const el = h("div", { class: "view" }, questionCard);
+  const modalHost = createModalHost({
+    container: questionCard,
+    role: "dialog",
+    labelledBy: "question-title",
+    initialFocus: questionCard,
+    onEscape: () => actions.foldApproval(),
+    restoreFocus: true,
+    getInertTargets: getModalInertTargets
+      ? () => getModalInertTargets(el)
+      : undefined,
+  });
+
+  function focusCard() {
+    questionCard.focus();
+  }
 
   // Where we are in the request on screen: which question, what is answered so
   // far, and what is ticked in a pick-several question.
@@ -1462,6 +1505,13 @@ function buildQuestion(actions: ViewActions): ViewHost {
 
   return {
     el,
+    focus: focusCard,
+    onEnter() {
+      modalHost.activate();
+    },
+    onLeave() {
+      modalHost.deactivate();
+    },
     sync() {
       const questions = State.pendingApproval?.questions;
       clear(who);
@@ -1492,6 +1542,9 @@ function buildQuestion(actions: ViewActions): ViewHost {
       }
 
       const pending = State.pendingApproval;
+      const requestChanged = Boolean(
+        pending && pending.requestId !== requestId,
+      );
       if (pending && pending.requestId !== requestId) {
         requestId = pending.requestId;
         index = 0;
@@ -1550,6 +1603,7 @@ function buildQuestion(actions: ViewActions): ViewHost {
           onclick: () => actions.answerInTerminal(),
         }),
       );
+      if (requestChanged && modalHost.isActive()) focusCard();
     },
   };
 }
@@ -1904,18 +1958,25 @@ export interface ViewRegistry {
   has(name: IslandViewName): boolean;
 }
 
+export interface BuildViewsOptions {
+  /** Resolves sibling/background elements to mark `inert` while a modal view is active. */
+  getModalInertTargets?: ModalInertTargetResolver;
+}
+
 export function buildViews(
   actions: ViewActions,
   onHeightChange: () => void,
+  opts?: BuildViewsOptions,
 ): ViewRegistry {
   const cache = new Map<IslandViewName, ViewHost>();
   const inflight = new Map<IslandViewName, Promise<ViewHost | undefined>>();
+  const getModalInertTargets = opts?.getModalInertTargets;
 
   const syncFactories: Partial<Record<IslandViewName, () => ViewHost>> = {
     overview: () => buildOverview(actions, onHeightChange),
     empty: () => buildEmpty(actions),
-    approval: () => buildApproval(actions),
-    question: () => buildQuestion(actions),
+    approval: () => buildApproval(actions, getModalInertTargets),
+    question: () => buildQuestion(actions, getModalInertTargets),
     error: () => buildError(actions),
     finished: () => buildFinished(actions),
     confused: () => buildConfused(),
@@ -1961,7 +2022,10 @@ export function buildViews(
     recap: async () => (await import("./recap")).buildRecap(actions),
     wardrobe: async () => (await import("./wardrobe")).buildWardrobe(actions),
     update: async () => (await import("./update")).buildUpdate(),
-    whatsNew: async () => (await import("./whatsnew")).buildWhatsNew(),
+    whatsNew: async () =>
+      (await import("./whatsnew")).buildWhatsNew({
+        getInertTargets: getModalInertTargets,
+      }),
     launch: async () => (await import("./launch")).buildLaunch(actions),
     clipboard: async () => (await loadClipboard()).buildClipboardView(actions),
     ocr: async () => (await loadClipboard()).buildOcrView(actions),

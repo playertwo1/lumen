@@ -274,6 +274,7 @@ export class Island {
 
   private header!: ViewHost;
   private views!: ViewRegistry;
+  private activeViewHost: ViewHost | null = null;
   private mountedViews = new WeakSet<ViewHost>();
   private viewRequestToken = 0;
   private pendingView: IslandViewName | null = null;
@@ -665,6 +666,17 @@ export class Island {
           State.notify();
         },
       },
+      getInertTargets: () => [
+        this.clipEl,
+        this.botButton,
+        this.miniGrid,
+        this.compactCenterEl,
+        this.compactPlan,
+        this.clockEl,
+        this.closedEl,
+        this.countdown,
+        this.vitalsLine,
+      ],
       onOpenChange: (open) => {
         if (open) {
           this.fsm.pinned = true;
@@ -748,7 +760,10 @@ export class Island {
   private buildContent(actions: ViewActions) {
     this.viewsEl = h("main", { id: "views" });
     this.header = buildHeader(actions, this.viewsEl);
-    this.views = buildViews(actions, () => this.animateGeometry(false));
+    this.views = buildViews(actions, () => this.animateGeometry(false), {
+      getModalInertTargets: (activeViewEl) =>
+        this.getViewModalInertTargets(activeViewEl),
+    });
     this.viewHeading = h("h1", {
       class: "sr-only",
       text: t(ISLAND_VIEW_TITLES[State.view]),
@@ -905,6 +920,7 @@ export class Island {
       restoreAlertFocus();
     }
     if (mode !== "expanded") {
+      this.leaveActiveView();
       closePlanCard();
       this.engine.resetMorph();
       // Nothing can be seen of the sequence once the island is shut, and leaving
@@ -2386,7 +2402,11 @@ export class Island {
     // a terminal — so it may fold a waiting card away, as Escape in the notch
     // does on macOS.
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && State.mode === "expanded") {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        State.mode === "expanded"
+      ) {
         if (this.companionPopover.open) {
           this.companionPopover.close(true);
         } else if (State.pendingApproval) this.foldApproval();
@@ -2996,6 +3016,27 @@ export class Island {
 
   // ── DOM sync ────────────────────────────────────────────────────────────────
 
+  private getViewModalInertTargets(activeViewEl: HTMLElement): HTMLElement[] {
+    const siblingViews = Array.from(this.viewsEl.children).filter(
+      (child): child is HTMLElement => child !== activeViewEl,
+    );
+    return [
+      this.header.el,
+      this.botButton,
+      this.miniGrid,
+      this.compactCenterEl,
+      this.compactPlan,
+      ...siblingViews,
+    ];
+  }
+
+  private leaveActiveView() {
+    if (!this.activeViewHost) return;
+    const prev = this.activeViewHost;
+    this.activeViewHost = null;
+    prev.onLeave?.();
+  }
+
   private mountView(view: ViewHost) {
     if (this.mountedViews.has(view)) return;
     this.mountedViews.add(view);
@@ -3004,10 +3045,21 @@ export class Island {
 
   private showMountedView(target: IslandViewName, view: ViewHost) {
     this.mountView(view);
+    if (this.activeViewHost && this.activeViewHost !== view) {
+      this.leaveActiveView();
+    }
     // Sync before toggling `.on` so the newly mounted view has up-to-date DOM with zero flicker.
     view.sync();
     for (const [name, v] of this.views.mounted()) {
       v.el.classList.toggle("on", name === target);
+    }
+    if (State.mode === "expanded") {
+      if (this.activeViewHost !== view) {
+        this.activeViewHost = view;
+        view.onEnter?.();
+      }
+    } else {
+      this.leaveActiveView();
     }
   }
 
@@ -3035,6 +3087,7 @@ export class Island {
     if (target === "greeting") {
       this.viewRequestToken++;
       this.pendingView = null;
+      this.leaveActiveView();
       for (const [, v] of this.views.mounted())
         v.el.classList.toggle("on", false);
       return;
@@ -3049,6 +3102,7 @@ export class Island {
       return;
     }
 
+    if (viewChanged) this.leaveActiveView();
     if (this.pendingView === target) return;
     const token = ++this.viewRequestToken;
     this.pendingView = target;
