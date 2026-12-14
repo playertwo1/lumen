@@ -101,13 +101,14 @@ mod webview_drop;
 mod webview_memory;
 mod whatsapp;
 mod window_context;
+mod window_guard;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
@@ -1260,26 +1261,6 @@ fn settings_page_url(app: &AppHandle) -> WebviewUrl {
 /// island), labelled "settings" since it grew out of the settings window.
 pub const HUB_LABEL: &str = "settings";
 
-pub(crate) fn check_hub_label(label: &str) -> Result<(), String> {
-    if label == HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
-pub(crate) fn only_window(window: &WebviewWindow, label: &str) -> Result<(), String> {
-    if window.label() == label {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
-pub(crate) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    check_hub_label(window.label())
-}
-
 /// The Coucou window is created hidden at launch and only ever shown and
 /// hidden afterwards. A WebView2 window created later — on the main thread or
 /// not — silently comes up blank in this app, so the window that works is the
@@ -1861,6 +1842,15 @@ pub fn run() {
             notes::personas_sync_adb,
             notes::notes_rename,
             notes::notes_rename_speaker,
+            notes::notes_update_summary,
+            notes::notes_update_key_points,
+            notes::notes_add_todo,
+            notes::notes_update_todo,
+            notes::notes_delete_todo,
+            notes::notes_update_line,
+            notes::notes_templates_list,
+            notes::notes_templates_save,
+            notes::notes_templates_delete,
             notes::notes_toggle_todo,
             notes::notes_virar_tarefa,
             notes::notes_set_review,
@@ -2126,18 +2116,6 @@ mod tests {
         assert!(!super::accepts_approval_decision("always", false));
         assert!(super::accepts_approval_decision("always", true));
         assert!(!super::accepts_approval_decision("other", true));
-    }
-
-    #[test]
-    fn check_hub_label_accepts_only_hub() {
-        assert_eq!(super::check_hub_label(super::HUB_LABEL), Ok(()));
-        for other in ["island", "main", "chat", ""] {
-            assert_eq!(
-                super::check_hub_label(other),
-                Err("not from this window".into()),
-                "{other}"
-            );
-        }
     }
 
     #[test]

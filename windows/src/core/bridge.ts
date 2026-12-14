@@ -1018,6 +1018,7 @@ export const Bridge = {
 /** Tarefas locais do Lumen (src-tauri/src/tasks). */
 export const TasksBridge = {
   state: () => call<TasksSnapshot>("tasks_state"),
+  stateOrThrow: () => callOrThrow<TasksSnapshot>("tasks_state"),
   proposeFromText: (text: string) =>
     callOrThrow<TodoProposal>("tasks_propose_from_text", { text }),
   voiceStart: () => callOrThrow<void>("tasks_voice_start"),
