@@ -16,192 +16,220 @@
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import "./painel.css";
-import { clear, h, scrollableRegion, svg } from "../views/dom";
-import {
-  alertBanner,
-  liveBannerSlot,
-  resetBannerDedupe,
-  statusBanner,
-} from "../core/live-region";
-import { trapFocus, wireTablist, type TabItem } from "../views/a11y";
-import { buildPill } from "../views/pills";
-import { pruneMiniBots } from "../mochi/minibots";
-import { renderMarkdown } from "../views/markdown";
-import { ICONS } from "../views/icons";
-import { Bridge, TasksBridge } from "../core/bridge";
-import { MOOD_LABEL } from "../core/session-mood";
-import { State, type AgentTask, type ApprovalInfo } from "../core/state";
-import {
-  MAIL_ID,
-  MailBridge,
-  messageId,
-  type ClassifiedMail,
-  type ClassifyResult,
-  type InboxSummaryResult,
-  type MailCardData,
-  type MailMessage,
-} from "../core/mail";
-import {
-  SILENCE_OPTIONS,
-  WHATSAPP_ID,
-  WhatsApp,
-  canSend,
-  canSendNow,
-  preview,
-  previewParts,
-  sendErrorLabel,
-  sendReply,
-  silenceLabel,
-  silenceUntil,
-  type WaConversation,
-  type WaMessage,
-} from "../core/whatsapp";
-import {
-  approveHint,
-  canApprove,
-  expiresLabel,
-  lastLabel,
-  receiptLine,
-  shownDraft,
-  statusNote,
-  type KanbanBoard,
-  type KanbanCard,
-  type KanbanColumn,
-} from "../core/kanban";
-import {
-  AREAS,
-  PainelBridge,
-  agentRows,
-  agentsNote,
-  initials,
-  liveChats,
-  LIVE_PREFIX,
-  mailAreaNote,
-  mailCards,
-  mailDate,
-  messageTime,
-  senderName,
-  sessionStatus,
-  sortRows,
-  stateLabel,
-  statusLabel,
-  summarySections,
-  triageRows,
-  triageTag,
-  unreadMails,
-  whatsappCards,
-  whatsappLinkWarning,
-  whatsappNote,
-  TRIAGE_FILTERS,
-  type AgentRow,
-  type MailBody,
-  type MailState,
-  type PainelArea,
-  type PanelMedia,
-  type PanelMessages,
-  type PanelChatRow,
-  type PanelConversation,
-  type MediaEntry,
-  LIVE_CHAT_MS,
-  LIVE_MESSAGES,
-  asConversation,
-  authorHue,
-  chatTime,
-  clock,
-  filterCards,
-  filterChats,
-  filterMailItems,
-  groupByDay,
-  isChatList,
-  isConversation,
-  liveMediaKind,
-  mergeLive,
-  mergeMessages,
-  rowsFromView,
-  groupByDayAt,
-  groupMails,
-  agentsTabLabel,
-  headerBadgeSignature,
-  hojeCounts,
-  keepMail,
-  mailGroupLabel,
-  mailKey,
-  matchSessionCard,
-  tabRenderSignature,
-  tagsByMail,
-  MAIL_FILTERS,
-  type HojeCounts,
-  type MailFilter,
-  showsAuthor,
-  sortChats,
-  MAX_MEDIA_DOWNLOADS,
-  dropMedia,
-  mediaUrl,
-  type TriageFilter,
-  type TriageTag,
-} from "../core/painel";
-import {
-  AjudantesBridge,
-  alvoDaProposta,
-  podeAbrirPrRascunho,
-  podePublicar,
-  situacaoDaProposta,
-  tipoDaProposta,
-  type Proposta,
-} from "../core/ajudantes";
-import { githubAttentionCount, githubConnection } from "../core/aba-github";
-import {
-  IlhaBridge,
-  IlhaInfo,
-  countdown,
-  eventTime,
-  nextEvent,
-  nothingConnected,
-  weatherLine,
-} from "../core/ilha-info";
 import {
   cotasDosAgentes,
   delegatedSessions,
   tokensDeHoje,
 } from "../core/aba-agentes-hoje";
 import {
+  type AgendaState,
   agendaHoje,
   contadorTarefas,
   emAndamento,
   entradaDaProposta,
+  type FiltroPrecisa,
+  type ProposalOverrides,
   pendencias,
   precisaDeVoce,
   propostaPronta,
+  type Remetente,
   remetentesMais,
   SNOOZE_MINUTES,
   tarefasDeHoje,
   textoDaConversa,
   textoDoEmail,
-  type AgendaState,
-  type ProposalOverrides,
-  type Remetente,
 } from "../core/aba-dia";
+import { githubAttentionCount, githubConnection } from "../core/aba-github";
+import type { HistorySession } from "../core/agent-usage";
 import {
-  dateForShortcut,
-  todayIsoLocal,
+  AjudantesBridge,
+  alvoDaProposta,
+  type Proposta,
+  podeAbrirPrRascunho,
+  podePublicar,
+  situacaoDaProposta,
+  tipoDaProposta,
+} from "../core/ajudantes";
+import type { AskResult } from "../core/ask";
+import {
+  type AsyncPaneState,
+  mapPaneState,
+  paneData,
+  paneError,
+  paneLoading,
+  paneReady,
+} from "../core/async-pane";
+import { Bridge, IS_TAURI, onEvent, TasksBridge } from "../core/bridge";
+import {
+  countdown,
+  eventTime,
+  IlhaBridge,
+  IlhaInfo,
+  nextEvent,
+  nothingConnected,
+  weatherLine,
+} from "../core/ilha-info";
+import {
+  approveHint,
+  canApprove,
+  expiresLabel,
+  type KanbanBoard,
+  type KanbanCard,
+  type KanbanColumn,
+  lastLabel,
+  receiptLine,
+  shownDraft,
+  statusNote,
+} from "../core/kanban";
+import {
+  canDropCard,
+  createKanbanTriageController,
+  isEditableTarget,
+  movedBannerText,
+  recordMoveUndo,
+  resolveAfterMoveFocus,
+  resolveTriageShortcut,
+  resolveUndoMove,
+  type TriageColumnList,
+  undoneBannerText,
+} from "../core/kanban-triage";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
+import {
+  type ClassifiedMail,
+  type ClassifyResult,
+  type InboxSummaryResult,
+  MAIL_ID,
+  MailBridge,
+  type MailCardData,
+  type MailMessage,
+  messageId,
+} from "../core/mail";
+import {
+  type AgentRow,
+  AREAS,
+  agentRows,
+  agentsNote,
+  agentsTabLabel,
+  asConversation,
+  authorHue,
+  chatTime,
+  clock,
+  dropMedia,
+  filterCards,
+  filterChats,
+  filterMailItems,
+  groupByDay,
+  groupByDayAt,
+  groupMails,
+  type HojeCounts,
+  headerBadgeSignature,
+  hojeCounts,
+  initials,
+  isChatList,
+  isConversation,
+  keepMail,
+  LIVE_CHAT_MS,
+  LIVE_MESSAGES,
+  LIVE_PREFIX,
+  liveChats,
+  liveMediaKind,
+  MAIL_FILTERS,
+  MAX_MEDIA_DOWNLOADS,
+  type MailBody,
+  type MailFilter,
+  type MailState,
+  type MediaEntry,
+  mailAreaNote,
+  mailCards,
+  mailDate,
+  mailGroupLabel,
+  mailKey,
+  matchSessionCard,
+  mediaUrl,
+  mergeLive,
+  mergeMessages,
+  messageTime,
+  type PainelArea,
+  PainelBridge,
+  type PanelChatRow,
+  type PanelConversation,
+  type PanelMedia,
+  type PanelMessages,
+  rowsFromView,
+  senderName,
+  sessionStatus,
+  showsAuthor,
+  sortChats,
+  sortRows,
+  stateLabel,
+  statusLabel,
+  summarySections,
+  TRIAGE_FILTERS,
+  type TriageFilter,
+  type TriageTag,
+  tabRenderSignature,
+  tagsByMail,
+  triageRows,
+  triageTag,
+  unreadMails,
+  whatsappCards,
+  whatsappLinkWarning,
+  whatsappNote,
+} from "../core/painel";
+import { ageLabel } from "../core/plan";
+import { MOOD_LABEL } from "../core/session-mood";
+import { type AgentTask, type ApprovalInfo, State } from "../core/state";
+import {
   type BulkRescheduleEntry,
+  dateForShortcut,
   type TodoItem,
   type TodoProposal,
   type TodoShortcutSettings,
   type ToggleDoneOutcome,
+  todayIsoLocal,
+  type UpdateTaskInput,
 } from "../core/tasks";
-import { UsoHoje, type TodayUsage } from "../core/uso-hoje";
-import type { HistorySession } from "../core/agent-usage";
-import { ageLabel } from "../core/plan";
-import { githubTab } from "./aba-github";
-import { diaTab, propostaBloco } from "./aba-dia";
-import { abaQuadro } from "./aba-quadro";
-import { buildPrompt } from "../views/chat";
-import { cotasPane, isCodexAgent, todayAgentsDetail } from "./aba-agentes-hoje";
+import { type TodayUsage, UsoHoje } from "../core/uso-hoje";
+import {
+  canSend,
+  canSendNow,
+  preview,
+  previewParts,
+  SILENCE_OPTIONS,
+  sendErrorLabel,
+  sendReply,
+  silenceLabel,
+  silenceUntil,
+  type WaConversation,
+  type WaMessage,
+  WHATSAPP_ID,
+  WhatsApp,
+} from "../core/whatsapp";
 import { t, tl } from "../i18n/i18n";
+import { pruneMiniBots } from "../mochi/minibots";
+import { type TabItem, trapFocus, wireTablist } from "../views/a11y";
+import { buildPrompt } from "../views/chat";
+import { badgedControl, clear, h, scrollableRegion, svg } from "../views/dom";
+import { ICONS } from "../views/icons";
 import { buildLaunch, type LaunchHost } from "../views/launch";
+import { renderMarkdown } from "../views/markdown";
+import { buildPill } from "../views/pills";
 import type { ViewActions, ViewHost } from "../views/views";
-import type { AskResult } from "../core/ask";
+import {
+  cotasPane,
+  defaultOpenRecent,
+  isCodexAgent,
+  todayAgentsDetail,
+} from "./aba-agentes-hoje";
+import { diaTab, propostaBloco } from "./aba-dia";
+import { githubTab } from "./aba-github";
+import { abaQuadro, colunasDoQuadro } from "./aba-quadro";
+import { paneErrorView } from "./pane-error";
 
 /** O intervalo de leitura do WhatsApp e do e-mail enquanto o painel está à mostra (ms). */
 export const REFRESH_MS = 20_000;
@@ -281,7 +309,7 @@ interface PainelState {
   quadroDone: boolean;
   quadroHighlight: string | null;
   quadroError: string;
-  waMessages: PanelMessages | null;
+  waMessages: AsyncPaneState<PanelMessages>;
   waDraft: string;
   /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
   waReply: string;
@@ -300,8 +328,7 @@ interface PainelState {
   mailQuery: string;
   /** O que o dono digitou na busca da aba GitHub. */
   githubQuery: string;
-  mailBody: MailBody | null;
-  mailError: string | null;
+  mailBody: AsyncPaneState<MailBody>;
   /** O e-mail cujo corpo falhou ao carregar: não se tenta de novo a cada leitura de fundo. */
   mailFailed: string | null;
   /** Os e-mails da caixa que o dono excluiu daqui: saem da lista até a próxima leitura da ilha. */
@@ -334,8 +361,8 @@ interface PainelState {
   flashUndo: (() => void) | null;
   /** O rótulo do botão de desfazer do aviso ("Restaurar" nos e-mails, "Desfazer" nas tarefas). */
   flashUndoLabel: string;
-  /** As tarefas do Lumen (lidas ao abrir o painel e depois de cada comando; `null` sem leitura) e o padrão de aviso. */
-  tasks: TodoItem[] | null;
+  /** As tarefas do Lumen (lidas ao abrir o painel e depois de cada comando) e o padrão de aviso. */
+  tasks: AsyncPaneState<TodoItem[]>;
   tasksShortcuts: TodoShortcutSettings | null;
   /** Meu dia: o texto do campo "Nova tarefa", se o modelo ainda pensa, a proposta na tela e o motivo de uma que falhou. */
   diaText: string;
@@ -343,6 +370,13 @@ interface PainelState {
   diaProposal: TodoProposal | null;
   diaEditing: boolean;
   diaError: string;
+  /** Meu dia: filtro de categoria ativo e expansão em "Precisa de você" (preservados entre redesenhos). */
+  diaNeedsFilter: FiltroPrecisa;
+  diaNeedsExpanded: boolean;
+  /** Meu dia: tarefa atualmente em edição inline no cartão Tarefas. */
+  editingTaskId: string | null;
+  editingTaskSaving: boolean;
+  editingTaskError: string;
   /** De onde veio a proposta na tela: "dia" (Meu dia), "conversa:<id>" ou "email:<id>". Só o cartão de lá a mostra. */
   propostaDe: string;
   /** O remetente escolhido em "Quem mais escreveu" (filtra a lista de e-mails); `null` quando não há filtro. */
@@ -395,7 +429,7 @@ function initialState(): PainelState {
     quadroDone: false,
     quadroHighlight: null,
     quadroError: "",
-    waMessages: null,
+    waMessages: paneLoading(),
     waDraft: "",
     waReply: "",
     waIgnoreArmed: false,
@@ -407,8 +441,7 @@ function initialState(): PainelState {
     mailFilter: "todas",
     mailQuery: "",
     githubQuery: "",
-    mailBody: null,
-    mailError: null,
+    mailBody: paneLoading(),
     mailFailed: null,
     deletedLive: new Set<string>(),
     mailMode: "message",
@@ -430,13 +463,18 @@ function initialState(): PainelState {
     flashText: "",
     flashUndo: null,
     flashUndoLabel: "Restaurar",
-    tasks: null,
+    tasks: paneLoading(),
     tasksShortcuts: null,
     diaText: "",
     diaBusy: false,
     diaProposal: null,
     diaEditing: false,
     diaError: "",
+    diaNeedsFilter: "all",
+    diaNeedsExpanded: false,
+    editingTaskId: null,
+    editingTaskSaving: false,
+    editingTaskError: "",
     propostaDe: "",
     mailFrom: null,
     restarting: false,
@@ -482,6 +520,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let shownAt = 0;
   /** A leitura de fundo mais recente: respostas de leituras antigas são descartadas. */
   let refreshSeq = 0;
+  /** A leitura mais recente de `painel_board`: descarta respostas fora de ordem. */
+  let boardSeq = 0;
+  /** Listener de atualizações em tempo real do quadro (ativo apenas com o painel aberto). */
+  let boardUnlisten: (() => void) | null = null;
+  let boardListenSeq = 0;
   /** As sessões calculadas uma vez por rodada (sync, abertura e leitura de fundo). */
   let roundRows: AgentRow[] | null = null;
   /**
@@ -525,6 +568,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     role: "tablist",
     "aria-label": tl("Big panel tabs"),
   });
+  const tabDescriptions = h("div", { class: "sr-only" });
   /** A faixa Hoje: o próximo compromisso e o clima numa linha só (lidos de IlhaInfo); os contadores ficam nas abas. */
   const today = h("div", { class: "pn-today" });
   const pills = h("div", { class: "pn-pills" });
@@ -550,6 +594,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let priorFocus: HTMLElement | null = null;
   let chat: ViewHost | null = null;
   let chatOpen = false;
+  const quadroTriage = createKanbanTriageController();
+  const handledQuadroKeys = new WeakSet<Event>();
   let chatTrigger: HTMLElement | null = null;
   let releaseChatTrap: ((opts?: { restoreFocus?: boolean }) => void) | null =
     null;
@@ -557,7 +603,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     "header",
     { class: "pn-top" },
     h("div", { class: "pn-bot" }),
-    h("div", { class: "pn-center" }, today, tabs, hint),
+    h("div", { class: "pn-center" }, today, tabs, tabDescriptions, hint),
     pills,
   );
   const pn = h(
@@ -582,6 +628,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       board: st.board,
       mailState: st.mailState,
       proposals: st.proposals,
+      quadroError: st.quadroError,
     });
   }
 
@@ -627,34 +674,80 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       withRows(() => applyRefreshDraw(false));
   }
 
+  function applyBoardResult(b: AskResult<KanbanBoard>) {
+    if (b.ok) {
+      st.board = b.value;
+      st.quadroError = "";
+    } else {
+      st.quadroError = failureText(b.error);
+      if (area !== "quadro") setFlash(st.quadroError);
+    }
+  }
+
+  async function loadBoard() {
+    if (!shown) return;
+    const mine = st;
+    const seq = ++boardSeq;
+    const b = await PainelBridge.board();
+    if (!shown || st !== mine || seq !== boardSeq) return;
+    applyBoardResult(b);
+    withRows(() => {
+      keepSelection();
+      drawToday();
+      applyRefreshDraw(false);
+    });
+  }
+
+  function startBoardListener() {
+    stopBoardListener();
+    const seq = ++boardListenSeq;
+    void onEvent<unknown>("whatsapp-pessoal", () => {
+      if (!shown || busy || seq !== boardListenSeq) return;
+      void loadBoard();
+    }).then((unlisten) => {
+      if (!shown || seq !== boardListenSeq) unlisten();
+      else boardUnlisten = unlisten;
+    });
+  }
+
+  function stopBoardListener() {
+    boardListenSeq++;
+    boardUnlisten?.();
+    boardUnlisten = null;
+  }
+
   async function refresh() {
     if (!shown) return;
+    if (area === "quadro" && !quadroTriage.requestRefresh()) return;
     const activeArea = area;
     const seq = ++refreshSeq;
     if (activeArea === "dia") {
+      const bSeq = ++boardSeq;
       const [b, pr] = await Promise.all([
         PainelBridge.board(),
         AjudantesBridge.propostas(),
       ]);
       if (!shown || seq !== refreshSeq) return;
-      if (b.ok) st.board = b.value;
+      if (bSeq === boardSeq) applyBoardResult(b);
       st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
     } else if (activeArea === "email") {
+      const bSeq = ++boardSeq;
       const [b, ms] = await Promise.all([
         PainelBridge.board(),
         PainelBridge.mailState(),
       ]);
       if (!shown || seq !== refreshSeq) return;
-      if (b.ok) st.board = b.value;
+      if (bSeq === boardSeq) applyBoardResult(b);
       st.mailState = ms.ok ? ms.value : null;
     } else if (activeArea === "github") {
       const pr = await AjudantesBridge.propostas();
       if (!shown || seq !== refreshSeq) return;
       st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
     } else {
+      const bSeq = ++boardSeq;
       const b = await PainelBridge.board();
       if (!shown || seq !== refreshSeq) return;
-      if (b.ok) st.board = b.value;
+      if (bSeq === boardSeq) applyBoardResult(b);
     }
     const first = !st.loadedOnce;
     st.loadedOnce = true;
@@ -699,7 +792,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.waSelected = wa[0] ?? null;
       st.scrollEnd = true;
       st.messagesKey = "";
-      st.waMessages = null;
+      st.waMessages = paneLoading();
       st.waDraft = "";
       st.waReply = "";
       st.waIgnoreArmed = false;
@@ -714,8 +807,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!mail.some((id) => id === st.mailSelected)) {
       // Sem e-mail escolhido, o painel mostra a Caixa de entrada (nada é escolhido sozinho).
       st.mailSelected = null;
-      st.mailBody = null;
-      st.mailError = null;
+      st.mailBody = paneLoading();
+      st.mailFailed = null;
     }
     const rows = roundRows ?? currentRows();
     if (st.agentToday) st.agentSelected = null;
@@ -765,16 +858,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!card) return;
     const r = await PainelBridge.messages(card);
     if (!shown || area !== "whatsapp" || st.waSelected !== card.id) return;
-    const key = r.ok ? JSON.stringify(r.value) : "";
-    const same = st.waMessages !== null && r.ok && key === st.messagesKey;
-    st.waMessages = r.ok ? r.value : null;
-    st.messagesKey = key;
-    if (!r.ok) setFlash(r.error);
-    if (r.ok) loadMedia(card, r.value);
-    if (same) return;
-    // A conversa só rola para o fim quando chega mensagem nova.
-    st.scrollEnd = true;
-    if (!typing()) draw();
+    if (r.ok) {
+      if (!r.value) return;
+      const key = JSON.stringify(r.value);
+      const same = st.waMessages.status === "ready" && key === st.messagesKey;
+      st.waMessages = paneReady(r.value);
+      st.messagesKey = key;
+      loadMedia(card, r.value);
+      if (same) return;
+      // A conversa só rola para o fim quando chega mensagem nova.
+      st.scrollEnd = true;
+      if (!typing()) draw();
+    } else {
+      const sameError =
+        st.waMessages.status === "error" && st.waMessages.message === r.error;
+      st.waMessages = paneError(r.error);
+      st.messagesKey = "";
+      setFlash(r.error);
+      if (!sameError && !typing()) draw();
+    }
+  }
+
+  function retryMessages() {
+    st.waMessages = paneLoading();
+    st.messagesKey = "";
+    setFlash("");
+    draw();
+    void loadMessages();
   }
 
   /** Baixa, no máximo 2 por vez, a foto e o áudio das mensagens abertas que ainda não estão no cache. */
@@ -912,7 +1022,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown || st !== mine) return;
     st.todayUsage = UsoHoje.today;
     st.history = snapshot?.sourceAvailable ? snapshot.history : null;
-    if (area === "agentes" && !typing()) draw();
+    if ((area === "agentes" || area === "dia") && !typing()) draw();
   }
 
   /** O chat (jid) da conversa ao vivo escolhida, ou null quando é um cartão do quadro ou nada. */
@@ -1015,19 +1125,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function loadMailBody() {
-    if (!shown || area !== "email" || st.mailBody) return;
+    if (!shown || area !== "email" || st.mailBody.status === "ready") return;
     const card = mailCards(st.board).find((c) => c.id === st.mailSelected);
     if (!card) return loadLiveMailBody();
     if (st.mailFailed === card.id) return;
     const r = await PainelBridge.mailDetail(card);
     if (!shown || st.mailSelected !== card.id) return;
     if (r.ok) {
-      st.mailBody = r.value;
-      st.mailError = null;
-      st.mailFailed = null;
+      if (r.value) {
+        st.mailBody = paneReady(r.value);
+        st.mailFailed = null;
+      } else {
+        st.mailBody = paneLoading();
+      }
     } else {
-      st.mailBody = null;
-      st.mailError = r.error;
+      st.mailBody = paneError(r.error);
       st.mailFailed = card.id;
     }
     if (area === "email" && !typing()) draw();
@@ -1040,13 +1152,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.triage?.items.find((x) => mailLiveId(x.message) === st.mailSelected)
         ?.message;
     if (!m) return;
-    if (st.mailFailed === mailLiveId(m)) return;
+    const liveId = mailLiveId(m);
+    if (st.mailFailed === liveId) return;
     const r = await MailBridge.detail(m);
-    if (!shown || st.mailSelected !== mailLiveId(m)) return;
-    st.mailBody = r;
-    st.mailError = r ? null : "Não foi possível ler este e-mail.";
-    st.mailFailed = r ? null : mailLiveId(m);
+    if (!shown || st.mailSelected !== liveId) return;
+    if (r) {
+      st.mailBody = paneReady(r);
+      st.mailFailed = null;
+    } else {
+      st.mailBody = paneError("Não foi possível ler este e-mail.");
+      st.mailFailed = liveId;
+    }
     if (area === "email" && !typing()) draw();
+  }
+
+  function retryMailBody() {
+    st.mailFailed = null;
+    st.mailBody = paneLoading();
+    draw();
+    void loadMailBody();
   }
 
   // ── O que a pílula conta e o quadro ainda não tem ──
@@ -1173,7 +1297,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       (c) => c.column === "precisa",
     ).length;
     const unreadChats = liveRows().filter((r) => r.unread > 0).length;
-    const tasksToday = contadorTarefas(st.tasks, todayIsoLocal());
+    const tasksToday = contadorTarefas(paneData(st.tasks), todayIsoLocal());
     const { needing, working } = agentMoodCounts();
     return hojeCounts(
       waiting,
@@ -1185,8 +1309,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  function isGithubEnabled(): boolean {
+    return State.settings.activeIntegrations.includes("integration_github");
+  }
+
   function currentGithubPending(): number {
-    const ghConn = githubConnection(State.integrations["integration_github"]);
+    const ghConn = githubConnection(
+      State.integrations["integration_github"],
+      isGithubEnabled(),
+    );
     return githubAttentionCount(
       ghConn.kind === "ready" ? ghConn.pulse : null,
       st.proposals,
@@ -1266,6 +1397,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function drawTabs() {
     clear(tabs);
+    clear(tabDescriptions);
     const counts = shown ? tabCounts() : {};
     if (shown)
       st.badgeSignature = headerBadgeSignature(
@@ -1285,18 +1417,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         badge && count
           ? count.ariaLabel || `${count.n} ${count.label}`
           : undefined;
-      const tab = h(
-        "button",
-        {
-          type: "button",
+      const { el: tab } = badgedControl({
+        attrs: {
           class: a === area ? "pn-tab on" : "pn-tab",
-          "aria-label": countText ? `${name}, ${countText}` : name,
           title: countText,
           onclick: () => select(a),
         },
-        h("span", { text: name }),
+        label: name,
         badge,
-      );
+        description: countText,
+        descriptionContainer: tabDescriptions,
+        idPrefix: "pn-tab-desc",
+      });
       tabs.append(tab);
       items.push({ key: a, tab, id: `pn-tab-${a}` });
     }
@@ -1441,13 +1573,26 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("div", { class: "pn-messages", "aria-live": "polite" }),
       "Mensagens da conversa",
     );
-    if (!st.waMessages) {
+    if (st.waMessages.status === "loading") {
+      resetBannerDedupe("painel-wa-messages-err", "assertive");
       list.append(empty(t("Loading…")));
       return list;
     }
-    if (st.waMessages.more)
-      list.append(h("div", { class: "pn-more", text: st.waMessages.more }));
-    for (const group of groupByDayAt(st.waMessages.messages, (m) => m.ts)) {
+    if (st.waMessages.status === "error") {
+      list.append(
+        paneErrorView({
+          message: st.waMessages.message,
+          onRetry: retryMessages,
+          dedupeKey: "painel-wa-messages-err",
+        }),
+      );
+      return list;
+    }
+    resetBannerDedupe("painel-wa-messages-err", "assertive");
+    const messagesData = st.waMessages.data;
+    if (messagesData.more)
+      list.append(h("div", { class: "pn-more", text: messagesData.more }));
+    for (const group of groupByDayAt(messagesData.messages, (m) => m.ts)) {
       list.append(
         h("div", { class: "pn-daysep" }, h("span", { text: group.label })),
       );
@@ -1894,7 +2039,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pickLive(r: PanelChatRow) {
     st.waSelected = LIVE_PREFIX + r.id;
-    st.waMessages = null;
+    st.waMessages = paneLoading();
     st.waDraft = "";
     st.waReply = "";
     st.waIgnoreArmed = false;
@@ -1990,7 +2135,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pickCard(c: KanbanCard) {
     st.waSelected = c.id;
-    st.waMessages = null;
+    st.waMessages = paneLoading();
+    st.messagesKey = "";
     st.waDraft = "";
     st.waReply = "";
     st.waIgnoreArmed = false;
@@ -2087,7 +2233,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Silencia uma conversa (já confirmada): sai da lista e da ilha; o aviso traz o Desfazer. */
   async function silenceChat(id: string) {
     st.waSelected = null;
-    st.waMessages = null;
+    st.waMessages = paneLoading();
     st.waDraft = "";
     st.waReply = "";
     st.waSilenceOpen = false;
@@ -2312,7 +2458,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       detail.append(
         ...criarTarefaView(
           `conversa:${card.id}`,
-          textoDaConversa(card.title, st.waMessages?.messages ?? []),
+          textoDaConversa(card.title, paneData(st.waMessages)?.messages ?? []),
         ),
       );
     } else if (conv) {
@@ -2388,8 +2534,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pickMail(x: MailItem) {
     st.mailSelected = x.id;
-    st.mailBody = null;
-    st.mailError = null;
+    st.mailBody = paneLoading();
+    st.mailFailed = null;
     st.mailMode = "message";
     draw();
     void loadMailBody();
@@ -2515,8 +2661,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       actionButton(t("Back to inbox"), () => {
         st.mailMode = "message";
         st.mailSelected = null;
-        st.mailBody = null;
-        st.mailError = null;
+        st.mailBody = paneLoading();
+        st.mailFailed = null;
         st.summaryError = "";
         st.triageError = "";
         draw();
@@ -2532,7 +2678,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   ): HTMLElement[] {
     return criarTarefaView(
       `email:${id}`,
-      textoDoEmail(assunto, remetente, st.mailBody?.text ?? null),
+      textoDoEmail(assunto, remetente, paneData(st.mailBody)?.text ?? null),
     );
   }
 
@@ -2724,32 +2870,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     ];
     if (card.summary)
       out.push(h("div", { class: "pn-summary", text: card.summary }));
-    if (st.mailError)
+    if (st.mailBody.status === "error") {
       out.push(
-        alertBanner({
-          class: "pn-error",
-          text: st.mailError,
+        paneErrorView({
+          message: st.mailBody.message,
+          onRetry: retryMailBody,
           dedupeKey: "painel-mail-err",
         }),
       );
-    else {
+    } else {
       resetBannerDedupe("painel-mail-err", "assertive");
-      if (st.mailBody)
+      if (st.mailBody.status === "ready") {
         out.push(
           scrollableRegion(
-            h("div", { class: "pn-mail-body", text: st.mailBody.text }),
+            h("div", { class: "pn-mail-body", text: st.mailBody.data.text }),
             "Corpo do e-mail",
           ),
         );
-      else out.push(empty(t("Loading…")));
-    }
-    if (st.mailBody && st.mailBody.attachments.length > 0) {
-      out.push(
-        h("div", {
-          class: "pn-small",
-          text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}`,
-        }),
-      );
+        if (st.mailBody.data.attachments.length > 0) {
+          out.push(
+            h("div", {
+              class: "pn-small",
+              text: `${t("Attachments")}: ${st.mailBody.data.attachments.join(", ")}`,
+            }),
+          );
+        }
+      } else {
+        out.push(empty(t("Loading…")));
+      }
     }
     out.push(
       h(
@@ -2787,32 +2935,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
       ),
     ];
-    if (st.mailError)
+    if (st.mailBody.status === "error") {
       out.push(
-        alertBanner({
-          class: "pn-error",
-          text: st.mailError,
+        paneErrorView({
+          message: st.mailBody.message,
+          onRetry: retryMailBody,
           dedupeKey: "painel-mail-err",
         }),
       );
-    else {
+    } else {
       resetBannerDedupe("painel-mail-err", "assertive");
-      if (st.mailBody)
+      if (st.mailBody.status === "ready") {
         out.push(
           scrollableRegion(
-            h("div", { class: "pn-mail-body", text: st.mailBody.text }),
+            h("div", { class: "pn-mail-body", text: st.mailBody.data.text }),
             "Corpo do e-mail",
           ),
         );
-      else out.push(empty(t("Loading…")));
-    }
-    if (st.mailBody && st.mailBody.attachments.length > 0) {
-      out.push(
-        h("div", {
-          class: "pn-small",
-          text: `${t("Attachments")}: ${st.mailBody.attachments.join(", ")}`,
-        }),
-      );
+        if (st.mailBody.data.attachments.length > 0) {
+          out.push(
+            h("div", {
+              class: "pn-small",
+              text: `${t("Attachments")}: ${st.mailBody.data.attachments.join(", ")}`,
+            }),
+          );
+        }
+      } else {
+        out.push(empty(t("Loading…")));
+      }
     }
     out.push(
       h(
@@ -2838,16 +2988,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.summaryError) {
       return [
         head,
-        alertBanner({
-          class: "pn-error",
-          text: st.summaryError,
+        paneErrorView({
+          message: st.summaryError,
+          onRetry: () => void summarizeInbox(),
           dedupeKey: "painel-summary-err",
         }),
-        h(
-          "div",
-          { class: "pn-actions" },
-          actionButton(t("Retry"), () => void summarizeInbox(), "primary"),
-        ),
       ];
     }
     resetBannerDedupe("painel-summary-err", "assertive");
@@ -2910,16 +3055,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (st.triageError) {
       return [
         head,
-        alertBanner({
-          class: "pn-error",
-          text: st.triageError,
+        paneErrorView({
+          message: st.triageError,
+          onRetry: () => void runTriage(),
           dedupeKey: "painel-triage-err",
         }),
-        h(
-          "div",
-          { class: "pn-actions" },
-          actionButton(t("Retry"), () => void runTriage(), "primary"),
-        ),
       ];
     }
     resetBannerDedupe("painel-triage-err", "assertive");
@@ -3125,6 +3265,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawGithub(): HTMLElement {
     return githubTab({
       info: State.integrations["integration_github"],
+      enabled: isGithubEnabled(),
       proposals: st.proposals,
       selected: st.githubSelected,
       select: (key) => {
@@ -3136,6 +3277,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.githubQuery = query;
       },
       connect: () => void Bridge.openSettingsWindow("integrations"),
+      retry: () => void Bridge.githubRefresh("pulse"),
       proposalDetail,
       copyLink: copyPrLink,
     });
@@ -3159,8 +3301,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       : nothingConnected(IlhaInfo.sources)
         ? "desligada"
         : "ligada";
-    const tarefas =
-      st.tasks === null ? null : tarefasDeHoje(st.tasks, todayIsoLocal());
+    const tarefas = mapPaneState(st.tasks, (items) =>
+      tarefasDeHoje(items, todayIsoLocal()),
+    );
     const rows = roundRows ?? currentRows();
     const precisa = precisaDeVoce({
       rows,
@@ -3172,7 +3315,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       proposals: st.proposals,
       boardPending: pendencias(st.board),
     });
-    const agentes = emAndamento(rows);
+    const liveSessionIds = State.tasks
+      .map((x) => x.sessionId ?? "")
+      .filter((sid) => sid.trim() !== "");
+    const agentes = emAndamento(rows, {
+      history: st.history,
+      delegated: delegatedSessions(st.board?.cards ?? []),
+      liveSessionIds,
+    });
+    const tarefasData = paneData(tarefas);
+    const visibleTaskIds = new Set([
+      ...(tarefasData?.atrasadas.map((item) => item.id) ?? []),
+      ...(tarefasData?.hoje.map((item) => item.id) ?? []),
+    ]);
+    const extraEditingTask =
+      st.editingTaskId && !visibleTaskIds.has(st.editingTaskId)
+        ? (paneData(st.tasks)?.find(
+            (item) => item.id === st.editingTaskId && !item.deleted_at,
+          ) ?? null)
+        : null;
     return diaTab({
       now,
       agenda: agendaHoje(IlhaInfo.events, now),
@@ -3181,8 +3342,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? permissionCard(precisa.permissaoRow, true)
         : null,
       precisa: precisa.itens,
+      needsFilter: st.diaNeedsFilter,
+      needsExpanded: st.diaNeedsExpanded,
+      onNeedsFilter: (filter) => {
+        st.diaNeedsFilter = filter;
+        st.diaNeedsExpanded = false;
+        draw();
+        const chip = Array.from(
+          body.querySelectorAll<HTMLElement>(".pn-dia-filter"),
+        ).find((el) => el.getAttribute("data-dia-filter") === filter);
+        chip?.focus();
+      },
+      onNeedsToggleExpand: () => {
+        st.diaNeedsExpanded = !st.diaNeedsExpanded;
+        draw();
+        body.querySelector<HTMLElement>(".pn-dia-needs-more")?.focus();
+      },
       agentes,
       tarefas,
+      retryTasks,
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -3190,6 +3368,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       shortcuts: st.tasksShortcuts,
       editing: st.propostaDe === "dia" && st.diaEditing,
       erro: st.propostaDe === "dia" ? st.diaError : "",
+      editingTaskId: st.editingTaskId,
+      editingTaskSaving: st.editingTaskSaving,
+      editingTaskError: st.editingTaskError,
+      extraEditingTask,
       typed: (text) => {
         st.diaText = text;
       },
@@ -3204,9 +3386,26 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       done: (item) => void finishTask(item),
       snooze: (item) => void snoozeTask(item),
       tomorrow: (item) => void rescheduleTaskTomorrow(item),
-      openTask: (item) => void TasksBridge.openPage(item.id),
+      openTask: (item) => {
+        st.editingTaskId = st.editingTaskId === item.id ? null : item.id;
+        st.editingTaskError = "";
+        draw();
+        if (st.editingTaskId === item.id) {
+          const input = body.querySelector(
+            ".pn-dia-task-editor .pn-dia-edit-input",
+          ) as HTMLInputElement | null;
+          input?.focus();
+        }
+      },
+      saveTask: (input) => void saveEditedTask(input),
+      cancelEditTask: () => {
+        st.editingTaskId = null;
+        st.editingTaskError = "";
+        draw();
+      },
+      openTaskInHub: (item) => void TasksBridge.openPage(item.id),
       rescheduleOverdue: () =>
-        void rescheduleOverdueTasks(tarefas?.atrasadas ?? []),
+        void rescheduleOverdueTasks(paneData(tarefas)?.atrasadas ?? []),
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -3230,12 +3429,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           }
         }
       },
+      completePrecisaQuadro: (item) => {
+        if (item.target.area === "quadro") {
+          void completeBoardPending(item.target.id);
+        }
+      },
       openAgente: (row) => {
         if (row.canOpen) openAgent(row);
         else {
           st.agentSelected = row.id;
+          st.agentToday = false;
           select("agentes");
         }
+      },
+      openRecent: (session) => defaultOpenRecent(session),
+      openDelegated: (card) => openDelegatedSession(card),
+      openAgentsToday: () => {
+        st.agentToday = true;
+        st.agentSelected = null;
+        select("agentes");
       },
     });
   }
@@ -3262,6 +3474,29 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     select("quadro");
   }
 
+  function quadroColumnsList(): TriageColumnList {
+    const cards = st.board?.cards ?? [];
+    const cols = colunasDoQuadro(st.quadroDone);
+    return cols.map((column) => ({
+      column,
+      cardIds: cards.filter((c) => c.column === column).map((c) => c.id),
+    }));
+  }
+
+  function focusQuadroCard(cardId: string, focusDom = true) {
+    quadroTriage.setFocused(cardId);
+    const allCards = body.querySelectorAll?.(".pn-q-card") ?? [];
+    let targetEl: HTMLElement | null = null;
+    for (const node of allCards) {
+      const el = node as HTMLElement;
+      const match = el.getAttribute("data-card-id") === cardId;
+      el.classList.toggle("pn-q-card-focused", match);
+      el.setAttribute("tabindex", match ? "0" : "-1");
+      if (match) targetEl = el;
+    }
+    if (focusDom) targetEl?.focus?.();
+  }
+
   function drawQuadro(): HTMLElement {
     return abaQuadro({
       board: st.board,
@@ -3269,6 +3504,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       busy,
       error: st.quadroError,
       highlightCardId: st.quadroHighlight,
+      focusedCardId: quadroTriage.focusedCardId,
       open: (card, to) => {
         if (to === "whatsapp") st.waSelected = card.id;
         if (to === "email") st.mailSelected = card.id;
@@ -3282,6 +3518,39 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.agentToday = true;
           }
         }
+        if (to === "dia" && card.kind === "tarefa") {
+          const wanted = card.title.trim().toLocaleLowerCase("pt-BR");
+          const taskItems = paneData(st.tasks) ?? [];
+          const openTasks = taskItems.filter(
+            (item) => !item.done && !item.deleted_at,
+          );
+          const allTasks = taskItems.filter((item) => !item.deleted_at);
+          const matched =
+            openTasks.find((item) => item.id === card.id) ??
+            openTasks.find(
+              (item) => item.text.trim().toLocaleLowerCase("pt-BR") === wanted,
+            ) ??
+            allTasks.find((item) => item.id === card.id) ??
+            allTasks.find(
+              (item) => item.text.trim().toLocaleLowerCase("pt-BR") === wanted,
+            ) ??
+            null;
+          if (matched) {
+            st.editingTaskId = matched.id;
+            st.editingTaskError = "";
+          } else {
+            st.editingTaskId = null;
+            st.diaText = card.title;
+          }
+          select("dia");
+          const focusTarget = (
+            matched
+              ? body.querySelector(".pn-dia-task-editor .pn-dia-edit-input")
+              : body.querySelector(".pn-dia-input")
+          ) as HTMLInputElement | null;
+          focusTarget?.focus();
+          return;
+        }
         select(to);
       },
       move: (card, to) => void moveCard(card, to),
@@ -3289,26 +3558,115 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.quadroDone = !st.quadroDone;
         draw();
       },
+      onFocusCard: (cardId) => quadroTriage.setFocused(cardId),
+      onDragStateChange: (dragging) => {
+        if (dragging) {
+          quadroTriage.startDrag("__panel__");
+        } else {
+          const { shouldFlushRefresh } = quadroTriage.endDrag();
+          if (shouldFlushRefresh && shown && area === "quadro") {
+            void refresh();
+          }
+        }
+      },
     });
   }
 
   /** "Mover para…" na aba Quadro: o Rust devolve o quadro com os tokens novos; em erro, lê de novo. */
-  async function moveCard(card: KanbanCard, to: KanbanColumn) {
+  async function moveCard(
+    card: KanbanCard,
+    to: KanbanColumn,
+    opts?: { isUndo?: boolean; restoreFocus?: boolean },
+  ) {
     if (busy) return;
+    if (!canDropCard(card, to)) return;
+    const previousColumns = quadroColumnsList();
     busy = true;
     st.quadroError = "";
     draw();
     const r = await PainelBridge.move(card, to);
     busy = false;
     if (!shown) return;
-    if (r.ok) st.board = r.value;
-    else {
+    if (r.ok) {
+      st.board = r.value;
+      if (opts?.isUndo) {
+        quadroTriage.clearUndo();
+        setFlash(undoneBannerText(card.title, to));
+      } else {
+        quadroTriage.setUndo(recordMoveUndo(card, to));
+        setFlash(
+          movedBannerText(card.title, to),
+          () => void undoBoardMove(),
+          t("Undo"),
+        );
+      }
+    } else {
       st.quadroError = failureText(r.error);
       const b = await PainelBridge.board();
       if (!shown) return;
       if (b.ok) st.board = b.value;
     }
     draw();
+    if (r.ok && opts?.restoreFocus && area === "quadro") {
+      const nextFocus = opts.isUndo
+        ? card.id
+        : resolveAfterMoveFocus(previousColumns, quadroColumnsList(), card.id);
+      if (nextFocus) focusQuadroCard(nextFocus, true);
+    }
+  }
+
+  async function undoBoardMove() {
+    if (busy || !shown) return;
+    const resolved = resolveUndoMove(quadroTriage.pendingUndo, st.board);
+    if (!resolved) {
+      quadroTriage.clearUndo();
+      setFlash("");
+      return;
+    }
+    await moveCard(resolved.card, resolved.to, {
+      isUndo: true,
+      restoreFocus: true,
+    });
+  }
+
+  function handleQuadroKeydown(event: Event) {
+    if (
+      !shown ||
+      area !== "quadro" ||
+      chatOpen ||
+      busy ||
+      st.zoomKey ||
+      zoomDialog.open ||
+      handledQuadroKeys.has(event)
+    )
+      return;
+    handledQuadroKeys.add(event);
+    const e = event as KeyboardEvent;
+    const cards = st.board?.cards ?? [];
+    const focusedCard = quadroTriage.focusedCardId
+      ? (cards.find((c) => c.id === quadroTriage.focusedCardId) ?? null)
+      : null;
+    const action = resolveTriageShortcut({
+      key: e.key,
+      ctrlKey: e.ctrlKey,
+      metaKey: e.metaKey,
+      altKey: e.altKey,
+      shiftKey: e.shiftKey,
+      editable: isEditableTarget(e.target),
+      columns: quadroColumnsList(),
+      focusedCard,
+      hasUndo: quadroTriage.pendingUndo !== null,
+    });
+    if (!action) return;
+    e.preventDefault();
+    if (action.kind === "focus") {
+      focusQuadroCard(action.cardId, true);
+    } else if (action.kind === "move") {
+      const target = cards.find((c) => c.id === action.cardId);
+      if (target) void moveCard(target, action.to, { restoreFocus: true });
+    } else if (action.kind === "undo") {
+      void undoBoardMove();
+    }
   }
 
   /** "Pergunte ao Lumen": o chat abre dentro do painel, com o foco no campo. O mesmo histórico do chat da ilha. */
@@ -3381,7 +3739,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
   function ghKey(): string {
     const info = State.integrations["integration_github"];
-    const conn = githubConnection(info);
+    const enabled = isGithubEnabled();
+    const conn = githubConnection(info, enabled);
     const data =
       conn.kind === "ready"
         ? [
@@ -3393,6 +3752,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           ]
         : conn.kind;
     return JSON.stringify([
+      enabled,
       info?.configured ?? false,
       info?.error ?? null,
       data,
@@ -3491,39 +3851,47 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const label = askedQuestion
       ? stateLabel("question")
       : t("Permission requested");
-    card.append(
-      h(
-        "div",
-        { class: "pn-perm-head" },
-        compact ? null : svg(PATHS.bolt, 20, { fill: "currentColor" }),
-        h("span", {
-          text: compact ? `${row.name} · ${label}` : label,
-        }),
-      ),
+    const headEl = h(
+      "div",
+      { class: "pn-perm-head" },
+      compact ? null : svg(PATHS.bolt, 20, { fill: "currentColor" }),
+      h("span", {
+        text: compact ? `${row.name} · ${label}` : label,
+      }),
     );
     if (inline && req) {
-      if (compact) {
-        const line = req.command ? `${req.tool} · ${req.command}` : req.tool;
-        card.append(h("div", { class: "pn-code", text: line }));
-      } else {
-        card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
-        if (req.command)
-          card.append(h("div", { class: "pn-code", text: req.command }));
-      }
       const guarded = (d: "allow" | "deny") => () => {
         if (State.pendingApproval?.requestId !== req.requestId) return;
         if (performance.now() - shownAt < CLICK_GUARD_MS) return;
         actions.decide(d);
       };
-      card.append(
-        h(
-          "div",
-          { class: "pn-actions" },
-          actionButton(t("Deny"), guarded("deny")),
-          actionButton(t("Approve"), guarded("allow"), "primary"),
-        ),
+      const acts = h(
+        "div",
+        { class: "pn-actions" },
+        actionButton(t("Deny"), guarded("deny")),
+        actionButton(t("Approve"), guarded("allow"), "primary"),
       );
+      if (compact) {
+        card.classList.add("pn-perm-compact");
+        const line = req.command ? `${req.tool} · ${req.command}` : req.tool;
+        card.append(
+          h(
+            "div",
+            { class: "pn-perm-inline-main" },
+            headEl,
+            h("div", { class: "pn-code", text: line }),
+          ),
+          acts,
+        );
+      } else {
+        card.append(headEl);
+        card.append(h("div", { class: "pn-perm-tool", text: req.tool }));
+        if (req.command)
+          card.append(h("div", { class: "pn-code", text: req.command }));
+        card.append(acts);
+      }
     } else {
+      card.append(headEl);
       card.append(
         h("div", {
           class: "pn-perm-tool",
@@ -3686,6 +4054,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const keepTabFocus = Boolean(active && tabs.contains(active));
     const keepFocus =
       bigLaunch && active && bigLaunch.el.contains(active) ? active : null;
+    const keepDiaFilter =
+      area === "dia" && active && body.contains(active)
+        ? active.getAttribute?.("data-dia-filter")
+        : null;
     heading.textContent = AREA_NAMES[area]();
     drawTabs();
     if (keepTabFocus) focusTab();
@@ -3707,6 +4079,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
                 : drawAgents(),
     );
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
+    else if (keepDiaFilter && area === "dia") {
+      Array.from(body.querySelectorAll<HTMLElement>(".pn-dia-filter"))
+        .find((el) => el.getAttribute("data-dia-filter") === keepDiaFilter)
+        ?.focus();
+    }
     // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {
@@ -3721,6 +4098,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function select(next: PainelArea) {
     area = next;
     if (next !== "quadro") clearBoardHighlight();
+    if (next !== "dia") {
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+    }
     if (next !== "whatsapp") {
       closeZoom(false);
       markOpen(null);
@@ -3732,6 +4113,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown) return;
     if (next === "dia") {
       void loadProposals();
+    }
+    if (next === "quadro") {
+      void loadBoard();
     }
     if (next === "email") {
       void loadMailState();
@@ -3815,7 +4199,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown) return;
     if (!r.ok) return setFlash(r.error);
     st.mailSelected = null;
-    st.mailBody = null;
+    st.mailBody = paneLoading();
+    st.mailFailed = null;
     setFlash(t("Moved to Deleted items."), () => void undeleteMail());
     await refresh();
   }
@@ -3831,7 +4216,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const id = mailLiveId(m);
     st.deletedLive.add(id);
     st.mailSelected = null;
-    st.mailBody = null;
+    st.mailBody = paneLoading();
+    st.mailFailed = null;
     keepSelection();
     setFlash(t("Moved to Deleted items."), () => void undeleteLiveMail(m));
     draw();
@@ -3985,12 +4371,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Lê as tarefas de novo: ao abrir o painel e depois de concluir, adiar ou criar uma. */
   async function loadTasks() {
-    const snap = await TasksBridge.state();
-    if (!shown) return;
-    st.tasks = snap?.items ?? null;
-    st.tasksShortcuts = snap?.shortcuts ?? null;
+    if (!IS_TAURI) {
+      st.tasks = paneReady([]);
+      st.tasksShortcuts = null;
+      drawToday();
+      if (area === "dia") draw();
+      return;
+    }
+    try {
+      const snap = await TasksBridge.stateOrThrow();
+      if (!shown) return;
+      st.tasks = paneReady(snap?.items ?? []);
+      st.tasksShortcuts = snap?.shortcuts ?? null;
+    } catch (err) {
+      if (!shown) return;
+      st.tasks = paneError(failureText(err));
+    }
     drawToday();
     if (area === "dia") draw();
+  }
+
+  function retryTasks() {
+    st.tasks = paneLoading();
+    draw();
+    void loadTasks();
   }
 
   /** Uma falha do comando, em palavras (o Rust já diz o motivo). */
@@ -4003,6 +4407,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
   async function finishTask(item: TodoItem) {
+    if (st.editingTaskId === item.id) {
+      st.editingTaskId = null;
+      st.editingTaskError = "";
+    }
     let outcome: ToggleDoneOutcome | undefined;
     try {
       outcome = await TasksBridge.toggleDone(item.id, true);
@@ -4017,6 +4425,90 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       t("Undo"),
     );
     await loadTasks();
+  }
+
+  /** Salva edição inline de uma tarefa do Meu dia sem abrir o Hub. */
+  async function saveEditedTask(input: UpdateTaskInput) {
+    if (st.editingTaskSaving) return;
+    const trimmed = input.text?.trim() ?? "";
+    if (!trimmed) {
+      st.editingTaskError = "Informe um título para a tarefa.";
+      draw();
+      return;
+    }
+    st.editingTaskSaving = true;
+    st.editingTaskError = "";
+    draw();
+    try {
+      await TasksBridge.update({ ...input, text: trimmed });
+    } catch (err) {
+      if (!shown) return;
+      st.editingTaskSaving = false;
+      st.editingTaskError = failureText(err);
+      draw();
+      return;
+    }
+    if (!shown) return;
+    st.editingTaskSaving = false;
+    st.editingTaskId = null;
+    st.editingTaskError = "";
+    setFlash(t("Task saved."));
+    await loadTasks();
+  }
+
+  /** Conclui uma pendência do quadro direto em "Precisa de você", com aviso de desfazer. */
+  async function completeBoardPending(cardId: string) {
+    if (busy) return;
+    const card = st.board?.cards.find((c) => c.id === cardId);
+    if (!card) return;
+    const previousColumn = card.column;
+    busy = true;
+    draw();
+    const r = await PainelBridge.move(card, "feito");
+    busy = false;
+    if (!shown) return;
+    if (r.ok) {
+      st.board = r.value;
+      setFlash(
+        "Pendência concluída",
+        () => void undoBoardPending(card.id, previousColumn),
+        t("Undo"),
+      );
+      drawToday();
+      draw();
+    } else {
+      setFlash(failureText(r.error));
+      const b = await PainelBridge.board();
+      if (!shown) return;
+      if (b.ok) st.board = b.value;
+      draw();
+    }
+  }
+
+  async function undoBoardPending(
+    cardId: string,
+    previousColumn: KanbanColumn,
+  ) {
+    if (busy) return;
+    const card = st.board?.cards.find((c) => c.id === cardId);
+    if (!card) return;
+    busy = true;
+    draw();
+    const r = await PainelBridge.move(card, previousColumn);
+    busy = false;
+    if (!shown) return;
+    if (r.ok) {
+      st.board = r.value;
+      setFlash("Pendência reaberta");
+      drawToday();
+      draw();
+    } else {
+      setFlash(failureText(r.error));
+      const b = await PainelBridge.board();
+      if (!shown) return;
+      if (b.ok) st.board = b.value;
+      draw();
+    }
   }
 
   async function reopenTask(id: string, spawnedOccurrenceId?: string | null) {
@@ -4293,6 +4785,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       });
       focusTab();
       startTimer();
+      startBoardListener();
       void refresh();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
       if (area === "whatsapp") void loadIgnored();
@@ -4304,8 +4797,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     closeZoom(false);
     closeChat(false);
     stopTimer();
+    stopBoardListener();
     syncLiveTimer();
     clearBoardHighlight();
+    quadroTriage.reset();
     markOpen(null);
     dropMedia(st.media);
     st = initialState();
@@ -4326,41 +4821,94 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
   }
 
-  // Esc fecha o zoom, o chat ou o painel. Em captura, antes de a ilha tratar o Esc (que a recolheria toda).
+  // Atalhos escopados do painel grande em captura:
+  // - Ctrl+1..6 alternam entre as 6 abas de AREAS sem fechar o painel
+  // - Ctrl+N foca o campo Nova tarefa (.pn-dia-input) no Meu dia
+  // - Esc fecha o zoom, o chat, o editor inline de tarefa, a proposta, o launcher ou o painel.
   window.addEventListener(
     "keydown",
     (e) => {
-      if (e.key !== "Escape" || !shown) return;
-      // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
-      if (
-        st.zoomKey ||
+      if (!shown) return;
+      const hasOpenDialog =
+        !!st.zoomKey ||
         zoomDialog.open ||
-        document.querySelector?.("dialog[open]")
-      )
-        return;
-      // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
-      if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
-      e.stopImmediatePropagation();
-      e.preventDefault();
-      if (chatOpen) return closeChat();
-      if (st.diaProposal) {
-        discardProposal();
-        const input = body.querySelector(
-          ".pn-dia-input",
-        ) as HTMLInputElement | null;
-        input?.focus();
+        !!document.querySelector?.("dialog[open]");
+      if (e.key === "Escape") {
+        // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
+        if (hasOpenDialog) return;
+        // Com o chat aberto, o Esc fecha o chat (e, com a lista de modelos aberta, só a lista: o campo cuida).
+        if (chatOpen && chatDrawer.querySelector(".chat-body.picking")) return;
+        e.stopImmediatePropagation();
+        e.preventDefault();
+        if (chatOpen) return closeChat();
+        if (st.editingTaskId !== null) {
+          const editedId = st.editingTaskId;
+          st.editingTaskId = null;
+          st.editingTaskError = "";
+          draw();
+          const rowLink = body.querySelector(
+            `.pn-dia-row[data-task-id="${editedId}"] .pn-dia-task-link`,
+          ) as HTMLElement | null;
+          rowLink?.focus();
+          return;
+        }
+        if (st.diaProposal) {
+          discardProposal();
+          const input = body.querySelector(
+            ".pn-dia-input",
+          ) as HTMLInputElement | null;
+          input?.focus();
+          return;
+        }
+        if (area === "agentes" && st.launchOpen) {
+          if (bigLaunch?.closeMenu()) return;
+          st.launchOpen = false;
+          draw();
+          return;
+        }
+        actions.closePainel();
         return;
       }
-      if (area === "agentes" && st.launchOpen) {
-        if (bigLaunch?.closeMenu()) return;
-        st.launchOpen = false;
-        draw();
-        return;
+
+      if (
+        e.ctrlKey &&
+        !e.altKey &&
+        !e.shiftKey &&
+        !e.metaKey &&
+        !hasOpenDialog &&
+        !chatOpen
+      ) {
+        const digitMatch =
+          /^Digit([1-6])$/.exec(e.code ?? "") ?? /^([1-6])$/.exec(e.key ?? "");
+        if (digitMatch) {
+          const targetArea = AREAS[Number(digitMatch[1]) - 1];
+          if (!targetArea) return;
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          select(targetArea);
+          return;
+        }
+
+        const isN =
+          (typeof e.key === "string" && e.key.toLowerCase() === "n") ||
+          e.code === "KeyN";
+        if (isN) {
+          e.stopImmediatePropagation();
+          e.preventDefault();
+          if (area !== "dia") select("dia");
+          const input = body.querySelector(
+            ".pn-dia-input",
+          ) as HTMLInputElement | null;
+          input?.focus();
+          return;
+        }
       }
-      actions.closePainel();
+
+      handleQuadroKeydown(e);
     },
     true,
   );
+  pn.addEventListener("keydown", handleQuadroKeydown);
 
   // A ilha avisa o que mudou; o painel só se desenha de novo quando o que ele mostra mudou.
   State.subscribe(() => {

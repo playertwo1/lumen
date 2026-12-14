@@ -73,6 +73,7 @@ export const HUB_ICONS: Record<string, string> = {
     "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM3.5 12h17M12 3.5c-5 5-5 12 0 17M12 3.5c5 5 5 12 0 17",
   chevronLeft: "M14.5 6l-6 6 6 6",
   chevronRight: "M9.5 6l6 6-6 6",
+  menu: "M4 6h16M4 12h16M4 18h16",
   move: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
   edgeBottom:
     "M4 5.5h16a1.5 1.5 0 0 1 1.5 1.5v10a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 17V7A1.5 1.5 0 0 1 4 5.5zM8 15.5h8",
@@ -356,6 +357,110 @@ export function button(
     text,
     onclick,
   }) as HTMLButtonElement;
+}
+
+export interface InlineConfirmOptions {
+  /** Item-specific warning text shown in the banner and announced to screen readers. */
+  message: string;
+  /** Element that triggered the confirmation; receives focus again on Cancel or Escape. */
+  trigger: HTMLElement;
+  /** Container where the inline banner is appended before focusing Cancel. */
+  host: HTMLElement;
+  /** Action invoked when the user clicks the coral confirmation button. */
+  onConfirm: () => void | Promise<void>;
+  /** Label for the destructive confirmation button (defaults to localized "Confirm deletion"). */
+  confirmLabel?: string;
+  /** Label for the safe cancel button (defaults to localized "Cancel"). */
+  cancelLabel?: string;
+  /** Optional extra CSS class(es) appended to the `.hub-warn.hub-confirm-banner` root. */
+  className?: string;
+  /** Optional callback invoked whenever the banner is closed. */
+  onClose?: () => void;
+}
+
+export interface InlineConfirmScope {
+  /** Opens a new inline confirmation banner, closing any previously open one in this scope. */
+  open(opts: InlineConfirmOptions): HTMLElement;
+  /** Closes the currently open banner, optionally restoring focus to its trigger button. */
+  close(restoreFocus?: boolean): void;
+  /** Currently open banner element, or null if none is open. */
+  readonly active: HTMLElement | null;
+}
+
+/**
+ * Shared inline confirmation controller for destructive Hub actions.
+ * Keeps at most one confirmation banner open per scope, places initial focus on
+ * Cancel, dismisses on Escape with focus restoration, and announces the prompt
+ * with role="alert".
+ */
+export function createInlineConfirmScope(): InlineConfirmScope {
+  let activeBanner: HTMLElement | null = null;
+  let activeTrigger: HTMLElement | null = null;
+  let activeOnClose: (() => void) | null = null;
+
+  const close = (restoreFocus = false) => {
+    if (!activeBanner) return;
+    const banner = activeBanner;
+    const trigger = activeTrigger;
+    const onClose = activeOnClose;
+    activeBanner = null;
+    activeTrigger = null;
+    activeOnClose = null;
+    banner.remove();
+    onClose?.();
+    if (restoreFocus) trigger?.focus?.();
+  };
+
+  const open = (opts: InlineConfirmOptions): HTMLElement => {
+    close(false);
+
+    const confirmBtn = button(
+      opts.confirmLabel ?? t("Confirm deletion"),
+      () => {
+        close(false);
+        void opts.onConfirm();
+      },
+      "danger",
+      true,
+    );
+    const cancelBtn = button(
+      opts.cancelLabel ?? t("Cancel"),
+      () => close(true),
+      "",
+      true,
+    );
+    const bannerClass = ["hub-warn", "hub-confirm-banner", opts.className ?? ""]
+      .filter(Boolean)
+      .join(" ");
+    const banner = alertBanner(
+      { class: bannerClass, silent: true },
+      h("span", { class: "hub-confirm-text", text: opts.message }),
+      h("div", { class: "hub-confirm-actions" }, confirmBtn, cancelBtn),
+    );
+    banner.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close(true);
+      }
+    });
+
+    activeBanner = banner;
+    activeTrigger = opts.trigger;
+    activeOnClose = opts.onClose ?? null;
+    opts.host.append(banner);
+    cancelBtn.focus();
+    announce(opts.message, { politeness: "assertive" });
+    return banner;
+  };
+
+  return {
+    open,
+    close,
+    get active() {
+      return activeBanner;
+    },
+  };
 }
 
 /** Centered loading card with polite status live region. */

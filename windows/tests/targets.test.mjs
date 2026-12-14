@@ -92,6 +92,8 @@ test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
   const css = read("hub/hub.css");
   for (const sel of [
     ".hub-search-clear::before",
+    ".hub-search-kbd::before",
+    ".hub-palette-clear::before",
     '.hub-todo input[type="checkbox"]::before',
     ".notes-checkbox::before",
     ".tasks-checkbox::before",
@@ -101,6 +103,26 @@ test("Hub controls expand via ::before and preserve ::after checkmarks", () => {
   ]) {
     assert.ok(css.includes(sel), `hub.css should expand ${sel}`);
   }
+  assert.match(
+    css,
+    /\.hub-search-kbd\s*\{[^}]*position:\s*relative\s*;/s,
+    ".hub-search-kbd must set position: relative for ::before hit-target expansion",
+  );
+  assert.match(
+    css,
+    /\.hub-palette-clear\s*\{[^}]*position:\s*relative\s*;/s,
+    ".hub-palette-clear must set position: relative for ::before hit-target expansion",
+  );
+  assert.match(
+    css,
+    /\.hub-palette-input\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".hub-palette-input must meet 24px minimum height via --target-min",
+  );
+  assert.match(
+    css,
+    /\.hub-palette-input-wrap\s*\{[^}]*padding:\s*8px\s+14px\s*;/s,
+    ".hub-palette-input-wrap must use 8px vertical padding to balance 24px input height",
+  );
   assert.match(css, /\.notes-checkbox:checked::after\s*\{/);
   assert.match(css, /\.tasks-checkbox:checked::after\s*\{/);
   assert.match(

@@ -254,11 +254,6 @@ const SUBJECT_KEYS: [&str; 6] = [
 ];
 
 impl Query {
-    #[allow(dead_code)]
-    pub fn is_empty(&self) -> bool {
-        self.from.is_empty() && self.subject.is_empty() && self.words.is_empty()
-    }
-
     /// `de:dupont objet:"devis mai" facture` → from dupont, subject "devis mai", word facture.
     pub fn parse(text: &str) -> Query {
         let mut tokens = Vec::new();
@@ -447,6 +442,6 @@ mod tests {
         assert_eq!(q.subject, vec!["devis mai"]);
         assert_eq!(q.words, vec!["facture", "urgent"]);
         assert_eq!(Query::parse("from: anne").from, vec!["anne"]);
-        assert!(Query::parse("   ").is_empty());
+        assert_eq!(Query::parse("   "), Query::default());
     }
 }

@@ -4,16 +4,16 @@
 
 import { call } from "./bridge";
 
-export type ClipboardKindFilter = "all" | "text" | "image";
+export type ClipboardKindFilter = "all" | "text" | "image" | "files";
 
 export interface ClipboardItem {
   id: number;
-  kind: "text" | "image";
+  kind: "text" | "image" | "files";
   /** O começo de um texto. */
   preview: string;
   /** Quantos caracteres tem o texto inteiro. */
   chars: number;
-  /** A miniatura de uma imagem, como endereço `data:`. Vazia para texto. */
+  /** A miniatura de uma imagem, como endereço `data:`. Vazia para texto ou arquivos. */
   thumb: string;
   width: number;
   height: number;
@@ -23,6 +23,14 @@ export interface ClipboardItem {
   snippet?: string;
   /** Total de linhas não vazias do texto inteiro (retornado por `clipboard_search`). */
   lines?: number;
+  /** Nome amigável do aplicativo de origem (ex.: "Figma", "VS Code"). */
+  sourceApp?: string | null;
+  /** Identificador normalizado do aplicativo de origem (ex.: "figma", "code"). */
+  sourceAppId?: string | null;
+  /** Caminhos copiados quando `kind === "files"`. */
+  files?: string[];
+  /** Se o item está selado em disco (false em sistemas sem DPAPI ou imagens não fixadas). */
+  persisted?: boolean;
 }
 
 export interface ClipboardList {
@@ -36,11 +44,12 @@ export interface ClipboardSearchResult {
   totalMatches: number;
   totalItems: number;
   pinnedCount: number;
+  maxItems?: number;
 }
 
 export interface ClipboardItemDetail {
   id: number;
-  kind: "text" | "image";
+  kind: "text" | "image" | "files";
   text: string;
   chars: number;
   lines: number;
@@ -49,7 +58,41 @@ export interface ClipboardItemDetail {
   height: number;
   pinned: boolean;
   atMs: number;
+  sourceApp?: string | null;
+  sourceAppId?: string | null;
+  files?: string[];
+  persisted?: boolean;
 }
+
+export interface ClipboardPrefs {
+  enabled: boolean;
+  maxItems: number;
+  excludedApps: string[];
+}
+
+export const CLIPBOARD_KIND_FILES = "files" as const;
+
+export type ClipboardFilterTabId =
+  | "all"
+  | "text"
+  | "image"
+  | "files"
+  | "pinned";
+
+export const CLIPBOARD_FILTER_TABS: readonly {
+  id: ClipboardFilterTabId;
+  label: string;
+  kind: ClipboardKindFilter;
+  pinnedOnly: boolean;
+}[] = [
+  { id: "all", label: "Todos", kind: "all", pinnedOnly: false },
+  { id: "text", label: "Texto", kind: "text", pinnedOnly: false },
+  { id: "image", label: "Imagens", kind: "image", pinnedOnly: false },
+  { id: "files", label: "Arquivos", kind: "files", pinnedOnly: false },
+  { id: "pinned", label: "Fixados", kind: "all", pinnedOnly: true },
+];
+
+export const CLIPBOARD_RETENTION_OPTIONS = [50, 100, 200, 500] as const;
 
 export interface ClipboardPasteOutcome {
   copied: boolean;
@@ -83,7 +126,32 @@ export const ClipboardBridge = {
   clearUnpinned: () => call<number>("clipboard_clear_unpinned"),
   setEnabled: (enabled: boolean) =>
     call<boolean>("clipboard_set_enabled", { enabled }),
+  getPrefs: () => call<ClipboardPrefs>("clipboard_get_prefs"),
+  setPrefs: (opts: { maxItems?: number; excludedApps?: string[] }) =>
+    call<ClipboardPrefs>("clipboard_set_prefs", opts),
 };
+
+/** Normaliza um identificador de aplicativo (minúsculas, sem `.exe`). */
+export function normalizeAppId(raw: string): string {
+  const trimmed = raw.trim().toLowerCase();
+  return trimmed.endsWith(".exe") ? trimmed.slice(0, -4).trim() : trimmed;
+}
+
+/** Nome do arquivo ou pasta a partir de um caminho Windows ou POSIX. */
+export function fileBasename(path: string): string {
+  const trimmed = path.trim().replace(/[\\/]+$/, "");
+  const idx = Math.max(trimmed.lastIndexOf("\\"), trimmed.lastIndexOf("/"));
+  return idx >= 0 ? trimmed.slice(idx + 1) || trimmed : trimmed;
+}
+
+/** Linha principal de um item de arquivos: "relatorio-q4.pdf (+2 arquivos)". */
+export function resumoArquivos(files: readonly string[]): string {
+  if (!files || files.length === 0) return "Arquivos";
+  const first = fileBasename(files[0]);
+  if (files.length === 1) return first;
+  const rest = files.length - 1;
+  return `${first} (+${rest} ${rest === 1 ? "arquivo" : "arquivos"})`;
+}
 
 /** "agora", "há 5 min", "há 2 h", "há 3 d". */
 export function idade(atMs: number, now = Date.now()): string {
@@ -104,20 +172,29 @@ export function umaLinha(texto: string): string {
   return linha.replace(/\s+/g, " ");
 }
 
-/** A linha de baixo de um item: "há 5 min · 120 caracteres" ou "há 5 min · imagem 800×600". */
+/** A linha de baixo de um item: "há 5 min · VS Code · 120 caracteres", "há 12 min · Figma · imagem 1280×720" ou "há 1 h · Explorer · 3 arquivos". */
 export function detalhe(item: ClipboardItem, now = Date.now()): string {
-  const quando = idade(item.atMs, now);
-  if (item.kind === "image")
-    return `${quando} · imagem ${item.width}×${item.height}`;
+  const parts: string[] = [idade(item.atMs, now)];
+  const app = item.sourceApp?.trim();
+  if (app) parts.push(app);
+  if (item.kind === "image") {
+    parts.push(`imagem ${item.width}×${item.height}`);
+    return parts.join(" · ");
+  }
+  if (item.kind === "files") {
+    const count = item.files?.length ?? 0;
+    parts.push(`${count} ${count === 1 ? "arquivo" : "arquivos"}`);
+    return parts.join(" · ");
+  }
   const n = item.chars;
-  let extra = "";
+  parts.push(`${n} ${n === 1 ? "caractere" : "caracteres"}`);
   if (typeof item.lines === "number") {
-    if (item.lines > 1) extra = ` · ${item.lines} linhas`;
+    if (item.lines > 1) parts.push(`${item.lines} linhas`);
   } else {
     const linhas = item.preview.split(/\r?\n/).filter((l) => l.trim()).length;
-    if (linhas > 1) extra = ` · ${linhas}+ linhas`;
+    if (linhas > 1) parts.push(`${linhas}+ linhas`);
   }
-  return `${quando} · ${n} ${n === 1 ? "caractere" : "caracteres"}${extra}`;
+  return parts.join(" · ");
 }
 
 export type ClipboardKeyCommand =
@@ -155,13 +232,16 @@ export function clipboardKeyCommand(
     inSearch: boolean;
     searchHasText: boolean;
     isNonRowButton: boolean;
+    inPreview?: boolean;
   },
 ): ClipboardKeyCommand | null {
   if (e.isComposing) return null;
   if (e.key === "ArrowDown" && !e.altKey && !e.metaKey) {
+    if (ctx.inPreview) return null;
     return { kind: "move", delta: 1 };
   }
   if (e.key === "ArrowUp" && !e.altKey && !e.metaKey) {
+    if (ctx.inPreview) return null;
     return { kind: "move", delta: -1 };
   }
   if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -185,7 +265,8 @@ export function clipboardKeyCommand(
     !e.ctrlKey &&
     !e.altKey &&
     !e.metaKey &&
-    !ctx.inSearch
+    !ctx.inSearch &&
+    !ctx.inPreview
   ) {
     return { kind: "preview" };
   }

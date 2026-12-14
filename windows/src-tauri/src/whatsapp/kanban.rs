@@ -84,7 +84,7 @@ impl Column {
     }
 }
 
-/// O tipo do cartão: conversa (J2), e-mail (J3) ou sessão de código (J11.4).
+/// O tipo do cartão: conversa (J2), e-mail (J3), sessão de código (J11.4) ou Orbit (read-only na Ilha).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CardKind {
@@ -95,6 +95,9 @@ pub enum CardKind {
     /// Uma sessão aberta pelo `delegar_codigo` (J11.4).
     #[serde(rename = "sessao")]
     Session,
+    /// Uma pendência do Orbit em modo somente leitura (J5.2, exibida no painel da Ilha).
+    #[serde(rename = "orbit")]
+    Orbit,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -477,7 +480,7 @@ pub(crate) fn todo_cards() -> Vec<(String, String)> {
 
 #[tauri::command]
 pub fn kanban_board(window: WebviewWindow) -> Result<Board, String> {
-    pessoal::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(board())
 }
 
@@ -489,8 +492,13 @@ pub fn kanban_move(
     token: String,
     to: Column,
 ) -> Result<Board, String> {
-    pessoal::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     move_any(&id, &token, to)
+}
+
+/// Notifica Hub e Ilha que o quadro mudou.
+pub(crate) fn notify_board_changed() {
+    pessoal::changed();
 }
 
 /// O mesmo mover do Hub, para quem já conferiu a janela (o Hub em `kanban_move`, a ilha grande em
@@ -506,7 +514,12 @@ pub(crate) fn move_any(id: &str, token: &str, to: Column) -> Result<Board, Strin
             token,
             to,
         );
-        return moved.map(|()| board()).map_err(|e| e.to_string());
+        return moved
+            .map(|()| {
+                pessoal::changed();
+                board()
+            })
+            .map_err(|e| e.to_string());
     }
     if crate::mail::cartoes::is_mail_id(id) {
         let moved = crate::mail::quadro::kanban_move(
@@ -515,7 +528,12 @@ pub(crate) fn move_any(id: &str, token: &str, to: Column) -> Result<Board, Strin
             token,
             to,
         );
-        return moved.map(|()| board()).map_err(|e| e.to_string());
+        return moved
+            .map(|()| {
+                pessoal::changed();
+                board()
+            })
+            .map_err(|e| e.to_string());
     }
     let moved = pessoal::with_store_saved(|store| {
         move_card(
@@ -531,6 +549,7 @@ pub(crate) fn move_any(id: &str, token: &str, to: Column) -> Result<Board, Strin
     match moved {
         Ok(chat) => {
             pessoal::audit("cartao-movido", Some(&chat), 1);
+            pessoal::changed();
             Ok(board())
         }
         Err(e) => Err(e.to_string()),
@@ -548,7 +567,7 @@ pub async fn kanban_approve(
     token: String,
     text: String,
 ) -> Result<Board, String> {
-    pessoal::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if id.len() > 64 || token.len() > 128 || text.len() > aprovar::MAX_SEND_CHARS * 4 {
         return Err("pedido inválido".into());
     }

@@ -2,7 +2,7 @@
 // sessões delegadas no quadro) e, na coluna da esquerda, as cotas dos planos lidos. Quem decide o que
 // cada bloco diz é src/core/aba-agentes-hoje.ts; aqui só se desenha, com textContent.
 
-import { h, svg } from "../views/dom";
+import { h, scrollableRegion, svg } from "../views/dom";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import type { HistorySession } from "../core/agent-usage";
@@ -17,7 +17,7 @@ import {
   type CotaAgente,
   type CotaBarra,
 } from "../core/aba-agentes-hoje";
-import { t } from "../i18n/i18n";
+import { t, tl } from "../i18n/i18n";
 
 function block(
   title: string,
@@ -79,12 +79,12 @@ export function isCodexAgent(name: string): boolean {
   return name.trim().toLocaleLowerCase("pt-BR").includes("codex");
 }
 
-function defaultOpenRecent(s: HistorySession) {
+export function defaultOpenRecent(s: HistorySession) {
   if (isCodexAgent(s.agent)) void Bridge.openCodexSession(s.sessionId);
   else void Bridge.openSession(s.sessionId || null, s.project ?? null);
 }
 
-function defaultOpenDelegated(c: KanbanCard) {
+export function defaultOpenDelegated(c: KanbanCard) {
   const parts = c.title.split(" · ").map((p) => p.trim());
   const agent = parts[0] ?? "";
   const project = parts.length >= 2 ? parts.slice(1).join(" · ") : null;
@@ -196,15 +196,18 @@ function bar(b: CotaBarra | null): HTMLElement {
 /** A coluna de cotas, embaixo das sessões: uma linha por agente com plano lido. Sem nenhum, não aparece. */
 export function cotasPane(cotas: readonly CotaAgente[]): HTMLElement | null {
   if (cotas.length === 0) return null;
-  const out = h(
-    "div",
-    { class: "pn-pane pn-cotas" },
+  const out = scrollableRegion(
     h(
       "div",
-      { class: "pn-pane-head" },
-      svg(ICONS.timer, 20, { stroke: 1.7 }),
-      h("span", { text: t("Plan limits") }),
+      { class: "pn-pane pn-cotas" },
+      h(
+        "div",
+        { class: "pn-pane-head" },
+        svg(ICONS.timer, 20, { stroke: 1.7 }),
+        h("span", { text: t("Plan limits") }),
+      ),
     ),
+    tl("Plan limits"),
   );
   for (const c of cotas) {
     out.append(

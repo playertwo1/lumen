@@ -24,14 +24,6 @@ use tauri::WebviewWindow;
 
 use autorizacao::Config;
 
-fn so_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct NavegadorView {
@@ -76,7 +68,7 @@ fn porta_do_dono_responde() -> bool {
 
 #[tauri::command]
 pub fn web_config(window: WebviewWindow) -> Result<Config, String> {
-    so_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(autorizacao::carregar_de(&autorizacao::arquivo()))
 }
 
@@ -103,21 +95,21 @@ fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
 /// O clique do dono na chave geral.
 #[tauri::command]
 pub fn web_ligar(window: WebviewWindow, ligado: bool) -> Result<Config, String> {
-    so_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     mudar(|c| c.ligado = ligado)
 }
 
 /// A lista inteira de domínios permitidos (o Rust revalida e normaliza cada um).
 #[tauri::command]
 pub fn web_dominios(window: WebviewWindow, dominios: Vec<String>) -> Result<Config, String> {
-    so_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     mudar(|c| c.dominios = dominios)
 }
 
 /// Instalado ou ausente, e se o navegador do dono está com a porta aberta. Roda `--version` uma vez, quando a página abre; nenhum navegador é aberto.
 #[tauri::command]
 pub async fn web_diagnostico(window: WebviewWindow) -> Result<NavegadorView, String> {
-    so_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     tokio::task::spawn_blocking(|| {
         let mut v = navegador_view(adaptador::diagnostico(
             &adaptador::LocalizadorReal,
@@ -157,7 +149,7 @@ mod tests {
             .split("fn mudar(")
             .next()
             .unwrap();
-        assert!(!corpo.contains("so_hub") && !corpo.contains("mudar("));
+        assert!(!corpo.contains("only_hub") && !corpo.contains("mudar("));
     }
 
     #[test]

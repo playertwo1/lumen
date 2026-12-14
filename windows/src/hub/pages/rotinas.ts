@@ -53,6 +53,7 @@ import {
   button,
   cardHeading,
   contextualButton,
+  createInlineConfirmScope,
   emptyState,
   errorState,
   icon,
@@ -88,6 +89,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
   let view: RotinasView | null = null;
   let left = false;
+  const deleteConfirm = createInlineConfirmScope();
 
   function show(result: RotinasResult<RotinasView>) {
     if (left) return;
@@ -255,15 +257,26 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
+    const confirmSlot = h("div", { class: "hub-confirm-slot" });
+    const deleteBtn = contextualButton(
+      t("Delete"),
+      r.nome,
+      () => {
+        deleteConfirm.open({
+          message: t("Delete routine “{name}”? This cannot be undone.", {
+            name: r.nome,
+          }),
+          trigger: deleteBtn,
+          host: confirmSlot,
+          onConfirm: () => void RotinasBridge.remove(r.id).then(show),
+        });
+      },
+      "danger",
+      true,
+    );
     actions.append(
       contextualButton(t("Edit"), r.nome, () => drawForm(r), "", true),
-      contextualButton(
-        t("Delete"),
-        r.nome,
-        () => void RotinasBridge.remove(r.id).then(show),
-        "danger",
-        true,
-      ),
+      deleteBtn,
     );
     const { el: card, heading } = assistantCard(r.nome, {
       className: "av-card",
@@ -295,7 +308,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       // Antes de aprovar, o dono vê todos os passos, com o risco e os argumentos exatos.
       card.append(stepsList(r.passos));
     }
-    card.append(avancado(r.passos), actions);
+    card.append(avancado(r.passos), actions, confirmSlot);
     return card;
   }
 
@@ -802,6 +815,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
   function draw() {
     if (!view) return;
+    deleteConfirm.close(false);
     clear(proposalsBox);
     if (view.propostas.length > 0) {
       proposalsBox.append(sectionHeading(t("Proposed routines"), "av-title"));
