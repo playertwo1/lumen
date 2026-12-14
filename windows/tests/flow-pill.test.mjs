@@ -595,6 +595,7 @@ test("recovery banner supports pill-focus entry, arrow navigation, focus preserv
   // Escape from the banner dismisses the announcement and releases focus
   calls.length = 0;
   secondaryBtn.fire("keydown", { key: "Escape", bubbles: true });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sent("pill_action"), [{ action: "dismiss", id: 55 }]);
   assert.deepEqual(sent("pill_focus").at(-1), {
     focused: false,
@@ -610,6 +611,7 @@ test("recovery banner supports pill-focus entry, arrow navigation, focus preserv
   dictateBtn.fire("focusin");
   calls.length = 0;
   dictateBtn.fire("keydown", { key: "Escape", bubbles: true });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sent("pill_action"), [{ action: "dismiss", id: 55 }]);
 });
 
