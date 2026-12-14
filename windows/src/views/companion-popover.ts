@@ -4,6 +4,7 @@
 import { trapFocus } from "./a11y";
 import { h, svg } from "./dom";
 import { ICONS } from "./icons";
+import { N_, tl, type Msg } from "../i18n/i18n";
 
 export type IslandCornerId =
   | "top"
@@ -22,7 +23,7 @@ export type NudgeDirection = "up" | "down" | "left" | "right";
 
 export interface CompanionPopoverAction {
   id: string;
-  label: string;
+  label: string | Msg;
   icon: keyof typeof ICONS;
   accentIcon?: boolean;
   disabled?: boolean;
@@ -31,10 +32,10 @@ export interface CompanionPopoverAction {
 }
 
 export interface CompanionActionPopoverOptions {
-  /** Accessible dialog label (default: "Ações do Lumen"). */
-  label?: string;
+  /** Accessible dialog label (default: localized "Lumen actions"). */
+  label?: string | Msg;
   /** Optional header title rendered at the top of the popover. */
-  title?: string;
+  title?: string | Msg;
   /** Extra CSS class on the dialog root (e.g. "island" or "desktop"). */
   variant?: "island" | "desktop";
   /** Primary action buttons. */
@@ -61,18 +62,18 @@ const ISLAND_CORNERS: readonly {
   shortLabel: string;
   fullLabel: string;
 }[] = [
-  { id: "topLeft", shortLabel: "Sup. esq.", fullLabel: "Superior esquerdo" },
-  { id: "top", shortLabel: "Topo", fullLabel: "Topo" },
-  { id: "topRight", shortLabel: "Sup. dir.", fullLabel: "Superior direito" },
+  { id: "topLeft", shortLabel: N_("Top L"), fullLabel: N_("Top left") },
+  { id: "top", shortLabel: N_("Top"), fullLabel: N_("Top") },
+  { id: "topRight", shortLabel: N_("Top R"), fullLabel: N_("Top right") },
   {
     id: "bottomLeft",
-    shortLabel: "Inf. esq.",
-    fullLabel: "Inferior esquerdo",
+    shortLabel: N_("Bot L"),
+    fullLabel: N_("Bottom left"),
   },
   {
     id: "bottomRight",
-    shortLabel: "Inf. dir.",
-    fullLabel: "Inferior direito",
+    shortLabel: N_("Bot R"),
+    fullLabel: N_("Bottom right"),
   },
 ];
 
@@ -81,17 +82,17 @@ const DESKTOP_CORNERS: readonly {
   shortLabel: string;
   fullLabel: string;
 }[] = [
-  { id: "topLeft", shortLabel: "Sup. esq.", fullLabel: "Superior esquerdo" },
-  { id: "topRight", shortLabel: "Sup. dir.", fullLabel: "Superior direito" },
+  { id: "topLeft", shortLabel: N_("Top L"), fullLabel: N_("Top left") },
+  { id: "topRight", shortLabel: N_("Top R"), fullLabel: N_("Top right") },
   {
     id: "bottomLeft",
-    shortLabel: "Inf. esq.",
-    fullLabel: "Inferior esquerdo",
+    shortLabel: N_("Bot L"),
+    fullLabel: N_("Bottom left"),
   },
   {
     id: "bottomRight",
-    shortLabel: "Inf. dir.",
-    fullLabel: "Inferior direito",
+    shortLabel: N_("Bot R"),
+    fullLabel: N_("Bottom right"),
   },
 ];
 
@@ -119,7 +120,7 @@ export class CompanionActionPopover {
       class: cls,
       role: "dialog",
       "aria-modal": "true",
-      "aria-label": opts.label ?? "Ações do Lumen",
+      "aria-label": opts.label ?? tl("Lumen actions"),
       hidden: true,
     });
 
@@ -178,7 +179,7 @@ export class CompanionActionPopover {
       const grid = h("div", {
         class: "companion-pos-grid",
         role: "group",
-        "aria-label": "Posição da Ilha",
+        "aria-label": tl("Island position"),
       });
       for (let i = 0; i < ISLAND_CORNERS.length; i++) {
         const corner = ISLAND_CORNERS[i];
@@ -194,10 +195,10 @@ export class CompanionActionPopover {
           type: "button",
           class: "companion-pos-btn hit-target",
           "data-corner": corner.id,
-          "aria-label": corner.fullLabel,
+          "aria-label": tl(corner.fullLabel),
           "aria-pressed": "false",
-          title: corner.fullLabel,
-          text: corner.shortLabel,
+          title: tl(corner.fullLabel),
+          text: tl(corner.shortLabel),
           onclick: (e) => {
             e.stopPropagation();
             posOpts.onSelect(corner.id);
@@ -213,7 +214,7 @@ export class CompanionActionPopover {
           { class: "companion-popover-section" },
           h("div", {
             class: "companion-popover-section-label",
-            text: "Posição da Ilha",
+            text: tl("Island position"),
           }),
           grid,
         ),
@@ -222,7 +223,11 @@ export class CompanionActionPopover {
 
     if (opts.nudge) {
       const nudgeOpts = opts.nudge;
-      const mkNudge = (dir: NudgeDirection, label: string, iconPath: string) =>
+      const mkNudge = (
+        dir: NudgeDirection,
+        label: string | Msg,
+        iconPath: string,
+      ) =>
         h(
           "button",
           {
@@ -244,14 +249,14 @@ export class CompanionActionPopover {
         {
           class: "companion-nudge-grid",
           role: "group",
-          "aria-label": "Mover companheiro",
+          "aria-label": tl("Move companion"),
         },
         h("span", { "aria-hidden": "true" }),
-        mkNudge("up", "Mover para cima", ICONS.chevronUp),
+        mkNudge("up", tl("Move up"), ICONS.chevronUp),
         h("span", { "aria-hidden": "true" }),
-        mkNudge("left", "Mover para esquerda", ICONS.chevronLeft),
-        mkNudge("down", "Mover para baixo", ICONS.chevronDown),
-        mkNudge("right", "Mover para direita", ICONS.chevronRight),
+        mkNudge("left", tl("Move left"), ICONS.chevronLeft),
+        mkNudge("down", tl("Move down"), ICONS.chevronDown),
+        mkNudge("right", tl("Move right"), ICONS.chevronRight),
       );
       this.el.append(
         h(
@@ -259,7 +264,7 @@ export class CompanionActionPopover {
           { class: "companion-popover-section companion-nudge-row" },
           h("span", {
             class: "companion-popover-section-label",
-            text: "Mover",
+            text: tl("Move"),
           }),
           pad,
         ),
@@ -271,7 +276,7 @@ export class CompanionActionPopover {
       const grid = h("div", {
         class: "companion-corner-grid",
         role: "group",
-        "aria-label": "Cantos da tela",
+        "aria-label": tl("Screen corners"),
       });
       for (const corner of DESKTOP_CORNERS) {
         grid.append(
@@ -279,9 +284,9 @@ export class CompanionActionPopover {
             type: "button",
             class: "companion-pos-btn hit-target",
             "data-desktop-corner": corner.id,
-            "aria-label": corner.fullLabel,
-            title: corner.fullLabel,
-            text: corner.shortLabel,
+            "aria-label": tl(corner.fullLabel),
+            title: tl(corner.fullLabel),
+            text: tl(corner.shortLabel),
             onclick: (e) => {
               e.stopPropagation();
               cornerOpts.onSelect(corner.id);
@@ -295,7 +300,7 @@ export class CompanionActionPopover {
           { class: "companion-popover-section" },
           h("div", {
             class: "companion-popover-section-label",
-            text: "Cantos",
+            text: tl("Corners"),
           }),
           grid,
         ),
@@ -311,11 +316,18 @@ export class CompanionActionPopover {
 
   updateAction(
     id: string,
-    patch: { label?: string; disabled?: boolean; hidden?: boolean },
+    patch: { label?: string | Msg; disabled?: boolean; hidden?: boolean },
   ) {
     const entry = this.actionButtons.get(id);
     if (!entry) return;
-    if (patch.label !== undefined) entry.labelEl.textContent = patch.label;
+    if (patch.label !== undefined) {
+      const next = h("span", {
+        class: "companion-popover-label",
+        text: patch.label,
+      });
+      entry.labelEl.replaceWith(next);
+      entry.labelEl = next;
+    }
     if (patch.disabled !== undefined) {
       entry.btn.disabled = patch.disabled;
       if (patch.disabled) entry.btn.setAttribute("disabled", "");

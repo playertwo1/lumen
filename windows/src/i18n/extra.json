@@ -10923,6 +10923,57 @@
     },
     "Triage filters": {
       "zh-Hans": "分拣筛选", "hi": "ट्राइएज फ़िल्टर", "es": "Filtros de clasificación", "ar": "مرشحات الفرز", "fr": "Filtres de tri", "bn": "ট্রায়াজ ফিল্টার", "pt-BR": "Filtros da triagem", "ru": "Фильтры сортировки", "id": "Filter triase", "de": "Triage-Filter", "tr": "Önceliklendirme filtreleri", "ko": "분류 필터", "ja": "トリアージのフィルター"
+    },
+    "Lumen on desktop": {
+      "zh-Hans": "桌面上的 Lumen", "hi": "डेस्कटॉप पर Lumen", "es": "Lumen en el escritorio", "ar": "Lumen على سطح المكتب", "fr": "Lumen sur le bureau", "bn": "ডেস্কটপে Lumen", "pt-BR": "Lumen na área de trabalho", "ru": "Lumen на рабочем столе", "id": "Lumen di desktop", "de": "Lumen auf dem Desktop", "tr": "Masaüstünde Lumen", "ko": "바탕화면의 Lumen", "ja": "デスクトップのLumen"
+    },
+    "Companion actions": {
+      "zh-Hans": "伙伴操作", "hi": "साथी क्रियाएँ", "es": "Acciones del compañero", "ar": "إجراءات الرفيق", "fr": "Actions du compagnon", "bn": "সঙ্গীর ক্রিয়া", "pt-BR": "Ações do companheiro", "ru": "Действия компаньона", "id": "Tindakan pendamping", "de": "Begleiter-Aktionen", "tr": "Yoldaş eylemleri", "ko": "컴패니언 동작", "ja": "コンパニオンの操作"
+    },
+    "Lumen actions": {
+      "zh-Hans": "Lumen 操作", "hi": "Lumen क्रियाएँ", "es": "Acciones de Lumen", "ar": "إجراءات Lumen", "fr": "Actions de Lumen", "bn": "Lumen ক্রিয়া", "pt-BR": "Ações do Lumen", "ru": "Действия Lumen", "id": "Tindakan Lumen", "de": "Lumen-Aktionen", "tr": "Lumen eylemleri", "ko": "Lumen 동작", "ja": "Lumenの操作"
+    },
+    "Poke": {
+      "zh-Hans": "戳一下", "hi": "टोकें", "es": "Tocar", "ar": "نكز", "fr": "Taquiner", "bn": "খোঁচা দিন", "pt-BR": "Cutucar", "ru": "Ткнуть", "id": "Colek", "de": "Anstupsen", "tr": "Dürt", "ko": "콕 찌르기", "ja": "つつく"
+    },
+    "Return to Island": {
+      "zh-Hans": "返回灵动岛", "hi": "आइलैंड पर लौटें", "es": "Volver a la isla", "ar": "العودة إلى الجزيرة", "fr": "Retourner sur l'île", "bn": "দ্বীপে ফিরে যান", "pt-BR": "Voltar para a Ilha", "ru": "Вернуться на остров", "id": "Kembali ke Island", "de": "Zur Insel zurückkehren", "tr": "Adaya dön", "ko": "아일랜드로 돌아가기", "ja": "アイランドに戻る"
+    },
+    "Send to desktop": {
+      "zh-Hans": "发送到桌面", "hi": "डेस्कटॉप पर भेजें", "es": "Enviar al escritorio", "ar": "إرسال إلى سطح المكتب", "fr": "Envoyer sur le bureau", "bn": "ডেস্কটপে পাঠান", "pt-BR": "Enviar para área de trabalho", "ru": "Отправить на рабочий стол", "id": "Kirim ke desktop", "de": "Auf den Desktop senden", "tr": "Masaüstüne gönder", "ko": "바탕화면으로 보내기", "ja": "デスクトップへ送る"
+    },
+    "Island position": {
+      "zh-Hans": "灵动岛位置", "hi": "आइलैंड की स्थिति", "es": "Posición de la isla", "ar": "موضع الجزيرة", "fr": "Position de l'île", "bn": "দ্বীপের অবস্থান", "pt-BR": "Posição da Ilha", "ru": "Положение острова", "id": "Posisi Island", "de": "Position der Insel", "tr": "Ada konumu", "ko": "아일랜드 위치", "ja": "アイランドの位置"
+    },
+    "Top L": {
+      "zh-Hans": "左上", "hi": "ऊपर बाएँ", "es": "Sup. izq.", "ar": "أعلى يسار", "fr": "Haut G", "bn": "উপর বাম", "pt-BR": "Sup. esq.", "ru": "Верх Л", "id": "Atas Ki", "de": "Oben L", "tr": "Üst Sol", "ko": "좌상", "ja": "左上"
+    },
+    "Top R": {
+      "zh-Hans": "右上", "hi": "ऊपर दाएँ", "es": "Sup. der.", "ar": "أعلى يمين", "fr": "Haut D", "bn": "উপর ডান", "pt-BR": "Sup. dir.", "ru": "Верх П", "id": "Atas Ka", "de": "Oben R", "tr": "Üst Sağ", "ko": "우상", "ja": "右上"
+    },
+    "Bot L": {
+      "zh-Hans": "左下", "hi": "नीचे बाएँ", "es": "Inf. izq.", "ar": "أسفل يسار", "fr": "Bas G", "bn": "নিচ বাম", "pt-BR": "Inf. esq.", "ru": "Низ Л", "id": "Bawah Ki", "de": "Unten L", "tr": "Alt Sol", "ko": "좌하", "ja": "左下"
+    },
+    "Bot R": {
+      "zh-Hans": "右下", "hi": "नीचे दाएँ", "es": "Inf. der.", "ar": "أسفل يمين", "fr": "Bas D", "bn": "নিচ ডান", "pt-BR": "Inf. dir.", "ru": "Низ П", "id": "Bawah Ka", "de": "Unten R", "tr": "Alt Sağ", "ko": "우하", "ja": "右下"
+    },
+    "Move companion": {
+      "zh-Hans": "移动伙伴", "hi": "साथी को हिलाएँ", "es": "Mover compañero", "ar": "تحريك الرفيق", "fr": "Déplacer le compagnon", "bn": "সঙ্গী সরান", "pt-BR": "Mover companheiro", "ru": "Переместить компаньона", "id": "Pindahkan pendamping", "de": "Begleiter bewegen", "tr": "Yoldaşı taşı", "ko": "컴패니언 이동", "ja": "コンパニオンを移動"
+    },
+    "Move": {
+      "zh-Hans": "移动", "hi": "हिलाएँ", "es": "Mover", "ar": "تحريك", "fr": "Déplacer", "bn": "সরান", "pt-BR": "Mover", "ru": "Переместить", "id": "Pindah", "de": "Bewegen", "tr": "Taşı", "ko": "이동", "ja": "移動"
+    },
+    "Move left": {
+      "zh-Hans": "向左移动", "hi": "बाएँ ले जाएँ", "es": "Mover a la izquierda", "ar": "تحريك لليسار", "fr": "Déplacer à gauche", "bn": "বামে সরান", "pt-BR": "Mover para esquerda", "ru": "Сдвинуть влево", "id": "Geser ke kiri", "de": "Nach links bewegen", "tr": "Sola taşı", "ko": "왼쪽으로 이동", "ja": "左へ移動"
+    },
+    "Move right": {
+      "zh-Hans": "向右移动", "hi": "दाएँ ले जाएँ", "es": "Mover a la derecha", "ar": "تحريك لليمين", "fr": "Déplacer à droite", "bn": "ডানে সরান", "pt-BR": "Mover para direita", "ru": "Сдвинуть вправо", "id": "Geser ke kanan", "de": "Nach rechts bewegen", "tr": "Sağa taşı", "ko": "오른쪽으로 이동", "ja": "右へ移動"
+    },
+    "Screen corners": {
+      "zh-Hans": "屏幕角落", "hi": "स्क्रीन के कोने", "es": "Esquinas de la pantalla", "ar": "زوايا الشاشة", "fr": "Coins de l'écran", "bn": "স্ক্রিনের কোণা", "pt-BR": "Cantos da tela", "ru": "Углы экрана", "id": "Sudut layar", "de": "Bildschirmecken", "tr": "Ekran köşeleri", "ko": "화면 모서리", "ja": "画面の角"
+    },
+    "Corners": {
+      "zh-Hans": "角落", "hi": "कोने", "es": "Esquinas", "ar": "الزوايا", "fr": "Coins", "bn": "কোণা", "pt-BR": "Cantos", "ru": "Углы", "id": "Sudut", "de": "Ecken", "tr": "Köşeler", "ko": "모서리", "ja": "角"
     }
   }
 }
