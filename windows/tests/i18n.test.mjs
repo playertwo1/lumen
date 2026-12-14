@@ -730,7 +730,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Connect agenda",
   "Nothing on the agenda today.",
   "Open on the board",
-  "No tasks to show right now.",
   "Nothing late or due today.",
   "Overdue tasks",
   "See all",
