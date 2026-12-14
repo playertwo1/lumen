@@ -42,6 +42,21 @@
   width: 256px;
 }
 
+/* Follows the island's dock (`island-dock`): the popover opens on the inner
+   side of the island, away from the screen edge it hangs from. */
+#island[data-edge="bottom"] .companion-popover--island,
+#island[data-edge="left"][data-along="end"] .companion-popover--island,
+#island[data-edge="right"][data-along="end"] .companion-popover--island {
+  top: auto;
+  bottom: 40px;
+}
+
+#island[data-edge="left"][data-along="center"] .companion-popover--island,
+#island[data-edge="right"][data-along="center"] .companion-popover--island {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
 .companion-popover--desktop {
   width: 214px;
 }

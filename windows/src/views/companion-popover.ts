@@ -10,7 +10,10 @@ export type IslandCornerId =
   | "topLeft"
   | "topRight"
   | "bottomLeft"
-  | "bottomRight";
+  | "bottomRight"
+  | "bottom@0.5"
+  | "left@0.5"
+  | "right@0.5";
 
 export type DesktopCornerId =
   | "topLeft"
@@ -39,7 +42,7 @@ export interface CompanionActionPopoverOptions {
   variant?: "island" | "desktop";
   /** Primary action buttons. */
   actions: CompanionPopoverAction[];
-  /** Optional 5-point Island corner selector (SC 2.5.7 single-pointer move). */
+  /** Optional compass-style Island position selector, 3×3 (SC 2.5.7 single-pointer move). */
   islandPosition?: {
     getCorner: () => string;
     onSelect: (corner: IslandCornerId) => void;
@@ -56,6 +59,9 @@ export interface CompanionActionPopoverOptions {
   onOpenChange?: (open: boolean) => void | Promise<void>;
 }
 
+// The island positions as a 3×3 compass. Index 4 is the centre cell, which is
+// left empty: the spacer is inserted just before it in the render loop, so the
+// middle row reads left / spacer / right.
 const ISLAND_CORNERS: readonly {
   id: IslandCornerId;
   shortLabel: string;
@@ -64,11 +70,14 @@ const ISLAND_CORNERS: readonly {
   { id: "topLeft", shortLabel: "Sup. esq.", fullLabel: "Superior esquerdo" },
   { id: "top", shortLabel: "Topo", fullLabel: "Topo" },
   { id: "topRight", shortLabel: "Sup. dir.", fullLabel: "Superior direito" },
+  { id: "left@0.5", shortLabel: "Esquerda", fullLabel: "Esquerda (meio)" },
+  { id: "right@0.5", shortLabel: "Direita", fullLabel: "Direita (meio)" },
   {
     id: "bottomLeft",
     shortLabel: "Inf. esq.",
     fullLabel: "Inferior esquerdo",
   },
+  { id: "bottom@0.5", shortLabel: "Base", fullLabel: "Embaixo (centro)" },
   {
     id: "bottomRight",
     shortLabel: "Inf. dir.",
@@ -182,6 +191,7 @@ export class CompanionActionPopover {
       });
       for (let i = 0; i < ISLAND_CORNERS.length; i++) {
         const corner = ISLAND_CORNERS[i];
+        // Centre of the compass (row 2): the empty cell between left and right.
         if (i === 4) {
           grid.append(
             h("span", {

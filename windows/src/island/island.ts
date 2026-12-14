@@ -3,6 +3,14 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import {
+  type Dock,
+  TOP_DOCK,
+  dockOffset,
+  dockRadius,
+  readDock,
+  touchedSides,
+} from "./dock";
+import {
   Bridge,
   IS_TAURI,
   TasksBridge,
@@ -289,6 +297,8 @@ export class Island {
   private width = new Tracked(NOTCH_W);
   private height = new Tracked(0);
   private radius = new Tracked(ROUNDED_CORNER);
+  /** The edge the island hangs from (Rust's `island-dock`). */
+  private dock: Dock = TOP_DOCK;
   private botCx = new Spring(46);
   private botCy = new Spring(16);
   private botSize = new Spring(10);
@@ -2064,8 +2074,7 @@ export class Island {
     const r = this.radius.value;
     this.islandEl.style.width = `${w}px`;
     this.islandEl.style.height = `${hh}px`;
-    this.islandEl.style.borderRadius = `0 0 ${r}px ${r}px`;
-    this.islandEl.style.transform = `translateX(-50%)`;
+    this.islandEl.style.borderRadius = dockRadius(this.dock, r);
     this.islandEl.classList.toggle("is-visible", hh > 1);
     this.islandEl.classList.toggle("is-expanded", State.mode === "expanded");
     // These follow the island as it resizes, so they belong here rather than in
@@ -2079,17 +2088,18 @@ export class Island {
       this.uploadCanvas.el.style.left = `${(w - EXPANDED_W) / 2}px`;
     }
 
-    const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
     const zoom = clampIslandZoom(State.settings.islandZoom);
+    const at = this.islandRect();
     const rect = {
-      x: ((viewportW - w) / 2) * zoom,
-      y: 0,
+      x: at.x * zoom,
+      y: at.y * zoom,
       w: w * zoom,
       h: hh * zoom,
     };
     const p = this.pushedRect;
     if (
       Math.abs(p.x - rect.x) > 0.5 ||
+      Math.abs(p.y - rect.y) > 0.5 ||
       Math.abs(p.w - rect.w) > 0.5 ||
       Math.abs(p.h - rect.h) > 0.5
     ) {
@@ -2110,7 +2120,26 @@ export class Island {
     const w = this.width.value;
     const hh = this.height.value;
     const viewportW = window.innerWidth > 0 ? window.innerWidth : PANEL_W;
-    return { x: (viewportW - w) / 2, y: 0, w, h: hh };
+    const viewportH = window.innerHeight > 0 ? window.innerHeight : PANEL_H;
+    const { x, y } = dockOffset(this.dock, viewportW, viewportH, w, hh);
+    return { x, y, w, h: hh };
+  }
+
+  /**
+   * Rust placed the window against another edge: the island is drawn as a tab
+   * coming out of it (flat against the screen, rounded inside, growing inwards).
+   */
+  setDock(raw: unknown) {
+    const dock = readDock(raw);
+    if (dock.edge === this.dock.edge && dock.along === this.dock.along) return;
+    this.dock = dock;
+    this.islandEl.dataset.edge = dock.edge;
+    this.islandEl.dataset.along = dock.along;
+    const sides = touchedSides(dock);
+    for (const side of ["top", "bottom", "left", "right"] as const) {
+      this.islandEl.classList.toggle(`touch-${side}`, sides.has(side));
+    }
+    this.applyGeometry();
   }
 
   // ── Window collapse (hidden → tiny wake strip, zero polling) ────────────────

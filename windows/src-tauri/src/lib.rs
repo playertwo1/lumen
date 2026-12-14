@@ -235,6 +235,12 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     let _ = app.emit("settings-changed", settings);
 }
 
+/// Where the island touches the screen (the page asks when it loads; then `island-dock` tells it).
+#[tauri::command]
+fn island_dock() -> island::Dock {
+    island::current_dock()
+}
+
 #[tauri::command]
 fn island_drag_start(app: AppHandle, grab_x: f64, grab_y: f64) {
     island::drag_start(&app, grab_x, grab_y);
@@ -1505,6 +1511,7 @@ pub fn run() {
             save_settings,
             island_drag_start,
             island_drag_end,
+            island_dock,
             set_system_languages,
             set_collapsed,
             fullscreen_set_pending,

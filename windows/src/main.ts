@@ -108,6 +108,8 @@ async function main() {
     island.setPointerInside(inside),
   );
   await onEvent<null>("closed-hover", () => island.wakeFromClosed());
+  await onEvent<unknown>("island-dock", (dock) => island.setDock(dock));
+  island.setDock(await Bridge.islandDock());
 
   /** Pause has to reach Rust too, or the pollers keep calling out. */
   const setPaused = (on: boolean) => {

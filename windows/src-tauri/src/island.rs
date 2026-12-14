@@ -595,18 +595,57 @@ mod zoom_tests {
     fn a_dragged_island_sits_against_its_edge() {
         // Work area 1920×1040 at (0, 0), window 720×100.
         let (wa, win) = ((0, 0, 1920, 1040), (720, 100));
-        assert_eq!(dragged_origin("top@0.5", wa, win), Some((600, 0)));
-        assert_eq!(dragged_origin("bottom@0.25", wa, win), Some((120, 940)));
-        assert_eq!(dragged_origin("left@0.5", wa, win), Some((0, 520)));
-        assert_eq!(dragged_origin("right@0.0", wa, win), Some((1200, 0)));
+        let at = |spec| dragged_origin(spec, wa, win).map(|(o, _)| o);
+        assert_eq!(at("top@0.5"), Some((600, 0)));
+        assert_eq!(at("bottom@0.25"), Some((120, 940)));
+        // Sides: the offset is the island's middle, down the work area.
+        assert_eq!(at("left@0.5"), Some((0, 470)));
+        assert_eq!(at("right@0.0"), Some((1200, 0)));
         // Never past a corner, whatever the offset.
-        assert_eq!(dragged_origin("top@0.0", wa, win), Some((0, 0)));
-        assert_eq!(dragged_origin("left@1.0", wa, win), Some((0, 940)));
-        assert_eq!(dragged_origin("top@9", wa, win), Some((1200, 0)));
+        assert_eq!(at("top@0.0"), Some((0, 0)));
+        assert_eq!(at("left@1.0"), Some((0, 940)));
+        assert_eq!(at("top@9"), Some((1200, 0)));
         // The fixed corners and anything unreadable go to corner_origin.
-        assert_eq!(dragged_origin("topLeft", wa, win), None);
-        assert_eq!(dragged_origin("top@abc", wa, win), None);
-        assert_eq!(dragged_origin("middle@0.5", wa, win), None);
+        assert_eq!(at("topLeft"), None);
+        assert_eq!(at("top@abc"), None);
+        assert_eq!(at("middle@0.5"), None);
+    }
+
+    #[test]
+    fn the_page_learns_which_edges_the_island_touches() {
+        let (wa, win) = ((0, 0, 1920, 1040), (720, 100));
+        let dock = |spec| dragged_origin(spec, wa, win).map(|(_, d)| (d.edge, d.along));
+        assert_eq!(dock("top@0.5"), Some(("top", "center")));
+        assert_eq!(dock("bottom@0.5"), Some(("bottom", "center")));
+        assert_eq!(dock("left@0.5"), Some(("left", "center")));
+        assert_eq!(dock("right@0.5"), Some(("right", "center")));
+        // Dragged to the end of an edge, it touches the next one too.
+        assert_eq!(dock("top@0.0"), Some(("top", "start")));
+        assert_eq!(dock("bottom@1.0"), Some(("bottom", "end")));
+        assert_eq!(dock("left@0.0"), Some(("left", "start")));
+        assert_eq!(dock("right@1.0"), Some(("right", "end")));
+        let corner = |c| {
+            let d = corner_dock(c);
+            (d.edge, d.along)
+        };
+        assert_eq!(corner("top"), ("top", "center"));
+        assert_eq!(corner(""), ("top", "center"));
+        assert_eq!(corner("topLeft"), ("top", "start"));
+        assert_eq!(corner("topRight"), ("top", "end"));
+        assert_eq!(corner("bottomLeft"), ("bottom", "start"));
+        assert_eq!(corner("bottomRight"), ("bottom", "end"));
+    }
+
+    #[test]
+    fn the_grown_island_stays_against_its_edge_on_a_small_work_area() {
+        // The big panel (1344×655 here) dragged near a corner: clamped, touching both edges.
+        let (wa, win) = ((0, 0, 1920, 1040), (1344, 655));
+        let got = dragged_origin("left@0.95", wa, win).unwrap();
+        assert_eq!(got.0, (0, 385));
+        assert_eq!((got.1.edge, got.1.along), ("left", "end"));
+        let got = dragged_origin("bottom@0.5", wa, win).unwrap();
+        assert_eq!(got.0, (288, 385));
+        assert_eq!((got.1.edge, got.1.along), ("bottom", "center"));
     }
 
     #[test]
@@ -776,11 +815,63 @@ fn corner_origin(
     (x, y)
 }
 
+/// Where the island touches the screen, told to the page (`island-dock`) so it draws
+/// the island as a tab coming out of that edge. `edge`: "top", "bottom", "left" or
+/// "right". `along`: where along that edge, "start" (left, or top), "center" or "end"
+/// (right, or bottom); at "start" and "end" the window also touches the next edge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Dock {
+    pub edge: &'static str,
+    pub along: &'static str,
+}
+
+impl Dock {
+    pub const TOP: Dock = Dock {
+        edge: "top",
+        along: "center",
+    };
+}
+
+static DOCK: Mutex<Dock> = Mutex::new(Dock::TOP);
+
+/// Where the island touches the screen now (the page asks once when it loads).
+pub fn current_dock() -> Dock {
+    *DOCK.lock().unwrap()
+}
+
+/// How a fixed place touches the screen: the notch at the top, or a corner.
+fn corner_dock(corner: &str) -> Dock {
+    let (edge, along) = match corner {
+        "topLeft" => ("top", "start"),
+        "topRight" => ("top", "end"),
+        "bottomLeft" => ("bottom", "start"),
+        "bottomRight" => ("bottom", "end"),
+        _ => ("top", "center"),
+    };
+    Dock { edge, along }
+}
+
+/// `ideal` kept within `lo..=hi`, and which end it touches, if any.
+fn clamp_along(ideal: i32, lo: i32, hi: i32) -> (i32, &'static str) {
+    let hi = hi.max(lo);
+    if ideal <= lo {
+        (lo, "start")
+    } else if ideal >= hi {
+        (hi, "end")
+    } else {
+        (ideal, "center")
+    }
+}
+
 /// A spot the user dragged the island to: "top@0.3", "bottom@0.8", "left@0.4", "right@0.1".
-/// Top and bottom: `offset` (0..1) is where the island's middle is across the work area;
-/// left and right: where its top is down it. Always against an edge, never past one.
+/// `offset` (0..1) is where the island's middle is along the edge, across the work area
+/// for top and bottom, down it for left and right. Always against an edge, never past one.
 /// `wa` is the work area (x, y, w, h), `win` the window (w, h), all physical.
-fn dragged_origin(spec: &str, wa: (i32, i32, i32, i32), win: (i32, i32)) -> Option<(i32, i32)> {
+fn dragged_origin(
+    spec: &str,
+    wa: (i32, i32, i32, i32),
+    win: (i32, i32),
+) -> Option<((i32, i32), Dock)> {
     let (edge, offset) = spec.split_once('@')?;
     let offset = offset
         .parse::<f64>()
@@ -788,16 +879,24 @@ fn dragged_origin(spec: &str, wa: (i32, i32, i32, i32), win: (i32, i32)) -> Opti
         .filter(|o| o.is_finite())?
         .clamp(0.0, 1.0);
     let (ax, ay, aw, ah) = wa;
-    let x =
-        (ax + (offset * aw as f64).round() as i32 - win.0 / 2).clamp(ax, (ax + aw - win.0).max(ax));
-    let y = (ay + (offset * ah as f64).round() as i32).clamp(ay, (ay + ah - win.1).max(ay));
-    match edge {
-        "top" => Some((x, ay)),
-        "bottom" => Some((x, ay + ah - win.1)),
-        "left" => Some((ax, y)),
-        "right" => Some((ax + aw - win.0, y)),
-        _ => None,
-    }
+    let (x, across) = clamp_along(
+        ax + (offset * aw as f64).round() as i32 - win.0 / 2,
+        ax,
+        ax + aw - win.0,
+    );
+    let (y, down) = clamp_along(
+        ay + (offset * ah as f64).round() as i32 - win.1 / 2,
+        ay,
+        ay + ah - win.1,
+    );
+    let (origin, edge, along) = match edge {
+        "top" => ((x, ay), "top", across),
+        "bottom" => ((x, ay + ah - win.1), "bottom", across),
+        "left" => ((ax, y), "left", down),
+        "right" => ((ax + aw - win.0, y), "right", down),
+        _ => return None,
+    };
+    Some((origin, Dock { edge, along }))
 }
 
 static DRAGGING: AtomicBool = AtomicBool::new(false);
@@ -840,12 +939,12 @@ pub fn drag_end(app: &AppHandle, pref: &str) -> Option<String> {
     let (edge, along) = crate::flow::pill::snap(cx, cy, ax, ay, aw, ah);
     let spec = match edge {
         crate::flow::store::Edge::Left | crate::flow::store::Edge::Right => {
-            // Sides: keep the island's top where it was let go.
-            let top = window(app)
-                .and_then(|w| w.outer_position().ok())
-                .map(|p| p.y as f64)
+            // Sides: keep the island's middle where it was let go.
+            let middle = window(app)
+                .and_then(|w| Some((w.outer_position().ok()?, w.outer_size().ok()?)))
+                .map(|(p, s)| p.y as f64 + s.height as f64 / 2.0)
                 .unwrap_or(cy);
-            let offset = ((top - ay) / ah.max(1.0)).clamp(0.0, 1.0);
+            let offset = ((middle - ay) / ah.max(1.0)).clamp(0.0, 1.0);
             format!(
                 "{}@{offset:.4}",
                 if edge == crate::flow::store::Edge::Left {
@@ -888,15 +987,13 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
         let _ = win.set_size(PhysicalSize::new(pw, ph));
         return;
     }
-    // The grown island hangs from the top edge of its display, centred, wherever the closed one sits.
-    let corner = if big {
-        "top".to_string()
-    } else {
-        app.try_state::<crate::Shared>()
-            .map(|s| s.settings.lock().unwrap().island_corner.clone())
-            .unwrap_or_default()
-    };
-    let (x, y) = dragged_origin(
+    // Wherever it is, the island grows from its own edge or corner (the big panel too),
+    // never past the work area.
+    let corner = app
+        .try_state::<crate::Shared>()
+        .map(|s| s.settings.lock().unwrap().island_corner.clone())
+        .unwrap_or_default();
+    let ((x, y), dock) = dragged_origin(
         &corner,
         (
             wa.position.x,
@@ -907,13 +1004,22 @@ pub fn apply_geometry(app: &AppHandle, pref: &str, collapsed: Option<(f64, f64)>
         (pw as i32, ph as i32),
     )
     .unwrap_or_else(|| {
-        corner_origin(
+        let origin = corner_origin(
             &corner,
             (mp.x, mp.y, ms.width as i32),
             (wa.position.y + wa.size.height as i32, top_inset(&m)),
             (pw as i32, ph as i32),
-        )
+        );
+        (origin, corner_dock(&corner))
     });
+    // The page draws the island against the edge it touches; told before the window moves.
+    let changed = {
+        let mut last = DOCK.lock().unwrap();
+        std::mem::replace(&mut *last, dock) != dock
+    };
+    if changed {
+        let _ = win.emit("island-dock", dock);
+    }
 
     // GTK never sizes a non-resizable window below its natural size (200 px
     // here), so on Linux the 6 px wake strip would stay a 200 px block. tao
