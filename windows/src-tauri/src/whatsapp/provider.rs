@@ -1291,8 +1291,9 @@ pub(crate) mod test_support {
                             if !delay.is_zero() {
                                 std::thread::sleep(delay);
                             }
-                            // Sai da contagem antes de responder: depois do envio o cliente já pode
-                            // abrir a próxima requisição e o pico passaria do limite sem culpa dele.
+                            // Decrement before sending the response so the client cannot observe
+                            // completion and open the next bounded request before this thread
+                            // updates `in_flight`.
                             if is_msg_req {
                                 stats.in_flight.fetch_sub(1, Ordering::SeqCst);
                             }

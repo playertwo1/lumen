@@ -532,6 +532,16 @@ test("navegação por teclado, colar seguro com fallback, prévia completa e lim
       );
       assert.equal(events.filter(([e]) => e === "collapse").length, 0);
 
+      // Alvo elevado (UIPI) mantém o aviso de cópia e não colapsa a ilha
+      pasteOutcome = { copied: true, pasted: false, reason: "elevated_target" };
+      view.el.fire("keydown", keyEvent({ key: "Enter" }));
+      await flush();
+      assert.equal(
+        view.el.find(".cb-note")[0].textContent,
+        "Copiado. Cole com Ctrl+V",
+      );
+      assert.equal(events.filter(([e]) => e === "collapse").length, 0);
+
       // Shift+Enter copia sem colar
       view.el.fire("keydown", keyEvent({ key: "Enter", shiftKey: true }));
       await flush();
