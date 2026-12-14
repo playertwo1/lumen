@@ -53,7 +53,7 @@ fn check_availability(ctx: &ToolContext) -> Availability {
     }
 }
 
-fn clean_single_line(raw: &str, max_chars: usize) -> String {
+pub(crate) fn clean_single_line(raw: &str, max_chars: usize) -> String {
     let cleaned: String = raw
         .chars()
         .filter(|c| !c.is_control() && *c != citacao::MARK_OPEN && *c != citacao::MARK_CLOSE)
@@ -109,6 +109,42 @@ pub fn preview_for_reference(store: Option<&Store>, chat_id: &str, msg_id: &str)
     }
 }
 
+/// Grava um rascunho local citado na cópia cifrada, move o cartão para `NeedsYou`
+/// e limpa qualquer recibo anterior de aprovação.
+pub(crate) fn stage_cited_draft(
+    store: &mut Store,
+    chat: &str,
+    last_id: String,
+    cited_message_id: String,
+    summary_prefix: String,
+    draft_text: String,
+    now: i64,
+) {
+    let pieces = vec![
+        Piece::Text(summary_prefix),
+        Piece::Cite {
+            number: 1,
+            message_id: cited_message_id,
+        },
+        Piece::Text(".".to_string()),
+    ];
+    let summary = citacao::to_stored(&pieces);
+    let cites = citacao::to_record(&pieces);
+
+    resposta::put(store, KIND_SEEN, chat, last_id, now);
+    resposta::put(store, KIND_SUMMARY, chat, summary, now);
+    resposta::put(store, KIND_CITES, chat, cites, now);
+    resposta::put(store, KIND_DRAFT, chat, draft_text, now);
+    resposta::put(
+        store,
+        KIND_COLUMN,
+        chat,
+        Column::NeedsYou.slug().to_string(),
+        now,
+    );
+    store.remove_item(&format!("{KIND_RECEIPT}:{chat}"));
+}
+
 /// Prepara o rascunho local dentro da cópia cifrada e verifica logo após gravar.
 /// Devolve o JID da conversa em caso de sucesso (usado só para o código opaco de auditoria).
 pub fn stage_draft_in_store(
@@ -158,29 +194,15 @@ pub fn stage_draft_in_store(
         (text, last_id, msg.id.clone())
     };
 
-    let pieces = vec![
-        Piece::Text("Rascunho semanal preparado a partir da resposta anterior ".to_string()),
-        Piece::Cite {
-            number: 1,
-            message_id: found_msg_id,
-        },
-        Piece::Text(".".to_string()),
-    ];
-    let summary = citacao::to_stored(&pieces);
-    let cites = citacao::to_record(&pieces);
-
-    resposta::put(store, KIND_SEEN, &chat, last_id, now);
-    resposta::put(store, KIND_SUMMARY, &chat, summary, now);
-    resposta::put(store, KIND_CITES, &chat, cites, now);
-    resposta::put(store, KIND_DRAFT, &chat, draft_text.clone(), now);
-    resposta::put(
+    stage_cited_draft(
         store,
-        KIND_COLUMN,
         &chat,
-        Column::NeedsYou.slug().to_string(),
+        last_id,
+        found_msg_id,
+        "Rascunho semanal preparado a partir da resposta anterior ".to_string(),
+        draft_text.clone(),
         now,
     );
-    store.remove_item(&format!("{KIND_RECEIPT}:{chat}"));
 
     // Verificação imediata pós-gravação na própria cópia cifrada.
     let stored = resposta::live_draft(store, &chat, now);
@@ -499,5 +521,81 @@ mod tests {
 
         let missing = preview_for_reference(Some(&store), &chat_id, "sumiu");
         assert!(missing.contains("não está mais na cópia local"));
+    }
+
+    #[test]
+    fn clean_single_line_strips_controls_and_markers_collapses_spaces_and_truncates() {
+        // Remove caracteres de controle e marcadores internos de citação, e colapsa espaços.
+        let raw = format!(
+            "  Olá\x00   {}1{}mundo\x07\n   bonito  ",
+            citacao::MARK_OPEN,
+            citacao::MARK_CLOSE
+        );
+        assert_eq!(clean_single_line(&raw, 64), "Olá 1mundo bonito");
+
+        // Limite exato não trunca nem acrescenta reticências.
+        assert_eq!(clean_single_line("abcde", 5), "abcde");
+
+        // Ao truncar, remove espaços finais antes da reticência.
+        assert_eq!(clean_single_line("abc   def", 5), "abc…");
+        assert_eq!(clean_single_line("abcdef", 5), "abcd…");
+
+        // max_chars == 0 usa saturating_sub(1): vazio continua vazio, não-vazio vira "…".
+        assert_eq!(clean_single_line("", 0), "");
+        assert_eq!(clean_single_line("abc", 0), "…");
+    }
+
+    #[test]
+    fn stage_cited_draft_writes_all_five_items_and_clears_stale_receipt() {
+        let mut store = test_store();
+        resposta::put(
+            &mut store,
+            KIND_RECEIPT,
+            CHAT_A,
+            "recibo-antigo".to_string(),
+            NOW - 1000,
+        );
+        assert!(resposta::get(&store, KIND_RECEIPT, CHAT_A).is_some());
+
+        let prefix = "Sem resposta há 3 dias ".to_string();
+        let draft = "Olá! Passando para retomar nossa conversa.".to_string();
+        stage_cited_draft(
+            &mut store,
+            CHAT_A,
+            "m-last".to_string(),
+            "m-cited".to_string(),
+            prefix.clone(),
+            draft.clone(),
+            NOW,
+        );
+
+        let seen = resposta::get(&store, KIND_SEEN, CHAT_A).expect("KIND_SEEN gravado");
+        assert_eq!(seen.text, "m-last");
+        assert_eq!(seen.ts, NOW);
+
+        let summary = resposta::get(&store, KIND_SUMMARY, CHAT_A).expect("KIND_SUMMARY gravado");
+        assert_eq!(
+            summary.text,
+            format!("{prefix}{}1{}.", citacao::MARK_OPEN, citacao::MARK_CLOSE)
+        );
+        assert_eq!(summary.ts, NOW);
+
+        let cites = resposta::get(&store, KIND_CITES, CHAT_A).expect("KIND_CITES gravado");
+        assert_eq!(cites.text, "1\tm-cited");
+        assert_eq!(cites.ts, NOW);
+
+        let stored_draft = resposta::get(&store, KIND_DRAFT, CHAT_A).expect("KIND_DRAFT gravado");
+        assert_eq!(stored_draft.text, draft);
+        assert_eq!(stored_draft.ts, NOW);
+
+        let column = resposta::get(&store, KIND_COLUMN, CHAT_A).expect("KIND_COLUMN gravado");
+        assert_eq!(column.text, Column::NeedsYou.slug());
+        assert_eq!(column.ts, NOW);
+        assert_eq!(kanban::column_of(&store, CHAT_A), Some(Column::NeedsYou));
+
+        assert!(
+            resposta::get(&store, KIND_RECEIPT, CHAT_A).is_none(),
+            "recibo anterior deve ser removido ao preparar novo rascunho"
+        );
     }
 }
