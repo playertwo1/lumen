@@ -9,6 +9,7 @@
 //! clique do dono em "Publicar" ou, nos repositórios com o Autônomo ligado, sozinho (`publicar`).
 
 pub mod abrir_pr;
+mod comum;
 pub mod config;
 pub mod conserta;
 pub mod descoberta;
@@ -511,6 +512,7 @@ mod tests {
     fn os_ajudantes_nao_tem_timer_proprio_nem_publicam() {
         // Só o ciclo do vigia (e o botão) disparam; este módulo não dorme nem cria timer.
         for (nome, fonte) in [
+            ("comum", include_str!("comum.rs")),
             ("mod", include_str!("mod.rs")),
             ("descoberta", include_str!("descoberta.rs")),
             ("fila", include_str!("fila.rs")),
@@ -563,6 +565,7 @@ mod tests {
             ["\"check", "out\""].concat(),
         ];
         for (nome, fonte) in [
+            ("comum", include_str!("comum.rs")),
             ("config", include_str!("config.rs")),
             ("conserta", include_str!("conserta.rs")),
             ("descoberta", include_str!("descoberta.rs")),
@@ -582,6 +585,7 @@ mod tests {
         }
         // Só o executor abre processo, e só os do `git` que ele mesmo monta.
         for (nome, fonte) in [
+            ("comum", include_str!("comum.rs")),
             ("conserta", include_str!("conserta.rs")),
             ("publicar", include_str!("publicar.rs")),
             ("trabalho", include_str!("trabalho.rs")),
