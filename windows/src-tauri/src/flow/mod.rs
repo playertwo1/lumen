@@ -187,6 +187,28 @@ pub fn is_shell(id: &str) -> bool {
     )
 }
 
+fn filter_foreground_window(raw_id: Option<&str>, raw_window: Option<u64>) -> Option<u64> {
+    if raw_id.is_some_and(|id| is_shell(id) && id != "applicationframehost") {
+        None
+    } else {
+        raw_window
+    }
+}
+
+/// Filters a raw `(app_id, window)` foreground snapshot using the same shell rules as
+/// `filter_foreground_target`:
+/// - `app_id` is cleared for any shell process (including `applicationframehost`).
+/// - `window` is kept for UWP (`applicationframehost`) and elevated (`None` app) windows
+///   so HWND-level focus and elevation guards still run, and cleared for non-UWP desktop shells.
+pub(crate) fn filter_foreground_id_target(
+    raw_id: Option<String>,
+    raw_window: Option<u64>,
+) -> (Option<String>, Option<u64>) {
+    let window_front = filter_foreground_window(raw_id.as_deref(), raw_window);
+    let id_front = raw_id.filter(|id| !is_shell(id));
+    (id_front, window_front)
+}
+
 /// Filters a raw `(app, window)` foreground snapshot:
 /// - `app` is cleared for any shell process (including `applicationframehost`) so style
 ///   lookup and history do not record a generic host or desktop shell.
@@ -197,14 +219,8 @@ fn filter_foreground_target(
     raw_app: Option<(String, String)>,
     raw_window: Option<u64>,
 ) -> (Option<(String, String)>, Option<u64>) {
-    let window_front = if raw_app
-        .as_ref()
-        .is_some_and(|(id, _)| is_shell(id) && id != "applicationframehost")
-    {
-        None
-    } else {
-        raw_window
-    };
+    let window_front =
+        filter_foreground_window(raw_app.as_ref().map(|(id, _)| id.as_str()), raw_window);
     let app_front = raw_app.filter(|(id, _)| !is_shell(id));
     (app_front, window_front)
 }
