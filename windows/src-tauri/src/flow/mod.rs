@@ -102,6 +102,8 @@ pub struct Flow {
     last_failed: Mutex<Option<LastFailedTake>>,
     /// Dictations currently being written out (thinking) in worker threads.
     pending: Arc<AtomicUsize>,
+    /// True while a dictation microphone session (`Listening`) is active.
+    listening: Arc<AtomicBool>,
 }
 
 /// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
@@ -151,6 +153,11 @@ impl Flow {
 
     pub(crate) fn clear_last_failed(&self) {
         *self.last_failed.lock_or_recover() = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_listening(&self) -> bool {
+        self.listening.load(Ordering::SeqCst)
     }
 }
 
@@ -227,33 +234,45 @@ fn is_terminal(id: &str) -> bool {
 // ── Setup, on and off ─────────────────────────────────────────────────────────
 
 pub fn setup(app: &AppHandle) {
-    // Sound left muted by a Coucou that quit while listening comes back.
-    hush::setup();
     let flow = Arc::new(Flow {
-        store: Mutex::new(Store::load()),
+        store: Mutex::new(Store::empty()),
         running: Mutex::new(None),
         mic_test: Mutex::new(None),
         epoch: logic::CancelEpoch::default(),
         last_failed: Mutex::new(None),
         pending: Arc::new(AtomicUsize::new(0)),
+        listening: Arc::new(AtomicBool::new(false)),
     });
     app.manage(flow.clone());
-    pill::setup(app);
-    let prefs = flow.store.lock_or_recover().prefs.clone();
-    speech::set_dictation_model(DictationProfile::from_pref(&prefs.speech_model).uses_whisper());
-    pill::update(app, |s| {
-        s.edge = pill::edge_name(prefs.edge).into();
-        s.offset = prefs.pill_offset;
-        s.mascot = prefs.pill_mascot;
-        s.hide_idle = prefs.hide_pill;
-        s.key = key_id(prefs.key, &prefs.key_combo);
+
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Sound left muted by a Coucou that quit while listening comes back.
+        hush::setup();
+        let loaded = Store::load();
+        let prefs = loaded.prefs.clone();
+        *flow.store.lock_or_recover() = loaded;
+        speech::set_dictation_model(
+            DictationProfile::from_pref(&prefs.speech_model).uses_whisper(),
+        );
+        pill::update(&app, |s| {
+            s.edge = pill::edge_name(prefs.edge).into();
+            s.offset = prefs.pill_offset;
+            s.mascot = prefs.pill_mascot;
+            s.hide_idle = prefs.hide_pill;
+            s.key = key_id(prefs.key, &prefs.key_combo);
+        });
+        if prefs.enabled {
+            enable(&app, &flow);
+        }
+        crate::voice::sync(&app);
+        // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
+        agente::sincronizar(&app);
+        if prefs.open_at_launch && !crate::launched_at_login() {
+            let hub_app = app.clone();
+            let _ = app.run_on_main_thread(move || crate::show_hub(&hub_app, None));
+        }
     });
-    if prefs.enabled {
-        enable(app, &flow);
-    }
-    crate::voice::sync(app);
-    // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
-    agente::sincronizar(app);
 }
 
 /// The key as the pages write it ("right_ctrl"…, "custom:AltLeft+ShiftLeft+KeyF"
@@ -351,6 +370,14 @@ struct Listening {
     /// «Melhorar gravações baixas», como estava ao começar a gravação.
     boost: bool,
     preview: Option<live_preview::Preview>,
+    /// Cleared on drop so retry guards know listening has ended.
+    active_flag: Arc<AtomicBool>,
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.active_flag.store(false, Ordering::SeqCst);
+    }
 }
 
 fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>) {
@@ -625,6 +652,8 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     match capture {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
+            flow.clear_last_failed();
+            flow.listening.store(true, Ordering::SeqCst);
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
@@ -651,6 +680,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                 profile,
                 boost,
                 preview: preview.then(|| live_preview::Preview::new(profile, boost)),
+                active_flag: flow.listening.clone(),
             })
         }
         Err(err) => {
@@ -812,6 +842,17 @@ fn prepare_finish_audio(samples: Vec<f32>, peak: f32, boost: bool) -> (Vec<f32>,
     (samples, peak)
 }
 
+/// Evaluates whether pre-disconnect audio contains valid speech, applying quiet-voice
+/// boost when enabled so disconnect recovery matches `finish`.
+fn disconnect_has_valid_speech(samples: &[f32], raw_peak: f32, boost: bool) -> bool {
+    let peak = if boost {
+        prepare_finish_audio(samples.to_vec(), raw_peak, true).1
+    } else {
+        raw_peak
+    };
+    has_valid_speech(samples.len(), peak)
+}
+
 /// Handles an unrecoverable capture stream error during dictation: drops `hush::Guard`
 /// immediately so muted apps restore, stops capture, and either transcribes valid
 /// pre-disconnect speech or shows a pt-BR notice on the pill.
@@ -824,11 +865,15 @@ fn handle_capture_failure(
     crate::log::line("flow: capture_failed");
     drop(l.preview.take());
     drop(l._hush.take());
-    let (samples_len, peak) = {
+    let (samples_len, raw_peak, boost_samples) = {
         let t = l.take.lock_or_recover();
-        (t.samples.len(), t.peak)
+        (t.samples.len(), t.peak, l.boost.then(|| t.samples.clone()))
     };
-    if has_valid_speech(samples_len, peak) {
+    let valid_speech = match boost_samples {
+        Some(samples) => disconnect_has_valid_speech(&samples, raw_peak, true),
+        None => has_valid_speech(samples_len, raw_peak),
+    };
+    if valid_speech {
         finish(app, flow, l, pending, Instant::now());
         pill::announce(
             app,
@@ -968,6 +1013,7 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
         pill::update(app, |s| {
             if s.phase == "thinking" {
                 s.phase = "idle".into();
+                s.live_preview = None;
             }
         });
     }
@@ -1282,12 +1328,56 @@ fn process(
     Ok(())
 }
 
+/// RAII guard for atomically claiming `flow.pending` during `retry_last`.
+/// Automatically rolls back `flow.pending` on early return unless disarmed when
+/// handing ownership to the worker thread.
+struct RetrySlotGuard {
+    pending: Arc<AtomicUsize>,
+    armed: bool,
+}
+
+impl RetrySlotGuard {
+    fn claim(flow: &Flow) -> Option<Self> {
+        if flow.listening.load(Ordering::SeqCst) {
+            return None;
+        }
+        if flow
+            .pending
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return None;
+        }
+        if flow.listening.load(Ordering::SeqCst) {
+            flow.pending.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self {
+            pending: flow.pending.clone(),
+            armed: true,
+        })
+    }
+
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RetrySlotGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.pending.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Retries local transcription of the RAM-buffered failed take with current settings.
 fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
-    if flow.pending.load(Ordering::SeqCst) > 0 {
+    let Some(slot) = RetrySlotGuard::claim(flow) else {
         return;
-    }
+    };
     let Some(take) = flow.last_failed() else {
+        drop(slot);
         pill::announce(
             app,
             "mic",
@@ -1306,6 +1396,7 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
         )
     };
     if !speech::profile_ready(profile) {
+        drop(slot);
         pill::announce_fixo_with_actions(
             app,
             "error",
@@ -1325,7 +1416,7 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
     let flow = flow.clone();
     let pending = flow.pending.clone();
     let token = flow.epoch.token();
-    pending.fetch_add(1, Ordering::SeqCst);
+    slot.disarm();
     std::thread::spawn(move || {
         let result = process(
             &app,
@@ -1944,6 +2035,7 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "finish" => flow.send(KeyEvent::Finish),
         "cancel" => flow.send(KeyEvent::Cancel),
         "note" => crate::notes::toggle(&app),
+        "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
         "stopNote" => crate::notes::stop(&app),
         "hub" => crate::show_hub(&app, None),
         "retryLast" => retry_last(&app, &flow),
@@ -1983,6 +2075,7 @@ mod take_tests {
             epoch: logic::CancelEpoch::default(),
             last_failed: Mutex::new(None),
             pending: Arc::new(AtomicUsize::new(0)),
+            listening: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -2385,5 +2478,85 @@ mod take_tests {
         assert!(cleanup_cancel.cleanup_used);
         assert_eq!(cleanup_cancel.cleanup_ms, 90);
         assert_eq!(cleanup_cancel.total_post_release_ms, 390);
+    }
+
+    #[test]
+    fn disconnect_preserves_quiet_speech_when_boost_is_enabled() {
+        // Peak 0.0035 (< MIN_FINISH_PEAK 0.004) with RMS 0.0035 (>= BOOST_FLOOR_RMS 0.003) for 0.5 s.
+        let quiet = vec![0.0035f32; 8_000];
+        assert!(!disconnect_has_valid_speech(&quiet, 0.0035, false));
+        assert!(disconnect_has_valid_speech(&quiet, 0.0035, true));
+
+        // Short background hum (< BOOST_MIN_VOICE_FRAMES) is still rejected with boost enabled.
+        let mut hum = vec![0.0f32; 8_000];
+        for s in &mut hum[..3 * 320] {
+            *s = 0.0035;
+        }
+        assert!(!disconnect_has_valid_speech(&hum, 0.0035, true));
+    }
+
+    #[test]
+    fn retry_slot_guard_blocks_while_listening_or_pending_and_releases_on_early_drop() {
+        let flow = test_flow();
+        assert!(!flow.is_listening());
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 0);
+
+        // Active listening blocks retry without mutating pending.
+        flow.listening.store(true, Ordering::SeqCst);
+        assert!(flow.is_listening());
+        assert!(RetrySlotGuard::claim(&flow).is_none());
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 0);
+
+        // Once listening ends, a retry can claim the slot atomically.
+        flow.listening.store(false, Ordering::SeqCst);
+        let guard = RetrySlotGuard::claim(&flow).expect("idle flow must allow retry claim");
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+
+        // A second concurrent retry attempt is rejected while the first holds the slot.
+        assert!(RetrySlotGuard::claim(&flow).is_none());
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+
+        // Dropping the guard on early return releases pending back to 0.
+        drop(guard);
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 0);
+
+        // Subsequent retry succeeds after rollback.
+        let second = RetrySlotGuard::claim(&flow).expect("slot must be reusable after rollback");
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+        second.disarm();
+        // Disarmed guard keeps pending at 1 for the worker thread to settle.
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn retry_slot_guard_allows_only_one_winner_under_contention() {
+        use std::sync::Barrier;
+
+        let flow = Arc::new(test_flow());
+        let threads = 8;
+        let barrier = Arc::new(Barrier::new(threads));
+        let winners = Arc::new(AtomicUsize::new(0));
+
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                let flow = flow.clone();
+                let barrier = barrier.clone();
+                let winners = winners.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    if let Some(guard) = RetrySlotGuard::claim(&flow) {
+                        winners.fetch_add(1, Ordering::SeqCst);
+                        guard.disarm();
+                    }
+                })
+            })
+            .collect();
+
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        assert_eq!(winners.load(Ordering::SeqCst), 1);
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
     }
 }

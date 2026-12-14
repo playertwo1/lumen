@@ -6,7 +6,7 @@
 #[cfg(all(test, target_os = "windows", target_env = "msvc"))]
 std::arch::global_asm!(
     ".section .drectve,\"yn\"",
-    ".ascii \" /MANIFEST:EMBED /MANIFESTDEPENDENCY:\\\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\\\" \"",
+    ".ascii \" /MANIFESTDEPENDENCY:\\\"type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\\\" \"",
 );
 
 mod action_cards;
@@ -101,13 +101,14 @@ mod webview_drop;
 mod webview_memory;
 mod whatsapp;
 mod window_context;
+mod window_guard;
 
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
@@ -1260,26 +1261,6 @@ fn settings_page_url(app: &AppHandle) -> WebviewUrl {
 /// island), labelled "settings" since it grew out of the settings window.
 pub const HUB_LABEL: &str = "settings";
 
-pub(crate) fn check_hub_label(label: &str) -> Result<(), String> {
-    if label == HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
-pub(crate) fn only_window(window: &WebviewWindow, label: &str) -> Result<(), String> {
-    if window.label() == label {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
-pub(crate) fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    check_hub_label(window.label())
-}
-
 /// The Coucou window is created hidden at launch and only ever shown and
 /// hidden afterwards. A WebView2 window created later — on the main thread or
 /// not — silently comes up blank in this app, so the window that works is the
@@ -1395,6 +1376,21 @@ fn open_settings_window(app: AppHandle, page: Option<String>) {
     show_hub(&app, Some(page.as_deref().unwrap_or("general")));
 }
 
+#[tauri::command]
+fn open_hub_palette(app: AppHandle) {
+    shortcuts::dispatch(&app, "openPalette");
+}
+
+#[tauri::command]
+fn trigger_shortcut(app: AppHandle, action: String) {
+    if matches!(
+        action.as_str(),
+        "openMeuDia" | "clipboardHistory" | "openPalette"
+    ) {
+        shortcuts::dispatch(&app, &action);
+    }
+}
+
 pub fn run() {
     // COM may launch the registered local server for an old toast after Coucou exits.
     // The class is only available in the live process; a new process must not open the app.
@@ -1462,6 +1458,8 @@ pub fn run() {
             clipboard::clipboard_clear,
             clipboard::clipboard_clear_unpinned,
             clipboard::clipboard_set_enabled,
+            clipboard::clipboard_get_prefs,
+            clipboard::clipboard_set_prefs,
             ocr::ocr_begin,
             ocr::ocr_copy,
             mail::mail_refresh,
@@ -1621,6 +1619,8 @@ pub fn run() {
             github_drafts::github_create_draft,
             open_n8n,
             open_settings_window,
+            open_hub_palette,
+            trigger_shortcut,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,
@@ -1844,6 +1844,7 @@ pub fn run() {
             flow::pill_focus,
             flow::pill_action,
             notes::notes_state,
+            notes::notes_list,
             notes::notes_get,
             notes::notes_start,
             notes::notes_idea,
@@ -1861,6 +1862,15 @@ pub fn run() {
             notes::personas_sync_adb,
             notes::notes_rename,
             notes::notes_rename_speaker,
+            notes::notes_update_summary,
+            notes::notes_update_key_points,
+            notes::notes_add_todo,
+            notes::notes_update_todo,
+            notes::notes_delete_todo,
+            notes::notes_update_line,
+            notes::notes_templates_list,
+            notes::notes_templates_save,
+            notes::notes_templates_delete,
             notes::notes_toggle_todo,
             notes::notes_virar_tarefa,
             notes::notes_set_review,
@@ -1946,16 +1956,7 @@ pub fn run() {
             create_settings_window(&handle);
             // Same rule for Mochi's desktop window and the dictation pill.
             desktop::setup(&handle);
-            flow::setup(&handle);
-            notes::setup(&handle);
-            tasks::setup(&handle);
-            google::setup(&handle);
-            mochi::setup(&handle);
-            rotinas::start(&handle);
-            delegar::setup(&handle);
-            computer_use::acao::setup(&handle);
-            uso_agentes::setup(&handle);
-            clipboard::setup(&handle);
+            flow::pill::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
                 // Where Tauri takes the drop itself (Linux), its paths are the
@@ -1995,7 +1996,20 @@ pub fn run() {
                 "--- Coucou {} started ---",
                 env!("CARGO_PKG_VERSION")
             ));
-            hooks::ensure_hook_exe(&handle);
+            flow::setup(&handle);
+            notes::setup(&handle);
+            tasks::setup(&handle);
+            google::setup(&handle);
+            mochi::setup(&handle);
+            rotinas::start(&handle);
+            delegar::setup(&handle);
+            computer_use::acao::setup(&handle);
+            uso_agentes::setup(&handle);
+            clipboard::setup(&handle);
+            {
+                let hook_handle = handle.clone();
+                tauri::async_runtime::spawn_blocking(move || hooks::ensure_hook_exe(&hook_handle));
+            }
             pipe::start(handle.clone());
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
@@ -2016,15 +2030,12 @@ pub fn run() {
             // New versions: nothing goes to GitHub until the user agrees (update.rs).
             update::start(handle.clone());
             if loaded.autostart {
-                // Login items written before 0.5 start Coucou without --autostart:
-                // writing it again adds it, so the window stays hidden at login.
-                let _ = handle.autolaunch().enable();
-            }
-            let open_window = flow::get(&handle)
-                .map(|f| f.store.lock().unwrap().prefs.open_at_launch)
-                .unwrap_or(true);
-            if open_window && !launched_at_login() {
-                show_hub(&handle, None);
+                let manager = handle.autolaunch();
+                if !manager.is_enabled().unwrap_or(false) {
+                    // Login items written before 0.5 start Coucou without --autostart:
+                    // writing it again adds it, so the window stays hidden at login.
+                    let _ = manager.enable();
+                }
             }
             Ok(())
         })
@@ -2045,6 +2056,8 @@ pub fn run() {
                 tasks::shutdown(app);
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
+                mail::shutdown();
+                log::flush();
             }
         });
 }
@@ -2126,13 +2139,25 @@ mod tests {
     }
 
     #[test]
-    fn check_hub_label_accepts_only_hub() {
-        assert_eq!(super::check_hub_label(super::HUB_LABEL), Ok(()));
-        for other in ["island", "main", "chat", ""] {
+    fn browser_args_match_tauri_conf() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json"))
+            .expect("valid tauri.conf.json");
+        let windows = conf["app"]["windows"]
+            .as_array()
+            .expect("app.windows array in tauri.conf.json");
+        assert!(
+            !windows.is_empty(),
+            "expected at least one window in tauri.conf.json"
+        );
+        for win in windows {
+            let label = win["label"].as_str().unwrap_or("<unnamed>");
+            let args = win["additionalBrowserArgs"]
+                .as_str()
+                .unwrap_or_else(|| panic!("window {label} missing additionalBrowserArgs"));
             assert_eq!(
-                super::check_hub_label(other),
-                Err("not from this window".into()),
-                "{other}"
+                args,
+                super::BROWSER_ARGS,
+                "window {label} additionalBrowserArgs must match lib::BROWSER_ARGS"
             );
         }
     }

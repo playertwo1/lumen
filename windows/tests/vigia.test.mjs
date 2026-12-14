@@ -343,6 +343,120 @@ test("a ilha liga o aviso de vigia à página vigia do Hub", () => {
   );
 });
 
+test("remover vigia exige confirmação inline com aviso do histórico e restaura foco ao cancelar", async () => {
+  const calls = [];
+  const w1 = watcher({ id: "v1", kind: "ci", target: "dono/repo-a" });
+  const w2 = watcher({ id: "v2", kind: "ci", target: "dono/repo-b" });
+  let current = [w1, w2];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_remove") {
+      current = current.filter((x) => x.id !== args.id);
+    }
+    return view({ vigias: current });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const removeBtns = page
+      .find("button")
+      .filter((b) => b.textContent === "Remover vigia");
+    assert.equal(removeBtns.length, 2);
+
+    // Primeiro clique abre confirmação inline mencionando o vigia e o histórico de execuções.
+    removeBtns[0].fire("click");
+    await flush();
+    assert.equal(calls.filter(([c]) => c === "vigia_remove").length, 0);
+    let banners = page.find(".hub-confirm-banner");
+    assert.equal(banners.length, 1);
+    assert.equal(banners[0].getAttribute("role"), "alert");
+    assert.match(banners[0].textContent, /dono\/repo-a/);
+    assert.match(banners[0].textContent, /histórico de execuções/);
+    const cancelBtn = banners[0]
+      .find("button")
+      .find((b) => b.textContent === "Cancelar");
+    assert.equal(document.activeElement, cancelBtn);
+
+    // Clicar em Cancelar fecha o banner e restaura o foco no botão original.
+    cancelBtn.fire("click");
+    assert.equal(page.find(".hub-confirm-banner").length, 0);
+    assert.equal(document.activeElement, removeBtns[0]);
+    assert.equal(calls.filter(([c]) => c === "vigia_remove").length, 0);
+
+    // Abrir no primeiro e depois no segundo mantém apenas um banner aberto.
+    removeBtns[0].fire("click");
+    removeBtns[1].fire("click");
+    banners = page.find(".hub-confirm-banner");
+    assert.equal(banners.length, 1);
+    assert.match(banners[0].textContent, /dono\/repo-b/);
+
+    // Confirmar exclusão chama vigia_remove e atualiza a lista.
+    banners[0]
+      .find("button")
+      .find((b) => b.textContent === "Confirmar exclusão")
+      .fire("click");
+    await flush();
+    assert.deepEqual(calls.at(-1), ["vigia_remove", { id: "v2" }]);
+    assert.doesNotMatch(page.textContent, /dono\/repo-b/);
+    assert.match(page.textContent, /dono\/repo-a/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("intervalos renderizam A cada antes do input e min depois, sem rótulos em memória", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    return view({
+      vigias: [
+        {
+          id: "w1",
+          kind: "ci",
+          target: "playertwo1/lumen",
+          intervalMin: 15,
+          enabled: true,
+          nextMs: null,
+          failures: 0,
+          lastError: null,
+          ci: null,
+          history: [],
+        },
+      ],
+      recentBefores: [],
+      recentAlerts: [],
+      latestSummary: null,
+    });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const actions = page
+      .find(".av-actions")
+      .filter((row) => row.children[0]?.textContent === "A cada");
+    assert.equal(
+      actions.length,
+      2,
+      "watcher row and add form interval rows rendered",
+    );
+    for (const row of actions) {
+      const children = row.children;
+      assert.equal(children[0].textContent, "A cada");
+      assert.equal(children[1].tagName, "INPUT");
+      assert.equal(children[2].textContent, "min");
+    }
+    assert.match(page.textContent, /Últimos resumos/);
+    assert.match(page.textContent, /Nenhum resumo ainda/);
+    assert.doesNotMatch(page.textContent, /em memória|in memory/i);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
 test("abrir o Hub com resumos, compromissos e alertas não vistos registra clicou uma vez por timestamp", async () => {
   resetSeenBriefs();
   const recorded = [];

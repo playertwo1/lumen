@@ -40,6 +40,7 @@ export const SHORTCUT_TEXT = {
   openMeuDia: N_("Open My Day"),
   focusPill: N_("Focus dictation pill"),
   togglePainel: N_("Open or close the big panel"),
+  openPalette: N_("Open command palette"),
   island: {
     nextPrev: N_("Next or previous pill"),
     byNumber: N_("Go to pill 1 to 9"),
@@ -47,6 +48,7 @@ export const SHORTCUT_TEXT = {
     open: N_("Open selected item"),
     diff: N_("Open / close current diff"),
     meuDia: N_("Open My Day"),
+    palette: N_("Open command palette"),
     send: N_("Send the message"),
     newChat: N_("Start a new chat"),
     settings: N_("Open Settings"),
@@ -79,7 +81,8 @@ export type ShortcutId =
   | "ocrScreen"
   | "openMeuDia"
   | "focusPill"
-  | "togglePainel";
+  | "togglePainel"
+  | "openPalette";
 
 export interface ShortcutDef {
   id: ShortcutId;
@@ -127,6 +130,8 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   def("focusPill", "Ctrl+Alt+U", true, true),
   // Painel grande: J não é caractere AltGr nos layouts verificados.
   def("togglePainel", "Ctrl+Alt+J", true, true),
+  // Open the unified Hub command palette from any app (R is free on checked AltGr layouts).
+  def("openPalette", "Ctrl+Alt+R", true, true),
 ];
 
 export interface Binding {
@@ -534,10 +539,11 @@ export const ISLAND_SHORTCUTS: readonly {
   { keys: "Ctrl+O", description: SHORTCUT_TEXT.island.open },
   { keys: "Ctrl+E", description: SHORTCUT_TEXT.island.diff },
   { keys: "Ctrl+D", description: SHORTCUT_TEXT.island.meuDia },
+  { keys: "Ctrl+K", description: SHORTCUT_TEXT.island.palette },
   { keys: "Ctrl+Enter", description: SHORTCUT_TEXT.island.send },
-  { keys: "Ctrl+K", description: SHORTCUT_TEXT.island.newChat },
+  { keys: "Ctrl+Shift+N", description: SHORTCUT_TEXT.island.newChat },
   { keys: "Ctrl+,", description: SHORTCUT_TEXT.island.settings },
-  { keys: "Ctrl+P", description: SHORTCUT_TEXT.island.pin },
+  { keys: "Ctrl+Shift+P", description: SHORTCUT_TEXT.island.pin },
   { keys: "Ctrl+B", description: SHORTCUT_TEXT.island.painel },
   { keys: "Esc", description: SHORTCUT_TEXT.island.close },
 ];
@@ -553,6 +559,8 @@ export type IslandKeyAction =
   | { kind: "diff" }
   /** Ctrl+D: opens the Big Panel on the Meu Dia tab. */
   | { kind: "meuDia" }
+  /** Ctrl+K: opens the unified Hub command palette. */
+  | { kind: "palette" }
   | { kind: "newChat" }
   | { kind: "settings" }
   | { kind: "pin" }
@@ -567,9 +575,19 @@ export function islandKeyAction(
   e: KeyPress,
   ctx: { view: string; inTextField: boolean },
 ): IslandKeyAction | null {
-  if (!e.ctrlKey || e.altKey || e.shiftKey || e.metaKey) return null;
+  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
+  const letter = /^[a-z]$/i.test(e.key)
+    ? e.key.toLowerCase()
+    : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
+  if (e.shiftKey) {
+    if (letter === "n")
+      return ctx.view === "prompt" ? { kind: "newChat" } : null;
+    if (letter === "p")
+      return ctx.view === "clipboard" ? null : { kind: "pin" };
+    return null;
+  }
   if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-    if (ctx.inTextField) return null;
+    if (ctx.inTextField || ctx.view === "painel") return null;
     return { kind: "cycle", delta: e.key === "ArrowRight" ? 1 : -1 };
   }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -577,12 +595,11 @@ export function islandKeyAction(
     return { kind: "list", delta: e.key === "ArrowDown" ? 1 : -1 };
   }
   const digit = /^Digit([1-9])$/.exec(e.code);
-  if (digit) return { kind: "pill", number: Number(digit[1]) };
-  const letter = /^[a-z]$/i.test(e.key)
-    ? e.key.toLowerCase()
-    : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
-  if (letter === "k") return ctx.view === "prompt" ? { kind: "newChat" } : null;
-  if (letter === "p") return ctx.view === "clipboard" ? null : { kind: "pin" };
+  if (digit) {
+    if (ctx.view === "painel") return null;
+    return { kind: "pill", number: Number(digit[1]) };
+  }
+  if (letter === "k") return { kind: "palette" };
   if (letter === "b") return { kind: "togglePainel" };
   if (letter === "o") return { kind: "openSelection" };
   // The diff lives in the overview's left card: ⌘E means something only there.
