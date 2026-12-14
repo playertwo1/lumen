@@ -60,8 +60,9 @@ proto.querySelector = function (selector) {
 };
 
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const { kanbanPage, ONBOARDING_DISMISSED_KEY, computeOnboardingSteps } =
-  await import("../src/hub/pages/kanban.ts");
+const { kanbanPage, computeOnboardingSteps } = await import(
+  "../src/hub/pages/kanban.ts"
+);
 const { dictationPage, isDictationReady } = await import(
   "../src/hub/pages/dictation.ts"
 );
@@ -138,15 +139,12 @@ beforeEach(() => {
   globalThis.localStorage = makeMemoryStorage();
 });
 
-test("kanban shows dismissible Primeiros passos checklist with live local status and one-click navigation", async () => {
+test("kanban shows compact Primeiros passos reopen prompt when setup is incomplete, independent of card count", async () => {
   internals.invoke = async (cmd) => {
     if (cmd === "kanban_board") {
       return { available: true, brain: "ok", mailPersonal: false, cards: [] };
     }
     if (cmd === "orbit_board") return { connected: false, cards: [] };
-    if (cmd === "tasks_state") return { items: [] };
-    if (cmd === "notes_state") return { notes: [] };
-    if (cmd === "flow_stats") return { all: { dictations: 0 } };
     return undefined;
   };
 
@@ -160,46 +158,77 @@ test("kanban shows dismissible Primeiros passos checklist with live local status
   await kanbanPage(page, ctx);
   await flush();
 
-  const checklist = page.find(".kb-onboarding")[0];
-  assert.ok(checklist, "Primeiros passos checklist is rendered on empty board");
-  assert.match(checklist.textContent, /Primeiros passos/);
+  const prompt = page.find(".kb-onboarding-prompt")[0];
+  assert.ok(
+    prompt,
+    "compact Primeiros passos prompt is rendered when setup is incomplete",
+  );
+  assert.match(prompt.textContent, /Primeiros passos/);
 
-  // One Voice Rule: exactly one primary button in the onboarding checklist
-  const primaryBtns = checklist
+  // Clicking "Continuar guia" opens the dedicated onboarding page
+  const openBtn = prompt
     .find("button")
-    .filter((b) => b.classList.contains("primary"));
-  assert.equal(primaryBtns.length, 1);
-  assert.equal(primaryBtns[0].textContent, "Configurar ditado");
+    .find((b) => b.textContent === "Continuar guia");
+  assert.ok(openBtn, "Continuar guia button exists");
+  openBtn.fire("click");
+  assert.deepEqual(navigated, [["onboarding", null]]);
 
-  // One-click actions navigate to dictation, dictation sandbox, tasks, and integrations
-  const clickLabel = (label) => {
-    const btn = checklist.find("button").find((b) => b.textContent === label);
-    assert.ok(btn, `button ${label} exists`);
-    btn.fire("click");
+  // Prompt also renders when cards exist on the board (independent of card count)
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        mailPersonal: false,
+        cards: [
+          {
+            id: "c1",
+            kind: "conversa",
+            column: "precisa",
+            source: "whatsapp",
+            title: "Mensagem pendente",
+            summary: "Resumo",
+            when: "2026-12-14T10:00:00Z",
+          },
+        ],
+      };
+    }
+    if (cmd === "orbit_board") return { connected: false, cards: [] };
+    return undefined;
   };
-  clickLabel("Configurar ditado");
-  clickLabel("Abrir teste");
-  clickLabel("Abrir Tarefas");
-  clickLabel("Conectar");
-
-  assert.deepEqual(navigated, [
-    ["dictation", null],
-    ["dictation", { expandSetup: true, focusTestBox: true }],
-    ["tasks", null],
-    ["integrations", null],
-  ]);
-
-  // Dismissing permanently stores flag in localStorage and removes checklist
-  clickLabel("Pular por agora");
+  const pageWithCards = root();
+  await kanbanPage(pageWithCards, ctx);
   await flush();
-  assert.equal(globalThis.localStorage.getItem(ONBOARDING_DISMISSED_KEY), "1");
-  assert.equal(page.find(".kb-onboarding").length, 0);
+  assert.equal(
+    pageWithCards.find(".kb-onboarding-prompt").length,
+    1,
+    "compact reopen prompt stays available even when cards exist",
+  );
 
-  // Re-rendering stays dismissed
-  const page2 = root();
-  await kanbanPage(page2, ctx);
+  // Clicking "Ocultar" hides the prompt for the current view
+  const hideBtn = pageWithCards
+    .find(".kb-onboarding-prompt")[0]
+    .find("button")
+    .find((b) => b.textContent === "Ocultar");
+  assert.ok(hideBtn);
+  hideBtn.fire("click");
   await flush();
-  assert.equal(page2.find(".kb-onboarding").length, 0);
+  assert.equal(pageWithCards.find(".kb-onboarding-prompt").length, 0);
+
+  // Completed onboarding does not render the prompt
+  globalThis.localStorage.setItem(
+    "lumen.hub.onboarding.v2",
+    JSON.stringify({
+      status: "completed",
+      currentStep: "workflow",
+      completedSteps: ["welcome", "dictation", "voice", "workflow"],
+      dismissedAt: null,
+    }),
+  );
+  const completedPage = root();
+  await kanbanPage(completedPage, ctx);
+  await flush();
+  assert.equal(completedPage.find(".kb-onboarding-prompt").length, 0);
   ctx.onLeave?.();
 });
 
