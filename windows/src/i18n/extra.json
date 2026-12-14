@@ -8632,6 +8632,21 @@
     "Bridge port": {
       "pt-BR": "Porta da ponte"
     },
+    "Bridge program": {
+      "zh-Hans": "桥接程序",
+      "hi": "ब्रिज प्रोग्राम",
+      "es": "Programa del puente",
+      "ar": "برنامج الجسر",
+      "fr": "Programme du pont",
+      "bn": "ব্রিজ প্রোগ্রাম",
+      "pt-BR": "Programa da ponte",
+      "ru": "Программа моста",
+      "id": "Program jembatan",
+      "de": "Bridge-Programm",
+      "tr": "Köprü programı",
+      "ko": "브리지 프로그램",
+      "ja": "ブリッジプログラム"
+    },
     "Approval Gate port": {
       "pt-BR": "Porta do Approval Gate"
     },

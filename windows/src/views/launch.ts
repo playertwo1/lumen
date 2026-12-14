@@ -11,7 +11,7 @@
 // `variant: "big"` is the same card in the big panel's Agents tab: one builder,
 // so both stay the same.
 
-import { h, svg, clear } from "./dom";
+import { h, svg, clear, labeledField } from "./dom";
 import { wireListbox } from "./a11y";
 import { dictateButton } from "./dictate";
 import { ICONS } from "./icons";
@@ -93,12 +93,18 @@ export function buildLaunch(
     projectBtn,
     recentBtn,
   );
-  const input = h("input", {
-    type: "text",
-    class: "chat-input",
-    placeholder: t("What should the agent do?"),
-    spellcheck: "false",
-  }) as HTMLInputElement;
+  const promptField = labeledField({
+    label: tl("What should the agent do?"),
+    visuallyHiddenLabel: true,
+    idPrefix: "launch-prompt",
+    attrs: {
+      type: "text",
+      class: "chat-input",
+      placeholder: tl("What should the agent do?"),
+      spellcheck: "false",
+    },
+  });
+  const input = promptField.control;
   const send = h(
     "button",
     { class: "send-btn launch-send", "aria-label": t("Send") },
@@ -107,6 +113,7 @@ export function buildLaunch(
   const bar = h(
     "div",
     { class: "chat-bar launch-bar" },
+    promptField.label,
     input,
     dictateButton(input),
     send,

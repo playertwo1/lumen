@@ -4282,6 +4282,19 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   font-family: inherit;
 }
 
+.mail-draft-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.mail-draft-label {
+  font-size: 10px;
+  font-weight: 500;
+  color: rgba(232, 233, 236, 0.78);
+  cursor: pointer;
+}
+
 .mail-rows {
   display: flex;
   flex-direction: column;
