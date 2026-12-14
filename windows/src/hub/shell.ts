@@ -247,33 +247,27 @@ function saveOpenGroups(open: Set<string>) {
   }
 }
 
-/** Pages that need Windows (classic Outlook, the assistant): no button elsewhere. */
-const WINDOWS_ONLY = new Set<PageId>(
-  [...MAIL_PAGES, ...ASSISTANT_PAGES].map((p) => p.id),
-);
 const ALL_BY_ID = new Map<PageId, PageDef>(ALL.map((p) => [p.id, p]));
 const PILOT_PAGE_IDS = new Set<PageId>(PILOT_PAGES.map((p) => p.id));
 
 /**
  * Derives live top-level page descriptors for sidebar search directly from ALL and SIDEBAR_GROUPS,
- * filtered to the pages available on the current platform and pilot configuration.
+ * filtered to the pages available on the current pilot configuration.
  */
 const visibleSearchPagesCache = new Map<string, PageSearchDescriptor[]>();
 
 export function visibleSearchPages(
-  platform: "windows" | "linux",
-  pilotOn: boolean,
+  _platform: "windows" = "windows",
+  pilotOn = false,
 ): PageSearchDescriptor[] {
-  const cacheKey = `${platform}:${pilotOn}:${language()}`;
+  const cacheKey = `${pilotOn}:${language()}`;
   const cached = visibleSearchPagesCache.get(cacheKey);
   if (cached) return cached;
 
   const out: PageSearchDescriptor[] = [];
   for (const group of SIDEBAR_GROUPS) {
     const pages = group.pages.filter(
-      (id) =>
-        (platform === "windows" || !WINDOWS_ONLY.has(id)) &&
-        (pilotOn || !PILOT_PAGE_IDS.has(id)),
+      (id) => pilotOn || !PILOT_PAGE_IDS.has(id),
     );
     if (pages.length === 0) continue;
     const groupTitle = group.title();
@@ -385,7 +379,7 @@ const DEFAULT_STATUS: FlowStatus = {
   keys: "ok",
   hasClaudeKey: false,
   mics: [],
-  platform: navigator.userAgent.includes("Windows") ? "windows" : "linux",
+  platform: "windows",
   autostarted: false,
 };
 
@@ -430,8 +424,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (shown) playLumenIntro();
   }
   let status: FlowStatus = (await FlowBridge.status()) ?? DEFAULT_STATUS;
-  // On Windows the Hub opens on the conversation board; elsewhere on Dictation.
-  let current: PageId = status.platform === "windows" ? "kanban" : "dictation";
+  let current: PageId = "kanban";
   const pilotOn = await ActionCardsBridge.enabled();
   const items = new Map<PageId, HTMLElement>();
   const groups: SidebarGroup[] = [];
@@ -842,9 +835,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   for (const group of SIDEBAR_GROUPS) {
     const pages = group.pages.filter(
-      (id) =>
-        (status.platform === "windows" || !WINDOWS_ONLY.has(id)) &&
-        (pilotOn || !PILOT_PAGES.some((p) => p.id === id)),
+      (id) => pilotOn || !PILOT_PAGES.some((p) => p.id === id),
     );
     if (pages.length === 0) continue;
     for (const id of pages) visiblePages.add(id);

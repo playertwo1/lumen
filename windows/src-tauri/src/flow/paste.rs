@@ -91,23 +91,12 @@ fn log_clipboard_retry<T>(phase: &str, outcome: &RetryOutcome<T>) {
 }
 
 fn set_text(clipboard: &mut Clipboard, text: &str) -> Result<(), arboard::Error> {
-    #[cfg(windows)]
-    {
-        use arboard::SetExtWindows;
-        clipboard
-            .set()
-            .exclude_from_history()
-            .exclude_from_cloud()
-            .text(text.to_string())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use arboard::SetExtLinux;
-        clipboard
-            .set()
-            .exclude_from_history()
-            .text(text.to_string())
-    }
+    use arboard::SetExtWindows;
+    clipboard
+        .set()
+        .exclude_from_history()
+        .exclude_from_cloud()
+        .text(text.to_string())
 }
 
 /// Copies `text` and leaves it there (the dictation could not be pasted).
@@ -941,15 +930,8 @@ fn classify(read: Result<String, arboard::Error>, other_present: impl FnOnce() -
 
 /// Is any non-text format on the clipboard (image, files, app data)?
 fn has_non_text(_c: &mut Clipboard) -> bool {
-    #[cfg(windows)]
-    {
-        // Counts formats without opening the clipboard; text was already ruled out.
-        unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() > 0 }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        _c.get().file_list().is_ok()
-    }
+    // Counts formats without opening the clipboard; text was already ruled out.
+    unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() > 0 }
 }
 
 /// The real OS environment, owned exclusively by the dedicated delivery actor thread:
@@ -1133,14 +1115,7 @@ impl Env for ActorSystemEnv {
         (app.map(|(id, _)| id), win)
     }
     fn requires_target(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            !super::os::is_wayland()
-        }
-        #[cfg(windows)]
-        {
-            true
-        }
+        true
     }
     fn in_menu_mode(&mut self) -> bool {
         super::os::foreground_in_menu_mode()

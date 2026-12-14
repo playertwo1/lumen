@@ -1129,11 +1129,6 @@ Never say you created a task, reminder or event unless a tool confirmed it.";
         );
         assert!(crate::files::canonical_file_in_dir(&inbox, &inbox.join("missing.txt")).is_none());
         assert!(crate::files::canonical_file_in_dir(&inbox, &inbox).is_none());
-        #[cfg(unix)]
-        {
-            std::os::unix::fs::symlink(base.join("secret.txt"), inbox.join("link.txt")).unwrap();
-            assert!(crate::files::canonical_file_in_dir(&inbox, &inbox.join("link.txt")).is_none());
-        }
         let _ = std::fs::remove_dir_all(&base);
     }
 

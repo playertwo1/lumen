@@ -2681,32 +2681,12 @@ pub async fn notes_export(
     } else {
         &safe
     };
-    #[cfg(windows)]
-    {
-        let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
-        let selected = export::choose_path(owner, format!("{name}.md")).await?;
-        let content = markdown(&note);
-        tauri::async_runtime::spawn_blocking(move || export::write_selected(selected, &content))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-    #[cfg(not(windows))]
-    {
-        let home = crate::platform::home_dir();
-        let dir = [home.join("Documents"), home.clone()]
-            .into_iter()
-            .find(|d| d.is_dir())
-            .unwrap_or(home);
-        let mut path = dir.join(format!("{name}.md"));
-        let mut n = 2;
-        while path.exists() {
-            path = dir.join(format!("{name} ({n}).md"));
-            n += 1;
-        }
-        std::fs::write(&path, markdown(&note)).map_err(|e| e.to_string())?;
-        crate::platform::reveal_folder(&dir.to_string_lossy());
-        Ok(Some(path.to_string_lossy().to_string()))
-    }
+    let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    let selected = export::choose_path(owner, format!("{name}.md")).await?;
+    let content = markdown(&note);
+    tauri::async_runtime::spawn_blocking(move || export::write_selected(selected, &content))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]

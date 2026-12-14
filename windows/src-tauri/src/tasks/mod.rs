@@ -879,7 +879,6 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
             true
         }
         crate::proativo::broker::Surface::Toast => {
-            #[cfg(windows)]
             let shown = if let Some(toasts) =
                 app.try_state::<crate::permission_notifications::PermissionToasts>()
             {
@@ -894,11 +893,6 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
             } else {
                 false
             };
-            #[cfg(not(windows))]
-            let shown = {
-                let _ = format_reminder_subtitle(item);
-                false
-            };
             if shown {
                 let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
             }
@@ -909,15 +903,11 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
 }
 
 fn clear_task_toast(app: &AppHandle, task_id: &str) {
-    #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::clear_task_reminder(&toasts, task_id);
     }
-    #[cfg(not(windows))]
-    let _ = (app, task_id);
 }
 
-#[cfg(windows)]
 pub fn handle_toast_action(
     app: &AppHandle,
     task_id: &str,
@@ -1031,12 +1021,9 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     }
 
     let recording = mgr.voice.lock().unwrap().is_some();
-    #[cfg(windows)]
     let windows_notifications_available = app
         .try_state::<crate::permission_notifications::PermissionToasts>()
         .is_some_and(|t| t.is_available());
-    #[cfg(not(windows))]
-    let windows_notifications_available = false;
 
     TasksSnapshot {
         items,

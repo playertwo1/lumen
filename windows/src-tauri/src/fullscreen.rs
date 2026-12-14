@@ -1,22 +1,14 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-#[cfg(windows)]
-use std::sync::Mutex;
-#[cfg(windows)]
+use std::sync::{Arc, Mutex};
 use std::thread;
 
 use tauri::AppHandle;
-#[cfg(windows)]
 use windows::Win32::Foundation::{HWND, LPARAM, RECT, WPARAM};
-#[cfg(windows)]
 use windows::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
 };
-#[cfg(windows)]
 use windows::Win32::System::Threading::GetCurrentThreadId;
-#[cfg(windows)]
 use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
-#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     DispatchMessageW, GetClassNameW, GetForegroundWindow, GetMessageW, GetWindowRect,
     GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostThreadMessageW, TranslateMessage,
@@ -25,7 +17,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WINEVENT_SKIPOWNPROCESS, WM_APP, WM_QUIT,
 };
 
-#[cfg(windows)]
 use crate::island;
 
 #[derive(Clone, Default)]
@@ -43,7 +34,6 @@ impl FullscreenControl {
         recheck();
     }
 
-    #[cfg_attr(not(windows), allow(dead_code))]
     pub fn set_hidden(&self, hidden: bool) {
         self.hidden.store(hidden, Ordering::Relaxed);
     }
@@ -58,7 +48,6 @@ impl FullscreenControl {
     }
 }
 
-#[cfg(windows)]
 mod hook {
     use super::*;
 
@@ -207,33 +196,18 @@ mod hook {
     }
 }
 
-#[cfg(windows)]
 pub fn start(app: AppHandle, control: FullscreenControl) {
     hook::start(app, control);
 }
 
-#[cfg(not(windows))]
-pub fn start(_app: AppHandle, _control: FullscreenControl) {}
-
-#[cfg(windows)]
 pub fn recheck() {
     hook::recheck();
 }
 
-#[cfg(not(windows))]
-pub fn recheck() {}
-
-#[cfg(windows)]
 pub fn shutdown() {
     hook::shutdown();
 }
-
-#[cfg(not(windows))]
-#[allow(dead_code)]
-pub fn shutdown() {}
-
 // shortcut: geometry-only detection misses exclusive modes that do not expose a covering foreground window; upgrade if owner tests show misses.
-#[cfg(windows)]
 fn is_fullscreen_on_monitor(foreground: HWND, island: HWND) -> bool {
     unsafe {
         if foreground.0.is_null() {
@@ -270,7 +244,6 @@ fn is_fullscreen_on_monitor(foreground: HWND, island: HWND) -> bool {
     }
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn eligible_window(visible: bool, minimized: bool, own_process: bool, class: &str) -> bool {
     visible
         && !minimized
@@ -281,7 +254,6 @@ fn eligible_window(visible: bool, minimized: bool, own_process: bool, class: &st
         )
 }
 
-#[cfg(windows)]
 fn covers(window: RECT, monitor: RECT) -> bool {
     window.left < window.right
         && window.top < window.bottom
@@ -294,12 +266,10 @@ fn covers(window: RECT, monitor: RECT) -> bool {
 }
 
 /// A tela cheia e o perfil "Esconder a ilha" de um app pedem a mesma coisa: ilha escondida.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn hidden_by_context(fullscreen: bool, profile_hide: bool) -> bool {
     fullscreen || profile_hide
 }
 
-#[cfg_attr(not(windows), allow(dead_code))]
 fn should_hide_island(fullscreen: bool, has_pending_approval: bool) -> bool {
     fullscreen && !has_pending_approval
 }
@@ -308,7 +278,6 @@ fn should_hide_island(fullscreen: bool, has_pending_approval: bool) -> bool {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
     fn rect(left: i32, top: i32, right: i32, bottom: i32) -> RECT {
         RECT {
             left,
@@ -318,7 +287,6 @@ mod tests {
         }
     }
 
-    #[cfg(windows)]
     #[test]
     fn synthetic_window_must_cover_the_entire_island_monitor() {
         let monitor = rect(-1920, 0, 0, 1080);

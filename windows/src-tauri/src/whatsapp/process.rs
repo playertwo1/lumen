@@ -30,10 +30,10 @@ pub fn working_dir() -> PathBuf {
 }
 
 pub fn installed_binary() -> PathBuf {
-    working_dir().join(if cfg!(windows) { "gowa.exe" } else { "gowa" })
+    working_dir().join("gowa.exe")
 }
 
-/// A file Coucou may start: there, a file, and on Linux executable.
+/// A file Coucou may start: there, a file, and a Windows executable.
 pub fn is_runnable(path: &Path) -> bool {
     let Ok(meta) = std::fs::metadata(path) else {
         return false;
@@ -41,16 +41,8 @@ pub fn is_runnable(path: &Path) -> bool {
     if !meta.is_file() {
         return false;
     }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
-    }
-    #[cfg(not(unix))]
-    {
-        path.extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
-    }
+    path.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("exe"))
 }
 
 /// Only ever on this computer: an address elsewhere is someone else's gateway.
@@ -160,13 +152,6 @@ fn stop_locked(s: &mut Running) {
     if !matches!(child.try_wait(), Ok(None)) {
         return;
     }
-    // Asked politely first on Linux, so it closes its database; Windows has no such signal for a
-    // console-less child, and GOWA writes its session as it goes.
-    #[cfg(target_os = "linux")]
-    unsafe {
-        libc::kill(child.id() as libc::pid_t, libc::SIGTERM);
-    }
-    #[cfg(not(target_os = "linux"))]
     let _ = child.kill();
     let deadline = Instant::now() + Duration::from_secs(1);
     while Instant::now() < deadline {

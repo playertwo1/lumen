@@ -110,9 +110,6 @@ test("Avisos do Windows is a Windows-only service pill with nothing to set up in
       (p) => p.id === "integration_avisos_windows",
     ),
   );
-  assert.ok(
-    !availablePills("linux").some((p) => p.id === "integration_avisos_windows"),
-  );
 });
 
 test("GitLab is a supported service integration", () => {
@@ -144,7 +141,6 @@ test("the local Git pill has a stable Windows-only service ID", () => {
     ["Git", "service", "windows", "n8n", "none"],
   );
   assert.ok(availablePills("windows").some((p) => p.id === "integration_git"));
-  assert.ok(!availablePills("linux").some((p) => p.id === "integration_git"));
 });
 
 test("the shipped pills keep their IDs, colours and sources with current display names", () => {
@@ -175,13 +171,11 @@ test("IDs are unique", () => {
 
 test("this build leaves out what only macOS has", () => {
   const windows = availablePills("windows").map((p) => p.id);
-  const linux = availablePills("linux").map((p) => p.id);
   for (const id of ["integration_music"]) {
     assert.ok(!windows.includes(id), id);
-    assert.ok(!linux.includes(id), id);
   }
   // Their plugins are written from Settings → Agents, and the chat talks to
-  // every provider (port/chat-providers), on both systems.
+  // every provider (port/chat-providers).
   for (const id of [
     "agent_opencode",
     "agent_amp",
@@ -192,37 +186,15 @@ test("this build leaves out what only macOS has", () => {
     "ai_lmstudio",
   ]) {
     assert.ok(windows.includes(id), id);
-    assert.ok(linux.includes(id), id);
   }
   assert.ok(windows.includes("agent_claude-desktop"));
-  assert.ok(linux.includes("agent_claude-desktop"));
-  // Mail is Outlook's, and Outlook is a Windows program.
   assert.ok(windows.includes("integration_mail"));
-  assert.ok(!linux.includes("integration_mail"));
   assert.ok(windows.includes("integration_youtubemusic"));
-  assert.ok(!linux.includes("integration_youtubemusic"));
-  // Player de música (qualquer app): só no Windows, onde existem os controles de mídia do sistema.
   assert.ok(windows.includes("integration_player"));
-  assert.ok(!linux.includes("integration_player"));
-  // Spotify: MPRIS on Linux, the system media controls on Windows.
-  assert.ok(linux.includes("integration_spotify"));
   assert.ok(windows.includes("integration_spotify"));
-  assert.deepEqual(
-    linux,
-    windows.filter(
-      (id) =>
-        ![
-          "integration_git",
-          "integration_mail",
-          "integration_youtubemusic",
-          "integration_player",
-          "integration_avisos_windows",
-        ].includes(id),
-    ),
-  );
 });
 
-test("Spotify: a service on both systems with nothing to set up", () => {
+test("Spotify: a service with nothing to set up", () => {
   const def = pillDefinition("integration_spotify");
   assert.equal(def.support, "yes");
   assert.deepEqual(def.connect, { kind: "none" });
@@ -230,36 +202,22 @@ test("Spotify: a service on both systems with nothing to set up", () => {
   assert.ok(!isComingSoon("integration_spotify"));
   assert.ok(!isHookPill("integration_spotify"));
   assert.ok(
-    !mainPillChoices("linux").some((p) => p.id === "integration_spotify"),
-  );
-  assert.ok(
     !mainPillChoices("windows").some((p) => p.id === "integration_spotify"),
   );
 });
 
-test("Spotify and Claude Desktop can be declared on both systems", () => {
+test("Spotify and Claude Desktop can be declared", () => {
   const d = {
     mainPill: "integration_claude",
     activeIntegrations: ["integration_spotify", "integration_n8n"],
   };
-  assert.deepEqual(sanitizeDeclared(d, "linux").activeIntegrations, [
-    "integration_spotify",
-    "integration_n8n",
-  ]);
   assert.deepEqual(sanitizeDeclared(d, "windows").activeIntegrations, [
     "integration_spotify",
     "integration_n8n",
   ]);
   const empty = { mainPill: "integration_claude", activeIntegrations: [] };
-  assert.deepEqual(toggleDeclared(empty, "integration_spotify", "linux"), [
-    "integration_spotify",
-  ]);
   assert.deepEqual(toggleDeclared(empty, "integration_spotify", "windows"), [
     "integration_spotify",
-  ]);
-  // Claude Desktop is available on both Linux and Windows.
-  assert.deepEqual(toggleDeclared(empty, "agent_claude-desktop", "linux"), [
-    "agent_claude-desktop",
   ]);
   assert.deepEqual(toggleDeclared(empty, "agent_claude-desktop", "windows"), [
     "agent_claude-desktop",
@@ -290,7 +248,7 @@ test("no chat provider that works here says Coming soon", () => {
 
 test("the main pill is a workspace tool that works here", () => {
   assert.deepEqual(
-    mainPillChoices("linux").map((p) => p.id),
+    mainPillChoices("windows").map((p) => p.id),
     ["agent_claude-desktop", "agent_orca", "agent_antigravity", "agent_codex"],
   );
   assert.equal(DEFAULT_MAIN_PILL, "agent_claude-desktop");
@@ -338,7 +296,7 @@ test("a declaration from an older or edited settings file is made usable", () =>
         mainPill: "integration_stripe",
         activeIntegrations: ["integration_claude", "x"],
       },
-      "linux",
+      "windows",
     ),
     {
       mainPill: "agent_claude-desktop",
@@ -356,7 +314,7 @@ test("a declaration from an older or edited settings file is made usable", () =>
           "integration_music",
         ],
       },
-      "linux",
+      "windows",
     ),
     { mainPill: "agent_orca", activeIntegrations: ["integration_n8n"] },
   );
@@ -394,33 +352,32 @@ test("up to six pills next to the main one, never the main one itself", () => {
     "integration_vercel",
   ].reduce(
     (list, id) =>
-      toggleDeclared({ ...d, activeIntegrations: list }, id, "linux"),
+      toggleDeclared({ ...d, activeIntegrations: list }, id, "windows"),
     d.activeIntegrations,
   );
   assert.equal(full.length, MAX_DECLARED);
   assert.equal(
-    toggleDeclared({ ...d, activeIntegrations: full }, "ai_anthropic", "linux"),
+    toggleDeclared(
+      { ...d, activeIntegrations: full },
+      "ai_anthropic",
+      "windows",
+    ),
     null,
   );
-  assert.equal(toggleDeclared(d, "agent_claude-desktop", "linux"), null);
-  assert.equal(toggleDeclared(d, "integration_music", "linux"), null);
-  assert.ok(
-    toggleDeclared(d, "integration_claude", "linux").includes(
-      "integration_claude",
-    ),
-  );
+  assert.equal(toggleDeclared(d, "agent_claude-desktop", "windows"), null);
+  assert.equal(toggleDeclared(d, "integration_music", "windows"), null);
   assert.ok(
     toggleDeclared(d, "integration_claude", "windows").includes(
       "integration_claude",
     ),
   );
-  assert.deepEqual(toggleDeclared(d, "integration_github", "linux"), [
+  assert.deepEqual(toggleDeclared(d, "integration_github", "windows"), [
     "integration_n8n",
     "integration_stripe",
   ]);
   // Every chat provider can be declared now that the chat talks to it.
-  assert.ok(toggleDeclared(d, "ai_google", "linux").includes("ai_google"));
-  assert.ok(toggleDeclared(d, "ai_ollama", "linux").includes("ai_ollama"));
+  assert.ok(toggleDeclared(d, "ai_google", "windows").includes("ai_google"));
+  assert.ok(toggleDeclared(d, "ai_ollama", "windows").includes("ai_ollama"));
 });
 
 test("picking a main pill takes it out of the declared ones, and only workspace tools qualify", () => {
@@ -428,14 +385,14 @@ test("picking a main pill takes it out of the declared ones, and only workspace 
     mainPill: "agent_claude-desktop",
     activeIntegrations: ["agent_orca", "integration_n8n"],
   };
-  assert.deepEqual(chooseMainPill(d, "agent_orca", "linux"), {
+  assert.deepEqual(chooseMainPill(d, "agent_orca", "windows"), {
     mainPill: "agent_orca",
     activeIntegrations: ["integration_n8n"],
   });
-  assert.equal(chooseMainPill(d, "agent_cursor", "linux"), null);
-  assert.equal(chooseMainPill(d, "integration_claude", "linux"), null);
-  assert.equal(chooseMainPill(d, "integration_n8n", "linux"), null);
-  assert.equal(chooseMainPill(d, "agent_gemini", "linux"), null);
+  assert.equal(chooseMainPill(d, "agent_cursor", "windows"), null);
+  assert.equal(chooseMainPill(d, "integration_claude", "windows"), null);
+  assert.equal(chooseMainPill(d, "integration_n8n", "windows"), null);
+  assert.equal(chooseMainPill(d, "agent_gemini", "windows"), null);
 });
 
 test("pills are ordered main first, then other agents, then the catalog's order", () => {
@@ -606,11 +563,9 @@ test("toggling declares up to six pills and never the main one", () => {
   assert.equal(State.focusId, "agent_claude-desktop");
 });
 
-test("Claude Desktop and Orca are main-tool choices on both platforms; Claude Code and Cursor are not", () => {
-  for (const os of ["windows", "linux"]) {
-    const names = mainPillChoices(os).map((p) => p.name);
-    assert.deepEqual(names, ["Claude Desktop", "Orca", "Antigravity", "Codex"]);
-  }
+test("Claude Desktop and Orca are main-tool choices; Claude Code and Cursor are not", () => {
+  const names = mainPillChoices("windows").map((p) => p.name);
+  assert.deepEqual(names, ["Claude Desktop", "Orca", "Antigravity", "Codex"]);
 });
 
 test("the Claude Code idle card keeps the agent title when the task has a project name", () => {
