@@ -10,12 +10,16 @@ import {
   nextEvent,
   type IslandEvent,
 } from "./ilha-info";
+import type { HistorySession } from "./agent-usage";
+import { historyStateLabel, recentSessions } from "./aba-agentes-hoje";
 import type { KanbanBoard, KanbanCard } from "./kanban";
-import { columnTitle, summaryLine } from "./kanban";
+import { columnTitle, lastLabel, summaryLine } from "./kanban";
 import { messageId, type MailMessage } from "./mail";
 import {
   LIVE_PREFIX,
   OPEN_COLUMNS,
+  matchSessionCard,
+  messageTime,
   senderName,
   sessionStatus,
   stateLabel,
@@ -302,11 +306,31 @@ export interface PrecisaResultado {
   itens: ItemPrecisa[];
 }
 
+/** Quantas sessões recentes ou delegadas aparecem abaixo dos agentes vivos em "Em andamento". */
+export const MAX_RETOMADA_DIA = 4;
+
+export type EmAndamentoKind = "live" | "recent" | "delegated";
+
 export interface AgenteEmAndamento {
-  row: AgentRow;
+  kind: EmAndamentoKind;
+  id: string;
+  /** Preenchido quando `kind === "live"`. */
+  row?: AgentRow;
+  /** Preenchido quando `kind === "recent"`. */
+  session?: HistorySession;
+  /** Preenchido quando `kind === "delegated"`. */
+  card?: KanbanCard;
   title: string;
   sub: string;
   active: boolean;
+}
+
+export interface EmAndamentoExtra {
+  history?: readonly HistorySession[] | null;
+  delegated?: readonly KanbanCard[];
+  /** Identificadores de sessão dos agentes vivos (para remover duplicatas no histórico/quadro). */
+  liveSessionIds?: readonly string[];
+  limitSecondary?: number;
 }
 
 function foldKey(text: string): string {
@@ -511,10 +535,14 @@ export function precisaDeVoce(input: PrecisaEntrada): PrecisaResultado {
 }
 
 /**
- * As sessões de agentes em execução ou recém-concluídas (para o bloco "Em andamento").
- * Sessões aguardando permissão/pergunta ficam fora, pois já aparecem em "Precisa de você".
+ * As sessões de agentes em execução ou recém-concluídas, seguidas de até 4 sessões recentes ou
+ * delegadas no quadro (bloco "Em andamento"), sem duplicatas por identificador de sessão.
+ * Sessões aguardando permissão/pergunta ficam fora da parte viva, pois já aparecem em "Precisa de você".
  */
-export function emAndamento(rows: readonly AgentRow[]): AgenteEmAndamento[] {
+export function emAndamento(
+  rows: readonly AgentRow[],
+  extra?: EmAndamentoExtra,
+): AgenteEmAndamento[] {
   const rank = (r: AgentRow): number | null => {
     const st = sessionStatus(r);
     if (st === "waiting" || st === "idle") return null;
@@ -523,13 +551,20 @@ export function emAndamento(rows: readonly AgentRow[]): AgenteEmAndamento[] {
     return 2;
   };
 
-  const out: { item: AgenteEmAndamento; rank: number }[] = [];
-  const seen = new Set<string>();
+  const out: { item: AgenteEmAndamento; rank: number; endedAt: number }[] = [];
+  const seenRowIds = new Set<string>();
+  const seenSessionIds = new Set<string>();
+  for (const sid of extra?.liveSessionIds ?? []) {
+    const trimmed = sid.trim();
+    if (trimmed) seenSessionIds.add(trimmed);
+  }
+
   for (const r of rows) {
-    if (seen.has(r.id)) continue;
+    if (seenRowIds.has(r.id)) continue;
     const rk = rank(r);
     if (rk === null) continue;
-    seen.add(r.id);
+    seenRowIds.add(r.id);
+    seenSessionIds.add(r.id);
     const active = rk === 0;
     let sub: string;
     if (active) {
@@ -546,7 +581,10 @@ export function emAndamento(rows: readonly AgentRow[]): AgenteEmAndamento[] {
     }
     out.push({
       rank: rk,
+      endedAt: r.endedAt ?? 0,
       item: {
+        kind: "live",
+        id: r.id,
         row: r,
         title: r.name,
         sub,
@@ -558,11 +596,55 @@ export function emAndamento(rows: readonly AgentRow[]): AgenteEmAndamento[] {
   out.sort(
     (a, b) =>
       a.rank - b.rank ||
-      (b.item.row.endedAt ?? 0) - (a.item.row.endedAt ?? 0) ||
+      b.endedAt - a.endedAt ||
       a.item.title.localeCompare(b.item.title, "pt-BR"),
   );
 
-  return out.map((x) => x.item);
+  const liveItems = out.map((x) => x.item);
+  const liveRows = liveItems
+    .map((x) => x.row)
+    .filter((r): r is AgentRow => Boolean(r));
+  const limit = extra?.limitSecondary ?? MAX_RETOMADA_DIA;
+  const secondary: AgenteEmAndamento[] = [];
+
+  if (limit > 0) {
+    for (const c of extra?.delegated ?? []) {
+      if (secondary.length >= limit) break;
+      const cid = c.id.trim();
+      if (!cid || seenSessionIds.has(cid)) continue;
+      if (matchSessionCard(c, liveRows)) continue;
+      seenSessionIds.add(cid);
+      secondary.push({
+        kind: "delegated",
+        id: `delegated:${cid}`,
+        card: c,
+        title: c.title,
+        sub: `${columnTitle(c.column)} · ${lastLabel(c.lastTs)}`,
+        active: false,
+      });
+    }
+
+    if (extra?.history) {
+      for (const s of recentSessions(extra.history, extra.history.length)) {
+        if (secondary.length >= limit) break;
+        const sid = s.sessionId.trim();
+        if (sid && seenSessionIds.has(sid)) continue;
+        if (sid) seenSessionIds.add(sid);
+        const ms = s.lastActiveAt ? Date.parse(s.lastActiveAt) : NaN;
+        const when = Number.isFinite(ms) ? messageTime(ms) : t("Unknown time");
+        secondary.push({
+          kind: "recent",
+          id: `recent:${sid || `${s.agent}:${s.project ?? ""}:${s.lastActiveAt ?? ""}`}`,
+          session: s,
+          title: `${s.agent} · ${s.project ?? t("Project not identified")}`,
+          sub: `${historyStateLabel(s.state)} · ${when}`,
+          active: false,
+        });
+      }
+    }
+  }
+
+  return [...liveItems, ...secondary];
 }
 
 /** Filtro de categoria exibido em "Precisa de você" ("all" = Tudo). */

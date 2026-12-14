@@ -11,12 +11,17 @@ import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { createProposalEditor } from "../views/tasks";
 import { Bridge } from "../core/bridge";
+import type { HistorySession } from "../core/agent-usage";
 import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
+import type { KanbanCard } from "../core/kanban";
 import type { AgentRow } from "../core/painel";
-import type {
-  TodoItem,
-  TodoProposal,
-  TodoShortcutSettings,
+import {
+  PRIORITY_LABELS,
+  type TodoItem,
+  type TodoPriority,
+  type TodoProposal,
+  type TodoShortcutSettings,
+  type UpdateTaskInput,
 } from "../core/tasks";
 import {
   LIMITE_PRECISA,
@@ -33,6 +38,8 @@ import {
   type ProposalOverrides,
 } from "../core/aba-dia";
 import { t } from "../i18n/i18n";
+import type { AsyncPaneState } from "../core/async-pane";
+import { paneErrorView } from "./pane-error";
 
 const ICON_ALERT =
   "M12 9v3.5m0 3.5h.01M10.3 4.6 3.2 17a2 2 0 0 0 1.7 3h14.2a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0z";
@@ -55,8 +62,10 @@ export interface DiaTabOptions {
   onNeedsToggleExpand?: () => void;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
-  /** As tarefas atrasadas e de hoje (lidas ao abrir o painel); `null` quando ainda não vieram. */
-  tarefas: { atrasadas: TodoItem[]; hoje: TodoItem[] } | null;
+  /** As tarefas atrasadas e de hoje (lidas ao abrir o painel): loading, ready ou error. */
+  tarefas: AsyncPaneState<{ atrasadas: TodoItem[]; hoje: TodoItem[] }>;
+  /** Tenta ler as tarefas locais novamente quando a leitura falhou. */
+  retryTasks?: () => void;
   /** O texto do campo "Nova tarefa", a proposta na tela e se o modelo ainda pensa nela. */
   texto: string;
   pensando: boolean;
@@ -77,9 +86,20 @@ export interface DiaTabOptions {
   snooze(item: TodoItem): void;
   tomorrow(item: TodoItem): void;
   openTask(item: TodoItem): void;
+  editingTaskId?: string | null;
+  editingTaskSaving?: boolean;
+  editingTaskError?: string;
+  extraEditingTask?: TodoItem | null;
+  saveTask?: (input: UpdateTaskInput) => void;
+  cancelEditTask?: () => void;
+  openTaskInHub?: (item: TodoItem) => void;
   rescheduleOverdue(): void;
   openPrecisa(item: ItemPrecisa): void;
+  completePrecisaQuadro?: (item: ItemPrecisa) => void;
   openAgente(row: AgentRow): void;
+  openRecent?: (session: HistorySession) => void;
+  openDelegated?: (card: KanbanCard) => void;
+  openAgentsToday?: () => void;
 }
 
 /** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e as ações do cartão. */
@@ -292,6 +312,20 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
           itemActionLabel(actionAria, item.title),
         );
         if (item.kind === "quadro") btn.title = t("Open on the board");
+        const actions =
+          item.kind === "quadro" && o.completePrecisaQuadro
+            ? h(
+                "div",
+                { class: "pn-dia-acts" },
+                button(
+                  t("Mark done"),
+                  () => o.completePrecisaQuadro?.(item),
+                  "plain",
+                  itemActionLabel(t("Mark done"), item.title),
+                ),
+                btn,
+              )
+            : btn;
         return h(
           "div",
           { class: "pn-dia-row", "data-kind": item.kind },
@@ -301,7 +335,7 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
             h("div", { class: "pn-row-title", text: item.title }),
             h("div", { class: "pn-row-sub", text: item.sub }),
           ),
-          btn,
+          actions,
         );
       }),
     ),
@@ -354,22 +388,40 @@ function agendaSection(o: DiaTabOptions): HTMLElement {
   return section;
 }
 
-/** O bloco "Em andamento": sessões ativas ou recém-concluídas de agentes e a agenda de hoje logo abaixo. */
+/** O bloco "Em andamento": agentes vivos, até 4 sessões recentes/delegadas e a agenda de hoje logo abaixo. */
 function emAndamentoPane(o: DiaTabOptions): HTMLElement {
   const out = pane(t("In progress"), ICON_BOLT);
   out.classList.add("pn-dia-progress");
+  if (o.openAgentsToday) {
+    const todayBtn = button(
+      t("Today in the agents"),
+      () => o.openAgentsToday?.(),
+      "plain",
+    );
+    todayBtn.classList.add("pn-pane-head-act");
+    out.querySelector(".pn-pane-head")?.append(todayBtn);
+  }
   if (o.agentes.length > 0) {
     out.append(
       h(
         "div",
         { class: "pn-rows pn-dia-agents-list" },
-        ...o.agentes.map((a) =>
-          h(
+        ...o.agentes.map((a) => {
+          const actionLabel =
+            a.kind === "recent" ? t("Resume session") : t("Open");
+          const onRun = () => {
+            if (a.kind === "recent" && a.session) o.openRecent?.(a.session);
+            else if (a.kind === "delegated" && a.card)
+              o.openDelegated?.(a.card);
+            else if (a.row) o.openAgente(a.row);
+          };
+          return h(
             "div",
             {
               class: a.active
                 ? "pn-dia-row pn-dia-agent active"
                 : "pn-dia-row pn-dia-agent",
+              "data-kind": a.kind,
             },
             h(
               "div",
@@ -378,13 +430,13 @@ function emAndamentoPane(o: DiaTabOptions): HTMLElement {
               a.sub ? h("div", { class: "pn-row-sub", text: a.sub }) : null,
             ),
             button(
-              t("Open"),
-              () => o.openAgente(a.row),
+              actionLabel,
+              onRun,
               "plain",
-              itemActionLabel(t("Open"), a.title),
+              itemActionLabel(actionLabel, a.title),
             ),
-          ),
-        ),
+          );
+        }),
       ),
     );
   }
@@ -411,13 +463,129 @@ function checkButton(item: TodoItem, o: DiaTabOptions): HTMLButtonElement {
   ) as HTMLButtonElement;
 }
 
-/** Uma tarefa: o círculo de concluir, o título clicável (abre em Tarefas) e as ações discretas. */
+const TASK_PRIORITIES: readonly TodoPriority[] = [
+  "low",
+  "normal",
+  "high",
+  "urgent",
+];
+
+/** Editor inline compacto de tarefa: ajusta título, data, hora e prioridade no próprio Meu dia. */
+function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
+  const titleInput = h("input", {
+    type: "text",
+    class: "pn-dia-edit-input",
+    value: item.text,
+    "aria-label": t("Title"),
+    spellcheck: "false",
+  }) as HTMLInputElement;
+  titleInput.value = item.text;
+  const dateInput = h("input", {
+    type: "date",
+    class: "pn-dia-edit-field",
+    value: item.due_date ?? "",
+    "aria-label": t("Date"),
+  }) as HTMLInputElement;
+  dateInput.value = item.due_date ?? "";
+  const timeInput = h("input", {
+    type: "time",
+    class: "pn-dia-edit-field",
+    value: item.due_date ? (item.due_time ?? "") : "",
+    "aria-label": t("Time"),
+  }) as HTMLInputElement;
+  timeInput.value = item.due_date ? (item.due_time ?? "") : "";
+  timeInput.disabled = !dateInput.value;
+
+  const prioritySelect = h(
+    "select",
+    { class: "pn-dia-edit-field", "aria-label": "Prioridade" },
+    ...TASK_PRIORITIES.map((p) => {
+      const opt = h("option", {
+        value: p,
+        text: PRIORITY_LABELS[p],
+      }) as HTMLOptionElement;
+      if (p === item.priority) opt.selected = true;
+      return opt;
+    }),
+  ) as HTMLSelectElement;
+  prioritySelect.value = item.priority;
+
+  const saveBtn = button(
+    t("Save"),
+    () => {
+      const text = titleInput.value.trim();
+      if (!text || o.editingTaskSaving) return;
+      const dueDate = dateInput.value.trim() || null;
+      const dueTime =
+        dueDate && timeInput.value.trim() ? timeInput.value.trim() : null;
+      o.saveTask?.({
+        id: item.id,
+        text,
+        due_date: dueDate,
+        due_time: dueTime,
+        priority: prioritySelect.value as TodoPriority,
+      });
+    },
+    "primary",
+  );
+  const syncDisabled = () => {
+    saveBtn.disabled = !!o.editingTaskSaving || titleInput.value.trim() === "";
+  };
+  syncDisabled();
+
+  titleInput.addEventListener("input", syncDisabled);
+  dateInput.addEventListener("change", () => {
+    if (!dateInput.value) {
+      timeInput.value = "";
+      timeInput.disabled = true;
+    } else {
+      timeInput.disabled = false;
+    }
+  });
+  dateInput.addEventListener("input", () => {
+    if (!dateInput.value) {
+      timeInput.value = "";
+      timeInput.disabled = true;
+    } else {
+      timeInput.disabled = false;
+    }
+  });
+
+  const cancelBtn = button(t("Cancel"), () => o.cancelEditTask?.());
+  const hubBtn = o.openTaskInHub
+    ? button("Abrir no Hub", () => o.openTaskInHub?.(item))
+    : null;
+  if (hubBtn) hubBtn.classList.add("pn-dia-edit-hub");
+
+  return h(
+    "div",
+    { class: "pn-dia-task-editor", "data-task-id": item.id },
+    titleInput,
+    h(
+      "div",
+      { class: "pn-dia-task-editor-grid" },
+      dateInput,
+      timeInput,
+      prioritySelect,
+    ),
+    o.editingTaskError
+      ? h("div", { class: "pn-error", text: o.editingTaskError })
+      : null,
+    h("div", { class: "pn-dia-task-editor-acts" }, saveBtn, cancelBtn, hubBtn),
+  );
+}
+
+/** Uma tarefa: o círculo de concluir, o título clicável (expande editor inline) e as ações discretas. */
 function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
   const l = linhaDaTarefa(item, o.now);
   const snoozeText = t("Postpone 1 h");
-  return h(
+  const isEditing = o.editingTaskId === item.id;
+  const row = h(
     "div",
-    { class: "pn-dia-row" },
+    {
+      class: isEditing ? "pn-dia-row editing" : "pn-dia-row",
+      "data-task-id": item.id,
+    },
     checkButton(item, o),
     h(
       "div",
@@ -427,6 +595,7 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
         {
           type: "button",
           class: "pn-row-title pn-dia-task-link",
+          "aria-expanded": isEditing ? "true" : "false",
           onclick: () => o.openTask(item),
         },
         h("span", { text: l.title }),
@@ -458,6 +627,13 @@ function taskRow(item: TodoItem, o: DiaTabOptions): HTMLElement {
       ),
     ),
   );
+  if (!isEditing) return row;
+  return h(
+    "div",
+    { class: "pn-dia-task-item editing" },
+    row,
+    taskInlineEditor(item, o),
+  );
 }
 
 /** As tarefas: campo inline de nova tarefa (e a proposta), depois Atrasadas e Hoje. A lista rola; "Ver todas" fica no cabeçalho. */
@@ -468,25 +644,42 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
     h("div", { class: "pn-rows pn-dia-lista" }),
     t("Tasks"),
   );
-  if (o.tarefas === null) {
-    lista.append(empty(t("No tasks to show right now.")));
-  } else if (o.tarefas.atrasadas.length + o.tarefas.hoje.length === 0) {
+  if (o.tarefas.status === "loading") {
+    resetBannerDedupe("painel-dia-tasks-err", "assertive");
+    lista.append(empty(t("Loading…")));
+  } else if (o.tarefas.status === "error") {
+    lista.append(
+      paneErrorView({
+        message: o.tarefas.message,
+        onRetry: () => o.retryTasks?.(),
+        dedupeKey: "painel-dia-tasks-err",
+      }),
+    );
+  } else if (
+    o.tarefas.data.atrasadas.length + o.tarefas.data.hoje.length === 0 &&
+    !o.extraEditingTask
+  ) {
+    resetBannerDedupe("painel-dia-tasks-err", "assertive");
     lista.append(empty(t("Nothing late or due today.")));
   } else {
-    if (o.tarefas.atrasadas.length > 0) {
+    resetBannerDedupe("painel-dia-tasks-err", "assertive");
+    if (o.extraEditingTask) {
+      lista.append(taskRow(o.extraEditingTask, o));
+    }
+    if (o.tarefas.data.atrasadas.length > 0) {
       const rescheduleBtn = button(t("Reschedule to today"), () =>
         o.rescheduleOverdue(),
       );
       rescheduleBtn.classList.add("pn-dia-group-act");
       lista.append(
         group(t("Overdue tasks"), rescheduleBtn),
-        ...o.tarefas.atrasadas.map((item) => taskRow(item, o)),
+        ...o.tarefas.data.atrasadas.map((item) => taskRow(item, o)),
       );
     }
-    if (o.tarefas.hoje.length > 0) {
+    if (o.tarefas.data.hoje.length > 0) {
       lista.append(
         group(t("Today")),
-        ...o.tarefas.hoje.map((item) => taskRow(item, o)),
+        ...o.tarefas.data.hoje.map((item) => taskRow(item, o)),
       );
     }
   }
