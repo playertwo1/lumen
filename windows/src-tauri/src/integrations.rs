@@ -1044,21 +1044,27 @@ where
 
 enum GitHubFetch {
     Stats { total_repos: i64, stars: i64 },
-    Error(IntegrationUpdate),
-    Silent,
+    Error(String),
 }
 
 async fn poll_github(app: AppHandle) {
-    let Some(token) = crate::github_conta::token_leitura_async().await else {
+    if PAUSED.load(Ordering::Relaxed) || !enabled(&app, GITHUB_ID) {
         return;
+    }
+    let token = match crate::github_conta::token_leitura_resultado_async().await {
+        Ok(Some(t)) => t,
+        Ok(None) => return,
+        Err(err) => {
+            emit_github_error(&app, err);
+            return;
+        }
     };
     match fetch_github_stats(client(), "https://api.github.com", &token).await {
         GitHubFetch::Stats { total_repos, stars } => {
             GITHUB.cache.lock().unwrap().stats = Some((total_repos, stars));
             emit_github(&app);
         }
-        GitHubFetch::Error(update) => emit(&app, update),
-        GitHubFetch::Silent => {}
+        GitHubFetch::Error(err) => emit_github_error(&app, err),
     }
 }
 
@@ -1070,19 +1076,26 @@ async fn fetch_github_stats(http: &reqwest::Client, base: &str, token: &str) -> 
         .header("User-Agent", "Coucou")
         .send()
         .await;
-    let Ok(response) = user else {
-        return GitHubFetch::Silent;
+    let response = match user {
+        Ok(r) => r,
+        Err(e) => {
+            log::line("github user: no connection");
+            return GitHubFetch::Error(crate::i18n::tf(
+                "No connection: {error}",
+                &[("error", &e.to_string())],
+            ));
+        }
     };
     if !response.status().is_success() {
-        return GitHubFetch::Error(IntegrationUpdate {
-            id: "integration_github",
-            data: json!({}),
-            error: Some(status_error(
-                response.status().as_u16(),
-                &crate::i18n::t("Token lacks the needed scope"),
-            )),
-            event: None,
-        });
+        let status = response.status().as_u16();
+        let sso = response.headers().contains_key("x-github-sso");
+        let rate_zero = response
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim() == "0");
+        let body = response.json::<Value>().await.ok();
+        return GitHubFetch::Error(github_http_error(status, sso, rate_zero, body.as_ref()));
     }
     let json: Value = response.json().await.unwrap_or(json!({}));
     let public = json
@@ -1261,17 +1274,83 @@ fn github_card_data(cache: &GitHubCache) -> Value {
     Value::Object(data)
 }
 
-fn emit_github(app: &AppHandle) {
+fn emit_github_with_error(app: &AppHandle, error: Option<String>) {
     let data = github_card_data(&GITHUB.cache.lock().unwrap());
     emit(
         app,
         IntegrationUpdate {
             id: GITHUB_ID,
             data,
-            error: None,
+            error,
             event: None,
         },
     );
+}
+
+fn emit_github(app: &AppHandle) {
+    emit_github_with_error(app, None);
+}
+
+fn emit_github_error(app: &AppHandle, error: String) {
+    emit_github_with_error(app, Some(error));
+}
+
+fn github_http_error(
+    status: u16,
+    sso_header: bool,
+    rate_limit_remaining_zero: bool,
+    body: Option<&Value>,
+) -> String {
+    let msg_lower = body
+        .and_then(|b| b.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if status == 401 {
+        return status_error(401, &crate::i18n::t("Token lacks the needed scope"));
+    }
+    if status == 429
+        || (status == 403 && (rate_limit_remaining_zero || msg_lower.contains("rate limit")))
+    {
+        return crate::i18n::t("GitHub limited this computer's checks.");
+    }
+    if status == 403 && (sso_header || msg_lower.contains("saml") || msg_lower.contains("sso")) {
+        return crate::i18n::t("GitHub requires SSO authorization for an organization.");
+    }
+    status_error(status, &crate::i18n::t("Token lacks the needed scope"))
+}
+
+fn github_graphql_error(root: &Value) -> Option<String> {
+    let errors = root.get("errors").and_then(Value::as_array)?;
+    if errors.is_empty() {
+        return None;
+    }
+    for err in errors {
+        let kind = err
+            .get("type")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_uppercase();
+        let msg = err
+            .get("message")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if kind == "FORBIDDEN" || msg.contains("saml") || msg.contains("sso") {
+            return Some(crate::i18n::t(
+                "GitHub requires SSO authorization for an organization.",
+            ));
+        }
+        if kind == "INSUFFICIENT_SCOPES" || msg.contains("scope") {
+            return Some(crate::i18n::t("Token lacks the needed scope"));
+        }
+        if kind == "RATE_LIMITED" || msg.contains("rate limit") {
+            return Some(crate::i18n::t("GitHub limited this computer's checks."));
+        }
+    }
+    Some(crate::i18n::t(
+        "GitHub returned an error while loading your data.",
+    ))
 }
 
 fn spawn_github_loops(app: AppHandle) {
@@ -1295,9 +1374,14 @@ fn spawn_github_loops(app: AppHandle) {
     });
 }
 
-/// One authenticated GraphQL call. Partial errors are logged (as a count) and the
-/// data parsed anyway; only a response without `data` is dropped.
-async fn github_graphql(token: &str, query: &str, what: &str) -> Option<Value> {
+/// One authenticated GraphQL call. Returns `(root, partial_error)` when `data` is
+/// an object (even if GraphQL reported partial errors like org SSO), or `Err(msg)`
+/// for network failures, HTTP errors, invalid JSON, or responses without `data`.
+async fn github_graphql(
+    token: &str,
+    query: &str,
+    what: &str,
+) -> Result<(Value, Option<String>), String> {
     let response = client()
         .post("https://api.github.com/graphql")
         .header("Authorization", format!("Bearer {token}"))
@@ -1306,21 +1390,43 @@ async fn github_graphql(token: &str, query: &str, what: &str) -> Option<Value> {
         .json(&json!({ "query": query }))
         .send()
         .await;
-    let Ok(response) = response else {
-        log::line(format!("github {what}: no connection"));
-        return None;
+    let response = match response {
+        Ok(r) => r,
+        Err(e) => {
+            log::line(format!("github {what}: no connection"));
+            return Err(crate::i18n::tf(
+                "No connection: {error}",
+                &[("error", &e.to_string())],
+            ));
+        }
     };
     if !response.status().is_success() {
-        log::line(format!("github {what} HTTP {}", response.status().as_u16()));
-        return None;
+        let status = response.status().as_u16();
+        let sso = response.headers().contains_key("x-github-sso");
+        let rate_zero = response
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim() == "0");
+        let body = response.json::<Value>().await.ok();
+        log::line(format!("github {what} HTTP {status}"));
+        return Err(github_http_error(status, sso, rate_zero, body.as_ref()));
     }
-    let root: Value = response.json().await.ok()?;
+    let root: Value = response
+        .json()
+        .await
+        .map_err(|_| crate::i18n::t("GitHub returned an invalid response."))?;
     let errors = github::graphql_error_count(&root);
     if errors > 0 {
         log::line(format!("github {what} GraphQL errors: {errors}"));
     }
-    root.get("data").filter(|d| d.is_object())?;
-    Some(root)
+    let gql_err = github_graphql_error(&root);
+    if root.get("data").is_some_and(Value::is_object) {
+        Ok((root, gql_err))
+    } else {
+        Err(gql_err
+            .unwrap_or_else(|| crate::i18n::t("GitHub returned an error while loading your data.")))
+    }
 }
 
 /// Returns whether some CI is still running, which sets the next interval.
@@ -1328,14 +1434,33 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return false;
     }
-    let Some(token) = crate::github_conta::token_leitura_async().await else {
-        return false;
+    let token = match crate::github_conta::token_leitura_resultado_async().await {
+        Ok(Some(t)) => t,
+        Ok(None) => return false,
+        Err(err) => {
+            emit_github_error(app, err);
+            return false;
+        }
     };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.pulse_busy.store(true, Ordering::SeqCst);
-    let root = github_graphql(&token, github::PULSE_QUERY, "pulse").await;
+    let result = github_graphql(&token, github::PULSE_QUERY, "pulse").await;
     GITHUB.pulse_busy.store(false, Ordering::SeqCst);
-    let Some(pulse) = root.and_then(|r| GitHubPulse::parse(&r, now_ms())) else {
+    if GITHUB.generation.load(Ordering::SeqCst) != generation {
+        return false;
+    }
+    let (root, partial_err) = match result {
+        Ok(ok) => ok,
+        Err(err) => {
+            emit_github_error(app, err);
+            return false;
+        }
+    };
+    let Some(pulse) = GitHubPulse::parse(&root, now_ms()) else {
+        emit_github_error(
+            app,
+            partial_err.unwrap_or_else(|| crate::i18n::t("GitHub returned an invalid response.")),
+        );
         return false;
     };
     let pending = pulse.has_pending();
@@ -1350,7 +1475,7 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
         cache.pulse = Some(pulse);
         events
     };
-    emit_github(app);
+    emit_github_with_error(app, partial_err);
     if !events.is_empty() {
         let _ = app.emit_to(WINDOW_LABEL, "github-alerts", &events);
     }
@@ -1361,14 +1486,33 @@ async fn run_github_activity(app: &AppHandle) {
     if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
         return;
     }
-    let Some(token) = crate::github_conta::token_leitura_async().await else {
-        return;
+    let token = match crate::github_conta::token_leitura_resultado_async().await {
+        Ok(Some(t)) => t,
+        Ok(None) => return,
+        Err(err) => {
+            emit_github_error(app, err);
+            return;
+        }
     };
     let generation = GITHUB.generation.load(Ordering::SeqCst);
     GITHUB.activity_busy.store(true, Ordering::SeqCst);
-    let root = github_graphql(&token, github::ACTIVITY_QUERY, "activity").await;
+    let result = github_graphql(&token, github::ACTIVITY_QUERY, "activity").await;
     GITHUB.activity_busy.store(false, Ordering::SeqCst);
-    let Some(activity) = root.and_then(|r| GitHubActivity::parse(&r, now_ms())) else {
+    if GITHUB.generation.load(Ordering::SeqCst) != generation {
+        return;
+    }
+    let (root, partial_err) = match result {
+        Ok(ok) => ok,
+        Err(err) => {
+            emit_github_error(app, err);
+            return;
+        }
+    };
+    let Some(activity) = GitHubActivity::parse(&root, now_ms()) else {
+        emit_github_error(
+            app,
+            partial_err.unwrap_or_else(|| crate::i18n::t("GitHub returned an invalid response.")),
+        );
         return;
     };
     {
@@ -1378,7 +1522,7 @@ async fn run_github_activity(app: &AppHandle) {
         }
         cache.activity = Some(activity);
     }
-    emit_github(app);
+    emit_github_with_error(app, partial_err);
 }
 
 fn wake_github_pulse() {
@@ -1424,6 +1568,7 @@ pub fn github_token_changed(app: &AppHandle) {
         }
     }
     emit_github(app);
+    let _ = app.emit_to(WINDOW_LABEL, "github-account-changed", ());
     GITHUB.pulse_wake.notify_one();
     GITHUB.activity_wake.notify_one();
     if has_token && !PAUSED.load(Ordering::Relaxed) && enabled(app, GITHUB_ID) {
@@ -1435,6 +1580,10 @@ pub fn github_token_changed(app: &AppHandle) {
 /// silent instead of alerting on everything that changed in between.
 pub fn settings_saved(app: &AppHandle, active_integrations: &[String]) {
     if active_integrations.iter().any(|id| id == GITHUB_ID) {
+        if GITHUB.cache.lock().unwrap().pulse.is_none() {
+            wake_github_pulse();
+            GITHUB.activity_wake.notify_one();
+        }
         return;
     }
     let had_data = {
@@ -2103,6 +2252,92 @@ mod tests {
             );
             assert_eq!(weekday, (day + 4).rem_euclid(7) as u8);
         }
+    }
+
+    #[test]
+    fn github_http_error_distinguishes_auth_scope_sso_and_rate_limit() {
+        assert_eq!(
+            github_http_error(401, false, false, None),
+            "Invalid API key (401)"
+        );
+        assert_eq!(
+            github_http_error(403, false, false, None),
+            "Token lacks the needed scope"
+        );
+        assert_eq!(
+            github_http_error(403, true, false, None),
+            "GitHub requires SSO authorization for an organization."
+        );
+        assert_eq!(
+            github_http_error(
+                403,
+                false,
+                false,
+                Some(&json!({ "message": "Resource protected by organization SAML enforcement." }))
+            ),
+            "GitHub requires SSO authorization for an organization."
+        );
+        assert_eq!(
+            github_http_error(403, false, true, None),
+            "GitHub limited this computer's checks."
+        );
+        assert_eq!(
+            github_http_error(
+                403,
+                false,
+                false,
+                Some(&json!({ "message": "API rate limit exceeded for user" }))
+            ),
+            "GitHub limited this computer's checks."
+        );
+        assert_eq!(
+            github_http_error(429, false, false, None),
+            "GitHub limited this computer's checks."
+        );
+        assert_eq!(github_http_error(502, false, false, None), "API error 502");
+    }
+
+    #[test]
+    fn github_graphql_error_classifies_sso_scope_rate_limit_and_generic() {
+        assert_eq!(github_graphql_error(&json!({ "data": {} })), None);
+        assert_eq!(github_graphql_error(&json!({ "errors": [] })), None);
+        assert_eq!(
+            github_graphql_error(&json!({
+                "errors": [{
+                    "type": "FORBIDDEN",
+                    "message": "Resource protected by organization SAML enforcement."
+                }]
+            }))
+            .as_deref(),
+            Some("GitHub requires SSO authorization for an organization.")
+        );
+        assert_eq!(
+            github_graphql_error(&json!({
+                "errors": [{
+                    "type": "INSUFFICIENT_SCOPES",
+                    "message": "Your token has not been granted the required scopes."
+                }]
+            }))
+            .as_deref(),
+            Some("Token lacks the needed scope")
+        );
+        assert_eq!(
+            github_graphql_error(&json!({
+                "errors": [{
+                    "type": "RATE_LIMITED",
+                    "message": "API rate limit exceeded"
+                }]
+            }))
+            .as_deref(),
+            Some("GitHub limited this computer's checks.")
+        );
+        assert_eq!(
+            github_graphql_error(&json!({
+                "errors": [{ "message": "Something unexpected happened" }]
+            }))
+            .as_deref(),
+            Some("GitHub returned an error while loading your data.")
+        );
     }
 
     struct MockStats {

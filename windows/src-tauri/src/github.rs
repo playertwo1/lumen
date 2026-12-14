@@ -428,7 +428,7 @@ query {
         }
       }
     }
-    repositories(first: 10, ownerAffiliations: [OWNER], orderBy: {field: PUSHED_AT, direction: DESC}) {
+    repositories(first: 10, ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) {
       nodes {
         nameWithOwner url isArchived
         defaultBranchRef {
@@ -909,5 +909,37 @@ mod tests {
     fn counts_graphql_errors() {
         assert_eq!(graphql_error_count(&json!({"data": {}})), 0);
         assert_eq!(graphql_error_count(&json!({"errors": [{}, {}]})), 2);
+    }
+
+    #[test]
+    fn pulse_query_covers_personal_collaborator_and_organization_repos() {
+        assert!(
+            PULSE_QUERY.contains("ownerAffiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER]"),
+            "PULSE_QUERY must include OWNER, COLLABORATOR, and ORGANIZATION_MEMBER"
+        );
+        let root = json!({
+          "data": {
+            "viewer": {
+              "login": "testuser",
+              "pullRequests": { "nodes": [] },
+              "repositories": { "nodes": [
+                {
+                  "nameWithOwner": "acme-org/service",
+                  "url": "https://github.com/acme-org/service",
+                  "isArchived": false,
+                  "defaultBranchRef": {
+                    "name": "main",
+                    "target": { "oid": "org1", "statusCheckRollup": { "state": "FAILURE" } }
+                  }
+                }
+              ]}
+            },
+            "reviewRequested": { "issueCount": 0, "nodes": [] }
+          }
+        });
+        let pulse = GitHubPulse::parse(&root, 10).unwrap();
+        assert_eq!(pulse.main_ci.len(), 1);
+        assert_eq!(pulse.main_ci[0].repo, "acme-org/service");
+        assert_eq!(pulse.main_ci[0].ci, CiState::Failure);
     }
 }

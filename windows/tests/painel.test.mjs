@@ -2126,8 +2126,21 @@ test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item
   const aba = await import("../src/core/aba-github.ts");
   assert.equal(aba.githubConnection(undefined).kind, "connect");
   assert.equal(
+    aba.githubConnection({ configured: true, error: null, data: {} }, false)
+      .kind,
+    "disabled",
+  );
+  assert.equal(
     aba.githubConnection({ configured: true, error: null, data: {} }).kind,
     "loading",
+  );
+  assert.deepEqual(
+    aba.githubConnection({
+      configured: false,
+      error: "O GitHub CLI não está logado.",
+      data: {},
+    }),
+    { kind: "error", text: "O GitHub CLI não está logado." },
   );
   assert.deepEqual(
     aba.githubConnection({

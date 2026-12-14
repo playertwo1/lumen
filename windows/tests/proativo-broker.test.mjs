@@ -397,6 +397,40 @@ test("Falas.startScheduler fires bom-dia automatically even while the island is 
   Falas.stopScheduler();
 });
 
+test("clicking a Vigia compact notice in Island records Outcome::Clicou", () => {
+  const recorded = [];
+  const opened = [];
+  const prev = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_registrar") {
+      recorded.push(args);
+      return null;
+    }
+    if (cmd === "open_settings_window") {
+      opened.push(args);
+      return null;
+    }
+    return prev(cmd, args);
+  };
+  try {
+    const island = new Island(dom.root());
+    island.compactCenterAction = { kind: "hubPage", page: "vigia" };
+    island.activateCompactCenter();
+    assert.deepEqual(recorded, [
+      { alertType: "vigia", outcome: "clicou", targetHash: null },
+    ]);
+    assert.equal(opened.length, 1);
+
+    // Non-vigia hubPage notice does not record vigia click.
+    recorded.length = 0;
+    island.compactCenterAction = { kind: "hubPage", page: "general" };
+    island.activateCompactCenter();
+    assert.deepEqual(recorded, []);
+  } finally {
+    internals.invoke = prev;
+  }
+});
+
 test("handleProativoAviso routes compact notices to avisos or vigia based on source", async () => {
   mock.method(Sound, "play", () => {});
   const notices = [];
