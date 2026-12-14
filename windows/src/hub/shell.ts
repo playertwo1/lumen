@@ -26,7 +26,13 @@ import {
 } from "../core/flow";
 import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
-import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
+import {
+  errorState,
+  decorativeCanvas,
+  icon,
+  keyLabel,
+  loadingState,
+} from "./ui";
 import type { PageSearchDescriptor } from "./search";
 import {
   fetchSidebarCounts,
@@ -66,6 +72,9 @@ function loadPaletteModules(): Promise<PaletteModules> {
   }
   return paletteModsPending;
 }
+
+/** How long a page may take before the one left behind gives way to a loading card. */
+const PAGE_LOADING_DELAY_MS = 150;
 
 export type PageId =
   | "dictation"
@@ -732,6 +741,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     const token = ++rendering;
     const page_ = h("div", { class: "hub-page" });
     const renderer = opts.flowPages[def.id];
+    // Pages that read their data first (Agenda, Clima, helpers…) take seconds: without this the page
+    // left behind stayed on screen, already switched off by onLeave, as if the click had failed.
+    const loading = setTimeout(() => {
+      if (token !== rendering) return;
+      clear(scroll);
+      scroll.append(h("div", { class: "hub-page" }, loadingState()));
+    }, PAGE_LOADING_DELAY_MS);
     let failed = false;
     try {
       if (renderer) {
@@ -745,6 +761,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       }
     } catch {
       failed = true;
+    } finally {
+      clearTimeout(loading);
     }
     if (token !== rendering) return;
     if (failed) {

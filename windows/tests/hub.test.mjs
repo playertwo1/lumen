@@ -628,6 +628,44 @@ test("shell error boundary catches page renderer failures, supports Try again, a
   assert.equal(root.find("H1")[0].textContent, "Styles ok");
 });
 
+test("a page that reads its data slowly replaces the one left behind with a loading card", async () => {
+  let finishSlow;
+  const root = dom.root();
+  await startHub(root, {
+    version: "test",
+    flowPages: {
+      kanban: (container) => {
+        container.append(h("h1", { text: "Kanban ok" }));
+      },
+      styles: (container) =>
+        new Promise((resolve) => {
+          finishSlow = () => {
+            container.append(h("h1", { text: "Styles ok" }));
+            resolve();
+          };
+        }),
+    },
+    renderNotch: async () => {},
+  });
+  const buttons = root.find(".hub-item");
+  const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
+  assert.equal(root.find("H1")[0].textContent, "Kanban ok");
+
+  stylesBtn.fire("click");
+  await settle();
+  await new Promise((resolve) => setTimeout(resolve, 200));
+  assert.equal(root.find(".hub-state-loading").length, 1);
+  assert.ok(
+    !root.find("H1").some((el) => el.textContent === "Kanban ok"),
+    "the page left behind is no longer on screen",
+  );
+
+  finishSlow();
+  await settle();
+  assert.equal(root.find(".hub-state-loading").length, 0);
+  assert.equal(root.find("H1")[0].textContent, "Styles ok");
+});
+
 test("shell error boundary ignores stale renderer errors after rapid sidebar navigation", async () => {
   let rejectSlow;
   const root = dom.root();
