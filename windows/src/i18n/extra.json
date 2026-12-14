@@ -7915,9 +7915,6 @@
     "Delegated session": {
       "pt-BR": "Sessão delegada"
     },
-    "Session completed": {
-      "pt-BR": "Concluído"
-    },
     "Ended with an error": {
       "pt-BR": "Com erro"
     },
@@ -9187,6 +9184,12 @@
     "Lumen: {count} new notices": {
       "pt-BR": "Lumen: {count} avisos novos"
     },
+    "Lumen: 1 watcher notice": {
+      "pt-BR": "Lumen: 1 aviso dos vigias"
+    },
+    "Lumen: {count} watcher notices": {
+      "pt-BR": "Lumen: {count} avisos dos vigias"
+    },
     "Notices": {
       "pt-BR": "Avisos"
     },
@@ -9553,6 +9556,18 @@
     "Connect GitHub": {
       "pt-BR": "Conectar GitHub"
     },
+    "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.": {
+      "pt-BR": "A integração do GitHub está desativada em Ajustes. Ative-a para ver seus PRs e o CI."
+    },
+    "GitHub requires SSO authorization for an organization.": {
+      "pt-BR": "O GitHub exige autorização SSO para uma organização."
+    },
+    "GitHub returned an error while loading your data.": {
+      "pt-BR": "O GitHub devolveu um erro ao carregar seus dados."
+    },
+    "GitHub returned an invalid response.": {
+      "pt-BR": "O GitHub devolveu uma resposta inválida."
+    },
     "Changes requested": {
       "pt-BR": "Mudanças pedidas"
     },
@@ -9693,9 +9708,6 @@
     },
     "Remove watcher": {
       "pt-BR": "Remover vigia"
-    },
-    "Repository (owner/name)": {
-      "pt-BR": "Repositório (dono/nome)"
     },
     "Send the summary every day at": {
       "pt-BR": "Mandar o resumo todo dia às"
@@ -10828,6 +10840,8 @@
     "Replacement for {0}": { "pt-BR": "Substituição para {0}" },
     "Dictionary word": { "pt-BR": "Termo do dicionário" },
     "Task completed": { "pt-BR": "Concluída" },
+    "Moved \"{title}\" to {column}": { "pt-BR": "Movido \"{title}\" para {column}" },
+    "Restored \"{title}\" to {column}": { "pt-BR": "\"{title}\" voltou para {column}" },
     "More actions": {
       "zh-Hans": "更多操作", "hi": "अधिक क्रियाएँ", "es": "Más acciones", "ar": "مزيد من الإجراءات", "fr": "Plus d’actions", "bn": "আরও কাজ", "pt-BR": "Mais ações", "ru": "Другие действия", "id": "Tindakan lainnya", "de": "Weitere Aktionen", "tr": "Diğer işlemler", "ko": "더 많은 작업", "ja": "その他の操作"
     },

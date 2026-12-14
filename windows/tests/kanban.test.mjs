@@ -3,10 +3,10 @@
 // no Rust (src-tauri/src/whatsapp/resposta.rs e kanban.rs); aqui se confere só o que a tela mostra
 // e o que ela manda de volta.
 
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { flush, makeCtxFor } from "./helpers.mjs";
+import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
+import { flush, makeCtxFor } from "./helpers.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
@@ -613,7 +613,7 @@ test("o cartão de e-mail mostra remetente, assunto, resumo e hora, e só tem Re
       .find("button")
       .map((b) => b.textContent)
       .sort(),
-    ["Responder"],
+    ["Concluir", "Responder"],
   );
   assert.equal(
     page.find("textarea").length,
@@ -1344,4 +1344,184 @@ test("editor de rascunho começa recolhido sob Editar rascunho e expande ao clic
   editBtn.fire("click");
   assert.equal(editor.hidden, false, "editor expande ao clicar");
   assert.equal(editBtn.textContent, "Ocultar rascunho");
+});
+
+test("Concluir em um clique, arrastar-e-soltar (inclusive em coluna terminal recolhida) e Desfazer com token renovado no Hub", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  let currentCards = [
+    card({
+      id: "wa-1",
+      title: "Carlos Lima",
+      column: "precisa",
+      moveToken: "tok-1",
+    }),
+    sessionCard({
+      id: "ses-1",
+      title: "Codex · app",
+      column: "afazer",
+      moveToken: "tok-s1",
+    }),
+  ];
+  const moves = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      return { available: true, brain: "ok", cards: currentCards };
+    }
+    if (cmd === "kanban_move") {
+      moves.push(args);
+      currentCards = currentCards.map((c) =>
+        c.id === args.id
+          ? { ...c, column: args.to, moveToken: `${args.token}-next` }
+          : c,
+      );
+      return { available: true, brain: "ok", cards: currentCards };
+    }
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  t.after(() => ctx.onLeave?.());
+  await kanbanPage(page, ctx);
+
+  // 1. Clique único em Concluir no cartão do WhatsApp move para Feito e exibe banner de Desfazer.
+  const waCard = page.querySelector('[data-card-id="wa-1"]');
+  assert.ok(waCard);
+  const doneBtn = waCard
+    .find("button")
+    .find((b) => b.textContent === "Concluir");
+  assert.ok(doneBtn, "cartão aberto exibe botão Concluir");
+  doneBtn.fire("click");
+  await flush();
+  assert.deepEqual(moves[0], { id: "wa-1", token: "tok-1", to: "feito" });
+  const undoBanner = page.querySelector(".kb-undo-move");
+  assert.ok(undoBanner, "faixa de desfazer aparece após mover");
+  assert.equal(undoBanner.getAttribute("role"), "status");
+  assert.equal(undoBanner.getAttribute("aria-live"), "polite");
+  assert.match(undoBanner.textContent, /Movido "Carlos Lima" para Feito/);
+
+  // 2. Clicar em Desfazer restaura o cartão usando o moveToken renovado ("tok-1-next").
+  const undoBtn = page.querySelector('[data-undo-move="true"]');
+  assert.ok(undoBtn);
+  undoBtn.fire("click");
+  await flush();
+  assert.deepEqual(moves[1], {
+    id: "wa-1",
+    token: "tok-1-next",
+    to: "precisa",
+  });
+  assert.match(page.textContent, /"Carlos Lima" voltou para Precisa de você/);
+
+  // 3. Arrastar sessão delegada sobre "Precisa de você" rejeita o drop e não chama kanban_move.
+  const sesEl = page.querySelector('[data-card-id="ses-1"]');
+  const precisaCol = page.querySelector('[data-column="precisa"]');
+  const naoToggle = page.querySelector('[data-toggle-column="nao"]');
+  assert.ok(sesEl && precisaCol && naoToggle);
+
+  const dt = { effectAllowed: "", dropEffect: "", setData() {} };
+  sesEl.fire("dragstart", { dataTransfer: dt });
+  const overInvalid = precisaCol.fire("dragover", { dataTransfer: dt });
+  assert.equal(
+    overInvalid.defaultPrevented,
+    false,
+    "sessão delegada rejeita drop em Precisa de você",
+  );
+  assert.equal(dt.dropEffect, "none");
+  precisaCol.fire("drop", { dataTransfer: dt });
+  await flush();
+  assert.equal(moves.length, 2, "drop inválido não dispara kanban_move");
+
+  // 4. Arrastar cartão para o botão terminal recolhido "Não vou fazer" move mesmo com a coluna oculta.
+  const waCard2 = page.querySelector('[data-card-id="wa-1"]');
+  waCard2.fire("dragstart", { dataTransfer: dt });
+  const overTerminal = naoToggle.fire("dragover", { dataTransfer: dt });
+  assert.equal(
+    overTerminal.defaultPrevented,
+    true,
+    "botão terminal aceita drop válido",
+  );
+  assert.equal(naoToggle.classList.contains("kb-drop-over"), true);
+  naoToggle.fire("drop", { dataTransfer: dt });
+  await flush();
+  assert.deepEqual(moves[2], {
+    id: "wa-1",
+    token: "tok-1-next-next",
+    to: "nao",
+  });
+  assert.match(page.textContent, /Movido "Carlos Lima" para Não vou fazer/);
+});
+
+test("atalhos de teclado do Hub (j, d, Ctrl+Z) movem e desfazem sem mouse e são ignorados em inputs/textareas", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  let currentCards = [
+    card({
+      id: "c-1",
+      title: "Marina Costa",
+      column: "precisa",
+      moveToken: "tok-a",
+    }),
+    card({
+      id: "c-2",
+      title: "Lucas Ferreira",
+      column: "afazer",
+      moveToken: "tok-b",
+    }),
+  ];
+  const moves = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      return { available: true, brain: "ok", cards: currentCards };
+    }
+    if (cmd === "kanban_move") {
+      moves.push(args);
+      currentCards = currentCards.map((c) =>
+        c.id === args.id
+          ? { ...c, column: args.to, moveToken: `${args.token}-2` }
+          : c,
+      );
+      return { available: true, brain: "ok", cards: currentCards };
+    }
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  t.after(() => ctx.onLeave?.());
+  await kanbanPage(page, ctx);
+
+  // Digitar 'd' ou 'j' na busca ou no textarea de rascunho não dispara atalho do quadro.
+  const search = page.querySelector(".kb-search");
+  const draftField = page.querySelector(".kb-draft-edit");
+  assert.ok(search && draftField);
+  search.fire("keydown", { key: "j" });
+  search.fire("keydown", { key: "d" });
+  draftField.fire("keydown", { key: "d" });
+  await flush();
+  assert.equal(
+    moves.length,
+    0,
+    "digitar em input/textarea nunca dispara atalhos",
+  );
+
+  // Pressionar 'j' foca o primeiro cartão, 'd' conclui, 'Ctrl+Z' desfaz com token renovado.
+  page.fire("keydown", { key: "j" });
+  assert.equal(
+    page
+      .querySelector('[data-card-id="c-1"]')
+      .classList.contains("kb-card-focused"),
+    true,
+  );
+  page.fire("keydown", { key: "d" });
+  await flush();
+  assert.deepEqual(moves[0], { id: "c-1", token: "tok-a", to: "feito" });
+
+  page.fire("keydown", { key: "z", ctrlKey: true });
+  await flush();
+  assert.deepEqual(moves[1], { id: "c-1", token: "tok-a-2", to: "precisa" });
 });
