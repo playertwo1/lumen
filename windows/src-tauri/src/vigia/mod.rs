@@ -269,13 +269,16 @@ pub(crate) fn falas_wanted_in(settings: &crate::settings::Settings) -> bool {
 /// Há alguma janela de fala proativa aberta agora (bom dia, fechar o dia ou checagem com instrução)?
 pub(crate) fn falas_window_active(
     settings: &crate::settings::Settings,
-    now_ms: i64,
-    zone: &str,
+    now: &crate::platform::LocalTime,
 ) -> bool {
-    let (y, m, d, hour, min) = crate::tasks::model::local_parts_at(now_ms, zone);
-    let dow = crate::tasks::model::weekday_from_days(crate::tasks::model::days_from_civil(y, m, d));
+    let dow = crate::tasks::model::weekday_from_days(crate::tasks::model::days_from_civil(
+        i64::from(now.year),
+        i64::from(now.month),
+        i64::from(now.day),
+    ));
     let is_weekday = dow <= 5;
-    let now_min = hour * 60 + min;
+    let hour = i64::from(now.hour);
+    let now_min = hour * 60 + i64::from(now.minute);
 
     if settings.fala_bom_dia {
         let bom_dia_hora = if settings.fala_bom_dia_hora < 12 {
@@ -326,7 +329,7 @@ fn current_settings(app: &AppHandle) -> crate::settings::Settings {
 }
 
 /// Há algo ligado (ou devido) que justifique o agendador?
-pub(crate) fn wanted() -> bool {
+pub(crate) fn wanted(app: &AppHandle) -> bool {
     let own = {
         let rt = runtime();
         rt.state.active() || !rt.state.pending.is_empty()
@@ -336,7 +339,7 @@ pub(crate) fn wanted() -> bool {
     wanted_with(
         own,
         crate::ajudantes::algum_ligado(),
-        &crate::settings::load(),
+        &current_settings(app),
     )
 }
 
@@ -496,7 +499,7 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
 pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     if crate::integrations::PAUSED.load(Ordering::Relaxed) {
         // Pausa rápida: nada é lido nem entregue; o laço só espera.
-        return wanted().then_some(MAX_SLEEP_MS as u64);
+        return wanted(app).then_some(MAX_SLEEP_MS as u64);
     }
     let now = SystemClock.now_ms();
     let plan = motor::plan(&runtime().state, now);
@@ -537,7 +540,7 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     // Falas proativas (bom dia, fechar o dia, checagens com IA): reusa este laço único e só acorda a ilha quando há janela ativa.
     let settings = current_settings(app);
     let falas_active = falas_wanted_in(&settings);
-    if falas_active && falas_window_active(&settings, now, ZONE) {
+    if falas_active && falas_window_active(&settings, &crate::platform::local_time()) {
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "falas-tick", ());
     }
     let rt = runtime();
@@ -1820,6 +1823,15 @@ mod tests {
 
     #[test]
     fn wanted_and_window_reflect_proactive_speech_settings() {
+        let local = |year, month, day, hour, minute| crate::platform::LocalTime {
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second: 0,
+        };
+
         let mut settings = crate::settings::Settings {
             fala_bom_dia: false,
             fala_fechar_dia: false,
@@ -1831,17 +1843,39 @@ mod tests {
         assert!(wanted_with(true, false, &settings));
         assert!(wanted_with(false, true, &settings));
 
+        // Bom dia ligado: dispara todos os dias (úteis e fim de semana) dentro da janela (hora..12h).
+        settings.fala_bom_dia = true;
+        settings.fala_bom_dia_hora = 8;
+        assert!(falas_wanted_in(&settings));
+        assert!(wanted_with(false, false, &settings));
+        assert!(!falas_window_active(&settings, &local(2026, 12, 10, 7, 59)));
+        assert!(falas_window_active(&settings, &local(2026, 12, 10, 8, 0)));
+        assert!(falas_window_active(&settings, &local(2026, 12, 10, 11, 59)));
+        assert!(!falas_window_active(&settings, &local(2026, 12, 10, 12, 0)));
+        assert!(falas_window_active(&settings, &local(2026, 12, 12, 9, 0)));
+
         // Fechar o dia ligado: mantém o agendador ativo e dispara em dia útil dentro da janela (18h..22h).
+        settings.fala_bom_dia = false;
         settings.fala_fechar_dia = true;
         settings.fala_fechar_dia_hora = 18;
         assert!(falas_wanted_in(&settings));
         assert!(wanted_with(false, false, &settings));
-        let thu_18_05 = crate::tasks::model::utc_ms_from_local(2026, 12, 10, 18, 5, ZONE);
-        let thu_17_59 = crate::tasks::model::utc_ms_from_local(2026, 12, 10, 17, 59, ZONE);
-        let sat_18_30 = crate::tasks::model::utc_ms_from_local(2026, 12, 12, 18, 30, ZONE);
-        assert!(falas_window_active(&settings, thu_18_05, ZONE));
-        assert!(!falas_window_active(&settings, thu_17_59, ZONE));
-        assert!(!falas_window_active(&settings, sat_18_30, ZONE));
+        assert!(!falas_window_active(
+            &settings,
+            &local(2026, 12, 10, 17, 59)
+        ));
+        assert!(falas_window_active(&settings, &local(2026, 12, 10, 18, 0)));
+        assert!(falas_window_active(&settings, &local(2026, 12, 10, 18, 5)));
+        assert!(falas_window_active(&settings, &local(2026, 12, 10, 21, 59)));
+        assert!(!falas_window_active(&settings, &local(2026, 12, 10, 22, 0)));
+        assert!(!falas_window_active(
+            &settings,
+            &local(2026, 12, 12, 18, 30)
+        ));
+        assert!(!falas_window_active(
+            &settings,
+            &local(2026, 12, 13, 18, 30)
+        ));
 
         // Apenas uma instrução L-LB3 ligada: mantém o agendador ativo e dispara na janela de 60 min.
         settings.fala_fechar_dia = false;
@@ -1854,12 +1888,16 @@ mod tests {
             ligada: true,
         }];
         assert!(falas_wanted_in(&settings));
-        let thu_09_30 = crate::tasks::model::utc_ms_from_local(2026, 12, 10, 9, 30, ZONE);
-        let thu_10_00 = crate::tasks::model::utc_ms_from_local(2026, 12, 10, 10, 0, ZONE);
-        let sat_09_30 = crate::tasks::model::utc_ms_from_local(2026, 12, 12, 9, 30, ZONE);
-        assert!(falas_window_active(&settings, thu_09_30, ZONE));
-        assert!(!falas_window_active(&settings, thu_10_00, ZONE));
-        assert!(!falas_window_active(&settings, sat_09_30, ZONE));
+        assert!(!falas_window_active(&settings, &local(2026, 12, 10, 8, 59)));
+        assert!(falas_window_active(&settings, &local(2026, 12, 10, 9, 0)));
+        assert!(falas_window_active(&settings, &local(2026, 12, 10, 9, 30)));
+        assert!(falas_window_active(&settings, &local(2026, 12, 10, 9, 59)));
+        assert!(!falas_window_active(&settings, &local(2026, 12, 10, 10, 0)));
+        assert!(!falas_window_active(&settings, &local(2026, 12, 12, 9, 30)));
+
+        // Instrução para todos os dias (dias_uteis = false) também dispara no fim de semana.
+        settings.fala_instrucoes[0].dias_uteis = false;
+        assert!(falas_window_active(&settings, &local(2026, 12, 12, 9, 30)));
 
         // Instrução desligada ou vazia não mantém o agendador ligado.
         settings.fala_instrucoes[0].ligada = false;
