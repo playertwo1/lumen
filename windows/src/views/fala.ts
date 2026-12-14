@@ -3,10 +3,9 @@
 // O texto vem de core/falas.ts e entra como textContent (títulos de agenda e nomes são texto de fora).
 
 import { clear, h, scrollableRegion } from "./dom";
-import { Bridge } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Falas } from "../core/bom-dia";
-import { isFalaSilenciavel, ROTULO_ACAO, type FalaAcao } from "../core/falas";
+import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
 import type { ViewActions, ViewHost } from "./views";
 
@@ -44,9 +43,8 @@ export function buildFalaView(actions: ViewActions): ViewHost {
 
   function run(acao: FalaAcao) {
     const fala = Falas.current;
-    const silenciavel = fala && isFalaSilenciavel(fala.kind) ? fala.kind : null;
     if (acao === "depois") {
-      if (silenciavel) void Bridge.proativoRegistrar(silenciavel, "dispensou");
+      Falas.registrarResultado("dispensou");
       return actions.collapse();
     }
     if (acao === "menosDisso") {
@@ -57,7 +55,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       Falas.religar();
       return actions.collapse();
     }
-    if (silenciavel) void Bridge.proativoRegistrar(silenciavel, "clicou");
+    Falas.registrarResultado("clicou");
     if (acao === "verDia") return actions.openPainelAt("dia");
     if (acao === "abrirChat") return actions.setView("prompt");
     if (acao === "responder") return actions.openPainelAt("whatsapp");

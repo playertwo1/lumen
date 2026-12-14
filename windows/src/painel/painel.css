@@ -2579,6 +2579,30 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   padding: 14px 12px;
   gap: 8px;
   border-radius: 24px;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+
+.pn-q-col.pn-q-drop-valid {
+  border-style: dashed;
+  border-color: rgba(233, 154, 61, 0.42);
+}
+
+.pn-q-col.pn-q-drop-over {
+  border-style: dashed;
+  border-color: #e99a3d;
+  background: rgba(233, 154, 61, 0.12);
+}
+
+.pn-chip.pn-q-drop-valid {
+  border-style: dashed;
+  border-color: rgba(233, 154, 61, 0.45);
+}
+
+.pn-chip.pn-q-drop-over {
+  border-style: dashed;
+  border-color: #e99a3d;
+  background: rgba(233, 154, 61, 0.18);
+  color: #f3eee6;
 }
 
 .pn-q-col-head {
@@ -2621,6 +2645,32 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   border-radius: 16px;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.05);
+  transition: border-color 0.12s ease, opacity 0.12s ease;
+}
+
+.pn-q-card[draggable="true"] {
+  cursor: grab;
+}
+
+.pn-q-card:focus-visible,
+.pn-q-card.pn-q-card-focused {
+  border-color: #e99a3d;
+  outline: 2px solid #e99a3d;
+  outline-offset: 2px;
+}
+
+.pn-q-card.pn-q-card-dragging {
+  opacity: 0.55;
+  cursor: grabbing;
+  border-color: #e99a3d;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pn-q-col,
+  .pn-q-card,
+  .pn-q-done {
+    transition: none;
+  }
 }
 
 .pn-q-card.pn-q-card-highlight {
