@@ -163,6 +163,7 @@ test("todas as 5 falas proativas têm Menos disso e registram mostrou, clicou, d
 
     const depois = btns.find((b) => b.textContent === "Depois");
     if (depois) {
+      Falas.show(host, fala);
       depois.fire("click");
       assert.deepEqual(sent("proativo_registrar").at(-1), {
         alertType: fala.kind,
@@ -171,6 +172,7 @@ test("todas as 5 falas proativas têm Menos disso e registram mostrou, clicou, d
       });
     }
 
+    Falas.show(host, fala);
     const menos = btns.find((b) => b.textContent === "Menos disso");
     menos.fire("click");
     assert.deepEqual(sent("proativo_registrar").at(-1), {

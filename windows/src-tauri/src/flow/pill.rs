@@ -108,6 +108,12 @@ impl Pill {
     pub fn state(&self) -> PillState {
         self.state.lock().unwrap().clone()
     }
+
+    fn take_focus_release(&self) -> (bool, Option<u64>) {
+        let was = self.focused.swap(false, Ordering::Relaxed);
+        let prior = self.prior_foreground.lock().unwrap().take();
+        (was, if was { prior } else { None })
+    }
 }
 
 fn page_url(app: &AppHandle) -> WebviewUrl {
@@ -230,8 +236,7 @@ pub fn set_focus(app: &AppHandle, activating: bool, restore_prior: bool) {
             let _ = w.set_focus();
         });
     } else {
-        let was = pill.focused.swap(false, Ordering::Relaxed);
-        let prior = pill.prior_foreground.lock().unwrap().take();
+        let (was, prior) = pill.take_focus_release();
         let w = win.clone();
         let _ = app.run_on_main_thread(move || {
             platform::set_activating(&w, false);
@@ -242,6 +247,27 @@ pub fn set_focus(app: &AppHandle, activating: bool, restore_prior: bool) {
             }
         }
     }
+}
+
+/// Releases on-demand keyboard focus if active, notifies the pill page to
+/// collapse its toolbar, restores the prior foreground window, and returns that
+/// window handle for immediate foreground target fallback.
+pub fn release_focus(app: &AppHandle) -> Option<u64> {
+    let pill = get(app)?;
+    let (was, prior) = pill.take_focus_release();
+    if !was {
+        return None;
+    }
+    if let Some(win) = window(app) {
+        let _ = app.run_on_main_thread(move || {
+            platform::set_activating(&win, false);
+        });
+    }
+    if let Some(hwnd) = prior {
+        let _ = platform::focus_hwnd(hwnd);
+    }
+    let _ = app.emit_to(LABEL, "pill-focus", false);
+    prior
 }
 
 /// WebKitGTK can miss pointerleave when the window's input region changes.
@@ -835,5 +861,35 @@ mod tests {
         let json = serde_json::to_value(&single).unwrap();
         assert!(json.get("secondaryAction").is_none());
         assert!(json.get("secondaryActionId").is_none());
+    }
+
+    #[test]
+    fn take_focus_release_resets_state_and_hands_off_prior_foreground_once() {
+        let pill = Pill {
+            mode: DesktopMode::Off,
+            state: Mutex::new(PillState::default()),
+            hot: Mutex::new(Vec::new()),
+            shown: AtomicBool::new(true),
+            hovered: AtomicBool::new(true),
+            focused: AtomicBool::new(true),
+            prior_foreground: Mutex::new(Some(0x1234)),
+            #[cfg(target_os = "linux")]
+            pointer_watch: AtomicBool::new(false),
+            poll: (Mutex::new(false), Condvar::new()),
+            announce_seq: std::sync::atomic::AtomicU64::new(1),
+            fixo: std::sync::atomic::AtomicU64::new(0),
+        };
+
+        assert_eq!(pill.take_focus_release(), (true, Some(0x1234)));
+        assert!(!pill.focused.load(Ordering::Relaxed));
+        assert_eq!(*pill.prior_foreground.lock().unwrap(), None);
+
+        // Second release is idempotent and returns no stale handle.
+        assert_eq!(pill.take_focus_release(), (false, None));
+
+        // Unfocused pill never hands off a stale prior_foreground handle.
+        *pill.prior_foreground.lock().unwrap() = Some(0x5678);
+        assert_eq!(pill.take_focus_release(), (false, None));
+        assert_eq!(*pill.prior_foreground.lock().unwrap(), None);
     }
 }
