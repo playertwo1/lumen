@@ -4058,7 +4058,7 @@ test("Meu dia: Abrir no quadro troca para a aba Quadro no painel e destaca o car
   const destaqueBtn = abrirBtns.find(
     (b) =>
       b.getAttribute("aria-label") ===
-      "Abrir no quadro: Enviar contrato revisado",
+      "Abrir no quadro: Enviar contrato revisado, Quadro · Esperando alguém · Aguardando retorno.",
   );
   assert.ok(destaqueBtn, "encontra botão do cartão pr-destaque");
   destaqueBtn.fire("click");
@@ -4887,6 +4887,11 @@ test("Meu dia: coluna esquerda usa scrollableRegion único, filtros atualizam co
   hojeFinish(t);
   setLanguage("pt-BR");
   const now = Date.now();
+  // Os compromissos ficam dentro do dia de hoje: perto da meia-noite (CI em UTC) "agora + 25 min" caía amanhã.
+  const inicioDoDia = new Date(now);
+  inicioDoDia.setHours(0, 0, 0, 0);
+  const fimDoDia = new Date(now);
+  fimDoDia.setHours(23, 59, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda", state: "ok" }];
   IlhaInfo.events = [
@@ -4894,8 +4899,8 @@ test("Meu dia: coluna esquerda usa scrollableRegion único, filtros atualizam co
       id: "ev-past",
       source: "google",
       title: "Café anterior",
-      startMs: now - 3000e3,
-      endMs: now - 2400e3,
+      startMs: Math.max(now - 3000e3, inicioDoDia.getTime()),
+      endMs: Math.max(now - 2400e3, inicioDoDia.getTime() + 60e3),
       allDay: false,
       tz: null,
     },
@@ -4903,8 +4908,8 @@ test("Meu dia: coluna esquerda usa scrollableRegion único, filtros atualizam co
       id: "ev-next",
       source: "google",
       title: "Revisão da oficina",
-      startMs: now + 1500e3,
-      endMs: now + 3300e3,
+      startMs: Math.min(now + 1500e3, fimDoDia.getTime() - 60e3),
+      endMs: Math.min(now + 3300e3, fimDoDia.getTime()),
       allDay: false,
       tz: null,
     },
@@ -5313,7 +5318,7 @@ test("Meu dia: Quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, 
   const openBtn = button(page.find(".pn-dia-needs")[0], "Quadro");
   assert.equal(
     openBtn.getAttribute("aria-label"),
-    "Abrir no quadro: Enviar proposta sintética",
+    "Abrir no quadro: Enviar proposta sintética, Quadro · A fazer · Prometeu enviar até sexta.",
   );
   openBtn.fire("click");
   await flush();

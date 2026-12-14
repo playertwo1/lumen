@@ -2127,6 +2127,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 .pn-dia-subhead {
+  margin: 0;
   padding: 0 6px;
   font: 600 10px/1.15 var(--font);
   letter-spacing: 0.06em;
@@ -2563,6 +2564,10 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   background: transparent;
   padding: 0;
   margin: 0;
+  display: inline-flex;
+  align-items: center;
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   color: inherit;
   font: inherit;
   text-align: left;
@@ -2589,6 +2594,8 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 }
 
 .pn-dia-group-act {
+  min-width: var(--target-min);
+  min-height: var(--target-min);
   font-size: 12px;
   padding: 3px 8px;
   color: var(--dim-2);

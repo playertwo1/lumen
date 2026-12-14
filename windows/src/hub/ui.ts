@@ -579,6 +579,8 @@ export interface AllowListCardOptions {
   title: string;
   intro: string;
   emptyText: string;
+  emptyDetail?: string;
+  emptyActionLabel?: string;
   items: readonly string[];
   placeholder: string;
   value: string;
@@ -594,18 +596,6 @@ export function allowListCard(opts: AllowListCardOptions): HTMLElement {
     h("div", { class: "av-title", text: opts.title }),
     h("div", { class: "hub-note", text: opts.intro }),
   );
-  if (opts.items.length === 0)
-    c.append(h("div", { class: "hub-note", text: opts.emptyText }));
-  for (const item of opts.items) {
-    c.append(
-      divider(),
-      row(
-        item,
-        null,
-        button(t("Remove"), () => opts.onRemove(item), "danger", true),
-      ),
-    );
-  }
   const input = h("input", {
     type: "text",
     class: "hub-input",
@@ -619,6 +609,41 @@ export function allowListCard(opts: AllowListCardOptions): HTMLElement {
   input.addEventListener("keydown", (e) => {
     if (e.key === "Enter") opts.onAdd();
   });
+  if (opts.items.length === 0) {
+    if (opts.emptyDetail || opts.emptyActionLabel) {
+      const actions = opts.emptyActionLabel
+        ? [
+            button(
+              opts.emptyActionLabel,
+              () => {
+                input.focus?.();
+              },
+              "",
+              true,
+            ),
+          ]
+        : [];
+      const emptyCard = emptyState(
+        opts.emptyText,
+        opts.emptyDetail ?? null,
+        actions,
+      );
+      emptyCard.classList.add("hub-state-compact");
+      c.append(emptyCard);
+    } else {
+      c.append(h("div", { class: "hub-note", text: opts.emptyText }));
+    }
+  }
+  for (const item of opts.items) {
+    c.append(
+      divider(),
+      row(
+        item,
+        null,
+        button(t("Remove"), () => opts.onRemove(item), "danger", true),
+      ),
+    );
+  }
   c.append(
     divider(),
     h(

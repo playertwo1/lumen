@@ -24,6 +24,7 @@ import {
   type SummaryTemplate,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
+import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
 import { glowCard } from "../hero";
 import {
   button,
@@ -44,6 +45,13 @@ import {
   statusBanner,
 } from "../../core/live-region";
 import { proposalCard } from "./agenda";
+
+const NOTES_QUICK_DRAFT_KEY = "notes.quick";
+
+interface QuickNoteDraft {
+  title: string;
+  text: string;
+}
 
 const lang = () =>
   document.documentElement.lang || (LUMEN_WINDOWS ? "pt-BR" : undefined);
@@ -382,6 +390,52 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     "aria-label": "Texto da nova nota rápida",
   }) as HTMLTextAreaElement;
 
+  let draftRestored = false;
+  const savedQuickDraft = hubDrafts.load<Partial<QuickNoteDraft>>(
+    NOTES_QUICK_DRAFT_KEY,
+  );
+  if (savedQuickDraft && typeof savedQuickDraft === "object") {
+    const savedTitle =
+      typeof savedQuickDraft.title === "string" ? savedQuickDraft.title : "";
+    const savedText =
+      typeof savedQuickDraft.text === "string" ? savedQuickDraft.text : "";
+    if (savedTitle.trim() || savedText.trim()) {
+      quickTitle.value = savedTitle;
+      quickText.value = savedText;
+      draftRestored = true;
+    }
+  }
+
+  function getQuickDraft(): QuickNoteDraft | null {
+    const title = quickTitle.value ?? "";
+    const text = quickText.value ?? "";
+    return title.trim() || text.trim() ? { title, text } : null;
+  }
+
+  let draftStripEl: HTMLElement | null = null;
+  function syncDraftStrip() {
+    if (!draftStripEl) return;
+    draftStripEl.hidden = !draftRestored;
+    if (draftRestored) draftStripEl.removeAttribute("hidden");
+    else draftStripEl.setAttribute("hidden", "");
+  }
+
+  function onQuickInput() {
+    const current = getQuickDraft();
+    if (current) {
+      hubDrafts.schedule(NOTES_QUICK_DRAFT_KEY, getQuickDraft);
+    } else {
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      if (draftRestored) {
+        draftRestored = false;
+        syncDraftStrip();
+      }
+    }
+  }
+
+  quickTitle.addEventListener("input", onQuickInput);
+  quickText.addEventListener("input", onQuickInput);
+
   const listEl = h("div", { class: "hub-notes-list" });
   const detail = h("div", { class: "hub-note-detail" });
   const notesContainer = h("div", { class: "hub-notes" }, listEl, detail);
@@ -651,6 +705,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       quickTitle.value = "";
       quickText.value = "";
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      draftRestored = false;
+      syncDraftStrip();
       if (created?.id) selected = created.id;
       showPersonas = false;
       await reloadNote(created?.id ?? "");
@@ -755,6 +812,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   );
   saveBtn.classList.add("notes-save-btn");
   let quickErrorEl: HTMLElement | null = null;
+  draftStripEl = createDraftRecoveryStrip(
+    "Rascunho restaurado",
+    "Descartar",
+    () => {
+      quickTitle.value = "";
+      quickText.value = "";
+      quickError = "";
+      draftRestored = false;
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+      syncDraftStrip();
+      syncSidebarControls();
+      quickText.focus();
+    },
+  );
+  syncDraftStrip();
   const composerEl = h(
     "div",
     { class: "notes-composer" },
@@ -764,6 +836,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "hub-group", text: "Nova nota rápida" }),
       h("span", { class: "notes-kbd-hint", text: "Ctrl+Enter" }),
     ),
+    draftStripEl,
     quickTitle,
     quickText,
     saveBtn,
@@ -3534,6 +3607,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }, 1000);
   ctx.onLeave = () => {
     left = true;
+    const quickDraft = getQuickDraft();
+    if (quickDraft) {
+      hubDrafts.save(NOTES_QUICK_DRAFT_KEY, quickDraft);
+    } else {
+      hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
+    }
     unlistenNotes();
     unlistenPersonas();
     unlistenTemplates();
