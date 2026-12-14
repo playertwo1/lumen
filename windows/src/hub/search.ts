@@ -5,6 +5,7 @@
 
 import { language, N_, t, type Language } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
+import { fuzzyScoreNormalized, fuzzyScoreSingleToken } from "./fuzzy";
 import type { PageId } from "./shell";
 
 export interface PageSearchDescriptor {
@@ -54,6 +55,7 @@ export interface SettingsSearchHit {
   label?: string;
   groupTitle?: string;
   id: string;
+  score?: number;
 }
 
 export interface SearchSettingsOptions {
@@ -101,18 +103,31 @@ export function match(
   const head = normalize(title + " " + page);
   const texts = labels.map(normalize);
   const all = [head, ...texts].join(" ");
-  if (!wordList.every((w) => all.includes(w))) return null;
-  if (wordList.every((w) => head.includes(w))) return { kind: "box" };
+  if (fuzzyScoreNormalized(wordList, all) === null) return null;
+  if (fuzzyScoreNormalized(wordList, head) !== null) return { kind: "box" };
 
-  // The label with the most of the words, the first one when tied.
+  // The label with the most of the words (or highest score on tie), the first one when tied.
   let bestIndex = -1;
   let bestCount = 0;
+  let bestScore = -1;
   for (let i = 0; i < texts.length; i++) {
     const text = texts[i];
-    const count = wordList.filter((w) => text.includes(w)).length;
-    if (count > 0 && count > bestCount) {
+    let count = 0;
+    let score = 0;
+    for (let j = 0; j < wordList.length; j++) {
+      const s = fuzzyScoreSingleToken(wordList[j], text);
+      if (s !== null) {
+        count++;
+        score += s;
+      }
+    }
+    if (
+      count > 0 &&
+      (count > bestCount || (count === bestCount && score > bestScore))
+    ) {
       bestIndex = i;
       bestCount = count;
+      bestScore = score;
     }
   }
 
@@ -1073,61 +1088,108 @@ function getPreparedEntries(
   return prepared;
 }
 
+interface ScoredMatchResult {
+  match: MatchResult;
+  score: number;
+}
+
 function matchPreparedSetting(
   qWords: string[],
   prepared: PreparedSettingEntry,
   pageNorm: string,
-): MatchResult | null {
+): ScoredMatchResult | null {
   const { titleNorm, labelTexts, labelNorms, labelAllNorm, keywordsNorm } =
     prepared;
 
   let allInHead = true;
   let allInHeadOrLabels = true;
+  let headScoreSum = 0;
+  let combinedScoreSum = 0;
+
   for (let i = 0; i < qWords.length; i++) {
     const w = qWords[i];
-    const inHead = titleNorm.includes(w) || pageNorm.includes(w);
-    if (!inHead) {
+    const titleScore = fuzzyScoreSingleToken(w, titleNorm);
+    const pageScore = fuzzyScoreSingleToken(w, pageNorm);
+    const inHeadScore =
+      titleScore !== null && pageScore !== null
+        ? Math.max(titleScore * 1.15, pageScore)
+        : titleScore !== null
+          ? titleScore * 1.15
+          : pageScore;
+
+    if (inHeadScore !== null) {
+      headScoreSum += inHeadScore;
+      combinedScoreSum += inHeadScore;
+    } else {
       allInHead = false;
-      if (!labelAllNorm.includes(w)) {
+      const labelScore = fuzzyScoreSingleToken(w, labelAllNorm);
+      if (labelScore === null) {
         allInHeadOrLabels = false;
         break;
       }
+      combinedScoreSum += labelScore * 0.9;
     }
   }
 
-  if (allInHead) return { kind: "box" };
+  if (allInHead) {
+    return {
+      match: { kind: "box" },
+      score: headScoreSum / qWords.length + 12,
+    };
+  }
 
   if (allInHeadOrLabels) {
     let bestIndex = -1;
     let bestCount = 0;
+    let bestLabelScore = -1;
     for (let i = 0; i < labelNorms.length; i++) {
       const text = labelNorms[i];
       let count = 0;
+      let score = 0;
       for (let j = 0; j < qWords.length; j++) {
-        if (text.includes(qWords[j])) count++;
+        const s = fuzzyScoreSingleToken(qWords[j], text);
+        if (s !== null) {
+          count++;
+          score += s;
+        }
       }
-      if (count > 0 && count > bestCount) {
+      if (
+        count > 0 &&
+        (count > bestCount || (count === bestCount && score > bestLabelScore))
+      ) {
         bestIndex = i;
         bestCount = count;
+        bestLabelScore = score;
       }
     }
-    if (bestIndex < 0) return { kind: "box" };
-    return { kind: "label", label: labelTexts[bestIndex] };
+    if (bestIndex < 0) {
+      return {
+        match: { kind: "box" },
+        score: combinedScoreSum / qWords.length,
+      };
+    }
+    return {
+      match: { kind: "label", label: labelTexts[bestIndex] },
+      score: combinedScoreSum / qWords.length,
+    };
   }
 
   if (keywordsNorm !== null) {
+    let kwScoreSum = 0;
     for (let i = 0; i < qWords.length; i++) {
       const w = qWords[i];
-      if (
-        !titleNorm.includes(w) &&
-        !pageNorm.includes(w) &&
-        !labelAllNorm.includes(w) &&
-        !keywordsNorm.includes(w)
-      ) {
-        return null;
-      }
+      const s =
+        fuzzyScoreSingleToken(w, titleNorm) ??
+        fuzzyScoreSingleToken(w, pageNorm) ??
+        fuzzyScoreSingleToken(w, labelAllNorm) ??
+        fuzzyScoreSingleToken(w, keywordsNorm);
+      if (s === null) return null;
+      kwScoreSum += s * 0.8;
     }
-    return { kind: "box" };
+    return {
+      match: { kind: "box" },
+      score: kwScoreSum / qWords.length,
+    };
   }
 
   return null;
@@ -1135,7 +1197,7 @@ function matchPreparedSetting(
 
 /**
  * Searches visible Hub pages and settings given a query string and page title resolver.
- * Preserves accent-insensitive, case-insensitive multi-word matching via normalize() and words().
+ * Supports accent-insensitive, case-insensitive multi-word fuzzy, acronym, and typo matching.
  */
 export function searchSettings(
   query: string,
@@ -1159,11 +1221,17 @@ export function searchSettings(
     const preparedPages = getPreparedPages(options.pages);
     for (const { page, titleNorm, haystackNorm } of preparedPages) {
       if (visiblePages && !visiblePages.has(page.id)) continue;
-      if (!qWords.every((w) => haystackNorm.includes(w))) continue;
+      const titleScore = fuzzyScoreNormalized(qWords, titleNorm);
+      const haystackScore =
+        titleScore !== null
+          ? titleScore
+          : fuzzyScoreNormalized(qWords, haystackNorm);
+      if (haystackScore === null) continue;
       const hit: SettingsSearchHit = {
         kind: "page",
         id: `page.${page.id}`,
         groupTitle: page.groupTitle,
+        score: titleScore !== null ? titleScore + 18 : haystackScore * 0.9,
         entry: {
           id: `page.${page.id}`,
           page: page.id,
@@ -1171,7 +1239,7 @@ export function searchSettings(
           terms: [],
         },
       };
-      if (qWords.every((w) => titleNorm.includes(w))) {
+      if (titleScore !== null) {
         directPages.push(hit);
       } else {
         indirectPages.push(hit);
@@ -1195,17 +1263,30 @@ export function searchSettings(
     }
     const res = matchPreparedSetting(qWords, prepared, pageNorm);
     if (!res) continue;
-    if (res.kind === "box") {
-      boxes.push({ kind: "setting", entry, id: entry.id });
+    if (res.match.kind === "box") {
+      boxes.push({
+        kind: "setting",
+        entry,
+        id: entry.id,
+        score: res.score,
+      });
     } else {
       labels.push({
         kind: "setting",
         entry,
-        label: res.label,
-        id: `${entry.id}|${res.label}`,
+        label: res.match.label,
+        id: `${entry.id}|${res.match.label}`,
+        score: res.score,
       });
     }
   }
+
+  const byScoreDesc = (a: SettingsSearchHit, b: SettingsSearchHit) =>
+    (b.score ?? 0) - (a.score ?? 0);
+  directPages.sort(byScoreDesc);
+  indirectPages.sort(byScoreDesc);
+  boxes.sort(byScoreDesc);
+  labels.sort(byScoreDesc);
 
   const pageHits = [...directPages, ...indirectPages];
   const settingHits = [...boxes, ...labels];

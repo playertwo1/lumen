@@ -10977,6 +10977,54 @@
     },
     "Repeat": {
       "zh-Hans": "重复播放", "hi": "दोहराएं", "es": "Repetir", "ar": "تكرار", "fr": "Répéter", "bn": "পুনরাবৃত্তি", "pt-BR": "Repetir", "ru": "Повтор", "id": "Ulangi", "de": "Wiederholen", "tr": "Yinele", "ko": "반복", "ja": "リピート"
+    },
+    "Top Hits": {
+      "zh-Hans": "最佳匹配", "hi": "शीर्ष परिणाम", "es": "Mejores resultados", "ar": "أفضل النتائج", "fr": "Meilleurs résultats", "bn": "শীর্ষ ফলাফল", "pt-BR": "Principais resultados", "ru": "Лучшие совпадения", "id": "Hasil teratas", "de": "Top-Treffer", "tr": "En iyi eşleşmeler", "ko": "상위 결과", "ja": "トップヒット"
+    },
+    "Edit in Snippets": {
+      "zh-Hans": "在片段中编辑", "hi": "स्निपेट में संपादित करें", "es": "Editar en Fragmentos", "ar": "تحرير في المقتطفات", "fr": "Modifier dans les extraits", "bn": "স্নাইপেটে সম্পাদনা করুন", "pt-BR": "Editar em Trechos", "ru": "Изменить в сниппетах", "id": "Edit di Cuplikan", "de": "In Snippets bearbeiten", "tr": "Parçacıklarda düzenle", "ko": "스니펫에서 편집", "ja": "スニペットで編集"
+    },
+    "Mark complete": {
+      "zh-Hans": "标记为已完成", "hi": "पूर्ण चिह्नित करें", "es": "Marcar como completada", "ar": "وضع علامة كمكتمل", "fr": "Marquer comme terminée", "bn": "সম্পন্ন হিসেবে চিহ্নিত করুন", "pt-BR": "Marcar como concluída", "ru": "Отметить выполненной", "id": "Tandai selesai", "de": "Als erledigt markieren", "tr": "Tamamlandı olarak işaretle", "ko": "완료로 표시", "ja": "完了にする"
+    },
+    "Reopen task": {
+      "zh-Hans": "重新打开任务", "hi": "कार्य फिर से खोलें", "es": "Reabrir tarea", "ar": "إعادة فتح المهمة", "fr": "Rouvrir la tâche", "bn": "কাজ পুনরায় খুলুন", "pt-BR": "Reabrir tarefa", "ru": "Открыть задачу снова", "id": "Buka kembali tugas", "de": "Aufgabe wieder öffnen", "tr": "Görevi yeniden aç", "ko": "작업 다시 열기", "ja": "タスクを再開"
+    },
+    "Could not update task": {
+      "zh-Hans": "无法更新任务", "hi": "कार्य अपडेट नहीं किया जा सका", "es": "No se pudo actualizar la tarea", "ar": "تعذر تحديث المهمة", "fr": "Impossible de mettre à jour la tâche", "bn": "কাজ আপডেট করা যায়নি", "pt-BR": "Não foi possível atualizar a tarefa", "ru": "Не удалось обновить задачу", "id": "Tidak dapat memperbarui tugas", "de": "Aufgabe konnte nicht aktualisiert werden", "tr": "Görev güncellenemedi", "ko": "작업을 업데이트할 수 없습니다", "ja": "タスクを更新できませんでした"
+    },
+    "Open in Tasks": {
+      "zh-Hans": "在任务中打开", "hi": "कार्य में खोलें", "es": "Abrir en Tareas", "ar": "فتح في المهام", "fr": "Ouvrir dans Tâches", "bn": "কাজে খুলুন", "pt-BR": "Abrir em Tarefas", "ru": "Открыть в Задачах", "id": "Buka di Tugas", "de": "In Aufgaben öffnen", "tr": "Görevlerde aç", "ko": "작업에서 열기", "ja": "タスクで開く"
+    },
+    "Open on Board": {
+      "zh-Hans": "在看板中打开", "hi": "बोर्ड पर खोलें", "es": "Abrir en el Tablero", "ar": "فتح في اللوحة", "fr": "Ouvrir dans le Tableau", "bn": "বোর্ডে খুলুন", "pt-BR": "Abrir no Quadro", "ru": "Открыть на доске", "id": "Buka di Papan", "de": "Im Board öffnen", "tr": "Panoda aç", "ko": "보드에서 열기", "ja": "ボードで開く"
+    },
+    "Open in Notes": {
+      "zh-Hans": "在笔记中打开", "hi": "नोट्स में खोलें", "es": "Abrir en Notas", "ar": "فتح في الملاحظات", "fr": "Ouvrir dans Notes", "bn": "নোটসে খুলুন", "pt-BR": "Abrir em Anotações", "ru": "Открыть в Заметках", "id": "Buka di Catatan", "de": "In Notizen öffnen", "tr": "Notlarda aç", "ko": "노트에서 열기", "ja": "ノートで開く"
+    },
+    "Open in Insights": {
+      "zh-Hans": "在洞察中打开", "hi": "इनसाइट्स में खोलें", "es": "Abrir en Estadísticas", "ar": "فتح في الإحصاءات", "fr": "Ouvrir dans Statistiques", "bn": "ইনসাইটসে খুলুন", "pt-BR": "Abrir em Uso", "ru": "Открыть в аналитике", "id": "Buka di Wawasan", "de": "In Einblicken öffnen", "tr": "İçgörülerde aç", "ko": "인사이트에서 열기", "ja": "インサイトで開く"
+    },
+    "Open in Hub": {
+      "zh-Hans": "在 Hub 中打开", "hi": "Hub में खोलें", "es": "Abrir en Hub", "ar": "فتح في Hub", "fr": "Ouvrir dans le Hub", "bn": "Hub-এ খুলুন", "pt-BR": "Abrir no Hub", "ru": "Открыть в Hub", "id": "Buka di Hub", "de": "Im Hub öffnen", "tr": "Hub'da aç", "ko": "Hub에서 열기", "ja": "Hubで開く"
+    },
+    "Copy title": {
+      "zh-Hans": "复制标题", "hi": "शीर्षक कॉपी करें", "es": "Copiar título", "ar": "نسخ العنوان", "fr": "Copier le titre", "bn": "শিরোনাম কপি করুন", "pt-BR": "Copiar título", "ru": "Копировать заголовок", "id": "Salin judul", "de": "Titel kopieren", "tr": "Başlığı kopyala", "ko": "제목 복사", "ja": "タイトルをコピー"
+    },
+    "Copy project name": {
+      "zh-Hans": "复制项目名称", "hi": "प्रोजेक्ट नाम कॉपी करें", "es": "Copiar nombre del proyecto", "ar": "نسخ اسم المشروع", "fr": "Copier le nom du projet", "bn": "প্রকল্পের নাম কপি করুন", "pt-BR": "Copiar nome do projeto", "ru": "Копировать название проекта", "id": "Salin nama proyek", "de": "Projektnamen kopieren", "tr": "Proje adını kopyala", "ko": "프로젝트 이름 복사", "ja": "プロジェクト名をコピー"
+    },
+    "Could not copy": {
+      "zh-Hans": "无法复制", "hi": "कॉपी नहीं किया जा सका", "es": "No se pudo copiar", "ar": "تعذر النسخ", "fr": "Impossible de copier", "bn": "কপি করা যায়নি", "pt-BR": "Não foi possível copiar", "ru": "Не удалось скопировать", "id": "Tidak dapat menyalin", "de": "Kopieren fehlgeschlagen", "tr": "Kopyalanamadı", "ko": "복사할 수 없습니다", "ja": "コピーできませんでした"
+    },
+    "Reset frecency": {
+      "zh-Hans": "重置使用频率", "hi": "प्राथमिकता रीसेट करें", "es": "Restablecer frecuencia", "ar": "إعادة تعيين التكرار", "fr": "Réinitialiser la fréquence", "bn": "ফ্রিকোয়েন্সি রিসেট করুন", "pt-BR": "Redefinir frequência", "ru": "Сбросить частоту", "id": "Atur ulang frekuensi", "de": "Häufigkeit zurücksetzen", "tr": "Sıklığı sıfırla", "ko": "사용 빈도 재설정", "ja": "使用頻度をリセット"
+    },
+    "Frecency reset": {
+      "zh-Hans": "已重置使用频率", "hi": "प्राथमिकता रीसेट की गई", "es": "Frecuencia restablecida", "ar": "تمت إعادة تعيين التكرار", "fr": "Fréquence réinitialisée", "bn": "ফ্রিকোয়েন্সি রিসেট হয়েছে", "pt-BR": "Frequência redefinida", "ru": "Частота сброшена", "id": "Frekuensi diatur ulang", "de": "Häufigkeit zurückgesetzt", "tr": "Sıklık sıfırlandı", "ko": "사용 빈도가 재설정되었습니다", "ja": "使用頻度をリセットしました"
+    },
+    "Actions menu": {
+      "zh-Hans": "操作菜单", "hi": "क्रियाएँ मेनू", "es": "Menú de acciones", "ar": "قائمة الإجراءات", "fr": "Menu d’actions", "bn": "অ্যাকশন মেনু", "pt-BR": "Menu de ações", "ru": "Меню действий", "id": "Menu tindakan", "de": "Aktionsmenü", "tr": "İşlemler menüsü", "ko": "작업 메뉴", "ja": "アクションメニュー"
     }
   }
 }
