@@ -1646,6 +1646,7 @@ pub fn setup(app: &AppHandle) {
 /// Esc ou "Parar": o mesmo cancelamento do botão Cancelar do chat (a tarefa inteira, não só a sequência).
 pub fn cancelar_tarefa() {
     use tauri::Manager;
+    esquecer_plano();
     if let Some(app) = APP.get() {
         if let Some(runtime) = app.try_state::<crate::mochi::MochiRuntime>() {
             let _ = runtime.cancel_execution(Some(app));
@@ -1802,15 +1803,23 @@ pub fn rodar_com(
     let rel = executar_sequencia(&env, pedido);
     if sem_cartao {
         livre.terminar(&rel);
-        // O plano aprovado uma vez continua valendo a partir desta ação.
-        marcar_se_uma_vez(&config());
     }
+    atualizar_plano_em(&PLANO_APROVADO, rel.fim, sem_cartao, &config());
     desfecho_da_ferramenta(rel)
 }
 
-fn marcar_se_uma_vez(cfg: &Config) {
-    if cfg.aprovacao == Aprovacao::UmaVez {
-        marcar_plano_aprovado();
+fn atualizar_plano_em(slot: &Mutex<Option<Instant>>, fim: Fim, sem_cartao: bool, cfg: &Config) {
+    match fim {
+        Fim::Concluida => {
+            if sem_cartao && cfg.aprovacao == Aprovacao::UmaVez {
+                // O plano aprovado uma vez continua valendo a partir desta ação concluída.
+                *slot.lock().unwrap_or_else(PoisonError::into_inner) = Some(Instant::now());
+            }
+        }
+        Fim::Interrompida | Fim::Recusada | Fim::Falhou => {
+            // Cancelamento, recusa ou falha revogam imediatamente a janela "aprovar uma vez".
+            *slot.lock().unwrap_or_else(PoisonError::into_inner) = None;
+        }
     }
 }
 
@@ -3933,6 +3942,78 @@ mod tests {
         let log = ["log", "::", "line"].concat();
         assert!(
             !include_str!("acao.rs").contains(&log) && !include_str!("bloqueio.rs").contains(&log)
+        );
+    }
+
+    #[test]
+    fn cancelar_ou_falhar_revoga_janela_uma_vez() {
+        let uma_vez = Config {
+            aprovacao: Aprovacao::UmaVez,
+            ..livre()
+        };
+
+        // Teste isolado sem corrida na estática global: qualquer desfecho não concluído revoga.
+        for fim in [Fim::Interrompida, Fim::Recusada, Fim::Falhou] {
+            let slot = Mutex::new(Some(Instant::now()));
+            atualizar_plano_em(&slot, fim, true, &uma_vez);
+            assert!(
+                slot.lock().unwrap().is_none(),
+                "{fim:?} deve revogar a janela UmaVez"
+            );
+        }
+        // Concluída sem cartão com UmaVez renova; com cartão não cria janela sozinha.
+        let slot = Mutex::new(None);
+        atualizar_plano_em(&slot, Fim::Concluida, false, &uma_vez);
+        assert!(slot.lock().unwrap().is_none());
+        atualizar_plano_em(&slot, Fim::Concluida, true, &uma_vez);
+        assert!(slot.lock().unwrap().is_some());
+
+        let uma_vez_cfg = || Config {
+            aprovacao: Aprovacao::UmaVez,
+            ..livre()
+        };
+        let ped = Pedido {
+            app: "Firefox".into(),
+            janela: None,
+            passos: vec![digitar("Editor", "oi")],
+        };
+        let f = LivreFalso {
+            dispensa: true,
+            log: RefCell::new(vec![]),
+        };
+
+        // Interrompida em rodar_com: revoga a janela UmaVez e não a renova.
+        marcar_plano_aprovado();
+        let p_cancel = Fake::novo(vec![versao("1.3.1")]);
+        let r = rodar_com(
+            &ped,
+            &uma_vez_cfg,
+            &exe(),
+            &p_cancel,
+            &sem_cofre(),
+            &Trava::nova(),
+            &Falhas::nova(),
+            &|| true,
+            &f,
+        );
+        assert!(matches!(r, Err(ToolError::Cancelled)), "{r:?}");
+        assert!(
+            PLANO_APROVADO
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "cancelamento deve revogar a janela UmaVez"
+        );
+
+        // Esc: revoga a janela UmaVez imediatamente.
+        marcar_plano_aprovado();
+        super::esc::parar_execucao();
+        assert!(
+            PLANO_APROVADO
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .is_none(),
+            "Esc deve revogar a janela UmaVez"
         );
     }
 }

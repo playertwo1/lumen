@@ -119,6 +119,20 @@ pub fn enabled() -> bool {
     rt().prefs.enabled
 }
 
+fn is_paused() -> bool {
+    crate::integrations::PAUSED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// Há algum pedido de aprovação aberto esperando resposta no chat próprio?
+pub fn has_pending_tickets() -> bool {
+    let mut s = rt();
+    if !s.prefs.enabled {
+        return false;
+    }
+    s.core.tickets.expire(now_ms());
+    s.core.tickets.len() > 0
+}
+
 // ── Envio (J7.2) ──────────────────────────────────────────────────────────────
 
 /// A mensagem do Lumen no chat próprio: o marcador fixo e o texto.
@@ -148,7 +162,7 @@ fn route_missing_error(error: &WaError) -> bool {
 
 /// Envia ao próprio dono pela rota da ponte. Guarda o id enviado para nunca relê-lo como pedido.
 async fn send(body: &str) -> bool {
-    if !enabled() {
+    if !enabled() || is_paused() {
         return false;
     }
     let Some((provider, me)) = pessoal::own_channel() else {
@@ -182,7 +196,7 @@ fn spawn_send(body: String) {
 /// J7.2: os avisos da J6 também vão para o chat, com a mesma dose (já saem filtrados pelo
 /// silêncio e pelo agrupamento). Só a frase genérica do toast: contagens, nunca nome nem texto.
 pub fn notify_avisos(waiting: usize, others: usize) {
-    if !enabled() {
+    if !enabled() || is_paused() {
         return;
     }
     let (_, body) = crate::proativo::toast_text(waiting, others);
@@ -198,7 +212,7 @@ pub async fn notify_text(body: &str) -> bool {
 
 /// Envio em segundo plano para chamadores síncronos que não precisam aguardar confirmação.
 pub fn notify_text_background(body: &str) {
-    if enabled() {
+    if enabled() && !is_paused() {
         spawn_send(body.to_string());
     }
 }
@@ -234,7 +248,7 @@ fn summary_cap(tool: &str) -> usize {
 
 /// Um pedido de ferramenta do Mochi abriu na ilha: abre o ticket e manda o cartão ao chat.
 pub fn on_request(request_id: &str, payload: &Value) {
-    if !enabled() {
+    if !enabled() || is_paused() {
         return;
     }
     let risk = Risk::of(
@@ -263,10 +277,13 @@ pub fn on_request(request_id: &str, payload: &Value) {
     };
     let how = match (risk, alone) {
         (Risk::High, true) => {
-            "Responda 1 e depois o PIN de 4 dígitos para permitir, ou 2 para negar.".to_string()
+            "Responda \"1 <PIN>\" (1 e o PIN de 4 dígitos) para permitir, ou 2 para negar."
+                .to_string()
         }
         (Risk::High, false) => {
-            format!("Responda 1{code} e depois o PIN para permitir, ou 2{code} para negar.")
+            format!(
+                "Responda \"1{code} <PIN>\" (1{code} e o PIN de 4 dígitos) para permitir, ou 2{code} para negar."
+            )
         }
         (_, true) => "Responda 1 para permitir ou 2 para negar.".to_string(),
         (_, false) => format!("Responda 1{code} para permitir ou 2{code} para negar."),
@@ -275,6 +292,7 @@ pub fn on_request(request_id: &str, payload: &Value) {
         "Pedido {code}: {summary}. Risco {}. {how}",
         risk_word(risk)
     ));
+    pessoal::wake_approval_poll();
 }
 
 /// O pedido fechou (clique na ilha, prazo ou cancelamento): o ticket sai e "1" não vale mais.
@@ -290,7 +308,7 @@ pub fn question_set(text: &str, options: &[String]) {
         asked_ms: now_ms(),
         options: options.to_vec(),
     });
-    if !enabled() {
+    if !enabled() || is_paused() {
         return;
     }
     let mut body = format!("Pergunta: {}", one_line(text, 400));
@@ -313,6 +331,9 @@ pub fn question_clear() {
 
 /// No fim de cada ciclo da ponte pessoal: lê o chat próprio e age sobre o que o dono escreveu.
 pub async fn after_cycle(provider: Arc<Provider>, me: String) {
+    if is_paused() {
+        return;
+    }
     {
         let mut s = rt();
         if !s.prefs.enabled || s.busy {
@@ -367,8 +388,14 @@ async fn poll(provider: &Provider, me: &str) -> Result<(), WaError> {
 }
 
 async fn run_actions(actions: Vec<Action>) {
+    if is_paused() {
+        return;
+    }
     let mut skip_say = false;
     for action in actions {
+        if is_paused() {
+            return;
+        }
         match action {
             Action::Say(text) => {
                 if std::mem::take(&mut skip_say) {
@@ -404,6 +431,9 @@ async fn run_actions(actions: Vec<Action>) {
             Action::RunRoutine(name) => match APP.get().cloned() {
                 Some(app) => {
                     tauri::async_runtime::spawn(async move {
+                        if is_paused() {
+                            return;
+                        }
                         let text = crate::rotinas::pedido_no_chat_proprio(&app, &name).await;
                         send(&text).await;
                     });
