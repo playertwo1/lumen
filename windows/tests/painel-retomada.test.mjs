@@ -180,7 +180,7 @@ test("drawPills inclui o agente focado ativo no topo (até 4 pílulas), preserva
   assert.ok(selectedRow?.textContent.includes("Claude Code"));
 });
 
-test("contador da aba Agentes soma working e needs e descreve ambos no aria-label", async (t) => {
+test("contador da aba Agentes soma working e needs e descreve ambos no aria-describedby", async (t) => {
   cleanup(t);
   setLanguage("pt-BR");
 
@@ -204,10 +204,15 @@ test("contador da aba Agentes soma working e needs e descreve ambos no aria-labe
 
   const agentesTab = () =>
     page.find(".pn-tab").find((b) => b.textContent.includes("Agentes"));
-  assert.equal(agentesTab().find(".pn-tab-badge")[0]?.textContent, "1");
+  const badge1 = agentesTab().find(".pn-tab-badge")[0];
+  assert.equal(badge1?.textContent, "1");
+  assert.equal(badge1?.getAttribute("aria-hidden"), "true");
+  assert.equal(agentesTab().getAttribute("aria-label"), null);
+  const descId1 = agentesTab().getAttribute("aria-describedby");
+  assert.ok(descId1, "aba Agentes deve expor aria-describedby");
   assert.equal(
-    agentesTab().getAttribute("aria-label"),
-    "Agentes, 1 Agentes trabalhando",
+    page.querySelector(`#${descId1}`)?.textContent,
+    "1 Agentes trabalhando",
   );
 
   // Com um aguardando permissão e outro trabalhando, soma 2 e informa ambos.
@@ -223,10 +228,15 @@ test("contador da aba Agentes soma working e needs e descreve ambos no aria-labe
   painel.sync();
   await flush();
 
-  assert.equal(agentesTab().find(".pn-tab-badge")[0]?.textContent, "2");
+  const badge2 = agentesTab().find(".pn-tab-badge")[0];
+  assert.equal(badge2?.textContent, "2");
+  assert.equal(badge2?.getAttribute("aria-hidden"), "true");
+  assert.equal(agentesTab().getAttribute("aria-label"), null);
+  const descId2 = agentesTab().getAttribute("aria-describedby");
+  assert.ok(descId2, "aba Agentes deve manter aria-describedby após sync");
   assert.equal(
-    agentesTab().getAttribute("aria-label"),
-    "Agentes, 1 aguardando, 1 trabalhando",
+    page.querySelector(`#${descId2}`)?.textContent,
+    "1 aguardando, 1 trabalhando",
   );
 });
 
