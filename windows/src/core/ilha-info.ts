@@ -71,6 +71,21 @@ export const HEADS_UP_MIN = 10;
 export const COMPACT_WINDOW_MIN = 60;
 /** Depois de começar, o compromisso segue como "Agora" por este tempo (dá para entrar atrasado). */
 export const STARTED_GRACE_MIN = 5;
+/**
+ * Teto de um único `setTimeout` de fronteira: timers muito longos podem atrasar ou perder o passo
+ * após sleep/hibernação no WebView2. Com eventos futuros, reconfere o relógio de parede no máximo
+ * a cada 5 min; sem eventos futuros, nenhum timer é agendado (0% CPU).
+ */
+export const MAX_BOUNDARY_DELAY_MS = 5 * MIN;
+
+/** Calcula o atraso do próximo passo até `targetMs` com teto `maxChunkMs` (resiliente a sleep). */
+export function nextBoundaryDelay(
+  targetMs: number,
+  nowMs: number,
+  maxChunkMs = MAX_BOUNDARY_DELAY_MS,
+): number {
+  return Math.min(maxChunkMs, Math.max(1000, targetMs - nowMs + 500));
+}
 
 /** Soma duas leituras do mesmo evento (o Cal.com cria o evento no Google): a que tem link ganha. */
 export function dedupeEvents(events: IslandEvent[]): IslandEvent[] {
@@ -360,6 +375,7 @@ export const IlhaInfo = {
   headsUp: null as ((event: IslandEvent) => void) | null,
   tickTimer: null as number | null,
   boundaryTimer: null as number | null,
+  boundaryTargetMs: null as number | null,
   loading: false,
   months: new Map<
     string,
@@ -480,25 +496,49 @@ export const IlhaInfo = {
       await this.refreshWeather();
   },
 
-  /** Um único `setTimeout` para o próximo limite; escondida, a ilha não tem outro relógio. */
+  /**
+   * Agenda o próximo limite de compromisso de forma resiliente a sleep/hibernação:
+   * nunca depende de um único `setTimeout` longo (limita cada espera a `MAX_BOUNDARY_DELAY_MS`
+   * comparando com o relógio de parede `Date.now()`), e também reage a `onSystemWake()`.
+   * Sem eventos futuros, nenhum timer é agendado (0% CPU).
+   */
   schedule(): void {
     if (this.boundaryTimer != null) {
       window.clearTimeout(this.boundaryTimer);
       this.boundaryTimer = null;
     }
-    const at = nextBoundary(this.events, Date.now());
+    const now = Date.now();
+    const at = nextBoundary(this.events, now);
+    this.boundaryTargetMs = at;
     if (at == null) return;
-    this.boundaryTimer = window.setTimeout(
-      () => {
-        this.boundaryTimer = null;
-        void this.onBoundary();
-      },
-      Math.max(1000, at - Date.now() + 500),
-    );
+    const delay = nextBoundaryDelay(at, now);
+    this.boundaryTimer = window.setTimeout(() => {
+      this.boundaryTimer = null;
+      if (
+        this.boundaryTargetMs != null &&
+        Date.now() + 1000 < this.boundaryTargetMs
+      ) {
+        this.schedule();
+        return;
+      }
+      void this.onBoundary();
+    }, delay);
   },
 
   async onBoundary(): Promise<void> {
     // Hora de avisar: lê de novo (o evento pode ter sido cancelado ou movido) antes de falar.
+    await this.refresh(true);
+    await this.checkHeadsUp();
+    this.schedule();
+  },
+
+  /** Retomada pós-sleep/hibernação ou retorno de rede: reconfere compromissos e reagenda agora. */
+  async onSystemWake(): Promise<void> {
+    if (this.boundaryTimer != null) {
+      window.clearTimeout(this.boundaryTimer);
+      this.boundaryTimer = null;
+    }
+    this.boundaryTargetMs = null;
     await this.refresh(true);
     await this.checkHeadsUp();
     this.schedule();

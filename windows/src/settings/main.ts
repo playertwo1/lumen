@@ -434,10 +434,38 @@ export function claudeSection(status: HookStatus): HTMLElement {
   }
 
   draw();
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+  const safeUnlisten = (off: (() => void) | null) => {
+    if (!off) return;
+    try {
+      void Promise.resolve(off()).catch(() => {});
+    } catch {
+      // Ignore unlisten failures if the event plugin was already torn down.
+    }
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    const off = unlisten;
+    unlisten = null;
+    safeUnlisten(off);
+  };
+  pageCleanups.push(dispose);
   void onEvent<string | null>("pipe-error", (err) => {
-    if (!section.isConnected) return;
+    if (disposed) return;
+    if (section.isConnected === false) {
+      dispose();
+      return;
+    }
     status.relayError = err ?? null;
     redraw();
+  }).then((off) => {
+    if (disposed) {
+      safeUnlisten(off);
+    } else {
+      unlisten = off;
+    }
   });
   return section;
 }
@@ -675,7 +703,31 @@ function subscriptionsSection(): HTMLElement {
           }),
         );
 
+        const signInError = h("div");
         const authRow = h("div", { class: "row", style: "margin-top:2px" });
+        const connectBtn = row.signedIn
+          ? null
+          : (h("button", {
+              class: "primary",
+              text: t("Connect"),
+              onclick: async () => {
+                if (!connectBtn) return;
+                connectBtn.disabled = true;
+                clear(signInError);
+                try {
+                  await Bridge.subscriptionSignIn(row.provider);
+                } catch (err) {
+                  signInError.append(
+                    alertBanner({
+                      class: "notice err",
+                      text: errorText(err),
+                    }),
+                  );
+                } finally {
+                  connectBtn.disabled = false;
+                }
+              },
+            }) as HTMLButtonElement);
         authRow.append(
           statusDot(row.signedIn),
           h("span", {
@@ -689,17 +741,9 @@ function subscriptionsSection(): HTMLElement {
           }),
           h("span", { class: "spacer" }),
           // Signing in again (e.g. `codex login`) drops the current session first: offered only when signed out.
-          ...(row.signedIn
-            ? []
-            : [
-                h("button", {
-                  class: "primary",
-                  text: t("Connect"),
-                  onclick: () => void Bridge.subscriptionSignIn(row.provider),
-                }),
-              ]),
+          ...(connectBtn ? [connectBtn] : []),
         );
-        lines.push(authRow);
+        lines.push(authRow, signInError);
 
         if (row.provider === "google") {
           const isOAuth =
@@ -1456,13 +1500,17 @@ function localSection(customKey: boolean): HTMLElement {
       clear(status);
       status.append(h("div", { class: "hint", text: CHAT_STRINGS.connecting }));
       try {
-        if (id === "custom" && key.value.trim()) {
+        const enteredKey = id === "custom" ? key.value.trim() : "";
+        if (enteredKey) {
           // Stored with this address: the key is only ever sent there.
-          await Bridge.localSetKey(input.value || def.usual, key.value.trim());
-          key.value = "";
+          await Bridge.localSetKey(input.value || def.usual, enteredKey);
           customKey = true;
         }
         const server = await Bridge.localConnect(id, input.value);
+        if (enteredKey) {
+          key.value = "";
+          key.placeholder = CHAT_STRINGS.stored;
+        }
         if (!server.models.length) {
           clear(status);
           status.append(
@@ -1702,6 +1750,11 @@ const MAX_ACTIVE = MAX_DECLARED;
 
 /** Everything that shows the declared pills, redrawn when any of them changes. */
 const declaredViews: (() => void)[] = [];
+const pageCleanups: (() => void)[] = [];
+
+function runPageCleanups() {
+  for (const cleanup of pageCleanups.splice(0)) cleanup();
+}
 
 function declaredChanged() {
   for (const redraw of declaredViews) redraw();
@@ -3791,11 +3844,17 @@ async function main() {
 let notchPage: PageId = "general";
 
 /** Renders a Notch settings page into `container`. Exported for unit tests. */
-export async function renderNotch(page: PageId, container: HTMLElement) {
+export async function renderNotch(
+  page: PageId,
+  container: HTMLElement,
+): Promise<() => void> {
   if (page !== notchPage) clearSaveError();
   notchPage = page;
   root = container;
   await render();
+  return () => {
+    if (root === container) runPageCleanups();
+  };
 }
 
 /**
@@ -3956,7 +4015,7 @@ async function render() {
       ...(chatGptMod
         ? [
             chatGptMod.chatGptAccountSection(chatGpt.status, chatGpt.error, {
-              settings,
+              getSettings: () => settings,
               save,
               onUpdated: () => localRedraw?.(),
               registerView: (draw) => declaredViews.push(draw),
@@ -4045,6 +4104,7 @@ async function render() {
     buildSections = () => [shortcutsSection(shortcutReport)];
   }
 
+  runPageCleanups();
   declaredViews.length = 0;
   localRedraw = null;
   shortcutsListener = null;

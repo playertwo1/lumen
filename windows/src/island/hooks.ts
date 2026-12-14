@@ -1064,12 +1064,13 @@ function handleHook(island: Island, payload: HookPayload) {
       }
 
       const requestId = payload.request_id ?? "";
-      // If this exact request is already showing or queued, ack again and leave it alone
+      // If this exact request is already showing or queued, ack again idempotently and leave it alone
       if (
-        State.pendingApproval?.requestId === requestId ||
-        State.approvalQueue.some((x) => x.requestId === requestId)
+        requestId &&
+        (State.pendingApproval?.requestId === requestId ||
+          State.approvalQueue.some((x) => x.requestId === requestId))
       ) {
-        if (requestId) void Bridge.approvalAck(requestId);
+        void Bridge.approvalAck(requestId);
         break;
       }
 

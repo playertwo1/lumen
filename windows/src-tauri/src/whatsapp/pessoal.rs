@@ -51,6 +51,18 @@ const ASK: usize = 200;
 const CHATS_PER_CYCLE: usize = 40;
 /// Intervalo mínimo de um vigia (D10): um minuto.
 const CYCLE: Duration = Duration::from_secs(60);
+/// EXCEÇÃO ao mínimo de 1 minuto dos vigias (AGENTS.md, D10), restrita ao caso da resposta do dono ao
+/// clique: só enquanto há um cartão de aprovação pendente no chat próprio (`has_pending_tickets`, janela de
+/// 108 s) e nunca em pausa, o laço lê o chat próprio a cada 5 s para que "1"/"2" valham logo. Sem cartão
+/// pendente o ritmo volta a `CYCLE` (1 min); não é um laço geral nem lê outros chats.
+const APPROVAL_POLL: Duration = Duration::from_secs(5);
+
+static APPROVAL_WAKE: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
+
+/// Acorda o laço da ponte pessoal para começar a leitura rápida do chat próprio durante um pedido.
+pub fn wake_approval_poll() {
+    APPROVAL_WAKE.notify_one();
+}
 
 // ── Preferências ──────────────────────────────────────────────────────────────
 
@@ -1053,7 +1065,38 @@ fn begin() {
             if !crate::integrations::PAUSED.load(Ordering::Relaxed) {
                 cycle(gen).await;
             }
-            tokio::time::sleep(CYCLE).await;
+            let next_cycle = tokio::time::Instant::now() + CYCLE;
+            loop {
+                if st().generation != gen {
+                    return;
+                }
+                let now = tokio::time::Instant::now();
+                if now >= next_cycle {
+                    break;
+                }
+                let remaining = next_cycle.saturating_duration_since(now);
+                if crate::chat_proprio::has_pending_tickets()
+                    && !crate::integrations::PAUSED.load(Ordering::Relaxed)
+                {
+                    let wait = remaining.min(APPROVAL_POLL);
+                    tokio::time::sleep(wait).await;
+                    if st().generation != gen {
+                        return;
+                    }
+                    if crate::chat_proprio::has_pending_tickets()
+                        && !crate::integrations::PAUSED.load(Ordering::Relaxed)
+                    {
+                        if let Some((provider, me)) = own_channel() {
+                            crate::chat_proprio::after_cycle(provider, me).await;
+                        }
+                    }
+                } else {
+                    tokio::select! {
+                        () = tokio::time::sleep(remaining) => break,
+                        () = APPROVAL_WAKE.notified() => {}
+                    }
+                }
+            }
         }
     });
     changed();

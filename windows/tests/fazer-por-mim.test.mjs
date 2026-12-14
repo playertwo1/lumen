@@ -73,6 +73,7 @@ test("com Todos os aplicativos o app pode ficar em branco ou fora da lista", () 
     /ler_tela|agir_na_tela|ler_pagina|agir_na_pagina/,
   );
   assert.match(m.prompt, /^Em qualquer app do PC: abra o site /);
+  assert.match(m.prompt, /apps/);
   assert.match(m.prompt, /ler_tela/);
   assert.match(m.prompt, /Firefox/);
 });
@@ -98,6 +99,7 @@ test("a mensagem separa o texto limpo do balão e o prompt com a ferramenta cert
     /ler_tela|agir_na_tela|ler_pagina|agir_na_pagina/,
   );
   assert.match(pc.prompt, /^No app Calculadora: some 2 e 2 /);
+  assert.match(pc.prompt, /apps/);
   assert.match(pc.prompt, /ler_tela/);
   assert.match(pc.prompt, /agir_na_tela/);
   const web = montarMensagem("web", "exemplo.test", "leia o título");

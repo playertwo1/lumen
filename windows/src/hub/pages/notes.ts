@@ -3306,7 +3306,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           return;
         }
         clear(slot);
-        slot.append(proposalCard(p.value, () => clear(slot)));
+        slot.append(
+          proposalCard(p.value, (created) => {
+            if (!created) clear(slot);
+          }),
+        );
       },
       "",
       true,
