@@ -214,7 +214,14 @@ import { t, tl } from "../i18n/i18n";
 import { pruneMiniBots } from "../mochi/minibots";
 import { type TabItem, trapFocus, wireTablist } from "../views/a11y";
 import { buildPrompt } from "../views/chat";
-import { badgedControl, clear, h, scrollableRegion, svg } from "../views/dom";
+import {
+  badgedControl,
+  clear,
+  h,
+  scrollableRegion,
+  setExpanded,
+  svg,
+} from "../views/dom";
 import { ICONS } from "../views/icons";
 import { buildLaunch, type LaunchHost } from "../views/launch";
 import { renderMarkdown } from "../views/markdown";
@@ -2312,12 +2319,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       "Silenciar WhatsApp",
       () => {
         st.waSilenceOpen = !st.waSilenceOpen;
-        options.style.display = st.waSilenceOpen ? "" : "none";
-        all.classList.toggle("on", st.waSilenceOpen);
+        setExpanded(all, st.waSilenceOpen, {
+          controls: options,
+          controlsIdPrefix: "pn-wa-silence-opts",
+          activeClass: "on",
+          syncTarget: "display",
+        });
       },
       "plain",
     );
-    all.classList.toggle("on", st.waSilenceOpen);
+    setExpanded(all, st.waSilenceOpen, {
+      controls: options,
+      controlsIdPrefix: "pn-wa-silence-opts",
+      activeClass: "on",
+      syncTarget: "display",
+    });
     const ignore = actionButton(
       st.waIgnoreArmed ? "Confirmar: silenciar" : "Silenciar conversa",
       () => {
@@ -2338,8 +2354,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           label,
           () => {
             st.waSilenceOpen = false;
-            all.classList.remove("on");
-            options.style.display = "none";
+            setExpanded(all, false, {
+              controls: options,
+              activeClass: "on",
+              syncTarget: "display",
+            });
             void Bridge.whatsappSetSilence(silenceUntil(option, Date.now()));
           },
           "plain",

@@ -2,7 +2,7 @@
 // Desktop companion (WCAG 2.2 SC 2.1.1, SC 2.4.7, SC 2.5.7, SC 2.5.8, SC 4.1.2).
 
 import { trapFocus } from "./a11y";
-import { h, svg } from "./dom";
+import { describeControl, h, setPressed, svg, toggleButton } from "./dom";
 import { ICONS } from "./icons";
 
 export type IslandCornerId =
@@ -190,20 +190,24 @@ export class CompanionActionPopover {
             }),
           );
         }
-        const btn = h("button", {
-          type: "button",
-          class: "companion-pos-btn hit-target",
-          "data-corner": corner.id,
-          "aria-label": corner.fullLabel,
-          "aria-pressed": "false",
-          title: corner.fullLabel,
+        const btn = toggleButton({
+          pressed: false,
+          activeClass: "active",
+          attrs: {
+            class: "companion-pos-btn hit-target",
+            "data-corner": corner.id,
+            title: corner.fullLabel,
+          },
           text: corner.shortLabel,
-          onclick: (e) => {
+          onClick: (e) => {
             e.stopPropagation();
             posOpts.onSelect(corner.id);
             this.sync();
           },
         });
+        if (corner.fullLabel !== corner.shortLabel) {
+          describeControl(btn, corner.fullLabel, grid, "companion-corner-desc");
+        }
         this.cornerButtons.set(corner.id, btn);
         grid.append(btn);
       }
@@ -274,20 +278,21 @@ export class CompanionActionPopover {
         "aria-label": "Cantos da tela",
       });
       for (const corner of DESKTOP_CORNERS) {
-        grid.append(
-          h("button", {
-            type: "button",
-            class: "companion-pos-btn hit-target",
-            "data-desktop-corner": corner.id,
-            "aria-label": corner.fullLabel,
-            title: corner.fullLabel,
-            text: corner.shortLabel,
-            onclick: (e) => {
-              e.stopPropagation();
-              cornerOpts.onSelect(corner.id);
-            },
-          }),
-        );
+        const btn = h("button", {
+          type: "button",
+          class: "companion-pos-btn hit-target",
+          "data-desktop-corner": corner.id,
+          title: corner.fullLabel,
+          text: corner.shortLabel,
+          onclick: (e) => {
+            e.stopPropagation();
+            cornerOpts.onSelect(corner.id);
+          },
+        });
+        if (corner.fullLabel !== corner.shortLabel) {
+          describeControl(btn, corner.fullLabel, grid, "desktop-corner-desc");
+        }
+        grid.append(btn);
       }
       this.el.append(
         h(
@@ -333,8 +338,7 @@ export class CompanionActionPopover {
       const active = this.opts.islandPosition.getCorner();
       for (const [id, btn] of this.cornerButtons) {
         const selected = active === id;
-        btn.classList.toggle("active", selected);
-        btn.setAttribute("aria-pressed", selected ? "true" : "false");
+        setPressed(btn, selected, "active");
       }
     }
   }

@@ -2,7 +2,7 @@
 // dictation, a second click pastes. Flow pastes into the window in front, so
 // the field must keep the keyboard focus (mousedown never takes it).
 
-import { svg, h } from "./dom";
+import { setPressed, svg, toggleButton } from "./dom";
 import { FlowBridge, dictationModel } from "../core/flow";
 import { tl } from "../i18n/i18n";
 
@@ -11,11 +11,12 @@ const MIC =
 
 /** A mic button for `input`; hidden until Flow is on and its voice model is ready. */
 export function dictateButton(input: HTMLInputElement): HTMLButtonElement {
-  const btn = h(
-    "button",
-    { class: "dictate-btn", title: tl("Dictation") },
-    svg(MIC, 13, { stroke: 1.8 }),
-  ) as HTMLButtonElement;
+  const btn = toggleButton({
+    pressed: false,
+    label: tl("Dictation"),
+    attrs: { class: "dictate-btn", title: tl("Dictation") },
+    children: [svg(MIC, 13, { stroke: 1.8 })],
+  });
   btn.hidden = true;
   void FlowBridge.status().then((s) => {
     btn.hidden = !(s?.prefs.enabled && dictationModel(s).state === "ready");
@@ -30,7 +31,7 @@ export function dictateButton(input: HTMLInputElement): HTMLButtonElement {
       // Idle for 1.5 s after the click: Flow refused to start (no mic, no model).
       if (busy || Date.now() - since < 1500) return watch(since);
       active = false;
-      btn.classList.remove("on");
+      setPressed(btn, false);
     }, 300);
   };
   btn.addEventListener("mousedown", (e) => e.preventDefault());
@@ -40,7 +41,7 @@ export function dictateButton(input: HTMLInputElement): HTMLButtonElement {
       void FlowBridge.pillAction("finish");
     } else {
       active = true;
-      btn.classList.add("on");
+      setPressed(btn, true);
       void FlowBridge.pillAction("dictate");
       input.focus();
       watch(Date.now());

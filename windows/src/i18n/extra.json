@@ -10923,6 +10923,12 @@
     },
     "Triage filters": {
       "zh-Hans": "分拣筛选", "hi": "ट्राइएज फ़िल्टर", "es": "Filtros de clasificación", "ar": "مرشحات الفرز", "fr": "Filtres de tri", "bn": "ট্রায়াজ ফিল্টার", "pt-BR": "Filtros da triagem", "ru": "Фильтры сортировки", "id": "Filter triase", "de": "Triage-Filter", "tr": "Önceliklendirme filtreleri", "ko": "분류 필터", "ja": "トリアージのフィルター"
+    },
+    "Shuffle": {
+      "zh-Hans": "随机播放", "hi": "शफ़ल", "es": "Aleatorio", "ar": "تشغيل عشوائي", "fr": "Aléatoire", "bn": "শাফল", "pt-BR": "Ordem aleatória", "ru": "Перемешать", "id": "Acak", "de": "Zufallswiedergabe", "tr": "Karıştır", "ko": "셔플", "ja": "シャッフル"
+    },
+    "Repeat": {
+      "zh-Hans": "重复播放", "hi": "दोहराएं", "es": "Repetir", "ar": "تكرار", "fr": "Répéter", "bn": "পুনরাবৃত্তি", "pt-BR": "Repetir", "ru": "Повтор", "id": "Ulangi", "de": "Wiederholen", "tr": "Yinele", "ko": "반복", "ja": "リピート"
     }
   }
 }

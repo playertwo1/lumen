@@ -2,7 +2,7 @@
 // - Calendário popover mensal com navegação < > e cliques diretos nos dias
 // - Relógio analógico interativo 24h (horas -> minutos) + criação de predefinidos
 
-import { clear, h } from "../views/dom";
+import { clear, h, setPressed, toggleButton } from "../views/dom";
 import { pad2 } from "../core/format";
 import {
   buildMonthGrid,
@@ -239,25 +239,25 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
     icon("x"),
   );
 
-  const hourReadoutBtn = h("button", {
-    type: "button",
-    class: "tasks-clock-digit on",
-    "aria-label": "Selecionar hora",
-    onclick: () => {
+  const hourReadoutBtn = toggleButton({
+    pressed: true,
+    label: "Selecionar hora",
+    attrs: { class: "tasks-clock-digit" },
+    onClick: () => {
       step = "hour";
       syncUI();
     },
-  }) as HTMLButtonElement;
+  });
 
-  const minuteReadoutBtn = h("button", {
-    type: "button",
-    class: "tasks-clock-digit",
-    "aria-label": "Selecionar minutos",
-    onclick: () => {
+  const minuteReadoutBtn = toggleButton({
+    pressed: false,
+    label: "Selecionar minutos",
+    attrs: { class: "tasks-clock-digit" },
+    onClick: () => {
       step = "minute";
       syncUI();
     },
-  }) as HTMLButtonElement;
+  });
 
   const amBtn = h("button", {
     type: "button",
@@ -471,12 +471,10 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
   function syncUI() {
     hourReadoutBtn.textContent = pad2(hour);
     minuteReadoutBtn.textContent = pad2(minute);
-    hourReadoutBtn.classList.toggle("on", step === "hour");
-    minuteReadoutBtn.classList.toggle("on", step === "minute");
-    amBtn.classList.toggle("on", period === "am");
-    amBtn.setAttribute("aria-pressed", String(period === "am"));
-    pmBtn.classList.toggle("on", period === "pm");
-    pmBtn.setAttribute("aria-pressed", String(period === "pm"));
+    setPressed(hourReadoutBtn, step === "hour");
+    setPressed(minuteReadoutBtn, step === "minute");
+    setPressed(amBtn, period === "am");
+    setPressed(pmBtn, period === "pm");
     applyBtn.textContent =
       opts.mode === "preset"
         ? `Salvar predefinido ${currentHhmm()}`

@@ -2,7 +2,14 @@
 // leitura, resumo da caixa e preparo de rascunhos sem envio automático, além
 // de regras, palavras proibidas, VIPs e diário de triagem.
 
-import { h, clear, describeControl, scrollableRegion } from "../../views/dom";
+import {
+  armedActionButton,
+  type ArmedActionButtonHandle,
+  clear,
+  describeControl,
+  h,
+  scrollableRegion,
+} from "../../views/dom";
 import { wirePopupMenu } from "../../views/a11y";
 import {
   alertBanner,
@@ -463,26 +470,6 @@ function leaveRow(row: HTMLElement, done: () => void) {
   anim.oncancel = done;
 }
 
-/** Arma confirmação em dois cliques e desarma por Escape ou perda de foco (sem cronômetro). */
-function bindTwoClickConfirm(
-  btn: HTMLButtonElement,
-  idleText: string,
-  isBusy: () => boolean,
-) {
-  const disarm = () => {
-    if (isBusy() || !btn.classList.contains("is-armed")) return;
-    btn.classList.remove("is-armed");
-    btn.textContent = idleText;
-  };
-  btn.addEventListener("blur", () => disarm());
-  btn.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && btn.classList.contains("is-armed")) {
-      e.stopPropagation();
-      disarm();
-    }
-  });
-}
-
 type TriageCardOptions = {
   onReply?: (item: ClassifiedMail) => void;
 };
@@ -592,38 +579,27 @@ function mailCraftTriageCard(
       removeRow?: () => void;
       kind?: "" | "danger";
       label?: string;
+      descriptionContainer?: Element | null;
     } = {},
   ) => {
-    let busy = false;
-    const btn = button(
-      text,
-      () => {
-        if (busy) return;
-        if (optsBtn.confirm && !btn.classList.contains("is-armed")) {
-          btn.textContent = optsBtn.confirm;
-          btn.classList.add("is-armed");
-          return;
-        }
-        busy = true;
-        btn.classList.remove("is-armed");
-        btn.disabled = true;
-        btn.setAttribute("aria-busy", "true");
-        void run()
-          .then(() => (optsBtn.removeRow ? optsBtn.removeRow() : btn.remove()))
-          .catch((err) => {
-            busy = false;
-            btn.disabled = false;
-            btn.removeAttribute("aria-busy");
-            btn.textContent = text;
-            showError(err);
-          });
+    const cls = ["hub-btn", optsBtn.kind ?? "", "small"]
+      .filter(Boolean)
+      .join(" ");
+    const handle = armedActionButton({
+      idleText: text,
+      armedText: optsBtn.confirm,
+      description: optsBtn.label,
+      descriptionContainer: optsBtn.descriptionContainer,
+      idPrefix: "mail-action-desc",
+      attrs: { class: cls },
+      onConfirm: run,
+      onSuccess: (btn) => {
+        if (optsBtn.removeRow) optsBtn.removeRow();
+        else btn.remove();
       },
-      optsBtn.kind ?? "",
-      true,
-    );
-    if (optsBtn.confirm) bindTwoClickConfirm(btn, text, () => busy);
-    if (optsBtn.label) btn.setAttribute("aria-label", optsBtn.label);
-    return btn;
+      onError: (err) => showError(err),
+    });
+    return handle.el;
   };
 
   /** Depois de Apagar/Spam, no lugar da linha: "Desfazer" devolve a mensagem para a Entrada e para a lista. */
@@ -750,28 +726,23 @@ function mailCraftTriageCard(
     targets: ClassifiedMail[],
     idleText: string,
     armedText: string,
-    ariaLabel: string,
+    description: string,
     extraClass: string,
-  ) => {
-    const btn = button(
+    descriptionContainer?: Element | null,
+  ): ArmedActionButtonHandle =>
+    armedActionButton({
       idleText,
-      () => {
-        if (bulkBusy) return;
-        if (!btn.classList.contains("is-armed")) {
-          btn.classList.add("is-armed");
-          btn.textContent = armedText;
-          return;
-        }
+      armedText,
+      description,
+      descriptionContainer,
+      idPrefix: "mail-bulk-desc",
+      attrs: { class: `hub-btn danger small ${extraClass}` },
+      isBusy: () => bulkBusy,
+      manageBusy: false,
+      onConfirm: (btn) => {
         void bulkDelete(targets, btn);
       },
-      "danger",
-      true,
-    );
-    btn.classList.add(extraClass);
-    btn.setAttribute("aria-label", ariaLabel);
-    bindTwoClickConfirm(btn, idleText, () => bulkBusy);
-    return btn;
-  };
+    });
 
   /** Desfaz o lote: devolve para a Entrada, uma por vez, e as linhas voltam ao lugar. */
   const bulkUndoStrip = (done: { item: ClassifiedMail; at: number }[]) => {
@@ -894,15 +865,15 @@ function mailCraftTriageCard(
       const targets = items.filter(active.has);
       const extra: HTMLElement[] = [clearBtn];
       if (active.id === "apagar" && targets.length > 0) {
-        extra.push(
-          makeBulkButton(
-            targets,
-            `Apagar os ${targets.length}`,
-            `Apagar ${targets.length}? Clique de novo`,
-            `Apagar as ${targets.length} mensagens recomendadas (vão para Excluídos)`,
-            "mail-bulk-delete",
-          ),
+        const bulk = makeBulkButton(
+          targets,
+          `Apagar os ${targets.length}`,
+          `Apagar ${targets.length}? Clique de novo`,
+          `Apagar as ${targets.length} mensagens recomendadas (vão para Excluídos)`,
+          "mail-bulk-delete",
         );
+        extra.push(bulk.el);
+        if (bulk.description) extra.push(bulk.description);
       }
       filterNote.show(
         `Só ${active.caption}: ${targets.length} de ${items.length}`,
@@ -978,7 +949,7 @@ function mailCraftTriageCard(
         { class: "mail-section-head mail-triage-group" },
         groupToggle,
       );
-      let clearGroupBtn: HTMLButtonElement | null = null;
+      let clearGroupBtn: ArmedActionButtonHandle | null = null;
       if (isLowSignal) {
         clearGroupBtn = makeBulkButton(
           group,
@@ -986,8 +957,9 @@ function mailCraftTriageCard(
           `Apagar ${group.length}? Clique de novo`,
           `Mover todas as ${group.length} mensagens de ${title} para Excluídos`,
           "mail-group-clear",
+          groupHead,
         );
-        groupHead.append(clearGroupBtn);
+        groupHead.append(clearGroupBtn.el);
       }
 
       let left = group.length;
@@ -1016,9 +988,12 @@ function mailCraftTriageCard(
             left -= 1;
             countEl.textContent = String(left);
             if (clearGroupBtn) {
-              if (left === 0) clearGroupBtn.remove();
-              else if (!clearGroupBtn.classList.contains("is-armed"))
-                clearGroupBtn.textContent = `Limpar grupo (${left})`;
+              if (left === 0) {
+                clearGroupBtn.el.remove();
+                clearGroupBtn.description?.remove();
+              } else {
+                clearGroupBtn.setIdleText(`Limpar grupo (${left})`);
+              }
             }
             if (left === 0 && !filter) groupHead.classList.add("is-emptied");
           });
@@ -1046,6 +1021,7 @@ function mailCraftTriageCard(
             removeRow: gone("Excluídos"),
             kind: "danger",
             label: `${labelText} (vai para Excluídos): ${m.subject}`,
+            descriptionContainer: row,
           });
 
         const rowButtons = deletes

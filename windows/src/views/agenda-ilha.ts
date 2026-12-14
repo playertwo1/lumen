@@ -23,7 +23,7 @@ import {
 } from "../core/ilha-info";
 import { State } from "../core/state";
 import { washRGBA } from "../core/layout";
-import { clear, h, scrollableRegion } from "./dom";
+import { clear, h, scrollableRegion, toggleButton } from "./dom";
 import type { ViewActions, ViewHost } from "./views";
 
 const DAYS_AHEAD = 7;
@@ -270,22 +270,26 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
       const key = dayKey(date);
       const count = eventsOnDay(source, date).length;
       const inMonth = date.getMonth() === month.getMonth();
+      const isSelected = Boolean(selected && key === dayKey(selected));
       const classes = ["link-btn", "cal-day", "ag-day-btn"];
       if (key === todayKey) classes.push("today");
-      if (selected && key === dayKey(selected)) classes.push("sel");
       if (count && inMonth) classes.push("has");
-      const button = h("button", {
-        class: classes.join(" "),
-        "data-day": key,
-        "aria-label": `${date.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · ${count === 1 ? "1 compromisso" : `${count} compromissos`}`,
+      const button = toggleButton({
+        pressed: isSelected,
+        activeClass: "sel",
+        attrs: {
+          class: classes.join(" "),
+          "data-day": key,
+          "aria-label": `${date.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · ${count === 1 ? "1 compromisso" : `${count} compromissos`}`,
+        },
         // Um segundo clique no dia escolhido volta aos próximos dias.
         text: String(date.getDate()),
-        onclick: () => {
+        onClick: () => {
           selected = selected && dayKey(selected) === key ? null : date;
           drawn = "";
           State.notify();
         },
-      }) as HTMLButtonElement;
+      });
       if (!inMonth) button.classList.add("out");
       grid.append(button);
     }

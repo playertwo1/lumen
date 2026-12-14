@@ -367,6 +367,310 @@ export function badgedControl(opts: BadgedControlOptions): BadgedControlResult {
   return { el, badge: badgeEl, description: descEl };
 }
 
+function setText(el: Element, value: string | Msg) {
+  if (value instanceof Msg) {
+    const text = String(value);
+    write(el, "text", text);
+    bind(el, "text", value, text);
+  } else {
+    el.textContent = value;
+  }
+}
+
+/**
+ * Synchronizes a toggle button's `aria-pressed` attribute and optional active CSS class
+ * (WCAG 2.2 SC 4.1.2, G108).
+ */
+export function setPressed(
+  el: Element,
+  pressed: boolean,
+  activeClass: string | null = "on",
+): void {
+  el.setAttribute("aria-pressed", pressed ? "true" : "false");
+  if (activeClass) el.classList.toggle(activeClass, pressed);
+}
+
+export interface ToggleButtonOptions {
+  pressed: boolean;
+  /** CSS class toggled alongside `aria-pressed` (defaults to `"on"`). Pass `null` to skip class toggling. */
+  activeClass?: string | null;
+  /** Additional attributes for the `<button type="button">`. */
+  attrs?: Attrs;
+  /** Visible button text or localized `Msg` (live via `relabel()`). */
+  text?: string | Msg;
+  /** Localized `aria-label` for icon-only toggle buttons (ARIA14). */
+  label?: string | Msg;
+  /** Child nodes (e.g. icons or spans). */
+  children?: Child[];
+  /** Optional click handler. */
+  onClick?: EventListener;
+}
+
+/**
+ * Creates a `<button type="button">` toggle control with synchronized `aria-pressed`
+ * and active CSS class (WCAG 2.2 SC 4.1.2, G108, ARIA14).
+ */
+export function toggleButton(opts: ToggleButtonOptions): HTMLButtonElement {
+  const attrs: Attrs = {
+    ...opts.attrs,
+    type: "button",
+  };
+  if (opts.label !== undefined) attrs["aria-label"] = opts.label;
+  if (opts.text !== undefined) attrs.text = opts.text;
+  if (opts.onClick) attrs.onclick = opts.onClick;
+  const el = h("button", attrs, ...(opts.children ?? []));
+  setPressed(
+    el,
+    opts.pressed,
+    opts.activeClass === undefined ? "on" : opts.activeClass,
+  );
+  return el;
+}
+
+let controlsSeq = 0;
+
+function ensureElementId(el: Element, prefix: string): string {
+  const existing = el.getAttribute("id") || (el as HTMLElement).id;
+  if (existing) return existing;
+  const id = `${prefix}-${++controlsSeq}`;
+  el.setAttribute("id", id);
+  return id;
+}
+
+export interface SetExpandedOptions {
+  /**
+   * Controlled element. When an `Element` is passed, assigns a unique `id` if missing
+   * and sets `aria-controls`. Pass `null` to remove `aria-controls` when unmounted.
+   */
+  controls?: Element | null;
+  /** Prefix used when generating an `id` for `controls`. Defaults to `"a11y-region"`. */
+  controlsIdPrefix?: string;
+  /** Optional CSS class toggled on the trigger (e.g. `"open"` or `"on"`). */
+  activeClass?: string | null;
+  /** Optional visibility sync on `controls`: `"hidden"` toggles `el.hidden`, `"display"` toggles `style.display`. */
+  syncTarget?: "hidden" | "display" | null;
+}
+
+/**
+ * Synchronizes a disclosure trigger's `aria-expanded`, optional `aria-controls`,
+ * optional active CSS class, and optional controlled target visibility (WCAG 2.2 SC 4.1.2).
+ */
+export function setExpanded(
+  trigger: Element,
+  expanded: boolean,
+  opts: SetExpandedOptions = {},
+): void {
+  trigger.setAttribute("aria-expanded", expanded ? "true" : "false");
+  if (opts.activeClass) trigger.classList.toggle(opts.activeClass, expanded);
+  if (opts.controls === null) {
+    trigger.removeAttribute("aria-controls");
+  } else if (opts.controls) {
+    const id = ensureElementId(
+      opts.controls,
+      opts.controlsIdPrefix ?? "a11y-region",
+    );
+    trigger.setAttribute("aria-controls", id);
+    if (opts.syncTarget === "hidden") {
+      (opts.controls as HTMLElement).hidden = !expanded;
+    } else if (opts.syncTarget === "display") {
+      (opts.controls as HTMLElement).style.display = expanded ? "" : "none";
+    }
+  }
+}
+
+export interface DisclosureButtonOptions extends SetExpandedOptions {
+  expanded: boolean;
+  /** Additional attributes for the `<button type="button">`. */
+  attrs?: Attrs;
+  /** Visible button text or localized `Msg` (live via `relabel()`). */
+  text?: string | Msg;
+  /** Localized `aria-label` for icon-only disclosure buttons. */
+  label?: string | Msg;
+  /** Child nodes. */
+  children?: Child[];
+  /** Optional click handler. */
+  onClick?: EventListener;
+}
+
+/**
+ * Creates a `<button type="button">` disclosure trigger with synchronized `aria-expanded`
+ * and `aria-controls` (WCAG 2.2 SC 4.1.2).
+ */
+export function disclosureButton(
+  opts: DisclosureButtonOptions,
+): HTMLButtonElement {
+  const attrs: Attrs = {
+    ...opts.attrs,
+    type: "button",
+  };
+  if (opts.label !== undefined) attrs["aria-label"] = opts.label;
+  if (opts.text !== undefined) attrs.text = opts.text;
+  if (opts.onClick) attrs.onclick = opts.onClick;
+  const el = h("button", attrs, ...(opts.children ?? []));
+  setExpanded(el, opts.expanded, opts);
+  return el;
+}
+
+export type ArmedButtonState = "idle" | "armed" | "busy";
+
+export interface ArmedActionButtonOptions {
+  /** Visible text while idle (live `Msg` supported via `relabel()`). */
+  idleText: string | Msg;
+  /** Visible text while armed; if omitted, the first click executes immediately. */
+  armedText?: string | Msg;
+  /** Optional visible text while busy. */
+  busyText?: string | Msg;
+  /** Supplemental context attached via `describeControl` so visible text stays the accessible name (SC 2.5.3). */
+  description?: string | Msg | null;
+  /** Optional container where the `.sr-only` description span is appended. */
+  descriptionContainer?: Element | null;
+  /** Optional id prefix for `describeControl`. Defaults to `"armed-desc"`. */
+  idPrefix?: string;
+  /** Additional attributes for `<button type="button">`. */
+  attrs?: Attrs;
+  /** Optional external busy guard (e.g. shared bulk operation flag). */
+  isBusy?: () => boolean;
+  /** Executed on confirmation click. */
+  onConfirm: (el: HTMLButtonElement) => void | Promise<void>;
+  /** Called if `onConfirm` rejects. */
+  onError?: (err: unknown, el: HTMLButtonElement) => void;
+  /** Called after `onConfirm` resolves. */
+  onSuccess?: (el: HTMLButtonElement) => void;
+  /**
+   * When `true` (default), sets busy state while `onConfirm` is pending and resets to idle on error.
+   * Set `false` when the caller manages busy/progress text manually.
+   */
+  manageBusy?: boolean;
+}
+
+export interface ArmedActionButtonHandle {
+  el: HTMLButtonElement;
+  description: HTMLSpanElement | null;
+  readonly state: ArmedButtonState;
+  arm(): void;
+  disarm(): void;
+  setBusy(busy: boolean, text?: string | Msg): void;
+  setIdleText(text: string | Msg): void;
+}
+
+/**
+ * Creates a two-click confirmation `<button type="button">` managing idle, armed (`.is-armed`),
+ * busy (`disabled` + `aria-busy="true"`), and blur/Escape disarming, while keeping visible text
+ * as the accessible name and attaching supplemental context via `describeControl` (SC 4.1.2, SC 2.5.3).
+ */
+export function armedActionButton(
+  opts: ArmedActionButtonOptions,
+): ArmedActionButtonHandle {
+  let currentIdleText: string | Msg = opts.idleText;
+  let state: ArmedButtonState = "idle";
+  const manageBusy = opts.manageBusy ?? true;
+
+  const el = h("button", {
+    ...opts.attrs,
+    type: "button",
+    text: currentIdleText,
+  });
+
+  let description: HTMLSpanElement | null = null;
+  if (opts.description != null && String(opts.description) !== "") {
+    description = describeControl(
+      el,
+      opts.description,
+      opts.descriptionContainer,
+      opts.idPrefix ?? "armed-desc",
+    );
+  }
+
+  const isCurrentlyBusy = () => state === "busy" || Boolean(opts.isBusy?.());
+
+  const arm = () => {
+    if (isCurrentlyBusy() || opts.armedText == null) return;
+    state = "armed";
+    el.classList.add("is-armed");
+    setText(el, opts.armedText);
+  };
+
+  const disarm = () => {
+    if (isCurrentlyBusy() || state !== "armed") return;
+    state = "idle";
+    el.classList.remove("is-armed");
+    setText(el, currentIdleText);
+  };
+
+  const setBusy = (busy: boolean, text?: string | Msg) => {
+    if (busy) {
+      state = "busy";
+      el.classList.remove("is-armed");
+      el.disabled = true;
+      el.setAttribute("disabled", "");
+      el.setAttribute("aria-busy", "true");
+      if (text !== undefined) setText(el, text);
+      else if (opts.busyText !== undefined) setText(el, opts.busyText);
+    } else {
+      state = "idle";
+      el.disabled = false;
+      el.removeAttribute("disabled");
+      el.removeAttribute("aria-busy");
+      setText(el, text ?? currentIdleText);
+    }
+  };
+
+  const setIdleText = (text: string | Msg) => {
+    currentIdleText = text;
+    if (state === "idle") setText(el, currentIdleText);
+  };
+
+  el.addEventListener("blur", () => disarm());
+  el.addEventListener("keydown", (e) => {
+    if ((e as KeyboardEvent).key === "Escape" && state === "armed") {
+      e.stopPropagation();
+      disarm();
+    }
+  });
+  el.addEventListener("click", () => {
+    if (isCurrentlyBusy()) return;
+    if (opts.armedText != null && state !== "armed") {
+      arm();
+      return;
+    }
+    if (!manageBusy) {
+      state = "idle";
+      el.classList.remove("is-armed");
+      void opts.onConfirm(el);
+      return;
+    }
+    setBusy(true);
+    let result: void | Promise<void>;
+    try {
+      result = opts.onConfirm(el);
+    } catch (err) {
+      setBusy(false);
+      opts.onError?.(err, el);
+      return;
+    }
+    void Promise.resolve(result)
+      .then(() => {
+        opts.onSuccess?.(el);
+      })
+      .catch((err) => {
+        setBusy(false);
+        opts.onError?.(err, el);
+      });
+  });
+
+  return {
+    el,
+    description,
+    get state() {
+      return state;
+    },
+    arm,
+    disarm,
+    setBusy,
+    setIdleText,
+  };
+}
+
 // ── Keyboard list rows (Ctrl+↓ Ctrl+↑ Ctrl+O) ─────────────────────────────────
 
 const rowOpens = new WeakMap<Element, () => void>();

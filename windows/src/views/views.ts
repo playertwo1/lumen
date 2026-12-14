@@ -2,7 +2,16 @@
 // colours and wording are copied from the Swift views so both platforms read
 // identically.
 
-import { h, svg, clear, dot, highlightRow, listRows, openRow } from "./dom";
+import {
+  h,
+  svg,
+  clear,
+  dot,
+  highlightRow,
+  listRows,
+  openRow,
+  setPressed,
+} from "./dom";
 import { announce } from "../core/live-region";
 import { trapFocus, wireTablist } from "./a11y";
 import { ICONS } from "./icons";
@@ -111,10 +120,10 @@ function btn(
   kind: "primary" | "secondary",
   onClick: () => void,
   kbd?: string,
-): HTMLElement {
+): HTMLButtonElement {
   return h(
     "button",
-    { class: `btn ${kind}`, onclick: onClick },
+    { type: "button", class: `btn ${kind}`, onclick: onClick },
     h("span", { text: label }),
     kbd ? h("span", { class: "kbd", text: kbd }) : null,
   );
@@ -1532,6 +1541,7 @@ function buildQuestion(actions: ViewActions): ViewHost {
           else picked.add(option.label);
           State.notify();
         });
+        if (q.multiSelect) setPressed(button, on, null);
         if (option.description) button.title = option.description;
         row.append(button);
       }
@@ -1539,7 +1549,12 @@ function buildQuestion(actions: ViewActions): ViewHost {
         const done = btn(tl("Done"), "primary", () => {
           if (picked.size > 0) next(q.question, [...picked], questions.length);
         });
-        if (picked.size === 0) done.classList.add("off");
+        const empty = picked.size === 0;
+        done.disabled = empty;
+        if (empty) {
+          done.setAttribute("disabled", "");
+          done.classList.add("off");
+        }
         row.append(done);
       }
       row.append(

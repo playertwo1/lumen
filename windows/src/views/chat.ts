@@ -6,7 +6,16 @@
 // model name above the text field opens the picker: provider chips, then the
 // models of the chosen provider, asked for only once it is picked.
 
-import { h, svg, clear, scrollableRegion } from "./dom";
+import {
+  h,
+  svg,
+  clear,
+  disclosureButton,
+  scrollableRegion,
+  setExpanded,
+  setPressed,
+  toggleButton,
+} from "./dom";
 import {
   alertBanner,
   announce,
@@ -201,15 +210,17 @@ function buildPicker(onChange: () => void): Picker {
       chatGptConnected,
     )) {
       const on = p.id === State.settings.chatProvider;
-      const chip = h(
-        "button",
-        {
-          class: on ? "picker-chip on" : "picker-chip",
+      const chip = toggleButton({
+        pressed: on,
+        attrs: {
+          class: "picker-chip",
           style: `--accent:${p.accent}`,
         },
-        h("i", { class: "picker-dot" }),
-        h("span", { text: t(p.name) }),
-      );
+        children: [
+          h("i", { class: "picker-dot" }),
+          h("span", { text: t(p.name) }),
+        ],
+      });
       chip.addEventListener("click", () => {
         if (p.id === State.settings.chatProvider) return;
         State.settings = { ...State.settings, chatProvider: p.id };
@@ -245,16 +256,18 @@ function buildPicker(onChange: () => void): Picker {
     const current = ownModel ? "" : activeModel(State.settings);
     for (const m of models) {
       const on = m.id === current;
-      const row = h(
-        "button",
-        {
-          class: on ? "picker-model on" : "picker-model",
+      const row = toggleButton({
+        pressed: on,
+        attrs: {
+          class: "picker-model",
           style: `--accent:${p.accent}`,
           title: m.id,
         },
-        h("span", { class: "picker-model-name", text: m.label }),
-        on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
-      );
+        children: [
+          h("span", { class: "picker-model-name", text: m.label }),
+          on ? svg(ICONS.check, 11, { stroke: 2.2 }) : null,
+        ],
+      });
       row.addEventListener("click", () => {
         if (!m.id) return close();
         State.settings = withModel(State.settings, p.id, m.id);
@@ -408,32 +421,27 @@ export function buildPrompt(
 
   const modelDot = h("i", { class: "model-dot" });
   const modelName = h("span", { class: "model-name" });
-  const modelBtn = h(
-    "button",
-    { class: "model-btn", title: tl(STRINGS.switchModel) },
-    modelDot,
-    modelName,
-    svg(ICONS.chevronUpDown, 9, { stroke: 2 }),
-  );
+  const modelBtn = disclosureButton({
+    expanded: false,
+    activeClass: "open",
+    attrs: { class: "model-btn", title: tl(STRINGS.switchModel) },
+    children: [modelDot, modelName, svg(ICONS.chevronUpDown, 9, { stroke: 2 })],
+  });
   // The Mail switch (classic Outlook, Windows): on, the AI sees the latest messages and may
   // prepare actions on them, which run only after a click on the plan's card.
-  const mailBtn = h(
-    "button",
-    {
-      type: "button",
-      class: MailChat.on ? "mail-toggle on" : "mail-toggle",
-      "aria-pressed": MailChat.on,
+  const mailBtn = toggleButton({
+    pressed: MailChat.on,
+    attrs: {
+      class: "mail-toggle",
       title: tl(
         "Lets the AI see your latest messages and prepare actions on them. Nothing happens until you click Run.",
       ),
     },
-    h("span", { text: "✉" }),
-    h("span", { text: tl("Mail") }),
-  );
-  mailBtn.addEventListener("click", () => {
-    MailChat.on = !MailChat.on;
-    mailBtn.classList.toggle("on", MailChat.on);
-    mailBtn.setAttribute("aria-pressed", String(MailChat.on));
+    children: [h("span", { text: "✉" }), h("span", { text: tl("Mail") })],
+    onClick: () => {
+      MailChat.on = !MailChat.on;
+      setPressed(mailBtn, MailChat.on);
+    },
   });
   const modelRow = h("div", { class: "model-row" }, modelBtn);
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
@@ -484,6 +492,11 @@ export function buildPrompt(
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
+  });
+  setExpanded(modelBtn, false, {
+    controls: picker.el,
+    controlsIdPrefix: "chat-model-picker",
+    activeClass: "open",
   });
   body.append(chipRow, log, picker.el, statusRow, errorBanner, modelRow);
   if (attach) body.append(attach.menu, attach.chipRow);
@@ -545,10 +558,8 @@ export function buildPrompt(
     cancelBtn.disabled = !sending;
 
     pauseBtn.textContent = t(State.paused ? STRINGS.paused : STRINGS.pause);
-    pauseBtn.classList.toggle("on", State.paused);
-    pauseBtn.setAttribute("aria-pressed", String(State.paused));
-    mailBtn.classList.toggle("on", MailChat.on);
-    mailBtn.setAttribute("aria-pressed", String(MailChat.on));
+    setPressed(pauseBtn, State.paused);
+    setPressed(mailBtn, MailChat.on);
   }
 
   pauseBtn.addEventListener("click", () => {
@@ -574,7 +585,10 @@ export function buildPrompt(
           ? `${picked} · Plano ChatGPT`
           : "Plano ChatGPT"
         : picked || t(STRINGS.noModel);
-    modelBtn.classList.toggle("open", picker.isOpen);
+    setExpanded(modelBtn, picker.isOpen, {
+      controls: picker.el,
+      activeClass: "open",
+    });
     modelBtn.disabled = sending;
   }
 

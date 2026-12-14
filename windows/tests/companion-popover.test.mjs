@@ -207,10 +207,17 @@ test("CompanionActionPopover in Island mode traps focus, restores on Escape, and
     );
   }
 
-  // Click "Inferior direito" corner preset
+  // Click "Inferior direito" corner preset (visible text "Inf. dir." is accessible name; fullLabel via aria-describedby)
   const bottomRight = popover.el.querySelector('[data-corner="bottomRight"]');
   assert.ok(bottomRight);
-  assert.equal(bottomRight.getAttribute("aria-label"), "Inferior direito");
+  assert.equal(bottomRight.getAttribute("aria-label"), null);
+  assert.equal(bottomRight.textContent, "Inf. dir.");
+  const bottomRightDescId = bottomRight.getAttribute("aria-describedby");
+  assert.ok(bottomRightDescId);
+  assert.equal(
+    popover.el.querySelector(`#${bottomRightDescId}`)?.textContent,
+    "Inferior direito",
+  );
   bottomRight.fire("click");
   assert.equal(State.settings.islandCorner, "bottomRight");
   assert.equal(bottomRight.getAttribute("aria-pressed"), "true");
