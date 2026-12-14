@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::{json, Value};
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::agenda::fontes::{AgendaEvent, AgendaSource, SourceReport, SOURCE_ORBIT};
 use crate::mochi::registry::{
@@ -113,6 +113,19 @@ pub(crate) async fn open_count() -> Option<usize> {
 
 // ── O quadro (J5.2) ───────────────────────────────────────────────────────────
 
+/// As pendências do Orbit em modo somente leitura (sem tokens de escrita), para o painel da Ilha.
+pub(crate) async fn read_only_cards() -> Vec<dados::Card> {
+    let t = transport();
+    match estado::read(t.as_deref(), &STATE, now_utc_ms()).await {
+        Ok(items) => dados::cards(&items, &today(), |_| String::new()),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn notify_island(app: &AppHandle) {
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
+}
+
 async fn current_board() -> Board {
     let t = transport();
     let mut board = estado::board(t.as_deref(), &STATE, now_utc_ms(), &today()).await;
@@ -123,14 +136,14 @@ async fn current_board() -> Board {
 /// As pendências do Orbit como cartões, e o estado ("ok", "notConfigured" ou "offline"). Só leitura.
 #[tauri::command]
 pub async fn orbit_board(window: WebviewWindow) -> Result<Board, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(current_board().await)
 }
 
 /// Guarda a pasta do Orbit (vazia desliga a integração). Só o caminho vai para disco.
 #[tauri::command]
 pub async fn orbit_set_root(window: WebviewWindow, root: Option<String>) -> Result<Board, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     estado::save_config(&estado::config_path(), root.as_deref())?;
     STATE
         .lock()
@@ -143,6 +156,7 @@ pub async fn orbit_set_root(window: WebviewWindow, root: Option<String>) -> Resu
         "orbit: desligado"
     };
     crate::log::line(what);
+    notify_island(window.app_handle());
     Ok(current_board().await)
 }
 
@@ -150,7 +164,7 @@ pub async fn orbit_set_root(window: WebviewWindow, root: Option<String>) -> Resu
 /// de uma pasta que passa na mesma validação do "Conectar"; não grava nada.
 #[tauri::command]
 pub async fn orbit_detect(window: WebviewWindow) -> Result<Option<String>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     tauri::async_runtime::spawn_blocking(|| {
         let home = crate::platform::home_dir();
         let lines = detectar::running_deno_cmdlines();
@@ -163,7 +177,7 @@ pub async fn orbit_detect(window: WebviewWindow) -> Result<Option<String>, Strin
 /// Clientes do Orbit pelo nome, para o formulário de nova pendência. Só leitura.
 #[tauri::command]
 pub async fn orbit_clients(window: WebviewWindow, query: String) -> Result<Vec<ClientHit>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let Some(t) = transport() else {
         return Err(mcp::OrbitError::NotConfigured.to_string());
     };
@@ -175,7 +189,7 @@ pub async fn orbit_clients(window: WebviewWindow, query: String) -> Result<Vec<C
 /// "Responder cliente PJ" (J5.5): abre o painel do Orbit no navegador. Nada é enviado daqui.
 #[tauri::command]
 pub fn orbit_open(window: WebviewWindow) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let cfg = config().ok_or_else(|| mcp::OrbitError::NotConfigured.to_string())?;
     crate::platform::open_url(&estado::panel_url(cfg.web_port));
     Ok(())
@@ -248,7 +262,7 @@ pub async fn orbit_complete(
     id: String,
     token: String,
 ) -> Result<ActionResult, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
@@ -259,6 +273,7 @@ pub async fn orbit_complete(
         json!({ "card": id, "token": token }),
     )
     .await?;
+    notify_island(&app);
     Ok(result_of(current_board().await, &output, false))
 }
 
@@ -275,7 +290,7 @@ pub async fn orbit_create(
     due_on: Option<String>,
     due_time: Option<String>,
 ) -> Result<ActionResult, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if token.len() > 128 || client_id.len() > 64 || action.len() > estado::MAX_ACTION * 4 {
         return Err("pedido inválido".into());
     }
@@ -287,6 +302,7 @@ pub async fn orbit_create(
         input["dueTime"] = Value::String(h);
     }
     let output = invoke(&app, runtime.inner(), TOOL_CREATE, input).await?;
+    notify_island(&app);
     Ok(result_of(current_board().await, &output, true))
 }
 

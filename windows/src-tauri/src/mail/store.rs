@@ -63,6 +63,7 @@ pub struct Store {
     pub journal: Vec<JournalEntry>,
     pub sent: Vec<SentEntry>,
     pub kanban: KanbanMail,
+    pub classified: Vec<super::classify::Item>,
     seen: Vec<String>,
     seen_set: std::collections::HashSet<String>,
     dir: Option<PathBuf>,
@@ -87,6 +88,7 @@ impl Store {
             journal: read(&dir, "journal.json").unwrap_or_default(),
             sent: read(&dir, "sent.json").unwrap_or_default(),
             kanban: read(&dir, "kanban.json").unwrap_or_default(),
+            classified: read(&dir, "classified.json").unwrap_or_default(),
             seen_set: seen.iter().cloned().collect(),
             seen,
             dir: Some(dir),
@@ -319,6 +321,11 @@ impl Store {
         self.write("kanban.json", &self.kanban);
     }
 
+    pub fn save_classified(&mut self, items: &[super::classify::Item]) {
+        self.classified = items.iter().take(KEEP).cloned().collect();
+        self.write("classified.json", &self.classified);
+    }
+
     pub fn record_sent(&mut self, entry: SentEntry) {
         self.sent.insert(0, entry);
         self.sent.truncate(KEEP);
@@ -395,6 +402,55 @@ mod tests {
         assert!(again.is_seen("a") && !again.is_seen("c"));
         assert_eq!(again.journal.len(), 1);
         assert_eq!(again.settings.banned, vec!["promo"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn classified_triage_survives_restart_and_rebuilds_kanban_cards() {
+        let dir =
+            std::env::temp_dir().join(format!("coucou-mail-classified-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut s = Store::load(dir.clone());
+        assert!(s.classified.is_empty());
+        s.set_personal(Some("pessoal@sintetico.test".into()));
+        let item = super::super::classify::Item {
+            message: super::super::outlook::Message {
+                entry_id: "e-1".into(),
+                store_id: "mailcraft".into(),
+                account: "pessoal@sintetico.test".into(),
+                sender_name: "Ana Sintetica".into(),
+                address: "ana@sintetico.test".into(),
+                subject: "Boleto sintetico".into(),
+                date: 1_700_000_000_000,
+                unread: true,
+                flagged: false,
+                local: "2026-12-13 10:00".into(),
+            },
+            category: "conta".into(),
+            recommend: "manter".into(),
+            reason: "Conta a pagar".into(),
+        };
+        s.save_classified(std::slice::from_ref(&item));
+
+        let reloaded = Store::load(dir.clone());
+        assert_eq!(reloaded.classified, vec![item]);
+        let cards = super::super::cartoes::build(
+            &reloaded.classified,
+            &reloaded.kanban,
+            &mut std::collections::HashMap::new(),
+        );
+        assert_eq!(cards.len(), 1);
+        assert_eq!(cards[0].title, "Ana Sintetica");
+
+        // Limpar também persiste em disco.
+        let mut cleared = reloaded;
+        cleared.save_classified(&[]);
+        assert!(Store::load(dir.clone()).classified.is_empty());
+
+        // Arquivo corrompido cai em lista vazia sem quebrar a inicialização.
+        std::fs::write(dir.join("classified.json"), b"{invalido").unwrap();
+        assert!(Store::load(dir.clone()).classified.is_empty());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

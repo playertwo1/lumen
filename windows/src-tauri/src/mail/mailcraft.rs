@@ -382,8 +382,8 @@ pub fn new_nonce() -> Result<String, String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-#[allow(dead_code)]
-pub fn compute_proof(key: &str, nonce: &str) -> String {
+#[cfg(test)]
+fn compute_proof(key: &str, nonce: &str) -> String {
     let k = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes());
     let msg = format!("{LABEL}{nonce}");
     let tag = ring::hmac::sign(&k, msg.as_bytes());

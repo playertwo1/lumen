@@ -2,11 +2,11 @@
 // abas com dados sintéticos. O que o Rust faz (o tamanho da janela, os comandos, a recusa de outra
 // janela) está testado em src-tauri/src/island.rs, painel/mod.rs e mail/painel.rs.
 
-import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { flush } from "./helpers.mjs";
+import { beforeEach, mock, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { flush } from "./helpers.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -3022,11 +3022,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
     "o contador da aba Meu dia leva as atrasadas e as de hoje",
   );
   // Concluir: a tarefa de hoje sai, o aviso traz Desfazer, e Desfazer manda de volta (toggleDone duas vezes).
-  const concluir = page
-    .find("button")
-    .filter((b) =>
-      (b.getAttribute("aria-label") ?? "").startsWith("Concluir:"),
-    );
+  const concluir = page.find(".pn-check");
   assert.equal(concluir.length, 2);
   assert.deepEqual(
     concluir.map((b) => b.getAttribute("aria-label")),
@@ -3729,11 +3725,13 @@ test("Meu dia, Part A: campo inline de tarefa dentro do cartão Tarefas sem cart
     0,
     "o cartão separado do Lumen deixou de existir",
   );
-  // Pendência do quadro aparece em Precisa de você com rótulo Quadro e aria-label completo.
+  // Pendência do quadro aparece em Precisa de você com botões Concluir e Quadro.
   const precisa = colunas[0].find(".pn-dia-needs")[0];
   assert.ok(precisa, "Precisa de você usa classe dedicada");
-  const abrirBtn = precisa.find("button")[0];
-  assert.equal(abrirBtn.textContent, "Quadro");
+  const abrirBtn = precisa
+    .find("button")
+    .find((b) => b.textContent === "Quadro");
+  assert.ok(abrirBtn, "botão Quadro presente na linha da pendência");
   assert.match(
     abrirBtn.getAttribute("aria-label") ?? "",
     /Abrir no quadro: Enviar a proposta/,
@@ -3910,6 +3908,108 @@ test("aba Quadro: as colunas abertas, Mostrar concluídas, o cartão abre na aba
   assert.ok(
     !sent.some(([c]) => /send|approve/.test(c)),
     "nada é enviado nem aprovado",
+  );
+  painel.setShown(false);
+});
+
+test("aba Quadro: arrastar-e-soltar, atalhos de teclado e Desfazer via flash usam moveToken renovado sem envios", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let currentCards = [
+    card({
+      id: "c-ana",
+      title: "Ana Sintetica",
+      column: "precisa",
+      moveToken: "tok-p1",
+    }),
+    card({
+      id: "s-codex",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · painel",
+      summary: null,
+      draft: null,
+      moveToken: "tok-s1",
+    }),
+  ];
+  const moves = [];
+  const sent = fakeRust({
+    board: { available: true, brain: "ok", cards: currentCards },
+    messages: { messages: [], more: "" },
+    on: {
+      painel_move: (args) => {
+        moves.push(args);
+        currentCards = currentCards.map((c) =>
+          c.id === args.id
+            ? { ...c, column: args.to, moveToken: `${args.token}-fresh` }
+            : c,
+        );
+        return { available: true, brain: "ok", cards: currentCards };
+      },
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+
+  // 1. Arrastar sessão delegada sobre Precisa de você é rejeitado.
+  const sesEl = page.querySelector('[data-card-id="s-codex"]');
+  const precisaCol = page.querySelector('[data-column="precisa"]');
+  const afazerCol = page.querySelector('[data-column="afazer"]');
+  assert.ok(sesEl && precisaCol && afazerCol);
+  const dt = { effectAllowed: "", dropEffect: "", setData() {} };
+  sesEl.fire("dragstart", { dataTransfer: dt });
+  const invalidOver = precisaCol.fire("dragover", { dataTransfer: dt });
+  assert.equal(invalidOver.defaultPrevented, false);
+  precisaCol.fire("drop", { dataTransfer: dt });
+  await flush();
+  assert.equal(moves.length, 0, "sessão delegada não cai em Precisa de você");
+
+  // 2. Arrastar conversa de Precisa de você para A fazer move e exibe flash com Desfazer.
+  const anaEl = page.querySelector('[data-card-id="c-ana"]');
+  anaEl.fire("dragstart", { dataTransfer: dt });
+  const validOver = afazerCol.fire("dragover", { dataTransfer: dt });
+  assert.equal(validOver.defaultPrevented, true);
+  afazerCol.fire("drop", { dataTransfer: dt });
+  await flush();
+  assert.deepEqual(moves[0], { id: "c-ana", token: "tok-p1", to: "afazer" });
+  const flash = page.querySelector(".pn-flash");
+  assert.ok(flash);
+  assert.equal(flash.getAttribute("role"), "status");
+  assert.equal(flash.getAttribute("aria-live"), "off");
+  assert.match(flash.textContent, /Movido "Ana Sintetica" para A fazer/);
+
+  // 3. Clicar em Desfazer no flash restaura usando o moveToken renovado.
+  const undoBtn = flash
+    .find("button")
+    .find((b) => b.textContent === "Desfazer");
+  assert.ok(undoBtn, "barra flash oferece Desfazer");
+  undoBtn.fire("click");
+  await flush();
+  assert.deepEqual(moves[1], {
+    id: "c-ana",
+    token: "tok-p1-fresh",
+    to: "precisa",
+  });
+
+  // 4. Após Desfazer, c-ana está focado; j avança para s-codex, d move para Feito, Ctrl+Z desfaz.
+  const pnEl = page.querySelector(".pn");
+  pnEl.fire("keydown", { key: "j" });
+  pnEl.fire("keydown", { key: "d" });
+  await flush();
+  assert.deepEqual(moves[2], { id: "s-codex", token: "tok-s1", to: "feito" });
+  pnEl.fire("keydown", { key: "z", ctrlKey: true });
+  await flush();
+  assert.deepEqual(moves[3], {
+    id: "s-codex",
+    token: "tok-s1-fresh",
+    to: "afazer",
+  });
+  assert.ok(
+    !sent.some(([c]) => /send|approve/.test(c)),
+    "triagem e desfazer no painel nunca disparam envios",
   );
   painel.setShown(false);
 });
@@ -4115,18 +4215,30 @@ test("Meu dia: Amanhã, clique no título para Tarefas, Desfazer em adiar/reagen
   painel.select("dia");
   await flush();
 
-  // Clique no título abre a tarefa em Tarefas via tasks_open_page(id)
+  // Clique no título expande o editor inline (sem abrir o Hub) e Abrir no Hub aciona tasks_open_page(id)
   const linkBtn = page
     .find(".pn-dia-task-link")
     .find((b) => b.textContent === "Revisar contrato");
   assert.ok(linkBtn, "título da tarefa é clicável");
   linkBtn.fire("click");
   await flush();
+  assert.equal(
+    sent.filter(([c]) => c === "tasks_open_page").length,
+    0,
+    "clique no título abre editor inline em vez do Hub",
+  );
+  const editor = page.find(".pn-dia-task-editor")[0];
+  assert.ok(editor, "editor inline aparece na linha clicada");
+  editor
+    .find("button")
+    .find((b) => b.textContent === "Abrir no Hub")
+    .fire("click");
+  await flush();
   assert.ok(
     sent.some(
       ([c, a]) => c === "tasks_open_page" && a?.taskId === "t-atrasada",
     ),
-    "clique no título abre a tarefa no Hub",
+    "ação explícita Abrir no Hub abre a tarefa no Hub",
   );
 
   // Adiar 1 h traz Desfazer no flash
@@ -6005,4 +6117,181 @@ test("Triagem de E-mails: Abrir exibe mensagem no painel sem disparar mail_open 
     "ação secundária na mensagem dispara mail_open",
   );
   painel.setShown(false);
+});
+
+test("select('quadro') dispara painel_board imediatamente e evento whatsapp-pessoal sincroniza em tempo real", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-inicial", title: "Inicial Sintetica" })],
+  };
+  const sent = fakeRust({
+    on: {
+      painel_board: () => currentBoard,
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // Ao selecionar a aba quadro, dispara painel_board imediatamente e exibe os cartões atualizados.
+  currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-aba", title: "Atualizada ao Abrir Aba" })],
+  };
+  let mark = sent.length;
+  painel.select("quadro");
+  await flush();
+  await flush();
+  assert.ok(
+    sent.slice(mark).some(([cmd]) => cmd === "painel_board"),
+    "select('quadro') dispara painel_board imediatamente",
+  );
+  assert.match(page.textContent, /Atualizada ao Abrir Aba/);
+
+  // Evento em tempo real do Rust atualiza o quadro imediatamente sem esperar o polling de 20 s.
+  currentBoard = {
+    available: true,
+    brain: "ok",
+    cards: [card({ id: "c-rt", title: "Sincronizada Tempo Real" })],
+  };
+  mark = sent.length;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  await flush();
+  assert.ok(
+    sent.slice(mark).some(([cmd]) => cmd === "painel_board"),
+    "evento whatsapp-pessoal dispara painel_board imediatamente",
+  );
+  assert.match(page.textContent, /Sincronizada Tempo Real/);
+
+  // Com o painel fechado, o evento não dispara leitura de fundo.
+  painel.setShown(false);
+  await flush();
+  mark = sent.length;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  assert.equal(
+    sent.slice(mark).filter(([cmd]) => cmd === "painel_board").length,
+    0,
+    "com o painel escondido não dispara painel_board",
+  );
+});
+
+test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura seguinte volta a funcionar", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let failBoard = true;
+  fakeRust({
+    on: {
+      painel_board: () => {
+        if (failBoard)
+          return Promise.reject("Falha sintética ao ler o quadro.");
+        return {
+          available: true,
+          brain: "ok",
+          cards: [card({ id: "c-ok", title: "Cartão Recuperado" })],
+        };
+      },
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  await flush();
+
+  const errEl = page.find(".pn-q-error")[0];
+  assert.ok(errEl, "exibe alerta de erro na aba Quadro");
+  assert.match(errEl.textContent, /Falha sintética ao ler o quadro\./);
+
+  // Quando o quadro volta a responder, o erro some e os cartões entram na tela.
+  failBoard = false;
+  emit("whatsapp-pessoal", null);
+  await flush();
+  await flush();
+  assert.equal(
+    page.find(".pn-q-error").length,
+    0,
+    "erro é limpo após recarga com sucesso",
+  );
+  assert.match(page.textContent, /Cartão Recuperado/);
+});
+
+test("aba Quadro: cartões do Orbit aparecem com rótulo Orbit em modo somente leitura (sem Concluir nem Mover)", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  fakeRust({
+    board: {
+      available: false,
+      brain: "ok",
+      cards: [
+        card({
+          id: "orbit-42",
+          kind: "orbit",
+          column: "precisa",
+          title: "Revisar proposta PJ",
+          summary: "Cliente Sintético · Prazo 15/12 · Atrasada",
+          moveToken: "",
+        }),
+        card({
+          id: "c-wa",
+          kind: "conversa",
+          column: "precisa",
+          title: "Ana Sintetica",
+          moveToken: "tok-wa",
+        }),
+      ],
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  await flush();
+
+  const orbitCard = page
+    .find(".pn-q-card")
+    .find((el) => el.getAttribute("data-card-id") === "orbit-42");
+  assert.ok(orbitCard, "cartão do Orbit aparece na coluna");
+  assert.match(orbitCard.textContent, /Orbit/);
+  assert.match(orbitCard.textContent, /Revisar proposta PJ/);
+  assert.match(
+    orbitCard.textContent,
+    /Cliente Sintético · Prazo 15\/12 · Atrasada/,
+  );
+  assert.equal(
+    orbitCard.find(".pn-q-done").length,
+    0,
+    "cartão Orbit não expõe botão Concluir na Ilha",
+  );
+  assert.equal(
+    orbitCard.find(".pn-q-move").length,
+    0,
+    "cartão Orbit não expõe menu Mover para na Ilha",
+  );
+  assert.equal(
+    orbitCard
+      .find(".pn-q-open")
+      .filter((b) => b.getAttribute("type") === "button").length,
+    0,
+    "cartão Orbit é somente leitura na Ilha",
+  );
+
+  // O cartão de conversa ao lado continua interativo normalmente.
+  const waCard = page
+    .find(".pn-q-card")
+    .find((el) => el.getAttribute("data-card-id") === "c-wa");
+  assert.ok(waCard);
+  assert.equal(waCard.find(".pn-q-done").length, 1);
+  assert.equal(waCard.find(".pn-q-move").length, 1);
 });

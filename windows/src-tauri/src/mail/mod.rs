@@ -179,8 +179,10 @@ impl Runtime {
 fn rt() -> MutexGuard<'static, Runtime> {
     static RT: OnceLock<Mutex<Runtime>> = OnceLock::new();
     RT.get_or_init(|| {
+        let store = Store::load(crate::platform::config_dir().join("mail"));
+        let classified = store.classified.clone();
         Mutex::new(Runtime {
-            store: Store::load(crate::platform::config_dir().join("mail")),
+            store,
             shown: KEEP,
             last: Vec::new(),
             last_unread: 0,
@@ -191,7 +193,7 @@ fn rt() -> MutexGuard<'static, Runtime> {
             plan_order: VecDeque::new(),
             cancelled: HashSet::new(),
             cancelled_order: VecDeque::new(),
-            classified: Vec::new(),
+            classified,
             deleted_classified: HashMap::new(),
             inbox_cache: None,
         })
@@ -214,6 +216,8 @@ fn record_deleted_in_runtime(r: &mut Runtime, message: &Message) {
             r.deleted_classified.clear();
         }
         r.deleted_classified.insert(msg_id.clone(), (pos, item));
+        let snapshot = r.classified.clone();
+        r.store.save_classified(&snapshot);
     }
     if let Some(cache) = r.inbox_cache.as_mut() {
         if cache.messages.iter().any(|x| x.id() == msg_id && x.unread) {
@@ -234,6 +238,8 @@ fn restore_undeleted_in_runtime(r: &mut Runtime, message: &Message) {
         if !r.classified.iter().any(|c| c.message.id() == msg_id) {
             let idx = pos.min(r.classified.len());
             r.classified.insert(idx, item);
+            let snapshot = r.classified.clone();
+            r.store.save_classified(&snapshot);
         }
     }
     if !r.last.iter().any(|x| x.id() == msg_id) {
@@ -245,6 +251,11 @@ fn restore_undeleted_in_runtime(r: &mut Runtime, message: &Message) {
         let keep = r.shown.max(KEEP);
         r.last.truncate(keep);
     }
+}
+
+pub(super) fn emit_board_changed(app: &AppHandle) {
+    let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
 }
 
 fn now_ms() -> i64 {
@@ -693,10 +704,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.unread = false);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.unread = false);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.unread = false;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     if cache.messages.iter().any(|x| x.id() == msg_id && x.unread) {
                         cache.unread = (cache.unread - 1).max(0);
@@ -716,10 +732,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.flagged = true);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.flagged = true);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.flagged = true;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     cache
                         .messages
@@ -736,10 +757,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.flagged = false);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.flagged = false);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.flagged = false;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     cache
                         .messages
@@ -774,6 +800,9 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
             }
         }
         emit_card(&app, true);
+        if matches!(kind.as_str(), "delete" | "junk" | "undelete" | "unjunk") {
+            emit_board_changed(&app);
+        }
         return Ok(());
     }
     match kind.as_str() {
@@ -823,8 +852,10 @@ pub async fn mail_config_set(
         r.inbox_cache = None;
         r.classified.clear();
         r.deleted_classified.clear();
+        r.store.save_classified(&[]);
         r.store.set_backend(config)
     };
+    emit_board_changed(&app);
     poll(&app).await;
     saved
 }
@@ -1292,7 +1323,9 @@ pub async fn mail_classify(app: AppHandle, limit: Option<usize>) -> Result<Class
         let mut r = rt();
         r.classified = items.clone();
         r.deleted_classified.clear();
+        r.store.save_classified(&items);
     }
+    emit_board_changed(&app);
     Ok(ClassifyResult {
         items,
         note,
@@ -2607,11 +2640,13 @@ mod tests {
 
         record_deleted_in_runtime(&mut r, &msg2);
         assert_eq!(r.classified.len(), 2);
+        assert_eq!(r.store.classified.len(), 2);
         assert!(r.classified.iter().all(|c| c.message.id() != msg2.id()));
         assert_eq!(r.last.len(), 2);
 
         restore_undeleted_in_runtime(&mut r, &msg2);
         assert_eq!(r.classified.len(), 3);
+        assert_eq!(r.store.classified.len(), 3);
         assert_eq!(r.classified[0].message.id(), item1.message.id());
         assert_eq!(r.classified[1].message.id(), item2.message.id());
         assert_eq!(r.classified[2].message.id(), item3.message.id());
