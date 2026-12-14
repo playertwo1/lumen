@@ -1804,9 +1804,17 @@ mod tests {
         };
 
         let rt_cancel = runtime.clone();
+        let sink_wait = sink.clone();
         let err = block_on(async move {
             let cancel_task = tokio::spawn(async move {
-                tokio::time::sleep(Duration::from_millis(30)).await;
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                while !sink_wait.states().contains(&MochiRunState::Thinking) {
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "timed out waiting for Thinking state"
+                    );
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
                 assert!(rt_cancel.cancel_execution(None));
             });
             let res = run_tool_loop_with_model(
@@ -1864,7 +1872,12 @@ mod tests {
 
         let err = block_on(async move {
             let cancel_task = tokio::spawn(async move {
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
                 while !seen_exec.load(AtomicOrdering::SeqCst) {
+                    assert!(
+                        tokio::time::Instant::now() < deadline,
+                        "timed out waiting for Executing state"
+                    );
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 assert!(rt_cancel.cancel_execution(None));
@@ -2351,10 +2364,8 @@ mod tests {
             );
             let motorista = async {
                 // Espera o cartão abrir.
-                for _ in 0..200 {
-                    if rt_driver.has_pending_approval() {
-                        break;
-                    }
+                let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+                while !rt_driver.has_pending_approval() && tokio::time::Instant::now() < deadline {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
                 assert!(
