@@ -474,6 +474,12 @@ export const Bridge = {
   openSettingsWindow: (page?: string) =>
     call<void>("open_settings_window", page ? { page } : undefined),
 
+  openHubPalette: () => call<void>("open_hub_palette"),
+
+  triggerShortcut: (
+    action: "openMeuDia" | "clipboardHistory" | "openPalette",
+  ) => call<void>("trigger_shortcut", { action }),
+
   /** Writes to %LOCALAPPDATA%\Coucou\coucou.log, next to the Rust lines. */
   log: (message: string) => call<void>("log_line", { message }),
 
@@ -685,7 +691,7 @@ export const Bridge = {
   /** Settings → Local models → Connect: does the server answer, and with which models? */
   /** The custom server's key, bound to the address it is entered for. */
   localSetKey: (url: string, key: string) =>
-    call<void>("local_set_key", { url, key }),
+    callOrThrow<void>("local_set_key", { url, key }),
 
   localConnect: (provider: "ollama" | "lmstudio" | "custom", url: string) =>
     callOrThrow<LocalServer>("local_connect", { provider, url }),
@@ -731,6 +737,9 @@ export const Bridge = {
 
   /** Tray → Pause. Stops the integration pollers, not just the island. */
   setPaused: (paused: boolean) => call<void>("set_paused", { paused }),
+
+  /** Hub → Ajudantes → "Rodar agora": dispara uma rodada imediata dos ajudantes em segundo plano. */
+  ajudantesRodarAgora: () => callOrThrow<void>("ajudantes_rodar_agora"),
 
   // ── Global shortcuts ──────────────────────────────────────────────────────
   /** How each global shortcut went when Rust last registered them. */
@@ -1018,6 +1027,7 @@ export const Bridge = {
 /** Tarefas locais do Lumen (src-tauri/src/tasks). */
 export const TasksBridge = {
   state: () => call<TasksSnapshot>("tasks_state"),
+  stateOrThrow: () => callOrThrow<TasksSnapshot>("tasks_state"),
   proposeFromText: (text: string) =>
     callOrThrow<TodoProposal>("tasks_propose_from_text", { text }),
   voiceStart: () => callOrThrow<void>("tasks_voice_start"),
@@ -1280,7 +1290,9 @@ export type BridgeEvent =
   | { name: "cursor"; payload: { x: number; y: number } }
   | { name: "tray"; payload: string }
   | { name: "hook"; payload: Record<string, unknown> }
-  | { name: "screen-changed"; payload: null };
+  | { name: "screen-changed"; payload: null }
+  | { name: "system-wake"; payload: number }
+  | { name: "network-online"; payload: null };
 
 export interface DragDropPayload {
   type: "enter" | "over" | "drop" | "leave";

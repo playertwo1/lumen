@@ -312,3 +312,62 @@ test("phoneSection places pairingCard full-width above workbench and hub.css enl
     `expected QR width >= 492px (+200% over 164px), got ${qrRule[1]}px`,
   );
 });
+
+test("chatGptAccountSection uses live getSettings after settings object is replaced", async () => {
+  let liveSettings = { ...DEFAULT_SETTINGS, chatProvider: "anthropic" };
+  let savedProvider = null;
+
+  const account = {
+    profileId: "p-1",
+    label: "Conta Pessoal (Plus)",
+    connected: true,
+    planEnabled: true,
+    active: true,
+  };
+  const initialStatus = { activeProfileId: "p-1", accounts: [account] };
+  answers.chatgpt_status = initialStatus;
+  answers.chatgpt_sign_out = { localCleared: true, remoteRevoked: true };
+
+  let redrawView = () => {};
+  const el = chatGptAccountSection(initialStatus, null, {
+    getSettings: () => liveSettings,
+    save: async () => {
+      savedProvider = liveSettings.chatProvider;
+    },
+    registerView: (fn) => {
+      redrawView = fn;
+    },
+  });
+
+  // Simulate settings-changed replacing the settings object reference.
+  const stale = liveSettings;
+  liveSettings = { ...liveSettings, chatProvider: "anthropic" };
+  redrawView();
+
+  const useInChat = el
+    .find("button")
+    .find((b) => b.textContent === "Usar no chat");
+  assert.ok(useInChat);
+  useInChat.fire("click");
+  await flush();
+
+  assert.equal(liveSettings.chatProvider, "chatgpt");
+  assert.equal(stale.chatProvider, "anthropic");
+  assert.equal(savedProvider, "chatgpt");
+
+  // Simulate another settings-changed replacement before signing out.
+  liveSettings = { ...liveSettings, chatProvider: "chatgpt" };
+  answers.chatgpt_status = {
+    activeProfileId: null,
+    accounts: [{ ...account, connected: false, active: false }],
+  };
+  redrawView();
+
+  const signOutBtn = el.find("button").find((b) => b.textContent === "Sair");
+  assert.ok(signOutBtn);
+  signOutBtn.fire("click");
+  await flush();
+
+  assert.equal(liveSettings.chatProvider, "anthropic");
+  assert.equal(savedProvider, "anthropic");
+});

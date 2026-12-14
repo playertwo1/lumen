@@ -3,6 +3,7 @@
 // daqui. Não há timer: lê quando abre e redesenha com a resposta de cada clique. O nome do
 // repositório entra na tela como texto (textContent), nunca como HTML.
 
+import { Bridge, onEvent } from "../../core/bridge";
 import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
@@ -22,11 +23,20 @@ import {
   type RepoConfig,
 } from "../../core/ajudantes";
 import type { HubContext } from "../shell";
-import { button, errorState, loadingState, select, toggle } from "../ui";
+import {
+  button,
+  emptyState,
+  errorState,
+  loadingState,
+  select,
+  toggle,
+} from "../ui";
 import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
 
 export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
+  let running = false;
+  const runNowBtn = button("Rodar agora", () => void runNow(), "primary", true);
   page.append(
     ctx.hero(
       "ajudantes",
@@ -34,10 +44,14 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       t(
         "PR reviewer, issue triage and CI fixer, turned on repository by repository. Everything starts off. The result becomes a draft for you to publish; only in repositories with Autonomous on does Lumen post comments by itself, at most 10 a day.",
       ),
-      [],
+      [runNowBtn],
       true,
     ),
   );
+  const status = liveBannerSlot({
+    class: "hub-note",
+    politeness: "polite",
+  });
   const message = liveBannerSlot({
     class: "hub-note ac-error",
     politeness: "assertive",
@@ -45,10 +59,55 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = h("div", { class: "av-list" });
   const addBox = h("div", { class: "av-settings" });
-  page.append(githubContaSection(), message.el, stateBox, listBox, addBox);
+  page.append(
+    githubContaSection(),
+    status.el,
+    message.el,
+    stateBox,
+    listBox,
+    addBox,
+  );
+
+  function formatRunError(err: unknown): string {
+    const raw = String(err).replace(/^Error:\s*/, "");
+    if (raw === "Turn on a helper first.") {
+      return "Ligue um ajudante primeiro.";
+    }
+    if (raw === "The helpers are already running.") {
+      return "Os ajudantes já estão rodando.";
+    }
+    return raw || "Não foi possível rodar os ajudantes agora.";
+  }
+
+  async function runNow() {
+    if (running || left) return;
+    running = true;
+    runNowBtn.disabled = true;
+    runNowBtn.textContent = "Rodando…";
+    message.clear();
+    status.clear();
+    try {
+      await Bridge.ajudantesRodarAgora();
+      if (left) return;
+      status.show(
+        "Rodada iniciada. Os ajudantes estão verificando o GitHub em segundo plano.",
+        { force: true },
+      );
+    } catch (err) {
+      if (left) return;
+      message.show(formatRunError(err), { force: true });
+    } finally {
+      running = false;
+      if (!left) {
+        runNowBtn.disabled = false;
+        runNowBtn.textContent = "Rodar agora";
+      }
+    }
+  }
 
   let configured: RepoConfig[] = [];
   let loaded = false;
+  let loading = false;
   let left = false;
   // Repositórios adicionados agora, ainda sem nenhum ajudante ligado: não existem no arquivo.
   let pending: string[] = [];
@@ -176,13 +235,22 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  async function load() {
-    if (left) return;
-    if (!loaded) {
-      clear(stateBox);
-      stateBox.append(loadingState(t("Loading repository helpers…")));
+  async function load(refreshFolders = false) {
+    if (left || loading) return;
+    loading = true;
+    try {
+      if (!loaded) {
+        clear(stateBox);
+        stateBox.append(loadingState(t("Loading repository helpers…")));
+      }
+      show(await AjudantesBridge.listar());
+      if (!left && refreshFolders && cards().some(precisaDePasta)) {
+        foldersLoaded = true;
+        showFolders(await AjudantesBridge.pastas());
+      }
+    } finally {
+      loading = false;
     }
-    show(await AjudantesBridge.listar());
   }
 
   function save(next: RepoConfig) {
@@ -250,6 +318,8 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     return card;
   }
 
+  let addInput: HTMLInputElement | null = null;
+
   function draw() {
     clear(listBox);
     listBox.append(
@@ -268,10 +338,28 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       }),
     );
     const all = cards();
-    if (all.length === 0)
-      listBox.append(
-        h("div", { class: "hub-note", text: t("No repository yet.") }),
+    if (all.length === 0) {
+      const emptyCard = emptyState(
+        t("No repository yet."),
+        "Adicione um repositório no formato dono/nome abaixo para ligar revisores, triagem de issues ou plano de PR localmente.",
+        [
+          button(
+            "Adicionar repositório",
+            () => {
+              addInput?.scrollIntoView?.({
+                behavior: "smooth",
+                block: "center",
+              });
+              addInput?.focus?.();
+            },
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      listBox.append(emptyCard);
+    }
     for (const c of all) listBox.append(repoCard(c));
     drawAdd();
   }
@@ -285,6 +373,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       "aria-label": t("Repository (owner/name)"),
       value: typed,
     }) as HTMLInputElement;
+    addInput = input;
     input.addEventListener("input", () => {
       typed = input.value;
     });
@@ -313,8 +402,12 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
+  const unlisten = await onEvent("ajudantes-changed", () => {
+    void load(true);
+  });
   ctx.onLeave = () => {
     left = true;
+    unlisten();
   };
   await load();
 }

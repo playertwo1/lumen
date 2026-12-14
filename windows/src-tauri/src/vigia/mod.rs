@@ -251,6 +251,11 @@ pub fn start(app: &AppHandle) {
     agendador::ensure(app);
 }
 
+/// Acorda o agendador de vigias após sleep/wake (no-op se nenhum vigia estiver ligado).
+pub fn on_system_wake(app: &AppHandle) {
+    agendador::wake(app);
+}
+
 /// Há algo ligado (ou devido) que justifique o agendador?
 pub(crate) fn wanted() -> bool {
     let own = {
@@ -382,20 +387,26 @@ async fn refresh_events(app: &AppHandle, now: i64) -> Vec<Evento> {
     runtime().events.clone()
 }
 
+async fn read_one(app: &AppHandle, v: &Vigia, now: i64) -> (Reading, Option<CiInfo>) {
+    match v.kind {
+        Kind::Message => (read_message(&v.target), None),
+        Kind::Mail => (read_mail(&v.target), None),
+        Kind::Ci => {
+            let info = ci::latest(&v.target).await;
+            (Reading::Ci(info.clone()), Some(info))
+        }
+        Kind::TaskToday => (read_tasks(app, now), None),
+        Kind::Quota => (read_quota(app).await, None),
+    }
+}
+
 async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
     let mut g = Gathered::default();
     for v in &plan.read {
-        let reading = match v.kind {
-            Kind::Message => read_message(&v.target),
-            Kind::Mail => read_mail(&v.target),
-            Kind::Ci => {
-                let info = ci::latest(&v.target).await;
-                g.ci.insert(v.id.clone(), info.clone());
-                Reading::Ci(info)
-            }
-            Kind::TaskToday => read_tasks(app, now),
-            Kind::Quota => read_quota(app).await,
-        };
+        let (reading, ci_info) = read_one(app, v, now).await;
+        if let Some(info) = ci_info {
+            g.ci.insert(v.id.clone(), info);
+        }
         g.readings.insert(v.id.clone(), reading);
     }
     if plan.events {
@@ -616,13 +627,15 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
-    broker::execute_vigia(
+    let _ = broker::execute_vigia(
         app,
         &plan,
+        now,
         summary_msg.as_deref(),
         alerts_msg.as_deref(),
         &before_msgs,
-    );
+    )
+    .await;
 }
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
@@ -819,6 +832,8 @@ pub struct VigiaView {
     pub kind: Kind,
     /// O que ele vigia, para a tela (o nome da conversa só aparece aqui).
     pub target: String,
+    /// O alvo bruto guardado no estado (id da conversa em `Kind::Message`, igual a `target` nos demais).
+    pub target_id: String,
     pub interval_min: i64,
     pub enabled: bool,
     pub off_by_failures: bool,
@@ -905,6 +920,7 @@ pub fn build_view_with_feed(
                 Kind::Message => names.get(&v.target).cloned().unwrap_or_default(),
                 _ => v.target.clone(),
             },
+            target_id: v.target.clone(),
             interval_min: v.interval_min,
             enabled: v.enabled,
             off_by_failures: v.off_by_failures,
@@ -1111,6 +1127,152 @@ pub fn vigia_add(
     })
 }
 
+fn apply_update(
+    state: &mut State,
+    ci: &mut HashMap<String, CiInfo>,
+    id: &str,
+    raw_target: &str,
+) -> Result<(), String> {
+    let kind = state
+        .vigias
+        .iter()
+        .find(|v| v.id == id)
+        .map(|v| v.kind)
+        .ok_or_else(|| "vigia não encontrado".to_string())?;
+    let target = estado::clean_target(kind, raw_target).map_err(String::from)?;
+    if state
+        .vigias
+        .iter()
+        .any(|v| v.id != id && v.kind == kind && v.target == target)
+    {
+        return Err("esse vigia já existe".into());
+    }
+    let Some(v) = state.vigia_mut(id) else {
+        return Err("vigia não encontrado".into());
+    };
+    if v.target != target {
+        v.target = target;
+        v.seen.clear();
+        v.seeded = false;
+        v.failures = 0;
+        v.off_by_failures = false;
+        v.next_ms = 0;
+        state.pending.retain(|p| p.who != id);
+        ci.remove(id);
+    }
+    Ok(())
+}
+
+/// Atualiza o alvo de um vigia no lugar, mantendo o mesmo id estável para não quebrar rotinas ligadas.
+#[tauri::command]
+pub fn vigia_update(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: String,
+    target: String,
+) -> Result<View, String> {
+    crate::window_guard::only_hub(&window)?;
+    {
+        let mut rt = runtime();
+        let Runtime { state, ci, .. } = &mut *rt;
+        apply_update(state, ci, &id, &target)?;
+        persist(state);
+    }
+    agendador::ensure(&app);
+    let _ = app.emit("vigia-changed", ());
+    Ok(current_view())
+}
+
+fn apply_manual_check(
+    state: &mut State,
+    ci: &mut HashMap<String, CiInfo>,
+    id: &str,
+    expected_target: &str,
+    reading: Reading,
+    ci_info: Option<CiInfo>,
+    now: i64,
+) -> Result<(Res, Out), String> {
+    let Some(v) = state.vigia_mut(id) else {
+        return Err("vigia não encontrado".into());
+    };
+    if v.target != expected_target {
+        return Ok((Res::Skipped, Out::default()));
+    }
+    let kind = v.kind;
+    let (res, alert, disabled) = motor::evaluate(v, reading, now);
+    if let Some(info) = ci_info {
+        ci.insert(id.to_string(), info);
+    }
+    state.note(id, now, res);
+    let mut out = Out {
+        changed: true,
+        ..Out::default()
+    };
+    if alert {
+        let key = state.next_key("a");
+        out.released.push(Pend {
+            key,
+            what: What::Alert,
+            who: id.to_string(),
+            at_ms: now,
+            start_ms: 0,
+        });
+        out.fired.push((id.to_string(), kind));
+    }
+    if disabled {
+        let key = state.next_key("d");
+        out.released.push(Pend {
+            key,
+            what: What::Disabled,
+            who: id.to_string(),
+            at_ms: now,
+            start_ms: 0,
+        });
+    }
+    Ok((res, out))
+}
+
+/// "Verificar agora": roda uma única leitura sem modelo para o vigia escolhido, sem criar timer.
+#[tauri::command]
+pub async fn vigia_check_now(
+    window: WebviewWindow,
+    app: AppHandle,
+    id: String,
+) -> Result<View, String> {
+    crate::window_guard::only_hub(&window)?;
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
+        return Err("integrações pausadas".into());
+    }
+    let snapshot = {
+        let rt = runtime();
+        rt.state
+            .vigias
+            .iter()
+            .find(|v| v.id == id)
+            .cloned()
+            .ok_or_else(|| "vigia não encontrado".to_string())?
+    };
+    let now = SystemClock.now_ms();
+    let (reading, ci_info) = read_one(&app, &snapshot, now).await;
+    if matches!(snapshot.kind, Kind::Ci) {
+        if let Some(info) = &ci_info {
+            crate::ajudantes::ao_ler_ci(&app, vec![(snapshot.target.clone(), info.clone())]);
+        }
+    }
+    let out = {
+        let mut rt = runtime();
+        let Runtime { state, ci, .. } = &mut *rt;
+        let (_, out) = apply_manual_check(state, ci, &id, &snapshot.target, reading, ci_info, now)?;
+        if out.changed {
+            persist(state);
+        }
+        out
+    };
+    crate::log::line("vigia: checagem manual executada");
+    deliver(&app, &out, now).await;
+    Ok(current_view())
+}
+
 #[tauri::command]
 pub fn vigia_set_enabled(
     window: WebviewWindow,
@@ -1175,7 +1337,7 @@ pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<
     let counts = summary_counts(&app, now).await;
     let summary_msg = resumo::summary_text(&counts);
     crate::log::line("vigia: resumo enviado a pedido");
-    broker::deliver_vigia_summary_now(&app, &summary_msg);
+    let _ = broker::deliver_vigia_summary_now(&app, &summary_msg).await;
     {
         let mut rt = runtime();
         rt.feed.record_summary(now, counts);
@@ -1249,6 +1411,9 @@ mod tests {
         let view = build_view(&state, &ci, &names, true, false);
         assert_eq!(view.vigias.len(), 5);
         assert_eq!(view.vigias[0].target, "Ana Sintetica");
+        assert_eq!(view.vigias[0].target_id, "0123456789abcdef");
+        assert_eq!(view.vigias[2].target, "dono/repo");
+        assert_eq!(view.vigias[2].target_id, "dono/repo");
         let ci_view = view.vigias[2].ci.as_ref().unwrap();
         assert_eq!(
             (
@@ -1347,9 +1512,11 @@ mod tests {
             "vigia_set_summary",
             "vigia_set_before",
             "vigia_add",
+            "vigia_update",
             "vigia_set_enabled",
             "vigia_set_interval",
             "vigia_remove",
+            "vigia_check_now",
             "vigia_summary_now",
             "vigia_note_build",
         ] {
@@ -1366,7 +1533,7 @@ mod tests {
         assert_eq!(
             code.matches("crate::window_guard::only_hub(&window)?;")
                 .count(),
-            8,
+            10,
             "todo comando, menos o dos builds, só atende o Hub"
         );
     }
@@ -1475,5 +1642,97 @@ mod tests {
         assert!(!persisted.contains("Topic meeting"));
         assert!(!persisted.contains("Subject 6"));
         assert!(!persisted.contains("owner/repo-11"));
+    }
+
+    #[test]
+    fn update_preserves_id_resets_state_on_target_change_and_rejects_duplicates() {
+        let mut state = state_with_one_of_each();
+        state.vigias[2].seen = vec!["ci-old".into()];
+        state.vigias[2].seeded = true;
+        state.vigias[2].failures = 4;
+        state.vigias[2].off_by_failures = true;
+        state.vigias[2].next_ms = 99_000;
+        state.push_pending(What::Alert, "vg-3", 10, 0);
+        state.vigias.push(Vigia {
+            id: "vg-6".into(),
+            kind: Kind::Ci,
+            target: "outro/repo".into(),
+            enabled: true,
+            ..Vigia::default()
+        });
+        let mut ci = HashMap::new();
+        ci.insert("vg-3".into(), CiInfo::unknown());
+
+        // Duplicata contra outro vigia é rejeitada sem alterar o estado.
+        assert!(apply_update(&mut state, &mut ci, "vg-3", "outro/repo").is_err());
+        assert_eq!(state.vigias[2].target, "dono/repo");
+        assert!(ci.contains_key("vg-3"));
+
+        // Alvo inválido é rejeitado.
+        assert!(apply_update(&mut state, &mut ci, "vg-3", "invalido").is_err());
+
+        // Mesmo alvo é no-op e preserva o estado.
+        assert!(apply_update(&mut state, &mut ci, "vg-3", " dono/repo ").is_ok());
+        assert_eq!(state.vigias[2].seen, vec!["ci-old"]);
+        assert!(ci.contains_key("vg-3"));
+
+        // Troca de alvo preserva o id estável e limpa o estado antigo.
+        assert!(apply_update(&mut state, &mut ci, "vg-3", "dono/novo").is_ok());
+        let v = &state.vigias[2];
+        assert_eq!(v.id, "vg-3");
+        assert_eq!(v.target, "dono/novo");
+        assert!(v.seen.is_empty());
+        assert!(!v.seeded);
+        assert_eq!(v.failures, 0);
+        assert!(!v.off_by_failures);
+        assert_eq!(v.next_ms, 0);
+        assert!(state.pending.iter().all(|p| p.who != "vg-3"));
+        assert!(!ci.contains_key("vg-3"));
+    }
+
+    #[test]
+    fn manual_check_evaluates_records_history_updates_ci_and_fires_alert() {
+        let mut state = state_with_one_of_each();
+        let mut ci = HashMap::new();
+        let failed = CiInfo {
+            state: CiState::Failed,
+            run_key: "ci-42".into(),
+            sha: "def5678".into(),
+            workflow: "CI".into(),
+            ..CiInfo::unknown()
+        };
+        let (res, out) = apply_manual_check(
+            &mut state,
+            &mut ci,
+            "vg-3",
+            "dono/repo",
+            Reading::Ci(failed.clone()),
+            Some(failed.clone()),
+            5_000,
+        )
+        .unwrap();
+        assert_eq!(res, Res::Alert);
+        assert!(out.changed);
+        assert_eq!(out.fired, vec![("vg-3".to_string(), Kind::Ci)]);
+        assert_eq!(out.released.len(), 1);
+        assert_eq!(out.released[0].what, What::Alert);
+        assert_eq!(out.released[0].who, "vg-3");
+        assert_eq!(ci.get("vg-3"), Some(&failed));
+        assert_eq!(state.history.last().unwrap().id, "vg-3");
+        assert_eq!(state.history.last().unwrap().result, Res::Alert);
+
+        // Leitura atrasada de alvo antigo é ignorada sem poluir o vigia editado.
+        let (stale_res, stale_out) = apply_manual_check(
+            &mut state,
+            &mut ci,
+            "vg-3",
+            "outro/alvo",
+            Reading::Failed,
+            None,
+            6_000,
+        )
+        .unwrap();
+        assert_eq!(stale_res, Res::Skipped);
+        assert!(!stale_out.changed);
     }
 }

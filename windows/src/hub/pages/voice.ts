@@ -86,7 +86,9 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
     ),
   );
 
-  const ready = status.models.parakeet.state === "ready";
+  const ready =
+    status.models.whisper?.state === "ready" ||
+    status.models.parakeet?.state === "ready";
   page.append(label(t("Listening")));
   const main = card(
     row(
@@ -110,17 +112,20 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       ),
       toggle(
         prefs.voiceViaChat,
-        (on) => void ctx.setPrefs((p) => (p.voiceViaChat = on)),
+        (on) =>
+          void ctx
+            .setPrefs((p) => (p.voiceViaChat = on))
+            .then(() => ctx.navigate("voice")),
       ),
     ),
     divider(),
     row(
       t("Parakeet, on your computer"),
       t("Hears « OK Coucou » here, without the internet."),
-      modelsControl(ctx, () => ctx.navigate("voice")),
+      modelsControl(ctx, () => ctx.navigate("voice"), "whisper"),
     ),
   );
-  if (prefs.voice && !status.hasClaudeKey) {
+  if (prefs.voice && !prefs.voiceViaChat && !status.hasClaudeKey) {
     main.append(
       h(
         "div",
