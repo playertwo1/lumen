@@ -10,7 +10,7 @@
 // Nothing here blocks the agent: it is its own task, a failure only changes the status line, and nothing secret is
 // ever logged (a log line names a state, never a key, a room or an address).
 
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
@@ -367,11 +367,42 @@ fn map_http_status(code: u16) -> MailboxHttpError {
     }
 }
 
-fn mailbox_client() -> Result<reqwest::Client, MailboxHttpError> {
+static MAILBOX_HTTP_CLIENT: LazyLock<Result<reqwest::Client, String>> = LazyLock::new(|| {
     reqwest::Client::builder()
         .timeout(MAILBOX_HTTP_TIMEOUT)
         .build()
-        .map_err(|_| MailboxHttpError::Transport("http client error".to_string()))
+        .map_err(|_| "http client error".to_string())
+});
+
+static MAILBOX_RUNTIME: LazyLock<Result<tokio::runtime::Handle, String>> = LazyLock::new(|| {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    std::thread::Builder::new()
+        .name("lumen-mailbox-http".to_string())
+        .spawn(move || {
+            let rt = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(rt) => rt,
+                Err(_) => {
+                    let _ = tx.send(Err("http runtime error".to_string()));
+                    return;
+                }
+            };
+            let handle = rt.handle().clone();
+            if tx.send(Ok(handle)).is_err() {
+                return;
+            }
+            rt.block_on(std::future::pending::<()>());
+        })
+        .map_err(|_| "http runtime error".to_string())?;
+    rx.recv().map_err(|_| "http runtime error".to_string())?
+});
+
+fn mailbox_client() -> Result<&'static reqwest::Client, MailboxHttpError> {
+    MAILBOX_HTTP_CLIENT
+        .as_ref()
+        .map_err(|msg| MailboxHttpError::Transport(msg.clone()))
 }
 
 fn apply_mailbox_auth(
@@ -409,31 +440,53 @@ async fn read_mailbox_json<T: serde::de::DeserializeOwned>(
         .map_err(|_| MailboxHttpError::Transport("invalid mailbox response".to_string()))
 }
 
-fn block_on_mailbox<T: Send>(
-    fut: impl std::future::Future<Output = Result<T, MailboxHttpError>> + Send,
+fn block_on_mailbox<T: Send + 'static>(
+    fut: impl std::future::Future<Output = Result<T, MailboxHttpError>> + Send + 'static,
 ) -> Result<T, MailboxHttpError> {
-    let run = || {
-        let rt = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .map_err(|_| MailboxHttpError::Transport("http runtime error".to_string()))?;
-        rt.block_on(fut)
-    };
-    // Guard against panicking if called from inside an active Tokio runtime without `rt-multi-thread`.
-    if tokio::runtime::Handle::try_current().is_ok() {
-        std::thread::scope(|s| {
-            s.spawn(run).join().unwrap_or_else(|_| {
-                Err(MailboxHttpError::Transport(
-                    "http worker panicked".to_string(),
-                ))
-            })
-        })
-    } else {
-        run()
-    }
+    let handle = MAILBOX_RUNTIME
+        .as_ref()
+        .map_err(|msg| MailboxHttpError::Transport(msg.clone()))?;
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    handle.spawn(async move {
+        let res = fut.await;
+        let _ = tx.send(res);
+    });
+    rx.recv().unwrap_or_else(|_| {
+        Err(MailboxHttpError::Transport(
+            "http worker panicked".to_string(),
+        ))
+    })
+}
+
+fn build_mailbox_post_request(
+    target: &Target,
+    creds: &Credentials,
+    to: MailboxRole,
+    msg_id: &str,
+    body: &[u8],
+) -> Result<reqwest::RequestBuilder, MailboxHttpError> {
+    let url = format!(
+        "{}/v1/mailbox/{}/messages?to={}",
+        target.http_base_url(),
+        creds.room,
+        to.as_str()
+    );
+    Ok(apply_mailbox_auth(mailbox_client()?.post(&url), creds)
+        .header("Content-Type", "application/octet-stream")
+        .header("X-Lumen-Msg-Id", msg_id)
+        .body(body.to_vec()))
+}
+
+async fn send_mailbox_post(
+    req: reqwest::RequestBuilder,
+) -> Result<MailboxPostOutcome, MailboxHttpError> {
+    let resp = send_mailbox_request(req).await?;
+    let _: RawPostOutcome = read_mailbox_json(resp).await?;
+    Ok(MailboxPostOutcome)
 }
 
 /// Enqueues an encrypted mailbox envelope (`POST /v1/mailbox/{room}/messages?to={to}`), async variant.
+#[allow(dead_code)]
 pub async fn mailbox_post_async(
     target: &Target,
     creds: &Credentials,
@@ -441,19 +494,8 @@ pub async fn mailbox_post_async(
     msg_id: &str,
     body: &[u8],
 ) -> Result<MailboxPostOutcome, MailboxHttpError> {
-    let url = format!(
-        "{}/v1/mailbox/{}/messages?to={}",
-        target.http_base_url(),
-        creds.room,
-        to.as_str()
-    );
-    let req = apply_mailbox_auth(mailbox_client()?.post(&url), creds)
-        .header("Content-Type", "application/octet-stream")
-        .header("X-Lumen-Msg-Id", msg_id)
-        .body(body.to_vec());
-    let resp = send_mailbox_request(req).await?;
-    let _: RawPostOutcome = read_mailbox_json(resp).await?;
-    Ok(MailboxPostOutcome)
+    let req = build_mailbox_post_request(target, creds, to, msg_id, body)?;
+    send_mailbox_post(req).await
 }
 
 /// Enqueues an encrypted mailbox envelope (`POST /v1/mailbox/{room}/messages?to={to}`).
@@ -464,17 +506,17 @@ pub fn mailbox_post(
     msg_id: &str,
     body: &[u8],
 ) -> Result<MailboxPostOutcome, MailboxHttpError> {
-    block_on_mailbox(mailbox_post_async(target, creds, to, msg_id, body))
+    let req = build_mailbox_post_request(target, creds, to, msg_id, body)?;
+    block_on_mailbox(send_mailbox_post(req))
 }
 
-/// Lists pending encrypted mailbox envelopes (`GET /v1/mailbox/{room}/messages?for=...`), async variant.
-pub async fn mailbox_list_async(
+fn build_mailbox_list_request(
     target: &Target,
     creds: &Credentials,
     for_role: MailboxRole,
     after_seq: u64,
     limit: u32,
-) -> Result<MailboxListResponse, MailboxHttpError> {
+) -> Result<reqwest::RequestBuilder, MailboxHttpError> {
     let url = format!(
         "{}/v1/mailbox/{}/messages?for={}&after={}&limit={}",
         target.http_base_url(),
@@ -483,7 +525,12 @@ pub async fn mailbox_list_async(
         after_seq,
         limit
     );
-    let req = apply_mailbox_auth(mailbox_client()?.get(&url), creds);
+    Ok(apply_mailbox_auth(mailbox_client()?.get(&url), creds))
+}
+
+async fn send_mailbox_list(
+    req: reqwest::RequestBuilder,
+) -> Result<MailboxListResponse, MailboxHttpError> {
     let resp = send_mailbox_request(req).await?;
     let raw: RawListResponse = read_mailbox_json(resp).await?;
     let mut messages = Vec::with_capacity(raw.messages.len());
@@ -502,6 +549,19 @@ pub async fn mailbox_list_async(
     })
 }
 
+/// Lists pending encrypted mailbox envelopes (`GET /v1/mailbox/{room}/messages?for=...`), async variant.
+#[allow(dead_code)]
+pub async fn mailbox_list_async(
+    target: &Target,
+    creds: &Credentials,
+    for_role: MailboxRole,
+    after_seq: u64,
+    limit: u32,
+) -> Result<MailboxListResponse, MailboxHttpError> {
+    let req = build_mailbox_list_request(target, creds, for_role, after_seq, limit)?;
+    send_mailbox_list(req).await
+}
+
 /// Lists pending encrypted mailbox envelopes (`GET /v1/mailbox/{room}/messages?for=...`).
 pub fn mailbox_list(
     target: &Target,
@@ -510,29 +570,43 @@ pub fn mailbox_list(
     after_seq: u64,
     limit: u32,
 ) -> Result<MailboxListResponse, MailboxHttpError> {
-    block_on_mailbox(mailbox_list_async(
-        target, creds, for_role, after_seq, limit,
-    ))
+    let req = build_mailbox_list_request(target, creds, for_role, after_seq, limit)?;
+    block_on_mailbox(send_mailbox_list(req))
 }
 
-/// Acknowledges and deletes delivered envelopes up to `upto_seq` (`POST /v1/mailbox/{room}/ack?for=...`), async variant.
-pub async fn mailbox_ack_async(
+fn build_mailbox_ack_request(
     target: &Target,
     creds: &Credentials,
     for_role: MailboxRole,
     upto_seq: u64,
-) -> Result<MailboxAckResponse, MailboxHttpError> {
+) -> Result<reqwest::RequestBuilder, MailboxHttpError> {
     let url = format!(
         "{}/v1/mailbox/{}/ack?for={}",
         target.http_base_url(),
         creds.room,
         for_role.as_str()
     );
-    let req =
-        apply_mailbox_auth(mailbox_client()?.post(&url), creds).json(&AckRequest { upto_seq });
+    Ok(apply_mailbox_auth(mailbox_client()?.post(&url), creds).json(&AckRequest { upto_seq }))
+}
+
+async fn send_mailbox_ack(
+    req: reqwest::RequestBuilder,
+) -> Result<MailboxAckResponse, MailboxHttpError> {
     let resp = send_mailbox_request(req).await?;
     let _: RawAckResponse = read_mailbox_json(resp).await?;
     Ok(MailboxAckResponse)
+}
+
+/// Acknowledges and deletes delivered envelopes up to `upto_seq` (`POST /v1/mailbox/{room}/ack?for=...`), async variant.
+#[allow(dead_code)]
+pub async fn mailbox_ack_async(
+    target: &Target,
+    creds: &Credentials,
+    for_role: MailboxRole,
+    upto_seq: u64,
+) -> Result<MailboxAckResponse, MailboxHttpError> {
+    let req = build_mailbox_ack_request(target, creds, for_role, upto_seq)?;
+    send_mailbox_ack(req).await
 }
 
 /// Acknowledges and deletes delivered envelopes up to `upto_seq` (`POST /v1/mailbox/{room}/ack?for=...`).
@@ -542,16 +616,21 @@ pub fn mailbox_ack(
     for_role: MailboxRole,
     upto_seq: u64,
 ) -> Result<MailboxAckResponse, MailboxHttpError> {
-    block_on_mailbox(mailbox_ack_async(target, creds, for_role, upto_seq))
+    let req = build_mailbox_ack_request(target, creds, for_role, upto_seq)?;
+    block_on_mailbox(send_mailbox_ack(req))
 }
 
-/// Fetches mailbox queue and revocation counters (`GET /v1/mailbox/{room}/stats`), async variant.
-pub async fn mailbox_stats_async(
+fn build_mailbox_stats_request(
     target: &Target,
     creds: &Credentials,
-) -> Result<MailboxStatsResponse, MailboxHttpError> {
+) -> Result<reqwest::RequestBuilder, MailboxHttpError> {
     let url = format!("{}/v1/mailbox/{}/stats", target.http_base_url(), creds.room);
-    let req = apply_mailbox_auth(mailbox_client()?.get(&url), creds);
+    Ok(apply_mailbox_auth(mailbox_client()?.get(&url), creds))
+}
+
+async fn send_mailbox_stats(
+    req: reqwest::RequestBuilder,
+) -> Result<MailboxStatsResponse, MailboxHttpError> {
     let resp = send_mailbox_request(req).await?;
     let raw: RawStatsResponse = read_mailbox_json(resp).await?;
     Ok(MailboxStatsResponse {
@@ -560,12 +639,23 @@ pub async fn mailbox_stats_async(
     })
 }
 
+/// Fetches mailbox queue and revocation counters (`GET /v1/mailbox/{room}/stats`), async variant.
+#[allow(dead_code)]
+pub async fn mailbox_stats_async(
+    target: &Target,
+    creds: &Credentials,
+) -> Result<MailboxStatsResponse, MailboxHttpError> {
+    let req = build_mailbox_stats_request(target, creds)?;
+    send_mailbox_stats(req).await
+}
+
 /// Fetches mailbox queue and revocation counters (`GET /v1/mailbox/{room}/stats`).
 pub fn mailbox_stats(
     target: &Target,
     creds: &Credentials,
 ) -> Result<MailboxStatsResponse, MailboxHttpError> {
-    block_on_mailbox(mailbox_stats_async(target, creds))
+    let req = build_mailbox_stats_request(target, creds)?;
+    block_on_mailbox(send_mailbox_stats(req))
 }
 
 // ── Status ───────────────────────────────────────────────────────────────────────────────────────
@@ -2138,5 +2228,115 @@ mod tests {
             assert_eq!(opened, plaintext);
         });
         server.join().unwrap();
+    }
+
+    #[test]
+    fn mailbox_reuses_keep_alive_tcp_connection_inside_and_outside_tokio() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let creds = mailbox_test_creds();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let accepts = Arc::new(AtomicUsize::new(0));
+        let accepts_bg = Arc::clone(&accepts);
+
+        let responses: Vec<(u16, &'static str, Vec<u8>)> = vec![
+            (
+                201,
+                "Created",
+                br#"{"seq":1,"id":"msg-1","duplicate":false}"#.to_vec(),
+            ),
+            (
+                200,
+                "OK",
+                br#"{"messages":[],"latestSeq":0,"pendingCount":0}"#.to_vec(),
+            ),
+            (
+                200,
+                "OK",
+                br#"{"ackedUpto":1,"deleted":1,"remaining":0}"#.to_vec(),
+            ),
+            (
+                200,
+                "OK",
+                br#"{"pendingPc":0,"pendingPhone":0,"storedBytes":0,"revoked":false}"#.to_vec(),
+            ),
+        ];
+
+        let server = std::thread::spawn(move || {
+            let mut idx = 0usize;
+            while idx < responses.len() {
+                let (mut stream, _) = listener.accept().unwrap();
+                accepts_bg.fetch_add(1, Ordering::SeqCst);
+                let mut buf = Vec::new();
+                let mut tmp = [0u8; 4096];
+
+                while idx < responses.len() {
+                    let Some(header_end) = (loop {
+                        if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                            break Some(pos);
+                        }
+                        let n = stream.read(&mut tmp).unwrap();
+                        if n == 0 {
+                            break None;
+                        }
+                        buf.extend_from_slice(&tmp[..n]);
+                    }) else {
+                        break;
+                    };
+                    let head = std::str::from_utf8(&buf[..header_end]).unwrap().to_string();
+                    let content_length: usize = head
+                        .lines()
+                        .find_map(|line| {
+                            line.split_once(':').and_then(|(k, v)| {
+                                k.eq_ignore_ascii_case("content-length")
+                                    .then(|| v.trim().parse::<usize>().ok())
+                                    .flatten()
+                            })
+                        })
+                        .unwrap_or(0);
+                    let total_len = header_end + 4 + content_length;
+                    while buf.len() < total_len {
+                        let n = stream.read(&mut tmp).unwrap();
+                        assert!(n > 0, "unexpected EOF reading HTTP body");
+                        buf.extend_from_slice(&tmp[..n]);
+                    }
+                    buf.drain(..total_len);
+
+                    let (status, reason, ref resp_body) = responses[idx];
+                    let head_resp = format!(
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\n\r\n",
+                        resp_body.len()
+                    );
+                    stream.write_all(head_resp.as_bytes()).unwrap();
+                    stream.write_all(resp_body).unwrap();
+                    stream.flush().unwrap();
+                    idx += 1;
+                }
+            }
+        });
+
+        let target = Target {
+            tls: false,
+            host: "127.0.0.1".into(),
+            port,
+        };
+
+        // Calls from an ordinary OS thread (outside Tokio)
+        mailbox_post(&target, &creds, MailboxRole::Phone, "msg-1", b"hello").unwrap();
+        mailbox_list(&target, &creds, MailboxRole::Pc, 0, 10).unwrap();
+
+        // Sequential calls from inside a current_thread Tokio runtime
+        block_on(async {
+            mailbox_ack(&target, &creds, MailboxRole::Pc, 1).unwrap();
+            let stats = mailbox_stats(&target, &creds).unwrap();
+            assert_eq!(stats.pending_phone, 0);
+            assert!(!stats.revoked);
+        });
+
+        server.join().unwrap();
+        assert_eq!(accepts.load(Ordering::SeqCst), 1);
     }
 }
