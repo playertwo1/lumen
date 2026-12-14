@@ -748,23 +748,3 @@ export function glowCard(
   backdrop(canvas, color, el, 14);
   return el;
 }
-
-/**
- * @deprecated Use the action-capable `emptyState` helper from `./ui` instead.
- * Kept exported only for legacy test compatibility; no Hub page should import it.
- */
-export function emptyState(
-  text: string,
-  state: BotStateName = "sleeping",
-  color = "#F5F6F8",
-  agent = randomCastAgents(1)[0],
-): HTMLElement {
-  const el = document.createElement("div");
-  el.className = "hub-empty";
-  const canvas = decorativeCanvas();
-  const p = document.createElement("div");
-  p.textContent = text;
-  el.append(canvas, p);
-  liveMochi(canvas, color, state, agent);
-  return el;
-}

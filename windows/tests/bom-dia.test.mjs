@@ -6,9 +6,10 @@ globalThis.__LUMEN_WINDOWS__ = true;
 
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
-import { calls, internals } from "./tauri.mjs";
+import { calls, internals, sent } from "./tauri.mjs";
 
 const { Falas } = await import("../src/core/bom-dia.ts");
+const { adiadas, falaAutoPausa } = await import("../src/core/falas.ts");
 const { State } = await import("../src/core/state.ts");
 const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 
@@ -73,6 +74,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  Falas.aoSair();
   internals.invoke = original;
   mock.timers.reset();
 });
@@ -161,4 +163,102 @@ test("sem nenhuma fonte lida não há bom dia: nem mostra nem marca; a próxima 
   await Falas.checkBomDia(host, at(9));
   mock.timers.tick(1500);
   assert.deepEqual(shown, ["fala"]);
+});
+
+test("aoSair registra dispensou uma única vez ao sair por Escape, fechar ou recolhimento automático", () => {
+  const fala = {
+    kind: "fecharDia",
+    title: "Fechando o dia",
+    lines: ["Ficaram 2 tarefas de hoje."],
+    actions: ["adiarTudo", "verDia", "depois", "menosDisso"],
+  };
+
+  Falas.show(host, fala);
+  calls.length = 0;
+
+  // Primeiro aoSair (ex.: Escape, botão fechar do cabeçalho ou recolhimento automático) registra dispensou.
+  Falas.aoSair();
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "fecharDia", outcome: "dispensou", targetHash: null },
+  ]);
+
+  // Chamadas seguintes de syncDom()/aoSair() não duplicam a dispensa.
+  Falas.aoSair();
+  assert.equal(sent("proativo_registrar").length, 1);
+});
+
+test("aoSair ignora falas não silenciáveis (adiadas e autoPausa)", () => {
+  Falas.show(host, adiadas(2, 0, 0));
+  calls.length = 0;
+  Falas.aoSair();
+  assert.deepEqual(sent("proativo_registrar"), []);
+
+  Falas.show(host, falaAutoPausa());
+  calls.length = 0;
+  Falas.aoSair();
+  assert.deepEqual(sent("proativo_registrar"), []);
+});
+
+test("aoSair nunca duplica contagem depois de clicou, calou ou depois", () => {
+  const fala = {
+    kind: "bomDia",
+    title: "Bom dia!",
+    lines: ["1 tarefa para hoje."],
+    actions: ["verDia", "abrirChat", "depois", "menosDisso"],
+  };
+
+  // Depois de clicou
+  Falas.show(host, fala);
+  calls.length = 0;
+  Falas.registrarResultado("clicou");
+  Falas.aoSair();
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "bomDia", outcome: "clicou", targetHash: null },
+  ]);
+
+  // Depois de calou (Menos disso)
+  Falas.show(host, fala);
+  calls.length = 0;
+  Falas.menosDisso();
+  Falas.aoSair();
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "bomDia", outcome: "calou", targetHash: null },
+  ]);
+
+  // Depois de depois (dispensou explícito)
+  Falas.show(host, fala);
+  calls.length = 0;
+  Falas.registrarResultado("dispensou");
+  Falas.aoSair();
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "bomDia", outcome: "dispensou", targetHash: null },
+  ]);
+});
+
+test("trocar uma fala ativa por outra via show() limpa a pendência anterior sem contar dispensa", () => {
+  const primeira = {
+    kind: "bomDia",
+    title: "Bom dia!",
+    lines: ["1 tarefa para hoje."],
+    actions: ["verDia", "depois", "menosDisso"],
+  };
+  const segunda = {
+    kind: "fecharDia",
+    title: "Fechando o dia",
+    lines: ["Ficou 1 tarefa de hoje."],
+    actions: ["adiarTudo", "verDia", "depois", "menosDisso"],
+  };
+
+  Falas.show(host, primeira);
+  calls.length = 0;
+  Falas.show(host, segunda);
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "fecharDia", outcome: "mostrou", targetHash: null },
+  ]);
+
+  Falas.aoSair();
+  assert.deepEqual(sent("proativo_registrar"), [
+    { alertType: "fecharDia", outcome: "mostrou", targetHash: null },
+    { alertType: "fecharDia", outcome: "dispensou", targetHash: null },
+  ]);
 });
