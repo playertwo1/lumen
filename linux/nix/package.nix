@@ -191,7 +191,7 @@ stdenv.mkDerivation {
     longDescription = ''
       Coucou shows your Claude Code, Codex, Cursor, Gemini CLI and other agent sessions
       at the top of the screen, and lets you approve, answer, chat and drop files without
-      leaving what you are doing. Also: Flow dictation with Parakeet offline, and a
+      leaving what you are doing. Also: Flow dictation with Whisper offline, and a
       notetaker for your calls.
     '';
     homepage = "https://github.com/Louis-CFM/coucou";

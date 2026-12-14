@@ -345,3 +345,178 @@ export async function reviewDiffChange(opts: ReviewDiffOptions): Promise<void> {
     ),
   );
 }
+
+/** Shared copy for settings sections that preview a diff before writing. */
+export const DIFF_REVIEW_TEXT = {
+  get install() {
+    return t("Install…");
+  },
+  get reinstall() {
+    return t("Reinstall…");
+  },
+  get relayMissing() {
+    return t("The relay isn't installed yet. Restart Coucou.");
+  },
+  previewInstall: (name: string) =>
+    t("This is exactly what changes for {name}. Nothing else is touched.", {
+      name,
+    }),
+  get previewRemove() {
+    return t("This removes Coucou's entries only. Everything else stays.");
+  },
+  backup: (to: string) =>
+    to
+      ? t("Backup → {path}", { path: to })
+      : t("No existing file — nothing to back up."),
+  get confirmInstall() {
+    return t("Back up and write");
+  },
+  get confirmRemove() {
+    return t("Back up and remove");
+  },
+  done: (backups: string, note?: string) => {
+    const saved = backups
+      ? t("Done. Previous version saved as {paths}.", {
+          paths: backups.split("\n").join(", "),
+        })
+      : t("Done.");
+    return note ? `${saved} ${note}` : saved;
+  },
+};
+
+export interface DiffItemSectionOptions<T> {
+  title: string;
+  intro: string;
+  emptyText: string;
+  items: T[] | null | undefined;
+  renderItem: (item: T) => HTMLElement;
+}
+
+export function diffItemSection<T>(
+  opts: DiffItemSectionOptions<T>,
+): HTMLElement {
+  const blocks = h("div", {
+    style: "display:flex;flex-direction:column;gap:14px",
+  });
+  if (!opts.items || opts.items.length === 0) {
+    blocks.append(h("div", { class: "hint", text: opts.emptyText }));
+  }
+  for (const item of opts.items ?? []) blocks.append(opts.renderItem(item));
+  return h(
+    "section",
+    {},
+    h("h2", {}, h("span", { text: opts.title })),
+    h("div", { class: "hint", text: opts.intro }),
+    blocks,
+  );
+}
+
+export interface DiffManagedBlockOptions<T> {
+  initial: T;
+  name: (item: T) => string;
+  path: (item: T) => string;
+  statusOk: (item: T) => boolean;
+  statusHint: (item: T) => string;
+  primaryLabel: (item: T) => string;
+  primaryDisabled?: (item: T) => boolean;
+  primaryDisabledTitle?: (item: T) => string;
+  canRemove: (item: T) => boolean;
+  removeLabel: (item: T) => string;
+  preview: (item: T, install: boolean) => Promise<DiffPlan | null>;
+  apply: (
+    item: T,
+    install: boolean,
+    fingerprint: string,
+  ) => Promise<string | null> | Promise<void>;
+  refresh: (item: T) => Promise<T | null | undefined>;
+  doneNote?: (item: T, install: boolean) => string;
+  extraBody?: (item: T) => (HTMLElement | null | false)[];
+  refreshOnMount?: boolean;
+}
+
+export function diffManagedBlock<T>(
+  opts: DiffManagedBlockOptions<T>,
+): HTMLElement {
+  let item = opts.initial;
+  const head = h("div", { class: "row" });
+  const body = h("div", {
+    style: "display:flex;flex-direction:column;gap:10px",
+  });
+  const block = h(
+    "div",
+    { style: "display:flex;flex-direction:column;gap:8px" },
+    head,
+    body,
+  );
+
+  async function refresh() {
+    const fresh = await opts.refresh(item);
+    if (fresh) item = fresh;
+    draw();
+  }
+
+  function draw() {
+    clear(head);
+    clear(body);
+    const install = h("button", {
+      class: "primary",
+      text: opts.primaryLabel(item),
+      onclick: () => void review(true),
+    });
+    if (opts.primaryDisabled?.(item)) {
+      install.disabled = true;
+      install.title =
+        opts.primaryDisabledTitle?.(item) ?? DIFF_REVIEW_TEXT.relayMissing;
+    }
+    head.append(
+      h(
+        "div",
+        { style: "display:flex;align-items:center;gap:8px;min-width:132px" },
+        statusDot(opts.statusOk(item)),
+        h("span", { style: "font-size:12.5px", text: opts.name(item) }),
+      ),
+      h("span", { class: "hint", text: opts.statusHint(item) }),
+      h("span", { class: "spacer" }),
+      install,
+    );
+    if (opts.canRemove(item)) {
+      head.append(
+        h("button", {
+          class: "danger",
+          text: opts.removeLabel(item),
+          onclick: () => void review(false),
+        }),
+      );
+    }
+    body.append(h("span", { class: "path", text: opts.path(item) }));
+    if (opts.extraBody) {
+      for (const el of opts.extraBody(item)) {
+        if (el) body.append(el);
+      }
+    }
+  }
+
+  function review(install: boolean) {
+    return reviewDiffChange({
+      container: body,
+      preview: () => opts.preview(item, install),
+      apply: (fingerprint) => opts.apply(item, install, fingerprint),
+      onCancel: draw,
+      onApplied: () => void refresh(),
+      hint: install
+        ? DIFF_REVIEW_TEXT.previewInstall(opts.name(item))
+        : DIFF_REVIEW_TEXT.previewRemove,
+      backupText: DIFF_REVIEW_TEXT.backup,
+      confirmLabel: install
+        ? DIFF_REVIEW_TEXT.confirmInstall
+        : DIFF_REVIEW_TEXT.confirmRemove,
+      confirmClass: install ? "primary" : "danger",
+      doneText: (backups) =>
+        DIFF_REVIEW_TEXT.done(backups, opts.doneNote?.(item, install)),
+    });
+  }
+
+  draw();
+  if (opts.refreshOnMount) void refresh();
+  return block;
+}

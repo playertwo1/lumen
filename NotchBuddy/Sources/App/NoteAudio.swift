@@ -273,4 +273,42 @@ final class SystemAudioTap: @unchecked Sendable {
         return uid as String
     }
 }
+
+// MARK: - 16 kHz mono
+
+/// Turns the microphone's or the Mac's audio, in whatever format it comes, into 16 kHz mono
+/// Float32 samples. Fed from one audio thread at a time.
+final class Resampler16k: @unchecked Sendable {
+    nonisolated(unsafe) static let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000,
+                                                          channels: 1, interleaved: false)!
+    private let converter: AVAudioConverter
+    private let ratio: Double
+
+    init?(from input: AVAudioFormat) {
+        guard input.sampleRate > 0, let converter = AVAudioConverter(from: input, to: Self.format) else { return nil }
+        converter.downmix = true
+        self.converter = converter
+        ratio = 16_000 / input.sampleRate
+    }
+
+    func convert(_ buffer: AVAudioPCMBuffer) -> [Float] {
+        let capacity = AVAudioFrameCount(Double(buffer.frameLength) * ratio) + 64
+        guard buffer.frameLength > 0,
+              let out = AVAudioPCMBuffer(pcmFormat: Self.format, frameCapacity: capacity) else { return [] }
+        nonisolated(unsafe) var fed = false
+        nonisolated(unsafe) let source = buffer
+        var error: NSError?
+        let status = converter.convert(to: out, error: &error) { _, inputStatus in
+            if fed {
+                inputStatus.pointee = .noDataNow
+                return nil
+            }
+            fed = true
+            inputStatus.pointee = .haveData
+            return source
+        }
+        guard status != .error, let data = out.floatChannelData, out.frameLength > 0 else { return [] }
+        return Array(UnsafeBufferPointer(start: data[0], count: Int(out.frameLength)))
+    }
+}
 #endif

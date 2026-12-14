@@ -1,6 +1,6 @@
 // The Notetaker: records a call (your microphone, and what the computer plays
 // for the other people), shows a live transcript, then writes the whole
-// transcript person by person with Parakeet and the diarizer, and a summary
+// transcript person by person with Whisper and the diarizer, and a summary
 // with the to-dos. Port of NoteTaker.swift for Windows and Linux.
 //
 // Everything is stored in the app's folder (Notes/<id>/note.json); the audio is
@@ -579,9 +579,8 @@ fn start_as(app: &AppHandle, idea: bool) -> Result<String, String> {
     result
 }
 
-/// An idea is one voice, so on Windows it listens with the dictation model the
-/// user picked (or any Whisper they have), not only Parakeet. Calls stay on
-/// Parakeet: they need word timing on two channels.
+/// An idea is one voice, so on Windows it listens with the dictation profile the
+/// user picked (Whisper or Arara). Calls use Whisper and the diarizer.
 fn idea_profile(app: &AppHandle) -> Option<DictationProfile> {
     if !cfg!(windows) {
         return None;
@@ -751,7 +750,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
 }
 
 /// Every second while recording: the stretches ending on a pause go to
-/// Parakeet for the live transcript (the final one is written again from the
+/// Whisper for the live transcript (the final one is written again from the
 /// whole recording).
 fn spawn_live(
     app: AppHandle,
@@ -3692,7 +3691,7 @@ mod inline_edit_and_templates_tests {
             ch.close();
         }
 
-        for profile in [Some(DictationProfile::Parakeet), None] {
+        for profile in [Some(DictationProfile::Whisper), None] {
             // 1. Live chunk path (`spawn_live` -> `transcribe_for`).
             let final_guard = speech::final_guard_for_test();
             let live_done = Arc::new(AtomicBool::new(false));

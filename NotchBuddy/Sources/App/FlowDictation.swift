@@ -176,7 +176,6 @@ final class FlowDictation: ObservableObject {
     func start() {
         SystemMute.shared.restoreLeftover()   // a dictation cut short by a crash left the Mac muted
         refresh()
-        if isEnabled, FlowStore.shared.engine == .parakeet { Parakeet.shared.preload() }
     }
 
     func refresh() {
@@ -329,33 +328,22 @@ final class FlowDictation: ObservableObject {
 
     /// One listen, from the key press to the paste. Cancelling it drops its words.
     @MainActor private final class Listen {
-        /// The Mac's recognizer (its newer model when it knows the languages), or Parakeet when it
-        /// is chosen and downloaded. The Mac's is picked when the listen starts.
+        /// The Mac's recognizer (its newer model when it knows the languages), picked when the listen starts.
         private(set) var apple: MacDictation?
         /// `AnalyzerDictation`, kept untyped so Listen stays available before macOS 26.
         private(set) var analyzer: AnyObject?
-        let parakeet: ParakeetDictation?
         var cancelled = false
         /// The app the words go to, seen when the key went down.
         let app = NSWorkspace.shared.frontmostApplication
         let startedAt = Date()
         var stoppedAt: Date?
 
-        init(useParakeet: Bool) {
-            parakeet = useParakeet ? ParakeetDictation() : nil
-        }
-
         var isRecording: Bool {
             if #available(macOS 26.0, *), let analyzer = analyzer as? AnalyzerDictation { return analyzer.isRecording }
-            return apple?.isRecording ?? parakeet?.isRecording ?? false
+            return apple?.isRecording ?? false
         }
 
         func start(bands: FlowAudioBands) async {
-            if let parakeet {
-                parakeet.bands = bands
-                await parakeet.start()
-                return
-            }
             if #available(macOS 26.0, *) {
                 let language = UserDefaults.standard.string(forKey: MacDictation.languageKey) ?? MacDictation.automatic
                 if let locales = await AnalyzerDictation.locales(for: language) {
@@ -377,21 +365,19 @@ final class FlowDictation: ObservableObject {
         func finish() async -> String {
             if #available(macOS 26.0, *), let analyzer = analyzer as? AnalyzerDictation { return await analyzer.finish() }
             if let apple { return await apple.finish() }
-            if let parakeet { return await parakeet.finish() }
             return ""
         }
 
         func stop() {
             if #available(macOS 26.0, *), let analyzer = analyzer as? AnalyzerDictation { analyzer.stop() }
             apple?.stop()
-            parakeet?.stop()
         }
     }
 
     private func begin() {
         // After this key event is handled: a permission granted meanwhile reinstalls the monitors.
         Task { @MainActor [weak self] in self?.recheckTrust() }
-        let listen = Listen(useParakeet: FlowStore.shared.engine == .parakeet && Parakeet.shared.isReady)
+        let listen = Listen()
         current = listen
         FlowPaste.wakeAccessibility(of: listen.app)
         bands.reset()
