@@ -12,7 +12,16 @@ import {
 } from "../../core/flow";
 import type { HubContext } from "../shell";
 import { pageSave } from "../save";
-import { card, divider, iconButton, label, row, select, toggle } from "../ui";
+import {
+  button,
+  card,
+  divider,
+  iconButton,
+  label,
+  row,
+  select,
+  toggle,
+} from "../ui";
 import { summaryAvailability } from "./flowsettings";
 
 export function styleOptions(): [Style, string][] {
@@ -39,7 +48,7 @@ export function cleanupDestination(engine: SummaryEngine): string {
     case "gemini":
       return "Com Antigravity / Gemini, o texto (nunca sua voz) vai para a CLI oficial (agy ou gemini) com seu login Google, ou para sua chave Google AI se houver. Desligada, tudo fica neste computador.";
     case "chat":
-      return "Com o mesmo provedor do Chat, o texto (nunca sua voz) vai para o provedor e o modelo ativos em Ajustes → Chat, que podem ser um servidor local. Desligada, tudo fica neste computador.";
+      return "Com o mesmo provedor do Chat, o texto (nunca sua voz) vai para o provedor e o modelo ativos em Agentes e conexões → Chat, que podem ser um servidor local. Desligada, tudo fica neste computador.";
     default:
       return t(
         "With the clean-up on, the text (never your voice) goes to Anthropic with your Claude key. Off, everything stays on this computer.",
@@ -103,18 +112,19 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
   const cleanupNote = h("div", { class: "hub-note" });
   // What is missing for the chosen engine, and where the text goes.
   const drawEngine = (next: SummaryEngine) => {
+    clear(keyNote);
+    keyNote.classList.toggle("hub-warn-action", next === "claude");
     if (next === "claude") {
-      if (status.summaryBackends) {
-        const info = summaryAvailability(next, status.summaryBackends);
-        keyNote.textContent = info.text;
-        keyNote.style.display =
-          info.ready || status.hasClaudeKey || !info.text ? "none" : "";
-      } else {
-        keyNote.textContent = t(
-          "The clean-up uses your Claude key. Add it in Notch → Chat.",
-        );
-        keyNote.style.display = status.hasClaudeKey ? "none" : "";
-      }
+      const info = summaryAvailability(next, status.summaryBackends);
+      keyNote.append(
+        h("span", {
+          text: t(
+            "The clean-up uses your Claude key. Add it in Agents and connections → Chat.",
+          ),
+        }),
+        button(t("Open Chat"), () => void ctx.navigate("chat"), "", true),
+      );
+      keyNote.style.display = info.ready || status.hasClaudeKey ? "none" : "";
     } else {
       const info = summaryAvailability(next, status.summaryBackends);
       keyNote.textContent = info.text;

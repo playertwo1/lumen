@@ -390,7 +390,7 @@ fn run(app: AppHandle, stop: Arc<AtomicBool>) {
                             "✓".into()
                         } else {
                             crate::i18n::t(
-                                "Coucou couldn't answer: check your Claude key in Notch → Chat.",
+                                "Coucou couldn't answer: check your Claude key in Agents and connections → Chat.",
                             )
                         },
                     }),

@@ -523,7 +523,7 @@ test("stylesPage hides the Claude key warning when Claude Code CLI is available"
     .find(".hub-warn")
     .filter((e) => e.style.display !== "none" && e.textContent !== "");
   assert.equal(visibleWarns.length, 1);
-  assert.match(visibleWarns[0].textContent, /Claude Code/);
+  assert.match(visibleWarns[0].textContent, /Claude key/);
 });
 
 test("empty snippet body surfaces clear pt-BR validation message via pageSave", async (t) => {
