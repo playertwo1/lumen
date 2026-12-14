@@ -323,6 +323,55 @@ pub fn for_turn(first: bool, context: Option<&ChatContext>) -> Option<&ChatConte
         .filter(|c| first || matches!(c, ChatContext::Window { .. } | ChatContext::Capture { .. }))
 }
 
+/// Non-window attachment variants delegated to CLI providers by [`cli_chat_prompt`].
+pub(crate) enum CliAttachment<'a> {
+    File { name: &'a str, path: &'a str },
+    Capture { name: &'a str, path: &'a str },
+}
+
+/// Assembles a single-string CLI prompt from conversation history, the turn's
+/// context (`Window` formatted with [`window_line`]; `File` and `Capture`
+/// formatted by `format_attachment`), and the user's `query`.
+pub(crate) fn cli_chat_prompt(
+    history: &[Value],
+    first: bool,
+    context: Option<&ChatContext>,
+    query: &str,
+    format_attachment: impl FnOnce(CliAttachment<'_>) -> String,
+) -> String {
+    let mut out = String::new();
+    if !history.is_empty() {
+        out.push_str("The conversation so far:\n<conversation>\n");
+        for turn in history {
+            let role = turn.get("role").and_then(Value::as_str).unwrap_or("user");
+            let text = turn.get("content").and_then(Value::as_str).unwrap_or("");
+            out.push_str(&format!("<{role}>\n{text}\n</{role}>\n"));
+        }
+        out.push_str("</conversation>\n\nThe user's new message:\n");
+    }
+    match for_turn(first, context) {
+        Some(ChatContext::Window {
+            app_name,
+            title,
+            url,
+        }) => {
+            out.push_str(&window_line(app_name, title, url.as_deref()));
+            out.push_str("\n\n");
+        }
+        Some(ChatContext::File { name, path }) => {
+            out.push_str(&format_attachment(CliAttachment::File { name, path }));
+            out.push_str("\n\n");
+        }
+        Some(ChatContext::Capture { name, path }) => {
+            out.push_str(&format_attachment(CliAttachment::Capture { name, path }));
+            out.push_str("\n\n");
+        }
+        None => {}
+    }
+    out.push_str(query);
+    out
+}
+
 /// The plain-text record of what the user asked, context included.
 pub fn plain_question(first: bool, context: Option<&ChatContext>, query: &str) -> String {
     match for_turn(first, context) {

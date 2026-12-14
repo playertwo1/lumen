@@ -12,15 +12,14 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
 use std::time::Duration;
 
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
 
 use crate::chat::{self, ChatContext, ModelInfo};
 use crate::i18n::{t, tf};
-use crate::{platform, settings};
+use crate::platform;
+use crate::platform::subprocess::{RelayOptions, SubprocessError};
 
 /// The models offered in the picker without a key. Claude Code takes these ids
 /// as they are, and so does the API once a key is added.
@@ -65,50 +64,29 @@ pub fn models() -> Vec<ModelInfo> {
 /// Runs `claude -p` once and returns the text of its answer, or why there is none.
 pub async fn ask(request: &Request<'_>) -> Result<String, String> {
     let exe = exe().ok_or_else(|| t("Claude Code is not installed."))?;
-    let workdir = settings::local_dir().join("relay");
-    std::fs::create_dir_all(&workdir).map_err(|e| e.to_string())?;
+    let workdir = platform::subprocess::relay_workdir().map_err(|e| e.to_string())?;
     // The system prompt goes in a file: an npm install is `claude.cmd`, and
     // Windows refuses a batch file's argument that holds a line break.
     let system_file = SystemFile::write(&workdir, request.system)?;
 
-    let mut cmd = tokio::process::Command::new(&exe);
-    cmd.args(args(request, &system_file.0))
-        .current_dir(&workdir)
-        .env_remove("CLAUDECODE")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    // An npm install is a `#!/usr/bin/env node` script: its own folder first on
-    // PATH so it finds its Node, as codex_plan.rs does for Codex.
-    if let Some(dir) = exe.parent() {
-        let mut dirs = vec![dir.to_path_buf()];
-        if let Some(path) = std::env::var_os("PATH") {
-            dirs.extend(std::env::split_paths(&path));
-        }
-        if let Ok(joined) = std::env::join_paths(dirs) {
-            cmd.env("PATH", joined);
-        }
-    }
-    platform::no_console(cmd.as_std_mut());
-
-    let mut child = cmd.spawn().map_err(|e| {
-        tf(
+    let output = platform::subprocess::run_relay(
+        &exe,
+        &args(request, &system_file.0),
+        RelayOptions {
+            env: &[],
+            stdin: Some(request.prompt.as_bytes()),
+            timeout: request.timeout,
+        },
+    )
+    .await
+    .map_err(|err| match err {
+        SubprocessError::Spawn(e) => tf(
             "Could not start Claude Code: {error}",
             &[("error", &e.to_string())],
-        )
+        ),
+        SubprocessError::Timeout => t("Claude Code took too long to answer."),
+        SubprocessError::Wait(e) => e.to_string(),
     })?;
-    crate::platform::job::adopt_tokio(&child);
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin
-            .write_all(request.prompt.as_bytes())
-            .await
-            .map_err(|e| e.to_string())?;
-    }
-    let output = tokio::time::timeout(request.timeout, child.wait_with_output())
-        .await
-        .map_err(|_| t("Claude Code took too long to answer."))?
-        .map_err(|e| e.to_string())?;
     parse(&output.stdout).map_err(|err| {
         let stderr = String::from_utf8_lossy(&output.stderr);
         match stderr.trim() {
@@ -173,10 +151,19 @@ fn args(request: &Request<'_>, system_file: &Path) -> Vec<OsString> {
     out
 }
 
-/// The answer's text from `claude -p --output-format json`.
-fn parse(stdout: &[u8]) -> Result<String, String> {
-    let json: Value =
-        serde_json::from_slice(stdout).map_err(|_| t("Claude Code gave no answer."))?;
+/// Extracted outcome of a CLI JSON object carrying `result` and `is_error`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum JsonResult {
+    /// Non-empty trimmed `result` string with `is_error != true`.
+    Ok(String),
+    /// `is_error == true`, with the trimmed `result` message if non-empty.
+    Error(Option<String>),
+    /// `is_error != true` and `result` is missing, non-string, or whitespace-only.
+    Empty,
+}
+
+/// Reads `result` and `is_error` from a CLI JSON object.
+pub(crate) fn extract_json_result(json: &Value) -> JsonResult {
     let result = json
         .get("result")
         .and_then(Value::as_str)
@@ -187,17 +174,25 @@ fn parse(stdout: &[u8]) -> Result<String, String> {
         .and_then(Value::as_bool)
         .unwrap_or(false)
     {
-        let why = if result.is_empty() {
-            t("Claude Code could not answer.")
-        } else {
-            result.to_string()
-        };
-        return Err(why);
+        return JsonResult::Error((!result.is_empty()).then(|| result.to_string()));
     }
     if result.is_empty() {
-        return Err(t("No response text."));
+        JsonResult::Empty
+    } else {
+        JsonResult::Ok(result.to_string())
     }
-    Ok(result.to_string())
+}
+
+/// The answer's text from `claude -p --output-format json`.
+fn parse(stdout: &[u8]) -> Result<String, String> {
+    let json: Value =
+        serde_json::from_slice(stdout).map_err(|_| t("Claude Code gave no answer."))?;
+    match extract_json_result(&json) {
+        JsonResult::Ok(text) => Ok(text),
+        JsonResult::Error(Some(why)) => Err(why),
+        JsonResult::Error(None) => Err(t("Claude Code could not answer.")),
+        JsonResult::Empty => Err(t("No response text.")),
+    }
 }
 
 /// One chat turn as a single prompt: the earlier plain turns, the context the
@@ -208,48 +203,19 @@ pub fn chat_prompt(
     context: Option<&ChatContext>,
     query: &str,
 ) -> String {
-    let mut out = String::new();
-    if !history.is_empty() {
-        out.push_str("The conversation so far:\n<conversation>\n");
-        for turn in history {
-            let role = turn.get("role").and_then(Value::as_str).unwrap_or("user");
-            let text = turn.get("content").and_then(Value::as_str).unwrap_or("");
-            out.push_str(&format!("<{role}>\n{text}\n</{role}>\n"));
-        }
-        out.push_str("</conversation>\n\nThe user's new message:\n");
-    }
-    match chat::for_turn(first, context) {
-        Some(ChatContext::File { name, path }) => {
-            let clean_name = crate::mochi::sanitize::sanitize_external_text(name, 200);
-            let clean_path = crate::mochi::sanitize::sanitize_external_text(path, 512);
-            out.push_str(&crate::mochi::sanitize::format_untrusted_context(
-                "file",
-                &[("name", clean_name.as_str()), ("path", clean_path.as_str())],
-            ));
-            out.push_str("\n\n");
-        }
-        Some(ChatContext::Window {
-            app_name,
-            title,
-            url,
-        }) => {
-            out.push_str(&chat::window_line(app_name, title, url.as_deref()));
-            out.push_str("\n\n");
-        }
-        // Claude Code opens the image itself, with Read, from the captures folder.
-        Some(ChatContext::Capture { name, path }) => {
-            let clean_name = crate::mochi::sanitize::sanitize_external_text(name, 200);
-            let clean_path = crate::mochi::sanitize::sanitize_external_text(path, 512);
-            out.push_str(&crate::mochi::sanitize::format_untrusted_context(
-                "screen_capture",
-                &[("name", clean_name.as_str()), ("path", clean_path.as_str())],
-            ));
-            out.push_str("\n\n");
-        }
-        None => {}
-    }
-    out.push_str(query);
-    out
+    chat::cli_chat_prompt(history, first, context, query, |attachment| {
+        // Claude Code opens the file or image itself, with Read.
+        let (kind, name, path) = match attachment {
+            chat::CliAttachment::File { name, path } => ("file", name, path),
+            chat::CliAttachment::Capture { name, path } => ("screen_capture", name, path),
+        };
+        let clean_name = crate::mochi::sanitize::sanitize_external_text(name, 200);
+        let clean_path = crate::mochi::sanitize::sanitize_external_text(path, 512);
+        crate::mochi::sanitize::format_untrusted_context(
+            kind,
+            &[("name", clean_name.as_str()), ("path", clean_path.as_str())],
+        )
+    })
 }
 
 #[cfg(test)]
@@ -347,6 +313,35 @@ mod tests {
         let answer = tauri::async_runtime::block_on(ask(&request)).unwrap();
         println!("{answer}");
         assert!(answer.to_lowercase().contains("pong"), "{answer}");
+    }
+
+    #[test]
+    fn extract_json_result_distinguishes_ok_error_and_empty() {
+        assert_eq!(
+            extract_json_result(&json!({"is_error": false, "result": "  Hello  "})),
+            JsonResult::Ok("Hello".into())
+        );
+        assert_eq!(
+            extract_json_result(&json!({"result": "No flag"})),
+            JsonResult::Ok("No flag".into())
+        );
+        assert_eq!(
+            extract_json_result(&json!({"is_error": true, "result": "  Rate limit  "})),
+            JsonResult::Error(Some("Rate limit".into()))
+        );
+        assert_eq!(
+            extract_json_result(&json!({"is_error": true, "result": "   "})),
+            JsonResult::Error(None)
+        );
+        assert_eq!(
+            extract_json_result(&json!({"is_error": true})),
+            JsonResult::Error(None)
+        );
+        assert_eq!(
+            extract_json_result(&json!({"is_error": false, "result": "  "})),
+            JsonResult::Empty
+        );
+        assert_eq!(extract_json_result(&json!({})), JsonResult::Empty);
     }
 
     #[test]

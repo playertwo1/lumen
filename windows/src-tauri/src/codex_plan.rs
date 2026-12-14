@@ -64,15 +64,7 @@ pub fn read() -> Option<Value> {
         .stderr(Stdio::null());
     // An npm install is a `#!/usr/bin/env node` script (or a .cmd calling node):
     // its own folder first on PATH, as the Mac does, so it finds its Node.
-    if let Some(dir) = exe.parent() {
-        let mut dirs = vec![dir.to_path_buf()];
-        if let Some(path) = std::env::var_os("PATH") {
-            dirs.extend(std::env::split_paths(&path));
-        }
-        if let Ok(joined) = std::env::join_paths(dirs) {
-            cmd.env("PATH", joined);
-        }
-    }
+    platform::subprocess::prepend_exe_dir_to_path(&mut cmd, &exe);
     platform::no_console(&mut cmd);
     let mut child = cmd.spawn().ok()?;
     crate::platform::job::adopt_std(&child);
