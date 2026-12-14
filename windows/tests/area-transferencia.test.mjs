@@ -6,9 +6,8 @@ import { calls, internals, resetCalls } from "./tauri.mjs";
 installFakeDom();
 window.__TAURI_INTERNALS__ = internals;
 
-const { detalhe, idade, resumoArquivos, umaLinha } = await import(
-  "../src/core/area-transferencia.ts"
-);
+const { clipboardKeyCommand, detalhe, idade, resumoArquivos, umaLinha } =
+  await import("../src/core/area-transferencia.ts");
 const { VIEW_LAYOUTS } = await import("../src/core/layout.ts");
 const { SHORTCUTS, effective, islandKeyAction } = await import(
   "../src/core/shortcuts.ts"
@@ -621,6 +620,158 @@ test("buildOcrView exibe erro de cópia quando ok=true e error preenchido e perm
       );
       assert.equal(note.textContent, "Copiado");
       assert.ok(!note.classList.contains("cb-note-warn"));
+    },
+  );
+});
+
+test("clipboardKeyCommand libera ArrowDown, ArrowUp e Space na prévia mantendo Escape", () => {
+  const baseKey = {
+    code: "",
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    isComposing: false,
+  };
+  const inPreviewCtx = {
+    inSearch: false,
+    searchHasText: false,
+    isNonRowButton: false,
+    inPreview: true,
+  };
+  assert.equal(
+    clipboardKeyCommand({ ...baseKey, key: "ArrowDown" }, inPreviewCtx),
+    null,
+  );
+  assert.equal(
+    clipboardKeyCommand({ ...baseKey, key: "ArrowUp" }, inPreviewCtx),
+    null,
+  );
+  assert.equal(
+    clipboardKeyCommand({ ...baseKey, key: " ", code: "Space" }, inPreviewCtx),
+    null,
+  );
+  assert.equal(
+    clipboardKeyCommand(
+      { ...baseKey, key: " ", code: "Space", shiftKey: true },
+      inPreviewCtx,
+    ),
+    null,
+  );
+  assert.deepEqual(
+    clipboardKeyCommand({ ...baseKey, key: "Escape" }, inPreviewCtx),
+    { kind: "escape" },
+  );
+});
+
+test(".cb-preview-body é focável, permite rolagem nativa com setas/Espaço e fecha no Escape restaurando o foco", async () => {
+  const longText = Array.from({ length: 12 }, (_, i) => `linha ${i + 1}`).join(
+    "\n",
+  );
+  await withInvoke(
+    (cmd, args) => {
+      if (cmd === "clipboard_search") {
+        return {
+          enabled: true,
+          totalMatches: 2,
+          totalItems: 2,
+          pinnedCount: 0,
+          items: [
+            {
+              id: 1,
+              kind: "text",
+              preview: "linha 1",
+              snippet: "linha 1",
+              chars: longText.length,
+              lines: 12,
+              thumb: "",
+              width: 0,
+              height: 0,
+              pinned: false,
+              atMs: NOW - 30_000,
+            },
+            {
+              id: 2,
+              kind: "text",
+              preview: "segundo item",
+              snippet: "segundo item",
+              chars: 12,
+              lines: 1,
+              thumb: "",
+              width: 0,
+              height: 0,
+              pinned: false,
+              atMs: NOW - 60_000,
+            },
+          ],
+        };
+      }
+      if (cmd === "clipboard_get_item") {
+        return {
+          id: args.id,
+          kind: "text",
+          text: longText,
+          chars: longText.length,
+          lines: 12,
+          thumb: "",
+          width: 0,
+          height: 0,
+          pinned: false,
+          atMs: NOW - 30_000,
+        };
+      }
+      return null;
+    },
+    async () => {
+      const { actions, events } = makeActions();
+      const view = buildClipboardView(actions);
+      view.sync();
+      await flush();
+
+      const previewBody = view.el.querySelector(".cb-preview-body");
+      assert.ok(previewBody);
+      assert.equal(previewBody.getAttribute("tabindex"), "0");
+      assert.equal(previewBody.getAttribute("role"), "region");
+      assert.equal(previewBody.getAttribute("aria-label"), "Prévia do item");
+
+      // Abre a prévia com Space fora da busca e da prévia
+      view.el.fire("keydown", keyEvent({ key: " ", code: "Space" }));
+      await flush();
+
+      const previewPanel = view.el.querySelector(".cb-preview");
+      assert.equal(previewPanel.style.display, "");
+
+      // Move foco para .cb-preview-body
+      previewBody.focus();
+      assert.equal(document.activeElement, previewBody);
+
+      // ArrowDown, ArrowUp e Space não chamam preventDefault nem mudam a seleção
+      for (const init of [
+        { key: "ArrowDown" },
+        { key: "ArrowUp" },
+        { key: " ", code: "Space" },
+      ]) {
+        const ev = keyEvent({ ...init, target: previewBody });
+        view.el.fire("keydown", ev);
+        assert.equal(
+          ev.prevented,
+          false,
+          `${init.key} não deve chamar preventDefault dentro da prévia`,
+        );
+      }
+      const rowsBeforeEsc = view.el.find(".cb-row");
+      assert.equal(rowsBeforeEsc[0].getAttribute("aria-selected"), "true");
+      assert.equal(rowsBeforeEsc[1].getAttribute("aria-selected"), "false");
+      assert.equal(previewPanel.style.display, "");
+
+      // Escape fecha a prévia, restaura o foco para o item selecionado e não colapsa a ilha
+      const escEv = keyEvent({ key: "Escape", target: previewBody });
+      view.el.fire("keydown", escEv);
+      assert.equal(escEv.prevented, true);
+      assert.equal(previewPanel.style.display, "none");
+      assert.equal(events.filter(([e]) => e === "collapse").length, 0);
+      const selectedMain = view.el.find(".cb-row")[0].querySelector(".cb-main");
+      assert.equal(document.activeElement, selectedMain);
     },
   );
 });

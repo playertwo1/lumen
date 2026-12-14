@@ -232,13 +232,16 @@ export function clipboardKeyCommand(
     inSearch: boolean;
     searchHasText: boolean;
     isNonRowButton: boolean;
+    inPreview?: boolean;
   },
 ): ClipboardKeyCommand | null {
   if (e.isComposing) return null;
   if (e.key === "ArrowDown" && !e.altKey && !e.metaKey) {
+    if (ctx.inPreview) return null;
     return { kind: "move", delta: 1 };
   }
   if (e.key === "ArrowUp" && !e.altKey && !e.metaKey) {
+    if (ctx.inPreview) return null;
     return { kind: "move", delta: -1 };
   }
   if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey) {
@@ -262,7 +265,8 @@ export function clipboardKeyCommand(
     !e.ctrlKey &&
     !e.altKey &&
     !e.metaKey &&
-    !ctx.inSearch
+    !ctx.inSearch &&
+    !ctx.inPreview
   ) {
     return { kind: "preview" };
   }

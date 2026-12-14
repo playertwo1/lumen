@@ -221,7 +221,10 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     },
     svg(ICONS.xmark, 12),
   ) as HTMLButtonElement;
-  const previewBody = h("div", { class: "cb-preview-body" });
+  const previewBody = scrollableRegion(
+    h("div", { class: "cb-preview-body" }),
+    "Prévia do item",
+  );
   const previewPanel = h(
     "div",
     { class: "cb-preview" },
@@ -859,10 +862,21 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     void addExcludedApp(appId, appName);
   });
 
-  previewClose.addEventListener("click", () => {
+  function closePreview(restoreFocus: boolean) {
     previewOpen = false;
     previewPanel.style.display = "none";
     draw();
+    if (restoreFocus) {
+      const selectedRow = selectedId != null ? rowEls.get(selectedId) : null;
+      const focusTarget =
+        (selectedRow?.querySelector(".cb-main") as HTMLElement | null) ??
+        searchInput;
+      focusTarget.focus();
+    }
+  }
+
+  previewClose.addEventListener("click", () => {
+    closePreview(true);
   });
 
   toggle.addEventListener("click", async () => {
@@ -920,11 +934,16 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     const inSearch =
       e.target === searchInput || document.activeElement === searchInput;
     const target = e.target as HTMLElement | null;
+    const active = document.activeElement as HTMLElement | null;
+    const inPreview =
+      (target != null && previewBody.contains(target)) ||
+      (active != null && previewBody.contains(active));
     const cmd = clipboardKeyCommand(e, {
       inSearch,
       searchHasText: (searchInput.value?.length ?? 0) > 0,
       isNonRowButton:
         target?.tagName === "BUTTON" && !target.classList.contains("cb-main"),
+      inPreview,
     });
     if (!cmd) return;
 
@@ -937,7 +956,12 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     if (cmd.kind === "escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (query.length > 0 || (searchInput.value?.length ?? 0) > 0) {
+      const focusInPreview =
+        (target != null && previewPanel.contains(target)) ||
+        (active != null && previewPanel.contains(active));
+      if (focusInPreview && previewOpen) {
+        closePreview(true);
+      } else if (query.length > 0 || (searchInput.value?.length ?? 0) > 0) {
         query = "";
         searchInput.value = "";
         window.clearTimeout(searchTimer);
@@ -946,9 +970,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
         settingsOpen = false;
         drawSettings();
       } else if (previewOpen) {
-        previewOpen = false;
-        previewPanel.style.display = "none";
-        draw();
+        closePreview(false);
       } else {
         actions.collapse();
       }
