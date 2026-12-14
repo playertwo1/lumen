@@ -396,7 +396,7 @@ fn listen_in(
                 let mut msg = MSG::default();
                 let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
                 let _ = ready_tx.send(Ok(GetCurrentThreadId()));
-                while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
                     let _ = TranslateMessage(&msg);
                     DispatchMessageW(&msg);
                 }
