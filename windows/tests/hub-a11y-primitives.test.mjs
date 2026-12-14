@@ -314,25 +314,42 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
     "activating skip link moves focus to #hub-main",
   );
 
-  // Combobox attributes on searchInput & resultsContainer, and accessible searchClear
-  const input = root.querySelector(".hub-search-input");
-  const clearBtn = root.querySelector(".hub-search-clear");
-  const listbox = root.querySelector("#hub-search-results");
+  // Unified sidebar palette trigger opens the command palette combobox & listbox
+  const trigger = root.querySelector(".hub-palette-trigger");
+  assert.ok(trigger, "unified command palette trigger must exist");
+  assert.equal(trigger.getAttribute("type"), "button");
+  assert.equal(trigger.getAttribute("aria-label"), null);
+  assert.equal(trigger.getAttribute("aria-keyshortcuts"), "Control+K");
+  const triggerDescId = trigger.getAttribute("aria-describedby");
+  assert.ok(
+    triggerDescId,
+    "palette trigger must reference localized description via aria-describedby",
+  );
+  assert.equal(
+    root.querySelector(`#${triggerDescId}`)?.textContent,
+    t("Open command palette (Ctrl+K)"),
+  );
+  trigger.fire("click");
 
+  const dialog = document.body.querySelector(".hub-palette-scrim");
+  const input = document.body.querySelector(".hub-palette-input");
+  const clearBtn = document.body.querySelector(".hub-palette-clear");
+  const listbox = document.body.querySelector("#hub-palette-results");
+
+  assert.ok(dialog, "command palette dialog must mount on click");
   assert.equal(input.getAttribute("role"), "combobox");
   assert.equal(input.getAttribute("aria-autocomplete"), "list");
-  assert.equal(input.getAttribute("aria-expanded"), "false");
-  assert.equal(input.getAttribute("aria-controls"), "hub-search-results");
+  assert.equal(input.getAttribute("aria-expanded"), "true");
+  assert.equal(input.getAttribute("aria-controls"), "hub-palette-results");
   assert.equal(clearBtn.getAttribute("type"), "button");
   assert.equal(clearBtn.getAttribute("aria-label"), t("Clear search"));
   assert.equal(listbox.getAttribute("role"), "listbox");
   assert.equal(listbox.getAttribute("aria-label"), t("Search results"));
 
-  // Typing expands combobox and sets active option + aria-activedescendant
+  // Typing filters results and sets active option + aria-activedescendant
   input.value = "claude";
   input.fire("input");
-  assert.equal(input.getAttribute("aria-expanded"), "true");
-  const options = listbox.find(".hub-search-row");
+  const options = listbox.find(".hub-palette-row");
   assert.ok(options.length >= 2);
   assert.equal(options[0].getAttribute("role"), "option");
   assert.equal(options[0].getAttribute("aria-selected"), "true");
@@ -342,23 +359,24 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
     el.listeners.get("keydown")?.forEach((fn) => {
       fn({
         key,
+        target: input,
         preventDefault() {},
+        stopPropagation() {},
       });
     });
   };
 
-  keydown(input, "ArrowDown");
+  keydown(dialog, "ArrowDown");
   assert.equal(options[0].getAttribute("aria-selected"), "false");
   assert.equal(options[1].getAttribute("aria-selected"), "true");
   assert.equal(input.getAttribute("aria-activedescendant"), options[1].id);
 
-  keydown(input, "ArrowUp");
+  keydown(dialog, "ArrowUp");
   assert.equal(options[0].getAttribute("aria-selected"), "true");
   assert.equal(input.getAttribute("aria-activedescendant"), options[0].id);
 
-  keydown(input, "Escape");
-  assert.equal(input.getAttribute("aria-expanded"), "false");
-  assert.equal(input.getAttribute("aria-activedescendant"), null);
+  keydown(dialog, "Escape");
+  assert.equal(document.body.querySelector(".hub-palette-scrim"), null);
 
   // User-initiated sidebar navigation moves focus to #hub-main and announces page via persistent live region
   const generalBtn = root
@@ -376,10 +394,15 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
   assert.ok(politeRegion, "persistent polite live region must be mounted");
   assert.equal(politeRegion.textContent, t("General"));
 
-  // Language switch updates skip link and clear search labels
+  // Language switch updates skip link and palette trigger labels
   setLanguage("pt-BR");
   assert.equal(skip.textContent, t("Skip to main content"));
-  assert.equal(clearBtn.getAttribute("aria-label"), t("Clear search"));
+  assert.equal(trigger.getAttribute("aria-label"), null);
+  assert.equal(trigger.title, t("Open command palette (Ctrl+K)"));
+  assert.equal(
+    root.querySelector(`#${triggerDescId}`)?.textContent,
+    t("Open command palette (Ctrl+K)"),
+  );
 });
 
 test("all five assistant pages render valid h1->h2->h3 hierarchy, zero <b>/div.av-title, and unique contextual control names", async () => {
