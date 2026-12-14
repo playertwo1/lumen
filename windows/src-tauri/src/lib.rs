@@ -678,11 +678,6 @@ fn open_file_in_vscode(path: String) -> bool {
     false
 }
 
-#[tauri::command]
-fn quit_app(app: AppHandle) {
-    app.exit(0);
-}
-
 /// Tray → Pause. Paused means paused: the pollers stop talking to the network,
 /// not just the island stopping showing things.
 #[tauri::command]
@@ -1554,7 +1549,6 @@ pub fn run() {
             open_file_in_vscode,
             git::git_status,
             git::git_diff,
-            quit_app,
             hooks_status,
             agent_hooks_status,
             hooks_preview,
@@ -1600,7 +1594,6 @@ pub fn run() {
             google::google_set_weekly_backup,
             google::google_backup_now,
             google::google_restore_backup,
-            google::google_calendar_list_events,
             google::google_agenda_snapshot,
             google::google_calendar_create_from_task,
             claude_api_models,
@@ -1623,7 +1616,6 @@ pub fn run() {
             backup::backup_abrir,
             backup::backup_cancelar,
             backup::backup_restaurar,
-            backup::backup_reiniciar,
             github_conta::github_conta_estado,
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
@@ -1902,7 +1894,6 @@ pub fn run() {
             tasks::tasks_voice_stop,
             tasks::tasks_voice_cancel,
             tasks::tasks_confirm_proposal,
-            tasks::tasks_create,
             tasks::tasks_update,
             tasks::tasks_toggle_done,
             tasks::tasks_snooze,
