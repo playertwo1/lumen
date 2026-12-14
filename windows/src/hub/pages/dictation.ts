@@ -117,29 +117,33 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     status.platform,
   );
 
-  const record = button(
-    t("Record a call"),
-    () => {
-      void FlowBridge.startNote().then(
-        () => ctx.navigate("notes"),
-        (err) => alertLine.replaceChildren(String(err)),
-      );
-    },
+  const startCapture = (mode: "meeting" | "idea") => {
+    void FlowBridge.startNote(mode).then(
+      () => ctx.navigate("notes"),
+      (err) => alertLine.replaceChildren(String(err)),
+    );
+  };
+  const recordMeeting = button(
+    "Gravar reunião",
+    () => startCapture("meeting"),
     "primary",
   );
-  record.prepend(
+  recordMeeting.title = "Microfone e áudio do sistema";
+  recordMeeting.prepend(
     h("span", {
       class: "hub-rec",
       style: "background:#170c04;box-shadow:none;margin-inline-end:8px",
     }),
   );
+  const recordIdea = button("Ditar ideia", () => startCapture("idea"));
+  recordIdea.title = "Apenas microfone";
   const alertLine = h("div", { class: "hub-note" });
   page.append(
     ctx.hero(
       "dictation",
       t("Dictation"),
       t("Hold {0} anywhere, speak, let go: it's pasted.", { 0: key }),
-      [record],
+      [recordMeeting, recordIdea],
     ),
   );
   page.append(alertLine);
@@ -672,9 +676,7 @@ function promo(ctx: HubContext): HTMLElement {
     h("div", {
       class: "hub-note",
       style: "color:#b7bbc2",
-      text: t(
-        "Your calls transcribed person by person, with a summary and the to-dos. No bot in the meeting.",
-      ),
+      text: "Grave reuniões (microfone e áudio do sistema) ou dite ideias (só microfone), com resumo por modelo e ações locais.",
     }),
     h("button", {
       class: "hub-link",
