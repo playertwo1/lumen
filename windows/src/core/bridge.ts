@@ -340,6 +340,8 @@ export const Bridge = {
     call<void>("island_drag_start", { grabX, grabY }),
   /** …until it is let go: it sticks to the nearest edge (saved in `islandCorner`). */
   islandDragEnd: () => call<void>("island_drag_end"),
+  /** The edge the island touches now (then `island-dock` says when it changes). */
+  islandDock: () => call<unknown>("island_dock"),
 
   /** Shrink the window down to the invisible wake strip (hidden) or back to full. */
   /** Folds the window to `width`×`height` (the closed island) or grows it back to the panel. */

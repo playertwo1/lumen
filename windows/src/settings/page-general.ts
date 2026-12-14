@@ -159,8 +159,18 @@ export function generalSection(
   });
 
   const corner = h("select", {}) as HTMLSelectElement;
+  corner.append(
+    h("option", { value: "top", text: t(N_("Notch (top centre)")) }),
+  );
+  // Fixed edge positions: plain pt-BR labels, not run through t()/N_.
+  const edgeCorners: readonly (readonly [string, string])[] = [
+    ["bottom@0.5", "Embaixo (centro)"],
+    ["left@0.5", "Esquerda (meio)"],
+    ["right@0.5", "Direita (meio)"],
+  ];
+  for (const [value, text] of edgeCorners)
+    corner.append(h("option", { value, text }));
   for (const [value, label] of [
-    ["top", N_("Notch (top centre)")],
     ["topLeft", N_("Top left")],
     ["topRight", N_("Top right")],
     ["bottomLeft", N_("Bottom left")],
@@ -168,7 +178,10 @@ export function generalSection(
   ])
     corner.append(h("option", { value, text: t(label) }));
   // Dragged to a spot of its own ("top@0.3"): shown as such, until a fixed place is picked.
-  if (settingsState.settings.islandCorner.includes("@")) {
+  const isEdgeCorner = edgeCorners.some(
+    ([value]) => value === settingsState.settings.islandCorner,
+  );
+  if (settingsState.settings.islandCorner.includes("@") && !isEdgeCorner) {
     corner.append(
       h("option", {
         value: settingsState.settings.islandCorner,

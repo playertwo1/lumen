@@ -51,6 +51,7 @@ body {
   background: #000;
   border-radius: 0 0 14px 14px;
   overflow: visible;
+  transform: translateX(-50%);
   will-change: width, height, transform;
 }
 
@@ -58,6 +59,91 @@ body {
   border: 1px solid rgba(255, 255, 255, 0.08);
   border-top: 0;
   box-shadow: 0 8px 26px rgba(0, 0, 0, 0.45);
+}
+
+/* Where the island sits on the screen follows Rust's `island-dock` event:
+   JS only writes data-edge / data-along and touch-* classes on #island, and
+   the anchoring below is done here. Without those attributes (the top-centre
+   notch, the default) the rules above apply unchanged. */
+
+#island[data-edge="bottom"] {
+  top: auto;
+  bottom: 0;
+}
+
+#island[data-edge="top"][data-along="start"],
+#island[data-edge="bottom"][data-along="start"] {
+  left: 0;
+  transform: none;
+}
+
+#island[data-edge="top"][data-along="end"],
+#island[data-edge="bottom"][data-along="end"] {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
+#island[data-edge="left"],
+#island[data-edge="right"] {
+  top: 50%;
+  transform: translateY(-50%);
+}
+
+#island[data-edge="left"] {
+  left: 0;
+}
+
+#island[data-edge="right"] {
+  left: auto;
+  right: 0;
+}
+
+#island[data-edge="left"][data-along="start"],
+#island[data-edge="right"][data-along="start"] {
+  top: 0;
+  transform: none;
+}
+
+#island[data-edge="left"][data-along="end"],
+#island[data-edge="right"][data-along="end"] {
+  top: auto;
+  bottom: 0;
+  transform: none;
+}
+
+/* The island is a tab hanging off its screen edge: the side against the
+   screen has no border, and the shadow falls into the screen. */
+#island.is-visible[data-edge] {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+#island.is-visible.touch-top {
+  border-top: 0;
+}
+
+#island.is-visible.touch-bottom {
+  border-bottom: 0;
+}
+
+#island.is-visible.touch-left {
+  border-left: 0;
+}
+
+#island.is-visible.touch-right {
+  border-right: 0;
+}
+
+#island.is-visible[data-edge="bottom"] {
+  box-shadow: 0 -8px 26px rgba(0, 0, 0, 0.45);
+}
+
+#island.is-visible[data-edge="left"] {
+  box-shadow: 8px 0 26px rgba(0, 0, 0, 0.45);
+}
+
+#island.is-visible[data-edge="right"] {
+  box-shadow: -8px 0 26px rgba(0, 0, 0, 0.45);
 }
 
 #island-clip {
@@ -111,6 +197,30 @@ body {
 #vitals-line.on { display: flex; }
 #vitals-line .dot { width: 6px; height: 6px; }
 #vitals-line span:last-child { overflow: hidden; text-overflow: ellipsis; }
+
+/* The vitals line hangs off the island on the side away from the screen edge,
+   following the same `island-dock` data as the island itself. */
+#island[data-edge="bottom"] #vitals-line,
+#island[data-edge="left"][data-along="end"] #vitals-line,
+#island[data-edge="right"][data-along="end"] #vitals-line {
+  top: auto;
+  bottom: calc(100% + 12px);
+}
+
+#island[data-edge="left"] #vitals-line,
+#island[data-edge="top"][data-along="start"] #vitals-line,
+#island[data-edge="bottom"][data-along="start"] #vitals-line {
+  left: 0;
+  transform: none;
+}
+
+#island[data-edge="right"] #vitals-line,
+#island[data-edge="top"][data-along="end"] #vitals-line,
+#island[data-edge="bottom"][data-along="end"] #vitals-line {
+  left: auto;
+  right: 0;
+  transform: none;
+}
 
 /* The drop sequence. Sits under the header and takes over the island body; it
    cross-fades in and out, so the last frame stays up while the views return. */
