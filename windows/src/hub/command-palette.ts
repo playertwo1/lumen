@@ -28,8 +28,9 @@ import {
   type PaletteItem,
   type PaletteScope,
 } from "./command-index";
+import type { MatchRange } from "./fuzzy";
 import type { HubNavigationTarget, PageId } from "./shell";
-import { icon } from "./ui";
+import { contextualLabel, icon } from "./ui";
 
 export interface CommandPaletteOptions {
   index: CommandIndex;
@@ -64,18 +65,59 @@ function isButtonOrTabTarget(target: EventTarget | null): boolean {
   let node: HTMLElement | null =
     raw.nodeType === 3 ? raw.parentElement : (raw as unknown as HTMLElement);
   if (node && typeof node.closest === "function") {
-    return node.closest('button, [role="tab"]') !== null;
+    return node.closest('button, [role="tab"], [role="menuitem"]') !== null;
   }
   while (node) {
+    const role = node.getAttribute?.("role");
     if (
       node.tagName?.toUpperCase() === "BUTTON" ||
-      node.getAttribute?.("role") === "tab"
+      role === "tab" ||
+      role === "menuitem"
     ) {
       return true;
     }
     node = node.parentElement;
   }
   return false;
+}
+
+function renderHighlightedText(
+  el: HTMLElement,
+  text: string,
+  ranges?: MatchRange[],
+): void {
+  if (!ranges || ranges.length === 0 || !text) {
+    el.textContent = text;
+    return;
+  }
+  let cursor = 0;
+  for (const [rawStart, rawEnd] of ranges) {
+    const start = Math.max(cursor, Math.min(rawStart, text.length));
+    const end = Math.max(start, Math.min(rawEnd, text.length));
+    if (start > cursor) {
+      el.append(document.createTextNode(text.slice(cursor, start)));
+    }
+    if (end > start) {
+      el.append(
+        h("mark", {
+          class: "hub-palette-match",
+          text: text.slice(start, end),
+        }),
+      );
+    }
+    cursor = end;
+  }
+  if (cursor < text.length) {
+    el.append(document.createTextNode(text.slice(cursor)));
+  }
+}
+
+interface SecondaryAction {
+  id: string;
+  label: string;
+  icon: string;
+  shortcut?: string;
+  run: () => Promise<void> | void;
 }
 
 const SCOPE_TABS: {
@@ -100,10 +142,16 @@ export function createCommandPalette(
   let previousFocus: HTMLElement | null = null;
   let untrap: (() => void) | null = null;
   let scrimEl: HTMLElement | null = null;
+  let modalEl: HTMLElement | null = null;
   let inputEl: HTMLInputElement | null = null;
   let clearBtnEl: HTMLButtonElement | null = null;
   let resultsEl: HTMLElement | null = null;
   let emptyEl: HTMLElement | null = null;
+  let footerActionsBtnEl: HTMLButtonElement | null = null;
+  let actionsPopoverEl: HTMLElement | null = null;
+  let actionsMenuItems: HTMLButtonElement[] = [];
+  let actionsActiveIndex = 0;
+  let actionsOpen = false;
   let listboxHandle: ListboxHandle | null = null;
   let tablistHandle: TablistHandle<PaletteScope> | null = null;
   let tabButtons = new Map<PaletteScope, HTMLButtonElement>();
@@ -149,9 +197,16 @@ export function createCommandPalette(
       row.classList.toggle("active", isSelected);
       const kbd = row.querySelector(".hub-palette-enter") as HTMLElement | null;
       if (kbd) kbd.style.display = isSelected ? "" : "none";
+      const actBtn = row.querySelector(
+        ".hub-palette-row-actions-btn",
+      ) as HTMLElement | null;
+      if (actBtn) actBtn.style.display = isSelected ? "" : "none";
     }
     const activeRow = renderedRows[selectedIndex]?.el ?? null;
     listboxHandle?.setActiveOption(activeRow);
+    if (footerActionsBtnEl) {
+      footerActionsBtnEl.disabled = !activeRow;
+    }
   }
 
   function moveSelection(nextIndex: number) {
@@ -159,6 +214,364 @@ export function createCommandPalette(
     selectedIndex = Math.min(renderedRows.length - 1, Math.max(0, nextIndex));
     updateSelection();
     renderedRows[selectedIndex]?.el.scrollIntoView?.({ block: "nearest" });
+  }
+
+  async function copyPlainText(text: string) {
+    try {
+      const ok = await FlowBridge.copy(text);
+      if (ok === false) {
+        announce(t("Could not copy"), { politeness: "assertive" });
+      } else {
+        announce(t("Copied"), { politeness: "polite" });
+      }
+    } catch {
+      announce(t("Could not copy"), { politeness: "assertive" });
+    }
+  }
+
+  function actionHubPage(item: PaletteItem): PageId | null {
+    switch (item.actionId) {
+      case "new-task":
+      case "sync-tasks":
+        return "tasks";
+      case "start-note":
+        return "notes";
+      case "open-meu-dia":
+        return "kanban";
+      case "open-chat":
+        return "chat";
+      case "open-mail":
+        return "mailOverview";
+      case "open-shortcuts":
+        return "shortcuts";
+      case "toggle-dictation":
+        return "dictation";
+      default:
+        return item.page ?? null;
+    }
+  }
+
+  function getSecondaryActions(item: PaletteItem): SecondaryAction[] {
+    const actions: SecondaryAction[] = [];
+
+    if (item.kind === "task") {
+      actions.push({
+        id: "open-in-tasks",
+        label: t("Open in Tasks"),
+        icon: "check",
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      actions.push({
+        id: "toggle-complete",
+        label: item.taskDone ? t("Reopen task") : t("Mark complete"),
+        icon: "check",
+        run: async () => {
+          close();
+          if (!item.itemId) return;
+          opts.index.recordRecent(item);
+          const nextDone = !item.taskDone;
+          try {
+            await TasksBridge.toggleDone(item.itemId, nextDone);
+            opts.index.invalidate();
+            announce(nextDone ? t("Task completed") : t("Task reopened"), {
+              politeness: "polite",
+            });
+          } catch {
+            announce(t("Could not update task"), { politeness: "assertive" });
+          }
+        },
+      });
+    } else if (item.kind === "snippet") {
+      actions.push({
+        id: "copy-snippet",
+        label: t("Copy snippet to clipboard"),
+        icon: "copy",
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      actions.push({
+        id: "edit-in-snippets",
+        label: t("Edit in Snippets"),
+        icon: "pencil",
+        run: () => {
+          close();
+          opts.index.recordRecent(item);
+          opts.navigate("snippets");
+          announce(t("Edit in Snippets"), { politeness: "polite" });
+        },
+      });
+    } else if (item.kind === "board-card") {
+      if (item.boardCardKind === "sessao") {
+        actions.push({
+          id: "resume-session",
+          label: t("Resume session"),
+          icon: "terminal",
+          shortcut: "Enter",
+          run: () => executeItem(item),
+        });
+        actions.push({
+          id: "open-on-board",
+          label: t("Open on Board"),
+          icon: "columns",
+          run: () => {
+            close();
+            opts.index.recordRecent(item);
+            opts.navigate("kanban", undefined, { cardId: item.itemId });
+            announce(t("Open on Board"), { politeness: "polite" });
+          },
+        });
+      } else {
+        actions.push({
+          id: "open-on-board",
+          label: t("Open on Board"),
+          icon: "columns",
+          shortcut: "Enter",
+          run: () => executeItem(item),
+        });
+        actions.push({
+          id: "copy-title",
+          label: t("Copy title"),
+          icon: "copy",
+          run: async () => {
+            close();
+            await copyPlainText(item.title);
+          },
+        });
+      }
+    } else if (item.kind === "note") {
+      actions.push({
+        id: "open-in-notes",
+        label: t("Open in Notes"),
+        icon: "record",
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      actions.push({
+        id: "copy-title",
+        label: t("Copy title"),
+        icon: "copy",
+        run: async () => {
+          close();
+          await copyPlainText(item.title);
+        },
+      });
+    } else if (item.kind === "session") {
+      actions.push({
+        id: "open-in-insights",
+        label: t("Open in Insights"),
+        icon: "terminal",
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      actions.push({
+        id: "copy-project",
+        label: t("Copy project name"),
+        icon: "copy",
+        run: async () => {
+          close();
+          await copyPlainText(item.title);
+        },
+      });
+    } else if (item.kind === "action") {
+      actions.push({
+        id: "run-action",
+        label: item.title,
+        icon: item.icon,
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      const hubPage = actionHubPage(item);
+      if (hubPage) {
+        actions.push({
+          id: "open-in-hub",
+          label: t("Open in Hub"),
+          icon: "grid",
+          run: () => {
+            close();
+            opts.navigate(hubPage);
+            announce(t("Open in Hub"), { politeness: "polite" });
+          },
+        });
+      }
+    } else {
+      actions.push({
+        id: "open-in-hub",
+        label: t("Open in Hub"),
+        icon: item.icon,
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      actions.push({
+        id: "copy-title",
+        label: t("Copy title"),
+        icon: "copy",
+        run: async () => {
+          close();
+          await copyPlainText(item.title);
+        },
+      });
+    }
+
+    const frecencyId =
+      item.id === "action.new-task-query" ? "action.new-task" : item.id;
+    if (opts.index.hasFrecency(frecencyId)) {
+      actions.push({
+        id: "reset-frecency",
+        label: t("Reset frecency"),
+        icon: "undo",
+        run: () => {
+          opts.index.resetFrecency(frecencyId);
+          closeActionsMenu(true);
+          renderResults(false);
+          announce(t("Frecency reset"), { politeness: "polite" });
+        },
+      });
+    }
+
+    return actions;
+  }
+
+  function updateActionsSelection() {
+    for (let i = 0; i < actionsMenuItems.length; i++) {
+      const isSelected = i === actionsActiveIndex;
+      actionsMenuItems[i].classList.toggle("active", isSelected);
+      actionsMenuItems[i].setAttribute("tabindex", isSelected ? "0" : "-1");
+    }
+    actionsMenuItems[actionsActiveIndex]?.focus?.();
+  }
+
+  function closeActionsMenu(restoreInputFocus: boolean) {
+    if (!actionsOpen) return;
+    actionsOpen = false;
+    actionsPopoverEl?.remove();
+    actionsPopoverEl = null;
+    actionsMenuItems = [];
+    actionsActiveIndex = 0;
+    footerActionsBtnEl?.setAttribute("aria-expanded", "false");
+    if (restoreInputFocus && opened) {
+      inputEl?.focus?.();
+    }
+  }
+
+  function openActionsMenu(item?: PaletteItem) {
+    const targetItem = item ?? renderedRows[selectedIndex]?.item;
+    if (!targetItem || !modalEl) return;
+
+    if (actionsOpen) {
+      closeActionsMenu(true);
+      return;
+    }
+
+    const actions = getSecondaryActions(targetItem);
+    if (actions.length === 0) return;
+
+    actionsOpen = true;
+    actionsActiveIndex = 0;
+    actionsMenuItems = [];
+
+    const header = h("div", {
+      class: "hub-palette-actions-header",
+      text: t("Actions"),
+    });
+    const list = h("div", {
+      class: "hub-palette-actions-list",
+      role: "menu",
+      "aria-label": t("Actions menu"),
+    });
+
+    actions.forEach((act, idx) => {
+      const btn = h("button", {
+        type: "button",
+        class:
+          idx === 0
+            ? "hub-palette-action-item active"
+            : "hub-palette-action-item",
+        role: "menuitem",
+        tabindex: idx === 0 ? "0" : "-1",
+        "data-action-id": act.id,
+      }) as HTMLButtonElement;
+
+      const left = h("span", { class: "hub-palette-action-left" });
+      left.append(icon(act.icon), h("span", { text: act.label }));
+      btn.append(left);
+
+      if (act.shortcut) {
+        btn.append(
+          h("kbd", { class: "hub-palette-action-kbd", text: act.shortcut }),
+        );
+      }
+
+      btn.addEventListener("mouseenter", () => {
+        actionsActiveIndex = idx;
+        updateActionsSelection();
+      });
+      btn.addEventListener("click", (ev) => {
+        ev.stopPropagation();
+        void act.run();
+      });
+
+      actionsMenuItems.push(btn);
+      list.append(btn);
+    });
+
+    const popover = h(
+      "div",
+      {
+        class: "hub-palette-actions-popover",
+        "aria-label": t("Actions menu"),
+      },
+      header,
+      list,
+    );
+
+    popover.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        e.stopPropagation();
+        actionsActiveIndex = (actionsActiveIndex + 1) % actionsMenuItems.length;
+        updateActionsSelection();
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        e.stopPropagation();
+        actionsActiveIndex =
+          (actionsActiveIndex - 1 + actionsMenuItems.length) %
+          actionsMenuItems.length;
+        updateActionsSelection();
+      } else if (e.key === "Home") {
+        e.preventDefault();
+        e.stopPropagation();
+        actionsActiveIndex = 0;
+        updateActionsSelection();
+      } else if (e.key === "End") {
+        e.preventDefault();
+        e.stopPropagation();
+        actionsActiveIndex = actionsMenuItems.length - 1;
+        updateActionsSelection();
+      } else if (e.key === "Tab") {
+        e.preventDefault();
+        e.stopPropagation();
+        actionsActiveIndex = e.shiftKey
+          ? (actionsActiveIndex - 1 + actionsMenuItems.length) %
+            actionsMenuItems.length
+          : (actionsActiveIndex + 1) % actionsMenuItems.length;
+        updateActionsSelection();
+      } else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        e.stopPropagation();
+        const chosen = actions[actionsActiveIndex];
+        if (chosen) void chosen.run();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        closeActionsMenu(true);
+      }
+    });
+
+    actionsPopoverEl = popover;
+    modalEl.append(popover);
+    footerActionsBtnEl?.setAttribute("aria-expanded", "true");
+    actionsMenuItems[0]?.focus?.();
   }
 
   async function executeItem(item: PaletteItem) {
@@ -309,6 +722,7 @@ export function createCommandPalette(
 
   function renderResults(announceCount = false) {
     if (!resultsEl || !inputEl) return;
+    closeActionsMenu(false);
     const rawQuery = inputEl.value ?? "";
     if (clearBtnEl) {
       clearBtnEl.style.display = rawQuery.length > 0 ? "" : "none";
@@ -321,7 +735,27 @@ export function createCommandPalette(
     clear(resultsEl);
     renderedRows = [];
 
-    if (groups.length === 0) {
+    // Visually deduplicate items already surfaced in the Top Hits group.
+    const topHitIds = new Set<string>();
+    const topGroup = groups.find((g) => g.id === "top-hits");
+    if (topGroup) {
+      for (const item of topGroup.items) {
+        topHitIds.add(item.id);
+      }
+    }
+
+    const visibleGroups = groups
+      .map((group) =>
+        group.id === "top-hits" || topHitIds.size === 0
+          ? group
+          : {
+              ...group,
+              items: group.items.filter((item) => !topHitIds.has(item.id)),
+            },
+      )
+      .filter((group) => group.items.length > 0);
+
+    if (visibleGroups.length === 0) {
       selectedIndex = -1;
       resultsEl.hidden = true;
       resultsEl.style.display = "none";
@@ -330,6 +764,7 @@ export function createCommandPalette(
         emptyEl.hidden = false;
         emptyEl.style.display = "";
       }
+      if (footerActionsBtnEl) footerActionsBtnEl.disabled = true;
       listboxHandle?.setExpanded(false);
       listboxHandle?.setActiveOption(null);
       if (announceCount) scheduleResultAnnouncement(0);
@@ -343,14 +778,18 @@ export function createCommandPalette(
       emptyEl.style.display = "none";
     }
 
-    groups.forEach((group, groupIndex) => {
+    visibleGroups.forEach((group, groupIndex) => {
       const groupTitleId = `hub-palette-group-${groupIndex}`;
       const groupEl = h(
         "div",
         {
-          class: "hub-palette-group",
+          class:
+            group.id === "top-hits"
+              ? "hub-palette-group hub-palette-group-top-hits"
+              : "hub-palette-group",
           role: "group",
           "aria-labelledby": groupTitleId,
+          "data-group-id": group.id,
         },
         h("div", {
           class: "hub-palette-group-title",
@@ -368,12 +807,18 @@ export function createCommandPalette(
           class: item.mono
             ? "hub-palette-row-title mono"
             : "hub-palette-row-title",
-          text: item.title,
         });
+        renderHighlightedText(titleEl, item.title, item.titleHighlights);
+
         const subtitleEl = h("div", {
           class: "hub-palette-row-subtitle",
-          text: item.subtitle,
         });
+        renderHighlightedText(
+          subtitleEl,
+          item.subtitle,
+          item.subtitleHighlights,
+        );
+
         const textWrap = h(
           "div",
           { class: "hub-palette-row-text" },
@@ -392,6 +837,25 @@ export function createCommandPalette(
           style: "display:none",
         });
 
+        const rowActionsBtn = h(
+          "button",
+          {
+            type: "button",
+            class: "hub-palette-row-actions-btn",
+            tabindex: "-1",
+            "aria-label": contextualLabel(t("Actions"), item.title),
+            title: `${t("Actions")} (Alt+Enter)`,
+            style: "display:none",
+          },
+          icon("dots"),
+        ) as HTMLButtonElement;
+        rowActionsBtn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          selectedIndex = rowIndex;
+          updateSelection();
+          openActionsMenu(item);
+        });
+
         const rightMeta = h("div", { class: "hub-palette-row-meta" });
         if (item.shortcut) {
           rightMeta.append(
@@ -401,7 +865,7 @@ export function createCommandPalette(
             }),
           );
         }
-        rightMeta.append(enterKbd);
+        rightMeta.append(rowActionsBtn, enterKbd);
 
         const rowEl = h(
           "div",
@@ -416,6 +880,7 @@ export function createCommandPalette(
         );
 
         rowEl.addEventListener("mouseenter", () => {
+          if (actionsOpen) return;
           selectedIndex = rowIndex;
           updateSelection();
         });
@@ -619,6 +1084,24 @@ export function createCommandPalette(
         h("span", { text: t("Close") }),
       ),
     );
+    const footerActionsBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "hub-palette-footer-actions-btn",
+        tabindex: "-1",
+        "aria-haspopup": "menu",
+        "aria-expanded": "false",
+      },
+      h("kbd", { class: "hub-palette-kbd sm", text: "Alt+Enter" }),
+      h("span", { text: t("Actions") }),
+    ) as HTMLButtonElement;
+    footerActionsBtnEl = footerActionsBtn;
+    footerActionsBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      openActionsMenu();
+    });
+
     const footerEl = h(
       "footer",
       { class: "hub-palette-footer" },
@@ -637,6 +1120,7 @@ export function createCommandPalette(
           h("kbd", { class: "hub-palette-kbd sm", text: "Enter" }),
           h("span", { text: t("Execute") }),
         ),
+        footerActionsBtn,
         h(
           "span",
           { class: "hub-palette-hint" },
@@ -654,6 +1138,18 @@ export function createCommandPalette(
       panelEl,
       footerEl,
     );
+    modalEl = modal;
+
+    modal.addEventListener("click", (e) => {
+      if (
+        actionsOpen &&
+        actionsPopoverEl &&
+        e.target instanceof Node &&
+        !actionsPopoverEl.contains(e.target)
+      ) {
+        closeActionsMenu(true);
+      }
+    });
 
     const scrim = h(
       "div",
@@ -678,6 +1174,15 @@ export function createCommandPalette(
     });
 
     scrim.addEventListener("keydown", (e) => {
+      if (actionsOpen) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          closeActionsMenu(true);
+        }
+        return;
+      }
+
       if (e.key === "ArrowDown") {
         e.preventDefault();
         moveSelection(selectedIndex + 1);
@@ -704,6 +1209,14 @@ export function createCommandPalette(
         }
         e.preventDefault();
         moveSelection(renderedRows.length - 1);
+      } else if (e.key === "Enter" && (e.altKey || e.ctrlKey || e.metaKey)) {
+        if (isButtonOrTabTarget(e.target)) return;
+        const active = renderedRows[selectedIndex];
+        if (active) {
+          e.preventDefault();
+          e.stopPropagation();
+          openActionsMenu(active.item);
+        }
       } else if (e.key === "Enter") {
         if (isButtonOrTabTarget(e.target)) return;
         const active = renderedRows[selectedIndex];
@@ -735,7 +1248,13 @@ export function createCommandPalette(
 
     untrap = trapFocus(scrim, {
       initialFocus: input,
-      onEscape: close,
+      onEscape: () => {
+        if (actionsOpen) {
+          closeActionsMenu(true);
+        } else {
+          close();
+        }
+      },
       autoFocus: true,
     });
 
@@ -749,6 +1268,7 @@ export function createCommandPalette(
 
   function close() {
     if (!opened) return;
+    closeActionsMenu(false);
     opened = false;
     clearAnnounceTimer();
     untrap?.();
@@ -758,10 +1278,12 @@ export function createCommandPalette(
     tablistHandle = null;
     scrimEl?.remove();
     scrimEl = null;
+    modalEl = null;
     inputEl = null;
     clearBtnEl = null;
     resultsEl = null;
     emptyEl = null;
+    footerActionsBtnEl = null;
     renderedRows = [];
     tabButtons.clear();
 

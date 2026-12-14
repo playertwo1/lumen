@@ -29,6 +29,11 @@ import {
 import { formatDueLabel, type TodoItem } from "../core/tasks";
 import { t } from "../i18n/i18n";
 import {
+  fuzzyMatchDisplay,
+  fuzzyScoreNormalized,
+  type MatchRange,
+} from "./fuzzy";
+import {
   normalize,
   searchSettings,
   words,
@@ -72,10 +77,14 @@ export interface PaletteItem {
   anchor?: string;
   itemId?: string;
   boardCardKind?: KanbanKind;
+  taskDone?: boolean;
   actionId?: PaletteActionId;
   captureText?: string;
   snippetText?: string;
   keywords?: string[];
+  score?: number;
+  titleHighlights?: MatchRange[];
+  subtitleHighlights?: MatchRange[];
 }
 
 export interface PaletteGroup {
@@ -113,17 +122,32 @@ export interface CommandIndexOptions {
   loadLocalData?: () => Promise<PaletteLocalData>;
 }
 
+export interface FrecencyEntry {
+  item: PaletteItem;
+  count: number;
+  lastUsedAt: number;
+}
+
 export interface CommandIndex {
   query(rawQuery: string, scope: PaletteScope): PaletteGroup[];
   ensureLoaded(): Promise<boolean>;
   invalidate(): void;
   recordRecent(item: PaletteItem): void;
+  resetFrecency(itemId: string): boolean;
+  hasFrecency(itemId: string): boolean;
+  getFrecencyScore(itemId: string): number;
   getRecents(): PaletteItem[];
   isLoaded(): boolean;
 }
 
 export const RECENT_ITEMS_KEY = "lumen.palette.recent";
+export const FRECENCY_LEDGER_KEY = "lumen.palette.frecency";
 const MAX_RECENTS = 5;
+const MAX_FRECENCY_ENTRIES = 64;
+const MAX_TOP_HITS = 3;
+const FRECENCY_HALF_LIFE_MS = 7 * 24 * 60 * 60 * 1000;
+const TOP_HIT_MIN_MATCH_SCORE = 68;
+const TOP_HIT_MIN_TOTAL_SCORE = 82;
 const DEFAULT_TTL_MS = 15_000;
 const MAX_PER_GROUP = 6;
 
@@ -187,6 +211,7 @@ interface IndexedBoardCard {
 
 interface IndexedSession {
   session: HistorySession;
+  titleNorm: string;
   norm: string;
 }
 
@@ -277,6 +302,7 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
       })),
     sessions: sortedSessions.map((session) => ({
       session,
+      titleNorm: normalize([session.project ?? "", session.agent].join(" ")),
       norm: normalize(
         [
           session.project ?? "",
@@ -330,35 +356,151 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
   };
 }
 
-function readRecentsFromStorage(): PaletteItem[] {
+function isValidPaletteItem(entry: unknown): entry is PaletteItem {
+  return (
+    Boolean(entry) &&
+    typeof entry === "object" &&
+    typeof (entry as PaletteItem).id === "string" &&
+    typeof (entry as PaletteItem).kind === "string" &&
+    typeof (entry as PaletteItem).title === "string"
+  );
+}
+
+function sanitizeStoredItem(item: PaletteItem): PaletteItem {
+  return {
+    id: item.id,
+    kind: item.kind,
+    title: item.title,
+    subtitle: item.subtitle,
+    icon: item.icon,
+    mono: item.mono,
+    shortcut: item.shortcut,
+    page: item.page,
+    anchor: item.anchor,
+    itemId: item.itemId,
+    boardCardKind: item.boardCardKind,
+    taskDone: item.taskDone,
+    actionId: item.actionId,
+    snippetText: item.snippetText,
+  };
+}
+
+export function computeFrecencyScore(
+  entry: Pick<FrecencyEntry, "count" | "lastUsedAt">,
+  nowMs: number,
+): number {
+  const count = Math.max(0, Number.isFinite(entry.count) ? entry.count : 0);
+  if (count === 0) return 0;
+  const ageMs = Math.max(0, nowMs - entry.lastUsedAt);
+  const decay = Math.pow(0.5, ageMs / FRECENCY_HALF_LIFE_MS);
+  return Math.log2(count + 1) * 24 * decay;
+}
+
+function readLegacyRecentsFromStorage(): PaletteItem[] {
   try {
     const raw = globalThis.localStorage?.getItem(RECENT_ITEMS_KEY);
     if (!raw) return [];
     const parsed: unknown = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
-    return parsed
-      .filter(
-        (entry): entry is PaletteItem =>
-          Boolean(entry) &&
-          typeof entry === "object" &&
-          typeof (entry as PaletteItem).id === "string" &&
-          typeof (entry as PaletteItem).kind === "string" &&
-          typeof (entry as PaletteItem).title === "string",
-      )
-      .slice(0, MAX_RECENTS);
+    return parsed.filter(isValidPaletteItem).slice(0, MAX_RECENTS);
   } catch {
     return [];
   }
 }
 
-function saveRecentsToStorage(items: PaletteItem[]) {
+function readFrecencyFromStorage(nowMs: number): Map<string, FrecencyEntry> {
+  const ledger = new Map<string, FrecencyEntry>();
+  try {
+    const raw = globalThis.localStorage?.getItem(FRECENCY_LEDGER_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      const rawEntries = Array.isArray(parsed)
+        ? parsed
+        : parsed &&
+            typeof parsed === "object" &&
+            Array.isArray((parsed as { entries?: unknown[] }).entries)
+          ? (parsed as { entries: unknown[] }).entries
+          : [];
+      for (const entry of rawEntries) {
+        if (
+          entry &&
+          typeof entry === "object" &&
+          isValidPaletteItem((entry as FrecencyEntry).item) &&
+          typeof (entry as FrecencyEntry).count === "number" &&
+          Number.isFinite((entry as FrecencyEntry).count) &&
+          (entry as FrecencyEntry).count > 0 &&
+          typeof (entry as FrecencyEntry).lastUsedAt === "number" &&
+          Number.isFinite((entry as FrecencyEntry).lastUsedAt)
+        ) {
+          const item = sanitizeStoredItem((entry as FrecencyEntry).item);
+          ledger.set(item.id, {
+            item,
+            count: (entry as FrecencyEntry).count,
+            lastUsedAt: (entry as FrecencyEntry).lastUsedAt,
+          });
+        }
+      }
+      if (ledger.size > 0) return ledger;
+    }
+  } catch {
+    // Fall through to legacy migration if frecency storage is unreadable.
+  }
+
+  // Safe migration from legacy flat `lumen.palette.recent` array.
+  const legacy = readLegacyRecentsFromStorage();
+  if (legacy.length > 0) {
+    legacy.forEach((item, idx) => {
+      const sanitized = sanitizeStoredItem(item);
+      ledger.set(sanitized.id, {
+        item: sanitized,
+        count: 1,
+        // Preserve legacy MRU ordering with 1-minute descending offsets.
+        lastUsedAt: Math.max(0, nowMs - idx * 60_000),
+      });
+    });
+    saveFrecencyToStorage(ledger, nowMs);
+  }
+  return ledger;
+}
+
+function sortedFrecencyEntries(
+  ledger: Map<string, FrecencyEntry>,
+  nowMs: number,
+): FrecencyEntry[] {
+  return [...ledger.values()].sort((a, b) => {
+    const diff =
+      computeFrecencyScore(b, nowMs) - computeFrecencyScore(a, nowMs);
+    if (Math.abs(diff) > 1e-6) return diff;
+    return b.lastUsedAt - a.lastUsedAt;
+  });
+}
+
+function saveFrecencyToStorage(
+  ledger: Map<string, FrecencyEntry>,
+  nowMs: number,
+) {
+  const ordered = sortedFrecencyEntries(ledger, nowMs).slice(
+    0,
+    MAX_FRECENCY_ENTRIES,
+  );
+  if (ledger.size > MAX_FRECENCY_ENTRIES) {
+    ledger.clear();
+    for (const entry of ordered) {
+      ledger.set(entry.item.id, entry);
+    }
+  }
   try {
     globalThis.localStorage?.setItem(
+      FRECENCY_LEDGER_KEY,
+      JSON.stringify({ version: 1, entries: ordered }),
+    );
+    // Keep legacy `lumen.palette.recent` key in sync with the top 5 items.
+    globalThis.localStorage?.setItem(
       RECENT_ITEMS_KEY,
-      JSON.stringify(items.slice(0, MAX_RECENTS)),
+      JSON.stringify(ordered.slice(0, MAX_RECENTS).map((e) => e.item)),
     );
   } catch {
-    // Blocked or unavailable storage: recents stay in memory for this session.
+    // Blocked or unavailable storage: ledger stays in memory for this session.
   }
 }
 
@@ -391,11 +533,8 @@ function formatTaskSubtitle(task: TodoItem): string {
   return dueLabel ? `${dueLabel} · ${tasksLabel}` : tasksLabel;
 }
 
-function matchesNormalized(qWords: string[], norm: string): boolean {
-  for (let i = 0; i < qWords.length; i++) {
-    if (!norm.includes(qWords[i])) return false;
-  }
-  return true;
+function scoreNormalized(qWords: string[], norm: string): number | null {
+  return fuzzyScoreNormalized(qWords, norm);
 }
 
 function formatBoardCardSubtitle(card: KanbanCard): string {
@@ -427,9 +566,22 @@ function formatSessionSubtitle(session: HistorySession): string {
     .join(" · ");
 }
 
-function matchesAllWords(qWords: string[], haystack: string): boolean {
-  if (qWords.length === 0) return true;
-  return matchesNormalized(qWords, normalize(haystack));
+function scoreHaystack(qWords: string[], haystack: string): number | null {
+  if (qWords.length === 0) return 0;
+  return scoreNormalized(qWords, normalize(haystack));
+}
+
+function attachHighlights(item: PaletteItem, qWords: string[]): PaletteItem {
+  if (qWords.length === 0) return item;
+  const titleMatch = fuzzyMatchDisplay(qWords, item.title);
+  const subtitleMatch = fuzzyMatchDisplay(qWords, item.subtitle);
+  if (titleMatch?.ranges.length) {
+    item.titleHighlights = titleMatch.ranges;
+  }
+  if (subtitleMatch?.ranges.length) {
+    item.subtitleHighlights = subtitleMatch.ranges;
+  }
+  return item;
 }
 
 export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
@@ -441,7 +593,13 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
   let loadedAt = 0;
   let hasLoaded = false;
   let inFlight: Promise<boolean> | null = null;
-  let recents: PaletteItem[] = readRecentsFromStorage();
+  const frecency = readFrecencyFromStorage(now());
+
+  function frecencyBoost(itemId: string, nowMs = now()): number {
+    const entry = frecency.get(itemId);
+    if (!entry) return 0;
+    return computeFrecencyScore(entry, nowMs);
+  }
 
   function resolveShortcut(id: ShortcutId): string | undefined {
     const def = SHORTCUTS.find((d) => d.id === id);
@@ -597,68 +755,202 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     return actions;
   }
 
-  function matchActions(qWords: string[], term: string): PaletteItem[] {
+  interface ScoredItem {
+    item: PaletteItem;
+    matchScore: number;
+    totalScore: number;
+    tieBreak?: number;
+  }
+
+  function rankScored(
+    scored: ScoredItem[],
+    qWords: string[],
+    limit = MAX_PER_GROUP,
+  ): PaletteItem[] {
+    scored.sort((a, b) => {
+      const diff = b.totalScore - a.totalScore;
+      if (Math.abs(diff) > 1e-6) return diff;
+      return (a.tieBreak ?? 0) - (b.tieBreak ?? 0);
+    });
+    return scored.slice(0, limit).map((s) => {
+      s.item.score = s.totalScore;
+      return attachHighlights(s.item, qWords);
+    });
+  }
+
+  function matchActions(
+    qWords: string[],
+    term: string,
+    nowMs: number,
+    pinNewTaskQuery = false,
+  ): ScoredItem[] {
     const allActions = buildStaticActions(term);
-    if (qWords.length === 0) return allActions;
-    return allActions.filter((action) => {
-      // Contextual "New task: <query>" is always surfaced when typing in All or Actions scope.
-      if (action.id === "action.new-task-query") return true;
+    if (qWords.length === 0) {
+      return allActions.map((action, idx) => {
+        const boost = frecencyBoost(action.id, nowMs);
+        return {
+          item: action,
+          matchScore: 0,
+          totalScore: boost,
+          tieBreak: idx,
+        };
+      });
+    }
+    const scored: ScoredItem[] = [];
+    for (let idx = 0; idx < allActions.length; idx++) {
+      const action = allActions[idx];
+      // Contextual "New task: <query>" is pinned first in explicit `>` Actions scope,
+      // and kept below matched items in `all` scope.
+      if (action.id === "action.new-task-query") {
+        scored.push({
+          item: action,
+          matchScore: 10,
+          totalScore: pinNewTaskQuery ? 10_000 : 10,
+          tieBreak: pinNewTaskQuery ? -1 : 1000 + idx,
+        });
+        continue;
+      }
+      const titleScore = scoreHaystack(qWords, action.title);
       const haystack = [
         action.title,
         action.subtitle,
         ...(action.keywords ?? []),
       ].join(" ");
-      return matchesAllWords(qWords, haystack);
-    });
+      const hayScore =
+        titleScore !== null ? titleScore + 16 : scoreHaystack(qWords, haystack);
+      if (hayScore === null) continue;
+      const boost = frecencyBoost(action.id, nowMs);
+      scored.push({
+        item: action,
+        matchScore: hayScore,
+        totalScore: hayScore + boost,
+        tieBreak: idx,
+      });
+    }
+    return scored;
   }
 
-  function matchTasks(qWords: string[]): PaletteItem[] {
-    const results: PaletteItem[] = [];
-    for (const entry of indexedData.tasks) {
-      if (qWords.length === 0 || matchesNormalized(qWords, entry.norm)) {
-        const { task } = entry;
-        results.push({
-          id: `task.${task.id}`,
+  function matchTasks(qWords: string[], nowMs: number): ScoredItem[] {
+    const scored: ScoredItem[] = [];
+    for (let idx = 0; idx < indexedData.tasks.length; idx++) {
+      const entry = indexedData.tasks[idx];
+      const { task } = entry;
+      const id = `task.${task.id}`;
+      const boost = frecencyBoost(id, nowMs);
+      if (qWords.length === 0) {
+        scored.push({
+          item: {
+            id,
+            kind: "task",
+            itemId: task.id,
+            taskDone: task.done,
+            page: "tasks",
+            title: task.text,
+            subtitle: formatTaskSubtitle(task),
+            icon: "check",
+          },
+          matchScore: 0,
+          totalScore: boost,
+          tieBreak: idx,
+        });
+        continue;
+      }
+      const mScore = scoreNormalized(qWords, entry.norm);
+      if (mScore === null) continue;
+      scored.push({
+        item: {
+          id,
           kind: "task",
           itemId: task.id,
+          taskDone: task.done,
           page: "tasks",
           title: task.text,
           subtitle: formatTaskSubtitle(task),
           icon: "check",
-        });
-        if (results.length >= MAX_PER_GROUP) break;
-      }
+        },
+        matchScore: mScore,
+        totalScore: mScore + boost + (task.done ? -2 : 0),
+        tieBreak: idx,
+      });
     }
-    return results;
+    return scored;
   }
 
-  function matchNotes(qWords: string[]): PaletteItem[] {
-    const results: PaletteItem[] = [];
-    for (const entry of indexedData.notes) {
-      if (qWords.length === 0 || matchesNormalized(qWords, entry.norm)) {
-        const { note } = entry;
-        results.push({
-          id: `note.${note.id}`,
+  function matchNotes(qWords: string[], nowMs: number): ScoredItem[] {
+    const scored: ScoredItem[] = [];
+    for (let idx = 0; idx < indexedData.notes.length; idx++) {
+      const entry = indexedData.notes[idx];
+      const { note } = entry;
+      const id = `note.${note.id}`;
+      const boost = frecencyBoost(id, nowMs);
+      if (qWords.length === 0) {
+        scored.push({
+          item: {
+            id,
+            kind: "note",
+            itemId: note.id,
+            page: "notes",
+            title: note.title || t("Notes"),
+            subtitle: formatNoteSubtitle(note),
+            icon: "record",
+          },
+          matchScore: 0,
+          totalScore: boost,
+          tieBreak: idx,
+        });
+        continue;
+      }
+      const mScore = scoreNormalized(qWords, entry.norm);
+      if (mScore === null) continue;
+      scored.push({
+        item: {
+          id,
           kind: "note",
           itemId: note.id,
           page: "notes",
           title: note.title || t("Notes"),
           subtitle: formatNoteSubtitle(note),
           icon: "record",
-        });
-        if (results.length >= MAX_PER_GROUP) break;
-      }
+        },
+        matchScore: mScore,
+        totalScore: mScore + boost,
+        tieBreak: idx,
+      });
     }
-    return results;
+    return scored;
   }
 
-  function matchSnippets(qWords: string[]): PaletteItem[] {
-    const results: PaletteItem[] = [];
-    for (const entry of indexedData.snippets) {
-      if (qWords.length === 0 || matchesNormalized(qWords, entry.norm)) {
-        const { snippet } = entry;
-        results.push({
-          id: `snippet.${snippet.id}`,
+  function matchSnippets(qWords: string[], nowMs: number): ScoredItem[] {
+    const scored: ScoredItem[] = [];
+    for (let idx = 0; idx < indexedData.snippets.length; idx++) {
+      const entry = indexedData.snippets[idx];
+      const { snippet } = entry;
+      const id = `snippet.${snippet.id}`;
+      const boost = frecencyBoost(id, nowMs);
+      if (qWords.length === 0) {
+        scored.push({
+          item: {
+            id,
+            kind: "snippet",
+            itemId: snippet.id,
+            page: "snippets",
+            title: snippet.trigger,
+            subtitle: t("Copy snippet to clipboard"),
+            icon: "bolt",
+            mono: true,
+            snippetText: snippet.text,
+          },
+          matchScore: 0,
+          totalScore: boost,
+          tieBreak: idx,
+        });
+        continue;
+      }
+      const mScore = scoreNormalized(qWords, entry.norm);
+      if (mScore === null) continue;
+      scored.push({
+        item: {
+          id,
           kind: "snippet",
           itemId: snippet.id,
           page: "snippets",
@@ -667,86 +959,137 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
           icon: "bolt",
           mono: true,
           snippetText: snippet.text,
-        });
-        if (results.length >= MAX_PER_GROUP) break;
-      }
+        },
+        matchScore: mScore,
+        totalScore: mScore + boost,
+        tieBreak: idx,
+      });
     }
-    return results;
+    return scored;
   }
 
-  function matchBoardCards(qWords: string[]): PaletteItem[] {
+  function matchBoardCards(qWords: string[], nowMs: number): ScoredItem[] {
     if (qWords.length === 0) return [];
     if (!opts.getVisiblePages().has("kanban")) return [];
-    const matched = indexedData.boardCards
-      .filter((entry) => matchesNormalized(qWords, entry.norm))
-      .map((entry) => entry.card);
-    return matched.slice(0, MAX_PER_GROUP).map((card) => ({
-      id: `board.${card.id}`,
-      kind: "board-card",
-      itemId: card.id,
-      boardCardKind: card.kind,
-      page: "kanban",
-      title: card.title,
-      subtitle: formatBoardCardSubtitle(card),
-      icon: isSessionCard(card) ? "terminal" : "columns",
-    }));
+    const scored: ScoredItem[] = [];
+    for (let idx = 0; idx < indexedData.boardCards.length; idx++) {
+      const entry = indexedData.boardCards[idx];
+      const mScore = scoreNormalized(qWords, entry.norm);
+      if (mScore === null) continue;
+      const { card } = entry;
+      const id = `board.${card.id}`;
+      const boost = frecencyBoost(id, nowMs);
+      scored.push({
+        item: {
+          id,
+          kind: "board-card",
+          itemId: card.id,
+          boardCardKind: card.kind,
+          page: "kanban",
+          title: card.title,
+          subtitle: formatBoardCardSubtitle(card),
+          icon: isSessionCard(card) ? "terminal" : "columns",
+        },
+        matchScore: mScore,
+        totalScore: mScore + boost,
+        tieBreak: idx,
+      });
+    }
+    return scored;
   }
 
-  function matchSessions(qWords: string[]): PaletteItem[] {
+  function matchSessions(qWords: string[], nowMs: number): ScoredItem[] {
     if (qWords.length === 0) return [];
-    const matched = indexedData.sessions
-      .filter((entry) => matchesNormalized(qWords, entry.norm))
-      .map((entry) => entry.session);
-    return matched.slice(0, MAX_PER_GROUP).map((session) => ({
-      id: `session.${session.sessionId}`,
-      kind: "session",
-      itemId: session.sessionId,
-      page: "insights",
-      title:
-        session.project && session.project.trim().length > 0
-          ? session.project.trim()
-          : `${session.agent} · ${t("Project not identified")}`,
-      subtitle: formatSessionSubtitle(session),
-      icon: "terminal",
-    }));
+    const scored: ScoredItem[] = [];
+    for (let idx = 0; idx < indexedData.sessions.length; idx++) {
+      const entry = indexedData.sessions[idx];
+      const titleScore = scoreNormalized(qWords, entry.titleNorm);
+      const mScore =
+        titleScore !== null
+          ? titleScore + 12
+          : scoreNormalized(qWords, entry.norm) !== null
+            ? 60
+            : null;
+      if (mScore === null) continue;
+      const { session } = entry;
+      const id = `session.${session.sessionId}`;
+      const boost = frecencyBoost(id, nowMs);
+      scored.push({
+        item: {
+          id,
+          kind: "session",
+          itemId: session.sessionId,
+          page: "insights",
+          title:
+            session.project && session.project.trim().length > 0
+              ? session.project.trim()
+              : `${session.agent} · ${t("Project not identified")}`,
+          subtitle: formatSessionSubtitle(session),
+          icon: "terminal",
+        },
+        matchScore: mScore,
+        totalScore: mScore + boost,
+        tieBreak: idx,
+      });
+    }
+    return scored;
   }
 
-  function matchDictionary(qWords: string[]): PaletteItem[] {
+  function matchDictionary(qWords: string[], nowMs: number): ScoredItem[] {
     if (qWords.length === 0) return [];
-    const results: PaletteItem[] = [];
-    for (const entry of indexedData.words) {
-      if (matchesNormalized(qWords, entry.norm)) {
-        results.push({
-          id: `dict.word.${entry.norm}`,
+    const scored: ScoredItem[] = [];
+    for (let idx = 0; idx < indexedData.words.length; idx++) {
+      const entry = indexedData.words[idx];
+      const mScore = scoreNormalized(qWords, entry.norm);
+      if (mScore === null) continue;
+      const id = `dict.word.${entry.norm}`;
+      const boost = frecencyBoost(id, nowMs);
+      scored.push({
+        item: {
+          id,
           kind: "dictionary",
           page: "dictionary",
           title: entry.word,
           subtitle: t("Dictionary word"),
           icon: "book",
-        });
-        if (results.length >= MAX_PER_GROUP) return results;
-      }
+        },
+        matchScore: mScore,
+        totalScore: mScore + boost,
+        tieBreak: idx,
+      });
     }
-    for (const entry of indexedData.replacements) {
-      if (matchesNormalized(qWords, entry.norm)) {
-        const { rep } = entry;
-        results.push({
-          id: `dict.rep.${rep.id}`,
+    const baseTie = indexedData.words.length;
+    for (let idx = 0; idx < indexedData.replacements.length; idx++) {
+      const entry = indexedData.replacements[idx];
+      const mScore = scoreNormalized(qWords, entry.norm);
+      if (mScore === null) continue;
+      const { rep } = entry;
+      const id = `dict.rep.${rep.id}`;
+      const boost = frecencyBoost(id, nowMs);
+      scored.push({
+        item: {
+          id,
           kind: "dictionary",
           page: "dictionary",
           title: `${rep.from} → ${rep.to}`,
           subtitle: t("Replacement for {0}", { 0: rep.from }),
           icon: "book",
-        });
-        if (results.length >= MAX_PER_GROUP) return results;
-      }
+        },
+        matchScore: mScore,
+        totalScore: mScore + boost,
+        tieBreak: baseTie + idx,
+      });
     }
-    return results;
+    return scored;
   }
 
-  function queryPagesAndSettings(term: string): {
-    pages: PaletteItem[];
-    settings: PaletteItem[];
+  function queryPagesAndSettings(
+    term: string,
+    qWords: string[],
+    nowMs: number,
+  ): {
+    pages: ScoredItem[];
+    settings: ScoredItem[];
   } {
     const pageDescriptors = opts.getPages();
     const visiblePages = opts.getVisiblePages();
@@ -754,14 +1097,22 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
 
     if (!term) {
       return {
-        pages: pageDescriptors.slice(0, MAX_PER_GROUP).map((page) => ({
-          id: `page.${page.id}`,
-          kind: "page",
-          page: page.id,
-          title: page.title,
-          subtitle: page.groupTitle,
-          icon: opts.getPageIcon(page.id),
-        })),
+        pages: pageDescriptors.map((page, idx) => {
+          const id = `page.${page.id}`;
+          return {
+            item: {
+              id,
+              kind: "page",
+              page: page.id,
+              title: page.title,
+              subtitle: page.groupTitle,
+              icon: opts.getPageIcon(page.id),
+            },
+            matchScore: 0,
+            totalScore: frecencyBoost(id, nowMs),
+            tieBreak: idx,
+          };
+        }),
         settings: [],
       };
     }
@@ -772,40 +1123,56 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       platform,
     });
 
-    const pages: PaletteItem[] = [];
-    const settings: PaletteItem[] = [];
+    const pages: ScoredItem[] = [];
+    const settings: ScoredItem[] = [];
 
-    for (const hit of hits) {
+    for (let idx = 0; idx < hits.length; idx++) {
+      const hit = hits[idx];
+      const mScore = hit.score ?? 60;
       if (hit.kind === "page") {
-        if (pages.length < MAX_PER_GROUP) {
-          pages.push({
+        const boost = frecencyBoost(hit.id, nowMs);
+        pages.push({
+          item: {
             id: hit.id,
             kind: "page",
             page: hit.entry.page,
             title: hit.entry.title,
             subtitle: hit.groupTitle ?? "",
             icon: opts.getPageIcon(hit.entry.page),
-          });
-        }
-      } else if (settings.length < MAX_PER_GROUP) {
+          },
+          matchScore: mScore,
+          totalScore: mScore + boost,
+          tieBreak: idx,
+        });
+      } else {
+        const id = `setting.${hit.id}`;
+        const boost = frecencyBoost(id, nowMs);
         const pageTitle = opts.getPageTitle(hit.entry.page);
         settings.push({
-          id: `setting.${hit.id}`,
-          kind: "setting",
-          page: hit.entry.page,
-          anchor: hit.entry.id,
-          title: t(hit.entry.title),
-          subtitle: hit.label ? `${pageTitle} › ${hit.label}` : pageTitle,
-          icon: opts.getPageIcon(hit.entry.page),
+          item: {
+            id,
+            kind: "setting",
+            page: hit.entry.page,
+            anchor: hit.entry.id,
+            title: t(hit.entry.title),
+            subtitle: hit.label ? `${pageTitle} › ${hit.label}` : pageTitle,
+            icon: opts.getPageIcon(hit.entry.page),
+          },
+          matchScore: mScore,
+          totalScore: mScore + boost,
+          tieBreak: idx,
         });
       }
     }
 
+    // Ensure qWords is used cleanly (highlights attached in rankScored)
+    void qWords;
     return { pages, settings };
   }
 
   return {
     query(rawQuery: string, scope: PaletteScope): PaletteGroup[] {
+      const nowMs = now();
       const { effectiveScope, term } = parsePaletteQuery(rawQuery, scope);
       const qWords = words(term);
       const groups: PaletteGroup[] = [];
@@ -815,45 +1182,122 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       };
 
       if (effectiveScope === "actions") {
-        pushGroup("actions", t("Actions"), matchActions(qWords, term));
+        pushGroup(
+          "actions",
+          t("Actions"),
+          rankScored(matchActions(qWords, term, nowMs, true), qWords, 20),
+        );
         return groups;
       }
       if (effectiveScope === "tasks") {
-        pushGroup("tasks", t("Tasks"), matchTasks(qWords));
+        pushGroup(
+          "tasks",
+          t("Tasks"),
+          rankScored(matchTasks(qWords, nowMs), qWords),
+        );
         return groups;
       }
       if (effectiveScope === "notes") {
-        pushGroup("notes", t("Annotations"), matchNotes(qWords));
+        pushGroup(
+          "notes",
+          t("Annotations"),
+          rankScored(matchNotes(qWords, nowMs), qWords),
+        );
         return groups;
       }
       if (effectiveScope === "snippets") {
-        pushGroup("snippets", t("Snippets"), matchSnippets(qWords));
+        pushGroup(
+          "snippets",
+          t("Snippets"),
+          rankScored(matchSnippets(qWords, nowMs), qWords),
+        );
         return groups;
       }
 
       // Scope: "all"
       if (qWords.length === 0) {
         const visible = opts.getVisiblePages();
-        const validRecents = recents.filter(
-          (item) => !item.page || visible.has(item.page),
-        );
+        const validRecents = sortedFrecencyEntries(frecency, nowMs)
+          .map((e) => e.item)
+          .filter((item) => !item.page || visible.has(item.page))
+          .slice(0, MAX_RECENTS);
         pushGroup("recents", t("Recents"), validRecents);
-        pushGroup("actions", t("Actions"), buildStaticActions(""));
-        const { pages } = queryPagesAndSettings("");
-        pushGroup("pages", t("Pages"), pages);
+        pushGroup(
+          "actions",
+          t("Actions"),
+          rankScored(matchActions([], "", nowMs), [], 20),
+        );
+        const { pages } = queryPagesAndSettings("", [], nowMs);
+        pushGroup("pages", t("Pages"), rankScored(pages, []));
         return groups;
       }
 
-      pushGroup("actions", t("Actions"), matchActions(qWords, term));
-      pushGroup("board", t("Board"), matchBoardCards(qWords));
-      pushGroup("sessions", t("Recent sessions"), matchSessions(qWords));
-      pushGroup("tasks", t("Tasks"), matchTasks(qWords));
-      pushGroup("notes", t("Annotations"), matchNotes(qWords));
-      pushGroup("snippets", t("Snippets"), matchSnippets(qWords));
-      const { pages, settings } = queryPagesAndSettings(term);
-      pushGroup("pages", t("Pages"), pages);
-      pushGroup("settings", t("Settings"), settings);
-      pushGroup("dictionary", t("Dictionary"), matchDictionary(qWords));
+      const actionsScored = matchActions(qWords, term, nowMs);
+      const boardScored = matchBoardCards(qWords, nowMs);
+      const sessionsScored = matchSessions(qWords, nowMs);
+      const tasksScored = matchTasks(qWords, nowMs);
+      const notesScored = matchNotes(qWords, nowMs);
+      const snippetsScored = matchSnippets(qWords, nowMs);
+      const { pages: pagesScored, settings: settingsScored } =
+        queryPagesAndSettings(term, qWords, nowMs);
+      const dictScored = matchDictionary(qWords, nowMs);
+
+      // Surface up to MAX_TOP_HITS high-confidence matches in a dedicated Top Hits group.
+      const topCandidates: ScoredItem[] = [];
+      const collectTop = (list: ScoredItem[]) => {
+        for (const s of list) {
+          if (s.item.id === "action.new-task-query") continue;
+          if (
+            s.matchScore >= TOP_HIT_MIN_MATCH_SCORE &&
+            s.totalScore >= TOP_HIT_MIN_TOTAL_SCORE
+          ) {
+            topCandidates.push(s);
+          }
+        }
+      };
+      collectTop(actionsScored);
+      collectTop(boardScored);
+      collectTop(sessionsScored);
+      collectTop(tasksScored);
+      collectTop(notesScored);
+      collectTop(snippetsScored);
+      collectTop(pagesScored);
+      collectTop(settingsScored);
+      collectTop(dictScored);
+
+      if (topCandidates.length > 0) {
+        topCandidates.sort((a, b) => b.totalScore - a.totalScore);
+        const seenTop = new Set<string>();
+        const kindCounts = new Map<PaletteItemKind, number>();
+        const topHits: PaletteItem[] = [];
+        for (const cand of topCandidates) {
+          if (seenTop.has(cand.item.id)) continue;
+          const hasFrec = cand.totalScore - cand.matchScore > 0.01;
+          const kCount = kindCounts.get(cand.item.kind) ?? 0;
+          // Without frecency, cap at 2 promoted hits per kind so a single category isn't swallowed whole.
+          if (!hasFrec && kCount >= 2) continue;
+          seenTop.add(cand.item.id);
+          kindCounts.set(cand.item.kind, kCount + 1);
+          const clone: PaletteItem = { ...cand.item, score: cand.totalScore };
+          topHits.push(attachHighlights(clone, qWords));
+          if (topHits.length >= MAX_TOP_HITS) break;
+        }
+        pushGroup("top-hits", t("Top Hits"), topHits);
+      }
+
+      pushGroup("actions", t("Actions"), rankScored(actionsScored, qWords, 20));
+      pushGroup("board", t("Board"), rankScored(boardScored, qWords));
+      pushGroup(
+        "sessions",
+        t("Recent sessions"),
+        rankScored(sessionsScored, qWords),
+      );
+      pushGroup("tasks", t("Tasks"), rankScored(tasksScored, qWords));
+      pushGroup("notes", t("Annotations"), rankScored(notesScored, qWords));
+      pushGroup("snippets", t("Snippets"), rankScored(snippetsScored, qWords));
+      pushGroup("pages", t("Pages"), rankScored(pagesScored, qWords));
+      pushGroup("settings", t("Settings"), rankScored(settingsScored, qWords));
+      pushGroup("dictionary", t("Dictionary"), rankScored(dictScored, qWords));
       return groups;
     },
 
@@ -886,7 +1330,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     },
 
     recordRecent(item: PaletteItem) {
-      // Normalize dynamic new-task-query to the canonical new-task action for recents.
+      const nowMs = now();
+      // Normalize dynamic new-task-query to the canonical new-task action for frecency.
       const stored: PaletteItem =
         item.id === "action.new-task-query"
           ? {
@@ -899,30 +1344,36 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
               shortcut: resolveShortcut("captureTask"),
               captureText: "",
             }
-          : {
-              id: item.id,
-              kind: item.kind,
-              title: item.title,
-              subtitle: item.subtitle,
-              icon: item.icon,
-              mono: item.mono,
-              shortcut: item.shortcut,
-              page: item.page,
-              anchor: item.anchor,
-              itemId: item.itemId,
-              boardCardKind: item.boardCardKind,
-              actionId: item.actionId,
-              snippetText: item.snippetText,
-            };
-      recents = [stored, ...recents.filter((r) => r.id !== stored.id)].slice(
-        0,
-        MAX_RECENTS,
-      );
-      saveRecentsToStorage(recents);
+          : sanitizeStoredItem(item);
+      const prev = frecency.get(stored.id);
+      frecency.set(stored.id, {
+        item: stored,
+        count: (prev?.count ?? 0) + 1,
+        lastUsedAt: nowMs,
+      });
+      saveFrecencyToStorage(frecency, nowMs);
+    },
+
+    resetFrecency(itemId: string): boolean {
+      const existed = frecency.delete(itemId);
+      if (existed) {
+        saveFrecencyToStorage(frecency, now());
+      }
+      return existed;
+    },
+
+    hasFrecency(itemId: string): boolean {
+      return frecency.has(itemId);
+    },
+
+    getFrecencyScore(itemId: string): number {
+      return frecencyBoost(itemId, now());
     },
 
     getRecents(): PaletteItem[] {
-      return [...recents];
+      return sortedFrecencyEntries(frecency, now())
+        .slice(0, MAX_RECENTS)
+        .map((e) => e.item);
     },
 
     isLoaded(): boolean {
