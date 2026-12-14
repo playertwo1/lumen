@@ -4,8 +4,6 @@
 // para…" usa o mesmo token de uso único do Hub. Nada é enviado daqui. Todo texto de conversa e de
 // e-mail entra como texto (textContent), nunca como HTML.
 
-import { h, scrollableRegion } from "../views/dom";
-import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { Bridge } from "../core/bridge";
 import {
   brainNote,
@@ -13,15 +11,18 @@ import {
   groupByColumn,
   isMailCard,
   isSessionCard,
-  shortTime,
-  moveTargets,
-  summaryLine,
   type KanbanBoard,
   type KanbanCard,
   type KanbanColumn,
+  moveTargets,
+  shortTime,
+  summaryLine,
 } from "../core/kanban";
+import { canDropCard, isEditableTarget } from "../core/kanban-triage";
+import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
 import { t } from "../i18n/i18n";
+import { h, scrollableRegion } from "../views/dom";
 
 export interface QuadroOpts {
   board: KanbanBoard | null;
@@ -33,17 +34,21 @@ export interface QuadroOpts {
   error: string;
   /** Cartão destacado ao abrir a aba a partir de "Abrir no quadro" em Meu dia. */
   highlightCardId?: string | null;
+  /** Cartão focado na navegação por teclado da aba Quadro. */
+  focusedCardId?: string | null;
   open(card: KanbanCard, area: PainelArea): void;
   move(card: KanbanCard, to: KanbanColumn): void;
   toggleDone(): void;
+  onFocusCard?: (cardId: string) => void;
+  onDragStateChange?: (dragging: boolean) => void;
 }
 
-/** A aba em que o cartão abre no painel; tarefa e promessa abrem em Meu dia. */
+/** A aba em que o cartão abre no painel; tarefa abre o editor inline em Meu dia e promessa permanece no Quadro. */
 export function areaDoCartao(card: KanbanCard): PainelArea | null {
   if (isMailCard(card)) return card.mail ? "email" : null;
   if (isSessionCard(card)) return "agentes";
   if (card.kind === "conversa") return "whatsapp";
-  if (card.kind === "tarefa" || card.kind === "promessa") return "dia";
+  if (card.kind === "tarefa") return "dia";
   return null;
 }
 
@@ -84,7 +89,19 @@ function moveMenu(
   return select;
 }
 
-function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
+interface CardTriageHooks {
+  isFocused: boolean;
+  isTabbable: boolean;
+  onFocus: () => void;
+  onDragStart: (event: Event, el: HTMLElement) => void;
+  onDragEnd: () => void;
+}
+
+function cardView(
+  card: KanbanCard,
+  o: QuadroOpts,
+  triage: CardTriageHooks,
+): HTMLElement {
   const area = areaDoCartao(card);
   const summary =
     isMailCard(card) && card.mail
@@ -133,12 +150,17 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
         onkeydown: (e: Event) => e.stopPropagation(),
       })
     : null;
-  return h(
+  const classes = ["pn-q-card"];
+  if (highlighted) classes.push("pn-q-card-highlight");
+  if (triage.isFocused) classes.push("pn-q-card-focused");
+  const el = h(
     "div",
     {
-      class: highlighted ? "pn-q-card pn-q-card-highlight" : "pn-q-card",
+      class: classes.join(" "),
       "data-card-id": card.id,
       "data-status": card.status,
+      tabindex: triage.isTabbable ? "0" : "-1",
+      draggable: "true",
     },
     main,
     h(
@@ -148,6 +170,17 @@ function cardView(card: KanbanCard, o: QuadroOpts): HTMLElement {
       moveMenu(card, o.busy, (to) => o.move(card, to)),
     ),
   );
+  el.addEventListener("focus", () => triage.onFocus());
+  el.addEventListener("focusin", () => triage.onFocus());
+  el.addEventListener("dragstart", (event) => {
+    if (o.busy || isEditableTarget(event.target)) {
+      event.preventDefault();
+      return;
+    }
+    triage.onDragStart(event, el);
+  });
+  el.addEventListener("dragend", () => triage.onDragEnd());
+  return el;
 }
 
 export function abaQuadro(o: QuadroOpts): HTMLElement {
@@ -155,6 +188,70 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   const cols = colunasDoQuadro(o.showDone);
   const note = o.board ? brainNote(o.board) : null;
   const doneCount = groups.feito.length;
+  let draggingCard: KanbanCard | null = null;
+  let draggingEl: HTMLElement | null = null;
+  const dropZones: Array<{ el: HTMLElement; col: KanbanColumn }> = [];
+  const cardEls = new Map<string, HTMLElement>();
+
+  const clearDrag = (notifyEnd: boolean) => {
+    if (draggingEl) {
+      draggingEl.classList.remove("pn-q-card-dragging");
+      draggingEl = null;
+    }
+    for (const zone of dropZones) {
+      zone.el.classList.remove("pn-q-drop-valid");
+      zone.el.classList.remove("pn-q-drop-over");
+    }
+    const wasDragging = draggingCard !== null;
+    draggingCard = null;
+    if (notifyEnd && wasDragging) o.onDragStateChange?.(false);
+  };
+
+  const wireDrop = (el: HTMLElement, col: KanbanColumn) => {
+    dropZones.push({ el, col });
+    el.addEventListener("dragover", (event) => {
+      const dt = (event as DragEvent).dataTransfer;
+      if (!draggingCard || !canDropCard(draggingCard, col)) {
+        if (dt) dt.dropEffect = "none";
+        el.classList.remove("pn-q-drop-over");
+        return;
+      }
+      event.preventDefault();
+      if (dt) dt.dropEffect = "move";
+      el.classList.add("pn-q-drop-over");
+    });
+    el.addEventListener("dragleave", (event) => {
+      const related = (event as DragEvent).relatedTarget as Node | null;
+      if (related && el.contains?.(related)) return;
+      el.classList.remove("pn-q-drop-over");
+    });
+    el.addEventListener("drop", (event) => {
+      event.preventDefault();
+      const card = draggingCard;
+      clearDrag(true);
+      if (card && canDropCard(card, col)) {
+        o.move(card, col);
+      }
+    });
+  };
+
+  const showDoneBtn = h(
+    "button",
+    {
+      type: "button",
+      class: o.showDone ? "pn-chip on" : "pn-chip",
+      "aria-pressed": o.showDone ? "true" : "false",
+      onclick: o.toggleDone,
+    },
+    h("span", {
+      text:
+        doneCount > 0
+          ? `${t("Show finished")} · ${doneCount}`
+          : t("Show finished"),
+    }),
+  );
+  wireDrop(showDoneBtn, "feito");
+
   if (!o.error) resetBannerDedupe("painel-quadro-err", "assertive");
   const bar = h(
     "div",
@@ -171,21 +268,7 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     h(
       "div",
       { class: "pn-q-bar-actions" },
-      h(
-        "button",
-        {
-          type: "button",
-          class: o.showDone ? "pn-chip on" : "pn-chip",
-          "aria-pressed": o.showDone ? "true" : "false",
-          onclick: o.toggleDone,
-        },
-        h("span", {
-          text:
-            doneCount > 0
-              ? `${t("Show finished")} · ${doneCount}`
-              : t("Show finished"),
-        }),
-      ),
+      showDoneBtn,
       h(
         "button",
         {
@@ -201,6 +284,25 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     class: "pn-q-cols",
     style: `--cols: ${cols.length}`,
   });
+
+  const visibleIds: string[] = [];
+  for (const column of cols) {
+    for (const card of groups[column]) visibleIds.push(card.id);
+  }
+  const activeFocusId =
+    o.focusedCardId && visibleIds.includes(o.focusedCardId)
+      ? o.focusedCardId
+      : null;
+  const tabbableId = activeFocusId ?? visibleIds[0] ?? null;
+
+  const markFocused = (cardId: string) => {
+    for (const [id, el] of cardEls) {
+      el.classList.toggle("pn-q-card-focused", id === cardId);
+      el.setAttribute("tabindex", id === cardId ? "0" : "-1");
+    }
+    o.onFocusCard?.(cardId);
+  };
+
   let highlightedEl: HTMLElement | null = null;
   for (const column of cols) {
     const cards = groups[column];
@@ -211,29 +313,53 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     if (cards.length === 0)
       list.append(h("div", { class: "pn-empty", text: t("Nothing here") }));
     for (const card of cards) {
-      const el = cardView(card, o);
+      const el = cardView(card, o, {
+        isFocused: card.id === activeFocusId,
+        isTabbable: card.id === tabbableId,
+        onFocus: () => markFocused(card.id),
+        onDragStart: (event, cardEl) => {
+          draggingCard = card;
+          draggingEl = cardEl;
+          cardEl.classList.add("pn-q-card-dragging");
+          const dt = (event as DragEvent).dataTransfer;
+          if (dt) {
+            dt.effectAllowed = "move";
+            dt.setData?.("text/plain", card.id);
+          }
+          for (const zone of dropZones) {
+            zone.el.classList.toggle(
+              "pn-q-drop-valid",
+              canDropCard(card, zone.col),
+            );
+            zone.el.classList.remove("pn-q-drop-over");
+          }
+          o.onDragStateChange?.(true);
+        },
+        onDragEnd: () => clearDrag(true),
+      });
+      cardEls.set(card.id, el);
       if (o.highlightCardId && card.id === o.highlightCardId) {
         highlightedEl = el;
       }
       list.append(el);
     }
-    columns.append(
+    const section = h(
+      "section",
+      {
+        class: "pn-pane pn-q-col",
+        "data-column": column,
+        "aria-label": columnTitle(column),
+      },
       h(
-        "section",
-        {
-          class: "pn-pane pn-q-col",
-          "data-column": column,
-          "aria-label": columnTitle(column),
-        },
-        h(
-          "div",
-          { class: "pn-q-col-head" },
-          h("b", { text: columnTitle(column) }),
-          h("span", { class: "pn-q-count", text: String(cards.length) }),
-        ),
-        list,
+        "div",
+        { class: "pn-q-col-head" },
+        h("b", { text: columnTitle(column) }),
+        h("span", { class: "pn-q-count", text: String(cards.length) }),
       ),
+      list,
     );
+    wireDrop(section, column);
+    columns.append(section);
   }
   if (highlightedEl) {
     const target = highlightedEl;

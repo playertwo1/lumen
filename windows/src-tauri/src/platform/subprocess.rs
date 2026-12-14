@@ -1,11 +1,14 @@
-//! Shared synchronous subprocess runner with console suppression, optional Job Object
-//! adoption, threaded stdin/stdout/stderr piping, optional output byte cap, and deadline
-//! polling with kill + reap on timeout.
+//! Shared synchronous and async relay subprocess runners with console suppression,
+//! optional Job Object adoption, `PATH` prepending, pipe handling, and timeouts.
 
+use std::ffi::OsString;
 use std::io::{Read, Write};
-use std::process::{Command, ExitStatus, Stdio};
+use std::path::{Path, PathBuf};
+use std::process::{Command, ExitStatus, Output, Stdio};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+
+use tokio::io::AsyncWriteExt;
 
 /// Configuration for [`run`]. Every field is explicit so callers preserve their exact
 /// polling interval, pipe capture, output cap, and job adoption contracts.
@@ -138,6 +141,79 @@ pub fn run(mut cmd: Command, opts: RunOptions) -> Result<RunOutput, SubprocessEr
         stderr,
         stdout_truncated,
     })
+}
+
+/// Prepends the parent directory of `exe` to `cmd`'s `PATH` so npm-installed
+/// `#!/usr/bin/env node` scripts and `.cmd` shims find their sibling Node.
+pub fn prepend_exe_dir_to_path(cmd: &mut Command, exe: &Path) {
+    let Some(dir) = exe.parent().filter(|d| !d.as_os_str().is_empty()) else {
+        return;
+    };
+    let mut dirs = vec![dir.to_path_buf()];
+    if let Some(path) = std::env::var_os("PATH") {
+        dirs.extend(std::env::split_paths(&path));
+    }
+    if let Ok(joined) = std::env::join_paths(dirs) {
+        cmd.env("PATH", joined);
+    }
+}
+
+/// Ensures and returns the isolated `relay` working directory used by CLI chat relays.
+pub fn relay_workdir() -> std::io::Result<PathBuf> {
+    let workdir = crate::settings::local_dir().join("relay");
+    std::fs::create_dir_all(&workdir)?;
+    Ok(workdir)
+}
+
+/// Configuration for [`run_relay`].
+#[derive(Debug)]
+pub struct RelayOptions<'a> {
+    pub env: &'a [(&'a str, &'a str)],
+    pub stdin: Option<&'a [u8]>,
+    pub timeout: Duration,
+}
+
+/// Runs a CLI relay executable asynchronously in the isolated `relay` working directory.
+///
+/// Strips `CLAUDECODE`, applies extra `opts.env` pairs, prepends `exe`'s directory to `PATH`,
+/// suppresses any console window, enables `kill_on_drop`, adopts the child into the platform
+/// Job Object, writes optional `opts.stdin` bytes before closing the pipe, and awaits
+/// `wait_with_output` under `opts.timeout`.
+pub async fn run_relay(
+    exe: &Path,
+    args: &[OsString],
+    opts: RelayOptions<'_>,
+) -> Result<Output, SubprocessError> {
+    let workdir = relay_workdir().map_err(SubprocessError::Wait)?;
+    let mut cmd = tokio::process::Command::new(exe);
+    cmd.args(args)
+        .current_dir(&workdir)
+        .env_remove("CLAUDECODE")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true);
+    for &(key, val) in opts.env {
+        cmd.env(key, val);
+    }
+    prepend_exe_dir_to_path(cmd.as_std_mut(), exe);
+    crate::platform::no_console(cmd.as_std_mut());
+
+    let mut child = cmd.spawn().map_err(SubprocessError::Spawn)?;
+    crate::platform::job::adopt_tokio(&child);
+    if let Some(mut stdin) = child.stdin.take() {
+        if let Some(payload) = opts.stdin {
+            stdin
+                .write_all(payload)
+                .await
+                .map_err(SubprocessError::Wait)?;
+        }
+        drop(stdin);
+    }
+    tokio::time::timeout(opts.timeout, child.wait_with_output())
+        .await
+        .map_err(|_| SubprocessError::Timeout)?
+        .map_err(SubprocessError::Wait)
 }
 
 #[cfg(test)]
@@ -290,5 +366,95 @@ mod tests {
             }
             other => panic!("expected Spawn(NotFound), got {other:?}"),
         }
+    }
+
+    #[test]
+    fn prepend_exe_dir_to_path_puts_parent_dir_first() {
+        let mut cmd = Command::new("tool");
+        let exe = if cfg!(windows) {
+            Path::new(r"C:\custom\cli\dir\tool.cmd")
+        } else {
+            Path::new("/custom/cli/dir/tool")
+        };
+        let expected_dir = exe.parent().unwrap().to_path_buf();
+
+        prepend_exe_dir_to_path(&mut cmd, exe);
+
+        let path_val = cmd
+            .get_envs()
+            .find_map(|(k, v)| (k == "PATH").then_some(v))
+            .flatten()
+            .expect("PATH env should be set");
+        let mut entries = std::env::split_paths(path_val);
+        assert_eq!(entries.next(), Some(expected_dir));
+        if let Some(orig) = std::env::var_os("PATH") {
+            let remaining: Vec<PathBuf> = entries.collect();
+            let orig_entries: Vec<PathBuf> = std::env::split_paths(&orig).collect();
+            assert_eq!(remaining, orig_entries);
+        }
+    }
+
+    #[test]
+    fn prepend_exe_dir_to_path_skips_missing_or_empty_parent() {
+        for exe in [Path::new("tool"), Path::new("/")] {
+            let mut cmd = Command::new("tool");
+            prepend_exe_dir_to_path(&mut cmd, exe);
+            assert!(
+                !cmd.get_envs().any(|(k, _)| k == "PATH"),
+                "PATH should not be modified for {exe:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn run_relay_delivers_stdin_and_applies_env_and_timeout() {
+        let (exe, args): (&Path, Vec<OsString>) = if cfg!(windows) {
+            (
+                Path::new("cmd"),
+                ["/C", "findstr .*"].iter().map(OsString::from).collect(),
+            )
+        } else {
+            (
+                Path::new("/bin/sh"),
+                [
+                    "-c",
+                    "printf '%s|%s|' \"$NO_COLOR\" \"${CLAUDECODE:-unset}\"; cat",
+                ]
+                .iter()
+                .map(OsString::from)
+                .collect(),
+            )
+        };
+        let out = run_relay(
+            exe,
+            &args,
+            RelayOptions {
+                env: &[("NO_COLOR", "1")],
+                stdin: Some(b"hello relay"),
+                timeout: Duration::from_secs(5),
+            },
+        )
+        .await
+        .expect("relay should succeed");
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if cfg!(windows) {
+            assert_eq!(stdout.trim(), "hello relay");
+        } else {
+            assert_eq!(stdout, "1|unset|hello relay");
+        }
+
+        let missing = run_relay(
+            Path::new("nonexistent-lumen-relay-binary-xyz-99999"),
+            &[],
+            RelayOptions {
+                env: &[],
+                stdin: None,
+                timeout: Duration::from_secs(1),
+            },
+        )
+        .await
+        .expect_err("missing relay binary should fail to spawn");
+        assert!(matches!(missing, SubprocessError::Spawn(_)));
     }
 }

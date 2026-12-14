@@ -45,6 +45,7 @@ import {
   type GhSection,
 } from "../core/aba-github";
 import { t } from "../i18n/i18n";
+import { paneErrorView } from "./pane-error";
 
 const SEARCH_PATH =
   "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.5 15.5 20 20";
@@ -52,6 +53,8 @@ const SEARCH_PATH =
 export interface GitHubTabOptions {
   /** A integração do GitHub na ilha (`State.integrations["integration_github"]`). */
   info: IntegrationInfo | undefined;
+  /** Se a integração/pílula `"integration_github"` está ativada em Ajustes (`settings.activeIntegrations`). */
+  enabled?: boolean;
   /** As propostas dos ajudantes (`AjudantesBridge.propostas`, lidas ao abrir o painel). */
   proposals: readonly Proposta[];
   /** O item escolhido ("pr:…", "repo:…", "prop:…"), ou `null` para a atividade. */
@@ -62,6 +65,8 @@ export interface GitHubTabOptions {
   onQuery?(query: string): void;
   /** Abre a página do GitHub em Configurações (o token fica lá, nunca na tela). */
   connect(): void;
+  /** Tenta atualizar o pulso do GitHub novamente quando a leitura falhou. */
+  retry(): void;
   /** O cartão de uma proposta, o mesmo de antes (texto, Publicar, Abrir PR em rascunho, Descartar). */
   proposalDetail(p: Proposta): HTMLElement[];
   /** "Copiar link" de um PR: o link vai para a área de transferência e avisa. */
@@ -112,7 +117,21 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
     { class: "pn-pane pn-detail pn-gh-detail" },
     h("h2", { class: "pn-title", text: "GitHub" }),
   );
-  if (conn.kind === "connect") {
+  if (conn.kind === "disabled") {
+    out.append(
+      h("div", {
+        class: "pn-summary",
+        text: t(
+          "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.",
+        ),
+      }),
+      h(
+        "div",
+        { class: "pn-actions" },
+        button(t("Open Settings"), o.connect, "primary"),
+      ),
+    );
+  } else if (conn.kind === "connect") {
     out.append(
       h("div", {
         class: "pn-summary",
@@ -126,14 +145,22 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
     );
   } else if (conn.kind === "error") {
     out.append(
-      alertBanner({
-        class: "pn-error",
-        text: conn.text,
+      paneErrorView({
+        message: conn.text,
+        onRetry: o.retry,
         dedupeKey: "painel-github-conn-err",
+        secondary: {
+          label: t("Settings"),
+          onClick: o.connect,
+        },
       }),
     );
   } else if (conn.kind === "loading") {
+    resetBannerDedupe("painel-github-conn-err", "assertive");
     out.append(empty(GH_STRINGS.loading));
+  }
+  if (conn.kind === "connect") {
+    resetBannerDedupe("painel-github-conn-err", "assertive");
   }
   return out;
 }
@@ -378,9 +405,10 @@ function repoDetail(
 
 /** A aba GitHub inteira: a lista à esquerda e o detalhe do item escolhido (ou a atividade) à direita. */
 export function githubTab(o: GitHubTabOptions): HTMLElement {
-  const conn = githubConnection(o.info);
+  const conn = githubConnection(o.info, o.enabled ?? true);
   if (conn.kind !== "ready") return connectionPane(conn, o);
 
+  resetBannerDedupe("painel-github-conn-err", "assertive");
   const sections = githubSections(conn.pulse, o.proposals);
   if (!conn.error) resetBannerDedupe("painel-github-list-err", "assertive");
   let query = o.query ?? "";
