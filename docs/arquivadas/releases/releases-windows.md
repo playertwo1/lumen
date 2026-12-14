@@ -2,6 +2,17 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.10 — o lote E e a ilha em qualquer borda
+
+- [x] Pedido do dono em 2026-12-14: publicar a release Windows 0.8.10 com o que entrou na `main` depois da 0.8.9. Notas por PR: [windows-v0.8.10-notes.md](windows-v0.8.10-notes.md). Tag `windows-v0.8.10`.
+- [x] Integração pelo PR #419 (versão, CHANGELOG, README, notas e What's new; merge `9a214577`). A tag leva o lote E (#416: PRs #410 a #414) e a #417 (ilha grudada em qualquer borda e canto).
+- [x] Validações locais da release: `test-whats-new windows`, `tsc`, 1728 testes JS, `npm run lint`, `format:check` e `cargo metadata --locked`. O lote E e a #417 já tinham passado, antes do merge, por `cargo fmt`, `cargo clippy -D warnings` e 2554 testes Rust (15 ignorados). Não rodados: `pre-commit-check.py --all-files` e os testes do hook e do host sintético.
+- [x] Checks do PR #419 verdes (windows, test, android, interop, relay, relay-e2e); o job `windows` do workflow `Windows` no PR serviu de preflight.
+- [x] [Workflow da tag `49360856297`](https://github.com/playertwo1/lumen/actions/runs/49360856297) (evento push em `windows-v0.8.10`) verde, com build e publish. `windows-latest` atualizado com os instaladores e o `SHA256SUMS` (mesmos hashes). Hashes conferidos com `sha256sum -c SHA256SUMS`; `gh attestation verify` aprovado nos dois instaladores; Defender sem ameaças. Instaladores sem assinatura Authenticode.
+  - EXE `Lumen-Windows-0.8.10-setup.exe` (23529822 bytes): `0eec43116fd5fbe0ef3f93fc4b72bfa58ac24ad42629dbe183028284a3b3fad7`
+  - MSI `Lumen-Windows-0.8.10.msi` (28504064 bytes): `0ce26a4dc9e1fd45dac34766afad90ebbf8dc49357c004bd0695535664b4aaab`
+- [ ] **NOT_RUN:** validação real no PC do dono: ilha grudada embaixo, nas laterais e nos cantos (arrasto, painel grande abrindo a partir dela, multimonitor), pílula de ditado com falha da área de transferência, teste de microfone, falas proativas no horário local, gaveta de personas do Anotador e o visual do painel grande com os tokens novos.
+
 ### Windows 0.8.9 — as mudanças dos lotes A a D e a correção do WhatsApp
 
 - [x] Pedido do dono em 2026-12-14: publicar a release Windows 0.8.9 com o que entrou na `main` depois da 0.8.8. Notas por PR: [windows-v0.8.9-notes.md](windows-v0.8.9-notes.md). Tag `windows-v0.8.9`.
