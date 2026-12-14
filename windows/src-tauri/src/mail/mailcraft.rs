@@ -2873,9 +2873,16 @@ sys.exit(1)
 
         let py = if cfg!(windows) { "python" } else { "python3" };
         let args = vec!["-u".to_string(), script.to_string_lossy().to_string()];
-        let mut sess = McpSession::spawn_parts(py, &args)
-            .await
-            .expect("spawn mock mcp python server");
+        // O Python do runner de CI às vezes passa do IO_TIMEOUT para subir com
+        // a máquina carregada pelos outros testes; tenta de novo antes de falhar.
+        let mut spawned = Err(String::new());
+        for _ in 0..3 {
+            spawned = McpSession::spawn_parts(py, &args).await;
+            if spawned.is_ok() {
+                break;
+            }
+        }
+        let mut sess = spawned.expect("spawn mock mcp python server");
 
         // Wave 1: out-of-order responses + interleaved notification + per-message error
         let wave1 = sess
