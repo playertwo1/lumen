@@ -203,6 +203,25 @@ Só depois de 1 a 4; o dono escolhe a ordem.
   - [ ] **O7, escrever enquanto o Lumen trabalha** (depois da validação da J7): no chat próprio, a mensagem enviada durante um turno fica "Na fila" e entra na rodada seguinte; "Enviar agora" encerra o turno e manda em seguida; "Remover" desiste. Aceite: teste com cérebro falso de três rodadas e uma mensagem na fila entre a 1ª e a 2ª.
   - [ ] **O9, trazer memória de outro assistente** (só pela J13.4, se a J13 abrir): copiar um prompt, colar no ChatGPT, Claude ou Gemini, colar a resposta de volta e aprovar fato por fato. Colar de novo não duplica. Aceite: teste de dedupe e de que nada entra sem aprovação.
 
+### Mission Control
+
+Planejamento de 14/12/2026. Começar pela pesquisa do [briefing](superpowers/plans/mission-control/briefing.md) e parar para decisão do dono. MC01–02 permitem avaliar a triagem isoladamente. MC03–06 completam o piloto proposto com um repositório. MC07–11 ficam fora do MVP. A ordem pode mudar com as evidências de MC00.
+
+Cada ficha divide o trabalho em fatias e exige as cinco rodadas do [Impeccable](superpowers/plans/mission-control/fechamento.md). As caixas abaixo são o controle único de progresso.
+
+- [ ] [MC00 · Pesquisa e decisão](superpowers/plans/mission-control/MC00.md) (G)
+- [ ] [MC01 · Inventário GitHub](superpowers/plans/mission-control/MC01.md) (M)
+- [ ] [MC02 · Triagem de PRs e issues](superpowers/plans/mission-control/MC02.md) (M)
+- [ ] [MC03 · Quadro técnico](superpowers/plans/mission-control/MC03.md) (M)
+- [ ] [MC04 · Contrato, dependências e reserva](superpowers/plans/mission-control/MC04.md) (G)
+- [ ] [MC05 · Delegação manual isolada](superpowers/plans/mission-control/MC05.md) (G)
+- [ ] [MC06 · Aceite técnico e aprovação](superpowers/plans/mission-control/MC06.md) (G)
+- [ ] [MC07 · MCP local e concorrência](superpowers/plans/mission-control/MC07.md) (G)
+- [ ] [MC08 · Transferência supervisionada](superpowers/plans/mission-control/MC08.md) (M)
+- [ ] [MC09 · Fila autorizada e cotas](superpowers/plans/mission-control/MC09.md) (M)
+- [ ] [MC10 · Vigias e resumo](superpowers/plans/mission-control/MC10.md) (M)
+- [ ] [MC11 · Decisão sobre expansão](superpowers/plans/mission-control/MC11.md) (P)
+
 ## 7. Pausadas (D-053)
 
 Só voltam com decisão do dono. O detalhe de cada uma está em [`arquivadas/pausadas/`](arquivadas/pausadas/); aqui fica só o que falta.
