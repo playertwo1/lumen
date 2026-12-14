@@ -3662,30 +3662,6 @@ mod inline_edit_and_templates_tests {
             ))
         });
 
-        // 1. Live chunk path (`spawn_live` -> `transcribe_for` at L684-L686).
-        let final_guard = speech::final_guard_for_test();
-        let live_done = Arc::new(AtomicBool::new(false));
-        let live_done_bg = Arc::clone(&live_done);
-        let live_handle = std::thread::spawn(move || {
-            let samples = vec![0.1f32; speech::SAMPLE_RATE as usize];
-            let res = transcribe_for(Some(DictationProfile::Whisper), &samples);
-            live_done_bg.store(true, Ordering::SeqCst);
-            res
-        });
-
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(
-            !live_done.load(Ordering::SeqCst),
-            "Notes live chunk must wait while FinalGuard is active"
-        );
-        drop(final_guard);
-        let live_transcript = live_handle
-            .join()
-            .unwrap()
-            .expect("Notes live chunk must not drop under concurrent dictation");
-        assert_eq!(live_transcript.text, "ideia gravada");
-
-        // 2. Final WAV path (`words_in` -> `transcribe_for` at L788-L789).
         let dir = std::env::temp_dir().join(format!("lumen-notes-gate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let wav_path = dir.join("mic.wav");
@@ -3695,29 +3671,55 @@ mod inline_edit_and_templates_tests {
             ch.close();
         }
 
-        let final_guard = speech::final_guard_for_test();
-        let wav_done = Arc::new(AtomicBool::new(false));
-        let wav_done_bg = Arc::clone(&wav_done);
-        let wav_path_bg = wav_path.clone();
-        let wav_handle = std::thread::spawn(move || {
-            let res = words_in(&wav_path_bg, Some(DictationProfile::Whisper));
-            wav_done_bg.store(true, Ordering::SeqCst);
-            res
-        });
+        for profile in [Some(DictationProfile::Whisper), None] {
+            // 1. Live chunk path (`spawn_live` -> `transcribe_for`).
+            let final_guard = speech::final_guard_for_test();
+            let live_done = Arc::new(AtomicBool::new(false));
+            let live_done_bg = Arc::clone(&live_done);
+            let live_handle = std::thread::spawn(move || {
+                let samples = vec![0.1f32; speech::SAMPLE_RATE as usize];
+                let res = transcribe_for(profile, &samples);
+                live_done_bg.store(true, Ordering::SeqCst);
+                res
+            });
 
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(
-            !wav_done.load(Ordering::SeqCst),
-            "Notes words_in must wait while FinalGuard is active"
-        );
-        drop(final_guard);
-        let (words, samples) = wav_handle
-            .join()
-            .unwrap()
-            .expect("Notes words_in must not fail under concurrent dictation");
-        assert!(!samples.is_empty());
-        let joined: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
-        assert_eq!(joined, vec!["ideia", "gravada"]);
+            std::thread::sleep(Duration::from_millis(30));
+            assert!(
+                !live_done.load(Ordering::SeqCst),
+                "Notes live chunk ({profile:?}) must wait while FinalGuard is active"
+            );
+            drop(final_guard);
+            let live_transcript = live_handle
+                .join()
+                .unwrap()
+                .expect("Notes live chunk must not drop under concurrent dictation");
+            assert_eq!(live_transcript.text, "ideia gravada");
+
+            // 2. Final WAV path (`words_in` -> `transcribe_for`).
+            let final_guard = speech::final_guard_for_test();
+            let wav_done = Arc::new(AtomicBool::new(false));
+            let wav_done_bg = Arc::clone(&wav_done);
+            let wav_path_bg = wav_path.clone();
+            let wav_handle = std::thread::spawn(move || {
+                let res = words_in(&wav_path_bg, profile);
+                wav_done_bg.store(true, Ordering::SeqCst);
+                res
+            });
+
+            std::thread::sleep(Duration::from_millis(30));
+            assert!(
+                !wav_done.load(Ordering::SeqCst),
+                "Notes words_in ({profile:?}) must wait while FinalGuard is active"
+            );
+            drop(final_guard);
+            let (words, samples) = wav_handle
+                .join()
+                .unwrap()
+                .expect("Notes words_in must not fail under concurrent dictation");
+            assert!(!samples.is_empty());
+            let joined: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+            assert_eq!(joined, vec!["ideia", "gravada"]);
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
