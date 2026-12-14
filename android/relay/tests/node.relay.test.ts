@@ -152,5 +152,58 @@ describe("Node twin only", () => {
       await r.close();
     }
   });
+
+  it("evicts oldest mailboxes when maxMailboxes cap is exceeded", async () => {
+    const r = await startRelay({ accessKey: ACCESS, maxMailboxes: 2 });
+    try {
+      const proof = proofOf(9);
+      const rooms = [randomRoom(), randomRoom(), randomRoom()];
+      for (let i = 0; i < rooms.length; i++) {
+        const res = await fetch(
+          `http://127.0.0.1:${r.port}/v1/mailbox/${rooms[i]}/messages?to=phone`,
+          {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${ACCESS}`,
+              "X-Lumen-Join": proof,
+              "X-Lumen-Msg-Id": `evict-msg-0${i}`,
+            },
+            body: Buffer.from([i + 1]),
+          },
+        );
+        expect(res.status).toBe(201);
+      }
+      expect(r.mailboxes()).toBe(2);
+      // Oldest room was evicted; newest rooms still hold their queued messages.
+      const oldestPull = await fetch(
+        `http://127.0.0.1:${r.port}/v1/mailbox/${rooms[0]}/messages?for=phone&after=0`,
+        {
+          headers: {
+            Authorization: `Bearer ${ACCESS}`,
+            "X-Lumen-Join": proof,
+          },
+        },
+      );
+      expect(oldestPull.status).toBe(200);
+      expect(
+        ((await oldestPull.json()) as { messages: unknown[] }).messages,
+      ).toEqual([]);
+      const newestPull = await fetch(
+        `http://127.0.0.1:${r.port}/v1/mailbox/${rooms[2]}/messages?for=phone&after=0`,
+        {
+          headers: {
+            Authorization: `Bearer ${ACCESS}`,
+            "X-Lumen-Join": proof,
+          },
+        },
+      );
+      expect(newestPull.status).toBe(200);
+      expect(
+        ((await newestPull.json()) as { messages: unknown[] }).messages,
+      ).toHaveLength(1);
+    } finally {
+      await r.close();
+    }
+  });
 });
 afterAll(() => undefined);

@@ -447,6 +447,17 @@ mod tests {
         assert_eq!(payload["mochi_allow_always"], false);
     }
 
+    async fn wait_for_pending(pending: &Pending, id: &str) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        while pending.remaining_duration(id).is_none() {
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for pending request {id}"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+
     #[tokio::test]
     async fn pending_bridge_allows_once_and_persists_always_for_medium_only() {
         MED_BRIDGE_RUNS.store(0, Ordering::SeqCst);
@@ -472,14 +483,14 @@ mod tests {
         let req_once = PendingTestRequester {
             pending: pending.clone(),
             next_id: "req-med-once".into(),
-            ack_timeout: Duration::from_millis(500),
-            decision_timeout: Duration::from_secs(2),
+            ack_timeout: Duration::from_secs(2),
+            decision_timeout: Duration::from_secs(5),
         };
         let pending_answer = pending.clone();
         let driver = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            wait_for_pending(&pending_answer, "req-med-once").await;
             assert!(pending_answer.acknowledge_request("req-med-once"));
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            tokio::task::yield_now().await;
             assert!(pending_answer
                 .answer_request("req-med-once", "allow")
                 .is_some());
@@ -497,15 +508,15 @@ mod tests {
         let req_always = PendingTestRequester {
             pending: pending.clone(),
             next_id: "req-med-always".into(),
-            ack_timeout: Duration::from_millis(500),
-            decision_timeout: Duration::from_secs(2),
+            ack_timeout: Duration::from_secs(2),
+            decision_timeout: Duration::from_secs(5),
         };
         let pending_answer = pending.clone();
         let driver = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            wait_for_pending(&pending_answer, "req-med-always").await;
             assert!(pending_answer.acknowledge_request("req-med-always"));
             assert!(pending_answer.acknowledge_request("req-med-always"));
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            tokio::task::yield_now().await;
             assert!(pending_answer
                 .answer_request("req-med-always", "always")
                 .is_some());
@@ -526,12 +537,12 @@ mod tests {
         let req_high = PendingTestRequester {
             pending: pending.clone(),
             next_id: "req-high".into(),
-            ack_timeout: Duration::from_millis(500),
-            decision_timeout: Duration::from_secs(2),
+            ack_timeout: Duration::from_secs(2),
+            decision_timeout: Duration::from_secs(5),
         };
         let pending_answer = pending.clone();
         let driver = tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            wait_for_pending(&pending_answer, "req-high").await;
             // Clique antes mesmo do Ack deve funcionar e "always" em High deve virar AllowOnce.
             assert!(pending_answer
                 .answer_request("req-high", "always")
@@ -590,14 +601,14 @@ mod tests {
         let req_deny = PendingTestRequester {
             pending: pending.clone(),
             next_id: "req-deny".into(),
-            ack_timeout: Duration::from_millis(400),
-            decision_timeout: Duration::from_secs(1),
+            ack_timeout: Duration::from_secs(2),
+            decision_timeout: Duration::from_secs(5),
         };
         let p = pending.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            wait_for_pending(&p, "req-deny").await;
             let _ = p.acknowledge_request("req-deny");
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            tokio::task::yield_now().await;
             let _ = p.answer_request("req-deny", "deny");
         });
         let (_tx1, rx1) = watch::channel(false);
@@ -612,12 +623,12 @@ mod tests {
         let req_decline = PendingTestRequester {
             pending: pending.clone(),
             next_id: "req-decline".into(),
-            ack_timeout: Duration::from_millis(400),
-            decision_timeout: Duration::from_secs(1),
+            ack_timeout: Duration::from_secs(2),
+            decision_timeout: Duration::from_secs(5),
         };
         let p = pending.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            wait_for_pending(&p, "req-decline").await;
             let _ = p.decline_request("req-decline");
         });
         let (_tx2, rx2) = watch::channel(false);
@@ -649,13 +660,13 @@ mod tests {
         let req_dec_to = PendingTestRequester {
             pending: pending.clone(),
             next_id: "req-dec-to".into(),
-            ack_timeout: Duration::from_millis(200),
-            decision_timeout: Duration::from_millis(30),
+            ack_timeout: Duration::from_secs(2),
+            decision_timeout: Duration::from_millis(60),
         };
         let p = pending.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(10)).await;
-            let _ = p.acknowledge_request("req-dec-to");
+            wait_for_pending(&p, "req-dec-to").await;
+            assert!(p.acknowledge_request("req-dec-to"));
         });
         let (_tx4, rx4) = watch::channel(false);
         assert_eq!(
@@ -670,14 +681,14 @@ mod tests {
         let req_removed = PendingTestRequester {
             pending: pending.clone(),
             next_id: "req-removed".into(),
-            ack_timeout: Duration::from_millis(400),
-            decision_timeout: Duration::from_secs(2),
+            ack_timeout: Duration::from_secs(2),
+            decision_timeout: Duration::from_secs(5),
         };
         let p = pending.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(15)).await;
-            let _ = p.acknowledge_request("req-removed");
-            tokio::time::sleep(Duration::from_millis(15)).await;
+            wait_for_pending(&p, "req-removed").await;
+            assert!(p.acknowledge_request("req-removed"));
+            tokio::task::yield_now().await;
             assert!(p.remove_mochi("req-removed"));
         });
         let (_tx5, rx5) = watch::channel(false);
@@ -699,7 +710,7 @@ mod tests {
         let (tx6, rx6) = watch::channel(false);
         let p = pending.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(20)).await;
+            wait_for_pending(&p, "req-cancel").await;
             assert!(p.remaining_duration("req-cancel").is_some());
             let _ = tx6.send(true);
         });
