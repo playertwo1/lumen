@@ -5,6 +5,7 @@
 // e-mail entra como texto (textContent), nunca como HTML.
 
 import { h, scrollableRegion } from "../views/dom";
+import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { Bridge } from "../core/bridge";
 import {
   brainNote,
@@ -154,15 +155,17 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
   const cols = colunasDoQuadro(o.showDone);
   const note = o.board ? brainNote(o.board) : null;
   const doneCount = groups.feito.length;
+  if (!o.error) resetBannerDedupe("painel-quadro-err", "assertive");
   const bar = h(
     "div",
     { class: "pn-q-bar" },
     note ? h("span", { class: "pn-small", text: note }) : null,
     o.error
-      ? h("span", {
+      ? alertBanner({
+          tag: "span",
           class: "pn-small pn-q-error",
-          role: "alert",
           text: o.error,
+          dedupeKey: "painel-quadro-err",
         })
       : null,
     h(

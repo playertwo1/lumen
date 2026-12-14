@@ -3,6 +3,7 @@
 // or missing shows its state and nothing else: never an error.
 
 import { Bridge, type OrcaState, type OrcaTerminal } from "../core/bridge";
+import { liveBannerSlot, type LiveBannerSlot } from "../core/live-region";
 import { h } from "../views/dom";
 import { statusDot } from "./parts";
 
@@ -38,7 +39,7 @@ export function orcaAgentSection(state: OrcaState | null): HTMLElement {
 /** Settings → Active pills: Orca's terminals as tabs, each with "Open terminal". None when Orca is closed. */
 export function orcaTabsSections(state: OrcaState | null): HTMLElement[] {
   if (!state?.running) return [];
-  const note = h("div", { class: "hint" });
+  const note = liveBannerSlot({ class: "hint", politeness: "assertive" });
   const rows = state.terminals.length
     ? state.terminals.map((terminal) => orcaTabRow(terminal, note))
     : [
@@ -56,23 +57,24 @@ export function orcaTabsSections(state: OrcaState | null): HTMLElement[] {
         class: "hint",
         text: "Terminais abertos no Orca. Abrir um terminal só traz a aba dele para a frente.",
       }),
-      note,
+      note.el,
       h("div", { class: "pill-group" }, ...rows),
     ),
   ];
 }
 
-function orcaTabRow(terminal: OrcaTerminal, note: HTMLElement): HTMLElement {
+function orcaTabRow(terminal: OrcaTerminal, note: LiveBannerSlot): HTMLElement {
   const open = h("button", { text: "Abrir terminal" }) as HTMLButtonElement;
   open.addEventListener("click", async () => {
     open.disabled = true;
-    note.className = "hint";
-    note.textContent = "";
+    note.clear({ class: "hint" });
     try {
       await Bridge.orcaFocusTerminal(terminal.handle);
     } catch (err) {
-      note.className = "notice err";
-      note.textContent = errorText(err);
+      note.show(errorText(err), {
+        class: "notice err",
+        politeness: "assertive",
+      });
     } finally {
       open.disabled = false;
     }

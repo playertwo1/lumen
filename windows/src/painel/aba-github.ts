@@ -5,6 +5,7 @@
 // confirmações; nada é publicado daqui por conta própria.
 
 import { clear, h, scrollableRegion, svg } from "../views/dom";
+import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import type { IntegrationInfo } from "../core/state";
@@ -51,6 +52,8 @@ const SEARCH_PATH =
 export interface GitHubTabOptions {
   /** A integração do GitHub na ilha (`State.integrations["integration_github"]`). */
   info: IntegrationInfo | undefined;
+  /** Se a integração/pílula `"integration_github"` está ativada em Ajustes (`settings.activeIntegrations`). */
+  enabled?: boolean;
   /** As propostas dos ajudantes (`AjudantesBridge.propostas`, lidas ao abrir o painel). */
   proposals: readonly Proposta[];
   /** O item escolhido ("pr:…", "repo:…", "prop:…"), ou `null` para a atividade. */
@@ -111,7 +114,21 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
     { class: "pn-pane pn-detail pn-gh-detail" },
     h("h2", { class: "pn-title", text: "GitHub" }),
   );
-  if (conn.kind === "connect") {
+  if (conn.kind === "disabled") {
+    out.append(
+      h("div", {
+        class: "pn-summary",
+        text: t(
+          "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.",
+        ),
+      }),
+      h(
+        "div",
+        { class: "pn-actions" },
+        button(t("Open Settings"), o.connect, "primary"),
+      ),
+    );
+  } else if (conn.kind === "connect") {
     out.append(
       h("div", {
         class: "pn-summary",
@@ -124,7 +141,14 @@ function connectionPane(conn: GhConnection, o: GitHubTabOptions): HTMLElement {
       ),
     );
   } else if (conn.kind === "error") {
-    out.append(h("div", { class: "pn-error", role: "alert", text: conn.text }));
+    out.append(
+      alertBanner({
+        class: "pn-error",
+        text: conn.text,
+        dedupeKey: "painel-github-conn-err",
+      }),
+      h("div", { class: "pn-actions" }, button(t("Open Settings"), o.connect)),
+    );
   } else if (conn.kind === "loading") {
     out.append(empty(GH_STRINGS.loading));
   }
@@ -371,10 +395,11 @@ function repoDetail(
 
 /** A aba GitHub inteira: a lista à esquerda e o detalhe do item escolhido (ou a atividade) à direita. */
 export function githubTab(o: GitHubTabOptions): HTMLElement {
-  const conn = githubConnection(o.info);
+  const conn = githubConnection(o.info, o.enabled ?? true);
   if (conn.kind !== "ready") return connectionPane(conn, o);
 
   const sections = githubSections(conn.pulse, o.proposals);
+  if (!conn.error) resetBannerDedupe("painel-github-list-err", "assertive");
   let query = o.query ?? "";
   const search = h("input", {
     type: "search",
@@ -417,15 +442,14 @@ export function githubTab(o: GitHubTabOptions): HTMLElement {
     o.onQuery?.(query);
     fill();
   });
-
   const list = pane(
     "GitHub",
     ICONS.pull,
     conn.error
-      ? h("div", {
+      ? alertBanner({
           class: "pn-small pn-error",
-          role: "alert",
           text: conn.error,
+          dedupeKey: "painel-github-list-err",
         })
       : null,
     searchBox,

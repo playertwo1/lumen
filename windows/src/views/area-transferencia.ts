@@ -18,6 +18,11 @@ import {
   type ClipboardKindFilter,
   type ClipboardSearchResult,
 } from "../core/area-transferencia";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../core/live-region";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import type { ViewActions, ViewHost } from "./views";
@@ -55,7 +60,7 @@ function kbdHint(keys: string, label: string): HTMLElement {
 export function buildClipboardView(actions: ViewActions): ViewHost {
   const title = h("b", { class: "cb-title", text: "Área de transferência" });
   const count = h("span", { class: "cb-count" });
-  const note = h("span", { class: "cb-note", role: "status" });
+  const note = liveBannerSlot({ tag: "span", class: "cb-note" });
   // Primeiro botão do cartão: mantém texto acessível já na primeira renderização.
   const toggle = h("button", {
     type: "button",
@@ -79,7 +84,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     { class: "cb-head" },
     title,
     count,
-    note,
+    note.el,
     h("span", { class: "cb-spacer" }),
     toggle,
     clearBtn,
@@ -151,7 +156,10 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     },
     svg(ICONS.xmark, 12),
   ) as HTMLButtonElement;
-  const previewBody = h("div", { class: "cb-preview-body" });
+  const previewBody = scrollableRegion(
+    h("div", { class: "cb-preview-body" }),
+    "Prévia do item",
+  );
   const previewPanel = h(
     "div",
     { class: "cb-preview" },
@@ -207,14 +215,18 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   const rowEls = new Map<number, HTMLElement>();
 
   function say(text: string, warn = false) {
-    note.textContent = text;
-    note.classList.toggle("cb-note-warn", warn);
     window.clearTimeout(noteTimer);
     if (text) {
+      note.show(text, {
+        class: warn ? "cb-note cb-note-warn" : "cb-note",
+        politeness: warn ? "assertive" : "polite",
+        force: true,
+      });
       noteTimer = window.setTimeout(() => {
-        note.textContent = "";
-        note.classList.remove("cb-note-warn");
+        note.clear();
       }, 2400);
+    } else {
+      note.clear();
     }
   }
 
@@ -548,9 +560,8 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       }) as HTMLButtonElement;
       retry.addEventListener("click", () => void refresh(true));
       list.append(
-        h(
-          "div",
-          { class: "cb-error", role: "alert" },
+        alertBanner(
+          { class: "cb-error", dedupeKey: "clipboard-load-error" },
           h("span", {
             class: "cb-error-text",
             text: "Não consegui carregar o histórico da área de transferência.",
@@ -560,6 +571,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
       );
       return;
     }
+    resetBannerDedupe("clipboard-load-error", "assertive");
 
     if (!data) return;
 
@@ -623,10 +635,21 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     );
   });
 
-  previewClose.addEventListener("click", () => {
+  function closePreview(restoreFocus: boolean) {
     previewOpen = false;
     previewPanel.style.display = "none";
     draw();
+    if (restoreFocus) {
+      const selectedRow = selectedId != null ? rowEls.get(selectedId) : null;
+      const focusTarget =
+        (selectedRow?.querySelector(".cb-main") as HTMLElement | null) ??
+        searchInput;
+      focusTarget.focus();
+    }
+  }
+
+  previewClose.addEventListener("click", () => {
+    closePreview(true);
   });
 
   toggle.addEventListener("click", async () => {
@@ -673,11 +696,16 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     const inSearch =
       e.target === searchInput || document.activeElement === searchInput;
     const target = e.target as HTMLElement | null;
+    const active = document.activeElement as HTMLElement | null;
+    const inPreview =
+      (target != null && previewBody.contains(target)) ||
+      (active != null && previewBody.contains(active));
     const cmd = clipboardKeyCommand(e, {
       inSearch,
       searchHasText: (searchInput.value?.length ?? 0) > 0,
       isNonRowButton:
         target?.tagName === "BUTTON" && !target.classList.contains("cb-main"),
+      inPreview,
     });
     if (!cmd) return;
 
@@ -690,15 +718,18 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     if (cmd.kind === "escape") {
       e.preventDefault();
       e.stopPropagation();
-      if (query.length > 0 || (searchInput.value?.length ?? 0) > 0) {
+      const focusInPreview =
+        (target != null && previewPanel.contains(target)) ||
+        (active != null && previewPanel.contains(active));
+      if (focusInPreview && previewOpen) {
+        closePreview(true);
+      } else if (query.length > 0 || (searchInput.value?.length ?? 0) > 0) {
         query = "";
         searchInput.value = "";
         window.clearTimeout(searchTimer);
         void refresh(true);
       } else if (previewOpen) {
-        previewOpen = false;
-        previewPanel.style.display = "none";
-        draw();
+        closePreview(false);
       } else {
         actions.collapse();
       }
@@ -737,7 +768,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
 /** O texto lido da tela: um cartão pequeno, com "Copiar" de novo. */
 export function buildOcrView(actions: ViewActions): ViewHost {
   const title = h("b", { class: "cb-title", text: "Texto da tela" });
-  const note = h("span", { class: "cb-note", role: "status" });
+  const note = liveBannerSlot({ tag: "span", class: "cb-note" });
   const text = scrollableRegion(
     h("div", { class: "ocr-text" }),
     "Texto da tela",
@@ -760,7 +791,7 @@ export function buildOcrView(actions: ViewActions): ViewHost {
   const body = h(
     "div",
     { class: "cb-wrap" },
-    h("div", { class: "cb-head" }, title, note),
+    h("div", { class: "cb-head" }, title, note.el),
     text,
     h("div", { class: "actions" }, copy, again, close),
   );
@@ -774,13 +805,15 @@ export function buildOcrView(actions: ViewActions): ViewHost {
     if (!shown?.ok) return;
     const ok = await Bridge.ocrCopy(shown.text);
     Sound.play(ok ? "blip" : "error");
-    note.textContent = ok ? "Copiado" : "Não consegui copiar";
-    note.classList.toggle("cb-note-warn", !ok);
+    note.show(ok ? "Copiado" : "Não consegui copiar", {
+      class: ok ? "cb-note" : "cb-note cb-note-warn",
+      politeness: ok ? "polite" : "assertive",
+      force: true,
+    });
     window.clearTimeout(noteTimer);
     if (ok) {
       noteTimer = window.setTimeout(() => {
-        note.textContent = "";
-        note.classList.remove("cb-note-warn");
+        note.clear();
       }, 1600);
     }
   });
@@ -806,11 +839,19 @@ export function buildOcrView(actions: ViewActions): ViewHost {
         lastShown = shown;
         window.clearTimeout(noteTimer);
         if (shown?.ok && shown.error) {
-          note.textContent = shown.error;
-          note.classList.add("cb-note-warn");
+          note.show(shown.error, {
+            class: "cb-note cb-note-warn",
+            politeness: "assertive",
+            force: true,
+          });
+        } else if (shown?.ok) {
+          note.show("Já está copiado", {
+            class: "cb-note",
+            politeness: "polite",
+            force: true,
+          });
         } else {
-          note.textContent = shown?.ok ? "Já está copiado" : "";
-          note.classList.remove("cb-note-warn");
+          note.clear();
         }
       }
     },
