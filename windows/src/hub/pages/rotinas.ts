@@ -49,10 +49,16 @@ import {
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
 import {
+  createDraftDiscardConfirm,
+  createDraftRecoveryStrip,
+  hubDrafts,
+} from "../drafts";
+import {
   assistantCard,
   button,
   cardHeading,
   contextualButton,
+  createInlineConfirmScope,
   emptyState,
   errorState,
   icon,
@@ -62,6 +68,24 @@ import {
   select,
   toggle,
 } from "../ui";
+
+const ROTINAS_BUILDER_DRAFT_KEY = "rotinas.builder";
+
+function isValidRascunho(value: unknown): value is Rascunho {
+  if (!value || typeof value !== "object") return false;
+  const v = value as Partial<Rascunho>;
+  return (
+    (v.id === null || typeof v.id === "string") &&
+    typeof v.nome === "string" &&
+    typeof v.quando === "string" &&
+    typeof v.hora === "string" &&
+    Array.isArray(v.dias) &&
+    typeof v.data === "string" &&
+    typeof v.ate === "string" &&
+    typeof v.vigia === "string" &&
+    Array.isArray(v.passos)
+  );
+}
 
 export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -88,6 +112,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
   let view: RotinasView | null = null;
   let left = false;
+  let restoredChecked = false;
+  let flushBuilderDraft: (() => void) | null = null;
+  const deleteConfirm = createInlineConfirmScope();
 
   function show(result: RotinasResult<RotinasView>) {
     if (left) return;
@@ -121,6 +148,17 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     clear(stateBox);
     view = result.value;
     draw();
+    if (!restoredChecked) {
+      restoredChecked = true;
+      const saved = hubDrafts.load<unknown>(ROTINAS_BUILDER_DRAFT_KEY);
+      if (isValidRascunho(saved)) {
+        if (saved.id && !view.rotinas.some((r) => r.id === saved.id)) {
+          hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
+        } else {
+          desenharConstrutor(saved, true);
+        }
+      }
+    }
   }
 
   function stepsList(passos: PassoView[]): HTMLElement {
@@ -255,15 +293,26 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
+    const confirmSlot = h("div", { class: "hub-confirm-slot" });
+    const deleteBtn = contextualButton(
+      t("Delete"),
+      r.nome,
+      () => {
+        deleteConfirm.open({
+          message: t("Delete routine “{name}”? This cannot be undone.", {
+            name: r.nome,
+          }),
+          trigger: deleteBtn,
+          host: confirmSlot,
+          onConfirm: () => void RotinasBridge.remove(r.id).then(show),
+        });
+      },
+      "danger",
+      true,
+    );
     actions.append(
       contextualButton(t("Edit"), r.nome, () => drawForm(r), "", true),
-      contextualButton(
-        t("Delete"),
-        r.nome,
-        () => void RotinasBridge.remove(r.id).then(show),
-        "danger",
-        true,
-      ),
+      deleteBtn,
     );
     const { el: card, heading } = assistantCard(r.nome, {
       className: "av-card",
@@ -295,7 +344,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       // Antes de aprovar, o dono vê todos os passos, com o risco e os argumentos exatos.
       card.append(stepsList(r.passos));
     }
-    card.append(avancado(r.passos), actions);
+    card.append(avancado(r.passos), actions, confirmSlot);
     return card;
   }
 
@@ -305,18 +354,73 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   }
 
   /** O construtor: o rascunho é a fonte; digitar só o muda, e o que muda a forma da tela redesenha. */
-  function desenharConstrutor(inicial: Rascunho) {
+  function desenharConstrutor(inicial: Rascunho, restored = false) {
     clear(formBox);
     if (!view) return;
     const v = view;
     let draft = inicial;
     let picking = false;
+    let showRestoredBanner = restored;
+    let confirmingDiscard = false;
+    const existingRoutine = inicial.id
+      ? (v.rotinas.find((r) => r.id === inicial.id) ?? null)
+      : null;
+    const baselineJson = JSON.stringify(
+      existingRoutine ? rascunhoDe(existingRoutine) : rascunhoVazio(),
+    );
+    const isDirty = () => JSON.stringify(draft) !== baselineJson;
+    const persistDraft = () => {
+      if (isDirty()) {
+        hubDrafts.schedule(ROTINAS_BUILDER_DRAFT_KEY, () =>
+          isDirty() ? draft : null,
+        );
+      } else {
+        hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
+      }
+    };
+    const closeBuilder = (clearSaved: boolean) => {
+      flushBuilderDraft = null;
+      if (clearSaved) hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
+      clear(formBox);
+    };
+    flushBuilderDraft = () => {
+      if (isDirty()) {
+        hubDrafts.save(ROTINAS_BUILDER_DRAFT_KEY, draft);
+      } else {
+        hubDrafts.clear(ROTINAS_BUILDER_DRAFT_KEY);
+      }
+    };
+    const requestCancel = () => {
+      if (!isDirty()) {
+        closeBuilder(true);
+        return;
+      }
+      confirmingDiscard = true;
+      desenharCorpo();
+    };
     const error = liveBannerSlot({
       class: "hub-note ac-error",
       politeness: "assertive",
     });
     const preview = h("div", { class: "av-quote", "aria-label": "Prévia" });
     const body = h("div", { class: "av-settings" });
+    body.addEventListener("keydown", (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+        e.preventDefault();
+        save();
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        if (picking) {
+          picking = false;
+          desenharCorpo();
+        } else if (confirmingDiscard) {
+          confirmingDiscard = false;
+          desenharCorpo();
+        } else {
+          requestCancel();
+        }
+      }
+    });
     const vigiaNome = () => {
       const o = v.vigias.find((x) => x.id === draft.vigia);
       return o
@@ -338,6 +442,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       const set = (valor: unknown) => {
         passo.argumentos[c.chave] = valor;
         updatePreview();
+        persistDraft();
       };
       const atual = passo.argumentos[c.chave];
       switch (c.tipo) {
@@ -382,6 +487,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
                       extra,
                     );
                 }
+                persistDraft();
                 desenharCorpo();
               },
               c.rotulo,
@@ -405,6 +511,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             if (input.value === "") delete passo.argumentos[c.chave];
             else passo.argumentos[c.chave] = Number(input.value);
             updatePreview();
+            persistDraft();
           });
           wrap.append(input);
           break;
@@ -479,6 +586,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             stepTitle,
             () => {
               draft.passos = moverPasso(draft.passos, i, -1);
+              persistDraft();
               desenharCorpo();
             },
             "",
@@ -489,6 +597,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             stepTitle,
             () => {
               draft.passos = moverPasso(draft.passos, i, 1);
+              persistDraft();
               desenharCorpo();
             },
             "",
@@ -499,6 +608,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             stepTitle,
             () => {
               draft.passos = removerPasso(draft.passos, i);
+              persistDraft();
               desenharCorpo();
             },
             "danger",
@@ -527,6 +637,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
                 },
               ];
               picking = false;
+              persistDraft();
               desenharCorpo();
             },
           },
@@ -558,6 +669,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         cardHeading("Quando", "av-title"),
         segmented(opcoes, draft.quando, (q) => {
           draft = escolherQuando(draft, q);
+          persistDraft();
           desenharCorpo();
         }),
       );
@@ -570,6 +682,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       hora.addEventListener("input", () => {
         draft.hora = hora.value;
         updatePreview();
+        persistDraft();
       });
       const ate = h("input", {
         type: "date",
@@ -580,6 +693,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       ate.addEventListener("input", () => {
         draft.ate = ate.value;
         updatePreview();
+        persistDraft();
       });
       if (draft.quando === "semana") {
         const chips = h("div", { class: "hub-chips" });
@@ -594,6 +708,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
               text: nome,
               onclick: () => {
                 draft = alternarDia(draft, i);
+                persistDraft();
                 desenharCorpo();
               },
             }),
@@ -623,6 +738,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         data.addEventListener("input", () => {
           draft.data = data.value;
           updatePreview();
+          persistDraft();
         });
         sec.append(
           h(
@@ -650,6 +766,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             (id) => {
               draft.vigia = id;
               updatePreview();
+              persistDraft();
             },
             "Vigia",
           ),
@@ -677,7 +794,17 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       }) as HTMLInputElement;
       name.addEventListener("input", () => {
         draft.nome = name.value;
+        persistDraft();
       });
+      if (showRestoredBanner) {
+        body.append(
+          createDraftRecoveryStrip(
+            "Rascunho de rotina restaurado",
+            "Descartar",
+            () => closeBuilder(true),
+          ),
+        );
+      }
       body.append(
         sectionHeading(
           draft.id ? "Editar a rotina" : "Nova rotina",
@@ -696,6 +823,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
               text: m.nome,
               onclick: () => {
                 draft = aplicarModelo(m);
+                showRestoredBanner = false;
+                persistDraft();
                 desenharCorpo();
               },
             }),
@@ -758,11 +887,27 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           text: "Salvar nunca executa a rotina, e qualquer mudança pede a sua aprovação de novo.",
         }),
         error.el,
+      );
+      if (confirmingDiscard) {
+        body.append(
+          createDraftDiscardConfirm(
+            "Descartar rascunho?",
+            "Manter",
+            "Descartar",
+            () => {
+              confirmingDiscard = false;
+              desenharCorpo();
+            },
+            () => closeBuilder(true),
+          ),
+        );
+      }
+      body.append(
         h(
           "div",
           { class: "av-actions" },
           button("Salvar", save, "primary", true),
-          button("Cancelar", () => clear(formBox), "", true),
+          button("Cancelar", requestCancel, "", true),
         ),
       );
     }
@@ -779,7 +924,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             error.show(res.error, { force: true });
             return;
           }
-          clear(formBox);
+          closeBuilder(true);
           show(res);
         },
       );
@@ -802,6 +947,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
 
   function draw() {
     if (!view) return;
+    deleteConfirm.close(false);
     clear(proposalsBox);
     if (view.propostas.length > 0) {
       proposalsBox.append(sectionHeading(t("Proposed routines"), "av-title"));
@@ -858,6 +1004,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   reload();
   ctx.onLeave = () => {
     left = true;
+    flushBuilderDraft?.();
+    flushBuilderDraft = null;
     unlisten();
   };
 }

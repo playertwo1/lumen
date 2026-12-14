@@ -3038,6 +3038,7 @@ mod tests {
 
     #[tokio::test]
     async fn drive_backup_uses_segunda_mente_lumen_pc_and_restore_checks_sha256() {
+        let _serial = BACKUP_TEST_MUTEX.lock().await;
         let store = MemoryStore::default();
         save_client_config(
             &store,

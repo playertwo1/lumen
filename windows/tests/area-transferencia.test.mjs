@@ -532,6 +532,16 @@ test("navegação por teclado, colar seguro com fallback, prévia completa e lim
       );
       assert.equal(events.filter(([e]) => e === "collapse").length, 0);
 
+      // Alvo elevado (UIPI) mantém o aviso de cópia e não colapsa a ilha
+      pasteOutcome = { copied: true, pasted: false, reason: "elevated_target" };
+      view.el.fire("keydown", keyEvent({ key: "Enter" }));
+      await flush();
+      assert.equal(
+        view.el.find(".cb-note")[0].textContent,
+        "Copiado. Cole com Ctrl+V",
+      );
+      assert.equal(events.filter(([e]) => e === "collapse").length, 0);
+
       // Shift+Enter copia sem colar
       view.el.fire("keydown", keyEvent({ key: "Enter", shiftKey: true }));
       await flush();
@@ -585,6 +595,167 @@ test("navegação por teclado, colar seguro com fallback, prévia completa e lim
       view.el.fire("keydown", keyEvent({ key: "Delete" }));
       await flush();
       assert.ok(calls.some(([c, a]) => c === "clipboard_delete" && a.id === 2));
+    },
+  );
+});
+
+test("acessibilidade: combobox-listbox, linhas achatadas sem botões, barra de ações ativa e estados fora do listbox", async () => {
+  let mode = "items";
+  await withInvoke(
+    (cmd, args) => {
+      if (cmd === "clipboard_search") {
+        if (mode === "error") return null;
+        if (mode === "empty") {
+          return {
+            enabled: true,
+            totalMatches: 0,
+            totalItems: 0,
+            pinnedCount: 0,
+            items: [],
+          };
+        }
+        return {
+          enabled: true,
+          totalMatches: 2,
+          totalItems: 2,
+          pinnedCount: 1,
+          items: [
+            {
+              id: 11,
+              kind: "text",
+              preview: "primeiro item",
+              snippet: "primeiro item",
+              chars: 13,
+              lines: 1,
+              thumb: "",
+              width: 0,
+              height: 0,
+              pinned: true,
+              atMs: NOW - 30_000,
+            },
+            {
+              id: 22,
+              kind: "text",
+              preview: "segundo item",
+              snippet: "segundo item",
+              chars: 12,
+              lines: 1,
+              thumb: "",
+              width: 0,
+              height: 0,
+              pinned: false,
+              atMs: NOW - 60_000,
+            },
+          ],
+        };
+      }
+      if (cmd === "clipboard_get_item") {
+        return {
+          id: args.id,
+          kind: "text",
+          text: "conteúdo completo",
+          chars: 17,
+          lines: 1,
+          thumb: "",
+          width: 0,
+          height: 0,
+          pinned: false,
+          atMs: NOW,
+        };
+      }
+      if (cmd === "clipboard_pin" || cmd === "clipboard_delete") return true;
+      return null;
+    },
+    async () => {
+      const { actions } = makeActions();
+      const view = buildClipboardView(actions);
+      view.sync();
+      await flush();
+
+      const searchInput = view.el.find(".cb-search-input")[0];
+      const listbox = view.el.find(".cb-list")[0];
+      assert.equal(searchInput.getAttribute("role"), "combobox");
+      assert.equal(searchInput.getAttribute("aria-controls"), listbox.id);
+      assert.equal(searchInput.getAttribute("aria-autocomplete"), "list");
+      assert.equal(searchInput.getAttribute("aria-expanded"), "true");
+      assert.equal(
+        searchInput.getAttribute("aria-activedescendant"),
+        "cb-opt-11",
+      );
+
+      // Every role="option" row has deterministic id and zero nested <button> descendants
+      const rows = view.el.find(".cb-row");
+      assert.equal(rows.length, 2);
+      assert.equal(rows[0].id, "cb-opt-11");
+      assert.equal(rows[1].id, "cb-opt-22");
+      for (const r of rows) {
+        assert.equal(r.getAttribute("role"), "option");
+        assert.equal(
+          r.find("BUTTON").length,
+          0,
+          "role=option must not contain focusable <button> descendants",
+        );
+      }
+
+      // ArrowDown updates aria-activedescendant and aria-selected
+      view.el.fire("keydown", keyEvent({ key: "ArrowDown" }));
+      assert.equal(
+        searchInput.getAttribute("aria-activedescendant"),
+        "cb-opt-22",
+      );
+      assert.equal(rows[0].getAttribute("aria-selected"), "false");
+      assert.equal(rows[1].getAttribute("aria-selected"), "true");
+
+      // Sibling active-item toolbar is outside role="listbox" and wired with wireToolbar
+      const toolbar = view.el.find(".cb-active-actions")[0];
+      assert.ok(toolbar, "active-item toolbar must render");
+      assert.equal(listbox.contains(toolbar), false);
+      assert.equal(toolbar.getAttribute("role"), "toolbar");
+      assert.equal(toolbar.getAttribute("aria-orientation"), "horizontal");
+      const [pinBtn, previewBtn, delBtn] = toolbar.find("BUTTON");
+      assert.equal(pinBtn.getAttribute("tabindex"), "0");
+      assert.equal(previewBtn.getAttribute("tabindex"), "-1");
+      assert.equal(delBtn.getAttribute("tabindex"), "-1");
+
+      pinBtn.focus();
+      toolbar.fire("keydown", { key: "ArrowRight", bubbles: true });
+      assert.equal(document.activeElement, previewBtn);
+      assert.equal(previewBtn.getAttribute("tabindex"), "0");
+
+      // Toolbar buttons act on the active item (id 22)
+      pinBtn.fire("click");
+      await flush();
+      assert.ok(
+        calls.some(
+          ([c, a]) => c === "clipboard_pin" && a.id === 22 && a.pinned === true,
+        ),
+      );
+
+      // Empty state: status renders outside listbox, listbox is hidden, aria-activedescendant cleared
+      mode = "empty";
+      delBtn.fire("click");
+      await flush();
+      const emptyBanner = view.el.find(".cb-empty")[0];
+      assert.ok(emptyBanner);
+      assert.equal(emptyBanner.getAttribute("role"), "status");
+      assert.equal(listbox.contains(emptyBanner), false);
+      assert.equal(listbox.hidden, true);
+      assert.equal(searchInput.getAttribute("aria-expanded"), "false");
+      assert.equal(searchInput.getAttribute("aria-activedescendant"), null);
+      assert.equal(toolbar.hidden, true);
+
+      // Error state: role="alert" renders outside listbox, listbox stays hidden
+      mode = "error";
+      searchInput.value = "x";
+      searchInput.fire("input");
+      await new Promise((r) => setTimeout(r, 120));
+      await flush();
+      const errBanner = view.el.find(".cb-error")[0];
+      assert.ok(errBanner);
+      assert.equal(errBanner.getAttribute("role"), "alert");
+      assert.equal(listbox.contains(errBanner), false);
+      assert.equal(listbox.hidden, true);
+      assert.equal(searchInput.getAttribute("aria-activedescendant"), null);
     },
   );
 });
@@ -764,14 +935,18 @@ test(".cb-preview-body é focável, permite rolagem nativa com setas/Espaço e f
       assert.equal(rowsBeforeEsc[1].getAttribute("aria-selected"), "false");
       assert.equal(previewPanel.style.display, "");
 
-      // Escape fecha a prévia, restaura o foco para o item selecionado e não colapsa a ilha
+      // Escape fecha a prévia, restaura o foco para o combobox mantendo o item ativo e não colapsa a ilha
       const escEv = keyEvent({ key: "Escape", target: previewBody });
       view.el.fire("keydown", escEv);
       assert.equal(escEv.prevented, true);
       assert.equal(previewPanel.style.display, "none");
       assert.equal(events.filter(([e]) => e === "collapse").length, 0);
-      const selectedMain = view.el.find(".cb-row")[0].querySelector(".cb-main");
-      assert.equal(document.activeElement, selectedMain);
+      const searchInput = view.el.querySelector(".cb-search-input");
+      assert.equal(document.activeElement, searchInput);
+      assert.equal(
+        searchInput.getAttribute("aria-activedescendant"),
+        "cb-opt-1",
+      );
     },
   );
 });

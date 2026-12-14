@@ -134,26 +134,47 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     clear(chips);
     updateWordHint();
     if (words.length === 0) {
-      chips.append(
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "No word yet. Add the names, brands and jargon Coucou gets wrong.",
+      const emptyCard = emptyState(
+        "Nenhuma palavra no dicionário",
+        t("No word yet. Add the names, brands and jargon Coucou gets wrong."),
+        [
+          button(
+            "Adicionar palavra",
+            () => {
+              wordInput.focus?.();
+            },
+            "",
+            true,
           ),
-        }),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      chips.append(emptyCard);
       return;
     }
     const filtered = wordQuery
       ? words.filter((w) => matchesSearch(w, wordQuery))
       : words;
     if (filtered.length === 0) {
-      chips.append(
-        h("div", {
-          class: "hub-note",
-          text: "Nenhuma palavra encontrada.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma palavra encontrada.",
+        "Tente outro termo ou limpe o filtro para ver todo o dicionário.",
+        [
+          button(
+            "Limpar filtro",
+            () => {
+              wordSearchField.input.value = "";
+              wordQuery = "";
+              drawWords();
+              wordSearchField.input.focus?.();
+            },
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      chips.append(emptyCard);
       return;
     }
     for (const w of filtered) {
@@ -267,13 +288,25 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
         )
       : replacements;
     if (replacements.length > 0 && filtered.length === 0) {
-      list.append(
-        h("div", {
-          class: "hub-note",
-          style: "padding:8px 0",
-          text: "Nenhuma substituição encontrada.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma substituição encontrada.",
+        "Tente outro termo ou limpe o filtro para ver todas as substituições.",
+        [
+          button(
+            "Limpar filtro",
+            () => {
+              replacementSearchField.input.value = "";
+              replacementQuery = "";
+              drawReplacements();
+              replacementSearchField.input.focus?.();
+            },
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      list.append(emptyCard);
       return;
     }
     for (const r of filtered) {

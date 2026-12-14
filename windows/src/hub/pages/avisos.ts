@@ -6,7 +6,7 @@
 
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
-import { TasksBridge, onEvent } from "../../core/bridge";
+import { Bridge, TasksBridge, onEvent } from "../../core/bridge";
 import {
   AvisosBridge,
   DEFAULT_FOLLOWUP_DAYS,
@@ -37,6 +37,8 @@ import {
   button,
   contextualButton,
   contextualLabel,
+  createInlineConfirmScope,
+  emptyState,
   sectionHeading,
 } from "../ui";
 
@@ -58,6 +60,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   });
   const brain = h("div", { class: "hub-note" });
   const pausedBox = h("div", { class: "av-list" });
+  const ruleDeleteConfirm = createInlineConfirmScope();
   const noticesBox = h("div", { class: "av-list" });
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
@@ -95,7 +98,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         contextualButton(
           t("Open the board"),
           context,
-          () => ctx.navigate("kanban"),
+          () => {
+            void Bridge.proativoRegistrar("waiting", "clicou");
+            ctx.navigate("kanban");
+          },
           "primary",
           true,
         ),
@@ -118,7 +124,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         contextualButton(
           t("Open the Agenda"),
           context,
-          () => ctx.navigate("agenda"),
+          () => {
+            void Bridge.proativoRegistrar("suggestion", "clicou");
+            ctx.navigate("agenda");
+          },
           "primary",
           true,
         ),
@@ -441,6 +450,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawSettings(v: AvisosView) {
+    ruleDeleteConfirm.close(false);
     clear(settingsBox);
     const quiet = (id: "start" | "end") => {
       const select = h("select", {
@@ -541,28 +551,46 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     const rules = v.rules ?? [];
     settingsBox.append(sectionHeading("O que o Lumen aprendeu", "av-title"));
     if (rules.length === 0) {
-      settingsBox.append(
-        h("div", {
-          class: "hub-note",
-          text: "Nenhuma regra aprendida ainda.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma regra aprendida ainda.",
+        "Quando você marcar um aviso como útil ou silenciar um tipo de assunto, o Lumen registra sua preferência aqui.",
+        [
+          button(
+            "Abrir Quadro de conversas",
+            () => ctx.navigate("kanban"),
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      settingsBox.append(emptyCard);
     } else {
       const rulesBox = h("div", { class: "av-rules" });
       for (const r of rules) {
         const sentence = ruleSentence(r);
+        const confirmSlot = h("div", { class: "hub-confirm-slot" });
+        const deleteBtn = contextualButton(
+          "Apagar",
+          sentence,
+          () => {
+            ruleDeleteConfirm.open({
+              message: t("Delete learned rule “{name}”?", { name: sentence }),
+              trigger: deleteBtn,
+              host: confirmSlot,
+              onConfirm: () => void AvisosBridge.deleteRule(r.id).then(show),
+            });
+          },
+          "",
+          true,
+        );
         rulesBox.append(
           h(
             "div",
             { class: "av-rule" },
             h("span", { class: "av-rule-text", text: sentence }),
-            contextualButton(
-              "Apagar",
-              sentence,
-              () => void AvisosBridge.deleteRule(r.id).then(show),
-              "",
-              true,
-            ),
+            deleteBtn,
+            confirmSlot,
           ),
         );
       }
@@ -608,10 +636,22 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     }
     clear(noticesBox);
     noticesBox.append(sectionHeading(t("Notices"), "av-title"));
-    if (view.avisos.length === 0)
-      noticesBox.append(
-        h("div", { class: "hub-note", text: t("No notices right now.") }),
+    if (view.avisos.length === 0) {
+      const emptyCard = emptyState(
+        t("No notices right now."),
+        "Quando surgir uma conversa pendente ou um lembrete importante, o aviso aparece aqui.",
+        [
+          button(
+            "Abrir Quadro de conversas",
+            () => ctx.navigate("kanban"),
+            "primary",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      noticesBox.append(emptyCard);
+    }
     for (const a of view.avisos) noticesBox.append(noticeCard(a));
     clear(heldBox);
     heldBox.hidden = view.held.length === 0;
@@ -622,13 +662,22 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     clear(promisesBox);
     const promises = openPromises(view.promises);
     promisesBox.append(sectionHeading(t("Your promises"), "av-title"));
-    if (promises.length === 0)
-      promisesBox.append(
-        h("div", {
-          class: "hub-note",
-          text: t("No promises found in your conversations."),
-        }),
+    if (promises.length === 0) {
+      const emptyCard = emptyState(
+        t("No promises found in your conversations."),
+        "Conecte suas contas para que o Lumen identifique compromissos assumidos em conversas.",
+        [
+          button(
+            "Abrir Integrações",
+            () => ctx.navigate("integrations"),
+            "",
+            true,
+          ),
+        ],
       );
+      emptyCard.classList.add("hub-state-compact");
+      promisesBox.append(emptyCard);
+    }
     for (const p of promises) promisesBox.append(promiseCard(p));
     drawSettings(view);
   }

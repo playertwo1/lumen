@@ -137,24 +137,44 @@ export function resetPlanAlertTrackerForTests(): void {
   alertTracker = new PlanThresholdTracker();
 }
 
-export function evaluateAndDispatchPlanAlerts(
+/** Horário de silêncio padrão (22h–7h) usado como fallback quando o broker Rust não responde. */
+export function isDefaultQuietHour(nowMs: number): boolean {
+  const hour = new Date(nowMs).getHours();
+  return hour >= 22 || hour < 7;
+}
+
+export async function evaluateAndDispatchPlanAlerts(
   provider: PlanProvider,
   usage: PlanUsage | null | undefined,
   now = Date.now(),
-): PlanThresholdAlert[] {
+): Promise<PlanThresholdAlert[]> {
   if (!State.settings.planThresholdAlerts || State.paused || !usage) return [];
+  let quiet: boolean | null | undefined;
+  try {
+    quiet = await Bridge.proativoEmSilencio();
+  } catch {
+    quiet = undefined;
+  }
+  if (quiet === true || (quiet == null && isDefaultQuietHour(now))) {
+    return [];
+  }
+  if (!State.settings.planThresholdAlerts || State.paused) return [];
   const tracker = getTracker();
   const alerts = tracker.evaluate(provider, usage, now);
   if (alerts.length === 0) return [];
   writeStoredAlertState(tracker);
   for (const alert of alerts) {
-    alertSink?.(alert);
-    void Bridge.planAlertToast(
+    // O broker Rust decide a superfície única: retorna `true` quando exibiu Toast (ex.: ilha
+    // escondida ou em tela cheia), evitando disparo duplicado (Ilha + Toast ao mesmo tempo).
+    const toastShown = await Bridge.planAlertToast(
       alert.provider,
       alert.windowKey,
       alert.toastTitle,
       alert.toastBody,
     );
+    if (toastShown !== true && !State.paused) {
+      alertSink?.(alert);
+    }
   }
   return alerts;
 }
@@ -198,7 +218,7 @@ export function setClaudePlanUsage(usage: PlanUsage): void {
       // Storage off or full: the numbers just will not outlive this run.
     }
   }
-  evaluateAndDispatchPlanAlerts("claude", usage);
+  void evaluateAndDispatchPlanAlerts("claude", usage);
   // The relay calls in with every Claude Code update: a hidden island is only
   // woken when the numbers actually moved.
   if (!same || State.mode === "expanded") State.notify();
@@ -231,7 +251,7 @@ export function refreshCodexPlanUsage(): void {
       const usage = parseCodexPlan(result);
       if (usage) {
         State.codexPlanUsage = usage;
-        evaluateAndDispatchPlanAlerts("codex", usage);
+        void evaluateAndDispatchPlanAlerts("codex", usage);
         State.notify();
       }
     })
@@ -253,7 +273,7 @@ export function refreshAgyPlanUsage(): void {
       const usage = parseAgyPlan(result);
       if (usage) {
         State.agyPlanUsage = usage;
-        evaluateAndDispatchPlanAlerts("agy", usage);
+        void evaluateAndDispatchPlanAlerts("agy", usage);
         State.notify();
       }
     })
