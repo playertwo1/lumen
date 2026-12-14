@@ -25,6 +25,8 @@ import type { HubContext } from "../shell";
 import { glowCard } from "../hero";
 import {
   button,
+  contextualButton,
+  createInlineConfirmScope,
   emptyState,
   icon,
   iconButton,
@@ -245,6 +247,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   } | null = null;
   let reviewBusy = false;
   let showPersonas = false;
+  const personaDeleteConfirm = createInlineConfirmScope();
+  const noteDeleteConfirm = createInlineConfirmScope();
   let startError = "";
   let quickError = "";
   let commentError = "";
@@ -1010,6 +1014,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function renderPersonasManager() {
+    personaDeleteConfirm.close(false);
     clear(detail);
     const settings: CommentSettings = personasState.settings;
     const enableBox = h("input", {
@@ -1260,6 +1265,32 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const grid = h("div", { class: "notes-personas-grid" });
     for (const p of personasState.personas) {
+      const confirmSlot = h("div", { class: "hub-confirm-slot" });
+      const deletePersonaBtn = contextualButton(
+        t("Delete"),
+        p.name,
+        () => {
+          personaDeleteConfirm.open({
+            message: t("Delete persona “{name}”? This cannot be undone.", {
+              name: p.name,
+            }),
+            trigger: deletePersonaBtn,
+            host: confirmSlot,
+            onConfirm: async () => {
+              personaError = "";
+              try {
+                personasState = await FlowBridge.deletePersona(p.id);
+                drawList();
+              } catch (err) {
+                personaError = String(err).replace(/^Error:\s*/, "");
+              }
+              renderPersonasManager();
+            },
+          });
+        },
+        "danger",
+        true,
+      );
       const cardEl = h(
         "div",
         {
@@ -1382,22 +1413,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                 true,
               )
             : null,
-          button(
-            t("Delete"),
-            async () => {
-              personaError = "";
-              try {
-                personasState = await FlowBridge.deletePersona(p.id);
-                drawList();
-              } catch (err) {
-                personaError = String(err).replace(/^Error:\s*/, "");
-              }
-              renderPersonasManager();
-            },
-            "danger",
-            true,
-          ),
+          deletePersonaBtn,
         ),
+        confirmSlot,
       );
       grid.append(cardEl);
     }
@@ -1596,6 +1614,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawDetail() {
+    noteDeleteConfirm.close(false);
     liveDetail = null;
     if (showPersonas) {
       renderPersonasManager();
@@ -1700,7 +1719,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       politeness: "polite",
     });
     const tools = h("div", { class: "notes-doc-actions" });
-    const confirm = h("div", {});
+    const deleteConfirmSlot = h("div", { class: "hub-confirm-slot" });
+    const confirm = h("div", {}, deleteConfirmSlot);
     if (note.status === "ready") {
       const noteId = note.id;
       tools.append(
@@ -1779,29 +1799,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       }
     }
     if (note.status !== "recording") {
-      tools.append(
-        iconButton("trash", t("Delete"), () => {
-          clear(confirm);
-          const confirmText = "Excluir esta anotação e seus comentários?";
-          confirm.append(
-            alertBanner(
-              { class: "hub-warn notes-confirm-banner", silent: true },
-              h("span", {
-                class: "notes-confirm-text",
-                text: confirmText,
-              }),
-              button(
-                t("Delete"),
-                () => reportActionError(FlowBridge.deleteNote(note.id)),
-                "danger",
-                true,
-              ),
-              button(t("Cancel"), () => clear(confirm), "", true),
-            ),
-          );
-          announce(confirmText, { politeness: "assertive" });
-        }),
-      );
+      const deleteNoteBtn = iconButton("trash", t("Delete"), () => {
+        noteDeleteConfirm.open({
+          message: t("Delete note “{name}” and its comments?", {
+            name: note.title?.trim() || t("(no title)"),
+          }),
+          trigger: deleteNoteBtn,
+          host: deleteConfirmSlot,
+          onConfirm: () => reportActionError(FlowBridge.deleteNote(note.id)),
+        });
+      });
+      tools.append(deleteNoteBtn);
     }
     tools.append(copied.el);
 

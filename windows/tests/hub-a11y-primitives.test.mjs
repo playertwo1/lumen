@@ -40,6 +40,7 @@ const {
   contextualButton,
   contextualLabel,
   contextualSelect,
+  createInlineConfirmScope,
   sectionHeading,
   setContextualLabel,
 } = await import("../src/hub/ui.ts");
@@ -168,6 +169,110 @@ test("ui.ts shared accessibility primitives render semantic headings, linked car
   assert.equal(card.heading.tagName, "H3");
   assert.equal(card.heading.id, card.titleId);
   assert.equal(card.el.getAttribute("data-kind"), "orbit");
+});
+
+test("createInlineConfirmScope renders coral alert banner, focuses Cancel, handles Escape, enforces single open, and confirms", async () => {
+  setLanguage("pt-BR");
+  const container = dom.root();
+  const slot1 = h("div", { class: "hub-confirm-slot" });
+  const slot2 = h("div", { class: "hub-confirm-slot" });
+  const trigger1 = h("button", { type: "button", text: "Excluir 1" });
+  const trigger2 = h("button", { type: "button", text: "Excluir 2" });
+  container.append(trigger1, slot1, trigger2, slot2);
+
+  const scope = createInlineConfirmScope();
+  let confirmed = 0;
+
+  const banner1 = scope.open({
+    message: "Excluir o item A?",
+    trigger: trigger1,
+    host: slot1,
+    onConfirm: () => {
+      confirmed += 1;
+    },
+  });
+
+  assert.equal(banner1.getAttribute("role"), "alert");
+  assert.ok(banner1.classList.contains("hub-warn"));
+  assert.ok(banner1.classList.contains("hub-confirm-banner"));
+  assert.match(banner1.textContent, /Excluir o item A\?/);
+
+  const buttons1 = banner1.find("button");
+  const confirmBtn1 = buttons1.find(
+    (b) => b.textContent === "Confirmar exclusão",
+  );
+  const cancelBtn1 = buttons1.find((b) => b.textContent === "Cancelar");
+  assert.ok(confirmBtn1, "renders Confirmar exclusão button");
+  assert.ok(confirmBtn1.classList.contains("danger"));
+  assert.ok(cancelBtn1, "renders Cancelar button");
+  assert.equal(
+    document.activeElement,
+    cancelBtn1,
+    "moves initial focus to Cancelar",
+  );
+
+  // Opening a second confirmation closes the first one.
+  const banner2 = scope.open({
+    message: "Excluir o item B?",
+    trigger: trigger2,
+    host: slot2,
+    onConfirm: () => {
+      confirmed += 10;
+    },
+  });
+  assert.equal(slot1.children.length, 0, "closes previous confirmation banner");
+  assert.equal(slot2.children.length, 1, "mounts second confirmation banner");
+  const cancelBtn2 = banner2
+    .find("button")
+    .find((b) => b.textContent === "Cancelar");
+  assert.equal(document.activeElement, cancelBtn2);
+
+  // Pressing Escape dismisses and restores focus to trigger2 without confirming.
+  cancelBtn2.fire("keydown", { key: "Escape" });
+  assert.equal(slot2.children.length, 0);
+  assert.equal(scope.active, null);
+  assert.equal(document.activeElement, trigger2);
+  assert.equal(confirmed, 0);
+
+  // Clicking Cancelar dismisses and restores focus to trigger1 without confirming.
+  const banner3 = scope.open({
+    message: "Excluir o item A?",
+    trigger: trigger1,
+    host: slot1,
+    onConfirm: () => {
+      confirmed += 1;
+    },
+  });
+  banner3
+    .find("button")
+    .find((b) => b.textContent === "Cancelar")
+    .fire("click");
+  assert.equal(slot1.children.length, 0);
+  assert.equal(document.activeElement, trigger1);
+  assert.equal(confirmed, 0);
+
+  // Clicking Confirmar exclusão closes the banner and invokes onConfirm.
+  const banner4 = scope.open({
+    message: "Excluir o item A?",
+    trigger: trigger1,
+    host: slot1,
+    onConfirm: () => {
+      confirmed += 1;
+    },
+  });
+  banner4
+    .find("button")
+    .find((b) => b.textContent === "Confirmar exclusão")
+    .fire("click");
+  assert.equal(slot1.children.length, 0);
+  assert.equal(confirmed, 1);
+
+  await settle();
+  const liveAlert = document.body.querySelector(
+    '[data-live-region="assertive"]',
+  );
+  assert.ok(liveAlert);
+  assert.equal(liveAlert.textContent, "Excluir o item A?");
 });
 
 test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-main, focus management, and live announcements", async () => {
