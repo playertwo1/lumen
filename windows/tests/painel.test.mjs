@@ -2942,12 +2942,15 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   const ontem = formatLocalDate(new Date(now - 864e5));
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
+  // Começou há 10 min, mas nunca antes da meia-noite de hoje (a agenda de hoje não lê o dia anterior).
+  const inicioDoDia = new Date(now);
+  inicioDoDia.setHours(0, 0, 0, 0);
   IlhaInfo.events = [
     {
       id: "ev1",
       source: "google",
       title: "Revisão sintética",
-      startMs: now - 10 * 60e3,
+      startMs: Math.max(now - 10 * 60e3, inicioDoDia.getTime()),
       endMs: now + 20 * 60e3,
       allDay: false,
       tz: null,
