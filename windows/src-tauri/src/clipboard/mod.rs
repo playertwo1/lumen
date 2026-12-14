@@ -24,13 +24,12 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use history::{
-    clamp_max_items, match_snippet, text_lines, History, Kind, KindFilter, StoredHistory, MAX_ITEMS,
+    build_preview, clamp_max_items, History, Kind, KindFilter, StoredHistory, MAX_ITEMS,
+    PREVIEW_CHARS,
 };
 
 /// What starts the sealed file. The same magic as the dictation history: sealed with the user's DPAPI key.
 const SEALED: &[u8] = b"LUMEN-DPAPI-1\n";
-/// Characters of a text the list shows; the whole text is copied back.
-const PREVIEW_CHARS: usize = 320;
 
 /// Active watcher-suppression scopes (ref-counted so overlapping transactions stay suppressed).
 static WATCH_SUPPRESSED: AtomicUsize = AtomicUsize::new(0);
@@ -653,6 +652,7 @@ pub struct ListView {
     pub items: Vec<ItemView>,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchItemView {
@@ -673,6 +673,7 @@ pub struct SearchItemView {
     pub persisted: bool,
 }
 
+#[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchResult {
@@ -711,12 +712,9 @@ pub struct PasteOutcome {
     pub reason: &'static str,
 }
 
+#[cfg_attr(not(test), allow(dead_code))]
 fn preview(text: &str) -> String {
-    let mut out: String = text.chars().take(PREVIEW_CHARS).collect();
-    if text.chars().count() > PREVIEW_CHARS {
-        out.push('…');
-    }
-    out
+    build_preview(text, PREVIEW_CHARS)
 }
 
 fn write_item_to_clipboard(id: u64) -> Option<bool> {
@@ -773,8 +771,8 @@ pub fn clipboard_list(window: WebviewWindow) -> Result<ListView, String> {
             .map(|item| ItemView {
                 id: item.id,
                 kind: item.kind,
-                preview: preview(&item.text),
-                chars: item.text.chars().count(),
+                preview: item.preview.clone(),
+                chars: item.char_count,
                 thumb: item.thumb.clone(),
                 width: item.width,
                 height: item.height,
@@ -789,9 +787,51 @@ pub fn clipboard_list(window: WebviewWindow) -> Result<ListView, String> {
     }))
 }
 
+fn build_search_result(
+    service: &Service,
+    query: &str,
+    kind: KindFilter,
+    pinned_only: bool,
+) -> SearchResult {
+    let total_items = service.history.items().len();
+    let pinned_count = service.history.items().iter().filter(|i| i.pinned).count();
+    let max_items = service.history.max_items();
+    let needle = query.trim().to_lowercase();
+    let matches = service.history.search(query, kind, pinned_only);
+    let total_matches = matches.len();
+    let items = matches
+        .into_iter()
+        .map(|item| SearchItemView {
+            id: item.id,
+            kind: item.kind,
+            preview: item.preview.clone(),
+            snippet: item.match_snippet_lower(&needle, PREVIEW_CHARS),
+            chars: item.char_count,
+            lines: item.line_count,
+            thumb: item.thumb.clone(),
+            width: item.width,
+            height: item.height,
+            pinned: item.pinned,
+            at_ms: item.at_ms,
+            source_app: item.source_app.clone(),
+            source_app_id: item.source_app_id.clone(),
+            files: item.files.clone(),
+            persisted: item_is_persisted(service, item),
+        })
+        .collect();
+    SearchResult {
+        enabled: service.prefs.enabled,
+        items,
+        total_matches,
+        total_items,
+        pinned_count,
+        max_items,
+    }
+}
+
 /// Full-text search across stored in-memory items (past the 320-char preview cap), with kind and pinned filters.
 #[tauri::command]
-pub fn clipboard_search(
+pub async fn clipboard_search(
     window: WebviewWindow,
     query: Option<String>,
     kind: Option<KindFilter>,
@@ -801,49 +841,11 @@ pub fn clipboard_search(
     let query = query.unwrap_or_default();
     let kind = kind.unwrap_or_default();
     let pinned_only = pinned_only.unwrap_or(false);
-    Ok(with(|s| {
-        let total_items = s.history.items().len();
-        let pinned_count = s.history.items().iter().filter(|i| i.pinned).count();
-        let max_items = s.history.max_items();
-        let matches = s.history.search(&query, kind, pinned_only);
-        let total_matches = matches.len();
-        let items = matches
-            .into_iter()
-            .map(|item| SearchItemView {
-                id: item.id,
-                kind: item.kind,
-                preview: preview(&item.text),
-                snippet: if item.kind == Kind::Text {
-                    match_snippet(&item.text, &query, PREVIEW_CHARS)
-                } else {
-                    String::new()
-                },
-                chars: item.text.chars().count(),
-                lines: if item.kind == Kind::Text {
-                    text_lines(&item.text)
-                } else {
-                    0
-                },
-                thumb: item.thumb.clone(),
-                width: item.width,
-                height: item.height,
-                pinned: item.pinned,
-                at_ms: item.at_ms,
-                source_app: item.source_app.clone(),
-                source_app_id: item.source_app_id.clone(),
-                files: item.files.clone(),
-                persisted: item_is_persisted(s, item),
-            })
-            .collect();
-        SearchResult {
-            enabled: s.prefs.enabled,
-            items,
-            total_matches,
-            total_items,
-            pinned_count,
-            max_items,
-        }
-    }))
+    tauri::async_runtime::spawn_blocking(move || {
+        with(|s| build_search_result(s, &query, kind, pinned_only))
+    })
+    .await
+    .map_err(|e| format!("clipboard search task failed: {e}"))
 }
 
 /// Full text, image, or file metadata of one selected item, loaded on demand for the inline preview drawer.
@@ -855,12 +857,8 @@ pub fn clipboard_get_item(window: WebviewWindow, id: u64) -> Result<Option<ItemD
             id: item.id,
             kind: item.kind,
             text: item.text.clone(),
-            chars: item.text.chars().count(),
-            lines: if item.kind == Kind::Text {
-                text_lines(&item.text)
-            } else {
-                0
-            },
+            chars: item.char_count,
+            lines: item.line_count,
             thumb: item.thumb.clone(),
             width: item.width,
             height: item.height,
@@ -1717,5 +1715,140 @@ mod tests {
             }
         );
         assert_eq!(os.sent_shifts, vec![false]);
+    }
+
+    #[test]
+    fn search_item_view_matches_reference_full_scan_output() {
+        let mut service = Service {
+            history: History::with_max_items(50),
+            history_persisted: true,
+            loaded: true,
+            ..Service::default()
+        };
+
+        let long_ascii = format!(
+            "{}DEPLOY_PROD_KEY\nsegunda linha{}",
+            "x".repeat(420),
+            "y".repeat(40)
+        );
+        let ascii_id = service
+            .history
+            .add_text_with_source(&long_ascii, 1, Some("VS Code".into()), Some("code".into()))
+            .unwrap();
+        let long_ptbr = format!(
+            "{}AÇÃO_FINAL_ÉPOCA\n\nOutra linha{}",
+            "á".repeat(380),
+            "ç".repeat(30)
+        );
+        let ptbr_id = service
+            .history
+            .add_text_with_source(
+                &long_ptbr,
+                2,
+                Some("Bloco de Notas".into()),
+                Some("notepad".into()),
+            )
+            .unwrap();
+        assert!(service.history.set_pinned(ptbr_id, true));
+
+        let unicode_expand = format!("{}İSTANBUL_MATCH{}", "İ".repeat(360), "k".repeat(40));
+        service
+            .history
+            .add_text_with_source(
+                &unicode_expand,
+                3,
+                Some("Terminal".into()),
+                Some("wt".into()),
+            )
+            .unwrap();
+
+        let img_id = service
+            .history
+            .add_image_with_source(
+                42,
+                128,
+                1920,
+                1080,
+                "data:image/png;base64,AA==".into(),
+                4,
+                Some("Figma".into()),
+                Some("figma".into()),
+            )
+            .unwrap();
+        assert!(service.history.set_pinned(img_id, true));
+        service.persisted_image_keys.insert(42);
+
+        service
+            .history
+            .add_files(
+                vec![r"C:\Users\Public\Relatório_Final.pdf".into()],
+                5,
+                Some("Explorer".into()),
+                Some("explorer".into()),
+            )
+            .unwrap();
+        let _ = ascii_id;
+
+        let reference_build = |query: &str, kind: KindFilter, pinned_only: bool| -> SearchResult {
+            let total_items = service.history.items().len();
+            let pinned_count = service.history.items().iter().filter(|i| i.pinned).count();
+            let max_items = service.history.max_items();
+            let matches = service.history.search(query, kind, pinned_only);
+            let total_matches = matches.len();
+            let items = matches
+                .into_iter()
+                .map(|item| SearchItemView {
+                    id: item.id,
+                    kind: item.kind,
+                    preview: preview(&item.text),
+                    snippet: if item.kind == Kind::Text {
+                        history::match_snippet(&item.text, query, PREVIEW_CHARS)
+                    } else {
+                        String::new()
+                    },
+                    chars: item.text.chars().count(),
+                    lines: if item.kind == Kind::Text {
+                        history::text_lines(&item.text)
+                    } else {
+                        0
+                    },
+                    thumb: item.thumb.clone(),
+                    width: item.width,
+                    height: item.height,
+                    pinned: item.pinned,
+                    at_ms: item.at_ms,
+                    source_app: item.source_app.clone(),
+                    source_app_id: item.source_app_id.clone(),
+                    files: item.files.clone(),
+                    persisted: item_is_persisted(&service, item),
+                })
+                .collect();
+            SearchResult {
+                enabled: service.prefs.enabled,
+                items,
+                total_matches,
+                total_items,
+                pinned_count,
+                max_items,
+            }
+        };
+
+        for (query, kind, pinned_only) in [
+            ("", KindFilter::All, false),
+            ("", KindFilter::All, true),
+            ("deploy_prod_key", KindFilter::Text, false),
+            ("ação_final_época", KindFilter::All, false),
+            ("i\u{307}stanbul_match", KindFilter::Text, false),
+            ("vs code", KindFilter::All, false),
+            ("1920", KindFilter::Image, true),
+            ("relatório_final.pdf", KindFilter::Files, false),
+        ] {
+            let actual = build_search_result(&service, query, kind, pinned_only);
+            let expected = reference_build(query, kind, pinned_only);
+            assert_eq!(
+                actual, expected,
+                "SearchResult diverged for query='{query}', kind={kind:?}, pinned_only={pinned_only}"
+            );
+        }
     }
 }

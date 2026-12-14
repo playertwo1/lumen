@@ -10,7 +10,7 @@ import type { BotStateName } from "../core/layout";
 import type { AgentTask } from "../core/state";
 import { N_, t } from "../i18n/i18n";
 
-const MINI_STATE_LABEL: Record<BotStateName, string> = {
+export const MINI_STATE_LABEL: Record<BotStateName, string> = {
   idle: N_("Idle"),
   working: N_("Working"),
   thinking: N_("Thinking…"),

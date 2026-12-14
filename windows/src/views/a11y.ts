@@ -513,6 +513,116 @@ export function wireToolbar(opts: WireToolbarOptions): ToolbarHandle {
   };
 }
 
+export interface WireMasterListOptions {
+  /** Container element holding the list rows (e.g. `.pn-rows`). */
+  list: HTMLElement;
+  /** CSS class selector for navigable row items. Defaults to `".pn-row"`. */
+  itemSelector?: string;
+  /** Wrap around from last to first and vice versa. Defaults to `true`. */
+  loop?: boolean;
+}
+
+export interface MasterListHandle {
+  /** Recomputes roving `tabindex` after dynamic list updates (e.g. search filtering). */
+  sync(): void;
+  /** Removes event listeners from the list container. */
+  destroy(): void;
+}
+
+/**
+ * Wires roving `tabindex` and vertical `ArrowDown` / `ArrowUp` / `Home` / `End`
+ * keyboard navigation on master-detail lists (`.pn-rows`).
+ */
+export function wireMasterList(opts: WireMasterListOptions): MasterListHandle {
+  const { list } = opts;
+  const selector = opts.itemSelector ?? ".pn-row";
+  const loop = opts.loop ?? true;
+
+  function getItems(): HTMLElement[] {
+    return Array.from(list.querySelectorAll<HTMLElement>(selector)).filter(
+      (el) => !isHiddenOrInert(el) && !isDisabled(el),
+    );
+  }
+
+  function findItem(node: EventTarget | null, items: HTMLElement[]): number {
+    let cur = node as HTMLElement | null;
+    while (cur && cur !== list) {
+      const idx = items.indexOf(cur);
+      if (idx !== -1) return idx;
+      cur = cur.parentElement;
+    }
+    return -1;
+  }
+
+  function sync() {
+    const items = getItems();
+    if (items.length === 0) return;
+    const focusedIdx = findItem(document.activeElement, items);
+    if (focusedIdx !== -1) {
+      setRovingTabindex(items, focusedIdx);
+      return;
+    }
+    const currentIdx = items.findIndex(
+      (el) =>
+        el.getAttribute("aria-current") === "true" ||
+        el.getAttribute("aria-selected") === "true" ||
+        el.classList.contains("on"),
+    );
+    setRovingTabindex(items, currentIdx !== -1 ? currentIdx : 0);
+  }
+
+  const onFocusIn = (e: FocusEvent) => {
+    const items = getItems();
+    if (items.length === 0) return;
+    const idx = findItem(e.target, items);
+    if (idx !== -1) setRovingTabindex(items, idx);
+  };
+
+  const onKeyDown = (e: KeyboardEvent) => {
+    if (e.altKey || e.ctrlKey || e.metaKey) return;
+    const items = getItems();
+    if (items.length === 0) return;
+    const activeIdx = findItem(document.activeElement, items);
+    const targetIdx = activeIdx !== -1 ? activeIdx : findItem(e.target, items);
+    if (targetIdx === -1) return;
+
+    let nextIdx = -1;
+    if (e.key === "ArrowDown") {
+      nextIdx = loop
+        ? (targetIdx + 1) % items.length
+        : Math.min(targetIdx + 1, items.length - 1);
+    } else if (e.key === "ArrowUp") {
+      nextIdx = loop
+        ? (targetIdx - 1 + items.length) % items.length
+        : Math.max(targetIdx - 1, 0);
+    } else if (e.key === "Home") {
+      nextIdx = 0;
+    } else if (e.key === "End") {
+      nextIdx = items.length - 1;
+    }
+    if (nextIdx === -1) return;
+    e.preventDefault();
+    setRovingTabindex(items, nextIdx);
+    const target = items[nextIdx];
+    target?.focus();
+    target?.scrollIntoView?.({ block: "nearest" });
+  };
+
+  list.addEventListener("focusin", onFocusIn);
+  list.addEventListener("keydown", onKeyDown);
+  sync();
+
+  return {
+    sync,
+    destroy() {
+      if (typeof list.removeEventListener === "function") {
+        list.removeEventListener("focusin", onFocusIn);
+        list.removeEventListener("keydown", onKeyDown);
+      }
+    },
+  };
+}
+
 let a11yUid = 0;
 function ensureId(el: HTMLElement, prefix: string, explicit?: string): string {
   if (explicit) {

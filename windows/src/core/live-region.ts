@@ -10,7 +10,7 @@
 import { clear, h, type Attrs, type Child } from "../views/dom";
 
 export type Politeness = "polite" | "assertive";
-export type BannerTag = "div" | "span" | "p" | "button";
+export type BannerTag = "div" | "span" | "p";
 
 export interface AnnounceOptions {
   politeness?: Politeness;
@@ -154,18 +154,22 @@ export function ensureLiveRegions(
   return { polite: state.polite.el, assertive: state.assertive.el };
 }
 
+const COMMIT_SETTLE_MS = 50;
+
 function commitToChannel(channel: ChannelState, text: string): void {
   if (channel.commitTimer !== null) {
     globalThis.clearTimeout(channel.commitTimer);
     channel.commitTimer = null;
   }
   channel.lastSentAt = Date.now();
-  // Clear first so screen readers re-announce identical consecutive messages.
+  // Clear first and wait an AT-safe settle window so screen readers (NVDA,
+  // JAWS, Narrator) register both lazily mounted containers and identical
+  // consecutive messages.
   channel.el.textContent = "";
   const timer = globalThis.setTimeout(() => {
     channel.commitTimer = null;
     channel.el.textContent = text;
-  }, 0);
+  }, COMMIT_SETTLE_MS);
   unrefTimer(timer);
   channel.commitTimer = timer;
 }
@@ -249,7 +253,7 @@ function buildBanner(
   const role = politeness === "assertive" ? "alert" : "status";
   const merged: Attrs = {
     role,
-    "aria-live": politeness,
+    "aria-live": "off",
     ...domAttrs,
   };
   const el = h(tag, merged, ...children);
@@ -271,8 +275,8 @@ function buildBanner(
 }
 
 /**
- * Creates a polite status banner (`role="status"`, `aria-live="polite"`) built on `h()`.
- * When created visibly with text content, also routes the message through `announce()`,
+ * Creates a polite status banner (`role="status"`, `aria-live="off"`) built on `h()`.
+ * When created visibly with text content, routes speech exclusively through `announce()`,
  * unless `silent: true` or deduplicated via `dedupeKey`.
  */
 export function statusBanner(
@@ -283,8 +287,8 @@ export function statusBanner(
 }
 
 /**
- * Creates an assertive alert banner (`role="alert"`, `aria-live="assertive"`) built on `h()`.
- * When created visibly with text content, also routes the message through `announce()`,
+ * Creates an assertive alert banner (`role="alert"`, `aria-live="off"`) built on `h()`.
+ * When created visibly with text content, routes speech exclusively through `announce()`,
  * unless `silent: true` or deduplicated via `dedupeKey`.
  */
 export function alertBanner(

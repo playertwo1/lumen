@@ -708,7 +708,7 @@ test("Island: What's New dialog and Permission Approval alertdialog roles and sa
   }
 });
 
-test("Island header: inline tabs wired as tablist, external shortcuts outside tablist, and all 7 icon buttons labeled", () => {
+test("Island header: 4 primary tabs wired as tablist, Mais popup menu wired as role=menu, and all icon buttons labeled", () => {
   const prevView = State.view;
   State.view = "overview";
   try {
@@ -758,12 +758,12 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
       "island-tab-overview",
     );
 
-    // 7 inline tabs have role="tab" and live inside role="tablist" without aria-owns
+    // 4 primary tabs have role="tab" and live inside role="tablist" without aria-owns
     const allTabButtons = header.el.find(".tab");
     const roleTabs = allTabButtons.filter(
       (b) => b.getAttribute("role") === "tab",
     );
-    assert.equal(roleTabs.length, 7);
+    assert.equal(roleTabs.length, 4);
     assert.equal(tablist.getAttribute("aria-owns"), null);
     for (const tab of roleTabs) {
       assert.equal(
@@ -772,49 +772,30 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
         `${tab.id} must be inside .tabs-list`,
       );
     }
-    const clipboardTab = allTabButtons[6];
-    assert.equal(clipboardTab.id, "island-tab-clipboard");
-    assert.equal(tablist.contains(clipboardTab), true);
+    const agendaTab = allTabButtons[3];
+    assert.equal(agendaTab.id, "island-tab-agenda");
+    assert.equal(tablist.contains(agendaTab), true);
 
-    // External shortcuts (tabNotes, tabMail, tabOcr) are outside role="tablist" and are standard buttons
-    const notesBtn = allTabButtons[7];
-    const mailBtn = allTabButtons[8];
-    const ocrBtn = allTabButtons[9];
-    for (const ext of [notesBtn, mailBtn, ocrBtn]) {
-      assert.equal(
-        ext.getAttribute("role"),
-        null,
-        "external shortcut is a standard button",
-      );
-      assert.equal(
-        tablist.contains(ext),
-        false,
-        "external shortcut is outside tablist",
-      );
-    }
+    // Secondary actions live inside the Mais popup menu (role="menu")
+    const maisMenu = header.menuEl;
+    assert.equal(maisMenu.getAttribute("role"), "menu");
+    assert.equal(maisMenu.hidden, true);
+    assert.equal(tablist.contains(maisMenu), false);
 
-    // All 7 previously unlabeled icon buttons have localized aria-label
-    const [tabHome, tabChat, tabDrop, tabLaunch] = allTabButtons;
+    // All primary tabs and header action buttons have aria-label
+    const [tabHome, tabChat, tabTasks, tabAgenda] = allTabButtons;
     const actionBtns = header.el
       .querySelector(".header-actions")
       .children.filter((c) => c.tagName === "BUTTON");
-    const [gearBtn, soundBtn, closeBtn] = actionBtns;
-    for (const btn of [
-      tabHome,
-      tabChat,
-      tabDrop,
-      tabLaunch,
-      gearBtn,
-      soundBtn,
-      closeBtn,
-    ]) {
+    assert.equal(actionBtns.length, 3);
+    for (const btn of [tabHome, tabChat, tabTasks, tabAgenda, ...actionBtns]) {
       assert.ok(
         btn.getAttribute("aria-label")?.trim(),
         `missing aria-label on button with title=${btn.getAttribute("title")}`,
       );
     }
 
-    // Keyboard navigation across inline tabs: ArrowRight, End, Home, ArrowLeft
+    // Keyboard navigation across primary inline tabs: ArrowRight, End, Home
     tabHome.fire("keydown", { key: "ArrowRight" });
     assert.equal(State.view, "prompt");
     assert.equal(tabChat.getAttribute("aria-selected"), "true");
@@ -823,10 +804,10 @@ test("Island header: inline tabs wired as tablist, external shortcuts outside ta
     assert.equal(viewsEl.getAttribute("aria-labelledby"), "island-tab-prompt");
 
     tabChat.fire("keydown", { key: "End" });
-    assert.equal(State.view, "clipboard");
-    assert.equal(clipboardTab.getAttribute("aria-selected"), "true");
+    assert.equal(State.view, "agenda");
+    assert.equal(agendaTab.getAttribute("aria-selected"), "true");
 
-    clipboardTab.fire("keydown", { key: "Home" });
+    agendaTab.fire("keydown", { key: "Home" });
     assert.equal(State.view, "overview");
     assert.equal(tabHome.getAttribute("aria-selected"), "true");
   } finally {

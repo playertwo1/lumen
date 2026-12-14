@@ -2,6 +2,7 @@
 // Mirrors IslandRootView.swift + IslandWindowController.swift.
 
 import { Tracked, Spring, clamp } from "../core/anim";
+import { collectAttentionFromState } from "../core/attention";
 import {
   Bridge,
   IS_TAURI,
@@ -92,6 +93,7 @@ import { setSubtreeActive } from "../views/a11y";
 import {
   buildHeader,
   buildViews,
+  type HeaderHost,
   type ViewActions,
   type ViewHost,
   type ViewRegistry,
@@ -263,6 +265,7 @@ export class Island {
   private compactCenterDot!: HTMLElement;
   private compactCenterNote!: HTMLElement;
   private compactCenterText!: HTMLElement;
+  private compactCenterExtra!: HTMLElement;
   private compactCenterChevron!: SVGElement;
   private compactCenterAction: CompactCenterAction | null = null;
   private compactTodos: TodoItem[] = [];
@@ -273,7 +276,7 @@ export class Island {
   private lastCompactW = COMPACT_W;
   private wakeStrip!: HTMLElement;
 
-  private header!: ViewHost;
+  private header!: HeaderHost;
   private views!: ViewRegistry;
   private mountedViews = new WeakSet<ViewHost>();
   private viewRequestToken = 0;
@@ -635,25 +638,25 @@ export class Island {
     this.botButton = companion.button;
     this.botCanvas = companion.canvas;
     this.companionPopover = new CompanionActionPopover({
-      label: "Ações do Lumen",
-      title: "Ações do Lumen",
+      label: tl("Lumen actions"),
+      title: tl("Lumen actions"),
       variant: "island",
       actions: [
         {
           id: "painel",
-          label: "Painel grande",
+          label: tl("Big panel"),
           icon: "expand",
           onSelect: () => void this.togglePainel(),
         },
         {
           id: "wardrobe",
-          label: "Guarda-roupa",
+          label: tl("Wardrobe"),
           icon: "wardrobe",
           onSelect: () => this.toggleWardrobe(),
         },
         {
           id: "desktop",
-          label: "Enviar para área de trabalho",
+          label: tl("Send to desktop"),
           icon: "desktop",
           onSelect: () => this.flyOutOrHome(),
         },
@@ -722,6 +725,10 @@ export class Island {
       text: "♪",
     });
     this.compactCenterText = h("span", { class: "compact-center-text" });
+    this.compactCenterExtra = h("span", {
+      class: "compact-center-extra",
+      "aria-hidden": "true",
+    });
     this.compactCenterChevron = svg(ICONS.chevronRight, 9, { stroke: 2.4 });
     this.compactCenterChevron.classList.add("compact-center-chevron");
     this.compactCenterChevron.setAttribute("aria-hidden", "true");
@@ -741,6 +748,7 @@ export class Island {
       this.compactCenterDot,
       this.compactCenterNote,
       this.compactCenterText,
+      this.compactCenterExtra,
       this.compactCenterChevron,
     );
   }
@@ -828,6 +836,7 @@ export class Island {
       this.botGlow,
       this.botButton,
       this.companionPopover.el,
+      this.header.menuEl,
       this.miniGrid,
       this.compactCenterEl,
       this.compactPlan,
@@ -1026,6 +1035,7 @@ export class Island {
 
   collapse() {
     if (this.companionPopover?.open) this.companionPopover.close(false);
+    this.header?.closeMenu?.();
     // A waiting card is only ever folded, never dropped by a close.
     if (State.pendingApproval) {
       this.foldApproval();
@@ -1735,12 +1745,16 @@ export class Island {
       State.tasks.some((t) => t.id === WHATSAPP_ID)
         ? WhatsApp.view
         : null;
+    const attention = collectAttentionFromState();
     return compactCenter({
       now,
       pendingApproval: pending,
+      approvalQueueCount: State.approvalQueue.length,
       notice: this.compactNotice,
       whatsapp: wa,
       mailUnread,
+      github: attention.github,
+      workingAgents: attention.workingAgentList,
       todos: this.compactTodos,
       music:
         State.spotifyPlaying && track
@@ -1812,6 +1826,9 @@ export class Island {
       case "task":
         void this.openPainelAt("dia");
         break;
+      case "painel":
+        void this.openPainelAt(action.area);
+        break;
       case "hubPage":
         if (action.page === "vigia") {
           void Bridge.proativoRegistrar("vigia", "clicou");
@@ -1846,8 +1863,8 @@ export class Island {
   toggleCompanionMenu(trigger: HTMLElement) {
     this.companionPopover.updateAction("desktop", {
       label: State.mochiOnDesktop
-        ? "Voltar para a Ilha"
-        : "Enviar para área de trabalho",
+        ? tl("Return to Island")
+        : tl("Send to desktop"),
       disabled: !this.canLeaveIsland(),
     });
     this.companionPopover.toggle(trigger);
@@ -3209,7 +3226,10 @@ export class Island {
     this.compactCenterEl.tabIndex = centerItem ? 0 : -1;
     setSubtreeActive(this.compactCenterEl, centerItem != null);
     const opensInbox =
-      centerItem?.kind === "whatsapp" || centerItem?.kind === "mail";
+      centerItem?.kind === "whatsapp" ||
+      centerItem?.kind === "mail" ||
+      centerItem?.kind === "github" ||
+      centerItem?.kind === "agent";
     this.compactCenterChevron.style.display = opensInbox ? "" : "none";
     this.compactCenterEl.classList.toggle("opens-inbox", opensInbox);
     if (centerItem) {
@@ -3222,15 +3242,26 @@ export class Island {
             ? "74px"
             : "20px";
       this.compactCenterText.textContent = centerItem.text;
+      const extra = centerItem.extraCount ?? 0;
+      this.compactCenterExtra.textContent = extra > 0 ? `+${extra}` : "";
+      this.compactCenterExtra.style.display = extra > 0 ? "" : "none";
       const inbox =
         centerItem.kind === "whatsapp"
           ? "Abrir conversas"
-          : "Abrir caixa de entrada";
+          : centerItem.kind === "mail"
+            ? "Abrir caixa de entrada"
+            : centerItem.kind === "github"
+              ? "Abrir GitHub"
+              : "Abrir agentes";
+      const extraSuffix =
+        extra > 0
+          ? ` (+${extra} ${extra === 1 ? "pendência" : "pendências"})`
+          : "";
       this.compactCenterEl.title = opensInbox
-        ? `${inbox} · ${centerItem.text}`
+        ? `${inbox} · ${centerItem.text}${extraSuffix}`
         : isPlanNotice
-          ? `Abrir detalhes de uso · ${centerItem.text}`
-          : centerItem.text;
+          ? `Abrir detalhes de uso · ${centerItem.text}${extraSuffix}`
+          : `${centerItem.text}${extraSuffix}`;
       this.compactCenterEl.setAttribute(
         "aria-label",
         this.compactCenterEl.title,
@@ -3241,6 +3272,8 @@ export class Island {
       this.compactCenterNote.style.display = centerItem.note ? "" : "none";
     } else {
       this.compactCenterText.textContent = "";
+      this.compactCenterExtra.textContent = "";
+      this.compactCenterExtra.style.display = "none";
       this.compactCenterEl.removeAttribute("title");
       this.compactCenterEl.removeAttribute("aria-label");
     }
