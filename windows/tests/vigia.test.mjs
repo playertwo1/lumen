@@ -21,7 +21,9 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const vigia = await import("../src/core/vigia.ts");
-const { vigiaPage } = await import("../src/hub/pages/vigia.ts");
+const { resetSeenBriefs, vigiaPage } = await import(
+  "../src/hub/pages/vigia.ts"
+);
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
 const makeCtx = makeCtxFor(root);
@@ -339,4 +341,144 @@ test("a ilha liga o aviso de vigia à página vigia do Hub", () => {
     islandSrc,
     /case "hubPage":[\s\S]*openSettingsWindow\(action\.page\)/,
   );
+});
+
+test("intervalos renderizam A cada antes do input e min depois, sem rótulos em memória", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    return view({
+      vigias: [
+        {
+          id: "w1",
+          kind: "ci",
+          target: "playertwo1/lumen",
+          intervalMin: 15,
+          enabled: true,
+          nextMs: null,
+          failures: 0,
+          lastError: null,
+          ci: null,
+          history: [],
+        },
+      ],
+      recentBefores: [],
+      recentAlerts: [],
+      latestSummary: null,
+    });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const actions = page
+      .find(".av-actions")
+      .filter((row) => row.children[0]?.textContent === "A cada");
+    assert.equal(
+      actions.length,
+      2,
+      "watcher row and add form interval rows rendered",
+    );
+    for (const row of actions) {
+      const children = row.children;
+      assert.equal(children[0].textContent, "A cada");
+      assert.equal(children[1].tagName, "INPUT");
+      assert.equal(children[2].textContent, "min");
+    }
+    assert.match(page.textContent, /Últimos resumos/);
+    assert.match(page.textContent, /Nenhum resumo ainda/);
+    assert.doesNotMatch(page.textContent, /em memória|in memory/i);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("abrir o Hub com resumos, compromissos e alertas não vistos registra clicou uma vez por timestamp", async () => {
+  resetSeenBriefs();
+  const recorded = [];
+  let currentView = view({
+    latestSummary: {
+      atMs: 1_000,
+      counts: {
+        waiting: 1,
+        tasksToday: 2,
+        eventsToday: 1,
+        mailUnread: 0,
+        orbitOpen: 0,
+        claudePct: 80,
+        codexPct: 90,
+        ciTotal: 1,
+        ciFailed: 0,
+        ciUnknown: 0,
+        buildsOk: 1,
+        buildsFailed: 0,
+      },
+    },
+    recentBefores: [
+      {
+        atMs: 2_000,
+        title: "Reunião sintética",
+        minutes: 30,
+        chats: [],
+        tasks: [],
+        mails: [],
+        promises: 0,
+      },
+    ],
+    recentAlerts: [
+      {
+        atMs: 3_000,
+        kind: "quota",
+        repo: "",
+        sha: "",
+        workflow: "",
+      },
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_registrar") {
+      recorded.push(args);
+      return null;
+    }
+    return currentView;
+  };
+
+  // First open: records clicou once for each unseen brief type.
+  await vigiaPage(root(), makeCtx());
+  await flush();
+  assert.deepEqual(recorded, [
+    { alertType: "resumo", outcome: "clicou", targetHash: null },
+    { alertType: "antes", outcome: "clicou", targetHash: null },
+    { alertType: "vigia", outcome: "clicou", targetHash: null },
+  ]);
+
+  // Re-opening with the exact same timestamps does not record again.
+  recorded.length = 0;
+  await vigiaPage(root(), makeCtx());
+  await flush();
+  assert.deepEqual(recorded, []);
+
+  // A newer watcher alert timestamp records only "vigia" again.
+  currentView = {
+    ...currentView,
+    recentAlerts: [
+      ...currentView.recentAlerts,
+      {
+        atMs: 4_000,
+        kind: "task",
+        repo: "",
+        sha: "",
+        workflow: "",
+      },
+    ],
+  };
+  await vigiaPage(root(), makeCtx());
+  await flush();
+  assert.deepEqual(recorded, [
+    { alertType: "vigia", outcome: "clicou", targetHash: null },
+  ]);
+
+  internals.invoke = originalInvoke;
 });
