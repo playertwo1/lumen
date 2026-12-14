@@ -9187,6 +9187,12 @@
     "Lumen: {count} new notices": {
       "pt-BR": "Lumen: {count} avisos novos"
     },
+    "Lumen: 1 watcher notice": {
+      "pt-BR": "Lumen: 1 aviso dos vigias"
+    },
+    "Lumen: {count} watcher notices": {
+      "pt-BR": "Lumen: {count} avisos dos vigias"
+    },
     "Notices": {
       "pt-BR": "Avisos"
     },

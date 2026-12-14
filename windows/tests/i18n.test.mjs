@@ -347,6 +347,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Lumen: a conversation is waiting",
   "Lumen: {count} conversations are waiting",
   "Lumen: {count} new notices",
+  "Lumen: 1 watcher notice",
+  "Lumen: {count} watcher notices",
   "Notices",
   "Approve and save",
   "Available tools: {list}",
