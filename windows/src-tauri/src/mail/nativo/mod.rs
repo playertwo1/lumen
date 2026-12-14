@@ -1,7 +1,6 @@
 // E-mail nativo, "Contas conectadas" (spec 2026-12-12-email-nativo-google.md): o Lumen fala direto
-// com a conta, sem depender de outro programa aberto: o Outlook (pessoal ou Microsoft 365) pela
-// Microsoft Graph (`graph.rs`) e o Gmail pela Gmail API (`gmail.rs`), com o login Google que o
-// Lumen já tem.
+// com a conta, sem depender de outro programa aberto: o Outlook pessoal pela Microsoft Graph
+// (`graph.rs`) e o Gmail pela Gmail API (`gmail.rs`), com o login Google que o Lumen já tem.
 //
 // As funções públicas têm a mesma forma das do MailCraft (`mailcraft.rs` desvia para cá), então
 // triagem, resumo, limpeza, kanban e painel funcionam sem mudar.
@@ -1609,7 +1608,7 @@ mod tests {
         let http = crate::net::client(&url, Duration::from_secs(10)).unwrap();
 
         // 1. Outlook (Microsoft Graph POST /me/messages com fileAttachment)
-        let conta_ms = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@empresa.test");
+        let conta_ms = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@outlook.test");
         let res_ms = rascunho_com_anexo_com(
             &arquivo,
             "contrato.pdf",
@@ -1623,7 +1622,7 @@ mod tests {
         .expect("rascunho outlook");
         assert!(res_ms.saved);
         assert_eq!(res_ms.provider, STORE);
-        assert!(res_ms.note.contains("eu@empresa.test"));
+        assert!(res_ms.note.contains("eu@outlook.test"));
 
         // 2. Gmail (Gmail API POST /users/me/drafts com multipart/mixed base64url)
         let conta_gm = conta_provedor("fedcba9876543210", Provedor::Gmail, "eu@gmail.test");
@@ -1659,7 +1658,7 @@ mod tests {
         // 4. Arquivo acima do limite (3 MB) é recusado antes de chamar a API
         let grande = dir.join("grande.bin");
         std::fs::write(&grande, vec![0u8; MAX_ANEXO_RASCUNHO + 1]).unwrap();
-        let conta_ms2 = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@empresa.test");
+        let conta_ms2 = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@outlook.test");
         let err_grande = rascunho_com_anexo_com(
             &grande,
             "grande.bin",

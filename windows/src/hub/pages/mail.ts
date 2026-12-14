@@ -1282,8 +1282,8 @@ function mailCraftTriageCard(
 // ── Contas conectadas (e-mail nativo, spec 2026-12-12) ───────────────────────
 
 const PASSOS_MICROSOFT = [
-  "Entre em portal.azure.com com sua conta Microsoft (pessoal ou corporativa/escolar Microsoft 365). Se pedir, crie a conta Azure gratuita: registrar um app não cobra.",
-  'Microsoft Entra ID → Registros de aplicativo → Novo registro. Nome: Lumen. Tipos de conta: "Contas em qualquer diretório organizacional (qualquer locatário do Microsoft Entra ID – Multilocatário) e contas pessoais da Microsoft".',
+  "Entre em portal.azure.com com sua conta Microsoft pessoal. Se pedir, crie a conta Azure gratuita: ela pede cartão só para verificar; registrar um app não cobra.",
+  'Microsoft Entra ID → Registros de aplicativo → Novo registro. Nome: Lumen. Tipos de conta: "Somente contas pessoais da Microsoft".',
   'URI de redirecionamento: plataforma "Cliente público/nativo (móvel e área de trabalho)", endereço http://localhost. Registrar.',
   'Em Autenticação, ligue "Permitir fluxos de clientes públicos" e salve. Não crie segredo de cliente.',
   "Em Permissões de API → Microsoft Graph → Permissões delegadas, adicione User.Read, Mail.ReadWrite e offline_access. Não adicione Mail.Send.",
@@ -1471,12 +1471,12 @@ async function contasConectadasCard(
       ),
       h("p", {
         class: "mail-summary-empty-hint",
-        text: "Conexão direta com Outlook (pessoal ou Microsoft 365) e Gmail, sem precisar instalar ou abrir o MailCraft. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas e anexos viram rascunho na própria conta.",
+        text: "Conexão direta com Outlook pessoal e Gmail, sem precisar instalar ou abrir o MailCraft. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas e anexos viram rascunho na própria conta.",
       }),
       ...lista,
       row(
-        "Outlook / Microsoft 365",
-        "Contas pessoais (Outlook.com, Hotmail, Live) e corporativas ou escolares (Microsoft 365).",
+        "Outlook pessoal",
+        "Outlook.com, Hotmail ou Live.",
         clientInput,
         conectar,
       ),
@@ -1512,7 +1512,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "mailOverview",
       t("Overview"),
-      "Conexão direta com Outlook e Gmail (sem exigir MailCraft); MailCraft e Outlook clássico continuam disponíveis como opção.",
+      "Conexão direta com Outlook pessoal e Gmail (sem exigir MailCraft); MailCraft e Outlook clássico continuam disponíveis como opção.",
       [],
       true,
     ),
@@ -1535,7 +1535,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     "idle",
     "Não verificado",
     cfg.backend === "nativo"
-      ? "Conferindo as contas conectadas (Outlook e Gmail)."
+      ? "Conferindo as contas conectadas (Outlook pessoal e Gmail)."
       : "Validando a conexão local com o MailCraft.",
   );
 

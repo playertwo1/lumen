@@ -1,4 +1,4 @@
-// Outlook (pessoal e Microsoft 365) pela Microsoft Graph v1.0.
+// Outlook pessoal (Outlook.com, Hotmail, Live) pela Microsoft Graph v1.0.
 //
 // A montagem das chamadas e a leitura das respostas são puras e testadas; `Cliente` só faz o HTTP.
 // O app pede `Mail.ReadWrite` e nunca `Mail.Send`: a própria conta recusa qualquer envio. Mesmo

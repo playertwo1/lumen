@@ -785,7 +785,7 @@ test("mailRulesPage, mailBannedPage e mailVIPPage preservam âncoras e manipulam
   assert.deepEqual(savedSettings.vip, ["ana@exemplo.test", "@cliente.exemplo"]);
 });
 
-test("Visão geral usa Contas conectadas (Outlook/Microsoft 365 e Gmail) como padrão sem exigir MailCraft", async (t) => {
+test("Visão geral usa Contas conectadas (Outlook pessoal e Gmail) como padrão sem exigir MailCraft", async (t) => {
   t.after(() => {
     internals.invoke = originalInvoke;
   });
@@ -828,11 +828,10 @@ test("Visão geral usa Contas conectadas (Outlook/Microsoft 365 e Gmail) como pa
   const page = root();
   await mailOverviewPage(page, makeCtx());
   await flush();
-  assert.match(
-    page.textContent,
-    /Conexão direta com Outlook \(pessoal ou Microsoft 365\) e Gmail/,
-  );
-  assert.match(page.textContent, /Outlook \/ Microsoft 365/);
+  assert.match(page.textContent, /Conexão direta com Outlook pessoal e Gmail/);
+  assert.match(page.textContent, /Outlook pessoal/);
+  assert.match(page.textContent, /Somente contas pessoais da Microsoft/);
+  assert.doesNotMatch(page.textContent, /Microsoft 365/);
   assert.match(page.textContent, /Triagem de e-mail/);
   assert.doesNotMatch(page.textContent, /Triagem do MailCraft/);
   assert.equal(
