@@ -8,9 +8,7 @@ use super::model::{
     days_from_civil, fold_pt, local_parts_at, now_utc_ms, parse_date, TodoItem, TodoPriority,
     TodoProposal, TODO_TIME_ZONE,
 };
-use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture,
-};
+use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
 
 pub const BUSCAR_ID: &str = "tarefas_buscar";
 pub const PROPOR_ID: &str = "tarefas_propor";
@@ -447,17 +445,6 @@ pub fn chat_anexaveis(app: tauri::AppHandle) -> Vec<Anexavel> {
 
 // ── As definições do registro ─────────────────────────────────────────────────
 
-/// Só no chat do Lumen (a capacidade que só ele dá): nem no MCP dos agentes externos, nem nas rotinas.
-fn disponivel(ctx: &crate::mochi::registry::ToolContext) -> Availability {
-    if ctx.has_capability(crate::mochi::chat_bridge::ASK_CAPABILITY) {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: "só no chat do Lumen".into(),
-        }
-    }
-}
-
 fn exec_buscar(args: Value, _ctx: ExecutionContext) -> ToolFuture {
     Box::pin(async move {
         let itens = super::all_open_and_done()
@@ -585,7 +572,9 @@ pub fn buscar_tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: std::time::Duration::from_secs(5),
-        check_availability: disponivel,
+        check_availability: |ctx| {
+            ctx.require_lumen_chat_capability(crate::mochi::chat_bridge::ASK_CAPABILITY)
+        },
         dry_run: |_| Ok("Ler a lista de tarefas.".to_string()),
         execute: exec_buscar,
         verify: verify_ok,
@@ -607,7 +596,9 @@ pub fn propor_tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: std::time::Duration::from_secs(5),
-        check_availability: disponivel,
+        check_availability: |ctx| {
+            ctx.require_lumen_chat_capability(crate::mochi::chat_bridge::ASK_CAPABILITY)
+        },
         dry_run: |_| Ok("Mostrar uma proposta de tarefas (nada é gravado sem o clique do dono).".to_string()),
         execute: exec_propor,
         verify: verify_ok,
@@ -627,7 +618,9 @@ pub fn concluir_tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Medium,
         timeout: std::time::Duration::from_secs(10),
-        check_availability: disponivel,
+        check_availability: |ctx| {
+            ctx.require_lumen_chat_capability(crate::mochi::chat_bridge::ASK_CAPABILITY)
+        },
         dry_run: |args| {
             let id = args.get("id").and_then(Value::as_str).unwrap_or("").trim();
             match super::item_vivo(id) {
