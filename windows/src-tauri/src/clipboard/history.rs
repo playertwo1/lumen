@@ -184,7 +184,6 @@ impl History {
     }
 
     /// Newest first, in the order they were last copied.
-    #[allow(dead_code)]
     pub fn items(&self) -> &[Item] {
         &self.items
     }
@@ -213,7 +212,7 @@ impl History {
 
     /// A text copy. None when it is blank or too long to keep. The same text again moves to the front
     /// (keeping its pin) instead of making a second item.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn add_text(&mut self, text: &str, now_ms: u64) -> Option<u64> {
         self.add_text_with_source(text, now_ms, None, None)
     }
@@ -280,7 +279,7 @@ impl History {
     }
 
     /// A picture copy (its PNG bytes are kept by the caller under the returned id).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn add_image(
         &mut self,
         key: u64,
@@ -599,22 +598,6 @@ impl History {
         }
     }
 
-    /// The text items, newest first (legacy helper).
-    #[allow(dead_code)]
-    pub fn stored_texts(&self) -> Vec<StoredText> {
-        self.items
-            .iter()
-            .filter(|i| i.kind == Kind::Text)
-            .map(|i| StoredText {
-                text: i.text.clone(),
-                pinned: i.pinned,
-                at_ms: i.at_ms,
-                source_app: i.source_app.clone(),
-                source_app_id: i.source_app_id.clone(),
-            })
-            .collect()
-    }
-
     /// Full serializable snapshot: texts, file lists, and metadata for pinned images.
     pub fn stored_history(&self) -> StoredHistory {
         let mut texts = Vec::new();
@@ -653,33 +636,6 @@ impl History {
             pinned_images,
             files,
         }
-    }
-
-    /// Rebuilds the list from legacy `Vec<StoredText>` (newest first). Anything that no longer passes the rules is left out.
-    #[allow(dead_code)]
-    pub fn from_stored(stored: Vec<StoredText>) -> Self {
-        Self::from_stored_with_limit(stored, MAX_ITEMS)
-    }
-
-    /// Rebuilds the list from legacy `Vec<StoredText>` with a configurable retention limit.
-    #[allow(dead_code)]
-    pub fn from_stored_with_limit(stored: Vec<StoredText>, max_items: usize) -> Self {
-        let limit = clamp_max_items(max_items);
-        let mut history = History::with_max_items(limit);
-        // Oldest first, so each add lands in front of the older ones.
-        for entry in stored.into_iter().take(limit).rev() {
-            if let Some(id) = history.add_text_with_source(
-                &entry.text,
-                entry.at_ms,
-                entry.source_app,
-                entry.source_app_id,
-            ) {
-                if entry.pinned {
-                    history.set_pinned(id, true);
-                }
-            }
-        }
-        history
     }
 }
 
@@ -861,7 +817,7 @@ fn match_snippet_with_lower(
 /// Builds a UTF-8-safe preview snippet of at most `max_chars` characters (plus optional `…`
 /// markers), centered around the first case-insensitive occurrence of `query` when it falls past
 /// the beginning of `text`.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn match_snippet(text: &str, query: &str, max_chars: usize) -> String {
     let needle = query.trim().to_lowercase();
     if needle.is_empty() {
@@ -1045,53 +1001,6 @@ mod tests {
             has_files: true,
             ..open
         }));
-    }
-
-    #[test]
-    fn only_texts_are_saved_and_they_come_back_in_order_with_their_pins() {
-        let mut h = History::new();
-        let a = h.add_text("a", 1).unwrap();
-        h.add_image(1, 10, 1, 1, "t".into(), 2);
-        h.add_text("b", 3);
-        h.set_pinned(a, true);
-        let stored = h.stored_texts();
-        assert_eq!(stored.len(), 2);
-        let back = History::from_stored(stored);
-        assert_eq!(texts(&back), ["b", "a"]);
-        assert!(back.items()[1].pinned);
-        assert_eq!(back.items()[1].at_ms, 1);
-    }
-
-    #[test]
-    fn a_file_with_junk_in_it_cannot_break_the_rules() {
-        let junk = vec![
-            StoredText {
-                text: "  ".into(),
-                pinned: true,
-                at_ms: 0,
-                source_app: None,
-                source_app_id: None,
-            },
-            StoredText {
-                text: "ok".into(),
-                pinned: false,
-                at_ms: 0,
-                source_app: None,
-                source_app_id: None,
-            },
-        ];
-        let h = History::from_stored(junk);
-        assert_eq!(texts(&h), ["ok"]);
-        let many: Vec<StoredText> = (0..200)
-            .map(|n| StoredText {
-                text: format!("{n}"),
-                pinned: false,
-                at_ms: 0,
-                source_app: None,
-                source_app_id: None,
-            })
-            .collect();
-        assert_eq!(History::from_stored(many).items().len(), MAX_ITEMS);
     }
 
     #[test]
@@ -1526,7 +1435,19 @@ mod tests {
         let parsed = StoredHistory::from_json_slice(json.as_bytes()).unwrap();
         assert_eq!(parsed, snap);
 
-        let rebuilt = History::from_stored(parsed.texts);
+        let mut rebuilt = History::new();
+        for entry in parsed.texts.into_iter().rev() {
+            if let Some(id) = rebuilt.add_text_with_source(
+                &entry.text,
+                entry.at_ms,
+                entry.source_app,
+                entry.source_app_id,
+            ) {
+                if entry.pinned {
+                    rebuilt.set_pinned(id, true);
+                }
+            }
+        }
         let restored = &rebuilt.items()[0];
         assert_eq!(restored.char_count, text.chars().count());
         assert_eq!(restored.line_count, 2);
