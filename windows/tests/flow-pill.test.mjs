@@ -378,6 +378,7 @@ test("keyboard navigation, roving tabindex, focus preservation across render(), 
   document.activeElement.fire("keydown", { key: "Home", bubbles: true });
   assert.equal(document.activeElement?.id, "pill-btn-dictate");
   document.activeElement.fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(sent("pill_focus").at(-1), {
     focused: false,
     restorePrior: true,
@@ -541,4 +542,85 @@ test("hovering the resting pill shows Copiar último ditado and dispatches copyL
   calls.length = 0;
   copyBtn.fire("click", { stopPropagation() {} });
   assert.deepEqual(sent("pill_action"), [{ action: "copyLast", id: null }]);
+});
+
+test("pointer clicking #pill-trigger opens the hover toolbar without stealing focus and collapses on pointer leave", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+  shown();
+  calls.length = 0;
+
+  const trigger = root.querySelector("#pill-trigger");
+  assert.ok(trigger, "resting pill renders #pill-trigger");
+  trigger.fire("click", { detail: 1 });
+
+  assert.ok(
+    root.querySelector('[role="toolbar"]'),
+    "pointer click opens the hover toolbar",
+  );
+  assert.deepEqual(sent("pill_hover"), [{ inside: true }]);
+  assert.deepEqual(
+    sent("pill_focus"),
+    [],
+    "pointer click must not request native pill focus",
+  );
+
+  // Pointer leaving collapses the toolbar back to resting after the grace timer.
+  for (const fn of docListeners.get("pointerleave") ?? []) fn({});
+  mock.timers.tick(250);
+  assert.equal(root.querySelector('[role="toolbar"]'), null);
+  assert.ok(root.querySelector("#pill-trigger"), "returns to resting pill");
+  assert.deepEqual(sent("pill_hover").at(-1), { inside: false });
+  assert.deepEqual(sent("pill_focus"), []);
+});
+
+test("keyboard activating #pill-trigger (detail === 0) enters keyboard mode and requests native pill focus", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+  shown();
+  calls.length = 0;
+
+  const trigger = root.querySelector("#pill-trigger");
+  assert.ok(trigger, "resting pill renders #pill-trigger");
+  trigger.fire("click", { detail: 0 });
+
+  assert.ok(root.querySelector('[role="toolbar"]'));
+  assert.deepEqual(sent("pill_hover"), [{ inside: true }]);
+  assert.deepEqual(sent("pill_focus"), [{ focused: true, restorePrior: true }]);
+  assert.equal(document.activeElement?.id, "pill-btn-dictate");
+});
+
+test("runPillAction awaits pill_focus release before dispatching pill_action", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+  emit("pill-focus", true);
+  calls.length = 0;
+
+  let releaseFocus;
+  const focusDeferred = new Promise((resolve) => {
+    releaseFocus = resolve;
+  });
+  const baseInvoke = internals.invoke;
+  const order = [];
+  context.mock.method(internals, "invoke", async (cmd, args) => {
+    order.push(cmd);
+    if (cmd === "pill_focus") {
+      await focusDeferred;
+      return;
+    }
+    return baseInvoke(cmd, args);
+  });
+
+  root.querySelector("#pill-btn-dictate").fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(
+    order,
+    ["pill_hover", "pill_focus"],
+    "pill_action must wait until pill_focus resolves",
+  );
+  assert.deepEqual(sent("pill_action"), []);
+
+  releaseFocus();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(order, ["pill_hover", "pill_focus", "pill_action"]);
+  assert.deepEqual(sent("pill_action"), [{ action: "dictate", id: null }]);
 });
