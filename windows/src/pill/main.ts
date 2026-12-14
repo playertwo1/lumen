@@ -358,8 +358,11 @@ function collapseToolbar(restorePrior = true) {
   tooltipDismissedForId = null;
   pendingFocusId = null;
   if (wasHovered) void FlowBridge.pillHover(false);
-  if (wasFocused) void FlowBridge.pillFocus(false, restorePrior);
+  const focusReleased = wasFocused
+    ? FlowBridge.pillFocus(false, restorePrior)
+    : Promise.resolve();
   render();
+  return focusReleased;
 }
 
 function expandFromKeyboard() {
@@ -380,9 +383,9 @@ function expandFromKeyboard() {
   render();
 }
 
-function runPillAction(action: string, id?: number) {
+async function runPillAction(action: string, id?: number) {
   if (keyboardActive) {
-    collapseToolbar(action !== "hub");
+    await collapseToolbar(action !== "hub");
   }
   void FlowBridge.pillAction(action, id);
 }
@@ -483,7 +486,11 @@ function content(l: Look): HTMLElement {
       trigger.setAttribute("aria-expanded", "false");
       trigger.addEventListener("click", (e) => {
         e.stopPropagation();
-        expandFromKeyboard();
+        if (e.detail > 0) {
+          setHovered(true);
+        } else {
+          expandFromKeyboard();
+        }
       });
       return trigger;
     }
