@@ -31,7 +31,7 @@ import { icon as svgIcon, keyLabel } from "../hub/ui";
 import { decorativeCanvas } from "../views/dom";
 import { livePreviewCard } from "./live-preview";
 import { listeningMascot } from "./mascot";
-import { announce } from "../core/live-region";
+import { announce, ensureLiveRegions } from "../core/live-region";
 import { wireToolbar, type ToolbarHandle } from "../views/a11y";
 
 const RESTING_LENGTH = 44;
@@ -1323,6 +1323,7 @@ function updateTitle() {
 }
 
 async function main() {
+  ensureLiveRegions();
   const boot = await Bridge.boot();
   setLanguage(resolveLanguage(boot?.settings.language, systemLanguages()));
   updateTitle();

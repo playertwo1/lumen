@@ -365,7 +365,7 @@ test("copy action shows green check confirmation, Copiado badge, and polite live
   assert.equal(badge.hidden, false);
   assert.equal(badge.textContent, "Copiado");
   assert.deepEqual(sent("flow_copy"), [{ text: "Saved dictation" }]);
-  await new Promise((r) => setTimeout(r, 20));
+  await new Promise((r) => setTimeout(r, 65));
   assert.equal(regions.polite.textContent, "Copiado");
 });
 

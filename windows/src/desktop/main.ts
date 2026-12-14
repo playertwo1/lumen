@@ -14,6 +14,7 @@ import {
   onEvent,
   type DesktopMode,
 } from "../core/bridge";
+import { ensureLiveRegions } from "../core/live-region";
 import { companionButton, h, svg } from "../views/dom";
 import { tl } from "../i18n/i18n";
 import {
@@ -197,6 +198,7 @@ export class DesktopMochi {
   }
 
   async start() {
+    ensureLiveRegions();
     void Sound.preload();
     const info = await Bridge.desktopInfo();
     if (info) this.mode = info.mode;

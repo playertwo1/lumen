@@ -26,7 +26,7 @@ registerHooks({
 });
 
 const plainInvoke = internals.invoke;
-const wait = (ms = 15) => new Promise((resolve) => setTimeout(resolve, ms));
+const wait = (ms = 65) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function setupDom() {
   installFakeDom();

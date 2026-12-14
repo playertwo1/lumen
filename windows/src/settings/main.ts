@@ -30,6 +30,7 @@ import {
 import {
   alertBanner,
   announce,
+  ensureLiveRegions,
   liveBannerSlot,
   statusBanner,
 } from "../core/live-region";
@@ -3802,6 +3803,7 @@ function applyDirection() {
 
 async function main() {
   if (!windowRoot) return;
+  ensureLiveRegions();
   const boot = await Bridge.boot();
   if (boot) {
     settings = { ...settings, ...boot.settings };
