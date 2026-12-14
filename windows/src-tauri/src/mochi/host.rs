@@ -44,6 +44,9 @@ pub async fn context(paused: bool) -> ToolContext {
         if cached(&DESLIGAMENTO, power::shutdown_privilege) {
             ctx = ctx.with_capability("shutdown_privilege");
         }
+        if crate::whatsapp::pessoal::with_store(|_| ()).is_some() {
+            ctx = ctx.with_capability(crate::whatsapp::rascunho_tool::STORE_CAPABILITY);
+        }
         ctx
     })
     .await
