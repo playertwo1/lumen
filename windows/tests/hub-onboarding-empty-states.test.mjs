@@ -111,7 +111,7 @@ function makeStatus(overrides = {}) {
       voiceViaChat: false,
       muteOthers: true,
       oneTapHandsFree: false,
-      speechModel: "parakeet",
+      speechModel: "whisper",
       commandButtons: null,
       livePreview: false,
       cancelKey: "Escape",
@@ -119,10 +119,8 @@ function makeStatus(overrides = {}) {
       ...(overrides.prefs ?? {}),
     },
     models: {
-      parakeet: { state: "missing" },
-      downloadMb: 700,
       whisper: { state: "missing" },
-      whisperMb: 1036,
+      whisperMb: 1066,
       ...(overrides.models ?? {}),
     },
     keys: overrides.keys ?? "ok",
@@ -208,7 +206,7 @@ test("kanban shows dismissible Primeiros passos checklist with live local status
 test("computeOnboardingSteps reflects live completion indicators for dictation, mic test, tasks, and accounts", () => {
   const readyStatus = makeStatus({
     prefs: { enabled: true },
-    models: { parakeet: { state: "ready" } },
+    models: { whisper: { state: "ready" } },
   });
   const steps = computeOnboardingSteps({
     status: readyStatus,
@@ -233,7 +231,7 @@ test("dictationPage collapses setup into readiness bar when ready and expands on
   // 1. Not ready (off) -> full setup card expanded, no readiness bar
   const offStatus = makeStatus({
     prefs: { enabled: false },
-    models: { parakeet: { state: "ready" } },
+    models: { whisper: { state: "ready" } },
   });
   assert.equal(isDictationReady(offStatus), false);
   const offPage = root();
@@ -250,7 +248,7 @@ test("dictationPage collapses setup into readiness bar when ready and expands on
   // 2. Ready (enabled + model ready) -> collapsed readiness bar above history
   const readyStatus = makeStatus({
     prefs: { enabled: true },
-    models: { parakeet: { state: "ready" } },
+    models: { whisper: { state: "ready" } },
   });
   assert.equal(isDictationReady(readyStatus), true);
   const readyPage = root();

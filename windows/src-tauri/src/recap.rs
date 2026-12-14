@@ -472,8 +472,6 @@ fn write_history(path: &Path, history: &History) -> std::io::Result<()> {
     let temp = path.with_extension(format!("json.coucou-{}", std::process::id()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let written = options
         .open(&temp)
         .and_then(|mut file| {

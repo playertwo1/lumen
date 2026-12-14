@@ -68,13 +68,10 @@ mod openai_compat;
 mod orbit;
 mod orca;
 mod painel;
-#[cfg(windows)]
 mod permission_notifications;
 mod phone_link;
 mod pipe;
 mod platform;
-#[cfg(target_os = "linux")]
-mod portal;
 mod proativo;
 mod recap;
 mod rotinas;
@@ -96,7 +93,6 @@ mod vigia;
 mod vitals;
 mod voice;
 mod web;
-#[cfg(windows)]
 mod webview_drop;
 mod webview_memory;
 mod whatsapp;
@@ -118,11 +114,7 @@ use island::{PollGate, ScreenInfo};
 use pipe::Pending;
 use settings::Settings;
 
-pub const PRODUCT_NAME: &str = if cfg!(target_os = "windows") {
-    "Lumen"
-} else {
-    "Coucou"
-};
+pub const PRODUCT_NAME: &str = "Lumen";
 
 pub struct Shared {
     pub settings: Mutex<Settings>,
@@ -319,16 +311,9 @@ fn set_collapsed(
     }
 }
 
-#[cfg(windows)]
 #[tauri::command]
 fn fullscreen_set_pending(state: State<fullscreen::FullscreenControl>, pending: bool) {
     state.set_pending(pending);
-}
-
-#[cfg(not(windows))]
-#[tauri::command]
-fn fullscreen_set_pending(pending: bool) {
-    let _ = pending;
 }
 
 /// The front end pushes the island shape (in window-logical px); Rust decides click-through from it.
@@ -505,31 +490,16 @@ pub(crate) async fn focus_or_open_session(
         .map(session_window::folder_name)
         .unwrap_or_default()
         .to_string();
-    #[cfg(windows)]
-    {
-        let title = session_id.as_deref().and_then(session_window::title);
-        let focused = tauri::async_runtime::spawn_blocking(move || {
-            platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
-        })
-        .await
-        .unwrap_or(false);
-        if focused || in_herdr {
-            return true;
-        }
-        open_in_vscode(path)
+    let title = session_id.as_deref().and_then(session_window::title);
+    let focused = tauri::async_runtime::spawn_blocking(move || {
+        platform::focus_session_window_hinted(&owners, &folder, title.as_deref())
+    })
+    .await
+    .unwrap_or(false);
+    if focused || in_herdr {
+        return true;
     }
-    // Linux asks the display server, KWin or the terminal, which can take a
-    // moment: never on the UI thread a sync command runs on. VS Code still
-    // opens when none of them could bring the window forward.
-    #[cfg(target_os = "linux")]
-    {
-        std::thread::spawn(move || {
-            if !platform::focus_session_window(&owners, &folder) && !in_herdr {
-                open_in_vscode(path);
-            }
-        });
-        true
-    }
+    open_in_vscode(path)
 }
 
 /// "Open terminal": brings forward the terminal or editor window the session
@@ -676,11 +646,6 @@ fn open_file_in_vscode(path: String) -> bool {
         platform::reveal_folder(&folder.to_string_lossy());
     }
     false
-}
-
-#[tauri::command]
-fn quit_app(app: AppHandle) {
-    app.exit(0);
 }
 
 /// Tray → Pause. Paused means paused: the pollers stop talking to the network,
@@ -1554,7 +1519,6 @@ pub fn run() {
             open_file_in_vscode,
             git::git_status,
             git::git_diff,
-            quit_app,
             hooks_status,
             agent_hooks_status,
             hooks_preview,
@@ -1600,7 +1564,6 @@ pub fn run() {
             google::google_set_weekly_backup,
             google::google_backup_now,
             google::google_restore_backup,
-            google::google_calendar_list_events,
             google::google_agenda_snapshot,
             google::google_calendar_create_from_task,
             claude_api_models,
@@ -1623,7 +1586,6 @@ pub fn run() {
             backup::backup_abrir,
             backup::backup_cancelar,
             backup::backup_restaurar,
-            backup::backup_reiniciar,
             github_conta::github_conta_estado,
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
@@ -1902,7 +1864,6 @@ pub fn run() {
             tasks::tasks_voice_stop,
             tasks::tasks_voice_cancel,
             tasks::tasks_confirm_proposal,
-            tasks::tasks_create,
             tasks::tasks_update,
             tasks::tasks_toggle_done,
             tasks::tasks_snooze,

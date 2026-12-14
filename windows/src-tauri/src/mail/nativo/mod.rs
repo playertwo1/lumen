@@ -31,6 +31,8 @@ use crate::tasks::model::{
 
 /// `store_id` das mensagens lidas daqui.
 pub const STORE: &str = "nativo";
+/// Limite de anexo inline para rascunho direto (compatível com Microsoft Graph e Gmail API).
+pub const MAX_ANEXO_RASCUNHO: usize = 3 * 1024 * 1024;
 const KEY_MS_CLIENT: &str = "mail-ms-client-id";
 const RENOVAR_ANTES_MS: i64 = 120_000;
 const DETALHES_CONCORRENCIA: usize = 10;
@@ -348,7 +350,8 @@ where
 {
     if lista.is_empty() {
         return Err(
-            "Nenhuma conta conectada. Conecte o Outlook em E-mail → Contas conectadas.".into(),
+            "Nenhuma conta conectada. Conecte o Outlook ou Gmail em E-mail → Contas conectadas."
+                .into(),
         );
     }
     let limite = limite.clamp(1, 200);
@@ -946,6 +949,118 @@ pub async fn rascunho(req: &DraftRequest) -> Result<DraftResult, String> {
         ),
         web_url,
     })
+}
+
+pub fn mime_do_arquivo(nome: &str) -> &'static str {
+    let ext = std::path::Path::new(nome)
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("pdf") => "application/pdf",
+        Some("txt") => "text/plain",
+        Some("csv") => "text/csv",
+        Some("json") => "application/json",
+        Some("png") => "image/png",
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        Some("gif") => "image/gif",
+        Some("zip") => "application/zip",
+        Some("docx") => "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        Some("xlsx") => "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        _ => "application/octet-stream",
+    }
+}
+
+async fn rascunho_com_anexo_com<FC, FT, Fut>(
+    arquivo: &std::path::Path,
+    assunto: &str,
+    carregar_contas: FC,
+    resolver_token: FT,
+    http: Option<&reqwest::Client>,
+    graph_base: &str,
+    gmail_base: &str,
+) -> Result<DraftResult, String>
+where
+    FC: FnOnce() -> Vec<Conta>,
+    FT: FnOnce(Conta) -> Fut,
+    Fut: Future<Output = Result<String, String>>,
+{
+    let meta = std::fs::metadata(arquivo)
+        .map_err(|e| format!("Não foi possível ler o arquivo para anexar: {e}"))?;
+    if meta.len() > MAX_ANEXO_RASCUNHO as u64 {
+        return Err(
+            "O arquivo passa de 3 MB (limite de anexo para rascunho direto). Anexe direto no Outlook ou Gmail."
+                .into(),
+        );
+    }
+    let bytes = std::fs::read(arquivo)
+        .map_err(|e| format!("Não foi possível ler o arquivo para anexar: {e}"))?;
+    if bytes.len() > MAX_ANEXO_RASCUNHO {
+        return Err(
+            "O arquivo passa de 3 MB (limite de anexo para rascunho direto). Anexe direto no Outlook ou Gmail."
+                .into(),
+        );
+    }
+    let nome_anexo = arquivo
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or_else(|| "anexo".into());
+    let mime = mime_do_arquivo(&nome_anexo);
+
+    let c = carregar_contas().into_iter().next().ok_or_else(|| {
+        "Nenhuma conta conectada para salvar o rascunho. Conecte o Outlook ou Gmail em E-mail → Contas conectadas."
+            .to_string()
+    })?;
+    let ch = match c.provedor {
+        Provedor::Outlook => {
+            graph::rascunho_novo_com_anexo("", assunto, "", &nome_anexo, mime, &bytes)
+        }
+        Provedor::Gmail => {
+            let raw = gmail::montar_rfc822_com_anexo("", assunto, "", &nome_anexo, mime, &bytes);
+            gmail::rascunho(&raw, None)
+        }
+    };
+    let tok = resolver_token(c.clone()).await?;
+    match (c.provedor, http) {
+        (Provedor::Outlook, Some(client)) => {
+            graph::executar_em(client, graph_base, &tok, &ch).await?
+        }
+        (Provedor::Outlook, None) => graph::executar(&tok, &ch).await?,
+        (Provedor::Gmail, Some(client)) => {
+            gmail::executar_em(client, gmail_base, &tok, &ch).await?
+        }
+        (Provedor::Gmail, None) => gmail::executar(&tok, &ch).await?,
+    };
+    Ok(DraftResult {
+        saved: true,
+        provider: STORE.into(),
+        compose_id: None,
+        opened_window: false,
+        web_url: None,
+        note: format!(
+            "Rascunho com anexo salvo em Rascunhos de {} para você revisar. Nada foi enviado.",
+            c.email
+        ),
+    })
+}
+
+/// Cria um rascunho com um arquivo anexado na primeira conta conectada (Outlook ou Gmail). Nunca envia.
+pub async fn rascunho_com_anexo(
+    arquivo: &std::path::Path,
+    assunto: &str,
+) -> Result<DraftResult, String> {
+    rascunho_com_anexo_com(
+        arquivo,
+        assunto,
+        contas,
+        |c| async move { token(&c).await },
+        None,
+        graph::GRAPH,
+        gmail::GMAIL,
+    )
+    .await
 }
 
 /// Resposta no Gmail: mesma conversa (`threadId`), `In-Reply-To` e "Re:" no assunto do original.
@@ -2497,5 +2612,179 @@ mod tests {
             tempo_busca < tempo_antes,
             "buscar paralelo sem contagem deveria ser mais rápido: antes={tempo_antes:?}, busca={tempo_busca:?}"
         );
+    }
+
+    async fn iniciar_mock_rascunho() -> (
+        String,
+        Arc<std::sync::Mutex<Vec<(String, String, String)>>>,
+        tokio::task::JoinHandle<()>,
+    ) {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+        use tokio::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local_addr");
+        let recebidos: Arc<std::sync::Mutex<Vec<(String, String, String)>>> =
+            Arc::new(std::sync::Mutex::new(Vec::new()));
+        let rec_srv = Arc::clone(&recebidos);
+
+        let handle = tokio::spawn(async move {
+            loop {
+                let Ok((stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let rec = Arc::clone(&rec_srv);
+                tokio::spawn(async move {
+                    let mut reader = BufReader::new(stream);
+                    let mut req_line = String::new();
+                    if reader.read_line(&mut req_line).await.unwrap_or(0) == 0 {
+                        return;
+                    }
+                    let mut parts = req_line.split_whitespace();
+                    let method = parts.next().unwrap_or("").to_string();
+                    let path = parts.next().unwrap_or("").to_string();
+                    let mut content_len = 0usize;
+                    loop {
+                        let mut line = String::new();
+                        if reader.read_line(&mut line).await.unwrap_or(0) == 0
+                            || line == "\r\n"
+                            || line == "\n"
+                        {
+                            break;
+                        }
+                        if let Some((k, v)) = line.split_once(':') {
+                            if k.eq_ignore_ascii_case("content-length") {
+                                content_len = v.trim().parse().unwrap_or(0);
+                            }
+                        }
+                    }
+                    let mut body_buf = vec![0u8; content_len];
+                    if content_len > 0 && reader.read_exact(&mut body_buf).await.is_err() {
+                        return;
+                    }
+                    let body_str = String::from_utf8_lossy(&body_buf).into_owned();
+                    rec.lock().unwrap().push((method, path, body_str));
+
+                    let resp_body = r#"{"id":"draft-1"}"#;
+                    let resp = format!(
+                        "HTTP/1.1 201 Created\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{resp_body}",
+                        resp_body.len()
+                    );
+                    let _ = reader.get_mut().write_all(resp.as_bytes()).await;
+                });
+            }
+        });
+
+        (format!("http://{addr}"), recebidos, handle)
+    }
+
+    #[tokio::test]
+    async fn rascunho_com_anexo_cria_draft_no_outlook_e_no_gmail_sem_enviar() {
+        use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+        use base64::Engine;
+        use std::time::Duration;
+
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-nativo-draft-{}-{}",
+            std::process::id(),
+            now_utc_ms()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let arquivo = dir.join("contrato.pdf");
+        std::fs::write(&arquivo, b"%PDF-1.7-sintetico").unwrap();
+
+        let (base_url, recebidos, server) = iniciar_mock_rascunho().await;
+        let url = reqwest::Url::parse(&base_url).unwrap();
+        let http = crate::net::client(&url, Duration::from_secs(10)).unwrap();
+
+        // 1. Outlook (Microsoft Graph POST /me/messages com fileAttachment)
+        let conta_ms = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@outlook.test");
+        let res_ms = rascunho_com_anexo_com(
+            &arquivo,
+            "contrato.pdf",
+            move || vec![conta_ms],
+            |_| async { Ok("tok-ms".into()) },
+            Some(&http),
+            &base_url,
+            &base_url,
+        )
+        .await
+        .expect("rascunho outlook");
+        assert!(res_ms.saved);
+        assert_eq!(res_ms.provider, STORE);
+        assert!(res_ms.note.contains("eu@outlook.test"));
+
+        // 2. Gmail (Gmail API POST /users/me/drafts com multipart/mixed base64url)
+        let conta_gm = conta_provedor("fedcba9876543210", Provedor::Gmail, "eu@gmail.test");
+        let res_gm = rascunho_com_anexo_com(
+            &arquivo,
+            "contrato.pdf",
+            move || vec![conta_gm],
+            |_| async { Ok("tok-gm".into()) },
+            Some(&http),
+            &base_url,
+            &base_url,
+        )
+        .await
+        .expect("rascunho gmail");
+        assert!(res_gm.saved);
+        assert_eq!(res_gm.provider, STORE);
+        assert!(res_gm.note.contains("eu@gmail.test"));
+
+        // 3. Sem contas conectadas retorna erro claro
+        let sem_conta = rascunho_com_anexo_com(
+            &arquivo,
+            "contrato.pdf",
+            Vec::new,
+            |_| async { Ok("tok".into()) },
+            Some(&http),
+            &base_url,
+            &base_url,
+        )
+        .await;
+        assert!(sem_conta.is_err());
+        assert!(sem_conta.unwrap_err().contains("Nenhuma conta conectada"));
+
+        // 4. Arquivo acima do limite (3 MB) é recusado antes de chamar a API
+        let grande = dir.join("grande.bin");
+        std::fs::write(&grande, vec![0u8; MAX_ANEXO_RASCUNHO + 1]).unwrap();
+        let conta_ms2 = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@outlook.test");
+        let err_grande = rascunho_com_anexo_com(
+            &grande,
+            "grande.bin",
+            move || vec![conta_ms2],
+            |_| async { Ok("tok".into()) },
+            Some(&http),
+            &base_url,
+            &base_url,
+        )
+        .await;
+        assert!(err_grande.is_err());
+        assert!(err_grande.unwrap_err().contains("3 MB"));
+
+        server.abort();
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let log = recebidos.lock().unwrap();
+        assert_eq!(log.len(), 2);
+        assert_eq!(log[0].0, "POST");
+        assert_eq!(log[0].1, "/me/messages");
+        let body_ms: Value = serde_json::from_str(&log[0].2).unwrap();
+        assert_eq!(body_ms["subject"], "contrato.pdf");
+        assert_eq!(body_ms["attachments"][0]["name"], "contrato.pdf");
+        assert_eq!(body_ms["attachments"][0]["contentType"], "application/pdf");
+        assert_eq!(
+            body_ms["attachments"][0]["contentBytes"],
+            STANDARD.encode(b"%PDF-1.7-sintetico")
+        );
+
+        assert_eq!(log[1].0, "POST");
+        assert_eq!(log[1].1, "/users/me/drafts");
+        let body_gm: Value = serde_json::from_str(&log[1].2).unwrap();
+        let raw_b64 = body_gm["message"]["raw"].as_str().unwrap();
+        let raw = String::from_utf8(URL_SAFE_NO_PAD.decode(raw_b64).unwrap()).unwrap();
+        assert!(raw.contains("Subject: contrato.pdf\r\n"));
+        assert!(raw.contains("Content-Type: application/pdf; name=\"contrato.pdf\""));
+        assert!(raw.contains(&STANDARD.encode(b"%PDF-1.7-sintetico")));
     }
 }

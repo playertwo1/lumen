@@ -91,23 +91,12 @@ fn log_clipboard_retry<T>(phase: &str, outcome: &RetryOutcome<T>) {
 }
 
 fn set_text(clipboard: &mut Clipboard, text: &str) -> Result<(), arboard::Error> {
-    #[cfg(windows)]
-    {
-        use arboard::SetExtWindows;
-        clipboard
-            .set()
-            .exclude_from_history()
-            .exclude_from_cloud()
-            .text(text.to_string())
-    }
-    #[cfg(target_os = "linux")]
-    {
-        use arboard::SetExtLinux;
-        clipboard
-            .set()
-            .exclude_from_history()
-            .text(text.to_string())
-    }
+    use arboard::SetExtWindows;
+    clipboard
+        .set()
+        .exclude_from_history()
+        .exclude_from_cloud()
+        .text(text.to_string())
 }
 
 /// Copies `text` and leaves it there (the dictation could not be pasted).
@@ -363,12 +352,61 @@ fn run_actor_deferred_restore<E: ActorBackend>(env: &mut E, session: OriginalCli
     env.on_deferred_restore(result, session.scheduled_at.elapsed().as_millis());
 }
 
+fn wait_for_paste_settle<E: Env>(
+    env: &mut E,
+    settle_until: &mut Option<Instant>,
+    cancelled: Option<&CancelCheck>,
+) -> bool {
+    if cancelled.is_some_and(|f| f()) {
+        return true;
+    }
+    let Some(deadline) = *settle_until else {
+        return false;
+    };
+    let started = Instant::now();
+    let Some(remaining) = deadline.checked_duration_since(started) else {
+        *settle_until = None;
+        return false;
+    };
+    if remaining.is_zero() {
+        *settle_until = None;
+        return false;
+    }
+
+    loop {
+        if cancelled.is_some_and(|f| f()) {
+            let waited_ms = started.elapsed().as_millis();
+            env.note(&format!(
+                "paste settle wait waited_ms={waited_ms} cancelled=true"
+            ));
+            return true;
+        }
+        let rem = deadline.saturating_duration_since(Instant::now());
+        if rem.is_zero() {
+            break;
+        }
+        let slice = if cancelled.is_some() {
+            rem.min(Duration::from_millis(SETTLE_CANCEL_POLL_MS))
+        } else {
+            rem
+        };
+        std::thread::sleep(slice);
+    }
+
+    *settle_until = None;
+    let waited_ms = started.elapsed().as_millis();
+    env.note(&format!("paste settle wait waited_ms={waited_ms}"));
+    cancelled.is_some_and(|f| f())
+}
+
 fn run_delivery_actor_loop<E: ActorBackend>(
     mut env: E,
     rx: mpsc::Receiver<ActorCommand>,
     restore_delay_ms: u64,
+    post_paste_settle_ms: u64,
 ) {
     let mut session: Option<OriginalClipboardSession> = None;
+    let mut settle_until: Option<Instant> = None;
     loop {
         let cmd = match session.as_ref() {
             Some(active) => {
@@ -409,6 +447,10 @@ fn run_delivery_actor_loop<E: ActorBackend>(
                 cancelled,
                 reply,
             } => {
+                if wait_for_paste_settle(&mut env, &mut settle_until, cancelled.as_ref()) {
+                    let _ = reply.send((Delivery::Cancelled, Restore::NotApplicable));
+                    continue;
+                }
                 env.set_request_context(keys, cancelled.clone());
                 let res = {
                     let mut adapter = ActorEnvAdapter {
@@ -428,6 +470,10 @@ fn run_delivery_actor_loop<E: ActorBackend>(
                 };
                 env.clear_request_context();
                 let _ = reply.send(res);
+                if res.0 == Delivery::Sent && post_paste_settle_ms > 0 {
+                    settle_until =
+                        Some(Instant::now() + Duration::from_millis(post_paste_settle_ms));
+                }
             }
             ActorCommand::DeliverAgain {
                 text,
@@ -436,6 +482,7 @@ fn run_delivery_actor_loop<E: ActorBackend>(
                 keys,
                 reply,
             } => {
+                wait_for_paste_settle(&mut env, &mut settle_until, None);
                 env.set_request_context(keys, None);
                 let res = {
                     let mut adapter = ActorEnvAdapter {
@@ -448,13 +495,23 @@ fn run_delivery_actor_loop<E: ActorBackend>(
                 };
                 env.clear_request_context();
                 let _ = reply.send(res);
+                if res.0 == Delivery::Sent && post_paste_settle_ms > 0 {
+                    settle_until =
+                        Some(Instant::now() + Duration::from_millis(post_paste_settle_ms));
+                }
             }
             ActorCommand::Paste { text, shift, reply } => {
+                wait_for_paste_settle(&mut env, &mut settle_until, None);
                 session = None;
                 let res = execute_paste(&mut env, &text, shift);
                 let _ = reply.send(res);
+                if res == Outcome::Pasted && post_paste_settle_ms > 0 {
+                    settle_until =
+                        Some(Instant::now() + Duration::from_millis(post_paste_settle_ms));
+                }
             }
             ActorCommand::Copy { text, reply } => {
+                wait_for_paste_settle(&mut env, &mut settle_until, None);
                 session = None;
                 let scope = SuppressScope::enter(&mut env);
                 let ok = scope.env.set_text(&text);
@@ -477,11 +534,18 @@ struct DeliveryActor {
 }
 
 impl DeliveryActor {
-    fn spawn_named<E: ActorBackend>(name: &str, env: E, restore_delay_ms: u64) -> Self {
+    fn spawn_named<E: ActorBackend>(
+        name: &str,
+        env: E,
+        restore_delay_ms: u64,
+        post_paste_settle_ms: u64,
+    ) -> Self {
         let (tx, rx) = mpsc::channel();
         let _ = std::thread::Builder::new()
             .name(name.into())
-            .spawn(move || run_delivery_actor_loop(env, rx, restore_delay_ms));
+            .spawn(move || {
+                run_delivery_actor_loop(env, rx, restore_delay_ms, post_paste_settle_ms)
+            });
         Self { tx }
     }
 
@@ -601,6 +665,7 @@ fn delivery_actor() -> &'static DeliveryActor {
             "lumen-delivery-actor",
             ActorSystemEnv::new(),
             RESTORE_DELAY_MS,
+            POST_PASTE_SETTLE_MS,
         )
     })
 }
@@ -714,6 +779,11 @@ pub enum Delivery {
 
 /// Time the target gets to read the clipboard before the user's is put back (deferred off-thread).
 const RESTORE_DELAY_MS: u64 = 1100;
+/// Minimum time the target gets to read `CF_UNICODETEXT` after `SendInput` releases Ctrl+V
+/// before a subsequent clipboard write runs on the delivery actor.
+const POST_PASTE_SETTLE_MS: u64 = 150;
+/// Poll slice while waiting for `POST_PASTE_SETTLE_MS` on a cancellable delivery.
+const SETTLE_CANCEL_POLL_MS: u64 = 10;
 const ANNOUNCE_DELAY_MS: u64 = 40;
 
 /// What became of the user's own clipboard after a sent paste.
@@ -941,15 +1011,8 @@ fn classify(read: Result<String, arboard::Error>, other_present: impl FnOnce() -
 
 /// Is any non-text format on the clipboard (image, files, app data)?
 fn has_non_text(_c: &mut Clipboard) -> bool {
-    #[cfg(windows)]
-    {
-        // Counts formats without opening the clipboard; text was already ruled out.
-        unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() > 0 }
-    }
-    #[cfg(target_os = "linux")]
-    {
-        _c.get().file_list().is_ok()
-    }
+    // Counts formats without opening the clipboard; text was already ruled out.
+    unsafe { windows::Win32::System::DataExchange::CountClipboardFormats() > 0 }
 }
 
 /// The real OS environment, owned exclusively by the dedicated delivery actor thread:
@@ -1133,14 +1196,7 @@ impl Env for ActorSystemEnv {
         (app.map(|(id, _)| id), win)
     }
     fn requires_target(&self) -> bool {
-        #[cfg(target_os = "linux")]
-        {
-            !super::os::is_wayland()
-        }
-        #[cfg(windows)]
-        {
-            true
-        }
+        true
     }
     fn in_menu_mode(&mut self) -> bool {
         super::os::foreground_in_menu_mode()
@@ -2062,10 +2118,13 @@ mod tests {
         clip: Option<String>,
         seq: u32,
         events: Vec<String>,
+        event_times: Vec<(String, Instant)>,
+        notes: Vec<String>,
         restores: Vec<Restore>,
         in_flight: usize,
         max_in_flight: usize,
         step_delay_ms: u64,
+        target_elevated: bool,
         /// When set, the first restore attempt returns ClipboardOccupied and simulates an external user copy.
         user_copy_on_restore_occupied: Option<String>,
     }
@@ -2076,12 +2135,27 @@ mod tests {
                 clip: initial_clip.map(str::to_string),
                 seq: 10,
                 events: Vec::new(),
+                event_times: Vec::new(),
+                notes: Vec::new(),
                 restores: Vec::new(),
                 in_flight: 0,
                 max_in_flight: 0,
                 step_delay_ms: 0,
+                target_elevated: false,
                 user_copy_on_restore_occupied: None,
             }))
+        }
+
+        fn record_event(&mut self, event: String) {
+            self.event_times.push((event.clone(), Instant::now()));
+            self.events.push(event);
+        }
+
+        fn event_time(&self, event: &str) -> Option<Instant> {
+            self.event_times
+                .iter()
+                .find(|(e, _)| e == event)
+                .map(|(_, ts)| *ts)
         }
     }
 
@@ -2132,7 +2206,7 @@ mod tests {
                 let mut s = self.state.lock().unwrap();
                 s.in_flight += 1;
                 s.max_in_flight = s.max_in_flight.max(s.in_flight);
-                s.events.push(format!("set_start:{text}"));
+                s.record_event(format!("set_start:{text}"));
                 s.clip = Some(text.into());
                 s.seq += 1;
                 s.step_delay_ms
@@ -2141,7 +2215,7 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(delay));
             }
             let mut s = self.state.lock().unwrap();
-            s.events.push(format!("set_end:{text}"));
+            s.record_event(format!("set_end:{text}"));
             s.in_flight -= 1;
             true
         }
@@ -2206,13 +2280,16 @@ mod tests {
         fn front_window(&mut self) -> Option<u64> {
             self.window
         }
+        fn target_elevated(&mut self) -> bool {
+            self.state.lock().unwrap().target_elevated
+        }
         fn send_paste(&mut self, shift: bool) -> Result<(), String> {
             let delay = {
                 let mut s = self.state.lock().unwrap();
                 s.in_flight += 1;
                 s.max_in_flight = s.max_in_flight.max(s.in_flight);
                 let cur = s.clip.clone().unwrap_or_default();
-                s.events.push(format!("paste_start:{cur}:{shift}"));
+                s.record_event(format!("paste_start:{cur}:{shift}"));
                 s.step_delay_ms
             };
             if delay > 0 {
@@ -2220,11 +2297,14 @@ mod tests {
             }
             let mut s = self.state.lock().unwrap();
             let cur = s.clip.clone().unwrap_or_default();
-            s.events.push(format!("paste_end:{cur}:{shift}"));
+            s.record_event(format!("paste_end:{cur}:{shift}"));
             s.in_flight -= 1;
             Ok(())
         }
         fn sleep(&mut self, _ms: u64) {}
+        fn note(&mut self, message: &str) {
+            self.state.lock().unwrap().notes.push(message.to_string());
+        }
     }
 
     #[test]
@@ -2235,6 +2315,7 @@ mod tests {
             "test-actor-concurrent",
             ActorFakeEnv::new(Arc::clone(&state), None),
             500,
+            0,
         ));
 
         let barrier = Arc::new(std::sync::Barrier::new(2));
@@ -2293,6 +2374,7 @@ mod tests {
             "test-actor-chain-text",
             ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
             90,
+            0,
         );
 
         assert_eq!(
@@ -2349,6 +2431,7 @@ mod tests {
             "test-actor-chain-empty",
             ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
             90,
+            0,
         );
 
         assert_eq!(
@@ -2398,6 +2481,7 @@ mod tests {
             "test-actor-explicit-cancel",
             ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
             70,
+            0,
         );
         assert_eq!(
             actor.deliver_ex(
@@ -2422,6 +2506,7 @@ mod tests {
             "test-actor-copy-clears",
             ActorFakeEnv::new(Arc::clone(&state2), Some(restore_tx2)),
             70,
+            0,
         );
         assert_eq!(
             actor2.deliver_ex(
@@ -2448,6 +2533,7 @@ mod tests {
             "test-actor-epoch-cancel",
             ActorFakeEnv::new(Arc::clone(&state3), Some(restore_tx3)),
             70,
+            0,
         );
         let epoch = Arc::new(crate::flow::logic::CancelEpoch::default());
         let token = epoch.token();
@@ -2503,6 +2589,7 @@ mod tests {
             "test-actor-retry-abort",
             ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
             50,
+            0,
         );
         assert_eq!(
             actor.deliver_ex(
@@ -2536,6 +2623,7 @@ mod tests {
             "test-actor-cancelled-queue",
             ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
             80,
+            0,
         ));
 
         let cancelled_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2589,6 +2677,364 @@ mod tests {
         assert!(
             !s.events.iter().any(|e| e.contains("take dois cancelado")),
             "cancelled queued take must not touch clipboard or send Ctrl+V"
+        );
+    }
+
+    #[test]
+    fn back_to_back_deliver_ex_enforces_settle_window_in_both_keep_dictated_modes() {
+        let settle_ms = 60;
+        let min_gap = Duration::from_millis(settle_ms - 5);
+
+        for keep_dictated in [false, true] {
+            let state = SharedActorState::new(Some("original"));
+            let (restore_tx, restore_rx) = mpsc::channel();
+            let actor = DeliveryActor::spawn_named(
+                "test-actor-settle-deliver-ex",
+                ActorFakeEnv::new(Arc::clone(&state), Some(restore_tx)),
+                200,
+                settle_ms,
+            );
+
+            let expected_restore = if keep_dictated {
+                Restore::KeptDictated
+            } else {
+                Restore::Deferred
+            };
+
+            assert_eq!(
+                actor.deliver_ex(
+                    "frase um".into(),
+                    false,
+                    Some("chrome".into()),
+                    Some(7),
+                    keep_dictated,
+                    vec![],
+                    None,
+                ),
+                (Delivery::Sent, expected_restore)
+            );
+            assert_eq!(
+                actor.deliver_ex(
+                    "frase dois".into(),
+                    false,
+                    Some("chrome".into()),
+                    Some(7),
+                    keep_dictated,
+                    vec![],
+                    None,
+                ),
+                (Delivery::Sent, expected_restore)
+            );
+
+            if !keep_dictated {
+                let result = restore_rx
+                    .recv_timeout(Duration::from_secs(1))
+                    .expect("deferred restore must still fire after chained takes");
+                assert_eq!(result, Restore::Restored);
+            }
+
+            let s = state.lock().unwrap();
+            let paste_end_1 = s
+                .event_time("paste_end:frase um:false")
+                .expect("expected paste_end for take 1");
+            let set_start_2 = s
+                .event_time("set_start:frase dois")
+                .expect("expected set_start for take 2");
+            let gap = set_start_2.duration_since(paste_end_1);
+            assert!(
+                gap >= min_gap,
+                "keep_dictated={keep_dictated}: expected paste_end(1)->set_start(2) >= {min_gap:?}, got {gap:?}"
+            );
+
+            let settle_notes: Vec<&String> = s
+                .notes
+                .iter()
+                .filter(|n| n.starts_with("paste settle wait "))
+                .collect();
+            assert_eq!(
+                settle_notes.len(),
+                1,
+                "expected exactly one settle wait note for back-to-back delivery"
+            );
+            assert!(
+                !settle_notes[0].contains("frase") && !settle_notes[0].contains("original"),
+                "settle wait log must never include dictated text or clipboard contents"
+            );
+
+            if !keep_dictated {
+                assert_eq!(s.clip.as_deref(), Some("original"));
+                assert_eq!(
+                    s.events.iter().filter(|e| *e == "save").count(),
+                    1,
+                    "chained delivery with settle window must still reuse OriginalClipboardSession"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn deliver_ex_followed_by_copy_enforces_settle_window() {
+        let settle_ms = 60;
+        let min_gap = Duration::from_millis(settle_ms - 5);
+        let state = SharedActorState::new(Some("original"));
+        let actor = DeliveryActor::spawn_named(
+            "test-actor-settle-copy",
+            ActorFakeEnv::new(Arc::clone(&state), None),
+            200,
+            settle_ms,
+        );
+
+        assert_eq!(
+            actor.deliver_ex(
+                "frase um".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+        assert!(actor.copy("copia manual".into()));
+
+        let s = state.lock().unwrap();
+        let paste_end_1 = s
+            .event_time("paste_end:frase um:false")
+            .expect("expected paste_end for take 1");
+        let set_start_copy = s
+            .event_time("set_start:copia manual")
+            .expect("expected set_start for copy");
+        let gap = set_start_copy.duration_since(paste_end_1);
+        assert!(
+            gap >= min_gap,
+            "expected paste_end(1)->set_start(copy) >= {min_gap:?}, got {gap:?}"
+        );
+        assert_eq!(s.clip.as_deref(), Some("copia manual"));
+    }
+
+    #[test]
+    fn isolated_utterances_incur_zero_settle_wait() {
+        let settle_ms = 120;
+        let state = SharedActorState::new(Some("original"));
+        let actor = DeliveryActor::spawn_named(
+            "test-actor-settle-isolated",
+            ActorFakeEnv::new(Arc::clone(&state), None),
+            500,
+            settle_ms,
+        );
+
+        let started_1 = Instant::now();
+        assert_eq!(
+            actor.deliver_ex(
+                "isolada um".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+        let elapsed_1 = started_1.elapsed();
+        assert!(
+            elapsed_1 < Duration::from_millis(settle_ms / 2),
+            "single utterance must return immediately without settle latency, took {elapsed_1:?}"
+        );
+
+        // Wait past the settle window before submitting the next isolated utterance.
+        std::thread::sleep(Duration::from_millis(settle_ms + 25));
+
+        let started_2 = Instant::now();
+        assert_eq!(
+            actor.deliver_ex(
+                "isolada dois".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+        let elapsed_2 = started_2.elapsed();
+        assert!(
+            elapsed_2 < Duration::from_millis(settle_ms / 2),
+            "utterance arriving after settle window must incur zero settle wait, took {elapsed_2:?}"
+        );
+
+        let s = state.lock().unwrap();
+        assert!(
+            !s.notes.iter().any(|n| n.starts_with("paste settle wait")),
+            "isolated utterances must not trigger any settle wait"
+        );
+    }
+
+    #[test]
+    fn cancelled_queued_delivery_exits_promptly_and_preserves_settle_deadline() {
+        let settle_ms = 90;
+        let min_gap = Duration::from_millis(settle_ms - 5);
+        let state = SharedActorState::new(Some("original"));
+        let actor = Arc::new(DeliveryActor::spawn_named(
+            "test-actor-settle-cancel",
+            ActorFakeEnv::new(Arc::clone(&state), None),
+            500,
+            settle_ms,
+        ));
+
+        // Take 1 sends Ctrl+V and arms settle_until.
+        assert_eq!(
+            actor.deliver_ex(
+                "take um".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+
+        // Pre-cancelled DeliverEx skips the settle wait completely.
+        let started_pre = Instant::now();
+        assert_eq!(
+            actor.deliver_ex(
+                "cancelado antes".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                Some(Arc::new(|| true)),
+            ),
+            (Delivery::Cancelled, Restore::NotApplicable)
+        );
+        assert!(
+            started_pre.elapsed() < Duration::from_millis(settle_ms / 2),
+            "already-cancelled DeliverEx must skip settle wait"
+        );
+
+        // DeliverEx cancelled mid-settle-wait exits promptly without touching clipboard.
+        let mid_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let mid_flag_actor = Arc::clone(&mid_flag);
+        let actor_for_mid = Arc::clone(&actor);
+        let started_mid = Instant::now();
+        let mid_handle = std::thread::spawn(move || {
+            actor_for_mid.deliver_ex(
+                "cancelado durante".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                Some(Arc::new(move || {
+                    mid_flag_actor.load(std::sync::atomic::Ordering::SeqCst)
+                })),
+            )
+        });
+        std::thread::sleep(Duration::from_millis(15));
+        mid_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert_eq!(
+            mid_handle.join().unwrap(),
+            (Delivery::Cancelled, Restore::NotApplicable)
+        );
+        assert!(
+            started_mid.elapsed() < Duration::from_millis(settle_ms),
+            "mid-settle cancelled DeliverEx must abort before full settle window"
+        );
+
+        // Live take 2 still respects take 1's remaining settle window.
+        assert_eq!(
+            actor.deliver_ex(
+                "take dois".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+
+        let s = state.lock().unwrap();
+        assert!(!s.events.iter().any(|e| e.contains("cancelado")));
+        let paste_end_1 = s
+            .event_time("paste_end:take um:false")
+            .expect("expected paste_end for take 1");
+        let set_start_2 = s
+            .event_time("set_start:take dois")
+            .expect("expected set_start for take 2");
+        let gap = set_start_2.duration_since(paste_end_1);
+        assert!(
+            gap >= min_gap,
+            "cancelled takes must not clear settle_until; expected gap >= {min_gap:?}, got {gap:?}"
+        );
+    }
+
+    #[test]
+    fn non_pasting_outcomes_and_cancel_pending_restore_do_not_block_or_arm_settle() {
+        let settle_ms = 100;
+        let state = SharedActorState::new(Some("original"));
+        let actor = DeliveryActor::spawn_named(
+            "test-actor-settle-non-pasting",
+            ActorFakeEnv::new(Arc::clone(&state), None),
+            500,
+            settle_ms,
+        );
+
+        // 1. Delivery::WindowChanged does not arm settle_until.
+        assert_eq!(
+            actor.deliver_ex(
+                "janela mudou".into(),
+                false,
+                Some("other-app".into()),
+                Some(99),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::WindowChanged, Restore::NotApplicable)
+        );
+        let started_after_wc = Instant::now();
+        assert!(actor.copy("apos janela mudou".into()));
+        assert!(
+            started_after_wc.elapsed() < Duration::from_millis(settle_ms / 2),
+            "WindowChanged must not arm settle_until"
+        );
+
+        // 2. Paste returning Outcome::Copied (elevated target) does not arm settle_until.
+        state.lock().unwrap().target_elevated = true;
+        assert_eq!(actor.paste("elevado".into(), false), Outcome::Copied);
+        state.lock().unwrap().target_elevated = false;
+        let started_after_copied = Instant::now();
+        assert!(actor.copy("apos copied".into()));
+        assert!(
+            started_after_copied.elapsed() < Duration::from_millis(settle_ms / 2),
+            "Outcome::Copied must not arm settle_until"
+        );
+
+        // 3. CancelPendingRestore skips an active settle window immediately.
+        assert_eq!(
+            actor.deliver_ex(
+                "enviado".into(),
+                false,
+                Some("chrome".into()),
+                Some(7),
+                false,
+                vec![],
+                None,
+            ),
+            (Delivery::Sent, Restore::Deferred)
+        );
+        let started_cancel_restore = Instant::now();
+        actor.cancel_pending_restore_sync();
+        assert!(
+            started_cancel_restore.elapsed() < Duration::from_millis(settle_ms / 2),
+            "CancelPendingRestore must not wait for settle_until"
         );
     }
 

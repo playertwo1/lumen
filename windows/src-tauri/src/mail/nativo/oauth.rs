@@ -303,6 +303,16 @@ mod tests {
 
     #[test]
     fn url_pede_so_ler_e_sem_envio() {
+        assert_eq!(
+            AUTHORIZE_URL,
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/authorize"
+        );
+        assert_eq!(
+            TOKEN_URL,
+            "https://login.microsoftonline.com/consumers/oauth2/v2.0/token"
+        );
+        assert!(!AUTHORIZE_URL.contains("/common/"));
+        assert!(!TOKEN_URL.contains("/common/"));
         let p = Pkce {
             verifier: "v".into(),
             challenge: "c".into(),

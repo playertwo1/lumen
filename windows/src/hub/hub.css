@@ -7676,6 +7676,21 @@ button.hub-icon.tasks-cal-close {
   font: 500 12.5px/1.4 var(--font);
   color: var(--hub-body);
 }
+.kb-filter-empty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--hub-line-strong);
+  border-radius: 10px;
+  background: var(--hub-surface);
+}
+.kb-filter-empty-text {
+  font: 500 12.5px/1.4 var(--font);
+  color: var(--hub-muted);
+}
 .kb-undo-btn {
   display: inline-flex;
   align-items: center;
