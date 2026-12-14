@@ -572,12 +572,16 @@ fn scheduler_loop(
     while !stop_flag.load(Ordering::Relaxed) {
         let now = now_utc_ms();
         purge_tombstones_if_due(&app, &mgr, now, false);
-        let due_list = collect_due_alarms(&mgr, now);
-        for (item, trigger_ms) in due_list {
-            let mut fired = mgr.fired.lock().unwrap();
-            fired.insert(item.id.clone(), (item.version, trigger_ms));
-            drop(fired);
-            dispatch_reminder(&app, &item);
+        let paused = crate::integrations::PAUSED.load(Ordering::Relaxed);
+        let quiet = crate::proativo::is_quiet_now();
+        if !paused && !quiet {
+            let due_list = collect_due_alarms(&mgr, now);
+            for (item, trigger_ms) in due_list {
+                if dispatch_reminder(&app, &item) {
+                    let mut fired = mgr.fired.lock().unwrap();
+                    fired.insert(item.id.clone(), (item.version, trigger_ms));
+                }
+            }
         }
 
         let wait = next_wait_duration(&mgr, now_utc_ms());
@@ -768,17 +772,10 @@ fn format_reminder_subtitle(item: &TodoItem) -> String {
     }
 }
 
-fn dispatch_reminder(app: &AppHandle, item: &TodoItem) {
-    let subtitle = format_reminder_subtitle(item);
-    #[cfg(windows)]
-    if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-        crate::permission_notifications::show_task_reminder(
-            &toasts,
-            item.id.clone(),
-            item.text.clone(),
-            subtitle,
-        );
-    }
+fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
+    let Some(surface) = crate::proativo::broker::direct_surface_for_app(app) else {
+        return false;
+    };
 
     let payload = TaskReminderPayload {
         id: item.id.clone(),
@@ -788,8 +785,41 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) {
         priority: item.priority,
         alert_minutes: item.alert_minutes,
     };
-    let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-reminder", &payload);
-    let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
+
+    match surface {
+        crate::proativo::broker::Surface::Island => {
+            let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-reminder", &payload);
+            let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
+            true
+        }
+        crate::proativo::broker::Surface::Toast => {
+            #[cfg(windows)]
+            let shown = if let Some(toasts) =
+                app.try_state::<crate::permission_notifications::PermissionToasts>()
+            {
+                let subtitle = format_reminder_subtitle(item);
+                crate::permission_notifications::show_task_reminder(
+                    &toasts,
+                    item.id.clone(),
+                    item.text.clone(),
+                    subtitle,
+                );
+                true
+            } else {
+                false
+            };
+            #[cfg(not(windows))]
+            let shown = {
+                let _ = format_reminder_subtitle(item);
+                false
+            };
+            if shown {
+                let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
+            }
+            shown
+        }
+        crate::proativo::broker::Surface::SelfChat => false,
+    }
 }
 
 fn clear_task_toast(app: &AppHandle, task_id: &str) {

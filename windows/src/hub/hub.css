@@ -7967,6 +7967,32 @@ button.hub-icon.tasks-cal-close {
   justify-content: space-between;
   gap: 12px;
 }
+.vg-edit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.vg-edit-row .hub-input,
+.vg-edit-row .hub-select {
+  flex: 1 1 200px;
+  min-width: 180px;
+}
+.vg-watcher-actions {
+  justify-content: space-between;
+  gap: 10px;
+}
+.vg-interval-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.vg-action-btns {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .vg-brief-section {
   display: flex;
   flex-direction: column;

@@ -3,6 +3,7 @@
 // daqui. Não há timer: lê quando abre e redesenha com a resposta de cada clique. O nome do
 // repositório entra na tela como texto (textContent), nunca como HTML.
 
+import { onEvent } from "../../core/bridge";
 import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
@@ -56,6 +57,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
 
   let configured: RepoConfig[] = [];
   let loaded = false;
+  let loading = false;
   let left = false;
   // Repositórios adicionados agora, ainda sem nenhum ajudante ligado: não existem no arquivo.
   let pending: string[] = [];
@@ -183,13 +185,22 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  async function load() {
-    if (left) return;
-    if (!loaded) {
-      clear(stateBox);
-      stateBox.append(loadingState(t("Loading repository helpers…")));
+  async function load(refreshFolders = false) {
+    if (left || loading) return;
+    loading = true;
+    try {
+      if (!loaded) {
+        clear(stateBox);
+        stateBox.append(loadingState(t("Loading repository helpers…")));
+      }
+      show(await AjudantesBridge.listar());
+      if (!left && refreshFolders && cards().some(precisaDePasta)) {
+        foldersLoaded = true;
+        showFolders(await AjudantesBridge.pastas());
+      }
+    } finally {
+      loading = false;
     }
-    show(await AjudantesBridge.listar());
   }
 
   function save(next: RepoConfig) {
@@ -341,8 +352,12 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
+  const unlisten = await onEvent("ajudantes-changed", () => {
+    void load(true);
+  });
   ctx.onLeave = () => {
     left = true;
+    unlisten();
   };
   await load();
 }

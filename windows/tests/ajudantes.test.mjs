@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -394,6 +394,47 @@ test("payload nulo ou falha em ajudantes_listar não lança TypeError e oferece 
     await flush();
     assert.equal(page.find(".hub-state-error").length, 0);
     assert.match(page.textContent, /Nenhum repositório ainda/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("o evento ajudantes-changed recarrega a lista imediatamente e para de ouvir ao sair da página", async () => {
+  let repos = [];
+  let listCalls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "github_conta_estado")
+      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
+    if (cmd === "ajudantes_listar") {
+      listCalls += 1;
+      return repos;
+    }
+    if (cmd === "ajudantes_pastas")
+      return { sessoes: [], associacoes: [], semPasta: [] };
+    return [];
+  };
+  try {
+    const page = root();
+    const ctx = makeCtx();
+    await ajudantesPage(page, ctx);
+    await flush();
+    assert.equal(listCalls, 1);
+    assert.match(page.textContent, /Nenhum repositório ainda/);
+
+    // Backend altera a configuração e emite ajudantes-changed -> UI atualiza imediatamente.
+    repos = [cfg({ repo: "dono/atualizado", revisor: true })];
+    emit("ajudantes-changed", null);
+    await flush();
+    assert.equal(listCalls, 2);
+    assert.match(page.textContent, /dono\/atualizado/);
+
+    // Ao sair da página, eventos seguintes não disparam novas leituras.
+    ctx.onLeave?.();
+    emit("ajudantes-changed", null);
+    await flush();
+    assert.equal(listCalls, 2);
   } finally {
     internals.invoke = originalInvoke;
   }
