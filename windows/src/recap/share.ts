@@ -2,7 +2,7 @@
 // port of RecapShareImageView in WeeklyRecapView.swift. Same colours, sizes
 // and order; Mochi comes from the island's own engine.
 
-import { BotEngine } from "../mochi/engine";
+import { BotEngine } from "../lumen/compass-engine";
 import {
   formatCount,
   formatDuration,

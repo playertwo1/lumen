@@ -216,8 +216,8 @@ test("pill.css imports focus-tokens.css and does not override :focus-visible wit
   );
 });
 
-test("lumen.html and mochi.html import focus-tokens.css and targets.css without outline suppression", () => {
-  for (const htmlFile of ["../lumen.html", "../mochi.html"]) {
+test("lumen.html imports focus-tokens.css and targets.css without outline suppression", () => {
+  for (const htmlFile of ["../lumen.html"]) {
     const html = readCss(htmlFile);
     assert.match(
       html,
