@@ -40,6 +40,7 @@ const {
   contextualButton,
   contextualLabel,
   contextualSelect,
+  createInlineConfirmScope,
   sectionHeading,
   setContextualLabel,
 } = await import("../src/hub/ui.ts");
@@ -170,6 +171,110 @@ test("ui.ts shared accessibility primitives render semantic headings, linked car
   assert.equal(card.el.getAttribute("data-kind"), "orbit");
 });
 
+test("createInlineConfirmScope renders coral alert banner, focuses Cancel, handles Escape, enforces single open, and confirms", async () => {
+  setLanguage("pt-BR");
+  const container = dom.root();
+  const slot1 = h("div", { class: "hub-confirm-slot" });
+  const slot2 = h("div", { class: "hub-confirm-slot" });
+  const trigger1 = h("button", { type: "button", text: "Excluir 1" });
+  const trigger2 = h("button", { type: "button", text: "Excluir 2" });
+  container.append(trigger1, slot1, trigger2, slot2);
+
+  const scope = createInlineConfirmScope();
+  let confirmed = 0;
+
+  const banner1 = scope.open({
+    message: "Excluir o item A?",
+    trigger: trigger1,
+    host: slot1,
+    onConfirm: () => {
+      confirmed += 1;
+    },
+  });
+
+  assert.equal(banner1.getAttribute("role"), "alert");
+  assert.ok(banner1.classList.contains("hub-warn"));
+  assert.ok(banner1.classList.contains("hub-confirm-banner"));
+  assert.match(banner1.textContent, /Excluir o item A\?/);
+
+  const buttons1 = banner1.find("button");
+  const confirmBtn1 = buttons1.find(
+    (b) => b.textContent === "Confirmar exclusão",
+  );
+  const cancelBtn1 = buttons1.find((b) => b.textContent === "Cancelar");
+  assert.ok(confirmBtn1, "renders Confirmar exclusão button");
+  assert.ok(confirmBtn1.classList.contains("danger"));
+  assert.ok(cancelBtn1, "renders Cancelar button");
+  assert.equal(
+    document.activeElement,
+    cancelBtn1,
+    "moves initial focus to Cancelar",
+  );
+
+  // Opening a second confirmation closes the first one.
+  const banner2 = scope.open({
+    message: "Excluir o item B?",
+    trigger: trigger2,
+    host: slot2,
+    onConfirm: () => {
+      confirmed += 10;
+    },
+  });
+  assert.equal(slot1.children.length, 0, "closes previous confirmation banner");
+  assert.equal(slot2.children.length, 1, "mounts second confirmation banner");
+  const cancelBtn2 = banner2
+    .find("button")
+    .find((b) => b.textContent === "Cancelar");
+  assert.equal(document.activeElement, cancelBtn2);
+
+  // Pressing Escape dismisses and restores focus to trigger2 without confirming.
+  cancelBtn2.fire("keydown", { key: "Escape" });
+  assert.equal(slot2.children.length, 0);
+  assert.equal(scope.active, null);
+  assert.equal(document.activeElement, trigger2);
+  assert.equal(confirmed, 0);
+
+  // Clicking Cancelar dismisses and restores focus to trigger1 without confirming.
+  const banner3 = scope.open({
+    message: "Excluir o item A?",
+    trigger: trigger1,
+    host: slot1,
+    onConfirm: () => {
+      confirmed += 1;
+    },
+  });
+  banner3
+    .find("button")
+    .find((b) => b.textContent === "Cancelar")
+    .fire("click");
+  assert.equal(slot1.children.length, 0);
+  assert.equal(document.activeElement, trigger1);
+  assert.equal(confirmed, 0);
+
+  // Clicking Confirmar exclusão closes the banner and invokes onConfirm.
+  const banner4 = scope.open({
+    message: "Excluir o item A?",
+    trigger: trigger1,
+    host: slot1,
+    onConfirm: () => {
+      confirmed += 1;
+    },
+  });
+  banner4
+    .find("button")
+    .find((b) => b.textContent === "Confirmar exclusão")
+    .fire("click");
+  assert.equal(slot1.children.length, 0);
+  assert.equal(confirmed, 1);
+
+  await settle();
+  const liveAlert = document.body.querySelector(
+    '[data-live-region="assertive"]',
+  );
+  assert.ok(liveAlert);
+  assert.equal(liveAlert.textContent, "Excluir o item A?");
+});
+
 test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-main, focus management, and live announcements", async () => {
   const root = dom.root();
   const hub = await startHub(root, {
@@ -209,25 +314,42 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
     "activating skip link moves focus to #hub-main",
   );
 
-  // Combobox attributes on searchInput & resultsContainer, and accessible searchClear
-  const input = root.querySelector(".hub-search-input");
-  const clearBtn = root.querySelector(".hub-search-clear");
-  const listbox = root.querySelector("#hub-search-results");
+  // Unified sidebar palette trigger opens the command palette combobox & listbox
+  const trigger = root.querySelector(".hub-palette-trigger");
+  assert.ok(trigger, "unified command palette trigger must exist");
+  assert.equal(trigger.getAttribute("type"), "button");
+  assert.equal(trigger.getAttribute("aria-label"), null);
+  assert.equal(trigger.getAttribute("aria-keyshortcuts"), "Control+K");
+  const triggerDescId = trigger.getAttribute("aria-describedby");
+  assert.ok(
+    triggerDescId,
+    "palette trigger must reference localized description via aria-describedby",
+  );
+  assert.equal(
+    root.querySelector(`#${triggerDescId}`)?.textContent,
+    t("Open command palette (Ctrl+K)"),
+  );
+  trigger.fire("click");
 
+  const dialog = document.body.querySelector(".hub-palette-scrim");
+  const input = document.body.querySelector(".hub-palette-input");
+  const clearBtn = document.body.querySelector(".hub-palette-clear");
+  const listbox = document.body.querySelector("#hub-palette-results");
+
+  assert.ok(dialog, "command palette dialog must mount on click");
   assert.equal(input.getAttribute("role"), "combobox");
   assert.equal(input.getAttribute("aria-autocomplete"), "list");
-  assert.equal(input.getAttribute("aria-expanded"), "false");
-  assert.equal(input.getAttribute("aria-controls"), "hub-search-results");
+  assert.equal(input.getAttribute("aria-expanded"), "true");
+  assert.equal(input.getAttribute("aria-controls"), "hub-palette-results");
   assert.equal(clearBtn.getAttribute("type"), "button");
   assert.equal(clearBtn.getAttribute("aria-label"), t("Clear search"));
   assert.equal(listbox.getAttribute("role"), "listbox");
   assert.equal(listbox.getAttribute("aria-label"), t("Search results"));
 
-  // Typing expands combobox and sets active option + aria-activedescendant
+  // Typing filters results and sets active option + aria-activedescendant
   input.value = "claude";
   input.fire("input");
-  assert.equal(input.getAttribute("aria-expanded"), "true");
-  const options = listbox.find(".hub-search-row");
+  const options = listbox.find(".hub-palette-row");
   assert.ok(options.length >= 2);
   assert.equal(options[0].getAttribute("role"), "option");
   assert.equal(options[0].getAttribute("aria-selected"), "true");
@@ -237,23 +359,24 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
     el.listeners.get("keydown")?.forEach((fn) => {
       fn({
         key,
+        target: input,
         preventDefault() {},
+        stopPropagation() {},
       });
     });
   };
 
-  keydown(input, "ArrowDown");
+  keydown(dialog, "ArrowDown");
   assert.equal(options[0].getAttribute("aria-selected"), "false");
   assert.equal(options[1].getAttribute("aria-selected"), "true");
   assert.equal(input.getAttribute("aria-activedescendant"), options[1].id);
 
-  keydown(input, "ArrowUp");
+  keydown(dialog, "ArrowUp");
   assert.equal(options[0].getAttribute("aria-selected"), "true");
   assert.equal(input.getAttribute("aria-activedescendant"), options[0].id);
 
-  keydown(input, "Escape");
-  assert.equal(input.getAttribute("aria-expanded"), "false");
-  assert.equal(input.getAttribute("aria-activedescendant"), null);
+  keydown(dialog, "Escape");
+  assert.equal(document.body.querySelector(".hub-palette-scrim"), null);
 
   // User-initiated sidebar navigation moves focus to #hub-main and announces page via persistent live region
   const generalBtn = root
@@ -271,10 +394,15 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
   assert.ok(politeRegion, "persistent polite live region must be mounted");
   assert.equal(politeRegion.textContent, t("General"));
 
-  // Language switch updates skip link and clear search labels
+  // Language switch updates skip link and palette trigger labels
   setLanguage("pt-BR");
   assert.equal(skip.textContent, t("Skip to main content"));
-  assert.equal(clearBtn.getAttribute("aria-label"), t("Clear search"));
+  assert.equal(trigger.getAttribute("aria-label"), null);
+  assert.equal(trigger.title, t("Open command palette (Ctrl+K)"));
+  assert.equal(
+    root.querySelector(`#${triggerDescId}`)?.textContent,
+    t("Open command palette (Ctrl+K)"),
+  );
 });
 
 test("all five assistant pages render valid h1->h2->h3 hierarchy, zero <b>/div.av-title, and unique contextual control names", async () => {
