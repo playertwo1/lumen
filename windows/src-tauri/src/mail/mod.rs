@@ -177,8 +177,10 @@ impl Runtime {
 fn rt() -> MutexGuard<'static, Runtime> {
     static RT: OnceLock<Mutex<Runtime>> = OnceLock::new();
     RT.get_or_init(|| {
+        let store = Store::load(crate::platform::config_dir().join("mail"));
+        let classified = store.classified.clone();
         Mutex::new(Runtime {
-            store: Store::load(crate::platform::config_dir().join("mail")),
+            store,
             shown: KEEP,
             last: Vec::new(),
             last_unread: 0,
@@ -189,12 +191,17 @@ fn rt() -> MutexGuard<'static, Runtime> {
             plan_order: VecDeque::new(),
             cancelled: HashSet::new(),
             cancelled_order: VecDeque::new(),
-            classified: Vec::new(),
+            classified,
             inbox_cache: None,
         })
     })
     .lock()
     .unwrap_or_else(|e| e.into_inner())
+}
+
+pub(super) fn emit_board_changed(app: &AppHandle) {
+    let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
 }
 
 fn now_ms() -> i64 {
@@ -637,10 +644,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.unread = false);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.unread = false);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.unread = false;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     if cache.messages.iter().any(|x| x.id() == msg_id && x.unread) {
                         cache.unread = (cache.unread - 1).max(0);
@@ -660,10 +672,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.flagged = true);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.flagged = true);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.flagged = true;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     cache
                         .messages
@@ -680,10 +697,15 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.flagged = false);
-                r.classified
-                    .iter_mut()
-                    .filter(|c| c.message.id() == msg_id)
-                    .for_each(|c| c.message.flagged = false);
+                let mut touched = false;
+                for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
+                    c.message.flagged = false;
+                    touched = true;
+                }
+                if touched {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     cache
                         .messages
@@ -701,7 +723,12 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     r.last_unread = (r.last_unread - 1).max(0);
                 }
                 r.last.retain(|x| x.id() != msg_id);
+                let before_classified = r.classified.len();
                 r.classified.retain(|c| c.message.id() != msg_id);
+                if r.classified.len() != before_classified {
+                    let snapshot = r.classified.clone();
+                    r.store.save_classified(&snapshot);
+                }
                 if let Some(cache) = r.inbox_cache.as_mut() {
                     if cache.messages.iter().any(|x| x.id() == msg_id && x.unread) {
                         cache.unread = (cache.unread - 1).max(0);
@@ -725,6 +752,7 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                 let mut r = rt();
                 r.inbox_cache = None;
                 r.classified.clear();
+                r.store.save_classified(&[]);
             }
             _ => {
                 return Err(
@@ -734,6 +762,9 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
             }
         }
         emit_card(&app, true);
+        if matches!(kind.as_str(), "delete" | "junk" | "undelete" | "unjunk") {
+            emit_board_changed(&app);
+        }
         return Ok(());
     }
     match kind.as_str() {
@@ -782,8 +813,10 @@ pub async fn mail_config_set(
         let mut r = rt();
         r.inbox_cache = None;
         r.classified.clear();
+        r.store.save_classified(&[]);
         r.store.set_backend(config)
     };
+    emit_board_changed(&app);
     poll(&app).await;
     saved
 }
@@ -1231,7 +1264,12 @@ pub async fn mail_classify(app: AppHandle, limit: Option<usize>) -> Result<Class
         })
         .collect();
     let total_reported_opt = (total_reported > items.len()).then_some(total_reported);
-    rt().classified = items.clone();
+    {
+        let mut r = rt();
+        r.classified = items.clone();
+        r.store.save_classified(&items);
+    }
+    emit_board_changed(&app);
     Ok(ClassifyResult {
         items,
         note,

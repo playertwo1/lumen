@@ -91,6 +91,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         "Lumen only opens pages on the domains in this list, which starts empty. Subdomains are included. A page outside the list is refused, and so is one that redirects outside it: add the domain here yourself.",
       ),
       emptyText: t("No domain allowed yet."),
+      emptyDetail:
+        "Adicione o primeiro domínio abaixo para permitir que o Lumen abra páginas apenas onde você autorizar.",
+      emptyActionLabel: "Adicionar domínio",
       items: config.dominios,
       placeholder: t("Domain"),
       value: typed,
