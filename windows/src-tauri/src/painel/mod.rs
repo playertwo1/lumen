@@ -21,7 +21,7 @@ use tauri::{AppHandle, State, WebviewWindow};
 
 use crate::island::{self, BigSize};
 use crate::mochi::MochiRuntime;
-use crate::whatsapp::kanban::{self, Board, CardKind, Column};
+use crate::whatsapp::kanban::{self, Board, Column};
 use crate::whatsapp::{self, aprovar, pessoal, resposta};
 
 /// Quantas mensagens de uma conversa o painel mostra (a cópia da J1 já guarda no máximo isso).
@@ -366,13 +366,6 @@ pub fn painel_move(
     kanban::move_any(&id, &token, to)
 }
 
-/// Só cartões de conversa e de e-mail têm tela no painel; o resto do quadro (tarefa, promessa) fica no Hub.
-#[allow(dead_code)]
-pub fn is_shown_kind(kind: CardKind, column: Column) -> bool {
-    matches!(kind, CardKind::Conversation | CardKind::Email)
-        && matches!(column, Column::NeedsYou | Column::ToDo | Column::Waiting)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -457,16 +450,6 @@ mod tests {
         store.upsert(A, "Ana Sintetica", vec![msg(1, false)]);
         assert!(messages_view(&store, "0000000000000000").is_none());
         assert!(messages_view(&store, "").is_none());
-    }
-
-    #[test]
-    fn only_conversation_and_email_cards_in_the_open_columns_have_a_screen() {
-        assert!(is_shown_kind(CardKind::Conversation, Column::NeedsYou));
-        assert!(is_shown_kind(CardKind::Email, Column::Waiting));
-        assert!(!is_shown_kind(CardKind::Conversation, Column::Done));
-        assert!(!is_shown_kind(CardKind::Email, Column::WontDo));
-        assert!(!is_shown_kind(CardKind::Session, Column::NeedsYou));
-        assert!(!is_shown_kind(CardKind::Session, Column::ToDo));
     }
 
     fn block_on<T>(f: impl std::future::Future<Output = T>) -> T {

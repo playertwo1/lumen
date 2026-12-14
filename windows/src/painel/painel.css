@@ -151,14 +151,6 @@
   padding: 4px 12px;
 }
 
-.pn-link {
-  all: unset;
-  cursor: default;
-  margin-left: 10px;
-  color: #7dd3fc;
-  text-decoration: underline;
-}
-
 /* ── Corpo: lista à esquerda, detalhe à direita ── */
 
 /* O corpo e, por cima dele, o chat do Lumen ("Pergunte ao Lumen"). */
@@ -599,17 +591,6 @@
   gap: 12px;
   margin-top: auto;
   padding-top: 6px;
-}
-
-.pn-tools {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 10px;
-  padding: 0 2px 6px;
-}
-
-.pn-tools .pn-btn {
-  padding: 9px 10px;
 }
 
 /* ── Conversas ── */
@@ -1053,11 +1034,6 @@
   white-space: nowrap;
 }
 
-.pn-tools .pn-btn {
-  min-width: 0;
-  white-space: nowrap;
-}
-
 @media (max-width: 1500px), (max-height: 820px) {
   .pn {
     gap: 10px;
@@ -1101,16 +1077,6 @@
 
   .pn-pane-head {
     font-size: 18px;
-  }
-
-  .pn-tools {
-    gap: 6px;
-  }
-
-  .pn-tools .pn-btn {
-    padding: 8px 6px;
-    gap: 5px;
-    font-size: 12.5px;
   }
 
   .pn-triage-row {
@@ -2084,14 +2050,6 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   overflow-wrap: break-word;
 }
 
-/* Em Pendências no quadro, o subtítulo limita a duas linhas com reticências para manter os itens legíveis. */
-.pn-dia-pendencias .pn-row-sub {
-  display: -webkit-box;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-  overflow: hidden;
-}
-
 /* A coluna da direita: o cartão Tarefas ocupa toda a altura com o campo inline fixo no topo e a lista rolando. */
 .pn-dia .pn-col > .pn-dia-tarefas {
   flex: 1 1 0;
@@ -2541,18 +2499,6 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: 8px 14px;
-}
-
-.pn-q-bar-title {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font: 600 17px var(--font);
-  color: var(--ink);
-}
-
-.pn-q-bar-title svg {
-  color: var(--green-2);
 }
 
 .pn-q-error {
