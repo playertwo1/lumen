@@ -2,7 +2,7 @@
 // only watches, it never swallows a key); the paste, through SendInput; and
 // the app in front, from the foreground window's program.
 
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -868,13 +868,24 @@ unsafe fn focused_uia_control_type() -> Option<i32> {
 /// thread, reading only numeric `UIA_ControlTypePropertyId`. Fails open
 /// (`false`) on timeout or COM error so slow apps do not block valid pasting.
 fn uia_focused_element_is_menu() -> bool {
+    // Só uma consulta UIA por vez: se uma anterior travou, não empilha threads.
+    static UIA_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
+    if UIA_IN_FLIGHT
+        .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+        .is_err()
+    {
+        return false;
+    }
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
         .name("coucou-flow-uia-menu".into())
         .spawn(move || {
-            let _ = tx.send(unsafe { focused_uia_control_type() });
+            let result = unsafe { focused_uia_control_type() };
+            UIA_IN_FLIGHT.store(false, Ordering::Release);
+            let _ = tx.send(result);
         });
     if spawned.is_err() {
+        UIA_IN_FLIGHT.store(false, Ordering::Release);
         return false;
     }
     rx.recv_timeout(UIA_MENU_TIMEOUT)
