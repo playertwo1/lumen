@@ -1433,7 +1433,7 @@ pub async fn search_inbox(
     limit: usize,
 ) -> Result<Vec<Message>, String> {
     if cfg.is_nativo() {
-        return nativo::listar(limit, raw_query, filter)
+        return nativo::buscar(limit, raw_query, filter)
             .await
             .map(|l| l.messages);
     }
