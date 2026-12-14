@@ -462,12 +462,14 @@ impl CancelEpoch {
     }
 }
 
-/// Whether a Ctrl, Alt (AltGr included) or Win modifier outside `watched_vks`
-/// is currently held. On PT-BR ABNT2 keyboards, Right Alt (AltGr, `0xA5`)
-/// emits a paired Left Ctrl (`0xA2`), so `0xA2` is not treated as a foreign
-/// modifier when `0xA5` is part of the watched shortcut.
+/// Whether a Ctrl, Alt (AltGr included), Shift or Win modifier outside
+/// `watched_vks` is currently held. On PT-BR ABNT2 keyboards, Right Alt
+/// (AltGr, `0xA5`) emits a paired Left Ctrl (`0xA2`), so `0xA2` is not treated
+/// as a foreign modifier when `0xA5` is part of the watched shortcut.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn is_foreign_modifier_held(watched_vks: &[u32], is_down: impl Fn(u32) -> bool) -> bool {
+    const VK_LSHIFT: u32 = 0xA0;
+    const VK_RSHIFT: u32 = 0xA1;
     const VK_LCONTROL: u32 = 0xA2;
     const VK_RCONTROL: u32 = 0xA3;
     const VK_LMENU: u32 = 0xA4;
@@ -477,6 +479,8 @@ pub fn is_foreign_modifier_held(watched_vks: &[u32], is_down: impl Fn(u32) -> bo
 
     let watches_altgr = watched_vks.contains(&VK_RMENU);
     [
+        VK_LSHIFT,
+        VK_RSHIFT,
         VK_LCONTROL,
         VK_RCONTROL,
         VK_LMENU,
@@ -491,6 +495,18 @@ pub fn is_foreign_modifier_held(watched_vks: &[u32], is_down: impl Fn(u32) -> bo
         }
         is_down(vk)
     })
+}
+
+/// Whether a non-watched key press (`vk`) should emit `KeyEvent::Other` to
+/// cancel an active hold or tap-wait. Returns `false` only for the paired Left
+/// Ctrl (`0xA2`) emitted alongside Right Alt / AltGr (`0xA5`) on ABNT2 and
+/// similar layouts when `0xA5` is in `watched_vks`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn should_cancel_on_other_key(watched_vks: &[u32], vk: u32) -> bool {
+    const VK_LCONTROL: u32 = 0xA2;
+    const VK_RMENU: u32 = 0xA5;
+
+    !(vk == VK_LCONTROL && watched_vks.contains(&VK_RMENU))
 }
 
 /// Keys that, pressed and let go alone, open a menu: the left Alt (the app's
@@ -670,7 +686,10 @@ mod tests {
 
     #[test]
     fn altgr_paired_left_ctrl_is_not_treated_as_foreign_modifier() {
+        let vk_lshift = 0xA0;
+        let vk_rshift = 0xA1;
         let vk_lcontrol = 0xA2;
+        let vk_rcontrol = 0xA3;
         let vk_lmenu = 0xA4;
         let vk_rmenu = 0xA5;
         let vk_lwin = 0x5B;
@@ -684,15 +703,57 @@ mod tests {
             is_foreign_modifier_held(&[vk_rmenu], |vk| vk == vk_rmenu || vk == vk_lcontrol);
         assert!(cancel_should_fire("F8", foreign));
 
-        // Another real foreign modifier (e.g. Left Win) still blocks custom cancel.
+        // Another real foreign modifier (e.g. Left Win, Left Shift, Right Shift) still blocks.
         assert!(is_foreign_modifier_held(&[vk_rmenu], |vk| {
             vk == vk_rmenu || vk == vk_lcontrol || vk == vk_lwin
         }));
+        assert!(is_foreign_modifier_held(&[vk_rmenu], |vk| {
+            vk == vk_rmenu || vk == vk_lcontrol || vk == vk_lshift
+        }));
+        assert!(is_foreign_modifier_held(&[vk_rmenu], |vk| {
+            vk == vk_rmenu || vk == vk_lcontrol || vk == vk_rshift
+        }));
 
-        // Watching Left Alt: VK_LCONTROL is NOT paired and IS treated as foreign.
+        // Watching Left Alt: VK_LCONTROL, VK_LSHIFT, and VK_RSHIFT are all foreign.
         assert!(is_foreign_modifier_held(&[vk_lmenu], |vk| {
             vk == vk_lmenu || vk == vk_lcontrol
         }));
+        assert!(is_foreign_modifier_held(&[vk_lmenu], |vk| {
+            vk == vk_lmenu || vk == vk_lshift
+        }));
+        assert!(is_foreign_modifier_held(&[vk_lmenu], |vk| {
+            vk == vk_lmenu || vk == vk_rshift
+        }));
+
+        // Watching a combo that includes Left Shift does not treat Left Shift as foreign,
+        // but still treats Right Shift as foreign.
+        assert!(!is_foreign_modifier_held(&[vk_lmenu, vk_lshift], |vk| {
+            vk == vk_lmenu || vk == vk_lshift
+        }));
+        assert!(is_foreign_modifier_held(&[vk_lmenu, vk_lshift], |vk| {
+            vk == vk_lmenu || vk == vk_lshift || vk == vk_rshift
+        }));
+        // Watching Right Shift does not treat Right Shift as foreign, but treats Left Shift as foreign.
+        assert!(!is_foreign_modifier_held(&[vk_rshift], |vk| {
+            vk == vk_rshift
+        }));
+        assert!(is_foreign_modifier_held(&[vk_rshift], |vk| {
+            vk == vk_rshift || vk == vk_lshift
+        }));
+
+        // should_cancel_on_other_key: only exempts VK_LCONTROL when VK_RMENU is watched.
+        assert!(!should_cancel_on_other_key(&[vk_rmenu], vk_lcontrol));
+        assert!(should_cancel_on_other_key(&[vk_rmenu], vk_lshift));
+        assert!(should_cancel_on_other_key(&[vk_rmenu], vk_rshift));
+        assert!(should_cancel_on_other_key(&[vk_rmenu], vk_rcontrol));
+        assert!(should_cancel_on_other_key(&[vk_rmenu], vk_lwin));
+        assert!(should_cancel_on_other_key(&[vk_rmenu], 0x56)); // 'V'
+
+        // When watching Left Alt (not AltGr), VK_LCONTROL and Shift cancel holds.
+        assert!(should_cancel_on_other_key(&[vk_lmenu], vk_lcontrol));
+        assert!(should_cancel_on_other_key(&[vk_lmenu], vk_lshift));
+        assert!(should_cancel_on_other_key(&[vk_lmenu], vk_rshift));
+        assert!(should_cancel_on_other_key(&[vk_lmenu], 0x56));
     }
 
     #[test]

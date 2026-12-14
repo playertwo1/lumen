@@ -27,13 +27,8 @@ pub fn step(held: bool, down: bool) -> Hold {
     }
 }
 
-#[cfg(windows)]
 pub use real::sync;
 
-#[cfg(not(windows))]
-pub fn sync(_app: &tauri::AppHandle, _on: bool) {}
-
-#[cfg(windows)]
 mod real {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{self, Sender};

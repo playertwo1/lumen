@@ -29,10 +29,7 @@ test("a key is written the way it is printed", () => {
   setLanguage("en");
   assert.equal(keyLabel("left_alt"), "Left Alt");
   assert.equal(keyLabel("custom:AltLeft+ShiftLeft+KeyF"), "Alt + Shift + F");
-  assert.equal(
-    keyLabel("custom:ControlLeft+MetaLeft", "linux"),
-    "Ctrl + Super",
-  );
+  assert.equal(keyLabel("custom:ControlLeft+MetaLeft"), "Ctrl + Win");
   assert.equal(keyLabel("custom:AltRight"), "Right Alt");
   assert.equal(keyLabel("custom:F9"), "F9");
   assert.equal(keyLabel("custom:"), "Right Ctrl");
@@ -45,49 +42,28 @@ test("a key is written the way it is printed", () => {
   assert.equal(keyLabel("left_ctrl"), "Ctrl de gauche");
 });
 
-test("dictation is ready with Whisper chosen and downloaded, even without Parakeet", () => {
+test("dictation model uses Whisper weights for Whisper, Arara, and legacy unknown preferences", () => {
   const ready = { state: "ready" };
   const missing = { state: "missing" };
-  const s = (speechModel, parakeet, whisper) => ({
+  const s = (speechModel, whisper) => ({
     prefs: { speechModel },
-    models: { parakeet, whisper, downloadMb: 0 },
+    models: { whisper, whisperMb: 1066 },
   });
-  assert.equal(dictationModel(s("whisper", missing, ready)).state, "ready");
+  assert.equal(dictationModel(s("whisper", ready)).state, "ready");
+  assert.equal(dictationModel(s("whisper", missing)).state, "missing");
+  assert.equal(dictationModel(s("whisper", undefined)).state, "missing");
   assert.equal(
-    dictationModel(s("whisper", ready, missing)).state,
-    "ready",
-    "Whisper missing: Parakeet, as in Rust",
-  );
-  assert.equal(
-    dictationModel(s("parakeet", missing, ready)).state,
-    "missing",
-    "Parakeet chosen: Whisper doesn't count",
-  );
-  assert.equal(
-    dictationModel(s("whisper", missing, undefined)).state,
-    "missing",
-  );
-  assert.equal(
-    dictationModel(s("arara_pt_br", missing, ready)),
+    dictationModel(s("arara_pt_br", ready)),
     ready,
     "Arara shares installed Whisper",
   );
-  assert.equal(
-    dictationModel(s("arara_pt_br", ready, missing)),
-    missing,
-    "Arara does not silently fall back",
-  );
+  assert.equal(dictationModel(s("arara_pt_br", missing)), missing);
   const downloading = { state: "downloading", fraction: 0.5 };
+  assert.equal(dictationModel(s("arara_pt_br", downloading)), downloading);
+  assert.equal(dictationModel(s("arara_pt_br", undefined)).state, "missing");
   assert.equal(
-    dictationModel(s("arara_pt_br", ready, downloading)),
-    downloading,
-  );
-  assert.equal(
-    dictationModel(s("arara_pt_br", ready, undefined)).state,
-    "missing",
-  );
-  assert.equal(
-    dictationModel({ ...s("arara_pt_br", ready, missing), platform: "linux" }),
-    ready,
+    dictationModel(s("legacy_removed_engine", ready)).state,
+    "ready",
+    "Unknown legacy speechModel falls back to Whisper",
   );
 });

@@ -879,7 +879,6 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
             true
         }
         crate::proativo::broker::Surface::Toast => {
-            #[cfg(windows)]
             let shown = if let Some(toasts) =
                 app.try_state::<crate::permission_notifications::PermissionToasts>()
             {
@@ -894,11 +893,6 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
             } else {
                 false
             };
-            #[cfg(not(windows))]
-            let shown = {
-                let _ = format_reminder_subtitle(item);
-                false
-            };
             if shown {
                 let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
             }
@@ -909,15 +903,11 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
 }
 
 fn clear_task_toast(app: &AppHandle, task_id: &str) {
-    #[cfg(windows)]
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
         crate::permission_notifications::clear_task_reminder(&toasts, task_id);
     }
-    #[cfg(not(windows))]
-    let _ = (app, task_id);
 }
 
-#[cfg(windows)]
 pub fn handle_toast_action(
     app: &AppHandle,
     task_id: &str,
@@ -1031,12 +1021,9 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     }
 
     let recording = mgr.voice.lock().unwrap().is_some();
-    #[cfg(windows)]
     let windows_notifications_available = app
         .try_state::<crate::permission_notifications::PermissionToasts>()
         .is_some_and(|t| t.is_available());
-    #[cfg(not(windows))]
-    let windows_notifications_available = false;
 
     TasksSnapshot {
         items,
@@ -1065,7 +1052,7 @@ fn plain_task_input(text: String) -> CreateTaskInput {
     }
 }
 
-/// Cria uma tarefa só com o título (ex.: "Virar tarefa" no Anotador), pelo mesmo caminho de `tasks_create`.
+/// Cria uma tarefa só com o título (ex.: "Virar tarefa" no Anotador), pelo mesmo caminho de `LocalState::create_and_enqueue`.
 pub fn create_plain(app: &AppHandle, text: String) -> Result<TodoItem, String> {
     let mgr = get(app).ok_or_else(|| "Gerenciador de tarefas indisponível.".to_string())?;
     let item = mgr
@@ -1247,24 +1234,6 @@ pub fn tasks_confirm_proposal(
         },
         now_utc_ms(),
     )?;
-    let _ = mgr.wake_tx.send(());
-    let _ = mgr.sync_wake_tx.send(());
-    emit_tasks_changed(&app);
-    emit_task_sync_state(&app, &mgr);
-    Ok(item)
-}
-
-#[tauri::command]
-pub fn tasks_create(
-    app: AppHandle,
-    mgr: State<Arc<TaskManager>>,
-    input: CreateTaskInput,
-) -> Result<TodoItem, String> {
-    let item = mgr
-        .local
-        .lock()
-        .unwrap()
-        .create_and_enqueue(input, now_utc_ms())?;
     let _ = mgr.wake_tx.send(());
     let _ = mgr.sync_wake_tx.send(());
     emit_tasks_changed(&app);

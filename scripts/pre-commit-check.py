@@ -12,7 +12,7 @@ Modes:
                 changed.
 
 Scoping flags:
-  --project <name>              Limit project checks (windows, relay, android/relay).
+  --project <name>              Limit project checks (windows, android/relay).
   --skip-project <name>         Exclude project(s) from project checks.
   --only-privacy-and-versions   Run only privacy/secret scans, workflow checks, and Windows version alignment.
 
@@ -64,9 +64,6 @@ WORKFLOW_REQUIRED_PATHS: dict[str, tuple[str, ...]] = {
         "biome.json",
         "windows/package.json",
         "windows/package-lock.json",
-    ),
-    ".github/workflows/relay.yml": (
-        "biome.json",
     ),
 }
 
@@ -143,15 +140,6 @@ SCANNER_SELF_TEST_FILES = {
     "windows/tests/repo-scan.test.mjs",
 }
 
-# Narrow upstream-only exceptions for pre-existing Mac source comments/markers.
-UPSTREAM_PRIVATE_KEY_MARKER_FILES = {
-    "NotchBuddy/Sources/App/PortfolioController.swift",
-}
-UPSTREAM_MAC_PATH_COMMENT_FILES = {
-    "NotchBuddy/Sources/App/HookServer.swift",
-    "NotchBuddy/Sources/Phone/SessionDetailView.swift",
-}
-
 HUNK_HEADER_RE = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
 
 WORKFLOW_USES_RE = re.compile(r"^(\s*)(?:-\s+)?uses\s*:\s*(.+)$")
@@ -160,7 +148,6 @@ FULL_COMMIT_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 
 TS_PROJECTS: list[tuple[str, list[str]]] = [
     ("windows", ["npx", "tsc", "--noEmit"]),
-    ("relay", ["npm", "run", "typecheck"]),
     ("android/relay", ["npm", "run", "typecheck"]),
 ]
 
@@ -177,7 +164,6 @@ BIOME_PROJECT_PREFIXES: dict[str, tuple[str, ...]] = {
         "windows/synthetic/",
         "windows/dev/",
     ),
-    "relay": ("relay/",),
     "android/relay": ("android/relay/",),
 }
 BIOME_SCOPED_FILE_LIMIT = 200
@@ -267,18 +253,14 @@ def scan_line(rel_path: str, line_no: int, line: str) -> list[Finding]:
     findings: list[Finding] = []
 
     if PRIVATE_KEY_PATTERN.search(line):
-        if not (
-            rel_path in UPSTREAM_PRIVATE_KEY_MARKER_FILES
-            and ("for marker in" in line or "END PRIVATE " + "KEY" in line)
-        ):
-            findings.append(
-                Finding(
-                    path=rel_path,
-                    line=line_no,
-                    category="private key",
-                    detail="PEM private key header detected",
-                )
+        findings.append(
+            Finding(
+                path=rel_path,
+                line=line_no,
+                category="private key",
+                detail="PEM private key header detected",
             )
+        )
 
     for label, pattern in SECRET_PATTERNS:
         for match in pattern.finditer(line):
@@ -301,12 +283,6 @@ def scan_line(rel_path: str, line_no: int, line: str) -> list[Finding]:
         for match in pattern.finditer(line):
             username = match.group(1)
             if is_allowed_username(username):
-                continue
-            if (
-                kind == "macOS user path"
-                and rel_path in UPSTREAM_MAC_PATH_COMMENT_FILES
-                and username.lower() == "louis"
-            ):
                 continue
             findings.append(
                 Finding(
