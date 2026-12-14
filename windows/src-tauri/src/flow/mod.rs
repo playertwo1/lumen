@@ -23,7 +23,7 @@ pub mod text;
 pub mod os;
 
 use crate::sync_ext::LockExt;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -57,14 +57,28 @@ pub enum KeyEvent {
 
 struct MicTest {
     stop: Arc<AtomicBool>,
-    capture: audio::Capture,
+    stop_capture: Option<Box<dyn FnOnce() + Send>>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl MicTest {
+    fn new(
+        stop: Arc<AtomicBool>,
+        mut capture: audio::Capture,
+        thread: Option<std::thread::JoinHandle<()>>,
+    ) -> Self {
+        Self {
+            stop,
+            stop_capture: Some(Box::new(move || capture.stop())),
+            thread,
+        }
+    }
+
     fn shutdown(mut self) {
         self.stop.store(true, Ordering::Relaxed);
-        self.capture.stop();
+        if let Some(stop_capture) = self.stop_capture.take() {
+            stop_capture();
+        }
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -227,6 +241,8 @@ pub struct Flow {
     pub store: Mutex<Store>,
     running: Mutex<Option<Running>>,
     mic_test: Mutex<Option<MicTest>>,
+    /// Generation counter incremented on every stop/start to cancel stale async mic-test starts.
+    mic_test_gen: AtomicU64,
     /// A cancel makes every dictation still being written out stale (nothing is pasted late).
     epoch: logic::CancelEpoch,
     /// Ephemeral RAM-only buffer of the single most recent failed take.
@@ -334,6 +350,7 @@ impl Flow {
             store: Mutex::new(Store::load_from(dir)),
             running: Mutex::new(None),
             mic_test: Mutex::new(None),
+            mic_test_gen: AtomicU64::new(0),
             epoch: logic::CancelEpoch::default(),
             last_failed: Mutex::new(None),
             pending: Arc::new(AtomicUsize::new(0)),
@@ -428,6 +445,7 @@ pub fn setup(app: &AppHandle) {
         store: Mutex::new(Store::empty()),
         running: Mutex::new(None),
         mic_test: Mutex::new(None),
+        mic_test_gen: AtomicU64::new(0),
         epoch: logic::CancelEpoch::default(),
         last_failed: Mutex::new(None),
         pending: Arc::new(AtomicUsize::new(0)),
@@ -1743,7 +1761,7 @@ fn delivery_feedback(delivery: paste::Delivery, restore: paste::Restore) -> Deli
             }
         }
         paste::Delivery::ClipboardFailed => DeliveryFeedback {
-            phase: Some("failed"),
+            phase: Some("clipboardFailed"),
             rest_after_ms: Some(1800),
             announcement: Some(DeliveryAnnouncement {
                 icon: "clipboard",
@@ -2043,9 +2061,18 @@ pub async fn flow_running_apps() -> Vec<RunningApp> {
     .unwrap_or_default()
 }
 
+async fn run_flow_copy<F>(copy_fn: F) -> bool
+where
+    F: FnOnce() -> bool + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(copy_fn)
+        .await
+        .unwrap_or(false)
+}
+
 #[tauri::command]
-pub fn flow_copy(text: String) -> bool {
-    paste::copy(&text)
+pub async fn flow_copy(text: String) -> bool {
+    run_flow_copy(move || paste::copy(&text)).await
 }
 
 #[tauri::command]
@@ -2054,72 +2081,156 @@ pub fn flow_paste_again(app: AppHandle, flow: State<Arc<Flow>>) {
     std::thread::spawn(move || paste_again(&app, &flow));
 }
 
-/// Stops an active live microphone test and resets the Hub level meter.
-pub fn stop_mic_test(app: &AppHandle, flow: &Arc<Flow>) {
-    let active = flow.mic_test.lock_or_recover().take();
+fn stop_mic_test_inner(flow: &Flow) -> (u64, bool) {
+    let (generation, active) = {
+        let mut slot = flow.mic_test.lock_or_recover();
+        let generation = flow
+            .mic_test_gen
+            .fetch_add(1, Ordering::SeqCst)
+            .wrapping_add(1);
+        (generation, slot.take())
+    };
     if let Some(test) = active {
         test.shutdown();
+        (generation, true)
+    } else {
+        (generation, false)
+    }
+}
+
+fn stop_mic_test_with_reset(flow: &Flow, on_reset: impl FnOnce()) -> u64 {
+    let (generation, had_active) = stop_mic_test_inner(flow);
+    if had_active {
+        on_reset();
+    }
+    generation
+}
+
+fn finish_mic_test_start(flow: &Flow, generation: u64, test: MicTest) -> bool {
+    let mut slot = flow.mic_test.lock_or_recover();
+    if flow.mic_test_gen.load(Ordering::SeqCst) != generation {
+        drop(slot);
+        test.shutdown();
+        return false;
+    }
+    let previous = slot.replace(test);
+    drop(slot);
+    if let Some(prev) = previous {
+        prev.shutdown();
+    }
+    true
+}
+
+async fn run_mic_test_start<R, F>(flow: Arc<Flow>, on_reset: R, open_test: F) -> Result<(), String>
+where
+    R: FnOnce() + Send + 'static,
+    F: FnOnce(u64) -> Result<Option<MicTest>, String> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(move || {
+        let generation = stop_mic_test_with_reset(&flow, on_reset);
+        if flow.mic_test_gen.load(Ordering::SeqCst) != generation {
+            return Ok(());
+        }
+        if let Some(test) = open_test(generation)? {
+            finish_mic_test_start(&flow, generation, test);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(|e| format!("mic test start task failed: {e}"))?
+}
+
+async fn run_mic_test_stop(flow: Arc<Flow>, on_reset: impl FnOnce() + Send + 'static) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        stop_mic_test_with_reset(&flow, on_reset);
+    })
+    .await;
+}
+
+/// Stops an active live microphone test and resets the Hub level meter.
+pub fn stop_mic_test(app: &AppHandle, flow: &Arc<Flow>) {
+    stop_mic_test_with_reset(flow, || {
         let _ = app.emit_to(
             crate::HUB_LABEL,
             "flow-bands",
             [0.0f32; logic::bands::COUNT],
         );
-    }
+    });
 }
 
 /// Starts a local-only microphone level test that streams `flow-bands` to the Hub
 /// without buffering samples or writing anything to disk.
 #[tauri::command]
-pub fn flow_mic_test_start(
+pub async fn flow_mic_test_start(
     app: AppHandle,
-    flow: State<Arc<Flow>>,
+    flow: State<'_, Arc<Flow>>,
     mic: Option<String>,
 ) -> Result<(), String> {
     let flow = flow.inner().clone();
-    stop_mic_test(&app, &flow);
-    let chosen_mic = mic.filter(|s| !s.trim().is_empty()).or_else(|| {
-        let saved = flow.store.lock_or_recover().prefs.mic.clone();
-        if saved.trim().is_empty() {
-            None
-        } else {
-            Some(saved)
-        }
-    });
-    let meter = Arc::new(Mutex::new(audio::BandMeter::default()));
-    let feed_meter = meter.clone();
-    let capture = audio::Capture::start(audio::Source::Mic(chosen_mic), move |samples| {
-        feed_meter.lock_or_recover().feed(samples);
-    })?;
-    let stop = Arc::new(AtomicBool::new(false));
-    let stop_flag = stop.clone();
-    let app_emit = app.clone();
-    let thread = std::thread::Builder::new()
-        .name("lumen-mic-test".into())
-        .spawn(move || {
-            while !stop_flag.load(Ordering::Relaxed) {
-                let levels = meter.lock_or_recover().levels;
-                if crate::hub_is_shown() {
-                    let _ = app_emit.emit_to(crate::HUB_LABEL, "flow-bands", levels);
+    let app_for_stop = app.clone();
+    let flow_for_open = flow.clone();
+    run_mic_test_start(
+        flow,
+        move || {
+            let _ = app_for_stop.emit_to(
+                crate::HUB_LABEL,
+                "flow-bands",
+                [0.0f32; logic::bands::COUNT],
+            );
+        },
+        move |generation| {
+            let chosen_mic = mic.filter(|s| !s.trim().is_empty()).or_else(|| {
+                let saved = flow_for_open.store.lock_or_recover().prefs.mic.clone();
+                if saved.trim().is_empty() {
+                    None
+                } else {
+                    Some(saved)
                 }
-                std::thread::sleep(Duration::from_millis(33));
+            });
+            let meter = Arc::new(Mutex::new(audio::BandMeter::default()));
+            let feed_meter = meter.clone();
+            let mut capture =
+                audio::Capture::start(audio::Source::Mic(chosen_mic), move |samples| {
+                    feed_meter.lock_or_recover().feed(samples);
+                })?;
+            if flow_for_open.mic_test_gen.load(Ordering::SeqCst) != generation {
+                capture.stop();
+                return Ok(None);
             }
-        })
-        .ok();
-    let previous = flow.mic_test.lock_or_recover().replace(MicTest {
-        stop,
-        capture,
-        thread,
-    });
-    if let Some(prev) = previous {
-        prev.shutdown();
-    }
-    Ok(())
+            let stop = Arc::new(AtomicBool::new(false));
+            let stop_flag = stop.clone();
+            let app_emit = app.clone();
+            let thread = std::thread::Builder::new()
+                .name("lumen-mic-test".into())
+                .spawn(move || {
+                    while !stop_flag.load(Ordering::Relaxed) {
+                        let levels = meter.lock_or_recover().levels;
+                        if crate::hub_is_shown() {
+                            let _ = app_emit.emit_to(crate::HUB_LABEL, "flow-bands", levels);
+                        }
+                        std::thread::sleep(Duration::from_millis(33));
+                    }
+                })
+                .ok();
+            Ok(Some(MicTest::new(stop, capture, thread)))
+        },
+    )
+    .await
 }
 
 /// Stops any active microphone level test.
 #[tauri::command]
-pub fn flow_mic_test_stop(app: AppHandle, flow: State<Arc<Flow>>) {
-    stop_mic_test(&app, flow.inner());
+pub async fn flow_mic_test_stop(app: AppHandle, flow: State<'_, Arc<Flow>>) -> Result<(), String> {
+    let flow = flow.inner().clone();
+    run_mic_test_stop(flow, move || {
+        let _ = app.emit_to(
+            crate::HUB_LABEL,
+            "flow-bands",
+            [0.0f32; logic::bands::COUNT],
+        );
+    })
+    .await;
+    Ok(())
 }
 
 #[tauri::command]
@@ -2456,7 +2567,7 @@ mod take_tests {
             paste::Delivery::ClipboardFailed,
             paste::Restore::NotApplicable,
         );
-        assert_eq!(fb.phase, Some("failed"));
+        assert_eq!(fb.phase, Some("clipboardFailed"));
         assert_eq!(fb.rest_after_ms, Some(1800));
         let alert = fb
             .announcement
@@ -3061,5 +3172,102 @@ mod take_tests {
         assert!(flow.can_reset_pill_to_idle(CaptureOwner::Agent));
         assert!(!flow.can_reset_pill_to_idle(CaptureOwner::Dictation));
         drop(agent_lease);
+    }
+
+    #[test]
+    fn flow_copy_yields_on_current_thread_runtime_while_actor_blocks() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("current-thread tokio runtime");
+
+        rt.block_on(async {
+            let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
+            let (release_tx, release_rx) = mpsc::channel::<()>();
+
+            let copy_task = tokio::spawn(run_flow_copy(move || {
+                let _ = started_tx.send(());
+                release_rx.recv().is_ok()
+            }));
+
+            // Wait until the blocking copy worker is actively blocked.
+            started_rx.await.expect("blocking copy worker started");
+
+            // Another task on the same current-thread runtime must run immediately
+            // without waiting for the blocked copy call to return.
+            let progressed = Arc::new(AtomicBool::new(false));
+            let progressed_flag = progressed.clone();
+            let ui_task = tokio::spawn(async move {
+                progressed_flag.store(true, Ordering::SeqCst);
+            });
+            ui_task.await.expect("concurrent UI task must not starve");
+            assert!(progressed.load(Ordering::SeqCst));
+            assert!(!copy_task.is_finished());
+
+            release_tx.send(()).expect("release blocked copy worker");
+            assert!(copy_task.await.expect("copy task join"));
+
+            // Join errors (e.g. panic in blocking worker) resolve safely to false.
+            let panicked = run_flow_copy(|| panic!("simulated clipboard worker panic")).await;
+            assert!(!panicked);
+        });
+    }
+
+    #[test]
+    fn overlapping_mic_test_stop_cancels_pending_start_without_storing_stale_test() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("current-thread tokio runtime");
+
+        rt.block_on(async {
+            let flow = Arc::new(test_flow());
+            let (open_started_tx, open_started_rx) = tokio::sync::oneshot::channel::<()>();
+            let (release_open_tx, release_open_rx) = mpsc::channel::<()>();
+            let shutdown_called = Arc::new(AtomicBool::new(false));
+            let shutdown_flag = shutdown_called.clone();
+
+            let start_task = tokio::spawn(run_mic_test_start(
+                flow.clone(),
+                || {},
+                move |_generation| {
+                    let _ = open_started_tx.send(());
+                    let _ = release_open_rx.recv();
+                    Ok(Some(MicTest {
+                        stop: Arc::new(AtomicBool::new(false)),
+                        stop_capture: Some(Box::new(move || {
+                            shutdown_flag.store(true, Ordering::SeqCst);
+                        })),
+                        thread: None,
+                    }))
+                },
+            ));
+
+            // Wait until the blocking Capture::start worker is in flight.
+            open_started_rx.await.expect("mic open worker started");
+            assert!(!start_task.is_finished());
+
+            // An overlapping stop must run immediately on the current-thread runtime
+            // while the start worker is blocked, advancing the generation counter.
+            let gen_before_stop = flow.mic_test_gen.load(Ordering::SeqCst);
+            run_mic_test_stop(flow.clone(), || {}).await;
+            assert_eq!(
+                flow.mic_test_gen.load(Ordering::SeqCst),
+                gen_before_stop.wrapping_add(1)
+            );
+
+            // Release the blocked open worker: it must shut down the stale MicTest
+            // immediately and leave flow.mic_test empty.
+            release_open_tx.send(()).expect("release mic open worker");
+            assert_eq!(start_task.await.expect("start task join"), Ok(()));
+            assert!(
+                shutdown_called.load(Ordering::SeqCst),
+                "stale MicTest capture must be shut down when generation changed"
+            );
+            assert!(
+                flow.mic_test.lock_or_recover().is_none(),
+                "stale MicTest must not be stored after overlapping stop"
+            );
+        });
     }
 }

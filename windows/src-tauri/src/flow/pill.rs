@@ -41,7 +41,7 @@ pub struct LivePreview {
 #[derive(Debug, Clone, Serialize, PartialEq, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct PillState {
-    /// "idle", "listening", "thinking", "locked", "copied", "failed", "pastedAgain".
+    /// "idle", "listening", "thinking", "locked", "copied", "failed", "clipboardFailed", "pastedAgain".
     pub phase: String,
     pub live_preview: Option<LivePreview>,
     pub mascot: PillMascot,

@@ -10720,6 +10720,9 @@
     "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.": {
       "pt-BR": "O Windows bloqueou a colagem automática nesta janela elevada: o texto foi copiado, pressione Ctrl+V."
     },
+    "Clipboard unavailable": {
+      "pt-BR": "Área de transferência indisponível"
+    },
     "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.": {
       "pt-BR": "Copia o último ditado para a área de transferência: clique onde quiser e aperte Ctrl+V."
     },

@@ -23,7 +23,7 @@ pub fn wake(app: &AppHandle) {
 
 /// Sobe o laço se há algo ligado e ele ainda não existe.
 pub fn ensure(app: &AppHandle) {
-    if !super::wanted() || RUNNING.swap(true, Ordering::AcqRel) {
+    if !super::wanted(app) || RUNNING.swap(true, Ordering::AcqRel) {
         return;
     }
     let app = app.clone();
@@ -39,7 +39,7 @@ pub fn ensure(app: &AppHandle) {
                 None => {
                     RUNNING.store(false, Ordering::Release);
                     // Alguém ligou algo entre a decisão de parar e agora: continua, sem criar outro laço.
-                    if !super::wanted() || RUNNING.swap(true, Ordering::AcqRel) {
+                    if !super::wanted(&app) || RUNNING.swap(true, Ordering::AcqRel) {
                         break;
                     }
                 }
