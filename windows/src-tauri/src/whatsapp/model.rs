@@ -298,6 +298,15 @@ impl Inbox {
         outcome
     }
 
+    /// Whether a conversation should appear in the pill under `filters`.
+    pub fn is_visible(c: &Conversation, filters: &Filters) -> bool {
+        !filters.silenced
+            && !filters.ignored.contains(&c.id)
+            && (!c.is_group
+                || !filters.mute_groups
+                || c.messages.iter().any(|m| m.mentions_me && !m.from_me))
+    }
+
     /// The conversations the pill lists: muted groups without unread mentions stay out of it.
     pub fn visible(&self, filters: &Filters) -> Vec<&Conversation> {
         if filters.silenced {
@@ -305,18 +314,20 @@ impl Inbox {
         }
         self.sorted()
             .into_iter()
-            .filter(|c| {
-                !filters.ignored.contains(&c.id)
-                    && (!c.is_group
-                        || !filters.mute_groups
-                        || c.messages.iter().any(|m| m.mentions_me && !m.from_me))
-            })
+            .filter(|c| Self::is_visible(c, filters))
             .collect()
     }
 
     /// Unread messages in the conversations the pill shows.
     pub fn visible_unread(&self, filters: &Filters) -> u32 {
-        self.visible(filters).iter().map(|c| c.unread).sum()
+        if filters.silenced {
+            return 0;
+        }
+        self.conversations
+            .values()
+            .filter(|c| Self::is_visible(c, filters))
+            .map(|c| c.unread)
+            .sum()
     }
 
     pub fn remove(&mut self, chat: &str) {
@@ -660,6 +671,57 @@ mod tests {
         let c = &inbox.conversations["1@s.whatsapp.net"];
         assert_eq!(c.messages.len(), 50);
         assert_eq!(c.messages.last().unwrap().id, "m59");
+    }
+
+    #[test]
+    fn is_visible_and_visible_unread_match_filters_without_sorting() {
+        let mut inbox = Inbox::default();
+        let mut f = Filters::default();
+
+        // Direct chat: visible with 2 unread.
+        let dm = "5500000000001@s.whatsapp.net";
+        inbox.add(msg("d1", dm, 1), &f, None, false);
+        inbox.add(msg("d2", dm, 2), &f, None, false);
+
+        // Ignored chat: added before being ignored, then hidden.
+        let ignored = "5500000000002@s.whatsapp.net";
+        inbox.add(msg("i1", ignored, 3), &f, None, false);
+        f.ignored.insert(ignored.into());
+
+        // Muted group without mention: hidden.
+        let quiet_group = "120363000000000010@g.us";
+        inbox.add(msg("qg1", quiet_group, 4), &f, None, false);
+
+        // Muted group with an older mention inside the 50-message buffer: visible.
+        let mentioned_group = "120363000000000011@g.us";
+        let mut mention = msg("mg0", mentioned_group, 5);
+        mention.mentions_me = true;
+        inbox.add(mention, &f, None, false);
+        for i in 1..Inbox::KEEP {
+            inbox.add(
+                msg(&format!("mg{i}"), mentioned_group, 5 + i as i64),
+                &f,
+                None,
+                false,
+            );
+        }
+
+        assert!(Inbox::is_visible(&inbox.conversations[dm], &f));
+        assert!(!Inbox::is_visible(&inbox.conversations[ignored], &f));
+        assert!(!Inbox::is_visible(&inbox.conversations[quiet_group], &f));
+        assert!(Inbox::is_visible(&inbox.conversations[mentioned_group], &f));
+        assert_eq!(
+            inbox.conversations[mentioned_group].messages.len(),
+            Inbox::KEEP
+        );
+
+        let expected_unread: u32 = inbox.visible(&f).iter().map(|c| c.unread).sum();
+        assert_eq!(inbox.visible_unread(&f), expected_unread);
+        assert_eq!(inbox.visible_unread(&f), 2 + Inbox::KEEP as u32);
+
+        f.silenced = true;
+        assert!(!Inbox::is_visible(&inbox.conversations[dm], &f));
+        assert_eq!(inbox.visible_unread(&f), 0);
     }
 
     #[test]

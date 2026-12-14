@@ -34,7 +34,7 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use gateway::{Kind, Link, WebhookEvent};
 use install::Step;
@@ -166,6 +166,8 @@ pub struct SettingsView {
 
 /// How many conversations Settings offers to silence by name.
 const RECENT_CHATS: usize = 50;
+/// Trailing messages included in `IslandView` for the currently open chat (matches `lastMessages`).
+const ISLAND_OPEN_MESSAGES: usize = 10;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "result", rename_all = "camelCase")]
@@ -283,12 +285,41 @@ impl Ctl {
     }
 
     fn island_view(&self) -> IslandView {
+        let sorted = self.inbox.sorted();
+        self.island_view_from_sorted(&sorted)
+    }
+
+    fn island_view_from_sorted(&self, sorted: &[&Conversation]) -> IslandView {
         let filters = self.filters();
+        let mut conversations = Vec::new();
+        let mut unread = 0u32;
+        if !filters.silenced {
+            for c in sorted {
+                if !Inbox::is_visible(c, &filters) {
+                    continue;
+                }
+                unread += c.unread;
+                let keep = if self.open_chat.as_deref() == Some(c.id.as_str()) {
+                    ISLAND_OPEN_MESSAGES
+                } else {
+                    1
+                };
+                let start = c.messages.len().saturating_sub(keep);
+                conversations.push(Conversation {
+                    id: c.id.clone(),
+                    name: c.name.clone(),
+                    is_group: c.is_group,
+                    messages: c.messages[start..].to_vec(),
+                    unread: c.unread,
+                    last_activity: c.last_activity,
+                });
+            }
+        }
         IslandView {
             on: self.should_run() && self.provider.is_some(),
             link: self.link.clone(),
-            conversations: self.inbox.visible(&filters).into_iter().cloned().collect(),
-            unread: self.inbox.visible_unread(&filters),
+            conversations,
+            unread,
             sending: self.sending,
             send_error: self.send_error.clone(),
             down: self.down,
@@ -296,12 +327,16 @@ impl Ctl {
         }
     }
 
+    #[cfg(test)]
     fn settings_view(&self) -> SettingsView {
-        let path = self.prefs.gowa_path.trim();
-        let recent = self
-            .inbox
-            .sorted()
-            .into_iter()
+        let sorted = self.inbox.sorted();
+        self.settings_view_from_sorted(&sorted, is_gowa_installed(&self.prefs.gowa_path))
+    }
+
+    fn settings_view_from_sorted(&self, sorted: &[&Conversation], installed: bool) -> SettingsView {
+        let recent = sorted
+            .iter()
+            .copied()
             .filter(|c| !self.prefs.ignored.contains(&c.id))
             .take(RECENT_CHATS)
             .map(|c| IgnoredChat {
@@ -319,7 +354,7 @@ impl Ctl {
             qr: self.qr.clone(),
             me: self.me.as_deref().map(model::display_number),
             install: self.install.clone(),
-            installed: !path.is_empty() && process::is_runnable(std::path::Path::new(path)),
+            installed,
             gowa_dir: process::working_dir().to_string_lossy().into_owned(),
             pill_active: self.pill_active,
             ignored: self
@@ -341,17 +376,34 @@ impl Ctl {
     }
 }
 
+fn is_gowa_installed(gowa_path: &str) -> bool {
+    let path = gowa_path.trim();
+    !path.is_empty() && process::is_runnable(std::path::Path::new(path))
+}
+
 // ── Telling the pages ─────────────────────────────────────────────────────────
 
 /// Both pages redraw from what changed. Never called with the lock held.
 fn changed() {
     let Some(app) = APP.get() else { return };
-    let (island, settings) = {
+    let need_settings = app.get_webview_window(crate::HUB_LABEL).is_some();
+    let (island, settings_and_path) = {
         let c = ctl();
-        (c.island_view(), c.settings_view())
+        let sorted = c.inbox.sorted();
+        let island = c.island_view_from_sorted(&sorted);
+        let settings_and_path = need_settings.then(|| {
+            (
+                c.settings_view_from_sorted(&sorted, false),
+                c.prefs.gowa_path.clone(),
+            )
+        });
+        (island, settings_and_path)
     };
     let _ = app.emit_to(crate::island::WINDOW_LABEL, ISLAND_EVENT, island);
-    let _ = app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, settings);
+    if let Some((mut settings, gowa_path)) = settings_and_path {
+        settings.installed = is_gowa_installed(&gowa_path);
+        let _ = app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, settings);
+    }
 }
 
 fn pill(event: PillEvent) {
@@ -1015,23 +1067,35 @@ fn needs_name(c: &mut Ctl, chat: &str) -> Option<String> {
     Some(chat.to_string())
 }
 
+async fn resolve_group_names<F: FnMut()>(
+    provider: &Provider,
+    gen: u64,
+    groups: Vec<String>,
+    mut on_changed: F,
+) {
+    let mut renamed = false;
+    for chat in groups {
+        let Some(name) = provider.group_name(&chat).await else {
+            continue;
+        };
+        let mut c = ctl();
+        if c.generation != gen {
+            return;
+        }
+        c.inbox.rename(&chat, &name);
+        renamed = true;
+    }
+    if renamed {
+        on_changed();
+    }
+}
+
 fn name_groups(provider: Arc<Provider>, gen: u64, groups: Vec<String>) {
     if groups.is_empty() {
         return;
     }
     spawn(async move {
-        for chat in groups {
-            let Some(name) = provider.group_name(&chat).await else {
-                continue;
-            };
-            let mut c = ctl();
-            if c.generation != gen {
-                return;
-            }
-            c.inbox.rename(&chat, &name);
-            drop(c);
-            changed();
-        }
+        resolve_group_names(&provider, gen, groups, changed).await;
     });
 }
 
@@ -1435,7 +1499,16 @@ fn ignored_rows(
 #[tauri::command]
 pub fn whatsapp_settings(window: WebviewWindow) -> Result<SettingsView, String> {
     crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
-    Ok(ctl().settings_view())
+    let (mut settings, gowa_path) = {
+        let c = ctl();
+        let sorted = c.inbox.sorted();
+        (
+            c.settings_view_from_sorted(&sorted, false),
+            c.prefs.gowa_path.clone(),
+        )
+    };
+    settings.installed = is_gowa_installed(&gowa_path);
+    Ok(settings)
 }
 
 /// The silence: until a moment (ms Unix), `SILENCE_FOREVER` for "until I turn it back on", 0 to
@@ -2653,5 +2726,391 @@ mod tests {
                 "newest preview {key} should be retained"
             );
         }
+    }
+
+    #[test]
+    fn island_view_trims_messages_preserves_inbox_keep_and_handles_edge_cases() {
+        let mut c = fresh_ctl();
+        let closed_chat = "5500000000001@s.whatsapp.net";
+        let open_chat = "5500000000002@s.whatsapp.net";
+        let mentioned_group = "120363000000000001@g.us";
+        let quiet_group = "120363000000000002@g.us";
+        let empty_chat = "5500000000003@s.whatsapp.net";
+
+        let mut batch = Vec::new();
+        for i in 0..60i64 {
+            let mut m1 = Message::new(
+                &format!("c{i}"),
+                closed_chat,
+                closed_chat,
+                &format!("closed {i}"),
+                1_700_000_000_000 + i * 1000,
+            );
+            m1.sender_name = "Alice".into();
+            batch.push(m1);
+
+            let mut m2 = Message::new(
+                &format!("o{i}"),
+                open_chat,
+                open_chat,
+                &format!("open {i}"),
+                1_700_000_100_000 + i * 1000,
+            );
+            m2.sender_name = "Bob".into();
+            batch.push(m2);
+        }
+
+        // Muted group kept visible only by its oldest message in the 50-message buffer.
+        let mut mention = Message::new(
+            "g0",
+            mentioned_group,
+            "5500000000099@s.whatsapp.net",
+            "ping @me",
+            1_700_000_200_000,
+        );
+        mention.mentions_me = true;
+        batch.push(mention);
+        for i in 1..Inbox::KEEP as i64 {
+            batch.push(Message::new(
+                &format!("g{i}"),
+                mentioned_group,
+                "5500000000099@s.whatsapp.net",
+                &format!("chatter {i}"),
+                1_700_000_200_000 + i * 1000,
+            ));
+        }
+
+        // Muted group without mention stays hidden.
+        batch.push(Message::new(
+            "q0",
+            quiet_group,
+            "5500000000088@s.whatsapp.net",
+            "quiet",
+            1_700_000_300_000,
+        ));
+
+        ingest(&mut c, batch);
+        // Zero-message conversation must project cleanly without panicking.
+        c.inbox.conversations.insert(
+            empty_chat.into(),
+            Conversation {
+                id: empty_chat.into(),
+                name: "Vazio".into(),
+                is_group: false,
+                messages: Vec::new(),
+                unread: 0,
+                last_activity: 1_700_000_000_000,
+            },
+        );
+        c.open_chat = Some(open_chat.into());
+
+        // Inbox still retains full 50-message history for every active chat.
+        assert_eq!(
+            c.inbox.conversations[closed_chat].messages.len(),
+            Inbox::KEEP
+        );
+        assert_eq!(c.inbox.conversations[open_chat].messages.len(), Inbox::KEEP);
+        assert_eq!(
+            c.inbox.conversations[mentioned_group].messages.len(),
+            Inbox::KEEP
+        );
+
+        let view = c.island_view();
+        assert_eq!(view.conversations.len(), 4);
+        assert_eq!(view.unread, c.inbox.visible_unread(&c.filters()));
+
+        let by_id: std::collections::HashMap<&str, &Conversation> = view
+            .conversations
+            .iter()
+            .map(|conv| (conv.id.as_str(), conv))
+            .collect();
+
+        // Closed chat has only its trailing message.
+        assert_eq!(by_id[closed_chat].messages.len(), 1);
+        assert_eq!(by_id[closed_chat].messages[0].id, "c59");
+
+        // Open chat has trailing ISLAND_OPEN_MESSAGES (10) messages, oldest first.
+        assert_eq!(by_id[open_chat].messages.len(), ISLAND_OPEN_MESSAGES);
+        assert_eq!(by_id[open_chat].messages[0].id, "o50");
+        assert_eq!(
+            by_id[open_chat].messages[ISLAND_OPEN_MESSAGES - 1].id,
+            "o59"
+        );
+
+        // Muted group with older mention stays visible, trimmed to its last message.
+        assert_eq!(by_id[mentioned_group].messages.len(), 1);
+        assert_eq!(
+            by_id[mentioned_group].messages[0].id,
+            format!("g{}", Inbox::KEEP - 1)
+        );
+
+        // Zero-message conversation has empty messages.
+        assert!(by_id[empty_chat].messages.is_empty());
+        assert!(!by_id.contains_key(quiet_group));
+    }
+
+    #[test]
+    fn name_groups_batches_broadcasts_skips_unresolved_and_respects_generation() {
+        use super::provider::test_support::{concurrent_fake_bridge, MockReply};
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let (base, _stats) = concurrent_fake_bridge(move |_method, target| {
+            if target.starts_with("/devices") {
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: r#"{"results":[{"id":"coucou","state":"logged_in"}]}"#.into(),
+                    delay: Duration::ZERO,
+                };
+            }
+            if target.starts_with("/group/info") {
+                let group_id = target
+                    .split("group_id=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("")
+                    .replace("%40", "@");
+                if group_id.contains("missing") {
+                    return MockReply::Json {
+                        status: "404 Not Found",
+                        body: r#"{"code":"NOT_FOUND"}"#.into(),
+                        delay: Duration::ZERO,
+                    };
+                }
+                let suffix = group_id.split('@').next().unwrap_or("x");
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: format!(r#"{{"results":{{"Name":"Grupo {suffix}"}}}}"#),
+                    delay: Duration::ZERO,
+                };
+            }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"error":"not found"}"#.into(),
+                delay: Duration::ZERO,
+            }
+        });
+
+        let provider = Arc::new(Provider::new(Kind::Gowa, base, None).unwrap());
+
+        // 1. Batch of 5 resolved groups emits exactly once.
+        let gen = reset_panel_state(Some(provider.clone()));
+        let groups: Vec<String> = (0..5)
+            .map(|i| format!("12036300000000000{i}@g.us"))
+            .collect();
+        {
+            let mut c = ctl();
+            c.prefs.mute_groups = false;
+            let filters = c.filters();
+            for (i, g) in groups.iter().enumerate() {
+                c.inbox.add(
+                    Message::new(
+                        &format!("gm{i}"),
+                        g,
+                        "5500000000001@s.whatsapp.net",
+                        "oi",
+                        1_700_000_000_000 + i as i64,
+                    ),
+                    &filters,
+                    None,
+                    false,
+                );
+            }
+        }
+        let mut emits = 0usize;
+        block_on(resolve_group_names(&provider, gen, groups.clone(), || {
+            emits += 1;
+        }));
+        assert_eq!(emits, 1, "batch rename must emit once");
+        {
+            let c = ctl();
+            for g in &groups {
+                let suffix = g.split('@').next().unwrap();
+                assert_eq!(c.inbox.conversations[g].name, format!("Grupo {suffix}"));
+            }
+        }
+
+        // 2. Unresolved groups skip emit completely.
+        let missing = vec![
+            "missing1@g.us".to_string(),
+            "missing2@g.us".to_string(),
+            "missing3@g.us".to_string(),
+        ];
+        let mut missing_emits = 0usize;
+        block_on(resolve_group_names(&provider, gen, missing, || {
+            missing_emits += 1;
+        }));
+        assert_eq!(missing_emits, 0, "unresolved groups must not emit");
+
+        // 3. Stale generation aborts early without emitting.
+        let stale_gen = gen + 99;
+        let mut stale_emits = 0usize;
+        block_on(resolve_group_names(&provider, stale_gen, groups, || {
+            stale_emits += 1;
+        }));
+        assert_eq!(stale_emits, 0, "stale generation must abort without emit");
+
+        reset_panel_state(None);
+    }
+
+    #[test]
+    fn benchmark_island_view_trimming_and_group_rename_batching() {
+        use super::provider::test_support::{concurrent_fake_bridge, MockReply};
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let (base, _stats) = concurrent_fake_bridge(move |_method, target| {
+            if target.starts_with("/devices") {
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: r#"{"results":[{"id":"coucou","state":"logged_in"}]}"#.into(),
+                    delay: Duration::ZERO,
+                };
+            }
+            if target.starts_with("/group/info") {
+                let group_id = target
+                    .split("group_id=")
+                    .nth(1)
+                    .and_then(|s| s.split('&').next())
+                    .unwrap_or("")
+                    .replace("%40", "@");
+                let suffix = group_id.split('@').next().unwrap_or("x");
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: format!(r#"{{"results":{{"Name":"Equipe {suffix}"}}}}"#),
+                    delay: Duration::ZERO,
+                };
+            }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"error":"not found"}"#.into(),
+                delay: Duration::ZERO,
+            }
+        });
+
+        let provider = Arc::new(Provider::new(Kind::Gowa, base, None).unwrap());
+        let gen = reset_panel_state(Some(provider.clone()));
+
+        let total_chats = 40usize;
+        let unnamed_groups_count = 15usize;
+        let mut unnamed_groups = Vec::with_capacity(unnamed_groups_count);
+
+        {
+            let mut c = ctl();
+            c.prefs.mute_groups = false;
+            let filters = c.filters();
+            for chat_idx in 0..total_chats {
+                let jid = if chat_idx < unnamed_groups_count {
+                    let g = format!("120363000000000{chat_idx:03}@g.us");
+                    unnamed_groups.push(g.clone());
+                    g
+                } else {
+                    format!("5500000000{chat_idx:03}@s.whatsapp.net")
+                };
+                for m_idx in 0..Inbox::KEEP {
+                    let mut m = Message::new(
+                        &format!("b_{chat_idx}_{m_idx}"),
+                        &jid,
+                        "5500000000999@s.whatsapp.net",
+                        "Mensagem de teste com payload representativo para benchmark do IslandView.",
+                        1_700_000_000_000 + (chat_idx as i64 * 100 + m_idx as i64) * 1000,
+                    );
+                    if chat_idx >= unnamed_groups_count {
+                        m.sender_name = format!("Contato {chat_idx:02}");
+                    }
+                    c.inbox.add(m, &filters, None, false);
+                }
+            }
+            // One open chat (10 messages), 39 closed chats (1 message each).
+            c.open_chat = Some(format!(
+                "5500000000{:03}@s.whatsapp.net",
+                unnamed_groups_count
+            ));
+        }
+
+        let (baseline_bytes, postfix_bytes, baseline_build_us, postfix_build_us) = {
+            let c = ctl();
+            let build_baseline = || {
+                let filters = c.filters();
+                IslandView {
+                    on: c.should_run() && c.provider.is_some(),
+                    link: c.link.clone(),
+                    conversations: c.inbox.visible(&filters).into_iter().cloned().collect(),
+                    unread: c.inbox.visible_unread(&filters),
+                    sending: c.sending,
+                    send_error: c.send_error.clone(),
+                    down: c.down,
+                    silenced_until: c.prefs.silenced_until,
+                }
+            };
+
+            let baseline_view = build_baseline();
+            let postfix_view = c.island_view();
+            assert_eq!(baseline_view.conversations.len(), total_chats);
+            assert_eq!(postfix_view.conversations.len(), total_chats);
+            assert_eq!(baseline_view.unread, postfix_view.unread);
+
+            let baseline_bytes = serde_json::to_vec(&baseline_view).unwrap().len();
+            let postfix_bytes = serde_json::to_vec(&postfix_view).unwrap().len();
+
+            let iterations = 100usize;
+            let t0 = Instant::now();
+            for _ in 0..iterations {
+                std::hint::black_box(build_baseline());
+            }
+            let baseline_build_us = t0.elapsed().as_micros();
+
+            let t1 = Instant::now();
+            for _ in 0..iterations {
+                std::hint::black_box(c.island_view());
+            }
+            let postfix_build_us = t1.elapsed().as_micros();
+
+            (
+                baseline_bytes,
+                postfix_bytes,
+                baseline_build_us,
+                postfix_build_us,
+            )
+        };
+
+        let baseline_broadcasts = unnamed_groups_count;
+        let mut postfix_broadcasts = 0usize;
+        block_on(resolve_group_names(
+            &provider,
+            gen,
+            unnamed_groups.clone(),
+            || {
+                postfix_broadcasts += 1;
+            },
+        ));
+
+        assert_eq!(postfix_broadcasts, 1);
+        assert!(
+            postfix_bytes * 10 < baseline_bytes,
+            "expected >10x payload reduction: baseline={baseline_bytes}B postfix={postfix_bytes}B"
+        );
+        {
+            let c = ctl();
+            for g in &unnamed_groups {
+                let suffix = g.split('@').next().unwrap();
+                assert_eq!(c.inbox.conversations[g].name, format!("Equipe {suffix}"));
+            }
+        }
+
+        println!(
+            "BENCHMARK (40 chats x 50 msgs, 15 unnamed groups):\n  IslandView JSON bytes: {} B -> {} B ({:.1}x smaller)\n  name_groups broadcasts: {} -> {}\n  island_view build (100x): {} us -> {} us",
+            baseline_bytes,
+            postfix_bytes,
+            baseline_bytes as f64 / postfix_bytes as f64,
+            baseline_broadcasts,
+            postfix_broadcasts,
+            baseline_build_us,
+            postfix_build_us,
+        );
+
+        reset_panel_state(None);
     }
 }
