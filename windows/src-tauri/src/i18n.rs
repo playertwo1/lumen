@@ -1088,6 +1088,7 @@ mod tests {
             "Delete learned rule “{name}”?",
             "Delete persona “{name}”? This cannot be undone.",
             "Delete note “{name}” and its comments?",
+            "Clipboard unavailable",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

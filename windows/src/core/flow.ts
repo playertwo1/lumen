@@ -426,6 +426,7 @@ export interface PillState {
     | "locked"
     | "copied"
     | "failed"
+    | "clipboardFailed"
     | "pastedAgain";
   edge: Edge;
   /** "wayland" where the desktop holds the shortcut. */
