@@ -47,25 +47,110 @@ export function getFocusable(container: HTMLElement): HTMLElement[] {
   return out;
 }
 
+export type RestoreFocusTarget =
+  | boolean
+  | HTMLElement
+  | null
+  | (() => HTMLElement | null);
+
 export interface TrapFocusOptions {
   /** Element to focus when the trap activates (defaults to first focusable child, or container). */
   initialFocus?: HTMLElement | null;
   /** Called when Escape is pressed inside the trapped container. */
   onEscape?: () => void;
+  /** Optional guard deciding whether Escape should invoke `onEscape`. */
+  shouldHandleEscape?: () => boolean;
   /** Whether to move focus immediately on activation (default: true). */
   autoFocus?: boolean;
+  /**
+   * Focus restoration target when the trap releases:
+   * - `true`: restores `document.activeElement` captured on activation
+   * - `HTMLElement`: restores focus to the given element
+   * - `() => HTMLElement | null`: resolves the element to restore focus to on release
+   */
+  restoreFocus?: RestoreFocusTarget;
+  /**
+   * Trigger control that opened the overlay (or a resolver if it may be re-rendered).
+   * Sets `aria-expanded="true"` on activation and `aria-expanded="false"` on release.
+   */
+  trigger?: HTMLElement | null | (() => HTMLElement | null);
+  /**
+   * Sibling/background containers to isolate with `inert` and `aria-hidden="true"`
+   * while the overlay is open, restoring their prior state on release.
+   */
+  inertTargets?: readonly (HTMLElement | null | undefined)[];
+}
+
+export interface ReleaseTrapOptions {
+  /** Set to false to suppress focus restoration when releasing (e.g. parent view closing). */
+  restoreFocus?: boolean;
+}
+
+interface SavedInertState {
+  el: HTMLElement;
+  hadInertAttr: boolean;
+  prevInertProp: boolean | undefined;
+  prevAriaHidden: string | null;
+}
+
+function resolveElement(
+  ref: HTMLElement | null | undefined | (() => HTMLElement | null),
+): HTMLElement | null {
+  if (typeof ref === "function") return ref();
+  return ref ?? null;
 }
 
 /**
- * Traps Tab/Shift+Tab keyboard focus inside `container` and optionally handles Escape.
- * Returns a cleanup function that removes the listener.
+ * Traps Tab/Shift+Tab keyboard focus inside `container` and optionally handles Escape,
+ * trigger `aria-expanded` synchronization, background `inert` isolation, and focus restoration.
+ * Returns an idempotent cleanup function that removes the listener and restores state.
  */
 export function trapFocus(
   container: HTMLElement,
   opts: TrapFocusOptions = {},
-): () => void {
+): (releaseOpts?: ReleaseTrapOptions) => void {
+  const capturedFocus = document.activeElement as HTMLElement | null;
+
+  const initialTrigger = resolveElement(opts.trigger);
+  if (initialTrigger) initialTrigger.setAttribute("aria-expanded", "true");
+
+  const savedInert: SavedInertState[] = [];
+  const seen = new Set<HTMLElement>();
+  for (const target of opts.inertTargets ?? []) {
+    if (
+      !target ||
+      seen.has(target) ||
+      target === container ||
+      (typeof target.contains === "function" && target.contains(container))
+    ) {
+      continue;
+    }
+    seen.add(target);
+    const inertEl = target as HTMLElement & { inert?: boolean };
+    const hadInertAttr =
+      typeof target.hasAttribute === "function"
+        ? target.hasAttribute("inert")
+        : target.getAttribute("inert") !== null;
+    const prevInertProp = inertEl.inert;
+    const prevAriaHidden = target.getAttribute("aria-hidden");
+    savedInert.push({
+      el: target,
+      hadInertAttr,
+      prevInertProp,
+      prevAriaHidden,
+    });
+    try {
+      inertEl.inert = true;
+    } catch {
+      /* read-only inert in minimal DOM mocks */
+    }
+    target.setAttribute("inert", "");
+    target.setAttribute("aria-hidden", "true");
+  }
+
   const onKeyDown = (e: KeyboardEvent) => {
     if (e.key === "Escape" && opts.onEscape) {
+      if (opts.shouldHandleEscape && !opts.shouldHandleEscape()) return;
       e.preventDefault();
       e.stopPropagation();
       opts.onEscape();
@@ -104,9 +189,50 @@ export function trapFocus(
     target.focus();
   }
 
-  return () => {
+  let released = false;
+  return (releaseOpts?: ReleaseTrapOptions) => {
+    if (released) return;
+    released = true;
+
     if (typeof container.removeEventListener === "function") {
       container.removeEventListener("keydown", onKeyDown);
+    }
+
+    for (const saved of savedInert) {
+      const inertEl = saved.el as unknown as { inert?: boolean };
+      try {
+        if (saved.prevInertProp === undefined) {
+          delete inertEl.inert;
+        } else {
+          inertEl.inert = saved.prevInertProp;
+        }
+      } catch {
+        /* ignore in minimal DOM mocks */
+      }
+      if (saved.hadInertAttr) saved.el.setAttribute("inert", "");
+      else saved.el.removeAttribute("inert");
+
+      if (saved.prevAriaHidden === null)
+        saved.el.removeAttribute("aria-hidden");
+      else saved.el.setAttribute("aria-hidden", saved.prevAriaHidden);
+    }
+
+    const releaseTrigger = resolveElement(opts.trigger);
+    if (releaseTrigger) releaseTrigger.setAttribute("aria-expanded", "false");
+
+    if (releaseOpts?.restoreFocus !== false && opts.restoreFocus) {
+      const target =
+        opts.restoreFocus === true
+          ? capturedFocus
+          : resolveElement(opts.restoreFocus);
+      if (
+        target &&
+        target !== document.body &&
+        target.isConnected !== false &&
+        typeof target.focus === "function"
+      ) {
+        target.focus();
+      }
     }
   };
 }
@@ -152,13 +278,11 @@ export function wireTablist<K extends string>(
     if (panelId && !panel.id) panel.id = panelId;
   }
 
-  const ownedOutside: string[] = [];
   tabs.forEach((item, index) => {
     item.tab.id = item.id;
     item.tab.setAttribute("role", "tab");
     const controls = item.controls ?? panelId;
     if (controls) item.tab.setAttribute("aria-controls", controls);
-    if (!tablist.contains(item.tab)) ownedOutside.push(item.id);
 
     item.tab.addEventListener("keydown", (e: KeyboardEvent) => {
       let nextIndex = -1;
@@ -176,11 +300,7 @@ export function wireTablist<K extends string>(
     });
   });
 
-  if (ownedOutside.length > 0) {
-    tablist.setAttribute("aria-owns", ownedOutside.join(" "));
-  } else {
-    tablist.removeAttribute("aria-owns");
-  }
+  tablist.removeAttribute("aria-owns");
 
   let currentActive: K | null = opts.active;
 

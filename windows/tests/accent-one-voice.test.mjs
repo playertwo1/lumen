@@ -1,0 +1,191 @@
+// Static CSS and token drift guard for the One Voice Rule (DESIGN.md):
+// enforces copper-amber (#E99A3D) for shared focus rings, primary controls,
+// active tabs, and generic music player integration across Island, Panel,
+// Hub, and Settings while preserving third-party brand colors.
+
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const srcDir = resolve(dirname(fileURLToPath(import.meta.url)), "../src");
+
+function readSrc(relPath) {
+  return readFileSync(resolve(srcDir, relPath), "utf8");
+}
+
+function stripComments(css) {
+  return css.replace(/\/\*[\s\S]*?\*\//g, "");
+}
+
+function findRuleBody(css, selectorPattern) {
+  const clean = stripComments(css);
+  const ruleRegex = /([^{}]+)\{([^{}]*)\}/g;
+  for (const match of clean.matchAll(ruleRegex)) {
+    const selector = match[1].trim();
+    if (selectorPattern.test(selector)) {
+      return match[2];
+    }
+  }
+  return null;
+}
+
+test("shared focus token uses copper-amber #E99A3D and keeps dark separator and forced-colors fallback", () => {
+  const css = stripComments(readSrc("focus-tokens.css"));
+  assert.match(css, /--focus-ring-color:\s*#E99A3D\s*;/i);
+  assert.match(css, /--focus-ring-separator:\s*#0b0c0e\s*;/i);
+  assert.match(css, /@media\s*\(forced-colors:\s*active\)/);
+});
+
+test("no window stylesheet contains banned teal, indigo, purple, or legacy notification accent hexes", () => {
+  const stylesheets = [
+    "focus-tokens.css",
+    "style.css",
+    "hub/hub.css",
+    "settings/settings.css",
+    "painel/painel.css",
+  ];
+  const bannedHexes = [
+    "#5eead4",
+    "#2dd4bf",
+    "#8b93ff",
+    "#c9ceff",
+    "#e0e7ff",
+    "#c4b5fd",
+    "#c084fc",
+    "#6e56cf",
+    "#8b5cf6",
+    "#9ed0ff",
+  ];
+  const bannedRegex = new RegExp(`(${bannedHexes.join("|")})\\b`, "gi");
+
+  for (const file of stylesheets) {
+    const css = stripComments(readSrc(file));
+    const matches = [...css.matchAll(bannedRegex)].map((m) => m[1]);
+    assert.deepEqual(
+      matches,
+      [],
+      `Banned accent/focus hex color(s) found in ${file}: ${matches.join(", ")}`,
+    );
+  }
+});
+
+test("primary controls and active tabs in painel.css and settings.css use copper-amber tokens instead of solid white", () => {
+  const painelCss = readSrc("painel/painel.css");
+  const settingsCss = readSrc("settings/settings.css");
+
+  const pnTabOn = findRuleBody(painelCss, /^\.pn-tab\.on$/);
+  assert.ok(pnTabOn, "expected .pn-tab.on rule in painel.css");
+  assert.match(pnTabOn, /background:\s*var\(--hub-accent-soft\)/);
+  assert.doesNotMatch(pnTabOn, /background:\s*(var\(--ink\)|#fff)/i);
+
+  const pnBtnPrimary = findRuleBody(painelCss, /^\.pn-btn\.primary$/);
+  assert.ok(pnBtnPrimary, "expected .pn-btn.primary rule in painel.css");
+  assert.match(pnBtnPrimary, /background:\s*var\(--hub-accent\)/);
+  assert.match(pnBtnPrimary, /color:\s*var\(--hub-on-accent\)/);
+
+  const pnBtnPrimaryHover = findRuleBody(painelCss, /\.pn-btn\.primary:hover/);
+  assert.ok(pnBtnPrimaryHover, "expected .pn-btn.primary:hover in painel.css");
+  assert.doesNotMatch(pnBtnPrimaryHover, /background:\s*#fff/i);
+
+  const settingsPrimary = findRuleBody(
+    settingsCss,
+    /^#settings-root\s+button\.primary$/,
+  );
+  assert.ok(
+    settingsPrimary,
+    "expected #settings-root button.primary in settings.css",
+  );
+  assert.match(settingsPrimary, /background:\s*var\(--hub-accent\)/);
+  assert.match(settingsPrimary, /color:\s*var\(--hub-on-accent\)/);
+
+  const settingsPrimaryHover = findRuleBody(
+    settingsCss,
+    /#settings-root\s+button\.primary:hover/,
+  );
+  assert.ok(
+    settingsPrimaryHover,
+    "expected #settings-root button.primary:hover in settings.css",
+  );
+  assert.doesNotMatch(settingsPrimaryHover, /background:\s*#fff/i);
+});
+
+test("panel toggles, tags, and island launcher/notification accents resolve to copper-amber or neutral tokens", () => {
+  const painelCss = readSrc("painel/painel.css");
+  const styleCss = readSrc("style.css");
+
+  const launchToggleOn = findRuleBody(painelCss, /^\.pn-launch-toggle\.on$/);
+  assert.ok(launchToggleOn, "expected .pn-launch-toggle.on in painel.css");
+  assert.match(launchToggleOn, /var\(--hub-accent-soft\)/);
+  assert.match(launchToggleOn, /var\(--hub-accent\)/);
+
+  const emailTag = findRuleBody(painelCss, /^\.pn-q-tag\[data-kind="email"\]$/);
+  assert.ok(emailTag, 'expected .pn-q-tag[data-kind="email"] in painel.css');
+  assert.doesNotMatch(emailTag, /#93c5fd|rgba\(\s*96\s*,\s*165\s*,\s*250/i);
+
+  const sessaoTag = findRuleBody(
+    painelCss,
+    /^\.pn-q-tag\[data-kind="sessao"\]$/,
+  );
+  assert.ok(sessaoTag, 'expected .pn-q-tag[data-kind="sessao"] in painel.css');
+  assert.match(sessaoTag, /var\(--hub-accent\)/);
+  assert.match(sessaoTag, /var\(--hub-accent-soft\)/);
+
+  const launchChipOn = findRuleBody(styleCss, /^\.launch-chip\.on$/);
+  assert.ok(launchChipOn, "expected .launch-chip.on in style.css");
+  assert.match(launchChipOn, /var\(--hub-accent-soft\)/);
+
+  const phaseExecuting = findRuleBody(
+    styleCss,
+    /^\.mochi-run-status\.phase-executing$/,
+  );
+  assert.ok(
+    phaseExecuting,
+    "expected .mochi-run-status.phase-executing in style.css",
+  );
+  assert.match(phaseExecuting, /var\(--hub-accent-soft\)/);
+  assert.match(phaseExecuting, /var\(--hub-accent\)/);
+
+  const avCount = findRuleBody(styleCss, /^\.av-card\s+\.av-count$/);
+  assert.ok(avCount, "expected .av-card .av-count in style.css");
+  assert.match(avCount, /var\(--hub-accent\)/);
+  assert.match(avCount, /var\(--hub-accent-soft\)/);
+});
+
+test("integration_player uses copper-amber #E99A3D while preserving third-party brand colors", () => {
+  const settingsMain = readSrc("settings/main.ts");
+  const pillsTs = readSrc("core/pills.ts");
+  const musicTs = readSrc("views/music.ts");
+
+  assert.match(
+    settingsMain,
+    /id:\s*"integration_player"[\s\S]*?color:\s*"#E99A3D"/,
+  );
+  assert.doesNotMatch(
+    settingsMain,
+    /id:\s*"integration_player"[\s\S]*?color:\s*"#8B5CF6"/i,
+  );
+
+  // Preserve third-party brand colors for Spotify and YouTube Music.
+  assert.match(
+    settingsMain,
+    /id:\s*"integration_spotify"[\s\S]*?color:\s*"#1DB954"/,
+  );
+  assert.match(
+    settingsMain,
+    /id:\s*"integration_youtubemusic"[\s\S]*?color:\s*"#FF0033"/,
+  );
+
+  assert.match(pillsTs, /id:\s*"integration_player"[\s\S]*?color:\s*"#E99A3D"/);
+  assert.doesNotMatch(
+    pillsTs,
+    /id:\s*"integration_player"[\s\S]*?color:\s*"#8B5CF6"/i,
+  );
+
+  assert.match(
+    musicTs,
+    /pillDefinition\(PLAYER_ID\)\?\.color\s*\?\?\s*"#E99A3D"/,
+  );
+  assert.doesNotMatch(musicTs, /#8B5CF6/i);
+});

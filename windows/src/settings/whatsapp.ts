@@ -22,10 +22,11 @@ import {
   type WaPrefs,
   type WaSettingsView,
 } from "../core/whatsapp";
-import { h } from "../views/dom";
+import { clear, h } from "../views/dom";
+import { errorState } from "../hub/ui";
 import { alertBanner } from "../core/live-region";
-import { t } from "../i18n/i18n";
-import { labeledRow, setSwitch } from "./parts";
+import { t, tl } from "../i18n/i18n";
+import { labeledRow, selectField, setSwitch, textField } from "./parts";
 
 type Gateway = WaPrefs["gateway"];
 
@@ -97,11 +98,13 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     silenceResume,
   );
   // Silenciar uma pessoa ou grupo: escolhe-se pelo nome entre as conversas recentes.
-  const recentSelect = h(
-    "select",
-    { style: "flex:1 1 auto;min-width:0" },
-    h("option", { value: "", text: "Escolha uma conversa" }),
-  ) as HTMLSelectElement;
+  const recentField = selectField(
+    "Conversa",
+    [["", "Escolha uma conversa"]],
+    "",
+    { selectStyle: "flex:1 1 auto;min-width:0" },
+  );
+  const recentSelect = recentField.select;
   const silenceChatBtn = h("button", {
     text: "Silenciar",
     onclick: () => {
@@ -109,51 +112,52 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       if (id) void Bridge.whatsappIgnore(id);
     },
   });
+  recentField.row.append(silenceChatBtn);
   const ignoredList = h("div", {
     style: "display:flex;flex-direction:column;gap:4px",
   });
-  const ignoreInput = h("input", {
-    type: "text",
-    placeholder: t("Phone number or chat id to ignore"),
-    autocomplete: "off",
-    spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
-  }) as HTMLInputElement;
   const addBtn = h("button", { text: t("Add") });
+  const ignoreField = textField("Ignorar", {
+    placeholder: tl("Phone number or chat id to ignore"),
+    autocomplete: "off",
+    spellcheck: false,
+    inputStyle: "flex:1 1 auto;min-width:0",
+    extra: [addBtn],
+  });
+  const ignoreInput = ignoreField.input;
 
   // Advanced
   const advancedBtn = h("button", { text: t("Advanced: your own gateway") });
   const advanced = h("div", {
     style: "display:flex;flex-direction:column;gap:10px",
   });
-  const gatewaySelect = h(
-    "select",
-    {},
-    h("option", { value: "gowa", text: "GOWA" }),
-    h("option", { value: "openwa", text: "OpenWA" }),
-    h("option", { value: "orbit", text: "Usar a ponte do Orbit" }),
-  ) as HTMLSelectElement;
-  const urlInput = h("input", {
-    type: "text",
+  const gatewayField = selectField<Gateway>(
+    tl("Gateway"),
+    [
+      ["gowa", "GOWA"],
+      ["openwa", "OpenWA"],
+      ["orbit", "Usar a ponte do Orbit"],
+    ],
+    "gowa",
+  );
+  const gatewaySelect = gatewayField.select;
+  const urlField = textField("Endereço", {
     autocomplete: "off",
-    spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
-  }) as HTMLInputElement;
-  const credentialInput = h("input", {
-    type: "password",
-    autocomplete: "off",
-    spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
-  }) as HTMLInputElement;
+    spellcheck: false,
+    inputStyle: "flex:1 1 auto;min-width:0",
+  });
+  const urlInput = urlField.input;
   const credentialRemove = h("button", { class: "danger", text: t("Remove") });
   // The Orbit bridge takes no token: this row is for GOWA and OpenWA only.
-  const credentialRow = h(
-    "div",
-    { class: "row" },
-    h("label", { text: "" }),
-    credentialInput,
-    credentialRemove,
-  );
+  const credentialField = textField("Credencial", {
+    type: "password",
+    autocomplete: "off",
+    spellcheck: false,
+    inputStyle: "flex:1 1 auto;min-width:0",
+    extra: [credentialRemove],
+  });
+  const credentialInput = credentialField.input;
+  const credentialRow = credentialField.row;
   const orbitHint = h("div", {
     class: "hint",
     text: "Lê as conversas da ponte do Orbit neste computador (127.0.0.1). Nada é enviado por aqui: responda pelo Orbit. Não precisa instalar nada.",
@@ -319,12 +323,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     autoStartBlock.replaceChildren();
     if (kind === "gowa") {
       autoStartBlock.append(
-        h(
-          "div",
-          { class: "row" },
-          h("label", { text: t("Start GOWA automatically") }),
-          autoStartSwitch,
-        ),
+        labeledRow(tl("Start GOWA automatically"), autoStartSwitch),
       );
       if (autoStart) {
         autoStartHint.textContent = t(
@@ -332,7 +331,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
           { path: v.gowaDir },
         );
         autoStartBlock.append(
-          h("div", { class: "row" }, h("label", { text: "" }), pathInput),
+          labeledRow("Binário GOWA", pathInput, { describedBy: autoStartHint }),
           autoStartHint,
         );
       }
@@ -442,7 +441,20 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
           ),
         );
       } else {
-        out.push(h("div", { class: "hint", text: "…" }));
+        out.push(
+          h(
+            "div",
+            { class: "row", style: "gap:8px" },
+            h("span", {
+              class: "hint",
+              text: "Gerando código QR do WhatsApp…",
+            }),
+            h("button", {
+              text: "Atualizar QR",
+              onclick: () => void loadSettings(),
+            }),
+          ),
+        );
       }
     }
     return out;
@@ -507,9 +519,9 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   }
 
   advanced.append(
-    labeledRow(t("Gateway"), gatewaySelect),
+    gatewayField.row,
     orbitHint,
-    h("div", { class: "row" }, h("label", { text: "" }), urlInput),
+    urlField.row,
     credentialRow,
     autoStartBlock,
     labeledRow(t("Coucou’s webhook port"), portInput),
@@ -531,8 +543,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       ),
     }),
     h("div", { class: "subhead", text: "Silenciar pessoa ou grupo" }),
-    h("div", { class: "row" }, recentSelect, silenceChatBtn),
-    h("div", { class: "row" }, ignoreInput, addBtn),
+    recentField.row,
+    ignoreField.row,
     h("div", { class: "subhead", text: "Silenciados" }),
     ignoredList,
     h("div", {
@@ -545,6 +557,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     advanced,
   );
 
+  const stateBox = h("div", { class: "hub-state-slot" });
+  const enableRow = labeledRow(t("Show my WhatsApp messages"), enableSwitch);
   const section = h(
     "section",
     {},
@@ -561,18 +575,55 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
         "Unofficial integration: it goes through a gateway you run on this computer. Use it on your own account only. WhatsApp may restrict accounts that abuse it.",
       ),
     }),
-    labeledRow(t("Show my WhatsApp messages"), enableSwitch),
+    stateBox,
+    enableRow,
     body,
   );
   body.style.display = "none";
   advanced.style.display = "none";
 
+  let loadingSettings = false;
+
+  const showLoadError = () => {
+    if (view) return;
+    enableRow.style.display = "none";
+    body.style.display = "none";
+    clear(stateBox);
+    stateBox.append(
+      errorState(
+        "Não foi possível carregar o WhatsApp",
+        "Não foi possível ler as configurações do WhatsApp agora. Tente novamente.",
+        () => void loadSettings(),
+        "Tentar de novo",
+      ),
+    );
+  };
+
   const apply = (v: WaSettingsView | null) => {
-    if (!v) return;
+    if (!v) {
+      showLoadError();
+      return;
+    }
+    clear(stateBox);
+    enableRow.style.display = "";
     view = v;
     draw();
   };
-  void Bridge.whatsappSettings().then(apply);
+
+  const loadSettings = async () => {
+    if (loadingSettings) return;
+    loadingSettings = true;
+    try {
+      const v = await Bridge.whatsappSettings();
+      apply(v);
+    } catch {
+      showLoadError();
+    } finally {
+      loadingSettings = false;
+    }
+  };
+
+  void loadSettings();
   let off: (() => void) | null = null;
   void onEvent<WaSettingsView>("whatsapp-settings", (v) => {
     // A section drawn again (another page, a language change) leaves this one behind.
