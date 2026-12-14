@@ -73,9 +73,9 @@ afterEach(() => {
   mock.timers.reset();
 });
 
-async function boot(context, state = idle) {
+async function boot(context, state = idle, language = "en") {
   context.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "boot") return { settings: { language: "en" } };
+    if (cmd === "boot") return { settings: { language } };
     if (cmd === "flow_status") return { platform: "windows" };
     if (cmd === "pill_state") return { ...state };
     return invoke(cmd, args);
@@ -134,6 +134,7 @@ test("active dictation phases remain visible while the preference is off", async
     "thinking",
     "copied",
     "failed",
+    "clipboardFailed",
     "pastedAgain",
   ]) {
     emit("pill-state", { ...idle, phase });
@@ -1049,4 +1050,161 @@ test("resting .capsule in pill.css meets WCAG 1.4.11 3:1 contrast over #ffffff, 
     contrast(over(ring, over(fill, black)), black) >= 3,
     "inner light ring achieves >= 3:1 over #000000",
   );
+});
+
+test("clipboardFailed renders clipboard-specific message in en while failed keeps microphone message", async (context) => {
+  await boot(context, { ...idle, phase: "clipboardFailed" }, "en");
+  shown();
+  assert.equal(root.find(".message")[0].textContent, "Clipboard unavailable");
+
+  emit("pill-state", { ...idle, phase: "failed" });
+  assert.equal(root.find(".message")[0].textContent, "Microphone unavailable");
+});
+
+test("clipboardFailed renders pt-BR clipboard message while failed keeps pt-BR microphone message", async (context) => {
+  await boot(context, { ...idle, phase: "clipboardFailed" }, "pt-BR");
+  shown();
+  assert.equal(
+    root.find(".message")[0].textContent,
+    "Área de transferência indisponível",
+  );
+
+  emit("pill-state", { ...idle, phase: "failed" });
+  assert.equal(root.find(".message")[0].textContent, "Microfone indisponível");
+});
+
+test("vertical mode renders copy icon for clipboardFailed and mic icon only for failed", async (context) => {
+  const svgSignature = () => {
+    const svg = root.find("svg")[0];
+    assert.ok(svg, "vertical message pill renders an SVG icon");
+    return JSON.stringify(
+      svg.children.map((child) => [
+        child.tagName,
+        child.getAttribute("d"),
+        child.getAttribute("x"),
+        child.getAttribute("y"),
+        child.getAttribute("width"),
+        child.getAttribute("height"),
+        child.getAttribute("x1"),
+        child.getAttribute("y1"),
+        child.getAttribute("x2"),
+        child.getAttribute("y2"),
+      ]),
+    );
+  };
+
+  await boot(context, { ...idle, edge: "left", phase: "copied" });
+  shown();
+  const copySvg = svgSignature();
+
+  emit("pill-state", { ...idle, edge: "left", phase: "clipboardFailed" });
+  const clipboardFailedSvg = svgSignature();
+  assert.equal(
+    clipboardFailedSvg,
+    copySvg,
+    "clipboardFailed uses the copy icon in vertical mode",
+  );
+
+  emit("pill-state", { ...idle, edge: "left", phase: "failed" });
+  const micSvg = svgSignature();
+  assert.notEqual(
+    micSvg,
+    copySvg,
+    "failed keeps the mic icon distinct from copy in vertical mode",
+  );
+});
+
+test("syncAnnouncements avoids duplicate alerts when clipboardFailed arrives with a banner and uses assertive when alone", async (context) => {
+  await boot(context, { ...idle, enabled: true }, "en");
+  mock.timers.tick(10);
+  const readRegion = (politeness) => {
+    mock.timers.tick(60);
+    return (
+      document.body.querySelector(`[data-live-region="${politeness}"]`)
+        ?.textContent ?? ""
+    );
+  };
+  const clearRegions = () => {
+    for (const politeness of ["polite", "assertive"]) {
+      const region = document.body.querySelector(
+        `[data-live-region="${politeness}"]`,
+      );
+      if (region) region.textContent = "";
+    }
+  };
+
+  // Dictation clipboard failure: fixed error banner + clipboardFailed phase -> announces only banner text once
+  clearRegions();
+  const fixedBannerText =
+    "Não foi possível copiar para a área de transferência. O texto foi salvo no histórico.";
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    phase: "clipboardFailed",
+    announcement: {
+      id: 101,
+      icon: "error",
+      tint: "#FF6B6B",
+      text: fixedBannerText,
+      action: "Copiar de novo",
+      actionId: "copyLast",
+      secondaryAction: "Ver histórico",
+      secondaryActionId: "openHistory",
+    },
+  });
+  assert.equal(readRegion("assertive"), fixedBannerText);
+  assert.equal(readRegion("polite"), "");
+
+  // Dismissing the banner while phase is still clipboardFailed does not emit a belated duplicate alert
+  clearRegions();
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    phase: "clipboardFailed",
+    announcement: null,
+  });
+  assert.equal(readRegion("assertive"), "");
+  assert.equal(readRegion("polite"), "");
+
+  // Reset to idle, then paste-again clipboard failure with clipboard-icon banner -> only banner announced
+  emit("pill-state", { ...idle, enabled: true, phase: "idle" });
+  clearRegions();
+  const pasteAgainText =
+    "Could not access the clipboard: another app is using it. Try dictating again.";
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    phase: "clipboardFailed",
+    announcement: {
+      id: 102,
+      icon: "clipboard",
+      tint: "#FF6B6B",
+      text: pasteAgainText,
+    },
+  });
+  assert.equal(readRegion("polite"), pasteAgainText);
+  assert.equal(readRegion("assertive"), "");
+
+  // Reset to idle, then clipboardFailed alone (no announcement) -> assertive alert with pill message
+  emit("pill-state", { ...idle, enabled: true, phase: "idle" });
+  clearRegions();
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    phase: "clipboardFailed",
+    announcement: null,
+  });
+  assert.equal(readRegion("assertive"), "Clipboard unavailable");
+  assert.equal(readRegion("polite"), "");
+
+  // Microphone failure continues to announce assertively
+  emit("pill-state", { ...idle, enabled: true, phase: "idle" });
+  clearRegions();
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    phase: "failed",
+    announcement: null,
+  });
+  assert.equal(readRegion("assertive"), "Microphone unavailable");
 });

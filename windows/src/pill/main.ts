@@ -144,6 +144,7 @@ function look(): Look {
       return "live";
     case "copied":
     case "failed":
+    case "clipboardFailed":
     case "pastedAgain":
       return "message";
     default:
@@ -163,6 +164,8 @@ function messageText(): string | null {
       return t("Copied · press Ctrl+V to paste");
     case "failed":
       return t("Microphone unavailable");
+    case "clipboardFailed":
+      return t("Clipboard unavailable");
     case "pastedAgain":
       return t("Last dictation pasted");
     default:
@@ -887,19 +890,26 @@ function activityAnnouncement(): { key: string; text: string } | null {
 
 function syncAnnouncements() {
   const msg = messageText();
+  const a = state.announcement;
   if (msg) {
     const key = `${state.phase}|${msg}`;
     if (key !== lastAnnouncedMessage) {
       lastAnnouncedMessage = key;
-      announce(msg, {
-        politeness: state.phase === "failed" ? "assertive" : "polite",
-      });
+      const suppressDuplicate =
+        state.phase === "clipboardFailed" && Boolean(a?.text);
+      if (!suppressDuplicate) {
+        announce(msg, {
+          politeness:
+            state.phase === "failed" || state.phase === "clipboardFailed"
+              ? "assertive"
+              : "polite",
+        });
+      }
     }
   } else {
     lastAnnouncedMessage = "";
   }
 
-  const a = state.announcement;
   if (a?.text) {
     const key = `${a.id}|${a.text}`;
     if (key !== lastAnnouncedBanner) {

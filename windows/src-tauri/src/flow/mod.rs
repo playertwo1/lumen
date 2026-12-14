@@ -1743,7 +1743,7 @@ fn delivery_feedback(delivery: paste::Delivery, restore: paste::Restore) -> Deli
             }
         }
         paste::Delivery::ClipboardFailed => DeliveryFeedback {
-            phase: Some("failed"),
+            phase: Some("clipboardFailed"),
             rest_after_ms: Some(1800),
             announcement: Some(DeliveryAnnouncement {
                 icon: "clipboard",
@@ -2456,7 +2456,7 @@ mod take_tests {
             paste::Delivery::ClipboardFailed,
             paste::Restore::NotApplicable,
         );
-        assert_eq!(fb.phase, Some("failed"));
+        assert_eq!(fb.phase, Some("clipboardFailed"));
         assert_eq!(fb.rest_after_ms, Some(1800));
         let alert = fb
             .announcement

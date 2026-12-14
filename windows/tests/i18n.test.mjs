@@ -121,6 +121,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Task",
   "Promise",
   "Windows blocked automatic paste in this elevated window: your words are copied, press Ctrl+V.",
+  "Clipboard unavailable",
   "Voice and dictation",
   "Automation",
   "Agents and connections",
