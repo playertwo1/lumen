@@ -36,6 +36,7 @@ export interface TriageShortcutInput {
   altKey?: boolean;
   shiftKey?: boolean;
   editable?: boolean;
+  inBoardFocus?: boolean;
   columns: TriageColumnList;
   focusedCard: KanbanCard | null;
   hasUndo: boolean;
@@ -189,6 +190,7 @@ export function resolveTriageShortcut(
     altKey = false,
     shiftKey = false,
     editable = false,
+    inBoardFocus = true,
     columns,
     focusedCard,
     hasUndo,
@@ -204,7 +206,7 @@ export function resolveTriageShortcut(
     return null;
   }
 
-  if (editable) return null;
+  if (editable || !inBoardFocus) return null;
 
   if (lower === "j" || key === "ArrowDown") {
     const next = resolveNextFocus(columns, focusedCard?.id ?? null, "down");
