@@ -1454,7 +1454,7 @@ test("Concluir em um clique, arrastar-e-soltar (inclusive em coluna terminal rec
   assert.match(page.textContent, /Movido "Carlos Lima" para Não vou fazer/);
 });
 
-test("atalhos de teclado do Hub (j, d, Ctrl+Z) movem e desfazem sem mouse e são ignorados em inputs/textareas", async (t) => {
+test("atalhos de teclado do Hub (j, d, Ctrl+Z) exigem foco no quadro (.kb-board), ignoram toolbar/document e inputs", async (t) => {
   t.after(() => {
     internals.invoke = originalInvoke;
   });
@@ -1490,38 +1490,85 @@ test("atalhos de teclado do Hub (j, d, Ctrl+Z) movem e desfazem sem mouse e são
     }
     return undefined;
   };
+  const docKeydownListeners = [];
+  const prevDocAdd = document.addEventListener;
+  const prevDocRemove = document.removeEventListener;
+  document.addEventListener = (type, fn) => {
+    if (type === "keydown") docKeydownListeners.push(fn);
+  };
+  document.removeEventListener = (type, fn) => {
+    if (type === "keydown") {
+      const idx = docKeydownListeners.indexOf(fn);
+      if (idx !== -1) docKeydownListeners.splice(idx, 1);
+    }
+  };
+  t.after(() => {
+    document.addEventListener = prevDocAdd;
+    document.removeEventListener = prevDocRemove;
+  });
+
   const page = root();
   const ctx = makeCtx();
   t.after(() => ctx.onLeave?.());
   await kanbanPage(page, ctx);
 
-  // Digitar 'd' ou 'j' na busca ou no textarea de rascunho não dispara atalho do quadro.
+  // Kanban não registra mais listener de keydown em document.
+  assert.equal(
+    docKeydownListeners.length,
+    0,
+    "kanbanPage must not attach keydown listener to document",
+  );
+
+  // Digitar 'd' ou 'j' na busca, no textarea de rascunho ou na toolbar (.kb-toolbar) não dispara atalho do quadro.
   const search = page.querySelector(".kb-search");
   const draftField = page.querySelector(".kb-draft-edit");
-  assert.ok(search && draftField);
+  const toolbar = page.querySelector(".kb-toolbar");
+  const board = page.querySelector(".kb-board");
+  assert.ok(search && draftField && toolbar && board);
   search.fire("keydown", { key: "j" });
   search.fire("keydown", { key: "d" });
   draftField.fire("keydown", { key: "d" });
+  toolbar.fire("keydown", { key: "j" });
+  toolbar.fire("keydown", { key: "d" });
+  toolbar.fire("keydown", { key: "1" });
+  toolbar.fire("keydown", { key: "x" });
+  toolbar.fire("keydown", { key: "z" });
   await flush();
-  assert.equal(
-    moves.length,
-    0,
-    "digitar em input/textarea nunca dispara atalhos",
-  );
-
-  // Pressionar 'j' foca o primeiro cartão, 'd' conclui, 'Ctrl+Z' desfaz com token renovado.
-  page.fire("keydown", { key: "j" });
   assert.equal(
     page
       .querySelector('[data-card-id="c-1"]')
       .classList.contains("kb-card-focused"),
-    true,
+    false,
+    "atalhos disparados na toolbar não devem focar cartões",
   );
-  page.fire("keydown", { key: "d" });
+  assert.equal(
+    moves.length,
+    0,
+    "digitar em input/textarea ou na toolbar nunca dispara atalhos de caractere único",
+  );
+
+  // Dentro de .kb-board, 'j' foca o primeiro cartão e 'd' conclui.
+  board.fire("keydown", { key: "j" });
+  const firstCard = page.querySelector('[data-card-id="c-1"]');
+  assert.equal(firstCard.classList.contains("kb-card-focused"), true);
+  firstCard.fire("keydown", { key: "d" });
   await flush();
   assert.deepEqual(moves[0], { id: "c-1", token: "tok-a", to: "feito" });
 
-  page.fire("keydown", { key: "z", ctrlKey: true });
+  // Ao sair o foco de .kb-board para fora (ex.: toolbar), o cartão focado é limpo.
+  board.fire("focusout", { relatedTarget: toolbar });
+  assert.equal(
+    page.querySelectorAll(".kb-card-focused").length,
+    0,
+    "sair o foco de .kb-board deve limpar o cartão focado",
+  );
+
+  // Com foco fora do quadro, 'z' simples não desfaz, mas Ctrl+Z continua desfazendo.
+  toolbar.fire("keydown", { key: "z" });
+  await flush();
+  assert.equal(moves.length, 1, "'z' fora do quadro não deve desfazer");
+
+  toolbar.fire("keydown", { key: "z", ctrlKey: true });
   await flush();
   assert.deepEqual(moves[1], { id: "c-1", token: "tok-a-2", to: "precisa" });
 });

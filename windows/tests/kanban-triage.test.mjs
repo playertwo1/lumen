@@ -237,6 +237,44 @@ test("resolveTriageShortcut resolve navegação, colunas 1-5, d/x, Ctrl+Z e igno
       null,
     );
   }
+
+  // Fora do foco do quadro (inBoardFocus: false), atalhos de caractere único são bloqueados,
+  // enquanto Ctrl+Z e Cmd+Z continuam ativos.
+  for (const key of ["j", "k", "z", "1", "2", "3", "4", "5", "d", "x"]) {
+    assert.equal(
+      triage.resolveTriageShortcut({
+        key,
+        inBoardFocus: false,
+        columns,
+        focusedCard: card,
+        hasUndo: true,
+      }),
+      null,
+      `key ${key} must be ignored when inBoardFocus is false`,
+    );
+  }
+  assert.deepEqual(
+    triage.resolveTriageShortcut({
+      key: "z",
+      ctrlKey: true,
+      inBoardFocus: false,
+      columns,
+      focusedCard: card,
+      hasUndo: true,
+    }),
+    { kind: "undo" },
+  );
+  assert.deepEqual(
+    triage.resolveTriageShortcut({
+      key: "z",
+      metaKey: true,
+      inBoardFocus: false,
+      columns,
+      focusedCard: card,
+      hasUndo: true,
+    }),
+    { kind: "undo" },
+  );
 });
 
 test("resolveUndoMove usa o moveToken renovado do último KanbanBoard e textos saem em pt-BR", () => {

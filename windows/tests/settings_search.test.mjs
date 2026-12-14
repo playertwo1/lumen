@@ -1245,12 +1245,55 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     assert.equal(tabs[0].getAttribute("tabindex"), "0");
     assert.equal(tabs[0].getAttribute("aria-selected"), "true");
 
+    // Pressing Enter on a focused scope tab (or a child span inside it) must not intercept or execute a result.
+    tabs[1].focus();
+    const tabEnterEv = tabs[1].fire("keydown", { key: "Enter" });
+    assert.equal(
+      tabEnterEv.defaultPrevented,
+      false,
+      "Enter on a scope tab must not be prevented by the palette modal",
+    );
+    const tabChildEnterEv = tabs[1].children[0].fire("keydown", {
+      key: "Enter",
+    });
+    assert.equal(
+      tabChildEnterEv.defaultPrevented,
+      false,
+      "Enter on a child element inside a scope tab must not be prevented",
+    );
+    assert.equal(
+      palette.isOpen(),
+      true,
+      "Enter on a scope tab must not execute a search result and close the palette",
+    );
+    assert.equal(navigations.length, 0);
+
+    // Native button activation (click) on the scope tab selects that scope.
+    tabs[1].fire("click");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+
+    // Pressing Enter inside the search input still executes the active result.
+    tabs[0].fire("click");
+    const inputForEnter = mount.querySelector(".hub-palette-input");
+    inputForEnter.value = "Responder cliente Beta";
+    inputForEnter.fire("input");
+    const inputEnterEv = inputForEnter.fire("keydown", { key: "Enter" });
+    assert.equal(inputEnterEv.defaultPrevented, true);
+    assert.equal(palette.isOpen(), false);
+    assert.equal(navigations.length, 1);
+    navigations.pop();
+
+    // Reopen for the remaining execution checks.
+    palette.open();
+    await index.ensureLoaded();
+
     // Typing ">" syncs tablist to "actions".
+    const tabsReopened = mount.querySelectorAll('[role="tab"]');
     const input = mount.querySelector(".hub-palette-input");
     input.value = ">meu dia";
     input.fire("input");
-    assert.equal(tabs[1].getAttribute("tabindex"), "0");
-    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+    assert.equal(tabsReopened[1].getAttribute("tabindex"), "0");
+    assert.equal(tabsReopened[1].getAttribute("aria-selected"), "true");
 
     // Executing "open-meu-dia" closes palette without throwing outside Tauri.
     const rows = mount.querySelectorAll(".hub-palette-row");

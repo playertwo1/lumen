@@ -362,3 +362,46 @@ test("botões de captura diferenciam Gravar reunião e Ditar ideia e exibem fall
   await flush();
   assert.deepEqual(ideaView.seen[0], ["notes_start", { mode: "idea" }]);
 });
+
+test("trecho da transcrição expõe botão nativo .notes-row-edit-btn para edição por teclado", async (t) => {
+  let note = mkNote();
+  const { page, seen, btn } = await openNotes(t, [note], {
+    notes_update_line: ({ lineId, text }) => {
+      note = {
+        ...note,
+        lines: note.lines.map((l) => (l.id === lineId ? { ...l, text } : l)),
+      };
+      return note;
+    },
+  });
+
+  btn("Texto / Transcrição").fire("click");
+  const transcriptLine = page.find(".hub-line")[0];
+  assert.ok(transcriptLine);
+  const editBtn = transcriptLine.find(".notes-row-edit-btn")[0];
+  assert.ok(editBtn, "transcript line should render .notes-row-edit-btn");
+  assert.equal(editBtn.tagName, "BUTTON");
+  assert.equal(
+    editBtn.getAttribute("aria-label"),
+    "Editar trecho da transcrição",
+  );
+
+  editBtn.fire("click");
+  const lineArea = page.find(".notes-line-textarea")[0];
+  assert.ok(lineArea, "activating .notes-row-edit-btn should open line editor");
+  lineArea.value = "Marina confirmou pelo teclado.";
+  lineArea.fire("input");
+  lineArea.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.deepEqual(seen[0], [
+    "notes_update_line",
+    { id: "n1", lineId: "l1", text: "Marina confirmou pelo teclado." },
+  ]);
+  assert.match(page.textContent, /Marina confirmou pelo teclado\./);
+
+  // Notas em gravação não exibem o botão de edição de trecho.
+  const recView = await openNotes(t, [mkNote({ status: "recording" })]);
+  const recLine = recView.page.find(".hub-line")[0];
+  assert.ok(recLine);
+  assert.equal(recLine.find(".notes-row-edit-btn").length, 0);
+});

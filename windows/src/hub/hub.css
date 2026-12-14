@@ -2297,6 +2297,7 @@ textarea.notes-inline-textarea:focus {
 .notes-summary-view:hover .notes-row-edit-btn,
 .notes-point-row:hover .notes-row-edit-btn,
 .notes-todo-row:hover .notes-row-edit-btn,
+.hub-line:hover .notes-row-edit-btn,
 .notes-row-edit-btn:focus-visible {
   opacity: 1;
 }
@@ -2487,6 +2488,18 @@ textarea.notes-inline-textarea:focus {
 }
 
 .notes-line-content {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.notes-line-said-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notes-line-said-row .said {
   flex: 1 1 auto;
   min-width: 0;
 }

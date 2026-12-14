@@ -3383,6 +3383,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       editingLine?.noteId === note.id &&
       editingLine.lineId === line.id;
     let saidEl: HTMLElement;
+    let lineEditBtn: HTMLElement | null = null;
     if (isEditing && editingLine) {
       const textarea = h("textarea", {
         class: "notes-inline-textarea notes-line-textarea",
@@ -3443,10 +3444,19 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           drawDetail();
         };
         saidEl.addEventListener("click", openLineEditor);
+        lineEditBtn = iconButton(
+          "pencil",
+          "Editar trecho da transcrição",
+          openLineEditor,
+        );
+        lineEditBtn.classList.add("notes-row-edit-btn");
       }
     }
     const slot = h("div", { class: "notes-event-slot" });
-    const bodyChildren: (HTMLElement | null)[] = [whoEl, saidEl, slot];
+    const saidNode = lineEditBtn
+      ? h("div", { class: "notes-line-said-row" }, saidEl, lineEditBtn)
+      : saidEl;
+    const bodyChildren: (HTMLElement | null)[] = [whoEl, saidNode, slot];
     const el = h(
       "div",
       { class: "hub-line" },
