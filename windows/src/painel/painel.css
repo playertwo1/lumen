@@ -2750,6 +2750,11 @@ button.pn-q-open:focus-visible {
   background: var(--hub-accent-soft);
 }
 
+.pn-q-tag[data-kind="orbit"] {
+  color: #fbbf24;
+  background: rgba(251, 191, 36, 0.14);
+}
+
 .pn-q-when {
   font: 400 11.5px var(--font);
   color: var(--dim-2);
