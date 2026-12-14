@@ -543,6 +543,15 @@ where
 
 /// Token de acesso do login Google com o Gmail liberado (renovado quando preciso).
 pub async fn gmail_access_token() -> Result<String, String> {
+    gmail_access_token_with_force(false).await
+}
+
+/// Invalida o access_token em cache e força renovação do login Google com o Gmail liberado.
+pub async fn gmail_refresh_access_token() -> Result<String, String> {
+    gmail_access_token_with_force(true).await
+}
+
+async fn gmail_access_token_with_force(force_refresh: bool) -> Result<String, String> {
     let meta = read_account_meta(&SystemCredentialStore).ok_or_else(|| {
         "A conta Google foi desconectada. Ligue o Gmail de novo em E-mail → Contas conectadas."
             .to_string()
@@ -550,7 +559,12 @@ pub async fn gmail_access_token() -> Result<String, String> {
     if !meta.scopes.iter().any(|s| s == GMAIL_SCOPE) {
         return Err("O login Google não tem mais a permissão do Gmail. Ligue o Gmail de novo em E-mail → Contas conectadas.".into());
     }
-    ensure_valid_access_token(&SystemCredentialStore, &GoogleEndpoints::default()).await
+    ensure_valid_access_token_with_force(
+        &SystemCredentialStore,
+        &GoogleEndpoints::default(),
+        force_refresh,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -1327,6 +1341,14 @@ async fn ensure_valid_access_token(
     store: &impl CredentialStore,
     endpoints: &GoogleEndpoints,
 ) -> Result<String, String> {
+    ensure_valid_access_token_with_force(store, endpoints, false).await
+}
+
+async fn ensure_valid_access_token_with_force(
+    store: &impl CredentialStore,
+    endpoints: &GoogleEndpoints,
+    force_refresh: bool,
+) -> Result<String, String> {
     enum TokenCheck {
         Valid(String),
         NeedsRefresh {
@@ -1337,18 +1359,22 @@ async fn ensure_valid_access_token(
     }
 
     let _guard = REFRESH_LOCK.lock().await;
-    let check = with_store_blocking(store, |s| {
+    let check = with_store_blocking(store, move |s| {
         let cfg = resolve_client_config(s).ok_or_else(|| {
             "Conta Google não configurada. Informe seu Client ID primeiro.".to_string()
         })?;
         let meta = read_account_meta(s)
             .ok_or_else(|| "Conta Google desconectada. Faça login novamente.".to_string())?;
-        let current_access = s.get(KEY_ACCESS_TOKEN)?.filter(|v| !v.is_empty());
-        let now_ms = now_utc_ms();
+        if force_refresh {
+            let _ = s.clear(KEY_ACCESS_TOKEN);
+        } else {
+            let current_access = s.get(KEY_ACCESS_TOKEN)?.filter(|v| !v.is_empty());
+            let now_ms = now_utc_ms();
 
-        if let Some(access) = current_access {
-            if meta.expires_at_ms.saturating_sub(now_ms) > TOKEN_REFRESH_SKEW_MS {
-                return Ok(TokenCheck::Valid(access));
+            if let Some(access) = current_access {
+                if meta.expires_at_ms.saturating_sub(now_ms) > TOKEN_REFRESH_SKEW_MS {
+                    return Ok(TokenCheck::Valid(access));
+                }
             }
         }
 
