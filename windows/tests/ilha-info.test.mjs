@@ -12,7 +12,9 @@ import {
   weekdayLabels,
   dueHeadsUp,
   eventsOnDay,
+  MAX_BOUNDARY_DELAY_MS,
   nextBoundary,
+  nextBoundaryDelay,
   nextEvent,
   nothingConnected,
   rainHint,
@@ -116,6 +118,13 @@ test("the next boundary is 10 minutes before or the start, so a hidden island sl
   assert.equal(nextBoundary([ev("g:1", "A", 5)], NOW), NOW + 5 * MIN);
   assert.equal(nextBoundary([ev("g:1", "A", -30)], NOW), null);
   assert.equal(nextBoundary([], NOW), null);
+});
+
+test("nextBoundaryDelay caps long sleeps to MAX_BOUNDARY_DELAY_MS and keeps a 1s floor", () => {
+  assert.equal(nextBoundaryDelay(NOW + 120 * MIN, NOW), MAX_BOUNDARY_DELAY_MS);
+  assert.equal(nextBoundaryDelay(NOW + 2 * MIN, NOW), 2 * MIN + 500);
+  assert.equal(nextBoundaryDelay(NOW + 200, NOW), 1000);
+  assert.equal(nextBoundaryDelay(NOW - 10_000, NOW), 1000);
 });
 
 test("nothing connected is told apart from connected-but-empty", () => {

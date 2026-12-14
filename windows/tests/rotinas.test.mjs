@@ -236,3 +236,73 @@ test("mostra carregamento enquanto rotinas_view está pendente e cartão de erro
     internals.invoke = originalInvoke;
   }
 });
+
+test("excluir rotina pede confirmação inline, mantém apenas um aviso aberto, cancela com Escape e só remove ao confirmar", async () => {
+  const calls = [];
+  const r1 = rotina({ id: "r1", nome: "rotina-alfa" });
+  const r2 = rotina({ id: "r2", nome: "rotina-beta" });
+  let current = [r1, r2];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "rotinas_apagar") {
+      current = current.filter((x) => x.id !== args.id);
+    }
+    return view({ rotinas: current, propostas: [] });
+  };
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+
+    const deleteBtns = page
+      .find("button")
+      .filter((b) => b.textContent === "Apagar");
+    assert.equal(deleteBtns.length, 2);
+
+    // Primeiro clique abre confirmação inline e não chama rotinas_apagar.
+    deleteBtns[0].fire("click");
+    await flush();
+    assert.equal(
+      calls.filter(([c]) => c === "rotinas_apagar").length,
+      0,
+      "primeiro clique não exclui a rotina",
+    );
+    let banners = page.find(".hub-confirm-banner");
+    assert.equal(banners.length, 1);
+    assert.equal(banners[0].getAttribute("role"), "alert");
+    assert.match(banners[0].textContent, /rotina-alfa/);
+    assert.equal(
+      document.activeElement,
+      banners[0].find("button").find((b) => b.textContent === "Cancelar"),
+    );
+
+    // Abrir confirmação na segunda rotina fecha a primeira.
+    deleteBtns[1].fire("click");
+    await flush();
+    banners = page.find(".hub-confirm-banner");
+    assert.equal(banners.length, 1, "apenas um banner aberto por vez");
+    assert.match(banners[0].textContent, /rotina-beta/);
+
+    // Escape fecha o banner e devolve o foco ao botão original sem excluir.
+    document.activeElement.fire("keydown", { key: "Escape" });
+    assert.equal(page.find(".hub-confirm-banner").length, 0);
+    assert.equal(document.activeElement, deleteBtns[1]);
+    assert.equal(calls.filter(([c]) => c === "rotinas_apagar").length, 0);
+
+    // Confirmar exclusão chama rotinas_apagar e atualiza a lista.
+    deleteBtns[1].fire("click");
+    const confirmBtn = page
+      .find(".hub-confirm-banner")[0]
+      .find("button")
+      .find((b) => b.textContent === "Confirmar exclusão");
+    assert.ok(confirmBtn);
+    confirmBtn.fire("click");
+    await flush();
+    assert.deepEqual(calls.at(-1), ["rotinas_apagar", { id: "r2" }]);
+    assert.doesNotMatch(page.textContent, /rotina-beta/);
+    assert.match(page.textContent, /rotina-alfa/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

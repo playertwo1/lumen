@@ -1,6 +1,5 @@
-// Speech to text on this computer: NVIDIA's Parakeet (25 languages) through
-// sherpa-onnx, and the small models that tell the voices of a call apart. The
-// Mac runs the same Parakeet through FluidAudio (ParakeetEngine.swift).
+// Speech to text on this computer: OpenAI's Whisper Large v3 Turbo through
+// sherpa-onnx, and the small models that tell the voices of a call apart.
 //
 // Nothing is downloaded until the user clicks Download in Coucou → Settings.
 // The files come from Hugging Face at a pinned revision, are checked against
@@ -11,14 +10,14 @@ pub mod audio;
 mod fetch;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use sherpa_onnx::{
     OfflineRecognizer, OfflineRecognizerConfig, OfflineSpeakerDiarization,
-    OfflineSpeakerDiarizationConfig, OfflineTransducerModelConfig, OfflineWhisperModelConfig,
+    OfflineSpeakerDiarizationConfig, OfflineWhisperModelConfig,
 };
 use tauri::{AppHandle, Emitter};
 
@@ -63,37 +62,6 @@ impl ModelSet {
     }
 }
 
-/// Parakeet TDT 0.6B v3, int8: the dictation and the calls' words (about 670 MB).
-pub static PARAKEET: ModelSet = ModelSet {
-    id: "parakeet-tdt-0.6b-v3-int8",
-    files: &[
-        ModelFile {
-            name: "encoder.int8.onnx",
-            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78/encoder.int8.onnx",
-            size: 652_184_281,
-            sha256: "acfc2b4456377e15d04f0243af540b7fe7c992f8d898d751cf134c3a55fd2247",
-        },
-        ModelFile {
-            name: "decoder.int8.onnx",
-            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78/decoder.int8.onnx",
-            size: 11_845_275,
-            sha256: "179e50c43d1a9de79c8a24149a2f9bac6eb5981823f2a2ed88d655b24248db4e",
-        },
-        ModelFile {
-            name: "joiner.int8.onnx",
-            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78/joiner.int8.onnx",
-            size: 6_355_277,
-            sha256: "3164c13fc2821009440d20fcb5fdc78bff28b4db2f8d0f0b329101719c0948b3",
-        },
-        ModelFile {
-            name: "tokens.txt",
-            url: "https://huggingface.co/csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8/resolve/2bda32ec70b097a55adaa07d9a7173915b43cc78/tokens.txt",
-            size: 93_939,
-            sha256: "d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d",
-        },
-    ],
-};
-
 /// pyannote's segmentation and a speaker embedding model: who speaks when, in a
 /// call (about 30 MB).
 pub static DIARIZER: ModelSet = ModelSet {
@@ -114,9 +82,8 @@ pub static DIARIZER: ModelSet = ModelSet {
     ],
 };
 
-/// OpenAI's Whisper Large v3 Turbo, int8 (about 1 GB): an optional dictation
-/// model, more accurate than Parakeet in Portuguese and slower. Notes and the
-/// voice wake-up stay on Parakeet, which gives each word its time.
+/// OpenAI's Whisper Large v3 Turbo, int8 (about 1 GB): offline speech-to-text
+/// for dictation, notes, and voice commands.
 pub static WHISPER: ModelSet = ModelSet {
     id: "whisper-large-v3-turbo-int8",
     files: &[
@@ -143,14 +110,12 @@ pub static WHISPER: ModelSet = ModelSet {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Engine {
-    Parakeet,
     Whisper,
 }
 
 /// The selectable desktop dictation profiles; only Windows exposes Arara.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DictationProfile {
-    Parakeet,
     Whisper,
     AraraPtBr,
 }
@@ -158,9 +123,15 @@ pub enum DictationProfile {
 impl DictationProfile {
     pub fn from_pref(value: &str) -> Self {
         match value {
-            "whisper" => Self::Whisper,
             "arara_pt_br" if cfg!(windows) => Self::AraraPtBr,
-            _ => Self::Parakeet,
+            _ => Self::Whisper,
+        }
+    }
+
+    pub fn as_pref(self) -> &'static str {
+        match self {
+            Self::Whisper => "whisper",
+            Self::AraraPtBr => "arara_pt_br",
         }
     }
 
@@ -172,36 +143,15 @@ impl DictationProfile {
         self != Self::AraraPtBr
     }
 
-    pub fn uses_whisper(self) -> bool {
-        self != Self::Parakeet
-    }
-
     /// The only engine this profile may run on; nothing stands in for it.
     pub fn exact_engine(self) -> Engine {
-        if self.uses_whisper() {
-            Engine::Whisper
-        } else {
-            Engine::Parakeet
-        }
+        let _ = self;
+        Engine::Whisper
     }
 
     fn language_override(self) -> Option<&'static str> {
         self.requires_whisper().then_some("pt")
     }
-}
-
-/// Shared voice commands retain the existing standard Whisper or Parakeet choice.
-static DICTATE_WITH_WHISPER: AtomicBool = AtomicBool::new(false);
-
-/// Picks the dictation model; the one no longer used frees its memory.
-pub fn set_dictation_model(whisper: bool) {
-    if DICTATE_WITH_WHISPER.swap(whisper, Ordering::Relaxed) != whisper && !whisper {
-        *whisper_slot().lock().unwrap() = None;
-    }
-}
-
-fn whisper_chosen() -> bool {
-    DICTATE_WITH_WHISPER.load(Ordering::Relaxed) && WHISPER.is_present()
 }
 
 pub fn models_dir() -> PathBuf {
@@ -223,23 +173,15 @@ pub enum ModelState {
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelsStatus {
-    pub parakeet: ModelState,
-    /// Size of the whole download in MB, both sets.
-    pub download_mb: u64,
-    /// The optional Whisper dictation model.
+    /// Whisper Large v3 Turbo (plus speaker diarization for calls).
     pub whisper: ModelState,
     pub whisper_mb: u64,
 }
 
-/// "parakeet" (with the diarizer) or "whisper".
-fn sets_of(which: &str) -> &'static [&'static ModelSet] {
-    static WHISPER_SETS: [&ModelSet; 1] = [&WHISPER];
-    static PARAKEET_SETS: [&ModelSet; 2] = [&PARAKEET, &DIARIZER];
-    if which == "whisper" {
-        &WHISPER_SETS
-    } else {
-        &PARAKEET_SETS
-    }
+/// Whisper and the diarizer downloaded together.
+fn sets_of(_which: &str) -> &'static [&'static ModelSet] {
+    static VOICE_SETS: [&ModelSet; 2] = [&WHISPER, &DIARIZER];
+    &VOICE_SETS
 }
 
 #[derive(Clone)]
@@ -273,7 +215,7 @@ fn state_of(d: &Downloads, which: &'static str) -> ModelState {
         ModelState::Downloading {
             fraction: d.fraction,
         }
-    } else if sets_of(which).iter().all(|s| s.is_present()) {
+    } else if WHISPER.is_present() {
         ModelState::Ready
     } else if let Some((_, error)) = d.error.as_ref().filter(|(w, _)| *w == which) {
         ModelState::Failed {
@@ -284,26 +226,28 @@ fn state_of(d: &Downloads, which: &'static str) -> ModelState {
     }
 }
 
-/// Parakeet and the diarizer count as one download: dictation and the Notetaker are ready together.
+/// Whisper and the diarizer count as one download: dictation, voice commands and the Notetaker are ready together.
 pub fn status() -> ModelsStatus {
     // A copy, so the disk checks of `state_of` run without the lock held.
     let d = downloads().lock().unwrap().clone();
-    let mb = |which| sets_of(which).iter().map(|s| s.total_size()).sum::<u64>() / 1_000_000;
+    let whisper_mb = sets_of("whisper")
+        .iter()
+        .map(|s| s.total_size())
+        .sum::<u64>()
+        / 1_000_000;
     ModelsStatus {
-        parakeet: state_of(&d, "parakeet"),
-        download_mb: mb("parakeet"),
         whisper: state_of(&d, "whisper"),
-        whisper_mb: mb("whisper"),
+        whisper_mb,
     }
 }
 
 pub fn is_ready() -> bool {
-    PARAKEET.is_present()
+    WHISPER.is_present()
 }
 
 /// A model can turn a dictation into text.
 pub fn dictation_ready() -> bool {
-    PARAKEET.is_present() || whisper_chosen()
+    WHISPER.is_present()
 }
 
 fn emit_status(app: &AppHandle) {
@@ -312,12 +256,8 @@ fn emit_status(app: &AppHandle) {
 }
 
 /// Downloads what is missing, with the progress in `speech-models` events.
-pub fn download(app: AppHandle, which: &str) {
-    let which: &'static str = if which == "whisper" {
-        "whisper"
-    } else {
-        "parakeet"
-    };
+pub fn download(app: AppHandle, _which: &str) {
+    let which: &'static str = "whisper";
     let cancel = fetch::CancelToken::default();
     {
         let mut d = downloads().lock().unwrap();
@@ -440,12 +380,7 @@ pub fn remove(app: &AppHandle, which: &str) {
 
 // ── Recognition ───────────────────────────────────────────────────────────────
 
-fn recognizer_slot() -> &'static Mutex<Option<Arc<OfflineRecognizer>>> {
-    static R: OnceLock<Mutex<Option<Arc<OfflineRecognizer>>>> = OnceLock::new();
-    R.get_or_init(|| Mutex::new(None))
-}
-
-/// Serialises loading: two callers never load the 650 MB model twice.
+/// Serialises loading: two callers never load the model twice.
 fn load_lock() -> &'static Mutex<()> {
     static L: OnceLock<Mutex<()>> = OnceLock::new();
     L.get_or_init(|| Mutex::new(()))
@@ -474,39 +409,6 @@ fn threads() -> i32 {
     std::thread::available_parallelism()
         .map(|n| n.get().clamp(1, 4) as i32)
         .unwrap_or(2)
-}
-
-/// The loaded recognizer, loading it on first use (about 2 s).
-pub fn recognizer() -> Option<Arc<OfflineRecognizer>> {
-    touch();
-    if let Some(r) = recognizer_slot().lock().unwrap().clone() {
-        return Some(r);
-    }
-    if !PARAKEET.is_present() {
-        return None;
-    }
-    let _guard = load_lock().lock().unwrap();
-    if let Some(r) = recognizer_slot().lock().unwrap().clone() {
-        return Some(r);
-    }
-    let mut config = OfflineRecognizerConfig::default();
-    config.model_config.transducer = OfflineTransducerModelConfig {
-        encoder: Some(PARAKEET.path("encoder.int8.onnx")),
-        decoder: Some(PARAKEET.path("decoder.int8.onnx")),
-        joiner: Some(PARAKEET.path("joiner.int8.onnx")),
-    };
-    config.model_config.tokens = Some(PARAKEET.path("tokens.txt"));
-    config.model_config.model_type = Some("nemo_transducer".into());
-    config.model_config.num_threads = threads();
-    let started = Instant::now();
-    let r = OfflineRecognizer::create(&config).map(Arc::new);
-    match &r {
-        Some(_) => crate::log::line(format!("Parakeet loaded in {:?}", started.elapsed())),
-        None => crate::log::line("Parakeet could not be loaded"),
-    }
-    *recognizer_slot().lock().unwrap() = r.clone();
-    ensure_reaper();
-    r
 }
 
 // Same model files, with at most one cached recognizer tagged by language.
@@ -575,14 +477,6 @@ fn whisper_recognizer(language: String) -> Option<Arc<OfflineRecognizer>> {
     r
 }
 
-fn shared_profile() -> DictationProfile {
-    if whisper_chosen() {
-        DictationProfile::Whisper
-    } else {
-        DictationProfile::Parakeet
-    }
-}
-
 fn profile_language(profile: DictationProfile) -> String {
     profile
         .language_override()
@@ -591,50 +485,32 @@ fn profile_language(profile: DictationProfile) -> String {
 }
 
 /// The desktop Flow profile picked at the start of the recording.
-pub fn profile_ready(profile: DictationProfile) -> bool {
-    (profile.uses_whisper() && WHISPER.is_present())
-        || (!profile.requires_whisper() && PARAKEET.is_present())
+pub fn profile_ready(_profile: DictationProfile) -> bool {
+    WHISPER.is_present()
 }
 
 /// Whether the recognizer for this profile is already loaded in memory (warm vs cold).
 pub fn profile_is_warm(profile: DictationProfile) -> bool {
-    if profile.uses_whisper() {
-        let language = profile_language(profile);
-        if cached_whisper(&language).is_some() {
-            return true;
-        }
-        if profile.requires_whisper() || WHISPER.is_present() {
-            return false;
-        }
-    }
-    recognizer_slot().lock().unwrap().is_some()
+    let language = profile_language(profile);
+    cached_whisper(&language).is_some()
 }
 
 pub fn preload() {
-    preload_profile(shared_profile());
+    preload_profile(DictationProfile::Whisper);
 }
 
 /// Loads the selected model while the user is speaking.
 pub fn preload_profile(profile: DictationProfile) {
     touch();
-    if profile.uses_whisper() && WHISPER.is_present() {
-        let language = profile_language(profile);
-        if cached_whisper(&language).is_none() {
-            std::thread::spawn(move || {
-                let _ = whisper_recognizer(language);
-            });
-        }
+    if !WHISPER.is_present() {
         return;
     }
-    if profile.requires_whisper() {
-        return;
+    let language = profile_language(profile);
+    if cached_whisper(&language).is_none() {
+        std::thread::spawn(move || {
+            let _ = whisper_recognizer(language);
+        });
     }
-    if !PARAKEET.is_present() || recognizer_slot().lock().unwrap().is_some() {
-        return;
-    }
-    std::thread::spawn(|| {
-        let _ = recognizer();
-    });
 }
 
 /// A model nobody asked for in this long is freed (about 2 s to load again): the recognizers hold
@@ -655,7 +531,7 @@ fn touch() {
 static REAPER_RUNNING: AtomicBool = AtomicBool::new(false);
 
 fn models_loaded() -> bool {
-    recognizer_slot().lock().unwrap().is_some() || whisper_slot().lock().unwrap().is_some()
+    whisper_slot().lock().unwrap().is_some()
 }
 
 /// Starts the idle reaper when it is not running. It only lives while a model is loaded: with
@@ -677,17 +553,11 @@ fn ensure_reaper() {
                 break;
             }
             // strong_count 1: only the slot holds it, so no transcription is running.
-            let parakeet_busy = recognizer_slot()
-                .lock()
-                .unwrap()
-                .as_ref()
-                .is_some_and(|r| Arc::strong_count(r) > 1);
-            let whisper_busy = whisper_slot()
+            let busy = whisper_slot()
                 .lock()
                 .unwrap()
                 .as_ref()
                 .is_some_and(|(_, r)| Arc::strong_count(r) > 1);
-            let busy = parakeet_busy || whisper_busy;
             if !busy && last_use().lock().unwrap().elapsed() >= IDLE_UNLOAD {
                 unload();
                 crate::log::line("speech models freed (idle)");
@@ -700,48 +570,102 @@ fn ensure_reaper() {
 
 /// Frees the models' memory (dictation turned off, models removed).
 pub fn unload() {
-    *recognizer_slot().lock().unwrap() = None;
     *whisper_slot().lock().unwrap() = None;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum DecodePriority {
     Final,
+    Background,
     Preview,
 }
 
-/// Coordinates final vs. preview transcriptions and serializes ONNX recognizer decodes.
+/// Outcome of a transcription attempt against `DecodeGate`.
+#[derive(Debug, Clone)]
+pub enum DecodeOutcome {
+    Transcript(Transcript),
+    Yielded,
+    Unavailable,
+}
+
+struct GateState {
+    final_pending: usize,
+    decoding: bool,
+}
+
+/// Coordinates final, background, and preview transcriptions and serializes ONNX recognizer decodes.
 struct DecodeGate {
-    final_pending: AtomicUsize,
-    decode_lock: Mutex<()>,
+    state: Mutex<GateState>,
+    cvar: Condvar,
 }
 
 impl DecodeGate {
     fn new() -> Self {
         Self {
-            final_pending: AtomicUsize::new(0),
-            decode_lock: Mutex::new(()),
+            state: Mutex::new(GateState {
+                final_pending: 0,
+                decoding: false,
+            }),
+            cvar: Condvar::new(),
         }
     }
 
     fn begin_final(&self) -> FinalGuard<'_> {
-        self.final_pending.fetch_add(1, Ordering::SeqCst);
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.final_pending += 1;
+        // Wake any preview caller waiting on an in-flight decode so it yields immediately.
+        self.cvar.notify_all();
         FinalGuard { gate: self }
     }
 
     fn has_final_pending(&self) -> bool {
-        self.final_pending.load(Ordering::Acquire) > 0
+        self.state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .final_pending
+            > 0
     }
 
-    fn acquire_decode(&self, priority: DecodePriority) -> Option<std::sync::MutexGuard<'_, ()>> {
-        if priority == DecodePriority::Preview && self.has_final_pending() {
-            return None;
+    fn acquire_decode(&self, priority: DecodePriority) -> Option<DecodeGuard<'_>> {
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match priority {
+            DecodePriority::Final => {
+                while state.decoding {
+                    state = self.cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+                }
+                state.decoding = true;
+                Some(DecodeGuard { gate: self })
+            }
+            DecodePriority::Background => {
+                while state.decoding || state.final_pending > 0 {
+                    state = self.cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+                }
+                state.decoding = true;
+                Some(DecodeGuard { gate: self })
+            }
+            DecodePriority::Preview => loop {
+                if state.final_pending > 0 {
+                    return None;
+                }
+                if !state.decoding {
+                    state.decoding = true;
+                    return Some(DecodeGuard { gate: self });
+                }
+                state = self.cvar.wait(state).unwrap_or_else(|e| e.into_inner());
+            },
         }
-        let guard = self.decode_lock.lock().unwrap_or_else(|e| e.into_inner());
-        if priority == DecodePriority::Preview && self.has_final_pending() {
-            return None;
-        }
-        Some(guard)
+    }
+}
+
+struct DecodeGuard<'a> {
+    gate: &'a DecodeGate,
+}
+
+impl Drop for DecodeGuard<'_> {
+    fn drop(&mut self) {
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.decoding = false;
+        self.gate.cvar.notify_all();
     }
 }
 
@@ -751,7 +675,9 @@ pub(crate) struct FinalGuard<'a> {
 
 impl Drop for FinalGuard<'_> {
     fn drop(&mut self) {
-        self.gate.final_pending.fetch_sub(1, Ordering::SeqCst);
+        let mut state = self.gate.state.lock().unwrap_or_else(|e| e.into_inner());
+        state.final_pending = state.final_pending.saturating_sub(1);
+        self.gate.cvar.notify_all();
     }
 }
 
@@ -770,38 +696,116 @@ pub(crate) fn final_guard_for_test() -> FinalGuard<'static> {
     decode_gate().begin_final()
 }
 
+#[cfg(test)]
+type TestChunkDecoder = Arc<dyn Fn(&[f32]) -> Option<ChunkResult> + Send + Sync>;
+
+#[cfg(test)]
+fn test_decoder_slot() -> &'static Mutex<Option<TestChunkDecoder>> {
+    static SLOT: OnceLock<Mutex<Option<TestChunkDecoder>>> = OnceLock::new();
+    SLOT.get_or_init(|| Mutex::new(None))
+}
+
+#[cfg(test)]
+fn active_test_decoder() -> Option<TestChunkDecoder> {
+    test_decoder_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+#[cfg(test)]
+pub(crate) struct TestDecoderGuard;
+
+#[cfg(test)]
+impl Drop for TestDecoderGuard {
+    fn drop(&mut self) {
+        *test_decoder_slot()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// Installs a deterministic mock chunk decoder for cross-module concurrency tests
+/// without requiring ONNX model files on disk. Callers must hold `test_global_lock()`.
+#[cfg(test)]
+pub(crate) fn set_test_decoder<F>(decode: F) -> TestDecoderGuard
+where
+    F: Fn(&[f32]) -> Option<(String, Vec<String>, Vec<f32>)> + Send + Sync + 'static,
+{
+    let wrapped: TestChunkDecoder = Arc::new(move |audio| {
+        let (text, tokens, timestamps) = decode(audio)?;
+        Some(ChunkResult {
+            text,
+            tokens,
+            timestamps,
+        })
+    });
+    *test_decoder_slot()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner()) = Some(wrapped);
+    TestDecoderGuard
+}
+
 /// A dictation into text, with the model picked for dictation.
 pub fn transcribe_dictation(samples: &[f32]) -> Option<Transcript> {
-    transcribe_profile(shared_profile(), samples)
+    transcribe_profile(DictationProfile::Whisper, samples)
 }
 
 pub fn transcribe_profile(profile: DictationProfile, samples: &[f32]) -> Option<Transcript> {
     let _final = decode_gate().begin_final();
-    if profile.uses_whisper() {
-        if let Some(rec) = whisper_recognizer(profile_language(profile)) {
-            return transcribe_with(&rec, samples, DecodePriority::Final);
-        }
-    }
-    if profile.requires_whisper() {
-        None
-    } else {
-        let rec = recognizer()?;
-        transcribe_with(&rec, samples, DecodePriority::Final)
-    }
+    let rec = whisper_recognizer(profile_language(profile))?;
+    transcribe_with(&rec, samples, DecodePriority::Final)
 }
 
-/// Like `transcribe_profile`, but never swaps the engine: None when the
-/// profile's own model is missing, fails to load, or yields to pending final
-/// dictation (used by the live preview).
+/// Like `transcribe_profile`, but never swaps the engine and runs at background
+/// priority: waits behind pending final dictation instead of dropping transcripts,
+/// returning `None` only when the profile's own model is missing or fails to load.
 pub fn transcribe_profile_exact(profile: DictationProfile, samples: &[f32]) -> Option<Transcript> {
-    if decode_gate().has_final_pending() || !profile_ready(profile) {
+    #[cfg(test)]
+    if let Some(decoder) = active_test_decoder() {
+        return match transcribe_chunks(samples, decode_gate(), DecodePriority::Background, |a| {
+            decoder(a)
+        }) {
+            DecodeOutcome::Transcript(t) => Some(t),
+            DecodeOutcome::Yielded | DecodeOutcome::Unavailable => None,
+        };
+    }
+    if !profile_ready(profile) {
         return None;
     }
     let rec = match profile.exact_engine() {
         Engine::Whisper => whisper_recognizer(profile_language(profile))?,
-        Engine::Parakeet => recognizer()?,
     };
-    transcribe_with(&rec, samples, DecodePriority::Preview)
+    transcribe_with(&rec, samples, DecodePriority::Background)
+}
+
+/// Best-effort transcription for live preview: never swaps the engine, yields
+/// immediately when final dictation is pending, and distinguishes yielding from
+/// model unavailability via `DecodeOutcome`.
+pub fn transcribe_profile_preview(profile: DictationProfile, samples: &[f32]) -> DecodeOutcome {
+    if decode_gate().has_final_pending() {
+        return DecodeOutcome::Yielded;
+    }
+    #[cfg(test)]
+    if let Some(decoder) = active_test_decoder() {
+        return transcribe_chunks(samples, decode_gate(), DecodePriority::Preview, |a| {
+            decoder(a)
+        });
+    }
+    if !profile_ready(profile) {
+        return DecodeOutcome::Unavailable;
+    }
+    let rec = match profile.exact_engine() {
+        Engine::Whisper => whisper_recognizer(profile_language(profile)),
+    };
+    let Some(rec) = rec else {
+        return if decode_gate().has_final_pending() {
+            DecodeOutcome::Yielded
+        } else {
+            DecodeOutcome::Unavailable
+        };
+    };
+    transcribe_with_outcome(&rec, samples, DecodePriority::Preview)
 }
 
 /// What was said, and each word with its place in the audio.
@@ -818,11 +822,9 @@ const MAX_CHUNK_SECONDS: f64 = 28.0;
 /// Silence given to the model before and after each stretch, in samples.
 ///
 /// A dictation starts the moment the key goes down: the microphone opens with
-/// a little click and the first word is already under way. Parakeet, which
-/// guesses the language by itself, then often starts in English and keeps
-/// going ("Okay, that marche plutôt bien. Moi, le truc is that…"). Half a
-/// second of silence first, as a call always has, and it hears the language
-/// that is spoken (tests: `a_sudden_start_keeps_its_language`).
+/// a little click and the first word is already under way. Half a second of
+/// silence first, as a call always has, helps the speech model detect the
+/// spoken language cleanly (tests: `a_sudden_start_keeps_its_language`).
 const LEAD_SILENCE: usize = SAMPLE_RATE as usize / 2;
 const TAIL_SILENCE: usize = SAMPLE_RATE as usize * 3 / 10;
 
@@ -837,8 +839,7 @@ pub fn padded(chunk: &[f32]) -> Vec<f32> {
 
 /// Transcribes 16 kHz mono audio.
 pub fn transcribe(samples: &[f32]) -> Option<Transcript> {
-    let rec = recognizer()?;
-    transcribe_with(&rec, samples, DecodePriority::Final)
+    transcribe_profile(DictationProfile::Whisper, samples)
 }
 
 /// Minimum chunk length worth sending to the model (50 ms; `padded` adds 0.8 s of silence).
@@ -855,6 +856,17 @@ fn transcribe_with(
     samples: &[f32],
     priority: DecodePriority,
 ) -> Option<Transcript> {
+    match transcribe_with_outcome(rec, samples, priority) {
+        DecodeOutcome::Transcript(t) => Some(t),
+        DecodeOutcome::Yielded | DecodeOutcome::Unavailable => None,
+    }
+}
+
+fn transcribe_with_outcome(
+    rec: &OfflineRecognizer,
+    samples: &[f32],
+    priority: DecodePriority,
+) -> DecodeOutcome {
     transcribe_chunks(samples, decode_gate(), priority, |audio| {
         let stream = rec.create_stream();
         stream.accept_waveform(SAMPLE_RATE as i32, audio);
@@ -873,12 +885,12 @@ fn transcribe_chunks<F>(
     gate: &DecodeGate,
     priority: DecodePriority,
     mut decode_chunk: F,
-) -> Option<Transcript>
+) -> DecodeOutcome
 where
     F: FnMut(&[f32]) -> Option<ChunkResult>,
 {
     if priority == DecodePriority::Preview && gate.has_final_pending() {
-        return None;
+        return DecodeOutcome::Yielded;
     }
     let mut out = Transcript::default();
     for (offset, chunk) in audio::split_for_model(samples, SAMPLE_RATE, MAX_CHUNK_SECONDS) {
@@ -887,7 +899,9 @@ where
         }
         let audio = padded(chunk);
         let result = {
-            let _decode_guard = gate.acquire_decode(priority)?;
+            let Some(_decode_guard) = gate.acquire_decode(priority) else {
+                return DecodeOutcome::Yielded;
+            };
             decode_chunk(&audio)
         };
         let Some(result) = result else {
@@ -917,10 +931,10 @@ where
         out.words.extend(words);
     }
     touch();
-    Some(out)
+    DecodeOutcome::Transcript(out)
 }
 
-/// Parakeet's tokens (" Ne", " vous", " dem", "ande", "z") → words with times.
+/// Recognizer tokens (" Ne", " vous", " dem", "ande", "z") → words with times.
 /// A token starting with a space starts a word; a word ends where the next
 /// token begins (or a moment after its last token, for the last word).
 pub fn words_from_tokens(
@@ -996,21 +1010,21 @@ mod tests {
     use super::*;
 
     #[test]
-    fn arara_is_opt_in_and_does_not_use_shared_whisper_policy() {
+    fn arara_is_opt_in_and_unknown_prefs_fall_back_to_whisper() {
         assert_eq!(
             DictationProfile::from_pref("whisper"),
             DictationProfile::Whisper
         );
         assert_eq!(
             DictationProfile::from_pref("unknown"),
-            DictationProfile::Parakeet
+            DictationProfile::Whisper
         );
         assert_eq!(
             DictationProfile::from_pref("arara_pt_br"),
             if cfg!(windows) {
                 DictationProfile::AraraPtBr
             } else {
-                DictationProfile::Parakeet
+                DictationProfile::Whisper
             }
         );
         assert_eq!(DictationProfile::AraraPtBr.language_override(), Some("pt"));
@@ -1023,28 +1037,8 @@ mod tests {
 
     #[test]
     fn each_profile_has_one_exact_engine() {
-        assert_eq!(DictationProfile::Parakeet.exact_engine(), Engine::Parakeet);
         assert_eq!(DictationProfile::Whisper.exact_engine(), Engine::Whisper);
         assert_eq!(DictationProfile::AraraPtBr.exact_engine(), Engine::Whisper);
-    }
-
-    #[test]
-    fn switching_between_whisper_and_arara_retains_shared_whisper_state() {
-        let prev = DICTATE_WITH_WHISPER.load(Ordering::Relaxed);
-        assert!(!DictationProfile::Parakeet.uses_whisper());
-        assert!(DictationProfile::Whisper.uses_whisper());
-        assert!(DictationProfile::AraraPtBr.uses_whisper());
-
-        set_dictation_model(DictationProfile::Whisper.uses_whisper());
-        assert!(DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
-
-        set_dictation_model(DictationProfile::AraraPtBr.uses_whisper());
-        assert!(DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
-
-        set_dictation_model(DictationProfile::Parakeet.uses_whisper());
-        assert!(!DICTATE_WITH_WHISPER.load(Ordering::Relaxed));
-
-        DICTATE_WITH_WHISPER.store(prev, Ordering::Relaxed);
     }
 
     #[test]
@@ -1074,15 +1068,10 @@ mod tests {
 
     #[test]
     fn the_downloads_add_up() {
-        assert_eq!(
-            PARAKEET.total_size(),
-            652_184_281 + 11_845_275 + 6_355_277 + 93_939
-        );
         assert!(DIARIZER.total_size() < 40_000_000);
         assert_eq!(WHISPER.total_size(), 674_716_297 + 361_080_764 + 816_730);
-        assert_eq!(sets_of("whisper").len(), 1);
-        assert_eq!(sets_of("parakeet").len(), 2);
-        for set in [&PARAKEET, &DIARIZER, &WHISPER] {
+        assert_eq!(sets_of("whisper").len(), 2);
+        for set in [&DIARIZER, &WHISPER] {
             for f in set.files {
                 assert_eq!(f.sha256.len(), 64, "{}", f.name);
                 assert!(f.url.starts_with("https://huggingface.co/"), "{}", f.name);
@@ -1108,7 +1097,7 @@ mod tests {
                 timestamps: vec![0.0],
             })
         });
-        assert!(preview.is_none());
+        assert!(matches!(preview, DecodeOutcome::Yielded));
         assert!(!called);
 
         // Still blocked until every pending final request completes.
@@ -1128,11 +1117,127 @@ mod tests {
             })
         });
         assert!(called);
-        assert_eq!(preview.unwrap().text, "olá");
+        match preview {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "olá"),
+            other => panic!("expected Transcript, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn background_decode_waits_for_final_guard_and_completes_after_drop() {
+        let gate = Arc::new(DecodeGate::new());
+        let final_guard = gate.begin_final();
+        let started = Arc::new(AtomicBool::new(false));
+        let decoded = Arc::new(AtomicBool::new(false));
+
+        let gate_bg = Arc::clone(&gate);
+        let started_bg = Arc::clone(&started);
+        let decoded_bg = Arc::clone(&decoded);
+        let handle = std::thread::spawn(move || {
+            let samples = vec![0.1f32; SAMPLE_RATE as usize];
+            started_bg.store(true, Ordering::SeqCst);
+            transcribe_chunks(&samples, &gate_bg, DecodePriority::Background, |_| {
+                decoded_bg.store(true, Ordering::SeqCst);
+                Some(ChunkResult {
+                    text: "nota".into(),
+                    tokens: vec!["nota".into()],
+                    timestamps: vec![0.0],
+                })
+            })
+        });
+
+        while !started.load(Ordering::SeqCst) {
+            std::thread::yield_now();
+        }
+        std::thread::sleep(Duration::from_millis(30));
+        assert!(
+            !decoded.load(Ordering::SeqCst),
+            "background decode must wait while FinalGuard is active"
+        );
+
+        drop(final_guard);
+        match handle.join().unwrap() {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "nota"),
+            other => panic!("expected Transcript, got {other:?}"),
+        }
+        assert!(decoded.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn final_decode_runs_ahead_of_queued_background_and_preview_yields() {
+        use std::sync::mpsc;
+
+        let gate = Arc::new(DecodeGate::new());
+        let order = Arc::new(Mutex::new(Vec::<&'static str>::new()));
+
+        // Hold the decode slot with an in-flight chunk so both Background and Final queue up.
+        let active_decode = gate
+            .acquire_decode(DecodePriority::Background)
+            .expect("initial slot");
+
+        let (bg_ready_tx, bg_ready_rx) = mpsc::channel();
+        let gate_bg = Arc::clone(&gate);
+        let order_bg = Arc::clone(&order);
+        let bg_handle = std::thread::spawn(move || {
+            let samples = vec![0.1f32; SAMPLE_RATE as usize];
+            bg_ready_tx.send(()).unwrap();
+            transcribe_chunks(&samples, &gate_bg, DecodePriority::Background, |_| {
+                order_bg.lock().unwrap().push("background");
+                Some(ChunkResult {
+                    text: "bg".into(),
+                    tokens: vec!["bg".into()],
+                    timestamps: vec![0.0],
+                })
+            })
+        });
+        bg_ready_rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+
+        // Final arrives while the initial decode is still running: must beat queued Background.
+        let (final_ready_tx, final_ready_rx) = mpsc::channel();
+        let gate_final = Arc::clone(&gate);
+        let order_final = Arc::clone(&order);
+        let final_handle = std::thread::spawn(move || {
+            let samples = vec![0.1f32; SAMPLE_RATE as usize];
+            let _guard = gate_final.begin_final();
+            final_ready_tx.send(()).unwrap();
+            transcribe_chunks(&samples, &gate_final, DecodePriority::Final, |_| {
+                order_final.lock().unwrap().push("final");
+                Some(ChunkResult {
+                    text: "final".into(),
+                    tokens: vec!["final".into()],
+                    timestamps: vec![0.0],
+                })
+            })
+        });
+        final_ready_rx.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+
+        // Preview yields immediately while Final is pending.
+        let preview_samples = vec![0.1f32; SAMPLE_RATE as usize];
+        let preview_outcome =
+            transcribe_chunks(&preview_samples, &gate, DecodePriority::Preview, |_| {
+                panic!("preview must not run while final is pending");
+            });
+        assert!(matches!(preview_outcome, DecodeOutcome::Yielded));
+
+        // Release the initial decode slot: Final must acquire before queued Background.
+        drop(active_decode);
+
+        match final_handle.join().unwrap() {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "final"),
+            other => panic!("expected final Transcript, got {other:?}"),
+        }
+        match bg_handle.join().unwrap() {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "bg"),
+            other => panic!("expected background Transcript, got {other:?}"),
+        }
+        assert_eq!(*order.lock().unwrap(), vec!["final", "background"]);
     }
 
     #[test]
     fn decode_gate_serializes_concurrent_decodes() {
+        use std::sync::atomic::AtomicUsize;
         use std::sync::Barrier;
 
         let gate = Arc::new(DecodeGate::new());
@@ -1163,7 +1268,10 @@ mod tests {
             }));
         }
         for handle in handles {
-            assert_eq!(handle.join().unwrap().unwrap().text, "ok");
+            match handle.join().unwrap() {
+                DecodeOutcome::Transcript(t) => assert_eq!(t.text, "ok"),
+                other => panic!("expected Transcript, got {other:?}"),
+            }
         }
         assert_eq!(max_concurrent.load(Ordering::SeqCst), 1);
     }
@@ -1178,7 +1286,6 @@ mod tests {
 
         let mut finished_at = None;
         let transcript = transcribe_chunks(&samples, &gate, DecodePriority::Final, |_| {
-            std::thread::sleep(Duration::from_millis(15));
             finished_at = Some(Instant::now());
             Some(ChunkResult {
                 text: "teste".into(),
@@ -1187,7 +1294,10 @@ mod tests {
             })
         });
 
-        assert_eq!(transcript.unwrap().text, "teste");
+        match transcript {
+            DecodeOutcome::Transcript(t) => assert_eq!(t.text, "teste"),
+            other => panic!("expected Transcript, got {other:?}"),
+        }
         let updated = *last_use().lock().unwrap();
         assert!(updated > stale);
         assert!(updated >= finished_at.unwrap());
@@ -1218,7 +1328,7 @@ mod with_models {
 
     /// A dictation that starts with the microphone's click and the first word
     /// already under way (a French one, from `COUCOU_SUDDEN_WAV`, 16 kHz):
-    /// Parakeet used to write half of it in English.
+    /// leading silence keeps the speech model in the spoken language.
     /// `cargo test -p coucou --lib a_sudden_start -- --ignored --nocapture`
     #[test]
     #[ignore]

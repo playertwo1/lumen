@@ -1,4 +1,4 @@
-// The wake phrase: hearing it in what Parakeet wrote, and telling
+// The wake phrase: hearing it in what the speech model wrote, and telling
 // speech from silence on the microphone. Nothing here touches the OS.
 
 /// Lower case, accents gone, everything but letters and digits a space.
@@ -22,12 +22,15 @@ pub fn normalize(text: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// How Parakeet may write "OK".
+/// How speech recognition may write "OK" (including PT-BR Whisper/Arara forms).
 fn is_ok(word: &str) -> bool {
-    matches!(word, "ok" | "okay" | "oke" | "okey" | "hey")
+    matches!(
+        word,
+        "ok" | "okay" | "oke" | "okey" | "okei" | "oquei" | "hey"
+    )
 }
 
-/// How Parakeet may write "coucou", in one word. Said with a Brazilian
+/// How the speech model may write "coucou", in one word. Said with a Brazilian
 /// Portuguese accent it comes out as "cocku" (#813), with a Spanish accent as
 /// "coco" (the Mac's spotter takes "coco" too); the others are the close spellings
 /// of those accents. Not "cool": "okay, cool" is too common to wake on, nor
@@ -70,16 +73,52 @@ fn is_coucou_pair(a: &str, b: &str) -> bool {
     )
 }
 
+/// How Whisper/Arara in PT-BR may transcribe "Lumen" in one word.
+fn is_lumen(word: &str) -> bool {
+    matches!(
+        word,
+        "lumen"
+            | "lumem"
+            | "lumens"
+            | "lume"
+            | "lumi"
+            | "lumy"
+            | "lumie"
+            | "luman"
+            | "lumin"
+            | "lumim"
+            | "lumon"
+            | "lummen"
+            | "luumen"
+            | "lumia"
+            | "luma"
+            | "lumo"
+    )
+}
+
+/// …or split in two tokens in PT-BR ("lu men", "lu mem", "lu me").
+fn is_lumen_pair(a: &str, b: &str) -> bool {
+    matches!((a, b), ("lu", "men") | ("lu", "mem") | ("lu", "me"))
+}
+
 fn is_assistant_name(word: &str) -> bool {
     if cfg!(windows) {
-        word == "lumen"
+        is_lumen(word)
     } else {
         is_coucou(word)
     }
 }
 
+fn is_assistant_pair(a: &str, b: &str) -> bool {
+    if cfg!(windows) {
+        is_lumen_pair(a, b)
+    } else {
+        is_coucou_pair(a, b)
+    }
+}
+
 /// When `text` holds the wake phrase, what was said after it (maybe nothing).
-/// The words keep their case and punctuation, as Parakeet wrote them.
+/// The words keep their case and punctuation, as the speech model wrote them.
 pub fn after_wake(text: &str) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
     let norm: Vec<String> = words.iter().map(|w| normalize(w)).collect();
@@ -108,7 +147,7 @@ pub fn after_wake(text: &str) -> Option<String> {
                     );
                 }
                 if let Some(next) = norm.get(j + 1) {
-                    if !cfg!(windows) && is_coucou_pair(w, next) {
+                    if is_assistant_pair(w, next) {
                         return Some(
                             words[j + 2..]
                                 .join(" ")
@@ -252,7 +291,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_wake_phrase_however_parakeet_writes_it() {
+    fn the_wake_phrase_however_speech_writes_it() {
         if cfg!(windows) {
             assert_eq!(
                 after_wake("OK Lumen, play some music.").as_deref(),
@@ -285,7 +324,7 @@ mod tests {
                 after_wake("Hey coucou, ça va ?").as_deref(),
                 Some("ça va ?")
             );
-            // A Brazilian speaker's « OK Coucou », as Parakeet wrote it (#813).
+            // A Brazilian speaker's « OK Coucou », as speech recognition wrote it (#813).
             assert_eq!(after_wake("Okay, cocku.").as_deref(), Some(""));
             assert_eq!(
                 after_wake("Ok, cocku, que horas são?").as_deref(),
@@ -295,7 +334,7 @@ mod tests {
             // "cool" stays out: it is what people say, not the wake phrase.
             assert_eq!(after_wake("Okay, cool."), None);
             assert_eq!(after_wake("Okay, cool cool."), None);
-            // A Spanish speaker's « OK Coucou », as Parakeet wrote it.
+            // A Spanish speaker's « OK Coucou », as speech recognition wrote it.
             assert_eq!(after_wake("Okay, coco.").as_deref(), Some(""));
             assert_eq!(
                 after_wake("Okay, Co Co, ¿qué hora es?").as_deref(),
@@ -323,6 +362,46 @@ mod tests {
         // The tone, a pre-roll before it and the hangover after it.
         assert!(out[0].len() > 16_000 && out[0].len() <= 16_000 + 25 * FRAME + PREROLL + 2 * FRAME);
         assert!(!vad.in_speech());
+    }
+
+    #[test]
+    fn lumen_pt_br_phonetic_variants_match_without_false_positives() {
+        for variant in [
+            "lumen", "lumem", "lumens", "lume", "lumi", "lumy", "luman", "lumin", "lumim", "lumon",
+            "lummen", "luumen", "lumia", "luma", "lumo",
+        ] {
+            assert!(is_lumen(variant), "should accept PT-BR variant: {variant}");
+        }
+        assert!(is_lumen_pair("lu", "men"));
+        assert!(is_lumen_pair("lu", "mem"));
+        assert!(is_lumen_pair("lu", "me"));
+        assert!(is_ok("okei"));
+        assert!(is_ok("oquei"));
+
+        for rejected in ["coucou", "google", "cool", "luz", "luta", "lugar", "luna"] {
+            assert!(
+                !is_lumen(rejected),
+                "should not match unrelated word: {rejected}"
+            );
+        }
+        assert!(!is_lumen_pair("lu", "z"));
+        assert!(!is_lumen_pair("go", "go"));
+
+        if cfg!(windows) {
+            assert_eq!(
+                after_wake("Oquei Lúmem, que horas são?").as_deref(),
+                Some("que horas são?")
+            );
+            assert_eq!(
+                after_wake("OK Lume, abrir calendário").as_deref(),
+                Some("abrir calendário")
+            );
+            assert_eq!(
+                after_wake("OK Lu men, tocar música").as_deref(),
+                Some("tocar música")
+            );
+            assert_eq!(after_wake("OK Google, que horas são?"), None);
+        }
     }
 
     #[test]

@@ -328,9 +328,23 @@ mod win {
                     None,
                 )
                 .map_err(code)?;
+            CoSetProxyBlanket(
+                &enumerador,
+                10,
+                0,
+                PCWSTR::null(),
+                RPC_C_AUTHN_LEVEL_CALL,
+                RPC_C_IMP_LEVEL_IMPERSONATE,
+                None,
+                EOAC_NONE,
+            )
+            .map_err(code)?;
             let mut linha = [None];
             let mut quantos = 0u32;
-            let _ = enumerador.Next(3_000, &mut linha, &mut quantos);
+            enumerador
+                .Next(3_000, &mut linha, &mut quantos)
+                .ok()
+                .map_err(code)?;
             Ok(if quantos == 0 { None } else { linha[0].take() })
         }
     }

@@ -4,7 +4,7 @@
 // One thread owns the dictation: the key's events come in from the OS listener
 // (os_windows.rs / os_linux.rs) and the pill's buttons, KeyLogic turns them
 // into start / lock / finish / cancel, the microphone is opened on the first
-// press, and when you let go the words go to Parakeet on this computer, then
+// press, and when you let go the words go to Whisper on this computer, then
 // through the dictionary, the snippets and (if turned on) Claude's clean-up,
 // and are pasted. The thread sleeps on its channel while nothing happens.
 
@@ -102,6 +102,8 @@ pub struct Flow {
     last_failed: Mutex<Option<LastFailedTake>>,
     /// Dictations currently being written out (thinking) in worker threads.
     pending: Arc<AtomicUsize>,
+    /// True while a dictation microphone session (`Listening`) is active.
+    listening: Arc<AtomicBool>,
 }
 
 /// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
@@ -151,6 +153,11 @@ impl Flow {
 
     pub(crate) fn clear_last_failed(&self) {
         *self.last_failed.lock_or_recover() = None;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_listening(&self) -> bool {
+        self.listening.load(Ordering::SeqCst)
     }
 }
 
@@ -234,9 +241,9 @@ pub fn setup(app: &AppHandle) {
         epoch: logic::CancelEpoch::default(),
         last_failed: Mutex::new(None),
         pending: Arc::new(AtomicUsize::new(0)),
+        listening: Arc::new(AtomicBool::new(false)),
     });
     app.manage(flow.clone());
-
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Sound left muted by a Coucou that quit while listening comes back.
@@ -244,9 +251,6 @@ pub fn setup(app: &AppHandle) {
         let loaded = Store::load();
         let prefs = loaded.prefs.clone();
         *flow.store.lock_or_recover() = loaded;
-        speech::set_dictation_model(
-            DictationProfile::from_pref(&prefs.speech_model).uses_whisper(),
-        );
         pill::update(&app, |s| {
             s.edge = pill::edge_name(prefs.edge).into();
             s.offset = prefs.pill_offset;
@@ -362,6 +366,14 @@ struct Listening {
     /// «Melhorar gravações baixas», como estava ao começar a gravação.
     boost: bool,
     preview: Option<live_preview::Preview>,
+    /// Cleared on drop so retry guards know listening has ended.
+    active_flag: Arc<AtomicBool>,
+}
+
+impl Drop for Listening {
+    fn drop(&mut self) {
+        self.active_flag.store(false, Ordering::SeqCst);
+    }
 }
 
 fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>) {
@@ -385,6 +397,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 Err(_) => break,
             }
         };
+        let was_holding = logic.is_holding();
         let action = match received {
             Some((KeyEvent::Quit, _)) => {
                 drop(listening.take());
@@ -479,7 +492,13 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                     user_cancel(&app, &flow);
                 }
                 if let Some(l) = listening.take() {
-                    record_cancelled_listening(&flow, &l);
+                    if should_record_cancel_telemetry(
+                        received.map(|(ev, _)| ev),
+                        was_holding,
+                        l.started.elapsed().as_secs_f64(),
+                    ) {
+                        record_cancelled_listening(&flow, &l);
+                    }
                 }
                 pill::update(&app, |s| {
                     s.phase = "idle".into();
@@ -563,7 +582,6 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
 /// out is dropped, so nothing is pasted afterwards. Text already delivered to an app stays there.
 fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
     flow.epoch.cancel_all();
-    paste::cancel_pending_restore();
     pill::update(app, |s| {
         if s.phase == "thinking" {
             s.phase = "idle".into();
@@ -576,7 +594,6 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     // Stop any live microphone test before opening the mic for real dictation.
     stop_mic_test(app, flow);
-    paste::cancel_pending_restore();
     let (profile, mic, boost) = {
         let store = flow.store.lock_or_recover();
         (
@@ -585,7 +602,23 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             store.prefs.boost_quiet,
         )
     };
+    let prior_window = pill::release_focus(app);
+    // Capture target app and window atomically before microphone startup so focus
+    // cannot drift while the audio device opens and failure telemetry keeps the target bucket.
+    let (raw_app, raw_window) = match os::foreground_target() {
+        (None, None) => (None, prior_window),
+        other => other,
+    };
+    let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
     if !speech::profile_ready(profile) {
+        let event = build_begin_failure_event(
+            profile,
+            false,
+            app_front.as_ref().map(|(id, _)| id.as_str()),
+            telemetry::FailureReason::ModelNotLoaded,
+            boost,
+        );
+        record_telemetry(flow, &event);
         crate::log::line("flow: no voice model to listen with");
         pill::announce(
             app,
@@ -597,14 +630,6 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
         );
         return None;
     }
-    let prior_window = pill::release_focus(app);
-    // Capture target app and window atomically before microphone startup so focus
-    // cannot drift while the audio device opens.
-    let (raw_app, raw_window) = match os::foreground_target() {
-        (None, None) => (None, prior_window),
-        other => other,
-    };
-    let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
     let take = Arc::new(Mutex::new(audio::Take::default()));
     let sink_take = take.clone();
     let source = audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) });
@@ -621,6 +646,8 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     match capture {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
+            flow.clear_last_failed();
+            flow.listening.store(true, Ordering::SeqCst);
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
@@ -647,9 +674,18 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                 profile,
                 boost,
                 preview: preview.then(|| live_preview::Preview::new(profile, boost)),
+                active_flag: flow.listening.clone(),
             })
         }
         Err(err) => {
+            let event = build_begin_failure_event(
+                profile,
+                speech::profile_is_warm(profile),
+                app_front.as_ref().map(|(id, _)| id.as_str()),
+                telemetry::FailureReason::MicOpenFailed,
+                boost,
+            );
+            record_telemetry(flow, &event);
             crate::log::line(format!("flow: microphone: {err}"));
             pill::update(app, |s| s.phase = "failed".into());
             pill::rest_after(app, "failed", 1800);
@@ -681,6 +717,90 @@ fn record_telemetry(flow: &Arc<Flow>, event: &telemetry::AttemptEvent) {
     if let Err(err) = telemetry::record(&folder, event) {
         crate::log::line(format!("flow: could not record telemetry: {err}"));
     }
+}
+
+fn should_record_cancel_telemetry(
+    received: Option<KeyEvent>,
+    was_holding: bool,
+    elapsed_secs: f64,
+) -> bool {
+    match received {
+        Some(KeyEvent::Escape | KeyEvent::Cancel) => true,
+        Some(KeyEvent::Other) => was_holding && elapsed_secs >= logic::HOLD_THRESHOLD,
+        _ => false,
+    }
+}
+
+fn build_begin_failure_event(
+    profile: DictationProfile,
+    model_warm: bool,
+    target_app_id: Option<&str>,
+    reason: telemetry::FailureReason,
+    boost: bool,
+) -> telemetry::AttemptEvent {
+    telemetry::AttemptEvent::new(
+        profile,
+        model_warm,
+        target_app_id,
+        telemetry::OutcomeStage::TranscriptionFailed,
+        Some(reason),
+        telemetry::StageTimings::default(),
+        false,
+        boost,
+    )
+}
+
+fn build_capture_failure_event(
+    profile: DictationProfile,
+    model_warm: bool,
+    target_app_id: Option<&str>,
+    audio_duration_ms: u64,
+    boost: bool,
+) -> telemetry::AttemptEvent {
+    telemetry::AttemptEvent::new(
+        profile,
+        model_warm,
+        target_app_id,
+        telemetry::OutcomeStage::TranscriptionFailed,
+        Some(telemetry::FailureReason::CaptureFailed),
+        telemetry::StageTimings {
+            audio_duration_ms,
+            ..Default::default()
+        },
+        false,
+        boost,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_cleanup_cancelled_event(
+    profile: DictationProfile,
+    model_warm: bool,
+    target_app_id: Option<&str>,
+    audio_duration_ms: u64,
+    capture_stop_ms: u64,
+    transcription_ms: u64,
+    cleanup_ms: u64,
+    total_post_release_ms: u64,
+    boost: bool,
+) -> telemetry::AttemptEvent {
+    telemetry::AttemptEvent::new(
+        profile,
+        model_warm,
+        target_app_id,
+        telemetry::OutcomeStage::Cancelled,
+        Some(telemetry::FailureReason::UserCancelled),
+        telemetry::StageTimings {
+            audio_duration_ms,
+            capture_stop_ms,
+            transcription_ms,
+            cleanup_ms,
+            total_post_release_ms,
+            ..Default::default()
+        },
+        true,
+        boost,
+    )
 }
 
 fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
@@ -716,6 +836,17 @@ fn prepare_finish_audio(samples: Vec<f32>, peak: f32, boost: bool) -> (Vec<f32>,
     (samples, peak)
 }
 
+/// Evaluates whether pre-disconnect audio contains valid speech, applying quiet-voice
+/// boost when enabled so disconnect recovery matches `finish`.
+fn disconnect_has_valid_speech(samples: &[f32], raw_peak: f32, boost: bool) -> bool {
+    let peak = if boost {
+        prepare_finish_audio(samples.to_vec(), raw_peak, true).1
+    } else {
+        raw_peak
+    };
+    has_valid_speech(samples.len(), peak)
+}
+
 /// Handles an unrecoverable capture stream error during dictation: drops `hush::Guard`
 /// immediately so muted apps restore, stops capture, and either transcribes valid
 /// pre-disconnect speech or shows a pt-BR notice on the pill.
@@ -728,11 +859,15 @@ fn handle_capture_failure(
     crate::log::line("flow: capture_failed");
     drop(l.preview.take());
     drop(l._hush.take());
-    let (samples_len, peak) = {
+    let (samples_len, raw_peak, boost_samples) = {
         let t = l.take.lock_or_recover();
-        (t.samples.len(), t.peak)
+        (t.samples.len(), t.peak, l.boost.then(|| t.samples.clone()))
     };
-    if has_valid_speech(samples_len, peak) {
+    let valid_speech = match boost_samples {
+        Some(samples) => disconnect_has_valid_speech(&samples, raw_peak, true),
+        None => has_valid_speech(samples_len, raw_peak),
+    };
+    if valid_speech {
         finish(app, flow, l, pending, Instant::now());
         pill::announce(
             app,
@@ -744,6 +879,15 @@ fn handle_capture_failure(
         );
     } else {
         l.capture.stop();
+        let audio_duration_ms = (l.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
+        let event = build_capture_failure_event(
+            l.profile,
+            l.model_warm,
+            l.app.as_ref().map(|(id, _)| id.as_str()),
+            audio_duration_ms,
+            l.boost,
+        );
+        record_telemetry(flow, &event);
         pill::update(app, |s| {
             if s.phase != "thinking" {
                 s.phase = "idle".into();
@@ -863,6 +1007,7 @@ fn settle(app: &AppHandle, pending: &AtomicUsize) {
         pill::update(app, |s| {
             if s.phase == "thinking" {
                 s.phase = "idle".into();
+                s.live_preview = None;
             }
         });
     }
@@ -1050,6 +1195,19 @@ fn process(
             }
         });
         let Some(cleaned) = cleaned else {
+            let cleanup_ms = telemetry::StageTimings::elapsed_ms(cleanup_start);
+            let event = build_cleanup_cancelled_event(
+                profile,
+                model_warm,
+                target,
+                audio_duration_ms,
+                capture_stop_ms,
+                transcription_ms,
+                cleanup_ms,
+                telemetry::StageTimings::elapsed_ms(release_at),
+                boost,
+            );
+            record_telemetry(flow, &event);
             crate::log::line("flow: cancelled during clean-up");
             return Ok(());
         };
@@ -1070,15 +1228,17 @@ fn process(
     ));
 
     let terminal = front.is_some_and(|(id, _)| is_terminal(id));
-    let cancelled = || !flow.epoch.is_live(token);
+    let flow_cancel = Arc::clone(flow);
+    let cancelled: paste::CancelCheck = Arc::new(move || !flow_cancel.epoch.is_live(token));
     let paste_start = Instant::now();
-    let (delivery, restore) = paste::deliver_ex(
-        &mut paste::SystemEnv::new(&key, Some(&cancelled)),
+    let (delivery, restore) = paste::deliver_system(
         &final_text,
         terminal,
         target,
         window,
         keep_dictated,
+        key,
+        Some(cancelled),
     );
     let paste_delivery_ms = telemetry::StageTimings::elapsed_ms(paste_start);
     let total_post_release_ms = telemetry::StageTimings::elapsed_ms(release_at);
@@ -1164,12 +1324,56 @@ fn process(
     Ok(())
 }
 
+/// RAII guard for atomically claiming `flow.pending` during `retry_last`.
+/// Automatically rolls back `flow.pending` on early return unless disarmed when
+/// handing ownership to the worker thread.
+struct RetrySlotGuard {
+    pending: Arc<AtomicUsize>,
+    armed: bool,
+}
+
+impl RetrySlotGuard {
+    fn claim(flow: &Flow) -> Option<Self> {
+        if flow.listening.load(Ordering::SeqCst) {
+            return None;
+        }
+        if flow
+            .pending
+            .compare_exchange(0, 1, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return None;
+        }
+        if flow.listening.load(Ordering::SeqCst) {
+            flow.pending.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(Self {
+            pending: flow.pending.clone(),
+            armed: true,
+        })
+    }
+
+    fn disarm(mut self) {
+        self.armed = false;
+    }
+}
+
+impl Drop for RetrySlotGuard {
+    fn drop(&mut self) {
+        if self.armed {
+            self.pending.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+}
+
 /// Retries local transcription of the RAM-buffered failed take with current settings.
 fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
-    if flow.pending.load(Ordering::SeqCst) > 0 {
+    let Some(slot) = RetrySlotGuard::claim(flow) else {
         return;
-    }
+    };
     let Some(take) = flow.last_failed() else {
+        drop(slot);
         pill::announce(
             app,
             "mic",
@@ -1188,6 +1392,7 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
         )
     };
     if !speech::profile_ready(profile) {
+        drop(slot);
         pill::announce_fixo_with_actions(
             app,
             "error",
@@ -1207,7 +1412,7 @@ fn retry_last(app: &AppHandle, flow: &Arc<Flow>) {
     let flow = flow.clone();
     let pending = flow.pending.clone();
     let token = flow.epoch.token();
-    pending.fetch_add(1, Ordering::SeqCst);
+    slot.disarm();
     std::thread::spawn(move || {
         let result = process(
             &app,
@@ -1374,12 +1579,7 @@ fn paste_again(app: &AppHandle, flow: &Arc<Flow>) {
     let terminal = os::foreground_app()
         .as_ref()
         .is_some_and(|(id, _)| is_terminal(id));
-    let (delivery, restore) = paste::deliver_again(
-        &mut paste::SystemEnv::new(&key, None),
-        &text,
-        terminal,
-        keep_dictated,
-    );
+    let (delivery, restore) = paste::deliver_again_system(&text, terminal, keep_dictated, key);
     // Phase codes only: no text, title or clipboard content in the log.
     crate::log::line(format!("flow: paste_again {delivery:?} {restore:?}"));
     let feedback = delivery_feedback(delivery, restore);
@@ -1469,12 +1669,14 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
     }
     if before.speech_model != prefs.speech_model {
         let profile = DictationProfile::from_pref(&prefs.speech_model);
-        speech::set_dictation_model(profile.uses_whisper());
         if prefs.enabled {
             speech::preload_profile(profile);
         }
     }
-    if before.voice != prefs.voice || before.mic != prefs.mic {
+    if before.voice != prefs.voice
+        || before.voice_via_chat != prefs.voice_via_chat
+        || before.mic != prefs.mic
+    {
         if before.mic != prefs.mic {
             stop_mic_test(&app, &flow);
             crate::voice::restart(&app);
@@ -1702,12 +1904,12 @@ pub fn flow_mic_test_stop(app: AppHandle, flow: State<Arc<Flow>>) {
 
 #[tauri::command]
 pub fn flow_models_download(app: AppHandle, model: Option<String>) {
-    speech::download(app, model.as_deref().unwrap_or("parakeet"));
+    speech::download(app, model.as_deref().unwrap_or("whisper"));
 }
 
 #[tauri::command]
 pub fn flow_models_remove(app: AppHandle, model: Option<String>) {
-    speech::remove(&app, model.as_deref().unwrap_or("parakeet"));
+    speech::remove(&app, model.as_deref().unwrap_or("whisper"));
 }
 
 #[tauri::command]
@@ -1826,6 +2028,7 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "finish" => flow.send(KeyEvent::Finish),
         "cancel" => flow.send(KeyEvent::Cancel),
         "note" => crate::notes::toggle(&app),
+        "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
         "stopNote" => crate::notes::stop(&app),
         "hub" => crate::show_hub(&app, None),
         "retryLast" => retry_last(&app, &flow),
@@ -1865,6 +2068,7 @@ mod take_tests {
             epoch: logic::CancelEpoch::default(),
             last_failed: Mutex::new(None),
             pending: Arc::new(AtomicUsize::new(0)),
+            listening: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -1881,7 +2085,7 @@ mod take_tests {
 
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, -0.2, 0.3],
-            profile: DictationProfile::Parakeet,
+            profile: DictationProfile::Whisper,
             boost: false,
             seconds: 1.5,
             preview: Some(pill::LivePreview {
@@ -2154,5 +2358,232 @@ mod take_tests {
         }
         let (_, peak) = prepare_finish_audio(hum, 0.0035, true);
         assert!(peak < MIN_FINISH_PEAK);
+    }
+
+    #[test]
+    fn begin_and_user_cancel_do_not_eagerly_cancel_pending_restore() {
+        let src = include_str!("mod.rs");
+        let disable_body = src
+            .split("fn disable(")
+            .nth(1)
+            .and_then(|s| s.split("struct Listening").next())
+            .expect("disable body");
+        assert!(
+            disable_body.contains("paste::cancel_pending_restore()"),
+            "disable must still clear pending clipboard restore"
+        );
+
+        let user_cancel_body = src
+            .split("fn user_cancel(")
+            .nth(1)
+            .and_then(|s| s.split("fn begin(").next())
+            .expect("user_cancel body");
+        assert!(
+            !user_cancel_body.contains("paste::cancel_pending_restore()"),
+            "user_cancel must not abandon pending clipboard restore"
+        );
+
+        let begin_body = src
+            .split("fn begin(")
+            .nth(1)
+            .and_then(|s| s.split("const MAX_TAKE_SAMPLES").next())
+            .expect("begin body");
+        assert!(
+            !begin_body.contains("paste::cancel_pending_restore()"),
+            "begin must not abandon pending clipboard restore"
+        );
+    }
+
+    #[test]
+    fn cancel_telemetry_suppresses_alt_tab_and_short_taps_but_records_explicit_cancels() {
+        // Alt+Tab (< HOLD_THRESHOLD while holding) must emit zero Cancelled events.
+        assert!(!should_record_cancel_telemetry(
+            Some(KeyEvent::Other),
+            true,
+            0.05
+        ));
+        // Brief Alt tap expiring in TapWait (None tick) must emit zero Cancelled events,
+        // even though elapsed exceeds HOLD_THRESHOLD after DOUBLE_TAP_WINDOW.
+        assert!(!should_record_cancel_telemetry(None, false, 0.65));
+        // Other key pressed during TapWait (not holding) must emit zero Cancelled events.
+        assert!(!should_record_cancel_telemetry(
+            Some(KeyEvent::Other),
+            false,
+            0.40
+        ));
+        // Explicit Escape and pill Cancel always emit Cancelled telemetry.
+        assert!(should_record_cancel_telemetry(
+            Some(KeyEvent::Escape),
+            true,
+            0.05
+        ));
+        assert!(should_record_cancel_telemetry(
+            Some(KeyEvent::Cancel),
+            false,
+            0.05
+        ));
+        // Holding past HOLD_THRESHOLD then aborting with another key records Cancelled.
+        assert!(should_record_cancel_telemetry(
+            Some(KeyEvent::Other),
+            true,
+            logic::HOLD_THRESHOLD
+        ));
+    }
+
+    #[test]
+    fn silent_failure_paths_build_structured_attempt_events() {
+        let missing = build_begin_failure_event(
+            DictationProfile::AraraPtBr,
+            false,
+            Some("winword"),
+            telemetry::FailureReason::ModelNotLoaded,
+            false,
+        );
+        assert_eq!(
+            missing.outcome,
+            telemetry::OutcomeStage::TranscriptionFailed
+        );
+        assert_eq!(
+            missing.reason,
+            Some(telemetry::FailureReason::ModelNotLoaded)
+        );
+        assert_eq!(missing.target_bucket, telemetry::TargetBucket::Word);
+
+        let mic_err = build_begin_failure_event(
+            DictationProfile::Whisper,
+            true,
+            Some("code"),
+            telemetry::FailureReason::MicOpenFailed,
+            true,
+        );
+        assert_eq!(
+            mic_err.outcome,
+            telemetry::OutcomeStage::TranscriptionFailed
+        );
+        assert_eq!(
+            mic_err.reason,
+            Some(telemetry::FailureReason::MicOpenFailed)
+        );
+        assert_eq!(mic_err.target_bucket, telemetry::TargetBucket::Vscode);
+        assert!(mic_err.model_warm);
+        assert!(mic_err.boost_used);
+
+        let capture_err = build_capture_failure_event(
+            DictationProfile::Whisper,
+            true,
+            Some("chatgpt"),
+            420,
+            false,
+        );
+        assert_eq!(
+            capture_err.outcome,
+            telemetry::OutcomeStage::TranscriptionFailed
+        );
+        assert_eq!(
+            capture_err.reason,
+            Some(telemetry::FailureReason::CaptureFailed)
+        );
+        assert_eq!(capture_err.audio_duration_ms, 420);
+        assert_eq!(capture_err.target_bucket, telemetry::TargetBucket::Chatgpt);
+
+        let cleanup_cancel = build_cleanup_cancelled_event(
+            DictationProfile::Whisper,
+            true,
+            Some("code"),
+            1200,
+            15,
+            280,
+            90,
+            390,
+            false,
+        );
+        assert_eq!(cleanup_cancel.outcome, telemetry::OutcomeStage::Cancelled);
+        assert_eq!(
+            cleanup_cancel.reason,
+            Some(telemetry::FailureReason::UserCancelled)
+        );
+        assert!(cleanup_cancel.cleanup_used);
+        assert_eq!(cleanup_cancel.cleanup_ms, 90);
+        assert_eq!(cleanup_cancel.total_post_release_ms, 390);
+    }
+
+    #[test]
+    fn disconnect_preserves_quiet_speech_when_boost_is_enabled() {
+        // Peak 0.0035 (< MIN_FINISH_PEAK 0.004) with RMS 0.0035 (>= BOOST_FLOOR_RMS 0.003) for 0.5 s.
+        let quiet = vec![0.0035f32; 8_000];
+        assert!(!disconnect_has_valid_speech(&quiet, 0.0035, false));
+        assert!(disconnect_has_valid_speech(&quiet, 0.0035, true));
+
+        // Short background hum (< BOOST_MIN_VOICE_FRAMES) is still rejected with boost enabled.
+        let mut hum = vec![0.0f32; 8_000];
+        for s in &mut hum[..3 * 320] {
+            *s = 0.0035;
+        }
+        assert!(!disconnect_has_valid_speech(&hum, 0.0035, true));
+    }
+
+    #[test]
+    fn retry_slot_guard_blocks_while_listening_or_pending_and_releases_on_early_drop() {
+        let flow = test_flow();
+        assert!(!flow.is_listening());
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 0);
+
+        // Active listening blocks retry without mutating pending.
+        flow.listening.store(true, Ordering::SeqCst);
+        assert!(flow.is_listening());
+        assert!(RetrySlotGuard::claim(&flow).is_none());
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 0);
+
+        // Once listening ends, a retry can claim the slot atomically.
+        flow.listening.store(false, Ordering::SeqCst);
+        let guard = RetrySlotGuard::claim(&flow).expect("idle flow must allow retry claim");
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+
+        // A second concurrent retry attempt is rejected while the first holds the slot.
+        assert!(RetrySlotGuard::claim(&flow).is_none());
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+
+        // Dropping the guard on early return releases pending back to 0.
+        drop(guard);
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 0);
+
+        // Subsequent retry succeeds after rollback.
+        let second = RetrySlotGuard::claim(&flow).expect("slot must be reusable after rollback");
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+        second.disarm();
+        // Disarmed guard keeps pending at 1 for the worker thread to settle.
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn retry_slot_guard_allows_only_one_winner_under_contention() {
+        use std::sync::Barrier;
+
+        let flow = Arc::new(test_flow());
+        let threads = 8;
+        let barrier = Arc::new(Barrier::new(threads));
+        let winners = Arc::new(AtomicUsize::new(0));
+
+        let handles: Vec<_> = (0..threads)
+            .map(|_| {
+                let flow = flow.clone();
+                let barrier = barrier.clone();
+                let winners = winners.clone();
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    if let Some(guard) = RetrySlotGuard::claim(&flow) {
+                        winners.fetch_add(1, Ordering::SeqCst);
+                        guard.disarm();
+                    }
+                })
+            })
+            .collect();
+
+        for h in handles {
+            h.join().unwrap();
+        }
+
+        assert_eq!(winners.load(Ordering::SeqCst), 1);
+        assert_eq!(flow.pending.load(Ordering::SeqCst), 1);
     }
 }

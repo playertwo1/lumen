@@ -51,6 +51,18 @@ const ASK: usize = 200;
 const CHATS_PER_CYCLE: usize = 40;
 /// Intervalo mínimo de um vigia (D10): um minuto.
 const CYCLE: Duration = Duration::from_secs(60);
+/// EXCEÇÃO ao mínimo de 1 minuto dos vigias (AGENTS.md, D10), restrita ao caso da resposta do dono ao
+/// clique: só enquanto há um cartão de aprovação pendente no chat próprio (`has_pending_tickets`, janela de
+/// 108 s) e nunca em pausa, o laço lê o chat próprio a cada 5 s para que "1"/"2" valham logo. Sem cartão
+/// pendente o ritmo volta a `CYCLE` (1 min); não é um laço geral nem lê outros chats.
+const APPROVAL_POLL: Duration = Duration::from_secs(5);
+
+static APPROVAL_WAKE: LazyLock<tokio::sync::Notify> = LazyLock::new(tokio::sync::Notify::new);
+
+/// Acorda o laço da ponte pessoal para começar a leitura rápida do chat próprio durante um pedido.
+pub fn wake_approval_poll() {
+    APPROVAL_WAKE.notify_one();
+}
 
 // ── Preferências ──────────────────────────────────────────────────────────────
 
@@ -720,6 +732,7 @@ pub(super) fn changed() {
     let Some(app) = APP.get() else { return };
     let view = st().view();
     let _ = app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, view);
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, SETTINGS_EVENT, ());
 }
 
 /// Abre o armazenamento com a chave do Credential Manager. Um arquivo que não abre é posto de lado
@@ -1052,7 +1065,38 @@ fn begin() {
             if !crate::integrations::PAUSED.load(Ordering::Relaxed) {
                 cycle(gen).await;
             }
-            tokio::time::sleep(CYCLE).await;
+            let next_cycle = tokio::time::Instant::now() + CYCLE;
+            loop {
+                if st().generation != gen {
+                    return;
+                }
+                let now = tokio::time::Instant::now();
+                if now >= next_cycle {
+                    break;
+                }
+                let remaining = next_cycle.saturating_duration_since(now);
+                if crate::chat_proprio::has_pending_tickets()
+                    && !crate::integrations::PAUSED.load(Ordering::Relaxed)
+                {
+                    let wait = remaining.min(APPROVAL_POLL);
+                    tokio::time::sleep(wait).await;
+                    if st().generation != gen {
+                        return;
+                    }
+                    if crate::chat_proprio::has_pending_tickets()
+                        && !crate::integrations::PAUSED.load(Ordering::Relaxed)
+                    {
+                        if let Some((provider, me)) = own_channel() {
+                            crate::chat_proprio::after_cycle(provider, me).await;
+                        }
+                    }
+                } else {
+                    tokio::select! {
+                        () = tokio::time::sleep(remaining) => break,
+                        () = APPROVAL_WAKE.notified() => {}
+                    }
+                }
+            }
         }
     });
     changed();
@@ -1237,7 +1281,7 @@ fn dictation_profile() -> speech::DictationProfile {
                     .speech_model,
             )
         })
-        .unwrap_or(speech::DictationProfile::Parakeet)
+        .unwrap_or(speech::DictationProfile::Whisper)
 }
 
 /// Liga o trabalhador dos áudios, se há o que fazer e nenhum trabalhador desta geração.
@@ -1441,7 +1485,7 @@ fn erase_all() {
 
 #[tauri::command]
 pub fn pessoal_settings(window: WebviewWindow) -> Result<PessoalView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(st().view())
 }
 
@@ -1454,7 +1498,7 @@ pub fn pessoal_save(
     port: u16,
     approval_port: u16,
 ) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if bridge_path.len() > 1024 {
         return Err("too long".into());
     }
@@ -1479,7 +1523,7 @@ pub fn pessoal_save(
 
 #[tauri::command]
 pub fn pessoal_set_group(window: WebviewWindow, chat: String, on: bool) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if chat.is_empty() || chat.len() > 128 {
         return Err("not a chat".into());
     }
@@ -1489,7 +1533,7 @@ pub fn pessoal_set_group(window: WebviewWindow, chat: String, on: bool) -> Resul
 
 #[tauri::command]
 pub fn pessoal_set_no_read(window: WebviewWindow, chat: String, on: bool) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if chat.is_empty() || chat.len() > 128 {
         return Err("not a chat".into());
     }
@@ -1499,14 +1543,14 @@ pub fn pessoal_set_no_read(window: WebviewWindow, chat: String, on: bool) -> Res
 
 #[tauri::command]
 pub fn pessoal_erase_all(window: WebviewWindow) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     erase_all();
     Ok(())
 }
 
 #[tauri::command]
 pub async fn pessoal_test(window: WebviewWindow) -> Result<PessoalLink, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     Ok(test_connection().await)
 }
 
@@ -1514,7 +1558,7 @@ pub async fn pessoal_test(window: WebviewWindow) -> Result<PessoalLink, String> 
 /// vinculado, e só pela ponte pessoal (nunca a do Orbit). `None` em qualquer outro caso.
 #[tauri::command]
 pub async fn pessoal_qr(window: WebviewWindow) -> Result<Option<PessoalQr>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if !bridge_alive(&mut BRIDGE.lock().unwrap_or_else(PoisonError::into_inner)) {
         return Ok(None);
     }
@@ -1946,9 +1990,15 @@ mod tests {
         );
         assert_eq!(q(r#"{"qr_code":"a"}"#), Some(("a".into(), None)));
         assert_eq!(q(r#"{"qr_code":""}"#), None);
-        assert_eq!(crate::check_hub_label(crate::HUB_LABEL), Ok(()));
+        assert_eq!(
+            crate::window_guard::check_label(crate::HUB_LABEL, crate::HUB_LABEL),
+            Ok(())
+        );
         for other in ["island", "main", "chat", ""] {
-            assert!(crate::check_hub_label(other).is_err(), "{other}");
+            assert!(
+                crate::window_guard::check_label(other, crate::HUB_LABEL).is_err(),
+                "{other}"
+            );
         }
     }
 
@@ -2762,6 +2812,22 @@ mod tests {
             stats.message_requests() < chat_count,
             "expected remaining queued chats to be cancelled, got {}",
             stats.message_requests()
+        );
+    }
+
+    #[test]
+    fn changed_emits_board_update_to_hub_and_island() {
+        let code = include_str!("pessoal.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            code.contains("app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, view)"),
+            "deve emitir para o Hub"
+        );
+        assert!(
+            code.contains("app.emit_to(crate::island::WINDOW_LABEL, SETTINGS_EVENT, ())"),
+            "deve emitir também para a Ilha sem expor PessoalView"
         );
     }
 }

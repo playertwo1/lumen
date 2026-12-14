@@ -134,7 +134,11 @@ pub async fn painel_mail_desfazer(window: WebviewWindow, app: AppHandle) -> Resu
     let message = last_deleted()
         .take()
         .ok_or_else(|| "Não há nada para desfazer.".to_string())?;
-    super::mail_act(app, message, "undelete".into()).await
+    if let Err(err) = super::mail_act(app, message.clone(), "undelete".into()).await {
+        *last_deleted() = Some(message);
+        return Err(err);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

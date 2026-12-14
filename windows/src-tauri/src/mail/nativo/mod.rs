@@ -205,17 +205,30 @@ fn ms_client_id() -> Result<String, String> {
 /// Um token de acesso válido, renovado quando falta pouco para vencer. O do Gmail é o do login
 /// Google (`google.rs`), que cuida da própria renovação.
 async fn token(c: &Conta) -> Result<String, String> {
+    token_com_refresh(c, false).await
+}
+
+async fn token_com_refresh(c: &Conta, forcar_refresh: bool) -> Result<String, String> {
     if c.provedor == Provedor::Gmail {
-        return crate::google::gmail_access_token().await;
+        return if forcar_refresh {
+            crate::google::gmail_refresh_access_token().await
+        } else {
+            crate::google::gmail_access_token().await
+        };
     }
     let _g = RENOVANDO.lock().await;
-    let atual = read_internal(&chave(&c.id, "access"))?.filter(|s| !s.is_empty());
-    let expira: i64 = read_internal(&chave(&c.id, "expira"))?
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    if let Some(a) = atual {
-        if expira - now_utc_ms() > RENOVAR_ANTES_MS {
-            return Ok(a);
+    if forcar_refresh {
+        let _ = clear_internal(&chave(&c.id, "access"));
+        let _ = clear_internal(&chave(&c.id, "expira"));
+    } else {
+        let atual = read_internal(&chave(&c.id, "access"))?.filter(|s| !s.is_empty());
+        let expira: i64 = read_internal(&chave(&c.id, "expira"))?
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(0);
+        if let Some(a) = atual {
+            if expira - now_utc_ms() > RENOVAR_ANTES_MS {
+                return Ok(a);
+            }
         }
     }
     let refresh = read_internal(&chave(&c.id, "refresh"))?
@@ -233,12 +246,42 @@ async fn token(c: &Conta) -> Result<String, String> {
     Ok(t.access_token)
 }
 
-async fn chamar(c: &Conta, ch: &graph::Chamada) -> Result<Value, String> {
-    let tok = token(c).await?;
-    match c.provedor {
-        Provedor::Outlook => graph::executar(&tok, ch).await,
-        Provedor::Gmail => gmail::executar(&tok, ch).await,
+fn e_erro_401(err: &str) -> bool {
+    err == graph::ERRO_401 || err == gmail::ERRO_401
+}
+
+async fn executar_com_retry_401<T, FT, FutT, FE, FutE>(
+    obter_token: FT,
+    executar: FE,
+) -> Result<T, String>
+where
+    FT: Fn(bool) -> FutT,
+    FutT: Future<Output = Result<String, String>>,
+    FE: Fn(String) -> FutE,
+    FutE: Future<Output = Result<T, String>>,
+{
+    let tok = obter_token(false).await?;
+    match executar(tok).await {
+        Ok(v) => Ok(v),
+        Err(e) if e_erro_401(&e) => {
+            let novo_tok = obter_token(true).await?;
+            executar(novo_tok).await
+        }
+        Err(e) => Err(e),
     }
+}
+
+async fn chamar(c: &Conta, ch: &graph::Chamada) -> Result<Value, String> {
+    executar_com_retry_401(
+        |forcar| async move { token_com_refresh(c, forcar).await },
+        |tok| async move {
+            match c.provedor {
+                Provedor::Outlook => graph::executar(&tok, ch).await,
+                Provedor::Gmail => gmail::executar(&tok, ch).await,
+            }
+        },
+    )
+    .await
 }
 
 /// As mensagens da Entrada do Gmail: a lista só traz ids, então os cabeçalhos vêm em lotes de 10
@@ -284,85 +327,64 @@ fn kql(raw: &str) -> String {
     partes.join(" ")
 }
 
-pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxListing, String> {
-    let lista = contas();
+struct LeituraConta {
+    mensagens: Vec<super::outlook::Message>,
+    nao_lidas: i64,
+    total_reportado: usize,
+}
+
+async fn listar_contas_com<FL, FutL>(
+    lista: &[Conta],
+    limite: usize,
+    filtro: Filter,
+    agora_ms: i64,
+    offset_min: i64,
+    ler_conta: FL,
+) -> Result<InboxListing, String>
+where
+    FL: Fn(Conta, i64, graph::Recorte) -> FutL,
+    FutL: Future<Output = Result<LeituraConta, String>>,
+{
     if lista.is_empty() {
         return Err(
             "Nenhuma conta conectada. Conecte o Outlook em E-mail → Contas conectadas.".into(),
         );
     }
     let limite = limite.clamp(1, 200);
-    let termos = kql(busca);
-    let off = offset();
     let mut out = InboxListing::default();
-    let mut erro = None;
-    let mut alguma = false;
+    let mut erros: Vec<String> = Vec::new();
     let mut nao_lidas = 0i64;
     // O recorte vai na própria Graph (`$filter`), então as N mensagens já são do recorte. Com busca
     // o `$filter` não entra (a Graph não combina os dois), e o mesmo recorte é aplicado aqui.
-    let corte = graph::meia_noite_utc(now_utc_ms());
+    // "Hoje" usa meia-noite no fuso local (não UTC).
+    let corte = graph::meia_noite_local(agora_ms, offset_min);
     let recorte = match filtro {
         Filter::All => graph::Recorte::Tudo,
         Filter::Unread => graph::Recorte::NaoLidas,
         Filter::Flagged => graph::Recorte::Sinalizadas,
         Filter::Today => graph::Recorte::DesdeHoje(graph::desde_utc(corte)),
     };
-    for c in &lista {
+    for c in lista {
         out.accounts.push((c.nome.clone(), c.email.clone()));
-        let lido = match c.provedor {
-            Provedor::Outlook => chamar(
-                c,
-                &graph::listar_entrada(limite.min(100), &termos, &recorte),
-            )
-            .await
-            .map(|v| graph::mensagens(&v, &c.id, &c.email, off)),
-            // O Gmail entende a busca como o dono escreveu (`from:`, `subject:`), com o recorte junto.
-            Provedor::Gmail => {
-                listar_gmail(
-                    c,
-                    limite.min(100),
-                    &gmail::busca_com_recorte(busca, filtro, corte),
-                    off,
-                )
-                .await
-            }
-        };
-        let msgs = match lido {
-            Ok(m) => m,
+        let leitura = match ler_conta(c.clone(), corte, recorte.clone()).await {
+            Ok(l) => l,
             Err(e) => {
                 crate::log::line(format!("[mail] conta conectada: {e}"));
-                erro = Some(e);
+                let msg = if e.contains(&c.email) {
+                    e
+                } else {
+                    format!("{}: {e}", c.email)
+                };
+                erros.push(msg);
                 continue;
             }
         };
-        alguma = true;
-        let pedido = match c.provedor {
-            Provedor::Outlook => graph::contagem_entrada(),
-            Provedor::Gmail => gmail::contagem_entrada(),
-        };
-        let contagem = if termos.is_empty() {
-            chamar(c, &pedido).await.ok()
-        } else {
-            None
-        };
-        let n = contagem
-            .as_ref()
-            .map(|v| match c.provedor {
-                Provedor::Outlook => graph::nao_lidas(v),
-                Provedor::Gmail => gmail::nao_lidas(v),
-            })
-            .filter(|&n| n >= 0);
-        nao_lidas += n.unwrap_or_else(|| msgs.iter().filter(|m| m.unread).count() as i64);
-        let total = contagem
-            .as_ref()
-            .and_then(|v| v.get("totalItemCount").or_else(|| v.get("messagesTotal")))
-            .and_then(Value::as_u64)
-            .map(|n| n as usize);
-        out.total_reported += total.unwrap_or(msgs.len()).max(msgs.len());
-        out.messages.extend(msgs);
+        nao_lidas += leitura.nao_lidas;
+        out.total_reported += leitura.total_reportado.max(leitura.mensagens.len());
+        out.messages.extend(leitura.mensagens);
     }
-    if !alguma {
-        return Err(erro.unwrap_or_else(|| "Não consegui ler as contas conectadas.".into()));
+    if !erros.is_empty() {
+        return Err(erros.join(" | "));
     }
     match filtro {
         Filter::Unread => out.messages.retain(|m| m.unread),
@@ -375,6 +397,73 @@ pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxL
     out.unread = nao_lidas;
     out.total_reported = out.total_reported.max(out.messages.len());
     Ok(out)
+}
+
+pub async fn listar(limite: usize, busca: &str, filtro: Filter) -> Result<InboxListing, String> {
+    let lista = contas();
+    let limite = limite.clamp(1, 200);
+    let termos = kql(busca);
+    let off = offset();
+    listar_contas_com(
+        &lista,
+        limite,
+        filtro,
+        now_utc_ms(),
+        off,
+        |c, corte, recorte| {
+            let termos = termos.clone();
+            let busca = busca.to_string();
+            async move {
+                let msgs = match c.provedor {
+                    Provedor::Outlook => chamar(
+                        &c,
+                        &graph::listar_entrada(limite.min(100), &termos, &recorte),
+                    )
+                    .await
+                    .map(|v| graph::mensagens(&v, &c.id, &c.email, off))?,
+                    // O Gmail entende a busca como o dono escreveu (`from:`, `subject:`), com o recorte junto.
+                    Provedor::Gmail => {
+                        listar_gmail(
+                            &c,
+                            limite.min(100),
+                            &gmail::busca_com_recorte(&busca, filtro, corte),
+                            off,
+                        )
+                        .await?
+                    }
+                };
+                let pedido = match c.provedor {
+                    Provedor::Outlook => graph::contagem_entrada(),
+                    Provedor::Gmail => gmail::contagem_entrada(),
+                };
+                let contagem = if termos.is_empty() {
+                    chamar(&c, &pedido).await.ok()
+                } else {
+                    None
+                };
+                let n = contagem
+                    .as_ref()
+                    .map(|v| match c.provedor {
+                        Provedor::Outlook => graph::nao_lidas(v),
+                        Provedor::Gmail => gmail::nao_lidas(v),
+                    })
+                    .filter(|&n| n >= 0);
+                let nao_lidas =
+                    n.unwrap_or_else(|| msgs.iter().filter(|m| m.unread).count() as i64);
+                let total = contagem
+                    .as_ref()
+                    .and_then(|v| v.get("totalItemCount").or_else(|| v.get("messagesTotal")))
+                    .and_then(Value::as_u64)
+                    .map(|n| n as usize);
+                Ok(LeituraConta {
+                    total_reportado: total.unwrap_or(msgs.len()).max(msgs.len()),
+                    nao_lidas,
+                    mensagens: msgs,
+                })
+            }
+        },
+    )
+    .await
 }
 
 async fn detalhe_com_token_em(
@@ -424,8 +513,18 @@ async fn detalhe_com_token(
 
 pub async fn detalhe(entry_id: &str, max_chars: usize) -> Result<DetailData, String> {
     let (c, id) = alvo(entry_id)?;
-    let tok = token(&c).await?;
-    detalhe_com_token(&c, &tok, &id, max_chars).await
+    executar_com_retry_401(
+        |forcar| {
+            let c = c.clone();
+            async move { token_com_refresh(&c, forcar).await }
+        },
+        |tok| {
+            let c = c.clone();
+            let id = id.clone();
+            async move { detalhe_com_token(&c, &tok, &id, max_chars).await }
+        },
+    )
+    .await
 }
 
 async fn detalhes_com<FC, FT, Fut>(
@@ -608,20 +707,46 @@ fn link_seguro(link: &str) -> bool {
     .any(|p| link.starts_with(p))
 }
 
+pub fn url_rascunho_segura(url: &str) -> bool {
+    link_seguro(url) || url.starts_with("https://mail.google.com/mail/")
+}
+
+fn url_do_rascunho(
+    c: &Conta,
+    resposta_api: &Value,
+    thread_fallback: Option<&str>,
+) -> Option<String> {
+    match c.provedor {
+        Provedor::Outlook => resposta_api
+            .get("webLink")
+            .and_then(Value::as_str)
+            .filter(|u| link_seguro(u))
+            .map(str::to_string),
+        Provedor::Gmail => {
+            let thread_id = resposta_api
+                .pointer("/message/threadId")
+                .and_then(Value::as_str)
+                .or(thread_fallback);
+            let message_id = resposta_api.pointer("/message/id").and_then(Value::as_str);
+            Some(gmail::link_rascunho(&c.email, thread_id, message_id))
+        }
+    }
+}
+
 pub async fn rascunho(req: &DraftRequest) -> Result<DraftResult, String> {
     let resposta = req
         .reply_to_id
         .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty());
-    let (c, ch) = match resposta {
+    let (c, ch, thread_fallback) = match resposta {
         Some(rid) => {
             let (c, id) = alvo(rid)?;
-            let ch = match c.provedor {
-                Provedor::Outlook => graph::rascunho_resposta(&id, &req.body),
+            let (ch, thread_id) = match c.provedor {
+                Provedor::Outlook => (graph::rascunho_resposta(&id, &req.body), None),
                 Provedor::Gmail => rascunho_resposta_gmail(&c, &id, req).await?,
             };
-            (c, ch)
+            (c, ch, thread_id)
         }
         None => {
             let c = contas()
@@ -635,10 +760,29 @@ pub async fn rascunho(req: &DraftRequest) -> Result<DraftResult, String> {
                     None,
                 ),
             };
-            (c, ch)
+            (c, ch, None)
         }
     };
-    chamar(&c, &ch).await?;
+    let criado = chamar(&c, &ch).await?;
+    let mut web_url = url_do_rascunho(&c, &criado, thread_fallback.as_deref());
+    if web_url.is_none() && c.provedor == Provedor::Outlook {
+        if let Some(draft_id) = criado
+            .get("id")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        {
+            if let Ok(v) = chamar(&c, &graph::link(draft_id)).await {
+                web_url = v
+                    .get("webLink")
+                    .and_then(Value::as_str)
+                    .filter(|u| link_seguro(u))
+                    .map(str::to_string);
+            }
+        }
+        if web_url.is_none() {
+            web_url = Some("https://outlook.live.com/mail/0/drafts".to_string());
+        }
+    }
     Ok(DraftResult {
         saved: true,
         provider: STORE.into(),
@@ -648,6 +792,7 @@ pub async fn rascunho(req: &DraftRequest) -> Result<DraftResult, String> {
             "Rascunho salvo em Rascunhos de {} para você revisar. Nada foi enviado.",
             c.email
         ),
+        web_url,
     })
 }
 
@@ -656,9 +801,12 @@ async fn rascunho_resposta_gmail(
     c: &Conta,
     id: &str,
     req: &DraftRequest,
-) -> Result<graph::Chamada, String> {
+) -> Result<(graph::Chamada, Option<String>), String> {
     let orig = chamar(c, &gmail::cabecalhos(id)).await?;
-    let thread = orig.get("threadId").and_then(Value::as_str);
+    let thread = orig
+        .get("threadId")
+        .and_then(Value::as_str)
+        .map(str::to_string);
     let de = gmail::cabecalho(&orig, "From")
         .map(|f| gmail::remetente(f).1)
         .unwrap_or_default();
@@ -682,7 +830,7 @@ async fn rascunho_resposta_gmail(
         &req.body,
         gmail::cabecalho(&orig, "Message-ID"),
     );
-    Ok(gmail::rascunho(&raw, thread))
+    Ok((gmail::rascunho(&raw, thread.as_deref()), thread))
 }
 
 pub async fn status() -> MailCraftStatus {
@@ -959,6 +1107,264 @@ mod tests {
         assert!(link_seguro("https://outlook.live.com/owa/?ItemID=x"));
         assert!(!link_seguro("https://exemplo.test/owa"));
         assert!(!link_seguro("javascript:alert(1)"));
+        assert!(url_rascunho_segura(
+            "https://mail.google.com/mail/u/eu%40gmail.test/#all/t1"
+        ));
+        assert!(url_rascunho_segura(
+            "https://outlook.live.com/mail/0/drafts"
+        ));
+        assert!(!url_rascunho_segura("https://exemplo.test/mail"));
+    }
+
+    #[test]
+    fn url_do_rascunho_para_outlook_e_gmail() {
+        let outlook = conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@outlook.test");
+        let resp_ms = serde_json::json!({
+            "id": "draft1",
+            "webLink": "https://outlook.live.com/owa/?ItemID=draft1"
+        });
+        assert_eq!(
+            url_do_rascunho(&outlook, &resp_ms, None).as_deref(),
+            Some("https://outlook.live.com/owa/?ItemID=draft1")
+        );
+        // Link de domínio desconhecido é rejeitado.
+        let resp_ms_inseguro = serde_json::json!({
+            "id": "draft1",
+            "webLink": "https://evil.test/draft1"
+        });
+        assert_eq!(url_do_rascunho(&outlook, &resp_ms_inseguro, None), None);
+
+        let gmail = conta_provedor("fedcba9876543210", Provedor::Gmail, "eu@gmail.test");
+        let resp_gm = serde_json::json!({
+            "id": "r1",
+            "message": { "id": "m1", "threadId": "t99" }
+        });
+        assert_eq!(
+            url_do_rascunho(&gmail, &resp_gm, None).as_deref(),
+            Some("https://mail.google.com/mail/u/eu%40gmail.test/#all/t99")
+        );
+        // Sem threadId (rascunho novo), abre em #drafts/{message.id}.
+        let resp_gm_novo = serde_json::json!({
+            "id": "r2",
+            "message": { "id": "m2" }
+        });
+        assert_eq!(
+            url_do_rascunho(&gmail, &resp_gm_novo, None).as_deref(),
+            Some("https://mail.google.com/mail/u/eu%40gmail.test/#drafts/m2")
+        );
+    }
+
+    #[tokio::test]
+    async fn retry_401_invalida_cache_forca_refresh_uma_vez_e_nao_repete_em_500() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        // 1. 401 no token em cache -> força refresh -> 2ª tentativa usa token novo e dá Ok.
+        let refresh_calls = Arc::new(AtomicUsize::new(0));
+        let exec_calls = Arc::new(AtomicUsize::new(0));
+        let rc = Arc::clone(&refresh_calls);
+        let ec = Arc::clone(&exec_calls);
+        let res = executar_com_retry_401(
+            move |forcar| {
+                let rc = Arc::clone(&rc);
+                async move {
+                    if forcar {
+                        rc.fetch_add(1, Ordering::SeqCst);
+                        Ok("tok-novo".to_string())
+                    } else {
+                        Ok("tok-velho".to_string())
+                    }
+                }
+            },
+            move |tok| {
+                let ec = Arc::clone(&ec);
+                async move {
+                    ec.fetch_add(1, Ordering::SeqCst);
+                    if tok == "tok-velho" {
+                        Err(graph::ERRO_401.to_string())
+                    } else {
+                        Ok(format!("ok:{tok}"))
+                    }
+                }
+            },
+        )
+        .await;
+        assert_eq!(res, Ok("ok:tok-novo".to_string()));
+        assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(exec_calls.load(Ordering::SeqCst), 2);
+
+        // 2. 401 persistente (Gmail) -> tenta refresh só 1 vez e devolve erro sem loop.
+        let refresh_calls = Arc::new(AtomicUsize::new(0));
+        let exec_calls = Arc::new(AtomicUsize::new(0));
+        let rc = Arc::clone(&refresh_calls);
+        let ec = Arc::clone(&exec_calls);
+        let res = executar_com_retry_401(
+            move |forcar| {
+                let rc = Arc::clone(&rc);
+                async move {
+                    if forcar {
+                        rc.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Ok("tok".to_string())
+                }
+            },
+            move |_| {
+                let ec = Arc::clone(&ec);
+                async move {
+                    ec.fetch_add(1, Ordering::SeqCst);
+                    Err::<(), String>(gmail::ERRO_401.to_string())
+                }
+            },
+        )
+        .await;
+        assert!(res.is_err());
+        assert_eq!(refresh_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(exec_calls.load(Ordering::SeqCst), 2);
+
+        // 3. Erro 500 não dispara refresh.
+        let refresh_calls = Arc::new(AtomicUsize::new(0));
+        let rc = Arc::clone(&refresh_calls);
+        let res = executar_com_retry_401(
+            move |forcar| {
+                let rc = Arc::clone(&rc);
+                async move {
+                    if forcar {
+                        rc.fetch_add(1, Ordering::SeqCst);
+                    }
+                    Ok("tok".to_string())
+                }
+            },
+            |_| async move { Err::<(), String>("Microsoft Graph (500): erro interno".into()) },
+        )
+        .await;
+        assert!(res.is_err());
+        assert_eq!(refresh_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn listar_propaga_erro_parcial_quando_outlook_ou_gmail_falha() {
+        let contas_lista = vec![
+            conta_provedor("0123456789abcdef", Provedor::Outlook, "eu@outlook.test"),
+            conta_provedor("fedcba9876543210", Provedor::Gmail, "eu@gmail.test"),
+        ];
+        // Outlook ok, Gmail falha -> deve retornar Err indicando a conta que falhou.
+        let res = listar_contas_com(
+            &contas_lista,
+            20,
+            Filter::All,
+            1_797_041_725_000,
+            -180,
+            |c, _, _| {
+                let provedor = c.provedor;
+                async move {
+                    if provedor == Provedor::Gmail {
+                        Err("O Google recusou o acesso ao Gmail.".into())
+                    } else {
+                        Ok(LeituraConta {
+                            mensagens: vec![],
+                            nao_lidas: 1,
+                            total_reportado: 1,
+                        })
+                    }
+                }
+            },
+        )
+        .await;
+        let err = res.expect_err("falha parcial do Gmail não pode virar Ok");
+        assert!(err.contains("eu@gmail.test"), "{err}");
+
+        // Gmail ok, Outlook falha -> também deve retornar Err.
+        let res2 = listar_contas_com(
+            &contas_lista,
+            20,
+            Filter::All,
+            1_797_041_725_000,
+            -180,
+            |c, _, _| {
+                let provedor = c.provedor;
+                async move {
+                    if provedor == Provedor::Outlook {
+                        Err("O login de eu@outlook.test venceu.".into())
+                    } else {
+                        Ok(LeituraConta {
+                            mensagens: vec![],
+                            nao_lidas: 2,
+                            total_reportado: 2,
+                        })
+                    }
+                }
+            },
+        )
+        .await;
+        let err2 = res2.expect_err("falha parcial do Outlook não pode virar Ok");
+        assert!(err2.contains("eu@outlook.test"), "{err2}");
+    }
+
+    #[tokio::test]
+    async fn listar_filtro_hoje_usa_meia_noite_do_fuso_local() {
+        // 2026-12-12T02:15:25Z == 2026-12-11 23:15:25 em Brasília (UTC-3, offset -180).
+        // Meia-noite local é 2026-12-11T03:00:00Z (1_796_958_000_000 ms).
+        let agora_utc = iso_para_ms("2026-12-12T02:15:25Z").unwrap();
+        let esperado_corte = iso_para_ms("2026-12-11T03:00:00Z").unwrap();
+        let contas_lista = vec![conta_provedor(
+            "0123456789abcdef",
+            Provedor::Outlook,
+            "eu@outlook.test",
+        )];
+        let visto_recorte = Arc::new(std::sync::Mutex::new(None::<graph::Recorte>));
+        let vr = Arc::clone(&visto_recorte);
+        let msg_ontem_local = super::super::outlook::Message {
+            entry_id: "ms:0123456789abcdef:ontem".into(),
+            store_id: STORE.into(),
+            account: "eu@outlook.test".into(),
+            sender_name: "Ana".into(),
+            address: "ana@sintetico.test".into(),
+            subject: "Ontem 23h50 local".into(),
+            date: iso_para_ms("2026-12-11T02:50:00Z").unwrap(),
+            unread: true,
+            flagged: false,
+            local: String::new(),
+        };
+        let msg_hoje_local = super::super::outlook::Message {
+            entry_id: "ms:0123456789abcdef:hoje".into(),
+            store_id: STORE.into(),
+            account: "eu@outlook.test".into(),
+            sender_name: "Beto".into(),
+            address: "beto@sintetico.test".into(),
+            subject: "Hoje 00h10 local".into(),
+            date: iso_para_ms("2026-12-11T03:10:00Z").unwrap(),
+            unread: true,
+            flagged: false,
+            local: String::new(),
+        };
+        let listing = listar_contas_com(
+            &contas_lista,
+            20,
+            Filter::Today,
+            agora_utc,
+            -180,
+            move |_, corte, recorte| {
+                assert_eq!(corte, esperado_corte);
+                *vr.lock().unwrap() = Some(recorte.clone());
+                let msgs = vec![msg_ontem_local.clone(), msg_hoje_local.clone()];
+                async move {
+                    Ok(LeituraConta {
+                        mensagens: msgs,
+                        nao_lidas: 2,
+                        total_reportado: 2,
+                    })
+                }
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            *visto_recorte.lock().unwrap(),
+            Some(graph::Recorte::DesdeHoje(
+                "2026-12-11T03:00:00Z".to_string()
+            ))
+        );
+        assert_eq!(listing.messages.len(), 1);
+        assert_eq!(listing.messages[0].entry_id, "ms:0123456789abcdef:hoje");
     }
 
     struct MockStats {

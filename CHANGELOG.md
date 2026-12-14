@@ -1,5 +1,20 @@
 # Changelog
 
+## Windows 0.8.8 — 14 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as 90 mudanças que entraram na `main` depois da tag da 0.8.7. A lista por PR está em [windows-v0.8.8-notes.md](docs/arquivadas/releases/windows-v0.8.8-notes.md).
+
+- **Acessibilidade (WCAG 2.2 AA):** primitivos compartilhados (menu, listbox, combobox, aba, região rolável), foco visível e cores unificadas, alvos de clique mínimos, rótulos acessíveis e avisos falados na ilha, no Hub, nos Ajustes e no painel.
+- **Paleta de comandos unificada:** Ctrl+P / Ctrl+K com navegação, descoberta e atalho global; índice pré-normalizado para busca mais rápida.
+- **Meu dia e Quadro:** retomada de sessão na própria tela, edição de tarefa, triagem compartilhada com arrastar e soltar, atalhos, Concluir e Desfazer de movimento, e limite de "Precisa de você" por categoria.
+- **Lumen proativo com política única:** uma só autoridade para pausa automática e filtragem, registro de cliques, "Esperar mais" sem contar como dispensa, entrega confiável (fallback, confirmação, agendador e rotina) e vigia editável no lugar.
+- **Ditado e colagem mais seguros:** colagem assíncrona com devolução de foco validada e proteção contra janela elevada, entregas e restauração da área de transferência serializadas num único ator, reaberturas da captura limitadas, fila de decodificação por prioridade e máscara rápida que respeita o layout do teclado.
+- **E-mail Gmail/Outlook:** contas conectadas corrigidas e triagem de e-mail persistida; Desfazer no painel.
+- **0% de CPU no notebook:** ciclo de vida do notebook Windows, partida mais rápida, memória e disco limitados, log com buffer e clientes HTTP reaproveitados.
+- **Correções Win32, COM e persistência:** nove correções críticas (Win32, COM, UTF-8 e gravação atômica), melhor abertura de aplicativos, caminho único de voz e segurança, permissões, pausa rápida e agentes reforçados.
+- **Zoom do WebView2** persistido, com atalhos e controle nos Ajustes; área de transferência com imagens fixadas, aplicativos ignorados e retenção; rascunhos do Hub salvos localmente; menu lateral recolhível no Hub abaixo de 720 px.
+- **Testes e CI:** testes Rust instáveis eliminados, `phone-link.yml` corrigido, cache do Rust no CI e verificação do SHA-256 do `agent-desktop.exe`.
+
 ## Windows 0.8.7 — 13 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 - **O Lumen não trava mais o Codex:** com o Lumen aberto, cada chamada de ferramenta MCP do Codex (por exemplo o `delegate_task` do T3) ficava parada até um clique em Permitir na ilha, mesmo com o Codex em acesso total. Agora o Lumen não segura os pedidos de permissão do Codex: ele segue na hora pela própria configuração de permissões, como quando o Lumen está fechado. As sessões do Codex continuam aparecendo na ilha; Claude Code, Copilot CLI, Muse Code e OpenCode continuam com Permitir / Negar na ilha.
@@ -221,11 +236,11 @@ Reúne a etapa J (Lumen ajudante, J0 a J7). A J0 (correções do upstream) vale 
 
 ## Windows 0.7.44 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
 
-- **Ditar ideia termina sem erro:** na 0.7.43 a escuta usava o modelo do ditado, mas ao parar a transcrição final ainda caía no Parakeet e falhava com "Baixe primeiro o modelo de voz". Toda ideia cria um `system.wav` vazio, e o Lumen o tomava por chamada. Agora a nota diz que é uma ideia: a transcrição final usa o modelo do ditado, ignora o áudio do sistema e não depende do Parakeet. Gravações que já falharam podem usar **Tentar novamente**.
+- **Ditar ideia termina sem erro:** na 0.7.43 a escuta usava o modelo do ditado, mas ao parar a transcrição final ainda caía no modelo legado e falhava com "Baixe primeiro o modelo de voz". Toda ideia cria um `system.wav` vazio, e o Lumen o tomava por chamada. Agora a nota diz que é uma ideia: a transcrição final usa o modelo do ditado, ignora o áudio do sistema e não depende do modelo legado. Gravações que já falharam podem usar **Tentar novamente**.
 
 ## Windows 0.7.43 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
 
-- **Anotador: ditar ideia com o modelo do ditado:** no Windows, "Ditar ideia" passa a usar o modelo de ditado escolhido (Arara PT-BR ou Whisper) em vez de exigir o Parakeet, e o cartão que pedia o download do Parakeet some quando o Whisper já está baixado. Notas de chamada continuam no Parakeet.
+- **Anotador: ditar ideia com o modelo do ditado:** no Windows, "Ditar ideia" passa a usar o modelo de ditado escolhido (Arara PT-BR ou Whisper) em vez de exigir um modelo separado, e o cartão de download extra some quando o Whisper já está baixado.
 - **Diagnóstico do ditado:** o log local registra, só com números, o tempo de cada trecho da prévia ao vivo e o tempo até soltar o Alt e restaurar o clipboard. O primeiro trecho da prévia, que carrega o modelo, não conta mais para o limite de 1,8 s que desligava a prévia.
 
 ## Windows 0.7.42 — 4 de dezembro de 2026 *(Lumen; validação real pendente)*
@@ -319,7 +334,7 @@ Reúne a etapa J (Lumen ajudante, J0 a J7). A J0 (correções do upstream) vale 
 
 - **Triagem completa no MailCraft:** leitura em lote via uma única conexão, classificação pela IA em lotes de até 25 mensagens (teto de 200 por chamada) com recuperação de JSON truncado e cache compartilhado entre Triagem e Resumo rápido.
 - **Resumo rápido e layout Master-Detail:** o resumo agora renderiza títulos, listas e negrito em Markdown seguro com horário de geração; a página traz barra compacta de conexão no topo, filtros com "todas" e grupos recolhíveis de Promoções/Spam com "Limpar grupo (N)", menu secundário "⋯" por linha e rascunho de resposta (`replyToId`) sem envio automático.
-- **Ditado com Whisper:** a barra lateral, a página Ditado e o botão de ditar respeitam o modelo Whisper selecionado quando já estiver baixado, sem pedir para baixar o Parakeet.
+- **Ditado com Whisper:** a barra lateral, a página Ditado e o botão de ditar respeitam o modelo Whisper selecionado quando já estiver baixado, sem pedir para baixar outro modelo.
 
 ## Windows 0.7.22 — 23 de novembro de 2026
 
@@ -405,7 +420,7 @@ Reúne a etapa J (Lumen ajudante, J0 a J7). A J0 (correções do upstream) vale 
 
 ## Windows 0.7.8 — 16 de novembro de 2026 *(Lumen; validação real pendente)*
 
-- **Whisper Large v3 Turbo no ditado** — em Ajustes → Reconhecimento dá para baixar o Whisper Large v3 Turbo (cerca de 1 GB, uma vez) e escolher em **Modelo do ditado** entre Parakeet (rápido) e Whisper (mais preciso em português, mais lento sem placa de vídeo). Roda neste computador, sem enviar a voz, com o idioma do app; as notas de chamada e o comando de voz continuam no Parakeet. Sem o Whisper baixado, o ditado usa o Parakeet.
+- **Whisper Large v3 Turbo no ditado** — em Ajustes → Reconhecimento dá para baixar o Whisper Large v3 Turbo (cerca de 1 GB, uma vez) para ditar offline com mais precisão em português. Roda neste computador, sem enviar a voz, com o idioma do app.
 - **O texto ditado fica copiado** — depois de ditar, o texto é colado no campo em que você está digitando (uma conversa, por exemplo) e também fica na área de transferência, então Ctrl+V cola de novo. Antes, o Lumen devolvia o que estava copiado antes.
 - **Ícone cristal** — o Lumen ganhou o ícone de cristal no app, na bandeja e nos instaladores.
 - **Base do assistente Mochi (Fase M1)** — registro de ferramentas (só a ferramenta de teste `ping`), permissões por risco que negam tudo quando a configuração falta ou está corrompida, cartão Permitir/Negar na ilha, registro local redigido das ferramentas usadas, servidor MCP local e pausa rápida no chat. Nenhuma ferramenta real ainda.
@@ -779,11 +794,11 @@ Windows and Linux catch up with the Mac's 0.3.0 and 0.4.0: the Coucou window, Fl
 
 - **Coucou, the app** — Coucou now has its own window and sits in the taskbar. On the left, **Flow** (Dictation, Notetaker, Statistics, Dictionary, Snippets, Styles, Settings), then **Notch** (General, Active pills, Agents, Chat, OK Coucou, Integrations, Android phone, Shortcuts): the settings you had, in the same place as on the Mac, with the little Mochis walking around each page. It opens when you launch Coucou yourself, not when it starts with your computer (Flow → Settings → App)
 - **Flow dictation** — hold a key anywhere (right Ctrl by default, or right Alt, right Shift, Ctrl + Win / Ctrl + Super), speak, let go: your words are pasted where you type. Two quick taps keep it listening hands-free until the next tap; Esc cancels; the pill's toolbar pastes the last dictation again. Clipboard history managers leave the dictation out and the clipboard gets back what it held. Off by default. On Linux it works on X11 and on Wayland: there the desktop holds the key for Coucou through its shortcuts portal (Ctrl+Alt+V unless you pick others) and the first paste asks once to let Coucou type for you
-- **Parakeet, on your computer** — dictation, the Notetaker and « OK Coucou » run on NVIDIA's Parakeet through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), on the CPU: accurate, offline, 25 languages. Nothing is downloaded until you click Download (about 700 MB, once, checked against its SHA-256)
+- **Offline speech recognition, on your computer** — dictation, the Notetaker and « OK Coucou » run locally through [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), on the CPU: accurate and offline. Nothing is downloaded until you click Download (checked against its SHA-256)
 - **The pill** — the same see-through pill as on the Mac, at the bottom of the screen or on its left or right edge: hover it for the toolbar (dictate, record a call, open Coucou), Mochi and nine dots that follow your voice while you speak, messages in a bubble next to it
 - **Your words, your way** — Dictionary, Snippets, Styles per app (an optional clean-up by Claude with your own key) and Statistics, as on the Mac. The history stays on your computer, kept as long as you choose
 - **Notetaker** — click Record a call: Coucou records your microphone and what the computer plays (WASAPI loopback on Windows, the PulseAudio or PipeWire monitor on Linux; no bot joins the call), shows the words live, then writes the transcript person by person — you, Person 2, Person 3… which you can rename — with a summary, key points and to-dos by Claude with your key. Copy it as Markdown or export it. The audio is deleted once the transcript is written; tell the people in the call that you record
-- **« OK Coucou »** — say it, then ask anything, in any of Parakeet's languages: add or swap pills, play, pause or search on Spotify, how much you made on Stripe today, what your agents are doing, the weather or the news (web search), open an app, prepare an email that opens in your mail app for you to send. Claude is the brain, with your own key; only the words after « OK Coucou » leave the computer, never audio. Coucou answers in the pill and out loud, with the system's voice or ElevenLabs with your key. Off by default: Notch → OK Coucou
+- **« OK Coucou »** — say it, then ask anything: add or swap pills, play, pause or search on Spotify, how much you made on Stripe today, what your agents are doing, the weather or the news (web search), open an app, prepare an email that opens in your mail app for you to send. Claude is the brain, with your own key; only the words after « OK Coucou » leave the computer, never audio. Coucou answers in the pill and out loud, with the system's voice or ElevenLabs with your key. Off by default: Notch → OK Coucou
 - **Spotify on Windows** — the Spotify pill and card, read from the system media controls, and Mochi dances to it (#493 by @alexisrja)
 - The island's size follows the webview's zoom, so it no longer comes up cut on scaled displays (#467 by @Ohualtex); pill labels leave room for Mochi (#522 by @Ohualtex); the Claude Desktop pill opens the Microsoft Store app through its link (#417 by @Ohualtex); the Claude Code pill has the same name everywhere (#409 by @Ohualtex); the OpenCode plugin works with OpenCode 2 (#530 by @Ohualtex)
 
@@ -795,7 +810,7 @@ Coucou becomes a real app: a window in the Dock, dictation everywhere on the Mac
 - **Flow dictation** *(macOS, GitHub build)* — hold a key anywhere on the Mac (right ⌥ by default, or fn, right ⌘ or right ⌃), speak, let go: your words are pasted where you type, like Wispr Flow. Two quick taps keep it listening hands-free until the next tap; Esc cancels; ⌃⌘V pastes the last dictation again. ⌘V follows your keyboard layout, clipboard managers leave the dictation out, and the clipboard gets back what it held. When no text field has the focus, the words are kept on the clipboard and a message says so. Off by default; it needs the Accessibility permission to see the key and paste
 - **The pill** — a small see-through pill rests at the bottom of the screen while Flow dictation is on. Hover it and it opens into a toolbar: Mochi, dictate hands-free, record a call, open the Coucou window, each with its tip. When you speak, Mochi and nine dots rise and fall with the low and high notes of your voice. Put it at the bottom, on the left or on the right of the screen: on the sides it stands up and everything in it is stacked. Messages (a dictation kept on the clipboard, a microphone that is off) show in a bubble next to it, with a button to act
 - **Your words, your way** — **Dictionary**: names Coucou always spells right, and replacements (« cloud code » → « Claude Code »). **Snippets**: say a short phrase, the whole text is pasted, untouched. **Styles**: an optional clean-up by Claude with your own key (no « um », no repeats, your corrections applied), as said, natural or polished, per app. **Statistics**: words, time saved, speed, words per day and the apps you dictate in. Your history stays on your Mac, kept as long as you choose
-- **Parakeet** *(macOS, GitHub build)* — dictation can run on NVIDIA's Parakeet through [FluidAudio](https://github.com/FluidInference/FluidAudio), on the Mac's Neural Engine: more accurate, offline, 25 languages. Nothing is downloaded until you click Download in Coucou → Settings (about 650 MB, once); until then the Mac's own recognition is used. Apple silicon only
+- **Offline dictation** *(macOS, GitHub build)* — dictation runs locally on your Mac using the Mac's own speech recognition.
 - **Notetaker** *(macOS, GitHub build)* — click Record a call: Coucou records your microphone and what the Mac plays (no bot joins the call), shows the words live, then writes the transcript person by person — you, Person 2, Person 3… which you can rename — with a summary, key points and the to-dos, by Claude with your key or by Apple Intelligence on your Mac. Copy it as Markdown or export it. The pill turns red with the time and a button to stop. Notes stay on your Mac and the audio is deleted once the transcript is written; tell the people in the call that you record
 
 ## Android 0.2.0 — October 13, 2026

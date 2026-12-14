@@ -399,8 +399,21 @@ fn rollback_files(
 }
 
 fn restore_file_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let temp = path.with_extension(format!("json.rollback-{}", std::process::id()));
-    std::fs::write(&temp, bytes)?;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let temp = path.with_extension(format!(
+        "json.rollback-{}-{}",
+        std::process::id(),
+        SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    let write_res = std::fs::File::create(&temp).and_then(|mut f| {
+        f.write_all(bytes)?;
+        f.sync_all()
+    });
+    if let Err(e) = write_res {
+        let _ = std::fs::remove_file(&temp);
+        return Err(e);
+    }
     match std::fs::rename(&temp, path) {
         Ok(()) => Ok(()),
         Err(first) => {
@@ -455,15 +468,10 @@ fn write_files_tracked(
         }
         let dest = config_dir.join(name);
         let bytes = serde_json::to_vec_pretty(value).map_err(|e| e.to_string())?;
-        let temp = dest.with_extension(format!("json.lumen-{}", std::process::id()));
         crate::platform::ensure_private_dir(config_dir)
             .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
-        std::fs::write(&temp, bytes)
-            .and_then(|()| std::fs::rename(&temp, &dest))
-            .map_err(|_| {
-                let _ = std::fs::remove_file(&temp);
-                "Não consegui gravar os arquivos.".to_string()
-            })?;
+        restore_file_atomic(&dest, &bytes)
+            .map_err(|_| "Não consegui gravar os arquivos.".to_string())?;
         changed.push(name.clone());
         written += 1;
     }
@@ -540,7 +548,7 @@ pub struct Made {
 /// "Fazer backup das configurações": o seletor do sistema para salvar, e o zip.
 #[tauri::command]
 pub async fn backup_criar(window: WebviewWindow, app: AppHandle) -> Result<Option<Made>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let (human, file_stamp) = stamp();
     let suggested = format!("Lumen-backup-{}.zip", &file_stamp[..8]);
     let picked = tauri::async_runtime::spawn_blocking(move || {
@@ -581,7 +589,7 @@ pub async fn backup_abrir(
     window: WebviewWindow,
     app: AppHandle,
 ) -> Result<Option<Preview>, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let picked = tauri::async_runtime::spawn_blocking(move || {
         crate::platform::pick_zip_file(&app, "Escolher o backup do Lumen")
     })
@@ -603,7 +611,7 @@ pub async fn backup_abrir(
 /// "Desistir" na lista do que vai mudar.
 #[tauri::command]
 pub fn backup_cancelar(window: WebviewWindow) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     *pending() = None;
     Ok(())
 }
@@ -619,7 +627,7 @@ pub struct Restored {
 /// "Restaurar": guarda um zip datado do que há agora e só então grava.
 #[tauri::command]
 pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restored, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     let Some(incoming) = pending().take() else {
         return Err("Escolha o backup de novo.".into());
     };
@@ -669,7 +677,7 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
 /// "Reiniciar o Lumen" depois de restaurar.
 #[tauri::command]
 pub fn backup_reiniciar(window: WebviewWindow, app: AppHandle) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     app.restart()
 }
 
@@ -1008,6 +1016,25 @@ mod tests {
         std::fs::write(&plain, b"this is not a zip").unwrap();
         assert!(read_zip(&plain).is_err());
         assert!(read_zip(&dir.join("missing.zip")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn write_files_tracked_replaces_atomically_and_leaves_no_temp_files() {
+        let dir = temp_dir("atomic-write");
+        std::fs::write(dir.join("settings.json"), br#"{"old":true}"#).unwrap();
+        let files = vec![("settings.json".into(), json!({"new": 1}), None)];
+        let mut changed = Vec::new();
+        assert_eq!(write_files_tracked(&dir, &files, &mut changed).unwrap(), 1);
+        assert_eq!(changed, vec!["settings.json"]);
+        let saved: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("settings.json")).unwrap()).unwrap();
+        assert_eq!(saved, json!({"new": 1}));
+        let leftover = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains("rollback"));
+        assert!(!leftover);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

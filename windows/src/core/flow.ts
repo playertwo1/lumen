@@ -87,7 +87,7 @@ export interface FlowPrefs {
   pillMascot?: import("../pill/mascot").PillMascot;
 }
 
-export type SpeechModelWeights = "parakeet" | "whisper";
+export type SpeechModelWeights = "whisper";
 export type SpeechModel = SpeechModelWeights | "arara_pt_br";
 
 export type ModelState =
@@ -97,25 +97,16 @@ export type ModelState =
   | { state: "failed"; error: string };
 
 export interface ModelsStatus {
-  parakeet: ModelState;
-  downloadMb: number;
-  /** Whisper Large v3 Turbo, the optional dictation model. */
-  whisper?: ModelState;
-  whisperMb?: number;
+  /** Whisper Large v3 Turbo (and speaker diarization for calls). */
+  whisper: ModelState;
+  whisperMb: number;
 }
 
-/** Arara shares Whisper weights but never falls back silently to Parakeet. */
+/** Both Whisper and Arara PT-BR share the local Whisper weights. */
 export const dictationModel = (
   s: Pick<FlowStatus, "prefs" | "models"> &
     Partial<Pick<FlowStatus, "platform">>,
-): ModelState => {
-  if (s.prefs.speechModel === "arara_pt_br" && s.platform !== "linux")
-    return s.models.whisper ?? { state: "missing" };
-  return s.prefs.speechModel === "whisper" &&
-    s.models.whisper?.state === "ready"
-    ? s.models.whisper
-    : s.models.parakeet;
-};
+): ModelState => s.models.whisper ?? { state: "missing" };
 
 export interface FlowStatus {
   prefs: FlowPrefs;
@@ -243,6 +234,23 @@ export interface PersonasState {
   settings: CommentSettings;
 }
 
+export interface SummaryTemplate {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  builtin: boolean;
+}
+
+export interface SummaryTemplateInput {
+  id?: string | null;
+  name: string;
+  description?: string;
+  instructions: string;
+}
+
+export type CaptureMode = "idea" | "meeting";
+
 export interface Note {
   id: string;
   title: string;
@@ -266,6 +274,12 @@ export interface Note {
   origin?: string | null;
   /** Tarefa criada a partir da nota inteira. */
   taskId?: string | null;
+  /** True quando o usuário editou manualmente resumo, pontos principais ou ações. */
+  summaryEdited?: boolean;
+  /** ID do último modelo de resumo usado nesta nota. */
+  templateId?: string | null;
+  /** Aviso não-bloqueante de captura (ex.: fallback de áudio do sistema). */
+  audioNotice?: string | null;
 }
 
 export type NoteReview = "none" | "pending" | "kept" | "archived";
@@ -273,12 +287,15 @@ export type NotesView = "review" | "all" | "archived";
 export type ReviewAction = "send" | "keep" | "archive" | "restore";
 
 /** Notas esperando revisão (em Revisar). */
-export function reviewCount(notes: Note[]): number {
+export function reviewCount(notes: readonly { review?: NoteReview }[]): number {
   return notes.filter((n) => n.review === "pending").length;
 }
 
 /** O que cada aba mostra: Revisar = pendentes; Todas = tudo menos arquivadas; Arquivadas = só elas. */
-export function notesForView(notes: Note[], view: NotesView): Note[] {
+export function notesForView<T extends { review?: NoteReview }>(
+  notes: readonly T[],
+  view: NotesView,
+): T[] {
   switch (view) {
     case "review":
       return notes.filter((n) => n.review === "pending");
@@ -358,8 +375,28 @@ export function noteMatches(note: Note, query: string): boolean {
   );
 }
 
+export interface NoteSummary {
+  id: string;
+  title: string;
+  start: number;
+  startLocal: string;
+  status: Note["status"];
+  summary?: string | null;
+  keyPoints: string[];
+  todos: Todo[];
+  review?: NoteReview;
+  origin?: string | null;
+  commentCount: number;
+}
+
 export interface NotesState {
   notes: Note[];
+  recording: string | null;
+  working: string[];
+}
+
+export interface NotesList {
+  notes: NoteSummary[];
   recording: string | null;
   working: string[];
 }
@@ -394,6 +431,7 @@ export interface PillState {
   /** "wayland" where the desktop holds the shortcut. */
   key: FlowKeyId;
   noteStartedAt: number | null;
+  noteMode?: CaptureMode | null;
   livePreview?: { confirmed: string; provisional: string } | null;
   mascot?: import("../pill/mascot").PillMascot;
   announcement: Announcement | null;
@@ -466,9 +504,9 @@ export const FlowBridge = {
     callOrThrow<void>("flow_mic_test_start", { mic: mic ?? null }),
   /** Stops any active microphone level test. */
   stopMicTest: () => call<void>("flow_mic_test_stop"),
-  download: (model: SpeechModelWeights = "parakeet") =>
+  download: (model: SpeechModelWeights = "whisper") =>
     call<void>("flow_models_download", { model }),
-  removeModels: (model: SpeechModelWeights = "parakeet") =>
+  removeModels: (model: SpeechModelWeights = "whisper") =>
     call<void>("flow_models_remove", { model }),
   /** Stops the download under way; its partial file stays, to resume later. */
   cancelDownload: () => call<void>("flow_models_cancel"),
@@ -478,8 +516,10 @@ export const FlowBridge = {
   dictationDiagnostic: () => call<string | null>("flow_dictation_diagnostic"),
 
   notes: () => call<NotesState>("notes_state"),
+  notesList: () => call<NotesList>("notes_list"),
   note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
-  startNote: () => callOrThrow<string>("notes_start"),
+  startNote: (mode: CaptureMode = "idea") =>
+    callOrThrow<string>("notes_start", { mode }),
   stopNote: () => call<void>("notes_stop"),
   createTextNote: (title: string | null, text: string) =>
     callOrThrow<Note>("notes_create_text", { title, text }),
@@ -515,6 +555,45 @@ export const FlowBridge = {
     callOrThrow<void>("notes_rename", { id, title }),
   renameSpeaker: (id: string, speaker: string, name: string) =>
     call<void>("notes_rename_speaker", { id, speaker, name }),
+  updateNoteSummary: (id: string, summary: string) =>
+    callOrThrow<Note>("notes_update_summary", { id, summary }),
+  updateNoteKeyPoints: (id: string, keyPoints: string[]) =>
+    callOrThrow<Note>("notes_update_key_points", { id, keyPoints }),
+  addNoteTodo: (
+    id: string,
+    text: string,
+    owner?: string | null,
+    due?: string | null,
+  ) =>
+    callOrThrow<Note>("notes_add_todo", {
+      id,
+      text,
+      owner: owner ?? null,
+      due: due ?? null,
+    }),
+  updateNoteTodo: (
+    id: string,
+    todoId: string,
+    text: string,
+    owner?: string | null,
+    due?: string | null,
+  ) =>
+    callOrThrow<Note>("notes_update_todo", {
+      id,
+      todoId,
+      text,
+      owner: owner ?? null,
+      due: due ?? null,
+    }),
+  deleteNoteTodo: (id: string, todoId: string) =>
+    callOrThrow<Note>("notes_delete_todo", { id, todoId }),
+  updateNoteLine: (id: string, lineId: string, text: string) =>
+    callOrThrow<Note>("notes_update_line", { id, lineId, text }),
+  listNoteTemplates: () => call<SummaryTemplate[]>("notes_templates_list"),
+  saveNoteTemplate: (template: SummaryTemplateInput) =>
+    callOrThrow<SummaryTemplate[]>("notes_templates_save", { template }),
+  deleteNoteTemplate: (id: string) =>
+    callOrThrow<SummaryTemplate[]>("notes_templates_delete", { id }),
   toggleTodo: (id: string, todo: string) =>
     call<void>("notes_toggle_todo", { id, todo }),
   convertTodoToTask: (id: string, todo: string) =>
@@ -524,7 +603,16 @@ export const FlowBridge = {
   noteToTask: (id: string, title: string) =>
     callOrThrow<Note>("notes_to_task", { id, title }),
   deleteNote: (id: string) => callOrThrow<void>("notes_delete", { id }),
-  summarize: (id: string) => call<void>("notes_summarize", { id }),
+  summarize: (
+    id: string,
+    templateId?: string | null,
+    customInstruction?: string | null,
+  ) =>
+    call<void>("notes_summarize", {
+      id,
+      templateId: templateId ?? null,
+      customInstruction: customInstruction ?? null,
+    }),
   retryNote: (id: string) => call<void>("notes_retry", { id }),
   markdown: (id: string) => call<string>("notes_markdown", { id }),
   exportNote: (id: string) =>

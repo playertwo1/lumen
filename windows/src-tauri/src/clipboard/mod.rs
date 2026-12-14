@@ -15,15 +15,17 @@ pub mod image;
 #[cfg(windows)]
 mod watch;
 
-use std::collections::HashMap;
-use std::path::PathBuf;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
-use history::{match_snippet, text_lines, History, Kind, KindFilter, StoredText};
+use history::{
+    clamp_max_items, match_snippet, text_lines, History, Kind, KindFilter, StoredHistory, MAX_ITEMS,
+};
 
 /// What starts the sealed file. The same magic as the dictation history: sealed with the user's DPAPI key.
 const SEALED: &[u8] = b"LUMEN-DPAPI-1\n";
@@ -83,9 +85,15 @@ pub fn sequence() -> Option<u32> {
 
 #[cfg(not(windows))]
 mod watch {
+    pub struct CopyMeta {
+        pub source_app_id: Option<String>,
+        pub source_app: Option<String>,
+    }
+    #[allow(dead_code)]
     pub enum Copied {
-        Text(String),
-        Png { bytes: Vec<u8> },
+        Text { text: String, meta: CopyMeta },
+        Png { bytes: Vec<u8>, meta: CopyMeta },
+        Files { files: Vec<String>, meta: CopyMeta },
     }
     pub fn start(_sink: impl Fn(Copied) + Send + Sync + 'static) {}
     pub fn stop() {}
@@ -95,13 +103,19 @@ mod watch {
 #[derive(Default)]
 struct Service {
     history: History,
-    /// Full PNGs by item id (memory only).
+    /// Full PNGs by item id (unpinned in memory only; pinned images also sealed on disk).
     images: HashMap<u64, Vec<u8>>,
-    enabled: bool,
+    /// Content keys of pinned images successfully sealed on disk.
+    persisted_image_keys: HashSet<u64>,
+    /// Whether `history.bin` is sealable on this platform.
+    history_persisted: bool,
+    prefs: Prefs,
     loaded: bool,
 }
 
 static SERVICE: Mutex<Option<Service>> = Mutex::new(None);
+/// Snapshot of normalized excluded app IDs for lock-free-of-SERVICE checks in `watch.rs`.
+static EXCLUDED_APPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 #[cfg(windows)]
 static TARGET_WINDOW: Mutex<Option<u64>> = Mutex::new(None);
 static PASTE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
@@ -157,8 +171,16 @@ fn with<T>(f: impl FnOnce(&mut Service) -> T) -> T {
     let service = guard.get_or_insert_with(Service::default);
     if !service.loaded {
         service.loaded = true;
-        service.enabled = load_prefs();
-        service.history = History::from_stored(load_texts());
+        let prefs = load_prefs();
+        sync_excluded_apps(&prefs.excluded_apps);
+        let dir = folder();
+        let (history, images, persisted_image_keys) =
+            load_history_from(&dir, prefs.max_items, crate::platform::unprotect_for_user);
+        service.prefs = prefs;
+        service.history = history;
+        service.images = images;
+        service.persisted_image_keys = persisted_image_keys;
+        service.history_persisted = cfg!(windows);
     }
     f(service)
 }
@@ -170,74 +192,352 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-// ── Disk ──────────────────────────────────────────────────────────────────────
+// ── Disk & Preferences ────────────────────────────────────────────────────────
 
 fn folder() -> PathBuf {
     crate::settings::local_dir().join("Clipboard")
 }
 
-#[derive(Serialize, Deserialize)]
-#[serde(default)]
-struct Prefs {
-    enabled: bool,
+fn pinned_images_dir(base: &Path) -> PathBuf {
+    base.join("pinned-images")
+}
+
+fn pinned_image_filename(key: u64) -> String {
+    format!("{key:016x}.bin")
+}
+
+/// Normalizes an app identifier (process stem or user input) to lowercase without `.exe`.
+pub fn normalize_app_id(raw: &str) -> Option<String> {
+    let trimmed = raw.trim().to_lowercase();
+    let trimmed = trimmed.strip_suffix(".exe").unwrap_or(&trimmed).trim();
+    (!trimmed.is_empty()).then(|| trimmed.to_string())
+}
+
+/// Normalizes and deduplicates a list of excluded app identifiers while preserving order.
+pub fn normalize_excluded_apps(apps: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for raw in apps {
+        if let Some(norm) = normalize_app_id(&raw) {
+            if seen.insert(norm.clone()) {
+                out.push(norm);
+            }
+        }
+    }
+    out
+}
+
+/// Pure matcher checking whether `app_id` is in `excluded`.
+pub fn is_app_excluded_in(app_id: &str, excluded: &[String]) -> bool {
+    let Some(norm) = normalize_app_id(app_id) else {
+        return false;
+    };
+    excluded.iter().any(|entry| entry == &norm)
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn is_excluded_app(app_id: &str) -> bool {
+    let guard = EXCLUDED_APPS.lock().unwrap_or_else(|e| e.into_inner());
+    is_app_excluded_in(app_id, &guard)
+}
+
+fn sync_excluded_apps(apps: &[String]) {
+    *EXCLUDED_APPS.lock().unwrap_or_else(|e| e.into_inner()) = apps.to_vec();
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Prefs {
+    pub enabled: bool,
+    pub max_items: usize,
+    pub excluded_apps: Vec<String>,
 }
 
 impl Default for Prefs {
     fn default() -> Self {
-        Prefs { enabled: true }
+        Prefs {
+            enabled: true,
+            max_items: MAX_ITEMS,
+            excluded_apps: Vec::new(),
+        }
     }
 }
 
-fn load_prefs() -> bool {
+impl Prefs {
+    fn normalized(mut self) -> Self {
+        self.max_items = clamp_max_items(self.max_items);
+        self.excluded_apps = normalize_excluded_apps(self.excluded_apps);
+        self
+    }
+}
+
+fn load_prefs() -> Prefs {
     std::fs::read_to_string(folder().join("prefs.json"))
         .ok()
         .and_then(|text| serde_json::from_str::<Prefs>(&text).ok())
         .unwrap_or_default()
-        .enabled
+        .normalized()
 }
 
-/// The bytes of the saved texts: sealed, or None when the system cannot seal (nothing is written then).
-fn seal_texts(texts: &[StoredText], protect: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
-    let json = serde_json::to_vec(texts).ok()?;
-    protect(&json).map(|sealed| [SEALED, &sealed].concat())
+fn save_prefs(prefs: &Prefs) {
+    if let Ok(json) = serde_json::to_vec(prefs) {
+        write_file_in(&folder(), "prefs.json", &json);
+    }
 }
 
-/// The saved texts out of a file's bytes; anything that is not sealed by us reads as empty.
-fn unseal_texts(bytes: &[u8], unprotect: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Vec<StoredText> {
-    bytes
-        .strip_prefix(SEALED)
-        .and_then(unprotect)
-        .and_then(|plain| serde_json::from_slice(&plain).ok())
+/// Seals raw bytes with the `SEALED` magic header; returns `None` if sealing is unavailable.
+fn seal_bytes(plain: &[u8], protect: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    protect(plain).map(|sealed| [SEALED, &sealed].concat())
+}
+
+/// Unseals bytes previously written with `seal_bytes`.
+fn unseal_bytes(bytes: &[u8], unprotect: impl Fn(&[u8]) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    bytes.strip_prefix(SEALED).and_then(unprotect)
+}
+
+/// Seals a `StoredHistory` snapshot; returns `None` when the system cannot seal.
+fn seal_history(
+    stored: &StoredHistory,
+    protect: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> Option<Vec<u8>> {
+    let json = serde_json::to_vec(stored).ok()?;
+    seal_bytes(&json, protect)
+}
+
+/// Unseals a `StoredHistory` (or legacy `Vec<StoredText>`) from sealed bytes.
+fn unseal_history(bytes: &[u8], unprotect: impl Fn(&[u8]) -> Option<Vec<u8>>) -> StoredHistory {
+    unseal_bytes(bytes, unprotect)
+        .and_then(|plain| StoredHistory::from_json_slice(&plain))
         .unwrap_or_default()
 }
 
-fn load_texts() -> Vec<StoredText> {
-    std::fs::read(folder().join("history.bin"))
-        .map(|bytes| unseal_texts(&bytes, crate::platform::unprotect_for_user))
-        .unwrap_or_default()
-}
-
-fn write_file(name: &str, bytes: &[u8]) {
-    let dir = folder();
-    if crate::platform::ensure_private_dir(&dir).is_err() {
-        return;
+fn write_file_in(dir: &Path, name: &str, bytes: &[u8]) -> bool {
+    if crate::platform::ensure_private_dir(dir).is_err() {
+        return false;
     }
     let tmp = dir.join(format!("{name}.tmp"));
     if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, dir.join(name));
+        return std::fs::rename(&tmp, dir.join(name)).is_ok();
+    }
+    false
+}
+
+/// Removes any `.bin` or `.tmp` files in `pinned-images/` whose filename is not in `keep_files`.
+fn cleanup_stale_pinned_images(base: &Path, keep_files: &HashSet<String>) {
+    let dir = pinned_images_dir(base);
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if !keep_files.contains(name) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
-fn save_texts(service: &Service) {
-    let texts = service.history.stored_texts();
-    if texts.is_empty() {
-        let _ = std::fs::remove_file(folder().join("history.bin"));
-        return;
+/// Persists texts, file lists, and DPAPI-sealed pinned images into `base`.
+/// Returns `(persisted_image_keys, history_persisted)`.
+fn save_history_to(
+    base: &Path,
+    history: &History,
+    images: &HashMap<u64, Vec<u8>>,
+    protect: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> (HashSet<u64>, bool) {
+    let mut stored = history.stored_history();
+    let img_dir = pinned_images_dir(base);
+    let mut persisted_keys = HashSet::new();
+    let mut keep_files = HashSet::new();
+
+    for item in history.items() {
+        if item.kind == Kind::Image && item.pinned {
+            if let Some(png) = images.get(&item.id) {
+                let filename = pinned_image_filename(item.key);
+                let target = img_dir.join(&filename);
+                if target.is_file() {
+                    persisted_keys.insert(item.key);
+                    keep_files.insert(filename);
+                } else if let Some(sealed) = seal_bytes(png, &protect) {
+                    if write_file_in(&img_dir, &filename, &sealed) {
+                        persisted_keys.insert(item.key);
+                        keep_files.insert(filename);
+                    }
+                }
+            }
+        }
     }
+
+    // Only reference pinned images that actually exist sealed on disk.
+    stored
+        .pinned_images
+        .retain(|img| persisted_keys.contains(&img.key));
+    cleanup_stale_pinned_images(base, &keep_files);
+
+    if stored.is_empty() {
+        let _ = std::fs::remove_file(base.join("history.bin"));
+        return (persisted_keys, false);
+    }
+
     // Not sealable (Linux): memory only, never plain text on disk.
-    if let Some(bytes) = seal_texts(&texts, crate::platform::protect_for_user) {
-        write_file("history.bin", &bytes);
+    let history_persisted = if let Some(bytes) = seal_history(&stored, &protect) {
+        write_file_in(base, "history.bin", &bytes)
+    } else {
+        false
+    };
+    (persisted_keys, history_persisted)
+}
+
+/// Loads `history.bin` and any valid DPAPI-sealed pinned images from `base`, skipping and cleaning up
+/// corrupt or orphaned `.bin` files without blocking text/file history recovery.
+fn load_history_from(
+    base: &Path,
+    max_items: usize,
+    unprotect: impl Fn(&[u8]) -> Option<Vec<u8>>,
+) -> (History, HashMap<u64, Vec<u8>>, HashSet<u64>) {
+    let stored = std::fs::read(base.join("history.bin"))
+        .map(|bytes| unseal_history(&bytes, &unprotect))
+        .unwrap_or_default();
+
+    enum RestoreEntry {
+        Text(history::StoredText),
+        Files(history::StoredFiles),
+        Image {
+            meta: history::StoredPinnedImage,
+            png: Vec<u8>,
+            width: u32,
+            height: u32,
+            thumb: String,
+        },
     }
+
+    impl RestoreEntry {
+        fn at_ms(&self) -> u64 {
+            match self {
+                RestoreEntry::Text(t) => t.at_ms,
+                RestoreEntry::Files(f) => f.at_ms,
+                RestoreEntry::Image { meta, .. } => meta.at_ms,
+            }
+        }
+    }
+
+    let img_dir = pinned_images_dir(base);
+    let mut entries: Vec<RestoreEntry> = Vec::new();
+    for t in stored.texts {
+        entries.push(RestoreEntry::Text(t));
+    }
+    for f in stored.files {
+        entries.push(RestoreEntry::Files(f));
+    }
+    for img in stored.pinned_images {
+        let filename = pinned_image_filename(img.key);
+        let Ok(raw) = std::fs::read(img_dir.join(&filename)) else {
+            continue;
+        };
+        let Some(png) = unseal_bytes(&raw, &unprotect) else {
+            continue;
+        };
+        if png.is_empty() || png.len() > history::MAX_IMAGE_BYTES {
+            continue;
+        }
+        let Some((width, height)) = image::png_size(&png) else {
+            continue;
+        };
+        if !image::size_ok(width, height) {
+            continue;
+        }
+        let Some(thumb) = image::thumbnail_data_url(&png) else {
+            continue;
+        };
+        entries.push(RestoreEntry::Image {
+            meta: img,
+            png,
+            width,
+            height,
+            thumb,
+        });
+    }
+
+    // Sort oldest first so newest items end up at index 0.
+    entries.sort_by_key(RestoreEntry::at_ms);
+
+    let limit = clamp_max_items(max_items);
+    let mut history = History::with_max_items(limit);
+    let mut images = HashMap::new();
+    let mut persisted_keys = HashSet::new();
+    let mut keep_files = HashSet::new();
+
+    for entry in entries {
+        match entry {
+            RestoreEntry::Text(t) => {
+                if let Some(id) =
+                    history.add_text_with_source(&t.text, t.at_ms, t.source_app, t.source_app_id)
+                {
+                    if t.pinned {
+                        history.set_pinned(id, true);
+                    }
+                }
+            }
+            RestoreEntry::Files(f) => {
+                if let Some(id) = history.add_files(f.files, f.at_ms, f.source_app, f.source_app_id)
+                {
+                    if f.pinned {
+                        history.set_pinned(id, true);
+                    }
+                }
+            }
+            RestoreEntry::Image {
+                meta,
+                png,
+                width,
+                height,
+                thumb,
+            } => {
+                let bytes = png.len();
+                if let Some(id) = history.add_image_with_source(
+                    meta.key,
+                    bytes,
+                    width,
+                    height,
+                    thumb,
+                    meta.at_ms,
+                    meta.source_app,
+                    meta.source_app_id,
+                ) {
+                    if history.set_pinned(id, true) {
+                        images.insert(id, png);
+                        persisted_keys.insert(meta.key);
+                        keep_files.insert(pinned_image_filename(meta.key));
+                    } else {
+                        history.remove(id);
+                    }
+                }
+            }
+        }
+    }
+
+    // Drop any evicted images and clean up corrupt/orphaned .bin files.
+    images.retain(|id, _| history.contains(*id));
+    cleanup_stale_pinned_images(base, &keep_files);
+
+    (history, images, persisted_keys)
+}
+
+fn save_history(service: &mut Service) {
+    let dir = folder();
+    let (keys, persisted) = save_history_to(
+        &dir,
+        &service.history,
+        &service.images,
+        crate::platform::protect_for_user,
+    );
+    service.persisted_image_keys = keys;
+    service.history_persisted = persisted;
 }
 
 fn forget_gone_images(service: &mut Service) {
@@ -245,38 +545,65 @@ fn forget_gone_images(service: &mut Service) {
     service.images.retain(|id, _| history.contains(*id));
 }
 
+fn item_is_persisted(service: &Service, item: &history::Item) -> bool {
+    match item.kind {
+        Kind::Image => item.pinned && service.persisted_image_keys.contains(&item.key),
+        Kind::Text | Kind::Files => service.history_persisted,
+    }
+}
+
 // ── Recording ─────────────────────────────────────────────────────────────────
 
 fn record(app: &AppHandle, copy: watch::Copied) {
     let changed = with(|s| {
-        if !s.enabled {
+        if !s.prefs.enabled {
             return false;
         }
         let now = now_ms();
         match copy {
-            watch::Copied::Text(text) => {
-                if s.history.add_text(&text, now).is_none() {
+            watch::Copied::Text { text, meta } => {
+                if s.history
+                    .add_text_with_source(&text, now, meta.source_app, meta.source_app_id)
+                    .is_none()
+                {
                     return false;
                 }
                 forget_gone_images(s);
-                save_texts(s);
+                save_history(s);
                 true
             }
-            watch::Copied::Png { bytes } => {
+            watch::Copied::Png { bytes, meta } => {
                 let Some((w, h)) = image::png_size(&bytes) else {
                     return false;
                 };
                 let Some(thumb) = image::thumbnail_data_url(&bytes) else {
                     return false;
                 };
-                let Some(id) =
-                    s.history
-                        .add_image(image::content_key(&bytes), bytes.len(), w, h, thumb, now)
-                else {
+                let Some(id) = s.history.add_image_with_source(
+                    image::content_key(&bytes),
+                    bytes.len(),
+                    w,
+                    h,
+                    thumb,
+                    now,
+                    meta.source_app,
+                    meta.source_app_id,
+                ) else {
                     return false;
                 };
                 s.images.insert(id, bytes);
                 forget_gone_images(s);
+                true
+            }
+            watch::Copied::Files { files, meta } => {
+                if s.history
+                    .add_files(files, now, meta.source_app, meta.source_app_id)
+                    .is_none()
+                {
+                    return false;
+                }
+                forget_gone_images(s);
+                save_history(s);
                 true
             }
         }
@@ -288,7 +615,7 @@ fn record(app: &AppHandle, copy: watch::Copied) {
 
 /// At launch: starts the listener when the history is on.
 pub fn setup(app: &AppHandle) {
-    if with(|s| s.enabled) {
+    if with(|s| s.prefs.enabled) {
         listen(app);
     }
 }
@@ -337,6 +664,10 @@ pub struct ItemView {
     pub height: u32,
     pub pinned: bool,
     pub at_ms: u64,
+    pub source_app: Option<String>,
+    pub source_app_id: Option<String>,
+    pub files: Vec<String>,
+    pub persisted: bool,
 }
 
 #[derive(Serialize)]
@@ -360,6 +691,10 @@ pub struct SearchItemView {
     pub height: u32,
     pub pinned: bool,
     pub at_ms: u64,
+    pub source_app: Option<String>,
+    pub source_app_id: Option<String>,
+    pub files: Vec<String>,
+    pub persisted: bool,
 }
 
 #[derive(Serialize)]
@@ -370,6 +705,7 @@ pub struct SearchResult {
     pub total_matches: usize,
     pub total_items: usize,
     pub pinned_count: usize,
+    pub max_items: usize,
 }
 
 #[derive(Serialize)]
@@ -385,9 +721,13 @@ pub struct ItemDetail {
     pub height: u32,
     pub pinned: bool,
     pub at_ms: u64,
+    pub source_app: Option<String>,
+    pub source_app_id: Option<String>,
+    pub files: Vec<String>,
+    pub persisted: bool,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PasteOutcome {
     pub copied: bool,
@@ -406,9 +746,14 @@ fn preview(text: &str) -> String {
 fn write_item_to_clipboard(id: u64) -> Option<bool> {
     let found = with(|s| {
         let item = s.history.get(id)?;
-        Some((item.kind, item.text.clone(), s.images.get(&id).cloned()))
+        Some((
+            item.kind,
+            item.text.clone(),
+            item.files.clone(),
+            s.images.get(&id).cloned(),
+        ))
     });
-    let (kind, text, png) = found?;
+    let (kind, text, files, png) = found?;
     let ok = {
         let _guard = suppress_watch();
         let ok = match kind {
@@ -417,6 +762,14 @@ fn write_item_to_clipboard(id: u64) -> Option<bool> {
                 .and_then(|mut c| c.set_text(text).ok())
                 .is_some(),
             Kind::Image => png.is_some_and(|bytes| crate::capture::put_png(&bytes)),
+            Kind::Files => {
+                let joined = files.join("\n");
+                !joined.is_empty()
+                    && arboard::Clipboard::new()
+                        .ok()
+                        .and_then(|mut c| c.set_text(joined).ok())
+                        .is_some()
+            }
         };
         if ok {
             mark_own();
@@ -426,7 +779,7 @@ fn write_item_to_clipboard(id: u64) -> Option<bool> {
     if ok {
         with(|s| {
             s.history.touch(id, now_ms());
-            save_texts(s);
+            save_history(s);
         });
     }
     Some(ok)
@@ -436,7 +789,7 @@ fn write_item_to_clipboard(id: u64) -> Option<bool> {
 pub fn clipboard_list(window: WebviewWindow) -> Result<ListView, String> {
     island_only(&window)?;
     Ok(with(|s| ListView {
-        enabled: s.enabled,
+        enabled: s.prefs.enabled,
         items: s
             .history
             .display_order()
@@ -451,6 +804,10 @@ pub fn clipboard_list(window: WebviewWindow) -> Result<ListView, String> {
                 height: item.height,
                 pinned: item.pinned,
                 at_ms: item.at_ms,
+                source_app: item.source_app.clone(),
+                source_app_id: item.source_app_id.clone(),
+                files: item.files.clone(),
+                persisted: item_is_persisted(s, item),
             })
             .collect(),
     }))
@@ -471,6 +828,7 @@ pub fn clipboard_search(
     Ok(with(|s| {
         let total_items = s.history.items().len();
         let pinned_count = s.history.items().iter().filter(|i| i.pinned).count();
+        let max_items = s.history.max_items();
         let matches = s.history.search(&query, kind, pinned_only);
         let total_matches = matches.len();
         let items = matches
@@ -495,19 +853,24 @@ pub fn clipboard_search(
                 height: item.height,
                 pinned: item.pinned,
                 at_ms: item.at_ms,
+                source_app: item.source_app.clone(),
+                source_app_id: item.source_app_id.clone(),
+                files: item.files.clone(),
+                persisted: item_is_persisted(s, item),
             })
             .collect();
         SearchResult {
-            enabled: s.enabled,
+            enabled: s.prefs.enabled,
             items,
             total_matches,
             total_items,
             pinned_count,
+            max_items,
         }
     }))
 }
 
-/// Full text or image metadata of one selected item, loaded on demand for the inline preview drawer.
+/// Full text, image, or file metadata of one selected item, loaded on demand for the inline preview drawer.
 #[tauri::command]
 pub fn clipboard_get_item(window: WebviewWindow, id: u64) -> Result<Option<ItemDetail>, String> {
     island_only(&window)?;
@@ -527,6 +890,10 @@ pub fn clipboard_get_item(window: WebviewWindow, id: u64) -> Result<Option<ItemD
             height: item.height,
             pinned: item.pinned,
             at_ms: item.at_ms,
+            source_app: item.source_app.clone(),
+            source_app_id: item.source_app_id.clone(),
+            files: item.files.clone(),
+            persisted: item_is_persisted(s, item),
         })
     }))
 }
@@ -538,11 +905,163 @@ pub fn clipboard_copy(window: WebviewWindow, id: u64) -> Result<bool, String> {
     Ok(write_item_to_clipboard(id).unwrap_or(false))
 }
 
-/// Copies the item with `watch::mark_own()`, restores `WS_EX_NOACTIVATE`, verifies the captured
-/// prior external window is still valid and in front (never forcing focus), waits for modifiers
-/// to release, and sends one `Ctrl+V` or `Ctrl+Shift+V` keystroke.
+#[cfg(any(windows, test))]
+const FOCUS_POLL_ATTEMPTS: usize = 8;
+#[cfg(windows)]
+const FOCUS_POLL_INTERVAL_MS: u64 = 15;
+
+#[cfg(any(windows, test))]
+const PASTE_MODIFIERS: [&str; 8] = [
+    "ControlLeft",
+    "ControlRight",
+    "AltLeft",
+    "AltRight",
+    "ShiftLeft",
+    "ShiftRight",
+    "MetaLeft",
+    "MetaRight",
+];
+
+#[cfg(any(windows, test))]
+trait PasteOs {
+    fn is_valid_target_hwnd(&self, hwnd: u64) -> bool;
+    fn foreground_window(&mut self) -> Option<u64>;
+    fn focus_hwnd(&mut self, hwnd: u64) -> bool;
+    fn sleep_poll(&mut self);
+    fn wait_key_released(&mut self, codes: &[String]) -> bool;
+    fn foreground_is_elevated(&mut self) -> bool;
+    fn send_paste(&mut self, shift: bool) -> Result<(), String>;
+}
+
+#[cfg(windows)]
+struct WindowsPasteOs;
+
+#[cfg(windows)]
+impl PasteOs for WindowsPasteOs {
+    fn is_valid_target_hwnd(&self, hwnd: u64) -> bool {
+        is_valid_target_hwnd(hwnd)
+    }
+
+    fn foreground_window(&mut self) -> Option<u64> {
+        crate::flow::os::foreground_window()
+    }
+
+    fn focus_hwnd(&mut self, hwnd: u64) -> bool {
+        crate::platform::focus_hwnd(hwnd)
+    }
+
+    fn sleep_poll(&mut self) {
+        std::thread::sleep(std::time::Duration::from_millis(FOCUS_POLL_INTERVAL_MS));
+    }
+
+    fn wait_key_released(&mut self, codes: &[String]) -> bool {
+        crate::flow::os::wait_key_released(codes)
+    }
+
+    fn foreground_is_elevated(&mut self) -> bool {
+        crate::flow::os::foreground_is_elevated()
+    }
+
+    fn send_paste(&mut self, shift: bool) -> Result<(), String> {
+        crate::flow::os::send_paste(shift)
+    }
+}
+
+#[cfg(any(windows, test))]
+fn execute_windows_paste(
+    target_hwnd: Option<u64>,
+    island_hwnd: Option<u64>,
+    shift: bool,
+    os: &mut impl PasteOs,
+) -> PasteOutcome {
+    let Some(target_hwnd) = target_hwnd else {
+        return PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "window_changed",
+        };
+    };
+    if island_hwnd == Some(target_hwnd) || !os.is_valid_target_hwnd(target_hwnd) {
+        return PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "window_changed",
+        };
+    }
+
+    // Only hand off focus when the Island itself still owns the foreground.
+    // Never force focus onto a dead, hidden, minimized, or uncaptured window,
+    // and never steal focus if the user switched to another external app.
+    let current_fg = os.foreground_window();
+    let in_front = if current_fg == Some(target_hwnd) {
+        true
+    } else if island_hwnd.is_some() && current_fg == island_hwnd {
+        let _ = os.focus_hwnd(target_hwnd);
+        let mut focused = os.foreground_window() == Some(target_hwnd);
+        if !focused {
+            for _ in 0..FOCUS_POLL_ATTEMPTS {
+                os.sleep_poll();
+                if os.foreground_window() == Some(target_hwnd) {
+                    focused = true;
+                    break;
+                }
+            }
+        }
+        focused
+    } else {
+        false
+    };
+    if !in_front {
+        return PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "window_changed",
+        };
+    }
+
+    let modifiers: Vec<String> = PASTE_MODIFIERS.into_iter().map(String::from).collect();
+    if !os.wait_key_released(&modifiers) {
+        return PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "modifier_held",
+        };
+    }
+    if !os.is_valid_target_hwnd(target_hwnd) || os.foreground_window() != Some(target_hwnd) {
+        return PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "window_changed",
+        };
+    }
+    if os.foreground_is_elevated() {
+        crate::log::line("clipboard: paste skipped, target_elevated=true");
+        return PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "elevated_target",
+        };
+    }
+    match os.send_paste(shift) {
+        Ok(()) => PasteOutcome {
+            copied: true,
+            pasted: true,
+            reason: "pasted",
+        },
+        Err(_) => PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "keystroke_failed",
+        },
+    }
+}
+
+/// Copies the item with `watch::mark_own()`, restores `WS_EX_NOACTIVATE` on the main thread,
+/// hands focus back to the validated prior external window only when the island still owns
+/// foreground focus, waits off the main thread for modifiers to release, checks UIPI elevation,
+/// and sends one `Ctrl+V` or `Ctrl+Shift+V` keystroke.
 #[tauri::command]
-pub fn clipboard_paste(
+pub async fn clipboard_paste(
     window: WebviewWindow,
     id: u64,
     shift: Option<bool>,
@@ -555,12 +1074,17 @@ pub fn clipboard_paste(
             reason: "busy",
         });
     };
-    let Some(ok) = write_item_to_clipboard(id) else {
-        return Ok(PasteOutcome {
-            copied: false,
-            pasted: false,
-            reason: "not_found",
-        });
+    let write_res = tauri::async_runtime::spawn_blocking(move || write_item_to_clipboard(id)).await;
+    let ok = match write_res {
+        Ok(Some(ok)) => ok,
+        Ok(None) => {
+            return Ok(PasteOutcome {
+                copied: false,
+                pasted: false,
+                reason: "not_found",
+            });
+        }
+        Err(_) => false,
     };
     if !ok {
         return Ok(PasteOutcome {
@@ -569,85 +1093,27 @@ pub fn clipboard_paste(
             reason: "clipboard_failed",
         });
     }
-    crate::platform::set_activating(&window, false);
+    let w = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        crate::platform::set_activating(&w, false);
+    });
 
     #[cfg(windows)]
     {
-        let target = *TARGET_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(target_hwnd) = target else {
-            return Ok(PasteOutcome {
-                copied: true,
-                pasted: false,
-                reason: "window_changed",
-            });
-        };
-        if !is_valid_target_hwnd(target_hwnd) {
-            return Ok(PasteOutcome {
-                copied: true,
-                pasted: false,
-                reason: "window_changed",
-            });
-        }
-        // Wait briefly for Windows to return focus naturally after WS_EX_NOACTIVATE is restored.
-        // Never force focus onto a dead, minimized, or changed window.
-        let mut in_front = crate::flow::os::foreground_window() == Some(target_hwnd);
-        if !in_front {
-            for _ in 0..8 {
-                std::thread::sleep(std::time::Duration::from_millis(15));
-                if crate::flow::os::foreground_window() == Some(target_hwnd) {
-                    in_front = true;
-                    break;
-                }
-            }
-        }
-        if !in_front {
-            return Ok(PasteOutcome {
-                copied: true,
-                pasted: false,
-                reason: "window_changed",
-            });
-        }
-        let modifiers: Vec<String> = [
-            "ControlLeft",
-            "ControlRight",
-            "AltLeft",
-            "AltRight",
-            "ShiftLeft",
-            "ShiftRight",
-            "MetaLeft",
-            "MetaRight",
-        ]
-        .into_iter()
-        .map(String::from)
-        .collect();
-        if !crate::flow::os::wait_key_released(&modifiers) {
-            return Ok(PasteOutcome {
-                copied: true,
-                pasted: false,
-                reason: "modifier_held",
-            });
-        }
-        if !is_valid_target_hwnd(target_hwnd)
-            || crate::flow::os::foreground_window() != Some(target_hwnd)
-        {
-            return Ok(PasteOutcome {
-                copied: true,
-                pasted: false,
-                reason: "window_changed",
-            });
-        }
-        match crate::flow::os::send_paste(shift.unwrap_or(false)) {
-            Ok(()) => Ok(PasteOutcome {
-                copied: true,
-                pasted: true,
-                reason: "pasted",
-            }),
-            Err(_) => Ok(PasteOutcome {
-                copied: true,
-                pasted: false,
-                reason: "keystroke_failed",
-            }),
-        }
+        let island_hwnd = crate::platform::window_hwnd(&window);
+        let shift = shift.unwrap_or(false);
+        let outcome = tauri::async_runtime::spawn_blocking(move || {
+            let target = *TARGET_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+            let mut os = WindowsPasteOs;
+            execute_windows_paste(target, island_hwnd, shift, &mut os)
+        })
+        .await
+        .unwrap_or(PasteOutcome {
+            copied: true,
+            pasted: false,
+            reason: "keystroke_failed",
+        });
+        Ok(outcome)
     }
 
     #[cfg(not(windows))]
@@ -667,7 +1133,7 @@ pub fn clipboard_pin(window: WebviewWindow, id: u64, pinned: bool) -> Result<boo
     Ok(with(|s| {
         let ok = s.history.set_pinned(id, pinned);
         if ok {
-            save_texts(s);
+            save_history(s);
         }
         ok
     }))
@@ -679,19 +1145,19 @@ pub fn clipboard_delete(window: WebviewWindow, id: u64) -> Result<bool, String> 
     Ok(with(|s| {
         let ok = s.history.remove(id);
         forget_gone_images(s);
-        save_texts(s);
+        save_history(s);
         ok
     }))
 }
 
-/// "Limpar tudo": every item, pinned ones too, and the sealed file.
+/// "Limpar tudo": every item, pinned ones too, and all sealed files.
 #[tauri::command]
 pub fn clipboard_clear(window: WebviewWindow) -> Result<(), String> {
     island_only(&window)?;
     with(|s| {
         s.history.clear();
         s.images.clear();
-        save_texts(s);
+        save_history(s);
     });
     Ok(())
 }
@@ -703,7 +1169,7 @@ pub fn clipboard_clear_unpinned(window: WebviewWindow) -> Result<usize, String> 
     Ok(with(|s| {
         let removed = s.history.clear_unpinned();
         forget_gone_images(s);
-        save_texts(s);
+        save_history(s);
         removed
     }))
 }
@@ -716,10 +1182,11 @@ pub fn clipboard_set_enabled(
     enabled: bool,
 ) -> Result<bool, String> {
     island_only(&window)?;
-    with(|s| s.enabled = enabled);
-    if let Ok(json) = serde_json::to_vec(&Prefs { enabled }) {
-        write_file("prefs.json", &json);
-    }
+    let prefs = with(|s| {
+        s.prefs.enabled = enabled;
+        s.prefs.clone()
+    });
+    save_prefs(&prefs);
     if enabled {
         listen(&app);
     } else {
@@ -728,43 +1195,247 @@ pub fn clipboard_set_enabled(
     Ok(enabled)
 }
 
+/// Returns the current clipboard preferences (`enabled`, `maxItems`, `excludedApps`).
+#[tauri::command]
+pub fn clipboard_get_prefs(window: WebviewWindow) -> Result<Prefs, String> {
+    island_only(&window)?;
+    Ok(with(|s| s.prefs.clone()))
+}
+
+/// Updates configurable clipboard preferences (`maxItems` clamped to `[50, 500]`, normalized `excludedApps`).
+#[tauri::command]
+pub fn clipboard_set_prefs(
+    window: WebviewWindow,
+    max_items: Option<usize>,
+    excluded_apps: Option<Vec<String>>,
+) -> Result<Prefs, String> {
+    island_only(&window)?;
+    let prefs = with(|s| {
+        if let Some(limit) = max_items {
+            let clamped = clamp_max_items(limit);
+            s.prefs.max_items = clamped;
+            s.history.set_max_items(clamped);
+            forget_gone_images(s);
+            save_history(s);
+        }
+        if let Some(apps) = excluded_apps {
+            let normalized = normalize_excluded_apps(apps);
+            s.prefs.excluded_apps = normalized;
+            sync_excluded_apps(&s.prefs.excluded_apps);
+        }
+        s.prefs.clone()
+    });
+    save_prefs(&prefs);
+    Ok(prefs)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use history::StoredText;
 
     fn fake_protect(data: &[u8]) -> Option<Vec<u8>> {
         Some(data.iter().map(|b| b ^ 0x5A).collect())
     }
 
-    fn sample() -> Vec<StoredText> {
-        vec![StoredText {
-            text: "segredo do cliente".into(),
-            pinned: true,
-            at_ms: 9,
-        }]
+    fn sample_history() -> StoredHistory {
+        StoredHistory {
+            version: 2,
+            texts: vec![StoredText {
+                text: "segredo do cliente".into(),
+                pinned: true,
+                at_ms: 9,
+                source_app: Some("VS Code".into()),
+                source_app_id: Some("code".into()),
+            }],
+            pinned_images: Vec::new(),
+            files: Vec::new(),
+        }
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-cb-test-{label}-{}-{nanos}",
+            std::process::id()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    fn sample_png() -> Vec<u8> {
+        let rgba = vec![
+            255, 180, 90, 255, 40, 40, 50, 255, 10, 20, 30, 255, 200, 200, 200, 255,
+        ];
+        image::encode_png(&rgba, 2, 2).expect("valid sample png")
     }
 
     #[test]
     fn the_saved_file_never_holds_the_text_in_the_clear() {
-        let bytes = seal_texts(&sample(), fake_protect).unwrap();
+        let bytes = seal_history(&sample_history(), fake_protect).unwrap();
         assert!(bytes.starts_with(SEALED));
         assert!(!String::from_utf8_lossy(&bytes).contains("segredo"));
     }
 
     #[test]
     fn where_nothing_can_seal_nothing_is_written() {
-        assert!(seal_texts(&sample(), |_| None).is_none());
+        assert!(seal_history(&sample_history(), |_| None).is_none());
     }
 
     #[test]
     fn a_sealed_file_comes_back_and_a_plain_or_foreign_one_reads_as_empty() {
-        let bytes = seal_texts(&sample(), fake_protect).unwrap();
-        assert_eq!(unseal_texts(&bytes, fake_protect), sample());
+        let snap = sample_history();
+        let bytes = seal_history(&snap, fake_protect).unwrap();
+        assert_eq!(unseal_history(&bytes, fake_protect), snap);
         // Plain JSON (never written by this app) is not read.
-        assert!(unseal_texts(&serde_json::to_vec(&sample()).unwrap(), fake_protect).is_empty());
+        assert!(unseal_history(&serde_json::to_vec(&snap).unwrap(), fake_protect).is_empty());
         // Sealed by another user: the system refuses, so it is empty.
-        assert!(unseal_texts(&bytes, |_| None).is_empty());
-        assert!(unseal_texts(b"", fake_protect).is_empty());
+        assert!(unseal_history(&bytes, |_| None).is_empty());
+        assert!(unseal_history(b"", fake_protect).is_empty());
+    }
+
+    #[test]
+    fn legacy_vec_stored_text_unseals_cleanly() {
+        let legacy = vec![StoredText {
+            text: "antigo".into(),
+            pinned: true,
+            at_ms: 5,
+            source_app: None,
+            source_app_id: None,
+        }];
+        let sealed = seal_bytes(&serde_json::to_vec(&legacy).unwrap(), fake_protect).unwrap();
+        let restored = unseal_history(&sealed, fake_protect);
+        assert_eq!(restored.version, 1);
+        assert_eq!(restored.texts.len(), 1);
+        assert_eq!(restored.texts[0].text, "antigo");
+        assert!(restored.texts[0].pinned);
+    }
+
+    #[test]
+    fn pinned_images_seal_unseal_and_clean_up_on_unpin_and_clear() {
+        let dir = temp_dir("pinned-img");
+        let png = sample_png();
+        let key = image::content_key(&png);
+        let (w, h) = image::png_size(&png).unwrap();
+        let thumb = image::thumbnail_data_url(&png).unwrap();
+
+        let mut history = History::new();
+        let text_id = history
+            .add_text_with_source("olá", 1, Some("Chrome".into()), Some("chrome".into()))
+            .unwrap();
+        let img_id = history
+            .add_image_with_source(
+                key,
+                png.len(),
+                w,
+                h,
+                thumb,
+                2,
+                Some("Figma".into()),
+                Some("figma".into()),
+            )
+            .unwrap();
+        assert!(history.set_pinned(img_id, true));
+
+        let mut images = HashMap::new();
+        images.insert(img_id, png.clone());
+
+        let (persisted_keys, history_persisted) =
+            save_history_to(&dir, &history, &images, fake_protect);
+        assert!(history_persisted);
+        assert!(persisted_keys.contains(&key));
+
+        let bin_path = pinned_images_dir(&dir).join(pinned_image_filename(key));
+        assert!(bin_path.is_file());
+        let raw_bin = std::fs::read(&bin_path).unwrap();
+        assert!(raw_bin.starts_with(SEALED));
+        assert!(!raw_bin.windows(8).any(|w| w == b"\x89PNG\r\n\x1a\n"));
+
+        // Plant an orphan corrupt file to verify load skips and cleans it up.
+        let orphan_path = pinned_images_dir(&dir).join("deadbeefdeadbeef.bin");
+        std::fs::write(&orphan_path, b"corrupt-data").unwrap();
+
+        // Reload from disk.
+        let (loaded, loaded_images, loaded_keys) = load_history_from(&dir, 50, fake_protect);
+        assert!(!orphan_path.exists(), "orphan .bin file must be cleaned up");
+        assert_eq!(loaded.items().len(), 2);
+        assert!(loaded_keys.contains(&key));
+        let restored_img = loaded
+            .items()
+            .iter()
+            .find(|i| i.kind == Kind::Image)
+            .unwrap();
+        assert!(restored_img.pinned);
+        assert_eq!(restored_img.width, w);
+        assert_eq!(restored_img.height, h);
+        assert_eq!(restored_img.source_app.as_deref(), Some("Figma"));
+        assert!(restored_img.thumb.starts_with("data:image/png;base64,"));
+        assert_eq!(loaded_images.get(&restored_img.id), Some(&png));
+        assert!(loaded.items().iter().any(|i| i.text == "olá"));
+        let _ = text_id;
+
+        // Unpin removes the sealed .bin file on save.
+        assert!(history.set_pinned(img_id, false));
+        let (after_unpin, _) = save_history_to(&dir, &history, &images, fake_protect);
+        assert!(after_unpin.is_empty());
+        assert!(!bin_path.exists(), "unpinned image .bin must be deleted");
+
+        // Re-pin, save, then clear removes both history.bin and pinned .bin.
+        assert!(history.set_pinned(img_id, true));
+        save_history_to(&dir, &history, &images, fake_protect);
+        assert!(bin_path.is_file());
+        history.clear();
+        images.clear();
+        save_history_to(&dir, &history, &images, fake_protect);
+        assert!(!bin_path.exists());
+        assert!(!dir.join("history.bin").exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn non_dpapi_system_keeps_pinned_images_in_memory_only() {
+        let dir = temp_dir("no-dpapi");
+        let png = sample_png();
+        let key = image::content_key(&png);
+        let mut history = History::new();
+        let img_id = history
+            .add_image(key, png.len(), 2, 2, "thumb".into(), 1)
+            .unwrap();
+        assert!(history.set_pinned(img_id, true));
+        let mut images = HashMap::new();
+        images.insert(img_id, png);
+
+        let (persisted_keys, history_persisted) =
+            save_history_to(&dir, &history, &images, |_| None);
+        assert!(persisted_keys.is_empty());
+        assert!(!history_persisted);
+        assert!(!dir.join("history.bin").exists());
+        assert!(!pinned_images_dir(&dir)
+            .join(pinned_image_filename(key))
+            .exists());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn excluded_apps_normalization_and_matching() {
+        let excluded = normalize_excluded_apps(vec![
+            " KeePassXC.EXE ".into(),
+            "1Password".into(),
+            "keepassxc".into(),
+            "".into(),
+            "   ".into(),
+        ]);
+        assert_eq!(excluded, vec!["keepassxc", "1password"]);
+        assert!(is_app_excluded_in("keepassxc", &excluded));
+        assert!(is_app_excluded_in("KeePassXC.exe", &excluded));
+        assert!(is_app_excluded_in("1PASSWORD", &excluded));
+        assert!(!is_app_excluded_in("code", &excluded));
+        assert!(!is_app_excluded_in("", &excluded));
     }
 
     #[test]
@@ -810,5 +1481,275 @@ mod tests {
         assert!(!should_skip_watch_event(false, 0, 0));
         // A different sequence while not suppressed is handled normally.
         assert!(!should_skip_watch_event(false, 43, 42));
+    }
+
+    struct FakePasteOs {
+        valid_target: bool,
+        valid_after_wait: Option<bool>,
+        fg_sequence: std::collections::VecDeque<Option<u64>>,
+        last_fg: Option<u64>,
+        wait_released: bool,
+        elevated: bool,
+        send_ok: bool,
+        waited: bool,
+        events: Vec<&'static str>,
+        focused_hwnds: Vec<u64>,
+        sent_shifts: Vec<bool>,
+        poll_sleeps: usize,
+    }
+
+    impl FakePasteOs {
+        fn new(fg_sequence: Vec<Option<u64>>) -> Self {
+            let last_fg = fg_sequence.last().copied().flatten();
+            Self {
+                valid_target: true,
+                valid_after_wait: None,
+                fg_sequence: fg_sequence.into(),
+                last_fg,
+                wait_released: true,
+                elevated: false,
+                send_ok: true,
+                waited: false,
+                events: Vec::new(),
+                focused_hwnds: Vec::new(),
+                sent_shifts: Vec::new(),
+                poll_sleeps: 0,
+            }
+        }
+    }
+
+    impl PasteOs for FakePasteOs {
+        fn is_valid_target_hwnd(&self, _hwnd: u64) -> bool {
+            if self.waited {
+                self.valid_after_wait.unwrap_or(self.valid_target)
+            } else {
+                self.valid_target
+            }
+        }
+
+        fn foreground_window(&mut self) -> Option<u64> {
+            self.events.push("fg");
+            if let Some(next) = self.fg_sequence.pop_front() {
+                self.last_fg = next;
+                next
+            } else {
+                self.last_fg
+            }
+        }
+
+        fn focus_hwnd(&mut self, hwnd: u64) -> bool {
+            self.events.push("focus");
+            self.focused_hwnds.push(hwnd);
+            true
+        }
+
+        fn sleep_poll(&mut self) {
+            self.events.push("sleep");
+            self.poll_sleeps += 1;
+        }
+
+        fn wait_key_released(&mut self, _codes: &[String]) -> bool {
+            self.events.push("wait");
+            self.waited = true;
+            self.wait_released
+        }
+
+        fn foreground_is_elevated(&mut self) -> bool {
+            self.events.push("elevated");
+            self.elevated
+        }
+
+        fn send_paste(&mut self, shift: bool) -> Result<(), String> {
+            self.events.push("send");
+            self.sent_shifts.push(shift);
+            if self.send_ok {
+                Ok(())
+            } else {
+                Err("refused".into())
+            }
+        }
+    }
+
+    #[test]
+    fn windows_paste_hands_focus_from_island_to_target_and_sends_once() {
+        let mut os = FakePasteOs::new(vec![Some(200), Some(200), Some(100), Some(100)]);
+        let out = execute_windows_paste(Some(100), Some(200), false, &mut os);
+        assert_eq!(
+            out,
+            PasteOutcome {
+                copied: true,
+                pasted: true,
+                reason: "pasted",
+            }
+        );
+        assert_eq!(os.focused_hwnds, vec![100]);
+        assert_eq!(os.poll_sleeps, 1);
+        assert_eq!(os.sent_shifts, vec![false]);
+        assert_eq!(
+            os.events,
+            vec!["fg", "focus", "fg", "sleep", "fg", "wait", "fg", "elevated", "send"]
+        );
+    }
+
+    #[test]
+    fn windows_paste_skips_focus_hwnd_when_target_already_in_front() {
+        let mut os = FakePasteOs::new(vec![Some(100), Some(100)]);
+        let out = execute_windows_paste(Some(100), Some(200), true, &mut os);
+        assert_eq!(
+            out,
+            PasteOutcome {
+                copied: true,
+                pasted: true,
+                reason: "pasted",
+            }
+        );
+        assert!(os.focused_hwnds.is_empty());
+        assert_eq!(os.poll_sleeps, 0);
+        assert_eq!(os.sent_shifts, vec![true]);
+        assert_eq!(os.events, vec!["fg", "wait", "fg", "elevated", "send"]);
+    }
+
+    #[test]
+    fn windows_paste_blocks_elevated_target_after_modifier_wait_and_reverification() {
+        let mut os = FakePasteOs::new(vec![Some(200), Some(100), Some(100)]);
+        os.elevated = true;
+        let out = execute_windows_paste(Some(100), Some(200), false, &mut os);
+        assert_eq!(
+            out,
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "elevated_target",
+            }
+        );
+        assert_eq!(os.focused_hwnds, vec![100]);
+        assert!(os.sent_shifts.is_empty());
+        assert_eq!(
+            os.events,
+            vec!["fg", "focus", "fg", "wait", "fg", "elevated"]
+        );
+    }
+
+    #[test]
+    fn windows_paste_skips_focus_hwnd_when_user_switched_to_another_external_app() {
+        let mut os = FakePasteOs::new(vec![Some(300)]);
+        let out = execute_windows_paste(Some(100), Some(200), false, &mut os);
+        assert_eq!(
+            out,
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            }
+        );
+        assert!(os.focused_hwnds.is_empty());
+        assert!(os.sent_shifts.is_empty());
+        assert_eq!(os.events, vec!["fg"]);
+    }
+
+    #[test]
+    fn windows_paste_skips_focus_hwnd_for_missing_or_invalid_target() {
+        let mut os = FakePasteOs::new(vec![Some(200)]);
+        assert_eq!(
+            execute_windows_paste(None, Some(200), false, &mut os),
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            }
+        );
+        assert!(os.focused_hwnds.is_empty());
+        assert!(os.events.is_empty());
+
+        os.valid_target = false;
+        assert_eq!(
+            execute_windows_paste(Some(100), Some(200), false, &mut os),
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            }
+        );
+        assert!(os.focused_hwnds.is_empty());
+        assert!(os.events.is_empty());
+    }
+
+    #[test]
+    fn windows_paste_returns_window_changed_when_focus_handoff_times_out() {
+        let mut os = FakePasteOs::new(vec![Some(200)]);
+        let out = execute_windows_paste(Some(100), Some(200), false, &mut os);
+        assert_eq!(
+            out,
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            }
+        );
+        assert_eq!(os.focused_hwnds, vec![100]);
+        assert_eq!(os.poll_sleeps, FOCUS_POLL_ATTEMPTS);
+        assert!(os.sent_shifts.is_empty());
+    }
+
+    #[test]
+    fn windows_paste_returns_modifier_held_without_checking_elevation_or_sending() {
+        let mut os = FakePasteOs::new(vec![Some(200), Some(100)]);
+        os.wait_released = false;
+        let out = execute_windows_paste(Some(100), Some(200), false, &mut os);
+        assert_eq!(
+            out,
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "modifier_held",
+            }
+        );
+        assert!(os.sent_shifts.is_empty());
+        assert_eq!(os.events, vec!["fg", "focus", "fg", "wait"]);
+    }
+
+    #[test]
+    fn windows_paste_rechecks_target_validity_and_foreground_after_modifier_wait() {
+        let mut os = FakePasteOs::new(vec![Some(200), Some(100), Some(300)]);
+        let out = execute_windows_paste(Some(100), Some(200), false, &mut os);
+        assert_eq!(
+            out,
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            }
+        );
+        assert!(os.sent_shifts.is_empty());
+        assert_eq!(os.events, vec!["fg", "focus", "fg", "wait", "fg"]);
+
+        let mut os2 = FakePasteOs::new(vec![Some(200), Some(100), Some(100)]);
+        os2.valid_after_wait = Some(false);
+        let out2 = execute_windows_paste(Some(100), Some(200), false, &mut os2);
+        assert_eq!(
+            out2,
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "window_changed",
+            }
+        );
+        assert!(os2.sent_shifts.is_empty());
+    }
+
+    #[test]
+    fn windows_paste_reports_keystroke_failed_when_send_paste_errors() {
+        let mut os = FakePasteOs::new(vec![Some(200), Some(100), Some(100)]);
+        os.send_ok = false;
+        let out = execute_windows_paste(Some(100), Some(200), false, &mut os);
+        assert_eq!(
+            out,
+            PasteOutcome {
+                copied: true,
+                pasted: false,
+                reason: "keystroke_failed",
+            }
+        );
+        assert_eq!(os.sent_shifts, vec![false]);
     }
 }

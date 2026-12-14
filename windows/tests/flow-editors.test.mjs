@@ -70,7 +70,7 @@ async function fixture(t, render, initial = {}) {
 test("dictionary writes wait for disk, prevent duplicate submits and retain input on failure", async (t) => {
   const f = await fixture(t, dictionaryPage);
   const input = f.page.find("input")[0];
-  input.value = "Parakeet";
+  input.value = "Whisper";
   let reject;
   f.write(
     () =>
@@ -85,22 +85,22 @@ test("dictionary writes wait for disk, prevent duplicate submits and retain inpu
   add.fire("click");
   await flush();
   assert.equal(sent("flow_set_words").length, 1);
-  assert.equal(input.value, "Parakeet");
+  assert.equal(input.value, "Whisper");
   assert.deepEqual(f.data.words.words, ["Coucou"]);
   reject(new Error("Dictionary destination is read-only"));
   await flush();
   assert.equal(add.disabled, false);
-  assert.equal(input.value, "Parakeet");
+  assert.equal(input.value, "Whisper");
   assert.equal(error(f.page).hidden, false);
   assert.match(error(f.page).textContent, /read-only/);
   assert.doesNotMatch(
     f.page.querySelector(".hub-chips").textContent,
-    /Parakeet/,
+    /Whisper/,
   );
   f.write(async () => {});
   add.fire("click");
   await flush();
-  assert.deepEqual(f.data.words.words, ["Coucou", "Parakeet"]);
+  assert.deepEqual(f.data.words.words, ["Coucou", "Whisper"]);
   assert.equal(input.value, "");
   assert.equal(error(f.page).hidden, true);
 });
@@ -474,6 +474,56 @@ test("dictionary and replacements support accent-insensitive search, inline edit
   await flush();
   assert.equal(f.page.querySelector(".hub-replacement-edit"), null);
   assert.ok(f.data.words.replacements.some((r) => r.to === "Revisão Técnica"));
+});
+
+test("stylesPage hides the Claude key warning when Claude Code CLI is available", async (t) => {
+  const status = {
+    prefs: { cleanup: true, defaultStyle: "natural", cleanupEngine: "claude" },
+    hasClaudeKey: false,
+    summaryBackends: {
+      claude: "Claude Code CLI",
+      chatgpt: null,
+      gemini: null,
+      chat: "Claude",
+    },
+  };
+  const f = await fixture(t, (page, ctx) =>
+    stylesPage(page, {
+      ...ctx,
+      status,
+      refresh: async () => status,
+      setPrefs: async (change) => {
+        change(status.prefs);
+      },
+    }),
+  );
+  assert.ok(
+    f.page
+      .find(".hub-warn")
+      .every((e) => e.style.display === "none" || e.textContent === ""),
+    "Claude Code CLI should suppress the missing Claude key warning",
+  );
+
+  // When neither API key nor Claude Code CLI is available, show the warning.
+  const unconfigured = {
+    ...status,
+    summaryBackends: { ...status.summaryBackends, claude: null },
+  };
+  const f2 = await fixture(t, (page, ctx) =>
+    stylesPage(page, {
+      ...ctx,
+      status: unconfigured,
+      refresh: async () => unconfigured,
+      setPrefs: async (change) => {
+        change(unconfigured.prefs);
+      },
+    }),
+  );
+  const visibleWarns = f2.page
+    .find(".hub-warn")
+    .filter((e) => e.style.display !== "none" && e.textContent !== "");
+  assert.equal(visibleWarns.length, 1);
+  assert.match(visibleWarns[0].textContent, /Claude key/);
 });
 
 test("empty snippet body surfaces clear pt-BR validation message via pageSave", async (t) => {

@@ -106,7 +106,10 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
 
   async function save(change: Partial<{ enabled: boolean }> = {}) {
     const p = view?.prefs;
-    if (!p) return false;
+    if (!p) {
+      if (change.enabled !== undefined) switchState(enableSwitch, false);
+      return false;
+    }
     const port = Number(portInput.value);
     const approvalPort = Number(approvalInput.value);
     const valid = (n: number, fallback: number) =>
@@ -122,6 +125,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       });
       return true;
     } catch (err) {
+      if (change.enabled !== undefined) switchState(enableSwitch, p.enabled);
       saveNote.append(
         alertBanner({
           class: "notice err",
@@ -364,7 +368,6 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     h("div", { class: "row" }, h("label", { text: "" }), pathInput),
     autoStartHint,
     h("div", { class: "row" }, saveBtn),
-    saveNote,
   );
 
   body.append(
@@ -416,6 +419,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     }),
     labeledRow(t("Read my personal WhatsApp"), enableSwitch),
     body,
+    saveNote,
   );
   body.style.display = "none";
   advanced.style.display = "none";

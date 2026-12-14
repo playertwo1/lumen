@@ -23,9 +23,11 @@ window.addEventListener = () => {};
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const core = await import("../src/core/painel.ts");
+const diaCore = await import("../src/core/aba-dia.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { areaDoCartao } = await import("../src/painel/aba-quadro.ts");
 const { State } = await import("../src/core/state.ts");
+const { todayIsoLocal } = await import("../src/core/tasks.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
 
@@ -441,12 +443,12 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
   );
 });
 
-test("aba Quadro: tarefa e promessa abrem Meu dia, botão Concluir move para feito, e cartão sessao seleciona sessão alvo ou Hoje nos agentes", async (t) => {
+test("aba Quadro: tarefa abre editor inline em Meu dia, promessa não redireciona, botão Concluir move para feito, e cartão sessao seleciona sessão alvo ou Hoje nos agentes", async (t) => {
   cleanup(t);
   setLanguage("pt-BR");
 
   assert.equal(areaDoCartao(card({ kind: "tarefa" })), "dia");
-  assert.equal(areaDoCartao(card({ kind: "promessa" })), "dia");
+  assert.equal(areaDoCartao(card({ kind: "promessa" })), null);
   assert.equal(areaDoCartao(card({ kind: "sessao" })), "agentes");
 
   const claude = task({
@@ -543,6 +545,14 @@ test("aba Quadro: tarefa e promessa abrem Meu dia, botão Concluir move para fei
     "Concluir move o cartão para feito com o moveToken",
   );
 
+  // Cartão de promessa não é botão de navegação para Meu dia (evita ciclo silencioso).
+  assert.equal(
+    promessaCard.find(".pn-q-open").filter((el) => el.tagName === "BUTTON")
+      .length,
+    0,
+    "promessa não redireciona de volta ao Meu dia",
+  );
+
   // Cartão de tarefa clicável abre a aba Meu dia.
   const tarefaBtn = page
     .find(".pn-q-open")
@@ -595,4 +605,500 @@ test("aba Quadro: tarefa e promessa abrem Meu dia, botão Concluir move para fei
     "abriu Hoje nos agentes quando a sessão não está em execução",
   );
   assert.match(page.find(".pn-detail")[0].textContent, /Hoje nos agentes/);
+});
+
+test("emAndamento unifica agentes vivos, delegadas e recentes sem duplicatas e limita bloco secundário a 4", () => {
+  setLanguage("pt-BR");
+  const live = core.agentRows(
+    [
+      task({
+        id: "agent_claude",
+        name: "Claude Code",
+        state: "working",
+        sessionId: "sess-live-1",
+      }),
+    ],
+    null,
+    [],
+  );
+  const delegated = [
+    card({
+      id: "sess-live-1",
+      kind: "sessao",
+      column: "afazer",
+      title: "Claude Code · duplicada",
+    }),
+    card({
+      id: "del-1",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · projeto-delegado",
+    }),
+  ];
+  const now = Date.now();
+  const history = [
+    {
+      sessionId: "sess-live-1",
+      date: "2026-12-13",
+      project: "duplicada",
+      agent: "Claude",
+      state: "active",
+      lastActiveAt: new Date(now - 60e3).toISOString(),
+    },
+    {
+      sessionId: "del-1",
+      date: "2026-12-13",
+      project: "projeto-delegado",
+      agent: "Codex",
+      state: "done",
+      lastActiveAt: new Date(now - 120e3).toISOString(),
+    },
+    ...Array.from({ length: 5 }, (_, i) => ({
+      sessionId: `hist-${i + 1}`,
+      date: "2026-12-13",
+      project: `proj-${i + 1}`,
+      agent: i % 2 === 0 ? "Codex" : "Claude",
+      state: "done",
+      lastActiveAt: new Date(now - (i + 3) * 60e3).toISOString(),
+    })),
+  ];
+
+  const items = diaCore.emAndamento(live, {
+    history,
+    delegated,
+    liveSessionIds: ["sess-live-1"],
+  });
+  const liveOut = items.filter((i) => i.kind === "live");
+  const secondaryOut = items.filter((i) => i.kind !== "live");
+  assert.equal(liveOut.length, 1);
+  assert.equal(secondaryOut.length, 4, "bloco secundário limitado a 4 itens");
+  assert.deepEqual(
+    secondaryOut.map((i) => i.id),
+    ["delegated:del-1", "recent:hist-1", "recent:hist-2", "recent:hist-3"],
+  );
+});
+
+test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Concluir com Desfazer em Precisa de você e edição inline de tarefa", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const hoje = todayIsoLocal();
+  const tasks = [
+    {
+      id: "task-1",
+      text: "Revisar proposta",
+      due: "",
+      due_date: hoje,
+      due_time: "14:00",
+      time_zone: "America/Sao_Paulo",
+      alert_minutes: 20,
+      priority: "normal",
+      subtasks: [],
+      recurrence: null,
+      series_id: null,
+      done: false,
+      created_at: new Date().toISOString(),
+      done_at: null,
+      snoozed_until: null,
+      version: 1,
+      deleted_at: null,
+    },
+  ];
+  let board = {
+    available: true,
+    brain: "ok",
+    cards: [
+      card({
+        id: "prom-1",
+        kind: "promessa",
+        column: "afazer",
+        title: "Mandar resumo ao time",
+        moveToken: "tok-prom-1",
+      }),
+      card({
+        id: "task-1",
+        kind: "tarefa",
+        column: "afazer",
+        title: "Revisar proposta",
+        moveToken: "tok-task-1",
+      }),
+      card({
+        id: "del-codex",
+        kind: "sessao",
+        column: "afazer",
+        title: "Codex · oficina-digital",
+        moveToken: "tok-del-1",
+      }),
+    ],
+  };
+  State.tasks = [
+    task({
+      id: "agent_claude",
+      name: "Claude Code",
+      state: "working",
+      sessionId: "sess-claude-live",
+    }),
+  ];
+
+  const sent = fakeRust({
+    board,
+    on: {
+      painel_board: () => board,
+      painel_move: (a) => {
+        board = {
+          ...board,
+          cards: board.cards.map((c) =>
+            c.id === a.id
+              ? { ...c, column: a.to, moveToken: `${c.moveToken}-next` }
+              : c,
+          ),
+        };
+        return board;
+      },
+      agent_usage_read: () => ({
+        sourceAvailable: true,
+        partial: false,
+        sessions: [],
+        daily: [],
+        projects: [],
+        costUsd: null,
+        history: [
+          {
+            sessionId: "hist-codex-1",
+            date: hoje,
+            project: "lumen-app",
+            agent: "Codex",
+            state: "done",
+            lastActiveAt: new Date(Date.now() - 10 * 60e3).toISOString(),
+          },
+          {
+            sessionId: "hist-claude-1",
+            date: hoje,
+            project: "docs-fork",
+            agent: "Claude",
+            state: "done",
+            lastActiveAt: new Date(Date.now() - 20 * 60e3).toISOString(),
+          },
+        ],
+      }),
+      tasks_state: () => ({
+        items: tasks,
+        shortcuts: {
+          enabled_date_shortcuts: ["today", "tomorrow"],
+          time_shortcuts_minutes: [540],
+          default_alert_minutes: 20,
+        },
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      }),
+      tasks_update: (a) => {
+        const x = tasks.find((it) => it.id === a.input.id);
+        if (x) Object.assign(x, a.input);
+        return x;
+      },
+      tasks_open_page: () => null,
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  // 1. Em andamento exibe sessões recentes (Retomar) e delegadas (Abrir) após loadAgentsToday
+  const progress = page.find(".pn-dia-progress")[0];
+  assert.ok(progress);
+  const retomarBtn = progress
+    .find("button")
+    .find(
+      (b) =>
+        b.textContent === "Retomar" &&
+        (b.getAttribute("aria-label") ?? "").includes("lumen-app"),
+    );
+  assert.ok(retomarBtn, "sessão recente tem botão Retomar em Em andamento");
+  retomarBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([cmd, args]) =>
+        cmd === "open_codex_session" && args?.sessionId === "hist-codex-1",
+    ),
+    "Retomar dispara open_codex_session em 1 clique",
+  );
+
+  const claudeRecentBtn = progress
+    .find("button")
+    .find(
+      (b) =>
+        b.textContent === "Retomar" &&
+        (b.getAttribute("aria-label") ?? "").includes("docs-fork"),
+    );
+  assert.ok(claudeRecentBtn);
+  claudeRecentBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([cmd, args]) =>
+        cmd === "open_session" &&
+        args?.sessionId === "hist-claude-1" &&
+        args?.path === "docs-fork",
+    ),
+    "Retomar de sessão Claude dispara open_session em 1 clique",
+  );
+
+  const delegatedBtn = progress
+    .find("button")
+    .find(
+      (b) =>
+        b.textContent === "Abrir" &&
+        (b.getAttribute("aria-label") ?? "").includes("oficina-digital"),
+    );
+  assert.ok(delegatedBtn, "sessão delegada tem botão Abrir em Em andamento");
+  delegatedBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([cmd, args]) =>
+        cmd === "open_codex_session" && args?.sessionId === "del-codex",
+    ),
+    "Abrir sessão delegada dispara open_codex_session",
+  );
+
+  // 2. Precisa de você: botão Concluir em pendência do quadro move para feito e oferece Desfazer
+  const needs = page.find(".pn-dia-needs")[0];
+  const concluirQuadro = needs
+    .find("button")
+    .find((b) =>
+      (b.getAttribute("aria-label") ?? "").includes(
+        "Concluir: Mandar resumo ao time",
+      ),
+    );
+  assert.ok(
+    concluirQuadro,
+    "linha quadro em Precisa de você tem botão Concluir",
+  );
+  concluirQuadro.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([cmd, args]) =>
+        cmd === "painel_move" && args?.id === "prom-1" && args?.to === "feito",
+    ),
+    "Concluir move pendência do quadro para feito",
+  );
+  const desfazerBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Desfazer");
+  assert.ok(desfazerBtn, "aviso exibe Desfazer");
+  desfazerBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([cmd, args]) =>
+        cmd === "painel_move" && args?.id === "prom-1" && args?.to === "afazer",
+    ),
+    "Desfazer devolve o cartão para a coluna original",
+  );
+
+  // 3. Clique no título da tarefa abre editor inline, salva via tasks_update sem tasks_open_page
+  const taskLink = page
+    .find(".pn-dia-task-link")
+    .find((b) => b.textContent === "Revisar proposta");
+  assert.ok(taskLink);
+  taskLink.fire("click");
+  await flush();
+  assert.equal(
+    sent.filter(([cmd]) => cmd === "tasks_open_page").length,
+    0,
+    "clicar no título não abre o Hub",
+  );
+  const editor = page.find(".pn-dia-task-editor")[0];
+  assert.ok(editor, "editor inline expandiu abaixo da linha da tarefa");
+  const titleInput = editor.find(".pn-dia-edit-input")[0];
+  titleInput.value = "Revisar proposta final";
+  titleInput.fire("input");
+  const fields = editor.find(".pn-dia-edit-field");
+  fields[1].value = "17:30";
+  fields[2].value = "urgent";
+  const saveBtn = editor.find("button").find((b) => b.textContent === "Salvar");
+  saveBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([cmd, args]) =>
+        cmd === "tasks_update" &&
+        args?.input?.id === "task-1" &&
+        args?.input?.text === "Revisar proposta final" &&
+        args?.input?.due_time === "17:30" &&
+        args?.input?.priority === "urgent",
+    ),
+    "Salvar persiste alterações via tasks_update",
+  );
+  assert.equal(
+    page.find(".pn-dia-task-editor").length,
+    0,
+    "editor inline fecha após salvar",
+  );
+
+  // 4. Botão explícito Abrir no Hub continua acessível no editor inline
+  page
+    .find(".pn-dia-task-link")
+    .find((b) => b.textContent === "Revisar proposta final")
+    .fire("click");
+  await flush();
+  const hubBtn = page
+    .find(".pn-dia-task-editor")[0]
+    .find("button")
+    .find((b) => b.textContent === "Abrir no Hub");
+  assert.ok(hubBtn, "editor inline oferece ação explícita Abrir no Hub");
+  hubBtn.fire("click");
+  await flush();
+  assert.ok(
+    sent.some(
+      ([cmd, args]) => cmd === "tasks_open_page" && args?.taskId === "task-1",
+    ),
+    "Abrir no Hub chama tasks_open_page",
+  );
+
+  // 5. Clicar em cartão tarefa no Quadro volta ao Meu dia abrindo editor inline
+  painel.select("quadro");
+  await flush();
+  const tarefaCardBtn = page
+    .find(".pn-q-open")
+    .find(
+      (b) =>
+        b.tagName === "BUTTON" && b.textContent.includes("Revisar proposta"),
+    );
+  assert.ok(tarefaCardBtn);
+  tarefaCardBtn.fire("click");
+  await flush();
+  assert.equal(painel.area(), "dia");
+  assert.equal(
+    page.find(".pn-dia-task-editor").length,
+    1,
+    "clicar em tarefa no Quadro abre o editor inline no Meu dia",
+  );
+
+  // 6. Botão Hoje nos agentes no cabeçalho de Em andamento abre Agentes no resumo sem keepSelection sobrescrever
+  const hojeAgentesBtn = page
+    .find(".pn-dia-progress")[0]
+    .find("button")
+    .find((b) => b.textContent === "Hoje nos agentes");
+  assert.ok(hojeAgentesBtn, "cabeçalho de Em andamento tem Hoje nos agentes");
+  hojeAgentesBtn.fire("click");
+  await flush();
+  painel.sync();
+  await flush();
+  assert.equal(painel.area(), "agentes");
+  assert.ok(
+    page.find(".pn-agent-today")[0]?.classList.contains("on"),
+    "Hoje nos agentes permanece ativo após sync()",
+  );
+});
+
+test("atalhos escopados do painel: Ctrl+1..6 alternam abas, Ctrl+N foca Nova tarefa e Escape fecha editor inline antes do painel", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const keyListeners = [];
+  const origAdd = window.addEventListener;
+  window.addEventListener = (type, fn, opts) => {
+    if (type === "keydown") keyListeners.push(fn);
+    return origAdd(type, fn, opts);
+  };
+  t.after(() => {
+    window.addEventListener = origAdd;
+  });
+
+  const hoje = todayIsoLocal();
+  fakeRust({
+    on: {
+      tasks_state: () => ({
+        items: [
+          {
+            id: "tk-1",
+            text: "Conferir agenda",
+            due: "",
+            due_date: hoje,
+            due_time: null,
+            time_zone: "America/Sao_Paulo",
+            alert_minutes: 20,
+            priority: "normal",
+            subtasks: [],
+            recurrence: null,
+            series_id: null,
+            done: false,
+            created_at: new Date().toISOString(),
+            done_at: null,
+            snoozed_until: null,
+            version: 1,
+            deleted_at: null,
+          },
+        ],
+        shortcuts: {
+          enabled_date_shortcuts: ["today"],
+          time_shortcuts_minutes: [540],
+          default_alert_minutes: 20,
+        },
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      }),
+    },
+  });
+
+  let closed = 0;
+  const painel = buildPainel({
+    closePainel() {
+      closed += 1;
+    },
+    decide() {},
+    showCardFor() {},
+    openChat() {},
+  });
+  mounted.push(painel);
+  painel.setShown(true);
+  await flush();
+
+  const fireKey = (ev) => {
+    const e = {
+      ctrlKey: false,
+      altKey: false,
+      shiftKey: false,
+      metaKey: false,
+      preventDefault() {},
+      stopImmediatePropagation() {},
+      ...ev,
+    };
+    for (const fn of keyListeners) fn(e);
+  };
+
+  // Ctrl+2 vai para Quadro sem fechar o painel
+  fireKey({ ctrlKey: true, key: "2", code: "Digit2" });
+  assert.equal(painel.area(), "quadro");
+  assert.equal(closed, 0);
+
+  // Ctrl+5 vai para Agentes
+  fireKey({ ctrlKey: true, key: "5", code: "Digit5" });
+  assert.equal(painel.area(), "agentes");
+
+  // Ctrl+N volta para Meu dia e foca .pn-dia-input
+  fireKey({ ctrlKey: true, key: "n", code: "KeyN" });
+  assert.equal(painel.area(), "dia");
+  const novaInput = painel.el.find(".pn-dia-input")[0];
+  assert.equal(document.activeElement, novaInput);
+
+  // Abrir editor inline e pressionar Escape fecha só o editor, mantendo o painel aberto
+  painel.el.find(".pn-dia-task-link")[0].fire("click");
+  await flush();
+  assert.equal(painel.el.find(".pn-dia-task-editor").length, 1);
+
+  fireKey({ key: "Escape", code: "Escape" });
+  assert.equal(painel.el.find(".pn-dia-task-editor").length, 0);
+  assert.equal(closed, 0, "Escape fechou o editor inline sem fechar o painel");
+
+  // Segundo Escape fecha o painel
+  fireKey({ key: "Escape", code: "Escape" });
+  assert.equal(closed, 1, "segundo Escape fecha o painel");
 });

@@ -92,14 +92,19 @@ pub fn decidir(cfg: &Config, falado: &str) -> Destino {
 /// A mesma mensagem do "Fazer por mim" (modo PC): com "Todos os aplicativos" o destino é qualquer app.
 pub fn mensagem(cfg: &Config, tarefa: &str) -> String {
     if cfg.todos_apps {
-        format!("Em qualquer app do PC: {tarefa} (Use as ferramentas ler_tela e agir_na_tela, no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)")
+        format!("Em qualquer app do PC: {tarefa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela no app que servir. Para pedidos na web, pode abrir e operar o Firefox.)")
     } else {
-        format!("No PC: {tarefa} (Use as ferramentas ler_tela e agir_na_tela, só nos aplicativos autorizados da lista.)")
+        format!("No PC: {tarefa} (Se o app não estiver aberto, abra com apps; use ler_tela e agir_na_tela só nos aplicativos autorizados da lista.)")
     }
 }
 
 pub fn aviso_desligado() -> String {
     "O Controle do PC está desligado. Ligue para o Lumen agir no computador.".into()
+}
+
+/// Pausa rápida bloqueia o agente por voz.
+pub fn pode_iniciar(pausado: bool) -> bool {
+    !pausado
 }
 
 #[cfg(windows)]
@@ -110,16 +115,23 @@ pub fn sincronizar(_app: &tauri::AppHandle) {}
 
 #[cfg(windows)]
 mod real {
+    use std::sync::atomic::Ordering;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
 
     use tauri::{AppHandle, Emitter};
 
-    use super::super::{begin, os, pill, take_is_full, Listening};
-    use super::{aviso_desligado, conflita, decidir, Acao, Destino, Segurar, CODES, TOQUE};
+    use super::super::{begin, has_valid_speech, os, pill, take_is_full, Listening};
+    use super::{
+        aviso_desligado, conflita, decidir, pode_iniciar, Acao, Destino, Segurar, CODES, TOQUE,
+    };
     use crate::computer_use::autorizacao;
     use crate::speech;
+
+    fn pausado() -> bool {
+        crate::integrations::PAUSED.load(Ordering::Relaxed)
+    }
 
     struct Rodando {
         tx: Sender<(KeyEvent, Instant)>,
@@ -194,9 +206,14 @@ mod real {
             if let Some((e, _)) = recebido {
                 match seg.evento(e) {
                     Acao::Comecar => {
-                        ouvindo = begin(&app, &flow);
-                        if ouvindo.is_none() {
+                        if !pode_iniciar(pausado()) {
+                            crate::log::line("agente: ignorado em pausa rápida");
                             seg.reiniciar();
+                        } else {
+                            ouvindo = begin(&app, &flow);
+                            if ouvindo.is_none() {
+                                seg.reiniciar();
+                            }
                         }
                     }
                     Acao::Terminar => {
@@ -210,6 +227,20 @@ mod real {
                     }
                     Acao::Nada => {}
                 }
+            }
+            if ouvindo.is_some() && !pode_iniciar(pausado()) {
+                drop(ouvindo.take());
+                seg.reiniciar();
+                pill::update(&app, |s| s.phase = "idle".into());
+                crate::log::line("agente: gravação cancelada por pausa rápida");
+                continue;
+            }
+            if ouvindo.as_ref().is_some_and(|l| l.capture.has_failed()) {
+                seg.reiniciar();
+                if let Some(l) = ouvindo.take() {
+                    tratar_falha_captura(&app, l);
+                }
+                continue;
             }
             if let Some(l) = &ouvindo {
                 let (cheio, niveis) = {
@@ -227,6 +258,39 @@ mod real {
         }
     }
 
+    fn tratar_falha_captura(app: &AppHandle, mut l: Listening) {
+        crate::log::line("agente: capture_failed");
+        drop(l.preview.take());
+        drop(l._hush.take());
+        let (samples_len, peak) = {
+            let t = l.take.lock().unwrap();
+            (t.samples.len(), t.peak)
+        };
+        if has_valid_speech(samples_len, peak) {
+            terminar(app, l);
+            pill::announce(
+                app,
+                "mic",
+                "#F7B32B",
+                "O microfone desconectou. Processando o que já foi gravado.".into(),
+                None,
+                6,
+            );
+        } else {
+            l.capture.stop();
+            pill::update(app, |s| s.phase = "idle".into());
+            pill::announce(
+                app,
+                "mic",
+                "#FF6B6B",
+                "O microfone desconectou e não pôde ser reaberto. Confira o microfone em Configurações."
+                    .into(),
+                Some(("Abrir Configurações".into(), "openSettings")),
+                8,
+            );
+        }
+    }
+
     /// Soltou o Shift: pára de ouvir e manda o que foi falado ao agente, sem colar nada.
     fn terminar(app: &AppHandle, mut l: Listening) {
         l.capture.stop();
@@ -237,6 +301,11 @@ mod real {
         };
         let profile = l.profile;
         drop(l);
+        if !pode_iniciar(pausado()) {
+            crate::log::line("agente: pedido ignorado em pausa rápida");
+            pill::update(app, |s| s.phase = "idle".into());
+            return;
+        }
         if segundos < TOQUE {
             pill::update(app, |s| s.phase = "idle".into());
             return;
@@ -272,9 +341,9 @@ mod real {
                 let falado = speech::transcribe_profile(profile, &amostras)
                     .map(|t| t.text)
                     .unwrap_or_default();
-                pill::update(&app, |s| s.phase = "idle".into());
                 match decidir(&cfg, &falado) {
                     Destino::Desligado => {
+                        pill::update(&app, |s| s.phase = "idle".into());
                         pill::announce(
                             &app,
                             "lock",
@@ -285,6 +354,7 @@ mod real {
                         );
                     }
                     Destino::Vazio => {
+                        pill::update(&app, |s| s.phase = "idle".into());
                         pill::announce(
                             &app,
                             "mic",
@@ -295,12 +365,18 @@ mod real {
                         );
                     }
                     Destino::Enviar(mensagem) => {
+                        if !pode_iniciar(pausado()) {
+                            crate::log::line("agente: pedido ignorado em pausa rápida");
+                            pill::update(&app, |s| s.phase = "idle".into());
+                            return;
+                        }
                         // Só o tamanho vai ao registro: o pedido é conteúdo do dono.
                         crate::log::line(format!(
                             "agente: pedido de voz com {} caracteres",
                             mensagem.chars().count()
                         ));
                         let resposta = crate::voice::via_chat::pedir(&app, &mensagem);
+                        pill::update(&app, |s| s.phase = "idle".into());
                         let texto: String = resposta.text.chars().take(240).collect();
                         if !texto.trim().is_empty() {
                             pill::announce(&app, "check", "#3B9EFF", texto, None, 12);
@@ -443,7 +519,12 @@ mod tests {
             panic!()
         };
         assert!(m.starts_with("No PC: abre o bloco de notas"), "{m}");
-        assert!(m.contains("ler_tela") && m.contains("agir_na_tela") && m.contains("lista"));
+        assert!(
+            m.contains("apps")
+                && m.contains("ler_tela")
+                && m.contains("agir_na_tela")
+                && m.contains("lista")
+        );
         let todos = Config {
             ligado: true,
             todos_apps: true,
@@ -457,7 +538,7 @@ mod tests {
             m.starts_with("Em qualquer app do PC: abre o bloco de notas"),
             "{m}"
         );
-        assert!(m.contains("Firefox"));
+        assert!(m.contains("apps") && m.contains("Firefox"));
     }
 
     #[test]
@@ -467,6 +548,12 @@ mod tests {
             panic!()
         };
         assert!(m.chars().count() < MAX_PEDIDO + 200);
+    }
+
+    #[test]
+    fn pausa_rapida_bloqueia_agente_por_voz() {
+        assert!(pode_iniciar(false));
+        assert!(!pode_iniciar(true));
     }
 
     #[test]
