@@ -587,7 +587,7 @@ export function islandKeyAction(
     return null;
   }
   if (e.key === "ArrowRight" || e.key === "ArrowLeft") {
-    if (ctx.inTextField) return null;
+    if (ctx.inTextField || ctx.view === "painel") return null;
     return { kind: "cycle", delta: e.key === "ArrowRight" ? 1 : -1 };
   }
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
@@ -595,7 +595,10 @@ export function islandKeyAction(
     return { kind: "list", delta: e.key === "ArrowDown" ? 1 : -1 };
   }
   const digit = /^Digit([1-9])$/.exec(e.code);
-  if (digit) return { kind: "pill", number: Number(digit[1]) };
+  if (digit) {
+    if (ctx.view === "painel") return null;
+    return { kind: "pill", number: Number(digit[1]) };
+  }
   if (letter === "k") return { kind: "palette" };
   if (letter === "b") return { kind: "togglePainel" };
   if (letter === "o") return { kind: "openSelection" };
