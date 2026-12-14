@@ -1415,6 +1415,128 @@ pub fn save_zip_file(app: &AppHandle, suggested: &str, title: &str) -> Option<St
     .flatten()
 }
 
+/// Seletor nativo para importar CSV ou JSON nas telas de Dicionário, Trechos e Estilos.
+pub fn pick_flow_asset_file(app: &AppHandle, title: &str) -> Option<String> {
+    use ::windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use ::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use ::windows::Win32::UI::Shell::{
+        FileOpenDialog, IFileOpenDialog, FOS_FORCEFILESYSTEM, SIGDN_FILESYSPATH,
+    };
+
+    let owner = app
+        .get_webview_window(crate::HUB_LABEL)
+        .and_then(|w| hwnd_of(&w))
+        .map(|h| h.0 as isize);
+    let title = HSTRING::from(title);
+    std::thread::spawn(move || unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        let picked = (|| -> Option<String> {
+            let dialog: IFileOpenDialog =
+                CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog.SetOptions(options | FOS_FORCEFILESYSTEM).ok()?;
+            let _ = dialog.SetTitle(&title);
+            let filter = [
+                COMDLG_FILTERSPEC {
+                    pszName: w!("CSV ou JSON (*.csv;*.json)"),
+                    pszSpec: w!("*.csv;*.json"),
+                },
+                COMDLG_FILTERSPEC {
+                    pszName: w!("CSV (*.csv)"),
+                    pszSpec: w!("*.csv"),
+                },
+                COMDLG_FILTERSPEC {
+                    pszName: w!("JSON (*.json)"),
+                    pszSpec: w!("*.json"),
+                },
+            ];
+            let _ = dialog.SetFileTypes(&filter);
+            dialog.Show(owner.map(|raw| HWND(raw as *mut _))).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path = name.to_string().ok();
+            CoTaskMemFree(Some(name.0 as *const _));
+            path
+        })();
+        if initialized.is_ok() {
+            CoUninitialize();
+        }
+        picked
+    })
+    .join()
+    .ok()
+    .flatten()
+}
+
+/// Seletor nativo para exportar Dicionário, Trechos ou Estilos em JSON ou CSV.
+pub fn save_flow_asset_file(
+    app: &AppHandle,
+    suggested: &str,
+    title: &str,
+    prefer_csv: bool,
+) -> Option<String> {
+    use ::windows::Win32::System::Com::{CoCreateInstance, CoTaskMemFree, CLSCTX_INPROC_SERVER};
+    use ::windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
+    use ::windows::Win32::UI::Shell::{
+        FileSaveDialog, IFileSaveDialog, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT,
+        SIGDN_FILESYSPATH,
+    };
+
+    let owner = app
+        .get_webview_window(crate::HUB_LABEL)
+        .and_then(|w| hwnd_of(&w))
+        .map(|h| h.0 as isize);
+    let title = HSTRING::from(title);
+    let suggested = HSTRING::from(suggested);
+    std::thread::spawn(move || unsafe {
+        let initialized = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+        if initialized.is_err() && initialized != RPC_E_CHANGED_MODE {
+            return None;
+        }
+        let picked = (|| -> Option<String> {
+            let dialog: IFileSaveDialog =
+                CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+            let options = dialog.GetOptions().ok()?;
+            dialog
+                .SetOptions(options | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)
+                .ok()?;
+            let _ = dialog.SetTitle(&title);
+            let json_spec = COMDLG_FILTERSPEC {
+                pszName: w!("JSON (*.json)"),
+                pszSpec: w!("*.json"),
+            };
+            let csv_spec = COMDLG_FILTERSPEC {
+                pszName: w!("CSV (*.csv)"),
+                pszSpec: w!("*.csv"),
+            };
+            let filter = if prefer_csv {
+                [csv_spec, json_spec]
+            } else {
+                [json_spec, csv_spec]
+            };
+            let _ = dialog.SetFileTypes(&filter);
+            let _ = dialog.SetDefaultExtension(if prefer_csv { w!("csv") } else { w!("json") });
+            let _ = dialog.SetFileName(&suggested);
+            dialog.Show(owner.map(|raw| HWND(raw as *mut _))).ok()?;
+            let item = dialog.GetResult().ok()?;
+            let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path = name.to_string().ok();
+            CoTaskMemFree(Some(name.0 as *const _));
+            path
+        })();
+        if initialized.is_ok() {
+            CoUninitialize();
+        }
+        picked
+    })
+    .join()
+    .ok()
+    .flatten()
+}
+
 #[cfg(test)]
 mod path_tests {
     #[test]

@@ -797,7 +797,28 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     confirmRow.append(
       button(
         t("Erase the history"),
-        () => void saveErase(() => FlowBridge.clear(false)),
+        () => {
+          clear(confirmRow);
+          confirmRow.append(
+            h("span", {
+              class: "hub-note",
+              style: "flex:1",
+              text: "Apagar todo o histórico de ditados? As estatísticas continuam salvas.",
+            }),
+            button(
+              t("Erase the history"),
+              () => {
+                void saveErase(async () => {
+                  await FlowBridge.clear(false);
+                  erase();
+                });
+              },
+              "danger",
+              true,
+            ),
+            button(t("Cancel"), erase, "", true),
+          );
+        },
         "",
         true,
       ),

@@ -1,0 +1,1431 @@
+// CSV and JSON import/export for Flow assets (dictionary + replacements, snippets, per-app styles).
+// Supports Lumen native JSON/CSV as well as Wispr Flow and Raycast snippet/dictionary field aliases.
+// All parsing, size checks (2 MB limit), duplicate/collision detection, and snippet validation happen
+// here in Rust before anything is written to disk.
+
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use super::store::{AppStyle, Store, Style, Words};
+use super::text::{self, new_id, Replacement, Snippet, SnippetMode};
+
+/// Maximum allowed size for an imported CSV or JSON file (matches `backup::MAX_FILE`: 2 MB).
+pub const MAX_IMPORT_BYTES: u64 = 2 * 1024 * 1024;
+const MAX_REPORTED_ISSUES: usize = 8;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FlowAssetKind {
+    Dictionary,
+    Snippets,
+    Styles,
+}
+
+impl FlowAssetKind {
+    pub fn default_stem(self) -> &'static str {
+        match self {
+            FlowAssetKind::Dictionary => "lumen-dicionario",
+            FlowAssetKind::Snippets => "lumen-trechos",
+            FlowAssetKind::Styles => "lumen-estilos",
+        }
+    }
+
+    pub fn export_title(self) -> &'static str {
+        match self {
+            FlowAssetKind::Dictionary => "Exportar dicionário e substituições",
+            FlowAssetKind::Snippets => "Exportar frases-atalho",
+            FlowAssetKind::Styles => "Exportar estilos por app",
+        }
+    }
+
+    pub fn import_title(self) -> &'static str {
+        match self {
+            FlowAssetKind::Dictionary => "Importar dicionário ou substituições (CSV ou JSON)",
+            FlowAssetKind::Snippets => "Importar frases-atalho (CSV ou JSON)",
+            FlowAssetKind::Styles => "Importar estilos por app (CSV ou JSON)",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ConflictResolution {
+    Skip,
+    Overwrite,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowExportResult {
+    pub file_name: String,
+    pub format: String,
+    pub count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowImportPreview {
+    pub preview_id: String,
+    pub kind: FlowAssetKind,
+    pub file_name: String,
+    pub format: String,
+    pub added: usize,
+    pub duplicates: usize,
+    pub collisions: usize,
+    pub invalid: usize,
+    pub issues: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlowImportApplied {
+    pub added: usize,
+    pub overwritten: usize,
+    pub skipped: usize,
+    pub invalid: usize,
+}
+
+#[derive(Debug, Clone)]
+pub enum ParsedAssets {
+    Dictionary {
+        words: Vec<String>,
+        replacements: Vec<Replacement>,
+    },
+    Snippets(Vec<Snippet>),
+    Styles(Vec<AppStyle>),
+}
+
+#[derive(Debug, Clone)]
+pub struct PendingImport {
+    pub preview_id: String,
+    pub kind: FlowAssetKind,
+    pub invalid: usize,
+    pub parsed: ParsedAssets,
+}
+
+// ── File I/O helpers ──────────────────────────────────────────────────────────
+
+pub fn read_import_file(path: &Path) -> Result<Vec<u8>, String> {
+    let meta = std::fs::metadata(path)
+        .map_err(|_| "Não consegui abrir o arquivo selecionado.".to_string())?;
+    if meta.len() > MAX_IMPORT_BYTES {
+        return Err("O arquivo passa do limite de 2 MB.".into());
+    }
+    let bytes =
+        std::fs::read(path).map_err(|_| "Não consegui ler o arquivo selecionado.".to_string())?;
+    if bytes.len() as u64 > MAX_IMPORT_BYTES {
+        return Err("O arquivo passa do limite de 2 MB.".into());
+    }
+    Ok(bytes)
+}
+
+pub fn format_from_path(path: &Path, fallback: Option<&str>) -> &'static str {
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|s| s.to_ascii_lowercase());
+    match ext.as_deref() {
+        Some("csv") => "csv",
+        Some("json") => "json",
+        _ => match fallback.map(|s| s.to_ascii_lowercase()).as_deref() {
+            Some("csv") => "csv",
+            _ => "json",
+        },
+    }
+}
+
+pub fn detect_import_format(file_name: &str, text: &str) -> &'static str {
+    let lower = file_name.to_ascii_lowercase();
+    if lower.ends_with(".json") {
+        return "json";
+    }
+    if lower.ends_with(".csv") {
+        return "csv";
+    }
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('{') || trimmed.starts_with('[') {
+        "json"
+    } else {
+        "csv"
+    }
+}
+
+// ── Export ────────────────────────────────────────────────────────────────────
+
+pub fn serialize_export(
+    kind: FlowAssetKind,
+    format: &str,
+    store: &Store,
+) -> Result<(Vec<u8>, usize), String> {
+    match (kind, format) {
+        (FlowAssetKind::Dictionary, "csv") => {
+            let mut out = String::from("type,from,to\n");
+            for w in &store.words.words {
+                out.push_str(&csv_row(&["word", w, ""]));
+            }
+            for r in &store.words.replacements {
+                out.push_str(&csv_row(&["replacement", &r.from, &r.to]));
+            }
+            let count = store.words.words.len() + store.words.replacements.len();
+            Ok((out.into_bytes(), count))
+        }
+        (FlowAssetKind::Dictionary, _) => {
+            let bytes = serde_json::to_vec_pretty(&store.words).map_err(|e| e.to_string())?;
+            let count = store.words.words.len() + store.words.replacements.len();
+            Ok((bytes, count))
+        }
+        (FlowAssetKind::Snippets, "csv") => {
+            let mut out = String::from("trigger,text,mode\n");
+            for s in &store.snippets {
+                let mode = match s.mode {
+                    SnippetMode::Inside => "inside",
+                    SnippetMode::Exact => "exact",
+                };
+                out.push_str(&csv_row(&[&s.trigger, &s.text, mode]));
+            }
+            Ok((out.into_bytes(), store.snippets.len()))
+        }
+        (FlowAssetKind::Snippets, _) => {
+            let bytes = serde_json::to_vec_pretty(&store.snippets).map_err(|e| e.to_string())?;
+            Ok((bytes, store.snippets.len()))
+        }
+        (FlowAssetKind::Styles, "csv") => {
+            let mut out = String::from("id,name,style\n");
+            for s in &store.app_styles {
+                out.push_str(&csv_row(&[&s.id, &s.name, style_str(s.style)]));
+            }
+            Ok((out.into_bytes(), store.app_styles.len()))
+        }
+        (FlowAssetKind::Styles, _) => {
+            let bytes = serde_json::to_vec_pretty(&store.app_styles).map_err(|e| e.to_string())?;
+            Ok((bytes, store.app_styles.len()))
+        }
+    }
+}
+
+fn style_str(style: Style) -> &'static str {
+    match style {
+        Style::Verbatim => "verbatim",
+        Style::Natural => "natural",
+        Style::Polished => "polished",
+    }
+}
+
+fn parse_style(raw: &str) -> Option<Style> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "verbatim" | "as said" | "as_said" | "como dito" => Some(Style::Verbatim),
+        "natural" => Some(Style::Natural),
+        "polished" | "formal" | "polido" => Some(Style::Polished),
+        _ => None,
+    }
+}
+
+fn parse_snippet_mode(raw: Option<&str>) -> Result<SnippetMode, String> {
+    let Some(val) = raw.map(str::trim).filter(|s| !s.is_empty()) else {
+        return Ok(SnippetMode::Inside);
+    };
+    match val.to_ascii_lowercase().as_str() {
+        "inside" | "inline" | "dentro" => Ok(SnippetMode::Inside),
+        "exact" | "whole" | "exato" => Ok(SnippetMode::Exact),
+        other => Err(format!("Modo de disparo inválido: «{other}».")),
+    }
+}
+
+// ── RFC 4180 CSV parser & writer ──────────────────────────────────────────────
+
+fn csv_escape(field: &str) -> String {
+    if field.contains([',', '"', '\n', '\r']) {
+        format!("\"{}\"", field.replace('"', "\"\""))
+    } else {
+        field.to_string()
+    }
+}
+
+fn csv_row(fields: &[&str]) -> String {
+    let mut line = fields
+        .iter()
+        .map(|f| csv_escape(f))
+        .collect::<Vec<_>>()
+        .join(",");
+    line.push('\n');
+    line
+}
+
+pub fn parse_csv(input: &str) -> Result<Vec<Vec<String>>, String> {
+    let text = input.strip_prefix('\u{FEFF}').unwrap_or(input);
+    let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut row: Vec<String> = Vec::new();
+    let mut field = String::new();
+    let mut chars = text.chars().peekable();
+    let mut in_quotes = false;
+    let mut field_started = false;
+
+    while let Some(c) = chars.next() {
+        if in_quotes {
+            if c == '"' {
+                if chars.peek() == Some(&'"') {
+                    chars.next();
+                    field.push('"');
+                } else {
+                    in_quotes = false;
+                }
+            } else {
+                field.push(c);
+            }
+            continue;
+        }
+        match c {
+            '"' if !field_started => {
+                in_quotes = true;
+                field_started = true;
+            }
+            ',' => {
+                row.push(std::mem::take(&mut field));
+                field_started = false;
+            }
+            '\r' => {
+                if chars.peek() == Some(&'\n') {
+                    chars.next();
+                }
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                field_started = false;
+            }
+            '\n' => {
+                row.push(std::mem::take(&mut field));
+                rows.push(std::mem::take(&mut row));
+                field_started = false;
+            }
+            other => {
+                field.push(other);
+                field_started = true;
+            }
+        }
+    }
+    if in_quotes {
+        return Err("CSV inválido: aspas sem fechamento.".into());
+    }
+    if field_started || !row.is_empty() {
+        row.push(field);
+        rows.push(row);
+    }
+    // Drop completely blank trailing/separator lines.
+    rows.retain(|r| r.iter().any(|cell| !cell.trim().is_empty()));
+    Ok(rows)
+}
+
+// ── Field alias helpers ───────────────────────────────────────────────────────
+
+fn obj_str<'a>(map: &'a serde_json::Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    for wanted in keys {
+        if let Some(val) = map.get(*wanted).and_then(Value::as_str) {
+            return Some(val);
+        }
+        for (k, v) in map {
+            if k.eq_ignore_ascii_case(wanted) {
+                if let Some(s) = v.as_str() {
+                    return Some(s);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn push_issue(issues: &mut Vec<String>, msg: String) {
+    if issues.len() < MAX_REPORTED_ISSUES {
+        issues.push(msg);
+    }
+}
+
+fn find_col(headers: &[String], aliases: &[&str]) -> Option<usize> {
+    headers
+        .iter()
+        .position(|h| aliases.iter().any(|a| h.eq_ignore_ascii_case(a)))
+}
+
+fn cell(row: &[String], idx: Option<usize>) -> &str {
+    idx.and_then(|i| row.get(i))
+        .map(String::as_str)
+        .unwrap_or("")
+}
+
+// ── Parsing per kind ──────────────────────────────────────────────────────────
+
+type ParsedDictionary = (Vec<String>, Vec<Replacement>, usize, Vec<String>);
+
+fn parse_dictionary_json(bytes: &[u8]) -> Result<ParsedDictionary, String> {
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|_| "JSON inválido no arquivo de dicionário.")?;
+    let mut words = Vec::new();
+    let mut replacements = Vec::new();
+    let mut invalid = 0usize;
+    let mut issues = Vec::new();
+
+    match value {
+        Value::Object(map) => {
+            if let Some(arr) = map.get("words").and_then(Value::as_array) {
+                for (i, item) in arr.iter().enumerate() {
+                    if let Some(s) = item.as_str() {
+                        let w = s.trim();
+                        if w.is_empty() {
+                            invalid += 1;
+                            push_issue(&mut issues, format!("Palavra #{} está vazia.", i + 1));
+                        } else {
+                            words.push(w.to_string());
+                        }
+                    } else if let Some(obj) = item.as_object() {
+                        parse_dict_object(
+                            obj,
+                            i + 1,
+                            &mut words,
+                            &mut replacements,
+                            &mut invalid,
+                            &mut issues,
+                        );
+                    } else {
+                        invalid += 1;
+                        push_issue(
+                            &mut issues,
+                            format!("Palavra #{} tem formato inválido.", i + 1),
+                        );
+                    }
+                }
+            }
+            if let Some(arr) = map.get("replacements").and_then(Value::as_array) {
+                for (i, item) in arr.iter().enumerate() {
+                    let Some(obj) = item.as_object() else {
+                        invalid += 1;
+                        push_issue(
+                            &mut issues,
+                            format!("Substituição #{} tem formato inválido.", i + 1),
+                        );
+                        continue;
+                    };
+                    let from = obj_str(
+                        obj,
+                        &[
+                            "from",
+                            "heard",
+                            "misspelling",
+                            "spoken",
+                            "incorrect",
+                            "source",
+                            "original",
+                        ],
+                    )
+                    .unwrap_or("")
+                    .trim();
+                    let to = obj_str(
+                        obj,
+                        &["to", "written", "replacement", "correct", "target", "value"],
+                    )
+                    .unwrap_or("")
+                    .trim();
+                    if from.is_empty() || to.is_empty() {
+                        invalid += 1;
+                        push_issue(
+                            &mut issues,
+                            format!("Substituição #{} precisa de Ouvido e Escrito.", i + 1),
+                        );
+                    } else {
+                        replacements.push(Replacement {
+                            id: new_id(),
+                            from: from.to_string(),
+                            to: to.to_string(),
+                        });
+                    }
+                }
+            }
+            if !map.contains_key("words") && !map.contains_key("replacements") {
+                return Err(
+                    "JSON de dicionário precisa conter «words», «replacements» ou uma lista."
+                        .into(),
+                );
+            }
+        }
+        Value::Array(arr) => {
+            for (i, item) in arr.iter().enumerate() {
+                if let Some(s) = item.as_str() {
+                    let w = s.trim();
+                    if w.is_empty() {
+                        invalid += 1;
+                        push_issue(&mut issues, format!("Linha #{} está vazia.", i + 1));
+                    } else {
+                        words.push(w.to_string());
+                    }
+                } else if let Some(obj) = item.as_object() {
+                    parse_dict_object(
+                        obj,
+                        i + 1,
+                        &mut words,
+                        &mut replacements,
+                        &mut invalid,
+                        &mut issues,
+                    );
+                } else {
+                    invalid += 1;
+                    push_issue(
+                        &mut issues,
+                        format!("Item #{} tem formato inválido.", i + 1),
+                    );
+                }
+            }
+        }
+        _ => return Err("JSON de dicionário precisa ser um objeto ou uma lista.".into()),
+    }
+
+    Ok((words, replacements, invalid, issues))
+}
+
+fn parse_dict_object(
+    obj: &serde_json::Map<String, Value>,
+    row_num: usize,
+    words: &mut Vec<String>,
+    replacements: &mut Vec<Replacement>,
+    invalid: &mut usize,
+    issues: &mut Vec<String>,
+) {
+    let from = obj_str(
+        obj,
+        &[
+            "from",
+            "heard",
+            "misspelling",
+            "spoken",
+            "incorrect",
+            "source",
+            "original",
+        ],
+    )
+    .map(str::trim)
+    .unwrap_or("");
+    let to = obj_str(
+        obj,
+        &["to", "written", "replacement", "correct", "target", "value"],
+    )
+    .map(str::trim)
+    .unwrap_or("");
+    if !from.is_empty() || !to.is_empty() {
+        if !from.is_empty() && !to.is_empty() {
+            replacements.push(Replacement {
+                id: new_id(),
+                from: from.to_string(),
+                to: to.to_string(),
+            });
+        } else if !from.is_empty()
+            && obj_str(obj, &["type"]).is_some_and(|t| t.eq_ignore_ascii_case("word"))
+        {
+            words.push(from.to_string());
+        } else {
+            *invalid += 1;
+            push_issue(
+                issues,
+                format!("Item #{row_num} precisa de Ouvido e Escrito."),
+            );
+        }
+        return;
+    }
+    let word = obj_str(obj, &["word", "term", "phrase", "name", "text", "palavra"])
+        .map(str::trim)
+        .unwrap_or("");
+    if word.is_empty() {
+        *invalid += 1;
+        push_issue(issues, format!("Item #{row_num} não tem palavra válida."));
+    } else {
+        words.push(word.to_string());
+    }
+}
+
+fn parse_dictionary_csv(text: &str) -> Result<ParsedDictionary, String> {
+    let rows = parse_csv(text)?;
+    if rows.is_empty() {
+        return Ok((Vec::new(), Vec::new(), 0, Vec::new()));
+    }
+    let mut words = Vec::new();
+    let mut replacements = Vec::new();
+    let mut invalid = 0usize;
+    let mut issues = Vec::new();
+
+    let first: Vec<String> = rows[0].iter().map(|s| s.trim().to_string()).collect();
+    let type_col = find_col(&first, &["type", "kind", "tipo"]);
+    let from_col = find_col(
+        &first,
+        &[
+            "from",
+            "heard",
+            "ouvido",
+            "misspelling",
+            "spoken",
+            "incorrect",
+            "source",
+            "original",
+        ],
+    );
+    let to_col = find_col(
+        &first,
+        &[
+            "to",
+            "written",
+            "escrito",
+            "replacement",
+            "correct",
+            "target",
+            "value",
+        ],
+    );
+    let word_col = find_col(
+        &first,
+        &["word", "term", "palavra", "phrase", "name", "text"],
+    );
+    let has_header =
+        type_col.is_some() || from_col.is_some() || to_col.is_some() || word_col.is_some();
+
+    let start = usize::from(has_header);
+    for (idx, row) in rows.iter().enumerate().skip(start) {
+        let line_no = idx + 1;
+        if has_header {
+            let kind = cell(row, type_col).trim().to_ascii_lowercase();
+            if kind == "word" || kind == "palavra" {
+                let w = cell(row, word_col.or(from_col)).trim();
+                if w.is_empty() {
+                    invalid += 1;
+                    push_issue(&mut issues, format!("Linha {line_no}: palavra vazia."));
+                } else {
+                    words.push(w.to_string());
+                }
+                continue;
+            }
+            if kind == "replacement" || kind == "substituicao" || kind == "substituição" {
+                let f = cell(row, from_col).trim();
+                let t = cell(row, to_col).trim();
+                if f.is_empty() || t.is_empty() {
+                    invalid += 1;
+                    push_issue(
+                        &mut issues,
+                        format!("Linha {line_no}: substituição precisa de Ouvido e Escrito."),
+                    );
+                } else {
+                    replacements.push(Replacement {
+                        id: new_id(),
+                        from: f.to_string(),
+                        to: t.to_string(),
+                    });
+                }
+                continue;
+            }
+            if from_col.is_some() && to_col.is_some() {
+                let f = cell(row, from_col).trim();
+                let t = cell(row, to_col).trim();
+                if !f.is_empty() && !t.is_empty() {
+                    replacements.push(Replacement {
+                        id: new_id(),
+                        from: f.to_string(),
+                        to: t.to_string(),
+                    });
+                } else if !f.is_empty() && t.is_empty() && kind.is_empty() {
+                    words.push(f.to_string());
+                } else {
+                    invalid += 1;
+                    push_issue(&mut issues, format!("Linha {line_no}: campos incompletos."));
+                }
+            } else if let Some(wc) = word_col {
+                let w = cell(row, Some(wc)).trim();
+                if w.is_empty() {
+                    invalid += 1;
+                    push_issue(&mut issues, format!("Linha {line_no}: palavra vazia."));
+                } else {
+                    words.push(w.to_string());
+                }
+            } else {
+                invalid += 1;
+                push_issue(
+                    &mut issues,
+                    format!("Linha {line_no}: colunas não reconhecidas."),
+                );
+            }
+        } else if row.len() >= 2 {
+            let f = row[0].trim();
+            let t = row[1].trim();
+            if !f.is_empty() && !t.is_empty() {
+                replacements.push(Replacement {
+                    id: new_id(),
+                    from: f.to_string(),
+                    to: t.to_string(),
+                });
+            } else if !f.is_empty() && t.is_empty() {
+                words.push(f.to_string());
+            } else {
+                invalid += 1;
+                push_issue(&mut issues, format!("Linha {line_no}: campos incompletos."));
+            }
+        } else {
+            let w = row.first().map(|s| s.trim()).unwrap_or("");
+            if w.is_empty() {
+                invalid += 1;
+                push_issue(&mut issues, format!("Linha {line_no}: palavra vazia."));
+            } else {
+                words.push(w.to_string());
+            }
+        }
+    }
+
+    Ok((words, replacements, invalid, issues))
+}
+
+fn parse_snippets_json(bytes: &[u8]) -> Result<(Vec<Snippet>, usize, Vec<String>), String> {
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|_| "JSON inválido no arquivo de frases-atalho.")?;
+    let list = match value {
+        Value::Array(arr) => arr,
+        Value::Object(mut map) => {
+            if let Some(Value::Array(arr)) = map.remove("snippets") {
+                arr
+            } else if let Some(Value::Array(arr)) = map.remove("items") {
+                arr
+            } else {
+                return Err(
+                    "JSON de frases-atalho precisa ser uma lista ou conter «snippets».".into(),
+                );
+            }
+        }
+        _ => return Err("JSON de frases-atalho precisa ser uma lista.".into()),
+    };
+
+    let mut snippets = Vec::new();
+    let mut invalid = 0usize;
+    let mut issues = Vec::new();
+
+    for (i, item) in list.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Trecho #{} tem formato inválido.", i + 1),
+            );
+            continue;
+        };
+        // Prefer explicit trigger/keyword/cue over `name` (Raycast includes both `name` and `keyword`).
+        let trigger = obj_str(
+            obj,
+            &[
+                "trigger", "keyword", "cue", "shortcut", "spoken", "phrase", "gatilho",
+            ],
+        )
+        .or_else(|| obj_str(obj, &["name"]))
+        .map(str::trim)
+        .unwrap_or("");
+        let text = obj_str(
+            obj,
+            &[
+                "text",
+                "content",
+                "expansion",
+                "snippet",
+                "body",
+                "value",
+                "replacement",
+                "texto",
+            ],
+        )
+        .unwrap_or("");
+        let mode_raw = obj_str(obj, &["mode", "matchMode", "match_mode", "modo"]);
+        let mode = match parse_snippet_mode(mode_raw) {
+            Ok(m) => m,
+            Err(e) => {
+                invalid += 1;
+                push_issue(&mut issues, format!("Trecho #{}: {e}", i + 1));
+                continue;
+            }
+        };
+        if text::exact_key(trigger).is_empty() || text.trim().is_empty() {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!(
+                    "Trecho #{} precisa de gatilho com letras/números e texto.",
+                    i + 1
+                ),
+            );
+            continue;
+        }
+        snippets.push(Snippet {
+            id: new_id(),
+            trigger: trigger.to_string(),
+            text: text.to_string(),
+            mode,
+        });
+    }
+
+    Ok((snippets, invalid, issues))
+}
+
+fn parse_snippets_csv(input: &str) -> Result<(Vec<Snippet>, usize, Vec<String>), String> {
+    let rows = parse_csv(input)?;
+    if rows.is_empty() {
+        return Ok((Vec::new(), 0, Vec::new()));
+    }
+    let first: Vec<String> = rows[0].iter().map(|s| s.trim().to_string()).collect();
+    let trigger_col = find_col(
+        &first,
+        &[
+            "trigger", "keyword", "cue", "shortcut", "spoken", "phrase", "gatilho",
+        ],
+    )
+    .or_else(|| find_col(&first, &["name"]));
+    let text_col = find_col(
+        &first,
+        &[
+            "text",
+            "content",
+            "expansion",
+            "snippet",
+            "body",
+            "value",
+            "replacement",
+            "texto",
+        ],
+    );
+    let mode_col = find_col(&first, &["mode", "matchMode", "match_mode", "modo"]);
+    let has_header = trigger_col.is_some() && text_col.is_some();
+
+    let mut snippets = Vec::new();
+    let mut invalid = 0usize;
+    let mut issues = Vec::new();
+    let start = usize::from(has_header);
+
+    for (idx, row) in rows.iter().enumerate().skip(start) {
+        let line_no = idx + 1;
+        let (trigger, body, mode_raw) = if has_header {
+            (
+                cell(row, trigger_col).trim(),
+                cell(row, text_col),
+                mode_col.map(|c| cell(row, Some(c))),
+            )
+        } else {
+            (
+                row.first().map(|s| s.trim()).unwrap_or(""),
+                row.get(1).map(String::as_str).unwrap_or(""),
+                row.get(2).map(String::as_str),
+            )
+        };
+        let mode = match parse_snippet_mode(mode_raw) {
+            Ok(m) => m,
+            Err(e) => {
+                invalid += 1;
+                push_issue(&mut issues, format!("Linha {line_no}: {e}"));
+                continue;
+            }
+        };
+        if text::exact_key(trigger).is_empty() || body.trim().is_empty() {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Linha {line_no}: precisa de gatilho com letras/números e texto."),
+            );
+            continue;
+        }
+        snippets.push(Snippet {
+            id: new_id(),
+            trigger: trigger.to_string(),
+            text: body.to_string(),
+            mode,
+        });
+    }
+
+    Ok((snippets, invalid, issues))
+}
+
+fn parse_styles_json(bytes: &[u8]) -> Result<(Vec<AppStyle>, usize, Vec<String>), String> {
+    let value: Value =
+        serde_json::from_slice(bytes).map_err(|_| "JSON inválido no arquivo de estilos.")?;
+    let list = match value {
+        Value::Array(arr) => arr,
+        Value::Object(mut map) => {
+            if let Some(Value::Array(arr)) = map.remove("styles") {
+                arr
+            } else {
+                return Err("JSON de estilos precisa ser uma lista ou conter «styles».".into());
+            }
+        }
+        _ => return Err("JSON de estilos precisa ser uma lista.".into()),
+    };
+
+    let mut styles = Vec::new();
+    let mut invalid = 0usize;
+    let mut issues = Vec::new();
+
+    for (i, item) in list.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Estilo #{} tem formato inválido.", i + 1),
+            );
+            continue;
+        };
+        let id = obj_str(obj, &["id", "appId", "app_id", "process", "app"])
+            .map(str::trim)
+            .unwrap_or("");
+        let name = obj_str(obj, &["name", "appName", "app_name", "label"])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or(id);
+        let style_raw = obj_str(obj, &["style", "tone", "mode", "estilo"]).unwrap_or("");
+        let Some(style) = parse_style(style_raw) else {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!(
+                    "Estilo #{}: estilo inválido («{}»).",
+                    i + 1,
+                    style_raw.trim()
+                ),
+            );
+            continue;
+        };
+        if id.is_empty() {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Estilo #{}: identificador do app vazio.", i + 1),
+            );
+            continue;
+        }
+        styles.push(AppStyle {
+            id: id.to_string(),
+            name: name.to_string(),
+            style,
+        });
+    }
+
+    Ok((styles, invalid, issues))
+}
+
+fn parse_styles_csv(input: &str) -> Result<(Vec<AppStyle>, usize, Vec<String>), String> {
+    let rows = parse_csv(input)?;
+    if rows.is_empty() {
+        return Ok((Vec::new(), 0, Vec::new()));
+    }
+    let first: Vec<String> = rows[0].iter().map(|s| s.trim().to_string()).collect();
+    let id_col = find_col(&first, &["id", "appId", "app_id", "process", "app"]);
+    let name_col = find_col(&first, &["name", "appName", "app_name", "label", "nome"]);
+    let style_col = find_col(&first, &["style", "tone", "mode", "estilo"]);
+    let has_header = id_col.is_some() && style_col.is_some();
+
+    let mut styles = Vec::new();
+    let mut invalid = 0usize;
+    let mut issues = Vec::new();
+    let start = usize::from(has_header);
+
+    for (idx, row) in rows.iter().enumerate().skip(start) {
+        let line_no = idx + 1;
+        let (id, name_raw, style_raw) = if has_header {
+            (
+                cell(row, id_col).trim(),
+                cell(row, name_col).trim(),
+                cell(row, style_col).trim(),
+            )
+        } else if row.len() >= 3 {
+            (row[0].trim(), row[1].trim(), row[2].trim())
+        } else if row.len() == 2 {
+            (row[0].trim(), row[0].trim(), row[1].trim())
+        } else {
+            ("", "", "")
+        };
+        let Some(style) = parse_style(style_raw) else {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Linha {line_no}: estilo inválido («{style_raw}»)."),
+            );
+            continue;
+        };
+        if id.is_empty() {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Linha {line_no}: identificador do app vazio."),
+            );
+            continue;
+        }
+        let name = if name_raw.is_empty() { id } else { name_raw };
+        styles.push(AppStyle {
+            id: id.to_string(),
+            name: name.to_string(),
+            style,
+        });
+    }
+
+    Ok((styles, invalid, issues))
+}
+
+// ── Preview & Apply ───────────────────────────────────────────────────────────
+
+fn snippet_match_key(s: &Snippet) -> (SnippetMode, Vec<String>) {
+    match s.mode {
+        SnippetMode::Exact => (SnippetMode::Exact, text::exact_key(&s.trigger)),
+        SnippetMode::Inside => (SnippetMode::Inside, vec![s.trigger.trim().to_lowercase()]),
+    }
+}
+
+pub fn preview_import_bytes(
+    kind: FlowAssetKind,
+    file_name: &str,
+    bytes: &[u8],
+    store: &Store,
+) -> Result<(FlowImportPreview, PendingImport), String> {
+    if bytes.len() as u64 > MAX_IMPORT_BYTES {
+        return Err("O arquivo passa do limite de 2 MB.".into());
+    }
+    let text =
+        std::str::from_utf8(bytes).map_err(|_| "O arquivo precisa estar em UTF-8.".to_string())?;
+    let format = detect_import_format(file_name, text);
+
+    let (parsed, invalid, issues) = match (kind, format) {
+        (FlowAssetKind::Dictionary, "json") => {
+            let (words, replacements, invalid, issues) = parse_dictionary_json(bytes)?;
+            (
+                ParsedAssets::Dictionary {
+                    words,
+                    replacements,
+                },
+                invalid,
+                issues,
+            )
+        }
+        (FlowAssetKind::Dictionary, _) => {
+            let (words, replacements, invalid, issues) = parse_dictionary_csv(text)?;
+            (
+                ParsedAssets::Dictionary {
+                    words,
+                    replacements,
+                },
+                invalid,
+                issues,
+            )
+        }
+        (FlowAssetKind::Snippets, "json") => {
+            let (snippets, invalid, issues) = parse_snippets_json(bytes)?;
+            (ParsedAssets::Snippets(snippets), invalid, issues)
+        }
+        (FlowAssetKind::Snippets, _) => {
+            let (snippets, invalid, issues) = parse_snippets_csv(text)?;
+            (ParsedAssets::Snippets(snippets), invalid, issues)
+        }
+        (FlowAssetKind::Styles, "json") => {
+            let (styles, invalid, issues) = parse_styles_json(bytes)?;
+            (ParsedAssets::Styles(styles), invalid, issues)
+        }
+        (FlowAssetKind::Styles, _) => {
+            let (styles, invalid, issues) = parse_styles_csv(text)?;
+            (ParsedAssets::Styles(styles), invalid, issues)
+        }
+    };
+
+    let (added, duplicates, collisions) = count_diff(&parsed, store);
+    let preview_id = new_id();
+    let preview = FlowImportPreview {
+        preview_id: preview_id.clone(),
+        kind,
+        file_name: file_name.to_string(),
+        format: format.to_string(),
+        added,
+        duplicates,
+        collisions,
+        invalid,
+        issues,
+    };
+    let pending = PendingImport {
+        preview_id,
+        kind,
+        invalid,
+        parsed,
+    };
+    Ok((preview, pending))
+}
+
+fn count_diff(parsed: &ParsedAssets, store: &Store) -> (usize, usize, usize) {
+    let mut added = 0usize;
+    let mut duplicates = 0usize;
+    let mut collisions = 0usize;
+
+    match parsed {
+        ParsedAssets::Dictionary {
+            words,
+            replacements,
+        } => {
+            let mut seen_words: HashSet<String> =
+                store.words.words.iter().map(|w| w.to_lowercase()).collect();
+            for w in words {
+                let key = w.to_lowercase();
+                if seen_words.insert(key) {
+                    added += 1;
+                } else {
+                    duplicates += 1;
+                }
+            }
+
+            let mut seen_repl: HashMap<String, String> = store
+                .words
+                .replacements
+                .iter()
+                .map(|r| (r.from.to_lowercase(), r.to.clone()))
+                .collect();
+            for r in replacements {
+                let key = r.from.to_lowercase();
+                match seen_repl.get(&key) {
+                    None => {
+                        seen_repl.insert(key, r.to.clone());
+                        added += 1;
+                    }
+                    Some(existing_to) if existing_to == &r.to => {
+                        duplicates += 1;
+                    }
+                    Some(_) => {
+                        collisions += 1;
+                    }
+                }
+            }
+        }
+        ParsedAssets::Snippets(incoming) => {
+            let mut seen: HashMap<(SnippetMode, Vec<String>), String> = store
+                .snippets
+                .iter()
+                .map(|s| (snippet_match_key(s), s.text.clone()))
+                .collect();
+            for s in incoming {
+                let key = snippet_match_key(s);
+                match seen.get(&key) {
+                    None => {
+                        seen.insert(key, s.text.clone());
+                        added += 1;
+                    }
+                    Some(existing_text) if existing_text == &s.text => {
+                        duplicates += 1;
+                    }
+                    Some(_) => {
+                        collisions += 1;
+                    }
+                }
+            }
+        }
+        ParsedAssets::Styles(incoming) => {
+            let mut seen: HashMap<String, (String, Style)> = store
+                .app_styles
+                .iter()
+                .map(|s| (s.id.to_lowercase(), (s.name.clone(), s.style)))
+                .collect();
+            for s in incoming {
+                let key = s.id.to_lowercase();
+                match seen.get(&key) {
+                    None => {
+                        seen.insert(key, (s.name.clone(), s.style));
+                        added += 1;
+                    }
+                    Some((name, style)) if name == &s.name && *style == s.style => {
+                        duplicates += 1;
+                    }
+                    Some(_) => {
+                        collisions += 1;
+                    }
+                }
+            }
+        }
+    }
+
+    (added, duplicates, collisions)
+}
+
+pub fn apply_import(
+    pending: &PendingImport,
+    resolution: ConflictResolution,
+    store: &mut Store,
+) -> Result<FlowImportApplied, String> {
+    let mut added = 0usize;
+    let mut overwritten = 0usize;
+    let mut skipped = 0usize;
+
+    match &pending.parsed {
+        ParsedAssets::Dictionary {
+            words,
+            replacements,
+        } => {
+            let mut next_words = store.words.words.clone();
+            let mut seen_words: HashSet<String> =
+                next_words.iter().map(|w| w.to_lowercase()).collect();
+            for w in words {
+                if seen_words.insert(w.to_lowercase()) {
+                    next_words.push(w.clone());
+                    added += 1;
+                } else {
+                    skipped += 1;
+                }
+            }
+
+            let mut next_repl = store.words.replacements.clone();
+            for r in replacements {
+                let key = r.from.to_lowercase();
+                if let Some(pos) = next_repl.iter().position(|x| x.from.to_lowercase() == key) {
+                    if next_repl[pos].to == r.to {
+                        skipped += 1;
+                    } else if resolution == ConflictResolution::Overwrite {
+                        next_repl[pos].from = r.from.clone();
+                        next_repl[pos].to = r.to.clone();
+                        overwritten += 1;
+                    } else {
+                        skipped += 1;
+                    }
+                } else {
+                    next_repl.push(Replacement {
+                        id: new_id(),
+                        from: r.from.clone(),
+                        to: r.to.clone(),
+                    });
+                    added += 1;
+                }
+            }
+
+            store.set_words(Words {
+                words: next_words,
+                replacements: next_repl,
+            })?;
+        }
+        ParsedAssets::Snippets(incoming) => {
+            let mut next = store.snippets.clone();
+            for s in incoming {
+                let key = snippet_match_key(s);
+                if let Some(pos) = next.iter().position(|x| snippet_match_key(x) == key) {
+                    if next[pos].text == s.text {
+                        skipped += 1;
+                    } else if resolution == ConflictResolution::Overwrite {
+                        next[pos].trigger = s.trigger.clone();
+                        next[pos].text = s.text.clone();
+                        next[pos].mode = s.mode;
+                        overwritten += 1;
+                    } else {
+                        skipped += 1;
+                    }
+                } else {
+                    next.push(Snippet {
+                        id: new_id(),
+                        trigger: s.trigger.clone(),
+                        text: s.text.clone(),
+                        mode: s.mode,
+                    });
+                    added += 1;
+                }
+            }
+            // Guarantee snippets.json is always valid before writing.
+            text::validate_snippets(&next)?;
+            store.set_snippets(next)?;
+        }
+        ParsedAssets::Styles(incoming) => {
+            let mut next = store.app_styles.clone();
+            for s in incoming {
+                let key = s.id.to_lowercase();
+                if let Some(pos) = next.iter().position(|x| x.id.to_lowercase() == key) {
+                    if next[pos].name == s.name && next[pos].style == s.style {
+                        skipped += 1;
+                    } else if resolution == ConflictResolution::Overwrite {
+                        next[pos].name = s.name.clone();
+                        next[pos].style = s.style;
+                        overwritten += 1;
+                    } else {
+                        skipped += 1;
+                    }
+                } else {
+                    next.push(s.clone());
+                    added += 1;
+                }
+            }
+            store.set_styles(next)?;
+        }
+    }
+
+    Ok(FlowImportApplied {
+        added,
+        overwritten,
+        skipped,
+        invalid: pending.invalid,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn temp_store(tag: &str) -> (Store, PathBuf) {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-flow-transfer-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let store = Store::load_from(dir.clone());
+        (store, dir)
+    }
+
+    #[test]
+    fn dictionary_csv_and_json_detect_duplicates_collisions_and_invalid_rows() {
+        let (mut store, dir) = temp_store("dict");
+        store
+            .set_words(Words {
+                words: vec!["Supabase".into()],
+                replacements: vec![Replacement {
+                    id: "r1".into(),
+                    from: "cloud code".into(),
+                    to: "Claude Code".into(),
+                }],
+            })
+            .unwrap();
+
+        let csv = "\
+type,from,to
+word,supabase,
+word,Tauri,
+replacement,cloud code,Claude Code
+replacement,Cloud Code,Claude Code CLI
+replacement,super base,Supabase
+replacement,only-left,
+";
+        let (preview, pending) = preview_import_bytes(
+            FlowAssetKind::Dictionary,
+            "wispr.csv",
+            csv.as_bytes(),
+            &store,
+        )
+        .unwrap();
+        assert_eq!(preview.format, "csv");
+        assert_eq!(preview.added, 2); // Tauri + super base
+        assert_eq!(preview.duplicates, 2); // supabase + identical cloud code
+        assert_eq!(preview.collisions, 1); // Cloud Code -> Claude Code CLI
+        assert_eq!(preview.invalid, 1); // only-left
+
+        let applied = apply_import(&pending, ConflictResolution::Skip, &mut store).unwrap();
+        assert_eq!(applied.added, 2);
+        assert_eq!(applied.overwritten, 0);
+        assert_eq!(applied.skipped, 3);
+        assert_eq!(
+            store
+                .words
+                .replacements
+                .iter()
+                .find(|r| r.from.eq_ignore_ascii_case("cloud code"))
+                .unwrap()
+                .to,
+            "Claude Code"
+        );
+
+        let applied2 = apply_import(&pending, ConflictResolution::Overwrite, &mut store).unwrap();
+        assert_eq!(applied2.overwritten, 1);
+        assert_eq!(
+            store
+                .words
+                .replacements
+                .iter()
+                .find(|r| r.from.eq_ignore_ascii_case("cloud code"))
+                .unwrap()
+                .to,
+            "Claude Code CLI"
+        );
+
+        let (exported, count) = serialize_export(FlowAssetKind::Dictionary, "csv", &store).unwrap();
+        assert_eq!(
+            count,
+            store.words.words.len() + store.words.replacements.len()
+        );
+        let (rt_preview, _) =
+            preview_import_bytes(FlowAssetKind::Dictionary, "rt.csv", &exported, &store).unwrap();
+        assert_eq!(rt_preview.added, 0);
+        assert_eq!(rt_preview.collisions, 0);
+        assert_eq!(rt_preview.invalid, 0);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn snippets_support_raycast_and_wispr_aliases_and_exact_collision_skip_or_overwrite() {
+        let (mut store, dir) = temp_store("snippets");
+        store
+            .set_snippets(vec![Snippet {
+                id: "s1".into(),
+                trigger: "minha assinatura".into(),
+                text: "Abraços, Alex".into(),
+                mode: SnippetMode::Exact,
+            }])
+            .unwrap();
+
+        let raycast_json = r#"[
+            { "name": "Signature", "keyword": "Minha Assinatura!", "text": "Atenciosamente,\nAlex", "mode": "exact" },
+            { "name": "Booking", "keyword": "meu link", "text": "https://cal.example/r" },
+            { "cue": "endereço", "expansion": "Rua Exemplo, 100" },
+            { "keyword": "!!!", "text": "invalido" }
+        ]"#
+        .as_bytes();
+
+        let (preview, pending) = preview_import_bytes(
+            FlowAssetKind::Snippets,
+            "raycast.json",
+            raycast_json,
+            &store,
+        )
+        .unwrap();
+        assert_eq!(preview.added, 2);
+        assert_eq!(preview.collisions, 1);
+        assert_eq!(preview.invalid, 1);
+
+        let skip_res = apply_import(&pending, ConflictResolution::Skip, &mut store).unwrap();
+        assert_eq!(skip_res.added, 2);
+        assert_eq!(skip_res.overwritten, 0);
+        assert_eq!(store.snippets[0].text, "Abraços, Alex");
+        assert!(text::validate_snippets(&store.snippets).is_ok());
+
+        let overwrite_res =
+            apply_import(&pending, ConflictResolution::Overwrite, &mut store).unwrap();
+        assert_eq!(overwrite_res.overwritten, 1);
+        assert_eq!(store.snippets[0].text, "Atenciosamente,\nAlex");
+        assert!(text::validate_snippets(&store.snippets).is_ok());
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn import_rejects_files_over_two_megabytes() {
+        let (store, dir) = temp_store("limit");
+        let big = vec![b'a'; (MAX_IMPORT_BYTES + 1) as usize];
+        let err =
+            preview_import_bytes(FlowAssetKind::Dictionary, "huge.csv", &big, &store).unwrap_err();
+        assert!(err.contains("2 MB"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn styles_csv_round_trip_and_collision_handling() {
+        let (mut store, dir) = temp_store("styles");
+        store
+            .set_styles(vec![AppStyle {
+                id: "slack".into(),
+                name: "Slack".into(),
+                style: Style::Natural,
+            }])
+            .unwrap();
+
+        let csv = "id,name,style\nslack,Slack,polished\nnotion,Notion,verbatim\nbad,Bad,unknown\n";
+        let (preview, pending) =
+            preview_import_bytes(FlowAssetKind::Styles, "styles.csv", csv.as_bytes(), &store)
+                .unwrap();
+        assert_eq!(preview.added, 1);
+        assert_eq!(preview.collisions, 1);
+        assert_eq!(preview.invalid, 1);
+
+        apply_import(&pending, ConflictResolution::Overwrite, &mut store).unwrap();
+        assert_eq!(store.app_styles.len(), 2);
+        assert_eq!(store.app_styles[0].style, Style::Polished);
+        assert_eq!(store.app_styles[1].id, "notion");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

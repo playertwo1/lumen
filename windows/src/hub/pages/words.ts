@@ -13,7 +13,8 @@ import {
   matchesSearch,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { pageSave } from "../save";
+import { pageSave, undoBanner } from "../save";
+import { createAssetTransfer } from "../flow-transfer";
 import {
   button,
   card,
@@ -42,24 +43,47 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   let replacementQuery = "";
   let editingReplacementId: string | null = null;
 
-  page.append(
-    ctx.hero(
-      "dictionary",
-      t("Dictionary"),
-      t("Names and words Coucou must always spell right."),
-    ),
-  );
-  const write = pageSave(page);
+  let writeRef: ReturnType<typeof pageSave> | null = null;
+  const write: ReturnType<typeof pageSave> = (fn) =>
+    writeRef ? writeRef(fn) : Promise.resolve("pending");
+  const undo = undoBanner(page, { append: false });
   const notice = liveBannerSlot({
     class: "hub-status-ok",
     hideWhenEmpty: true,
   });
-  page.append(notice.el);
 
   const showNotice = (msg: string) => {
     if (msg) notice.show(msg);
     else notice.clear();
   };
+
+  const transfer = createAssetTransfer({
+    kind: "dictionary",
+    write,
+    onBeforeAction: () => undo.clear(),
+    onNotice: showNotice,
+    onImported: async () => {
+      const fresh = (await FlowBridge.words()) ?? {
+        words: [],
+        replacements: [],
+      };
+      words = fresh.words;
+      replacements = fresh.replacements;
+      drawWords();
+      drawReplacements();
+    },
+  });
+
+  page.append(
+    ctx.hero(
+      "dictionary",
+      t("Dictionary"),
+      t("Names and words Coucou must always spell right."),
+      transfer.buttons,
+    ),
+  );
+  writeRef = pageSave(page);
+  page.append(undo.el, notice.el);
 
   const fail = (msg: string) => {
     showNotice("");
@@ -186,7 +210,27 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       });
       remove.append(icon("x"));
       remove.addEventListener("click", () => {
-        void save({ words: words.filter((x) => x !== w), replacements });
+        const index = words.indexOf(w);
+        void save({ words: words.filter((x) => x !== w), replacements }).then(
+          (ok) => {
+            if (!ok) return;
+            undo.show(
+              `Palavra «${w}» removida.`,
+              async () => {
+                if (words.some((x) => x.toLowerCase() === w.toLowerCase()))
+                  return true;
+                const restored = [...words];
+                restored.splice(
+                  Math.max(0, Math.min(index, restored.length)),
+                  0,
+                  w,
+                );
+                return save({ words: restored, replacements });
+              },
+              `Palavra «${w}» restaurada.`,
+            );
+          },
+        );
       });
       const offlineOk = canMatchOffline(w);
       chips.append(
@@ -209,6 +253,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       wordField.el,
       button(t("Add"), addWord, "primary"),
     ),
+    transfer.previewEl,
     h("div", { class: "hub-filter-row" }, wordSearchField.el),
     wordHint,
     chips,
@@ -400,13 +445,31 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
                 drawReplacements();
               }),
               iconButton("trash", t("Delete"), () => {
+                const index = replacements.findIndex((x) => x.id === r.id);
+                const removed = r;
                 void save({
                   words,
                   replacements: replacements.filter((x) => x.id !== r.id),
                 }).then((ok) => {
-                  if (ok && editingReplacementId === r.id) {
+                  if (!ok) return;
+                  if (editingReplacementId === r.id) {
                     editingReplacementId = null;
                   }
+                  undo.show(
+                    `Substituição «${removed.from}» removida.`,
+                    async () => {
+                      if (replacements.some((x) => x.id === removed.id))
+                        return true;
+                      const restored = [...replacements];
+                      restored.splice(
+                        Math.max(0, Math.min(index, restored.length)),
+                        0,
+                        removed,
+                      );
+                      return save({ words, replacements: restored });
+                    },
+                    `Substituição «${removed.from}» restaurada.`,
+                  );
                 });
               }),
             ),
@@ -434,6 +497,28 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
 
 export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   let snippets: Snippet[] = (await FlowBridge.snippets()) ?? [];
+  let writeRef: ReturnType<typeof pageSave> | null = null;
+  const write: ReturnType<typeof pageSave> = (fn) =>
+    writeRef ? writeRef(fn) : Promise.resolve("pending");
+  const undo = undoBanner(page, { append: false });
+  const notice = liveBannerSlot({
+    class: "hub-status-ok",
+    hideWhenEmpty: true,
+  });
+  const showNotice = (msg: string) => {
+    if (msg) notice.show(msg);
+    else notice.clear();
+  };
+  const transfer = createAssetTransfer({
+    kind: "snippets",
+    write,
+    onBeforeAction: () => undo.clear(),
+    onNotice: showNotice,
+    onImported: async () => {
+      snippets = (await FlowBridge.snippets()) ?? [];
+      draw();
+    },
+  });
   page.append(
     ctx.hero(
       "snippets",
@@ -441,10 +526,13 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
       t(
         "Say the trigger while dictating: Coucou pastes the whole text in its place.",
       ),
+      transfer.buttons,
     ),
   );
-  const write = pageSave(page);
+  writeRef = pageSave(page);
+  page.append(undo.el, notice.el, transfer.previewEl);
   const save = async (next: Snippet[]) => {
+    showNotice("");
     if ((await write(() => FlowBridge.setSnippets(next))) !== "saved")
       return false;
     snippets = next;
@@ -586,11 +674,25 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
             trigger.focus();
           }),
           iconButton("trash", t("Delete"), async () => {
-            if (
-              (await save(snippets.filter((x) => x.id !== s.id))) &&
-              editing?.id === s.id
-            )
-              edit(null);
+            const index = snippets.findIndex((x) => x.id === s.id);
+            const removed = s;
+            if (await save(snippets.filter((x) => x.id !== s.id))) {
+              if (editing?.id === s.id) edit(null);
+              undo.show(
+                `Trecho «${removed.trigger}» removido.`,
+                async () => {
+                  if (snippets.some((x) => x.id === removed.id)) return true;
+                  const restored = [...snippets];
+                  restored.splice(
+                    Math.max(0, Math.min(index, restored.length)),
+                    0,
+                    removed,
+                  );
+                  return save(restored);
+                },
+                `Trecho «${removed.trigger}» restaurado.`,
+              );
+            }
           }),
         ),
       );

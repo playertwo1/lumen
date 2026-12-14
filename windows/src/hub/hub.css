@@ -1655,6 +1655,180 @@ input.hub-input:disabled,
   font-size: 12.5px;
 }
 
+.hub-undo-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  border-radius: 12px;
+  padding: 10px 14px;
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-border);
+  border-left: 3px solid var(--hub-accent);
+  color: var(--hub-text);
+  font-size: 13px;
+}
+
+.hub-undo-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.hub-undo-btn {
+  color: var(--hub-accent);
+  font-weight: 600;
+}
+
+.hub-asset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hub-asset-btn svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hub-import-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-radius: 12px;
+  padding: 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--hub-border);
+}
+
+.hub-import-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.hub-import-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--hub-text);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+.hub-import-file svg {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: var(--hub-accent);
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.hub-import-filename {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hub-import-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.hub-import-badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+  font-weight: 500;
+  border: 1px solid var(--hub-border);
+  background: var(--hub-surface);
+  color: var(--hub-muted);
+}
+
+.hub-import-badge.is-new {
+  color: var(--hub-text);
+}
+
+.hub-import-badge.is-conflict {
+  color: var(--hub-accent);
+  border-color: rgba(245, 165, 36, 0.35);
+}
+
+.hub-import-badge.is-invalid {
+  color: #ffb3ad;
+  border-color: rgba(255, 90, 78, 0.35);
+}
+
+.hub-import-issues {
+  margin: 0;
+  padding-left: 18px;
+  color: var(--hub-muted);
+  font-size: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hub-import-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--hub-border);
+}
+
+.hub-import-seg {
+  display: inline-flex;
+  border-radius: 8px;
+  padding: 2px;
+  border: 1px solid var(--hub-border);
+  background: rgba(0, 0, 0, 0.22);
+}
+
+.hub-import-seg-btn {
+  border: 0;
+  background: transparent;
+  color: var(--hub-muted);
+  font: 500 12px var(--font);
+  padding: 5px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.hub-import-seg-btn:hover {
+  color: var(--hub-text);
+}
+
+.hub-import-seg-btn.is-active {
+  background: var(--hub-surface);
+  color: var(--hub-text);
+}
+
+.hub-import-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ── Dictation page ───────────────────────────────────────────────────────── */
 
 .hub-columns {
