@@ -85,10 +85,13 @@ export interface AvisosView {
   brain: "ok" | "noQuota" | "noBrain" | "idle";
 }
 
-/** O que a ilha recebe a cada dose: só contagens. */
+export type IslandNoticeSource = "proativo" | "vigia";
+
+/** O que a ilha recebe a cada dose: só contagens e a origem para abrir a página certa. */
 export interface IslandNotice {
   waiting: number;
   others: number;
+  source?: IslandNoticeSource;
 }
 
 export type AvisosResult<T> = AskResult<T>;
@@ -232,6 +235,14 @@ export function openPromises(list: PromiseCard[]): PromiseCard[] {
 
 /** O texto de um aviso na ilha: só contagem, nunca nome nem conversa. */
 export function islandText(n: IslandNotice): string {
+  const total = n.waiting + n.others;
+  if (n.source === "vigia") {
+    return total === 1
+      ? t("Lumen: 1 watcher notice")
+      : t("Lumen: {count} watcher notices", {
+          count: String(total),
+        });
+  }
   if (n.waiting > 0 && n.others === 0) {
     return n.waiting === 1
       ? t("Lumen: a conversation is waiting")
@@ -240,7 +251,7 @@ export function islandText(n: IslandNotice): string {
         });
   }
   return t("Lumen: {count} new notices", {
-    count: String(n.waiting + n.others),
+    count: String(total),
   });
 }
 

@@ -173,6 +173,8 @@ class FalasController {
   current: Fala | null = null;
   version = 0;
   private checking = false;
+  /** Fala silenciável aberta aguardando resultado único (evita duplicidade ao sair). */
+  private pendenteResultado: FalaSilenciavel | null = null;
 
   async checkBomDia(host: FalaHost, now = new Date()) {
     const s = State.settings;
@@ -547,6 +549,17 @@ class FalasController {
     return decision.allowed;
   }
 
+  /** Registra uma única vez o resultado da fala silenciável aberta e limpa a pendência. */
+  registrarResultado(
+    outcome: "clicou" | "dispensou" | "calou",
+    targetHash?: string,
+  ) {
+    const kind = this.pendenteResultado;
+    if (!kind) return;
+    this.pendenteResultado = null;
+    void Bridge.proativoRegistrar(kind, outcome, targetHash);
+  }
+
   /** "Menos disso": o tipo ou a checagem da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
   menosDisso() {
     const current = this.current;
@@ -562,7 +575,7 @@ class FalasController {
       Date.now(),
     );
     void Bridge.saveSettings(State.settings);
-    void Bridge.proativoRegistrar(current.kind, "calou", targetHash);
+    this.registrarResultado("calou", targetHash);
   }
 
   /** "Religar": encerra a pausa automática global e restaura os avisos. */
@@ -573,11 +586,14 @@ class FalasController {
   /** Abre a vista com esta fala (também usada pela prévia). */
   show(host: FalaHost, fala: Fala) {
     if (fala.kind !== "adiadas") this.undo = [];
+    this.pendenteResultado = null;
     this.current = fala;
     this.version++;
     const abriu = host.alert("fala");
-    if (abriu && isFalaSilenciavel(fala.kind))
+    if (abriu && isFalaSilenciavel(fala.kind)) {
+      this.pendenteResultado = fala.kind;
       void Bridge.proativoRegistrar(fala.kind, "mostrou");
+    }
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
     if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, false))
       void this.dizer(fala);
@@ -606,6 +622,12 @@ class FalasController {
     if (!this.falando) return;
     this.falando = false;
     void Bridge.pararFala();
+  }
+
+  /** Ao sair da vista "fala" (Escape, botão fechar, troca de vista ou recolhimento): para a voz e registra dispensa pendente. */
+  aoSair() {
+    this.pararVoz();
+    this.registrarResultado("dispensou");
   }
 
   /** O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta ou erro conta como silêncio. */
@@ -652,7 +674,11 @@ export async function handleProativoAviso(
       ? 0
       : notice.waiting;
   if (waiting === 0 && notice.others === 0) return;
-  const effective: IslandNotice = { waiting, others: notice.others };
+  const effective: IslandNotice = {
+    waiting,
+    others: notice.others,
+    source: notice.source,
+  };
   // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
   if (effective.waiting > 0 && effective.others === 0) {
     const outcome = await Falas.cutucarConversaResultado(
@@ -665,7 +691,9 @@ export async function handleProativoAviso(
   island.pushCompactNotice(
     islandText(effective),
     "#38BDF8",
-    effective.waiting === 0 ? { kind: "hubPage", page: "vigia" } : null,
+    effective.source === "vigia"
+      ? { kind: "hubPage", page: "vigia" }
+      : { kind: "hubPage", page: "avisos" },
     9000,
     effective.waiting > 0,
   );
