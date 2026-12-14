@@ -85,10 +85,8 @@ pub fn save_config(path: &Path, root: Option<&str>) -> Result<(), String> {
         web_port,
     })
     .map_err(|_| "Não foi possível gravar a configuração.".to_string())?;
-    if let Some(dir) = path.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
-    std::fs::write(path, text).map_err(|_| "Não foi possível gravar a configuração.".to_string())
+    crate::tasks::store::write_atomic(path, text.as_bytes())
+        .map_err(|_| "Não foi possível gravar a configuração.".to_string())
 }
 
 /// O endereço do painel do Orbit para "Responder cliente PJ" (J5.5): host fixo `127.0.0.1`, nunca
@@ -842,6 +840,10 @@ mod tests {
         std::fs::write(root.join("deno.json"), "{}").unwrap();
         std::fs::write(root.join("src").join("mcp.ts"), "").unwrap();
         assert!(save_config(&cfg, Some(&root.to_string_lossy())).is_ok());
+        assert!(!std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .any(|e| e.file_name().to_string_lossy().contains(".tmp.")));
         let loaded = load_config(&cfg).unwrap();
         assert_eq!(loaded.web_port, DEFAULT_WEB_PORT);
         let text = std::fs::read_to_string(&cfg).unwrap();

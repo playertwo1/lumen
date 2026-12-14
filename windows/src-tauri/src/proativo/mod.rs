@@ -1089,6 +1089,17 @@ pub fn delete_rule(state: &mut State, id: &str) -> Result<(), &'static str> {
     }
 }
 
+/// Resultado registrado na política para o feedback do Hub. "waitMore" só ajusta o limite de
+/// espera daquela conversa: conta como `Pulou`, para não disparar o recuo global de "waiting".
+fn feedback_outcome(action: &str) -> politica::Outcome {
+    match action {
+        "useful" => politica::Outcome::Clicou,
+        "muteChat" | "muteSuggestion" => politica::Outcome::Calou,
+        "waitMore" => politica::Outcome::Pulou,
+        _ => politica::Outcome::Dispensou,
+    }
+}
+
 /// Feedback do dono em um aviso do Hub: "useful", "notUseful", "muteChat", "waitMore" ou "muteSuggestion".
 #[tauri::command]
 pub fn proativo_feedback(
@@ -1108,11 +1119,7 @@ pub fn proativo_feedback(
     if let Some((kind, chat_id)) = target_info {
         if let Some(alert_type) = politica::AlertType::from_kind(kind) {
             let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
-            let outcome = match action.as_str() {
-                "useful" => politica::Outcome::Clicou,
-                "muteChat" | "muteSuggestion" => politica::Outcome::Calou,
-                _ => politica::Outcome::Dispensou,
-            };
+            let outcome = feedback_outcome(&action);
             politica::record_now(alert_type, target, outcome);
         }
     }
@@ -1133,6 +1140,14 @@ mod tests {
     use crate::whatsapp::store::StoredMessage;
 
     const A: &str = "5500000000001@s.whatsapp.net";
+
+    #[test]
+    fn feedback_outcome_wait_more_nao_conta_como_dispensa() {
+        assert_eq!(feedback_outcome("waitMore"), politica::Outcome::Pulou);
+        assert_eq!(feedback_outcome("notUseful"), politica::Outcome::Dispensou);
+        assert_eq!(feedback_outcome("useful"), politica::Outcome::Clicou);
+        assert_eq!(feedback_outcome("muteChat"), politica::Outcome::Calou);
+    }
 
     fn msg(id: &str, from_me: bool, text: &str, ts: i64) -> StoredMessage {
         StoredMessage {
