@@ -130,6 +130,10 @@ main#hub-main:focus-visible {
 
 /* ── Sidebar ──────────────────────────────────────────────────────────────── */
 
+.hub-drawer-dialog {
+  display: contents;
+}
+
 .hub-side {
   width: 240px;
   flex: 0 0 240px;
@@ -5830,6 +5834,13 @@ button.hub-icon.tasks-cal-close {
     visibility: visible;
     pointer-events: auto;
     transition: opacity 200ms ease, visibility 0s;
+  }
+
+  .hub-drawer-dialog {
+    display: block;
+    flex: 0 0 0;
+    width: 0;
+    height: 0;
   }
 
   .hub-side {

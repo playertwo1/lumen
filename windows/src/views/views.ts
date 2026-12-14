@@ -2140,7 +2140,10 @@ export function buildViews(
     recap: async () => (await import("./recap")).buildRecap(actions),
     wardrobe: async () => (await import("./wardrobe")).buildWardrobe(actions),
     update: async () => (await import("./update")).buildUpdate(),
-    whatsNew: async () => (await import("./whatsnew")).buildWhatsNew(),
+    whatsNew: async () =>
+      (await import("./whatsnew")).buildWhatsNew({
+        getInertTargets: () => [headerEl],
+      }),
     launch: async () => (await import("./launch")).buildLaunch(actions),
     clipboard: async () => (await loadClipboard()).buildClipboardView(actions),
     ocr: async () => (await loadClipboard()).buildOcrView(actions),

@@ -4,7 +4,7 @@
 
 import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
-import { trapFocus } from "../views/a11y";
+import { createModalHost } from "../views/a11y";
 import { announce, ensureLiveRegions } from "../core/live-region";
 import {
   LUMEN_WINDOWS,
@@ -703,6 +703,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     class: "hub-side",
     "aria-label": PRODUCT_NAME,
   });
+  const drawerDialog = h("div", { class: "hub-drawer-dialog" }, side);
   const logo = decorativeCanvas();
   const navClose = h(
     "button",
@@ -753,40 +754,35 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   mainPanel.append(topbar, scroll);
 
   let drawerOpen = false;
-  let releaseDrawerTrap: (() => void) | null = null;
-
-  function setPanelInert(inert: boolean) {
-    (mainPanel as HTMLElement & { inert?: boolean }).inert = inert;
-    if (inert) mainPanel.setAttribute("inert", "");
-    else mainPanel.removeAttribute("inert");
-  }
+  const drawerModalHost = createModalHost({
+    container: drawerDialog,
+    role: "dialog",
+    label: PRODUCT_NAME,
+    semanticsWhileActive: true,
+    initialFocus: navClose,
+    trigger: navToggle,
+    restoreFocus: navToggle,
+    onEscape: () => closeDrawer(true),
+    inertTargets: [skipLink, mainPanel],
+  });
 
   function closeDrawer(restoreFocus = true) {
     if (!drawerOpen) return;
     drawerOpen = false;
+    drawerDialog.classList.remove("drawer-open");
     side.classList.remove("drawer-open");
     scrim.classList.remove("drawer-open");
-    side.removeAttribute("aria-modal");
-    navToggle.setAttribute("aria-expanded", "false");
-    setPanelInert(false);
-    releaseDrawerTrap?.();
-    releaseDrawerTrap = null;
-    if (restoreFocus) navToggle.focus();
+    drawerModalHost.deactivate({ restoreFocus });
   }
 
   function openDrawer() {
     if (drawerOpen) return;
     drawerOpen = true;
+    drawerDialog.classList.add("drawer-open");
     side.classList.add("drawer-open");
     scrim.classList.add("drawer-open");
-    side.setAttribute("aria-modal", "true");
-    navToggle.setAttribute("aria-expanded", "true");
-    setPanelInert(true);
     void side.offsetWidth;
-    releaseDrawerTrap = trapFocus(side, {
-      initialFocus: navClose,
-      onEscape: () => closeDrawer(true),
-    });
+    drawerModalHost.activate();
   }
 
   navToggle.addEventListener("click", () => {
@@ -998,7 +994,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
 
   clear(root);
-  root.append(skipLink, scrim, side, mainPanel);
+  root.append(skipLink, scrim, drawerDialog, mainPanel);
   drawStatus();
   await show(current);
 

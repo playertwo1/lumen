@@ -191,6 +191,7 @@ export class DesktopMochi {
       desktopCorners: {
         onSelect: (corner) => this.moveToCorner(corner),
       },
+      getInertTargets: () => [this.slot],
       onOpenChange: (open) => this.onPopoverOpenChange(open),
     });
 
@@ -481,7 +482,11 @@ export class DesktopMochi {
   private isPopoverOrTrigger(target: EventTarget | null): boolean {
     const el = target as HTMLElement | null;
     if (!el?.closest) return false;
-    return Boolean(el.closest(".companion-popover, .desktop-menu-trigger"));
+    return Boolean(
+      el.closest(
+        ".companion-popover, .companion-popover-scrim, .desktop-menu-trigger",
+      ),
+    );
   }
 
   private wireInput() {

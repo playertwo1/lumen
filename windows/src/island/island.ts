@@ -669,6 +669,17 @@ export class Island {
           State.notify();
         },
       },
+      getInertTargets: () => [
+        this.clipEl,
+        this.botButton,
+        this.miniGrid,
+        this.compactCenterEl,
+        this.compactPlan,
+        this.clockEl,
+        this.closedEl,
+        this.countdown,
+        this.vitalsLine,
+      ],
       onOpenChange: (open) => {
         if (open) {
           this.fsm.pinned = true;
@@ -918,6 +929,9 @@ export class Island {
       restoreAlertFocus();
     }
     if (mode !== "expanded") {
+      for (const [, v] of this.views.mounted()) {
+        v.setActive?.(false, { restoreFocus: false });
+      }
       closePlanCard();
       this.engine.resetMorph();
       // Nothing can be seen of the sequence once the island is shut, and leaving
@@ -2407,7 +2421,11 @@ export class Island {
     // a terminal — so it may fold a waiting card away, as Escape in the notch
     // does on macOS.
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && State.mode === "expanded") {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        State.mode === "expanded"
+      ) {
         if (this.companionPopover.open) {
           this.companionPopover.close(true);
         } else if (State.pendingApproval) this.foldApproval();

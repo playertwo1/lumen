@@ -1,7 +1,7 @@
 // Shared on-demand action popover for both the Island companion and the
 // Desktop companion (WCAG 2.2 SC 2.1.1, SC 2.4.7, SC 2.5.7, SC 2.5.8, SC 4.1.2).
 
-import { trapFocus } from "./a11y";
+import { createModalHost, type ModalHostHandle } from "./a11y";
 import { describeControl, h, setPressed, svg, toggleButton } from "./dom";
 import { ICONS } from "./icons";
 import { N_, tl, type Msg } from "../i18n/i18n";
@@ -53,6 +53,10 @@ export interface CompanionActionPopoverOptions {
   desktopCorners?: {
     onSelect: (corner: DesktopCornerId) => void;
   };
+  /** Static sibling/background elements to mark `inert` while open. */
+  inertTargets?: readonly (HTMLElement | null | undefined)[];
+  /** Dynamic resolver for sibling/background elements to mark `inert` while open. */
+  getInertTargets?: () => readonly (HTMLElement | null | undefined)[];
   /** Called whenever open state changes (e.g. hold Island open, expand Desktop window). */
   onOpenChange?: (open: boolean) => void | Promise<void>;
 }
@@ -100,7 +104,8 @@ export class CompanionActionPopover {
   readonly el: HTMLElement;
   private isOpen = false;
   private trigger: HTMLElement | null = null;
-  private releaseTrap: (() => void) | null = null;
+  private modalHost: ModalHostHandle;
+  private scrim: HTMLElement;
   private onOutsidePointerDown: ((e: Event) => void) | null = null;
   private onFocusIn: ((e: Event) => void) | null = null;
   private opts: CompanionActionPopoverOptions;
@@ -122,6 +127,26 @@ export class CompanionActionPopover {
       "aria-modal": "true",
       "aria-label": opts.label ?? tl("Lumen actions"),
       hidden: true,
+    });
+
+    this.scrim = h("div", {
+      class: "companion-popover-scrim",
+      "aria-hidden": "true",
+    });
+    const dismissFromScrim = (e: Event) => {
+      e.stopPropagation();
+      this.close(false);
+    };
+    this.scrim.addEventListener("pointerdown", dismissFromScrim);
+    this.scrim.addEventListener("mousedown", dismissFromScrim);
+
+    this.modalHost = createModalHost({
+      container: this.el,
+      role: "dialog",
+      label: opts.label ?? tl("Lumen actions"),
+      onEscape: () => this.close(true),
+      inertTargets: opts.inertTargets,
+      getInertTargets: opts.getInertTargets,
     });
 
     // Prevent clicks/mousedowns inside the popover from bubbling to Island/Desktop drag handlers.
@@ -373,14 +398,17 @@ export class CompanionActionPopover {
       (document.activeElement instanceof HTMLElement
         ? document.activeElement
         : null);
-    this.trigger?.setAttribute("aria-expanded", "true");
     this.sync();
+    if (this.el.parentNode && this.scrim.parentNode !== this.el.parentNode) {
+      this.el.parentNode.insertBefore(this.scrim, this.el);
+    }
     this.el.hidden = false;
     this.el.removeAttribute("hidden");
     void this.opts.onOpenChange?.(true);
 
-    this.releaseTrap = trapFocus(this.el, {
-      onEscape: () => this.close(true),
+    this.modalHost.activate({
+      trigger: this.trigger,
+      restoreFocus: this.trigger ?? true,
     });
 
     this.onOutsidePointerDown = (e: Event) => {
@@ -406,8 +434,6 @@ export class CompanionActionPopover {
   close(restoreFocus = true) {
     if (!this.isOpen) return;
     this.isOpen = false;
-    this.releaseTrap?.();
-    this.releaseTrap = null;
     if (this.onOutsidePointerDown) {
       if (typeof document.removeEventListener === "function") {
         document.removeEventListener(
@@ -424,13 +450,14 @@ export class CompanionActionPopover {
       }
       this.onFocusIn = null;
     }
+    if (this.scrim.parentNode) {
+      this.scrim.remove();
+    }
     this.el.hidden = true;
     this.el.setAttribute("hidden", "");
-    const trigger = this.trigger;
     this.trigger = null;
-    trigger?.setAttribute("aria-expanded", "false");
+    this.modalHost.deactivate({ restoreFocus });
     void this.opts.onOpenChange?.(false);
-    if (restoreFocus && trigger) trigger.focus();
   }
 
   toggle(trigger: HTMLElement | null = null) {

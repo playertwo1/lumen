@@ -4,7 +4,7 @@
 // coffee. Same left inset as the other cards, Mochi on the left.
 
 import { h, clear, svg } from "./dom";
-import { trapFocus } from "./a11y";
+import { createModalHost } from "./a11y";
 import { washRGBA } from "../core/layout";
 import { Updates } from "../island/update";
 import { formatCount, formatDuration } from "../recap/summary";
@@ -63,23 +63,36 @@ function statValue(s: Stat): string {
     : formatCount(s.value);
 }
 
-export function buildWhatsNew(): ViewHost {
+export interface BuildWhatsNewOptions {
+  getInertTargets?: (
+    viewEl: HTMLElement,
+  ) => readonly (HTMLElement | null | undefined)[];
+}
+
+export function buildWhatsNew(opts?: BuildWhatsNewOptions): ViewHost {
   const titleId = "whatsnew-title";
   const stack = h("div", { class: "stack whatsnew-stack" });
   const card = h(
     "div",
     {
       class: "card wash",
-      role: "dialog",
-      "aria-modal": "true",
-      "aria-labelledby": titleId,
       tabindex: "-1",
     },
     stack,
   );
   card.style.setProperty("--wash", washRGBA("indigo"));
-  trapFocus(card, { autoFocus: false });
   const el = h("div", { class: "view" }, card);
+  const modalHost = createModalHost({
+    container: card,
+    role: "dialog",
+    labelledBy: titleId,
+    initialFocus: card,
+    onEscape: () => WhatsNew.done(),
+    restoreFocus: true,
+    getInertTargets: opts?.getInertTargets
+      ? () => opts.getInertTargets?.(el) ?? []
+      : undefined,
+  });
 
   // Rebuilt only when what it shows changes: rebuilding between a mouse-down
   // and a mouse-up would swallow the click.
@@ -197,6 +210,10 @@ export function buildWhatsNew(): ViewHost {
   return {
     el,
     focus: focusCard,
+    setActive(active, opts) {
+      if (active) modalHost.activate();
+      else modalHost.deactivate({ restoreFocus: opts?.restoreFocus !== false });
+    },
     sync() {
       const next = `${WhatsNew.generation}~${WhatsNew.step}~${language()}`;
       if (next === key) return;

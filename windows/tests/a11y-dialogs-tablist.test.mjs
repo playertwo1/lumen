@@ -42,6 +42,7 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { h } = await import("../src/views/dom.ts");
 const {
+  createModalHost,
   getFocusable,
   setSubtreeActive,
   trapFocus,
@@ -49,6 +50,7 @@ const {
   wireTablist,
   wireToolbar,
 } = await import("../src/views/a11y.ts");
+const { WhatsNew } = await import("../src/whats-new/controller.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildWhatsNew } = await import("../src/views/whatsnew.ts");
@@ -1240,6 +1242,124 @@ test("Settings color palette: dialog semantics, aria-expanded, Tab trap, localiz
   assert.equal(appShell.hasAttribute("inert"), false);
 });
 
+test("createModalHost: enforces ARIA dialog semantics, manages static/dynamic inertTargets, handles Escape, and supports conditional restoreFocus", () => {
+  const host = root();
+  const trigger = h("button", { type: "button", text: "Open" });
+  const bgStatic = h("div", {}, h("button", { type: "button", text: "Bg 1" }));
+  const bgDynamic = h("div", {}, h("button", { type: "button", text: "Bg 2" }));
+  const b1 = h("button", { type: "button", text: "Inside 1" });
+  const b2 = h("button", { type: "button", text: "Inside 2" });
+  const modal = h("div", {}, b1, b2);
+  host.append(trigger, bgStatic, bgDynamic, modal);
+
+  // Runtime validation rejects missing accessible name or invalid role
+  assert.throws(
+    () => createModalHost({ container: modal, label: "   " }),
+    /accessible name/,
+  );
+  assert.throws(
+    () =>
+      createModalHost({
+        container: modal,
+        role: "navigation",
+        label: "Invalid",
+      }),
+    /dialog.*alertdialog/,
+  );
+
+  let dynamicTargets = [bgDynamic];
+  let escaped = 0;
+  const modalHost = createModalHost({
+    container: modal,
+    role: "alertdialog",
+    labelledBy: "modal-title-id",
+    describedBy: "modal-desc-id",
+    trigger,
+    restoreFocus: trigger,
+    inertTargets: [bgStatic],
+    getInertTargets: () => dynamicTargets,
+    onEscape: () => escaped++,
+  });
+
+  // Static modal semantics are applied immediately
+  assert.equal(modal.getAttribute("role"), "alertdialog");
+  assert.equal(modal.getAttribute("aria-modal"), "true");
+  assert.equal(modal.getAttribute("aria-labelledby"), "modal-title-id");
+  assert.equal(modal.getAttribute("aria-describedby"), "modal-desc-id");
+  assert.equal(modalHost.isActive(), false);
+
+  // Activate is idempotent and isolates both static and dynamic inert targets
+  trigger.focus();
+  modalHost.activate();
+  modalHost.activate();
+  assert.equal(modalHost.isActive(), true);
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  assert.equal(bgStatic.hasAttribute("inert"), true);
+  assert.equal(bgStatic.getAttribute("aria-hidden"), "true");
+  assert.equal(bgDynamic.hasAttribute("inert"), true);
+  assert.equal(bgDynamic.getAttribute("aria-hidden"), "true");
+  assert.equal(document.activeElement, b1);
+
+  // Tab wraps inside modal
+  b2.focus();
+  b2.fire("keydown", { key: "Tab", shiftKey: false, bubbles: true });
+  assert.equal(document.activeElement, b1);
+
+  // Escape invokes callback
+  const escEv = b1.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(escEv.defaultPrevented, true);
+  assert.equal(escaped, 1);
+
+  // Deactivate restores inert targets, aria-expanded, and focus
+  modalHost.deactivate();
+  modalHost.deactivate();
+  assert.equal(modalHost.isActive(), false);
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(bgStatic.hasAttribute("inert"), false);
+  assert.equal(bgStatic.getAttribute("aria-hidden"), null);
+  assert.equal(bgDynamic.hasAttribute("inert"), false);
+  assert.equal(bgDynamic.getAttribute("aria-hidden"), null);
+  assert.equal(document.activeElement, trigger);
+
+  // Dynamic getInertTargets re-evaluates on next activation and deactivate({ restoreFocus: false }) skips focus restoration
+  const bgLate = h("div", {});
+  host.append(bgLate);
+  dynamicTargets = [bgLate];
+  modalHost.activate();
+  assert.equal(bgLate.hasAttribute("inert"), true);
+  assert.equal(bgDynamic.hasAttribute("inert"), false);
+  b2.focus();
+  modalHost.deactivate({ restoreFocus: false });
+  assert.equal(bgLate.hasAttribute("inert"), false);
+  assert.equal(document.activeElement, b2);
+
+  // semanticsWhileActive applies and restores ARIA attributes cleanly
+  const drawer = h("div", {}, h("button", { type: "button", text: "Close" }));
+  host.append(drawer);
+  const drawerHost = createModalHost({
+    container: drawer,
+    role: "dialog",
+    label: "Navigation",
+    semanticsWhileActive: true,
+    inertTargets: [bgStatic],
+  });
+  assert.equal(drawer.getAttribute("role"), null);
+  assert.equal(drawer.getAttribute("aria-modal"), null);
+  assert.equal(drawer.getAttribute("aria-label"), null);
+
+  drawerHost.activate();
+  assert.equal(drawer.getAttribute("role"), "dialog");
+  assert.equal(drawer.getAttribute("aria-modal"), "true");
+  assert.equal(drawer.getAttribute("aria-label"), "Navigation");
+  assert.equal(bgStatic.hasAttribute("inert"), true);
+
+  drawerHost.deactivate({ restoreFocus: false });
+  assert.equal(drawer.getAttribute("role"), null);
+  assert.equal(drawer.getAttribute("aria-modal"), null);
+  assert.equal(drawer.getAttribute("aria-label"), null);
+  assert.equal(bgStatic.hasAttribute("inert"), false);
+});
+
 test("setSubtreeActive: toggles inert/aria-hidden and moves or blurs focus before inerting", () => {
   const host = root();
   const fallback = h("button", { type: "button", text: "Compact bot" });
@@ -1434,4 +1554,49 @@ test("Island: island.ts uses setSubtreeActive for #content, #compact-plan, and v
   assert.match(islandSrc, /setSubtreeActive\(\s*this\.contentEl,/);
   assert.match(islandSrc, /setSubtreeActive\(this\.compactPlan,\s*showPlan\)/);
   assert.match(islandSrc, /setSubtreeActive\(v\.el,\s*on\)/);
+});
+
+test("Island whatsNew view: setActive isolates siblings through createModalHost and Escape finishes the card", () => {
+  const host = root();
+  const headerEl = h(
+    "header",
+    {},
+    h("button", { type: "button", text: "Tab" }),
+  );
+  const botBtn = h("button", { type: "button", text: "Bot" });
+  const otherView = h(
+    "div",
+    { class: "view" },
+    h("button", { type: "button", text: "Other" }),
+  );
+  host.append(headerEl, botBtn, otherView);
+
+  const wn = buildWhatsNew({
+    getInertTargets: () => [headerEl, botBtn, otherView],
+  });
+  host.append(wn.el);
+  const origDone = WhatsNew.done;
+  let doneCount = 0;
+  WhatsNew.done = () => {
+    doneCount++;
+  };
+  try {
+    wn.sync();
+    wn.setActive?.(true);
+    assert.equal(headerEl.hasAttribute("inert"), true);
+    assert.equal(botBtn.hasAttribute("inert"), true);
+    assert.equal(otherView.hasAttribute("inert"), true);
+
+    const wnCard = wn.el.querySelector(".card");
+    const wnEsc = wnCard.fire("keydown", { key: "Escape", bubbles: true });
+    assert.equal(wnEsc.defaultPrevented, true);
+    assert.equal(doneCount, 1);
+
+    wn.setActive?.(false);
+    assert.equal(headerEl.hasAttribute("inert"), false);
+    assert.equal(botBtn.hasAttribute("inert"), false);
+    assert.equal(otherView.hasAttribute("inert"), false);
+  } finally {
+    WhatsNew.done = origDone;
+  }
 });

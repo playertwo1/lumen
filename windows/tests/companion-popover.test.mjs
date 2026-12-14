@@ -333,6 +333,66 @@ test("CompanionActionPopover in Desktop mode supports poke, home, wardrobe, 4-wa
   assert.equal(wardrobes, 1);
 });
 
+test("CompanionActionPopover isolates inertTargets, wraps Tab, dismisses via scrim click, and restores inert and focus", () => {
+  const stage = h("div", { class: "stage" });
+  const bgSibling = h(
+    "div",
+    { class: "bg-sibling" },
+    h("button", { type: "button", text: "Behind" }),
+  );
+  const trigger = h("button", {
+    type: "button",
+    "aria-haspopup": "dialog",
+    "aria-expanded": "false",
+  });
+  bgSibling.append(trigger);
+
+  const popover = new CompanionActionPopover({
+    label: "Ações do Lumen",
+    variant: "desktop",
+    actions: [
+      { id: "poke", label: "Cutucar", icon: "poke", onSelect: () => {} },
+      { id: "home", label: "Voltar", icon: "returnHome", onSelect: () => {} },
+    ],
+    getInertTargets: () => [bgSibling],
+  });
+  stage.append(popover.el, bgSibling);
+  document.body.append(stage);
+
+  trigger.focus();
+  popover.show(trigger);
+  assert.equal(popover.open, true);
+  assert.equal(bgSibling.hasAttribute("inert"), true);
+  assert.equal(bgSibling.getAttribute("aria-hidden"), "true");
+  const scrim = stage.querySelector(".companion-popover-scrim");
+  assert.ok(scrim, "non-inert backdrop scrim is mounted while open");
+  assert.equal(scrim.hasAttribute("inert"), false);
+
+  // Tab wraps inside popover
+  const btns = popover.el.querySelectorAll("button");
+  const last = btns[btns.length - 1];
+  last.focus();
+  last.fire("keydown", { key: "Tab", shiftKey: false, bubbles: true });
+  assert.equal(document.activeElement, btns[0]);
+
+  // Clicking backdrop scrim dismisses popover and restores inert targets
+  scrim.fire("pointerdown");
+  assert.equal(popover.open, false);
+  assert.equal(stage.querySelector(".companion-popover-scrim"), null);
+  assert.equal(bgSibling.hasAttribute("inert"), false);
+  assert.equal(bgSibling.getAttribute("aria-hidden"), null);
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+
+  // Reopen and close via Escape -> restores inert AND restores focus to trigger
+  popover.show(trigger);
+  assert.equal(bgSibling.hasAttribute("inert"), true);
+  popover.el.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(popover.open, false);
+  assert.equal(bgSibling.hasAttribute("inert"), false);
+  assert.equal(bgSibling.getAttribute("aria-hidden"), null);
+  assert.equal(document.activeElement, trigger);
+});
+
 test("togglePainel global and in-island shortcuts invoke host.togglePainel", () => {
   const action = islandKeyAction(
     {
