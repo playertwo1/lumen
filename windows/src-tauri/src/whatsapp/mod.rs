@@ -1315,27 +1315,27 @@ fn install() {
 
 #[tauri::command]
 pub fn whatsapp_island(window: WebviewWindow) -> Result<IslandView, String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     Ok(ctl().island_view())
 }
 
 #[tauri::command]
 pub fn whatsapp_open(window: WebviewWindow, chat: String) -> Result<(), String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     open(&chat);
     Ok(())
 }
 
 #[tauri::command]
 pub fn whatsapp_close(window: WebviewWindow, chat: String) -> Result<(), String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     close(&chat);
     Ok(())
 }
 
 #[tauri::command]
 pub fn whatsapp_mark_all_read(window: WebviewWindow) -> Result<(), String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     ctl().inbox.mark_all_read();
     pill(PillEvent::Read);
     changed();
@@ -1346,7 +1346,7 @@ pub fn whatsapp_mark_all_read(window: WebviewWindow) -> Result<(), String> {
 /// went to WhatsApp Desktop rather than WhatsApp Web.
 #[tauri::command]
 pub fn whatsapp_open_app(window: WebviewWindow) -> Result<bool, String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     let chat = ctl().open_chat.clone();
     Ok(open_in_whatsapp(chat.as_deref()))
 }
@@ -1358,14 +1358,14 @@ pub async fn whatsapp_send(
     chat: String,
     text: String,
 ) -> Result<bool, String> {
-    crate::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
     Ok(send(&chat, &text).await)
 }
 
 #[tauri::command]
 pub fn whatsapp_ignore(window: WebviewWindow, chat: String) -> Result<(), String> {
     if window.label() != crate::island::WINDOW_LABEL {
-        crate::only_hub(&window)?;
+        crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     }
     let chat = chat_from_entry(&chat).ok_or("not a chat")?;
     ignore(&chat);
@@ -1375,7 +1375,7 @@ pub fn whatsapp_ignore(window: WebviewWindow, chat: String) -> Result<(), String
 #[tauri::command]
 pub fn whatsapp_unignore(window: WebviewWindow, chat: String) -> Result<(), String> {
     if window.label() != crate::island::WINDOW_LABEL {
-        crate::only_hub(&window)?;
+        crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     }
     {
         let mut c = ctl();
@@ -1391,7 +1391,7 @@ pub fn whatsapp_unignore(window: WebviewWindow, chat: String) -> Result<(), Stri
 #[tauri::command]
 pub fn whatsapp_ignored(window: WebviewWindow) -> Result<Vec<IgnoredChat>, String> {
     if window.label() != crate::island::WINDOW_LABEL {
-        crate::only_hub(&window)?;
+        crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     }
     let ids = ctl().prefs.ignored.clone();
     let known: std::collections::HashMap<String, String> = {
@@ -1434,7 +1434,7 @@ fn ignored_rows(
 
 #[tauri::command]
 pub fn whatsapp_settings(window: WebviewWindow) -> Result<SettingsView, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     Ok(ctl().settings_view())
 }
 
@@ -1443,7 +1443,7 @@ pub fn whatsapp_settings(window: WebviewWindow) -> Result<SettingsView, String> 
 #[tauri::command]
 pub fn whatsapp_set_silence(window: WebviewWindow, until: i64) -> Result<(), String> {
     if window.label() != crate::island::WINDOW_LABEL {
-        crate::only_hub(&window)?;
+        crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     }
     let (silenced, until) = {
         let mut c = ctl();
@@ -1472,7 +1472,7 @@ pub fn whatsapp_set_options(
     mute_groups: bool,
     mark_read_on_open: bool,
 ) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     let restart = {
         let mut c = ctl();
         let restart = c.prefs.enabled != enabled;
@@ -1502,7 +1502,7 @@ pub fn whatsapp_save_gateway(
     auto_start: bool,
     gowa_path: String,
 ) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     let url = url.trim().to_string();
     if url.len() > 512 || credential.as_ref().is_some_and(|c| c.len() > 1024) {
         return Err("too long".into());
@@ -1533,14 +1533,14 @@ pub fn whatsapp_save_gateway(
 
 #[tauri::command]
 pub async fn whatsapp_test(window: WebviewWindow) -> Result<TestResult, String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     Ok(test_connection().await)
 }
 
 /// "Install WhatsApp" / "Update": the one network call to GitHub, on this click only.
 #[tauri::command]
 pub fn whatsapp_install(window: WebviewWindow) -> Result<(), String> {
-    crate::only_hub(&window)?;
+    crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
     install();
     Ok(())
 }

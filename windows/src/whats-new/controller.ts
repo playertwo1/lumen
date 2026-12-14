@@ -105,7 +105,7 @@ class WhatsNewController {
     const [history, flow, notes] = await Promise.all([
       Bridge.recapHistory(0),
       FlowBridge.stats(),
-      FlowBridge.notes(),
+      FlowBridge.notesList(),
     ]);
     const calls = notes?.notes.filter((n) => n.status === "ready").length ?? 0;
     const decision = decideOnLaunch({

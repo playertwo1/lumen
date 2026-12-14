@@ -293,10 +293,11 @@ fn agora() -> i64 {
     crate::whatsapp::gateway::now_ms()
 }
 
-/// Avisa o Hub para refazer o quadro (o mesmo evento que o quadro já escuta).
+/// Avisa o Hub e a Ilha para refazer o quadro (o mesmo evento que o quadro já escuta).
 fn avisar_hub() {
     if let Some(app) = crate::delegar::app() {
         let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+        let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
     }
 }
 
@@ -404,18 +405,10 @@ pub fn destino(id: &str) -> Option<(Option<String>, Option<String>)> {
     com_estado(|q| q.destino_sessao(id))
 }
 
-fn only_hub(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 /// Retoma a janela do terminal ou abre a pasta vinculada a um cartão de sessão delegada.
 #[tauri::command]
 pub async fn kanban_open_session(window: WebviewWindow, id: String) -> Result<(), String> {
-    only_hub(&window)?;
+    crate::window_guard::only_hub(&window)?;
     if id.len() > 64 || !is_sessao_id(&id) {
         return Err("Sessão não encontrada no quadro.".into());
     }
@@ -798,5 +791,21 @@ mod tests {
         assert_eq!(q.destino_sessao("sessao-desconhecida"), None);
         let id_vazio = q.abrir("codex", "vazio", "", T0 + 2);
         assert_eq!(q.destino_sessao(&id_vazio), None);
+    }
+
+    #[test]
+    fn avisar_hub_emite_atualizacao_para_hub_e_ilha() {
+        let code = include_str!("delegar_quadro.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(
+            code.contains("app.emit_to(crate::HUB_LABEL, \"whatsapp-pessoal\", ())"),
+            "deve emitir para o Hub"
+        );
+        assert!(
+            code.contains("app.emit_to(crate::island::WINDOW_LABEL, \"whatsapp-pessoal\", ())"),
+            "deve emitir também para a Ilha"
+        );
     }
 }
