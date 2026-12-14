@@ -29,7 +29,7 @@ pub struct Snippet {
 }
 
 /// Quando uma frase-atalho dispara.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SnippetMode {
     /// Em qualquer ponto do ditado (comportamento antigo).

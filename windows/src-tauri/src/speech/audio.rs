@@ -657,6 +657,11 @@ fn build_stream(
     let channels = supported.channels().max(1) as usize;
     let rate = supported.sample_rate();
     let format = supported.sample_format();
+    // Which device really opened (a chosen mic that vanished falls back to the default).
+    crate::log::line(format!(
+        "audio: open gen={generation} device={:?} rate={rate} channels={channels} format={format:?}",
+        device_name(&device)
+    ));
     let config: cpal::StreamConfig = supported.into();
     let resampler = Arc::new(Mutex::new(Resampler::new(rate)));
     let stream_resampler = Arc::clone(&resampler);
@@ -683,7 +688,11 @@ fn build_stream(
             sink(&out);
         }
     };
-    let err_fn = move |_err: cpal::Error| {
+    let err_fn = move |err: cpal::Error| {
+        // What the driver said, so a dead microphone can be told apart from a busy one.
+        crate::log::line(format!(
+            "audio: stream_error_detail gen={generation} err={err}"
+        ));
         let _ = event_tx.send(AudioEvent::StreamError(generation));
     };
     let stream = match format {

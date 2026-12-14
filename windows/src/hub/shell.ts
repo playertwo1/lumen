@@ -34,6 +34,7 @@ import {
   type SidebarCounts,
 } from "./counters";
 import { ActionCardsBridge } from "../core/action-cards";
+import { shouldAutoRouteToOnboarding } from "./onboarding-state";
 
 type PaletteModules = {
   createCommandIndex: typeof import("./command-index").createCommandIndex;
@@ -96,7 +97,8 @@ export type PageId =
   | "rotinas"
   | "ajudantes"
   | "computador"
-  | "navegacaoWeb";
+  | "navegacaoWeb"
+  | "onboarding";
 
 interface PageDef {
   id: PageId;
@@ -197,12 +199,18 @@ export const ASSISTANT_PAGES: PageDef[] = [
   { id: "navegacaoWeb", icon: "globe", title: () => t("Web browsing") },
 ];
 
+/** Dedicated first-run onboarding guide (routed on clean profiles and reopenable anytime). */
+export const ONBOARDING_PAGES: PageDef[] = [
+  { id: "onboarding", icon: "star", title: () => "Primeiros passos" },
+];
+
 const ALL = [
   ...FLOW_PAGES,
   ...NOTCH_PAGES,
   ...MAIL_PAGES,
   ...ASSISTANT_PAGES,
   ...PILOT_PAGES,
+  ...ONBOARDING_PAGES,
 ];
 
 /**
@@ -466,7 +474,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (shown) playLumenIntro();
   }
   let status: FlowStatus = (await FlowBridge.status()) ?? DEFAULT_STATUS;
-  let current: PageId = "kanban";
+  let current: PageId =
+    opts.flowPages.onboarding && (await shouldAutoRouteToOnboarding())
+      ? "onboarding"
+      : "kanban";
   const pilotOn = await ActionCardsBridge.enabled();
   const items = new Map<PageId, HTMLElement>();
   const itemCounts = new Map<PageId, HTMLElement>();
@@ -1182,6 +1193,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     palette?.invalidate();
     void refreshCounters();
   });
+  void onEvent("clipboard-changed", () => {
+    palette?.invalidate();
+  });
   void onEvent("whatsapp-pessoal", () => {
     void refreshCounters();
   });
@@ -1218,6 +1232,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       void show(current);
     },
     current: () => current,
+    navigate: (page: PageId, target?: HubNavigationTarget) =>
+      void show(page, undefined, { userInitiated: true, target }),
     openPalette: () => openPalette(),
     closePalette: () => palette?.close(),
     refreshCounters,

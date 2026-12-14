@@ -75,6 +75,15 @@ pub fn sequence() -> Option<u32> {
     Some(watch::sequence())
 }
 
+/// How long a deleted item remains recoverable via `clipboard_undo_delete`.
+const UNDO_WINDOW_MS: u64 = 8_000;
+
+struct PendingUndo {
+    item: history::Item,
+    png: Option<Vec<u8>>,
+    deleted_at_ms: u64,
+}
+
 #[derive(Default)]
 struct Service {
     history: History,
@@ -84,6 +93,8 @@ struct Service {
     persisted_image_keys: HashSet<u64>,
     /// Whether `history.bin` is sealable on this platform.
     history_persisted: bool,
+    /// Short-lived in-memory slot holding the last deleted item for undo.
+    pending_undo: Option<PendingUndo>,
     prefs: Prefs,
     loaded: bool,
 }
@@ -585,6 +596,7 @@ fn record(app: &AppHandle, copy: watch::Copied) {
     });
     if changed {
         let _ = app.emit_to(crate::island::WINDOW_LABEL, "clipboard-changed", ());
+        let _ = app.emit_to(crate::HUB_LABEL, "clipboard-changed", ());
     }
 }
 
@@ -615,14 +627,16 @@ pub fn write_text_own(text: &str) -> bool {
     ok
 }
 
-// ── Commands (the island only) ────────────────────────────────────────────────
+// ── Commands (Island + Hub, with paste restricted to Island) ──────────────────
+
+const CLIPBOARD_WINDOWS: [&str; 2] = [crate::island::WINDOW_LABEL, crate::HUB_LABEL];
+
+fn clipboard_window_guard(window: &WebviewWindow) -> Result<(), String> {
+    crate::window_guard::only_any(window, &CLIPBOARD_WINDOWS)
+}
 
 fn island_only(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::island::WINDOW_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
+    crate::window_guard::only_window(window, crate::island::WINDOW_LABEL)
 }
 
 #[derive(Serialize)]
@@ -761,7 +775,7 @@ fn write_item_to_clipboard(id: u64) -> Option<bool> {
 
 #[tauri::command]
 pub fn clipboard_list(window: WebviewWindow) -> Result<ListView, String> {
-    island_only(&window)?;
+    clipboard_window_guard(&window)?;
     Ok(with(|s| ListView {
         enabled: s.prefs.enabled,
         items: s
@@ -837,7 +851,7 @@ pub async fn clipboard_search(
     kind: Option<KindFilter>,
     pinned_only: Option<bool>,
 ) -> Result<SearchResult, String> {
-    island_only(&window)?;
+    clipboard_window_guard(&window)?;
     let query = query.unwrap_or_default();
     let kind = kind.unwrap_or_default();
     let pinned_only = pinned_only.unwrap_or(false);
@@ -851,7 +865,7 @@ pub async fn clipboard_search(
 /// Full text, image, or file metadata of one selected item, loaded on demand for the inline preview drawer.
 #[tauri::command]
 pub fn clipboard_get_item(window: WebviewWindow, id: u64) -> Result<Option<ItemDetail>, String> {
-    island_only(&window)?;
+    clipboard_window_guard(&window)?;
     Ok(with(|s| {
         s.history.get(id).map(|item| ItemDetail {
             id: item.id,
@@ -872,10 +886,26 @@ pub fn clipboard_get_item(window: WebviewWindow, id: u64) -> Result<Option<ItemD
     }))
 }
 
+fn get_image_data_url(service: &Service, id: u64) -> Option<String> {
+    let item = service.history.get(id)?;
+    if item.kind != Kind::Image {
+        return None;
+    }
+    let png = service.images.get(&id)?;
+    image::png_data_url(png)
+}
+
+/// Full-resolution PNG bytes encoded as a `data:image/png;base64,...` URL on demand.
+#[tauri::command]
+pub fn clipboard_get_image(window: WebviewWindow, id: u64) -> Result<Option<String>, String> {
+    clipboard_window_guard(&window)?;
+    Ok(with(|s| get_image_data_url(s, id)))
+}
+
 /// A click on an item: it goes back to the clipboard (and is the newest again).
 #[tauri::command]
 pub fn clipboard_copy(window: WebviewWindow, id: u64) -> Result<bool, String> {
-    island_only(&window)?;
+    clipboard_window_guard(&window)?;
     Ok(write_item_to_clipboard(id).unwrap_or(false))
 }
 
@@ -1093,7 +1123,7 @@ pub async fn clipboard_paste(
 
 #[tauri::command]
 pub fn clipboard_pin(window: WebviewWindow, id: u64, pinned: bool) -> Result<bool, String> {
-    island_only(&window)?;
+    clipboard_window_guard(&window)?;
     Ok(with(|s| {
         let ok = s.history.set_pinned(id, pinned);
         if ok {
@@ -1103,14 +1133,63 @@ pub fn clipboard_pin(window: WebviewWindow, id: u64, pinned: bool) -> Result<boo
     }))
 }
 
+fn delete_item_with_undo(service: &mut Service, id: u64, now: u64) -> bool {
+    let Some(item) = service.history.take(id) else {
+        return false;
+    };
+    let png = service.images.remove(&id);
+    service.pending_undo = Some(PendingUndo {
+        item,
+        png,
+        deleted_at_ms: now,
+    });
+    forget_gone_images(service);
+    true
+}
+
+fn undo_last_delete(service: &mut Service, now: u64) -> Option<u64> {
+    let pending = service.pending_undo.take()?;
+    if now.saturating_sub(pending.deleted_at_ms) > UNDO_WINDOW_MS {
+        return None;
+    }
+    let id = pending.item.id;
+    let is_image = pending.item.kind == Kind::Image;
+    if !service.history.restore(pending.item) {
+        return None;
+    }
+    if is_image {
+        if let Some(png) = pending.png {
+            if service.history.contains(id) {
+                service.images.insert(id, png);
+            }
+        }
+    }
+    forget_gone_images(service);
+    Some(id)
+}
+
 #[tauri::command]
 pub fn clipboard_delete(window: WebviewWindow, id: u64) -> Result<bool, String> {
-    island_only(&window)?;
+    clipboard_window_guard(&window)?;
     Ok(with(|s| {
-        let ok = s.history.remove(id);
-        forget_gone_images(s);
-        save_history(s);
+        let ok = delete_item_with_undo(s, id, now_ms());
+        if ok {
+            save_history(s);
+        }
         ok
+    }))
+}
+
+/// Restores the last deleted item (including pin state and PNG bytes) within the 8-second undo window.
+#[tauri::command]
+pub fn clipboard_undo_delete(window: WebviewWindow) -> Result<bool, String> {
+    clipboard_window_guard(&window)?;
+    Ok(with(|s| {
+        let restored = undo_last_delete(s, now_ms()).is_some();
+        if restored {
+            save_history(s);
+        }
+        restored
     }))
 }
 
@@ -1121,6 +1200,7 @@ pub fn clipboard_clear(window: WebviewWindow) -> Result<(), String> {
     with(|s| {
         s.history.clear();
         s.images.clear();
+        s.pending_undo = None;
         save_history(s);
     });
     Ok(())
@@ -1132,6 +1212,7 @@ pub fn clipboard_clear_unpinned(window: WebviewWindow) -> Result<usize, String> 
     island_only(&window)?;
     Ok(with(|s| {
         let removed = s.history.clear_unpinned();
+        s.pending_undo = None;
         forget_gone_images(s);
         save_history(s);
         removed
@@ -1196,6 +1277,7 @@ pub fn clipboard_set_prefs(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use base64::Engine;
     use history::StoredText;
 
     fn fake_protect(data: &[u8]) -> Option<Vec<u8>> {
@@ -1850,5 +1932,94 @@ mod tests {
                 "SearchResult diverged for query='{query}', kind={kind:?}, pinned_only={pinned_only}"
             );
         }
+    }
+
+    #[test]
+    fn clipboard_window_guards_allow_hub_for_read_copy_and_block_hub_for_paste() {
+        assert_eq!(
+            crate::window_guard::check_any_label(crate::island::WINDOW_LABEL, &CLIPBOARD_WINDOWS),
+            Ok(())
+        );
+        assert_eq!(
+            crate::window_guard::check_any_label(crate::HUB_LABEL, &CLIPBOARD_WINDOWS),
+            Ok(())
+        );
+        assert_eq!(
+            crate::window_guard::check_any_label("unknown", &CLIPBOARD_WINDOWS),
+            Err("not from this window".to_string())
+        );
+
+        // clipboard_paste stays Island-only.
+        assert_eq!(
+            crate::window_guard::check_label(
+                crate::island::WINDOW_LABEL,
+                crate::island::WINDOW_LABEL
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            crate::window_guard::check_label(crate::HUB_LABEL, crate::island::WINDOW_LABEL),
+            Err("not from this window".to_string())
+        );
+    }
+
+    #[test]
+    fn get_image_data_url_returns_full_png_only_for_image_items() {
+        let mut service = Service {
+            history: History::with_max_items(50),
+            loaded: true,
+            ..Service::default()
+        };
+        let png = sample_png();
+        let thumb = image::thumbnail_data_url(&png).unwrap();
+        let text_id = service.history.add_text("texto", 1).unwrap();
+        let img_id = service
+            .history
+            .add_image(image::content_key(&png), png.len(), 2, 2, thumb, 2)
+            .unwrap();
+        service.images.insert(img_id, png.clone());
+
+        assert_eq!(get_image_data_url(&service, text_id), None);
+        let url = get_image_data_url(&service, img_id).unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(&url["data:image/png;base64,".len()..])
+            .unwrap();
+        assert_eq!(decoded, png);
+    }
+
+    #[test]
+    fn delete_and_undo_restores_pinned_image_and_expires_after_window() {
+        let mut service = Service {
+            history: History::with_max_items(50),
+            loaded: true,
+            ..Service::default()
+        };
+        let png = sample_png();
+        let thumb = image::thumbnail_data_url(&png).unwrap();
+        let img_id = service
+            .history
+            .add_image(image::content_key(&png), png.len(), 2, 2, thumb, 100)
+            .unwrap();
+        assert!(service.history.set_pinned(img_id, true));
+        service.images.insert(img_id, png.clone());
+
+        assert!(delete_item_with_undo(&mut service, img_id, 1_000));
+        assert!(!service.history.contains(img_id));
+        assert!(!service.images.contains_key(&img_id));
+
+        // Undo within 8 seconds restores item, pin state, and PNG bytes.
+        assert_eq!(undo_last_delete(&mut service, 8_999), Some(img_id));
+        let restored = service.history.get(img_id).unwrap();
+        assert!(restored.pinned);
+        assert_eq!(service.images.get(&img_id), Some(&png));
+
+        // Second undo does nothing once consumed.
+        assert_eq!(undo_last_delete(&mut service, 9_000), None);
+
+        // Delete again and let the 8-second window expire.
+        assert!(delete_item_with_undo(&mut service, img_id, 10_000));
+        assert_eq!(undo_last_delete(&mut service, 18_001), None);
+        assert!(!service.history.contains(img_id));
     }
 }

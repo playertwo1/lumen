@@ -13,6 +13,7 @@ import { alertBanner, announce, liveBannerSlot } from "../core/live-region";
 import { HOST_OS } from "../core/pills";
 import { SOUND_NAMES } from "../core/sound";
 import { clampIslandZoom, ISLAND_ZOOM_MIN } from "../core/state";
+import { resetOnboardingState } from "../hub/onboarding-state";
 import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { applyLanguage, save, settingsState, toggle } from "./context";
@@ -309,6 +310,30 @@ export function generalSection(
     text: t("seconds after you leave the island"),
   });
 
+  const onboardingHint = h("div", {
+    class: "hint",
+    text: "Reabra o guia inicial de ditado local ou redefina o progresso das etapas.",
+  });
+  const openOnboardingBtn = h("button", {
+    type: "button",
+    text: "Abrir guia de início",
+    onclick: () => {
+      settingsState.navigateHub?.("onboarding");
+    },
+  });
+  const resetOnboardingBtn = h("button", {
+    type: "button",
+    text: "Redefinir guia",
+    onclick: () => {
+      resetOnboardingState();
+      announce("Guia de primeiros passos redefinido.", {
+        politeness: "polite",
+      });
+      onboardingHint.textContent =
+        "Progresso redefinido. Abra o guia para começar novamente pela etapa 1.";
+    },
+  });
+
   return h(
     "section",
     {},
@@ -382,6 +407,11 @@ export function generalSection(
     ...mochiPermissionsRows(),
     ...extraUpdateRows,
     ...extraBackupRows,
+    labeledRow("Primeiros passos", openOnboardingBtn, {
+      describedBy: onboardingHint,
+      extra: [resetOnboardingBtn],
+    }),
+    onboardingHint,
     languageRow(),
   );
 }

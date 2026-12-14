@@ -85,10 +85,10 @@ test("mochi-run-state atualiza todas as 5 transições no chat e o stateOverride
   assert.equal(State.stateOverride, null);
   assert.equal($(".mochi-run-status").dataset.phase, "failed");
   assert.match($(".mochi-run-status").textContent, /Falhou \(ping\)/);
-  assert.equal($(".mochi-run-error").style.display, "block");
-  assert.equal(
+  assert.equal($(".mochi-run-error").hidden, false);
+  assert.match(
     $(".mochi-run-error").textContent,
-    "O assistente está em pausa.",
+    /O assistente está em pausa\./,
   );
   assert.equal(State.chatHistory.length, 1);
 });
@@ -141,10 +141,11 @@ test("botão Cancelar aparece apenas durante execução e chama mochi_cancel_exe
 
   assert.equal(cancelBtn.style.display, "none");
   assert.equal(State.mochiRunState?.state, "failed");
-  assert.equal(State.noteMessage, "Execução cancelada pelo usuário.");
-  assert.equal(
+  assert.equal(State.view, "prompt");
+  assert.equal($(".chat-input").value, "faça um ping");
+  assert.match(
     $(".mochi-run-error").textContent,
-    "Execução cancelada pelo usuário.",
+    /Execução cancelada pelo usuário\./,
   );
 });
 
@@ -212,20 +213,20 @@ test("erro na 1ª mensagem reverte State.chatHistory, preserva State.droppedFile
   view.sync();
 
   assert.equal(State.chatHistory.length, 0);
-  assert.equal(State.view, "note");
-  assert.equal(State.noteMessage, "falha temporária");
-  assert.equal($(".mochi-run-error").style.display, "block");
-  assert.equal($(".mochi-run-error").textContent, "falha temporária");
+  assert.equal(State.view, "prompt");
+  assert.equal($(".chat-input").value, "analise o arquivo");
+  assert.equal($(".mochi-run-error").hidden, false);
+  assert.match($(".mochi-run-error").textContent, /falha temporária/);
+  assert.ok($(".mochi-error-retry"));
+  assert.ok($(".mochi-error-switch"));
   assert.deepEqual(State.droppedFile, {
     path: "C:\\tmp\\doc.txt",
     name: "doc.txt",
     kind: "file",
   });
 
-  // Usuário volta ao chat e tenta novamente.
-  State.view = "prompt";
-  $(".chat-input").value = "analise o arquivo";
-  $(".send-btn").fire("click");
+  // Usuário clica em Tentar novamente no banner inline.
+  $(".mochi-error-retry").fire("click");
   await flush();
   await flush();
   view.sync();
@@ -235,4 +236,5 @@ test("erro na 1ª mensagem reverte State.chatHistory, preserva State.droppedFile
   assert.equal(reqs[1].context?.kind, "file");
   assert.equal(reqs[1].context?.path, "C:\\tmp\\doc.txt");
   assert.equal(State.chatHistory.length, 2);
+  assert.equal($(".mochi-run-error").hidden, true);
 });

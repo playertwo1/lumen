@@ -4,6 +4,7 @@
 
 import { h, clear } from "../../views/dom";
 import { t } from "../../i18n/i18n";
+import { liveBannerSlot } from "../../core/live-region";
 import {
   FlowBridge,
   type AppStyle,
@@ -11,7 +12,8 @@ import {
   type SummaryEngine,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { pageSave } from "../save";
+import { pageSave, undoBanner } from "../save";
+import { createAssetTransfer } from "../flow-transfer";
 import {
   button,
   card,
@@ -59,20 +61,47 @@ export function cleanupDestination(engine: SummaryEngine): string {
 export async function stylesPage(page: HTMLElement, ctx: HubContext) {
   const status = await ctx.refresh();
   let styles: AppStyle[] = (await FlowBridge.styles()) ?? [];
+  let writeRef: ReturnType<typeof pageSave> | null = null;
+  const write: ReturnType<typeof pageSave> = (fn) =>
+    writeRef ? writeRef(fn) : Promise.resolve("pending");
+  const undo = undoBanner(page, { append: false });
+  const notice = liveBannerSlot({
+    class: "hub-status-ok",
+    hideWhenEmpty: true,
+  });
+  const showNotice = (msg: string) => {
+    if (msg) notice.show(msg);
+    else notice.clear();
+  };
+  const transfer = createAssetTransfer({
+    kind: "styles",
+    write,
+    onBeforeAction: () => undo.clear(),
+    onNotice: showNotice,
+    onImported: async () => {
+      styles = (await FlowBridge.styles()) ?? [];
+      drawApps();
+      void fillAdd();
+    },
+  });
   page.append(
     ctx.hero(
       "styles",
       t("Styles"),
       "A IA escolhida limpa o que você fala, no estilo do app em que você escreve.",
+      transfer.buttons,
     ),
   );
-  const write = pageSave(page);
+  writeRef = pageSave(page);
+  page.append(undo.el, notice.el, transfer.previewEl);
   const save = async (next: AppStyle[]) => {
+    showNotice("");
     const result = await write(() => FlowBridge.setStyles(next));
-    if (result === "pending") return;
+    if (result === "pending") return false;
     if (result === "saved") styles = next;
     // Restore the actual selection as well when the native store rejects it.
     drawApps();
+    return result === "saved";
   };
 
   const perApp = h("div", {});
@@ -96,7 +125,28 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
             { labelledByRow: true },
           ),
           iconButton("x", t("Delete"), () => {
-            void save(styles.filter((x) => x.id !== s.id));
+            const index = styles.findIndex((x) => x.id === s.id);
+            const removed = s;
+            void save(styles.filter((x) => x.id !== s.id)).then((ok) => {
+              if (!ok) return;
+              void fillAdd();
+              undo.show(
+                `Estilo de «${removed.name}» removido.`,
+                async () => {
+                  if (styles.some((x) => x.id === removed.id)) return true;
+                  const restored = [...styles];
+                  restored.splice(
+                    Math.max(0, Math.min(index, restored.length)),
+                    0,
+                    removed,
+                  );
+                  const restoredOk = await save(restored);
+                  if (restoredOk) void fillAdd();
+                  return restoredOk;
+                },
+                `Estilo de «${removed.name}» restaurado.`,
+              );
+            });
           }),
         ),
       );

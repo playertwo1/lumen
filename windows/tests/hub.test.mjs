@@ -1238,16 +1238,16 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   const input = dialog.find(".hub-palette-input")[0];
   const tabs = dialog.find(".hub-palette-tab");
 
-  // Scope tabs display visible prefix badges on the four non-all scopes.
+  // Scope tabs display visible prefix badges on the five non-all scopes.
   const prefixes = tabs.map(
     (tab) => tab.find(".hub-palette-tab-prefix")[0]?.textContent ?? "",
   );
-  assert.deepEqual(prefixes, ["", ">", "#", "@", "/"]);
+  assert.deepEqual(prefixes, ["", ">", "#", "@", "/", ":"]);
 
   // Roving tabindex via wireTablist: only the selected tab has tabindex="0".
   assert.deepEqual(
     tabs.map((tab) => tab.getAttribute("tabindex")),
-    ["0", "-1", "-1", "-1", "-1"],
+    ["0", "-1", "-1", "-1", "-1", "-1"],
   );
 
   // ArrowRight on the active scope tab moves selection and focus to "> Ações".

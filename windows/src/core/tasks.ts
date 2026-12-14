@@ -179,6 +179,12 @@ export interface UndoCompleteOutcome {
 
 export type TaskUndoAction =
   | {
+      kind: "create";
+      taskId: string;
+      title: string;
+      dueSummary?: string | null;
+    }
+  | {
       kind: "complete";
       taskId: string;
       title: string;
