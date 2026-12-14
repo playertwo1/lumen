@@ -194,7 +194,6 @@ impl CaptureArbiter {
 }
 
 impl CaptureLease {
-    #[cfg(test)]
     pub(crate) fn owner(&self) -> CaptureOwner {
         self.owner
     }
