@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.8.10 — 14 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.9: o lote E (#416, com as PRs #410 a #414) e a #417. A lista por PR está em [windows-v0.8.10-notes.md](docs/arquivadas/releases/windows-v0.8.10-notes.md).
+
+- **Ilha em qualquer borda:** a ilha pode ficar grudada embaixo, nas laterais e nos quatro cantos, com o desenho de aba saindo da borda, e o painel grande abre a partir do lugar dela.
+- **Ditado:** falha da área de transferência tem fase e mensagem próprias na pílula, sem confundir com microfone indisponível; cópia e teste de microfone saem da thread principal.
+- **Falas proativas:** janelas de fala calculadas no horário local do Windows, não mais fixas em UTC-3, e agendador morto removido.
+- **Anotador:** o console de personas virou uma gaveta recolhível de ferramentas avançadas, com confirmação antes de restaurar as personas padrão.
+- **Visual do painel:** o painel grande passa a usar os tokens compartilhados `--hub-*` e `--radius-*`, com verificação de desvio de CSS no CI.
+
 ## Windows 0.8.9 — 14 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.8, em quatro lotes de PRs (#404, #406, #407 e #408) mais a #405. A lista por PR está em [windows-v0.8.9-notes.md](docs/arquivadas/releases/windows-v0.8.9-notes.md).

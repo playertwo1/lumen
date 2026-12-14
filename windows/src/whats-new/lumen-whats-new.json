@@ -1,6 +1,31 @@
 {
   "releases": [
     {
+      "version": "0.8.10",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": { "pt-BR": "Ilha em qualquer borda" },
+          "detail": { "pt-BR": "Arraste a ilha para baixo, para uma lateral ou um canto: ela gruda ali e o painel abre a partir dela." }
+        },
+        {
+          "icon": "mic",
+          "title": { "pt-BR": "Aviso certo no ditado" },
+          "detail": { "pt-BR": "Quando a área de transferência falha, a pílula diz isso, sem acusar o microfone." }
+        },
+        {
+          "icon": "clock",
+          "title": { "pt-BR": "Falas no seu horário" },
+          "detail": { "pt-BR": "As falas do Lumen seguem o horário configurado no Windows, em qualquer fuso." }
+        },
+        {
+          "icon": "checklist",
+          "title": { "pt-BR": "Personas mais simples" },
+          "detail": { "pt-BR": "No Anotador, as ferramentas avançadas ficam numa gaveta e restaurar as personas padrão pede confirmação." }
+        }
+      ]
+    },
+    {
       "version": "0.8.9",
       "items": [
         {
