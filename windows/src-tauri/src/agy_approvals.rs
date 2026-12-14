@@ -138,9 +138,7 @@ pub fn agy_approvals_set_enabled(
     shared: State<Shared>,
     enabled: bool,
 ) -> Result<AgyApprovalsStatus, String> {
-    if window.label() != crate::HUB_LABEL {
-        return Err("only the Coucou window may change this".into());
-    }
+    crate::window_guard::only_hub_with_error(&window, "only the Coucou window may change this")?;
     let updated = {
         let mut current = shared.settings.lock().unwrap();
         current.agy_approvals_enabled = enabled;

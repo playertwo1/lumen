@@ -301,6 +301,19 @@ impl Store {
         &self.folder
     }
 
+    pub fn empty() -> Store {
+        Store {
+            history: Vec::new(),
+            stats: Stats::default(),
+            words: Words::default(),
+            snippets: Vec::new(),
+            app_styles: default_app_styles(),
+            prefs: Prefs::default(),
+            last_unkept: None,
+            folder: Self::folder(),
+        }
+    }
+
     pub fn load() -> Store {
         Self::load_from(Self::folder())
     }
