@@ -572,6 +572,8 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   const trigger = root.querySelector(".hub-palette-trigger");
   assert.ok(trigger);
   trigger.fire("click");
+  await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 10; i++) await Promise.resolve();
 
   const searchInput = docA.body.querySelector(".hub-palette-input");
   assert.ok(searchInput);

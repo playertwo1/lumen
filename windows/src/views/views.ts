@@ -26,7 +26,6 @@ import { State, type AgentTask } from "../core/state";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { pruneMiniBots } from "../mochi/minibots";
 import { buildPill } from "./pills";
-import { buildFalaView } from "./fala";
 import type { PainelArea } from "../core/painel";
 import type { IntegrationCardHooks } from "./integrations";
 import { pillDefinition, sessionSubtitle } from "../core/pills";
@@ -46,7 +45,7 @@ import type { SpotifyPillHost } from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
 import { PLAYER_ID } from "../core/music";
 import { COUCOUDORO_ID } from "../core/coucoudoro";
-import { AVISOS_WINDOWS_ID } from "../core/avisos-windows";
+import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { focusTargetLabel } from "../core/compact";
@@ -2101,7 +2100,6 @@ export function buildViews(
     note: () => buildNote(),
     capture: () => buildCapture(actions),
     settings: () => buildSettings(actions),
-    fala: () => buildFalaView(actions),
     // Not in the Windows v1: sending a file by email, window attach + web result.
     mail: () =>
       buildPlaceholder(tl("Sending by email isn't in this version."), ""),
@@ -2132,6 +2130,7 @@ export function buildViews(
   const asyncFactories: Partial<
     Record<IslandViewName, () => Promise<ViewHost>>
   > = {
+    fala: async () => (await import("./fala")).buildFalaView(actions),
     painel: async () => (await import("../painel/painel")).buildPainel(actions),
     prompt: async () => (await import("./chat")).buildPrompt(onHeightChange),
     upload: async () => (await loadUpload()).buildUpload(),

@@ -4,9 +4,7 @@
 // transferência no clique do dono.
 
 import { codigoDoTexto } from "./codigo-verificacao";
-
-export const AVISOS_WINDOWS_ID = "integration_avisos_windows";
-export const AVISOS_WINDOWS_COLOR = "#8B93FF";
+export { AVISOS_WINDOWS_COLOR, AVISOS_WINDOWS_ID } from "./avisos-windows-id";
 
 export type AcessoAvisos = "unspecified" | "allowed" | "denied" | "unavailable";
 

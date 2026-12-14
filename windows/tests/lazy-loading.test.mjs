@@ -29,6 +29,7 @@ window.innerWidth ??= 720;
 window.devicePixelRatio ??= 1;
 document.addEventListener ??= () => {};
 document.removeEventListener ??= () => {};
+document.getElementById ??= () => null;
 
 const { State } = await import("../src/core/state.ts");
 const { Island } = await import("../src/island/island.ts");
@@ -348,6 +349,8 @@ test("views.ts and settings/main.ts have no static imports of code-split feature
   );
   const splitViews = [
     "../painel/painel",
+    "../core/avisos-windows",
+    "./fala",
     "./chat",
     "./upload",
     "./recap",
@@ -384,12 +387,46 @@ test("views.ts and settings/main.ts have no static imports of code-split feature
     resolve(windowsRoot, "src/island/island.ts"),
     "utf8",
   );
-  for (const mod of ["../upload/canvas", "../upload/sequence"]) {
+  for (const mod of [
+    "../upload/canvas",
+    "../upload/sequence",
+    "../core/painel",
+    "../core/bom-dia",
+    "../core/falas",
+  ]) {
     const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     assert.doesNotMatch(
       islandSrc,
       new RegExp(`^import\\s+(?!type\\b).*from\\s+["']${escaped}["']`, "m"),
       `island/island.ts must not statically import ${mod}`,
+    );
+  }
+
+  const mainSrc = readFileSync(resolve(windowsRoot, "src/main.ts"), "utf8");
+  for (const mod of [
+    "./recap/recap",
+    "./whats-new/controller",
+    "./core/bom-dia",
+    "./core/falas",
+  ]) {
+    const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.doesNotMatch(
+      mainSrc,
+      new RegExp(`^import\\s+(?!type\\b).*from\\s+["']${escaped}["']`, "m"),
+      `main.ts must not statically import ${mod}`,
+    );
+  }
+
+  const hubShellSrc = readFileSync(
+    resolve(windowsRoot, "src/hub/shell.ts"),
+    "utf8",
+  );
+  for (const mod of ["./command-index", "./command-palette"]) {
+    const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    assert.doesNotMatch(
+      hubShellSrc,
+      new RegExp(`^import\\s+(?!type\\b).*from\\s+["']${escaped}["']`, "m"),
+      `hub/shell.ts must not statically import ${mod}`,
     );
   }
 
@@ -420,6 +457,15 @@ test("views.ts and settings/main.ts have no static imports of code-split feature
     "./claude-models",
     "./backup",
     "./updates",
+    "./page-general",
+    "./page-pills",
+    "./page-agents",
+    "./page-chat",
+    "./page-integrations",
+    "./page-shortcuts",
+    "../hub/conectar",
+    "../core/avisos-windows",
+    "../core/falas",
   ];
   for (const mod of splitSettings) {
     const escaped = mod.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -729,5 +775,216 @@ test("lazy overview card loads once, caches instance on revisit, and drops stale
     State.focusId = prevFocusId;
     State.mode = prevMode;
     State.view = prevView;
+  }
+});
+
+test("Falas.aoSair() is a no-op before bom-dia loads and runs once bom-dia is loaded", async () => {
+  const { isFalaLeaveHandlerRegistered, notifyFalaLeave } = await import(
+    "../src/core/bom-dia-slot.ts"
+  );
+  const prevInvoke = internals.invoke;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevMode = State.mode;
+  const prevView = State.view;
+  const calls = [];
+  internals.metadata = {
+    currentWindow: { label: "main" },
+    currentWebview: { label: "main" },
+  };
+  internals.invoke = (cmd, args) => {
+    calls.push({ cmd, args });
+    return Promise.resolve(null);
+  };
+  const stepFrame = makeFrameDriver();
+  try {
+    assert.equal(
+      isFalaLeaveHandlerRegistered(),
+      false,
+      "bom-dia leave handler must not be registered before bom-dia loads",
+    );
+    new Island(dom.root());
+    State.mode = "compact";
+    State.view = "overview";
+    stepFrame();
+    notifyFalaLeave();
+    assert.equal(
+      calls.filter(
+        (c) => c.cmd === "voice_stop_fala" || c.cmd === "proativo_registrar",
+      ).length,
+      0,
+      "leaving non-fala view before bom-dia loads must be a no-op",
+    );
+
+    const { Falas } = await import("../src/core/bom-dia.ts");
+    assert.equal(
+      isFalaLeaveHandlerRegistered(),
+      true,
+      "loading core/bom-dia.ts must register Falas.aoSair()",
+    );
+    let aoSairCalls = 0;
+    const origAoSair = Falas.aoSair.bind(Falas);
+    Falas.aoSair = () => {
+      aoSairCalls += 1;
+      origAoSair();
+    };
+    try {
+      notifyFalaLeave();
+      assert.equal(
+        aoSairCalls,
+        1,
+        "notifyFalaLeave must invoke Falas.aoSair() after bom-dia loads",
+      );
+    } finally {
+      Falas.aoSair = origAoSair;
+    }
+  } finally {
+    globalThis.requestAnimationFrame = prevRaf;
+    internals.invoke = prevInvoke;
+    delete internals.metadata;
+    State.mode = prevMode;
+    State.view = prevView;
+  }
+});
+
+test("Hub does not instantiate command palette before Ctrl+K or hub-open-palette and caches it once loaded", async () => {
+  const prevInvoke = internals.invoke;
+  const prevAdd = window.addEventListener;
+  const prevRemove = window.removeEventListener;
+  const prevTransform = internals.transformCallback;
+  const windowListeners = new Map();
+  const eventListeners = new Map();
+
+  window.addEventListener = (type, fn) => {
+    if (!windowListeners.has(type)) windowListeners.set(type, new Set());
+    windowListeners.get(type).add(fn);
+  };
+  window.removeEventListener = (type, fn) => {
+    windowListeners.get(type)?.delete(fn);
+  };
+
+  let nextId = 1;
+  internals.metadata = {
+    currentWindow: { label: "settings" },
+    currentWebview: { label: "settings" },
+  };
+  internals.transformCallback = (fn) => {
+    const id = nextId++;
+    eventListeners.set(id, fn);
+    return id;
+  };
+  const eventMap = new Map();
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") {
+      const list = eventMap.get(args.event) ?? [];
+      list.push(args.handler);
+      eventMap.set(args.event, list);
+      return args.handler;
+    }
+    if (cmd === "plugin:event|unlisten") return null;
+    return null;
+  };
+
+  const emitTauri = (name, payload) => {
+    for (const id of eventMap.get(name) ?? []) {
+      eventListeners.get(id)?.({ event: name, id, payload });
+    }
+  };
+
+  const { startHub } = await import("../src/hub/shell.ts");
+  try {
+    const root = dom.root();
+    const hub = await startHub(root, {
+      version: "0.0.0-test",
+      flowPages: { dictation: async () => {} },
+      renderNotch: async () => () => {},
+    });
+
+    assert.equal(document.body.querySelector(".hub-palette-scrim"), null);
+    emitTauri("hub-visible", true);
+    emitTauri("tasks-changed", null);
+    await flush(10);
+    assert.equal(document.body.querySelector(".hub-palette-scrim"), null);
+    hub.closePalette();
+
+    let prevented = false;
+    for (const fn of windowListeners.get("keydown") ?? []) {
+      fn({
+        key: "k",
+        ctrlKey: true,
+        metaKey: false,
+        altKey: false,
+        shiftKey: false,
+        preventDefault() {
+          prevented = true;
+        },
+        stopPropagation() {},
+      });
+    }
+    assert.equal(prevented, true);
+    await new Promise((r) => setImmediate(r));
+    await flush(20);
+
+    const dialog = document.body.querySelector(".hub-palette-scrim");
+    assert.ok(dialog, "Ctrl+K must load and open command palette");
+
+    hub.closePalette();
+    assert.equal(document.body.querySelector(".hub-palette-scrim"), null);
+    emitTauri("hub-open-palette", null);
+    assert.ok(
+      document.body.querySelector(".hub-palette-scrim"),
+      "subsequent hub-open-palette reopens cached palette synchronously",
+    );
+    hub.closePalette();
+  } finally {
+    window.addEventListener = prevAdd;
+    window.removeEventListener = prevRemove;
+    internals.invoke = prevInvoke;
+    internals.transformCallback = prevTransform;
+    delete internals.metadata;
+  }
+});
+
+test("switching Notch tabs via renderNotch drops stale async renders", async () => {
+  const prevInvoke = internals.invoke;
+  let resolveSlowShortcuts;
+  internals.invoke = (cmd) => {
+    if (cmd === "shortcuts_status") {
+      return new Promise((resolve) => {
+        resolveSlowShortcuts = () =>
+          resolve({ bindings: {}, conflicts: [], available: true });
+      });
+    }
+    return Promise.resolve(null);
+  };
+  const { renderNotch } = await import("../src/settings/main.ts");
+  try {
+    const staleContainer = dom.root();
+    const activeContainer = dom.root();
+
+    const slowRender = renderNotch("shortcuts", staleContainer);
+    await new Promise((r) => setImmediate(r));
+    await flush(20);
+    assert.equal(
+      typeof resolveSlowShortcuts,
+      "function",
+      "shortcuts IPC should be in flight",
+    );
+
+    await renderNotch("phone", activeContainer);
+    assert.ok(
+      activeContainer.children.length > 0,
+      "active phone tab should render",
+    );
+
+    resolveSlowShortcuts();
+    await slowRender;
+    await flush(10);
+    assert.equal(
+      staleContainer.children.length,
+      0,
+      "stale Notch tab render must be dropped after switching tabs",
+    );
+  } finally {
+    internals.invoke = prevInvoke;
   }
 });

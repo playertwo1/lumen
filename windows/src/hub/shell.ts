@@ -28,9 +28,38 @@ import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
 import { errorState, decorativeCanvas, icon, keyLabel } from "./ui";
 import type { PageSearchDescriptor } from "./search";
-import { createCommandIndex } from "./command-index";
-import { createCommandPalette } from "./command-palette";
 import { ActionCardsBridge } from "../core/action-cards";
+
+type PaletteModules = {
+  createCommandIndex: typeof import("./command-index").createCommandIndex;
+  createCommandPalette: typeof import("./command-palette").createCommandPalette;
+};
+type CommandPaletteHandle = ReturnType<PaletteModules["createCommandPalette"]>;
+
+let paletteModsLoaded: PaletteModules | null = null;
+let paletteModsPending: Promise<PaletteModules> | null = null;
+
+function loadPaletteModules(): Promise<PaletteModules> {
+  if (paletteModsLoaded) return Promise.resolve(paletteModsLoaded);
+  if (!paletteModsPending) {
+    paletteModsPending = Promise.all([
+      import("./command-index"),
+      import("./command-palette"),
+    ])
+      .then(([indexMod, paletteMod]) => {
+        paletteModsLoaded = {
+          createCommandIndex: indexMod.createCommandIndex,
+          createCommandPalette: paletteMod.createCommandPalette,
+        };
+        return paletteModsLoaded;
+      })
+      .catch((err) => {
+        paletteModsPending = null;
+        throw err;
+      });
+  }
+  return paletteModsPending;
+}
 
 export type PageId =
   | "dictation"
@@ -938,32 +967,87 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     navClose.title = t("Close navigation");
   });
 
-  const commandIndex = createCommandIndex({
-    getPages: () => visibleSearchPages(status.platform, pilotOn),
-    getPageTitle: (pageId) =>
-      ALL.find((p) => p.id === pageId)?.title() ?? pageId,
-    getPageIcon: (pageId) =>
-      ALL.find((p) => p.id === pageId)?.icon ?? "sliders",
-    getVisiblePages: () => visiblePages,
-    getPlatform: () => status.platform,
-    getDictationEnabled: () => status.prefs.enabled,
-    getShortcutBindings: opts.getShortcutBindings,
-  });
+  let palette: CommandPaletteHandle | null = null;
+  let palettePending: Promise<CommandPaletteHandle | null> | null = null;
+  let paletteDisposed = false;
 
-  const palette = createCommandPalette({
-    index: commandIndex,
-    navigate: (page, anchor, target) => {
-      closeDrawer(false);
-      void show(page, anchor, { userInitiated: true, target });
-    },
-    setPrefs: (change) => ctx.setPrefs(change),
-    getDictationEnabled: () => status.prefs.enabled,
-    getShortcutBindings: opts.getShortcutBindings,
-  });
+  const buildPalette = (mods: PaletteModules): CommandPaletteHandle => {
+    const commandIndex = mods.createCommandIndex({
+      getPages: () => visibleSearchPages(status.platform, pilotOn),
+      getPageTitle: (pageId) =>
+        ALL.find((p) => p.id === pageId)?.title() ?? pageId,
+      getPageIcon: (pageId) =>
+        ALL.find((p) => p.id === pageId)?.icon ?? "sliders",
+      getVisiblePages: () => visiblePages,
+      getPlatform: () => status.platform,
+      getDictationEnabled: () => status.prefs.enabled,
+      getShortcutBindings: opts.getShortcutBindings,
+    });
+    return mods.createCommandPalette({
+      index: commandIndex,
+      navigate: (page, anchor, target) => {
+        closeDrawer(false);
+        void show(page, anchor, { userInitiated: true, target });
+      },
+      setPrefs: (change) => ctx.setPrefs(change),
+      getDictationEnabled: () => status.prefs.enabled,
+      getShortcutBindings: opts.getShortcutBindings,
+    });
+  };
+
+  const ensurePalette = (): Promise<CommandPaletteHandle | null> => {
+    if (paletteDisposed) return Promise.resolve(null);
+    if (palette) return Promise.resolve(palette);
+    if (paletteModsLoaded) {
+      palette = buildPalette(paletteModsLoaded);
+      return Promise.resolve(palette);
+    }
+    if (!palettePending) {
+      palettePending = loadPaletteModules()
+        .then((mods) => {
+          if (paletteDisposed) return null;
+          palette ??= buildPalette(mods);
+          return palette;
+        })
+        .catch((err) => {
+          palettePending = null;
+          throw err;
+        });
+    }
+    return palettePending;
+  };
+
+  const openPalette = () => {
+    if (paletteDisposed) return;
+    if (palette) {
+      palette.open();
+      return;
+    }
+    if (paletteModsLoaded) {
+      palette = buildPalette(paletteModsLoaded);
+      palette.open();
+      return;
+    }
+    void ensurePalette().then((p) => p?.open());
+  };
+
+  const togglePalette = () => {
+    if (paletteDisposed) return;
+    if (palette) {
+      palette.toggle();
+      return;
+    }
+    if (paletteModsLoaded) {
+      palette = buildPalette(paletteModsLoaded);
+      palette.toggle();
+      return;
+    }
+    void ensurePalette().then((p) => p?.toggle());
+  };
 
   paletteTrigger.addEventListener("click", () => {
     if (drawerOpen) closeDrawer(true);
-    palette.open();
+    openPalette();
   });
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
@@ -976,12 +1060,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       e.preventDefault();
       e.stopPropagation();
       if (drawerOpen) closeDrawer(true);
-      palette.toggle();
+      togglePalette();
     }
   };
   window.addEventListener("keydown", onWindowKeyDown);
   activeHubPaletteCleanup = () => {
-    palette.destroy();
+    paletteDisposed = true;
+    palette?.destroy();
+    palette = null;
+    palettePending = null;
     if (typeof window.removeEventListener === "function") {
       window.removeEventListener("keydown", onWindowKeyDown);
     }
@@ -999,13 +1086,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   await show(current);
 
   void onEvent<boolean>("hub-visible", (visible) => {
-    if (visible) palette.invalidate();
+    if (visible) palette?.invalidate();
   });
   void onEvent("hub-open-palette", () => {
-    palette.open();
+    openPalette();
   });
   void onEvent("tasks-changed", () => {
-    palette.invalidate();
+    palette?.invalidate();
   });
   void onEvent<string>("hub-page", (page) => {
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
@@ -1033,7 +1120,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       void show(current);
     },
     current: () => current,
-    openPalette: () => palette.open(),
-    closePalette: () => palette.close(),
+    openPalette: () => openPalette(),
+    closePalette: () => palette?.close(),
   };
 }
