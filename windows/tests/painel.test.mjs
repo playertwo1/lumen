@@ -2126,8 +2126,21 @@ test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item
   const aba = await import("../src/core/aba-github.ts");
   assert.equal(aba.githubConnection(undefined).kind, "connect");
   assert.equal(
+    aba.githubConnection({ configured: true, error: null, data: {} }, false)
+      .kind,
+    "disabled",
+  );
+  assert.equal(
     aba.githubConnection({ configured: true, error: null, data: {} }).kind,
     "loading",
+  );
+  assert.deepEqual(
+    aba.githubConnection({
+      configured: false,
+      error: "O GitHub CLI não está logado.",
+      data: {},
+    }),
+    { kind: "error", text: "O GitHub CLI não está logado." },
   );
   assert.deepEqual(
     aba.githubConnection({
@@ -2940,12 +2953,9 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   const now = Date.now();
   const hoje = todayIsoLocal();
   const ontem = formatLocalDate(new Date(now - 864e5));
-  // O evento em andamento tem de começar e terminar no dia local de hoje: logo após 00:00 UTC no CI
-  // o "-10 min" caía em ontem e eventsOnDay deixava a agenda de hoje vazia.
-  const inicioDoDia = new Date(now);
-  inicioDoDia.setHours(0, 0, 0, 0);
-  const fimDoDia = new Date(now);
-  fimDoDia.setHours(23, 59, 59, 999);
+  // Nos 10 primeiros minutos do dia (UTC no CI) o "-10 min" caía em ontem e a agenda de hoje ficava
+  // sem o evento: o início não sai do dia de hoje.
+  const inicioDoDia = new Date(now).setHours(0, 0, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -2953,8 +2963,8 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
       id: "ev1",
       source: "google",
       title: "Revisão sintética",
-      startMs: Math.max(now - 10 * 60e3, inicioDoDia.getTime()),
-      endMs: Math.min(now + 20 * 60e3, fimDoDia.getTime()),
+      startMs: Math.max(now - 10 * 60e3, inicioDoDia),
+      endMs: now + 20 * 60e3,
       allDay: false,
       tz: null,
       link: "https://meet.sintetico.test/dia",
