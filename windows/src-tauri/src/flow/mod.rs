@@ -86,6 +86,144 @@ pub(crate) struct LastFailedTake {
     pub window: Option<u64>,
 }
 
+/// Owner of an active voice-capture microphone session.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CaptureOwner {
+    Dictation,
+    Agent,
+}
+
+impl CaptureOwner {
+    /// Only Flow dictation releases pill keyboard focus when starting a session.
+    pub(crate) fn should_release_pill_focus(self) -> bool {
+        self == Self::Dictation
+    }
+
+    /// Only Flow dictation clears the RAM-buffered failed take on a new capture.
+    pub(crate) fn should_clear_last_failed(self) -> bool {
+        self == Self::Dictation
+    }
+}
+
+#[derive(Debug, Default)]
+struct ArbiterState {
+    active: Option<(CaptureOwner, u64)>,
+    next_id: u64,
+}
+
+/// Coordinates exclusive voice-capture sessions between Flow dictation and the
+/// Right Shift voice agent without holding its lock across I/O or UI events.
+#[derive(Debug, Default)]
+pub(crate) struct CaptureArbiter {
+    state: Mutex<ArbiterState>,
+}
+
+/// Exclusive RAII lease token for a voice-capture session.
+/// Releases the arbiter slot and clears `listening` on drop only if this token
+/// still owns the active lease.
+pub(crate) struct CaptureLease {
+    arbiter: Arc<CaptureArbiter>,
+    owner: CaptureOwner,
+    id: u64,
+    listening: Arc<AtomicBool>,
+    released: bool,
+}
+
+impl CaptureArbiter {
+    pub(crate) fn new() -> Self {
+        Self::default()
+    }
+
+    pub(crate) fn try_acquire(
+        self: &Arc<Self>,
+        owner: CaptureOwner,
+        pending: &AtomicUsize,
+        pill_focused: bool,
+        listening: Arc<AtomicBool>,
+    ) -> Option<CaptureLease> {
+        let mut state = self.state.lock_or_recover();
+        if state.active.is_some() {
+            return None;
+        }
+        if owner == CaptureOwner::Agent && (pill_focused || pending.load(Ordering::SeqCst) > 0) {
+            return None;
+        }
+        let id = state.next_id;
+        state.next_id = state.next_id.wrapping_add(1);
+        state.active = Some((owner, id));
+        Some(CaptureLease {
+            arbiter: Arc::clone(self),
+            owner,
+            id,
+            listening,
+            released: false,
+        })
+    }
+
+    pub(crate) fn active_owner(&self) -> Option<CaptureOwner> {
+        self.state.lock_or_recover().active.map(|(owner, _)| owner)
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub(crate) fn owns(&self, lease: &CaptureLease) -> bool {
+        !lease.released && self.state.lock_or_recover().active == Some((lease.owner, lease.id))
+    }
+
+    fn release(&self, owner: CaptureOwner, id: u64, listening: &AtomicBool) -> bool {
+        let mut state = self.state.lock_or_recover();
+        if state.active == Some((owner, id)) {
+            state.active = None;
+            listening.store(false, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn can_reset_pill_to_idle(
+        &self,
+        owner: CaptureOwner,
+        pending: &AtomicUsize,
+    ) -> bool {
+        match self.active_owner() {
+            Some(current) if current != owner => false,
+            Some(_) => true,
+            None => owner != CaptureOwner::Agent || pending.load(Ordering::SeqCst) == 0,
+        }
+    }
+}
+
+impl CaptureLease {
+    #[cfg(test)]
+    pub(crate) fn owner(&self) -> CaptureOwner {
+        self.owner
+    }
+
+    pub(crate) fn mark_listening(&self) -> bool {
+        let state = self.arbiter.state.lock_or_recover();
+        if !self.released && state.active == Some((self.owner, self.id)) {
+            self.listening.store(true, Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub(crate) fn release(&mut self) -> bool {
+        if self.released {
+            return false;
+        }
+        self.released = true;
+        self.arbiter.release(self.owner, self.id, &self.listening)
+    }
+}
+
+impl Drop for CaptureLease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 pub struct Flow {
     pub store: Mutex<Store>,
     running: Mutex<Option<Running>>,
@@ -98,6 +236,8 @@ pub struct Flow {
     pending: Arc<AtomicUsize>,
     /// True while a dictation microphone session (`Listening`) is active.
     listening: Arc<AtomicBool>,
+    /// Exclusive session arbiter coordinating dictation and voice-agent capture.
+    capture_arbiter: Arc<CaptureArbiter>,
 }
 
 /// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
@@ -146,9 +286,61 @@ impl Flow {
         *self.last_failed.lock_or_recover() = None;
     }
 
+    pub(crate) fn try_acquire_capture(
+        &self,
+        owner: CaptureOwner,
+        pill_focused: bool,
+    ) -> Option<CaptureLease> {
+        self.capture_arbiter
+            .try_acquire(owner, &self.pending, pill_focused, self.listening.clone())
+    }
+
+    pub(crate) fn active_capture_owner(&self) -> Option<CaptureOwner> {
+        self.capture_arbiter.active_owner()
+    }
+
+    #[cfg_attr(not(windows), allow(dead_code))]
+    fn owns_capture(&self, listening: &Listening) -> bool {
+        self.capture_arbiter.owns(&listening.lease)
+    }
+
+    pub(crate) fn can_reset_pill_to_idle(&self, owner: CaptureOwner) -> bool {
+        self.capture_arbiter
+            .can_reset_pill_to_idle(owner, &self.pending)
+    }
+
+    pub(crate) fn reset_pill_to_idle(&self, app: &AppHandle, owner: CaptureOwner) -> bool {
+        if !self.can_reset_pill_to_idle(owner) {
+            return false;
+        }
+        let mut reset = false;
+        pill::update(app, |s| {
+            if self.can_reset_pill_to_idle(owner) {
+                s.phase = "idle".into();
+                reset = true;
+            }
+        });
+        reset
+    }
+
     #[cfg(test)]
     pub(crate) fn is_listening(&self) -> bool {
         self.listening.load(Ordering::SeqCst)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_tests() -> Self {
+        let dir = std::env::temp_dir().join(format!("lumen-flow-test-{}", std::process::id()));
+        Self {
+            store: Mutex::new(Store::load_from(dir)),
+            running: Mutex::new(None),
+            mic_test: Mutex::new(None),
+            epoch: logic::CancelEpoch::default(),
+            last_failed: Mutex::new(None),
+            pending: Arc::new(AtomicUsize::new(0)),
+            listening: Arc::new(AtomicBool::new(false)),
+            capture_arbiter: Arc::new(CaptureArbiter::new()),
+        }
     }
 }
 
@@ -241,6 +433,7 @@ pub fn setup(app: &AppHandle) {
         last_failed: Mutex::new(None),
         pending: Arc::new(AtomicUsize::new(0)),
         listening: Arc::new(AtomicBool::new(false)),
+        capture_arbiter: Arc::new(CaptureArbiter::new()),
     });
     app.manage(flow.clone());
     let app = app.clone();
@@ -363,13 +556,13 @@ struct Listening {
     /// «Melhorar gravações baixas», como estava ao começar a gravação.
     boost: bool,
     preview: Option<live_preview::Preview>,
-    /// Cleared on drop so retry guards know listening has ended.
-    active_flag: Arc<AtomicBool>,
+    /// Exclusive capture lease; dropping releases `flow.listening` only if still owner.
+    lease: CaptureLease,
 }
 
 impl Drop for Listening {
     fn drop(&mut self) {
-        self.active_flag.store(false, Ordering::SeqCst);
+        self.lease.release();
     }
 }
 
@@ -424,7 +617,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 } else {
                     logic.lock();
                     if listening.is_none() {
-                        listening = begin(&app, &flow);
+                        listening = begin(&app, &flow, CaptureOwner::Dictation);
                         if listening.is_none() {
                             logic.reset();
                         }
@@ -460,14 +653,14 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
         match action {
             Action::None => {}
             Action::Start => {
-                listening = begin(&app, &flow);
+                listening = begin(&app, &flow, CaptureOwner::Dictation);
                 if listening.is_none() {
                     logic.reset();
                 }
             }
             Action::Restart => {
                 drop(listening.take());
-                listening = begin(&app, &flow);
+                listening = begin(&app, &flow, CaptureOwner::Dictation);
                 if listening.is_none() {
                     logic.reset();
                 }
@@ -476,7 +669,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 if let Some(l) = listening.take() {
                     finish(&app, &flow, l, pending.clone(), event_at);
                 }
-                listening = begin(&app, &flow);
+                listening = begin(&app, &flow, CaptureOwner::Dictation);
                 if listening.is_none() {
                     logic.reset();
                 }
@@ -497,16 +690,20 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                         record_cancelled_listening(&flow, &l);
                     }
                 }
-                pill::update(&app, |s| {
-                    s.phase = "idle".into();
-                    s.live_preview = None;
-                });
+                if flow.can_reset_pill_to_idle(CaptureOwner::Dictation) {
+                    pill::update(&app, |s| {
+                        if flow.can_reset_pill_to_idle(CaptureOwner::Dictation) {
+                            s.phase = "idle".into();
+                            s.live_preview = None;
+                        }
+                    });
+                }
             }
             Action::Finish => {
                 if let Some(l) = listening.take() {
                     finish(&app, &flow, l, pending.clone(), event_at);
                 } else {
-                    pill::update(&app, |s| s.phase = "idle".into());
+                    flow.reset_pill_to_idle(&app, CaptureOwner::Dictation);
                 }
             }
         }
@@ -546,6 +743,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 speech::preload_profile(l.profile);
             }
             if !l.retry_cleared
+                && l.lease.owner().should_clear_last_failed()
                 && should_clear_retry_on_dictation(
                     logic.is_holding(),
                     logic.is_locked(),
@@ -584,7 +782,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
             }
         }
     }
-    pill::update(&app, |s| s.phase = "idle".into());
+    flow.reset_pill_to_idle(&app, CaptureOwner::Dictation);
 }
 
 /// The user cancelled (the cancel key or the pill's ✕): whatever was heard and is still being written
@@ -600,7 +798,8 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 }
 
 /// Opens the microphone. None (and the pill says why) when it can't.
-fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
+fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Listening> {
+    let lease = flow.try_acquire_capture(owner, pill::is_focused(app))?;
     // Stop any live microphone test before opening the mic for real dictation.
     stop_mic_test(app, flow);
     let (profile, mic, boost) = {
@@ -611,7 +810,11 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             store.prefs.boost_quiet,
         )
     };
-    let prior_window = pill::release_focus(app);
+    let prior_window = if owner.should_release_pill_focus() {
+        pill::release_focus(app)
+    } else {
+        None
+    };
     // Capture target app and window atomically before microphone startup so focus
     // cannot drift while the audio device opens and failure telemetry keeps the target bucket.
     let (raw_app, raw_window) = match os::foreground_target() {
@@ -655,7 +858,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     match capture {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
-            flow.listening.store(true, Ordering::SeqCst);
+            lease.mark_listening();
             pill::update(app, |s| {
                 s.phase = "listening".into();
                 s.live_preview = None;
@@ -683,7 +886,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
                 profile,
                 boost,
                 preview: preview.then(|| live_preview::Preview::new(profile, boost)),
-                active_flag: flow.listening.clone(),
+                lease,
             })
         }
         Err(err) => {
@@ -928,7 +1131,7 @@ fn finish(
     pending: Arc<AtomicUsize>,
     release_at: Instant,
 ) {
-    if !l.retry_cleared {
+    if !l.retry_cleared && l.lease.owner().should_clear_last_failed() {
         l.retry_cleared = true;
         flow.clear_last_failed();
         dismiss_retry_announcement(app);
@@ -1352,7 +1555,7 @@ struct RetrySlotGuard {
 
 impl RetrySlotGuard {
     fn claim(flow: &Flow) -> Option<Self> {
-        if flow.listening.load(Ordering::SeqCst) {
+        if flow.listening.load(Ordering::SeqCst) || flow.active_capture_owner().is_some() {
             return None;
         }
         if flow
@@ -1362,7 +1565,7 @@ impl RetrySlotGuard {
         {
             return None;
         }
-        if flow.listening.load(Ordering::SeqCst) {
+        if flow.listening.load(Ordering::SeqCst) || flow.active_capture_owner().is_some() {
             flow.pending.fetch_sub(1, Ordering::SeqCst);
             return None;
         }
@@ -2074,16 +2277,7 @@ mod take_tests {
     use super::*;
 
     fn test_flow() -> Flow {
-        let dir = std::env::temp_dir().join(format!("lumen-flow-test-{}", std::process::id()));
-        Flow {
-            store: Mutex::new(Store::load_from(dir)),
-            running: Mutex::new(None),
-            mic_test: Mutex::new(None),
-            epoch: logic::CancelEpoch::default(),
-            last_failed: Mutex::new(None),
-            pending: Arc::new(AtomicUsize::new(0)),
-            listening: Arc::new(AtomicBool::new(false)),
-        }
+        Flow::for_tests()
     }
 
     #[test]
@@ -2706,5 +2900,167 @@ mod take_tests {
             logic.is_locked(),
             0.0
         ));
+    }
+
+    #[test]
+    fn capture_arbiter_enforces_bidirectional_exclusion_and_pending_guard() {
+        let flow = test_flow();
+        assert_eq!(flow.active_capture_owner(), None);
+
+        // Dictation acquires lease; Agent is rejected while Dictation holds it.
+        let dict_lease = flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .expect("idle flow must grant Dictation lease");
+        assert_eq!(dict_lease.owner(), CaptureOwner::Dictation);
+        assert_eq!(flow.active_capture_owner(), Some(CaptureOwner::Dictation));
+        assert!(dict_lease.mark_listening());
+        assert!(flow.is_listening());
+
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .is_none());
+        assert!(flow.is_listening());
+        assert_eq!(flow.active_capture_owner(), Some(CaptureOwner::Dictation));
+
+        // Dropping Dictation lease clears listening and releases the slot.
+        drop(dict_lease);
+        assert!(!flow.is_listening());
+        assert_eq!(flow.active_capture_owner(), None);
+
+        // Agent acquires lease; Dictation is rejected while Agent holds it.
+        let agent_lease = flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .expect("idle flow must grant Agent lease");
+        assert_eq!(agent_lease.owner(), CaptureOwner::Agent);
+        assert!(agent_lease.mark_listening());
+        assert!(flow.is_listening());
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .is_none());
+        assert!(RetrySlotGuard::claim(&flow).is_none());
+
+        drop(agent_lease);
+        assert!(!flow.is_listening());
+        assert_eq!(flow.active_capture_owner(), None);
+
+        // Non-zero pending blocks Agent, while Dictation can still start a new take.
+        flow.pending.store(1, Ordering::SeqCst);
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .is_none());
+        let dict_while_pending = flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .expect("Dictation must still acquire while previous take is pending");
+        drop(dict_while_pending);
+    }
+
+    #[test]
+    fn capture_arbiter_rejects_agent_when_pill_focused_but_allows_dictation() {
+        let flow = test_flow();
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, true)
+            .is_none());
+        assert_eq!(flow.active_capture_owner(), None);
+        assert!(!flow.is_listening());
+
+        let dict_lease = flow
+            .try_acquire_capture(CaptureOwner::Dictation, true)
+            .expect("Dictation must still acquire when pill is focused");
+        assert_eq!(flow.active_capture_owner(), Some(CaptureOwner::Dictation));
+        drop(dict_lease);
+    }
+
+    #[test]
+    fn capture_lease_drop_only_clears_listening_when_still_active_owner() {
+        let flow = test_flow();
+        let dict_lease = flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .expect("Dictation lease");
+        assert!(dict_lease.mark_listening());
+        assert!(flow.is_listening());
+
+        // Synthesize a stale non-owning Agent lease pointing at the same arbiter and flag.
+        let stale_agent_lease = CaptureLease {
+            arbiter: flow.capture_arbiter.clone(),
+            owner: CaptureOwner::Agent,
+            id: 999,
+            listening: flow.listening.clone(),
+            released: false,
+        };
+        assert!(!stale_agent_lease.mark_listening());
+        drop(stale_agent_lease);
+
+        // Active Dictation lease and shared flow.listening must remain intact.
+        assert!(flow.is_listening());
+        assert_eq!(flow.active_capture_owner(), Some(CaptureOwner::Dictation));
+
+        // Dropping the real Dictation lease clears both.
+        drop(dict_lease);
+        assert!(!flow.is_listening());
+        assert_eq!(flow.active_capture_owner(), None);
+    }
+
+    #[test]
+    fn capture_owner_role_policy_preserves_last_failed_and_pill_focus_for_agent() {
+        assert!(CaptureOwner::Dictation.should_release_pill_focus());
+        assert!(CaptureOwner::Dictation.should_clear_last_failed());
+        assert!(!CaptureOwner::Agent.should_release_pill_focus());
+        assert!(!CaptureOwner::Agent.should_clear_last_failed());
+
+        // Simulate a failed dictation take followed by an Agent lease lifecycle:
+        // last_failed must stay available for retry_last.
+        let flow = test_flow();
+        flow.set_last_failed(LastFailedTake {
+            samples: vec![0.1, 0.2, 0.3],
+            profile: DictationProfile::Whisper,
+            boost: false,
+            seconds: 1.0,
+            preview: None,
+            front: None,
+            window: None,
+        });
+
+        let agent_lease = flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .expect("Agent lease");
+        if agent_lease.owner().should_clear_last_failed() {
+            flow.clear_last_failed();
+        }
+        assert!(agent_lease.mark_listening());
+        drop(agent_lease);
+
+        assert!(flow.last_failed().is_some());
+        let retry = RetrySlotGuard::claim(&flow)
+            .expect("retry_last must be claimable after Agent short tap");
+        drop(retry);
+    }
+
+    #[test]
+    fn arbiter_gates_pill_idle_reset_by_owner_and_pending() {
+        let flow = test_flow();
+        assert!(flow.can_reset_pill_to_idle(CaptureOwner::Dictation));
+        assert!(flow.can_reset_pill_to_idle(CaptureOwner::Agent));
+
+        // While Dictation owns capture, Agent cannot reset pill to idle.
+        let dict_lease = flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .expect("Dictation lease");
+        assert!(flow.can_reset_pill_to_idle(CaptureOwner::Dictation));
+        assert!(!flow.can_reset_pill_to_idle(CaptureOwner::Agent));
+        drop(dict_lease);
+
+        // While Dictation has pending work ("thinking"), Agent cannot reset pill to idle.
+        flow.pending.store(1, Ordering::SeqCst);
+        assert!(flow.can_reset_pill_to_idle(CaptureOwner::Dictation));
+        assert!(!flow.can_reset_pill_to_idle(CaptureOwner::Agent));
+        flow.pending.store(0, Ordering::SeqCst);
+
+        // While Agent owns capture, Dictation cannot reset pill to idle.
+        let agent_lease = flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .expect("Agent lease");
+        assert!(flow.can_reset_pill_to_idle(CaptureOwner::Agent));
+        assert!(!flow.can_reset_pill_to_idle(CaptureOwner::Dictation));
+        drop(agent_lease);
     }
 }
