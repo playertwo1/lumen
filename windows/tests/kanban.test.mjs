@@ -1205,6 +1205,34 @@ test("filtros de origem e busca textual atualizam cartões e contadores localmen
     initialCalls,
     "filtragem local não faz novas chamadas IPC",
   );
+
+  // Busca sem resultados exibe barra compacta com Limpar filtros e restaura todos os cartões.
+  search.value = "termo-que-nao-existe";
+  search.fire("input");
+  const emptyBar = page.find(".kb-filter-empty")[0];
+  assert.ok(
+    emptyBar,
+    "filtro sem resultados mostra barra compacta de estado vazio",
+  );
+  assert.equal(emptyBar.getAttribute("role"), "status");
+  assert.match(
+    emptyBar.textContent,
+    /Nenhum item corresponde ao filtro atual\./,
+  );
+  const clearBtn = emptyBar
+    .find("button")
+    .find((b) => b.textContent === "Limpar filtros");
+  assert.ok(clearBtn, "barra vazia oferece botão Limpar filtros");
+  clearBtn.fire("click");
+  assert.equal(page.find(".kb-filter-empty").length, 0);
+  assert.equal(search.value, "");
+  assert.equal(precisaCount(), "2");
+  assert.equal(afazerCount(), "2");
+  assert.equal(
+    document.activeElement,
+    search,
+    "Limpar filtros mantém foco previsível no campo de busca",
+  );
 });
 
 test("gavetas de Limpeza e Orbit começam recolhidas, abrem sob demanda sem recarregar o quadro e Desfazer fica visível", async (t) => {
@@ -1243,11 +1271,21 @@ test("gavetas de Limpeza e Orbit começam recolhidas, abrem sob demanda sem reca
     return undefined;
   };
   const page = root();
-  await kanbanPage(page, makeCtx());
+  const ctx = makeCtx();
+  await kanbanPage(page, ctx);
   const callsAfterLoad = boardCalls;
 
   const mailDrawer = page.find(".kb-drawer")[0];
   const orbitDrawer = page.find(".kb-drawer")[1];
+  assert.equal(mailDrawer.id, "kb-drawer-mail");
+  assert.equal(mailDrawer.getAttribute("role"), "region");
+  assert.equal(
+    mailDrawer.getAttribute("aria-label"),
+    "Conta de e-mail pessoal",
+  );
+  assert.equal(orbitDrawer.id, "kb-drawer-orbit");
+  assert.equal(orbitDrawer.getAttribute("role"), "region");
+  assert.equal(orbitDrawer.getAttribute("aria-label"), "Orbit (trabalho)");
   assert.equal(mailDrawer.hidden, true, "gaveta de e-mail começa recolhida");
   assert.equal(orbitDrawer.hidden, true, "gaveta do Orbit começa recolhida");
 
@@ -1263,14 +1301,86 @@ test("gavetas de Limpeza e Orbit começam recolhidas, abrem sob demanda sem reca
     .find("button")
     .find((b) => b.getAttribute("data-drawer") === "orbit");
   assert.equal(mailBtn.textContent, "Limpeza (3)");
+  assert.equal(mailBtn.getAttribute("aria-controls"), "kb-drawer-mail");
+  assert.equal(mailBtn.getAttribute("aria-expanded"), "false");
   assert.equal(orbitBtn.textContent, "Orbit · Nova pendência");
+  assert.equal(orbitBtn.getAttribute("aria-controls"), "kb-drawer-orbit");
+  assert.equal(orbitBtn.getAttribute("aria-expanded"), "false");
 
+  // Abrir gaveta de e-mail move foco para dentro da gaveta.
   mailBtn.fire("click");
   assert.equal(mailDrawer.hidden, false);
+  assert.equal(mailBtn.getAttribute("aria-expanded"), "true");
   assert.equal(orbitDrawer.hidden, true);
+  assert.ok(
+    mailDrawer.contains(document.activeElement),
+    "abrir a gaveta de e-mail move foco para o primeiro controle focável interno",
+  );
+
+  // Escape fecha a gaveta de e-mail e devolve foco ao gatilho.
+  mailDrawer.fire("keydown", { key: "Escape" });
+  assert.equal(mailDrawer.hidden, true);
+  assert.equal(mailBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(
+    document.activeElement,
+    mailBtn,
+    "Escape na gaveta de e-mail devolve foco ao gatilho",
+  );
+
+  // Botão Fechar da gaveta de e-mail devolve foco ao gatilho.
+  mailBtn.fire("click");
+  const mailCloseBtn = mailDrawer
+    .find("button")
+    .find((b) => b.textContent === "Fechar");
+  assert.ok(mailCloseBtn);
+  mailCloseBtn.fire("click");
+  assert.equal(mailDrawer.hidden, true);
+  assert.equal(
+    document.activeElement,
+    mailBtn,
+    "Fechar na gaveta de e-mail devolve foco ao gatilho",
+  );
+
+  // Abrir gaveta do Orbit move foco para dentro e Escape / Fechar restauram foco ao gatilho.
   orbitBtn.fire("click");
   assert.equal(mailDrawer.hidden, true);
   assert.equal(orbitDrawer.hidden, false);
+  assert.equal(orbitBtn.getAttribute("aria-expanded"), "true");
+  assert.ok(
+    orbitDrawer.contains(document.activeElement),
+    "abrir a gaveta do Orbit move foco para dentro dela",
+  );
+  orbitDrawer.fire("keydown", { key: "Escape" });
+  assert.equal(orbitDrawer.hidden, true);
+  assert.equal(
+    document.activeElement,
+    orbitBtn,
+    "Escape na gaveta do Orbit devolve foco ao gatilho",
+  );
+  orbitBtn.fire("click");
+  const orbitCloseBtn = orbitDrawer
+    .find("button")
+    .find((b) => b.textContent === "Fechar");
+  assert.ok(orbitCloseBtn);
+  orbitCloseBtn.fire("click");
+  assert.equal(orbitDrawer.hidden, true);
+  assert.equal(
+    document.activeElement,
+    orbitBtn,
+    "Fechar na gaveta do Orbit devolve foco ao gatilho",
+  );
+
+  // ctx.onLeave limpa listeners de teclado da página.
+  orbitBtn.fire("click");
+  assert.equal(orbitDrawer.hidden, false);
+  ctx.onLeave?.();
+  orbitDrawer.fire("keydown", { key: "Escape" });
+  assert.equal(
+    orbitDrawer.hidden,
+    false,
+    "após onLeave o listener de Escape das gavetas não dispara mais",
+  );
+
   assert.equal(
     boardCalls,
     callsAfterLoad,
@@ -1307,6 +1417,11 @@ test("Retomar sessão chama kanban_open_session com o id do cartão e informa er
     .find("button")
     .find((b) => b.textContent === "Retomar sessão");
   assert.ok(resumeBtn, "cartão de sessão exibe Retomar sessão");
+  assert.equal(
+    resumeBtn.getAttribute("aria-label"),
+    "Retomar sessão: Claude Code · site",
+    "Retomar sessão expõe aria-label contextual com o título do cartão",
+  );
   resumeBtn.fire("click");
   await flush();
   assert.deepEqual(opened, [{ id: "sessao-abc123" }]);

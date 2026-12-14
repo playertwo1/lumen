@@ -733,7 +733,7 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(side.classList.contains("drawer-open"), false);
     assert.equal(document.activeElement, toggle);
 
-    // Close via page selection and update topbar title
+    // Close via page selection, update topbar title, and move focus to main#hub-main
     toggle.fire("click");
     assert.equal(side.classList.contains("drawer-open"), true);
     buttons[general].fire("click");
@@ -741,7 +741,12 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(side.classList.contains("drawer-open"), false);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.equal(panel.hasAttribute("inert"), false);
-    assert.equal(document.activeElement, toggle);
+    assert.equal(panel.id, "hub-main");
+    assert.equal(
+      document.activeElement,
+      panel,
+      "selecting a page from the narrow drawer moves focus to main#hub-main",
+    );
     assert.equal(topbarTitle.textContent, t("General"));
 
     // Language change updates drawer toggle and close button labels

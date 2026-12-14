@@ -503,8 +503,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   async function activateStatus() {
     const models = dictationModel(status).state;
     if (!status.prefs.enabled || models !== "ready") {
-      closeDrawer(true);
-      await show("dictation");
+      closeDrawer(false);
+      await show("dictation", undefined, { userInitiated: true });
       return;
     }
     const missingSelectedMic =
@@ -515,8 +515,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       (status.keys !== "ok" && status.keys !== "wayland") ||
       missingSelectedMic
     ) {
-      closeDrawer(true);
-      await show("flowsettings", "flow.permission");
+      closeDrawer(false);
+      await show("flowsettings", "flow.permission", { userInitiated: true });
       return;
     }
     closeDrawer(false);
@@ -890,9 +890,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         type: "button",
         class: "hub-item",
         onclick: () => {
-          const fromDrawer = drawerOpen;
-          closeDrawer(true);
-          void show(p.id, undefined, { userInitiated: !fromDrawer });
+          closeDrawer(false);
+          void show(p.id, undefined, { userInitiated: true });
         },
       });
       const itemLabel = h("span", { text: p.title() });
@@ -964,8 +963,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   const palette = createCommandPalette({
     index: commandIndex,
-    navigate: (page, anchor, target) =>
-      void show(page, anchor, { userInitiated: true, target }),
+    navigate: (page, anchor, target) => {
+      closeDrawer(false);
+      void show(page, anchor, { userInitiated: true, target });
+    },
     setPrefs: (change) => ctx.setPrefs(change),
     getDictationEnabled: () => status.prefs.enabled,
     getShortcutBindings: opts.getShortcutBindings,
