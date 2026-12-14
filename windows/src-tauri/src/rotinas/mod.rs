@@ -192,6 +192,8 @@ pub struct PassoView {
     pub descricao: String,
     pub risco: Option<RiskLevel>,
     pub argumentos: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub previa: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -238,7 +240,33 @@ pub struct View {
     pub vigias: Vec<crate::vigia::Opcao>,
 }
 
-fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
+fn preview_for_passo(
+    passo: &Passo,
+    store: Option<&crate::whatsapp::store::Store>,
+) -> Option<String> {
+    if passo.ferramenta != crate::whatsapp::rascunho_tool::TOOL_ID {
+        return None;
+    }
+    let chat_id = passo
+        .argumentos
+        .get("chat_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    let msg_id = passo
+        .argumentos
+        .get("msg_id")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    Some(crate::whatsapp::rascunho_tool::preview_for_reference(
+        store, chat_id, msg_id,
+    ))
+}
+
+fn passos_view_with_store(
+    passos: &[Passo],
+    registro: &ToolRegistry,
+    store: Option<&crate::whatsapp::store::Store>,
+) -> Vec<PassoView> {
     passos
         .iter()
         .map(|p| {
@@ -251,9 +279,17 @@ fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
                 ),
                 risco: def.as_ref().map(|d| d.risk),
                 argumentos: p.argumentos.clone(),
+                previa: preview_for_passo(p, store),
             }
         })
         .collect()
+}
+
+fn passos_view(passos: &[Passo], registro: &ToolRegistry) -> Vec<PassoView> {
+    crate::whatsapp::pessoal::with_store(|store| {
+        passos_view_with_store(passos, registro, Some(store))
+    })
+    .unwrap_or_else(|| passos_view_with_store(passos, registro, None))
 }
 
 async fn montar_view(runtime: &MochiRuntime) -> View {
@@ -776,5 +812,67 @@ mod tests {
                     && !corpo.contains("interval(")
             );
         }
+    }
+
+    #[test]
+    fn passos_view_resolves_live_preview_for_whatsapp_draft_without_persisting_text() {
+        use crate::whatsapp::kanban;
+        use crate::whatsapp::rascunho_tool::TOOL_ID;
+        use crate::whatsapp::store::{Store, StoredMessage};
+
+        let chat = "5500000000001@s.whatsapp.net";
+        let chat_id = kanban::card_id(chat);
+        let reply = "Bom dia! Segue o link da reunião semanal.";
+        let mut store = Store::open(
+            &std::env::temp_dir().join("lumen-rotinas-preview-never-written.enc"),
+            [9u8; 32],
+        )
+        .unwrap();
+        store.upsert(
+            chat,
+            "Ana Sintetica",
+            vec![StoredMessage {
+                id: "r3".into(),
+                sender: chat.into(),
+                sender_name: "Ana Sintetica".into(),
+                text: reply.into(),
+                ts: 1_800_000_000_000,
+                from_me: true,
+                media: String::new(),
+            }],
+        );
+        let reg = ToolRegistry::with_default_tools();
+        let passos = vec![Passo {
+            ferramenta: TOOL_ID.to_string(),
+            argumentos: json!({ "chat_id": chat_id, "msg_id": "r3" }),
+        }];
+
+        // Com cópia aberta: resolve a prévia ao vivo só para exibição no Hub.
+        let views_open = passos_view_with_store(&passos, &reg, Some(&store));
+        assert_eq!(views_open.len(), 1);
+        assert_eq!(views_open[0].risco, Some(RiskLevel::Low));
+        let previa = views_open[0].previa.as_deref().unwrap_or("");
+        assert!(previa.contains("Ana Sintetica"));
+        assert!(previa.contains(reply));
+
+        // Com cópia fechada: mostra aviso de cópia fechada sem vazar texto.
+        let views_closed = passos_view_with_store(&passos, &reg, None);
+        assert!(views_closed[0]
+            .previa
+            .as_deref()
+            .is_some_and(|p| p.contains("Cópia cifrada fechada")));
+
+        // O modelo persistido em `rotinas.json` nunca contém o texto da mensagem.
+        let mut loja = Loja::default();
+        let entrada = Entrada {
+            id: None,
+            nome: "Resposta semanal: Ana Sintetica".into(),
+            passos,
+            horario: None,
+            vigia: None,
+        };
+        loja.salvar(entrada, &reg, 1_800_000_000_000).unwrap();
+        let persisted = serde_json::to_string(&loja).unwrap();
+        assert!(!persisted.contains(reply));
     }
 }

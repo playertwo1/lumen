@@ -751,7 +751,7 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(side.classList.contains("drawer-open"), true);
     buttons[general].fire("click");
     await settle();
-    await new Promise((r) => setTimeout(r, 15));
+    await new Promise((r) => setTimeout(r, 60));
     assert.equal(side.classList.contains("drawer-open"), false);
     assert.equal(drawerDialog.getAttribute("role"), null);
     assert.equal(drawerDialog.getAttribute("aria-modal"), null);

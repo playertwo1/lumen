@@ -1,12 +1,12 @@
-import { h } from "../views/dom";
+import { h, informativeCanvas } from "../views/dom";
+import { tl } from "../i18n/i18n";
 import type { ViewActions, ViewHost } from "../views/views";
 import { drawCompass } from "./compass";
 
 export function buildWardrobe(_actions: ViewActions): ViewHost {
-  const canvas = h("canvas", {
+  const canvas = informativeCanvas(tl("Lumen compass"), {
     width: 160,
     height: 160,
-    "aria-label": "Bússola de papel do Lumen",
   });
   canvas.style.width = "80px";
   canvas.style.height = "80px";

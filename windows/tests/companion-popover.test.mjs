@@ -5,7 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls, sent } from "./tauri.mjs";
+import { emit, internals, resetCalls, sent } from "./tauri.mjs";
 
 installFakeDom();
 window.__TAURI_INTERNALS__ = internals;
@@ -15,6 +15,13 @@ const { CompanionActionPopover } = await import(
   "../src/views/companion-popover.ts"
 );
 const { buildHeader } = await import("../src/views/views.ts");
+const { buildWardrobe: buildCompassDetails } = await import(
+  "../src/lumen/compass-details.ts"
+);
+const { DesktopMochi } = await import("../src/desktop/main.ts");
+const { DESKTOP_EVENTS } = await import("../src/mochi/desktop-logic.ts");
+const { CALM } = await import("../src/mochi/mood.ts");
+const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { islandKeyAction } = await import("../src/core/shortcuts.ts");
 const { runGlobalShortcut, runIslandKey } = await import(
   "../src/island/shortcuts.ts"
@@ -86,7 +93,7 @@ test("companionButton strips role='img' when adopting an existing <canvas>", () 
   assert.equal(host.contains(button), true);
 });
 
-test("buildHeader exposes Painel grande and companion menu buttons with .hit-target", () => {
+test("buildHeader exposes Mais menu trigger and Painel grande / companion menu items with .hit-target", () => {
   let toggledPainel = 0;
   let menuTrigger = null;
   const header = buildHeader({
@@ -122,24 +129,31 @@ test("buildHeader exposes Painel grande and companion menu buttons with .hit-tar
     openPainelAt: () => {},
   });
 
-  const painelBtn = header.el.querySelector(".header-painel-btn");
-  assert.ok(painelBtn, "Painel grande button should exist in header");
+  const maisBtn = header.el.querySelector(".header-mais-btn");
+  assert.ok(maisBtn, "Mais trigger button should exist in header");
+  assert.equal(maisBtn.tagName, "BUTTON");
+  assert.equal(maisBtn.getAttribute("type"), "button");
+  assert.equal(maisBtn.getAttribute("aria-haspopup"), "menu");
+  assert.equal(maisBtn.getAttribute("aria-expanded"), "false");
+  assert.ok(maisBtn.classList.contains("hit-target"));
+
+  const painelBtn = header.menuEl.querySelector(".header-painel-btn");
+  assert.ok(painelBtn, "Painel grande item should exist in Mais menu");
   assert.equal(painelBtn.tagName, "BUTTON");
   assert.equal(painelBtn.getAttribute("type"), "button");
-  assert.equal(painelBtn.getAttribute("aria-label"), "Painel grande");
+  assert.equal(painelBtn.getAttribute("role"), "menuitem");
   assert.ok(painelBtn.classList.contains("hit-target"));
   painelBtn.fire("click");
   assert.equal(toggledPainel, 1);
 
-  const menuBtn = header.el.querySelector(".header-companion-menu-btn");
-  assert.ok(menuBtn, "Companion menu trigger button should exist in header");
+  const menuBtn = header.menuEl.querySelector(".header-companion-menu-btn");
+  assert.ok(menuBtn, "Companion menu item should exist in Mais menu");
   assert.equal(menuBtn.tagName, "BUTTON");
   assert.equal(menuBtn.getAttribute("type"), "button");
-  assert.equal(menuBtn.getAttribute("aria-haspopup"), "dialog");
-  assert.equal(menuBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(menuBtn.getAttribute("role"), "menuitem");
   assert.ok(menuBtn.classList.contains("hit-target"));
   menuBtn.fire("click");
-  assert.equal(menuTrigger, menuBtn);
+  assert.equal(menuTrigger, maisBtn);
 });
 
 test("CompanionActionPopover in Island mode traps focus, restores on Escape, and saves islandCorner", () => {
@@ -207,10 +221,10 @@ test("CompanionActionPopover in Island mode traps focus, restores on Escape, and
     );
   }
 
-  // Click "Inferior direito" corner preset
+  // Click "Bottom right" corner preset
   const bottomRight = popover.el.querySelector('[data-corner="bottomRight"]');
   assert.ok(bottomRight);
-  assert.equal(bottomRight.getAttribute("aria-label"), "Inferior direito");
+  assert.equal(bottomRight.getAttribute("aria-label"), t("Bottom right"));
   bottomRight.fire("click");
   assert.equal(State.settings.islandCorner, "bottomRight");
   assert.equal(bottomRight.getAttribute("aria-pressed"), "true");
@@ -412,4 +426,205 @@ test("togglePainel global and in-island shortcuts invoke host.togglePainel", () 
 
   runIslandKey(host, { kind: "togglePainel" });
   assert.equal(toggled, 2);
+});
+
+test("buildWardrobe (compass-details) renders <canvas role='img'> with localized aria-label", (ctx) => {
+  ctx.after(() => setLanguage("en"));
+  setLanguage("en");
+
+  const proto = Object.getPrototypeOf(h("canvas"));
+  const hadGetContext = "getContext" in proto;
+  if (!hadGetContext) proto.getContext = () => null;
+  ctx.after(() => {
+    if (!hadGetContext) delete proto.getContext;
+  });
+
+  const view = buildCompassDetails({});
+  const canvas = view.el.find("CANVAS")[0];
+  assert.ok(canvas, "compass details view should render a canvas");
+  assert.equal(canvas.getAttribute("role"), "img");
+  assert.equal(canvas.getAttribute("aria-label"), "Lumen compass");
+
+  setLanguage("pt-BR");
+  assert.equal(canvas.getAttribute("aria-label"), "Bússola do Lumen");
+});
+
+test("CompanionActionPopover relabels controls live on setLanguage()", (ctx) => {
+  ctx.after(() => setLanguage("en"));
+  setLanguage("en");
+
+  const popover = new CompanionActionPopover({
+    title: tl("Lumen actions"),
+    variant: "island",
+    actions: [
+      {
+        id: "desktop",
+        label: tl("Send to desktop"),
+        icon: "desktop",
+        onSelect: () => {},
+      },
+    ],
+    islandPosition: {
+      getCorner: () => "top",
+      onSelect: () => {},
+    },
+    nudge: { onNudge: () => {} },
+    desktopCorners: { onSelect: () => {} },
+  });
+  document.body.append(popover.el);
+  ctx.after(() => popover.el.remove());
+
+  const desktopLabel = () =>
+    popover.el
+      .querySelector('[data-action="desktop"]')
+      .querySelector(".companion-popover-label").textContent;
+
+  assert.equal(popover.el.getAttribute("aria-label"), "Lumen actions");
+  assert.equal(
+    popover.el.querySelector(".companion-popover-title").textContent,
+    "Lumen actions",
+  );
+  assert.equal(desktopLabel(), "Send to desktop");
+  assert.equal(
+    popover.el
+      .querySelector('[data-corner="bottomRight"]')
+      .getAttribute("aria-label"),
+    "Bottom right",
+  );
+  assert.equal(
+    popover.el.querySelector('[data-nudge="left"]').getAttribute("aria-label"),
+    "Move left",
+  );
+  assert.equal(
+    popover.el.querySelector('[data-desktop-corner="topLeft"]').textContent,
+    "Top L",
+  );
+
+  // Update action label with a live Msg and switch locale
+  popover.updateAction("desktop", { label: tl("Return to Island") });
+  assert.equal(desktopLabel(), "Return to Island");
+
+  setLanguage("pt-BR");
+  assert.equal(popover.el.getAttribute("aria-label"), "Ações do Lumen");
+  assert.equal(
+    popover.el.querySelector(".companion-popover-title").textContent,
+    "Ações do Lumen",
+  );
+  assert.equal(desktopLabel(), "Voltar para a Ilha");
+  assert.equal(
+    popover.el
+      .querySelector('[data-corner="bottomRight"]')
+      .getAttribute("aria-label"),
+    "Inferior direito",
+  );
+  assert.equal(
+    popover.el.querySelector('[data-nudge="left"]').getAttribute("aria-label"),
+    "Mover para esquerda",
+  );
+  assert.equal(
+    popover.el.querySelector('[data-desktop-corner="topLeft"]').textContent,
+    "Sup. esq.",
+  );
+});
+
+test("DesktopMochi syncs document lang via Bridge.boot()/settings-changed and updates #desktop-companion-btn aria-label on state and sleep changes", async (ctx) => {
+  ctx.after(() => setLanguage("en"));
+  setLanguage("en");
+  resetCalls();
+
+  const origDocEl = document.documentElement;
+  const origDocAdd = document.addEventListener;
+  const origWinAdd = window.addEventListener;
+  const origSetTimeout = window.setTimeout;
+  const origClearTimeout = window.clearTimeout;
+  document.documentElement = { lang: "pt-BR", dataset: {} };
+  document.addEventListener = () => {};
+  window.addEventListener = () => {};
+  window.setTimeout = setTimeout;
+  window.clearTimeout = clearTimeout;
+  ctx.after(() => {
+    document.documentElement = origDocEl;
+    document.addEventListener = origDocAdd;
+    window.addEventListener = origWinAdd;
+    window.setTimeout = origSetTimeout;
+    window.clearTimeout = origClearTimeout;
+  });
+
+  const origInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "boot") return { settings: { language: "fr" } };
+    if (cmd === "desktop_info") return { mode: "window" };
+    return origInvoke(cmd, args);
+  };
+  ctx.after(() => {
+    internals.invoke = origInvoke;
+  });
+
+  const canvas = h("canvas", { id: "compass" });
+  const mochi = new DesktopMochi(canvas);
+  const stage = document.body.children[document.body.children.length - 1];
+  ctx.after(() => {
+    emit(DESKTOP_EVENTS.visible, false);
+    stage?.remove?.();
+  });
+
+  const btn = stage.querySelector("#desktop-companion-btn");
+  assert.ok(btn, "#desktop-companion-btn should exist");
+  assert.equal(btn.getAttribute("aria-label"), "Lumen compass: Idle");
+  assert.equal(btn.getAttribute("title"), "Lumen on desktop");
+
+  await mochi.start();
+  assert.equal(document.documentElement.lang, "fr");
+  assert.equal(
+    btn.getAttribute("aria-label"),
+    `${t("Lumen compass")}: ${t("Idle")}`,
+  );
+
+  emit("settings-changed", { language: "pt-BR" });
+  assert.equal(document.documentElement.lang, "pt-BR");
+  assert.equal(btn.getAttribute("aria-label"), "Bússola do Lumen: Parado");
+  assert.equal(btn.getAttribute("title"), "Lumen na área de trabalho");
+
+  emit(DESKTOP_EVENTS.visible, true);
+  emit(DESKTOP_EVENTS.state, {
+    state: "working",
+    outfit: "none",
+    soundEnabled: false,
+    soundVolume: 0,
+    moodTarget: CALM,
+    paused: false,
+    dancing: false,
+  });
+  assert.equal(btn.getAttribute("aria-label"), "Bússola do Lumen: Trabalhando");
+
+  emit(DESKTOP_EVENTS.state, {
+    state: "idle",
+    outfit: "none",
+    soundEnabled: false,
+    soundVolume: 0,
+    moodTarget: CALM,
+    paused: true,
+    dancing: false,
+  });
+  assert.equal(btn.getAttribute("aria-label"), "Bússola do Lumen: Dormindo");
+
+  emit(DESKTOP_EVENTS.state, {
+    state: "approval",
+    outfit: "none",
+    soundEnabled: false,
+    soundVolume: 0,
+    moodTarget: CALM,
+    paused: false,
+    dancing: false,
+  });
+  assert.equal(
+    btn.getAttribute("aria-label"),
+    "Bússola do Lumen: Esperando sua aprovação",
+  );
+
+  setLanguage("en");
+  assert.equal(
+    btn.getAttribute("aria-label"),
+    "Lumen compass: Waiting for your approval",
+  );
 });

@@ -53,6 +53,31 @@ export interface CommandPaletteHandle {
   destroy(): void;
 }
 
+function isButtonOrTabTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const raw = target as Node & {
+    closest?: (selector: string) => Element | null;
+    tagName?: string;
+    getAttribute?: (name: string) => string | null;
+    parentElement?: HTMLElement | null;
+  };
+  let node: HTMLElement | null =
+    raw.nodeType === 3 ? raw.parentElement : (raw as unknown as HTMLElement);
+  if (node && typeof node.closest === "function") {
+    return node.closest('button, [role="tab"]') !== null;
+  }
+  while (node) {
+    if (
+      node.tagName?.toUpperCase() === "BUTTON" ||
+      node.getAttribute?.("role") === "tab"
+    ) {
+      return true;
+    }
+    node = node.parentElement;
+  }
+  return false;
+}
+
 const SCOPE_TABS: {
   id: PaletteScope;
   prefix?: ">" | "#" | "@" | "/";
@@ -680,7 +705,7 @@ export function createCommandPalette(
         e.preventDefault();
         moveSelection(renderedRows.length - 1);
       } else if (e.key === "Enter") {
-        if (e.target === clearBtn) return;
+        if (isButtonOrTabTarget(e.target)) return;
         const active = renderedRows[selectedIndex];
         if (active) {
           e.preventDefault();
