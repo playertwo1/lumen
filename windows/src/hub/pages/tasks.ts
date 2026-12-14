@@ -764,6 +764,8 @@ export async function tasksPage(
   const selectedIds = new Set<string>();
   let selectionAnchorId: string | null = null;
   let visibleOrder: TodoItem[] = [];
+  // Concluídas ficam recolhidas na visão "Todas" até o usuário pedir.
+  let showDone = false;
   let draftTargetKey: string | null = null;
   let activeDraft: ScheduleFieldValues | null = null;
   let activeFieldsHandle: ScheduleFieldsHandle | null = null;
@@ -2409,7 +2411,14 @@ export async function tasksPage(
     const visibleSections = sections.filter((s) =>
       filter === "all" ? s.items.length > 0 : s.key === filter,
     );
-    visibleOrder = visibleSections.flatMap((s) => s.items);
+    const doneCollapsed = (items: TodoItem[]) =>
+      filter === "all" &&
+      !query.trim() &&
+      !showDone &&
+      !(focusTaskId && items.some((i) => i.id === focusTaskId));
+    visibleOrder = visibleSections.flatMap((s) =>
+      s.key === "done" && doneCollapsed(s.items) ? [] : s.items,
+    );
     if (activeTaskId && !visibleOrder.some((it) => it.id === activeTaskId)) {
       activeTaskId = visibleOrder[0]?.id ?? null;
     }
@@ -2527,6 +2536,7 @@ export async function tasksPage(
 
     for (const sec of visibleSections) {
       if (sec.items.length === 0) continue;
+      const collapsed = sec.key === "done" && doneCollapsed(sec.items);
       let secActions: HTMLElement | null = null;
       if (sec.key === "overdue") {
         secActions = h(
@@ -2552,15 +2562,31 @@ export async function tasksPage(
           }),
         );
       } else if (sec.key === "done") {
+        const toggle =
+          filter === "all" && !query.trim()
+            ? h("button", {
+                type: "button",
+                class: "tasks-sec-action",
+                text: collapsed ? "Mostrar" : "Ocultar",
+                "aria-expanded": collapsed ? "false" : "true",
+                onclick: () => {
+                  showDone = collapsed;
+                  renderList();
+                },
+              })
+            : null;
         secActions = h(
           "div",
           { class: "tasks-section-actions" },
-          h("button", {
-            type: "button",
-            class: "tasks-sec-action",
-            text: "Limpar concluídas",
-            onclick: () => void handleBulkClearDone(sec.items),
-          }),
+          toggle,
+          collapsed
+            ? null
+            : h("button", {
+                type: "button",
+                class: "tasks-sec-action",
+                text: "Limpar concluídas",
+                onclick: () => void handleBulkClearDone(sec.items),
+              }),
         );
       }
       listSlot.append(
@@ -2576,11 +2602,13 @@ export async function tasksPage(
             }),
             secActions,
           ),
-          h(
-            "div",
-            { class: "hub-card tasks-group-card" },
-            ...sec.items.map((it) => renderTaskCard(it, it.id === rovingId)),
-          ),
+          collapsed
+            ? null
+            : h(
+                "div",
+                { class: "hub-card tasks-group-card" },
+                ...sec.items.map((it) => renderTaskCard(it, it.id === rovingId)),
+              ),
         ),
       );
     }

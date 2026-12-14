@@ -1716,6 +1716,20 @@ test("Hub Tarefas: ações em lote em Atrasadas (Reagendar para hoje/amanhã) e 
     ],
   );
 
+  // Concluídas começam recolhidas: só aparecem após "Mostrar"
+  assert.equal(
+    container
+      .find(".tasks-sec-action")
+      .some((b) => b.textContent === "Limpar concluídas"),
+    false,
+    "concluídas recolhidas por padrão",
+  );
+  container
+    .find(".tasks-sec-action")
+    .find((b) => b.textContent === "Mostrar")
+    .fire("click");
+  await flush();
+
   // Limpar concluídas e Desfazer via tasks_bulk_restore
   const clearDoneBtn = container
     .find(".tasks-sec-action")
