@@ -801,7 +801,6 @@ dependencies = [
  "keyring",
  "lopdf",
  "mdns-sd",
- "miniz_oxide 0.8.9",
  "png 0.17.16",
  "qrcode",
  "rcgen",

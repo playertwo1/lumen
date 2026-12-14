@@ -12,6 +12,7 @@ pub mod default_personas;
 #[cfg(windows)]
 mod export;
 pub mod personas;
+pub mod templates;
 
 use crate::sync_ext::LockExt;
 use std::collections::HashSet;
@@ -133,6 +134,15 @@ pub struct Note {
     /// Tarefa criada a partir da nota inteira (chave de idempotência).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
+    /// True quando o usuário editou manualmente o resumo, pontos principais ou ações.
+    #[serde(default)]
+    pub summary_edited: bool,
+    /// ID do último modelo de resumo usado nesta nota.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template_id: Option<String>,
+    /// Aviso não-bloqueante de captura (ex.: fallback de áudio do sistema).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_notice: Option<String>,
 }
 
 /// One side of the call being written to disk, with what the live transcript
@@ -317,10 +327,29 @@ fn persist_note(dir: &std::path::Path, note: &Note) -> Result<(), String> {
 
 /// Aplica `f` a uma cópia da nota, grava com `save` e só então publica a cópia.
 /// Se `save` falhar, a nota original fica intacta.
+#[cfg(test)]
 fn apply_change(
     notes: &mut [Note],
     id: &str,
     f: impl FnOnce(&mut Note),
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    apply_change_checked(
+        notes,
+        id,
+        |n| {
+            f(n);
+            Ok(())
+        },
+        save,
+    )
+}
+
+/// Como `apply_change`, mas valida e pode abortar antes de tocar no disco.
+fn apply_change_checked(
+    notes: &mut [Note],
+    id: &str,
+    f: impl FnOnce(&mut Note) -> Result<(), String>,
     save: impl FnOnce(&Note) -> Result<(), String>,
 ) -> Result<Note, String> {
     let slot = notes
@@ -328,7 +357,7 @@ fn apply_change(
         .find(|n| n.id == id)
         .ok_or_else(|| "Nota não encontrada.".to_string())?;
     let mut draft = slot.clone();
-    f(&mut draft);
+    f(&mut draft)?;
     save(&draft)?;
     *slot = draft.clone();
     Ok(draft)
@@ -377,9 +406,21 @@ impl NoteTaker {
         id: &str,
         f: impl FnOnce(&mut Note),
     ) -> Result<Note, String> {
+        self.try_change_checked(app, id, |n| {
+            f(n);
+            Ok(())
+        })
+    }
+
+    fn try_change_checked(
+        &self,
+        app: &AppHandle,
+        id: &str,
+        f: impl FnOnce(&mut Note) -> Result<(), String>,
+    ) -> Result<Note, String> {
         let updated = {
             let mut notes = self.notes.lock_or_recover();
-            apply_change(&mut notes, id, f, |n| self.save(n))?
+            apply_change_checked(&mut notes, id, f, |n| self.save(n))?
         };
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
         Ok(updated)
@@ -418,49 +459,94 @@ impl NoteTaker {
 }
 
 pub fn setup(app: &AppHandle) {
-    let mut notes: Vec<Note> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(folder()) {
-        for entry in entries.flatten() {
-            if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
-                if let Ok(note) = serde_json::from_str::<Note>(&text) {
-                    notes.push(note);
-                }
-            }
-        }
-    }
-    notes.sort_by_key(|a| std::cmp::Reverse(a.start));
-    // A call left recording or being written when Coucou last quit: written now.
-    let unfinished: Vec<String> = notes
-        .iter()
-        .filter(|n| matches!(n.status, Status::Recording | Status::Processing))
-        .map(|n| n.id.clone())
-        .collect();
-    for n in notes.iter_mut().filter(|n| n.status == Status::Recording) {
-        n.status = Status::Processing;
-        n.end.get_or_insert(n.start);
-    }
     let taker = Arc::new(NoteTaker {
-        notes: Mutex::new(notes),
+        notes: Mutex::new(Vec::new()),
         recording: Mutex::new(None),
         working: Mutex::new(Vec::new()),
         commenting: Mutex::new(HashSet::new()),
         starting: AtomicBool::new(false),
     });
     app.manage(taker.clone());
-    for id in unfinished {
-        let app = app.clone();
-        std::thread::spawn(move || process(&app, &id));
+
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut loaded: Vec<Note> = Vec::new();
+        if let Ok(entries) = std::fs::read_dir(folder()) {
+            for entry in entries.flatten() {
+                if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
+                    if let Ok(note) = serde_json::from_str::<Note>(&text) {
+                        loaded.push(note);
+                    }
+                }
+            }
+        }
+        // A call left recording or being written when Coucou last quit: written now.
+        let unfinished: Vec<String> = loaded
+            .iter()
+            .filter(|n| matches!(n.status, Status::Recording | Status::Processing))
+            .map(|n| n.id.clone())
+            .collect();
+        for n in loaded.iter_mut().filter(|n| n.status == Status::Recording) {
+            n.status = Status::Processing;
+            n.end.get_or_insert(n.start);
+        }
+        {
+            let mut notes = taker.notes.lock_or_recover();
+            let existing: HashSet<String> = notes.iter().map(|n| n.id.clone()).collect();
+            for note in loaded {
+                if !existing.contains(&note.id) {
+                    notes.push(note);
+                }
+            }
+            notes.sort_by_key(|a| std::cmp::Reverse(a.start));
+        }
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
+        for id in unfinished {
+            let app = app.clone();
+            std::thread::spawn(move || process(&app, &id));
+        }
+    });
+}
+
+/// Modo explícito de captura: ideia (só microfone) ou reunião (microfone + áudio do sistema).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaptureMode {
+    Idea,
+    Meeting,
+}
+
+impl CaptureMode {
+    pub fn parse(raw: Option<&str>) -> Self {
+        match raw.map(str::trim) {
+            Some("meeting") => Self::Meeting,
+            _ => Self::Idea,
+        }
+    }
+
+    pub fn is_idea(self) -> bool {
+        matches!(self, Self::Idea)
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Idea => "idea",
+            Self::Meeting => "meeting",
+        }
     }
 }
 
-/// Captura do Anotador: grava apenas o microfone em uma voz, sem áudio de reunião.
+/// Captura do Anotador: alterna gravação no modo escolhido.
 pub fn toggle(app: &AppHandle) {
-    toggle_as(app, true);
+    toggle_mode(app, CaptureMode::Meeting);
 }
 
 /// The shortcut for an idea: your voice alone, no call, saved as a note with its date and time.
 pub fn toggle_idea(app: &AppHandle) {
-    toggle_as(app, true);
+    toggle_mode(app, CaptureMode::Idea);
+}
+
+pub fn toggle_mode(app: &AppHandle, mode: CaptureMode) {
+    toggle_as(app, mode.is_idea());
 }
 
 fn toggle_as(app: &AppHandle, idea: bool) {
@@ -479,8 +565,8 @@ fn toggle_as(app: &AppHandle, idea: bool) {
     }
 }
 
-pub fn start(app: &AppHandle) -> Result<String, String> {
-    start_as(app, true)
+pub fn start(app: &AppHandle, mode: CaptureMode) -> Result<String, String> {
+    start_as(app, mode.is_idea())
 }
 
 fn start_as(app: &AppHandle, idea: bool) -> Result<String, String> {
@@ -555,6 +641,9 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         review: Review::None,
         origin: Some(if idea { "voice" } else { "meeting" }.to_string()),
         task_id: None,
+        summary_edited: false,
+        template_id: None,
+        audio_notice: None,
     };
     let dir = note_dir(&id);
     crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
@@ -579,6 +668,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         t("Coucou can't hear you: the microphone is not allowed or not available.")
     })?;
     // Without the computer's sound, the call is noted from the microphone alone.
+    let mut audio_notice: Option<String> = None;
     let (system, system_channel) = match Channel::new(&dir.join("system.wav")) {
         // An idea is your voice alone: the computer's sound is not recorded.
         _ if idea => (None, None),
@@ -592,12 +682,22 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
                 Err(err) => {
                     crate::log::line(format!("notes: system sound unavailable: {err}"));
                     let _ = std::fs::remove_file(dir.join("system.wav"));
+                    audio_notice = Some(
+                        "Áudio do sistema indisponível: gravando apenas o microfone.".to_string(),
+                    );
                     (None, None)
                 }
             }
         }
-        Err(_) => (None, None),
+        Err(err) => {
+            crate::log::line(format!("notes: system wav unavailable: {err}"));
+            audio_notice =
+                Some("Áudio do sistema indisponível: gravando apenas o microfone.".to_string());
+            (None, None)
+        }
     };
+    let mut note = note;
+    note.audio_notice = audio_notice.clone();
     let stop_live = Arc::new(AtomicBool::new(false));
     if let Err(err) = taker.save(&note) {
         // Sem nota no disco a gravação ficaria órfã: desfaz tudo e avisa.
@@ -630,7 +730,20 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         stop_live,
         profile,
     );
-    pill::update(app, |s| s.note_started_at = Some(note.start));
+    let mode_label = if idea {
+        CaptureMode::Idea
+    } else {
+        CaptureMode::Meeting
+    }
+    .as_str()
+    .to_string();
+    pill::update(app, |s| {
+        s.note_started_at = Some(note.start);
+        s.note_mode = Some(mode_label);
+    });
+    if let Some(notice) = audio_notice {
+        pill::announce(app, "mic", "#E99A3D", notice, None, 8);
+    }
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "meeting", true);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     crate::log::line("notes: recording");
@@ -748,7 +861,10 @@ pub fn stop(app: &AppHandle) {
         n.end = Some(now_ms());
         n.status = Status::Processing;
     });
-    pill::update(app, |s| s.note_started_at = None);
+    pill::update(app, |s| {
+        s.note_started_at = None;
+        s.note_mode = None;
+    });
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "meeting", false);
     let app = app.clone();
     let id = rec.id.clone();
@@ -822,7 +938,7 @@ fn process(app: &AppHandle, id: &str) {
             .map(|f| f.store.lock_or_recover().prefs.summary_engine)
             .unwrap_or_default();
         if engine != SummaryEngine::Off {
-            summarize(app, id);
+            summarize(app, id, None, None);
         }
         maybe_generate_auto_comments(app, id, false);
         let title = taker.note(id).map(|n| n.title).unwrap_or_default();
@@ -909,8 +1025,31 @@ fn plain_transcript(note: &Note) -> String {
         .join("\n")
 }
 
+fn apply_summary_reply(note: &mut Note, reply: &str, template_id: &str) {
+    note.error = None;
+    note.summary_edited = false;
+    note.template_id = Some(template_id.to_string());
+    match builder::parse_summary(reply) {
+        Some(parsed) => {
+            if let Some(title) = parsed.title.filter(|_| !note.title_edited) {
+                note.title = title;
+            }
+            note.summary = Some(parsed.summary);
+            note.key_points = parsed.key_points;
+            let old = std::mem::take(&mut note.todos);
+            note.todos = carry_task_links(&old, parsed.todos);
+        }
+        None => note.summary = Some(reply.trim().to_string()),
+    }
+}
+
 /// Writes (or writes again) the summary, key points and to-dos of a note.
-fn summarize(app: &AppHandle, id: &str) {
+fn summarize(
+    app: &AppHandle,
+    id: &str,
+    template_id: Option<String>,
+    custom_instruction: Option<String>,
+) {
     let Some(taker) = get(app) else { return };
     let Some(note) = taker.note(id) else { return };
     if note.lines.is_empty() {
@@ -922,6 +1061,12 @@ fn summarize(app: &AppHandle, id: &str) {
     else {
         return;
     };
+    let template = templates::find_template(template_id.as_deref());
+    let system_prompt = builder::compose_summary_prompt(
+        Some(&template.name),
+        Some(&template.instructions),
+        custom_instruction.as_deref(),
+    );
     taker.working.lock_or_recover().push(id.to_string());
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
     let mut transcript = plain_transcript(&note);
@@ -940,7 +1085,7 @@ fn summarize(app: &AppHandle, id: &str) {
         crate::chat::complete_summary(
             &settings,
             engine,
-            builder::SUMMARY_INSTRUCTIONS,
+            &system_prompt,
             &user,
             2048,
             Duration::from_secs(120),
@@ -962,19 +1107,7 @@ fn summarize(app: &AppHandle, id: &str) {
         }
     };
     taker.change(app, id, |n| {
-        n.error = None;
-        match builder::parse_summary(&reply) {
-            Some(parsed) => {
-                if let Some(title) = parsed.title.filter(|_| !n.title_edited) {
-                    n.title = title;
-                }
-                n.summary = Some(parsed.summary);
-                n.key_points = parsed.key_points;
-                let old = std::mem::take(&mut n.todos);
-                n.todos = carry_task_links(&old, parsed.todos);
-            }
-            None => n.summary = Some(reply.trim().to_string()),
-        }
+        apply_summary_reply(n, &reply, &template.id);
     });
 }
 
@@ -1199,6 +1332,9 @@ fn create_text_note_record(
         review: Review::Pending,
         origin: Some("text".to_string()),
         task_id: None,
+        summary_edited: false,
+        template_id: None,
+        audio_notice: None,
     }
 }
 
@@ -1807,9 +1943,10 @@ pub async fn notes_idea(app: AppHandle) {
 }
 
 #[tauri::command]
-pub async fn notes_start(app: AppHandle) -> Result<String, String> {
+pub async fn notes_start(app: AppHandle, mode: Option<String>) -> Result<String, String> {
+    let capture_mode = CaptureMode::parse(mode.as_deref());
     tauri::async_runtime::spawn_blocking(move || {
-        start(&app).map_err(|e| {
+        start(&app, capture_mode).map_err(|e| {
             if e == "models" {
                 t("Download the voice model first, in Coucou → Settings → Recognition.")
             } else {
@@ -2047,9 +2184,213 @@ fn delete_note_dir(dir: &std::path::Path) -> Result<(), String> {
     }
 }
 
+fn clean_opt(value: Option<String>) -> Option<String> {
+    value
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn apply_update_summary(note: &mut Note, summary: &str) {
+    let trimmed = summary.trim().to_string();
+    note.summary = if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed)
+    };
+    note.summary_edited = true;
+}
+
+fn apply_update_key_points(note: &mut Note, key_points: Vec<String>) {
+    note.key_points = key_points
+        .into_iter()
+        .map(|p| p.trim().to_string())
+        .filter(|p| !p.is_empty())
+        .collect();
+    note.summary_edited = true;
+}
+
+fn apply_add_todo(
+    note: &mut Note,
+    text: &str,
+    owner: Option<String>,
+    due: Option<String>,
+) -> Result<(), String> {
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("Escreva o texto da ação antes de salvar.".into());
+    }
+    note.todos.push(Todo {
+        id: crate::flow::text::new_id(),
+        text: trimmed,
+        owner: clean_opt(owner),
+        due: clean_opt(due),
+        done: false,
+        task_id: None,
+    });
+    note.summary_edited = true;
+    Ok(())
+}
+
+fn apply_update_todo(
+    note: &mut Note,
+    todo_id: &str,
+    text: &str,
+    owner: Option<String>,
+    due: Option<String>,
+) -> Result<(), String> {
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("O texto da ação não pode ficar vazio.".into());
+    }
+    let item = note
+        .todos
+        .iter_mut()
+        .find(|t| t.id == todo_id)
+        .ok_or_else(|| "Ação não encontrada.".to_string())?;
+    item.text = trimmed;
+    item.owner = clean_opt(owner);
+    item.due = clean_opt(due);
+    note.summary_edited = true;
+    Ok(())
+}
+
+fn apply_delete_todo(note: &mut Note, todo_id: &str) -> Result<(), String> {
+    let before = note.todos.len();
+    note.todos.retain(|t| t.id != todo_id);
+    if note.todos.len() == before {
+        return Err("Ação não encontrada.".into());
+    }
+    note.summary_edited = true;
+    Ok(())
+}
+
+fn apply_update_line(note: &mut Note, line_id: &str, text: &str) -> Result<(), String> {
+    let trimmed = text.trim().to_string();
+    if trimmed.is_empty() {
+        return Err("O texto da transcrição não pode ficar vazio.".into());
+    }
+    let line = note
+        .lines
+        .iter_mut()
+        .find(|l| l.id == line_id)
+        .ok_or_else(|| "Trecho da transcrição não encontrado.".to_string())?;
+    line.text = trimmed;
+    Ok(())
+}
+
 #[tauri::command]
-pub fn notes_summarize(app: AppHandle, id: String) {
-    std::thread::spawn(move || summarize(&app, &id));
+pub fn notes_update_summary(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    summary: String,
+) -> Result<Note, String> {
+    taker
+        .try_change(&app, &id, |n| apply_update_summary(n, &summary))
+        .map_err(|e| format!("Não foi possível salvar o resumo ({e})."))
+}
+
+#[tauri::command]
+pub fn notes_update_key_points(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    key_points: Vec<String>,
+) -> Result<Note, String> {
+    taker
+        .try_change(&app, &id, |n| apply_update_key_points(n, key_points))
+        .map_err(|e| format!("Não foi possível salvar os pontos principais ({e})."))
+}
+
+#[tauri::command]
+pub fn notes_add_todo(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    text: String,
+    owner: Option<String>,
+    due: Option<String>,
+) -> Result<Note, String> {
+    taker
+        .try_change_checked(&app, &id, |n| apply_add_todo(n, &text, owner, due))
+        .map_err(|e| format!("Não foi possível adicionar a ação ({e})."))
+}
+
+#[tauri::command]
+pub fn notes_update_todo(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    todo_id: String,
+    text: String,
+    owner: Option<String>,
+    due: Option<String>,
+) -> Result<Note, String> {
+    taker
+        .try_change_checked(&app, &id, |n| {
+            apply_update_todo(n, &todo_id, &text, owner, due)
+        })
+        .map_err(|e| format!("Não foi possível atualizar a ação ({e})."))
+}
+
+#[tauri::command]
+pub fn notes_delete_todo(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    todo_id: String,
+) -> Result<Note, String> {
+    taker
+        .try_change_checked(&app, &id, |n| apply_delete_todo(n, &todo_id))
+        .map_err(|e| format!("Não foi possível excluir a ação ({e})."))
+}
+
+#[tauri::command]
+pub fn notes_update_line(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    line_id: String,
+    text: String,
+) -> Result<Note, String> {
+    taker
+        .try_change_checked(&app, &id, |n| apply_update_line(n, &line_id, &text))
+        .map_err(|e| format!("Não foi possível salvar o trecho da transcrição ({e})."))
+}
+
+#[tauri::command]
+pub fn notes_templates_list() -> Vec<templates::SummaryTemplate> {
+    templates::load_templates()
+}
+
+#[tauri::command]
+pub fn notes_templates_save(
+    app: AppHandle,
+    template: templates::SummaryTemplateInput,
+) -> Result<Vec<templates::SummaryTemplate>, String> {
+    let list = templates::save_custom_template(template)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-templates-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn notes_templates_delete(
+    app: AppHandle,
+    id: String,
+) -> Result<Vec<templates::SummaryTemplate>, String> {
+    let list = templates::delete_custom_template(&id)?;
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-templates-changed", ());
+    Ok(list)
+}
+
+#[tauri::command]
+pub fn notes_summarize(
+    app: AppHandle,
+    id: String,
+    template_id: Option<String>,
+    custom_instruction: Option<String>,
+) {
+    std::thread::spawn(move || summarize(&app, &id, template_id, custom_instruction));
 }
 
 #[tauri::command]
@@ -2100,7 +2441,7 @@ pub fn notes_create_text(
             .map(|f| f.store.lock_or_recover().prefs.summary_engine)
             .unwrap_or_default();
         if engine != SummaryEngine::Off && trimmed.chars().count() >= 40 {
-            summarize(&bg_app, &bg_id);
+            summarize(&bg_app, &bg_id, None, None);
         }
         maybe_generate_auto_comments(&bg_app, &bg_id, false);
     });
@@ -2254,9 +2595,7 @@ pub async fn notes_export(
     taker: State<'_, Arc<NoteTaker>>,
     id: String,
 ) -> Result<Option<String>, String> {
-    if window.label() != crate::HUB_LABEL {
-        return Err("Open the note in Coucou to export it.".into());
-    }
+    crate::window_guard::only_hub_with_error(&window, "Open the note in Coucou to export it.")?;
     let note = taker.note(&id).ok_or("no such note")?;
     let safe: String = note
         .title
@@ -2994,5 +3333,186 @@ mod baseline_tests {
             get_bytes_by_n[2] * 1000 < state_bytes_by_n[2],
             "notes_get should be >1000x smaller at N=5000"
         );
+    }
+}
+
+#[cfg(test)]
+mod inline_edit_and_templates_tests {
+    use super::*;
+
+    fn sample_note() -> Note {
+        serde_json::from_value(serde_json::json!({
+            "id": "n-edit-1",
+            "title": "Alinhamento Q3",
+            "titleEdited": true,
+            "start": 1_700_000_000_000u64,
+            "end": 1_700_000_600_000u64,
+            "status": "ready",
+            "speakers": [{ "id": "me", "name": "Você", "color": 0, "isMe": true }],
+            "lines": [
+                { "id": "line-1", "speaker": "me", "start": 0.0, "end": 5.0, "text": "Marina confirmou a entrega." }
+            ],
+            "summary": "Resumo original.",
+            "keyPoints": ["Ponto inicial"],
+            "todos": [
+                { "id": "todo-1", "text": "Publicar especificação", "owner": "Marina", "due": "sexta", "done": false, "taskId": "task-42" }
+            ],
+            "startLocal": "2026-12-12 14:30"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn legacy_note_json_defaults_new_fields() {
+        let legacy: Note = serde_json::from_str(
+            r#"{"id":"old-1","title":"Antiga","start":1000,"status":"ready","speakers":[],"lines":[]}"#,
+        )
+        .unwrap();
+        assert!(!legacy.summary_edited);
+        assert_eq!(legacy.template_id, None);
+        assert_eq!(legacy.audio_notice, None);
+    }
+
+    #[test]
+    fn atomic_edit_rolls_back_in_memory_and_on_disk_when_save_fails() {
+        let mut notes = vec![sample_note()];
+        let err = apply_change_checked(
+            &mut notes,
+            "n-edit-1",
+            |n| {
+                apply_update_summary(n, "Resumo alterado");
+                Ok(())
+            },
+            |_| Err("disco cheio".to_string()),
+        )
+        .unwrap_err();
+        assert!(err.contains("disco cheio"));
+        assert_eq!(notes[0].summary.as_deref(), Some("Resumo original."));
+        assert!(!notes[0].summary_edited);
+
+        // Validation failure aborts before save is even called.
+        let mut save_called = false;
+        let err = apply_change_checked(
+            &mut notes,
+            "n-edit-1",
+            |n| apply_update_line(n, "line-1", "   "),
+            |_| {
+                save_called = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert!(!save_called);
+        assert!(err.contains("vazio"));
+        assert_eq!(notes[0].lines[0].text, "Marina confirmou a entrega.");
+    }
+
+    #[test]
+    fn inline_edits_persist_mark_summary_edited_and_appear_in_markdown() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-inline-edit-{}-{}",
+            std::process::id(),
+            crate::flow::text::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut notes = vec![sample_note()];
+
+        // Edit transcript line.
+        apply_change_checked(
+            &mut notes,
+            "n-edit-1",
+            |n| apply_update_line(n, "line-1", "Marina Silva confirmou a entrega."),
+            |n| persist_note(&dir, n),
+        )
+        .unwrap();
+        assert!(!notes[0].summary_edited);
+
+        // Edit summary, key points, update existing todo (preserving task_id), add & delete todo.
+        apply_change_checked(
+            &mut notes,
+            "n-edit-1",
+            |n| {
+                apply_update_summary(n, "Resumo refinado manualmente.");
+                apply_update_key_points(
+                    n,
+                    vec![
+                        "Ponto refinado".into(),
+                        "   ".into(),
+                        "Segundo ponto".into(),
+                    ],
+                );
+                apply_update_todo(
+                    n,
+                    "todo-1",
+                    "Publicar especificação revisada",
+                    Some("Marina Silva".into()),
+                    Some("segunda".into()),
+                )?;
+                apply_add_todo(n, "Ação temporária", None, None)?;
+                Ok(())
+            },
+            |n| persist_note(&dir, n),
+        )
+        .unwrap();
+
+        assert!(notes[0].summary_edited);
+        assert_eq!(notes[0].key_points, vec!["Ponto refinado", "Segundo ponto"]);
+        assert_eq!(notes[0].todos.len(), 2);
+        assert_eq!(notes[0].todos[0].task_id.as_deref(), Some("task-42"));
+        assert_eq!(notes[0].todos[0].owner.as_deref(), Some("Marina Silva"));
+
+        let temp_id = notes[0].todos[1].id.clone();
+        apply_change_checked(
+            &mut notes,
+            "n-edit-1",
+            |n| apply_delete_todo(n, &temp_id),
+            |n| persist_note(&dir, n),
+        )
+        .unwrap();
+        assert_eq!(notes[0].todos.len(), 1);
+
+        // Reload from disk and verify Markdown export includes all edits.
+        let reloaded: Note =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("note.json")).unwrap()).unwrap();
+        assert!(reloaded.summary_edited);
+        let md = markdown(&reloaded);
+        assert!(md.contains("Resumo refinado manualmente."));
+        assert!(md.contains("- Ponto refinado"));
+        assert!(md.contains("Publicar especificação revisada (Marina Silva, segunda)"));
+        assert!(md.contains("Marina Silva confirmou a entrega."));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn regenerate_summary_resets_summary_edited_stores_template_and_carries_task_links() {
+        let mut note = sample_note();
+        apply_update_summary(&mut note, "Editado manualmente.");
+        assert!(note.summary_edited);
+
+        let reply = r#"{"title":"Novo título ignorado","summary":"Resumo 1:1 gerado.","key_points":["Alinhamento Q3"],"todos":[{"text":"Publicar especificacao","owner":"Marina","due":"sexta"},{"text":"Revisar métricas","owner":"Você","due":"segunda"}]}"#;
+        apply_summary_reply(&mut note, reply, "one_on_one");
+
+        assert!(!note.summary_edited);
+        assert_eq!(note.template_id.as_deref(), Some("one_on_one"));
+        // title_edited was true, so custom title is preserved.
+        assert_eq!(note.title, "Alinhamento Q3");
+        assert_eq!(note.summary.as_deref(), Some("Resumo 1:1 gerado."));
+        assert_eq!(note.todos.len(), 2);
+        // Task link carried over accent-insensitively!
+        assert_eq!(note.todos[0].task_id.as_deref(), Some("task-42"));
+        assert_eq!(note.todos[1].task_id, None);
+    }
+
+    #[test]
+    fn capture_mode_parse_maps_meeting_and_idea_explicitly() {
+        assert_eq!(CaptureMode::parse(Some("meeting")), CaptureMode::Meeting);
+        assert!(!CaptureMode::Meeting.is_idea());
+        assert_eq!(CaptureMode::Meeting.as_str(), "meeting");
+
+        assert_eq!(CaptureMode::parse(Some("idea")), CaptureMode::Idea);
+        assert_eq!(CaptureMode::parse(None), CaptureMode::Idea);
+        assert!(CaptureMode::Idea.is_idea());
+        assert_eq!(CaptureMode::Idea.as_str(), "idea");
     }
 }

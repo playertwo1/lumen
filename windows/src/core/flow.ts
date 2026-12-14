@@ -243,6 +243,23 @@ export interface PersonasState {
   settings: CommentSettings;
 }
 
+export interface SummaryTemplate {
+  id: string;
+  name: string;
+  description: string;
+  instructions: string;
+  builtin: boolean;
+}
+
+export interface SummaryTemplateInput {
+  id?: string | null;
+  name: string;
+  description?: string;
+  instructions: string;
+}
+
+export type CaptureMode = "idea" | "meeting";
+
 export interface Note {
   id: string;
   title: string;
@@ -266,6 +283,12 @@ export interface Note {
   origin?: string | null;
   /** Tarefa criada a partir da nota inteira. */
   taskId?: string | null;
+  /** True quando o usuário editou manualmente resumo, pontos principais ou ações. */
+  summaryEdited?: boolean;
+  /** ID do último modelo de resumo usado nesta nota. */
+  templateId?: string | null;
+  /** Aviso não-bloqueante de captura (ex.: fallback de áudio do sistema). */
+  audioNotice?: string | null;
 }
 
 export type NoteReview = "none" | "pending" | "kept" | "archived";
@@ -394,6 +417,7 @@ export interface PillState {
   /** "wayland" where the desktop holds the shortcut. */
   key: FlowKeyId;
   noteStartedAt: number | null;
+  noteMode?: CaptureMode | null;
   livePreview?: { confirmed: string; provisional: string } | null;
   mascot?: import("../pill/mascot").PillMascot;
   announcement: Announcement | null;
@@ -479,7 +503,8 @@ export const FlowBridge = {
 
   notes: () => call<NotesState>("notes_state"),
   note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
-  startNote: () => callOrThrow<string>("notes_start"),
+  startNote: (mode: CaptureMode = "idea") =>
+    callOrThrow<string>("notes_start", { mode }),
   stopNote: () => call<void>("notes_stop"),
   createTextNote: (title: string | null, text: string) =>
     callOrThrow<Note>("notes_create_text", { title, text }),
@@ -515,6 +540,45 @@ export const FlowBridge = {
     callOrThrow<void>("notes_rename", { id, title }),
   renameSpeaker: (id: string, speaker: string, name: string) =>
     call<void>("notes_rename_speaker", { id, speaker, name }),
+  updateNoteSummary: (id: string, summary: string) =>
+    callOrThrow<Note>("notes_update_summary", { id, summary }),
+  updateNoteKeyPoints: (id: string, keyPoints: string[]) =>
+    callOrThrow<Note>("notes_update_key_points", { id, keyPoints }),
+  addNoteTodo: (
+    id: string,
+    text: string,
+    owner?: string | null,
+    due?: string | null,
+  ) =>
+    callOrThrow<Note>("notes_add_todo", {
+      id,
+      text,
+      owner: owner ?? null,
+      due: due ?? null,
+    }),
+  updateNoteTodo: (
+    id: string,
+    todoId: string,
+    text: string,
+    owner?: string | null,
+    due?: string | null,
+  ) =>
+    callOrThrow<Note>("notes_update_todo", {
+      id,
+      todoId,
+      text,
+      owner: owner ?? null,
+      due: due ?? null,
+    }),
+  deleteNoteTodo: (id: string, todoId: string) =>
+    callOrThrow<Note>("notes_delete_todo", { id, todoId }),
+  updateNoteLine: (id: string, lineId: string, text: string) =>
+    callOrThrow<Note>("notes_update_line", { id, lineId, text }),
+  listNoteTemplates: () => call<SummaryTemplate[]>("notes_templates_list"),
+  saveNoteTemplate: (template: SummaryTemplateInput) =>
+    callOrThrow<SummaryTemplate[]>("notes_templates_save", { template }),
+  deleteNoteTemplate: (id: string) =>
+    callOrThrow<SummaryTemplate[]>("notes_templates_delete", { id }),
   toggleTodo: (id: string, todo: string) =>
     call<void>("notes_toggle_todo", { id, todo }),
   convertTodoToTask: (id: string, todo: string) =>
@@ -524,7 +588,16 @@ export const FlowBridge = {
   noteToTask: (id: string, title: string) =>
     callOrThrow<Note>("notes_to_task", { id, title }),
   deleteNote: (id: string) => callOrThrow<void>("notes_delete", { id }),
-  summarize: (id: string) => call<void>("notes_summarize", { id }),
+  summarize: (
+    id: string,
+    templateId?: string | null,
+    customInstruction?: string | null,
+  ) =>
+    call<void>("notes_summarize", {
+      id,
+      templateId: templateId ?? null,
+      customInstruction: customInstruction ?? null,
+    }),
   retryNote: (id: string) => call<void>("notes_retry", { id }),
   markdown: (id: string) => call<string>("notes_markdown", { id }),
   exportNote: (id: string) =>

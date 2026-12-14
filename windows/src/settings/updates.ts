@@ -16,9 +16,6 @@ import { labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
-/** The rows on screen, told about "update-status" (listened to once in main.ts). */
-export let updatesListener: ((status: UpdateStatus) => void) | null = null;
-
 export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
   let status: UpdateStatus = { ...NO_UPDATE, current: version };
   const sw = toggle(false, (on) => void Bridge.updateSetConsent(on));
@@ -59,13 +56,13 @@ export function updateRows(toggle: Toggle, version: string): HTMLElement[] {
     });
   }
 
-  updatesListener = (fresh) => {
+  const listener = (fresh: UpdateStatus) => {
     status = fresh;
     draw();
   };
-  registerUpdatesListener(updatesListener);
+  registerUpdatesListener(listener);
   void Bridge.updateStatus().then((fresh) => {
-    if (fresh) updatesListener?.(fresh);
+    if (fresh) listener(fresh);
   });
   draw();
 

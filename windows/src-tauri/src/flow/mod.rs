@@ -210,10 +210,8 @@ fn is_terminal(_id: &str) -> bool {
 // ── Setup, on and off ─────────────────────────────────────────────────────────
 
 pub fn setup(app: &AppHandle) {
-    // Sound left muted by a Coucou that quit while listening comes back.
-    hush::setup();
     let flow = Arc::new(Flow {
-        store: Mutex::new(Store::load()),
+        store: Mutex::new(Store::empty()),
         running: Mutex::new(None),
         mic_test: Mutex::new(None),
         epoch: logic::CancelEpoch::default(),
@@ -221,22 +219,35 @@ pub fn setup(app: &AppHandle) {
         pending: Arc::new(AtomicUsize::new(0)),
     });
     app.manage(flow.clone());
-    pill::setup(app);
-    let prefs = flow.store.lock_or_recover().prefs.clone();
-    speech::set_dictation_model(DictationProfile::from_pref(&prefs.speech_model).uses_whisper());
-    pill::update(app, |s| {
-        s.edge = pill::edge_name(prefs.edge).into();
-        s.offset = prefs.pill_offset;
-        s.mascot = prefs.pill_mascot;
-        s.hide_idle = prefs.hide_pill;
-        s.key = key_id(prefs.key, &prefs.key_combo);
+
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        // Sound left muted by a Coucou that quit while listening comes back.
+        hush::setup();
+        let loaded = Store::load();
+        let prefs = loaded.prefs.clone();
+        *flow.store.lock_or_recover() = loaded;
+        speech::set_dictation_model(
+            DictationProfile::from_pref(&prefs.speech_model).uses_whisper(),
+        );
+        pill::update(&app, |s| {
+            s.edge = pill::edge_name(prefs.edge).into();
+            s.offset = prefs.pill_offset;
+            s.mascot = prefs.pill_mascot;
+            s.hide_idle = prefs.hide_pill;
+            s.key = key_id(prefs.key, &prefs.key_combo);
+        });
+        if prefs.enabled {
+            enable(&app, &flow);
+        }
+        crate::voice::sync(&app);
+        // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
+        agente::sincronizar(&app);
+        if prefs.open_at_launch && !crate::launched_at_login() {
+            let hub_app = app.clone();
+            let _ = app.run_on_main_thread(move || crate::show_hub(&hub_app, None));
+        }
     });
-    if prefs.enabled {
-        enable(app, &flow);
-    }
-    crate::voice::sync(app);
-    // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
-    agente::sincronizar(app);
 }
 
 /// The key as the pages write it ("right_ctrl"…, "custom:AltLeft+ShiftLeft+KeyF"
@@ -1790,6 +1801,7 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         "finish" => flow.send(KeyEvent::Finish),
         "cancel" => flow.send(KeyEvent::Cancel),
         "note" => crate::notes::toggle(&app),
+        "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
         "stopNote" => crate::notes::stop(&app),
         "hub" => crate::show_hub(&app, None),
         "retryLast" => retry_last(&app, &flow),

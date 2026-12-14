@@ -19,6 +19,7 @@ import type { Settings } from "../core/state";
 import { BotEngine, hexToRGB } from "../mochi/engine";
 import { reducedMotion } from "../core/motion";
 import {
+  LUMEN_WINDOWS,
   PRODUCT_NAME,
   resolveLanguage,
   setLanguage,
@@ -465,7 +466,11 @@ function toolbarLabel(l: Look): string | null {
     case "handsFree":
       return t("Hands-free dictation");
     case "note":
-      return t("Call recording");
+      return LUMEN_WINDOWS
+        ? state.noteMode === "idea"
+          ? "Ditando ideia (microfone)"
+          : "Gravando reunião (microfone e áudio do sistema)"
+        : t("Call recording");
     default:
       return null;
   }
@@ -504,10 +509,17 @@ function content(l: Look): HTMLElement {
           () => runPillAction("dictate"),
           { id: "pill-btn-dictate", label: t("Dictate") },
         ),
-        pillButton("record", t("Record a call"), () => runPillAction("note"), {
-          id: "pill-btn-note",
-          label: t("Record a call"),
-        }),
+        pillButton(
+          "record",
+          LUMEN_WINDOWS
+            ? "Gravar reunião (microfone e áudio do sistema)"
+            : t("Record a call"),
+          () => runPillAction("note"),
+          {
+            id: "pill-btn-note",
+            label: LUMEN_WINDOWS ? "Gravar reunião" : t("Record a call"),
+          },
+        ),
         pillButton(
           "copy",
           "Copiar último ditado",

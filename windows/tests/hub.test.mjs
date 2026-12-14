@@ -1061,3 +1061,71 @@ test("command palette keyboard navigation executes actions, copies snippets with
     internals.invoke = originalInvoke;
   }
 });
+
+test("voicePage and stylesPage Claude key banners link to chat in one click", async () => {
+  const { voicePage } = await import("../src/hub/pages/voice.ts");
+  const { stylesPage, cleanupDestination } = await import(
+    "../src/hub/pages/styles.ts"
+  );
+  setLanguage("pt-BR");
+  try {
+    assert.match(cleanupDestination("chat"), /Agentes e conexões → Chat/);
+    assert.doesNotMatch(cleanupDestination("chat"), /Ajustes → Chat/);
+
+    const navigated = [];
+    const baseStatus = {
+      prefs: {
+        voice: true,
+        voiceViaChat: false,
+        voiceOutput: "system",
+        voiceGender: "female",
+        cleanup: true,
+        cleanupEngine: "claude",
+        defaultStyle: "natural",
+      },
+      hasClaudeKey: false,
+      models: { parakeet: { state: "ready" } },
+      summaryBackends: {},
+    };
+    const makeCtx = () => ({
+      status: baseStatus,
+      refresh: async () => baseStatus,
+      setPrefs: async () => {},
+      navigate: async (id) => {
+        navigated.push(id);
+      },
+      hero: (_id, title, sub) => {
+        const el = document.createElement("div");
+        el.textContent = `${title} ${sub}`;
+        return el;
+      },
+    });
+
+    const vPage = document.createElement("div");
+    await voicePage(vPage, makeCtx());
+    const vWarn = vPage.find(".hub-warn")[0];
+    assert.ok(vWarn, "voice warning banner rendered");
+    assert.match(vWarn.textContent, /Agentes e conexões → Chat/);
+    const vBtn = vWarn
+      .find("button")
+      .find((b) => b.textContent === "Abrir Chat");
+    assert.ok(vBtn, "voice banner has Abrir Chat button");
+    vBtn.fire("click");
+    assert.deepEqual(navigated, ["chat"]);
+
+    navigated.length = 0;
+    const sPage = document.createElement("div");
+    await stylesPage(sPage, makeCtx());
+    const sWarn = sPage.find(".hub-warn-action")[0];
+    assert.ok(sWarn, "styles warning banner rendered");
+    assert.match(sWarn.textContent, /Agentes e conexões → Chat/);
+    const sBtn = sWarn
+      .find("button")
+      .find((b) => b.textContent === "Abrir Chat");
+    assert.ok(sBtn, "styles banner has Abrir Chat button");
+    sBtn.fire("click");
+    assert.deepEqual(navigated, ["chat"]);
+  } finally {
+    setLanguage("en");
+  }
+});
