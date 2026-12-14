@@ -22,6 +22,9 @@ export function registerIntegrationHandlers(island: Island) {
     handle(island, update),
   );
   void onEvent<GitHubEvent[]>("github-alerts", handleGitHubAlerts);
+  void onEvent<null>("github-account-changed", () => {
+    void refreshConfigured();
+  });
   void refreshConfigured();
   State.subscribe(refreshGitHubWhenShown);
 }
@@ -121,11 +124,17 @@ function handle(island: Island, update: IntegrationUpdate) {
   if (State.paused) return;
 
   const previous = State.integrations[update.id];
+  // Um erro parcial do GitHub (ex.: uma organização com SSO) vem junto com os dados
+  // que chegaram: esses dados têm de ir para a tela, não o erro sozinho.
+  const hasGitHubData =
+    update.id === GITHUB &&
+    (update.data.pulse != null || update.data.totalRepos != null);
+  const keepsData = !update.error || hasGitHubData;
   State.integrations[update.id] = {
-    data: update.error ? (previous?.data ?? {}) : update.data,
+    data: keepsData ? update.data : (previous?.data ?? {}),
     error: update.error,
-    loaded: update.error ? (previous?.loaded ?? false) : true,
-    configured: previous?.configured ?? true,
+    loaded: keepsData ? true : (previous?.loaded ?? false),
+    configured: hasGitHubData ? true : (previous?.configured ?? true),
   };
 
   const event = update.event;
