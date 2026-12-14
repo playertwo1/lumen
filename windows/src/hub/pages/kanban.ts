@@ -557,7 +557,7 @@ function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
     true,
   );
   reply.title = t(
-    "Opens Orbit. Nothing is sent from here; PJ messages go only through Orbit's Approval Gate.",
+    "Opens Orbit. Nothing is sent from here; PJ messages are only sent after your approval in Orbit.",
   );
   foot.append(reply);
   box.append(h("div", { class: "kb-foot" }, foot));
@@ -570,7 +570,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       "kanban",
       t("Conversation board"),
       t(
-        "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your approval in the Approval Gate.",
+        "Conversations waiting on you, with a one-line summary and a draft reply. Nothing leaves without your explicit approval.",
       ),
       [],
       true,
@@ -1331,7 +1331,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       h("div", {
         class: "hub-note",
         text: t(
-          "Created in Orbit through its own MCP; Orbit logs it in its audit. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
+          "Created directly in Orbit, which logs it in its history. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
         ),
       }),
     );
