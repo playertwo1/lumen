@@ -43,12 +43,21 @@ pub struct SurfaceAvailability {
     pub self_chat_enabled: bool,
 }
 
-/// Carga do evento `proativo-aviso` na ilha (contrato estável `{ waiting, others }`).
+/// Origem do aviso na ilha: permite texto específico e abrir a página certa no Hub.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum IslandNoticeSource {
+    Proativo,
+    Vigia,
+}
+
+/// Carga do evento `proativo-aviso` na ilha (`{ waiting, others, source }`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IslandNotice {
     pub waiting: usize,
     pub others: usize,
+    pub source: IslandNoticeSource,
 }
 
 /// Estado compartilhado do broker: um único `Doser` + registro opaco de resumo e compromissos.
@@ -363,6 +372,7 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) {
             IslandNotice {
                 waiting: plan.waiting,
                 others: plan.others,
+                source: IslandNoticeSource::Proativo,
             },
         ),
         Some(Surface::SelfChat) => {
@@ -425,6 +435,7 @@ pub(crate) fn execute_vigia(
                 IslandNotice {
                     waiting: 0,
                     others: plan.total(),
+                    source: IslandNoticeSource::Vigia,
                 },
             );
         }
@@ -455,6 +466,7 @@ pub(crate) fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str) {
                 IslandNotice {
                     waiting: 0,
                     others: 1,
+                    source: IslandNoticeSource::Vigia,
                 },
             );
         }
@@ -915,5 +927,38 @@ mod tests {
         let raw = std::fs::read_to_string(dir.join(FILE_NAME)).unwrap();
         assert!(!raw.contains("google-evt-42"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn island_notice_serializes_source_in_camel_case_with_counts() {
+        let proativo = IslandNotice {
+            waiting: 2,
+            others: 1,
+            source: IslandNoticeSource::Proativo,
+        };
+        let proativo_json = serde_json::to_value(proativo).unwrap();
+        assert_eq!(
+            proativo_json,
+            serde_json::json!({
+                "waiting": 2,
+                "others": 1,
+                "source": "proativo",
+            })
+        );
+
+        let vigia = IslandNotice {
+            waiting: 0,
+            others: 3,
+            source: IslandNoticeSource::Vigia,
+        };
+        let vigia_json = serde_json::to_value(vigia).unwrap();
+        assert_eq!(
+            vigia_json,
+            serde_json::json!({
+                "waiting": 0,
+                "others": 3,
+                "source": "vigia",
+            })
+        );
     }
 }
