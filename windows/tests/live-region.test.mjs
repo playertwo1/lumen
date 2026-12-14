@@ -514,14 +514,18 @@ test("Hub exposes role=status on hub-status and announces debounced search resul
   assert.equal(statusLine.getAttribute("role"), "status");
   assert.equal(statusLine.getAttribute("aria-live"), "polite");
 
-  const searchInput = root.querySelector(".hub-search-input");
+  const trigger = root.querySelector(".hub-palette-trigger");
+  assert.ok(trigger);
+  trigger.fire("click");
+
+  const searchInput = docA.body.querySelector(".hub-palette-input");
   assert.ok(searchInput);
 
-  // Empty search result announces politely after debounce
-  searchInput.value = "zzzz-nonexistent-setting-xyz";
+  // Empty search result announces politely after debounce (use # scope to omit contextual new-task row)
+  searchInput.value = "#zzzz-nonexistent-task-xyz";
   searchInput.fire("input");
   await wait(300);
-  const emptyEl = root.querySelector(".hub-search-empty");
+  const emptyEl = docA.body.querySelector(".hub-palette-empty");
   assert.ok(emptyEl);
   assert.equal(emptyEl.getAttribute("role"), "status");
   assert.equal(regions.polite.textContent, emptyEl.textContent);
@@ -531,6 +535,7 @@ test("Hub exposes role=status on hub-status and announces debounced search resul
   searchInput.fire("input");
   await wait(300);
   assert.match(regions.polite.textContent, /resultado/);
+  searchInput.fire("keydown", { key: "Escape" });
 });
 
 test("liveBannerSlot sets aria-live=off, routes speech via announce, supports children/dedupe/force/silent/clear", async () => {
