@@ -336,6 +336,8 @@ export function groupByColumn(
 
 /** Para onde o cartão pode ir: toda coluna, menos a que ele já está. */
 export function moveTargets(card: KanbanCard): KanbanColumn[] {
+  // Cartões do Orbit no Kanban da Ilha são somente leitura (sem token de escrita).
+  if (isOrbitCard(card)) return [];
   // Sessão delegada (J11.4): só em andamento (A fazer), Feito ou Não vou fazer.
   const allowed = isSessionCard(card)
     ? COLUMN_ORDER.filter((c) => c === "afazer" || c === "feito" || c === "nao")

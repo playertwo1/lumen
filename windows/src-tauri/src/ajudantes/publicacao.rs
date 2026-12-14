@@ -47,10 +47,6 @@ pub enum Acao {
 }
 
 impl Acao {
-    /// Todas as ações que existem. Acrescentar uma variante sem passar por aqui quebra o teste.
-    #[allow(dead_code)]
-    pub const TODAS: [Acao; 3] = [Acao::ComentarPr, Acao::ComentarIssue, Acao::PrRascunho];
-
     pub fn id(self) -> &'static str {
         match self {
             Acao::ComentarPr => "comentar_pr",
@@ -163,91 +159,18 @@ impl Contador {
     }
 }
 
-#[derive(Clone, Debug)]
-#[allow(dead_code)]
-pub struct Pedido {
-    pub repo: String,
-    pub acao: Acao,
-    pub texto: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum Resultado {
-    Publicado,
-    Rascunho(Motivo),
-}
-
-/// O que toca o GitHub e a ilha. Em produção (J12.6) é o `gh` do dono e o cartão de clique.
-#[allow(dead_code)]
-pub trait Portas {
-    fn publicar(&self, pedido: &Pedido) -> Result<(), String>;
-    fn guardar_rascunho(&self, pedido: &Pedido, motivo: Motivo) -> Result<(), String>;
-}
-
-/// O único caminho de saída de um ajudante: decide e entrega a uma das duas portas. Só conta no dia
-/// o que foi mesmo publicado (falha ao publicar não gasta o limite e nada fica pela metade).
-#[allow(dead_code)]
-pub fn despachar(
-    portas: &dyn Portas,
-    contador: &mut Contador,
-    autonomo: bool,
-    dia: &str,
-    pedido: &Pedido,
-) -> Result<Resultado, String> {
-    match decidir(autonomo, pedido.acao, contador.hoje(&pedido.repo, dia)) {
-        Decisao::PublicarSozinho => {
-            portas.publicar(pedido)?;
-            contador.contar(&pedido.repo, dia);
-            Ok(Resultado::Publicado)
-        }
-        Decisao::Rascunho(motivo) => {
-            portas.guardar_rascunho(pedido, motivo)?;
-            Ok(Resultado::Rascunho(motivo))
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::cell::RefCell;
 
-    #[derive(Default)]
-    struct Fake {
-        publicados: RefCell<Vec<&'static str>>,
-        rascunhos: RefCell<Vec<Motivo>>,
-        falha: bool,
-    }
-
-    impl Portas for Fake {
-        fn publicar(&self, p: &Pedido) -> Result<(), String> {
-            if self.falha {
-                return Err("sem rede".into());
-            }
-            self.publicados.borrow_mut().push(p.acao.id());
-            Ok(())
-        }
-        fn guardar_rascunho(&self, _: &Pedido, m: Motivo) -> Result<(), String> {
-            self.rascunhos.borrow_mut().push(m);
-            Ok(())
-        }
-    }
-
-    fn pedido(acao: Acao) -> Pedido {
-        Pedido {
-            repo: "dono/repo".into(),
-            acao,
-            texto: "texto sintético".into(),
-        }
-    }
+    const TODAS_ACOES: [Acao; 3] = [Acao::ComentarPr, Acao::ComentarIssue, Acao::PrRascunho];
 
     #[test]
     fn so_existem_as_tres_acoes_permitidas() {
-        let ids: Vec<&str> = Acao::TODAS.iter().map(|a| a.id()).collect();
+        let ids: Vec<&str> = TODAS_ACOES.iter().map(|a| a.id()).collect();
         assert_eq!(ids, ["comentar_pr", "comentar_issue", "pr_rascunho"]);
         // O match exaustivo abaixo deixa de compilar se surgir uma variante nova sem entrar na lista.
-        for a in Acao::TODAS {
+        for a in TODAS_ACOES {
             match a {
                 Acao::ComentarPr | Acao::ComentarIssue | Acao::PrRascunho => {}
             }
@@ -321,29 +244,27 @@ mod tests {
 
     #[test]
     fn repositorio_sem_autonomo_nunca_publica_sem_clique() {
-        let fake = Fake::default();
-        let mut c = Contador::default();
-        for a in Acao::TODAS {
-            let r = despachar(&fake, &mut c, false, "2026-12-06", &pedido(a)).unwrap();
-            assert_eq!(r, Resultado::Rascunho(Motivo::SemAutonomo));
+        let c = Contador::default();
+        for a in TODAS_ACOES {
+            assert_eq!(
+                decidir(false, a, c.hoje("dono/repo", "2026-12-06")),
+                Decisao::Rascunho(Motivo::SemAutonomo)
+            );
         }
-        assert!(fake.publicados.borrow().is_empty());
-        assert_eq!(fake.rascunhos.borrow().len(), 3);
         assert_eq!(c.hoje("dono/repo", "2026-12-06"), 0);
     }
 
     #[test]
     fn pr_em_rascunho_exige_clique_ate_no_autonomo() {
-        let fake = Fake::default();
-        let mut c = Contador::default();
-        let r = despachar(&fake, &mut c, true, "2026-12-06", &pedido(Acao::PrRascunho)).unwrap();
-        assert_eq!(r, Resultado::Rascunho(Motivo::ExigeClique));
-        assert!(fake.publicados.borrow().is_empty());
+        let c = Contador::default();
+        assert_eq!(
+            decidir(true, Acao::PrRascunho, c.hoje("dono/repo", "2026-12-06")),
+            Decisao::Rascunho(Motivo::ExigeClique)
+        );
     }
 
     #[test]
     fn o_decimo_primeiro_comentario_do_dia_vira_rascunho() {
-        let fake = Fake::default();
         let mut c = Contador::default();
         for i in 0..LIMITE_DIARIO {
             let a = if i % 2 == 0 {
@@ -352,44 +273,36 @@ mod tests {
                 Acao::ComentarIssue
             };
             assert_eq!(
-                despachar(&fake, &mut c, true, "2026-12-06", &pedido(a)).unwrap(),
-                Resultado::Publicado,
+                decidir(true, a, c.hoje("dono/repo", "2026-12-06")),
+                Decisao::PublicarSozinho,
                 "{i}"
             );
+            c.contar("dono/repo", "2026-12-06");
         }
-        let r = despachar(&fake, &mut c, true, "2026-12-06", &pedido(Acao::ComentarPr)).unwrap();
-        assert_eq!(r, Resultado::Rascunho(Motivo::LimiteDiario));
-        assert_eq!(fake.publicados.borrow().len(), 10);
-        assert_eq!(fake.rascunhos.borrow().as_slice(), [Motivo::LimiteDiario]);
-        // Outro repositório tem o seu próprio limite; no dia seguinte o contador recomeça.
-        let outro = Pedido {
-            repo: "dono/outro".into(),
-            ..pedido(Acao::ComentarPr)
-        };
         assert_eq!(
-            despachar(&fake, &mut c, true, "2026-12-06", &outro).unwrap(),
-            Resultado::Publicado
+            decidir(true, Acao::ComentarPr, c.hoje("dono/repo", "2026-12-06")),
+            Decisao::Rascunho(Motivo::LimiteDiario)
+        );
+        // Outro repositório tem o seu próprio limite; no dia seguinte o contador recomeça.
+        assert_eq!(
+            decidir(true, Acao::ComentarPr, c.hoje("dono/outro", "2026-12-06")),
+            Decisao::PublicarSozinho
         );
         assert_eq!(
-            despachar(&fake, &mut c, true, "2026-12-07", &pedido(Acao::ComentarPr)).unwrap(),
-            Resultado::Publicado
+            decidir(true, Acao::ComentarPr, c.hoje("dono/repo", "2026-12-07")),
+            Decisao::PublicarSozinho
         );
     }
 
     #[test]
     fn o_limite_e_por_repositorio_sem_distinguir_maiusculas() {
-        let fake = Fake::default();
         let mut c = Contador::default();
         for _ in 0..LIMITE_DIARIO {
-            despachar(&fake, &mut c, true, "d", &pedido(Acao::ComentarPr)).unwrap();
+            c.contar("dono/repo", "d");
         }
-        let p = Pedido {
-            repo: "DONO/Repo".into(),
-            ..pedido(Acao::ComentarPr)
-        };
         assert_eq!(
-            despachar(&fake, &mut c, true, "d", &p).unwrap(),
-            Resultado::Rascunho(Motivo::LimiteDiario)
+            decidir(true, Acao::ComentarPr, c.hoje("DONO/Repo", "d")),
+            Decisao::Rascunho(Motivo::LimiteDiario)
         );
     }
 
@@ -456,16 +369,5 @@ mod tests {
         c.liberar("dono/repo", "d1");
         c.liberar("dono/repo", "d1");
         assert_eq!(c.hoje("dono/repo", "d1"), 0);
-    }
-
-    #[test]
-    fn falha_ao_publicar_nao_gasta_o_limite() {
-        let fake = Fake {
-            falha: true,
-            ..Fake::default()
-        };
-        let mut c = Contador::default();
-        assert!(despachar(&fake, &mut c, true, "d", &pedido(Acao::ComentarPr)).is_err());
-        assert_eq!(c.hoje("dono/repo", "d"), 0);
     }
 }

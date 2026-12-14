@@ -452,13 +452,6 @@ pub async fn painel_move(
     Ok(merge_orbit_cards(board, &orbit_cards))
 }
 
-/// Só cartões de conversa e de e-mail têm tela no painel; o resto do quadro (tarefa, promessa) fica no Hub.
-#[allow(dead_code)]
-pub fn is_shown_kind(kind: CardKind, column: Column) -> bool {
-    matches!(kind, CardKind::Conversation | CardKind::Email)
-        && matches!(column, Column::NeedsYou | Column::ToDo | Column::Waiting)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -543,17 +536,6 @@ mod tests {
         store.upsert(A, "Ana Sintetica", vec![msg(1, false)]);
         assert!(messages_view(&store, "0000000000000000").is_none());
         assert!(messages_view(&store, "").is_none());
-    }
-
-    #[test]
-    fn only_conversation_and_email_cards_in_the_open_columns_have_a_screen() {
-        assert!(is_shown_kind(CardKind::Conversation, Column::NeedsYou));
-        assert!(is_shown_kind(CardKind::Email, Column::Waiting));
-        assert!(!is_shown_kind(CardKind::Conversation, Column::Done));
-        assert!(!is_shown_kind(CardKind::Email, Column::WontDo));
-        assert!(!is_shown_kind(CardKind::Session, Column::NeedsYou));
-        assert!(!is_shown_kind(CardKind::Session, Column::ToDo));
-        assert!(!is_shown_kind(CardKind::Orbit, Column::NeedsYou));
     }
 
     #[test]
