@@ -644,3 +644,130 @@ test("the four silence choices read as Settings and the card show them", () => {
     ["1h", "8h", "amanha", "sempre"],
   );
 });
+
+// ── WhatsApp settings section (errorState & QR refresh) ──────────────────────
+
+const { whatsappSection } = await import("../src/settings/whatsapp.ts");
+
+function waSettingsHost() {
+  return {
+    toggle(on, onChange) {
+      const btn = document.createElement("button");
+      btn.setAttribute("role", "switch");
+      btn.setAttribute("aria-checked", String(on));
+      btn.addEventListener("click", () => {
+        const next = btn.getAttribute("aria-checked") !== "true";
+        btn.setAttribute("aria-checked", String(next));
+        onChange(next);
+      });
+      return btn;
+    },
+    pillActive: () => true,
+    setPill: () => {},
+    maxPills: 4,
+  };
+}
+
+const waView = (over = {}) => ({
+  prefs: {
+    enabled: true,
+    gateway: "gowa",
+    port: 47823,
+    autoStart: false,
+    muteGroups: true,
+    markReadOnOpen: false,
+    silencedUntil: 0,
+  },
+  url: "http://127.0.0.1:3000",
+  hasCredential: false,
+  path: "",
+  installed: true,
+  install: { step: "idle" },
+  link: { state: "needsQr" },
+  webhook: { state: "listening" },
+  me: null,
+  qr: null,
+  recent: [],
+  ignored: [],
+  ...over,
+});
+
+test("whatsappSection: null ou erro em whatsapp_settings mostra errorState com Tentar de novo", async () => {
+  const original = internals.invoke;
+  let attempt = 0;
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "whatsapp_settings") {
+      calls.push(cmd);
+      attempt++;
+      if (attempt === 1) return null;
+      if (attempt === 2) throw new Error("ipc indisponível");
+      return waView({ qr: "data:image/png;base64,AAA" });
+    }
+    return original(cmd, args);
+  };
+  try {
+    const section = whatsappSection(waSettingsHost());
+    await new Promise(setImmediate);
+    assert.equal(calls.length, 1);
+    let errCard = section.find(".hub-state-error")[0];
+    assert.ok(
+      errCard,
+      "mostra errorState quando whatsapp_settings retorna null",
+    );
+    assert.match(errCard.textContent, /Não foi possível carregar o WhatsApp/);
+
+    // Primeira tentativa rejeita -> continua em errorState.
+    errCard
+      .find("button")
+      .find((b) => b.textContent === "Tentar de novo")
+      .fire("click");
+    await new Promise(setImmediate);
+    assert.equal(calls.length, 2);
+    errCard = section.find(".hub-state-error")[0];
+    assert.ok(errCard, "mantém errorState quando whatsapp_settings rejeita");
+
+    // Segunda tentativa retorna view válida -> limpa errorState.
+    errCard
+      .find("button")
+      .find((b) => b.textContent === "Tentar de novo")
+      .fire("click");
+    await new Promise(setImmediate);
+    assert.equal(calls.length, 3);
+    assert.equal(section.find(".hub-state-error").length, 0);
+    assert.equal(section.find("img").length, 1);
+  } finally {
+    internals.invoke = original;
+  }
+});
+
+test("whatsappSection: needsQr sem QR mostra texto pt-BR e botão Atualizar QR", async () => {
+  const original = internals.invoke;
+  let calls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "whatsapp_settings") {
+      calls++;
+      return calls === 1
+        ? waView({ qr: null })
+        : waView({ qr: "data:image/png;base64,BBB" });
+    }
+    return original(cmd, args);
+  };
+  try {
+    const section = whatsappSection(waSettingsHost());
+    await new Promise(setImmediate);
+    assert.match(section.textContent, /Gerando código QR do WhatsApp…/);
+    const refreshBtn = section
+      .find("button")
+      .find((b) => b.textContent === "Atualizar QR");
+    assert.ok(refreshBtn, "botão Atualizar QR presente quando qr está ausente");
+    refreshBtn.fire("click");
+    await new Promise(setImmediate);
+    assert.equal(calls, 2);
+    assert.equal(section.find("img").length, 1);
+  } finally {
+    internals.invoke = original;
+  }
+});

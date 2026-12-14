@@ -642,7 +642,11 @@ export async function handleProativoAviso(
       ? 0
       : notice.waiting;
   if (waiting === 0 && notice.others === 0) return;
-  const effective: IslandNotice = { waiting, others: notice.others };
+  const effective: IslandNotice = {
+    waiting,
+    others: notice.others,
+    source: notice.source,
+  };
   // Só conversa esperando vira cutucada (abre a fala); um grupo de avisos continua o aviso curto.
   if (effective.waiting > 0 && effective.others === 0) {
     const outcome = await Falas.cutucarConversaResultado(
@@ -655,7 +659,9 @@ export async function handleProativoAviso(
   island.pushCompactNotice(
     islandText(effective),
     "#38BDF8",
-    effective.waiting === 0 ? { kind: "hubPage", page: "vigia" } : null,
+    effective.source === "vigia"
+      ? { kind: "hubPage", page: "vigia" }
+      : { kind: "hubPage", page: "avisos" },
     9000,
     effective.waiting > 0,
   );
