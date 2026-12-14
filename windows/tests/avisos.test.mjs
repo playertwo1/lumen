@@ -119,6 +119,18 @@ test("a ilha só recebe contagem: nem nome nem texto de conversa", () => {
     avisos.islandText({ waiting: 0, others: 1 }),
     "Lumen: 1 avisos novos",
   );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 2, source: "proativo" }),
+    "Lumen: 2 avisos novos",
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 1, source: "vigia" }),
+    "Lumen: 1 aviso dos vigias",
+  );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 3, source: "vigia" }),
+    "Lumen: 3 avisos dos vigias",
+  );
 });
 
 test("a página mostra os avisos e as promessas abertas, e dispensar chama só o comando de dispensar", async () => {
@@ -685,5 +697,106 @@ test("Não foi útil em sugestões oferece suprimir agenda ou rotina, e Apagar r
     page.textContent,
     /Não avisar mais sobre a conversa com Ana Sintetica/,
   );
+  internals.invoke = originalInvoke;
+});
+
+test("Não foi útil em followUp abre menu inline com silenciar conversa, apenas este aviso e cancelar", async () => {
+  const followUp = {
+    id: "cobrar:c2:m-out",
+    kind: "followUp",
+    sub: "",
+    atMs: 2,
+    name: "Bruno Sintetico",
+    text: "Conseguiu revisar o orçamento que enviei?",
+    hasDraft: false,
+    promiseId: "",
+  };
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view") return view({ avisos: [followUp], rules: [] });
+    if (cmd === "proativo_feedback" && args.action === "muteChat")
+      return view({
+        avisos: [],
+        rules: [{ id: "rl-bruno", kind: "muteChat", name: "Bruno Sintetico" }],
+      });
+    if (cmd === "proativo_feedback" && args.action === "notUseful")
+      return view({ avisos: [], rules: [] });
+    return view();
+  };
+
+  // Cenário 1: abrir menu e clicar em Cancelar fecha o menu sem enviar IPC.
+  const page1 = root();
+  await avisosPage(page1, makeCtx());
+  await flush();
+  const callsAfterLoad = calls.length;
+  page1
+    .find("button")
+    .find((b) => b.textContent === "Não foi útil")
+    .fire("click");
+  await flush();
+  assert.equal(calls.length, callsAfterLoad, "abrir o menu não envia IPC");
+  assert.ok(
+    page1
+      .find("button")
+      .find((b) => b.textContent === "Não avisar mais sobre esta conversa"),
+    "oferece silenciar a conversa",
+  );
+  assert.ok(
+    page1.find("button").find((b) => b.textContent === "Apenas este aviso"),
+    "oferece apenas este aviso",
+  );
+  const cancelBtn = page1
+    .find("button")
+    .find((b) => b.textContent === "Cancelar");
+  assert.ok(cancelBtn, "oferece cancelar");
+  cancelBtn.fire("click");
+  await flush();
+  assert.equal(calls.length, callsAfterLoad, "cancelar não envia IPC");
+  assert.equal(
+    page1.find("button").find((b) => b.textContent === "Apenas este aviso"),
+    undefined,
+    "menu fecha após cancelar",
+  );
+
+  // Cenário 2: escolher "Não avisar mais sobre esta conversa" envia muteChat.
+  page1
+    .find("button")
+    .find((b) => b.textContent === "Não foi útil")
+    .fire("click");
+  await flush();
+  page1
+    .find("button")
+    .find((b) => b.textContent === "Não avisar mais sobre esta conversa")
+    .fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "cobrar:c2:m-out", action: "muteChat" },
+  ]);
+  assert.match(
+    page1.textContent,
+    /Não avisar mais sobre a conversa com Bruno Sintetico/,
+  );
+
+  // Cenário 3: escolher "Apenas este aviso" envia notUseful.
+  const page2 = root();
+  await avisosPage(page2, makeCtx());
+  await flush();
+  page2
+    .find("button")
+    .find((b) => b.textContent === "Não foi útil")
+    .fire("click");
+  await flush();
+  page2
+    .find("button")
+    .find((b) => b.textContent === "Apenas este aviso")
+    .fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "proativo_feedback",
+    { id: "cobrar:c2:m-out", action: "notUseful" },
+  ]);
   internals.invoke = originalInvoke;
 });

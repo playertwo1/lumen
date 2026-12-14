@@ -586,9 +586,13 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
         );
         return None;
     }
+    let prior_window = pill::release_focus(app);
     // Capture target app and window atomically before microphone startup so focus
     // cannot drift while the audio device opens.
-    let (raw_app, raw_window) = os::foreground_target();
+    let (raw_app, raw_window) = match os::foreground_target() {
+        (None, None) => (None, prior_window),
+        other => other,
+    };
     let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
     let take = Arc::new(Mutex::new(audio::Take::default()));
     let sink_take = take.clone();
