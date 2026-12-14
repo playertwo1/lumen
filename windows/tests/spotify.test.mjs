@@ -263,7 +263,7 @@ registerSpotifyHandlers(island);
 beforeEach(() => {
   setLanguage("en");
   State.settings = { ...DEFAULT_SETTINGS, activeIntegrations: [SPOTIFY_ID] };
-  State.os = "linux";
+  State.os = "windows";
   State.tasks = [];
   State.focusId = null;
   State.mode = "hidden";

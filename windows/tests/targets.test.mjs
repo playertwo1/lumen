@@ -33,16 +33,63 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".icon-btn::before",
     ".diff-head .icon-btn::before",
     ".switch::before",
-    ".np-pill-btn::before",
     ".np-icon::before",
     ".np-play::before",
-    ".wa-send::before",
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
-  assert.ok(
-    css.includes(".header-actions button:focus-visible"),
-    "style.css should style .header-actions button:focus-visible",
+  for (const dup of [".np-pill-btn::before", ".wa-send::before"]) {
+    assert.ok(
+      !css.includes(dup),
+      `style.css should not duplicate ${dup}; use shared .hit-target`,
+    );
+  }
+  for (const sel of [
+    ".header-actions button:focus-visible",
+    ".np-pill-btn:focus-visible",
+    ".wa-send:focus-visible",
+    ".mail-icon:focus-visible",
+    ".cb-preview-close:focus-visible",
+    ".cb-limit-btn:focus-visible",
+  ]) {
+    assert.ok(css.includes(sel), `style.css should style ${sel}`);
+  }
+  assert.match(
+    read("views/spotify.ts"),
+    /class:\s*["']np-pill-btn hit-target["']/,
+    "spotify.ts pillButton should reuse .hit-target",
+  );
+  assert.match(
+    read("views/whatsapp.ts"),
+    /class:\s*["']wa-send hit-target["']/,
+    "whatsapp.ts sendBtn should reuse .hit-target",
+  );
+  const mailTs = read("views/mail.ts");
+  assert.equal(
+    (mailTs.match(/class:\s*["']mail-icon hit-target["']/g) ?? []).length,
+    2,
+    "mail.ts closeSearch and searchBtn should reuse .hit-target",
+  );
+  const cbTs = read("views/area-transferencia.ts");
+  assert.match(
+    cbTs,
+    /cb-limit-btn hit-target/,
+    "area-transferencia.ts limit buttons should reuse .hit-target",
+  );
+  assert.match(
+    cbTs,
+    /class:\s*["']cb-icon cb-preview-close hit-target["']/,
+    "area-transferencia.ts previewClose should reuse .hit-target",
+  );
+  assert.match(
+    css,
+    /\.wa-reply\s*\{[^}]*gap:\s*6px;[^}]*padding:\s*4px\s+8px/s,
+  );
+  assert.match(css, /\.int-head\s*\{[^}]*gap:\s*6px;/s);
+  assert.match(css, /\.cb-preview-head\s*\{[^}]*gap:\s*8px;/s);
+  assert.match(
+    css,
+    /\.cb-limit-group\s*\{[^}]*gap:\s*3px;[^}]*padding:\s*2px;/s,
   );
   assert.match(
     css,

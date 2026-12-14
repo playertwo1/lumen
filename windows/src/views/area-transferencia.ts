@@ -149,7 +149,8 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
   for (const limit of CLIPBOARD_RETENTION_OPTIONS) {
     const btn = h("button", {
       type: "button",
-      class: limit === 50 ? "cb-limit-btn on" : "cb-limit-btn",
+      class:
+        limit === 50 ? "cb-limit-btn hit-target on" : "cb-limit-btn hit-target",
       text: String(limit),
       "aria-pressed": limit === 50 ? "true" : "false",
     }) as HTMLButtonElement;
@@ -280,7 +281,7 @@ export function buildClipboardView(actions: ViewActions): ViewHost {
     "button",
     {
       type: "button",
-      class: "cb-icon cb-preview-close",
+      class: "cb-icon cb-preview-close hit-target",
       title: "Fechar prévia (Esc)",
       "aria-label": "Fechar prévia",
     },

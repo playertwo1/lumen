@@ -217,6 +217,8 @@ function roundRect(
   r: number,
 ) {
   const rr = Math.max(0, Math.min(r, w / 2, h / 2));
+  // Fica em arcTo, não em ctx.roundRect: o teste de paridade do Android
+  // (android/tools/outfit-trace.mjs) grava estas chamadas e compara com o Kotlin.
   ctx.beginPath();
   ctx.moveTo(x + rr, y);
   ctx.arcTo(x + w, y, x + w, y + h, rr);

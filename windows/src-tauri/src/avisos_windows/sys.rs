@@ -11,10 +11,7 @@
 // e do WindowsNoticeDatabase.cs do BrimDeck (Apache-2.0). Aqui é reescrito em Rust com o Win32 direto,
 // sem a leitura periódica nem o banco SQLite dele.
 
-#[cfg(windows)]
 pub use imp::*;
-#[cfg(not(windows))]
-pub use stub::*;
 
 /// O que o Windows entregou de um aviso. O texto fica só na memória.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -470,37 +467,6 @@ mod imp {
         use arboard::SetExtWindows;
         arboard::Clipboard::new()
             .and_then(|mut c| c.set().exclude_from_history().text(texto.to_string()))
-            .is_ok()
-    }
-}
-
-#[cfg(not(windows))]
-mod stub {
-    use super::*;
-
-    pub fn acesso() -> Acesso {
-        Acesso::Indisponivel
-    }
-    pub fn pedir_acesso(pronto: impl FnOnce(Acesso) + Send + 'static) {
-        pronto(Acesso::Indisponivel);
-    }
-    pub fn ler_todos() -> Result<Vec<Cru>, String> {
-        Err("indisponível nesta máquina".into())
-    }
-    pub struct Vigia;
-    pub fn vigiar(_mudou: impl Fn() + Send + 'static) -> Option<Vigia> {
-        None
-    }
-    pub fn tela_bloqueada() -> bool {
-        false
-    }
-    pub fn ocupado() -> Option<&'static str> {
-        None
-    }
-    pub fn escutar_sessao(_ao_mudar: impl Fn(bool) + Send + Sync + 'static) {}
-    pub fn copiar(texto: &str) -> bool {
-        arboard::Clipboard::new()
-            .and_then(|mut c| c.set_text(texto.to_string()))
             .is_ok()
     }
 }

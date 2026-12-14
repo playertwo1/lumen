@@ -46,7 +46,7 @@ function data(): MailCardData {
   return {
     running: d.running ?? false,
     windows: d.windows ?? true,
-    backend: d.backend ?? "mailcraft",
+    backend: d.backend ?? "nativo",
     mode: d.mode ?? "control",
     unread: d.unread ?? 0,
     messages: Array.isArray(d.messages) ? d.messages : [],
@@ -67,12 +67,12 @@ export function buildMailCard(host: MailCardHost): MailCard {
   }) as HTMLInputElement;
   const closeSearch = h(
     "button",
-    { class: "mail-icon", title: tl("Close") },
+    { class: "mail-icon hit-target", title: tl("Close") },
     svg(ICONS.xmark, 9),
   );
   const searchBtn = h(
     "button",
-    { class: "mail-icon", title: tl("Search") },
+    { class: "mail-icon hit-target", title: tl("Search") },
     svg(ICONS.magnifier, 10),
   );
   const head = h(

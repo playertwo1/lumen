@@ -111,12 +111,12 @@ export const dictationModel = (
 export interface FlowStatus {
   prefs: FlowPrefs;
   models: ModelsStatus;
-  /** "ok", or why the key can't be watched ("wayland", "no-display"). */
+  /** "ok", or why the key can't be watched. */
   keys: string;
   hasClaudeKey: boolean;
   summaryBackends?: SummaryBackends;
   mics: { name: string; default: boolean }[];
-  platform: "windows" | "linux";
+  platform: "windows";
   autostarted: boolean;
   userName?: string | null;
 }
