@@ -11,6 +11,68 @@ function isHiddenOrInert(el: HTMLElement): boolean {
   return false;
 }
 
+/**
+ * Synchronizes `inert` and `aria-hidden` on a DOM subtree. When deactivating,
+ * moves keyboard focus out of `el` before setting `inert` so focus is never
+ * stranded inside an invisible control.
+ */
+export function setSubtreeActive(
+  el: HTMLElement,
+  active: boolean,
+  fallbackFocus?: HTMLElement | null,
+): void {
+  const inertEl = el as HTMLElement & { inert?: boolean };
+  if (active) {
+    try {
+      inertEl.inert = false;
+    } catch {
+      /* read-only inert in minimal DOM mocks */
+    }
+    el.removeAttribute("inert");
+    el.removeAttribute("aria-hidden");
+    return;
+  }
+
+  const activeEl = document.activeElement as HTMLElement | null;
+  if (
+    activeEl &&
+    activeEl !== document.body &&
+    (activeEl === el ||
+      (typeof el.contains === "function" && el.contains(activeEl)))
+  ) {
+    const canUseFallback =
+      fallbackFocus &&
+      fallbackFocus !== activeEl &&
+      fallbackFocus !== el &&
+      fallbackFocus.isConnected !== false &&
+      !(typeof el.contains === "function" && el.contains(fallbackFocus)) &&
+      !isHiddenOrInert(fallbackFocus) &&
+      typeof fallbackFocus.focus === "function";
+    if (canUseFallback) {
+      fallbackFocus.focus();
+    } else if (typeof activeEl.blur === "function") {
+      activeEl.blur();
+    }
+    const afterEl = document.activeElement as HTMLElement | null;
+    if (
+      afterEl &&
+      afterEl !== document.body &&
+      (afterEl === el ||
+        (typeof el.contains === "function" && el.contains(afterEl)))
+    ) {
+      document.body?.focus?.();
+    }
+  }
+
+  try {
+    inertEl.inert = true;
+  } catch {
+    /* read-only inert in minimal DOM mocks */
+  }
+  el.setAttribute("inert", "");
+  el.setAttribute("aria-hidden", "true");
+}
+
 function isDisabled(el: HTMLElement): boolean {
   return (
     Boolean((el as HTMLButtonElement).disabled) ||
@@ -34,6 +96,7 @@ function isFocusable(el: HTMLElement): boolean {
 
 /** Returns all visible, enabled focusable descendants in DOM order. */
 export function getFocusable(container: HTMLElement): HTMLElement[] {
+  if (isHiddenOrInert(container)) return [];
   const out: HTMLElement[] = [];
   function walk(node: HTMLElement) {
     for (const child of Array.from(node.children)) {

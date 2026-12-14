@@ -4,7 +4,7 @@
 
 import { h, svg, clear, dot, highlightRow, listRows, openRow } from "./dom";
 import { announce } from "../core/live-region";
-import { trapFocus, wireTablist } from "./a11y";
+import { trapFocus, wireTablist, type ReleaseTrapOptions } from "./a11y";
 import { ICONS } from "./icons";
 import { Ticker } from "./ticker";
 import { State, type AgentTask } from "../core/state";
@@ -94,8 +94,10 @@ export interface ViewHost {
   focus?(): void;
   /** Called every frame while the view is on screen. True = needs another frame. */
   tick?(nowMs: number): boolean | undefined;
-  /** Ctrl+O / Ctrl+E while the view is on screen (island/shortcuts.ts). */
+  /** Ctrl+O / Ctrl+E / Y / N while the view is on screen (island/shortcuts.ts). */
   command?(command: ViewCommand): void;
+  /** Called by the Island when the view enters or leaves active display. */
+  setActive?(active: boolean, opts?: { restoreFocus?: boolean }): void;
 }
 
 // ── Shared pieces ─────────────────────────────────────────────────────────────
@@ -498,7 +500,7 @@ export function buildHeader(
             : t("Open My Day"),
       );
       syncPlanPills();
-      el.style.opacity = v === "confused" ? "0" : "1";
+      el.style.opacity = v === "confused" ? "0" : "";
       // The big panel has its own top: the character, the tabs and the pills.
       el.style.display = v === "painel" ? "none" : "";
     },
@@ -1289,7 +1291,71 @@ const MOCHI_RISK_LABELS: Record<"low" | "medium" | "high", string> = {
   high: N_("Risk: High"),
 };
 
-function buildApproval(actions: ViewActions): ViewHost {
+function isAncestorInert(el: HTMLElement): boolean {
+  let cur: HTMLElement | null = el.parentElement;
+  while (cur) {
+    if (
+      (cur as HTMLElement & { inert?: boolean }).inert ||
+      cur.getAttribute("inert") !== null ||
+      cur.getAttribute("aria-hidden") === "true"
+    ) {
+      return true;
+    }
+    cur = cur.parentElement;
+  }
+  return false;
+}
+
+interface BlockingDialogOptions {
+  card: HTMLElement;
+  titleId: string;
+  descId: string;
+  onEscape: () => void;
+  getInertTargets?: () => (HTMLElement | null | undefined)[];
+}
+
+function wireBlockingDialog(opts: BlockingDialogOptions) {
+  const { card: dialogCard, titleId, descId, onEscape, getInertTargets } = opts;
+  dialogCard.setAttribute("role", "alertdialog");
+  dialogCard.setAttribute("aria-modal", "true");
+  dialogCard.setAttribute("aria-labelledby", titleId);
+  dialogCard.setAttribute("aria-describedby", descId);
+  dialogCard.setAttribute("tabindex", "-1");
+
+  let releaseTrap: ((releaseOpts?: ReleaseTrapOptions) => void) | null = null;
+
+  function activate() {
+    if (releaseTrap) {
+      dialogCard.focus();
+      return;
+    }
+    releaseTrap = trapFocus(dialogCard, {
+      initialFocus: dialogCard,
+      autoFocus: true,
+      restoreFocus: true,
+      onEscape,
+      inertTargets: getInertTargets?.() ?? [],
+    });
+  }
+
+  function deactivate(restoreFocus = true) {
+    if (!releaseTrap) return;
+    const rel = releaseTrap;
+    releaseTrap = null;
+    rel({ restoreFocus });
+  }
+
+  function focus() {
+    dialogCard.focus();
+  }
+
+  return { activate, deactivate, focus };
+}
+
+function buildApproval(
+  actions: ViewActions,
+  headerEl?: HTMLElement | null,
+): ViewHost {
   const who = h("div", { id: "approval-title" });
   const code = h("div", { id: "approval-desc", class: "code" });
   const row = h("div", { class: "actions" });
@@ -1298,12 +1364,16 @@ function buildApproval(actions: ViewActions): ViewHost {
     stack(116, 16, who, code, row),
     foldButton(actions),
   );
-  approvalCard.setAttribute("role", "alertdialog");
-  approvalCard.setAttribute("aria-modal", "true");
-  approvalCard.setAttribute("aria-labelledby", "approval-title");
-  approvalCard.setAttribute("aria-describedby", "approval-desc");
-  approvalCard.setAttribute("tabindex", "-1");
-  trapFocus(approvalCard, { autoFocus: false });
+  const dialog = wireBlockingDialog({
+    card: approvalCard,
+    titleId: "approval-title",
+    descId: "approval-desc",
+    onEscape: () => {
+      if (State.pendingApproval) actions.foldApproval();
+      else actions.collapse();
+    },
+    getInertTargets: () => [headerEl],
+  });
   const el = h("div", { class: "view" }, approvalCard);
   let rowKey = "";
   // The card pops up under a cursor that was busy with something else: a click
@@ -1346,11 +1416,19 @@ function buildApproval(actions: ViewActions): ViewHost {
   function focusCard() {
     // Move initial focus to the alertdialog container (tabindex=-1), never Allow,
     // so an active Enter keypress cannot accidentally approve a tool call.
-    approvalCard.focus();
+    dialog.focus();
   }
   return {
     el,
     focus: focusCard,
+    setActive(active, opts) {
+      if (active) dialog.activate();
+      else dialog.deactivate(opts?.restoreFocus !== false);
+    },
+    command(cmd) {
+      if (cmd === "approveAllow") guarded("allow")();
+      else if (cmd === "approveDeny") guarded("deny")();
+    },
     sync() {
       const pending = State.pendingApproval;
       const req = pending?.requestId ?? null;
@@ -1423,23 +1501,36 @@ function buildApproval(actions: ViewActions): ViewHost {
         if (agy)
           row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
       }
-      if (changed && req !== null) focusCard();
+      if (changed && req !== null && !isAncestorInert(el)) dialog.activate();
     },
   };
 }
 
 // ── Question ──────────────────────────────────────────────────────────────────
 
-function buildQuestion(actions: ViewActions): ViewHost {
-  const who = h("div");
-  const title = h("div", { class: "title question-text" });
+function buildQuestion(
+  actions: ViewActions,
+  headerEl?: HTMLElement | null,
+): ViewHost {
+  const who = h("div", { id: "question-title" });
+  const title = h("div", {
+    id: "question-desc",
+    class: "title question-text",
+  });
   const row = h("div", { class: "actions options" });
   const fold = foldButton(actions);
-  const el = h(
-    "div",
-    { class: "view" },
-    card("cyan", stack(116, 16, who, title, row), fold),
-  );
+  const questionCard = card("cyan", stack(116, 16, who, title, row), fold);
+  const dialog = wireBlockingDialog({
+    card: questionCard,
+    titleId: "question-title",
+    descId: "question-desc",
+    onEscape: () => {
+      if (State.pendingApproval) actions.foldApproval();
+      else actions.collapse();
+    },
+    getInertTargets: () => [headerEl],
+  });
+  const el = h("div", { class: "view" }, questionCard);
 
   // Where we are in the request on screen: which question, what is answered so
   // far, and what is ticked in a pick-several question.
@@ -1451,6 +1542,7 @@ function buildQuestion(actions: ViewActions): ViewHost {
   // between a mouse-down and a mouse-up would swallow the click.
   let rowKey = "";
   let lastAnnounced = "";
+  let lastFocusedKey = "";
 
   const next = (question: string, answer: string | string[], total: number) => {
     answers[question] = answer;
@@ -1462,6 +1554,11 @@ function buildQuestion(actions: ViewActions): ViewHost {
 
   return {
     el,
+    focus: dialog.focus,
+    setActive(active, opts) {
+      if (active) dialog.activate();
+      else dialog.deactivate(opts?.restoreFocus !== false);
+    },
     sync() {
       const questions = State.pendingApproval?.questions;
       clear(who);
@@ -1487,6 +1584,11 @@ function buildQuestion(actions: ViewActions): ViewHost {
           row.append(
             h("div", { class: "sub", text: tl("Answer it in your terminal.") }),
           );
+        }
+        const focusKey = `notif|${task?.id ?? ""}`;
+        if (focusKey !== lastFocusedKey) {
+          lastFocusedKey = focusKey;
+          if (!isAncestorInert(el)) dialog.activate();
         }
         return;
       }
@@ -1518,38 +1620,46 @@ function buildQuestion(actions: ViewActions): ViewHost {
       }
 
       const key = `${requestId}:${index}:${[...picked].join("|")}`;
-      if (rowKey === key) return;
-      rowKey = key;
-      clear(row);
-      for (const option of q.options) {
-        const on = picked.has(option.label);
-        const button = btn(option.label, on ? "primary" : "secondary", () => {
-          if (!q.multiSelect) {
-            next(q.question, option.label, questions.length);
-            return;
-          }
-          if (on) picked.delete(option.label);
-          else picked.add(option.label);
-          State.notify();
-        });
-        if (option.description) button.title = option.description;
-        row.append(button);
+      if (rowKey !== key) {
+        rowKey = key;
+        clear(row);
+        for (const option of q.options) {
+          const on = picked.has(option.label);
+          const button = btn(option.label, on ? "primary" : "secondary", () => {
+            if (!q.multiSelect) {
+              next(q.question, option.label, questions.length);
+              return;
+            }
+            if (on) picked.delete(option.label);
+            else picked.add(option.label);
+            State.notify();
+          });
+          if (option.description) button.title = option.description;
+          row.append(button);
+        }
+        if (q.multiSelect) {
+          const done = btn(tl("Done"), "primary", () => {
+            if (picked.size > 0)
+              next(q.question, [...picked], questions.length);
+          });
+          if (picked.size === 0) done.classList.add("off");
+          row.append(done);
+        }
+        row.append(
+          h("button", {
+            class: "link-btn",
+            style: "color:#8e939c",
+            text: tl("Answer in terminal"),
+            onclick: () => actions.answerInTerminal(),
+          }),
+        );
       }
-      if (q.multiSelect) {
-        const done = btn(tl("Done"), "primary", () => {
-          if (picked.size > 0) next(q.question, [...picked], questions.length);
-        });
-        if (picked.size === 0) done.classList.add("off");
-        row.append(done);
+
+      const focusKey = `${requestId}|${index}`;
+      if (focusKey !== lastFocusedKey) {
+        lastFocusedKey = focusKey;
+        if (!isAncestorInert(el)) dialog.activate();
       }
-      row.append(
-        h("button", {
-          class: "link-btn",
-          style: "color:#8e939c",
-          text: tl("Answer in terminal"),
-          onclick: () => actions.answerInTerminal(),
-        }),
-      );
     },
   };
 }
@@ -1907,15 +2017,17 @@ export interface ViewRegistry {
 export function buildViews(
   actions: ViewActions,
   onHeightChange: () => void,
+  opts?: { headerEl?: HTMLElement | null },
 ): ViewRegistry {
   const cache = new Map<IslandViewName, ViewHost>();
   const inflight = new Map<IslandViewName, Promise<ViewHost | undefined>>();
+  const headerEl = opts?.headerEl ?? null;
 
   const syncFactories: Partial<Record<IslandViewName, () => ViewHost>> = {
     overview: () => buildOverview(actions, onHeightChange),
     empty: () => buildEmpty(actions),
-    approval: () => buildApproval(actions),
-    question: () => buildQuestion(actions),
+    approval: () => buildApproval(actions, headerEl),
+    question: () => buildQuestion(actions, headerEl),
     error: () => buildError(actions),
     finished: () => buildFinished(actions),
     confused: () => buildConfused(),

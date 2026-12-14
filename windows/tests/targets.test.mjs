@@ -37,13 +37,24 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".np-icon::before",
     ".np-play::before",
     ".wa-send::before",
+    ".link-btn::before",
+    "#compact-plan::before",
+    ".mochi-pause-btn::before",
+    ".mochi-cancel-btn::before",
+    ".model-btn::before",
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
-  assert.ok(
-    css.includes(".header-actions button:focus-visible"),
-    "style.css should style .header-actions button:focus-visible",
-  );
+  for (const sel of [
+    ".header-actions button:focus-visible",
+    ".link-btn:focus-visible",
+    "#compact-plan:focus-visible",
+    ".mochi-pause-btn:focus-visible",
+    ".mochi-cancel-btn:focus-visible",
+    ".model-btn:focus-visible",
+  ]) {
+    assert.ok(css.includes(sel), `style.css should style ${sel}`);
+  }
   assert.match(
     css,
     /\.tab\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
