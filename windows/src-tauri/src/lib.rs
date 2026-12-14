@@ -225,6 +225,7 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     app_profiles::sync(&app, &settings.app_profiles);
     click_hold::sync(&app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
+    vigia::agendador::ensure(&app);
     if shortcuts_changed {
         shortcuts::apply(&app, &settings.shortcuts);
     }
