@@ -18,6 +18,7 @@
 // cartões e diz "Orbit não conectado".
 
 import { onEvent, TasksBridge } from "../../core/bridge";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import {
   dictationModel,
   FlowBridge,
@@ -982,6 +983,32 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     ),
   );
 
+  function closeDrawer(drawer: "mail" | "orbit", restoreFocus = true) {
+    if (openDrawer !== drawer) return;
+    openDrawer = null;
+    syncDrawers();
+    if (restoreFocus) {
+      const trigger = drawer === "mail" ? mailTrigger : orbitTrigger;
+      if (!trigger.hidden) trigger.focus?.();
+    }
+  }
+
+  mailBox.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && openDrawer === "mail") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDrawer("mail", true);
+    }
+  });
+
+  orbitBox.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && openDrawer === "orbit") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDrawer("orbit", true);
+    }
+  });
+
   function syncDrawers() {
     const hasMail = Boolean(accounts || cleanup);
     mailTrigger.hidden = !hasMail;
@@ -1070,25 +1097,27 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     counts: Record<KanbanColumn, number>,
     shown: KanbanColumn[],
   ) {
-    clear(terminalToggles);
-    for (const col of TERMINAL_COLUMNS) {
-      const active = shown.includes(col);
-      const btn = h("button", {
-        type: "button",
-        class: active
-          ? "kb-tool-btn kb-col-toggle is-active"
-          : "kb-tool-btn kb-col-toggle",
-        "data-toggle-column": col,
-        "aria-pressed": String(active),
-        text: `${columnTitle(col)} (${counts[col]})`,
-      }) as HTMLButtonElement;
-      btn.addEventListener("click", () => {
-        terminalOverrides.set(col, !active);
-        draw();
-      });
-      wireDropZone(btn, col);
-      terminalToggles.append(btn);
-    }
+    preserveFocusAroundRedraw(terminalToggles, () => {
+      clear(terminalToggles);
+      for (const col of TERMINAL_COLUMNS) {
+        const active = shown.includes(col);
+        const btn = h("button", {
+          type: "button",
+          class: active
+            ? "kb-tool-btn kb-col-toggle is-active"
+            : "kb-tool-btn kb-col-toggle",
+          "data-toggle-column": col,
+          "aria-pressed": String(active),
+          text: `${columnTitle(col)} (${counts[col]})`,
+        }) as HTMLButtonElement;
+        btn.addEventListener("click", () => {
+          terminalOverrides.set(col, !active);
+          draw();
+        });
+        wireDropZone(btn, col);
+        terminalToggles.append(btn);
+      }
+    });
   }
 
   function draw() {
@@ -1423,10 +1452,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       contextualButton(
         t("Close"),
         t("Orbit (work)"),
-        () => {
-          openDrawer = null;
-          syncDrawers();
-        },
+        () => closeDrawer("orbit", true),
         "subtle",
         true,
       ),
@@ -1602,10 +1628,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       contextualButton(
         t("Close"),
         t("Personal e-mail account"),
-        () => {
-          openDrawer = null;
-          syncDrawers();
-        },
+        () => closeDrawer("mail", true),
         "subtle",
         true,
       ),

@@ -1,7 +1,12 @@
 // Small pieces the Coucou window's pages are drawn with: icons, rows, cards,
 // switches, segmented controls. Same look as the Mac's (FlowHub.swift).
 
-import { alertBanner, announce, statusBanner } from "../core/live-region";
+import {
+  alertBanner,
+  announce,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
 import {
   h,
   decorativeCanvas,
@@ -548,31 +553,50 @@ export interface ConfirmSwitchCardOptions {
   onConfirm: () => void;
   onCancel: () => void;
   onTurnOff: () => void;
+  /** Optional deduplication key for the assertive confirmation alert banner. */
+  dedupeKey?: string;
 }
 
 /** Master switch card with a two-step confirmation before turning on. */
 export function confirmSwitchCard(opts: ConfirmSwitchCardOptions): HTMLElement {
   if (opts.asking && !opts.on) {
-    return card(
-      h("div", { class: "hub-note", text: opts.confirmText }),
-      h(
-        "div",
-        { class: "av-actions" },
-        button(t("Yes, turn on"), opts.onConfirm, "primary", true),
-        button(t("Cancel"), opts.onCancel, "", true),
-      ),
+    const confirmBtn = button(
+      t("Yes, turn on"),
+      opts.onConfirm,
+      "primary",
+      true,
     );
-  }
-  return card(
-    row(
-      opts.title,
-      opts.detail,
-      toggle(opts.on, (next) => {
-        if (next) opts.onAsk();
-        else opts.onTurnOff();
+    confirmBtn.setAttribute("data-focus-key", "master-confirm");
+    const cancelBtn = button(t("Cancel"), opts.onCancel, "", true);
+    cancelBtn.setAttribute("data-confirm-cancel", "true");
+    cancelBtn.setAttribute("data-focus-key", "master-cancel");
+    const c = card(
+      alertBanner({
+        class: "hub-note",
+        text: opts.confirmText,
+        ...(opts.dedupeKey ? { dedupeKey: opts.dedupeKey } : {}),
       }),
-    ),
-  );
+      h("div", { class: "av-actions" }, confirmBtn, cancelBtn),
+    );
+    c.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        opts.onCancel();
+      }
+    });
+    return c;
+  }
+  if (opts.dedupeKey) {
+    resetBannerDedupe(opts.dedupeKey, "assertive");
+  }
+  const sw = toggle(opts.on, (next) => {
+    if (next) opts.onAsk();
+    else opts.onTurnOff();
+  });
+  sw.setAttribute("data-master-switch", "true");
+  sw.setAttribute("data-focus-key", "master-switch");
+  return card(row(opts.title, opts.detail, sw));
 }
 
 export interface AllowListCardOptions {
@@ -673,6 +697,7 @@ export function segmented<T extends string>(
     const b = h("button", {
       type: "button",
       class: active ? "on" : "",
+      "data-value": id,
       "aria-pressed": active,
       text,
     });

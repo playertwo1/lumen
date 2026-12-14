@@ -4,6 +4,7 @@
 // abre e quando o Rust avisa que mudou. Texto de ferramenta e argumento entra como texto.
 
 import { liveBannerSlot } from "../../core/live-region";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { onEvent } from "../../core/bridge";
 import {
@@ -542,6 +543,17 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       return wrap;
     }
 
+    const stepIds = new WeakMap<object, number>();
+    let nextStepId = 0;
+    const stepKey = (passo: object) => {
+      let id = stepIds.get(passo);
+      if (id === undefined) {
+        id = ++nextStepId;
+        stepIds.set(passo, id);
+      }
+      return id;
+    };
+
     function stepCard(i: number): HTMLElement {
       const passo = draft.passos[i];
       const f = v.ferramentas.find((x) => x.id === passo.ferramenta);
@@ -577,45 +589,44 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           card.append(field(c, passo));
         }
       }
-      card.append(
-        h(
-          "div",
-          { class: "av-actions" },
-          contextualButton(
-            "Subir",
-            stepTitle,
-            () => {
-              draft.passos = moverPasso(draft.passos, i, -1);
-              persistDraft();
-              desenharCorpo();
-            },
-            "",
-            true,
-          ),
-          contextualButton(
-            "Descer",
-            stepTitle,
-            () => {
-              draft.passos = moverPasso(draft.passos, i, 1);
-              persistDraft();
-              desenharCorpo();
-            },
-            "",
-            true,
-          ),
-          contextualButton(
-            "Remover",
-            stepTitle,
-            () => {
-              draft.passos = removerPasso(draft.passos, i);
-              persistDraft();
-              desenharCorpo();
-            },
-            "danger",
-            true,
-          ),
-        ),
+      const key = stepKey(passo);
+      const upBtn = contextualButton(
+        "Subir",
+        stepTitle,
+        () => {
+          draft.passos = moverPasso(draft.passos, i, -1);
+          persistDraft();
+          desenharCorpo();
+        },
+        "",
+        true,
       );
+      upBtn.setAttribute("data-focus-key", `rotina-step-${key}-up`);
+      const downBtn = contextualButton(
+        "Descer",
+        stepTitle,
+        () => {
+          draft.passos = moverPasso(draft.passos, i, 1);
+          persistDraft();
+          desenharCorpo();
+        },
+        "",
+        true,
+      );
+      downBtn.setAttribute("data-focus-key", `rotina-step-${key}-down`);
+      const removeBtn = contextualButton(
+        "Remover",
+        stepTitle,
+        () => {
+          draft.passos = removerPasso(draft.passos, i);
+          persistDraft();
+          desenharCorpo();
+        },
+        "danger",
+        true,
+      );
+      removeBtn.setAttribute("data-focus-key", `rotina-step-${key}-remove`);
+      card.append(h("div", { class: "av-actions" }, upBtn, downBtn, removeBtn));
       return card;
     }
 
@@ -704,6 +715,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
               class: draft.dias.includes(i)
                 ? "hub-btn small primary"
                 : "hub-btn small",
+              "data-focus-key": `rotina-dia-${i}`,
               "aria-pressed": draft.dias.includes(i),
               text: nome,
               onclick: () => {
@@ -783,6 +795,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     }
 
     function desenharCorpo() {
+      preserveFocusAroundRedraw(body, () => {
+        desenharCorpoInner();
+      });
+    }
+
+    function desenharCorpoInner() {
       clear(body);
       const name = h("input", {
         type: "text",

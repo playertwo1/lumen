@@ -2,6 +2,7 @@
 // way to the Notetaker. Until dictation is set up, the steps to get there.
 // Port of FlowHubHome.swift.
 
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { h, clear } from "../../views/dom";
 import { t, tl } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
@@ -189,16 +190,33 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     draw();
   });
 
+  let pendingCorrectionFocusId: string | null = null;
+
+  function focusCorrectionTrigger(entryId: string) {
+    (
+      list.querySelector(
+        `[data-focus-key="dictation-correct-${entryId}"]`,
+      ) as HTMLElement | null
+    )?.focus?.();
+  }
+
+  function closeCorrection(entryId: string, restoreFocus = true) {
+    if (correctingId !== entryId) return;
+    correctingId = null;
+    draw();
+    if (restoreFocus) focusCorrectionTrigger(entryId);
+  }
+
   function openCorrection(e: FlowEntry) {
     if (correctingId === e.id) {
-      correctingId = null;
-      draw();
+      closeCorrection(e.id, true);
       return;
     }
     correctingId = e.id;
     correctionMode = "replacement";
     correctionDraft = { word: "", from: "", to: "", token: "" };
     showFeedback("");
+    pendingCorrectionFocusId = e.id;
     draw();
   }
 
@@ -384,8 +402,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
           });
         });
         if (res === "saved") {
-          correctingId = null;
-          draw();
+          closeCorrection(e.id, true);
           showFeedback(`Adicionado ao dicionário: ${w}`);
         }
       } else {
@@ -412,18 +429,14 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
           });
         });
         if (res === "saved") {
-          correctingId = null;
-          draw();
+          closeCorrection(e.id, true);
           showFeedback(`Substituição salva: ${f} → ${w}`);
         }
       }
     };
 
     const onKey = (ev: KeyboardEvent) => {
-      if (ev.key === "Escape") {
-        correctingId = null;
-        draw();
-      } else if (ev.key === "Enter") {
+      if (ev.key === "Enter") {
         void doSave();
       }
     };
@@ -433,7 +446,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
 
     syncMode();
 
-    return h(
+    const panel = h(
       "div",
       { class: "hub-correct-panel", "data-purpose": "inline-correction-panel" },
       h("div", { class: "hub-correct-top" }, modeSwitch, tokenBar),
@@ -447,22 +460,36 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "hub-inline-actions" },
-          button(
-            "Cancelar",
-            () => {
-              correctingId = null;
-              draw();
-            },
-            "subtle",
-            true,
-          ),
+          button("Cancelar", () => closeCorrection(e.id, true), "subtle", true),
           button("Salvar", () => void doSave(), "primary", true),
         ),
       ),
     );
+    panel.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape") {
+        ev.preventDefault();
+        ev.stopPropagation();
+        closeCorrection(e.id, true);
+      }
+    });
+    return panel;
   }
 
   function draw() {
+    preserveFocusAroundRedraw(list, () => {
+      drawList();
+    });
+    if (pendingCorrectionFocusId) {
+      const targetId = pendingCorrectionFocusId;
+      pendingCorrectionFocusId = null;
+      const input = list.querySelector(
+        `#hub-correct-heard-${targetId}`,
+      ) as HTMLElement | null;
+      input?.focus?.();
+    }
+  }
+
+  function drawList() {
     clear(list);
     if (status.prefs.keepDays === 0) {
       countLabel.textContent = "";
@@ -553,6 +580,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       const correctBtn = iconButton("pencil", "Corrigir", () =>
         openCorrection(e),
       );
+      correctBtn.setAttribute("data-focus-key", `dictation-correct-${e.id}`);
       correctBtn.setAttribute("aria-expanded", String(isCorrecting));
       if (isCorrecting) correctBtn.classList.add("active");
       const tools = h(

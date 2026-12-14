@@ -145,6 +145,125 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           true,
         ),
       );
+    const notUsefulBtn = contextualButton(
+      "Não foi útil",
+      context,
+      () => {
+        if (feedbackSlot.childNodes.length > 0) {
+          closeFeedback(true);
+          return;
+        }
+        const openFeedback = (...btns: HTMLElement[]) => {
+          feedbackSlot.append(h("div", { class: "av-actions" }, ...btns));
+          notUsefulBtn.setAttribute("aria-expanded", "true");
+          btns[0]?.focus?.();
+        };
+        if (a.kind === "waiting") {
+          openFeedback(
+            contextualButton(
+              "Não avisar mais sobre esta conversa",
+              context,
+              () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
+              "",
+              true,
+            ),
+            contextualButton(
+              "Esperar mais antes de avisar",
+              context,
+              () => void AvisosBridge.feedback(a.id, "waitMore").then(show),
+              "",
+              true,
+            ),
+            contextualButton(
+              t("Cancel"),
+              context,
+              () => closeFeedback(true),
+              "",
+              true,
+            ),
+          );
+          return;
+        }
+        if (a.kind === "followUp") {
+          openFeedback(
+            button(
+              "Não avisar mais sobre esta conversa",
+              () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
+              "",
+              true,
+            ),
+            button(
+              "Apenas este aviso",
+              () => void AvisosBridge.feedback(a.id, "notUseful").then(show),
+              "",
+              true,
+            ),
+            button(t("Cancel"), () => closeFeedback(true), "", true),
+          );
+          return;
+        }
+        if (a.kind === "suggestion") {
+          const label =
+            a.sub === "agenda"
+              ? "Não avisar mais sobre sugestões de agenda"
+              : "Não avisar mais sobre sugestões de rotina";
+          openFeedback(
+            contextualButton(
+              label,
+              context,
+              () =>
+                void AvisosBridge.feedback(a.id, "muteSuggestion").then(show),
+              "",
+              true,
+            ),
+            contextualButton(
+              t("Cancel"),
+              context,
+              () => closeFeedback(true),
+              "",
+              true,
+            ),
+          );
+          return;
+        }
+        if (a.kind === "promise") {
+          openFeedback(
+            contextualButton(
+              "Não avisar mais sobre esta conversa",
+              context,
+              () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
+              "",
+              true,
+            ),
+            contextualButton(
+              t("Cancel"),
+              context,
+              () => closeFeedback(true),
+              "",
+              true,
+            ),
+          );
+          return;
+        }
+        void AvisosBridge.feedback(a.id, "notUseful").then(show);
+      },
+      "",
+      true,
+    );
+    const closeFeedback = (restoreFocus = true) => {
+      if (feedbackSlot.childNodes.length === 0) return;
+      clear(feedbackSlot);
+      notUsefulBtn.setAttribute("aria-expanded", "false");
+      if (restoreFocus) notUsefulBtn.focus?.();
+    };
+    notUsefulBtn.setAttribute("aria-expanded", "false");
+    feedbackSlot.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && feedbackSlot.childNodes.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeFeedback(true);
+      }
+    });
     actions.append(
       contextualButton(
         "Útil",
@@ -153,125 +272,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         "",
         true,
       ),
-      contextualButton(
-        "Não foi útil",
-        context,
-        () => {
-          if (feedbackSlot.childNodes.length > 0) {
-            clear(feedbackSlot);
-            return;
-          }
-          if (a.kind === "waiting") {
-            feedbackSlot.append(
-              h(
-                "div",
-                { class: "av-actions" },
-                contextualButton(
-                  "Não avisar mais sobre esta conversa",
-                  context,
-                  () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
-                  "",
-                  true,
-                ),
-                contextualButton(
-                  "Esperar mais antes de avisar",
-                  context,
-                  () => void AvisosBridge.feedback(a.id, "waitMore").then(show),
-                  "",
-                  true,
-                ),
-                contextualButton(
-                  t("Cancel"),
-                  context,
-                  () => clear(feedbackSlot),
-                  "",
-                  true,
-                ),
-              ),
-            );
-            return;
-          }
-          if (a.kind === "followUp") {
-            feedbackSlot.append(
-              h(
-                "div",
-                { class: "av-actions" },
-                button(
-                  "Não avisar mais sobre esta conversa",
-                  () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
-                  "",
-                  true,
-                ),
-                button(
-                  "Apenas este aviso",
-                  () =>
-                    void AvisosBridge.feedback(a.id, "notUseful").then(show),
-                  "",
-                  true,
-                ),
-                button(t("Cancel"), () => clear(feedbackSlot), "", true),
-              ),
-            );
-            return;
-          }
-          if (a.kind === "suggestion") {
-            const label =
-              a.sub === "agenda"
-                ? "Não avisar mais sobre sugestões de agenda"
-                : "Não avisar mais sobre sugestões de rotina";
-            feedbackSlot.append(
-              h(
-                "div",
-                { class: "av-actions" },
-                contextualButton(
-                  label,
-                  context,
-                  () =>
-                    void AvisosBridge.feedback(a.id, "muteSuggestion").then(
-                      show,
-                    ),
-                  "",
-                  true,
-                ),
-                contextualButton(
-                  t("Cancel"),
-                  context,
-                  () => clear(feedbackSlot),
-                  "",
-                  true,
-                ),
-              ),
-            );
-            return;
-          }
-          if (a.kind === "promise") {
-            feedbackSlot.append(
-              h(
-                "div",
-                { class: "av-actions" },
-                contextualButton(
-                  "Não avisar mais sobre esta conversa",
-                  context,
-                  () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
-                  "",
-                  true,
-                ),
-                contextualButton(
-                  t("Cancel"),
-                  context,
-                  () => clear(feedbackSlot),
-                  "",
-                  true,
-                ),
-              ),
-            );
-            return;
-          }
-          void AvisosBridge.feedback(a.id, "notUseful").then(show);
-        },
-        "",
-        true,
-      ),
+      notUsefulBtn,
       contextualButton(
         t("Dismiss"),
         context,
@@ -358,15 +359,30 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         "",
         true,
       ),
-      contextualButton(
-        t("Make it a task"),
-        context,
-        () => openDraft(),
-        "",
-        true,
-      ),
     );
+    const makeTaskBtn = contextualButton(
+      t("Make it a task"),
+      context,
+      () => openDraft(),
+      "",
+      true,
+    );
+    makeTaskBtn.setAttribute("aria-expanded", "false");
+    actions.append(makeTaskBtn);
     const draftSlot = h("div");
+    const closeDraft = (restoreFocus = true) => {
+      if (draftSlot.childNodes.length === 0) return;
+      clear(draftSlot);
+      makeTaskBtn.setAttribute("aria-expanded", "false");
+      if (restoreFocus) makeTaskBtn.focus?.();
+    };
+    draftSlot.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && draftSlot.childNodes.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        closeDraft(true);
+      }
+    });
     const { el: card, heading } = assistantCard(titleText, {
       className: "av-card",
       headingClassName: "av-title",
@@ -384,6 +400,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     // J10.4: o cartão de proposta, ali mesmo. Só o clique em "Confirm task" grava.
     function openDraft() {
       if (draftSlot.childNodes.length > 0) return;
+      makeTaskBtn.setAttribute("aria-expanded", "true");
       const draft = promiseTaskDraft(p);
       const title = h("input", {
         type: "text",
@@ -431,7 +448,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       const cancel = contextualButton(
         t("Cancel"),
         context,
-        () => clear(draftSlot),
+        () => closeDraft(true),
         "",
         true,
       );
