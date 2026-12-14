@@ -2940,6 +2940,12 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   const now = Date.now();
   const hoje = todayIsoLocal();
   const ontem = formatLocalDate(new Date(now - 864e5));
+  // O evento em andamento tem de começar e terminar no dia local de hoje: logo após 00:00 UTC no CI
+  // o "-10 min" caía em ontem e eventsOnDay deixava a agenda de hoje vazia.
+  const inicioDoDia = new Date(now);
+  inicioDoDia.setHours(0, 0, 0, 0);
+  const fimDoDia = new Date(now);
+  fimDoDia.setHours(23, 59, 59, 999);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -2947,8 +2953,8 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
       id: "ev1",
       source: "google",
       title: "Revisão sintética",
-      startMs: now - 10 * 60e3,
-      endMs: now + 20 * 60e3,
+      startMs: Math.max(now - 10 * 60e3, inicioDoDia.getTime()),
+      endMs: Math.min(now + 20 * 60e3, fimDoDia.getTime()),
       allDay: false,
       tz: null,
       link: "https://meet.sintetico.test/dia",
