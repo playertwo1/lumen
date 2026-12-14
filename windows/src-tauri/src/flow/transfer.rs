@@ -1353,13 +1353,13 @@ replacement,only-left,
             .set_snippets(vec![Snippet {
                 id: "s1".into(),
                 trigger: "minha assinatura".into(),
-                text: "Abraços, Rafael".into(),
+                text: "Abraços, Alex".into(),
                 mode: SnippetMode::Exact,
             }])
             .unwrap();
 
         let raycast_json = r#"[
-            { "name": "Signature", "keyword": "Minha Assinatura!", "text": "Atenciosamente,\nRafael", "mode": "exact" },
+            { "name": "Signature", "keyword": "Minha Assinatura!", "text": "Atenciosamente,\nAlex", "mode": "exact" },
             { "name": "Booking", "keyword": "meu link", "text": "https://cal.example/r" },
             { "cue": "endereço", "expansion": "Rua Exemplo, 100" },
             { "keyword": "!!!", "text": "invalido" }
@@ -1380,13 +1380,13 @@ replacement,only-left,
         let skip_res = apply_import(&pending, ConflictResolution::Skip, &mut store).unwrap();
         assert_eq!(skip_res.added, 2);
         assert_eq!(skip_res.overwritten, 0);
-        assert_eq!(store.snippets[0].text, "Abraços, Rafael");
+        assert_eq!(store.snippets[0].text, "Abraços, Alex");
         assert!(text::validate_snippets(&store.snippets).is_ok());
 
         let overwrite_res =
             apply_import(&pending, ConflictResolution::Overwrite, &mut store).unwrap();
         assert_eq!(overwrite_res.overwritten, 1);
-        assert_eq!(store.snippets[0].text, "Atenciosamente,\nRafael");
+        assert_eq!(store.snippets[0].text, "Atenciosamente,\nAlex");
         assert!(text::validate_snippets(&store.snippets).is_ok());
 
         let _ = std::fs::remove_dir_all(dir);

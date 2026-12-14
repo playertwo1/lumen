@@ -1133,19 +1133,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let mut store = Store::load_from(dir.clone());
-        let day = Day {
-            year: 2026,
-            month: 12,
-            day: 14,
-        };
+        let day = today();
+        let base = now_ms();
         let first = store
-            .record("primeiro ditado", Some("Slack"), 1.0, day, 1_000)
+            .record("primeiro ditado", Some("Slack"), 1.0, day, base - 2_000)
             .unwrap();
         let second = store
-            .record("segundo ditado", Some("Slack"), 1.0, day, 2_000)
+            .record("segundo ditado", Some("Slack"), 1.0, day, base - 1_000)
             .unwrap();
         let third = store
-            .record("terceiro ditado", Some("Slack"), 1.0, day, 3_000)
+            .record("terceiro ditado", Some("Slack"), 1.0, day, base)
             .unwrap();
         store.delete(&second.id).unwrap();
         assert_eq!(
