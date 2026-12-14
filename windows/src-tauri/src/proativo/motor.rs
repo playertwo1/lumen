@@ -16,11 +16,14 @@ use crate::agenda::extrai::{self, Ctx};
 use crate::agenda::plano;
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
+use crate::whatsapp::model;
 use crate::whatsapp::resposta::{self, Effective, Status};
 use crate::whatsapp::store::{ChatCopy, Store};
 
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
+/// Quantos dias além do limite de cobrança uma conversa sem resposta ainda conta como ativa.
+const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
 /// As sugestões são varridas no máximo a cada 30 min.
 pub const SUGGEST_EVERY_MS: i64 = 30 * 60_000;
 /// Só mensagens do dono das últimas 2 semanas viram promessa.
@@ -159,8 +162,12 @@ fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str) -> Pending {
 }
 
 /// L-DU10: a conversa em que o dono falou por último e espera resposta do outro além do limite.
-/// Pula cartões já movidos para "Feito" ou "Não vou fazer".
+/// Pula grupos, cartões já movidos para "Feito" ou "Não vou fazer", fechamentos triviais
+/// ("ok", "obrigado", emoji, figurinha) e conversas antigas além da janela de cobrança.
 pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: i64) -> bool {
+    if model::is_group(chat) {
+        return false;
+    }
     if matches!(
         kanban::column_of(store, chat),
         Some(Column::Done | Column::WontDo)
@@ -170,19 +177,26 @@ pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: 
     let Some(last) = store.chat(chat).and_then(|c| c.messages.last()) else {
         return false;
     };
-    if !last.from_me {
+    if !last.from_me || resposta::is_trivial_closing(&last.text) {
         return false;
     }
     let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
-    now_ms.saturating_sub(last.ts) >= limit_ms
+    let max_age_ms = limit_ms + FOLLOWUP_MAX_WINDOW_DAYS * DAY_MS;
+    let age_ms = now_ms.saturating_sub(last.ts);
+    age_ms >= limit_ms && age_ms <= max_age_ms
 }
 
-/// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia).
-pub fn waiting_other_count(store: &Store, now_ms: i64, threshold_days: i64) -> usize {
+/// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia),
+/// excluindo conversas silenciadas.
+pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
+    let threshold_days = state.followup_days();
     store
         .chat_ids()
         .iter()
-        .filter(|chat| is_waiting_other(store, chat, now_ms, threshold_days))
+        .filter(|chat| {
+            !state.is_chat_muted(&kanban::card_id(chat))
+                && is_waiting_other(store, chat, now_ms, threshold_days)
+        })
         .count()
 }
 
@@ -221,8 +235,10 @@ fn followups(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>
 }
 
 /// J6.1: a conversa que precisa de resposta (mesma regra do quadro) e está sem resposta há mais que
-/// o limite, uma vez por mensagem.
-fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
+/// o limite, uma vez por mensagem. Também encerra avisos abertos quando o dono responde, move o
+/// cartão para fora de "Precisa de você" ou silencia a conversa.
+fn waiting(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>) {
+    let mut still_open_keys: Vec<String> = Vec::new();
     for chat in store.chat_ids() {
         if kanban::column_of(store, &chat) != Some(Column::NeedsYou)
             || resposta::effective(store, &chat) != Effective::Needs
@@ -237,9 +253,22 @@ fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
             continue;
         }
         let limit_ms = state.limit_hours(&chat_id) * HOUR_MS;
+        if env.now_ms.saturating_sub(last.ts) < limit_ms {
+            continue;
+        }
         let key = format!("espera:{chat_id}:{}", hash_id("m", &last.id));
-        if env.now_ms.saturating_sub(last.ts) >= limit_ms && !state.has_key(&key) {
+        still_open_keys.push(key.clone());
+        if !state.has_key(&key) {
             out.push(pending(Kind::Waiting, key, &chat_id, &last.id));
+        }
+    }
+    for aviso in state
+        .avisos
+        .iter_mut()
+        .filter(|a| a.kind == Kind::Waiting && a.state == AState::New)
+    {
+        if !still_open_keys.iter().any(|k| k == &aviso.key) {
+            aviso.state = AState::Dismissed;
         }
     }
 }
@@ -1078,10 +1107,16 @@ mod tests {
         // 2 dias e 23h59m: ainda não.
         rig.clock.advance_min(3 * 24 * 60 - 1);
         assert_eq!(rig.tick().count(), 0, "antes de 3 dias não cobra");
-        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 0);
+        assert_eq!(
+            waiting_other_count(&rig.store, &rig.state, rig.clock.now_ms()),
+            0
+        );
         // Completa 3 dias: sai como não urgente (no grupo).
         rig.clock.advance_min(1);
-        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 1);
+        assert_eq!(
+            waiting_other_count(&rig.store, &rig.state, rig.clock.now_ms()),
+            1
+        );
         let out = rig.tick();
         assert_eq!((out.urgent.len(), out.group.len()), (0, 1));
         assert_eq!(out.group[0].kind, Kind::FollowUp);
@@ -1135,7 +1170,10 @@ mod tests {
         );
         rig.clock.advance_min(3 * 24 * 60);
         assert_eq!(rig.tick().count(), 0);
-        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 0);
+        assert_eq!(
+            waiting_other_count(&rig.store, &rig.state, rig.clock.now_ms()),
+            0
+        );
 
         // Agora o dono manda outra mensagem para Ana, passa 3 dias e sai o aviso.
         let sent2 = rig.clock.now_ms();
@@ -1444,5 +1482,211 @@ mod tests {
             .collect();
         assert_eq!(second_sugs.len(), 1);
         assert!(second_sugs[0].key.starts_with("sug:agenda:"));
+    }
+
+    #[test]
+    fn waiting_notice_auto_dismisses_on_reply_card_move_or_mute_and_never_triggers_auto_pause() {
+        use crate::proativo::estado::{RuleKind, SuppressionRule};
+
+        // Caso 1: dono responde no WhatsApp -> aviso fecha no próximo ciclo e não dispara pausa aos 5 dias.
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Pode mandar o contrato?", sent)],
+        );
+        rig.clock.advance_min(240);
+        assert_eq!(rig.tick().urgent.len(), 1);
+        assert_eq!(rig.state.avisos[0].state, AState::New);
+
+        // Dono responde depois de 5 dias (sem ter clicado no Hub antes).
+        rig.clock.advance_min(5 * 24 * 60);
+        rig.store.upsert(
+            A,
+            "",
+            vec![msg(
+                "a2",
+                true,
+                "Mandei agora por e-mail.",
+                rig.clock.now_ms(),
+            )],
+        );
+        let after_reply = rig.tick();
+        assert!(after_reply.changed);
+        assert_eq!(after_reply.count(), 0);
+        assert!(
+            !rig.state.auto_paused,
+            "aviso resolvido não dispara pausa automática"
+        );
+        assert_eq!(rig.state.avisos[0].state, AState::Dismissed);
+
+        // Caso 2: cartão movido para fora de Column::NeedsYou (Feito) fecha o aviso.
+        let mut rig2 = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
+        rig2.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Consegue revisar hoje?",
+                rig2.clock.now_ms(),
+            )],
+        );
+        rig2.clock.advance_min(240);
+        assert_eq!(rig2.tick().urgent.len(), 1);
+        resposta::put(
+            &mut rig2.store,
+            KIND_COLUMN,
+            A,
+            "feito".into(),
+            rig2.clock.now_ms(),
+        );
+        rig2.clock.advance_min(10);
+        let after_move = rig2.tick();
+        assert!(after_move.changed);
+        assert_eq!(rig2.state.avisos[0].state, AState::Dismissed);
+
+        // Caso 3: regra MuteChat fecha o aviso aberto de espera.
+        let mut rig3 = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
+        rig3.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Tudo certo por aí?", rig3.clock.now_ms())],
+        );
+        rig3.clock.advance_min(240);
+        assert_eq!(rig3.tick().urgent.len(), 1);
+        let chat_id = kanban::card_id(A);
+        rig3.state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{chat_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id,
+            at_ms: rig3.clock.now_ms(),
+        });
+        rig3.clock.advance_min(10);
+        let after_mute = rig3.tick();
+        assert!(after_mute.changed);
+        assert_eq!(rig3.state.avisos[0].state, AState::Dismissed);
+    }
+
+    #[test]
+    fn resolved_followup_and_promise_notices_do_not_trigger_auto_pause() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("o1", true, "Conseguiu revisar a proposta?", sent)],
+        );
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![
+                msg("b1", true, "te envio o contrato dia 4", sent),
+                msg("b1r", false, "Combinado!", sent + 1_000),
+            ],
+        );
+        rig.tick();
+        // Dia 4: saem cobrança (3 dias) e promessa (dia 4).
+        rig.clock.advance_min(3 * 24 * 60);
+        let out = rig.tick();
+        assert_eq!(out.group.len(), 2);
+
+        // 5 dias depois, ambos já foram resolvidos no WhatsApp antes do tick.
+        rig.clock.advance_min(5 * 24 * 60);
+        let now = rig.clock.now_ms();
+        rig.store
+            .upsert(A, "", vec![msg("o2", false, "Revisei sim!", now)]);
+        rig.store
+            .upsert(B, "", vec![msg("b2", true, "Pronto, enviei!", now)]);
+        let after = rig.tick();
+        assert!(!rig.state.auto_paused, "avisos já resolvidos não pausam");
+        assert!(after.group.iter().all(|a| a.kind != Kind::AutoPaused));
+        assert!(rig
+            .state
+            .avisos
+            .iter()
+            .all(|a| a.state == AState::Dismissed));
+    }
+
+    #[test]
+    fn is_waiting_other_skips_groups_trivial_closings_and_stale_threads() {
+        let group = "120363000000000001@g.us";
+        let clock = FakeClock::at(2026, 12, 20, 10, 0);
+        let now = clock.now_ms();
+        let mut s = store();
+
+        // Grupo nunca entra.
+        s.upsert(
+            group,
+            "Grupo Sintetico",
+            vec![msg("g1", true, "Alguém viu o documento?", now - 4 * DAY_MS)],
+        );
+        assert!(!is_waiting_other(&s, group, now, 3));
+
+        // Fechamentos triviais nunca entram.
+        for (i, text) in ["ok", "obrigado", "👍", "[figurinha]"].iter().enumerate() {
+            let jid = format!("550000000010{i}@s.whatsapp.net");
+            s.upsert(
+                &jid,
+                "Contato",
+                vec![msg("m1", true, text, now - 4 * DAY_MS)],
+            );
+            assert!(
+                !is_waiting_other(&s, &jid, now, 3),
+                "fechamento trivial não deve cobrar: {text}"
+            );
+        }
+
+        // Limite superior: threshold_days + 14 dias ainda conta; 1 ms acima não conta.
+        let boundary_chat = "5500000000201@s.whatsapp.net";
+        let exact_max_ts = now - (3 + 14) * DAY_MS;
+        s.upsert(
+            boundary_chat,
+            "Limite",
+            vec![msg(
+                "m1",
+                true,
+                "Conseguiu revisar o contrato?",
+                exact_max_ts,
+            )],
+        );
+        assert!(is_waiting_other(&s, boundary_chat, now, 3));
+        assert!(!is_waiting_other(&s, boundary_chat, now + 1, 3));
+    }
+
+    #[test]
+    fn waiting_other_count_excludes_muted_chats() {
+        use crate::proativo::estado::{RuleKind, SuppressionRule};
+
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut s = store();
+        s.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                true,
+                "Conseguiu revisar o orçamento?",
+                now - 4 * DAY_MS,
+            )],
+        );
+        s.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", true, "Podemos alinhar hoje?", now - 4 * DAY_MS)],
+        );
+        let mut state = State::default();
+        assert_eq!(waiting_other_count(&s, &state, now), 2);
+
+        let muted_id = kanban::card_id(A);
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{muted_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id: muted_id,
+            at_ms: now,
+        });
+        assert_eq!(waiting_other_count(&s, &state, now), 1);
     }
 }
