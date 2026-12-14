@@ -21,8 +21,7 @@ use super::adaptador::{self, ErroNavegador, LocalizadorReal};
 use super::autorizacao::{self, Config, Recusa};
 use crate::computer_use::adaptador::{Localizador, Processo, ProcessoReal};
 use crate::mochi::registry::{
-    Availability, ExecutionContext, RiskLevel, ToolContext, ToolDefinition, ToolError, ToolFuture,
-    ToolRegistry,
+    ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture, ToolRegistry,
 };
 use crate::mochi::sanitize::sanitize_external_text;
 
@@ -249,16 +248,6 @@ fn exec(args: Value, _ctx: ExecutionContext) -> ToolFuture {
     })
 }
 
-fn disponivel(ctx: &ToolContext) -> Availability {
-    if ctx.has_capability(CAPABILITY) {
-        Availability::Available
-    } else {
-        Availability::Unavailable {
-            reason: "só no chat do Lumen".into(),
-        }
-    }
-}
-
 pub fn tool() -> ToolDefinition {
     ToolDefinition {
         id: ID,
@@ -273,7 +262,7 @@ pub fn tool() -> ToolDefinition {
         }),
         risk: RiskLevel::Low,
         timeout: Duration::from_secs(90),
-        check_availability: disponivel,
+        check_availability: |ctx| ctx.require_lumen_chat_capability(CAPABILITY),
         dry_run,
         execute: exec,
         verify: verificar,
@@ -292,6 +281,7 @@ mod tests {
     use super::super::adaptador::falsos::*;
     use super::*;
     use crate::mochi::chat_bridge::format_tool_result_xml;
+    use crate::mochi::registry::ToolContext;
 
     fn cfg(d: &[&str]) -> Config {
         Config {

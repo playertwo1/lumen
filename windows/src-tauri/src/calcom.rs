@@ -26,6 +26,20 @@ fn config() -> &'static Config {
         serde_json::from_str(include_str!("calcom/defaults.json")).expect("calendar defaults")
     })
 }
+fn http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<Result<reqwest::Client, ()>> = OnceLock::new();
+    CLIENT
+        .get_or_init(|| {
+            reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(config().request_timeout_seconds))
+                .user_agent("Coucou")
+                .build()
+                .map_err(|_| ())
+        })
+        .as_ref()
+        .map_err(|_| crate::i18n::t("Not available"))
+}
 fn invalid() -> String {
     crate::i18n::t("Unexpected API response.")
 }
@@ -113,12 +127,7 @@ async fn response(request: reqwest::RequestBuilder) -> Result<Value, String> {
 
 async fn fetch(app: &AppHandle, key: &str) -> Result<Value, String> {
     let config = config();
-    let http = reqwest::Client::builder()
-        .redirect(reqwest::redirect::Policy::none())
-        .timeout(Duration::from_secs(config.request_timeout_seconds))
-        .user_agent("Coucou")
-        .build()
-        .map_err(|_| crate::i18n::t("Not available"))?;
+    let http = http_client()?;
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_err(|_| invalid())?
@@ -240,5 +249,12 @@ mod tests {
         reply["status"] = json!("error");
         assert!(parse_page(&reply).is_err());
         assert!(parse_page(&json!({"status":"success","data":[]})).is_err());
+    }
+
+    #[test]
+    fn http_client_reuses_single_instance() {
+        let first = http_client().expect("shared calcom http client");
+        let second = http_client().expect("shared calcom http client");
+        assert!(std::ptr::eq(first, second));
     }
 }
