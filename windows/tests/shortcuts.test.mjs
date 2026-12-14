@@ -1045,3 +1045,87 @@ test("openMeuDia global shortcut (Ctrl+Alt+B) and Ctrl+D local shortcut open Meu
   runIslandKey(host, { kind: "meuDia" });
   assert.deepEqual(did, ["painel:dia"]);
 });
+
+test("bare Y and N map to approval decisions only on the approval view and outside text fields", () => {
+  const press = (key, code, mods = {}) => ({
+    key,
+    code,
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ...mods,
+  });
+
+  // Bare y / n in approval view outside text fields
+  assert.deepEqual(
+    islandKeyAction(press("y", "KeyY"), {
+      view: "approval",
+      inTextField: false,
+    }),
+    { kind: "approveDecision", decision: "allow" },
+  );
+  assert.deepEqual(
+    islandKeyAction(press("n", "KeyN"), {
+      view: "approval",
+      inTextField: false,
+    }),
+    { kind: "approveDecision", decision: "deny" },
+  );
+  // Caps Lock (uppercase key, no shiftKey) still maps
+  assert.deepEqual(
+    islandKeyAction(press("Y", "KeyY"), {
+      view: "approval",
+      inTextField: false,
+    }),
+    { kind: "approveDecision", decision: "allow" },
+  );
+
+  // Ignored in other views, in text fields, or with any modifier
+  assert.equal(
+    islandKeyAction(press("y", "KeyY"), {
+      view: "overview",
+      inTextField: false,
+    }),
+    null,
+  );
+  assert.equal(
+    islandKeyAction(press("n", "KeyN"), {
+      view: "question",
+      inTextField: false,
+    }),
+    null,
+  );
+  assert.equal(
+    islandKeyAction(press("y", "KeyY"), {
+      view: "approval",
+      inTextField: true,
+    }),
+    null,
+  );
+  for (const mod of [
+    { ctrlKey: true },
+    { altKey: true },
+    { shiftKey: true },
+    { metaKey: true },
+  ]) {
+    assert.equal(
+      islandKeyAction(press("y", "KeyY", mod), {
+        view: "approval",
+        inTextField: false,
+      }),
+      null,
+    );
+  }
+
+  // runIslandKey dispatches to viewCommand only when State.view === "approval"
+  did = [];
+  State.view = "overview";
+  runIslandKey(host, { kind: "approveDecision", decision: "allow" });
+  assert.deepEqual(did, []);
+
+  State.view = "approval";
+  runIslandKey(host, { kind: "approveDecision", decision: "allow" });
+  runIslandKey(host, { kind: "approveDecision", decision: "deny" });
+  assert.deepEqual(did, ["view:approveAllow", "view:approveDeny"]);
+});

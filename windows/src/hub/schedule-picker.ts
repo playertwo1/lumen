@@ -2,8 +2,8 @@
 // - Calendário popover mensal com navegação < > e cliques diretos nos dias
 // - Relógio analógico interativo 24h (horas -> minutos) + criação de predefinidos
 
-import { clear, h } from "../views/dom";
 import { pad2 } from "../core/format";
+import { liveBannerSlot } from "../core/live-region";
 import {
   buildMonthGrid,
   formatLocalDate,
@@ -13,6 +13,8 @@ import {
   timeChipLabel,
   todayIsoLocal,
 } from "../core/tasks";
+import { getFocusable, preserveFocusAroundRedraw } from "../views/a11y";
+import { clear, h, setPressed, toggleButton } from "../views/dom";
 import { button, icon } from "./ui";
 
 const WEEKDAYS_PT = ["D", "S", "T", "Q", "Q", "S", "S"] as const;
@@ -239,25 +241,25 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
     icon("x"),
   );
 
-  const hourReadoutBtn = h("button", {
-    type: "button",
-    class: "tasks-clock-digit on",
-    "aria-label": "Selecionar hora",
-    onclick: () => {
+  const hourReadoutBtn = toggleButton({
+    pressed: true,
+    label: "Selecionar hora",
+    attrs: { class: "tasks-clock-digit" },
+    onClick: () => {
       step = "hour";
       syncUI();
     },
-  }) as HTMLButtonElement;
+  });
 
-  const minuteReadoutBtn = h("button", {
-    type: "button",
-    class: "tasks-clock-digit",
-    "aria-label": "Selecionar minutos",
-    onclick: () => {
+  const minuteReadoutBtn = toggleButton({
+    pressed: false,
+    label: "Selecionar minutos",
+    attrs: { class: "tasks-clock-digit" },
+    onClick: () => {
       step = "minute";
       syncUI();
     },
-  }) as HTMLButtonElement;
+  });
 
   const amBtn = h("button", {
     type: "button",
@@ -284,8 +286,11 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
   }) as HTMLButtonElement;
 
   const dialEl = h("div", { class: "tasks-clock-dial" });
-  const errEl = h("div", { class: "tasks-picker-err", hidden: true });
-  errEl.hidden = true;
+  const errBanner = liveBannerSlot({
+    class: "tasks-picker-err",
+    politeness: "assertive",
+    hideWhenEmpty: true,
+  });
   const presetsWrap = h("div", { class: "tasks-clock-presets" });
 
   const applyBtn = button("", () => void handleApply(), "primary", true);
@@ -295,148 +300,161 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
   }
 
   function renderDial() {
-    clear(dialEl);
+    preserveFocusAroundRedraw(dialEl, () => {
+      clear(dialEl);
 
-    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-    svg.setAttribute("viewBox", `0 0 ${DIAL_SIZE} ${DIAL_SIZE}`);
-    svg.setAttribute("class", "tasks-clock-svg");
-    svg.setAttribute("aria-hidden", "true");
+      const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      svg.setAttribute("viewBox", `0 0 ${DIAL_SIZE} ${DIAL_SIZE}`);
+      svg.setAttribute("class", "tasks-clock-svg");
+      svg.setAttribute("aria-hidden", "true");
 
-    const tickIndex = step === "hour" ? hour % 12 : Math.round(minute / 5) % 12;
-    const angleRad = ((tickIndex * 30 - 90) * Math.PI) / 180;
-    const handX = DIAL_CENTER + Math.cos(angleRad) * DIAL_RADIUS;
-    const handY = DIAL_CENTER + Math.sin(angleRad) * DIAL_RADIUS;
+      const tickIndex =
+        step === "hour" ? hour % 12 : Math.round(minute / 5) % 12;
+      const angleRad = ((tickIndex * 30 - 90) * Math.PI) / 180;
+      const handX = DIAL_CENTER + Math.cos(angleRad) * DIAL_RADIUS;
+      const handY = DIAL_CENTER + Math.sin(angleRad) * DIAL_RADIUS;
 
-    const handLine = document.createElementNS(
-      "http://www.w3.org/2000/svg",
-      "line",
-    );
-    handLine.setAttribute("x1", String(DIAL_CENTER));
-    handLine.setAttribute("y1", String(DIAL_CENTER));
-    handLine.setAttribute("x2", handX.toFixed(1));
-    handLine.setAttribute("y2", handY.toFixed(1));
-    handLine.setAttribute("class", "tasks-clock-hand");
+      const handLine = document.createElementNS(
+        "http://www.w3.org/2000/svg",
+        "line",
+      );
+      handLine.setAttribute("x1", String(DIAL_CENTER));
+      handLine.setAttribute("y1", String(DIAL_CENTER));
+      handLine.setAttribute("x2", handX.toFixed(1));
+      handLine.setAttribute("y2", handY.toFixed(1));
+      handLine.setAttribute("class", "tasks-clock-hand");
 
-    const centerDot = document.createElementNS(
-      "http://www.w3.org/2000/svg",
-      "circle",
-    );
-    centerDot.setAttribute("cx", String(DIAL_CENTER));
-    centerDot.setAttribute("cy", String(DIAL_CENTER));
-    centerDot.setAttribute("r", "4");
-    centerDot.setAttribute("class", "tasks-clock-center-dot");
+      const centerDot = document.createElementNS(
+        "http://www.w3.org/2000/svg",
+        "circle",
+      );
+      centerDot.setAttribute("cx", String(DIAL_CENTER));
+      centerDot.setAttribute("cy", String(DIAL_CENTER));
+      centerDot.setAttribute("r", "4");
+      centerDot.setAttribute("class", "tasks-clock-center-dot");
 
-    const tipDot = document.createElementNS(
-      "http://www.w3.org/2000/svg",
-      "circle",
-    );
-    tipDot.setAttribute("cx", handX.toFixed(1));
-    tipDot.setAttribute("cy", handY.toFixed(1));
-    tipDot.setAttribute("r", "16");
-    tipDot.setAttribute("class", "tasks-clock-tip-dot");
+      const tipDot = document.createElementNS(
+        "http://www.w3.org/2000/svg",
+        "circle",
+      );
+      tipDot.setAttribute("cx", handX.toFixed(1));
+      tipDot.setAttribute("cy", handY.toFixed(1));
+      tipDot.setAttribute("r", "16");
+      tipDot.setAttribute("class", "tasks-clock-tip-dot");
 
-    svg.append(handLine, centerDot, tipDot);
-    dialEl.append(svg);
+      svg.append(handLine, centerDot, tipDot);
+      dialEl.append(svg);
 
-    for (let i = 0; i < 12; i++) {
-      const slotRad = ((i * 30 - 90) * Math.PI) / 180;
-      const xPct =
-        ((DIAL_CENTER + Math.cos(slotRad) * DIAL_RADIUS) / DIAL_SIZE) * 100;
-      const yPct =
-        ((DIAL_CENTER + Math.sin(slotRad) * DIAL_RADIUS) / DIAL_SIZE) * 100;
+      for (let i = 0; i < 12; i++) {
+        const slotRad = ((i * 30 - 90) * Math.PI) / 180;
+        const xPct =
+          ((DIAL_CENTER + Math.cos(slotRad) * DIAL_RADIUS) / DIAL_SIZE) * 100;
+        const yPct =
+          ((DIAL_CENTER + Math.sin(slotRad) * DIAL_RADIUS) / DIAL_SIZE) * 100;
 
-      if (step === "hour") {
-        const valHour = period === "am" ? i : i + 12;
-        const active = hour === valHour;
-        const labelText = pad2(valHour);
-        const btn = h("button", {
-          type: "button",
-          class: `tasks-clock-num${active ? " on" : ""}`,
-          text: labelText,
-          style: `left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%`,
-          "data-hour": String(valHour),
-          "aria-label": `${valHour} horas`,
-          "aria-pressed": active,
-          onclick: () => {
-            hour = valHour;
-            step = "minute";
-            syncUI();
-          },
-        });
-        dialEl.append(btn);
-      } else {
-        const valMin = i * 5;
-        const active = minute === valMin;
-        const labelText = pad2(valMin);
-        const btn = h("button", {
-          type: "button",
-          class: `tasks-clock-num${active ? " on" : ""}`,
-          text: labelText,
-          style: `left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%`,
-          "data-minute": String(valMin),
-          "aria-label": `${valMin} minutos`,
-          "aria-pressed": active,
-          onclick: () => {
-            minute = valMin;
-            syncUI();
-          },
-        });
-        dialEl.append(btn);
+        if (step === "hour") {
+          const valHour = period === "am" ? i : i + 12;
+          const active = hour === valHour;
+          const labelText = pad2(valHour);
+          const btn = h("button", {
+            type: "button",
+            class: `tasks-clock-num${active ? " on" : ""}`,
+            text: labelText,
+            style: `left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%`,
+            "data-hour": String(valHour),
+            "aria-label": `${valHour} horas`,
+            "aria-pressed": active,
+            onclick: () => {
+              hour = valHour;
+              step = "minute";
+              syncUI();
+              const nextMinuteBtn =
+                (dialEl.querySelector(
+                  ".tasks-clock-num.on",
+                ) as HTMLElement | null) ??
+                getFocusable(dialEl)[0] ??
+                null;
+              nextMinuteBtn?.focus?.();
+            },
+          });
+          dialEl.append(btn);
+        } else {
+          const valMin = i * 5;
+          const active = minute === valMin;
+          const labelText = pad2(valMin);
+          const btn = h("button", {
+            type: "button",
+            class: `tasks-clock-num${active ? " on" : ""}`,
+            text: labelText,
+            style: `left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%`,
+            "data-minute": String(valMin),
+            "aria-label": `${valMin} minutos`,
+            "aria-pressed": active,
+            onclick: () => {
+              minute = valMin;
+              syncUI();
+            },
+          });
+          dialEl.append(btn);
+        }
       }
-    }
+    });
   }
 
   function renderPresetManager() {
-    clear(presetsWrap);
-    if (opts.mode !== "preset") return;
-    presetsWrap.append(
-      h("span", {
-        class: "tasks-field-label",
-        text: `Atalhos atuais (${presetList.length}/8)`,
-      }),
+    preserveFocusAroundRedraw(
+      presetsWrap,
+      () => {
+        clear(presetsWrap);
+        if (opts.mode !== "preset") return;
+        presetsWrap.append(
+          h("span", {
+            class: "tasks-field-label",
+            text: `Atalhos atuais (${presetList.length}/8)`,
+          }),
+        );
+        const list = h("div", { class: "tasks-chip-row" });
+        for (const mins of presetList) {
+          const label = timeChipLabel(mins);
+          const pill = h(
+            "span",
+            { class: "tasks-preset-pill" },
+            h("span", { text: label }),
+            h("button", {
+              type: "button",
+              class: "tasks-preset-remove",
+              "data-focus-key": `preset-remove-${mins}`,
+              "aria-label": `Remover horário predefinido ${label}`,
+              text: "×",
+              onclick: () => void handleRemovePreset(mins),
+            }),
+          );
+          list.append(pill);
+        }
+        if (presetList.length === 0) {
+          list.append(
+            h("span", {
+              class: "tasks-privacy-caption",
+              text: "Nenhum atalho salvo.",
+            }),
+          );
+        }
+        presetsWrap.append(list);
+      },
+      { fallback: () => applyBtn },
     );
-    const list = h("div", { class: "tasks-chip-row" });
-    for (const mins of presetList) {
-      const label = timeChipLabel(mins);
-      const pill = h(
-        "span",
-        { class: "tasks-preset-pill" },
-        h("span", { text: label }),
-        h("button", {
-          type: "button",
-          class: "tasks-preset-remove",
-          "aria-label": `Remover horário predefinido ${label}`,
-          text: "×",
-          onclick: () => void handleRemovePreset(mins),
-        }),
-      );
-      list.append(pill);
-    }
-    if (presetList.length === 0) {
-      list.append(
-        h("span", {
-          class: "tasks-privacy-caption",
-          text: "Nenhum atalho salvo.",
-        }),
-      );
-    }
-    presetsWrap.append(list);
   }
 
   async function handleRemovePreset(mins: number) {
     if (!opts.onRemovePreset || busy) return;
     busy = true;
-    errEl.hidden = true;
-    errEl.setAttribute("hidden", "");
+    errBanner.clear();
     try {
       await opts.onRemovePreset(mins);
       presetList = presetList.filter((m) => m !== mins);
-      renderPresetManager();
       syncUI();
     } catch (err) {
-      errEl.textContent = String(err).replace(/^Error:\s*/, "");
-      errEl.hidden = false;
-      errEl.removeAttribute("hidden");
+      errBanner.show(String(err).replace(/^Error:\s*/, ""), { force: true });
     } finally {
       busy = false;
     }
@@ -453,15 +471,12 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
     const totalMinutes = hour * 60 + minute;
     busy = true;
     applyBtn.disabled = true;
-    errEl.hidden = true;
-    errEl.setAttribute("hidden", "");
+    errBanner.clear();
     try {
       await opts.onSavePreset(totalMinutes);
       opts.onClose();
     } catch (err) {
-      errEl.textContent = String(err).replace(/^Error:\s*/, "");
-      errEl.hidden = false;
-      errEl.removeAttribute("hidden");
+      errBanner.show(String(err).replace(/^Error:\s*/, ""), { force: true });
     } finally {
       busy = false;
       applyBtn.disabled = false;
@@ -471,12 +486,10 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
   function syncUI() {
     hourReadoutBtn.textContent = pad2(hour);
     minuteReadoutBtn.textContent = pad2(minute);
-    hourReadoutBtn.classList.toggle("on", step === "hour");
-    minuteReadoutBtn.classList.toggle("on", step === "minute");
-    amBtn.classList.toggle("on", period === "am");
-    amBtn.setAttribute("aria-pressed", String(period === "am"));
-    pmBtn.classList.toggle("on", period === "pm");
-    pmBtn.setAttribute("aria-pressed", String(period === "pm"));
+    setPressed(hourReadoutBtn, step === "hour");
+    setPressed(minuteReadoutBtn, step === "minute");
+    setPressed(amBtn, period === "am");
+    setPressed(pmBtn, period === "pm");
     applyBtn.textContent =
       opts.mode === "preset"
         ? `Salvar predefinido ${currentHhmm()}`
@@ -552,7 +565,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
     dialEl,
     fineMinRow,
     presetsWrap,
-    errEl,
+    errBanner.el,
     foot,
   );
 

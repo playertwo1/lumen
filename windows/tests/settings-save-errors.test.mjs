@@ -48,14 +48,13 @@ beforeEach(() => {
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { setStatusDot, statusDot } = await import("../src/settings/parts.ts");
-const {
-  chatProvidersSection,
-  configureSettingsForTest,
-  integrationsSection,
-  ponteOrbitSection,
-  save,
-  toggle,
-} = await import("../src/settings/main.ts");
+const { configureSettingsForTest, save, toggle } = await import(
+  "../src/settings/main.ts"
+);
+const { chatProvidersSection } = await import("../src/settings/page-chat.ts");
+const { integrationsSection, ponteOrbitSection } = await import(
+  "../src/settings/page-integrations.ts"
+);
 const { avisosWindowsSection } = await import(
   "../src/settings/avisos-windows.ts"
 );

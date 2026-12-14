@@ -5,6 +5,7 @@
 
 import { Bridge, onEvent } from "../../core/bridge";
 import { liveBannerSlot } from "../../core/live-region";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
   AJUDANTES,
@@ -264,23 +265,30 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     });
     card.append(h("div", { class: "av-title", text: c.repo }));
     for (const a of AJUDANTES) {
+      const sw = toggle(
+        c[a.id],
+        (on) => save(comAjudante(c, a.id, on)),
+        t(a.nome),
+      );
+      sw.setAttribute("data-focus-key", `ajudante-${c.repo}-${a.id}`);
       card.append(
-        h(
-          "div",
-          { class: "av-actions" },
-          toggle(c[a.id], (on) => save(comAjudante(c, a.id, on)), t(a.nome)),
-          h("span", { text: t(a.nome) }),
-        ),
+        h("div", { class: "av-actions" }, sw, h("span", { text: t(a.nome) })),
         h("div", { class: "hub-note", text: t(a.nota) }),
       );
     }
     if (precisaDePasta(c)) card.append(folderField(c));
     if (algumLigado(c)) {
+      const autoSw = toggle(
+        c.autonomo,
+        (on) => save(comAutonomo(c, on)),
+        t("Autonomous"),
+      );
+      autoSw.setAttribute("data-focus-key", `ajudante-${c.repo}-autonomo`);
       card.append(
         h(
           "div",
           { class: "av-actions" },
-          toggle(c.autonomo, (on) => save(comAutonomo(c, on)), t("Autonomous")),
+          autoSw,
           h("span", { text: t("Autonomous") }),
         ),
         h("div", {
@@ -298,69 +306,67 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
         }),
       );
     }
-    card.append(
-      h(
-        "div",
-        { class: "av-actions" },
-        button(
-          t("Remove repository"),
-          () => {
-            pending = pending.filter(
-              (r) => r.toLowerCase() !== c.repo.toLowerCase(),
-            );
-            void AjudantesBridge.remover(c.repo).then(show);
-          },
-          "danger",
-          true,
-        ),
-      ),
+    const removeRepoBtn = button(
+      t("Remove repository"),
+      () => {
+        pending = pending.filter(
+          (r) => r.toLowerCase() !== c.repo.toLowerCase(),
+        );
+        void AjudantesBridge.remover(c.repo).then(show);
+      },
+      "danger",
+      true,
     );
+    removeRepoBtn.setAttribute("data-focus-key", `ajudante-${c.repo}-remove`);
+    card.append(h("div", { class: "av-actions" }, removeRepoBtn));
     return card;
   }
 
   let addInput: HTMLInputElement | null = null;
 
   function draw() {
-    clear(listBox);
-    listBox.append(
-      h("div", { class: "av-title", text: t("Repositories") }),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.",
-        ),
-      }),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.",
-        ),
-      }),
-    );
-    const all = cards();
-    if (all.length === 0) {
-      const emptyCard = emptyState(
-        t("No repository yet."),
-        "Adicione um repositório no formato dono/nome abaixo para ligar revisores, triagem de issues ou plano de PR localmente.",
-        [
-          button(
-            "Adicionar repositório",
-            () => {
-              addInput?.scrollIntoView?.({
-                behavior: "smooth",
-                block: "center",
-              });
-              addInput?.focus?.();
-            },
-            "",
-            true,
+    preserveFocusAroundRedraw(listBox, () => {
+      clear(listBox);
+      listBox.append(
+        h("div", { class: "av-title", text: t("Repositories") }),
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "A repository that is not here has no helper at all. Lumen works on its own copy, with no network beyond the model provider, and triggers nothing when this page opens.",
           ),
-        ],
+        }),
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Never, not even in Autonomous: merge, push to main, approve a PR, close an issue, delete a branch or send e-mail.",
+          ),
+        }),
       );
-      emptyCard.classList.add("hub-state-compact");
-      listBox.append(emptyCard);
-    }
-    for (const c of all) listBox.append(repoCard(c));
+      const all = cards();
+      if (all.length === 0) {
+        const emptyCard = emptyState(
+          t("No repository yet."),
+          "Adicione um repositório no formato dono/nome abaixo para ligar revisores, triagem de issues ou plano de PR localmente.",
+          [
+            button(
+              "Adicionar repositório",
+              () => {
+                addInput?.scrollIntoView?.({
+                  behavior: "smooth",
+                  block: "center",
+                });
+                addInput?.focus?.();
+              },
+              "",
+              true,
+            ),
+          ],
+        );
+        emptyCard.classList.add("hub-state-compact");
+        listBox.append(emptyCard);
+      }
+      for (const c of all) listBox.append(repoCard(c));
+    });
     drawAdd();
   }
 

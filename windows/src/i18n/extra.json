@@ -10965,6 +10965,12 @@
     },
     "Corners": {
       "zh-Hans": "角落", "hi": "कोने", "es": "Esquinas", "ar": "الزوايا", "fr": "Coins", "bn": "কোণা", "pt-BR": "Cantos", "ru": "Углы", "id": "Sudut", "de": "Ecken", "tr": "Köşeler", "ko": "모서리", "ja": "角"
+    },
+    "Shuffle": {
+      "zh-Hans": "随机播放", "hi": "शफ़ल", "es": "Aleatorio", "ar": "تشغيل عشوائي", "fr": "Aléatoire", "bn": "শাফল", "pt-BR": "Ordem aleatória", "ru": "Перемешать", "id": "Acak", "de": "Zufallswiedergabe", "tr": "Karıştır", "ko": "셔플", "ja": "シャッフル"
+    },
+    "Repeat": {
+      "zh-Hans": "重复播放", "hi": "दोहराएं", "es": "Repetir", "ar": "تكرار", "fr": "Répéter", "bn": "পুনরাবৃত্তি", "pt-BR": "Repetir", "ru": "Повтор", "id": "Ulangi", "de": "Wiederholen", "tr": "Yinele", "ko": "반복", "ja": "リピート"
     }
   }
 }

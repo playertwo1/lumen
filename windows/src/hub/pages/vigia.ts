@@ -4,6 +4,7 @@
 // compromisso, tarefa ou e-mail entram na tela como texto (textContent), nunca como HTML.
 
 import { liveBannerSlot } from "../../core/live-region";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { Bridge, onEvent } from "../../core/bridge";
 import {
@@ -451,21 +452,28 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       "danger",
       true,
     );
+    removeBtn.setAttribute("data-focus-key", `vigia-${w.id}-remove`);
     if (w.offByFailures) {
-      actionBtns.append(
-        contextualButton(
-          "Reativar vigia",
-          context,
-          () => void VigiaBridge.setEnabled(w.id, true).then(show),
-          "primary",
-          true,
-        ),
+      const reactivateBtn = contextualButton(
+        "Reativar vigia",
+        context,
+        () => void VigiaBridge.setEnabled(w.id, true).then(show),
+        "primary",
+        true,
       );
+      reactivateBtn.setAttribute("data-focus-key", `vigia-${w.id}-reactivate`);
+      actionBtns.append(reactivateBtn);
     }
     if (needsTarget(w.kind) && !isEditing) {
-      actionBtns.append(
-        contextualButton(t("Edit"), context, () => startEdit(w), "", true),
+      const editBtn = contextualButton(
+        t("Edit"),
+        context,
+        () => startEdit(w),
+        "",
+        true,
       );
+      editBtn.setAttribute("data-focus-key", `vigia-${w.id}-edit`);
+      actionBtns.append(editBtn);
     }
     const checkBtn = contextualButton(
       t("Check now"),
@@ -474,6 +482,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       "",
       true,
     );
+    checkBtn.setAttribute("data-focus-key", `vigia-${w.id}-check`);
     checkBtn.disabled = checkingId === w.id;
     if (checkingId === w.id) {
       checkBtn.setAttribute("aria-busy", "true");
@@ -508,116 +517,129 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function drawList(v: VigiaView) {
-    deleteConfirm.close(false);
-    clear(listBox);
-    listBox.append(
-      h(
-        "div",
-        { class: "vg-card-head" },
-        sectionHeading(t("Watchers"), "vg-card-title"),
-      ),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "A check missed while the computer was off is skipped, not made up, and 10 failures in a row turn a watcher off.",
+    preserveFocusAroundRedraw(listBox, () => {
+      deleteConfirm.close(false);
+      clear(listBox);
+      listBox.append(
+        h(
+          "div",
+          { class: "vg-card-head" },
+          sectionHeading(t("Watchers"), "vg-card-title"),
         ),
-      }),
-    );
-    if (v.vigias.length === 0) {
-      const emptyCard = emptyState(
-        t("No watchers yet."),
-        "Crie um vigia para acompanhar conversas, e-mails, CI ou tarefas sem usar nenhum modelo de IA.",
-        [
-          button(
-            t("Add a watcher"),
-            () => {
-              addBox.scrollIntoView?.({ behavior: "smooth", block: "center" });
-              const firstControl = addBox.querySelector?.(
-                "select, input",
-              ) as HTMLElement | null;
-              firstControl?.focus?.();
-            },
-            "primary",
-            true,
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "A check missed while the computer was off is skipped, not made up, and 10 failures in a row turn a watcher off.",
           ),
-        ],
+        }),
       );
-      emptyCard.classList.add("hub-state-compact");
-      listBox.append(emptyCard);
-      return;
-    }
-    const rows = h("div", { class: "vg-watchers" });
-    for (const w of v.vigias) rows.append(watcherCard(w));
-    listBox.append(rows);
+      if (v.vigias.length === 0) {
+        const emptyCard = emptyState(
+          t("No watchers yet."),
+          "Crie um vigia para acompanhar conversas, e-mails, CI ou tarefas sem usar nenhum modelo de IA.",
+          [
+            button(
+              t("Add a watcher"),
+              () => {
+                addBox.scrollIntoView?.({
+                  behavior: "smooth",
+                  block: "center",
+                });
+                const firstControl = addBox.querySelector?.(
+                  "select, input",
+                ) as HTMLElement | null;
+                firstControl?.focus?.();
+              },
+              "primary",
+              true,
+            ),
+          ],
+        );
+        emptyCard.classList.add("hub-state-compact");
+        listBox.append(emptyCard);
+        return;
+      }
+      const rows = h("div", { class: "vg-watchers" });
+      for (const w of v.vigias) rows.append(watcherCard(w));
+      listBox.append(rows);
+    });
   }
 
   function drawAdd(v: VigiaView) {
-    clear(addBox);
-    addBox.append(sectionHeading(t("Add a watcher"), "vg-card-title"));
-    const kinds = select(
-      KINDS.map((k): [VigiaKind, string] => [k, kindLabel(k)]),
-      draft.kind,
-      (k) => {
-        draft = { kind: k, target: "", interval: v.defaults[k] };
-        draw();
-      },
-      t("Watcher type"),
-    );
-    addBox.append(
-      kinds,
-      h("div", { class: "hub-note", text: kindNote(draft.kind) }),
-    );
-    if (needsTarget(draft.kind)) {
-      if (draft.kind === "message") {
-        const chats = select(
-          [
-            ["", t("Choose the conversation")] as [string, string],
-            ...v.chats.map((c): [string, string] => [c.chatId, c.name]),
-          ],
-          draft.target,
-          (id) => {
-            draft.target = id;
-          },
-          t("Conversation"),
-        );
-        addBox.append(chats);
-      } else {
-        const placeholder =
-          draft.kind === "ci"
-            ? t("Repository (owner/name)")
-            : t("Sender address (part of it)");
-        const input = h("input", {
-          type: "text",
-          class: "hub-input",
-          placeholder,
-          "aria-label": placeholder,
-          value: draft.target,
-        }) as HTMLInputElement;
-        input.addEventListener("input", () => {
-          draft.target = input.value;
-        });
-        addBox.append(input);
+    preserveFocusAroundRedraw(addBox, () => {
+      clear(addBox);
+      addBox.append(sectionHeading(t("Add a watcher"), "vg-card-title"));
+      const kinds = select(
+        KINDS.map((k): [VigiaKind, string] => [k, kindLabel(k)]),
+        draft.kind,
+        (k) => {
+          draft = { kind: k, target: "", interval: v.defaults[k] };
+          draw();
+        },
+        t("Watcher type"),
+      );
+      kinds.setAttribute("data-focus-key", "vigia-add-kind");
+      addBox.append(
+        kinds,
+        h("div", { class: "hub-note", text: kindNote(draft.kind) }),
+      );
+      if (needsTarget(draft.kind)) {
+        if (draft.kind === "message") {
+          const chats = select(
+            [
+              ["", t("Choose the conversation")] as [string, string],
+              ...v.chats.map((c): [string, string] => [c.chatId, c.name]),
+            ],
+            draft.target,
+            (id) => {
+              draft.target = id;
+            },
+            t("Conversation"),
+          );
+          chats.setAttribute("data-focus-key", "vigia-add-target");
+          addBox.append(chats);
+        } else {
+          const placeholder =
+            draft.kind === "ci"
+              ? t("Repository (owner/name)")
+              : t("Sender address (part of it)");
+          const input = h("input", {
+            type: "text",
+            class: "hub-input",
+            "data-focus-key": "vigia-add-target",
+            placeholder,
+            "aria-label": placeholder,
+            value: draft.target,
+          }) as HTMLInputElement;
+          input.addEventListener("input", () => {
+            draft.target = input.value;
+          });
+          addBox.append(input);
+        }
       }
-    }
-    const every = numberInput(
-      draft.interval,
-      v.minInterval,
-      v.maxInterval,
-      t("Interval in minutes"),
-      (n) => {
-        draft.interval = clampInterval(n, v.minInterval, v.maxInterval);
-      },
-    );
-    addBox.append(
-      h(
-        "div",
-        { class: "av-actions" },
-        h("span", { text: t("Every") }),
-        every,
-        h("span", { text: t("min") }),
-        button(t("Add watcher"), add, "", true),
-      ),
-    );
+      const every = numberInput(
+        draft.interval,
+        v.minInterval,
+        v.maxInterval,
+        t("Interval in minutes"),
+        (n) => {
+          draft.interval = clampInterval(n, v.minInterval, v.maxInterval);
+        },
+      );
+      every.setAttribute("data-focus-key", "vigia-add-interval");
+      const addBtn = button(t("Add watcher"), add, "", true);
+      addBtn.setAttribute("data-focus-key", "vigia-add-submit");
+      addBox.append(
+        h(
+          "div",
+          { class: "av-actions" },
+          h("span", { text: t("Every") }),
+          every,
+          h("span", { text: t("min") }),
+          addBtn,
+        ),
+      );
+    });
   }
 
   function renderBeforeBrief(b: BeforeBrief): HTMLElement {

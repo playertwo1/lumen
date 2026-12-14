@@ -1,6 +1,8 @@
 // Shared keyboard accessibility helpers for vanilla DOM overlays, modal cards,
 // and tablists (WCAG 2.2 SC 2.1.1, SC 2.4.3, SC 4.1.2).
 
+import type { Msg } from "../i18n/i18n";
+
 function isHiddenOrInert(el: HTMLElement): boolean {
   if (el.hidden || el.getAttribute("hidden") !== null) return true;
   if (el.getAttribute("aria-hidden") === "true") return true;
@@ -9,6 +11,68 @@ function isHiddenOrInert(el: HTMLElement): boolean {
   if (el.style?.display === "none" || el.style?.visibility === "hidden")
     return true;
   return false;
+}
+
+/**
+ * Synchronizes `inert` and `aria-hidden` on a DOM subtree. When deactivating,
+ * moves keyboard focus out of `el` before setting `inert` so focus is never
+ * stranded inside an invisible control.
+ */
+export function setSubtreeActive(
+  el: HTMLElement,
+  active: boolean,
+  fallbackFocus?: HTMLElement | null,
+): void {
+  const inertEl = el as HTMLElement & { inert?: boolean };
+  if (active) {
+    try {
+      inertEl.inert = false;
+    } catch {
+      /* read-only inert in minimal DOM mocks */
+    }
+    el.removeAttribute("inert");
+    el.removeAttribute("aria-hidden");
+    return;
+  }
+
+  const activeEl = document.activeElement as HTMLElement | null;
+  if (
+    activeEl &&
+    activeEl !== document.body &&
+    (activeEl === el ||
+      (typeof el.contains === "function" && el.contains(activeEl)))
+  ) {
+    const canUseFallback =
+      fallbackFocus &&
+      fallbackFocus !== activeEl &&
+      fallbackFocus !== el &&
+      fallbackFocus.isConnected !== false &&
+      !(typeof el.contains === "function" && el.contains(fallbackFocus)) &&
+      !isHiddenOrInert(fallbackFocus) &&
+      typeof fallbackFocus.focus === "function";
+    if (canUseFallback) {
+      fallbackFocus.focus();
+    } else if (typeof activeEl.blur === "function") {
+      activeEl.blur();
+    }
+    const afterEl = document.activeElement as HTMLElement | null;
+    if (
+      afterEl &&
+      afterEl !== document.body &&
+      (afterEl === el ||
+        (typeof el.contains === "function" && el.contains(afterEl)))
+    ) {
+      document.body?.focus?.();
+    }
+  }
+
+  try {
+    inertEl.inert = true;
+  } catch {
+    /* read-only inert in minimal DOM mocks */
+  }
+  el.setAttribute("inert", "");
+  el.setAttribute("aria-hidden", "true");
 }
 
 function isDisabled(el: HTMLElement): boolean {
@@ -34,6 +98,7 @@ function isFocusable(el: HTMLElement): boolean {
 
 /** Returns all visible, enabled focusable descendants in DOM order. */
 export function getFocusable(container: HTMLElement): HTMLElement[] {
+  if (isHiddenOrInert(container)) return [];
   const out: HTMLElement[] = [];
   function walk(node: HTMLElement) {
     for (const child of Array.from(node.children)) {
@@ -45,6 +110,186 @@ export function getFocusable(container: HTMLElement): HTMLElement[] {
   }
   walk(container);
   return out;
+}
+
+const TRANSIENT_DATA_ATTRS = new Set([
+  "data-state",
+  "data-active",
+  "data-open",
+  "data-busy",
+  "data-expanded",
+  "data-selected",
+]);
+
+function getDataIdentityAttrs(el: HTMLElement): [string, string][] {
+  const out: [string, string][] = [];
+  const attrs = el.attributes as unknown;
+  if (attrs instanceof Map) {
+    for (const [name, value] of attrs.entries()) {
+      if (
+        typeof name === "string" &&
+        name.startsWith("data-") &&
+        name !== "data-focus-key" &&
+        !TRANSIENT_DATA_ATTRS.has(name) &&
+        typeof value === "string" &&
+        value !== ""
+      ) {
+        out.push([name, value]);
+      }
+    }
+  } else if (attrs && typeof (attrs as ArrayLike<Attr>).length === "number") {
+    const list = attrs as ArrayLike<Attr>;
+    for (let i = 0; i < list.length; i++) {
+      const attr = list[i];
+      if (
+        attr?.name.startsWith("data-") &&
+        attr.name !== "data-focus-key" &&
+        !TRANSIENT_DATA_ATTRS.has(attr.name) &&
+        attr.value !== ""
+      ) {
+        out.push([attr.name, attr.value]);
+      }
+    }
+  }
+  return out;
+}
+
+export interface PreserveFocusOptions {
+  /** Fallback focus target if `container` has no focusable controls left after redraw. */
+  fallback?: HTMLElement | null | (() => HTMLElement | null);
+}
+
+/**
+ * Preserves keyboard focus across a synchronous DOM redraw of `container`
+ * (WCAG 2.2 SC 2.4.3, SC 3.2.2). No-op when `document.activeElement` is
+ * outside `container`, so background async refreshes never steal focus.
+ */
+export function preserveFocusAroundRedraw<T>(
+  container: HTMLElement,
+  redraw: () => T,
+  opts: PreserveFocusOptions = {},
+): T {
+  const active = document.activeElement as HTMLElement | null;
+  if (
+    !active ||
+    active === document.body ||
+    active === container ||
+    !container.contains(active)
+  ) {
+    return redraw();
+  }
+
+  const focusKey = active.getAttribute("data-focus-key");
+  const id = active.id || active.getAttribute("id");
+  const dataAttrs = getDataIdentityAttrs(active);
+  const tagName = active.tagName;
+  const ariaLabel = active.getAttribute("aria-label");
+  const focusablesBefore = getFocusable(container);
+  const prevIndex = focusablesBefore.indexOf(active);
+
+  let selectionStart: number | null = null;
+  let selectionEnd: number | null = null;
+  let selectionDirection: "forward" | "backward" | "none" | null = null;
+  if (tagName === "INPUT" || tagName === "TEXTAREA") {
+    try {
+      const input = active as HTMLInputElement;
+      if (
+        typeof input.selectionStart === "number" &&
+        typeof input.selectionEnd === "number"
+      ) {
+        selectionStart = input.selectionStart;
+        selectionEnd = input.selectionEnd;
+        selectionDirection = input.selectionDirection ?? null;
+      }
+    } catch {
+      /* input types like date/number/checkbox do not support selection */
+    }
+  }
+
+  const result = redraw();
+
+  const afterActive = document.activeElement as HTMLElement | null;
+  if (afterActive === active && container.contains(active)) {
+    return result;
+  }
+  if (
+    afterActive &&
+    afterActive !== active &&
+    afterActive !== document.body &&
+    afterActive.isConnected !== false &&
+    afterActive.parentNode !== null
+  ) {
+    return result;
+  }
+
+  const focusablesAfter = getFocusable(container);
+  let target: HTMLElement | null = null;
+  let matchedByIdentity = false;
+
+  if (focusKey) {
+    target =
+      focusablesAfter.find(
+        (el) => el.getAttribute("data-focus-key") === focusKey,
+      ) ?? null;
+    if (target) matchedByIdentity = true;
+  }
+  if (!target && id) {
+    target =
+      focusablesAfter.find((el) => (el.id || el.getAttribute("id")) === id) ??
+      null;
+    if (target) matchedByIdentity = true;
+  }
+  if (!target && dataAttrs.length > 0) {
+    target =
+      focusablesAfter.find(
+        (el) =>
+          el.tagName === tagName &&
+          dataAttrs.every(([k, v]) => el.getAttribute(k) === v),
+      ) ?? null;
+    if (target) matchedByIdentity = true;
+  }
+  if (!target && ariaLabel) {
+    const labelMatches = focusablesAfter.filter(
+      (el) =>
+        el.tagName === tagName && el.getAttribute("aria-label") === ariaLabel,
+    );
+    if (labelMatches.length === 1) {
+      target = labelMatches[0];
+      matchedByIdentity = true;
+    }
+  }
+  if (!target && prevIndex >= 0 && focusablesAfter.length > 0) {
+    target = focusablesAfter[Math.min(prevIndex, focusablesAfter.length - 1)];
+  }
+  if (!target && opts.fallback) {
+    const fb = resolveElement(opts.fallback);
+    if (fb && fb !== document.body && fb.isConnected !== false) {
+      target = fb;
+    }
+  }
+
+  if (target && typeof target.focus === "function") {
+    target.focus();
+    if (
+      matchedByIdentity &&
+      selectionStart !== null &&
+      selectionEnd !== null &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA") &&
+      typeof (target as HTMLInputElement).setSelectionRange === "function"
+    ) {
+      try {
+        (target as HTMLInputElement).setSelectionRange(
+          selectionStart,
+          selectionEnd,
+          selectionDirection ?? undefined,
+        );
+      } catch {
+        /* ignore unsupported input types */
+      }
+    }
+  }
+
+  return result;
 }
 
 export type RestoreFocusTarget =
@@ -234,6 +479,184 @@ export function trapFocus(
         target.focus();
       }
     }
+  };
+}
+
+export type ModalRole = "dialog" | "alertdialog";
+
+export type ModalLabelOptions =
+  | { labelledBy: string; label?: never }
+  | { label: string | Msg; labelledBy?: never };
+
+export type CreateModalHostOptions = ModalLabelOptions & {
+  container: HTMLElement;
+  /** Dialog ARIA role (default: `"dialog"`). */
+  role?: ModalRole;
+  /** Optional `aria-describedby` ID reference. */
+  describedBy?: string;
+  /** Element (or resolver) to focus on activation; defaults to first focusable child or container. */
+  initialFocus?: HTMLElement | null | (() => HTMLElement | null);
+  /** Whether to move focus immediately on activation (default: true). */
+  autoFocus?: boolean;
+  /** Called when Escape is pressed inside the active modal. */
+  onEscape?: () => void;
+  /** Optional guard deciding whether Escape should invoke `onEscape`. */
+  shouldHandleEscape?: () => boolean;
+  /** Focus restoration target when deactivated. */
+  restoreFocus?: RestoreFocusTarget;
+  /** Trigger control that opened the modal (synced via `aria-expanded`). */
+  trigger?: HTMLElement | null | (() => HTMLElement | null);
+  /** Static sibling/background containers to isolate with `inert` and `aria-hidden="true"`. */
+  inertTargets?: readonly (HTMLElement | null | undefined)[];
+  /** Dynamic resolver for sibling/background containers computed at activation time. */
+  getInertTargets?: () => readonly (HTMLElement | null | undefined)[];
+  /**
+   * When true, applies `role`, `aria-modal="true"`, and label attributes only
+   * while active and restores their prior values on deactivation (e.g. responsive drawers).
+   */
+  semanticsWhileActive?: boolean;
+};
+
+export interface ModalHostActivateOptions {
+  initialFocus?: HTMLElement | null | (() => HTMLElement | null);
+  trigger?: HTMLElement | null | (() => HTMLElement | null);
+  restoreFocus?: RestoreFocusTarget;
+}
+
+export interface ModalHostHandle {
+  activate(overrideOpts?: ModalHostActivateOptions): void;
+  deactivate(releaseOpts?: ReleaseTrapOptions): void;
+  isActive(): boolean;
+}
+
+interface SavedModalSemantics {
+  role: string | null;
+  ariaModal: string | null;
+  ariaLabel: string | null;
+  ariaLabelledBy: string | null;
+  ariaDescribedBy: string | null;
+}
+
+/**
+ * Shared modal host helper over `trapFocus`. Enforces valid dialog semantics
+ * (`role="dialog" | "alertdialog"`, `aria-modal="true"`, and an accessible name
+ * via `aria-labelledby` or `aria-label`), manages sibling `inert` isolation
+ * (including dynamic `getInertTargets`), Escape dismissal, and conditional
+ * focus restoration (WCAG 2.2 SC 2.1.1, SC 2.4.3, SC 4.1.2).
+ */
+export function createModalHost(opts: CreateModalHostOptions): ModalHostHandle {
+  const { container } = opts;
+  const role: ModalRole = opts.role ?? "dialog";
+  if (role !== "dialog" && role !== "alertdialog") {
+    throw new Error(
+      `createModalHost requires role "dialog" or "alertdialog", got "${String(role)}"`,
+    );
+  }
+  // A live `Msg` is resolved when applied, so a language change is never undone.
+  const currentLabel = () =>
+    opts.label === undefined ? "" : String(opts.label).trim();
+  const label = currentLabel();
+  const labelledBy =
+    typeof opts.labelledBy === "string" ? opts.labelledBy.trim() : "";
+  if (!label && !labelledBy) {
+    throw new Error(
+      "createModalHost requires a non-empty label or labelledBy accessible name",
+    );
+  }
+  const describedBy =
+    typeof opts.describedBy === "string" ? opts.describedBy.trim() : "";
+
+  function applySemantics() {
+    container.setAttribute("role", role);
+    container.setAttribute("aria-modal", "true");
+    if (labelledBy) {
+      container.setAttribute("aria-labelledby", labelledBy);
+    } else if (container.getAttribute("aria-label") !== currentLabel()) {
+      container.setAttribute("aria-label", currentLabel());
+    }
+    if (describedBy) {
+      container.setAttribute("aria-describedby", describedBy);
+    }
+  }
+
+  function captureSemantics(): SavedModalSemantics {
+    return {
+      role: container.getAttribute("role"),
+      ariaModal: container.getAttribute("aria-modal"),
+      ariaLabel: container.getAttribute("aria-label"),
+      ariaLabelledBy: container.getAttribute("aria-labelledby"),
+      ariaDescribedBy: container.getAttribute("aria-describedby"),
+    };
+  }
+
+  function restoreSemantics(saved: SavedModalSemantics) {
+    const restoreAttr = (name: string, prev: string | null) => {
+      if (prev === null) container.removeAttribute(name);
+      else container.setAttribute(name, prev);
+    };
+    restoreAttr("role", saved.role);
+    restoreAttr("aria-modal", saved.ariaModal);
+    restoreAttr("aria-label", saved.ariaLabel);
+    restoreAttr("aria-labelledby", saved.ariaLabelledBy);
+    restoreAttr("aria-describedby", saved.ariaDescribedBy);
+  }
+
+  if (!opts.semanticsWhileActive) {
+    applySemantics();
+  }
+
+  let releaseTrap: ((releaseOpts?: ReleaseTrapOptions) => void) | null = null;
+  let savedSemantics: SavedModalSemantics | null = null;
+
+  return {
+    activate(overrideOpts?: ModalHostActivateOptions) {
+      if (releaseTrap) return;
+      if (opts.semanticsWhileActive) {
+        savedSemantics = captureSemantics();
+      }
+      applySemantics();
+
+      const inertTargets: (HTMLElement | null | undefined)[] = [];
+      if (opts.inertTargets) inertTargets.push(...opts.inertTargets);
+      if (opts.getInertTargets) inertTargets.push(...opts.getInertTargets());
+
+      const initialFocusRef =
+        overrideOpts && "initialFocus" in overrideOpts
+          ? overrideOpts.initialFocus
+          : opts.initialFocus;
+      const trigger =
+        overrideOpts && "trigger" in overrideOpts
+          ? overrideOpts.trigger
+          : opts.trigger;
+      const restoreFocus =
+        overrideOpts && "restoreFocus" in overrideOpts
+          ? overrideOpts.restoreFocus
+          : opts.restoreFocus;
+
+      releaseTrap = trapFocus(container, {
+        initialFocus: resolveElement(initialFocusRef),
+        autoFocus: opts.autoFocus,
+        onEscape: opts.onEscape,
+        shouldHandleEscape: opts.shouldHandleEscape,
+        restoreFocus,
+        trigger,
+        inertTargets,
+      });
+    },
+    deactivate(releaseOpts?: ReleaseTrapOptions) {
+      if (!releaseTrap) return;
+      const release = releaseTrap;
+      releaseTrap = null;
+      const prevSemantics = savedSemantics;
+      savedSemantics = null;
+      if (opts.semanticsWhileActive && prevSemantics) {
+        restoreSemantics(prevSemantics);
+      }
+      release(releaseOpts);
+    },
+    isActive() {
+      return releaseTrap !== null;
+    },
   };
 }
 

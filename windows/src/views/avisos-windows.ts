@@ -8,7 +8,7 @@
 //
 // Montado uma vez e sincronizado no lugar, como o cartão do WhatsApp.
 
-import { h, svg, clear, dot } from "./dom";
+import { h, svg, clear, describeControl, dot } from "./dom";
 import { liveBannerSlot } from "../core/live-region";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
@@ -107,22 +107,27 @@ export function buildAvisosWindowsCard(host: AvisosCardHost): AvisosCard {
       ),
     );
     if (code) {
-      r.append(
-        h(
-          "button",
-          {
-            class: "link-btn av-copy",
-            title: "Copiar o código de verificação",
-            "aria-label": `Copiar código de verificação de ${n.appName}`,
-            onclick: (event: Event) => {
-              event.stopPropagation();
-              void copiar(n.id, code);
-            },
+      const copyBtn = h(
+        "button",
+        {
+          type: "button",
+          class: "link-btn av-copy",
+          title: "Copiar o código de verificação",
+          onclick: (event: Event) => {
+            event.stopPropagation();
+            void copiar(n.id, code);
           },
-          svg(ICONS.copy, 11),
-          h("span", { text: copiados.has(n.id) ? "Copiado" : "Copiar código" }),
-        ),
+        },
+        svg(ICONS.copy, 11),
+        h("span", { text: copiados.has(n.id) ? "Copiado" : "Copiar código" }),
       );
+      describeControl(
+        copyBtn,
+        `Código de verificação de ${n.appName}`,
+        r,
+        "av-copy-desc",
+      );
+      r.append(copyBtn);
     }
     r.append(
       h(

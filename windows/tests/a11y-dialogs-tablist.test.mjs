@@ -41,8 +41,16 @@ window.removeEventListener = (type, fn) => {
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { h } = await import("../src/views/dom.ts");
-const { getFocusable, trapFocus, wireListbox, wireTablist, wireToolbar } =
-  await import("../src/views/a11y.ts");
+const {
+  createModalHost,
+  getFocusable,
+  setSubtreeActive,
+  trapFocus,
+  wireListbox,
+  wireTablist,
+  wireToolbar,
+} = await import("../src/views/a11y.ts");
+const { WhatsNew } = await import("../src/whats-new/controller.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildWhatsNew } = await import("../src/views/whatsnew.ts");
@@ -1232,4 +1240,363 @@ test("Settings color palette: dialog semantics, aria-expanded, Tab trap, localiz
   assert.equal(document.body.querySelector(".palette"), null);
   assert.equal(dot.getAttribute("aria-expanded"), "false");
   assert.equal(appShell.hasAttribute("inert"), false);
+});
+
+test("createModalHost: enforces ARIA dialog semantics, manages static/dynamic inertTargets, handles Escape, and supports conditional restoreFocus", () => {
+  const host = root();
+  const trigger = h("button", { type: "button", text: "Open" });
+  const bgStatic = h("div", {}, h("button", { type: "button", text: "Bg 1" }));
+  const bgDynamic = h("div", {}, h("button", { type: "button", text: "Bg 2" }));
+  const b1 = h("button", { type: "button", text: "Inside 1" });
+  const b2 = h("button", { type: "button", text: "Inside 2" });
+  const modal = h("div", {}, b1, b2);
+  host.append(trigger, bgStatic, bgDynamic, modal);
+
+  // Runtime validation rejects missing accessible name or invalid role
+  assert.throws(
+    () => createModalHost({ container: modal, label: "   " }),
+    /accessible name/,
+  );
+  assert.throws(
+    () =>
+      createModalHost({
+        container: modal,
+        role: "navigation",
+        label: "Invalid",
+      }),
+    /dialog.*alertdialog/,
+  );
+
+  let dynamicTargets = [bgDynamic];
+  let escaped = 0;
+  const modalHost = createModalHost({
+    container: modal,
+    role: "alertdialog",
+    labelledBy: "modal-title-id",
+    describedBy: "modal-desc-id",
+    trigger,
+    restoreFocus: trigger,
+    inertTargets: [bgStatic],
+    getInertTargets: () => dynamicTargets,
+    onEscape: () => escaped++,
+  });
+
+  // Static modal semantics are applied immediately
+  assert.equal(modal.getAttribute("role"), "alertdialog");
+  assert.equal(modal.getAttribute("aria-modal"), "true");
+  assert.equal(modal.getAttribute("aria-labelledby"), "modal-title-id");
+  assert.equal(modal.getAttribute("aria-describedby"), "modal-desc-id");
+  assert.equal(modalHost.isActive(), false);
+
+  // Activate is idempotent and isolates both static and dynamic inert targets
+  trigger.focus();
+  modalHost.activate();
+  modalHost.activate();
+  assert.equal(modalHost.isActive(), true);
+  assert.equal(trigger.getAttribute("aria-expanded"), "true");
+  assert.equal(bgStatic.hasAttribute("inert"), true);
+  assert.equal(bgStatic.getAttribute("aria-hidden"), "true");
+  assert.equal(bgDynamic.hasAttribute("inert"), true);
+  assert.equal(bgDynamic.getAttribute("aria-hidden"), "true");
+  assert.equal(document.activeElement, b1);
+
+  // Tab wraps inside modal
+  b2.focus();
+  b2.fire("keydown", { key: "Tab", shiftKey: false, bubbles: true });
+  assert.equal(document.activeElement, b1);
+
+  // Escape invokes callback
+  const escEv = b1.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(escEv.defaultPrevented, true);
+  assert.equal(escaped, 1);
+
+  // Deactivate restores inert targets, aria-expanded, and focus
+  modalHost.deactivate();
+  modalHost.deactivate();
+  assert.equal(modalHost.isActive(), false);
+  assert.equal(trigger.getAttribute("aria-expanded"), "false");
+  assert.equal(bgStatic.hasAttribute("inert"), false);
+  assert.equal(bgStatic.getAttribute("aria-hidden"), null);
+  assert.equal(bgDynamic.hasAttribute("inert"), false);
+  assert.equal(bgDynamic.getAttribute("aria-hidden"), null);
+  assert.equal(document.activeElement, trigger);
+
+  // Dynamic getInertTargets re-evaluates on next activation and deactivate({ restoreFocus: false }) skips focus restoration
+  const bgLate = h("div", {});
+  host.append(bgLate);
+  dynamicTargets = [bgLate];
+  modalHost.activate();
+  assert.equal(bgLate.hasAttribute("inert"), true);
+  assert.equal(bgDynamic.hasAttribute("inert"), false);
+  b2.focus();
+  modalHost.deactivate({ restoreFocus: false });
+  assert.equal(bgLate.hasAttribute("inert"), false);
+  assert.equal(document.activeElement, b2);
+
+  // semanticsWhileActive applies and restores ARIA attributes cleanly
+  const drawer = h("div", {}, h("button", { type: "button", text: "Close" }));
+  host.append(drawer);
+  const drawerHost = createModalHost({
+    container: drawer,
+    role: "dialog",
+    label: "Navigation",
+    semanticsWhileActive: true,
+    inertTargets: [bgStatic],
+  });
+  assert.equal(drawer.getAttribute("role"), null);
+  assert.equal(drawer.getAttribute("aria-modal"), null);
+  assert.equal(drawer.getAttribute("aria-label"), null);
+
+  drawerHost.activate();
+  assert.equal(drawer.getAttribute("role"), "dialog");
+  assert.equal(drawer.getAttribute("aria-modal"), "true");
+  assert.equal(drawer.getAttribute("aria-label"), "Navigation");
+  assert.equal(bgStatic.hasAttribute("inert"), true);
+
+  drawerHost.deactivate({ restoreFocus: false });
+  assert.equal(drawer.getAttribute("role"), null);
+  assert.equal(drawer.getAttribute("aria-modal"), null);
+  assert.equal(drawer.getAttribute("aria-label"), null);
+  assert.equal(bgStatic.hasAttribute("inert"), false);
+});
+
+test("setSubtreeActive: toggles inert/aria-hidden and moves or blurs focus before inerting", () => {
+  const host = root();
+  const fallback = h("button", { type: "button", text: "Compact bot" });
+  const innerBtn = h("button", { type: "button", text: "Inside" });
+  const panel = h("div", { id: "panel" }, innerBtn);
+  host.append(fallback, panel);
+
+  // Deactivating with fallback moves focus out before setting inert
+  innerBtn.focus();
+  assert.equal(document.activeElement, innerBtn);
+  setSubtreeActive(panel, false, fallback);
+  assert.equal(document.activeElement, fallback);
+  assert.equal(panel.hasAttribute("inert"), true);
+  assert.equal(panel.getAttribute("aria-hidden"), "true");
+  assert.deepEqual(getFocusable(panel), []);
+
+  // Re-activating removes inert and aria-hidden
+  setSubtreeActive(panel, true);
+  assert.equal(panel.hasAttribute("inert"), false);
+  assert.equal(panel.getAttribute("aria-hidden"), null);
+  assert.deepEqual(getFocusable(panel), [innerBtn]);
+
+  // Deactivating without fallback blurs active element out to document.body
+  innerBtn.focus();
+  setSubtreeActive(panel, false);
+  assert.equal(document.activeElement, document.body);
+  assert.equal(panel.hasAttribute("inert"), true);
+  assert.equal(panel.getAttribute("aria-hidden"), "true");
+});
+
+test("Island blocking dialogs (approval + question): shared alertdialog trapFocus, inert header isolation, Escape fold, focus restoration, and Y/N CLICK_GUARD_MS", () => {
+  const host = root();
+  const headerBtn = h("button", { type: "button", text: "Tab" });
+  const headerEl = h("header", { id: "header" }, headerBtn);
+  const viewsEl = h("main", { id: "views" });
+  host.append(headerEl, viewsEl);
+
+  const decisions = [];
+  let folded = 0;
+  const views = buildViews(
+    {
+      setView: () => {},
+      cancelDrop: () => {},
+      draftDroppedFile: async () => {},
+      collapse: () => {},
+      foldApproval: () => {
+        folded++;
+      },
+      setFocus: () => {},
+      openTerminal: () => {},
+      openTarget: () => {},
+      openUrl: () => {},
+      decide: (d) => decisions.push(d),
+      answer: () => {},
+      answerInTerminal: () => {},
+      toggleSound: () => {},
+      setVolume: () => {},
+      setAutoClose: () => {},
+      openSettingsWindow: () => {},
+      blip: () => {},
+      chooseOutfit: () => {},
+      previewOutfit: () => {},
+      keyboard: () => {},
+      holdOpen: () => {},
+      launched: () => {},
+      closePainel: () => {},
+      showCardFor: () => {},
+      openChat: () => {},
+      openPainelAt: () => {},
+    },
+    () => {},
+    { headerEl },
+  );
+
+  const approval = views.get("approval");
+  const question = views.get("question");
+  viewsEl.append(approval.el, question.el);
+
+  const prevPending = State.pendingApproval;
+  const origNow = performance.now.bind(performance);
+  let fakeNow = 10_000;
+  performance.now = () => fakeNow;
+  try {
+    // 1. Approval isolates header, focuses card container, wraps Tab, respects CLICK_GUARD_MS for Y/N, and restores focus on deactivate
+    headerBtn.focus();
+    State.pendingApproval = {
+      requestId: "req-shared-1",
+      sessionId: "s1",
+      pillId: "agent_claude",
+      tool: "Bash",
+      command: "git status",
+    };
+    approval.sync();
+    approval.setActive(true);
+
+    const approvalCard = approval.el.querySelector(".card");
+    assert.equal(document.activeElement, approvalCard);
+    assert.equal(headerEl.hasAttribute("inert"), true);
+    assert.equal(headerEl.getAttribute("aria-hidden"), "true");
+
+    // Y/N before CLICK_GUARD_MS (500ms) is ignored
+    fakeNow = 10_200;
+    approval.command("approveAllow");
+    approval.command("approveDeny");
+    assert.deepEqual(decisions, []);
+
+    // Y/N after CLICK_GUARD_MS triggers allow / deny
+    fakeNow = 10_600;
+    approval.command("approveAllow");
+    approval.command("approveDeny");
+    assert.deepEqual(decisions, ["allow", "deny"]);
+
+    // Escape folds approval
+    const escApproval = approvalCard.fire("keydown", {
+      key: "Escape",
+      bubbles: true,
+    });
+    assert.equal(escApproval.defaultPrevented, true);
+    assert.equal(folded, 1);
+
+    // Deactivating approval restores header and focus
+    approval.setActive(false);
+    assert.equal(headerEl.hasAttribute("inert"), false);
+    assert.equal(headerEl.getAttribute("aria-hidden"), null);
+    assert.equal(document.activeElement, headerBtn);
+
+    // 2. Question uses the same alertdialog semantics, focuses card, isolates header, wraps Tab, handles Escape, and restores focus
+    State.pendingApproval = {
+      requestId: "req-q-1",
+      sessionId: "s1",
+      pillId: "agent_claude",
+      tool: "AskUserQuestion",
+      command: "",
+      questions: [
+        {
+          question: "Qual ambiente?",
+          options: [{ label: "Staging" }, { label: "Produção" }],
+          multiSelect: false,
+        },
+      ],
+    };
+    question.sync();
+    question.setActive(true);
+
+    const qCard = question.el.querySelector(".card");
+    assert.equal(qCard.getAttribute("role"), "alertdialog");
+    assert.equal(qCard.getAttribute("aria-modal"), "true");
+    assert.equal(qCard.getAttribute("aria-labelledby"), "question-title");
+    assert.equal(qCard.getAttribute("aria-describedby"), "question-desc");
+    assert.equal(qCard.getAttribute("tabindex"), "-1");
+    assert.equal(document.activeElement, qCard);
+    assert.equal(headerEl.hasAttribute("inert"), true);
+    assert.equal(headerEl.getAttribute("aria-hidden"), "true");
+
+    const qFocusables = getFocusable(qCard);
+    assert.ok(
+      qFocusables.length >= 3,
+      "question card has option + link + fold buttons",
+    );
+    qFocusables[qFocusables.length - 1].focus();
+    const tabWrap = qFocusables[qFocusables.length - 1].fire("keydown", {
+      key: "Tab",
+      shiftKey: false,
+      bubbles: true,
+    });
+    assert.equal(tabWrap.defaultPrevented, true);
+    assert.equal(document.activeElement, qFocusables[0]);
+
+    const escQuestion = qFocusables[0].fire("keydown", {
+      key: "Escape",
+      bubbles: true,
+    });
+    assert.equal(escQuestion.defaultPrevented, true);
+    assert.equal(folded, 2);
+
+    question.setActive(false);
+    assert.equal(headerEl.hasAttribute("inert"), false);
+    assert.equal(headerEl.getAttribute("aria-hidden"), null);
+    assert.equal(document.activeElement, headerBtn);
+  } finally {
+    performance.now = origNow;
+    State.pendingApproval = prevPending;
+  }
+});
+
+test("Island: island.ts uses setSubtreeActive for #content, #compact-plan, and views, and announces 'Aviso do Lumen' for fala", () => {
+  const islandSrc = readFileSync(
+    new URL("../src/island/island.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(islandSrc, /fala:\s*N_\("Lumen notice"\)/);
+  assert.match(islandSrc, /setSubtreeActive\(\s*this\.contentEl,/);
+  assert.match(islandSrc, /setSubtreeActive\(this\.compactPlan,\s*showPlan\)/);
+  assert.match(islandSrc, /setSubtreeActive\(v\.el,\s*on\)/);
+});
+
+test("Island whatsNew view: setActive isolates siblings through createModalHost and Escape finishes the card", () => {
+  const host = root();
+  const headerEl = h(
+    "header",
+    {},
+    h("button", { type: "button", text: "Tab" }),
+  );
+  const botBtn = h("button", { type: "button", text: "Bot" });
+  const otherView = h(
+    "div",
+    { class: "view" },
+    h("button", { type: "button", text: "Other" }),
+  );
+  host.append(headerEl, botBtn, otherView);
+
+  const wn = buildWhatsNew({
+    getInertTargets: () => [headerEl, botBtn, otherView],
+  });
+  host.append(wn.el);
+  const origDone = WhatsNew.done;
+  let doneCount = 0;
+  WhatsNew.done = () => {
+    doneCount++;
+  };
+  try {
+    wn.sync();
+    wn.setActive?.(true);
+    assert.equal(headerEl.hasAttribute("inert"), true);
+    assert.equal(botBtn.hasAttribute("inert"), true);
+    assert.equal(otherView.hasAttribute("inert"), true);
+
+    const wnCard = wn.el.querySelector(".card");
+    const wnEsc = wnCard.fire("keydown", { key: "Escape", bubbles: true });
+    assert.equal(wnEsc.defaultPrevented, true);
+    assert.equal(doneCount, 1);
+
+    wn.setActive?.(false);
+    assert.equal(headerEl.hasAttribute("inert"), false);
+    assert.equal(botBtn.hasAttribute("inert"), false);
+    assert.equal(otherView.hasAttribute("inert"), false);
+  } finally {
+    WhatsNew.done = origDone;
+  }
 });

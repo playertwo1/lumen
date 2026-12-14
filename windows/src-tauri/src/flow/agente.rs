@@ -112,12 +112,14 @@ pub use real::sincronizar;
 mod real {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
     use tauri::{AppHandle, Emitter};
 
-    use super::super::{begin, has_valid_speech, os, pill, take_is_full, Listening};
+    use super::super::{
+        begin, has_valid_speech, os, pill, take_is_full, CaptureOwner, Flow, Listening,
+    };
     use super::{
         aviso_desligado, conflita, decidir, pode_iniciar, Acao, Destino, Segurar, CODES, TOQUE,
     };
@@ -205,7 +207,7 @@ mod real {
                             crate::log::line("agente: ignorado em pausa rápida");
                             seg.reiniciar();
                         } else {
-                            ouvindo = begin(&app, &flow);
+                            ouvindo = begin(&app, &flow, CaptureOwner::Agent);
                             if ouvindo.is_none() {
                                 seg.reiniciar();
                             }
@@ -213,27 +215,37 @@ mod real {
                     }
                     Acao::Terminar => {
                         if let Some(l) = ouvindo.take() {
-                            terminar(&app, l);
+                            terminar(&app, &flow, l);
                         }
                     }
                     Acao::Cancelar => {
-                        drop(ouvindo.take());
-                        pill::update(&app, |s| s.phase = "idle".into());
+                        if let Some(l) = ouvindo.take() {
+                            let owned = flow.owns_capture(&l);
+                            drop(l);
+                            if owned {
+                                flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
+                            }
+                        }
                     }
                     Acao::Nada => {}
                 }
             }
             if ouvindo.is_some() && !pode_iniciar(pausado()) {
-                drop(ouvindo.take());
+                if let Some(l) = ouvindo.take() {
+                    let owned = flow.owns_capture(&l);
+                    drop(l);
+                    if owned {
+                        flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
+                    }
+                }
                 seg.reiniciar();
-                pill::update(&app, |s| s.phase = "idle".into());
                 crate::log::line("agente: gravação cancelada por pausa rápida");
                 continue;
             }
             if ouvindo.as_ref().is_some_and(|l| l.capture.has_failed()) {
                 seg.reiniciar();
                 if let Some(l) = ouvindo.take() {
-                    tratar_falha_captura(&app, l);
+                    tratar_falha_captura(&app, &flow, l);
                 }
                 continue;
             }
@@ -246,14 +258,14 @@ mod real {
                 if cheio {
                     seg.reiniciar();
                     if let Some(l) = ouvindo.take() {
-                        terminar(&app, l);
+                        terminar(&app, &flow, l);
                     }
                 }
             }
         }
     }
 
-    fn tratar_falha_captura(app: &AppHandle, mut l: Listening) {
+    fn tratar_falha_captura(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening) {
         crate::log::line("agente: capture_failed");
         drop(l.preview.take());
         drop(l._hush.take());
@@ -262,7 +274,7 @@ mod real {
             (t.samples.len(), t.peak)
         };
         if has_valid_speech(samples_len, peak) {
-            terminar(app, l);
+            terminar(app, flow, l);
             pill::announce(
                 app,
                 "mic",
@@ -273,7 +285,11 @@ mod real {
             );
         } else {
             l.capture.stop();
-            pill::update(app, |s| s.phase = "idle".into());
+            let owned = flow.owns_capture(&l);
+            drop(l);
+            if owned {
+                flow.reset_pill_to_idle(app, CaptureOwner::Agent);
+            }
             pill::announce(
                 app,
                 "mic",
@@ -287,7 +303,7 @@ mod real {
     }
 
     /// Soltou o Shift: pára de ouvir e manda o que foi falado ao agente, sem colar nada.
-    fn terminar(app: &AppHandle, mut l: Listening) {
+    fn terminar(app: &AppHandle, flow: &Arc<Flow>, mut l: Listening) {
         l.capture.stop();
         let segundos = l.started.elapsed().as_secs_f64();
         let (amostras, pico) = {
@@ -295,19 +311,26 @@ mod real {
             (std::mem::take(&mut t.samples), t.peak)
         };
         let profile = l.profile;
+        let owned = flow.owns_capture(&l);
         drop(l);
         if !pode_iniciar(pausado()) {
             crate::log::line("agente: pedido ignorado em pausa rápida");
-            pill::update(app, |s| s.phase = "idle".into());
+            if owned {
+                flow.reset_pill_to_idle(app, CaptureOwner::Agent);
+            }
             return;
         }
         if segundos < TOQUE {
-            pill::update(app, |s| s.phase = "idle".into());
+            if owned {
+                flow.reset_pill_to_idle(app, CaptureOwner::Agent);
+            }
             return;
         }
         let cfg = autorizacao::carregar_de(&autorizacao::arquivo());
         if !cfg.ligado {
-            pill::update(app, |s| s.phase = "idle".into());
+            if owned {
+                flow.reset_pill_to_idle(app, CaptureOwner::Agent);
+            }
             pill::announce(
                 app,
                 "lock",
@@ -325,11 +348,16 @@ mod real {
                 "Segure o Shift direito um pouco mais enquanto fala."
             };
             pill::announce(app, "mic", "#F7B32B", por_que.into(), None, 6);
-            pill::update(app, |s| s.phase = "idle".into());
+            if owned {
+                flow.reset_pill_to_idle(app, CaptureOwner::Agent);
+            }
             return;
         }
-        pill::update(app, |s| s.phase = "thinking".into());
+        if owned && flow.can_reset_pill_to_idle(CaptureOwner::Agent) {
+            pill::update(app, |s| s.phase = "thinking".into());
+        }
         let app = app.clone();
+        let flow = flow.clone();
         std::thread::Builder::new()
             .name("lumen-agente-pedido".into())
             .spawn(move || {
@@ -338,7 +366,7 @@ mod real {
                     .unwrap_or_default();
                 match decidir(&cfg, &falado) {
                     Destino::Desligado => {
-                        pill::update(&app, |s| s.phase = "idle".into());
+                        flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                         pill::announce(
                             &app,
                             "lock",
@@ -349,7 +377,7 @@ mod real {
                         );
                     }
                     Destino::Vazio => {
-                        pill::update(&app, |s| s.phase = "idle".into());
+                        flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                         pill::announce(
                             &app,
                             "mic",
@@ -362,7 +390,7 @@ mod real {
                     Destino::Enviar(mensagem) => {
                         if !pode_iniciar(pausado()) {
                             crate::log::line("agente: pedido ignorado em pausa rápida");
-                            pill::update(&app, |s| s.phase = "idle".into());
+                            flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                             return;
                         }
                         // Só o tamanho vai ao registro: o pedido é conteúdo do dono.
@@ -371,7 +399,7 @@ mod real {
                             mensagem.chars().count()
                         ));
                         let resposta = crate::voice::via_chat::pedir(&app, &mensagem);
-                        pill::update(&app, |s| s.phase = "idle".into());
+                        flow.reset_pill_to_idle(&app, CaptureOwner::Agent);
                         let texto: String = resposta.text.chars().take(240).collect();
                         if !texto.trim().is_empty() {
                             pill::announce(&app, "check", "#3B9EFF", texto, None, 12);
@@ -560,5 +588,77 @@ mod tests {
         for proibido in ["paste::", "send_paste", "deliver(", "clipboard"] {
             assert!(!src.contains(proibido), "{proibido}");
         }
+    }
+
+    #[test]
+    fn agente_ignorado_durante_ditado_preserva_listening_e_fase() {
+        use crate::flow::{CaptureOwner, Flow};
+
+        let flow = Flow::for_tests();
+        let dict_lease = flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .expect("ditado livre adquire a sessão");
+        assert!(dict_lease.mark_listening());
+        assert!(flow.is_listening());
+
+        // Simula Shift direito + letra durante ditado mãos-livres.
+        let mut seg = Segurar::default();
+        assert_eq!(seg.evento(KeyEvent::Down), Acao::Comecar);
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .is_none());
+        seg.reiniciar();
+        assert_eq!(seg.evento(KeyEvent::Other), Acao::Nada);
+        assert_eq!(seg.evento(KeyEvent::Up), Acao::Nada);
+
+        // O ditado continua ouvindo e o agente não pode voltar a pílula para idle.
+        assert!(flow.is_listening());
+        assert_eq!(flow.active_capture_owner(), Some(CaptureOwner::Dictation));
+        assert!(!flow.can_reset_pill_to_idle(CaptureOwner::Agent));
+
+        drop(dict_lease);
+        assert!(!flow.is_listening());
+        assert!(flow.can_reset_pill_to_idle(CaptureOwner::Agent));
+    }
+
+    #[test]
+    fn agente_respeita_foco_da_pilula_e_nao_apaga_last_failed() {
+        use crate::flow::{CaptureOwner, Flow, LastFailedTake};
+        use crate::speech::DictationProfile;
+
+        let flow = Flow::for_tests();
+        flow.set_last_failed(LastFailedTake {
+            samples: vec![0.1, 0.2],
+            profile: DictationProfile::Whisper,
+            boost: false,
+            seconds: 0.8,
+            preview: None,
+            front: None,
+            window: None,
+        });
+
+        // Enquanto a pílula tem foco de teclado (ex. Shift+Tab), o agente não abre captura.
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, true)
+            .is_none());
+        assert!(!flow.is_listening());
+        assert!(flow.last_failed().is_some());
+
+        // Sem foco na pílula, o agente adquire captura mas não apaga last_failed.
+        let agent_lease = flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .expect("agente ocioso sem foco adquire captura");
+        assert!(!CaptureOwner::Agent.should_release_pill_focus());
+        assert!(!CaptureOwner::Agent.should_clear_last_failed());
+        assert!(agent_lease.mark_listening());
+        // Enquanto o agente grava, o ditado não pode abrir segunda sessão.
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .is_none());
+        assert!(!flow.can_reset_pill_to_idle(CaptureOwner::Dictation));
+
+        drop(agent_lease);
+        assert!(!flow.is_listening());
+        assert!(flow.last_failed().is_some());
     }
 }

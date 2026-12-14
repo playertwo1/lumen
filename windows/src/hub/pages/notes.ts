@@ -239,20 +239,36 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   };
   void loadTemplates();
+  interface NotesPageState {
+    view: NotesView;
+    query: string;
+    selected: string | null;
+    tab: "summary" | "transcript";
+  }
+
+  const savedState = ctx.getPageState?.<NotesPageState>("notes");
   const targetNote = navTarget?.noteId
     ? (state.notes.find((n) => n.id === navTarget.noteId) ?? null)
     : null;
+  const restoredSelected =
+    !targetNote &&
+    savedState?.selected &&
+    state.notes.some((n) => n.id === savedState.selected)
+      ? savedState.selected
+      : null;
   let selected: string | null =
-    targetNote?.id ?? state.recording ?? state.notes[0]?.id ?? null;
-  let tab: "summary" | "transcript" = "summary";
+    targetNote?.id ??
+    restoredSelected ??
+    state.recording ??
+    state.notes[0]?.id ??
+    null;
+  let tab: "summary" | "transcript" = savedState?.tab ?? "summary";
   // Revisar abre primeiro só se houver pendências; notas antigas ficam em Todas.
   let view: NotesView = targetNote
     ? targetNote.review === "archived"
       ? "archived"
       : "all"
-    : reviewCount(state.notes) > 0
-      ? "review"
-      : "all";
+    : (savedState?.view ?? (reviewCount(state.notes) > 0 ? "review" : "all"));
   let taskDraft: {
     id: string;
     title: string;
@@ -360,15 +376,26 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
-  let query = "";
+  let query = targetNote ? "" : (savedState?.query ?? "");
+  function persistState() {
+    ctx.setPageState?.<NotesPageState>("notes", {
+      view,
+      query,
+      selected,
+      tab,
+    });
+  }
   const search = h("input", {
     class: "hub-input notes-search-input",
     placeholder: t("Search"),
     "aria-label": t("Search"),
     type: "search",
+    value: query,
   }) as HTMLInputElement;
+  search.value = query;
   search.addEventListener("input", () => {
     query = search.value;
+    persistState();
     if (query.trim() && !allNotesHydrated) {
       void hydrateAllNotesForSearch();
     }
@@ -849,6 +876,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     view,
     (v) => {
       view = v;
+      persistState();
       drawList();
     },
   );
@@ -3586,6 +3614,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return true;
   }
 
+  if (query.trim() && !allNotesHydrated) {
+    void hydrateAllNotesForSearch();
+  }
   if (selected) {
     await loadSelectedNote(selected, false);
   }
@@ -3617,6 +3648,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     currentRecordBtn = next;
   }, 1000);
   ctx.onLeave = () => {
+    persistState();
     left = true;
     const quickDraft = getQuickDraft();
     if (quickDraft) {

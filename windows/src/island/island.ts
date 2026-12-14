@@ -20,6 +20,11 @@ import {
   type CompactNotice,
 } from "../core/compact";
 import {
+  CompactNoticeQueue,
+  type CompactNoticePriority,
+  type QueuedCompactNotice,
+} from "../core/compact-queue";
+import {
   CLOSED_BOT_D,
   CLOSED_H,
   closedContent,
@@ -52,6 +57,8 @@ import { Sound } from "../core/sound";
 import { State, clampIslandZoom, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { popAllowed } from "../core/music";
+import { NOMES_FONTE } from "../core/atencao";
+import { portao } from "./atencao";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
@@ -89,6 +96,7 @@ import {
   refreshAgyPlanUsage,
   refreshCodexPlanUsage,
 } from "../views/usage";
+import { setSubtreeActive } from "../views/a11y";
 import {
   buildHeader,
   buildViews,
@@ -119,12 +127,34 @@ import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
-import { PainelBridge, bigShape, type PainelArea } from "../core/painel";
+import type { PainelArea } from "../core/painel";
 import type { PainelHandle } from "../painel/painel";
-import { Falas } from "../core/bom-dia";
-import { cutucadaCompromisso } from "../core/falas";
+import { notifyFalaLeave } from "../core/bom-dia-slot";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
 import { reducedMotion } from "../core/motion";
+
+function cached<T>(load: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return () => {
+    if (!pending) {
+      pending = load().catch((err) => {
+        pending = null;
+        throw err;
+      });
+    }
+    return pending;
+  };
+}
+
+let cachedBigShape: typeof import("../core/painel").bigShape | null = null;
+const loadPainelCore = cached(() =>
+  import("../core/painel").then((mod) => {
+    cachedBigShape = mod.bigShape;
+    return mod;
+  }),
+);
+const loadBomDia = cached(() => import("../core/bom-dia"));
+const loadFalas = cached(() => import("../core/falas"));
 
 /** Past this many px a press on the island drags it: more than Mochi's 3 px, so clicks stay clicks. */
 const ISLAND_DRAG_THRESHOLD = 8;
@@ -194,7 +224,7 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   taskCapture: N_("Tasks"),
   taskConfirm: N_("Tasks"),
   taskReminder: N_("Tasks"),
-  fala: N_("Dictation"),
+  fala: N_("Lumen notice"),
   capture: N_("Capture part of the screen"),
   settings: N_("Settings"),
   greeting: N_("Island"),
@@ -270,8 +300,9 @@ export class Island {
   private compactTodos: TodoItem[] = [];
   private compactNotice: CompactNotice | null = null;
   private compactNoticeTimer: number | null = null;
-  private planAlertQueue: PlanThresholdAlert[] = [];
-  private activePlanAlert: PlanThresholdAlert | null = null;
+  private compactNoticeQueue = new CompactNoticeQueue();
+  private activeCompactNotice: QueuedCompactNotice | null = null;
+  private revealedForCompactNotice = false;
   private lastCompactW = COMPACT_W;
   private wakeStrip!: HTMLElement;
 
@@ -668,6 +699,17 @@ export class Island {
           State.notify();
         },
       },
+      getInertTargets: () => [
+        this.clipEl,
+        this.botButton,
+        this.miniGrid,
+        this.compactCenterEl,
+        this.compactPlan,
+        this.clockEl,
+        this.closedEl,
+        this.countdown,
+        this.vitalsLine,
+      ],
       onOpenChange: (open) => {
         if (open) {
           this.fsm.pinned = true;
@@ -756,13 +798,16 @@ export class Island {
   private buildContent(actions: ViewActions) {
     this.viewsEl = h("main", { id: "views" });
     this.header = buildHeader(actions, this.viewsEl);
-    this.views = buildViews(actions, () => this.animateGeometry(false));
+    this.views = buildViews(actions, () => this.animateGeometry(false), {
+      headerEl: this.header.el,
+    });
     this.viewHeading = h("h1", {
       class: "sr-only",
       text: t(ISLAND_VIEW_TITLES[State.view]),
     });
     this.viewsEl.append(this.viewHeading);
     this.contentEl = h("div", { id: "content" }, this.header.el, this.viewsEl);
+    setSubtreeActive(this.contentEl, false);
 
     this.sessionDrop = buildSessionDropList();
   }
@@ -914,6 +959,9 @@ export class Island {
       restoreAlertFocus();
     }
     if (mode !== "expanded") {
+      for (const [, v] of this.views.mounted()) {
+        v.setActive?.(false, { restoreFocus: false });
+      }
       closePlanCard();
       this.engine.resetMorph();
       // Nothing can be seen of the sequence once the island is shut, and leaving
@@ -924,7 +972,26 @@ export class Island {
     // Folding all the way: the closed island's width for what it will show.
     if (mode === "hidden") this.updateClosed();
     else this.closedEl.classList.remove("on");
-    if (mode === "compact") this.lastCompactW = this.targetSize().w;
+    if (mode !== "compact") {
+      this.revealedForCompactNotice = false;
+      if (this.compactNoticeTimer != null) {
+        window.clearTimeout(this.compactNoticeTimer);
+        this.compactNoticeTimer = null;
+      }
+      if (mode === "hidden") {
+        this.compactNotice = null;
+        this.activeCompactNotice = null;
+      }
+    }
+    if (mode === "compact") {
+      this.lastCompactW = this.targetSize().w;
+      if (
+        this.activeCompactNotice == null &&
+        this.compactNoticeQueue.size > 0
+      ) {
+        this.pumpCompactNoticeQueue();
+      }
+    }
     this.syncClockTimer();
     // Agenda e clima só leem e só andam com a ilha à vista; escondida, fica só o próximo limite.
     IlhaInfo.setVisible(mode !== "hidden");
@@ -1090,12 +1157,17 @@ export class Island {
     this.fsm.reveal();
   }
 
-  /** Music started playing: the compact island, without the peek sound (musicReveal). */
-  revealSilently() {
-    if (!popAllowed(State.quietApp, null)) return;
+  /** Reveals the compact island without sound or focus stealing (subject to quietApp and paused). */
+  revealSilently(): boolean {
+    if (State.paused || !popAllowed(State.quietApp, null)) return false;
+    const wasHidden = State.mode === "hidden";
     this.silentReveal = true;
     this.fsm.reveal();
     this.silentReveal = false;
+    if (wasHidden && State.mode === "compact") {
+      this.revealedForCompactNotice = true;
+    }
+    return State.mode === "compact";
   }
 
   /** Right-click on Mochi: wardrobe open ↔ back to the usual view. */
@@ -1257,33 +1329,55 @@ export class Island {
     } catch {
       return;
     }
-    // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).
-    // Se "compromisso" foi calado com "Menos disso", fica em silêncio e a ilha escondida continua dormindo.
-    // Passado o teto do dia ou com a ilha ocupada, cai no aviso curto de sempre.
-    this.silentReveal = true;
-    let outcome: "shown" | "muted" | "fallback" = "fallback";
-    try {
-      outcome = await Falas.cutucarResultado(
-        this,
-        cutucadaCompromisso(event, Date.now()),
+    const entregar = async () => {
+      if (State.paused || State.pendingApproval) return;
+      // Cutucada (falas do Lumen): abre a fala com Entrar, sem som (como o aviso de 10 min, que é silencioso).
+      // Se "compromisso" foi calado com "Menos disso", fica em silêncio e a ilha escondida continua dormindo.
+      // Passado o teto do dia ou com a ilha ocupada, cai no aviso curto de sempre.
+      this.silentReveal = true;
+      let outcome: "shown" | "muted" | "fallback" = "fallback";
+      try {
+        const [{ Falas }, { cutucadaCompromisso }] = await Promise.all([
+          loadBomDia(),
+          loadFalas(),
+        ]);
+        outcome = await Falas.cutucarResultado(
+          this,
+          cutucadaCompromisso(event, Date.now()),
+        );
+      } finally {
+        this.silentReveal = false;
+      }
+      if (outcome === "shown" || outcome === "muted") return;
+      if (State.paused || State.pendingApproval) return;
+      const minutes = Math.max(
+        1,
+        Math.ceil((event.startMs - Date.now()) / 60_000),
       );
-    } finally {
-      this.silentReveal = false;
-    }
-    if (outcome === "shown" || outcome === "muted") return;
-    if (State.paused || State.pendingApproval) return;
-    const minutes = Math.max(
-      1,
-      Math.ceil((event.startMs - Date.now()) / 60_000),
+      if (State.mode === "hidden") this.revealSilently();
+      this.pushCompactNotice(
+        `Em ${minutes} min · ${event.title}`,
+        "#F5A524",
+        { kind: "view", view: "agenda" },
+        12_000,
+        false,
+        "alert",
+      );
+      this.ensureRunning();
+    };
+    const decisao = await portao(
+      {
+        fonte: "proativo",
+        app: NOMES_FONTE.proativo,
+        conversa: event.title || "Compromisso",
+      },
+      () => {
+        void entregar();
+      },
+      false,
     );
-    if (State.mode === "hidden") this.revealSilently();
-    this.pushCompactNotice(
-      `Em ${minutes} min · ${event.title}`,
-      "#F5A524",
-      { kind: "view", view: "agenda" },
-      12_000,
-    );
-    this.ensureRunning();
+    if (decisao === "fila") return;
+    await entregar();
   }
 
   setCompactTodos(items: TodoItem[]) {
@@ -1298,20 +1392,6 @@ export class Island {
 
   pushPlanAlert(alert: PlanThresholdAlert) {
     if (State.paused) return;
-    // A queue that is still waiting (behind a plain notice) keeps its order.
-    if (this.activePlanAlert || this.planAlertQueue.length > 0) {
-      const idx = this.planAlertQueue.findIndex(
-        (x) => x.provider === alert.provider && x.windowKey === alert.windowKey,
-      );
-      if (idx >= 0) this.planAlertQueue[idx] = alert;
-      else this.planAlertQueue.push(alert);
-      return;
-    }
-    this.showPlanAlertNow(alert);
-  }
-
-  private showPlanAlertNow(alert: PlanThresholdAlert) {
-    if (State.paused) return;
     if (State.mode === "hidden") this.revealSilently();
     this.pushCompactNotice(
       alert.islandText,
@@ -1319,11 +1399,13 @@ export class Island {
       { kind: "plan", provider: alert.provider },
       alert.style.ttlMs,
       alert.style.urgent,
+      "alert",
+      `plan:${alert.provider}:${alert.windowKey}`,
+      () => {
+        Sound.play(alert.style.sound);
+        if (alert.style.urgent) this.engine.triggerEmote("surprised", 1.3);
+      },
     );
-    this.activePlanAlert = alert;
-    Sound.play(alert.style.sound);
-    if (alert.style.urgent) this.engine.triggerEmote("surprised", 1.3);
-    this.ensureRunning();
   }
 
   pushCompactNotice(
@@ -1332,40 +1414,82 @@ export class Island {
     action: CompactCenterAction | null = null,
     ttlMs = 7000,
     urgent = false,
-  ) {
-    if (this.compactNoticeTimer != null)
-      window.clearTimeout(this.compactNoticeTimer);
-    this.activePlanAlert = null;
-    this.compactNotice = {
+    priority: CompactNoticePriority = "routine",
+    dedupeKey?: string,
+    onShow?: () => void,
+  ): boolean {
+    const item: QueuedCompactNotice = {
       text,
       color,
-      expiresAt: Date.now() + ttlMs,
-      urgent,
       action,
+      ttlMs,
+      urgent,
+      priority,
+      dedupeKey,
+      onShow,
     };
+    if (State.mode !== "compact") {
+      this.compactNoticeQueue.enqueue(item);
+      return false;
+    }
+    if (this.activeCompactNotice != null) {
+      this.compactNoticeQueue.enqueue(item);
+      return true;
+    }
+    this.displayCompactNotice(item);
+    return true;
+  }
+
+  private displayCompactNotice(item: QueuedCompactNotice) {
+    if (this.compactNoticeTimer != null) {
+      window.clearTimeout(this.compactNoticeTimer);
+      this.compactNoticeTimer = null;
+    }
+    this.activeCompactNotice = item;
+    this.compactNotice = {
+      text: item.text,
+      color: item.color,
+      expiresAt: Date.now() + item.ttlMs,
+      urgent: item.urgent,
+      action: item.action,
+    };
+    item.onShow?.();
     this.compactNoticeTimer = window.setTimeout(() => {
       this.compactNoticeTimer = null;
       this.compactNotice = null;
-      this.activePlanAlert = null;
-      // The notice area is free: resume the queue even if a plain notice
-      // ("Nota salva") had replaced the quota alert that was showing.
-      if (this.planAlertQueue.length > 0) {
-        if (!State.paused) {
-          const next = this.planAlertQueue.shift();
-          if (next) {
-            this.showPlanAlertNow(next);
-            return;
-          }
-        }
-        this.planAlertQueue.length = 0; // paused: island quota alerts are muted, as in pushPlanAlert
+      this.activeCompactNotice = null;
+      if (State.paused) {
+        this.compactNoticeQueue.clear();
+      } else if (State.mode === "compact" && this.pumpCompactNoticeQueue()) {
+        return;
       }
       this.dirty = true;
-      if (State.mode === "compact") this.animateGeometry(true);
+      if (State.mode === "compact") {
+        if (
+          this.revealedForCompactNotice &&
+          !this.wasInIsland &&
+          !this.fsm.pinned
+        ) {
+          this.revealedForCompactNotice = false;
+          this.fsm.forceHidden();
+          return;
+        }
+        this.animateGeometry(true);
+      }
       this.ensureRunning();
-    }, ttlMs + 50);
+    }, item.ttlMs + 50);
     this.dirty = true;
-    if (State.mode === "compact") this.animateGeometry(false);
+    this.animateGeometry(false);
     this.ensureRunning();
+  }
+
+  private pumpCompactNoticeQueue(): boolean {
+    if (State.mode !== "compact" || State.paused) return false;
+    if (this.activeCompactNotice != null) return false;
+    const next = this.compactNoticeQueue.dequeue();
+    if (!next) return false;
+    this.displayCompactNotice(next);
+    return true;
   }
 
   /** Ctrl+P: keep the open island from folding away, or let it fold again. */
@@ -1843,10 +1967,18 @@ export class Island {
 
   /** Without Rust (a browser on a dev server) there is no display to ask: the viewport stands in. */
   private fallbackPainelSize(): { w: number; h: number } {
-    return bigShape({
-      width: window.innerWidth || PANEL_W,
-      height: window.innerHeight || PANEL_H,
+    if (cachedBigShape) {
+      return cachedBigShape({
+        width: window.innerWidth || PANEL_W,
+        height: window.innerHeight || PANEL_H,
+      });
+    }
+    void loadPainelCore().then(() => {
+      if (State.mode === "expanded" && State.view === "painel") {
+        this.animateGeometry(false);
+      }
     });
+    return { w: PANEL_W, h: PANEL_H };
   }
 
   /** Click on the character of an open island: grow into the big panel, or shrink back. */
@@ -1889,8 +2021,12 @@ export class Island {
       this.painelRestoreTimer = null;
     }
     this.painelOpening = true;
-    let grown: Awaited<ReturnType<typeof PainelBridge.expand>>;
+    let PainelBridge: typeof import("../core/painel").PainelBridge;
+    let grown: Awaited<
+      ReturnType<typeof import("../core/painel").PainelBridge.expand>
+    >;
     try {
+      ({ PainelBridge } = await loadPainelCore());
       grown = await PainelBridge.expand();
     } finally {
       this.painelOpening = false;
@@ -1950,6 +2086,7 @@ export class Island {
   /** The display changed under an open panel (another scale, another place): the same panel, resized. */
   async refreshPainelSize() {
     if (!this.windowBig || State.view !== "painel") return;
+    const { PainelBridge } = await loadPainelCore();
     const grown = await PainelBridge.size();
     if (!grown.ok || State.view !== "painel") return;
     this.painelSize = { w: grown.value.width, h: grown.value.height };
@@ -1995,7 +2132,9 @@ export class Island {
         )
           return;
         this.windowBig = false;
-        void PainelBridge.collapse();
+        void loadPainelCore().then(({ PainelBridge }) =>
+          PainelBridge.collapse(),
+        );
       }, PAINEL_SHRINK_MS);
     }
   }
@@ -2403,7 +2542,11 @@ export class Island {
     // a terminal — so it may fold a waiting card away, as Escape in the notch
     // does on macOS.
     window.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && State.mode === "expanded") {
+      if (
+        e.key === "Escape" &&
+        !e.defaultPrevented &&
+        State.mode === "expanded"
+      ) {
         if (this.companionPopover.open) {
           this.companionPopover.close(true);
         } else if (State.pendingApproval) this.foldApproval();
@@ -2491,6 +2634,7 @@ export class Island {
     const wasIn = this.wasInIsland;
     this.wasInIsland = inIsland;
     if (inIsland && !wasIn) {
+      this.revealedForCompactNotice = false;
       if (this.fsm.state === "coucou") this.greeting.hover();
       this.fsm.mouseEntered();
     }
@@ -3016,16 +3160,35 @@ export class Island {
   private mountView(view: ViewHost) {
     if (this.mountedViews.has(view)) return;
     this.mountedViews.add(view);
+    setSubtreeActive(view.el, false);
     this.viewsEl.append(view.el);
   }
 
-  private showMountedView(target: IslandViewName, view: ViewHost) {
+  private showMountedView(
+    target: IslandViewName,
+    view: ViewHost,
+    live: boolean,
+  ) {
     this.mountView(view);
+    if (live) {
+      for (const [name, v] of this.views.mounted()) {
+        if (name !== target) v.setActive?.(false);
+      }
+      // Make the target subtree interactive before sync so dialog focus calls succeed.
+      setSubtreeActive(view.el, true);
+    } else {
+      for (const [, v] of this.views.mounted()) {
+        v.setActive?.(false, { restoreFocus: false });
+      }
+    }
     // Sync before toggling `.on` so the newly mounted view has up-to-date DOM with zero flicker.
     view.sync();
     for (const [name, v] of this.views.mounted()) {
-      v.el.classList.toggle("on", name === target);
+      const on = name === target;
+      v.el.classList.toggle("on", on);
+      setSubtreeActive(v.el, on);
     }
+    if (live) view.setActive?.(true);
   }
 
   private scheduleTypingFocus(target: IslandViewName) {
@@ -3035,7 +3198,7 @@ export class Island {
     }, 120);
   }
 
-  private syncActiveView() {
+  private syncActiveView(live: boolean) {
     const target = State.view;
     const viewChanged = this.lastSyncedView !== target;
     if (viewChanged) {
@@ -3052,8 +3215,11 @@ export class Island {
     if (target === "greeting") {
       this.viewRequestToken++;
       this.pendingView = null;
-      for (const [, v] of this.views.mounted())
+      for (const [, v] of this.views.mounted()) {
+        v.setActive?.(false, { restoreFocus: false });
         v.el.classList.toggle("on", false);
+        setSubtreeActive(v.el, false);
+      }
       return;
     }
 
@@ -3061,8 +3227,8 @@ export class Island {
     if (existing) {
       this.viewRequestToken++;
       this.pendingView = null;
-      this.showMountedView(target, existing);
-      if (viewChanged) this.scheduleTypingFocus(target);
+      this.showMountedView(target, existing, live);
+      if (viewChanged && live) this.scheduleTypingFocus(target);
       return;
     }
 
@@ -3075,8 +3241,9 @@ export class Island {
         if (token !== this.viewRequestToken || State.view !== target) return;
         this.pendingView = null;
         if (!loaded) return;
-        this.showMountedView(target, loaded);
-        this.scheduleTypingFocus(target);
+        const stillLive = State.mode === "expanded";
+        this.showMountedView(target, loaded, stillLive);
+        if (stillLive) this.scheduleTypingFocus(target);
         this.ensureRunning();
       })
       .catch((err) => {
@@ -3088,16 +3255,26 @@ export class Island {
   private syncDom() {
     const expanded = State.mode === "expanded";
     // Ao sair da vista fala (fechada, trocada ou recolhida), para a voz e registra dispensa se pendente.
-    if (!expanded || State.view !== "fala") Falas.aoSair();
+    if (!expanded || State.view !== "fala") notifyFalaLeave();
     const greetingActive = expanded && State.view === "greeting";
 
     const live = expanded && !greetingActive;
+    if (!live) {
+      for (const [, v] of this.views.mounted()) {
+        v.setActive?.(false, { restoreFocus: false });
+      }
+    }
     this.contentEl.style.opacity = live ? "1" : "0";
     // While the drop sequence owns the body its buttons are painted on the canvas
     // underneath, so only the header may keep taking clicks up here.
     this.contentEl.style.pointerEvents =
       live && !this.uploadActive ? "auto" : "none";
     this.header.el.style.pointerEvents = live ? "auto" : "none";
+    setSubtreeActive(
+      this.contentEl,
+      live,
+      live ? undefined : State.mode === "compact" ? this.botButton : null,
+    );
     this.greetingCanvas.style.display = greetingActive ? "block" : "none";
 
     // Leaving the greeting, however it ends, lets its sound fade out.
@@ -3111,7 +3288,7 @@ export class Island {
     this.viewHeading.textContent = t(ISLAND_VIEW_TITLES[State.view]);
     if (State.view === "painel") this.viewsEl.setAttribute("role", "none");
     else this.viewsEl.setAttribute("role", "tabpanel");
-    this.syncActiveView();
+    this.syncActiveView(live);
 
     // Compact mini grid
     const showGrid = State.mode === "compact";
@@ -3136,6 +3313,7 @@ export class Island {
     const showPlan = claudeCompactPillVisible();
     this.compactPlan.style.opacity = showPlan ? "1" : "0";
     this.compactPlan.style.pointerEvents = showPlan ? "auto" : "none";
+    setSubtreeActive(this.compactPlan, showPlan);
     const compactOthers = State.otherTasks.slice(0, 4);
     if (showPlan) {
       this.compactPlan.style.right = compactOthers.length > 0 ? "58px" : "20px";
@@ -3186,6 +3364,7 @@ export class Island {
     this.positionCompactCenter();
     this.compactCenterEl.style.pointerEvents = centerItem ? "auto" : "none";
     this.compactCenterEl.tabIndex = centerItem ? 0 : -1;
+    setSubtreeActive(this.compactCenterEl, centerItem != null);
     const opensInbox =
       centerItem?.kind === "whatsapp" ||
       centerItem?.kind === "mail" ||

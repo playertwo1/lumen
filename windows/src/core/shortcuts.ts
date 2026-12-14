@@ -564,7 +564,9 @@ export type IslandKeyAction =
   | { kind: "newChat" }
   | { kind: "settings" }
   | { kind: "pin" }
-  | { kind: "togglePainel" };
+  | { kind: "togglePainel" }
+  /** Bare Y / N on the permission approval card (guarded by CLICK_GUARD_MS). */
+  | { kind: "approveDecision"; decision: "allow" | "deny" };
 
 /**
  * A key pressed while the island has the keyboard → what it does, or null to
@@ -575,10 +577,22 @@ export function islandKeyAction(
   e: KeyPress,
   ctx: { view: string; inTextField: boolean },
 ): IslandKeyAction | null {
-  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
   const letter = /^[a-z]$/i.test(e.key)
     ? e.key.toLowerCase()
     : /^Key([A-Z])$/.exec(e.code)?.[1].toLowerCase();
+  if (
+    !e.ctrlKey &&
+    !e.altKey &&
+    !e.metaKey &&
+    !e.shiftKey &&
+    ctx.view === "approval" &&
+    !ctx.inTextField
+  ) {
+    if (letter === "y") return { kind: "approveDecision", decision: "allow" };
+    if (letter === "n") return { kind: "approveDecision", decision: "deny" };
+    return null;
+  }
+  if (!e.ctrlKey || e.altKey || e.metaKey) return null;
   if (e.shiftKey) {
     if (letter === "n")
       return ctx.view === "prompt" ? { kind: "newChat" } : null;

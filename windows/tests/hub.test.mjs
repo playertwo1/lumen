@@ -671,6 +671,8 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
   const { root, off, buttons } = await openHub();
   try {
     const side = root.querySelector("#hub-side");
+    const drawerDialog = root.querySelector(".hub-drawer-dialog");
+    const skipLink = root.querySelector(".hub-skip-link");
     const panel = root.find(".hub-panel")[0];
     const toggle = root.find(".hub-nav-toggle")[0];
     const close = root.find(".hub-nav-close")[0];
@@ -679,32 +681,53 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     const paletteTrigger = root.find(".hub-palette-trigger")[0];
 
     assert.ok(side, "sidebar has id=hub-side");
+    assert.ok(drawerDialog, "sidebar is wrapped in .hub-drawer-dialog");
+    assert.equal(drawerDialog.contains(side), true);
+    assert.equal(drawerDialog.getAttribute("role"), null);
+    assert.equal(drawerDialog.getAttribute("aria-modal"), null);
+    assert.equal(side.getAttribute("aria-modal"), null);
     assert.ok(paletteTrigger, "sidebar has unified command palette trigger");
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
     assert.equal(toggle.getAttribute("aria-controls"), "hub-side");
     assert.equal(toggle.getAttribute("aria-label"), t("Open navigation"));
     assert.equal(close.getAttribute("aria-label"), t("Close navigation"));
     assert.equal(topbarTitle.textContent, t("Conversation board"));
+    assert.equal(skipLink.hasAttribute("inert"), false);
     assert.equal(panel.hasAttribute("inert"), false);
 
     // Open drawer
     toggle.fire("click");
     assert.equal(toggle.getAttribute("aria-expanded"), "true");
     assert.equal(side.classList.contains("drawer-open"), true);
-    assert.equal(side.getAttribute("aria-modal"), "true");
+    assert.equal(
+      side.getAttribute("aria-modal"),
+      null,
+      "<nav id='hub-side'> must never receive aria-modal",
+    );
+    assert.equal(drawerDialog.getAttribute("role"), "dialog");
+    assert.equal(drawerDialog.getAttribute("aria-modal"), "true");
+    assert.ok((drawerDialog.getAttribute("aria-label") || "").length > 0);
     assert.equal(scrim.classList.contains("drawer-open"), true);
+    assert.equal(skipLink.hasAttribute("inert"), true);
+    assert.equal(skipLink.getAttribute("aria-hidden"), "true");
     assert.equal(panel.hasAttribute("inert"), true);
+    assert.equal(panel.getAttribute("aria-hidden"), "true");
     assert.equal(
       document.activeElement,
       close,
       "initial focus moves to drawer close button",
     );
 
-    // Escape closes drawer and restores focus to toggle
+    // Escape closes drawer, removes dialog semantics & inert, and restores focus to toggle
     side.fire("keydown", { key: "Escape" });
     assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(drawerDialog.getAttribute("role"), null);
+    assert.equal(drawerDialog.getAttribute("aria-modal"), null);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(skipLink.hasAttribute("inert"), false);
+    assert.equal(skipLink.getAttribute("aria-hidden"), null);
     assert.equal(panel.hasAttribute("inert"), false);
+    assert.equal(panel.getAttribute("aria-hidden"), null);
     assert.equal(document.activeElement, toggle);
 
     // Close via scrim click
@@ -712,6 +735,7 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(side.classList.contains("drawer-open"), true);
     scrim.fire("click");
     assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(skipLink.hasAttribute("inert"), false);
     assert.equal(panel.hasAttribute("inert"), false);
     assert.equal(document.activeElement, toggle);
 
@@ -727,8 +751,12 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
     assert.equal(side.classList.contains("drawer-open"), true);
     buttons[general].fire("click");
     await settle();
+    await new Promise((r) => setTimeout(r, 80));
     assert.equal(side.classList.contains("drawer-open"), false);
+    assert.equal(drawerDialog.getAttribute("role"), null);
+    assert.equal(drawerDialog.getAttribute("aria-modal"), null);
     assert.equal(toggle.getAttribute("aria-expanded"), "false");
+    assert.equal(skipLink.hasAttribute("inert"), false);
     assert.equal(panel.hasAttribute("inert"), false);
     assert.equal(panel.id, "hub-main");
     assert.equal(
@@ -737,6 +765,11 @@ test("off-canvas navigation drawer opens, traps focus, sets panel inert, and dis
       "selecting a page from the narrow drawer moves focus to main#hub-main",
     );
     assert.equal(topbarTitle.textContent, t("General"));
+    const politeRegion = document.body.querySelector(
+      '[data-live-region="polite"]',
+    );
+    assert.ok(politeRegion, "polite live region announces destination page");
+    assert.equal(politeRegion.textContent, t("General"));
 
     // Language change updates drawer toggle and close button labels
     setLanguage("pt-BR");

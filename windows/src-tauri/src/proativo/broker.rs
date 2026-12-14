@@ -27,6 +27,7 @@ use crate::vigia::estado::{Pend, What};
 
 const ZONE: &str = TODO_TIME_ZONE;
 const MAX_MEETING_KEYS: usize = 100;
+const MAX_PENDING_DELIVERIES: usize = 32;
 const FILE_NAME: &str = "broker.json";
 
 /// Superfície escolhida para entregar um aviso (no máximo uma por ciclo, sem duplicar).
@@ -50,6 +51,8 @@ pub struct SurfaceAvailability {
     pub island_available: bool,
     pub toast_available: bool,
     pub self_chat_enabled: bool,
+    /// O Windows reporta tela bloqueada, tela cheia, apresentação ou "não perturbe".
+    pub os_quiet: bool,
 }
 
 /// Origem do aviso na ilha: permite texto específico e abrir a página certa no Hub.
@@ -60,13 +63,67 @@ pub enum IslandNoticeSource {
     Vigia,
 }
 
-/// Carga do evento `proativo-aviso` na ilha (`{ waiting, others, source }`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+/// Carga do evento `proativo-aviso` na ilha (`{ waiting, others, source, deliveryId? }`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IslandNotice {
     pub waiting: usize,
     pub others: usize,
     pub source: IslandNoticeSource,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub delivery_id: Option<String>,
+}
+
+/// Tipo de entrega pendente aguardando confirmação visual da ilha.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PendingDeliveryKind {
+    Proativo {
+        plan: ProativoPlan,
+        mostrou_items: Vec<(AlertType, Option<String>)>,
+        now_ms: i64,
+    },
+    Vigia {
+        plan: VigiaPlan,
+        now_ms: i64,
+    },
+}
+
+/// Registro em memória de um aviso emitido para a ilha enquanto aguarda confirmação.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PendingIslandDelivery {
+    pub id: String,
+    pub kind: PendingDeliveryKind,
+}
+
+/// Resultado informado pela ilha sobre a tentativa de exibir um aviso `proativo-aviso`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IslandAckOutcome {
+    /// Aviso exibido na ilha (cartão de fala ou aviso compacto).
+    Displayed,
+    /// Aviso suprimido (perfil silencioso, ilha expandida ou pausada): tenta superfície alternativa.
+    Suppressed,
+    /// Categoria silenciada pelo dono (`falaCaladas`) ou horário de silêncio: sem fallback nem `Mostrou`.
+    Muted,
+}
+
+/// Próxima ação de fallback quando a ilha reporta supressão.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum FallbackAction {
+    None,
+    ProativoSelfChat {
+        waiting: usize,
+        others: usize,
+    },
+    ProativoToast {
+        waiting: usize,
+        others: usize,
+        mostrou_items: Vec<(AlertType, Option<String>)>,
+        now_ms: i64,
+    },
+    VigiaToast {
+        plan: VigiaPlan,
+        now_ms: i64,
+    },
 }
 
 /// Estado compartilhado do broker: um único `Doser` + registro opaco de resumo e compromissos.
@@ -75,6 +132,10 @@ pub struct IslandNotice {
 pub struct BrokerState {
     #[serde(skip)]
     pub doser: Doser,
+    #[serde(skip)]
+    pub next_delivery_seq: u64,
+    #[serde(skip)]
+    pub pending_island: Vec<PendingIslandDelivery>,
     /// Último dia (`aaaa-mm-dd`) em que o resumo/bom-dia já foi entregue.
     pub briefing_day: String,
     /// Chaves opacas (`ev-…`) de compromissos já avisados (vigia 30 min ou ilha 10 min).
@@ -82,6 +143,24 @@ pub struct BrokerState {
 }
 
 impl BrokerState {
+    pub fn register_pending_island(&mut self, kind: PendingDeliveryKind) -> String {
+        self.next_delivery_seq = self.next_delivery_seq.wrapping_add(1);
+        let id = format!("dlv-{}", self.next_delivery_seq);
+        self.pending_island.push(PendingIslandDelivery {
+            id: id.clone(),
+            kind,
+        });
+        if self.pending_island.len() > MAX_PENDING_DELIVERIES {
+            let drop = self.pending_island.len() - MAX_PENDING_DELIVERIES;
+            self.pending_island.drain(..drop);
+        }
+        id
+    }
+
+    pub fn take_pending_island(&mut self, id: &str) -> Option<PendingIslandDelivery> {
+        let pos = self.pending_island.iter().position(|p| p.id == id)?;
+        Some(self.pending_island.remove(pos))
+    }
     pub fn briefing_delivered(&self, day: &str) -> bool {
         !day.is_empty() && self.briefing_day == day
     }
@@ -165,14 +244,14 @@ pub fn island_is_available(
     window_visible && !window_minimized && !fullscreen_or_profile_hidden
 }
 
-/// Escolhe uma única superfície para alertas diretos (tarefas e cotas), respeitando pausa e
-/// horário de silêncio e evitando disparo duplicado (Ilha + Toast ao mesmo tempo).
+/// Escolhe uma única superfície para alertas diretos (tarefas e cotas), respeitando pausa,
+/// horário de silêncio e estado silencioso do Windows, evitando disparo duplicado (Ilha + Toast).
 pub fn pick_direct_surface(
     avail: SurfaceAvailability,
     paused: bool,
     quiet: bool,
 ) -> Option<Surface> {
-    if paused || quiet {
+    if paused || quiet || avail.os_quiet {
         return None;
     }
     if avail.island_available {
@@ -185,11 +264,37 @@ pub fn pick_direct_surface(
 }
 
 /// Escolhe uma única superfície para `proativo`: ilha primeiro (cartão interativo), depois chat
-/// próprio, por último Windows Toast.
+/// próprio, por último Windows Toast. No silêncio do Windows, superfícies desktop ficam bloqueadas.
 pub fn pick_proativo_surface(avail: SurfaceAvailability) -> Option<Surface> {
-    if avail.island_available {
+    if !avail.os_quiet && avail.island_available {
         Some(Surface::Island)
     } else if avail.self_chat_enabled {
+        Some(Surface::SelfChat)
+    } else if !avail.os_quiet && avail.toast_available {
+        Some(Surface::Toast)
+    } else {
+        None
+    }
+}
+
+/// Escolhe uma única superfície para `vigia`: chat próprio primeiro (texto completo do resumo e dos
+/// alertas), depois ilha, por último Windows Toast. No silêncio do Windows, só o chat próprio segue elegível.
+pub fn pick_vigia_surface(avail: SurfaceAvailability) -> Option<Surface> {
+    if avail.self_chat_enabled {
+        Some(Surface::SelfChat)
+    } else if !avail.os_quiet && avail.island_available {
+        Some(Surface::Island)
+    } else if !avail.os_quiet && avail.toast_available {
+        Some(Surface::Toast)
+    } else {
+        None
+    }
+}
+
+/// Superfície de fallback para `proativo` quando a ilha suprime ou falha a exibição:
+/// chat próprio primeiro, depois Windows Toast.
+pub fn pick_proativo_fallback(avail: SurfaceAvailability) -> Option<Surface> {
+    if avail.self_chat_enabled {
         Some(Surface::SelfChat)
     } else if avail.toast_available {
         Some(Surface::Toast)
@@ -198,17 +303,89 @@ pub fn pick_proativo_surface(avail: SurfaceAvailability) -> Option<Surface> {
     }
 }
 
-/// Escolhe uma única superfície para `vigia`: chat próprio primeiro (texto completo do resumo e dos
-/// alertas), depois ilha, por último Windows Toast.
-pub fn pick_vigia_surface(avail: SurfaceAvailability) -> Option<Surface> {
-    if avail.self_chat_enabled {
-        Some(Surface::SelfChat)
-    } else if avail.island_available {
-        Some(Surface::Island)
-    } else if avail.toast_available {
+/// Superfície de fallback para `vigia` quando a ilha suprime ou falha a exibição:
+/// Windows Toast (chat próprio já tem prioridade sobre a ilha quando ligado).
+pub fn pick_vigia_fallback(avail: SurfaceAvailability) -> Option<Surface> {
+    if avail.toast_available {
         Some(Surface::Toast)
     } else {
         None
+    }
+}
+
+/// Resolve uma confirmação ou supressão vinda da ilha contra `BrokerState` e `PolicyState`.
+/// Devolve `(broker_changed, fallback_action)` sem disparar I/O.
+pub fn resolve_island_ack(
+    broker: &mut BrokerState,
+    policy: &mut PolicyState,
+    delivery_id: &str,
+    outcome: IslandAckOutcome,
+    avail: SurfaceAvailability,
+    zone: &str,
+) -> (bool, FallbackAction) {
+    let Some(pending) = broker.take_pending_island(delivery_id) else {
+        return (false, FallbackAction::None);
+    };
+    match outcome {
+        IslandAckOutcome::Displayed => match pending.kind {
+            PendingDeliveryKind::Proativo {
+                mostrou_items,
+                now_ms,
+                ..
+            } => {
+                for (alert_type, target) in &mostrou_items {
+                    policy.record(*alert_type, target.as_deref(), Outcome::Mostrou, now_ms);
+                }
+                (false, FallbackAction::None)
+            }
+            PendingDeliveryKind::Vigia { plan, now_ms } => {
+                let day = day_string(now_ms, zone);
+                let meetings: Vec<String> = plan.befores.iter().map(|p| p.who.clone()).collect();
+                let changed = commit_vigia_delivery(broker, &day, plan.deliver_summary, &meetings);
+                record_vigia_delivered(policy, &plan, now_ms);
+                (changed, FallbackAction::None)
+            }
+        },
+        IslandAckOutcome::Muted => (false, FallbackAction::None),
+        IslandAckOutcome::Suppressed => match pending.kind {
+            PendingDeliveryKind::Proativo {
+                plan,
+                mostrou_items,
+                now_ms,
+            } => match pick_proativo_fallback(avail) {
+                Some(Surface::SelfChat) => (
+                    false,
+                    FallbackAction::ProativoSelfChat {
+                        waiting: plan.waiting,
+                        others: plan.others,
+                    },
+                ),
+                Some(Surface::Toast) => (
+                    false,
+                    FallbackAction::ProativoToast {
+                        waiting: plan.waiting,
+                        others: plan.others,
+                        mostrou_items,
+                        now_ms,
+                    },
+                ),
+                _ => (false, FallbackAction::None),
+            },
+            PendingDeliveryKind::Vigia { plan, now_ms } => match pick_vigia_fallback(avail) {
+                Some(Surface::Toast) => {
+                    let mut fallback_plan = plan;
+                    fallback_plan.surface = Some(Surface::Toast);
+                    (
+                        false,
+                        FallbackAction::VigiaToast {
+                            plan: fallback_plan,
+                            now_ms,
+                        },
+                    )
+                }
+                _ => (false, FallbackAction::None),
+            },
+        },
     }
 }
 
@@ -419,7 +596,7 @@ fn current_caladas(app: &AppHandle) -> BTreeMap<String, i64> {
     }
 }
 
-fn availability(app: &AppHandle) -> SurfaceAvailability {
+fn availability_with_os_quiet(app: &AppHandle, os_quiet: bool) -> SurfaceAvailability {
     let (window_visible, window_minimized) = app
         .get_webview_window(crate::island::WINDOW_LABEL)
         .map(|win| {
@@ -441,7 +618,12 @@ fn availability(app: &AppHandle) -> SurfaceAvailability {
         island_available,
         toast_available,
         self_chat_enabled,
+        os_quiet,
     }
+}
+
+fn availability(app: &AppHandle) -> SurfaceAvailability {
+    availability_with_os_quiet(app, crate::avisos_windows::is_os_quiet())
 }
 
 /// Superfície única para alertas diretos (tarefas e cotas), aplicando pausa e horário de silêncio.
@@ -474,8 +656,106 @@ fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static s
     }
 }
 
+#[cfg(not(windows))]
+fn emit_toast(_app: &AppHandle, _title: String, _msg: String) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn emit_toast_page(_app: &AppHandle, _title: String, _msg: String, _page: &'static str) -> bool {
+    false
+}
+
+fn record_proativo_mostrou_items(items: &[(AlertType, Option<String>)], now_ms: i64) {
+    if items.is_empty() {
+        return;
+    }
+    politica::with_policy_mut(|policy| {
+        for (alert_type, target) in items {
+            policy.record(*alert_type, target.as_deref(), Outcome::Mostrou, now_ms);
+        }
+    });
+}
+
+fn execute_fallback_action(app: &AppHandle, action: FallbackAction) -> bool {
+    match action {
+        FallbackAction::None => false,
+        FallbackAction::ProativoSelfChat { waiting, others } => {
+            crate::chat_proprio::notify_avisos(waiting, others);
+            true
+        }
+        FallbackAction::ProativoToast {
+            waiting,
+            others,
+            mostrou_items,
+            now_ms,
+        } => {
+            let (title, msg) = super::toast_text(waiting, others);
+            if emit_toast(app, title, msg) {
+                record_proativo_mostrou_items(&mostrou_items, now_ms);
+                true
+            } else {
+                false
+            }
+        }
+        FallbackAction::VigiaToast { plan, now_ms } => {
+            let (title, msg) = crate::vigia::toast_text(
+                plan.deliver_summary,
+                plan.alerts,
+                plan.disabled,
+                plan.befores.len(),
+            );
+            if emit_toast_page(app, title, msg, "vigia") {
+                let meetings: Vec<String> = plan.befores.iter().map(|p| p.who.clone()).collect();
+                if plan.deliver_summary || !meetings.is_empty() {
+                    let day = day_string(now_ms, ZONE);
+                    let mut guard = lock();
+                    if commit_vigia_delivery(&mut guard, &day, plan.deliver_summary, &meetings) {
+                        persist(&guard);
+                    }
+                }
+                politica::with_policy_mut(|policy| record_vigia_delivered(policy, &plan, now_ms));
+                crate::log::line(format!(
+                    "vigia: fallback toast resumo={} alertas={} desligados={} antes={}",
+                    u8::from(plan.deliver_summary),
+                    plan.alerts,
+                    plan.disabled,
+                    meetings.len()
+                ));
+                true
+            } else {
+                crate::log::line("vigia: fallback toast não confirmado");
+                false
+            }
+        }
+    }
+}
+
+fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAckOutcome) {
+    if delivery_id.is_empty() {
+        return;
+    }
+    let avail = if outcome == IslandAckOutcome::Suppressed {
+        availability(app)
+    } else {
+        SurfaceAvailability::default()
+    };
+    let action = {
+        let mut guard = lock();
+        let (broker_changed, action) = politica::with_policy_mut(|policy| {
+            resolve_island_ack(&mut guard, policy, delivery_id, outcome, avail, ZONE)
+        });
+        if broker_changed {
+            persist(&guard);
+        }
+        action
+    };
+    let _ = execute_fallback_action(app, action);
+}
+
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície e devolve
-/// o plano efetivamente executado.
+/// o plano efetivamente executado. `Outcome::Mostrou` só é registrado quando a superfície confirma
+/// exibição (imediatamente no Toast, ou após `proativo_confirmar_entrega` na ilha).
 pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> ProativoPlan {
     let _ = app.emit("proativo-changed", ());
     if crate::integrations::PAUSED.load(Ordering::Relaxed) {
@@ -491,27 +771,41 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
     if plan.is_empty() {
         return plan;
     }
+    let mostrou_items = super::collect_mostrou_items(out, &plan);
     crate::log::line(format!(
         "proativo: avisos urgentes={} grupo={}",
         plan.waiting, plan.others
     ));
     match plan.surface {
         Some(Surface::Island) => {
-            let _ = emit_island(
+            let delivery_id = {
+                let mut guard = lock();
+                guard.register_pending_island(PendingDeliveryKind::Proativo {
+                    plan,
+                    mostrou_items,
+                    now_ms,
+                })
+            };
+            if !emit_island(
                 app,
                 IslandNotice {
                     waiting: plan.waiting,
                     others: plan.others,
                     source: IslandNoticeSource::Proativo,
+                    delivery_id: Some(delivery_id.clone()),
                 },
-            );
+            ) {
+                confirm_island_delivery(app, &delivery_id, IslandAckOutcome::Suppressed);
+            }
         }
         Some(Surface::SelfChat) => {
             crate::chat_proprio::notify_avisos(plan.waiting, plan.others);
         }
         Some(Surface::Toast) => {
             let (title, msg) = super::toast_text(plan.waiting, plan.others);
-            let _ = emit_toast(app, title, msg);
+            if emit_toast(app, title, msg) {
+                record_proativo_mostrou_items(&mostrou_items, now_ms);
+            }
         }
         None => {}
     }
@@ -587,18 +881,28 @@ pub(crate) async fn execute_vigia(
             }
         }
         Some(Surface::Island) => {
+            let delivery_id = {
+                let mut guard = lock();
+                guard.register_pending_island(PendingDeliveryKind::Vigia {
+                    plan: plan.clone(),
+                    now_ms,
+                })
+            };
             if emit_island(
                 app,
                 IslandNotice {
                     waiting: 0,
                     others: plan.total(),
                     source: IslandNoticeSource::Vigia,
+                    delivery_id: Some(delivery_id.clone()),
                 },
             ) {
-                summary_delivered = plan.deliver_summary;
-                delivered_meetings = plan.befores.iter().map(|p| p.who.clone()).collect();
-                any_delivered = true;
+                // Deduplicação (`briefing_day`, `meeting_keys`) e `Outcome::Mostrou` só são
+                // gravados quando a ilha confirmar exibição via `proativo_confirmar_entrega`.
+                return false;
             }
+            confirm_island_delivery(app, &delivery_id, IslandAckOutcome::Suppressed);
+            return false;
         }
         Some(Surface::Toast) => {
             let (title, msg) = crate::vigia::toast_text(
@@ -639,9 +943,9 @@ pub(crate) async fn execute_vigia(
 }
 
 /// Entrega do "Enviar o resumo agora" (clique manual do dono no Hub): escolhe uma única superfície,
-/// sem marcar o dia automático como feito.
+/// sem marcar o dia automático como feito e sem bloquear por silêncio automático do sistema.
 pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str) -> bool {
-    let avail = availability(app);
+    let avail = availability_with_os_quiet(app, false);
     match pick_vigia_surface(avail) {
         Some(Surface::SelfChat) => crate::chat_proprio::notify_text(summary_msg).await,
         Some(Surface::Island) => emit_island(
@@ -650,6 +954,7 @@ pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str
                 waiting: 0,
                 others: 1,
                 source: IslandNoticeSource::Vigia,
+                delivery_id: None,
             },
         ),
         Some(Surface::Toast) => {
@@ -671,7 +976,7 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
             if crate::chat_proprio::notify_text(msg).await {
                 return true;
             }
-            if avail.toast_available {
+            if !avail.os_quiet && avail.toast_available {
                 return emit_toast_page(
                     app,
                     crate::i18n::t("Lumen notice"),
@@ -679,13 +984,14 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
                     "rotinas",
                 );
             }
-            if avail.island_available {
+            if !avail.os_quiet && avail.island_available {
                 return emit_island(
                     app,
                     IslandNotice {
                         waiting: 0,
                         others: 1,
                         source: IslandNoticeSource::Proativo,
+                        delivery_id: None,
                     },
                 );
             }
@@ -697,6 +1003,7 @@ pub(crate) async fn deliver_routine_failure(app: &AppHandle, msg: &str) -> bool 
                 waiting: 0,
                 others: 1,
                 source: IslandNoticeSource::Proativo,
+                delivery_id: None,
             },
         ),
         Some(Surface::Toast) => emit_toast_page(
@@ -761,6 +1068,26 @@ pub fn proativo_marcar_compromisso(window: WebviewWindow, event_id: String) -> R
     if guard.mark_meeting_key(&key) {
         persist(&guard);
     }
+    Ok(())
+}
+
+/// A ilha confirma se um aviso `proativo-aviso` foi exibido na tela (`"displayed"`), silenciado
+/// (`"muted"`) ou suprimido (`"suppressed"`). Na supressão, o broker tenta a próxima superfície
+/// elegível; `Outcome::Mostrou` e deduplicação do Vigia só gravam após confirmação.
+#[tauri::command]
+pub fn proativo_confirmar_entrega(
+    app: AppHandle,
+    window: WebviewWindow,
+    delivery_id: String,
+    status: String,
+) -> Result<(), String> {
+    only_island(&window)?;
+    let outcome = match status.trim() {
+        "displayed" => IslandAckOutcome::Displayed,
+        "muted" => IslandAckOutcome::Muted,
+        _ => IslandAckOutcome::Suppressed,
+    };
+    confirm_island_delivery(&app, delivery_id.trim(), outcome);
     Ok(())
 }
 
@@ -953,16 +1280,19 @@ mod tests {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: true,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: false,
                 toast_available: true,
                 self_chat_enabled: true,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: false,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
         ] {
             // Muted "conversa" blocks waiting-only proativo alert on every surface.
@@ -997,6 +1327,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         let p_after = plan_proativo(1, 0, &caladas, after_mute, avail);
         assert_eq!(p_after.surface, Some(Surface::Island));
@@ -1033,6 +1364,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         assert_eq!(
             plan_proativo(1, 0, &empty, now, all).surface,
@@ -1056,6 +1388,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         let broker2 = BrokerState::default();
         let v_island = plan_vigia(
@@ -1074,6 +1407,7 @@ mod tests {
             island_available: false,
             toast_available: true,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         assert_eq!(
             plan_proativo(1, 0, &empty, now, only_toast).surface,
@@ -1101,6 +1435,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
 
         // 1) Planning alone NEVER marks briefing or meeting as delivered (e.g. Wi-Fi offline fails send).
@@ -1213,6 +1548,7 @@ mod tests {
             island_available: island_is_available(true, false, true),
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         assert_eq!(
             pick_proativo_surface(avail_fullscreen_with_chat),
@@ -1223,6 +1559,7 @@ mod tests {
             island_available: island_is_available(true, false, true),
             toast_available: true,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         assert_eq!(
             pick_proativo_surface(avail_fullscreen_no_chat),
@@ -1240,6 +1577,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         // Normal: Island only (never Toast at the same time).
         assert_eq!(
@@ -1256,6 +1594,7 @@ mod tests {
             island_available: false,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         assert_eq!(
             pick_direct_surface(hidden, false, false),
@@ -1347,16 +1686,19 @@ mod tests {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: true,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: true,
                 toast_available: false,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: false,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
         ] {
             let broker = BrokerState::default();
@@ -1413,16 +1755,19 @@ mod tests {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: true,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
             SurfaceAvailability {
                 island_available: false,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
         ] {
             let broker = BrokerState::default();
@@ -1448,6 +1793,7 @@ mod tests {
             island_available: true,
             toast_available: false,
             self_chat_enabled: false,
+            os_quiet: false,
         };
         let plan = plan_vigia(
             &broker,
@@ -1535,6 +1881,7 @@ mod tests {
                 island_available: true,
                 toast_available: true,
                 self_chat_enabled: false,
+                os_quiet: false,
             },
         );
         record_vigia_delivered(&mut policy, &held_plan, night);
@@ -1549,6 +1896,7 @@ mod tests {
             island_available: true,
             toast_available: true,
             self_chat_enabled: true,
+            os_quiet: false,
         };
         for day_idx in 0..6 {
             let ts = now + day_idx * politica::DAY_MS;
@@ -1576,6 +1924,7 @@ mod tests {
                     island_available: true,
                     toast_available: true,
                     self_chat_enabled: false,
+                    os_quiet: false,
                 },
             ),
             (
@@ -1584,6 +1933,7 @@ mod tests {
                     island_available: false,
                     toast_available: true,
                     self_chat_enabled: false,
+                    os_quiet: false,
                 },
             ),
         ] {
@@ -1622,6 +1972,7 @@ mod tests {
             waiting: 2,
             others: 1,
             source: IslandNoticeSource::Proativo,
+            delivery_id: None,
         };
         let proativo_json = serde_json::to_value(proativo).unwrap();
         assert_eq!(
@@ -1637,6 +1988,7 @@ mod tests {
             waiting: 0,
             others: 3,
             source: IslandNoticeSource::Vigia,
+            delivery_id: Some("dlv-7".into()),
         };
         let vigia_json = serde_json::to_value(vigia).unwrap();
         assert_eq!(
@@ -1645,7 +1997,349 @@ mod tests {
                 "waiting": 0,
                 "others": 3,
                 "source": "vigia",
+                "deliveryId": "dlv-7",
             })
         );
+    }
+
+    #[test]
+    fn os_quiet_suppresses_desktop_surfaces_preserves_self_chat_and_does_not_mark_state() {
+        let now = FakeClock::at(2026, 12, 10, 9, 0).now_ms();
+        let day = day_string(now, TZ);
+        let empty = BTreeMap::new();
+        let ev_key = hash_id("ev", "evt-os-quiet");
+        let released = vec![
+            pend("s1", What::Summary, "resumo", now, 0),
+            pend("b1", What::Before, &ev_key, now, now + 1_800_000),
+            pend("a1", What::Alert, "vg-1", now, 0),
+        ];
+
+        // 1) OS quiet without SelfChat: Island and Toast are suppressed; briefing_day, meeting_keys, and Mostrou stay untouched.
+        let quiet_desktop_only = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: true,
+        };
+        assert_eq!(pick_direct_surface(quiet_desktop_only, false, false), None);
+
+        let p_quiet = plan_proativo(2, 1, &empty, now, quiet_desktop_only);
+        assert_eq!(p_quiet.surface, None);
+        assert!(p_quiet.is_empty());
+
+        let broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let v_quiet = plan_vigia(
+            &broker,
+            &policy,
+            &released,
+            &empty,
+            now,
+            TZ,
+            quiet_desktop_only,
+        );
+        assert_eq!(v_quiet.surface, None);
+        assert!(v_quiet.is_empty());
+        assert!(!broker.briefing_delivered(&day));
+        assert!(!broker.meeting_delivered(&ev_key));
+        record_vigia_delivered(&mut policy, &v_quiet, now);
+        assert!(
+            policy.entries.is_empty(),
+            "OS quiet suppression must not record Mostrou"
+        );
+
+        // 2) OS quiet with SelfChat enabled: desktop surfaces are skipped, SelfChat stays eligible.
+        let quiet_with_self_chat = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: true,
+        };
+        assert_eq!(
+            pick_direct_surface(quiet_with_self_chat, false, false),
+            None
+        );
+
+        let p_chat = plan_proativo(1, 0, &empty, now, quiet_with_self_chat);
+        assert_eq!(p_chat.surface, Some(Surface::SelfChat));
+        assert!(!p_chat.is_empty());
+
+        let v_chat = plan_vigia(
+            &broker,
+            &policy,
+            &released,
+            &empty,
+            now,
+            TZ,
+            quiet_with_self_chat,
+        );
+        assert_eq!(v_chat.surface, Some(Surface::SelfChat));
+        assert!(v_chat.deliver_summary);
+        assert_eq!(v_chat.befores.len(), 1);
+    }
+
+    #[test]
+    fn suppressed_island_proativo_falls_back_to_self_chat_then_toast_and_tracks_mostrou_only_on_confirmation(
+    ) {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let plan = ProativoPlan {
+            surface: Some(Surface::Island),
+            waiting: 1,
+            others: 2,
+        };
+        let items = vec![
+            (AlertType::Waiting, Some("chat-1".to_string())),
+            (AlertType::Promise, Some("chat-1".to_string())),
+        ];
+
+        // 1) Displayed confirmation records Outcome::Mostrou and requests no fallback.
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+            plan,
+            mostrou_items: items.clone(),
+            now_ms: now,
+        });
+        let (changed, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Displayed,
+            SurfaceAvailability::default(),
+            TZ,
+        );
+        assert!(!changed);
+        assert_eq!(action, FallbackAction::None);
+        assert_eq!(policy.entries.len(), 2);
+        assert!(policy.entries.iter().all(|e| e.outcome == Outcome::Mostrou));
+        // Duplicate ack is idempotent.
+        let (_, dup) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Displayed,
+            SurfaceAvailability::default(),
+            TZ,
+        );
+        assert_eq!(dup, FallbackAction::None);
+        assert_eq!(policy.entries.len(), 2);
+
+        // 2) Suppressed with SelfChat enabled falls back to SelfChat without advancing desktop Mostrou.
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+            plan,
+            mostrou_items: items.clone(),
+            now_ms: now,
+        });
+        let (_, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Suppressed,
+            SurfaceAvailability {
+                island_available: true,
+                self_chat_enabled: true,
+                toast_available: true,
+                os_quiet: false,
+            },
+            TZ,
+        );
+        assert_eq!(
+            action,
+            FallbackAction::ProativoSelfChat {
+                waiting: 1,
+                others: 2
+            }
+        );
+        assert!(policy.entries.is_empty());
+
+        // 3) Suppressed with SelfChat disabled and Toast available falls back to Toast.
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+            plan,
+            mostrou_items: items.clone(),
+            now_ms: now,
+        });
+        let (_, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Suppressed,
+            SurfaceAvailability {
+                island_available: true,
+                self_chat_enabled: false,
+                toast_available: true,
+                os_quiet: false,
+            },
+            TZ,
+        );
+        assert_eq!(
+            action,
+            FallbackAction::ProativoToast {
+                waiting: 1,
+                others: 2,
+                mostrou_items: items.clone(),
+                now_ms: now,
+            }
+        );
+        assert!(
+            policy.entries.is_empty(),
+            "Mostrou waits until Toast actually succeeds"
+        );
+
+        // 4) Suppressed with no fallback surfaces leaves Mostrou empty so auto-pause clock does not advance.
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        for day_idx in 0..6 {
+            let ts = now + day_idx * politica::DAY_MS;
+            let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+                plan,
+                mostrou_items: items.clone(),
+                now_ms: ts,
+            });
+            let (_, action) = resolve_island_ack(
+                &mut broker,
+                &mut policy,
+                &id,
+                IslandAckOutcome::Suppressed,
+                SurfaceAvailability {
+                    island_available: true,
+                    self_chat_enabled: false,
+                    toast_available: false,
+                    os_quiet: false,
+                },
+                TZ,
+            );
+            assert_eq!(action, FallbackAction::None);
+        }
+        assert!(policy.entries.is_empty());
+        assert!(!policy.evaluate_auto_pause(now + 6 * politica::DAY_MS, TZ));
+
+        // 5) Muted never falls back and never records Mostrou.
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let id = broker.register_pending_island(PendingDeliveryKind::Proativo {
+            plan,
+            mostrou_items: items,
+            now_ms: now,
+        });
+        let (_, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Muted,
+            SurfaceAvailability {
+                island_available: true,
+                self_chat_enabled: true,
+                toast_available: true,
+                os_quiet: false,
+            },
+            TZ,
+        );
+        assert_eq!(action, FallbackAction::None);
+        assert!(policy.entries.is_empty());
+    }
+
+    #[test]
+    fn vigia_island_ack_persists_dedup_keys_only_after_confirmed_delivery_and_falls_back_to_toast()
+    {
+        let clock = FakeClock::at(2026, 12, 10, 9, 0);
+        let now = clock.now_ms();
+        let day = day_string(now, TZ);
+        let empty = BTreeMap::new();
+        let ev_key = hash_id("ev", "evt-900");
+        let released = vec![
+            pend("s1", What::Summary, "resumo", now, 0),
+            pend("b1", What::Before, &ev_key, now, 0),
+        ];
+        let island_only = SurfaceAvailability {
+            island_available: true,
+            self_chat_enabled: false,
+            toast_available: false,
+            os_quiet: false,
+        };
+
+        // 1) Suppressed with no Toast fallback: briefing_day and meeting_keys are NOT persisted,
+        //    allowing the next cycle to retry.
+        let mut broker = BrokerState::default();
+        let mut policy = PolicyState::default();
+        let plan = plan_vigia(&broker, &policy, &released, &empty, now, TZ, island_only);
+        assert_eq!(plan.surface, Some(Surface::Island));
+        let id = broker.register_pending_island(PendingDeliveryKind::Vigia {
+            plan: plan.clone(),
+            now_ms: now,
+        });
+        let (changed, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Suppressed,
+            island_only,
+            TZ,
+        );
+        assert!(!changed);
+        assert_eq!(action, FallbackAction::None);
+        assert!(!broker.briefing_delivered(&day));
+        assert!(!broker.meeting_delivered(&ev_key));
+        assert!(policy.entries.is_empty());
+
+        // Retry on next cycle still plans both items.
+        let retry_plan = plan_vigia(&broker, &policy, &released, &empty, now, TZ, island_only);
+        assert!(retry_plan.deliver_summary);
+        assert_eq!(retry_plan.befores.len(), 1);
+
+        // 2) Suppressed with Toast available returns VigiaToast fallback without prematurely persisting.
+        let id = broker.register_pending_island(PendingDeliveryKind::Vigia {
+            plan: retry_plan,
+            now_ms: now,
+        });
+        let (changed, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Suppressed,
+            SurfaceAvailability {
+                island_available: true,
+                self_chat_enabled: false,
+                toast_available: true,
+                os_quiet: false,
+            },
+            TZ,
+        );
+        assert!(!changed);
+        assert!(!broker.briefing_delivered(&day));
+        assert!(!broker.meeting_delivered(&ev_key));
+        match action {
+            FallbackAction::VigiaToast {
+                plan: fb_plan,
+                now_ms: fb_now,
+            } => {
+                assert_eq!(fb_plan.surface, Some(Surface::Toast));
+                assert!(fb_plan.deliver_summary);
+                assert_eq!(fb_plan.befores.len(), 1);
+                assert_eq!(fb_now, now);
+            }
+            other => panic!("expected VigiaToast fallback, got {other:?}"),
+        }
+
+        // 3) Displayed confirmation persists briefing_day, meeting_keys, and records Mostrou.
+        let id = broker.register_pending_island(PendingDeliveryKind::Vigia { plan, now_ms: now });
+        let (changed, action) = resolve_island_ack(
+            &mut broker,
+            &mut policy,
+            &id,
+            IslandAckOutcome::Displayed,
+            island_only,
+            TZ,
+        );
+        assert!(changed);
+        assert_eq!(action, FallbackAction::None);
+        assert!(broker.briefing_delivered(&day));
+        assert!(broker.meeting_delivered(&ev_key));
+        assert_eq!(policy.entries.len(), 2);
+        assert!(policy.entries.iter().all(|e| e.outcome == Outcome::Mostrou));
     }
 }

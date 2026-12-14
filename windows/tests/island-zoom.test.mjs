@@ -42,7 +42,7 @@ const {
 const { WHEEL_ZOOM_THRESHOLD, createWheelZoomAccumulator, createZoomChecker } =
   await import("../src/core/zoom.ts");
 const { Bridge } = await import("../src/core/bridge.ts");
-const { generalSection } = await import("../src/settings/main.ts");
+const { generalSection } = await import("../src/settings/page-general.ts");
 
 function walk(el, out = []) {
   out.push(el);

@@ -1727,6 +1727,7 @@ pub fn run() {
             proativo::broker::proativo_marcar_briefing,
             proativo::broker::proativo_compromisso_entregue,
             proativo::broker::proativo_marcar_compromisso,
+            proativo::broker::proativo_confirmar_entrega,
             proativo::proativo_dismiss,
             proativo::proativo_followup_draft,
             proativo::proativo_propose_routine,
