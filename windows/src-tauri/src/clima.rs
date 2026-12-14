@@ -271,25 +271,17 @@ async fn fetch_json(url: &str) -> Result<Value, String> {
     serde_json::from_slice(&body).map_err(|_| "Resposta inesperada do Open-Meteo.".to_string())
 }
 
-fn only_ours(window: &WebviewWindow) -> Result<(), String> {
-    if window.label() == crate::HUB_LABEL || window.label() == crate::island::WINDOW_LABEL {
-        Ok(())
-    } else {
-        Err("not from this window".into())
-    }
-}
-
 /// O que está configurado, sem rede.
 #[tauri::command]
 pub fn clima_estado(window: WebviewWindow) -> Result<Config, String> {
-    only_ours(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     Ok(load())
 }
 
 /// A busca da página Clima: as cidades que combinam com o que o dono digitou.
 #[tauri::command]
 pub async fn clima_buscar(window: WebviewWindow, query: String) -> Result<Vec<City>, String> {
-    only_ours(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let query = query.trim();
     if query.chars().count() < 2 || query.chars().count() > 80 {
         return Ok(Vec::new());
@@ -305,7 +297,7 @@ pub fn clima_escolher(
     city: City,
     unit: Option<String>,
 ) -> Result<Config, String> {
-    only_ours(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     if !valid_coords(city.latitude, city.longitude)
         || city.name.trim().is_empty()
         || city.name.len() > 120
@@ -326,7 +318,7 @@ pub fn clima_escolher(
 /// °C ou °F, sem trocar a cidade.
 #[tauri::command]
 pub fn clima_unidade(window: WebviewWindow, unit: String) -> Result<Config, String> {
-    only_ours(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let mut config = load();
     config.unit = if unit == "f" { "f".into() } else { "c".into() };
     save(&config)?;
@@ -337,7 +329,7 @@ pub fn clima_unidade(window: WebviewWindow, unit: String) -> Result<Config, Stri
 /// Desliga o clima: esquece a cidade e o cache.
 #[tauri::command]
 pub fn clima_desligar(window: WebviewWindow) -> Result<Config, String> {
-    only_ours(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let config = Config::default();
     save(&config)?;
     *cache() = None;
@@ -347,7 +339,7 @@ pub fn clima_desligar(window: WebviewWindow) -> Result<Config, String> {
 /// A previsão da cidade escolhida (cache de 30 min). `None` sem cidade: nenhuma rede.
 #[tauri::command]
 pub async fn clima_ler(window: WebviewWindow) -> Result<Option<Weather>, String> {
-    only_ours(&window)?;
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let config = load();
     let Some(city) = config.city.clone() else {
         return Ok(None);

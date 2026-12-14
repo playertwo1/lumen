@@ -530,7 +530,13 @@ pub fn setup(app: &AppHandle) {
         purged_at_ms: Mutex::new(None),
     });
     app.manage(manager.clone());
-    purge_tombstones_if_due(app, &manager, now_utc_ms(), true);
+    {
+        let purge_app = app.clone();
+        let purge_mgr = manager.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            purge_tombstones_if_due(&purge_app, &purge_mgr, now_utc_ms(), true);
+        });
+    }
 
     let handle = app.clone();
     let sched_mgr = manager.clone();

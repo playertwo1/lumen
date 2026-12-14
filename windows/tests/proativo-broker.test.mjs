@@ -335,3 +335,114 @@ test("IlhaInfo.checkHeadsUp skips meeting already delivered by vigia in Rust bro
   assert.deepEqual(fired, ["evt-fresh"]);
   assert.equal(meetingDelivered.has("evt-fresh"), true);
 });
+
+test("clicking a Vigia compact notice in Island records Outcome::Clicou", () => {
+  const recorded = [];
+  const opened = [];
+  const prev = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_registrar") {
+      recorded.push(args);
+      return null;
+    }
+    if (cmd === "open_settings_window") {
+      opened.push(args);
+      return null;
+    }
+    return prev(cmd, args);
+  };
+  try {
+    const island = new Island(dom.root());
+    island.compactCenterAction = { kind: "hubPage", page: "vigia" };
+    island.activateCompactCenter();
+    assert.deepEqual(recorded, [
+      { alertType: "vigia", outcome: "clicou", targetHash: null },
+    ]);
+    assert.equal(opened.length, 1);
+
+    // Non-vigia hubPage notice does not record vigia click.
+    recorded.length = 0;
+    island.compactCenterAction = { kind: "hubPage", page: "general" };
+    island.activateCompactCenter();
+    assert.deepEqual(recorded, []);
+  } finally {
+    internals.invoke = prev;
+  }
+});
+
+test("handleProativoAviso routes compact notices to avisos or vigia based on source", async () => {
+  mock.method(Sound, "play", () => {});
+  const notices = [];
+  const host = {
+    alert: () => true,
+    pushCompactNotice: (...args) => notices.push(args),
+  };
+
+  // Non-urgent proativo batch (waiting: 0) routes to Hub avisos, not vigia.
+  await handleProativoAviso(
+    host,
+    { waiting: 0, others: 2, source: "proativo" },
+    NOW,
+  );
+  assert.equal(notices.length, 1);
+  assert.equal(notices[0][0], "Lumen: 2 avisos novos");
+  assert.deepEqual(notices[0][2], { kind: "hubPage", page: "avisos" });
+  assert.equal(notices[0][4], false);
+
+  // Mixed proativo batch (waiting > 0, others > 0) routes to Hub avisos with urgent flag.
+  await handleProativoAviso(
+    host,
+    { waiting: 2, others: 1, source: "proativo" },
+    NOW,
+  );
+  assert.equal(notices.length, 2);
+  assert.equal(notices[1][0], "Lumen: 3 avisos novos");
+  assert.deepEqual(notices[1][2], { kind: "hubPage", page: "avisos" });
+  assert.equal(notices[1][4], true);
+
+  // Vigia notices (singular and plural) route to Hub vigia with watcher copy.
+  await handleProativoAviso(
+    host,
+    { waiting: 0, others: 1, source: "vigia" },
+    NOW,
+  );
+  assert.equal(notices.length, 3);
+  assert.equal(notices[2][0], "Lumen: 1 aviso dos vigias");
+  assert.deepEqual(notices[2][2], { kind: "hubPage", page: "vigia" });
+  assert.equal(notices[2][4], false);
+
+  await handleProativoAviso(
+    host,
+    { waiting: 0, others: 3, source: "vigia" },
+    NOW,
+  );
+  assert.equal(notices.length, 4);
+  assert.equal(notices[3][0], "Lumen: 3 avisos dos vigias");
+  assert.deepEqual(notices[3][2], { kind: "hubPage", page: "vigia" });
+  assert.equal(notices[3][4], false);
+
+  // Legacy payload without source defaults to Hub avisos and existing proativo copy.
+  await handleProativoAviso(host, { waiting: 0, others: 2 }, NOW);
+  assert.equal(notices.length, 5);
+  assert.equal(notices[4][0], "Lumen: 2 avisos novos");
+  assert.deepEqual(notices[4][2], { kind: "hubPage", page: "avisos" });
+  assert.equal(notices[4][4], false);
+
+  // Waiting-only fallback after daily cap routes to Hub avisos instead of null.
+  for (let i = 0; i < 3; i++) {
+    await handleProativoAviso(
+      host,
+      { waiting: 1, others: 0, source: "proativo" },
+      NOW,
+    );
+  }
+  await handleProativoAviso(
+    host,
+    { waiting: 1, others: 0, source: "proativo" },
+    NOW,
+  );
+  assert.equal(notices.length, 6);
+  assert.equal(notices[5][0], "Lumen: uma conversa está esperando");
+  assert.deepEqual(notices[5][2], { kind: "hubPage", page: "avisos" });
+  assert.equal(notices[5][4], true);
+});
