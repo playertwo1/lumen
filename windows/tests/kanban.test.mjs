@@ -887,7 +887,7 @@ test("sem MailCraft, sem conta ou sem triagem a página explica e não propõe g
   );
   assert.match(
     kanban.mailNote({ state: "semMailCraft", groups: [], undo: null }, true),
-    /usam o MailCraft/,
+    /Contas conectadas \(Outlook\/Gmail\) ou MailCraft/,
   );
   assert.match(
     kanban.mailNote({ state: "semConta", groups: [], undo: null }, false),

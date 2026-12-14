@@ -46,7 +46,7 @@ function data(): MailCardData {
   return {
     running: d.running ?? false,
     windows: d.windows ?? true,
-    backend: d.backend ?? "mailcraft",
+    backend: d.backend ?? "nativo",
     mode: d.mode ?? "control",
     unread: d.unread ?? 0,
     messages: Array.isArray(d.messages) ? d.messages : [],

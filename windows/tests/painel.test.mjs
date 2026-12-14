@@ -310,7 +310,10 @@ test("só conversas e e-mails das colunas abertas aparecem; as frases de desliga
       /Nenhuma conversa está esperando/,
     );
     assert.equal(core.whatsappNote(board), null);
-    assert.match(core.mailAreaNote("semMailCraft", board), /MailCraft/);
+    assert.match(
+      core.mailAreaNote("semMailCraft", board),
+      /Contas conectadas \(Outlook\/Gmail\) ou MailCraft/,
+    );
     assert.match(
       core.mailAreaNote("semConta", board),
       /conta de e-mail pessoal/,
@@ -930,7 +933,7 @@ test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomen
   button(page, "Fazer triagem").fire("click");
   await flush();
   text = page.textContent;
-  assert.match(text, /Triagem do MailCraft/);
+  assert.match(text, /Triagem de e-mail/);
   assert.match(text, /Mensagens analisadas: 3/);
   for (const part of [
     "Prazo neste sábado",

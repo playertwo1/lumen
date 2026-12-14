@@ -73,7 +73,7 @@ const ALLOWED_COMMANDS: &[&str] = &[
 #[derive(Serialize, Deserialize, Clone, PartialEq, Eq, Debug)]
 #[serde(rename_all = "camelCase", default)]
 pub struct BackendConfig {
-    /// "mailcraft" (principal na L5) ou "outlook" (secundário no Windows).
+    /// "nativo" (Contas conectadas: Outlook e Gmail, padrão), "mailcraft" ou "outlook" (clássico).
     pub backend: String,
     /// "control" (canal de controle 127.0.0.1:<port>) ou "mcp" (`mailcraft-cli mcp`).
     pub mode: String,
@@ -88,7 +88,7 @@ pub struct BackendConfig {
 impl Default for BackendConfig {
     fn default() -> Self {
         Self {
-            backend: "mailcraft".to_string(),
+            backend: "nativo".to_string(),
             mode: "control".to_string(),
             host: "127.0.0.1".to_string(),
             port: 7991,
@@ -141,8 +141,9 @@ impl BackendConfig {
     pub fn normalized(mut self) -> Self {
         self.backend = match self.backend.trim().to_ascii_lowercase().as_str() {
             "outlook" => "outlook".to_string(),
+            "mailcraft" => "mailcraft".to_string(),
             "nativo" => "nativo".to_string(),
-            _ => "mailcraft".to_string(),
+            _ => "nativo".to_string(),
         };
         self.mode = match self.mode.trim().to_ascii_lowercase().as_str() {
             "mcp" => "mcp".to_string(),
