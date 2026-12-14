@@ -87,15 +87,24 @@ pub struct AgendaView {
 }
 
 pub async fn read_all(
-    sources: &[Box<dyn AgendaSource>],
+    sources: Vec<Box<dyn AgendaSource>>,
     from_ms: i64,
     to_ms: i64,
 ) -> Vec<SourceReport> {
-    let mut out = Vec::with_capacity(sources.len());
-    for source in sources {
-        out.push(source.read(from_ms, to_ms).await);
+    let count = sources.len();
+    let mut join_set = tokio::task::JoinSet::new();
+    for (idx, source) in sources.into_iter().enumerate() {
+        join_set.spawn(async move { (idx, source.read(from_ms, to_ms).await) });
     }
-    out
+    let mut slots: Vec<Option<SourceReport>> = vec![None; count];
+    while let Some(joined) = join_set.join_next().await {
+        if let Ok((idx, report)) = joined {
+            if let Some(slot) = slots.get_mut(idx) {
+                *slot = Some(report);
+            }
+        }
+    }
+    slots.into_iter().flatten().collect()
 }
 
 /// Junta os relatórios: os eventos de todas as fontes por hora de início, e o estado de cada uma.
@@ -524,7 +533,7 @@ mod tests {
             .enable_all()
             .build()
             .unwrap()
-            .block_on(read_all(&sources, 0, 10_000));
+            .block_on(read_all(sources, 0, 10_000));
         let view = merge(reports, 0, 10_000);
         assert_eq!(
             view.events
@@ -543,6 +552,152 @@ mod tests {
                 ("calcom", "not_connected"),
                 ("orbit", "ok")
             ]
+        );
+    }
+
+    struct CoordinatedFake {
+        barrier: std::sync::Arc<tokio::sync::Barrier>,
+        wait_for: Option<std::sync::Arc<tokio::sync::Notify>>,
+        notify_next: Option<std::sync::Arc<tokio::sync::Notify>>,
+        completed: std::sync::Arc<std::sync::Mutex<Vec<&'static str>>>,
+        report: SourceReport,
+    }
+    impl AgendaSource for CoordinatedFake {
+        fn read<'a>(
+            &'a self,
+            _f: i64,
+            _t: i64,
+        ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
+            let barrier = std::sync::Arc::clone(&self.barrier);
+            let wait_for = self.wait_for.clone();
+            let notify_next = self.notify_next.clone();
+            let completed = std::sync::Arc::clone(&self.completed);
+            let report = self.report.clone();
+            Box::pin(async move {
+                // All sources must reach the barrier concurrently; sequential execution times out.
+                barrier.wait().await;
+                if let Some(prev) = wait_for {
+                    prev.notified().await;
+                }
+                completed.lock().unwrap().push(report.id);
+                if let Some(next) = notify_next {
+                    next.notify_one();
+                }
+                report
+            })
+        }
+    }
+
+    #[test]
+    fn read_all_runs_sources_concurrently_and_preserves_order() {
+        use std::sync::{Arc, Mutex};
+        use std::time::Duration;
+        use tokio::sync::{Barrier, Notify};
+
+        let barrier = Arc::new(Barrier::new(3));
+        let orbit_done = Arc::new(Notify::new());
+        let calcom_done = Arc::new(Notify::new());
+        let completed = Arc::new(Mutex::new(Vec::new()));
+
+        // Force reverse completion order (orbit -> calcom -> google) after all three
+        // sources reach the shared barrier concurrently.
+        let sources: Vec<Box<dyn AgendaSource>> = vec![
+            Box::new(CoordinatedFake {
+                barrier: Arc::clone(&barrier),
+                wait_for: Some(Arc::clone(&calcom_done)),
+                notify_next: None,
+                completed: Arc::clone(&completed),
+                report: SourceReport {
+                    id: SOURCE_GOOGLE,
+                    label: "Google Agenda",
+                    state: "ok",
+                    events: vec![event("g", SOURCE_GOOGLE, 5_000, 6_000)],
+                },
+            }),
+            Box::new(CoordinatedFake {
+                barrier: Arc::clone(&barrier),
+                wait_for: Some(Arc::clone(&orbit_done)),
+                notify_next: Some(Arc::clone(&calcom_done)),
+                completed: Arc::clone(&completed),
+                report: SourceReport {
+                    id: SOURCE_CALCOM,
+                    label: "Cal.com",
+                    state: "ok",
+                    events: vec![event("c", SOURCE_CALCOM, 3_000, 4_000)],
+                },
+            }),
+            Box::new(CoordinatedFake {
+                barrier: Arc::clone(&barrier),
+                wait_for: None,
+                notify_next: Some(Arc::clone(&orbit_done)),
+                completed: Arc::clone(&completed),
+                report: SourceReport {
+                    id: SOURCE_ORBIT,
+                    label: "Orbit",
+                    state: "ok",
+                    events: vec![event("o", SOURCE_ORBIT, 1_000, 2_000)],
+                },
+            }),
+        ];
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let reports = rt
+            .block_on(async {
+                tokio::time::timeout(Duration::from_secs(5), read_all(sources, 0, 10_000)).await
+            })
+            .expect("read_all timed out; sources did not run concurrently");
+
+        assert_eq!(
+            *completed.lock().unwrap(),
+            [SOURCE_ORBIT, SOURCE_CALCOM, SOURCE_GOOGLE]
+        );
+        assert_eq!(
+            reports.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [SOURCE_GOOGLE, SOURCE_CALCOM, SOURCE_ORBIT]
+        );
+    }
+
+    struct PanickingFake;
+    impl AgendaSource for PanickingFake {
+        fn read<'a>(
+            &'a self,
+            _f: i64,
+            _t: i64,
+        ) -> Pin<Box<dyn Future<Output = SourceReport> + Send + 'a>> {
+            Box::pin(async move {
+                panic!("simulated source task failure");
+            })
+        }
+    }
+
+    #[test]
+    fn read_all_ignores_join_failures_without_dropping_other_sources() {
+        let sources: Vec<Box<dyn AgendaSource>> = vec![
+            Box::new(Fake(SourceReport {
+                id: SOURCE_GOOGLE,
+                label: "Google Agenda",
+                state: "ok",
+                events: vec![event("g", SOURCE_GOOGLE, 5_000, 6_000)],
+            })),
+            Box::new(PanickingFake),
+            Box::new(Fake(SourceReport {
+                id: SOURCE_ORBIT,
+                label: "Orbit",
+                state: "ok",
+                events: vec![event("o", SOURCE_ORBIT, 1_000, 2_000)],
+            })),
+        ];
+        let reports = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(read_all(sources, 0, 10_000));
+        assert_eq!(
+            reports.iter().map(|r| r.id).collect::<Vec<_>>(),
+            [SOURCE_GOOGLE, SOURCE_ORBIT]
         );
     }
 }

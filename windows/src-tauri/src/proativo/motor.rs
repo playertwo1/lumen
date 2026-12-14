@@ -9,27 +9,27 @@ use std::collections::HashMap;
 
 use super::dose::{Doser, Due, Kind};
 use super::estado::{hash_id, AState, Aviso, PState, Promise, State};
+use super::politica;
 use super::promessa::{self, When};
 use super::sugestao::{self, Mine};
 use crate::agenda::extrai::{self, Ctx};
 use crate::agenda::plano;
 use crate::tasks::model::{civil_from_days, days_from_civil, local_parts_at, parse_date};
 use crate::whatsapp::kanban::{self, Column};
+use crate::whatsapp::model;
 use crate::whatsapp::resposta::{self, Effective, Status};
 use crate::whatsapp::store::{ChatCopy, Store};
 
 const HOUR_MS: i64 = 3_600_000;
 const DAY_MS: i64 = 24 * HOUR_MS;
+/// Quantos dias além do limite de cobrança uma conversa sem resposta ainda conta como ativa.
+const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
 /// As sugestões são varridas no máximo a cada 30 min.
 pub const SUGGEST_EVERY_MS: i64 = 30 * 60_000;
 /// Só mensagens do dono das últimas 2 semanas viram promessa.
 const PROMISE_WINDOW_MS: i64 = 14 * DAY_MS;
 /// A leitura recua um pouco: uma mensagem pode entrar na cópia depois do instante em que foi enviada.
 const SCAN_OVERLAP_MS: i64 = 10 * 60_000;
-/// Depois de tantos dias sem clique em aviso, o Lumen pausa com um único aviso final (O4).
-pub const AUTO_PAUSE_DAYS: i64 = 5;
-pub const AUTO_PAUSE_MS: i64 = AUTO_PAUSE_DAYS * DAY_MS;
-pub const AUTO_PAUSE_KEY: &str = "pausa-auto";
 
 pub struct Env<'a> {
     pub now_ms: i64,
@@ -37,6 +37,8 @@ pub struct Env<'a> {
     pub quota: Status,
     /// Os ids das propostas de evento da J4 ainda não tratadas; `Some` só quando é hora de varrer.
     pub proposals: Option<&'a [String]>,
+    /// Pausa automática global vinda da autoridade única (`politica::is_auto_paused_now()`).
+    pub auto_paused: bool,
 }
 
 #[derive(Debug, Default)]
@@ -45,6 +47,8 @@ pub struct Released {
     pub group: Vec<Aviso>,
     /// Itens que a dose segurou (silêncio ou janela de 2 h), ainda não gravados no estado.
     pub held: Vec<Aviso>,
+    /// Itens bloqueados por `politica` antes da dose (já gravados como `AState::Dismissed`).
+    pub blocked: Vec<Aviso>,
     /// O estado mudou: vale gravar o arquivo.
     pub changed: bool,
 }
@@ -158,8 +162,12 @@ fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str) -> Pending {
 }
 
 /// L-DU10: a conversa em que o dono falou por último e espera resposta do outro além do limite.
-/// Pula cartões já movidos para "Feito" ou "Não vou fazer".
+/// Pula grupos, cartões já movidos para "Feito" ou "Não vou fazer", fechamentos triviais
+/// ("ok", "obrigado", emoji, figurinha) e conversas antigas além da janela de cobrança.
 pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: i64) -> bool {
+    if model::is_group(chat) {
+        return false;
+    }
     if matches!(
         kanban::column_of(store, chat),
         Some(Column::Done | Column::WontDo)
@@ -169,19 +177,26 @@ pub fn is_waiting_other(store: &Store, chat: &str, now_ms: i64, threshold_days: 
     let Some(last) = store.chat(chat).and_then(|c| c.messages.last()) else {
         return false;
     };
-    if !last.from_me {
+    if !last.from_me || resposta::is_trivial_closing(&last.text) {
         return false;
     }
     let limit_ms = super::estado::clamp_followup_days(threshold_days) * DAY_MS;
-    now_ms.saturating_sub(last.ts) >= limit_ms
+    let max_age_ms = limit_ms + FOLLOWUP_MAX_WINDOW_DAYS * DAY_MS;
+    let age_ms = now_ms.saturating_sub(last.ts);
+    age_ms >= limit_ms && age_ms <= max_age_ms
 }
 
-/// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia).
-pub fn waiting_other_count(store: &Store, now_ms: i64, threshold_days: i64) -> usize {
+/// Quantas conversas estão esperando resposta do outro além do limite (para o resumo do dia),
+/// excluindo conversas silenciadas.
+pub fn waiting_other_count(store: &Store, state: &State, now_ms: i64) -> usize {
+    let threshold_days = state.followup_days();
     store
         .chat_ids()
         .iter()
-        .filter(|chat| is_waiting_other(store, chat, now_ms, threshold_days))
+        .filter(|chat| {
+            !state.is_chat_muted(&kanban::card_id(chat))
+                && is_waiting_other(store, chat, now_ms, threshold_days)
+        })
         .count()
 }
 
@@ -220,8 +235,10 @@ fn followups(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>
 }
 
 /// J6.1: a conversa que precisa de resposta (mesma regra do quadro) e está sem resposta há mais que
-/// o limite, uma vez por mensagem.
-fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
+/// o limite, uma vez por mensagem. Também encerra avisos abertos quando o dono responde, move o
+/// cartão para fora de "Precisa de você" ou silencia a conversa.
+fn waiting(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>) {
+    let mut still_open_keys: Vec<String> = Vec::new();
     for chat in store.chat_ids() {
         if kanban::column_of(store, &chat) != Some(Column::NeedsYou)
             || resposta::effective(store, &chat) != Effective::Needs
@@ -236,9 +253,22 @@ fn waiting(store: &Store, state: &State, env: &Env, out: &mut Vec<Pending>) {
             continue;
         }
         let limit_ms = state.limit_hours(&chat_id) * HOUR_MS;
+        if env.now_ms.saturating_sub(last.ts) < limit_ms {
+            continue;
+        }
         let key = format!("espera:{chat_id}:{}", hash_id("m", &last.id));
-        if env.now_ms.saturating_sub(last.ts) >= limit_ms && !state.has_key(&key) {
+        still_open_keys.push(key.clone());
+        if !state.has_key(&key) {
             out.push(pending(Kind::Waiting, key, &chat_id, &last.id));
+        }
+    }
+    for aviso in state
+        .avisos
+        .iter_mut()
+        .filter(|a| a.kind == Kind::Waiting && a.state == AState::New)
+    {
+        if !still_open_keys.iter().any(|k| k == &aviso.key) {
+            aviso.state = AState::Dismissed;
         }
     }
 }
@@ -361,25 +391,6 @@ fn suggestions(
     }
 }
 
-fn should_auto_pause(state: &State, now_ms: i64) -> bool {
-    if state.auto_paused {
-        return false;
-    }
-    let Some(oldest_unack) = state
-        .avisos
-        .iter()
-        .filter(|a| a.state == AState::New && a.kind != Kind::AutoPaused)
-        .map(|a| a.at_ms)
-        .min()
-    else {
-        return false;
-    };
-    let since = state
-        .last_interaction_ms
-        .map_or(oldest_unack, |last| oldest_unack.max(last));
-    now_ms.saturating_sub(since) >= AUTO_PAUSE_MS
-}
-
 /// Libera na hora um item segurado pela dose (O3). Grava a chave no estado para que o próximo
 /// ciclo do grupo não repita o aviso.
 pub fn release_held(
@@ -410,36 +421,31 @@ pub fn release_held(
     Ok(aviso)
 }
 
-/// Religa os avisos depois da pausa automática (O4), zerando a contagem de inatividade e
-/// removendo chaves antigas de pausa para que uma nova pausa de 5 dias volte a funcionar.
+/// Limpa qualquer resquício legado de pausa automática no `State` ao religar (a autoridade única
+/// mora em `politica::PolicyState`).
 pub fn resume(state: &mut State, now_ms: i64) {
     state.auto_paused = false;
     state.last_interaction_ms = Some(now_ms);
     state.avisos.retain(|a| a.kind != Kind::AutoPaused);
 }
 
-/// Um ciclo. Lê a cópia, atualiza o estado e devolve o que sai agora.
+/// Um ciclo. Lê a cópia, filtra candidatos bloqueados por `politica::is_blocked_now` antes da dose,
+/// atualiza o estado e devolve o que sai agora.
 pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> Released {
+    tick_with_policy(store, state, doser, env, politica::is_blocked_now)
+}
+
+/// Núcleo puro de `tick` que recebe o predicado de bloqueio de `politica` para testes determinísticos.
+pub fn tick_with_policy(
+    store: &Store,
+    state: &mut State,
+    doser: &mut Doser,
+    env: &Env,
+    mut is_blocked: impl FnMut(politica::AlertType, Option<&str>, i64) -> bool,
+) -> Released {
     let before = state.clone();
     let mut out = Released::default();
-    if state.auto_paused {
-        return out;
-    }
-    if should_auto_pause(state, env.now_ms) && !is_quiet(state, env.now_ms, env.zone) {
-        state.auto_paused = true;
-        if !state.has_key(AUTO_PAUSE_KEY) {
-            let aviso = Aviso {
-                key: AUTO_PAUSE_KEY.into(),
-                kind: Kind::AutoPaused,
-                chat_id: String::new(),
-                ref_id: String::new(),
-                at_ms: env.now_ms,
-                state: AState::New,
-            };
-            state.push_aviso(aviso.clone());
-            out.group.push(aviso);
-        }
-        out.changed = true;
+    if env.auto_paused {
         return out;
     }
     scan_promises(store, state, env);
@@ -462,16 +468,49 @@ pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> R
         state.quota_told = false;
     }
 
+    // Filtra itens bloqueados pela política ANTES da dose para que itens bloqueados nunca
+    // consumam a janela compartilhada de 2 h em `Doser::last_group_ms`.
+    let mut allowed: Vec<Pending> = Vec::with_capacity(devidos.len());
+    for p in devidos {
+        let blocked = politica::AlertType::from_kind(p.due.kind).is_some_and(|alert_type| {
+            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+            is_blocked(alert_type, target, env.now_ms)
+        });
+        if blocked {
+            let aviso = Aviso {
+                key: p.due.key.clone(),
+                kind: p.due.kind,
+                chat_id: p.chat_id.clone(),
+                ref_id: p.ref_id.clone(),
+                at_ms: env.now_ms,
+                state: AState::Dismissed,
+            };
+            match p.due.kind {
+                Kind::Promise => {
+                    if let Some(promise) = state.promise_mut(&p.ref_id) {
+                        promise.state = PState::Reminded;
+                    }
+                }
+                Kind::Quota => state.quota_told = true,
+                _ => {}
+            }
+            state.push_aviso(aviso.clone());
+            out.blocked.push(aviso);
+        } else {
+            allowed.push(p);
+        }
+    }
+
     let quiet = super::dose::quiet_of(state.quiet_start, state.quiet_end);
     let release = doser.release(
-        devidos.iter().map(|p| p.due.clone()).collect(),
+        allowed.iter().map(|p| p.due.clone()).collect(),
         env.now_ms,
         env.zone,
         quiet,
     );
     for (list, urgent) in [(&release.now, true), (&release.group, false)] {
         for due in list {
-            let Some(p) = devidos.iter().find(|p| p.due.key == due.key) else {
+            let Some(p) = allowed.iter().find(|p| p.due.key == due.key) else {
                 continue;
             };
             let aviso = Aviso {
@@ -500,7 +539,7 @@ pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> R
         }
     }
     for due in &release.held {
-        let Some(p) = devidos.iter().find(|p| p.due.key == due.key) else {
+        let Some(p) = allowed.iter().find(|p| p.due.key == due.key) else {
             continue;
         };
         out.held.push(Aviso {
@@ -512,7 +551,7 @@ pub fn tick(store: &Store, state: &mut State, doser: &mut Doser, env: &Env) -> R
             state: AState::New,
         });
     }
-    out.changed = out.count() > 0 || before != *state;
+    out.changed = out.count() > 0 || !out.blocked.is_empty() || before != *state;
     out
 }
 
@@ -567,6 +606,7 @@ mod tests {
         doser: Doser,
         clock: FakeClock,
         quota: Status,
+        auto_paused: bool,
     }
 
     impl Rig {
@@ -577,6 +617,7 @@ mod tests {
                 doser: Doser::default(),
                 clock,
                 quota: Status::Ok,
+                auto_paused: false,
             }
         }
         fn tick(&mut self) -> Released {
@@ -588,8 +629,36 @@ mod tests {
                 zone: ZONE,
                 quota: self.quota,
                 proposals,
+                auto_paused: self.auto_paused,
             };
-            tick(&self.store, &mut self.state, &mut self.doser, &env)
+            tick_with_policy(
+                &self.store,
+                &mut self.state,
+                &mut self.doser,
+                &env,
+                |_, _, _| false,
+            )
+        }
+        fn tick_with_policy_state(
+            &mut self,
+            proposals: Option<&[String]>,
+            policy: &politica::PolicyState,
+        ) -> Released {
+            let now = self.clock.now_ms();
+            let env = Env {
+                now_ms: now,
+                zone: ZONE,
+                quota: self.quota,
+                proposals,
+                auto_paused: policy.is_auto_paused(now),
+            };
+            tick_with_policy(
+                &self.store,
+                &mut self.state,
+                &mut self.doser,
+                &env,
+                |alert_type, target, at_ms| policy.is_blocked(alert_type, target, at_ms),
+            )
         }
         fn at(&self, y: i64, m: i64, d: i64, h: i64, min: i64) -> i64 {
             crate::tasks::model::utc_ms_from_local(y, m, d, h, min, ZONE)
@@ -1038,10 +1107,16 @@ mod tests {
         // 2 dias e 23h59m: ainda não.
         rig.clock.advance_min(3 * 24 * 60 - 1);
         assert_eq!(rig.tick().count(), 0, "antes de 3 dias não cobra");
-        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 0);
+        assert_eq!(
+            waiting_other_count(&rig.store, &rig.state, rig.clock.now_ms()),
+            0
+        );
         // Completa 3 dias: sai como não urgente (no grupo).
         rig.clock.advance_min(1);
-        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 1);
+        assert_eq!(
+            waiting_other_count(&rig.store, &rig.state, rig.clock.now_ms()),
+            1
+        );
         let out = rig.tick();
         assert_eq!((out.urgent.len(), out.group.len()), (0, 1));
         assert_eq!(out.group[0].kind, Kind::FollowUp);
@@ -1095,7 +1170,10 @@ mod tests {
         );
         rig.clock.advance_min(3 * 24 * 60);
         assert_eq!(rig.tick().count(), 0);
-        assert_eq!(waiting_other_count(&rig.store, rig.clock.now_ms(), 3), 0);
+        assert_eq!(
+            waiting_other_count(&rig.store, &rig.state, rig.clock.now_ms()),
+            0
+        );
 
         // Agora o dono manda outra mensagem para Ana, passa 3 dias e sai o aviso.
         let sent2 = rig.clock.now_ms();
@@ -1210,7 +1288,7 @@ mod tests {
     }
 
     #[test]
-    fn auto_pause_continues_at_4_days_pauses_at_5_days_and_resumes_cleanly() {
+    fn motor_defers_auto_pause_to_politica_env_and_resumes_cleanly() {
         let mut rig = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
         let sent = rig.clock.now_ms();
         rig.store.upsert(
@@ -1218,59 +1296,96 @@ mod tests {
             "Ana Sintetica",
             vec![msg("a1", false, "Pode mandar o contrato?", sent)],
         );
-        // Dia 0, 13h00: primeiro aviso sai sem clique do dono.
+        // Dia 0, 13h00: primeiro aviso sai.
         rig.clock.advance_min(240);
         assert_eq!(rig.tick().urgent.len(), 1);
-        assert!(!rig.state.auto_paused);
 
-        // 4 dias depois (Dia 4, 13h00): ainda continua avisando normalmente.
-        rig.clock.advance_min(4 * 24 * 60);
-        let msg_day4 = rig.clock.now_ms() - 5 * 60 * 60_000;
+        // Mesmo depois de 6 dias sem clique, o motor sozinho NÃO cria pausa automática:
+        // a autoridade única é `politica::PolicyState` via `env.auto_paused`.
+        rig.clock.advance_min(6 * 24 * 60);
+        let msg_day6 = rig.clock.now_ms() - 5 * 60 * 60_000;
         rig.store.upsert(
             B,
             "Bruno Sintetico",
-            vec![msg("b1", false, "Tudo bem?", msg_day4)],
+            vec![msg("b1", false, "Tudo bem?", msg_day6)],
         );
-        let day4 = rig.tick();
-        assert_eq!(day4.urgent.len(), 1, "aos 4 dias continua");
+        let day6 = rig.tick();
+        assert_eq!(day6.urgent.len(), 1);
         assert!(!rig.state.auto_paused);
 
-        // 5 dias depois do primeiro aviso sem clique (Dia 5, 13h00): pausa com um aviso final só.
-        rig.clock.advance_min(24 * 60);
-        let day5 = rig.tick();
-        assert_eq!(day5.urgent.len(), 0);
-        assert_eq!(day5.group.len(), 1);
-        assert_eq!(day5.group[0].kind, Kind::AutoPaused);
-        assert!(rig.state.auto_paused);
-
-        // Enquanto pausado, novos itens não saem nem viram held.
+        // Quando `politica` sinaliza `env.auto_paused = true`, o motor não solta nem segura itens.
+        rig.auto_paused = true;
         rig.clock.advance_min(240);
         let while_paused = rig.tick_with(Some(&["ev-paused".to_string()]));
         assert_eq!(while_paused.count(), 0);
         assert!(while_paused.held.is_empty());
 
-        // "Religar": zera contagem e limpa a chave de pausa para futuras pausas.
+        // `resume` limpa qualquer flag legada `state.auto_paused` e avisos `Kind::AutoPaused`.
+        rig.state.auto_paused = true;
+        rig.state.push_aviso(Aviso {
+            key: "pausa-auto".into(),
+            kind: Kind::AutoPaused,
+            chat_id: String::new(),
+            ref_id: String::new(),
+            at_ms: rig.clock.now_ms(),
+            state: AState::New,
+        });
         resume(&mut rig.state, rig.clock.now_ms());
         assert!(!rig.state.auto_paused);
-        assert!(!rig.state.has_key(AUTO_PAUSE_KEY));
+        assert!(rig.state.avisos.iter().all(|a| a.kind != Kind::AutoPaused));
 
-        // Logo depois de religar, avisos voltam a sair normalmente.
+        // Com `env.auto_paused = false`, avisos voltam a sair imediatamente.
+        rig.auto_paused = false;
         let after_resume = rig.tick_with(Some(&["ev-paused".to_string()]));
         assert_eq!(after_resume.group.len(), 1);
         assert_eq!(after_resume.group[0].kind, Kind::Suggestion);
+    }
 
-        // 4 dias depois de religar: continua.
-        rig.clock.advance_min(4 * 24 * 60);
-        assert!(!rig.state.auto_paused);
-        let _ = rig.tick();
-        assert!(!rig.state.auto_paused);
+    #[test]
+    fn blocked_non_urgent_item_is_filtered_before_doser_without_starting_cooldown() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 7, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("o1", true, "Conseguiu ver a proposta?", sent)],
+        );
+        // Avança 3 dias para vencer o FollowUp (não urgente).
+        rig.clock.advance_min(3 * 24 * 60);
+        let now = rig.clock.now_ms();
 
-        // 5 dias depois de religar sem novo clique: pausa de novo com um aviso final.
-        rig.clock.advance_min(24 * 60);
-        let paused_again = rig.tick();
-        assert_eq!(paused_again.group.len(), 1);
-        assert_eq!(paused_again.group[0].kind, Kind::AutoPaused);
-        assert!(rig.state.auto_paused);
+        // Política silencia FollowUp.
+        let mut policy = politica::PolicyState::default();
+        policy.record(
+            politica::AlertType::FollowUp,
+            None,
+            politica::Outcome::Calou,
+            now,
+        );
+
+        let blocked_out = rig.tick_with_policy_state(None, &policy);
+        assert_eq!(blocked_out.count(), 0, "item bloqueado não sai");
+        assert!(blocked_out.held.is_empty());
+        assert_eq!(blocked_out.blocked.len(), 1);
+        assert_eq!(blocked_out.blocked[0].kind, Kind::FollowUp);
+        assert_eq!(blocked_out.blocked[0].state, AState::Dismissed);
+        assert!(blocked_out.changed);
+        assert!(rig
+            .state
+            .avisos
+            .iter()
+            .any(|a| a.key == blocked_out.blocked[0].key && a.state == AState::Dismissed));
+
+        // 5 minutos depois chega uma sugestão NÃO bloqueada: deve sair imediatamente sem esperar 2 h!
+        rig.clock.advance_min(5);
+        let unblocked = rig.tick_with_policy_state(Some(&["ev-unblocked".to_string()]), &policy);
+        assert_eq!(
+            unblocked.group.len(),
+            1,
+            "item bloqueado não iniciou cooldown de 2 h no Doser"
+        );
+        assert_eq!(unblocked.group[0].kind, Kind::Suggestion);
+        assert!(unblocked.blocked.is_empty());
     }
 
     #[test]
@@ -1367,5 +1482,211 @@ mod tests {
             .collect();
         assert_eq!(second_sugs.len(), 1);
         assert!(second_sugs[0].key.starts_with("sug:agenda:"));
+    }
+
+    #[test]
+    fn waiting_notice_auto_dismisses_on_reply_card_move_or_mute_and_never_triggers_auto_pause() {
+        use crate::proativo::estado::{RuleKind, SuppressionRule};
+
+        // Caso 1: dono responde no WhatsApp -> aviso fecha no próximo ciclo e não dispara pausa aos 5 dias.
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Pode mandar o contrato?", sent)],
+        );
+        rig.clock.advance_min(240);
+        assert_eq!(rig.tick().urgent.len(), 1);
+        assert_eq!(rig.state.avisos[0].state, AState::New);
+
+        // Dono responde depois de 5 dias (sem ter clicado no Hub antes).
+        rig.clock.advance_min(5 * 24 * 60);
+        rig.store.upsert(
+            A,
+            "",
+            vec![msg(
+                "a2",
+                true,
+                "Mandei agora por e-mail.",
+                rig.clock.now_ms(),
+            )],
+        );
+        let after_reply = rig.tick();
+        assert!(after_reply.changed);
+        assert_eq!(after_reply.count(), 0);
+        assert!(
+            !rig.state.auto_paused,
+            "aviso resolvido não dispara pausa automática"
+        );
+        assert_eq!(rig.state.avisos[0].state, AState::Dismissed);
+
+        // Caso 2: cartão movido para fora de Column::NeedsYou (Feito) fecha o aviso.
+        let mut rig2 = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
+        rig2.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Consegue revisar hoje?",
+                rig2.clock.now_ms(),
+            )],
+        );
+        rig2.clock.advance_min(240);
+        assert_eq!(rig2.tick().urgent.len(), 1);
+        resposta::put(
+            &mut rig2.store,
+            KIND_COLUMN,
+            A,
+            "feito".into(),
+            rig2.clock.now_ms(),
+        );
+        rig2.clock.advance_min(10);
+        let after_move = rig2.tick();
+        assert!(after_move.changed);
+        assert_eq!(rig2.state.avisos[0].state, AState::Dismissed);
+
+        // Caso 3: regra MuteChat fecha o aviso aberto de espera.
+        let mut rig3 = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
+        rig3.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Tudo certo por aí?", rig3.clock.now_ms())],
+        );
+        rig3.clock.advance_min(240);
+        assert_eq!(rig3.tick().urgent.len(), 1);
+        let chat_id = kanban::card_id(A);
+        rig3.state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{chat_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id,
+            at_ms: rig3.clock.now_ms(),
+        });
+        rig3.clock.advance_min(10);
+        let after_mute = rig3.tick();
+        assert!(after_mute.changed);
+        assert_eq!(rig3.state.avisos[0].state, AState::Dismissed);
+    }
+
+    #[test]
+    fn resolved_followup_and_promise_notices_do_not_trigger_auto_pause() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 1, 9, 0));
+        let sent = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("o1", true, "Conseguiu revisar a proposta?", sent)],
+        );
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![
+                msg("b1", true, "te envio o contrato dia 4", sent),
+                msg("b1r", false, "Combinado!", sent + 1_000),
+            ],
+        );
+        rig.tick();
+        // Dia 4: saem cobrança (3 dias) e promessa (dia 4).
+        rig.clock.advance_min(3 * 24 * 60);
+        let out = rig.tick();
+        assert_eq!(out.group.len(), 2);
+
+        // 5 dias depois, ambos já foram resolvidos no WhatsApp antes do tick.
+        rig.clock.advance_min(5 * 24 * 60);
+        let now = rig.clock.now_ms();
+        rig.store
+            .upsert(A, "", vec![msg("o2", false, "Revisei sim!", now)]);
+        rig.store
+            .upsert(B, "", vec![msg("b2", true, "Pronto, enviei!", now)]);
+        let after = rig.tick();
+        assert!(!rig.state.auto_paused, "avisos já resolvidos não pausam");
+        assert!(after.group.iter().all(|a| a.kind != Kind::AutoPaused));
+        assert!(rig
+            .state
+            .avisos
+            .iter()
+            .all(|a| a.state == AState::Dismissed));
+    }
+
+    #[test]
+    fn is_waiting_other_skips_groups_trivial_closings_and_stale_threads() {
+        let group = "120363000000000001@g.us";
+        let clock = FakeClock::at(2026, 12, 20, 10, 0);
+        let now = clock.now_ms();
+        let mut s = store();
+
+        // Grupo nunca entra.
+        s.upsert(
+            group,
+            "Grupo Sintetico",
+            vec![msg("g1", true, "Alguém viu o documento?", now - 4 * DAY_MS)],
+        );
+        assert!(!is_waiting_other(&s, group, now, 3));
+
+        // Fechamentos triviais nunca entram.
+        for (i, text) in ["ok", "obrigado", "👍", "[figurinha]"].iter().enumerate() {
+            let jid = format!("550000000010{i}@s.whatsapp.net");
+            s.upsert(
+                &jid,
+                "Contato",
+                vec![msg("m1", true, text, now - 4 * DAY_MS)],
+            );
+            assert!(
+                !is_waiting_other(&s, &jid, now, 3),
+                "fechamento trivial não deve cobrar: {text}"
+            );
+        }
+
+        // Limite superior: threshold_days + 14 dias ainda conta; 1 ms acima não conta.
+        let boundary_chat = "5500000000201@s.whatsapp.net";
+        let exact_max_ts = now - (3 + 14) * DAY_MS;
+        s.upsert(
+            boundary_chat,
+            "Limite",
+            vec![msg(
+                "m1",
+                true,
+                "Conseguiu revisar o contrato?",
+                exact_max_ts,
+            )],
+        );
+        assert!(is_waiting_other(&s, boundary_chat, now, 3));
+        assert!(!is_waiting_other(&s, boundary_chat, now + 1, 3));
+    }
+
+    #[test]
+    fn waiting_other_count_excludes_muted_chats() {
+        use crate::proativo::estado::{RuleKind, SuppressionRule};
+
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut s = store();
+        s.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                true,
+                "Conseguiu revisar o orçamento?",
+                now - 4 * DAY_MS,
+            )],
+        );
+        s.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", true, "Podemos alinhar hoje?", now - 4 * DAY_MS)],
+        );
+        let mut state = State::default();
+        assert_eq!(waiting_other_count(&s, &state, now), 2);
+
+        let muted_id = kanban::card_id(A);
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{muted_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id: muted_id,
+            at_ms: now,
+        });
+        assert_eq!(waiting_other_count(&s, &state, now), 1);
     }
 }

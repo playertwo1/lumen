@@ -372,7 +372,7 @@ test("tasks.ts empty states distinguish buckets, search query, and empty list wi
 test("notes.ts, vigia.ts, and rotinas.ts show actionable empty states and routine template chips only open the draft form", async () => {
   // 1. notes.ts with zero notes
   internals.invoke = async (cmd, args) => {
-    if (cmd === "notes_state")
+    if (cmd === "notes_list")
       return { notes: [], recording: null, working: [] };
     if (cmd === "personas_state") return null;
     return originalInvoke(cmd, args);
@@ -472,6 +472,15 @@ test("notes.ts, vigia.ts, and rotinas.ts show actionable empty states and routin
 });
 
 test("no Hub page imports the deprecated actionless emptyState from hero.ts", () => {
+  const heroSrc = readFileSync(
+    new URL("../src/hub/hero.ts", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    heroSrc,
+    /\bexport\s+function\s+emptyState\b/,
+    "hero.ts must not export the removed emptyState shim",
+  );
   const pagesDir = new URL("../src/hub/pages/", import.meta.url);
   for (const file of readdirSync(pagesDir)) {
     if (!file.endsWith(".ts")) continue;

@@ -181,20 +181,72 @@ struct ScheduledSlice {
     boundary: bool,
 }
 
-#[cfg(windows)]
-fn lower_preview_thread_priority() {
-    use windows::Win32::System::Threading::{
-        GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL,
-    };
-    // SAFETY: GetCurrentThread returns the pseudo-handle for the calling thread,
-    // which is always valid for SetThreadPriority.
-    unsafe {
-        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
-    }
+#[derive(Debug, PartialEq, Eq)]
+enum SliceAction {
+    Ignored,
+    Disable,
+    Update {
+        confirmed: String,
+        provisional: String,
+        show: bool,
+        first_shown: bool,
+    },
 }
 
-#[cfg(not(windows))]
-fn lower_preview_thread_priority() {}
+fn finish_slice(
+    session: &mut Session,
+    outcome: speech::DecodeOutcome,
+    pcm_len: usize,
+    elapsed: Duration,
+    end: usize,
+    boundary: bool,
+) -> SliceAction {
+    if session.closed {
+        return SliceAction::Ignored;
+    }
+    let transcript = match outcome {
+        speech::DecodeOutcome::Yielded => return SliceAction::Ignored,
+        speech::DecodeOutcome::Transcript(t) => Some(t),
+        speech::DecodeOutcome::Unavailable => None,
+    };
+    let ok = transcript.is_some();
+    let first = !std::mem::replace(&mut session.warmed, true);
+    // Numbers only, never the words.
+    crate::log::line(format!(
+        "flow: preview slice {} ms of audio took {} ms (first={}, ok={}, boundary={boundary})",
+        pcm_len * 1000 / SAMPLE_RATE as usize,
+        elapsed.as_millis(),
+        first,
+        ok
+    ));
+    if should_disable(first, elapsed, ok, &mut session.slow_streak) {
+        crate::log::line("flow: preview turned off for this recording");
+        session.disabled = true;
+        return SliceAction::Disable;
+    }
+    let text = tail(&transcript.unwrap().text, 230);
+    let mut provisional = text;
+    if boundary {
+        if !provisional.is_empty() {
+            if !session.stable.is_empty() {
+                session.stable.push(' ');
+            }
+            session.stable.push_str(&provisional);
+            session.stable = tail(&session.stable, 360);
+            provisional.clear();
+        }
+        session.cursor = end;
+    }
+    let confirmed = session.stable.clone();
+    let show = !confirmed.is_empty() || !provisional.is_empty();
+    let first_shown = show && !std::mem::replace(&mut session.shown, true);
+    SliceAction::Update {
+        confirmed,
+        provisional,
+        show,
+        first_shown,
+    }
+}
 
 fn apply_preview_boost(session: &Mutex<Session>, boost: bool, pcm: Vec<f32>) -> Option<Vec<f32>> {
     if !boost {
@@ -297,75 +349,67 @@ impl Preview {
         let profile = self.profile;
         let boost = self.boost;
         let app = app.clone();
-        let _ = std::thread::Builder::new().name("lumen-dictation-preview".into()).spawn(move || {
-            let _permit = permit;
-            lower_preview_thread_priority();
-            // Check once before and again after inference: cancellation never revives old text.
-            if session.lock().unwrap().closed
-                || speech::is_final_pending()
-                || speech::is_loading()
-            {
-                return;
-            }
-            let Some(pcm) = apply_preview_boost(&session, boost, pcm) else {
-                if boundary {
+        let _ = std::thread::Builder::new()
+            .name("lumen-dictation-preview".into())
+            .spawn(move || {
+                let _permit = permit;
+                // Check once before and again after inference: cancellation never revives old text.
+                if session.lock().unwrap().closed
+                    || speech::is_final_pending()
+                    || speech::is_loading()
+                {
+                    return;
+                }
+                let Some(pcm) = apply_preview_boost(&session, boost, pcm) else {
+                    if boundary {
+                        let mut session = session.lock().unwrap();
+                        if !session.closed {
+                            session.cursor = session.cursor.max(end);
+                        }
+                    }
+                    return;
+                };
+                if session.lock().unwrap().closed || speech::is_final_pending() {
+                    return;
+                }
+                let start = Instant::now();
+                let outcome = speech::transcribe_profile_preview(profile, &pcm);
+                let elapsed = start.elapsed();
+                let action = {
                     let mut session = session.lock().unwrap();
-                    if !session.closed {
-                        session.cursor = session.cursor.max(end);
+                    finish_slice(&mut session, outcome, pcm.len(), elapsed, end, boundary)
+                };
+                match action {
+                    SliceAction::Ignored => {}
+                    SliceAction::Disable => {
+                        pill::update(&app, |s| s.live_preview = None);
                     }
-                }
-                return;
-            };
-            if session.lock().unwrap().closed || speech::is_final_pending() {
-                return;
-            }
-            let start = Instant::now();
-            let result = speech::transcribe_profile_exact(profile, &pcm);
-            let mut session = session.lock().unwrap();
-            if session.closed {
-                return;
-            }
-            if result.is_none() && speech::is_final_pending() {
-                return;
-            }
-            let elapsed = start.elapsed();
-            let first = !std::mem::replace(&mut session.warmed, true);
-            // Numbers only, never the words.
-            crate::log::line(format!(
-                "flow: preview slice {} ms of audio took {} ms (first={}, ok={}, boundary={boundary})",
-                pcm.len() * 1000 / SAMPLE_RATE as usize, elapsed.as_millis(), first, result.is_some()
-            ));
-            if should_disable(first, elapsed, result.is_some(), &mut session.slow_streak) {
-                crate::log::line("flow: preview turned off for this recording");
-                session.disabled = true;
-                pill::update(&app, |s| s.live_preview = None);
-                return;
-            }
-            let text = tail(&result.unwrap().text, 230);
-            let mut provisional = text;
-            if boundary {
-                if !provisional.is_empty() {
-                    if !session.stable.is_empty() {
-                        session.stable.push(' ');
+                    SliceAction::Update {
+                        confirmed,
+                        provisional,
+                        show,
+                        first_shown,
+                    } => {
+                        if first_shown {
+                            // Numbers only, never the words.
+                            crate::log::line(format!(
+                                "flow: preview shown ({} chars)",
+                                confirmed.chars().count() + provisional.chars().count()
+                            ));
+                        }
+                        pill::update(&app, |s| {
+                            if matches!(s.phase.as_str(), "listening" | "locked")
+                                && s.edge != "hidden"
+                            {
+                                s.live_preview = show.then_some(LivePreview {
+                                    confirmed,
+                                    provisional,
+                                });
+                            }
+                        });
                     }
-                    session.stable.push_str(&provisional);
-                    session.stable = tail(&session.stable, 360);
-                    provisional.clear();
-                }
-                session.cursor = end;
-            }
-            let confirmed = session.stable.clone();
-            let show = !confirmed.is_empty() || !provisional.is_empty();
-            if show && !std::mem::replace(&mut session.shown, true) {
-                // Numbers only, never the words.
-                crate::log::line(format!("flow: preview shown ({} chars)", confirmed.chars().count() + provisional.chars().count()));
-            }
-            pill::update(&app, |s| {
-                if matches!(s.phase.as_str(), "listening" | "locked") && s.edge != "hidden" {
-                    s.live_preview = show.then_some(LivePreview { confirmed, provisional });
                 }
             });
-        });
     }
 }
 
@@ -552,5 +596,60 @@ mod tests {
         let mut gain = None;
         assert!(prepare_preview_pcm(&audio, true, &mut gain).is_none());
         assert!(gain.is_none());
+    }
+
+    #[test]
+    fn yielded_outcome_never_disables_preview_even_after_final_guard_drops() {
+        let _global = speech::test_global_lock()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let samples = quiet_voice(1.5);
+
+        let final_guard = speech::final_guard_for_test();
+        let outcome = speech::transcribe_profile_preview(DictationProfile::Parakeet, &samples);
+        assert!(matches!(outcome, speech::DecodeOutcome::Yielded));
+
+        // Simulate the TOCTOU window: FinalGuard drops before finish_slice runs.
+        drop(final_guard);
+        assert!(!speech::is_final_pending());
+
+        let mut session = Session::default();
+        let action = finish_slice(
+            &mut session,
+            outcome,
+            samples.len(),
+            ms(50),
+            samples.len(),
+            true,
+        );
+        assert_eq!(action, SliceAction::Ignored);
+        assert!(!session.disabled);
+        assert!(!session.warmed);
+        assert_eq!(session.slow_streak, 0);
+    }
+
+    #[test]
+    fn unavailable_outcome_disables_preview_immediately() {
+        let mut session = Session::default();
+        let action = finish_slice(
+            &mut session,
+            speech::DecodeOutcome::Unavailable,
+            SECOND * 2,
+            ms(50),
+            SECOND * 2,
+            false,
+        );
+        assert_eq!(action, SliceAction::Disable);
+        assert!(session.disabled);
+    }
+
+    #[test]
+    fn preview_worker_does_not_lower_thread_priority() {
+        let src = include_str!("live_preview.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(!src.contains("THREAD_PRIORITY_BELOW_NORMAL"));
+        assert!(!src.contains("lower_preview_thread_priority"));
     }
 }

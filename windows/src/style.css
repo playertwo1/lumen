@@ -5560,6 +5560,168 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   background: rgba(255, 90, 78, 0.2);
 }
 
+.cb-settings-btn.on {
+  background: rgba(233, 154, 61, 0.16);
+  border-color: rgba(233, 154, 61, 0.65);
+  color: #ffb68c;
+}
+
+.cb-settings {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  background: #1b1b1e;
+  border: 1px solid rgba(243, 238, 230, 0.1);
+}
+
+.cb-settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.cb-settings-label {
+  font: 500 11px var(--font);
+  color: #c8bfb5;
+  white-space: nowrap;
+}
+
+.cb-settings-sep {
+  height: 1px;
+  background: rgba(243, 238, 230, 0.08);
+}
+
+.cb-limit-group {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border-radius: 7px;
+  background: #111114;
+  border: 1px solid rgba(243, 238, 230, 0.1);
+}
+
+.cb-limit-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #aaa6a0;
+  font: 500 10.5px var(--mono);
+  font-variant-numeric: tabular-nums;
+  cursor: default;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}
+
+.cb-limit-btn:hover {
+  color: #f3eee6;
+}
+
+.cb-limit-btn.on {
+  background: rgba(233, 154, 61, 0.16);
+  border-color: rgba(233, 154, 61, 0.55);
+  color: #ffb68c;
+}
+
+.cb-exclude-form {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 1 1 auto;
+  justify-content: flex-end;
+  min-width: 0;
+}
+
+.cb-exclude-input {
+  width: 196px;
+  max-width: 100%;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(243, 238, 230, 0.14);
+  background: #111114;
+  color: #f3eee6;
+  font: 400 11px var(--font);
+  box-sizing: border-box;
+}
+
+.cb-exclude-input::placeholder {
+  color: #706d68;
+}
+
+.cb-exclude-input:focus {
+  border-color: #e99a3d;
+  box-shadow: 0 0 0 2px rgba(233, 154, 61, 0.22);
+}
+
+.cb-exclude-input:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: -1px;
+}
+
+.cb-exclude-add {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 0;
+  background: #d97736;
+  color: #1c0c00;
+  font: 600 11px var(--font);
+  cursor: default;
+  white-space: nowrap;
+}
+
+.cb-exclude-add:hover {
+  background: #e99a3d;
+}
+
+.cb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 5px;
+}
+
+.cb-chips:empty {
+  display: none;
+}
+
+.cb-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  background: #111114;
+  border: 1px solid rgba(243, 238, 230, 0.12);
+  color: #c8bfb5;
+  font: 500 10.5px var(--mono);
+}
+
+.cb-chip-rm {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #aaa6a0;
+  font: 600 12px/1 var(--font);
+  cursor: default;
+}
+
+.cb-chip-rm:hover {
+  color: #f3eee6;
+}
+
+.cb-ignore-app {
+  padding: 2px 7px;
+  font-size: 10px;
+  border-radius: 6px;
+}
+
 .cb-toolbar {
   display: flex;
   align-items: center;
@@ -5735,6 +5897,23 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   align-items: center;
   gap: 2px;
   padding-right: 4px;
+  flex: 0 0 auto;
+}
+
+.cb-active-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 2px 4px 0;
+}
+
+.cb-active-actions .cb-icon {
+  opacity: 0.85;
+}
+
+.cb-status-region {
   flex: 0 0 auto;
 }
 
@@ -5986,6 +6165,17 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 /* ── Falas do Lumen: o bom dia e as próximas (views/fala.ts), no cartão do lembrete de tarefa ── */
 .fala-body {
   gap: 6px;
+}
+
+.fala-body .actions {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.fala-body .btn:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: 2px;
 }
 
 .fala-lines {
