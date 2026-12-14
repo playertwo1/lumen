@@ -23,6 +23,7 @@ pub mod pessoal;
 pub mod prefs;
 pub mod process;
 pub mod provider;
+pub mod rascunho_tool;
 pub mod resposta;
 pub mod store;
 pub mod voz;
