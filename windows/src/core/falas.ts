@@ -506,9 +506,9 @@ export interface TentativaInstrucao {
 }
 export const ESPERAS_INSTRUCAO_MIN = [15, 30];
 /**
- * Os fins do Rust que encerram o dia da checagem: o que não é falha temporária ("pausada", "sem_registro",
- * "sem_cota"). Os outros tentam de novo: "falhou", "ocupado" e o sem resposta. "sem_cerebro" também tenta de
- * novo, porque o cérebro pode ainda não ter carregado na primeira volta do dia.
+ * Os fins do Rust que encerram o dia da checagem. Estados transitórios ("cota_indisponivel", "sem_cota",
+ * "pausada", "silencio", "sem_cerebro", "falhou", "ocupado" e sem resposta) tentam de novo dentro da
+ * janela de 60 min (`JANELA_INSTRUCAO_MIN`); se a janela cair inteira no silêncio, expira naturalmente.
  */
 const FINS_QUE_ENCERRAM: ReadonlySet<string> = new Set([
   "avisou",
@@ -516,9 +516,6 @@ const FINS_QUE_ENCERRAM: ReadonlySet<string> = new Set([
   "sem_novidade",
   "teto",
   "desligada",
-  "sem_cota",
-  "pausada",
-  "silencio",
   "sem_registro",
 ]);
 
