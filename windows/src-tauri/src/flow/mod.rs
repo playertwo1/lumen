@@ -401,6 +401,7 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                 Err(_) => break,
             }
         };
+        let was_holding = logic.is_holding();
         let action = match received {
             Some((KeyEvent::Quit, _)) => {
                 drop(listening.take());
@@ -495,7 +496,13 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
                     user_cancel(&app, &flow);
                 }
                 if let Some(l) = listening.take() {
-                    record_cancelled_listening(&flow, &l);
+                    if should_record_cancel_telemetry(
+                        received.map(|(ev, _)| ev),
+                        was_holding,
+                        l.started.elapsed().as_secs_f64(),
+                    ) {
+                        record_cancelled_listening(&flow, &l);
+                    }
                 }
                 pill::update(&app, |s| {
                     s.phase = "idle".into();
@@ -601,7 +608,23 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             store.prefs.boost_quiet,
         )
     };
+    let prior_window = pill::release_focus(app);
+    // Capture target app and window atomically before microphone startup so focus
+    // cannot drift while the audio device opens and failure telemetry keeps the target bucket.
+    let (raw_app, raw_window) = match os::foreground_target() {
+        (None, None) => (None, prior_window),
+        other => other,
+    };
+    let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
     if !speech::profile_ready(profile) {
+        let event = build_begin_failure_event(
+            profile,
+            false,
+            app_front.as_ref().map(|(id, _)| id.as_str()),
+            telemetry::FailureReason::ModelNotLoaded,
+            boost,
+        );
+        record_telemetry(flow, &event);
         crate::log::line("flow: no voice model to listen with");
         pill::announce(
             app,
@@ -613,14 +636,6 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
         );
         return None;
     }
-    let prior_window = pill::release_focus(app);
-    // Capture target app and window atomically before microphone startup so focus
-    // cannot drift while the audio device opens.
-    let (raw_app, raw_window) = match os::foreground_target() {
-        (None, None) => (None, prior_window),
-        other => other,
-    };
-    let (app_front, window_front) = filter_foreground_target(raw_app, raw_window);
     let take = Arc::new(Mutex::new(audio::Take::default()));
     let sink_take = take.clone();
     let source = audio::Source::Mic(if mic.is_empty() { None } else { Some(mic) });
@@ -669,6 +684,14 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
             })
         }
         Err(err) => {
+            let event = build_begin_failure_event(
+                profile,
+                speech::profile_is_warm(profile),
+                app_front.as_ref().map(|(id, _)| id.as_str()),
+                telemetry::FailureReason::MicOpenFailed,
+                boost,
+            );
+            record_telemetry(flow, &event);
             crate::log::line(format!("flow: microphone: {err}"));
             pill::update(app, |s| s.phase = "failed".into());
             pill::rest_after(app, "failed", 1800);
@@ -700,6 +723,90 @@ fn record_telemetry(flow: &Arc<Flow>, event: &telemetry::AttemptEvent) {
     if let Err(err) = telemetry::record(&folder, event) {
         crate::log::line(format!("flow: could not record telemetry: {err}"));
     }
+}
+
+fn should_record_cancel_telemetry(
+    received: Option<KeyEvent>,
+    was_holding: bool,
+    elapsed_secs: f64,
+) -> bool {
+    match received {
+        Some(KeyEvent::Escape | KeyEvent::Cancel) => true,
+        Some(KeyEvent::Other) => was_holding && elapsed_secs >= logic::HOLD_THRESHOLD,
+        _ => false,
+    }
+}
+
+fn build_begin_failure_event(
+    profile: DictationProfile,
+    model_warm: bool,
+    target_app_id: Option<&str>,
+    reason: telemetry::FailureReason,
+    boost: bool,
+) -> telemetry::AttemptEvent {
+    telemetry::AttemptEvent::new(
+        profile,
+        model_warm,
+        target_app_id,
+        telemetry::OutcomeStage::TranscriptionFailed,
+        Some(reason),
+        telemetry::StageTimings::default(),
+        false,
+        boost,
+    )
+}
+
+fn build_capture_failure_event(
+    profile: DictationProfile,
+    model_warm: bool,
+    target_app_id: Option<&str>,
+    audio_duration_ms: u64,
+    boost: bool,
+) -> telemetry::AttemptEvent {
+    telemetry::AttemptEvent::new(
+        profile,
+        model_warm,
+        target_app_id,
+        telemetry::OutcomeStage::TranscriptionFailed,
+        Some(telemetry::FailureReason::CaptureFailed),
+        telemetry::StageTimings {
+            audio_duration_ms,
+            ..Default::default()
+        },
+        false,
+        boost,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_cleanup_cancelled_event(
+    profile: DictationProfile,
+    model_warm: bool,
+    target_app_id: Option<&str>,
+    audio_duration_ms: u64,
+    capture_stop_ms: u64,
+    transcription_ms: u64,
+    cleanup_ms: u64,
+    total_post_release_ms: u64,
+    boost: bool,
+) -> telemetry::AttemptEvent {
+    telemetry::AttemptEvent::new(
+        profile,
+        model_warm,
+        target_app_id,
+        telemetry::OutcomeStage::Cancelled,
+        Some(telemetry::FailureReason::UserCancelled),
+        telemetry::StageTimings {
+            audio_duration_ms,
+            capture_stop_ms,
+            transcription_ms,
+            cleanup_ms,
+            total_post_release_ms,
+            ..Default::default()
+        },
+        true,
+        boost,
+    )
 }
 
 fn record_cancelled_listening(flow: &Arc<Flow>, l: &Listening) {
@@ -778,6 +885,15 @@ fn handle_capture_failure(
         );
     } else {
         l.capture.stop();
+        let audio_duration_ms = (l.started.elapsed().as_secs_f64() * 1000.0).round() as u64;
+        let event = build_capture_failure_event(
+            l.profile,
+            l.model_warm,
+            l.app.as_ref().map(|(id, _)| id.as_str()),
+            audio_duration_ms,
+            l.boost,
+        );
+        record_telemetry(flow, &event);
         pill::update(app, |s| {
             if s.phase != "thinking" {
                 s.phase = "idle".into();
@@ -1085,6 +1201,19 @@ fn process(
             }
         });
         let Some(cleaned) = cleaned else {
+            let cleanup_ms = telemetry::StageTimings::elapsed_ms(cleanup_start);
+            let event = build_cleanup_cancelled_event(
+                profile,
+                model_warm,
+                target,
+                audio_duration_ms,
+                capture_stop_ms,
+                transcription_ms,
+                cleanup_ms,
+                telemetry::StageTimings::elapsed_ms(release_at),
+                boost,
+            );
+            record_telemetry(flow, &event);
             crate::log::line("flow: cancelled during clean-up");
             return Ok(());
         };
@@ -2239,6 +2368,119 @@ mod take_tests {
         }
         let (_, peak) = prepare_finish_audio(hum, 0.0035, true);
         assert!(peak < MIN_FINISH_PEAK);
+    }
+
+    #[test]
+    fn cancel_telemetry_suppresses_alt_tab_and_short_taps_but_records_explicit_cancels() {
+        // Alt+Tab (< HOLD_THRESHOLD while holding) must emit zero Cancelled events.
+        assert!(!should_record_cancel_telemetry(
+            Some(KeyEvent::Other),
+            true,
+            0.05
+        ));
+        // Brief Alt tap expiring in TapWait (None tick) must emit zero Cancelled events,
+        // even though elapsed exceeds HOLD_THRESHOLD after DOUBLE_TAP_WINDOW.
+        assert!(!should_record_cancel_telemetry(None, false, 0.65));
+        // Other key pressed during TapWait (not holding) must emit zero Cancelled events.
+        assert!(!should_record_cancel_telemetry(
+            Some(KeyEvent::Other),
+            false,
+            0.40
+        ));
+        // Explicit Escape and pill Cancel always emit Cancelled telemetry.
+        assert!(should_record_cancel_telemetry(
+            Some(KeyEvent::Escape),
+            true,
+            0.05
+        ));
+        assert!(should_record_cancel_telemetry(
+            Some(KeyEvent::Cancel),
+            false,
+            0.05
+        ));
+        // Holding past HOLD_THRESHOLD then aborting with another key records Cancelled.
+        assert!(should_record_cancel_telemetry(
+            Some(KeyEvent::Other),
+            true,
+            logic::HOLD_THRESHOLD
+        ));
+    }
+
+    #[test]
+    fn silent_failure_paths_build_structured_attempt_events() {
+        let missing = build_begin_failure_event(
+            DictationProfile::AraraPtBr,
+            false,
+            Some("winword"),
+            telemetry::FailureReason::ModelNotLoaded,
+            false,
+        );
+        assert_eq!(
+            missing.outcome,
+            telemetry::OutcomeStage::TranscriptionFailed
+        );
+        assert_eq!(
+            missing.reason,
+            Some(telemetry::FailureReason::ModelNotLoaded)
+        );
+        assert_eq!(missing.target_bucket, telemetry::TargetBucket::Word);
+
+        let mic_err = build_begin_failure_event(
+            DictationProfile::Whisper,
+            true,
+            Some("code"),
+            telemetry::FailureReason::MicOpenFailed,
+            true,
+        );
+        assert_eq!(
+            mic_err.outcome,
+            telemetry::OutcomeStage::TranscriptionFailed
+        );
+        assert_eq!(
+            mic_err.reason,
+            Some(telemetry::FailureReason::MicOpenFailed)
+        );
+        assert_eq!(mic_err.target_bucket, telemetry::TargetBucket::Vscode);
+        assert!(mic_err.model_warm);
+        assert!(mic_err.boost_used);
+
+        let capture_err = build_capture_failure_event(
+            DictationProfile::Parakeet,
+            true,
+            Some("chatgpt"),
+            420,
+            false,
+        );
+        assert_eq!(
+            capture_err.outcome,
+            telemetry::OutcomeStage::TranscriptionFailed
+        );
+        assert_eq!(
+            capture_err.reason,
+            Some(telemetry::FailureReason::CaptureFailed)
+        );
+        assert_eq!(capture_err.audio_duration_ms, 420);
+        assert_eq!(capture_err.target_bucket, telemetry::TargetBucket::Chatgpt);
+
+        let cleanup_cancel = build_cleanup_cancelled_event(
+            DictationProfile::Whisper,
+            true,
+            Some("code"),
+            1200,
+            15,
+            280,
+            90,
+            390,
+            false,
+        );
+        assert_eq!(cleanup_cancel.outcome, telemetry::OutcomeStage::Cancelled);
+        assert_eq!(
+            cleanup_cancel.reason,
+            Some(telemetry::FailureReason::UserCancelled)
+        );
+        assert!(cleanup_cancel.cleanup_used);
+        assert_eq!(cleanup_cancel.cleanup_ms, 90);
+        assert_eq!(cleanup_cancel.total_post_release_ms, 390);
     }
 
     #[test]
