@@ -2940,10 +2940,9 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
   const now = Date.now();
   const hoje = todayIsoLocal();
   const ontem = formatLocalDate(new Date(now - 864e5));
-  // O evento em andamento precisa começar no dia local de hoje: entre 00:00 e 00:10 (o CI roda em UTC),
-  // "now - 10 min" caía no dia anterior e eventsOnDay deixava a agenda de hoje vazia.
-  const inicioDoDia = new Date(now);
-  inicioDoDia.setHours(0, 0, 0, 0);
+  // Nos 10 primeiros minutos do dia (UTC no CI) o "-10 min" caía em ontem e a agenda de hoje ficava
+  // sem o evento: o início não sai do dia de hoje.
+  const inicioDoDia = new Date(now).setHours(0, 0, 0, 0);
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [{ id: "google", label: "Agenda sintética", state: "ok" }];
   IlhaInfo.events = [
@@ -2951,7 +2950,7 @@ test("Meu dia: agenda, pendências e tarefas de hoje; Concluir com Desfazer, Adi
       id: "ev1",
       source: "google",
       title: "Revisão sintética",
-      startMs: Math.max(now - 10 * 60e3, inicioDoDia.getTime()),
+      startMs: Math.max(now - 10 * 60e3, inicioDoDia),
       endMs: now + 20 * 60e3,
       allDay: false,
       tz: null,
