@@ -114,6 +114,8 @@ export const ClipboardBridge = {
     }),
   getItem: (id: number) =>
     call<ClipboardItemDetail | null>("clipboard_get_item", { id }),
+  /** Carrega a imagem PNG em resolução completa sob demanda (data:image/png;base64,...). */
+  getImage: (id: number) => call<string | null>("clipboard_get_image", { id }),
   /** Devolve o item à área de transferência (e ele volta ao topo). */
   copy: (id: number) => call<boolean>("clipboard_copy", { id }),
   /** Copia o item com `mark_own`, solta o foco da ilha e cola só na janela anterior validada. */
@@ -122,6 +124,8 @@ export const ClipboardBridge = {
   pin: (id: number, pinned: boolean) =>
     call<boolean>("clipboard_pin", { id, pinned }),
   remove: (id: number) => call<boolean>("clipboard_delete", { id }),
+  /** Restaura o último item removido dentro da janela de 8 segundos. */
+  undoDelete: () => call<boolean>("clipboard_undo_delete"),
   clear: () => call<void>("clipboard_clear"),
   clearUnpinned: () => call<number>("clipboard_clear_unpinned"),
   setEnabled: (enabled: boolean) =>
@@ -200,9 +204,11 @@ export function detalhe(item: ClipboardItem, now = Date.now()): string {
 export type ClipboardKeyCommand =
   | { kind: "move"; delta: 1 | -1 }
   | { kind: "paste" }
+  | { kind: "pastePlain" }
   | { kind: "copy" }
   | { kind: "pin" }
   | { kind: "remove" }
+  | { kind: "undo" }
   | { kind: "preview" }
   | { kind: "escape" };
 
@@ -210,10 +216,9 @@ export const CLIPBOARD_FOOTER_HINTS: readonly {
   keys: string;
   label: string;
 }[] = [
-  { keys: "↑↓", label: "Navegar" },
   { keys: "Enter", label: "Colar" },
+  { keys: "Ctrl+Shift+Enter", label: "Sem formatação" },
   { keys: "Shift+Enter", label: "Copiar" },
-  { keys: "Ctrl+P", label: "Fixar" },
 ];
 
 export const CLIPBOARD_CLOSE_HINT = { keys: "Esc", label: "Fechar" } as const;
@@ -244,6 +249,15 @@ export function clipboardKeyCommand(
     if (ctx.inPreview) return null;
     return { kind: "move", delta: -1 };
   }
+  if (
+    e.key === "Enter" &&
+    (e.ctrlKey || e.metaKey) &&
+    e.shiftKey &&
+    !e.altKey
+  ) {
+    if (ctx.isNonRowButton) return null;
+    return { kind: "pastePlain" };
+  }
   if (e.key === "Enter" && !e.ctrlKey && !e.altKey && !e.metaKey) {
     if (ctx.isNonRowButton) return null;
     return e.shiftKey ? { kind: "copy" } : { kind: "paste" };
@@ -255,6 +269,15 @@ export function clipboardKeyCommand(
     e.key.toLowerCase() === "p"
   ) {
     return { kind: "pin" };
+  }
+  if (
+    (e.ctrlKey || e.metaKey) &&
+    !e.altKey &&
+    !e.shiftKey &&
+    e.key.toLowerCase() === "z"
+  ) {
+    if (ctx.inSearch && ctx.searchHasText) return null;
+    return { kind: "undo" };
   }
   if (e.key === "Delete" && !e.altKey && !e.metaKey) {
     if (ctx.inSearch && ctx.searchHasText && !e.ctrlKey) return null;

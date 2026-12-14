@@ -1192,9 +1192,10 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     );
 
     const tabs = mount.querySelectorAll('[role="tab"]');
-    assert.equal(tabs.length, 5);
+    assert.equal(tabs.length, 6);
     assert.equal(tabs[0].id, "hub-palette-tab-all");
     assert.equal(tabs[1].id, "hub-palette-tab-actions");
+    assert.equal(tabs[5].id, "hub-palette-tab-clipboard");
     for (const tab of tabs) {
       assert.equal(tab.getAttribute("aria-controls"), "hub-palette-panel");
     }
@@ -1210,12 +1211,12 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     assert.equal(tabs[1].getAttribute("tabindex"), "0");
     assert.equal(tabs[1].getAttribute("aria-selected"), "true");
 
-    // End jumps to the last tab ("snippets"); Home jumps back to "all".
+    // End jumps to the last tab ("clipboard"); Home jumps back to "all".
     tabs[1].fire("keydown", { key: "End" });
-    assert.equal(tabs[4].getAttribute("tabindex"), "0");
-    assert.equal(tabs[4].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[5].getAttribute("tabindex"), "0");
+    assert.equal(tabs[5].getAttribute("aria-selected"), "true");
 
-    tabs[4].fire("keydown", { key: "Home" });
+    tabs[5].fire("keydown", { key: "Home" });
     assert.equal(tabs[0].getAttribute("tabindex"), "0");
     assert.equal(tabs[0].getAttribute("aria-selected"), "true");
 
@@ -1317,6 +1318,187 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
       anchor: undefined,
       target: undefined,
     });
+  } finally {
+    palette.destroy();
+    mount.remove();
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
+});
+
+test("CommandPalette - clipboard scope searches, copies via ClipboardBridge.copy, and never persists to localStorage", async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+
+  const invoked = [];
+  let clipboardSnapshot = [
+    {
+      id: 101,
+      kind: "image",
+      preview: "",
+      snippet: "",
+      chars: 0,
+      lines: 0,
+      thumb: "data:image/png;base64,AA==",
+      width: 1280,
+      height: 720,
+      pinned: false,
+      atMs: Date.now() - 120_000,
+      sourceApp: "Figma",
+      sourceAppId: "figma",
+      files: [],
+      persisted: false,
+    },
+    {
+      id: 102,
+      kind: "text",
+      preview: "SELECT id, status FROM invoices WHERE paid = true",
+      snippet: "SELECT id, status FROM invoices WHERE paid = true",
+      chars: 49,
+      lines: 1,
+      thumb: "",
+      width: 0,
+      height: 0,
+      pinned: true,
+      atMs: Date.now() - 300_000,
+      sourceApp: "VS Code",
+      sourceAppId: "code",
+      files: [],
+      persisted: true,
+    },
+  ];
+
+  globalThis.__TAURI_INTERNALS__ = {
+    invoke: async (cmd, args) => {
+      invoked.push([cmd, args]);
+      if (cmd === "clipboard_search") {
+        return {
+          enabled: true,
+          items: [...clipboardSnapshot],
+          totalMatches: clipboardSnapshot.length,
+          totalItems: clipboardSnapshot.length,
+          pinnedCount: 1,
+          maxItems: 50,
+        };
+      }
+      if (cmd === "clipboard_copy") {
+        return true;
+      }
+      return null;
+    },
+  };
+
+  setLanguage("pt-BR");
+  assert.deepEqual(parsePaletteQuery(":invoices", "all"), {
+    effectiveScope: "clipboard",
+    prefix: ":",
+    term: "invoices",
+  });
+
+  const mount = document.createElement("div");
+  document.body.append(mount);
+  const index = createCommandIndex({
+    getPages: () => [
+      {
+        id: "tasks",
+        title: "Tarefas",
+        groupTitle: "Trabalho",
+        keywords: [],
+      },
+    ],
+    getPageTitle: (id) => id,
+    getPageIcon: () => "sliders",
+    getVisiblePages: () => new Set(["tasks"]),
+    getPlatform: () => "windows",
+    getDictationEnabled: () => true,
+  });
+
+  const palette = createCommandPalette({
+    index,
+    navigate: () => {},
+    setPrefs: async () => {},
+    getDictationEnabled: () => true,
+    mountTarget: mount,
+  });
+
+  try {
+    palette.open();
+    await index.ensureLoaded();
+    await new Promise((r) => setTimeout(r, 0));
+
+    // Switch to clipboard scope tab.
+    const clipboardTab = mount.querySelector("#hub-palette-tab-clipboard");
+    assert.ok(clipboardTab, "clipboard scope tab must exist");
+    clipboardTab.fire("click");
+
+    const rows = mount.querySelectorAll(".hub-palette-row");
+    assert.equal(rows.length, 2);
+    assert.equal(
+      rows[0].querySelector(".hub-palette-row-title")?.textContent,
+      "Imagem · Figma",
+    );
+    assert.ok(
+      rows[0].querySelector(".hub-palette-row-thumb"),
+      "image clipboard item should render thumbnail",
+    );
+    assert.equal(
+      rows[0].querySelector(".hub-palette-enter")?.textContent,
+      "Enter · Copiar",
+    );
+
+    // Live invalidation while open reloads newly copied items.
+    clipboardSnapshot = [
+      {
+        id: 103,
+        kind: "text",
+        preview: "https://docs.lumen.app/clipboard",
+        snippet: "https://docs.lumen.app/clipboard",
+        chars: 32,
+        lines: 1,
+        thumb: "",
+        width: 0,
+        height: 0,
+        pinned: false,
+        atMs: Date.now() - 5_000,
+        sourceApp: "Chrome",
+        sourceAppId: "chrome",
+        files: [],
+        persisted: true,
+      },
+      ...clipboardSnapshot,
+    ];
+    palette.invalidate();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.equal(mount.querySelectorAll(".hub-palette-row").length, 3);
+
+    // Pressing Enter copies the selected clipboard item and never writes it to localStorage.
+    const scrim = mount.querySelector(".hub-palette-scrim");
+    scrim.fire("keydown", { key: "Enter" });
+    await new Promise((r) => setTimeout(r, 0));
+
+    assert.ok(
+      invoked.some(
+        ([cmd, args]) => cmd === "clipboard_copy" && args.id === 103,
+      ),
+      "Enter on clipboard row must invoke clipboard_copy",
+    );
+    const savedRecents = store.get("lumen.palette.recent");
+    assert.equal(
+      savedRecents,
+      undefined,
+      "localStorage lumen.palette.recent must never store clipboard items",
+    );
+    assert.equal(
+      index.getRecents().filter((r) => r.kind === "clipboard").length,
+      0,
+    );
   } finally {
     palette.destroy();
     mount.remove();

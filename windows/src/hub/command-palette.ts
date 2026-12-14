@@ -3,6 +3,7 @@
 // accessibility: role="dialog", aria-modal="true", focus trapping (trapFocus),
 // focus restoration on close, and screen-reader announcements (announce).
 
+import { ClipboardBridge } from "../core/area-transferencia";
 import { Bridge, TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
 import { KanbanBridge, type KanbanCard } from "../core/kanban";
@@ -80,7 +81,7 @@ function isButtonOrTabTarget(target: EventTarget | null): boolean {
 
 const SCOPE_TABS: {
   id: PaletteScope;
-  prefix?: ">" | "#" | "@" | "/";
+  prefix?: ">" | "#" | "@" | "/" | ":";
   label: () => string;
 }[] = [
   { id: "all", label: () => t("All") },
@@ -88,6 +89,7 @@ const SCOPE_TABS: {
   { id: "tasks", prefix: "#", label: () => t("Tasks") },
   { id: "notes", prefix: "@", label: () => t("Annotations") },
   { id: "snippets", prefix: "/", label: () => t("Snippets") },
+  { id: "clipboard", prefix: ":", label: () => t("Clipboard short") },
 ];
 
 export function createCommandPalette(
@@ -210,6 +212,27 @@ export function createCommandPalette(
 
     if (item.kind === "dictionary") {
       opts.navigate("dictionary");
+      return;
+    }
+
+    if (item.kind === "clipboard") {
+      if (typeof item.clipboardId === "number") {
+        try {
+          const ok = await ClipboardBridge.copy(item.clipboardId);
+          if (ok) {
+            announce(t("Copied to clipboard"), { politeness: "polite" });
+          } else {
+            announce(t("Could not copy clipboard item"), {
+              politeness: "assertive",
+            });
+          }
+        } catch {
+          announce(t("Could not copy clipboard item"), {
+            politeness: "assertive",
+          });
+        }
+      }
+      opts.index.invalidate();
       return;
     }
 
@@ -361,8 +384,17 @@ export function createCommandPalette(
 
       for (const item of group.items) {
         const rowIndex = renderedRows.length;
-        const iconBox = h("div", { class: "hub-palette-row-icon" });
-        iconBox.append(icon(item.icon));
+        const iconBox = item.thumb
+          ? h("img", {
+              class: "hub-palette-row-thumb",
+              src: item.thumb,
+              alt: "",
+            })
+          : (() => {
+              const box = h("div", { class: "hub-palette-row-icon" });
+              box.append(icon(item.icon));
+              return box;
+            })();
 
         const titleEl = h("div", {
           class: item.mono
@@ -388,7 +420,7 @@ export function createCommandPalette(
         );
         const enterKbd = h("kbd", {
           class: "hub-palette-enter",
-          text: "Enter",
+          text: item.kind === "clipboard" ? t("Enter · Copy") : "Enter",
           style: "display:none",
         });
 
@@ -640,7 +672,7 @@ export function createCommandPalette(
         h(
           "span",
           { class: "hub-palette-hint" },
-          h("kbd", { class: "hub-palette-kbd sm", text: "> # @ /" }),
+          h("kbd", { class: "hub-palette-kbd sm", text: "> # @ / :" }),
           h("span", { text: t("Filter") }),
         ),
       ),
@@ -784,7 +816,16 @@ export function createCommandPalette(
       else open();
     },
     isOpen: () => opened,
-    invalidate: () => opts.index.invalidate(),
+    invalidate() {
+      opts.index.invalidate();
+      if (opened) {
+        void opts.index.ensureLoaded().then((updated) => {
+          if (opened && updated) {
+            renderResults(false);
+          }
+        });
+      }
+    },
     destroy() {
       close();
     },

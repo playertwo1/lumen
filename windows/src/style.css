@@ -6152,6 +6152,33 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   opacity: 0.85;
 }
 
+.cb-plain-paste-btn {
+  flex: 0 0 auto;
+  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: #ccc7bf;
+  font: 500 10.5px var(--font);
+  cursor: default;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.cb-plain-paste-btn:hover {
+  background: rgba(243, 238, 230, 0.1);
+  color: #f3eee6;
+}
+
+.cb-plain-paste-btn:focus-visible,
+.cb-undo-btn:focus-visible {
+  outline: 2px solid #e99a3d;
+  outline-offset: 2px;
+}
+
 .cb-status-region {
   flex: 0 0 auto;
 }
@@ -6233,6 +6260,11 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   overflow-y: auto;
 }
 
+.cb-preview.cb-preview-image .cb-preview-body {
+  max-height: 98px;
+  overflow: hidden;
+}
+
 .cb-preview-pre {
   margin: 0;
   padding: 5px 7px;
@@ -6249,16 +6281,58 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .cb-preview-img-wrap {
   display: flex;
   justify-content: center;
+  align-items: center;
   padding: 4px;
   border-radius: 7px;
   background: #0e0e11;
+  border: 1px solid rgba(243, 238, 230, 0.08);
 }
 
 .cb-preview-img {
-  max-height: 54px;
+  max-height: 88px;
   max-width: 100%;
-  border-radius: 4px;
+  width: auto;
+  height: auto;
+  border-radius: 5px;
   object-fit: contain;
+}
+
+.cb-undo-banner {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: 9px;
+  background: #1b1b1e;
+  border: 1px solid rgba(243, 238, 230, 0.12);
+}
+
+.cb-undo-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 500 11px var(--font);
+  color: #f3eee6;
+}
+
+.cb-undo-label svg {
+  color: #aaa6a0;
+}
+
+.cb-undo-btn {
+  border: 0;
+  background: transparent;
+  padding: 2px 4px;
+  border-radius: 5px;
+  color: #e99a3d;
+  font: 600 11px var(--font);
+  cursor: pointer;
+}
+
+.cb-undo-btn:hover {
+  text-decoration: underline;
 }
 
 .cb-preview-empty {
