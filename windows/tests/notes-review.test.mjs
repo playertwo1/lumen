@@ -63,7 +63,31 @@ async function openPage(t, notes, handlers = {}) {
   t.mock.method(globalThis, "clearInterval", () => {});
   const seen = [];
   t.mock.method(internals, "invoke", async (cmd, args) => {
-    if (cmd === "notes_state") return { notes, recording: null, working: [] };
+    if (cmd === "notes_list") {
+      return {
+        notes: notes.map((n) => ({
+          id: n.id,
+          title: n.title,
+          start: n.start,
+          startLocal: n.startLocal ?? "",
+          status: n.status,
+          summary: n.summary ?? null,
+          keyPoints: n.keyPoints ?? [],
+          todos: n.todos ?? [],
+          review: n.review,
+          commentCount: n.comments?.length ?? 0,
+        })),
+        recording: null,
+        working: [],
+      };
+    }
+    if (cmd === "notes_get") {
+      return {
+        note: notes.find((n) => n.id === args?.id) ?? null,
+        recording: null,
+        working: [],
+      };
+    }
     if (handlers[cmd]) {
       seen.push([cmd, args]);
       return handlers[cmd](args);

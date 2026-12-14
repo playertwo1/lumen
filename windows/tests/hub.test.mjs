@@ -941,22 +941,20 @@ test("command palette keyboard navigation executes actions, copies snippets with
         },
       };
     }
-    if (cmd === "notes_state") {
+    if (cmd === "notes_list") {
       calls.push([cmd, args]);
       return {
         notes: [
           {
             id: "note-99",
             title: "Revisão da proposta comercial",
-            titleEdited: true,
             start: Date.UTC(2026, 11, 12, 14, 0),
             status: "ready",
-            speakers: [],
-            lines: [],
             summary: "",
             keyPoints: [],
             todos: [],
             startLocal: "Ontem",
+            commentCount: 0,
           },
         ],
         recording: null,

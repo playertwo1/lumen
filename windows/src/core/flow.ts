@@ -296,12 +296,15 @@ export type NotesView = "review" | "all" | "archived";
 export type ReviewAction = "send" | "keep" | "archive" | "restore";
 
 /** Notas esperando revisão (em Revisar). */
-export function reviewCount(notes: Note[]): number {
+export function reviewCount(notes: readonly { review?: NoteReview }[]): number {
   return notes.filter((n) => n.review === "pending").length;
 }
 
 /** O que cada aba mostra: Revisar = pendentes; Todas = tudo menos arquivadas; Arquivadas = só elas. */
-export function notesForView(notes: Note[], view: NotesView): Note[] {
+export function notesForView<T extends { review?: NoteReview }>(
+  notes: readonly T[],
+  view: NotesView,
+): T[] {
   switch (view) {
     case "review":
       return notes.filter((n) => n.review === "pending");
@@ -381,8 +384,28 @@ export function noteMatches(note: Note, query: string): boolean {
   );
 }
 
+export interface NoteSummary {
+  id: string;
+  title: string;
+  start: number;
+  startLocal: string;
+  status: Note["status"];
+  summary?: string | null;
+  keyPoints: string[];
+  todos: Todo[];
+  review?: NoteReview;
+  origin?: string | null;
+  commentCount: number;
+}
+
 export interface NotesState {
   notes: Note[];
+  recording: string | null;
+  working: string[];
+}
+
+export interface NotesList {
+  notes: NoteSummary[];
   recording: string | null;
   working: string[];
 }
@@ -502,6 +525,7 @@ export const FlowBridge = {
   dictationDiagnostic: () => call<string | null>("flow_dictation_diagnostic"),
 
   notes: () => call<NotesState>("notes_state"),
+  notesList: () => call<NotesList>("notes_list"),
   note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
   startNote: (mode: CaptureMode = "idea") =>
     callOrThrow<string>("notes_start", { mode }),

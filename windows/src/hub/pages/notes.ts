@@ -7,6 +7,7 @@ import { onEvent } from "../../core/bridge";
 import {
   FlowBridge,
   clock,
+  matchesSearch,
   noteMatches,
   notesForView,
   reviewCount,
@@ -15,9 +16,10 @@ import {
   type CommentSettings,
   type Note,
   type NoteLine,
+  type NoteSummary,
+  type NotesList,
   type NotesView,
   type ReviewAction,
-  type NotesState,
   type PersonasState,
   type SummaryTemplate,
 } from "../../core/flow";
@@ -216,13 +218,17 @@ function personaAvatar(
 
 export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const navTarget = ctx.consumeNavigationTarget?.() ?? null;
-  let state: NotesState = (await FlowBridge.notes()) ?? {
+  let state: NotesList = (await FlowBridge.notesList()) ?? {
     notes: [],
     recording: null,
     working: [],
   };
   let personasState: PersonasState =
     (await FlowBridge.personasState()) ?? defaultPersonasState();
+  const fullNotes = new Map<string, Note>();
+  let allNotesHydrated = false;
+  let searchHydratePromise: Promise<void> | null = null;
+  let selectionToken = 0;
   let templates: SummaryTemplate[] = DEFAULT_SUMMARY_TEMPLATES;
   const loadTemplates = async () => {
     const loaded = await FlowBridge.listNoteTemplates().catch(() => null);
@@ -320,7 +326,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   };
 
   const applyUpdatedNote = (updated: Note) => {
-    state.notes = state.notes.map((n) => (n.id === updated.id ? updated : n));
+    mergeNoteIntoState(updated.id, updated);
     if (!left) {
       drawList(false, [updated.id]);
       drawDetail();
@@ -366,6 +372,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }) as HTMLInputElement;
   search.addEventListener("input", () => {
     query = search.value;
+    if (query.trim() && !allNotesHydrated) {
+      void hydrateAllNotesForSearch();
+    }
     drawList(true);
   });
 
@@ -463,27 +472,126 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     titleEl: HTMLElement;
   } | null = null;
 
+  function toNoteSummary(note: Note): NoteSummary {
+    return {
+      id: note.id,
+      title: note.title,
+      start: note.start,
+      startLocal: note.startLocal ?? "",
+      status: note.status,
+      summary: note.summary ?? null,
+      keyPoints: note.keyPoints ?? [],
+      todos: note.todos ?? [],
+      review: note.review,
+      origin: note.origin ?? null,
+      commentCount: note.comments?.length ?? 0,
+    };
+  }
+
+  function noteSummaryMatches(note: NoteSummary, q: string): boolean {
+    const full = fullNotes.get(note.id);
+    if (full) return noteMatches(full, q);
+    return matchesSearch(
+      [
+        note.title,
+        note.summary ?? "",
+        ...note.keyPoints,
+        ...note.todos.map((x) => x.text),
+      ].join("\n"),
+      q,
+    );
+  }
+
+  function hydrateAllNotesForSearch(): Promise<void> {
+    if (allNotesHydrated) return Promise.resolve();
+    if (searchHydratePromise) return searchHydratePromise;
+    const startGen = fullReloadGen;
+    const req = (async () => {
+      const fullState = await FlowBridge.notes();
+      if (left || startGen !== fullReloadGen) return;
+      if (fullState?.notes) {
+        for (const fullNote of fullState.notes) {
+          fullNotes.set(fullNote.id, fullNote);
+        }
+        allNotesHydrated = true;
+        if (query.trim()) drawList();
+      }
+    })().finally(() => {
+      if (searchHydratePromise === req) searchHydratePromise = null;
+    });
+    searchHydratePromise = req;
+    return req;
+  }
+
   function mergeNoteIntoState(id: string, note: Note | null): void {
     if (note === null) {
       state.notes = state.notes.filter((n) => n.id !== id);
+      fullNotes.delete(id);
       eventDetectCache.delete(id);
       return;
     }
+    fullNotes.set(note.id, note);
+    const summaryNote = toNoteSummary(note);
     const idx = state.notes.findIndex((n) => n.id === note.id);
     if (idx !== -1 && state.notes[idx].start === note.start) {
-      state.notes[idx] = note;
+      state.notes[idx] = summaryNote;
       return;
     }
     if (idx !== -1) state.notes.splice(idx, 1);
     const ins = state.notes.findIndex((n) => n.start < note.start);
-    if (ins === -1) state.notes.push(note);
-    else state.notes.splice(ins, 0, note);
+    if (ins === -1) state.notes.push(summaryNote);
+    else state.notes.splice(ins, 0, summaryNote);
+  }
+
+  async function loadSelectedNote(
+    id: string | null,
+    render = true,
+  ): Promise<void> {
+    let targetId = id;
+    while (targetId) {
+      if (fullNotes.has(targetId)) return;
+      const token = ++selectionToken;
+      const startGen = fullReloadGen;
+      const snap = await FlowBridge.note(targetId);
+      if (
+        left ||
+        startGen !== fullReloadGen ||
+        token !== selectionToken ||
+        selected !== targetId
+      ) {
+        return;
+      }
+      if (!snap) return;
+      state.recording = snap.recording;
+      state.working = snap.working;
+      if (snap.note === null) {
+        mergeNoteIntoState(targetId, null);
+        selected = state.notes[0]?.id ?? null;
+        if (render) drawList();
+        targetId = selected;
+        if (!targetId) {
+          if (render) drawDetail();
+          return;
+        }
+        continue;
+      }
+      mergeNoteIntoState(targetId, snap.note);
+      if (render) {
+        drawList(false, [targetId]);
+        drawDetail();
+      }
+      return;
+    }
   }
 
   const reloadAll = async () => {
     const gen = ++fullReloadGen;
-    const next = await FlowBridge.notes();
+    selectionToken++;
+    const next = await FlowBridge.notesList();
     if (left || gen !== fullReloadGen) return;
+    fullNotes.clear();
+    allNotesHydrated = false;
+    searchHydratePromise = null;
     if (next) state = next;
     const keepIds = new Set(state.notes.map((n) => n.id));
     for (const cachedId of eventDetectCache.keys()) {
@@ -493,6 +601,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       selected = state.notes[0]?.id ?? null;
     } else if (!selected && state.notes.length > 0) {
       selected = state.recording ?? state.notes[0]?.id ?? null;
+    }
+    if (selected) {
+      await loadSelectedNote(selected, false);
+      if (left || gen !== fullReloadGen) return;
+    }
+    if (query.trim()) {
+      void hydrateAllNotesForSearch();
     }
     drawList();
     drawDetail();
@@ -528,7 +643,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             selected = state.notes[0]?.id ?? null;
           }
           drawList();
-          if (selected !== prevSel) drawDetail();
+          if (selected !== prevSel) {
+            drawDetail();
+            if (selected && !fullNotes.has(selected)) {
+              void loadSelectedNote(selected);
+            }
+          }
         } else {
           const wasSelected = selected === id;
           state.recording = snap.recording;
@@ -549,10 +669,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               (wasSelected && snap.note === null) ||
               selectedChanged)
           ) {
-            const activeNote =
-              state.notes.find((n) => n.id === selected) ?? null;
+            const activeNote = selected
+              ? (fullNotes.get(selected) ?? null)
+              : null;
             if (!(activeNote && patchLiveTranscript(activeNote))) {
               drawDetail();
+              if (selected && !fullNotes.has(selected)) {
+                void loadSelectedNote(selected);
+              }
             }
           }
         }
@@ -843,8 +967,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let renderedWorking = new Set<string>(state.working);
   let renderedRecordingForItems: string | null = state.recording;
 
-  function noteItemMeta(n: Note): string {
-    const commentCount = n.comments?.length ?? 0;
+  function noteItemMeta(n: NoteSummary): string {
+    const commentCount = n.commentCount ?? 0;
     const meta =
       n.status === "recording"
         ? t("Recording…")
@@ -862,7 +986,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return reviewText + meta;
   }
 
-  function updateNoteItem(item: HTMLButtonElement, n: Note): void {
+  function updateNoteItem(item: HTMLButtonElement, n: NoteSummary): void {
     const isCurrent = n.id === selected && !showPersonas;
     item.className = isCurrent ? "hub-note-item on" : "hub-note-item";
     if (isCurrent) item.setAttribute("aria-current", "true");
@@ -884,7 +1008,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  function createNoteItem(n: Note): HTMLButtonElement {
+  function createNoteItem(n: NoteSummary): HTMLButtonElement {
     const noteId = n.id;
     const item = h(
       "button",
@@ -899,7 +1023,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           commentError = "";
           resetInlineEditors();
           drawList();
-          drawDetail();
+          if (fullNotes.has(noteId)) {
+            selectionToken++;
+            drawDetail();
+          } else {
+            drawDetail();
+            void loadSelectedNote(noteId);
+          }
         },
       },
       h("span", { class: "t" }, h("span", { class: "t-label", text: n.title })),
@@ -913,9 +1043,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     syncSidebarControls();
     if (typing) search.focus();
 
+    if (query.trim() && !allNotesHydrated) {
+      void hydrateAllNotesForSearch();
+    }
+
     const inView =
       state.notes.length > 0 ? notesForView(state.notes, view) : [];
-    const filtered = inView.filter((x) => noteMatches(x, query));
+    const filtered = inView.filter((x) => noteSummaryMatches(x, query));
     const nextIds = filtered.map((n) => n.id);
     const nextDays = filtered.map((n) => new Date(n.start).toDateString());
     const nextSelectedId = showPersonas ? null : selected;
@@ -1694,7 +1828,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     clear(detail);
-    const note = state.notes.find((n) => n.id === selected);
+    const note = selected ? (fullNotes.get(selected) ?? null) : null;
+    if (!note && selected && state.notes.some((n) => n.id === selected)) {
+      detail.append(
+        h(
+          "div",
+          { class: "hub-card notes-doc-sheet" },
+          loadingState("Carregando anotação…"),
+        ),
+      );
+      return;
+    }
     if (!note) {
       const actions: HTMLElement[] = [
         button(
@@ -2152,7 +2296,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     actionError = "";
     try {
       const next = await FlowBridge.setNoteReview(id, action);
-      state.notes = state.notes.map((n) => (n.id === id ? next : n));
+      mergeNoteIntoState(id, next);
     } catch (err) {
       actionError = String(err).replace(/^Error:\s*/, "");
     } finally {
@@ -2177,7 +2321,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     drawDetail();
     try {
       const next = await FlowBridge.noteToTask(draft.id, draft.title);
-      state.notes = state.notes.map((n) => (n.id === draft.id ? next : n));
+      mergeNoteIntoState(draft.id, next);
       taskDraft = null;
     } catch (err) {
       draft.busy = false;
@@ -3431,6 +3575,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return true;
   }
 
+  if (selected) {
+    await loadSelectedNote(selected, false);
+  }
   drawList();
   drawDetail();
   if (targetNote) {

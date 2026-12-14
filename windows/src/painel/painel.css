@@ -1590,6 +1590,12 @@ dialog.pn-zoom::backdrop {
   color: var(--dim);
 }
 
+.pn-group h3 {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+
 .pn-group-count {
   padding: 1px 8px;
   border-radius: 999px;
@@ -2750,6 +2756,12 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   font: 600 14px var(--font);
 }
 
+.pn-q-col-head h2 {
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}
+
 .pn-q-count {
   min-width: 22px;
   padding: 1px 8px;
@@ -2907,6 +2919,10 @@ button.pn-q-open:focus-visible {
 .pn-q-done {
   all: unset;
   box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
   cursor: pointer;
   padding: 3px 10px;
   border-radius: 999px;

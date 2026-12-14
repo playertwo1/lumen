@@ -605,6 +605,71 @@ test("CommandIndex - falls back gracefully when Tauri bridges return null in bro
   }
 });
 
+test("CommandIndex - defaultLoadLocalData invokes notes_list instead of notes_state", async () => {
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  const invoked = [];
+  globalThis.__TAURI_INTERNALS__ = {
+    invoke: async (cmd) => {
+      invoked.push(cmd);
+      if (cmd === "tasks_state") return { items: [] };
+      if (cmd === "notes_list") {
+        return {
+          notes: [
+            {
+              id: "n-sum-1",
+              title: "Planejamento trimestral",
+              start: Date.UTC(2026, 11, 10, 9, 0),
+              startLocal: "10/12 09:00",
+              status: "ready",
+              summary: "Definir metas do trimestre",
+              keyPoints: ["Foco em latência"],
+              todos: [],
+              review: "kept",
+              commentCount: 2,
+            },
+          ],
+          recording: null,
+          working: [],
+        };
+      }
+      if (cmd === "flow_snippets") return [];
+      if (cmd === "flow_words") return { words: [], replacements: [] };
+      return null;
+    },
+  };
+  try {
+    setLanguage("pt-BR");
+    const pages = visibleSearchPages("windows", true);
+    const visible = new Set(pages.map((p) => p.id));
+    const index = createCommandIndex({
+      getPages: () => pages,
+      getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
+      getPageIcon: (id) =>
+        ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
+      getVisiblePages: () => visible,
+      getPlatform: () => "windows",
+      getDictationEnabled: () => true,
+    });
+
+    await index.ensureLoaded();
+    assert.ok(
+      invoked.includes("notes_list"),
+      "CommandIndex must invoke notes_list",
+    );
+    assert.ok(
+      !invoked.includes("notes_state"),
+      "CommandIndex must not invoke notes_state",
+    );
+
+    const hits = index.query("@latencia", "all");
+    assert.equal(hits.length, 1);
+    assert.equal(hits[0].items[0].itemId, "n-sum-1");
+  } finally {
+    setLanguage("en");
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
+});
+
 test("CommandIndex - active tasks sort before done tasks and groups truncate at MAX_PER_GROUP (6)", async () => {
   const makeTask = (id, text, done) => ({
     id,
