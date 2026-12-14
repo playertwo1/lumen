@@ -41,6 +41,7 @@ const { setLanguage, tl, t } = await import("../src/i18n/i18n.ts");
 const hubUi = await import("../src/hub/ui.ts");
 const settingsParts = await import("../src/settings/parts.ts");
 const settingsMain = await import("../src/settings/main.ts");
+const { generalSection } = await import("../src/settings/page-general.ts");
 const { dictionaryPage, snippetsPage } = await import(
   "../src/hub/pages/words.ts"
 );
@@ -277,7 +278,7 @@ test("settings toggle(), setSwitch(), labeledRow(), and generalSection() keep .o
   assert.equal(sw.getAttribute("aria-describedby"), hint.id);
 
   // generalSection wires all selects, inputs, and switches
-  const sec = settingsMain.generalSection();
+  const sec = generalSection();
   for (const s of sec.find("SELECT")) {
     const hasFor = sec
       .find("LABEL")

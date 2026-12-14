@@ -117,12 +117,34 @@ import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
 import { DesktopLink } from "./desktop";
 import type { ViewCommand } from "./shortcuts";
-import { PainelBridge, bigShape, type PainelArea } from "../core/painel";
+import type { PainelArea } from "../core/painel";
 import type { PainelHandle } from "../painel/painel";
-import { Falas } from "../core/bom-dia";
-import { cutucadaCompromisso } from "../core/falas";
+import { notifyFalaLeave } from "../core/bom-dia-slot";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
 import { reducedMotion } from "../core/motion";
+
+function cached<T>(load: () => Promise<T>): () => Promise<T> {
+  let pending: Promise<T> | null = null;
+  return () => {
+    if (!pending) {
+      pending = load().catch((err) => {
+        pending = null;
+        throw err;
+      });
+    }
+    return pending;
+  };
+}
+
+let cachedBigShape: typeof import("../core/painel").bigShape | null = null;
+const loadPainelCore = cached(() =>
+  import("../core/painel").then((mod) => {
+    cachedBigShape = mod.bigShape;
+    return mod;
+  }),
+);
+const loadBomDia = cached(() => import("../core/bom-dia"));
+const loadFalas = cached(() => import("../core/falas"));
 
 /** Past this many px a press on the island drags it: more than Mochi's 3 px, so clicks stay clicks. */
 const ISLAND_DRAG_THRESHOLD = 8;
@@ -1253,6 +1275,10 @@ export class Island {
     this.silentReveal = true;
     let outcome: "shown" | "muted" | "fallback" = "fallback";
     try {
+      const [{ Falas }, { cutucadaCompromisso }] = await Promise.all([
+        loadBomDia(),
+        loadFalas(),
+      ]);
       outcome = await Falas.cutucarResultado(
         this,
         cutucadaCompromisso(event, Date.now()),
@@ -1826,10 +1852,18 @@ export class Island {
 
   /** Without Rust (a browser on a dev server) there is no display to ask: the viewport stands in. */
   private fallbackPainelSize(): { w: number; h: number } {
-    return bigShape({
-      width: window.innerWidth || PANEL_W,
-      height: window.innerHeight || PANEL_H,
+    if (cachedBigShape) {
+      return cachedBigShape({
+        width: window.innerWidth || PANEL_W,
+        height: window.innerHeight || PANEL_H,
+      });
+    }
+    void loadPainelCore().then(() => {
+      if (State.mode === "expanded" && State.view === "painel") {
+        this.animateGeometry(false);
+      }
     });
+    return { w: PANEL_W, h: PANEL_H };
   }
 
   /** Click on the character of an open island: grow into the big panel, or shrink back. */
@@ -1872,8 +1906,12 @@ export class Island {
       this.painelRestoreTimer = null;
     }
     this.painelOpening = true;
-    let grown: Awaited<ReturnType<typeof PainelBridge.expand>>;
+    let PainelBridge: typeof import("../core/painel").PainelBridge;
+    let grown: Awaited<
+      ReturnType<typeof import("../core/painel").PainelBridge.expand>
+    >;
     try {
+      ({ PainelBridge } = await loadPainelCore());
       grown = await PainelBridge.expand();
     } finally {
       this.painelOpening = false;
@@ -1933,6 +1971,7 @@ export class Island {
   /** The display changed under an open panel (another scale, another place): the same panel, resized. */
   async refreshPainelSize() {
     if (!this.windowBig || State.view !== "painel") return;
+    const { PainelBridge } = await loadPainelCore();
     const grown = await PainelBridge.size();
     if (!grown.ok || State.view !== "painel") return;
     this.painelSize = { w: grown.value.width, h: grown.value.height };
@@ -1978,7 +2017,9 @@ export class Island {
         )
           return;
         this.windowBig = false;
-        void PainelBridge.collapse();
+        void loadPainelCore().then(({ PainelBridge }) =>
+          PainelBridge.collapse(),
+        );
       }, PAINEL_SHRINK_MS);
     }
   }
@@ -3071,7 +3112,7 @@ export class Island {
   private syncDom() {
     const expanded = State.mode === "expanded";
     // Ao sair da vista fala (fechada, trocada ou recolhida), para a voz e registra dispensa se pendente.
-    if (!expanded || State.view !== "fala") Falas.aoSair();
+    if (!expanded || State.view !== "fala") notifyFalaLeave();
     const greetingActive = expanded && State.view === "greeting";
 
     const live = expanded && !greetingActive;

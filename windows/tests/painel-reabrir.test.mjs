@@ -63,6 +63,9 @@ test("fechar e reabrir o painel em 300 ms termina com a janela grande", async ()
     const island = new Island(dom.root());
 
     const first = island.openPainel();
+    await flush();
+    await new Promise((r) => setImmediate(r));
+    await flush();
     mock.timers.tick(0);
     await first;
     assert.equal(State.view, "painel");

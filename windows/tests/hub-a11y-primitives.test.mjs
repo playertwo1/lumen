@@ -330,6 +330,8 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
     t("Open command palette (Ctrl+K)"),
   );
   trigger.fire("click");
+  await new Promise((r) => setImmediate(r));
+  for (let i = 0; i < 10; i++) await Promise.resolve();
 
   const dialog = document.body.querySelector(".hub-palette-scrim");
   const input = document.body.querySelector(".hub-palette-input");

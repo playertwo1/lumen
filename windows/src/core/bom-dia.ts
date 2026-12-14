@@ -44,6 +44,7 @@ import {
 } from "./falas";
 import { popAllowed } from "./music";
 import { LUMEN_WINDOWS } from "../i18n/i18n";
+import { registerFalaLeaveHandler } from "./bom-dia-slot";
 
 export interface FalaHost {
   /** Abre a vista; `false` quando o perfil "só avisos importantes" barrou a abertura. */
@@ -710,6 +711,7 @@ class FalasController {
 }
 
 export const Falas = new FalasController();
+registerFalaLeaveHandler(() => Falas.aoSair());
 
 /**
  * Trata o evento `proativo-aviso` vindo do broker Rust:
