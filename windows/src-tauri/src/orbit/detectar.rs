@@ -104,11 +104,6 @@ pub fn running_deno_cmdlines() -> Vec<String> {
     }
 }
 
-#[cfg(not(windows))]
-pub fn running_deno_cmdlines() -> Vec<String> {
-    Vec::new()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -168,10 +163,7 @@ mod tests {
 
     #[test]
     fn reads_a_config_flag_path() {
-        #[cfg(windows)]
         let line = "deno task --config=C:\\exemplo\\orbit-pj\\deno.json start";
-        #[cfg(not(windows))]
-        let line = "deno task --config=/exemplo/orbit-pj/deno.json start";
         let dirs = dirs_from_cmdline(line);
         assert!(dirs.iter().any(|d| d.ends_with("orbit-pj")), "{dirs:?}");
     }

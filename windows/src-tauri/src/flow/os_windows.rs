@@ -43,7 +43,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 use super::logic::{
-    is_foreign_modifier_held, is_menu_key, is_modifier_code, mask_step, Combo, ComboEdge, MaskStep,
+    is_foreign_modifier_held, is_menu_key, is_modifier_code, mask_step, should_cancel_on_other_key,
+    Combo, ComboEdge, MaskStep,
 };
 use super::KeyEvent;
 
@@ -84,15 +85,6 @@ const PASTE_STEP_DELAY_MS: u64 = 12;
 /// produce nothing on standard non-AltGr layouts (US QWERTY).
 const ALTGR_PROBE_VKS: [u32; 9] = [0x31, 0x32, 0x33, 0x34, 0x41, 0x43, 0x45, 0x51, 0x57];
 
-/// Modifier keys never count as "another key": AltGr even sends a fake left
-/// Ctrl with every right Alt.
-fn is_modifier(vk: u32) -> bool {
-    matches!(
-        vk,
-        0x10 | 0x11 | 0x12 | VK_LSHIFT..=VK_RMENU | VK_LWIN | VK_RWIN | 0x14
-    )
-}
-
 /// A KeyboardEvent.code name → its virtual key.
 pub fn code_vk(code: &str) -> Option<u32> {
     let vk = match code {
@@ -129,11 +121,13 @@ pub fn code_vk(code: &str) -> Option<u32> {
 }
 
 /// The shortcut being watched: its keys' virtual keys, which are modifiers,
-/// and which are down.
+/// which are down, and whether the current hold was suppressed by a foreign
+/// modifier being held on press.
 struct Watch {
     vks: Vec<u32>,
     modifier: Vec<bool>,
     combo: Combo,
+    suppressed: bool,
 }
 
 /// One watched shortcut with its channel. All active slots share a single
@@ -189,11 +183,6 @@ pub fn set_cancel_key(code: &str) {
 
 fn is_vk_down(vk: u32) -> bool {
     (unsafe { GetAsyncKeyState(vk as i32) } as u16) & 0x8000 != 0
-}
-
-/// A Ctrl, Alt (AltGr too) or Win key is down that is not part of the dictation shortcut.
-fn foreign_modifier_held(vks: &[u32]) -> bool {
-    is_foreign_modifier_held(vks, is_vk_down)
 }
 
 fn send(slot: &Slot, event: KeyEvent) {
@@ -328,6 +317,17 @@ unsafe extern "system" fn shared_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
 
 /// One key for one slot. Returns `(swallow_non_modifier, menu_vk_to_mask)`.
 fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> (bool, Option<u32>) {
+    on_key_with(slot, vk, down, up, is_vk_down, foreground_layout_has_altgr)
+}
+
+fn on_key_with(
+    slot: &Slot,
+    vk: u32,
+    down: bool,
+    up: bool,
+    is_down: impl Fn(u32) -> bool,
+    layout_has_altgr: impl FnOnce() -> bool,
+) -> (bool, Option<u32>) {
     let mut guard = slot.watch.lock().unwrap();
     let Some(w) = guard.as_mut() else {
         return (false, None);
@@ -338,17 +338,28 @@ fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> (bool, Option<u32>) {
         }
         if down {
             let vks = &w.vks;
-            w.combo.reconcile(|j| is_vk_down(vks[j]));
+            w.combo.reconcile(|j| is_down(vks[j]));
         }
         let was_all = w.combo.all_held();
         let edge = w.combo.key(i, down);
+        if edge == ComboEdge::Down {
+            if is_foreign_modifier_held(&w.vks, &is_down) {
+                w.suppressed = true;
+                return (false, None);
+            }
+            w.suppressed = false;
+        } else if w.suppressed {
+            if edge == ComboEdge::Up {
+                w.suppressed = false;
+            }
+            return (false, None);
+        }
         // A key that isn't a modifier is the shortcut's own while it is held:
         // its press (the one that completes it), repeats and release.
         let own = !w.modifier[i]
             && (matches!(edge, ComboEdge::Down | ComboEdge::Repeat) || (up && was_all));
         let mask_vk = if edge == ComboEdge::Down {
-            let candidate =
-                menu_vk_for_shortcut(&w.vks, is_vk_down(VK_LCONTROL), foreground_layout_has_altgr);
+            let candidate = menu_vk_for_shortcut(&w.vks, is_down(VK_LCONTROL), layout_has_altgr);
             (mask_step(edge, candidate.is_some(), vk) == MaskStep::AfterDown)
                 .then_some(candidate)
                 .flatten()
@@ -364,32 +375,31 @@ fn on_key(slot: &Slot, vk: u32, down: bool, up: bool) -> (bool, Option<u32>) {
         }
         return (own, mask_vk);
     }
-    drop(guard);
     if !down {
         return (false, None);
     }
     let cancel_vk = slot.cancel_vk.load(Ordering::SeqCst);
-    if vk == cancel_vk {
+    let event = if vk == cancel_vk {
         // The key is only watched, never swallowed. Esc cancels whatever is held;
         // another key leaves Alt+Tab, AltGr+key and the like to the system.
-        let foreign = slot
-            .watch
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|w| foreign_modifier_held(&w.vks));
-        if super::logic::cancel_should_fire(
+        let foreign = is_foreign_modifier_held(&w.vks, &is_down);
+        super::logic::cancel_should_fire(
             if cancel_vk == VK_ESCAPE {
                 "Escape"
             } else {
                 "other"
             },
             foreign,
-        ) {
-            send(slot, KeyEvent::Escape);
-        }
-    } else if !is_modifier(vk) {
-        send(slot, KeyEvent::Other);
+        )
+        .then_some(KeyEvent::Escape)
+    } else if should_cancel_on_other_key(&w.vks, vk) {
+        Some(KeyEvent::Other)
+    } else {
+        None
+    };
+    drop(guard);
+    if let Some(event) = event {
+        send(slot, event);
     }
     (false, None)
 }
@@ -482,6 +492,7 @@ fn listen_in(
         combo: Combo::new(vks.len()),
         vks,
         modifier,
+        suppressed: false,
     });
     *slot.sink.lock().unwrap() = Some(tx);
 
@@ -1037,5 +1048,534 @@ mod tests {
             menu_vk_for_shortcut(&[VK_RCONTROL], false, || panic!("should not query layout")),
             None
         );
+    }
+
+    fn make_test_slot(codes: &[&str]) -> (Slot, mpsc::Receiver<(KeyEvent, Instant)>) {
+        let (tx, rx) = mpsc::channel();
+        let vks: Vec<u32> = codes.iter().map(|c| code_vk(c).unwrap()).collect();
+        let modifier: Vec<bool> = codes.iter().map(|c| is_modifier_code(c)).collect();
+        let slot = Slot {
+            sink: Mutex::new(Some(tx)),
+            watch: Mutex::new(Some(Watch {
+                combo: Combo::new(vks.len()),
+                vks,
+                modifier,
+                suppressed: false,
+            })),
+            cancel_vk: AtomicU32::new(VK_ESCAPE),
+        };
+        (slot, rx)
+    }
+
+    fn drain_events(rx: &mpsc::Receiver<(KeyEvent, Instant)>) -> Vec<KeyEvent> {
+        let mut out = Vec::new();
+        while let Ok((ev, _)) = rx.try_recv() {
+            out.push(ev);
+        }
+        out
+    }
+
+    fn step_logic(
+        logic: &mut super::super::logic::KeyLogic,
+        ev: KeyEvent,
+        t: f64,
+    ) -> super::super::logic::Action {
+        match ev {
+            KeyEvent::Down => logic.key_down(t),
+            KeyEvent::Repeat => logic.key_repeat(t),
+            KeyEvent::Up => logic.key_up(t),
+            KeyEvent::Other => logic.other_key(),
+            KeyEvent::Escape => logic.escape(),
+            _ => super::super::logic::Action::None,
+        }
+    }
+
+    #[test]
+    fn ctrl_alt_v_does_not_start_dictation_mask_menu_or_swallow() {
+        use super::super::logic::{Action, KeyLogic, Phase};
+
+        let (slot, rx) = make_test_slot(&["AltLeft"]);
+        let mut logic = KeyLogic::default();
+        let mut held: Vec<u32> = Vec::new();
+
+        // Ctrl down
+        held.push(VK_LCONTROL);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LCONTROL,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        // Alt down while Ctrl is held: suppressed, no Down, no VK_MASK.
+        held.push(VK_LMENU);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LMENU,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        // V down and up
+        held.push(VK_V as u32);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_V as u32,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        held.retain(|&vk| vk != VK_V as u32);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_V as u32,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        // Alt up while suppressed: clears suppressed without emitting Up.
+        held.retain(|&vk| vk != VK_LMENU);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LMENU,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        // Ctrl up
+        held.retain(|&vk| vk != VK_LCONTROL);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LCONTROL,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+
+        let events = drain_events(&rx);
+        assert!(!events.contains(&KeyEvent::Down));
+        assert!(!events.contains(&KeyEvent::Up));
+        for (idx, ev) in events.into_iter().enumerate() {
+            assert_eq!(step_logic(&mut logic, ev, idx as f64 * 0.1), Action::None);
+        }
+        assert_eq!(logic.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn ctrl_alt_click_through_works_while_left_alt_dictation_stays_suppressed() {
+        let (dictation, dict_rx) = make_test_slot(&["AltLeft"]);
+        let (click_hold, click_rx) = make_test_slot(&["ControlLeft", "AltLeft"]);
+        let mut held: Vec<u32> = Vec::new();
+
+        // Ctrl down
+        held.push(VK_LCONTROL);
+        assert_eq!(
+            on_key_with(
+                &dictation,
+                VK_LCONTROL,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        assert_eq!(
+            on_key_with(
+                &click_hold,
+                VK_LCONTROL,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+
+        // Alt down: dictation is suppressed (no mask), click_hold activates (masks Left Alt).
+        held.push(VK_LMENU);
+        assert_eq!(
+            on_key_with(
+                &dictation,
+                VK_LMENU,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        assert_eq!(
+            on_key_with(
+                &click_hold,
+                VK_LMENU,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, Some(VK_LMENU))
+        );
+
+        // Alt up: dictation stays silent, click_hold ends.
+        held.retain(|&vk| vk != VK_LMENU);
+        assert_eq!(
+            on_key_with(
+                &dictation,
+                VK_LMENU,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        assert_eq!(
+            on_key_with(
+                &click_hold,
+                VK_LMENU,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+
+        // Ctrl up
+        held.retain(|&vk| vk != VK_LCONTROL);
+        assert_eq!(
+            on_key_with(
+                &dictation,
+                VK_LCONTROL,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        assert_eq!(
+            on_key_with(
+                &click_hold,
+                VK_LCONTROL,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+
+        let dict_events = drain_events(&dict_rx);
+        assert!(!dict_events.contains(&KeyEvent::Down));
+        assert!(!dict_events.contains(&KeyEvent::Up));
+        assert_eq!(drain_events(&click_rx), vec![KeyEvent::Down, KeyEvent::Up]);
+    }
+
+    #[test]
+    fn alt_shift_hold_and_one_tap_do_not_finish_or_lock() {
+        use super::super::logic::{Action, KeyLogic, Phase};
+
+        // Case 1: Shift held first, then Alt pressed, Shift released before Alt, Alt repeats & releases.
+        for one_tap in [false, true] {
+            let (slot, rx) = make_test_slot(&["AltLeft"]);
+            let mut logic = KeyLogic::default();
+            logic.one_tap = one_tap;
+            let mut held: Vec<u32> = Vec::new();
+
+            held.push(VK_LSHIFT);
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LSHIFT,
+                    true,
+                    false,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, None)
+            );
+            held.push(VK_LMENU);
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LMENU,
+                    true,
+                    false,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, None)
+            );
+            // Release Shift before Alt: suppressed hold must still ignore Repeat and Up.
+            held.retain(|&vk| vk != VK_LSHIFT);
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LSHIFT,
+                    false,
+                    true,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, None)
+            );
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LMENU,
+                    true,
+                    false,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, None)
+            );
+            held.retain(|&vk| vk != VK_LMENU);
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LMENU,
+                    false,
+                    true,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, None)
+            );
+
+            let events = drain_events(&rx);
+            assert!(!events.contains(&KeyEvent::Down));
+            assert!(!events.contains(&KeyEvent::Repeat));
+            assert!(!events.contains(&KeyEvent::Up));
+            for (idx, ev) in events.into_iter().enumerate() {
+                assert_eq!(step_logic(&mut logic, ev, idx as f64 * 0.5), Action::None);
+            }
+            assert_eq!(logic.phase(), Phase::Idle);
+        }
+
+        // Case 2: Alt pressed first, then Shift pressed during hold (cancels for both hold and one_tap).
+        for one_tap in [false, true] {
+            let (slot, rx) = make_test_slot(&["AltLeft"]);
+            let mut logic = KeyLogic::default();
+            logic.one_tap = one_tap;
+            let mut held: Vec<u32> = Vec::new();
+
+            held.push(VK_LMENU);
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LMENU,
+                    true,
+                    false,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, Some(VK_LMENU))
+            );
+            held.push(VK_LSHIFT);
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LSHIFT,
+                    true,
+                    false,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, None)
+            );
+            held.retain(|&vk| vk != VK_LMENU);
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LMENU,
+                    false,
+                    true,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, None)
+            );
+            held.retain(|&vk| vk != VK_LSHIFT);
+            assert_eq!(
+                on_key_with(
+                    &slot,
+                    VK_LSHIFT,
+                    false,
+                    true,
+                    |vk| held.contains(&vk),
+                    || false
+                ),
+                (false, None)
+            );
+
+            let events = drain_events(&rx);
+            assert_eq!(events, vec![KeyEvent::Down, KeyEvent::Other, KeyEvent::Up]);
+            assert_eq!(step_logic(&mut logic, events[0], 0.0), Action::Start);
+            assert_eq!(step_logic(&mut logic, events[1], 0.05), Action::Cancel);
+            assert_eq!(step_logic(&mut logic, events[2], 0.1), Action::None);
+            assert_eq!(logic.phase(), Phase::Idle);
+        }
+    }
+
+    #[test]
+    fn reverse_order_alt_then_ctrl_cancels_active_hold() {
+        use super::super::logic::{Action, KeyLogic, Phase};
+
+        let (slot, rx) = make_test_slot(&["AltLeft"]);
+        let mut logic = KeyLogic::default();
+        let mut held: Vec<u32> = Vec::new();
+
+        // Alt down starts hold
+        held.push(VK_LMENU);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LMENU,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, Some(VK_LMENU))
+        );
+        // Ctrl down while Alt is held sends Other and cancels hold
+        held.push(VK_LCONTROL);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LCONTROL,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+        // Alt up after long hold must not Finish
+        held.retain(|&vk| vk != VK_LMENU);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LMENU,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || false
+            ),
+            (false, None)
+        );
+
+        let events = drain_events(&rx);
+        assert_eq!(events, vec![KeyEvent::Down, KeyEvent::Other, KeyEvent::Up]);
+        assert_eq!(step_logic(&mut logic, events[0], 0.0), Action::Start);
+        assert_eq!(step_logic(&mut logic, events[1], 0.1), Action::Cancel);
+        assert_eq!(step_logic(&mut logic, events[2], 0.8), Action::None);
+        assert_eq!(logic.phase(), Phase::Idle);
+    }
+
+    #[test]
+    fn abnt2_altgr_dictation_still_starts_and_finishes_without_mask() {
+        use super::super::logic::{Action, KeyLogic, Phase};
+
+        let (slot, rx) = make_test_slot(&["AltRight"]);
+        let mut logic = KeyLogic::default();
+        let mut held: Vec<u32> = Vec::new();
+
+        // Windows sends paired VK_LCONTROL before VK_RMENU on ABNT2 AltGr.
+        held.push(VK_LCONTROL);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LCONTROL,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || true
+            ),
+            (false, None)
+        );
+        held.push(VK_RMENU);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_RMENU,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || true
+            ),
+            (false, None)
+        );
+        // Autorepeat on AltGr
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_RMENU,
+                true,
+                false,
+                |vk| held.contains(&vk),
+                || true
+            ),
+            (false, None)
+        );
+        // Release paired VK_LCONTROL then VK_RMENU
+        held.retain(|&vk| vk != VK_LCONTROL);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_LCONTROL,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || true
+            ),
+            (false, None)
+        );
+        held.retain(|&vk| vk != VK_RMENU);
+        assert_eq!(
+            on_key_with(
+                &slot,
+                VK_RMENU,
+                false,
+                true,
+                |vk| held.contains(&vk),
+                || true
+            ),
+            (false, None)
+        );
+
+        let events = drain_events(&rx);
+        assert_eq!(events, vec![KeyEvent::Down, KeyEvent::Repeat, KeyEvent::Up]);
+        assert_eq!(step_logic(&mut logic, events[0], 0.0), Action::Start);
+        assert_eq!(step_logic(&mut logic, events[1], 0.3), Action::None);
+        assert_eq!(step_logic(&mut logic, events[2], 0.8), Action::Finish);
+        assert_eq!(logic.phase(), Phase::Idle);
     }
 }

@@ -30,7 +30,7 @@ export interface UpdateStatus {
   check: UpdateCheck;
   /** With `rateLimited`: the sentence from Rust, with the local time GitHub lets us ask again. */
   checkMessage?: string | null;
-  platform: "windows" | "linux";
+  platform: "windows";
 }
 
 /** Rust's offers: the question, a version to announce, or the card asked for (tray, Check now). */

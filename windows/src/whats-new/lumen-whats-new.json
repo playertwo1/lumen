@@ -546,7 +546,7 @@
         {
           "icon": "mic",
           "title": { "pt-BR": "Anotador usa o modelo do ditado" },
-          "detail": { "pt-BR": "Ditar ideia funciona com o Whisper ou o Arara PT-BR que você já usa, sem exigir o Parakeet." }
+          "detail": { "pt-BR": "Ditar ideia funciona diretamente com o Whisper ou o Arara PT-BR que você já usa." }
         }
       ]
     },
@@ -779,7 +779,7 @@
         },
         {
           "icon": "mic",
-          "title": { "pt-BR": "Ditado com Whisper sem baixar Parakeet" },
+          "title": { "pt-BR": "Ditado com Whisper local" },
           "detail": { "pt-BR": "O botão e a aba Ditado agora respeitam a escolha do Whisper quando o modelo já estiver baixado." }
         }
       ]

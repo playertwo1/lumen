@@ -122,7 +122,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 | [`windows-v0.7.26`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.26) | 24 nov. 2026 | Personagens voltam a trabalhar com o Claude Code no terminal e no Orca, também com várias sessões na mesma pílula |
 | [`windows-v0.7.25`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.25) | 24 nov. 2026 | Avisos progressivos de cota (50% a 10% restantes, 5h e semana) com cores de urgência para Claude, Codex e Antigravity |
 | [`windows-v0.7.24`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.24) | 24 nov. 2026 | Triagem do MailCraft: botão Excluir ao lado de Abrir nos e-mails mantidos e prioritários |
-| [`windows-v0.7.23`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.23) | 24 nov. 2026 | Triagem completa e resumo rápido estruturado no MailCraft (Master-Detail); ditado com Whisper sem pedir Parakeet |
+| [`windows-v0.7.23`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.23) | 24 nov. 2026 | Triagem completa e resumo rápido estruturado no MailCraft (Master-Detail); ditado com Whisper sem pedir outro modelo |
 | [`windows-v0.7.22`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.22) | 23 nov. 2026 | Comando de voz: Ctrl+Alt+V para brilho e som |
 | [`windows-v0.7.21`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.21) | 23 nov. 2026 | WhatsApp e MailCraft na ilha, teclado e limites do Antigravity |
 | [`windows-v0.7.20`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.7.20) | 22 nov. 2026 | Teste: interface sem GPU, ~120 MB a menos de RAM |
@@ -174,7 +174,7 @@ Consulte também o [CHANGELOG.md](CHANGELOG.md) e o guia de plataforma em [`wind
 - 📧 **E-mail nativo:** conecte o **Outlook pessoal** ou o **Gmail** direto no Lumen, sem o MailCraft aberto. Só leitura, marcar, mover e rascunho: nada é enviado sem você.
 - 🪟 **Ilha grande com chat e Quadro:** converse com o Lumen e veja o Quadro dentro da própria ilha grande; o não perturbe do WhatsApp fica à vista no painel.
 - 💬 **Chat integrado e Plano ChatGPT:** converse usando **Plano ChatGPT** (OAuth no navegador com busca web e localização opcional), **Anthropic**, **Google AI**, **OpenAI**, **Ollama**, **LM Studio** ou pelas próprias CLIs assinadas na máquina.
-- 🎙️ **Flow (ditado offline) e Anotador:** segure `Ctrl` da direita em qualquer app para ditar com **Parakeet** offline ou use `Ctrl+Alt+I` para registrar ideias rápidas com comentários locais de personas (`@menção`).
+- 🎙️ **Flow (ditado offline) e Anotador:** segure `Ctrl` da direita em qualquer app para ditar com **Whisper** offline ou use `Ctrl+Alt+I` para registrar ideias rápidas com comentários locais de personas (`@menção`).
 - 🔌 **Serviços, e-mail e celular:** acompanhe GitHub, GitLab/Gitea, Vercel, Stripe, n8n, Resend, Notion, Cal.com, Outlook clássico, YouTube Music, WhatsApp (via gateway local opcional) e ligação local por Wi-Fi com [Android](android/README.md).
 - 🔒 **Privacidade por padrão:** zero telemetria; credenciais e tokens ficam somente no **Windows Credential Manager**, nunca em texto plano no repositório. Nada (e-mail, mensagem ou aprovação) sai sem clique explícito.
 
@@ -260,7 +260,7 @@ flowchart LR
 | [`windows/hook/`](windows/hook/) | Binário relay `coucou-hook.exe` com normalização de eventos de múltiplos agentes e zero bloqueio quando o app está fechado |
 | [`windows/synthetic/`](windows/synthetic/) | Variante desktop e suíte isolada de validação sintética sem dados pessoais |
 | [`docs/`](docs/) | Estado atual ([`STATE-FORK.md`](docs/STATE-FORK.md)), roadmap ([`ROADMAP-FORK.md`](docs/ROADMAP-FORK.md)), specs, planos e protocolos |
-| [`relay/`](relay/), [`NotchBuddy/`](NotchBuddy/), [`android/`](android/) | Relay de notificações e código herdado macOS/Android |
+| [`android/`](android/), [`android/relay/`](android/relay/), [`shared/sounds/`](shared/sounds/) | App Android do Coucou, relay de sync (Cloudflare Worker) e sons compartilhados |
 
 ---
 
@@ -297,7 +297,7 @@ cargo test
 
 ## 📜 Licença e Créditos
 
-- **Código-fonte:** licenciado sob a [Licença MIT](LICENSE). Código do app Windows/Linux e integrações originais preservam os devidos avisos de copyright (incluindo `@Rhytam23` no código Android e `phone_link` sob MIT).
+- **Código-fonte:** licenciado sob a [Licença MIT](LICENSE). Código do app Windows e integrações preservam os devidos avisos de copyright (incluindo `@Rhytam23` no código Android e `phone_link` sob MIT).
 - **Identidade visual e ativos do Lumen:** o nome **Lumen**, o ícone da Bússola de papel (`windows/src-tauri/icons/lumen/`) e os **12 personagens originais em Canvas 2D** (`windows/src/lumen/`) são ativos próprios do Lumen.
-- **Ativos do upstream Coucou:** os nomes *Coucou* / *Mochi*, sons originais e mídias antigas em `NotchBuddy/` e `docs/media/` pertencem a **Louis Raillé** e **não** estão cobertos pela MIT — consulte [LICENSE-ASSETS.md](LICENSE-ASSETS.md) antes de redistribuir qualquer asset herdado.
+- **Ativos do upstream Coucou:** os nomes *Coucou* / *Mochi*, sons originais em `shared/sounds/` e mídias antigas em `docs/media/` pertencem a **Louis Raillé** e **não** estão cobertos pela MIT — consulte [LICENSE-ASSETS.md](LICENSE-ASSETS.md) antes de redistribuir qualquer asset herdado.
 - **Origem:** fork construído sobre o projeto [Louis-CFM/coucou](https://github.com/Louis-CFM/coucou), criado por [Louis Raillé](https://louisraille.fr), com contribuições da comunidade.
