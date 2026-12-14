@@ -84,7 +84,7 @@ mod imp {
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::System::RemoteDesktop::{
-        WTSRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
+        WTSRegisterSessionNotification, WTSUnRegisterSessionNotification, NOTIFY_FOR_THIS_SESSION,
     };
     use windows::Win32::System::Threading::{
         CreateEventW, SetEvent, WaitForMultipleObjects, INFINITE,
@@ -92,9 +92,9 @@ mod imp {
     use windows::Win32::System::IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED};
     use windows::Win32::UI::Shell::SHQueryUserNotificationState;
     use windows::Win32::UI::WindowsAndMessaging::{
-        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, RegisterClassW,
-        TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE, WM_WTSSESSION_CHANGE,
-        WNDCLASSW,
+        CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageW,
+        RegisterClassW, TranslateMessage, HWND_MESSAGE, MSG, WINDOW_EX_STYLE, WINDOW_STYLE,
+        WM_WTSSESSION_CHANGE, WNDCLASSW,
     };
     use windows::UI::Notifications::Management::{
         UserNotificationListener, UserNotificationListenerAccessStatus,
@@ -280,7 +280,13 @@ mod imp {
                 parar,
                 fio: Some(fio),
             }),
-            Err(_) => None,
+            Err(_) => {
+                unsafe {
+                    let _ = CloseHandle(alvo);
+                    let _ = CloseHandle(parar);
+                }
+                None
+            }
         }
     }
 
@@ -292,7 +298,12 @@ mod imp {
             let Ok(evento) = CreateEventW(None, true, false, PCWSTR::null()) else {
                 return;
             };
-            let mut buffer = vec![0u8; 16 * 1024];
+            // Buffer alinhado a DWORD (u32), como ReadDirectoryChangesW exige.
+            let mut buffer = vec![0u32; 4 * 1024];
+            let buf_bytes = std::mem::size_of_val(buffer.as_slice());
+            let align = std::mem::align_of::<FILE_NOTIFY_INFORMATION>();
+            let min_entry = std::mem::size_of::<FILE_NOTIFY_INFORMATION>();
+            let name_offset = std::mem::offset_of!(FILE_NOTIFY_INFORMATION, FileName);
             loop {
                 let mut sobreposto = OVERLAPPED {
                     hEvent: evento,
@@ -301,7 +312,7 @@ mod imp {
                 let pedido = ReadDirectoryChangesW(
                     alvo,
                     buffer.as_mut_ptr().cast(),
-                    buffer.len() as u32,
+                    buf_bytes as u32,
                     false,
                     FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE,
                     None,
@@ -324,12 +335,24 @@ mod imp {
                     break;
                 }
                 let _ = windows::Win32::System::Threading::ResetEvent(evento);
+                let recebidos_len = (recebidos as usize).min(buf_bytes);
                 // Estouro do buffer (recebidos == 0): algo mudou, vale ler.
-                let mut importa = recebidos == 0;
+                let mut importa = recebidos_len == 0;
+                let base = buffer.as_ptr().cast::<u8>();
                 let mut deslocamento = 0usize;
-                while !importa && deslocamento < recebidos as usize {
-                    let info = buffer.as_ptr().add(deslocamento) as *const FILE_NOTIFY_INFORMATION;
-                    let tamanho = (*info).FileNameLength as usize / 2;
+                while !importa && deslocamento < recebidos_len {
+                    if !deslocamento.is_multiple_of(align)
+                        || recebidos_len.saturating_sub(deslocamento) < min_entry
+                    {
+                        break;
+                    }
+                    let info = base.add(deslocamento) as *const FILE_NOTIFY_INFORMATION;
+                    let name_bytes = (*info).FileNameLength as usize;
+                    let max_name_bytes = recebidos_len.saturating_sub(deslocamento + name_offset);
+                    if name_bytes > max_name_bytes {
+                        break;
+                    }
+                    let tamanho = name_bytes / 2;
                     let nome = std::slice::from_raw_parts((*info).FileName.as_ptr(), tamanho);
                     if nome_importa(&String::from_utf16_lossy(nome)) {
                         importa = true;
@@ -338,7 +361,10 @@ mod imp {
                     if proximo == 0 {
                         break;
                     }
-                    deslocamento += proximo;
+                    match deslocamento.checked_add(proximo) {
+                        Some(next) if next > deslocamento => deslocamento = next,
+                        _ => break,
+                    }
                 }
                 if importa {
                     mudou();
@@ -426,13 +452,16 @@ mod imp {
                     return;
                 };
                 if WTSRegisterSessionNotification(janela, NOTIFY_FOR_THIS_SESSION).is_err() {
+                    let _ = DestroyWindow(janela);
                     return;
                 }
                 let mut mensagem = MSG::default();
-                while GetMessageW(&mut mensagem, None, 0, 0).as_bool() {
+                while GetMessageW(&mut mensagem, None, 0, 0).0 > 0 {
                     let _ = TranslateMessage(&mensagem);
                     DispatchMessageW(&mensagem);
                 }
+                let _ = WTSUnRegisterSessionNotification(janela);
+                let _ = DestroyWindow(janela);
             });
     }
 

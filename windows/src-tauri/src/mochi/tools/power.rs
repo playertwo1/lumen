@@ -295,7 +295,7 @@ mod win {
     pub fn suspensao_suportada() -> bool {
         let mut caps = SYSTEM_POWER_CAPABILITIES::default();
         let lido = unsafe { GetPwrCapabilities(&mut caps) };
-        lido && caps.SystemS3
+        lido && (caps.SystemS3 || caps.AoAc)
     }
 
     pub fn privilegio_desligamento_presente() -> bool {
