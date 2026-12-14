@@ -10,6 +10,7 @@ import {
   liveBannerSlot,
   resetBannerDedupe,
 } from "../../core/live-region";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
   ComputadorBridge,
@@ -63,6 +64,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   let confirmando: Mudanca | null = null;
   let agente: AgenteView | null = null;
   let asking = false;
+  let pendingMasterFocus: "cancel" | "switch" | null = null;
   let typed = "";
 
   function show(result: ComputadorResult<ComputadorConfig>) {
@@ -87,13 +89,19 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
       ),
       on: config.ligado,
       asking,
+      dedupeKey: "computador-master-confirm",
       onAsk: () => {
         asking = true;
+        pendingMasterFocus = "cancel";
         draw();
       },
-      onConfirm: () => void ComputadorBridge.ligar(true).then(show),
+      onConfirm: () => {
+        pendingMasterFocus = "switch";
+        void ComputadorBridge.ligar(true).then(show);
+      },
       onCancel: () => {
         asking = false;
+        pendingMasterFocus = "switch";
         draw();
       },
       onTurnOff: () => void ComputadorBridge.ligar(false).then(show),
@@ -230,22 +238,35 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function draw() {
-    clear(box);
-    box.append(
-      master(),
-      label(t("Access")),
-      accessCard(),
-      label(t("Agent Desktop")),
-    );
-    box.append(
-      card(
-        h("div", {
-          class: "hub-note",
-          text: agente ? textoDoAgente(agente) : t("Checking Agent Desktop…"),
-        }),
-      ),
-    );
-    box.append(label(t("Authorized apps")), appsCard());
+    preserveFocusAroundRedraw(box, () => {
+      clear(box);
+      box.append(
+        master(),
+        label(t("Access")),
+        accessCard(),
+        label(t("Agent Desktop")),
+      );
+      box.append(
+        card(
+          h("div", {
+            class: "hub-note",
+            text: agente ? textoDoAgente(agente) : t("Checking Agent Desktop…"),
+          }),
+        ),
+      );
+      box.append(label(t("Authorized apps")), appsCard());
+    });
+    if (pendingMasterFocus === "cancel") {
+      pendingMasterFocus = null;
+      (
+        box.querySelector('[data-confirm-cancel="true"]') as HTMLElement | null
+      )?.focus?.();
+    } else if (pendingMasterFocus === "switch") {
+      pendingMasterFocus = null;
+      (
+        box.querySelector('[data-master-switch="true"]') as HTMLElement | null
+      )?.focus?.();
+    }
   }
 
   show(await ComputadorBridge.config());

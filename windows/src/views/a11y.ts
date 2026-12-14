@@ -47,6 +47,186 @@ export function getFocusable(container: HTMLElement): HTMLElement[] {
   return out;
 }
 
+const TRANSIENT_DATA_ATTRS = new Set([
+  "data-state",
+  "data-active",
+  "data-open",
+  "data-busy",
+  "data-expanded",
+  "data-selected",
+]);
+
+function getDataIdentityAttrs(el: HTMLElement): [string, string][] {
+  const out: [string, string][] = [];
+  const attrs = el.attributes as unknown;
+  if (attrs instanceof Map) {
+    for (const [name, value] of attrs.entries()) {
+      if (
+        typeof name === "string" &&
+        name.startsWith("data-") &&
+        name !== "data-focus-key" &&
+        !TRANSIENT_DATA_ATTRS.has(name) &&
+        typeof value === "string" &&
+        value !== ""
+      ) {
+        out.push([name, value]);
+      }
+    }
+  } else if (attrs && typeof (attrs as ArrayLike<Attr>).length === "number") {
+    const list = attrs as ArrayLike<Attr>;
+    for (let i = 0; i < list.length; i++) {
+      const attr = list[i];
+      if (
+        attr?.name.startsWith("data-") &&
+        attr.name !== "data-focus-key" &&
+        !TRANSIENT_DATA_ATTRS.has(attr.name) &&
+        attr.value !== ""
+      ) {
+        out.push([attr.name, attr.value]);
+      }
+    }
+  }
+  return out;
+}
+
+export interface PreserveFocusOptions {
+  /** Fallback focus target if `container` has no focusable controls left after redraw. */
+  fallback?: HTMLElement | null | (() => HTMLElement | null);
+}
+
+/**
+ * Preserves keyboard focus across a synchronous DOM redraw of `container`
+ * (WCAG 2.2 SC 2.4.3, SC 3.2.2). No-op when `document.activeElement` is
+ * outside `container`, so background async refreshes never steal focus.
+ */
+export function preserveFocusAroundRedraw<T>(
+  container: HTMLElement,
+  redraw: () => T,
+  opts: PreserveFocusOptions = {},
+): T {
+  const active = document.activeElement as HTMLElement | null;
+  if (
+    !active ||
+    active === document.body ||
+    active === container ||
+    !container.contains(active)
+  ) {
+    return redraw();
+  }
+
+  const focusKey = active.getAttribute("data-focus-key");
+  const id = active.id || active.getAttribute("id");
+  const dataAttrs = getDataIdentityAttrs(active);
+  const tagName = active.tagName;
+  const ariaLabel = active.getAttribute("aria-label");
+  const focusablesBefore = getFocusable(container);
+  const prevIndex = focusablesBefore.indexOf(active);
+
+  let selectionStart: number | null = null;
+  let selectionEnd: number | null = null;
+  let selectionDirection: "forward" | "backward" | "none" | null = null;
+  if (tagName === "INPUT" || tagName === "TEXTAREA") {
+    try {
+      const input = active as HTMLInputElement;
+      if (
+        typeof input.selectionStart === "number" &&
+        typeof input.selectionEnd === "number"
+      ) {
+        selectionStart = input.selectionStart;
+        selectionEnd = input.selectionEnd;
+        selectionDirection = input.selectionDirection ?? null;
+      }
+    } catch {
+      /* input types like date/number/checkbox do not support selection */
+    }
+  }
+
+  const result = redraw();
+
+  const afterActive = document.activeElement as HTMLElement | null;
+  if (afterActive === active && container.contains(active)) {
+    return result;
+  }
+  if (
+    afterActive &&
+    afterActive !== active &&
+    afterActive !== document.body &&
+    afterActive.isConnected !== false &&
+    afterActive.parentNode !== null
+  ) {
+    return result;
+  }
+
+  const focusablesAfter = getFocusable(container);
+  let target: HTMLElement | null = null;
+  let matchedByIdentity = false;
+
+  if (focusKey) {
+    target =
+      focusablesAfter.find(
+        (el) => el.getAttribute("data-focus-key") === focusKey,
+      ) ?? null;
+    if (target) matchedByIdentity = true;
+  }
+  if (!target && id) {
+    target =
+      focusablesAfter.find((el) => (el.id || el.getAttribute("id")) === id) ??
+      null;
+    if (target) matchedByIdentity = true;
+  }
+  if (!target && dataAttrs.length > 0) {
+    target =
+      focusablesAfter.find(
+        (el) =>
+          el.tagName === tagName &&
+          dataAttrs.every(([k, v]) => el.getAttribute(k) === v),
+      ) ?? null;
+    if (target) matchedByIdentity = true;
+  }
+  if (!target && ariaLabel) {
+    const labelMatches = focusablesAfter.filter(
+      (el) =>
+        el.tagName === tagName && el.getAttribute("aria-label") === ariaLabel,
+    );
+    if (labelMatches.length === 1) {
+      target = labelMatches[0];
+      matchedByIdentity = true;
+    }
+  }
+  if (!target && prevIndex >= 0 && focusablesAfter.length > 0) {
+    target = focusablesAfter[Math.min(prevIndex, focusablesAfter.length - 1)];
+  }
+  if (!target && opts.fallback) {
+    const fb = resolveElement(opts.fallback);
+    if (fb && fb !== document.body && fb.isConnected !== false) {
+      target = fb;
+    }
+  }
+
+  if (target && typeof target.focus === "function") {
+    target.focus();
+    if (
+      matchedByIdentity &&
+      selectionStart !== null &&
+      selectionEnd !== null &&
+      (target.tagName === "INPUT" || target.tagName === "TEXTAREA") &&
+      typeof (target as HTMLInputElement).setSelectionRange === "function"
+    ) {
+      try {
+        (target as HTMLInputElement).setSelectionRange(
+          selectionStart,
+          selectionEnd,
+          selectionDirection ?? undefined,
+        );
+      } catch {
+        /* ignore unsupported input types */
+      }
+    }
+  }
+
+  return result;
+}
+
 export type RestoreFocusTarget =
   | boolean
   | HTMLElement

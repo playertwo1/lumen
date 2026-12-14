@@ -4,33 +4,33 @@
 // uma data; nada é enviado nem gravado fora do Lumen. Não há timer: a página lê quando abre e
 // quando o Rust avisa que mudou. Todo texto de conversa entra na tela como texto (textContent).
 
-import { liveBannerSlot, statusBanner } from "../../core/live-region";
-import { clear, h, setExpanded } from "../../views/dom";
-import { Bridge, TasksBridge, onEvent } from "../../core/bridge";
 import {
+  type Aviso,
   AvisosBridge,
-  DEFAULT_FOLLOWUP_DAYS,
-  MAX_FOLLOWUP_DAYS,
-  MAX_HOURS,
-  MIN_FOLLOWUP_DAYS,
-  MIN_HOURS,
+  type AvisosResult,
+  type AvisosView,
   avisoNote,
   avisoTitle,
   clampFollowupDays,
   clampHours,
+  DEFAULT_FOLLOWUP_DAYS,
   daysLabel,
   hourLabel,
   hoursLabel,
+  MAX_FOLLOWUP_DAYS,
+  MAX_HOURS,
+  MIN_FOLLOWUP_DAYS,
+  MIN_HOURS,
   openPromises,
+  type PromiseCard,
   promiseTaskDraft,
   promiseWhen,
   ruleSentence,
-  type Aviso,
-  type AvisosResult,
-  type AvisosView,
-  type PromiseCard,
 } from "../../core/avisos";
+import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
+import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { t } from "../../i18n/i18n";
+import { clear, h, setExpanded } from "../../views/dom";
 import type { HubContext } from "../shell";
 import {
   assistantCard,
@@ -150,11 +150,17 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       a.kind === "followUp" ||
       a.kind === "suggestion" ||
       a.kind === "promise";
-    const closeFeedback = () => {
+    const focusFirstFeedback = () =>
+      (
+        feedbackSlot.querySelectorAll("button")[0] as HTMLElement | undefined
+      )?.focus?.();
+    const closeFeedback = (restoreFocus = true) => {
+      if (feedbackSlot.childNodes.length === 0) return;
       clear(feedbackSlot);
       if (hasFeedbackDisclosure) {
         setExpanded(notUsefulBtn, false, { controls: feedbackSlot });
       }
+      if (restoreFocus) notUsefulBtn.focus?.();
     };
     const notUsefulBtn = contextualButton(
       "Não foi útil",
@@ -193,6 +199,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             ),
           );
           setExpanded(notUsefulBtn, true, { controls: feedbackSlot });
+          focusFirstFeedback();
           return;
         }
         if (a.kind === "followUp") {
@@ -216,6 +223,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             ),
           );
           setExpanded(notUsefulBtn, true, { controls: feedbackSlot });
+          focusFirstFeedback();
           return;
         }
         if (a.kind === "suggestion") {
@@ -245,6 +253,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             ),
           );
           setExpanded(notUsefulBtn, true, { controls: feedbackSlot });
+          focusFirstFeedback();
           return;
         }
         if (a.kind === "promise") {
@@ -269,6 +278,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             ),
           );
           setExpanded(notUsefulBtn, true, { controls: feedbackSlot });
+          focusFirstFeedback();
           return;
         }
         void AvisosBridge.feedback(a.id, "notUseful").then(show);
@@ -285,8 +295,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         if ((e as KeyboardEvent).key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
-          closeFeedback();
-          notUsefulBtn.focus();
+          closeFeedback(true);
         }
       });
     }
@@ -371,16 +380,16 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       controls: draftSlot,
       controlsIdPrefix: "av-draft",
     });
-    const closeDraft = () => {
+    const closeDraft = (restoreFocus = false) => {
       clear(draftSlot);
       setExpanded(makeTaskBtn, false, { controls: draftSlot });
+      if (restoreFocus) makeTaskBtn.focus?.();
     };
     draftSlot.addEventListener("keydown", (e) => {
       if ((e as KeyboardEvent).key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
-        closeDraft();
-        makeTaskBtn.focus();
+        closeDraft(true);
       }
     });
     actions.append(
@@ -428,6 +437,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     // J10.4: o cartão de proposta, ali mesmo. Só o clique em "Confirm task" grava.
     function openDraft() {
       if (draftSlot.childNodes.length > 0) return;
+      makeTaskBtn.setAttribute("aria-expanded", "true");
       const draft = promiseTaskDraft(p);
       const title = h("input", {
         type: "text",
@@ -475,7 +485,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       const cancel = contextualButton(
         t("Cancel"),
         context,
-        () => closeDraft(),
+        () => closeDraft(true),
         "",
         true,
       );

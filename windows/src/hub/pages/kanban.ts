@@ -96,7 +96,7 @@ import {
   overdueLabel,
 } from "../../core/orbit";
 import { t } from "../../i18n/i18n";
-import { getFocusable } from "../../views/a11y";
+import { getFocusable, preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { orbitConnector } from "../conectar";
 import { hasMicTested } from "../mic-sandbox";
@@ -1119,25 +1119,27 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     counts: Record<KanbanColumn, number>,
     shown: KanbanColumn[],
   ) {
-    clear(terminalToggles);
-    for (const col of TERMINAL_COLUMNS) {
-      const active = shown.includes(col);
-      const btn = h("button", {
-        type: "button",
-        class: active
-          ? "kb-tool-btn kb-col-toggle is-active"
-          : "kb-tool-btn kb-col-toggle",
-        "data-toggle-column": col,
-        "aria-pressed": String(active),
-        text: `${columnTitle(col)} (${counts[col]})`,
-      }) as HTMLButtonElement;
-      btn.addEventListener("click", () => {
-        terminalOverrides.set(col, !active);
-        draw();
-      });
-      wireDropZone(btn, col);
-      terminalToggles.append(btn);
-    }
+    preserveFocusAroundRedraw(terminalToggles, () => {
+      clear(terminalToggles);
+      for (const col of TERMINAL_COLUMNS) {
+        const active = shown.includes(col);
+        const btn = h("button", {
+          type: "button",
+          class: active
+            ? "kb-tool-btn kb-col-toggle is-active"
+            : "kb-tool-btn kb-col-toggle",
+          "data-toggle-column": col,
+          "aria-pressed": String(active),
+          text: `${columnTitle(col)} (${counts[col]})`,
+        }) as HTMLButtonElement;
+        btn.addEventListener("click", () => {
+          terminalOverrides.set(col, !active);
+          draw();
+        });
+        wireDropZone(btn, col);
+        terminalToggles.append(btn);
+      }
+    });
   }
 
   function draw() {
