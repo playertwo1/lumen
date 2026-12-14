@@ -75,10 +75,8 @@ async function mountSettings(t, { diagnostic = DICTATION_DIAGNOSTIC } = {}) {
       keepDictatedCopied: false,
     },
     models: {
-      parakeet: { state: "ready" },
       whisper: { state: "ready" },
-      downloadMb: 700,
-      whisperMb: 1000,
+      whisperMb: 1066,
     },
     mics: [],
     keys: "ok",

@@ -4,7 +4,7 @@
 // One thread owns the dictation: the key's events come in from the OS listener
 // (os_windows.rs / os_linux.rs) and the pill's buttons, KeyLogic turns them
 // into start / lock / finish / cancel, the microphone is opened on the first
-// press, and when you let go the words go to Parakeet on this computer, then
+// press, and when you let go the words go to Whisper on this computer, then
 // through the dictionary, the snippets and (if turned on) Claude's clean-up,
 // and are pasted. The thread sleeps on its channel while nothing happens.
 
@@ -19,14 +19,8 @@ pub mod store;
 pub mod telemetry;
 pub mod text;
 
-#[cfg(windows)]
 #[path = "os_windows.rs"]
 pub mod os;
-#[cfg(target_os = "linux")]
-#[path = "os_linux.rs"]
-pub mod os;
-#[cfg(target_os = "linux")]
-pub mod wayland;
 
 use crate::sync_ext::LockExt;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -264,10 +258,7 @@ fn effective_cancel_key(prefs: &Prefs) -> String {
 }
 
 fn apply_cancel_key(prefs: &Prefs) {
-    #[cfg(windows)]
     os::set_cancel_key(&effective_cancel_key(prefs));
-    #[cfg(not(windows))]
-    let _ = prefs;
 }
 
 struct Running {
@@ -388,6 +379,28 @@ pub fn is_shell(id: &str) -> bool {
     )
 }
 
+fn filter_foreground_window(raw_id: Option<&str>, raw_window: Option<u64>) -> Option<u64> {
+    if raw_id.is_some_and(|id| is_shell(id) && id != "applicationframehost") {
+        None
+    } else {
+        raw_window
+    }
+}
+
+/// Filters a raw `(app_id, window)` foreground snapshot using the same shell rules as
+/// `filter_foreground_target`:
+/// - `app_id` is cleared for any shell process (including `applicationframehost`).
+/// - `window` is kept for UWP (`applicationframehost`) and elevated (`None` app) windows
+///   so HWND-level focus and elevation guards still run, and cleared for non-UWP desktop shells.
+pub(crate) fn filter_foreground_id_target(
+    raw_id: Option<String>,
+    raw_window: Option<u64>,
+) -> (Option<String>, Option<u64>) {
+    let window_front = filter_foreground_window(raw_id.as_deref(), raw_window);
+    let id_front = raw_id.filter(|id| !is_shell(id));
+    (id_front, window_front)
+}
+
 /// Filters a raw `(app, window)` foreground snapshot:
 /// - `app` is cleared for any shell process (including `applicationframehost`) so style
 ///   lookup and history do not record a generic host or desktop shell.
@@ -398,29 +411,15 @@ fn filter_foreground_target(
     raw_app: Option<(String, String)>,
     raw_window: Option<u64>,
 ) -> (Option<(String, String)>, Option<u64>) {
-    let window_front = if raw_app
-        .as_ref()
-        .is_some_and(|(id, _)| is_shell(id) && id != "applicationframehost")
-    {
-        None
-    } else {
-        raw_window
-    };
+    let window_front =
+        filter_foreground_window(raw_app.as_ref().map(|(id, _)| id.as_str()), raw_window);
     let app_front = raw_app.filter(|(id, _)| !is_shell(id));
     (app_front, window_front)
 }
 
-fn is_terminal(id: &str) -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        os::is_terminal(id)
-    }
-    #[cfg(windows)]
-    {
-        // Windows Terminal, conhost and the rest paste with Ctrl+V.
-        let _ = id;
-        false
-    }
+fn is_terminal(_id: &str) -> bool {
+    // Windows Terminal, conhost and the rest paste with Ctrl+V.
+    false
 }
 
 // ── Setup, on and off ─────────────────────────────────────────────────────────
@@ -437,7 +436,6 @@ pub fn setup(app: &AppHandle) {
         capture_arbiter: Arc::new(CaptureArbiter::new()),
     });
     app.manage(flow.clone());
-
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         // Sound left muted by a Coucou that quit while listening comes back.
@@ -445,9 +443,6 @@ pub fn setup(app: &AppHandle) {
         let loaded = Store::load();
         let prefs = loaded.prefs.clone();
         *flow.store.lock_or_recover() = loaded;
-        speech::set_dictation_model(
-            DictationProfile::from_pref(&prefs.speech_model).uses_whisper(),
-        );
         pill::update(&app, |s| {
             s.edge = pill::edge_name(prefs.edge).into();
             s.offset = prefs.pill_offset;
@@ -499,10 +494,6 @@ fn enable(app: &AppHandle, flow: &Arc<Flow>) {
                 None
             }
         },
-        #[cfg(target_os = "linux")]
-        Err("wayland") => {
-            wayland::listen(tx.clone()).map(|h| Box::new(h) as Box<dyn std::any::Any + Send>)
-        }
         Err(why) => {
             crate::log::line(format!(
                 "flow: no key on this desktop ({why}); the pill's buttons still work"
@@ -557,6 +548,8 @@ struct Listening {
     window: Option<u64>,
     /// The model was asked for during this listen.
     preloaded: bool,
+    /// The prior failed take and sticky retry banner were cleared for this listen.
+    retry_cleared: bool,
     /// Whether the speech model was already loaded in memory when listening began.
     model_warm: bool,
     profile: DictationProfile,
@@ -743,10 +736,23 @@ fn run(app: AppHandle, flow: Arc<Flow>, rx: mpsc::Receiver<(KeyEvent, Instant)>)
         }
         // The pill's dots, about 30 times a second while you speak.
         if let Some(l) = &mut listening {
+            let elapsed_secs = l.started.elapsed().as_secs_f64();
             // Held past a tap, it is a dictation and not Alt+Tab: load the model (freed when idle) while the user speaks.
-            if !l.preloaded && l.started.elapsed().as_secs_f64() >= logic::HOLD_THRESHOLD {
+            if !l.preloaded && elapsed_secs >= logic::HOLD_THRESHOLD {
                 l.preloaded = true;
                 speech::preload_profile(l.profile);
+            }
+            if !l.retry_cleared
+                && l.lease.owner().should_clear_last_failed()
+                && should_clear_retry_on_dictation(
+                    logic.is_holding(),
+                    logic.is_locked(),
+                    elapsed_secs,
+                )
+            {
+                l.retry_cleared = true;
+                flow.clear_last_failed();
+                dismiss_retry_announcement(&app);
             }
             let preview_enabled = {
                 let store = flow.store.lock_or_recover();
@@ -852,9 +858,6 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Liste
     match capture {
         Ok(capture) => {
             crate::log::line("flow: microphone open");
-            if owner.should_clear_last_failed() {
-                flow.clear_last_failed();
-            }
             lease.mark_listening();
             pill::update(app, |s| {
                 s.phase = "listening".into();
@@ -878,6 +881,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Liste
                 app: app_front,
                 window: window_front,
                 preloaded: false,
+                retry_cleared: false,
                 model_warm,
                 profile,
                 boost,
@@ -925,6 +929,10 @@ fn record_telemetry(flow: &Arc<Flow>, event: &telemetry::AttemptEvent) {
     if let Err(err) = telemetry::record(&folder, event) {
         crate::log::line(format!("flow: could not record telemetry: {err}"));
     }
+}
+
+fn should_clear_retry_on_dictation(is_holding: bool, is_locked: bool, elapsed_secs: f64) -> bool {
+    is_locked || (is_holding && elapsed_secs >= logic::HOLD_THRESHOLD)
 }
 
 fn should_record_cancel_telemetry(
@@ -1123,6 +1131,11 @@ fn finish(
     pending: Arc<AtomicUsize>,
     release_at: Instant,
 ) {
+    if !l.retry_cleared && l.lease.owner().should_clear_last_failed() {
+        l.retry_cleared = true;
+        flow.clear_last_failed();
+        dismiss_retry_announcement(app);
+    }
     let preview_snapshot = pill::get(app).and_then(|p| p.state().live_preview);
     drop(l.preview.take());
     l.capture.stop();
@@ -1837,7 +1850,7 @@ pub fn flow_status(flow: State<Arc<Flow>>, shared: State<crate::Shared>) -> Flow
         has_claude_key: cleanup::has_key(),
         summary_backends: crate::chat::summary_backends(&settings),
         mics: audio::input_devices(),
-        platform: if cfg!(windows) { "windows" } else { "linux" },
+        platform: "windows",
         autostarted: crate::launched_at_login(),
         user_name: crate::platform::user_full_name()
             .and_then(|n| n.split_whitespace().next().map(String::from))
@@ -1877,7 +1890,6 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
     }
     if before.speech_model != prefs.speech_model {
         let profile = DictationProfile::from_pref(&prefs.speech_model);
-        speech::set_dictation_model(profile.uses_whisper());
         if prefs.enabled {
             speech::preload_profile(profile);
         }
@@ -2113,12 +2125,12 @@ pub fn flow_mic_test_stop(app: AppHandle, flow: State<Arc<Flow>>) {
 
 #[tauri::command]
 pub fn flow_models_download(app: AppHandle, model: Option<String>) {
-    speech::download(app, model.as_deref().unwrap_or("parakeet"));
+    speech::download(app, model.as_deref().unwrap_or("whisper"));
 }
 
 #[tauri::command]
 pub fn flow_models_remove(app: AppHandle, model: Option<String>) {
-    speech::remove(&app, model.as_deref().unwrap_or("parakeet"));
+    speech::remove(&app, model.as_deref().unwrap_or("whisper"));
 }
 
 #[tauri::command]
@@ -2161,10 +2173,6 @@ pub fn pill_hot(app: AppHandle, rects: Vec<(f64, f64, f64, f64)>) {
 pub fn pill_hover(app: AppHandle, inside: bool) {
     if let Some(p) = pill::get(&app) {
         p.hovered.store(inside, Ordering::Relaxed);
-    }
-    #[cfg(target_os = "linux")]
-    if inside {
-        pill::watch_pointer_leave(&app);
     }
 }
 
@@ -2285,7 +2293,7 @@ mod take_tests {
 
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, -0.2, 0.3],
-            profile: DictationProfile::Parakeet,
+            profile: DictationProfile::Whisper,
             boost: false,
             seconds: 1.5,
             preview: Some(pill::LivePreview {
@@ -2669,7 +2677,7 @@ mod take_tests {
         assert!(mic_err.boost_used);
 
         let capture_err = build_capture_failure_event(
-            DictationProfile::Parakeet,
+            DictationProfile::Whisper,
             true,
             Some("chatgpt"),
             420,
@@ -2897,7 +2905,7 @@ mod take_tests {
         let flow = test_flow();
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, 0.2, 0.3],
-            profile: DictationProfile::Parakeet,
+            profile: DictationProfile::Whisper,
             boost: false,
             seconds: 1.0,
             preview: None,
@@ -2947,5 +2955,112 @@ mod take_tests {
         assert!(flow.can_reset_pill_to_idle(CaptureOwner::Agent));
         assert!(!flow.can_reset_pill_to_idle(CaptureOwner::Dictation));
         drop(agent_lease);
+    }
+
+    #[test]
+    fn begin_does_not_eagerly_clear_last_failed() {
+        let src = include_str!("mod.rs");
+        let begin_body = src
+            .split("fn begin(")
+            .nth(1)
+            .and_then(|s| s.split("const MAX_TAKE_SAMPLES").next())
+            .expect("begin body");
+        assert!(
+            !begin_body.contains("clear_last_failed"),
+            "begin must not clear last_failed before dictation confirms"
+        );
+    }
+
+    #[test]
+    fn retry_clearing_preserves_buffer_across_alt_tab_and_tap_wait_and_clears_on_confirm() {
+        // Alt+Tab: key_down starts Holding, other_key cancels before HOLD_THRESHOLD.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert!(logic.is_holding());
+        assert!(!logic.is_locked());
+        assert!(!should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.05
+        ));
+        assert_eq!(logic.other_key(), Action::Cancel);
+        assert!(!logic.is_holding());
+        assert!(!logic.is_locked());
+
+        // Brief tap entering TapWait: elapsed exceeds HOLD_THRESHOLD during DOUBLE_TAP_WINDOW,
+        // but is_holding is false so retry buffer stays intact until TapWait expires.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert_eq!(logic.key_up(0.1), Action::None);
+        assert!(!logic.is_holding());
+        assert!(!logic.is_locked());
+        assert!(!should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            logic::HOLD_THRESHOLD + 0.15
+        ));
+        assert_eq!(logic.tick(0.65), Action::Cancel);
+
+        // Unconfirmed Restart after an expired TapWait starts a new Holding phase below threshold.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert_eq!(logic.key_up(0.1), Action::None);
+        assert_eq!(logic.key_down(2.0), Action::Restart);
+        assert!(logic.is_holding());
+        assert!(!logic.is_locked());
+        assert!(!should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.05
+        ));
+
+        // Confirmed hold: Holding at or past HOLD_THRESHOLD clears retry state.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert!(!should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            logic::HOLD_THRESHOLD - 0.01
+        ));
+        assert!(should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            logic::HOLD_THRESHOLD
+        ));
+
+        // Hands-free lock via double-tap clears retry state immediately.
+        let mut logic = KeyLogic::default();
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert_eq!(logic.key_up(0.1), Action::None);
+        assert_eq!(logic.key_down(0.2), Action::Lock);
+        assert!(!logic.is_holding());
+        assert!(logic.is_locked());
+        assert!(should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.2
+        ));
+
+        // Hands-free lock via one_tap clears retry state immediately.
+        let mut logic = KeyLogic::default();
+        logic.one_tap = true;
+        assert_eq!(logic.key_down(0.0), Action::Start);
+        assert_eq!(logic.key_up(0.1), Action::Lock);
+        assert!(logic.is_locked());
+        assert!(should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.1
+        ));
+
+        // Direct hands-free lock (pill mic button) clears retry state immediately.
+        let mut logic = KeyLogic::default();
+        logic.lock();
+        assert!(logic.is_locked());
+        assert!(should_clear_retry_on_dictation(
+            logic.is_holding(),
+            logic.is_locked(),
+            0.0
+        ));
     }
 }

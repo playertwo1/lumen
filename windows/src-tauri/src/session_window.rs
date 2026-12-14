@@ -118,10 +118,7 @@ const LINUX_TREE_TOPS: &[&str] = &[
     "waybar",
 ];
 
-#[cfg(windows)]
 const TREE_TOPS: &[&str] = WINDOWS_TREE_TOPS;
-#[cfg(not(windows))]
-const TREE_TOPS: &[&str] = LINUX_TREE_TOPS;
 
 /// How far up we look. A session sits a handful of levels below its window.
 pub const MAX_DEPTH: usize = 16;

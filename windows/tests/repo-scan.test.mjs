@@ -13,13 +13,12 @@ import { fileURLToPath } from "node:url";
 
 const raiz = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
-// Só o que o fork mantém: windows/, relay/, android/relay/ e docs/ em texto.
-// Ficam de fora o código do upstream (Mac, Android do Coucou, Linux, design e
-// testes Swift da raiz) e as páginas legais em HTML, que trazem o contato do
-// autor do projeto original, público de propósito.
+// Só o que o fork mantém: windows/, android/relay/ e docs/ em texto.
+// Ficam de fora o código do upstream (Android do Coucou e design) e as páginas
+// legais em HTML, que trazem o contato do autor do projeto original, público de
+// propósito.
 const DENTRO = [
   /^windows\//,
-  /^relay\//,
   /^android\/relay\//,
   /^docs\/.*\.(md|json)$/,
   /^[^/]+\.md$/,

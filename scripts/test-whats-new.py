@@ -1,12 +1,11 @@
 #!/usr/bin/env python3
 """What's new after an update: every release must bring its entry.
 
-Coucou shows, once after it updated itself, what the new version brings (an icon, a title and a
-line per item, in every language the app speaks). The entries live in
-  NotchBuddy/Resources/whats-new.json   (Mac, the 16 languages of Localizable.xcstrings)
-  windows/src/whats-new/whats-new.json  (Windows and Linux, the languages of strings.json)
+Lumen shows, once after it updated itself, what the new version brings (an icon, a title and a
+line per item). The entries live in:
+  windows/src/whats-new/lumen-whats-new.json  (Lumen Windows, pt-BR)
 This test fails when the version the app is about to ship has no entry, or an entry is
-incomplete. release.sh runs it too, so a release can't go out without its "What's new".
+incomplete.
 
     python3 scripts/test-whats-new.py
 """
@@ -17,13 +16,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The icons both apps know (WhatsNew.swift maps them to SF Symbols, src/whats-new/icons.ts to SVG).
+# The icons the app knows (windows/src/whats-new/icons.ts maps them to SVG).
 ICONS = {
     "update", "languages", "terminal", "checklist", "bell", "chat", "mic", "phone", "shield",
     "sparkles", "bolt", "puzzle", "paint", "eye", "keyboard", "heart", "clock", "download", "bug",
 }
-
-MAC_LANGS = ["en", "fr", "es", "pt-BR", "ru", "zh-Hans", "hi", "ar", "bn", "id", "de", "tr", "th", "zh-Hant", "ko", "ja"]
 
 MAX_ITEMS = 4
 MAX_TITLE = 48     # characters, any language: one line in the card
@@ -37,24 +34,8 @@ def fail(msg):
     print(f"  ✗ {msg}")
 
 
-def mac_version():
-    text = (ROOT / "NotchBuddy/project.yml").read_text(encoding="utf-8")
-    # The first target is the GitHub app (NotchBuddy); the App Store build has its own numbers.
-    m = re.search(r'CFBundleShortVersionString:\s*"([0-9.]+)"', text)
-    return m.group(1)
-
-
 def windows_version():
     return json.loads((ROOT / "windows/package.json").read_text(encoding="utf-8"))["version"]
-
-
-def windows_langs():
-    return json.loads((ROOT / "windows/src/i18n/strings.json").read_text(encoding="utf-8"))["languages"]
-
-
-def linux_version():
-    data = json.loads((ROOT / "windows/src/whats-new/whats-new.json").read_text(encoding="utf-8"))
-    return data["releases"][0]["version"]
 
 
 def vkey(v):
@@ -120,8 +101,6 @@ def main():
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8")
     only = sys.argv[1] if len(sys.argv) > 1 else None
-    if only in (None, "mac"):
-        check("Mac", ROOT / "NotchBuddy/Resources/whats-new.json", mac_version(), MAC_LANGS)
     if only in (None, "windows"):
         check(
             "Lumen Windows",
@@ -130,8 +109,8 @@ def main():
             ["pt-BR"],
             older_langs=["pt-BR"],
         )
-    if only in (None, "linux"):
-        check("Coucou Linux", ROOT / "windows/src/whats-new/whats-new.json", linux_version(), windows_langs())
+    else:
+        fail(f"unknown target {only!r} (expected 'windows' or no argument)")
     if failures:
         print(f"\n{len(failures)} failure(s)")
         sys.exit(1)

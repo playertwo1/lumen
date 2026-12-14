@@ -143,7 +143,7 @@ Ordem sugerida, se o dono aprovar: L-SP1 (junto da M3) → L-SP2 → L-SP3 → L
 #### L-SP2 — Palavras do dicionário como "hotwords" no ditado (P a M, depende de conferência) — **entrou na J1.8 em 2026-12-05 e ficou N/A (adiado): ver a spec da J1, parte B**
 
 - **No Speakr:** vocabulário próprio e hotwords (global, por pasta ou etiqueta, ou na hora de gravar) puxam o reconhecimento para nomes, siglas e jargão que ele erraria.
-- **No Lumen hoje:** o ditado já tem dicionário e substituições (`windows/src-tauri/src/flow/store.rs`, aplicados por `text::prepare`), mas só **depois** do reconhecimento. O motor é sherpa-onnx com Parakeet (`Cargo.toml`).
+- **No Lumen hoje:** o ditado já tem dicionário e substituições (`windows/src-tauri/src/flow/store.rs`, aplicados por `text::prepare`), mas só **depois** do reconhecimento. O motor é sherpa-onnx com Whisper (`Cargo.toml`).
 - **Como seria:** conferir primeiro se o modelo e o modo de decodificação usados aceitam hotwords no sherpa-onnx (para modelos transdutores ele oferece lista de hotwords com `modified_beam_search`; a busca gulosa não usa). Se aceitar, passar as palavras do dicionário como hotwords com um peso fixo e manter as substituições como estão. Se não aceitar, registrar N/A e não trocar de motor por isso.
 - **Aceite:** 10 frases faladas com nomes e siglas do dicionário (dados sintéticos), contagem de acertos antes e depois, e tempo de reconhecimento que não piore de forma perceptível.
 

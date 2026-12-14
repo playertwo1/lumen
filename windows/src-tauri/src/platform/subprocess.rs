@@ -231,14 +231,6 @@ mod tests {
         }
     }
 
-    #[cfg(not(windows))]
-    fn shell_cmd(script: &str) -> Command {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", script]);
-        cmd
-    }
-
-    #[cfg(windows)]
     fn shell_cmd(script: &str) -> Command {
         let mut cmd = Command::new("cmd");
         cmd.args(["/C", script]);
@@ -247,11 +239,7 @@ mod tests {
 
     #[test]
     fn normal_exit_captures_stdout_and_status() {
-        let cmd = if cfg!(windows) {
-            shell_cmd("echo hello")
-        } else {
-            shell_cmd("printf 'hello'")
-        };
+        let cmd = shell_cmd("echo hello");
         let out = run(cmd, default_opts()).expect("command should succeed");
         assert!(out.status.success());
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "hello");
@@ -269,13 +257,8 @@ mod tests {
 
     #[test]
     fn timeout_kills_and_reaps_child() {
-        let cmd = if cfg!(windows) {
-            let mut c = Command::new("ping");
-            c.args(["-n", "30", "127.0.0.1"]);
-            c
-        } else {
-            shell_cmd("sleep 30")
-        };
+        let mut cmd = Command::new("ping");
+        cmd.args(["-n", "30", "127.0.0.1"]);
         let mut opts = default_opts();
         opts.timeout = Duration::from_millis(80);
         opts.poll_interval = Duration::from_millis(10);
@@ -291,13 +274,8 @@ mod tests {
 
     #[test]
     fn stdin_is_delivered_and_closed_for_eof() {
-        let cmd = if cfg!(windows) {
-            let mut c = Command::new("findstr");
-            c.arg(".*");
-            c
-        } else {
-            Command::new("cat")
-        };
+        let mut cmd = Command::new("findstr");
+        cmd.arg(".*");
         let mut opts = default_opts();
         opts.stdin = Some(b"line1\nline2\n".to_vec());
 
@@ -309,11 +287,7 @@ mod tests {
 
     #[test]
     fn captures_stdout_and_stderr_together() {
-        let cmd = if cfg!(windows) {
-            shell_cmd("echo out_msg & echo err_msg 1>&2")
-        } else {
-            shell_cmd("printf 'out_msg'; printf 'err_msg' >&2")
-        };
+        let cmd = shell_cmd("echo out_msg & echo err_msg 1>&2");
         let mut opts = default_opts();
         opts.capture_stderr = true;
 
@@ -326,11 +300,7 @@ mod tests {
 
     #[test]
     fn enforces_max_output_bytes_and_reports_truncation() {
-        let cmd = if cfg!(windows) {
-            shell_cmd("echo 0123456789abcdef")
-        } else {
-            shell_cmd("printf '0123456789abcdef'")
-        };
+        let cmd = shell_cmd("echo 0123456789abcdef");
         let mut opts = default_opts();
         opts.max_output_bytes = Some(8);
 
@@ -342,11 +312,8 @@ mod tests {
 
     #[test]
     fn exact_limit_is_not_marked_truncated() {
-        let (cmd, expected): (Command, &[u8]) = if cfg!(windows) {
-            (shell_cmd("echo 123456"), b"123456\r\n")
-        } else {
-            (shell_cmd("printf '12345678'"), b"12345678")
-        };
+        let cmd = shell_cmd("echo 123456");
+        let expected: &[u8] = b"123456\r\n";
         let mut opts = default_opts();
         opts.max_output_bytes = Some(expected.len());
 

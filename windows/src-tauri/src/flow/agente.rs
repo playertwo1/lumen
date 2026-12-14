@@ -107,13 +107,8 @@ pub fn pode_iniciar(pausado: bool) -> bool {
     !pausado
 }
 
-#[cfg(windows)]
 pub use real::sincronizar;
 
-#[cfg(not(windows))]
-pub fn sincronizar(_app: &tauri::AppHandle) {}
-
-#[cfg(windows)]
 mod real {
     use std::sync::atomic::Ordering;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -634,7 +629,7 @@ mod tests {
         let flow = Flow::for_tests();
         flow.set_last_failed(LastFailedTake {
             samples: vec![0.1, 0.2],
-            profile: DictationProfile::Parakeet,
+            profile: DictationProfile::Whisper,
             boost: false,
             seconds: 0.8,
             preview: None,

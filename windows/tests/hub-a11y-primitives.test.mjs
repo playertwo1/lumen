@@ -268,6 +268,7 @@ test("createInlineConfirmScope renders coral alert banner, focuses Cancel, handl
   assert.equal(confirmed, 1);
 
   await settle();
+  await new Promise((r) => setTimeout(r, 65));
   const liveAlert = document.body.querySelector(
     '[data-live-region="assertive"]',
   );
@@ -385,7 +386,7 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
   assert.ok(generalBtn);
   generalBtn.fire("click");
   await settle();
-  await new Promise((r) => setTimeout(r, 15));
+  await new Promise((r) => setTimeout(r, 65));
   assert.equal(hub.current(), "general");
   assert.equal(document.activeElement, main);
   const politeRegion = document.body.querySelector(

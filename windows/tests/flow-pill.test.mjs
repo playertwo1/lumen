@@ -2,6 +2,7 @@
 // Native window positioning and the Windows startup flash need a real desktop.
 import { afterEach, beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
@@ -452,7 +453,7 @@ test("Move pill edge menu repositions via pill_set_edge without dragging and ann
 
   root.querySelector("#pill-edge-top").fire("click");
   assert.deepEqual(sent("pill_set_edge").at(-1), { edge: "top" });
-  mock.timers.tick(10);
+  mock.timers.tick(60);
   const polite = document.body.querySelector('[data-live-region="polite"]');
   assert.ok(polite, "polite live region is mounted");
   assert.match(polite.textContent, /Top/i);
@@ -769,4 +770,283 @@ test("runPillAction awaits pill_focus release before dispatching pill_action", a
 
   assert.deepEqual(order, ["pill_hover", "pill_focus", "pill_action"]);
   assert.deepEqual(sent("pill_action"), [{ action: "dictate", id: null }]);
+});
+
+test("pill-focus targets mode-appropriate controls in handsFree, note, and voice modes", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+
+  // handsFree mode -> #pill-btn-finish, arrow keys move to #pill-btn-cancel, Escape releases focus
+  emit("pill-state", { ...idle, enabled: true, phase: "locked" });
+  emit("pill-focus", true);
+  const finishBtn = root.querySelector("#pill-btn-finish");
+  const cancelBtn = root.querySelector("#pill-btn-cancel");
+  assert.ok(finishBtn && cancelBtn);
+  assert.equal(document.activeElement, finishBtn);
+  finishBtn.fire("keydown", { key: "ArrowLeft", bubbles: true });
+  assert.equal(document.activeElement, cancelBtn);
+  calls.length = 0;
+  cancelBtn.fire("keydown", { key: "Escape", bubbles: true });
+  assert.deepEqual(sent("pill_focus").at(-1), {
+    focused: false,
+    restorePrior: true,
+  });
+
+  // note mode -> #pill-btn-stop
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    noteStartedAt: Date.now() - 2000,
+  });
+  emit("pill-focus", true);
+  const noteStopBtn = root.querySelector("#pill-btn-stop");
+  assert.ok(noteStopBtn);
+  assert.equal(document.activeElement, noteStopBtn);
+  noteStopBtn.fire("keydown", { key: "Escape", bubbles: true });
+  assert.deepEqual(sent("pill_focus").at(-1), {
+    focused: false,
+    restorePrior: true,
+  });
+
+  // voice mode -> #pill-voice-stop
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "listening", heard: "Que horas são?", answer: "" },
+  });
+  emit("pill-focus", true);
+  const voiceStopBtn = root.querySelector("#pill-voice-stop");
+  assert.ok(voiceStopBtn);
+  assert.equal(document.activeElement, voiceStopBtn);
+});
+
+test("streaming voice pill-state updates keep #pill-voice-stop mounted and focused, and Escape stops voice and releases focus", async (context) => {
+  await boot(context, {
+    ...idle,
+    enabled: true,
+    voice: { phase: "listening", heard: "", answer: "" },
+  });
+
+  emit("pill-focus", true);
+  const voiceBubble = root.querySelector(".bubble.voice");
+  const stopBtn = root.querySelector("#pill-voice-stop");
+  assert.ok(voiceBubble && stopBtn);
+  assert.equal(voiceBubble.getAttribute("role"), "toolbar");
+  assert.equal(document.activeElement, stopBtn);
+  assert.equal(voiceBubble.querySelector(".heard")?.textContent, "Listening…");
+
+  // Stream heard + answer chunks across multiple pill-state events
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "thinking", heard: "Resuma o dia", answer: "" },
+  });
+  assert.equal(root.querySelector(".bubble.voice"), voiceBubble);
+  assert.equal(root.querySelector("#pill-voice-stop"), stopBtn);
+  assert.equal(document.activeElement, stopBtn);
+  assert.equal(
+    voiceBubble.querySelector(".heard")?.textContent,
+    "Resuma o dia",
+  );
+  assert.equal(voiceBubble.querySelector(".answer"), null);
+
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "speaking", heard: "Resuma o dia", answer: "Você tem" },
+  });
+  assert.equal(root.querySelector(".bubble.voice"), voiceBubble);
+  assert.equal(root.querySelector("#pill-voice-stop"), stopBtn);
+  assert.equal(document.activeElement, stopBtn);
+  assert.equal(voiceBubble.querySelector(".answer")?.textContent, "Você tem");
+
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: {
+      phase: "speaking",
+      heard: "Resuma o dia",
+      answer: "Você tem duas reuniões.",
+    },
+  });
+  assert.equal(root.querySelector(".bubble.voice"), voiceBubble);
+  assert.equal(root.querySelector("#pill-voice-stop"), stopBtn);
+  assert.equal(document.activeElement, stopBtn);
+  assert.equal(
+    voiceBubble.querySelector(".answer")?.textContent,
+    "Você tem duas reuniões.",
+  );
+
+  // Escape on #pill-voice-stop calls FlowBridge.voiceStop() and releases focus
+  calls.length = 0;
+  stopBtn.fire("keydown", { key: "Escape", bubbles: true });
+  assert.equal(sent("voice_stop").length, 1);
+  assert.deepEqual(sent("pill_focus").at(-1), {
+    focused: false,
+    restorePrior: true,
+  });
+
+  // Announcement takes precedence over voice bubble when both are present
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "speaking", heard: "Oi", answer: "Olá" },
+    announcement: {
+      id: 99,
+      icon: "check",
+      tint: "#4ADE80",
+      text: "Aviso prioritário",
+      action: "Abrir",
+    },
+  });
+  emit("pill-focus", true);
+  assert.ok(root.querySelector(".bubble.announce"));
+  assert.equal(root.querySelector(".bubble.voice"), null);
+  assert.equal(document.activeElement?.id, "pill-announce-action");
+});
+
+test("status phase transitions announce politely once per transition without repeating on identical ticks", async (context) => {
+  await boot(context, { ...idle, enabled: true });
+  mock.timers.tick(10);
+  const polite = document.body.querySelector('[data-live-region="polite"]');
+  const readPolite = () => {
+    mock.timers.tick(60);
+    const region =
+      polite ?? document.body.querySelector('[data-live-region="polite"]');
+    return region?.textContent ?? "";
+  };
+  const clearPolite = () => {
+    const region = document.body.querySelector('[data-live-region="polite"]');
+    if (region) region.textContent = "";
+  };
+
+  // listening -> announces once, identical tick does not repeat
+  emit("pill-state", { ...idle, enabled: true, phase: "listening" });
+  const listeningMsg = readPolite();
+  assert.ok(listeningMsg.length > 0, "listening transition announces politely");
+  clearPolite();
+  emit("pill-state", { ...idle, enabled: true, phase: "listening" });
+  assert.equal(readPolite(), "", "identical listening tick does not repeat");
+
+  // locked -> announces once, identical tick does not repeat
+  emit("pill-state", { ...idle, enabled: true, phase: "locked" });
+  const lockedMsg = readPolite();
+  assert.ok(lockedMsg.length > 0, "locked transition announces politely");
+  assert.notEqual(lockedMsg, listeningMsg);
+  clearPolite();
+  emit("pill-state", { ...idle, enabled: true, phase: "locked" });
+  assert.equal(readPolite(), "", "identical locked tick does not repeat");
+
+  // thinking -> announces once, identical tick does not repeat
+  emit("pill-state", { ...idle, enabled: true, phase: "thinking" });
+  const thinkingMsg = readPolite();
+  assert.ok(thinkingMsg.length > 0, "thinking transition announces politely");
+  clearPolite();
+  emit("pill-state", { ...idle, enabled: true, phase: "thinking" });
+  assert.equal(readPolite(), "", "identical thinking tick does not repeat");
+
+  // noteStartedAt start and end -> announces once each
+  const startedAt = Date.now() - 1000;
+  emit("pill-state", { ...idle, enabled: true, noteStartedAt: startedAt });
+  const noteStartMsg = readPolite();
+  assert.ok(noteStartMsg.length > 0, "note start announces politely");
+  clearPolite();
+  emit("pill-state", { ...idle, enabled: true, noteStartedAt: startedAt });
+  assert.equal(readPolite(), "", "identical note tick does not repeat");
+
+  emit("pill-state", { ...idle, enabled: true, noteStartedAt: null });
+  const noteEndMsg = readPolite();
+  assert.ok(noteEndMsg.length > 0, "note end announces politely");
+  clearPolite();
+  emit("pill-state", { ...idle, enabled: true, noteStartedAt: null });
+  assert.equal(readPolite(), "", "idle tick after note end does not repeat");
+
+  // voice.phase === "listening" and "thinking" -> announces once each
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "listening", heard: "", answer: "" },
+  });
+  const voiceListenMsg = readPolite();
+  assert.ok(voiceListenMsg.length > 0, "voice listening announces politely");
+  clearPolite();
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "listening", heard: "Oi", answer: "" },
+  });
+  assert.equal(
+    readPolite(),
+    "",
+    "identical voice listening phase does not repeat",
+  );
+
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "thinking", heard: "Oi", answer: "" },
+  });
+  const voiceThinkMsg = readPolite();
+  assert.ok(voiceThinkMsg.length > 0, "voice thinking announces politely");
+  clearPolite();
+  emit("pill-state", {
+    ...idle,
+    enabled: true,
+    voice: { phase: "thinking", heard: "Oi", answer: "" },
+  });
+  assert.equal(
+    readPolite(),
+    "",
+    "identical voice thinking phase does not repeat",
+  );
+});
+
+test("resting .capsule in pill.css meets WCAG 1.4.11 3:1 contrast over #ffffff, #808080, and #000000", () => {
+  const css = readFileSync(
+    new URL("../src/pill/pill.css", import.meta.url),
+    "utf8",
+  );
+  const block = css.match(/^\.capsule\s*\{([^}]*)\}/m)?.[1] ?? "";
+  const bgMatch = block.match(
+    /background:\s*rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/,
+  );
+  const insetMatch = block.match(
+    /inset\s+0\s+0\s+0\s+[\d.]+px\s+rgba\(\s*(\d+),\s*(\d+),\s*(\d+),\s*([\d.]+)\s*\)/,
+  );
+  assert.ok(bgMatch, "resting .capsule defines an rgba background");
+  assert.ok(insetMatch, "resting .capsule defines an inset rgba ring");
+
+  const toLinear = (c) => {
+    const s = c / 255;
+    return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+  };
+  const lum = ([r, g, b]) =>
+    0.2126 * toLinear(r) + 0.7152 * toLinear(g) + 0.0722 * toLinear(b);
+  const contrast = (c1, c2) => {
+    const [l1, l2] = [lum(c1), lum(c2)].sort((a, b) => b - a);
+    return (l1 + 0.05) / (l2 + 0.05);
+  };
+  const over = ([fr, fg, fb, a], [br, bg, bb]) => [
+    fr * a + br * (1 - a),
+    fg * a + bg * (1 - a),
+    fb * a + bb * (1 - a),
+  ];
+
+  const fill = bgMatch.slice(1).map(Number);
+  const ring = insetMatch.slice(1).map(Number);
+  const white = [255, 255, 255];
+  const gray = [128, 128, 128];
+  const black = [0, 0, 0];
+
+  assert.ok(
+    contrast(over(fill, white), white) >= 3,
+    "fill achieves >= 3:1 over #ffffff",
+  );
+  assert.ok(
+    contrast(over(fill, gray), gray) >= 3,
+    "fill achieves >= 3:1 over #808080",
+  );
+  assert.ok(
+    contrast(over(ring, over(fill, black)), black) >= 3,
+    "inner light ring achieves >= 3:1 over #000000",
+  );
 });

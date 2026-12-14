@@ -104,19 +104,10 @@ fn previous_command() -> Option<String> {
         .map(str::to_string)
 }
 
-/// The shell Claude Code runs a status line command with.
-#[cfg(unix)]
-fn shell(command: &str) -> Option<Command> {
-    let mut c = Command::new("/bin/sh");
-    c.args(["-c", command]);
-    Some(c)
-}
-
 /// On Windows Claude Code runs status line commands through Git Bash, so a
 /// command written for it (`~/bin/line.sh`, `$HOME`, pipes into `jq`…) only
 /// works there. No Git Bash found: nothing is run rather than guessing with
 /// `cmd`, which would mangle such a command.
-#[cfg(windows)]
 fn shell(command: &str) -> Option<Command> {
     use std::os::windows::process::CommandExt;
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -133,7 +124,6 @@ fn shell(command: &str) -> Option<Command> {
 /// that `git.exe` on PATH belongs to, the usual install folders, then any
 /// `bash.exe` on PATH — except Windows' own WSL launcher (System32, WindowsApps),
 /// which would run the command in Linux instead.
-#[cfg_attr(not(windows), allow(dead_code))]
 fn git_bash_candidates(
     var: impl Fn(&str) -> Option<std::ffi::OsString>,
     exists: impl Fn(&Path) -> bool,
@@ -281,39 +271,6 @@ mod tests {
                 .unwrap()
         )
         .is_none());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn the_users_own_status_line_gets_the_same_input_and_its_output_comes_back() {
-        let out = run_previous("cat; echo ' tail'", b"{\"a\":1}", Duration::from_secs(5)).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "{\"a\":1} tail\n");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_status_line_that_hangs_is_killed_and_prints_nothing() {
-        let started = Instant::now();
-        assert!(run_previous("sleep 5", b"{}", Duration::from_millis(200)).is_none());
-        assert!(started.elapsed() < Duration::from_secs(2));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_flood_of_output_is_cut_and_never_stalls_the_command() {
-        let started = Instant::now();
-        let out = run_previous("head -c 1000000 /dev/zero", b"", Duration::from_secs(5)).unwrap();
-        assert_eq!(out.len(), MAX_OUTPUT);
-        assert!(started.elapsed() < Duration::from_secs(3));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_background_child_holding_the_pipe_does_not_hold_us() {
-        let started = Instant::now();
-        let out = run_previous("echo hi; (sleep 5 &) ", b"", Duration::from_secs(5)).unwrap();
-        assert_eq!(String::from_utf8(out).unwrap(), "hi\n");
-        assert!(started.elapsed() < Duration::from_secs(2));
     }
 
     fn env(pairs: &[(&str, OsString)]) -> impl Fn(&str) -> Option<OsString> {

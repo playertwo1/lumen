@@ -1,6 +1,6 @@
 // The Notetaker: records a call (your microphone, and what the computer plays
 // for the other people), shows a live transcript, then writes the whole
-// transcript person by person with Parakeet and the diarizer, and a summary
+// transcript person by person with Whisper and the diarizer, and a summary
 // with the to-dos. Port of NoteTaker.swift for Windows and Linux.
 //
 // Everything is stored in the app's folder (Notes/<id>/note.json); the audio is
@@ -579,9 +579,8 @@ fn start_as(app: &AppHandle, idea: bool) -> Result<String, String> {
     result
 }
 
-/// An idea is one voice, so on Windows it listens with the dictation model the
-/// user picked (or any Whisper they have), not only Parakeet. Calls stay on
-/// Parakeet: they need word timing on two channels.
+/// An idea is one voice, so on Windows it listens with the dictation profile the
+/// user picked (Whisper or Arara). Calls use Whisper and the diarizer.
 fn idea_profile(app: &AppHandle) -> Option<DictationProfile> {
     if !cfg!(windows) {
         return None;
@@ -751,7 +750,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
 }
 
 /// Every second while recording: the stretches ending on a pause go to
-/// Parakeet for the live transcript (the final one is written again from the
+/// Whisper for the live transcript (the final one is written again from the
 /// whole recording).
 fn spawn_live(
     app: AppHandle,
@@ -2682,32 +2681,12 @@ pub async fn notes_export(
     } else {
         &safe
     };
-    #[cfg(windows)]
-    {
-        let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
-        let selected = export::choose_path(owner, format!("{name}.md")).await?;
-        let content = markdown(&note);
-        tauri::async_runtime::spawn_blocking(move || export::write_selected(selected, &content))
-            .await
-            .map_err(|error| error.to_string())?
-    }
-    #[cfg(not(windows))]
-    {
-        let home = crate::platform::home_dir();
-        let dir = [home.join("Documents"), home.clone()]
-            .into_iter()
-            .find(|d| d.is_dir())
-            .unwrap_or(home);
-        let mut path = dir.join(format!("{name}.md"));
-        let mut n = 2;
-        while path.exists() {
-            path = dir.join(format!("{name} ({n}).md"));
-            n += 1;
-        }
-        std::fs::write(&path, markdown(&note)).map_err(|e| e.to_string())?;
-        crate::platform::reveal_folder(&dir.to_string_lossy());
-        Ok(Some(path.to_string_lossy().to_string()))
-    }
+    let owner = window.hwnd().map_err(|error| error.to_string())?.0 as isize;
+    let selected = export::choose_path(owner, format!("{name}.md")).await?;
+    let content = markdown(&note);
+    tauri::async_runtime::spawn_blocking(move || export::write_selected(selected, &content))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 #[cfg(test)]
@@ -3683,30 +3662,6 @@ mod inline_edit_and_templates_tests {
             ))
         });
 
-        // 1. Live chunk path (`spawn_live` -> `transcribe_for` at L684-L686).
-        let final_guard = speech::final_guard_for_test();
-        let live_done = Arc::new(AtomicBool::new(false));
-        let live_done_bg = Arc::clone(&live_done);
-        let live_handle = std::thread::spawn(move || {
-            let samples = vec![0.1f32; speech::SAMPLE_RATE as usize];
-            let res = transcribe_for(Some(DictationProfile::Parakeet), &samples);
-            live_done_bg.store(true, Ordering::SeqCst);
-            res
-        });
-
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(
-            !live_done.load(Ordering::SeqCst),
-            "Notes live chunk must wait while FinalGuard is active"
-        );
-        drop(final_guard);
-        let live_transcript = live_handle
-            .join()
-            .unwrap()
-            .expect("Notes live chunk must not drop under concurrent dictation");
-        assert_eq!(live_transcript.text, "ideia gravada");
-
-        // 2. Final WAV path (`words_in` -> `transcribe_for` at L788-L789).
         let dir = std::env::temp_dir().join(format!("lumen-notes-gate-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let wav_path = dir.join("mic.wav");
@@ -3716,29 +3671,55 @@ mod inline_edit_and_templates_tests {
             ch.close();
         }
 
-        let final_guard = speech::final_guard_for_test();
-        let wav_done = Arc::new(AtomicBool::new(false));
-        let wav_done_bg = Arc::clone(&wav_done);
-        let wav_path_bg = wav_path.clone();
-        let wav_handle = std::thread::spawn(move || {
-            let res = words_in(&wav_path_bg, Some(DictationProfile::Parakeet));
-            wav_done_bg.store(true, Ordering::SeqCst);
-            res
-        });
+        for profile in [Some(DictationProfile::Whisper), None] {
+            // 1. Live chunk path (`spawn_live` -> `transcribe_for`).
+            let final_guard = speech::final_guard_for_test();
+            let live_done = Arc::new(AtomicBool::new(false));
+            let live_done_bg = Arc::clone(&live_done);
+            let live_handle = std::thread::spawn(move || {
+                let samples = vec![0.1f32; speech::SAMPLE_RATE as usize];
+                let res = transcribe_for(profile, &samples);
+                live_done_bg.store(true, Ordering::SeqCst);
+                res
+            });
 
-        std::thread::sleep(Duration::from_millis(30));
-        assert!(
-            !wav_done.load(Ordering::SeqCst),
-            "Notes words_in must wait while FinalGuard is active"
-        );
-        drop(final_guard);
-        let (words, samples) = wav_handle
-            .join()
-            .unwrap()
-            .expect("Notes words_in must not fail under concurrent dictation");
-        assert!(!samples.is_empty());
-        let joined: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
-        assert_eq!(joined, vec!["ideia", "gravada"]);
+            std::thread::sleep(Duration::from_millis(30));
+            assert!(
+                !live_done.load(Ordering::SeqCst),
+                "Notes live chunk ({profile:?}) must wait while FinalGuard is active"
+            );
+            drop(final_guard);
+            let live_transcript = live_handle
+                .join()
+                .unwrap()
+                .expect("Notes live chunk must not drop under concurrent dictation");
+            assert_eq!(live_transcript.text, "ideia gravada");
+
+            // 2. Final WAV path (`words_in` -> `transcribe_for`).
+            let final_guard = speech::final_guard_for_test();
+            let wav_done = Arc::new(AtomicBool::new(false));
+            let wav_done_bg = Arc::clone(&wav_done);
+            let wav_path_bg = wav_path.clone();
+            let wav_handle = std::thread::spawn(move || {
+                let res = words_in(&wav_path_bg, profile);
+                wav_done_bg.store(true, Ordering::SeqCst);
+                res
+            });
+
+            std::thread::sleep(Duration::from_millis(30));
+            assert!(
+                !wav_done.load(Ordering::SeqCst),
+                "Notes words_in ({profile:?}) must wait while FinalGuard is active"
+            );
+            drop(final_guard);
+            let (words, samples) = wav_handle
+                .join()
+                .unwrap()
+                .expect("Notes words_in must not fail under concurrent dictation");
+            assert!(!samples.is_empty());
+            let joined: Vec<&str> = words.iter().map(|w| w.text.as_str()).collect();
+            assert_eq!(joined, vec!["ideia", "gravada"]);
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }
