@@ -14,7 +14,7 @@ web
 ## Product Purpose
 
 Lumen é o cliente desktop (Tauri 2 + WebView2 + Rust/TypeScript) da **Segunda Mente** e central local de produtividade para Windows:
-- **Ilha flutuante (topo da tela):** captura rápida (`Ctrl+Alt+K` para tarefas), acompanhamento de agentes de IA/CLI, chat multimodal, ditado por voz (`Parakeet`), avisos acionáveis e animações expressivas (P1–P3) dos personagens originais do Lumen.
+- **Ilha flutuante (topo da tela):** captura rápida (`Ctrl+Alt+K` para tarefas), acompanhamento de agentes de IA/CLI, chat multimodal, ditado por voz (`Whisper`), avisos acionáveis e animações expressivas (P1–P3) dos personagens originais do Lumen.
 - **Hub (janela principal — P2 confirmado: A):** área de trabalho real no desktop para revisar, organizar e editar **Tarefas**, **Anotador** (com personas) e **Mail** (MailCraft / Outlook clássico), além de reunir Ditado, Estatísticas, Dicionário, Trechos, Estilos e Configurações (incluindo pareamento QR com o Android).
 
 ## Positioning

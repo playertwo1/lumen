@@ -90,15 +90,8 @@ const MAX_DIFF_TOTAL: usize = 512 * 1024;
 /// serialized line is kept under this, shrinking the diff text until it fits.
 const MAX_LINE_LEN: usize = 900 * 1024;
 
-#[cfg(windows)]
 mod win;
-#[cfg(windows)]
 use win::{connect, parent};
-
-#[cfg(target_os = "linux")]
-mod unix;
-#[cfg(target_os = "linux")]
-use unix::{connect, parent};
 
 /// What the command line says: `--agent <name>`, `--account <name>` and the event name.
 struct Args {

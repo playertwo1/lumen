@@ -3,7 +3,7 @@
 // capsule wears the clock, or the sentence of a phase that just began. Both are kept and updated in
 // place, twice a second, only while a session runs and they are on screen.
 
-import { h, clear, dot } from "./dom";
+import { h, clear, dot, labeledField } from "./dom";
 import {
   COUCOUDORO_COLOR,
   Coucoudoro,
@@ -25,7 +25,7 @@ import {
   resume,
   saveNote,
 } from "../island/coucoudoro";
-import { brandText, t } from "../i18n/i18n";
+import { brandText, t, tl } from "../i18n/i18n";
 
 /** Runs `paint` twice a second while a session runs and `el` is on the overview. */
 function liveClock(el: HTMLElement, paint: () => void) {
@@ -67,12 +67,18 @@ export function buildCoucoudoroCard(host: {
     style: `color:${COUCOUDORO_COLOR}`,
   });
   // After a work phase: one line about it, typed or dictated, kept in the day's history.
-  const line = h("input", {
-    type: "text",
-    class: "chat-input",
-    placeholder: t("What did you finish?"),
-    spellcheck: "false",
-  }) as HTMLInputElement;
+  const noteField = labeledField({
+    label: tl("What did you finish?"),
+    visuallyHiddenLabel: true,
+    idPrefix: "coucoudoro-note",
+    attrs: {
+      type: "text",
+      class: "chat-input",
+      placeholder: tl("What did you finish?"),
+      spellcheck: "false",
+    },
+  });
+  const line = noteField.control;
   line.addEventListener("focus", () => host.keyboard(true));
   line.addEventListener("blur", () => host.keyboard(false));
   line.addEventListener("keydown", (e) => {
@@ -84,6 +90,7 @@ export function buildCoucoudoroCard(host: {
   const lineBar = h(
     "div",
     { class: "chat-bar cd-line" },
+    noteField.label,
     line,
     dictateButton(line),
   );

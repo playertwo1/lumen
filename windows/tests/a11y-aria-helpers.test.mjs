@@ -490,12 +490,12 @@ test("tasks.ts, dictate.ts, agenda-ilha.ts, spotify.ts, avisos-windows.ts, compa
   });
   const topLeft = deskPop.el.querySelector('[data-desktop-corner="topLeft"]');
   assert.equal(topLeft.getAttribute("aria-label"), null);
-  assert.equal(topLeft.textContent, "Sup. esq.");
+  assert.equal(topLeft.textContent, t("Top L"));
   const tlDescId = topLeft.getAttribute("aria-describedby");
   assert.ok(tlDescId);
   assert.equal(
     deskPop.el.querySelector(`#${tlDescId}`)?.textContent,
-    "Superior esquerdo",
+    t("Top left"),
   );
 
   // 7. hub/schedule-picker.ts: hourReadoutBtn & minuteReadoutBtn sync aria-pressed

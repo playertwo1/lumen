@@ -336,14 +336,6 @@ mod imp {
     }
 }
 
-#[cfg(not(windows))]
-mod imp {
-    pub const SUPPORTED: bool = false;
-    pub fn mute_others() {}
-    pub fn restore() {}
-    pub fn restore_left_over() {}
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

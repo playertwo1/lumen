@@ -60,7 +60,7 @@ export interface SearchSettingsOptions {
   entries?: readonly SettingsSearchEntry[];
   pages?: readonly PageSearchDescriptor[];
   visiblePages?: ReadonlySet<PageId>;
-  platform?: "windows" | "linux";
+  platform?: "windows";
 }
 
 export type MatchResult = { kind: "box" } | { kind: "label"; label: string };
@@ -258,7 +258,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "keys",
       "microfone",
       "microphone",
-      "parakeet",
       "whisper",
       "arara",
     ],
@@ -297,8 +296,8 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       {
         id: "flow.recognition",
         title: N_("Recognition"),
-        terms: [N_("Dictation language"), N_("Parakeet, on your computer")],
-        keywords: ["parakeet", "whisper", "arara", "modelo", "model"],
+        terms: [N_("Dictation language"), N_("Whisper, on your computer")],
+        keywords: ["whisper", "arara", "modelo", "model"],
       },
       {
         id: "flow.summary",
@@ -949,17 +948,13 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
   },
 };
 
-const settingsEntriesCache = new Map<
-  "windows" | "linux",
-  SettingsSearchEntry[]
->();
+let cachedSettingsEntries: SettingsSearchEntry[] | null = null;
 
-/** Flattens PAGE_SEARCH_META into SettingsSearchEntry[] for a given platform. */
+/** Flattens PAGE_SEARCH_META into SettingsSearchEntry[]. */
 export function buildSettingsEntries(
-  platform: "windows" | "linux" = HOST_OS === "windows" ? "windows" : "linux",
+  _platform: "windows" = HOST_OS,
 ): SettingsSearchEntry[] {
-  const cached = settingsEntriesCache.get(platform);
-  if (cached) return cached;
+  if (cachedSettingsEntries) return cachedSettingsEntries;
 
   const entries: SettingsSearchEntry[] = [];
   for (const [page, meta] of Object.entries(PAGE_SEARCH_META) as [
@@ -967,7 +962,6 @@ export function buildSettingsEntries(
     PageSearchMeta,
   ][]) {
     for (const section of meta.sections) {
-      if (section.windowsOnly && platform !== "windows") continue;
       entries.push({
         id: section.id,
         page,
@@ -978,7 +972,7 @@ export function buildSettingsEntries(
       });
     }
   }
-  settingsEntriesCache.set(platform, entries);
+  cachedSettingsEntries = entries;
   return entries;
 }
 
@@ -1140,8 +1134,7 @@ export function searchSettings(
   const options: SearchSettingsOptions = Array.isArray(entriesOrOptions)
     ? { entries: entriesOrOptions as readonly SettingsSearchEntry[] }
     : ((entriesOrOptions as SearchSettingsOptions | undefined) ?? {});
-  const platform =
-    options.platform ?? (HOST_OS === "windows" ? "windows" : "linux");
+  const platform = options.platform ?? HOST_OS;
   const visiblePages = options.visiblePages;
   const entries = options.entries ?? buildSettingsEntries(platform);
 
@@ -1181,7 +1174,6 @@ export function searchSettings(
   for (const prepared of preparedEntries) {
     const { entry } = prepared;
     if (visiblePages && !visiblePages.has(entry.page)) continue;
-    if (entry.windowsOnly && platform !== "windows") continue;
     let pageNorm = pageTitleNormCache.get(entry.page);
     if (pageNorm === undefined) {
       pageNorm = normalize(getPageTitle(entry.page));

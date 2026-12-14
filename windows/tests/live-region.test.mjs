@@ -25,7 +25,7 @@ registerHooks({
   },
 });
 
-const wait = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
+const wait = (ms = 65) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let docA;
 beforeEach(() => {
@@ -74,7 +74,7 @@ test("ensureLiveRegions mounts persistent polite and assertive visually-hidden r
   assert.equal(docB.body.children.length, 2);
 });
 
-test("announce routes polite and assertive messages and uses clear-then-set for identical repeats", async () => {
+test("announce routes polite and assertive messages with an AT-safe settle delay and clear-then-set for identical repeats", async () => {
   const regions = ensureLiveRegions(docA);
   assert.ok(regions);
 
@@ -84,7 +84,13 @@ test("announce routes polite and assertive messages and uses clear-then-set for 
     "",
     "cleared immediately before async commit",
   );
-  await wait(15);
+  await wait(20);
+  assert.equal(
+    regions.polite.textContent,
+    "",
+    "waits at least 50 ms settle window before committing text",
+  );
+  await wait(50);
   assert.equal(regions.polite.textContent, "Salvo com sucesso");
   assert.equal(regions.assertive.textContent, "");
 
@@ -95,14 +101,26 @@ test("announce routes polite and assertive messages and uses clear-then-set for 
     "",
     "re-cleared for repeated identical message",
   );
-  await wait(15);
+  await wait();
   assert.equal(regions.polite.textContent, "Salvo com sucesso");
 
   // Assertive message goes to the alert region independently.
   announce("Permissão necessária", { politeness: "assertive", doc: docA });
   assert.equal(regions.assertive.textContent, "");
-  await wait(15);
+  await wait();
   assert.equal(regions.assertive.textContent, "Permissão necessária");
+
+  // Lazy mount on a fresh Document also waits the AT-safe settle delay before writing.
+  installFakeDom();
+  const lazyDoc = globalThis.document;
+  announce("Primeiro aviso", { politeness: "polite", doc: lazyDoc });
+  const lazyPolite = lazyDoc.body.querySelector('[data-live-region="polite"]');
+  assert.ok(lazyPolite, "lazily mounts polite region");
+  assert.equal(lazyPolite.textContent, "");
+  await wait(20);
+  assert.equal(lazyPolite.textContent, "");
+  await wait(50);
+  assert.equal(lazyPolite.textContent, "Primeiro aviso");
 });
 
 test("announce throttles rapid polite bursts and delivers the latest phrase", async () => {
@@ -111,21 +129,21 @@ test("announce throttles rapid polite bursts and delivers the latest phrase", as
 
   announce("Primeira frase", {
     politeness: "polite",
-    throttleMs: 80,
+    throttleMs: 160,
     doc: docA,
   });
-  await wait(15);
+  await wait();
   assert.equal(regions.polite.textContent, "Primeira frase");
 
   // Rapid burst within throttle window: intermediate phrase is coalesced.
   announce("Segunda frase", {
     politeness: "polite",
-    throttleMs: 80,
+    throttleMs: 160,
     doc: docA,
   });
   announce("Terceira frase", {
     politeness: "polite",
-    throttleMs: 80,
+    throttleMs: 160,
     doc: docA,
   });
   await wait(15);
@@ -137,15 +155,15 @@ test("announce throttles rapid polite bursts and delivers the latest phrase", as
 
   // Urgent assertive alert is never blocked by polite throttling.
   announce("Microfone indisponível", { politeness: "assertive", doc: docA });
-  await wait(15);
+  await wait();
   assert.equal(regions.assertive.textContent, "Microfone indisponível");
 
-  // Once the throttle window finishes, the latest polite phrase is spoken.
-  await wait(90);
+  // Once the throttle window and settle delay finish, the latest polite phrase is spoken.
+  await wait(160);
   assert.equal(regions.polite.textContent, "Terceira frase");
 });
 
-test("statusBanner and alertBanner apply ARIA roles and announce only when mounted visibly with text", async () => {
+test("statusBanner and alertBanner set aria-live=off and route speech exclusively through announce()", async () => {
   const regions = ensureLiveRegions(docA);
   assert.ok(regions);
 
@@ -155,15 +173,15 @@ test("statusBanner and alertBanner apply ARIA roles and announce only when mount
     text: "Oculto",
   });
   assert.equal(hiddenErr.getAttribute("role"), "alert");
-  assert.equal(hiddenErr.getAttribute("aria-live"), "assertive");
+  assert.equal(hiddenErr.getAttribute("aria-live"), "off");
   const hiddenStyle = statusBanner({
     class: "notice ok",
     style: "display:none",
     text: "Invisível",
   });
   assert.equal(hiddenStyle.getAttribute("role"), "status");
-  assert.equal(hiddenStyle.getAttribute("aria-live"), "polite");
-  await wait(15);
+  assert.equal(hiddenStyle.getAttribute("aria-live"), "off");
+  await wait();
   assert.equal(
     regions.assertive.textContent,
     "",
@@ -178,13 +196,13 @@ test("statusBanner and alertBanner apply ARIA roles and announce only when mount
   const ok = statusBanner({ class: "notice ok", text: "Chave salva." });
   assert.equal(ok.className, "notice ok");
   assert.equal(ok.getAttribute("role"), "status");
-  assert.equal(ok.getAttribute("aria-live"), "polite");
+  assert.equal(ok.getAttribute("aria-live"), "off");
   const err = alertBanner({ class: "notice err", text: "Falha ao gravar." });
   assert.equal(err.className, "notice err");
   assert.equal(err.getAttribute("role"), "alert");
-  assert.equal(err.getAttribute("aria-live"), "assertive");
+  assert.equal(err.getAttribute("aria-live"), "off");
 
-  await wait(15);
+  await wait();
   assert.equal(regions.polite.textContent, "Chave salva.");
   assert.equal(regions.assertive.textContent, "Falha ao gravar.");
 });
@@ -246,7 +264,7 @@ test("Island approval, question, error, finished, and note views announce withou
     command: "npm test",
   };
   views.get("approval").sync();
-  await wait(15);
+  await wait();
   assert.match(regions.assertive.textContent, /Claude Code/);
   assert.match(regions.assertive.textContent, /npm test/);
   const approvalDialog = views
@@ -271,7 +289,7 @@ test("Island approval, question, error, finished, and note views announce withou
     ],
   };
   views.get("question").sync();
-  await wait(15);
+  await wait();
   assert.match(regions.assertive.textContent, /Deseja continuar\?/);
 
   // Error -> assertive
@@ -288,7 +306,7 @@ test("Island approval, question, error, finished, and note views announce withou
   ];
   State.focusId = "t2";
   views.get("error").sync();
-  await wait(15);
+  await wait();
   assert.match(regions.assertive.textContent, /Timeout 504/);
 
   // Finished -> polite
@@ -305,13 +323,13 @@ test("Island approval, question, error, finished, and note views announce withou
   ];
   State.focusId = "t3";
   views.get("finished").sync();
-  await wait(15);
+  await wait();
   assert.match(regions.polite.textContent, /Build concluído/);
 
   // Note -> polite
   State.noteMessage = "Copiado para a área de transferência.";
   views.get("note").sync();
-  await wait(15);
+  await wait();
   assert.equal(
     regions.polite.textContent,
     "Copiado para a área de transferência.",
@@ -358,14 +376,14 @@ test("Chat exposes role=log, announces runStatus and errors, and does not announ
     input.value = "Olá";
     view.el.querySelector(".send-btn").fire("click");
     await tick();
-    await wait(15);
+    await wait();
     assert.equal(log.getAttribute("aria-busy"), "true");
 
     // Stream raw token deltas: should NOT overwrite polite region with partial tokens.
     regions.polite.textContent = "";
     emit("chat-delta", "Par");
     emit("chat-delta", "Parcial");
-    await wait(15);
+    await wait();
     assert.equal(
       regions.polite.textContent,
       "",
@@ -379,7 +397,7 @@ test("Chat exposes role=log, announces runStatus and errors, and does not announ
     // Complete reply: final message is announced politely.
     finishChat({ text: "Resposta final pronta." });
     await tick();
-    await wait(15);
+    await wait();
     assert.equal(log.getAttribute("aria-busy"), null);
     assert.equal(regions.polite.textContent, "Resposta final pronta.");
 
@@ -389,7 +407,7 @@ test("Chat exposes role=log, announces runStatus and errors, and does not announ
       tool: null,
       detail: "Falha no provedor",
     });
-    await wait(15);
+    await wait();
     assert.equal(regions.assertive.textContent, "Falha no provedor");
   } finally {
     internals.invoke = plainInvoke;
@@ -409,7 +427,7 @@ test("Dictation Pill livePreviewCard announces confirmed phrases politely with t
     livePreview: { confirmed: "Enviar relatório", provisional: "amanhã" },
   });
   assert.ok(card);
-  await wait(15);
+  await wait();
   assert.equal(regions.polite.textContent, "Enviar relatório");
 
   // Re-rendering the same confirmed text does not re-announce.
@@ -419,7 +437,7 @@ test("Dictation Pill livePreviewCard announces confirmed phrases politely with t
     edge: "bottom",
     livePreview: { confirmed: "Enviar relatório", provisional: "amanhã cedo" },
   });
-  await wait(15);
+  await wait();
   assert.equal(regions.polite.textContent, "");
 });
 
@@ -444,11 +462,11 @@ test("Tasks chatTodoProposalCard uses statusBanner and alertBanner roles", async
   const amb = card.querySelector(".task-ambiguous-banner");
   assert.ok(amb);
   assert.equal(amb.getAttribute("role"), "status");
-  assert.equal(amb.getAttribute("aria-live"), "polite");
+  assert.equal(amb.getAttribute("aria-live"), "off");
   const err = card.querySelector(".task-error");
   assert.ok(err);
   assert.equal(err.getAttribute("role"), "alert");
-  await wait(15);
+  await wait();
   assert.match(regions.polite.textContent, /Data ambígua/);
 
   // Clicking Discard mounts statusBanner(.chat-todo-discarded) and announces politely.
@@ -460,7 +478,8 @@ test("Tasks chatTodoProposalCard uses statusBanner and alertBanner roles", async
   const discarded = card.querySelector(".chat-todo-discarded");
   assert.ok(discarded);
   assert.equal(discarded.getAttribute("role"), "status");
-  await wait(15);
+  assert.equal(discarded.getAttribute("aria-live"), "off");
+  await wait();
   assert.equal(regions.polite.textContent, "Proposta descartada.");
 });
 
@@ -484,12 +503,12 @@ test("Settings chat-proprio validates PIN with alertBanner and announces asserti
   const errNotice = section.querySelector(".notice.err");
   assert.ok(errNotice);
   assert.equal(errNotice.getAttribute("role"), "alert");
-  assert.equal(errNotice.getAttribute("aria-live"), "assertive");
-  await wait(15);
+  assert.equal(errNotice.getAttribute("aria-live"), "off");
+  await wait();
   assert.match(regions.assertive.textContent, /4/);
 });
 
-test("Hub exposes role=status on hub-status and announces debounced search results and empty state", async () => {
+test("Hub mounts live regions at boot, renders native button .hub-status, announces status changes, and announces debounced search results", async () => {
   docA.visibilityState = "hidden";
   docA.addEventListener = () => {};
   docA.documentElement = { dataset: {} };
@@ -507,12 +526,40 @@ test("Hub exposes role=status on hub-status and announces debounced search resul
     ),
     renderNotch: async () => {},
   });
-  const regions = ensureLiveRegions(docA);
 
+  // Boot-time mounting: polite and assertive live regions are already in docA.body.
+  const polite = docA.body.querySelector('[data-live-region="polite"]');
+  const assertive = docA.body.querySelector('[data-live-region="assertive"]');
+  assert.ok(polite, "startHub mounts polite live region at boot");
+  assert.ok(assertive, "startHub mounts assertive live region at boot");
+
+  // .hub-status is a native button with no role="status" or aria-live overrides.
   const statusLine = root.querySelector(".hub-status");
   assert.ok(statusLine);
-  assert.equal(statusLine.getAttribute("role"), "status");
-  assert.equal(statusLine.getAttribute("aria-live"), "polite");
+  assert.equal(statusLine.tagName, "BUTTON");
+  assert.equal(statusLine.getAttribute("type"), "button");
+  assert.equal(statusLine.getAttribute("role"), null);
+  assert.equal(statusLine.getAttribute("aria-live"), null);
+  const statusText = statusLine.querySelector(".hub-status-text");
+  assert.ok(statusText);
+  assert.equal(statusText.getAttribute("aria-live"), null);
+
+  // Initial boot drawStatus() does not announce.
+  await wait();
+  assert.equal(polite.textContent, "");
+
+  // Subsequent status transition announces once via centralized polite channel.
+  emit("flow-prefs", { enabled: true, key: "right_ctrl" });
+  emit("speech-models", { parakeet: { state: "ready" } });
+  await wait();
+  const updatedStatusText = statusLine.querySelector(".hub-status-text");
+  assert.ok(updatedStatusText);
+  assert.equal(updatedStatusText.getAttribute("aria-live"), null);
+  assert.equal(polite.textContent, updatedStatusText.textContent);
+
+  // Unchanged status redraw does not re-clear or re-announce.
+  emit("speech-models", { parakeet: { state: "ready" } });
+  assert.equal(polite.textContent, updatedStatusText.textContent);
 
   const trigger = root.querySelector(".hub-palette-trigger");
   assert.ok(trigger);
@@ -524,17 +571,18 @@ test("Hub exposes role=status on hub-status and announces debounced search resul
   // Empty search result announces politely after debounce (use # scope to omit contextual new-task row)
   searchInput.value = "#zzzz-nonexistent-task-xyz";
   searchInput.fire("input");
-  await wait(300);
+  await wait(350);
   const emptyEl = docA.body.querySelector(".hub-palette-empty");
   assert.ok(emptyEl);
   assert.equal(emptyEl.getAttribute("role"), "status");
-  assert.equal(regions.polite.textContent, emptyEl.textContent);
+  assert.equal(emptyEl.getAttribute("aria-live"), "off");
+  assert.equal(polite.textContent, emptyEl.textContent);
 
   // Matching search result announces result count politely after debounce
   searchInput.value = "Claude";
   searchInput.fire("input");
-  await wait(300);
-  assert.match(regions.polite.textContent, /resultado/);
+  await wait(350);
+  assert.match(polite.textContent, /resultado/);
   searchInput.fire("keydown", { key: "Escape" });
 });
 
@@ -564,7 +612,7 @@ test("liveBannerSlot sets aria-live=off, routes speech via announce, supports ch
   assert.ok(slot.el.classList.contains("on"));
   assert.ok(!slot.el.classList.contains("is-empty"));
   assert.equal(slot.el.textContent, "Tarefa concluída.");
-  await wait(15);
+  await wait();
   assert.equal(regions.polite.textContent, "Tarefa concluída.");
 
   // Identical repeat without force does NOT re-clear or re-announce.
@@ -578,7 +626,7 @@ test("liveBannerSlot sets aria-live=off, routes speech via announce, supports ch
   // Explicit force DOES clear synchronously and re-announce.
   slot.show("Tarefa concluída.", { force: true });
   assert.equal(regions.polite.textContent, "");
-  await wait(15);
+  await wait();
   assert.equal(regions.polite.textContent, "Tarefa concluída.");
 
   // Assertive override switches role to alert and announces on assertive channel.
@@ -592,7 +640,7 @@ test("liveBannerSlot sets aria-live=off, routes speech via announce, supports ch
   assert.equal(slot.el.getAttribute("aria-live"), "off");
   assert.ok(slot.el.textContent.includes("Falha ao concluir."));
   assert.ok(slot.el.textContent.includes("Desfazer"));
-  await wait(15);
+  await wait();
   assert.equal(regions.assertive.textContent, "Falha ao concluir.");
 
   // keepRole keeps role="status" while announcing assertively.
@@ -601,12 +649,12 @@ test("liveBannerSlot sets aria-live=off, routes speech via announce, supports ch
     keepRole: true,
   });
   assert.equal(slot.el.getAttribute("role"), "status");
-  await wait(15);
+  await wait();
   assert.equal(regions.assertive.textContent, "Erro com papel status.");
 
   // Silent update changes DOM without touching live region.
   slot.show("Silencioso", { silent: true });
-  await wait(15);
+  await wait();
   assert.equal(slot.el.textContent, "Silencioso");
   assert.notEqual(regions.polite.textContent, "Silencioso");
 
@@ -631,7 +679,8 @@ test("statusBanner and alertBanner support silent, dedupeKey, resetBannerDedupe,
   });
   assert.equal(quiet.tagName, "SPAN");
   assert.equal(quiet.getAttribute("role"), "status");
-  await wait(15);
+  assert.equal(quiet.getAttribute("aria-live"), "off");
+  await wait();
   assert.equal(regions.polite.textContent, "");
 
   // dedupeKey announces on first render, skips identical redraws, re-announces on change.
@@ -640,7 +689,7 @@ test("statusBanner and alertBanner support silent, dedupeKey, resetBannerDedupe,
     text: "Token expirado",
     dedupeKey: "test:auth",
   });
-  await wait(15);
+  await wait();
   assert.equal(regions.assertive.textContent, "Token expirado");
 
   // Identical redraw with same dedupeKey should not clear/re-announce.
@@ -658,7 +707,7 @@ test("statusBanner and alertBanner support silent, dedupeKey, resetBannerDedupe,
     dedupeKey: "test:auth",
   });
   assert.equal(regions.assertive.textContent, "");
-  await wait(15);
+  await wait();
   assert.equal(regions.assertive.textContent, "Sem internet");
 
   // resetBannerDedupe allows the same text to announce again.
@@ -669,7 +718,7 @@ test("statusBanner and alertBanner support silent, dedupeKey, resetBannerDedupe,
     dedupeKey: "test:auth",
   });
   assert.equal(regions.assertive.textContent, "");
-  await wait(15);
+  await wait();
   assert.equal(regions.assertive.textContent, "Sem internet");
 });
 
@@ -765,7 +814,7 @@ test("Weekly Recap .recap-status announces saving, saved, copied, and error stat
     // Save success -> polite
     saveBtn.fire("click");
     await tick();
-    await wait(15);
+    await wait();
     assert.equal(statusEl.getAttribute("role"), "status");
     assert.match(regions.polite.textContent, /recap-2026-04-06\.png/);
     assert.equal(
@@ -778,7 +827,7 @@ test("Weekly Recap .recap-status announces saving, saved, copied, and error stat
     shouldFailSave = true;
     saveBtn.fire("click");
     await tick();
-    await wait(15);
+    await wait();
     assert.equal(statusEl.getAttribute("role"), "alert");
     assert.match(regions.assertive.textContent, /Disco cheio/);
     assert.equal(
@@ -803,12 +852,12 @@ test("Hub shared helpers (loadingState, errorState, pageSave) and Settings banne
 
   const loading = loadingState("Carregando agenda…");
   assert.equal(loading.getAttribute("role"), "status");
-  await wait(15);
+  await wait();
   assert.equal(regions.polite.textContent, "Carregando agenda…");
 
   const errCard = errorState("Serviço offline");
   assert.equal(errCard.getAttribute("role"), "alert");
-  await wait(15);
+  await wait();
   assert.equal(regions.assertive.textContent, "Serviço offline");
 
   // pageSave error slot announces assertively on failure
@@ -822,7 +871,7 @@ test("Hub shared helpers (loadingState, errorState, pageSave) and Settings banne
     throw new Error("Permissão negada");
   });
   await tick();
-  await wait(25);
+  await wait();
   assert.match(regions.assertive.textContent, /Permissão negada/);
 
   // Settings parts.reviewDiffChange() announces preview errors assertively via alertBanner
@@ -842,8 +891,29 @@ test("Hub shared helpers (loadingState, errorState, pageSave) and Settings banne
   const errNotice = previewBox.querySelector(".notice.err");
   assert.ok(errNotice);
   assert.equal(errNotice.getAttribute("role"), "alert");
-  await wait(15);
+  assert.equal(errNotice.getAttribute("aria-live"), "off");
+  await wait();
   assert.equal(regions.assertive.textContent, "Arquivo bloqueado");
+});
+
+test("Boot-time mounting guard: all window entrypoints call ensureLiveRegions() at startup", () => {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  const srcDir = path.resolve(here, "../src");
+  const entrypoints = [
+    "main.ts",
+    "settings/main.ts",
+    "pill/main.ts",
+    "desktop/main.ts",
+    "hub/shell.ts",
+  ];
+  for (const rel of entrypoints) {
+    const content = fs.readFileSync(path.join(srcDir, rel), "utf8");
+    assert.match(
+      content,
+      /\bensureLiveRegions\s*\(/,
+      `${rel} must call ensureLiveRegions() during startup`,
+    );
+  }
 });
 
 test("Static regression guard: no raw role=status or role=alert nodes outside core/live-region.ts", () => {

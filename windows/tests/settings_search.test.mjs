@@ -350,54 +350,33 @@ test("SettingsSearch - all 11 previously omitted pages are discoverable in both 
   }
 });
 
-test("SettingsSearch - platform and pilot filtering hides unavailable pages and sections", () => {
+test("SettingsSearch - pilot filtering hides unavailable pages and includes Windows sections", () => {
   const getPageTitle = (id) =>
     ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
-  const linuxPages = visibleSearchPages("linux", false);
-  const linuxVisible = new Set(linuxPages.map((p) => p.id));
+  const winNoPilotPages = visibleSearchPages("windows", false);
+  const winNoPilot = new Set(winNoPilotPages.map((p) => p.id));
 
-  for (const hidden of [...MAIL_PAGES, ...ASSISTANT_PAGES, ...PILOT_PAGES]) {
+  for (const hidden of PILOT_PAGES) {
     assert.ok(
-      !linuxVisible.has(hidden.id),
-      `Linux without pilot must hide ${hidden.id}`,
+      !winNoPilot.has(hidden.id),
+      `Windows without pilot must hide ${hidden.id}`,
     );
   }
 
   assert.deepEqual(
-    searchSettings("mail", getPageTitle, {
-      pages: linuxPages,
-      visiblePages: linuxVisible,
-      platform: "linux",
-    }),
-    [],
-  );
-  assert.deepEqual(
-    searchSettings("kanban", getPageTitle, {
-      pages: linuxPages,
-      visiblePages: linuxVisible,
-      platform: "linux",
-    }),
-    [],
-  );
-  assert.deepEqual(
     searchSettings("action cards", getPageTitle, {
-      pages: linuxPages,
-      visiblePages: linuxVisible,
-      platform: "linux",
+      pages: winNoPilotPages,
+      visiblePages: winNoPilot,
+      platform: "windows",
     }),
     [],
   );
 
-  // Windows-only section general.vitals is excluded on Linux, included on Windows.
-  const linuxEntries = buildSettingsEntries("linux");
+  // Windows-only section general.vitals is included on Windows.
   const windowsEntries = buildSettingsEntries("windows");
-  assert.ok(!linuxEntries.some((e) => e.id === "general.vitals"));
   assert.ok(windowsEntries.some((e) => e.id === "general.vitals"));
 
   // Windows without pilot hides actionCards, with pilot includes all 30 pages.
-  const winNoPilot = new Set(
-    visibleSearchPages("windows", false).map((p) => p.id),
-  );
   assert.equal(winNoPilot.size, 29);
   assert.ok(!winNoPilot.has("actionCards"));
   const winPilot = new Set(
@@ -579,15 +558,15 @@ test("CommandIndex - falls back gracefully when Tauri bridges return null in bro
   globalThis.__TAURI_INTERNALS__ = undefined;
   try {
     setLanguage("pt-BR");
-    const linuxPages = visibleSearchPages("linux", false);
-    const visible = new Set(linuxPages.map((p) => p.id));
+    const windowsPages = visibleSearchPages("windows", false);
+    const visible = new Set(windowsPages.map((p) => p.id));
     const index = createCommandIndex({
-      getPages: () => linuxPages,
+      getPages: () => windowsPages,
       getPageTitle: (id) => ALL_PAGES.find((p) => p.id === id)?.title() ?? id,
       getPageIcon: (id) =>
         ALL_PAGES.find((p) => p.id === id)?.icon ?? "sliders",
       getVisiblePages: () => visible,
-      getPlatform: () => "linux",
+      getPlatform: () => "windows",
       getDictationEnabled: () => false,
     });
 
@@ -844,19 +823,14 @@ test("CommandIndex - invalidate refreshes indexed snapshot and failed loader res
   }
 });
 
-test("SettingsSearch - caches entries and visible pages per platform/language and refreshes after setLanguage", () => {
+test("SettingsSearch - caches entries and visible pages per language and refreshes after setLanguage", () => {
   const getPageTitle = (id) =>
     ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
 
-  // buildSettingsEntries returns a stable cached array per platform.
+  // buildSettingsEntries returns a stable cached array.
   assert.equal(
     buildSettingsEntries("windows"),
     buildSettingsEntries("windows"),
-  );
-  assert.equal(buildSettingsEntries("linux"), buildSettingsEntries("linux"));
-  assert.notEqual(
-    buildSettingsEntries("windows"),
-    buildSettingsEntries("linux"),
   );
 
   try {
@@ -1245,12 +1219,55 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     assert.equal(tabs[0].getAttribute("tabindex"), "0");
     assert.equal(tabs[0].getAttribute("aria-selected"), "true");
 
+    // Pressing Enter on a focused scope tab (or a child span inside it) must not intercept or execute a result.
+    tabs[1].focus();
+    const tabEnterEv = tabs[1].fire("keydown", { key: "Enter" });
+    assert.equal(
+      tabEnterEv.defaultPrevented,
+      false,
+      "Enter on a scope tab must not be prevented by the palette modal",
+    );
+    const tabChildEnterEv = tabs[1].children[0].fire("keydown", {
+      key: "Enter",
+    });
+    assert.equal(
+      tabChildEnterEv.defaultPrevented,
+      false,
+      "Enter on a child element inside a scope tab must not be prevented",
+    );
+    assert.equal(
+      palette.isOpen(),
+      true,
+      "Enter on a scope tab must not execute a search result and close the palette",
+    );
+    assert.equal(navigations.length, 0);
+
+    // Native button activation (click) on the scope tab selects that scope.
+    tabs[1].fire("click");
+    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+
+    // Pressing Enter inside the search input still executes the active result.
+    tabs[0].fire("click");
+    const inputForEnter = mount.querySelector(".hub-palette-input");
+    inputForEnter.value = "Responder cliente Beta";
+    inputForEnter.fire("input");
+    const inputEnterEv = inputForEnter.fire("keydown", { key: "Enter" });
+    assert.equal(inputEnterEv.defaultPrevented, true);
+    assert.equal(palette.isOpen(), false);
+    assert.equal(navigations.length, 1);
+    navigations.pop();
+
+    // Reopen for the remaining execution checks.
+    palette.open();
+    await index.ensureLoaded();
+
     // Typing ">" syncs tablist to "actions".
+    const tabsReopened = mount.querySelectorAll('[role="tab"]');
     const input = mount.querySelector(".hub-palette-input");
     input.value = ">meu dia";
     input.fire("input");
-    assert.equal(tabs[1].getAttribute("tabindex"), "0");
-    assert.equal(tabs[1].getAttribute("aria-selected"), "true");
+    assert.equal(tabsReopened[1].getAttribute("tabindex"), "0");
+    assert.equal(tabsReopened[1].getAttribute("aria-selected"), "true");
 
     // Executing "open-meu-dia" closes palette without throwing outside Tauri.
     const rows = mount.querySelectorAll(".hub-palette-row");

@@ -27,7 +27,7 @@ Object.defineProperty(globalThis, "navigator", {
 const { modelsControl } = await import("../src/hub/pages/flowsettings.ts");
 
 const DIAGNOSTIC =
-  "Coucou 0.8.0 · Windows 11 · download do Parakeet: conexão recusada (sem URL, sem caminho do usuário).";
+  "Coucou 0.8.0 · Windows 11 · download do Whisper: conexão recusada (sem URL, sem caminho do usuário).";
 
 /** The control, mounted and listening for "speech-models" as on the page. */
 async function mount(t, { models, diagnostic = null } = {}) {
@@ -42,7 +42,7 @@ async function mount(t, { models, diagnostic = null } = {}) {
     return original(cmd, args);
   });
   const ctx = { status: { models } };
-  const el = modelsControl(ctx, undefined, "parakeet");
+  const el = modelsControl(ctx, undefined, "whisper");
   // The fake DOM has no "isConnected": the page's element counts as on screen.
   el.isConnected = true;
   root().append(el);
@@ -55,12 +55,12 @@ const button = (el, text) =>
 
 test("the cancel button shows only while a download runs and calls flow_models_cancel", async (t) => {
   const { el } = await mount(t, {
-    models: { parakeet: { state: "missing" }, downloadMb: 600 },
+    models: { whisper: { state: "missing" }, whisperMb: 1066 },
   });
   assert.equal(button(el, "Cancelar download"), null);
   emit("speech-models", {
-    parakeet: { state: "downloading", fraction: 0.4 },
-    downloadMb: 600,
+    whisper: { state: "downloading", fraction: 0.4 },
+    whisperMb: 1066,
   });
   await settle();
   const cancel = button(el, "Cancelar download");
@@ -74,7 +74,7 @@ test("the cancel button shows only while a download runs and calls flow_models_c
     0,
     "cancelling is not removing",
   );
-  emit("speech-models", { parakeet: { state: "missing" }, downloadMb: 600 });
+  emit("speech-models", { whisper: { state: "missing" }, whisperMb: 1066 });
   await settle();
   assert.equal(
     button(el, "Cancelar download"),
@@ -91,8 +91,8 @@ test("the cancel button shows only while a download runs and calls flow_models_c
 test("the copy button shows after a failure, when there is a diagnostic, and copies its text", async (t) => {
   const { el } = await mount(t, {
     models: {
-      parakeet: { state: "failed", error: "Falha ao baixar" },
-      downloadMb: 600,
+      whisper: { state: "failed", error: "Falha ao baixar" },
+      whisperMb: 1066,
     },
     diagnostic: DIAGNOSTIC,
   });
@@ -114,8 +114,8 @@ test("the copy button shows after a failure, when there is a diagnostic, and cop
 test("no copy button when the backend has no diagnostic", async (t) => {
   const { el } = await mount(t, {
     models: {
-      parakeet: { state: "failed", error: "Falha ao baixar" },
-      downloadMb: 600,
+      whisper: { state: "failed", error: "Falha ao baixar" },
+      whisperMb: 1066,
     },
     diagnostic: null,
   });
@@ -131,8 +131,8 @@ test("failed model error renders full unwrapped text in role=alert without 220px
     "Não foi possível baixar o modelo de ditado porque a conexão foi encerrada antes do fim da transferência (verifique firewall ou proxy local).";
   const { el } = await mount(t, {
     models: {
-      parakeet: { state: "failed", error: longError },
-      downloadMb: 600,
+      whisper: { state: "failed", error: longError },
+      whisperMb: 1066,
     },
     diagnostic: DIAGNOSTIC,
   });
@@ -148,36 +148,4 @@ test("failed model error renders full unwrapped text in role=alert without 220px
   assert.doesNotMatch(style, /white-space:\s*nowrap/);
   assert.ok(button(el, "Retry"));
   assert.ok(button(el, "Copiar diagnóstico"));
-});
-
-test("idle model disables Download with pt-BR note while another model is downloading", async (t) => {
-  const { el } = await mount(t, {
-    models: {
-      parakeet: { state: "missing" },
-      whisper: { state: "downloading", fraction: 0.35 },
-      downloadMb: 600,
-    },
-  });
-  await settle();
-  const dlBtn = button(el, "Download");
-  assert.ok(dlBtn, "Download button still visible");
-  assert.equal(
-    dlBtn.disabled,
-    true,
-    "Download disabled while other model downloads",
-  );
-  assert.match(el.textContent, /Aguarde o outro download terminar\./);
-
-  emit("speech-models", {
-    parakeet: { state: "missing" },
-    whisper: { state: "ready" },
-    downloadMb: 600,
-  });
-  await settle();
-  const enabledBtn = button(el, "Download");
-  assert.equal(
-    Boolean(enabledBtn.disabled),
-    false,
-    "Download re-enables once other finishes",
-  );
 });

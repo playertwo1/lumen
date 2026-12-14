@@ -70,7 +70,7 @@ async function fixture(t, render, initial = {}) {
 test("dictionary writes wait for disk, prevent duplicate submits and retain input on failure", async (t) => {
   const f = await fixture(t, dictionaryPage);
   const input = f.page.find("input")[0];
-  input.value = "Parakeet";
+  input.value = "Whisper";
   let reject;
   f.write(
     () =>
@@ -85,22 +85,22 @@ test("dictionary writes wait for disk, prevent duplicate submits and retain inpu
   add.fire("click");
   await flush();
   assert.equal(sent("flow_set_words").length, 1);
-  assert.equal(input.value, "Parakeet");
+  assert.equal(input.value, "Whisper");
   assert.deepEqual(f.data.words.words, ["Coucou"]);
   reject(new Error("Dictionary destination is read-only"));
   await flush();
   assert.equal(add.disabled, false);
-  assert.equal(input.value, "Parakeet");
+  assert.equal(input.value, "Whisper");
   assert.equal(error(f.page).hidden, false);
   assert.match(error(f.page).textContent, /read-only/);
   assert.doesNotMatch(
     f.page.querySelector(".hub-chips").textContent,
-    /Parakeet/,
+    /Whisper/,
   );
   f.write(async () => {});
   add.fire("click");
   await flush();
-  assert.deepEqual(f.data.words.words, ["Coucou", "Parakeet"]);
+  assert.deepEqual(f.data.words.words, ["Coucou", "Whisper"]);
   assert.equal(input.value, "");
   assert.equal(error(f.page).hidden, true);
 });

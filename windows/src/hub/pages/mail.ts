@@ -332,11 +332,14 @@ function triageAside(
 
   const activeRules = view.settings.rules.filter((r) => r.enabled).length;
   const onMailCraft = view.backend !== "outlook";
-  const statusLabel = onMailCraft
-    ? "Usadas na triagem do MailCraft"
-    : view.settings.autoSort
-      ? "Triagem automática ligada"
-      : "Triagem automática desligada";
+  const statusLabel =
+    view.backend === "mailcraft"
+      ? "Usadas na triagem do MailCraft"
+      : onMailCraft
+        ? "Usadas na triagem das contas conectadas"
+        : view.settings.autoSort
+          ? "Triagem automática ligada"
+          : "Triagem automática desligada";
   const statusTone =
     onMailCraft || view.settings.autoSort
       ? "mail-aside-state ok"
@@ -471,6 +474,7 @@ function leaveRow(row: HTMLElement, done: () => void) {
 }
 
 type TriageCardOptions = {
+  backend?: MailBackend;
   onReply?: (item: ClassifiedMail) => void;
 };
 
@@ -1011,8 +1015,12 @@ function mailCraftTriageCard(
             "",
             true,
           );
-          open.setAttribute("aria-label", `Abrir no MailCraft: ${m.subject}`);
-          open.title = "Abrir no MailCraft";
+          const openLabel =
+            m.storeId === "nativo"
+              ? "Abrir no navegador"
+              : "Abrir no MailCraft";
+          open.setAttribute("aria-label", `${openLabel}: ${m.subject}`);
+          open.title = openLabel;
           return open;
         };
         const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
@@ -1076,8 +1084,11 @@ function mailCraftTriageCard(
             addMenuItem("Responder em rascunho", () => opts.onReply?.(item));
           }
           if (deletes) {
-            addMenuItem("Abrir no MailCraft", () =>
-              MailBridge.openChecked(m).catch(showError),
+            addMenuItem(
+              m.storeId === "nativo"
+                ? "Abrir no navegador"
+                : "Abrir no MailCraft",
+              () => MailBridge.openChecked(m).catch(showError),
             );
           }
           if (m.unread) {
@@ -1230,7 +1241,13 @@ function mailCraftTriageCard(
       h(
         "div",
         { class: "mail-section-title-col" },
-        h("h2", { class: "mail-section-title", text: "Triagem do MailCraft" }),
+        h("h2", {
+          class: "mail-section-title",
+          text:
+            opts.backend === "mailcraft"
+              ? "Triagem do MailCraft"
+              : "Triagem de e-mail",
+        }),
         intro,
       ),
       h("div", { class: "mail-section-actions" }, runBtn),
@@ -1437,7 +1454,7 @@ async function contasConectadasCard(
       ),
       h("p", {
         class: "mail-summary-empty-hint",
-        text: "O Lumen fala direto com a conta, sem precisar de outro programa aberto. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas viram rascunho na própria conta.",
+        text: "Conexão direta com Outlook pessoal e Gmail, sem precisar instalar ou abrir o MailCraft. Excluir move para a Lixeira (Itens Excluídos), com Desfazer; respostas e anexos viram rascunho na própria conta.",
       }),
       ...lista,
       row(
@@ -1468,7 +1485,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   page.classList.add("mail-page");
   const [view, cfgRaw] = await Promise.all([load(), MailBridge.configGet()]);
   let cfg: MailCraftConfig = cfgRaw ?? {
-    backend: "mailcraft",
+    backend: "nativo",
     mode: "control",
     host: "127.0.0.1",
     port: 7991,
@@ -1478,7 +1495,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "mailOverview",
       t("Overview"),
-      "MailCraft como provedor principal (triagem completa, resumo e rascunhos); Outlook clássico como opção secundária.",
+      "Conexão direta com Outlook pessoal e Gmail (sem exigir MailCraft); MailCraft e Outlook clássico continuam disponíveis como opção.",
       [],
       true,
     ),
@@ -1500,7 +1517,9 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     statusReadout,
     "idle",
     "Não verificado",
-    "Validando a conexão local com o MailCraft.",
+    cfg.backend === "nativo"
+      ? "Conferindo as contas conectadas (Outlook pessoal e Gmail)."
+      : "Validando a conexão local com o MailCraft.",
   );
 
   const portInput = input(
@@ -1553,9 +1572,9 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
 
   const backendSel = select<MailBackend>(
     [
-      ["mailcraft", "MailCraft (principal)"],
-      ["outlook", "Outlook clássico (secundário)"],
-      ["nativo", "Contas conectadas"],
+      ["nativo", "Contas conectadas — Outlook e Gmail (recomendado)"],
+      ["mailcraft", "MailCraft (opcional)"],
+      ["outlook", "Outlook clássico (opcional)"],
     ],
     cfg.backend,
     (b) => {
@@ -2027,7 +2046,10 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
         h("h2", { class: "mail-section-title", text: "Preparar rascunho" }),
         h("div", {
           class: "mail-section-sub",
-          text: "Abre ou grava o rascunho no MailCraft para revisão humana antes de enviar.",
+          text:
+            cfg.backend === "nativo"
+              ? "Salva o rascunho direto na pasta Rascunhos do Outlook ou Gmail para revisão humana antes de enviar."
+              : "Abre ou grava o rascunho no MailCraft para revisão humana antes de enviar.",
         }),
       ),
       guardBadge,
@@ -2158,6 +2180,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
   if (onMailCraft) {
     primaryCol.append(
       mailCraftTriageCard(view.classified ?? [], {
+        backend: cfg.backend,
         onReply: startReplyFromTriage,
       }),
     );

@@ -4,7 +4,7 @@
 // - taskReminder: lembrete acionável na Ilha (Adiar 10m / Concluir / Abrir)
 // - chatTodoProposalCard: card editável dentro da bolha do chat para ```lumen-todo
 
-import { clear, h, setPressed, svg, toggleButton } from "./dom";
+import { clear, h, labeledField, setPressed, svg, toggleButton } from "./dom";
 import { alertBanner, announce, statusBanner } from "../core/live-region";
 import { TasksBridge, onEvent } from "../core/bridge";
 import { washRGBA } from "../core/layout";
@@ -437,12 +437,18 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
   let busy = false;
   let statusError = "";
 
-  const input = h("input", {
-    type: "text",
-    class: "chat-input task-capture-input",
-    placeholder: "Ex.: enviar relatório sexta 14h",
-    spellcheck: "false",
-  }) as HTMLInputElement;
+  const captureField = labeledField({
+    label: "Nova tarefa",
+    visuallyHiddenLabel: true,
+    idPrefix: "task-capture",
+    attrs: {
+      type: "text",
+      class: "chat-input task-capture-input",
+      placeholder: "Ex.: enviar relatório sexta 14h",
+      spellcheck: "false",
+    },
+  });
+  const input = captureField.control;
 
   const micBtn = toggleButton({
     pressed: false,
@@ -466,6 +472,7 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
   const bar = h(
     "div",
     { class: "task-capture-bar" },
+    captureField.label,
     input,
     micBtn,
     proposeBtn,

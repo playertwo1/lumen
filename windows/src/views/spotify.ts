@@ -108,7 +108,11 @@ function pillButton(
   icon: string,
   onClick: () => void,
 ): HTMLButtonElement {
-  const b = h("button", { type: "button", class: "np-pill-btn" }, svg(icon, 8));
+  const b = h(
+    "button",
+    { type: "button", class: "np-pill-btn hit-target" },
+    svg(icon, 8),
+  );
   b.style.borderColor = `${color}24`;
   b.addEventListener("click", (e) => {
     e.stopPropagation();

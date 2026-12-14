@@ -671,6 +671,80 @@ export function armedActionButton(
   };
 }
 
+let fieldSeq = 0;
+
+export type LabeledFieldTag = "input" | "textarea";
+
+export interface LabeledFieldOptions<T extends LabeledFieldTag = "input"> {
+  /** Native form control tag to create (defaults to `"input"`). */
+  tag?: T;
+  /** Required accessible label text; pass `tl(...)` for live `relabel()` updates. */
+  label: string | Msg;
+  /** Visually hide `<label>` with `.sr-only` for compact single-field bars. */
+  visuallyHiddenLabel?: boolean;
+  /** Optional extra CSS class(es) for `<label>`. */
+  labelClass?: string;
+  /** Optional CSS class(es) for the wrapper `<div>` (defaults to `"labeled-field"`). */
+  fieldClass?: string;
+  /** Optional prefix for the generated unique control id (defaults to `"field"`). */
+  idPrefix?: string;
+  /** Attributes forwarded to the `<input>` or `<textarea>` element. */
+  attrs?: Attrs;
+}
+
+export interface LabeledFieldResult<T extends LabeledFieldTag = "input"> {
+  /** Wrapper `<div>` containing `label` and `control` (for stacked forms). */
+  el: HTMLDivElement;
+  /** Native `<label for="...">` paired with `control`. */
+  label: HTMLLabelElement;
+  /** Native `<input>` or `<textarea>` with a unique `id`. */
+  control: T extends "textarea" ? HTMLTextAreaElement : HTMLInputElement;
+}
+
+/**
+ * Shared labeled form-control primitive (WCAG 2.2 SC 4.1.2, SC 3.3.2, SC 1.3.1,
+ * H44, G131): creates a native `<input>` or `<textarea>` with a unique `id`
+ * paired to a `<label for>` element. Passing `Msg` values from `tl(...)` for
+ * `label` or `attrs.placeholder` preserves live language updates via `relabel()`.
+ */
+export function labeledField<T extends LabeledFieldTag = "input">(
+  opts: LabeledFieldOptions<T>,
+): LabeledFieldResult<T> {
+  const tag = (opts.tag ?? "input") as T;
+  const existingId =
+    typeof opts.attrs?.id === "string" && opts.attrs.id.length > 0
+      ? opts.attrs.id
+      : null;
+  const id = existingId ?? `${opts.idPrefix ?? "field"}-${++fieldSeq}`;
+
+  const labelClasses = [
+    opts.labelClass ?? "",
+    opts.visuallyHiddenLabel ? "sr-only" : "",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  const labelAttrs: Attrs = {
+    for: id,
+    text: opts.label,
+  };
+  if (labelClasses) labelAttrs.class = labelClasses;
+  const label = h("label", labelAttrs) as HTMLLabelElement;
+
+  const control = h(tag, {
+    ...opts.attrs,
+    id,
+  }) as T extends "textarea" ? HTMLTextAreaElement : HTMLInputElement;
+
+  const el = h(
+    "div",
+    { class: opts.fieldClass ?? "labeled-field" },
+    label,
+    control,
+  ) as HTMLDivElement;
+
+  return { el, label, control };
+}
+
 // ── Keyboard list rows (Ctrl+↓ Ctrl+↑ Ctrl+O) ─────────────────────────────────
 
 const rowOpens = new WeakMap<Element, () => void>();

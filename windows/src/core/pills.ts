@@ -23,13 +23,12 @@ export const PILL_CATEGORIES: { id: PillCategory; title: string }[] = [
 
 /**
  * Whether the pill does anything on this build:
- * - `yes`: works on Windows and Linux;
- * - `windows`: Windows only (the app behind it has no Linux build);
- * - `linux`: Linux only (what drives it is Linux's);
+ * - `yes`: works on Windows;
+ * - `windows`: Windows only;
  * - `soon`: can be declared, shows "Coming soon" (macOS has it, this build not yet);
  * - `no`: macOS only, never offered here.
  */
-export type PillSupport = "yes" | "windows" | "linux" | "soon" | "no";
+export type PillSupport = "yes" | "windows" | "soon" | "no";
 
 /** What makes the pill connected. */
 export type PillConnect =
@@ -54,7 +53,7 @@ export interface PillDefinition {
   connect: PillConnect;
 }
 
-export type HostOs = "windows" | "linux";
+export type HostOs = "windows";
 
 const hooks: PillConnect = { kind: "hooks" };
 const key = (k: string): PillConnect => ({ kind: "key", key: k });
@@ -464,11 +463,8 @@ const MAIN_CHOICES = [
 /** How many declared pills may sit next to the main one. */
 export const MAX_DECLARED = 6;
 
-/** The OS this page runs on. Only the Windows webview says "Windows". */
-export const HOST_OS: HostOs =
-  typeof navigator !== "undefined" && /Windows/.test(navigator.userAgent ?? "")
-    ? "windows"
-    : "linux";
+/** The OS this page runs on. */
+export const HOST_OS: HostOs = "windows";
 
 export function pillDefinition(id: string): PillDefinition | undefined {
   return PILL_CATALOG.find((p) => p.id === id);
