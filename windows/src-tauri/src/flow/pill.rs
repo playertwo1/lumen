@@ -52,6 +52,9 @@ pub struct PillState {
     pub key: String,
     /// When the call being recorded started (ms since 1970), or none.
     pub note_started_at: Option<u64>,
+    /// Active note capture mode ("meeting" or "idea") while recording.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_mode: Option<String>,
     pub announcement: Option<Announcement>,
     /// Dictation is on (the resting pill shows).
     pub enabled: bool,

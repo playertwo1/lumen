@@ -451,19 +451,6 @@ impl Fila {
         self.expirar(agora_ms);
         self.cartoes.iter().rev().cloned().collect()
     }
-
-    #[allow(dead_code)]
-    pub fn tem(&self, repo: &str, numero: u64, ajudante: Ajudante) -> bool {
-        self.id_de(repo, numero, ajudante).is_some()
-    }
-
-    #[allow(dead_code)]
-    pub fn esperando(&self) -> usize {
-        self.cartoes
-            .iter()
-            .filter(|c| c.estado == CardState::Awaiting)
-            .count()
-    }
 }
 
 pub static FILA: Mutex<Fila> = Mutex::new(Fila {
@@ -516,8 +503,16 @@ mod tests {
         assert_eq!(f.lista(1001)[0].acao, Acao::ComentarIssue);
         assert_ne!(id, t);
         assert!(
-            f.tem("DONO/repo", 7, Ajudante::Revisor) && !f.tem("dono/repo", 7, Ajudante::Triagem)
+            f.id_de("DONO/repo", 7, Ajudante::Revisor).is_some()
+                && f.id_de("dono/repo", 7, Ajudante::Triagem).is_none()
         );
+    }
+
+    fn esperando(f: &Fila) -> usize {
+        f.cartoes
+            .iter()
+            .filter(|c| c.estado == CardState::Awaiting)
+            .count()
     }
 
     #[test]
@@ -533,9 +528,9 @@ mod tests {
             "claude",
             0,
         );
-        assert_eq!(f.esperando(), 1);
+        assert_eq!(esperando(&f), 1);
         f.descartar(&id, 5).unwrap();
-        assert_eq!(f.esperando(), 0);
+        assert_eq!(esperando(&f), 0);
         let c = f.lista(5).remove(0);
         assert_eq!(c.estado, CardState::Denied);
         let r = c.recibo.unwrap();
@@ -571,7 +566,7 @@ mod tests {
         assert_eq!(c.estado, CardState::Failed);
         assert!(c.corpo.is_empty() && !c.terminou);
         assert_eq!(c.recibo.unwrap().mensagem, "o prazo acabou");
-        assert_eq!(f.esperando(), 0);
+        assert_eq!(esperando(&f), 0);
     }
 
     #[test]
