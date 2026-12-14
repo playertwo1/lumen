@@ -1,13 +1,10 @@
 // A new Claude Code session from the island, and a file dropped on a session —
 // ports of LaunchScript.swift, SessionLauncher.swift and SessionDrop.swift.
 //
-// Launch: the user's terminal opens in the project with the selected CLI and
-// prompt. The prompt is never part of a shell script:
-// - Linux: it travels in COUCOU_PROMPT, set on the terminal's process, and the
-//   user's login shell runs `claude "$COUCOU_PROMPT"` (as the Mac's script).
-// - Windows: the native executable starts in a fresh console with argv built by Rust.
-//   Npm `.cmd` shims resolve to their JS entry point and node.exe, so neither
-//   cmd.exe nor a shell handles the prompt.
+// Launch: the native executable starts in a fresh console in the project with
+// the selected CLI and prompt, with argv built by Rust. Npm `.cmd` shims
+// resolve to their JS entry point and node.exe, so neither cmd.exe nor a shell
+// handles the prompt.
 // The session then shows in the island like any other, through the hooks.
 //
 // Drop: the session's window comes forward (the same lookup as "Open
@@ -202,11 +199,6 @@ pub fn launch_agents() -> Vec<LaunchAgentStatus> {
     .collect()
 }
 
-/// Keep prompt text literal; line breaks and surrounding whitespace are data.
-pub fn clean_prompt(prompt: &str) -> String {
-    prompt.to_string()
-}
-
 /// A folder a session may start in: an existing folder given by its full path.
 pub fn valid_folder(folder: &str) -> bool {
     let p = Path::new(folder);
@@ -223,184 +215,6 @@ pub fn picker_start(last: &str) -> Option<String> {
     path.ancestors()
         .find(|p| p.is_dir())
         .map(|p| p.to_string_lossy().into_owned())
-}
-
-// ── Linux ─────────────────────────────────────────────────────────────────────
-
-/// The shell's single quotes, only where needed: 'it'\''s' for it's.
-#[cfg_attr(windows, allow(dead_code))]
-pub fn sh_quote(s: &str) -> String {
-    let plain = !s.is_empty()
-        && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || "/._-+=:@,".contains(c));
-    if plain {
-        s.to_string()
-    } else {
-        format!("'{}'", s.replace('\'', r"'\''"))
-    }
-}
-
-/// What the terminal runs: the user's login shell (so `claude` is found as in
-/// any terminal), Claude Code with the prompt from COUCOU_PROMPT, then the
-/// shell again in the project once Claude Code quits.
-#[cfg_attr(windows, allow(dead_code))]
-pub fn shell_command(shell: &str, has_prompt: bool) -> Vec<String> {
-    let run = if has_prompt {
-        r#"claude "$COUCOU_PROMPT""#
-    } else {
-        "claude"
-    };
-    vec![
-        shell.to_string(),
-        "-lic".to_string(),
-        format!("{run}; exec {} -l", sh_quote(shell)),
-    ]
-}
-
-#[cfg_attr(windows, allow(dead_code))]
-fn agent_shell_command(
-    shell: &str,
-    agent: LaunchAgent,
-    program: &LaunchProgram,
-    has_prompt: bool,
-) -> Vec<String> {
-    let executable = sh_quote(&program.executable.to_string_lossy());
-    let prefix_args = program
-        .prefix_args
-        .iter()
-        .map(|arg| sh_quote(arg))
-        .collect::<Vec<_>>()
-        .join(" ");
-    let executable = if prefix_args.is_empty() {
-        executable
-    } else {
-        format!("{executable} {prefix_args}")
-    };
-    let args = if has_prompt {
-        let prefix = agent.prompt_flags().join(" ");
-        if prefix.is_empty() {
-            format!("{executable} \"$COUCOU_PROMPT\"")
-        } else {
-            format!("{executable} {prefix} \"$COUCOU_PROMPT\"")
-        }
-    } else {
-        executable
-    };
-    vec![
-        shell.to_string(),
-        "-lic".to_string(),
-        format!("{args}; exec {} -l", sh_quote(shell)),
-    ]
-}
-
-/// The terminals we know how to hand a command and a folder to, best first
-/// after $TERMINAL: the desktop's own default (Debian's x-terminal-emulator),
-/// then the usual ones.
-#[cfg_attr(windows, allow(dead_code))]
-pub const LINUX_TERMINALS: &[&str] = &[
-    "x-terminal-emulator",
-    "gnome-terminal",
-    "ptyxis",
-    "konsole",
-    "kitty",
-    "alacritty",
-    "wezterm",
-    "foot",
-    "xterm",
-];
-
-/// The terminals to try, in order: $TERMINAL's program first, if set.
-#[cfg_attr(windows, allow(dead_code))]
-pub fn linux_candidates(env_terminal: Option<&str>) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    if let Some(first) = env_terminal.and_then(|t| t.split_whitespace().next()) {
-        out.push(first.to_string());
-    }
-    for t in LINUX_TERMINALS {
-        if !out.iter().any(|o| o == t) {
-            out.push(t.to_string());
-        }
-    }
-    out
-}
-
-/// The arguments that make `terminal` open a window in `dir` running `command`.
-/// Unknown terminals get the common `-e` (as x-terminal-emulator must take).
-/// konsole and wezterm are asked for a process of their own, so the window
-/// gets this environment (COUCOU_PROMPT) and not the one of a running copy.
-#[cfg_attr(windows, allow(dead_code))]
-pub fn linux_terminal_args(terminal: &str, dir: &str, command: &[String]) -> Vec<String> {
-    let name = Path::new(terminal)
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or(terminal);
-    let mut args: Vec<String> = match name {
-        "gnome-terminal" => vec![format!("--working-directory={dir}"), "--".into()],
-        "ptyxis" => vec!["--new-window".into(), "-d".into(), dir.into(), "--".into()],
-        "konsole" => vec![
-            "--separate".into(),
-            "--workdir".into(),
-            dir.into(),
-            "-e".into(),
-        ],
-        "kitty" => vec!["--directory".into(), dir.into()],
-        "alacritty" => vec!["--working-directory".into(), dir.into(), "-e".into()],
-        "wezterm" => vec![
-            "start".into(),
-            "--always-new-process".into(),
-            "--cwd".into(),
-            dir.into(),
-            "--".into(),
-        ],
-        "foot" => vec![format!("--working-directory={dir}")],
-        _ => vec!["-e".into()],
-    };
-    args.extend(command.iter().cloned());
-    args
-}
-
-/// The whole launch on Linux, `terminal` being the one found.
-#[cfg_attr(windows, allow(dead_code))]
-pub fn linux_spawn(terminal: &str, shell: &str, folder: &str, prompt: &str) -> Spawn {
-    let prompt = clean_prompt(prompt);
-    let has_prompt = !prompt.trim().is_empty();
-    let command = shell_command(shell, has_prompt);
-    let env = if has_prompt {
-        vec![("COUCOU_PROMPT".to_string(), prompt)]
-    } else {
-        Vec::new()
-    };
-    Spawn {
-        program: terminal.to_string(),
-        args: linux_terminal_args(terminal, folder, &command),
-        env,
-        dir: folder.to_string(),
-    }
-}
-
-#[cfg_attr(windows, allow(dead_code))]
-fn linux_agent_spawn(
-    terminal: &str,
-    shell: &str,
-    folder: &str,
-    prompt: &str,
-    agent: LaunchAgent,
-    program: &LaunchProgram,
-) -> Spawn {
-    let prompt = clean_prompt(prompt);
-    let has_prompt = !prompt.trim().is_empty();
-    let command = agent_shell_command(shell, agent, program, has_prompt);
-    let env = if has_prompt {
-        vec![("COUCOU_PROMPT".to_string(), prompt)]
-    } else {
-        Vec::new()
-    };
-    Spawn {
-        program: terminal.to_string(),
-        args: linux_terminal_args(terminal, folder, &command),
-        env,
-        dir: folder.to_string(),
-    }
 }
 
 // ── Windows ───────────────────────────────────────────────────────────────────
@@ -716,15 +530,6 @@ mod tests {
     }
 
     #[test]
-    fn prompt_text_keeps_line_breaks_and_surrounding_whitespace() {
-        assert_eq!(
-            clean_prompt("  fix the bug \n\r\n and test it  "),
-            "  fix the bug \n\r\n and test it  "
-        );
-        assert_eq!(clean_prompt("   "), "   ");
-    }
-
-    #[test]
     fn each_cli_gets_its_initial_prompt_as_a_separate_literal_argument() {
         let prompt = "first: \"quote\"; & safe\r\nsecond: á你好";
         assert_eq!(launch_args(LaunchAgent::Claude, Some(prompt)), vec![prompt]);
@@ -799,25 +604,6 @@ segunda linha 你好";
                     "{exe}"
                 );
             }
-        }
-        // No Linux o texto viaja só no ambiente do terminal, nunca na linha de comando.
-        for agent in [LaunchAgent::Claude, LaunchAgent::Antigravity] {
-            let linux = linux_agent_spawn(
-                "synthetic-term",
-                "/bin/sh",
-                "/synthetic/project",
-                fixture,
-                agent,
-                &direct,
-            );
-            assert_eq!(
-                linux.env,
-                vec![("COUCOU_PROMPT".to_string(), fixture.to_string())]
-            );
-            assert!(linux
-                .args
-                .iter()
-                .all(|a| !a.contains("whoami") && !a.contains("ponto e virgula")));
         }
     }
 
@@ -984,95 +770,6 @@ segunda linha 你好";
             "a file is not a folder"
         );
         let _ = std::fs::remove_file(file);
-    }
-
-    #[test]
-    fn sh_quote_leaves_plain_paths_and_quotes_the_rest() {
-        assert_eq!(sh_quote("/usr/bin/zsh"), "/usr/bin/zsh");
-        assert_eq!(sh_quote("it's"), r"'it'\''s'");
-        assert_eq!(sh_quote("/opt/my shell/fish"), "'/opt/my shell/fish'");
-        assert_eq!(sh_quote(""), "''");
-    }
-
-    #[test]
-    fn the_shell_runs_claude_with_the_variable_never_the_prompt() {
-        assert_eq!(
-            shell_command("/bin/zsh", true),
-            s(&[
-                "/bin/zsh",
-                "-lic",
-                r#"claude "$COUCOU_PROMPT"; exec /bin/zsh -l"#
-            ])
-        );
-        assert_eq!(
-            shell_command("/usr/bin/fish", false),
-            s(&["/usr/bin/fish", "-lic", "claude; exec /usr/bin/fish -l"])
-        );
-    }
-
-    #[test]
-    fn terminal_is_tried_first_then_the_known_ones_without_duplicates() {
-        let list = linux_candidates(Some("kitty -1"));
-        assert_eq!(list[0], "kitty");
-        assert_eq!(list.iter().filter(|t| *t == "kitty").count(), 1);
-        assert_eq!(list[1], "x-terminal-emulator");
-        assert_eq!(linux_candidates(None), s(LINUX_TERMINALS));
-        assert_eq!(linux_candidates(Some("  ")), s(LINUX_TERMINALS));
-    }
-
-    #[test]
-    fn each_terminal_gets_the_folder_and_the_command_its_way() {
-        let cmd = s(&["/bin/bash", "-lic", "claude; exec /bin/bash -l"]);
-        let dir = "/home/me/My Project";
-        let with = |t: &str| linux_terminal_args(t, dir, &cmd);
-        let tail = |args: Vec<String>, head: &[&str]| {
-            let mut want = s(head);
-            want.extend(cmd.iter().cloned());
-            assert_eq!(args, want);
-        };
-        tail(
-            with("/usr/bin/gnome-terminal"),
-            &["--working-directory=/home/me/My Project", "--"],
-        );
-        tail(with("ptyxis"), &["--new-window", "-d", dir, "--"]);
-        tail(with("konsole"), &["--separate", "--workdir", dir, "-e"]);
-        tail(with("kitty"), &["--directory", dir]);
-        tail(with("alacritty"), &["--working-directory", dir, "-e"]);
-        tail(
-            with("wezterm"),
-            &["start", "--always-new-process", "--cwd", dir, "--"],
-        );
-        tail(with("foot"), &["--working-directory=/home/me/My Project"]);
-        tail(with("x-terminal-emulator"), &["-e"]);
-        tail(with("/opt/st/st"), &["-e"]);
-    }
-
-    #[test]
-    fn linux_hands_the_prompt_in_the_environment_only() {
-        let nasty = r#"fix the "login" bug; rm -rf / && echo $HOME `id` $(id)"#;
-        let spawn = linux_spawn("/usr/bin/kitty", "/bin/zsh", "/home/me/p", nasty);
-        assert_eq!(spawn.program, "/usr/bin/kitty");
-        assert_eq!(spawn.dir, "/home/me/p");
-        assert_eq!(
-            spawn.env,
-            vec![("COUCOU_PROMPT".to_string(), nasty.to_string())]
-        );
-        assert!(
-            spawn
-                .args
-                .iter()
-                .all(|a| !a.contains("login") && !a.contains("rm -rf")),
-            "{:?}",
-            spawn.args
-        );
-        assert_eq!(
-            spawn.args.last().unwrap(),
-            r#"claude "$COUCOU_PROMPT"; exec /bin/zsh -l"#
-        );
-
-        let empty = linux_spawn("kitty", "/bin/zsh", "/home/me/p", "  \n ");
-        assert!(empty.env.is_empty());
-        assert_eq!(empty.args.last().unwrap(), "claude; exec /bin/zsh -l");
     }
 
     #[test]
