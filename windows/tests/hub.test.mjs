@@ -740,10 +740,23 @@ test("command palette opens via Ctrl+P, Ctrl+K, and sidebar Ctrl+P badge, traps 
   setLanguage("pt-BR");
   const { root, off, buttons } = await openHub();
   try {
-    // Sidebar shows visible Ctrl+P hint badge.
+    // Sidebar shows visible Ctrl+P hint badge with accessible shortcut and live description.
     const kbdBadge = root.find(".hub-search-kbd")[0];
     assert.ok(kbdBadge, "sidebar search box must display Ctrl+P badge");
     assert.equal(kbdBadge.textContent, "Ctrl+P");
+    assert.equal(kbdBadge.getAttribute("aria-label"), null);
+    assert.equal(kbdBadge.getAttribute("aria-keyshortcuts"), "Control+P");
+    const kbdDescId = kbdBadge.getAttribute("aria-describedby");
+    assert.ok(
+      kbdDescId,
+      "Ctrl+P badge must reference description via aria-describedby",
+    );
+    const kbdDesc = root.querySelector(`#${kbdDescId}`);
+    assert.equal(kbdDesc?.textContent, "Abrir paleta de comandos (Ctrl+P)");
+    setLanguage("en");
+    assert.equal(kbdDesc?.textContent, "Open command palette (Ctrl+P)");
+    setLanguage("pt-BR");
+    assert.equal(kbdDesc?.textContent, "Abrir paleta de comandos (Ctrl+P)");
 
     // Focus a page/sidebar element before opening so we can verify restoration.
     const priorBtn = buttons[0];
