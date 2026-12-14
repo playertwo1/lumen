@@ -62,6 +62,8 @@ pub struct Out {
     pub released: Vec<Pend>,
     /// Os vigias que dispararam neste ciclo (id e tipo), para o gancho das rotinas.
     pub fired: Vec<(String, Kind)>,
+    /// Os vigias cuja janela foi pulada neste ciclo (`Res::Skipped`), para o registro opaco.
+    pub skipped: Vec<String>,
     pub changed: bool,
 }
 
@@ -179,6 +181,7 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
     let before = state.clone();
     let now = env.now_ms;
     let mut fired: Vec<(String, Kind)> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
 
     // J9.2, J9.3: os vigias.
     for i in 0..state.vigias.len() {
@@ -189,6 +192,7 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
                 v.next_ms = now + v.interval_ms();
                 let id = v.id.clone();
                 state.note(&id, now, Res::Skipped);
+                skipped.push(id);
             }
             Turn::Run => {
                 let snapshot = state.vigias[i].clone();
@@ -267,6 +271,7 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
     Out {
         released,
         fired,
+        skipped,
         changed: *state != before,
     }
 }
