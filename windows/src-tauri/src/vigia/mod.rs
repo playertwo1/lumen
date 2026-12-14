@@ -621,18 +621,8 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
 async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
-    let followup_days = crate::proativo::followup_days();
     let (waiting, waiting_other) = crate::whatsapp::pessoal::with_store(|store| {
-        let waiting = store
-            .chat_ids()
-            .iter()
-            .filter(|c| {
-                kanban::column_of(store, c) == Some(Column::NeedsYou)
-                    && resposta::effective(store, c) == Effective::Needs
-            })
-            .count();
-        let waiting_other = crate::proativo::motor::waiting_other_count(store, now, followup_days);
-        (waiting, waiting_other)
+        crate::proativo::summary_chat_counts(store, now)
     })
     .map_or((None, None), |(w, o)| (Some(w), Some(o)));
     let tasks_today = today_tasks(app, now).map(|v| v.len());

@@ -186,6 +186,8 @@ class FalasController {
   private checking = false;
   private schedulerTimer: number | null = null;
   private schedulerHost: FalaHost | null = null;
+  /** Fala silenciável aberta aguardando resultado único (evita duplicidade ao sair). */
+  private pendenteResultado: FalaSilenciavel | null = null;
 
   /** Confere bom-dia, fechar-dia e checagens agendadas com IA de uma só vez. */
   checkAgendadas(host: FalaHost, now = new Date()) {
@@ -609,6 +611,14 @@ class FalasController {
     return decision.allowed;
   }
 
+  /** Registra uma única vez o resultado da fala silenciável aberta e limpa a pendência. */
+  registrarResultado(outcome: "clicou" | "dispensou" | "calou") {
+    const kind = this.pendenteResultado;
+    if (!kind) return;
+    this.pendenteResultado = null;
+    void Bridge.proativoRegistrar(kind, outcome);
+  }
+
   /** "Menos disso": o tipo ou a checagem da fala na tela fica calado por 7 dias (Ilha → Geral mostra e reativa). */
   menosDisso() {
     const current = this.current;
@@ -623,7 +633,7 @@ class FalasController {
       Date.now(),
     );
     void Bridge.saveSettings(State.settings);
-    void Bridge.proativoRegistrar(current.kind, "calou");
+    this.registrarResultado("calou");
   }
 
   /** "Religar": encerra a pausa automática global e restaura os avisos. */
@@ -634,11 +644,14 @@ class FalasController {
   /** Abre a vista com esta fala (também usada pela prévia). */
   show(host: FalaHost, fala: Fala) {
     if (fala.kind !== "adiadas") this.undo = [];
+    this.pendenteResultado = null;
     this.current = fala;
     this.version++;
     const abriu = host.alert("fala");
-    if (abriu && isFalaSilenciavel(fala.kind))
+    if (abriu && isFalaSilenciavel(fala.kind)) {
+      this.pendenteResultado = fala.kind;
       void Bridge.proativoRegistrar(fala.kind, "mostrou");
+    }
     // Ler em voz alta (fala 4): só se a vista abriu de fato nesta chamada (o alerta pode ser barrado com a vista antiga ainda em "fala").
     if (abriu && podeFalar(State.settings.falaVoz ?? false, fala, false))
       void this.dizer(fala);
@@ -667,6 +680,12 @@ class FalasController {
     if (!this.falando) return;
     this.falando = false;
     void Bridge.pararFala();
+  }
+
+  /** Ao sair da vista "fala" (Escape, botão fechar, troca de vista ou recolhimento): para a voz e registra dispensa pendente. */
+  aoSair() {
+    this.pararVoz();
+    this.registrarResultado("dispensou");
   }
 
   /** O silêncio do dono (22h às 7h por padrão, ou o que ele escolheu): sem resposta ou erro conta como silêncio. */
