@@ -1138,6 +1138,18 @@ mod tests {
             "Messages marked as read in Lumen.",
             "Could not mark as read. Try again.",
             "Tasks without a date",
+            "Today's list",
+            "No reading: {source}",
+            "Nothing pending today.",
+            "I need to reply",
+            "I'm waiting for a reply",
+            "Commitment",
+            "Deadline",
+            "Origin to confirm",
+            "Opens the task in Tasks",
+            "Opens the agenda",
+            "Opens the conversation in Conversations",
+            "Origin to confirm: opens the conversation without creating a commitment",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

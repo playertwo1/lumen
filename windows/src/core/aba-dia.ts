@@ -725,3 +725,59 @@ export function filtrarPrecisa(
   const hiddenCount = Math.max(0, total - visible.length);
   return { effectiveFilter, total, visible, hiddenCount, categories };
 }
+
+// ── AP01.2: a pauta de hoje no Meu dia (lida pelo Rust em `vigia_pauta_do_dia`) ──
+
+/** De onde veio o item da pauta (o código que o Rust manda). */
+export type FontePauta = "conversa" | "tarefa" | "agenda" | "email" | "orbit";
+
+/** O que o dono faz com o item (o código que o Rust manda). */
+export type PapelPauta =
+  | "devo_responder"
+  | "aguardo_resposta"
+  | "compromisso"
+  | "prazo";
+
+export interface ItemPautaDia {
+  /** Id opaco ("tarefa:<id>", "agenda:<id>", "conversa:<cartão>"). */
+  id: string;
+  fonte: FontePauta;
+  papel: PapelPauta;
+  titulo: string;
+  venceMs: number | null;
+  /** Origem da conversa ainda não confirmada: "Abrir" leva à conversa e não cria compromisso. */
+  ambigua: boolean;
+  /** O id sem o prefixo da fonte (id da tarefa, do compromisso ou o cartão da conversa). */
+  alvo: string;
+}
+
+export interface PautaDia {
+  itens: ItemPautaDia[];
+  /** Fontes que não responderam nesta leitura: aparecem como "Sem leitura", nunca como vazias. */
+  indisponiveis: FontePauta[];
+}
+
+/** Para onde leva "Abrir" de cada item da pauta. */
+export type AcaoPauta =
+  | { area: "tarefa"; taskId: string }
+  | { area: "agenda" }
+  | { area: "conversa"; cartaoId: string; ambigua: boolean };
+
+/**
+ * O destino de "Abrir" de um item da pauta: tarefa vai ao Hub em Tarefas, compromisso à agenda e
+ * conversa à aba Conversas do painel (pelo id do cartão). Origem ambígua abre a conversa e só.
+ * Sem alvo, ou de fonte que ainda não tem tela (e-mail e Orbit), não há ação.
+ */
+export function acaoDaPauta(item: ItemPautaDia): AcaoPauta | null {
+  if (item.alvo.trim() === "") return null;
+  switch (item.fonte) {
+    case "tarefa":
+      return { area: "tarefa", taskId: item.alvo };
+    case "agenda":
+      return { area: "agenda" };
+    case "conversa":
+      return { area: "conversa", cartaoId: item.alvo, ambigua: item.ambigua };
+    default:
+      return null;
+  }
+}
