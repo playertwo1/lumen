@@ -6,7 +6,10 @@
 
 - [x] Pedido do dono em 2026-12-15: publicar e instalar a release Windows 0.8.11 com o que entrou na `main` depois da 0.8.10. Notas por PR: [windows-v0.8.11-notes.md](windows-v0.8.11-notes.md). Tag `windows-v0.8.11`.
 - [x] Validações locais: `test-whats-new windows`, `tsc`, 1759 testes JS, `npm run lint`, `format:check`, `npm run build`, `npm run synthetic:build`, `cargo metadata --locked`, `cargo fmt --check`, `cargo clippy -D warnings` e `cargo test --lib` (2558 aprovados e 2 falhas de tempo do WhatsApp que passam isoladas).
-- [ ] Workflow da tag, hashes e proveniência: registrar depois da publicação.
+- [x] PR #468 com checks verdes (windows, test, android, interop, relay, relay-e2e), merge `34a73334`. [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49503916821) verde, com build, attestation e publish; `windows-latest` atualizado. Hashes conferidos com `sha256sum -c SHA256SUMS`; `gh attestation verify` do instalador com saída 0. Defender não rodado.
+  - EXE `Lumen-Windows-0.8.11-setup.exe` (23570894 bytes): `8ebe232ddd71b82236e8d62ba810f73ffcc4fc07c377f86708b4abef6b00bfbf`
+  - MSI `Lumen-Windows-0.8.11.msi` (28561408 bytes): `4475a1ef00616478460d01adda8c34d19aa8d0854853111b145a163771d5178d`
+- [x] Instalada em 2026-12-15 no PC do dono, por cima da 0.8.9, em modo silencioso; o processo `lumen` abriu na 0.8.11. Nenhuma tela foi usada.
 - **NOT_RUN para o dono:** primeiros passos, paleta de comandos, triagem e lote de tarefas, desfazer e backup do ditado, erro inline do chat e a pausa durante uma ação. Nenhum teste real desta versão foi feito.
 
 ### Windows 0.8.10 — o lote E e a ilha em qualquer borda
