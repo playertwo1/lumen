@@ -173,7 +173,6 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
     "--green-2",
     "--amber",
     "--cyan",
-    "--indigo",
     "--pink",
     "--hub-text",
     "--hub-body",
@@ -184,6 +183,11 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
     "--hub-red",
     "--hub-danger",
   ];
+
+  assert.ok(
+    !tokens.has("--indigo"),
+    "tokens.css must not define legacy --indigo token",
+  );
 
   for (const name of textTokens) {
     const color = resolveColor(tokens, `var(${name})`);
@@ -269,6 +273,7 @@ test("accent buttons and .gw-error exceed 5.5:1 contrast", () => {
     pillCss,
     /\.bubble\s+\.act\s*\{[^}]*color:\s*var\(--hub-on-accent\)/,
   );
+  assert.match(styleCss, /\.ag-join\s*\{[^}]*color:\s*var\(--hub-on-accent\)/);
 });
 
 test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () => {
@@ -332,20 +337,54 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
 });
 
 test("remediated CSS and TypeScript views use shared tokens instead of banned low-contrast hex literals", () => {
+  const cleanTokens = stripComments(tokensCss);
   const cleanStyle = stripComments(styleCss);
   const cleanSettings = stripComments(settingsCss);
 
-  for (const hex of ["#454850", "#5c6370", "#7c5cffd9"]) {
+  for (const hex of [
+    "#454850",
+    "#5c6370",
+    "#7c5cffd9",
+    "#c9a6ff",
+    "#818cf8",
+    "#60a5fa",
+    "#93c5fd",
+    "#5b8def",
+    "#a78bfa",
+    "#6366f1",
+    "#7c5cff",
+  ]) {
     const re = new RegExp(hex, "i");
+    assert.doesNotMatch(
+      cleanTokens,
+      re,
+      `tokens.css must not use banned color ${hex}`,
+    );
     assert.doesNotMatch(
       cleanStyle,
       re,
-      `style.css must not use banned low-contrast color ${hex}`,
+      `style.css must not use banned color ${hex}`,
     );
     assert.doesNotMatch(
       cleanSettings,
       re,
-      `settings.css must not use banned low-contrast color ${hex}`,
+      `settings.css must not use banned color ${hex}`,
+    );
+  }
+  for (const [label, css] of [
+    ["tokens.css", cleanTokens],
+    ["style.css", cleanStyle],
+    ["settings.css", cleanSettings],
+  ]) {
+    assert.doesNotMatch(
+      css,
+      /rgba\(\s*59\s*,\s*130\s*,\s*246\b/i,
+      `${label} must not use legacy blue rgba(59, 130, 246, ...)`,
+    );
+    assert.doesNotMatch(
+      css,
+      /--indigo\b/i,
+      `${label} must not reference removed --indigo token`,
     );
   }
   assert.doesNotMatch(
@@ -364,7 +403,7 @@ test("remediated CSS and TypeScript views use shared tokens instead of banned lo
     /\.diff-line\s+\.sym\s*\{[^}]*color:\s*var\(--dim-4\)/,
   );
   assert.match(cleanStyle, /\.model-btn\s*\{[^}]*color:\s*var\(--dim-3\)/);
-  assert.match(cleanStyle, /\.int-link\s*\{[^}]*color:\s*var\(--indigo\)/);
+  assert.match(cleanStyle, /\.int-link\s*\{[^}]*color:\s*var\(--hub-accent\)/);
   assert.match(cleanStyle, /\.mail-chip\s*\{[^}]*color:\s*var\(--dim-2\)/);
 
   assert.doesNotMatch(tickerTs, /#6b7079/i);

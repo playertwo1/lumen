@@ -1563,7 +1563,7 @@ input[type="range"]::-webkit-slider-thumb {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #ff6b5b, #f7b32b, #2dd4a7, #38bdf8, #a78bfa);
+  background: var(--hub-accent);
 }
 
 .chat-log {
@@ -1642,7 +1642,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .md-link {
-  color: #60a5fa;
+  color: var(--hub-accent);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -2883,7 +2883,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 0;
   background: transparent;
   font: 400 11px var(--mono);
-  color: var(--indigo);
+  color: var(--hub-accent);
   text-align: left;
   cursor: default;
   white-space: nowrap;
@@ -3285,7 +3285,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .recap-title {
   font: 600 11px var(--font);
-  color: #818cf8;
+  color: var(--hub-accent);
 }
 
 .recap-range {
@@ -3372,7 +3372,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .recap-link {
-  color: #818cf8;
+  color: var(--hub-accent);
   padding: 0;
 }
 
