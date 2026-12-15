@@ -7,6 +7,8 @@
 use std::cmp::Ordering;
 use std::collections::HashSet;
 
+use serde::Serialize;
+
 use crate::proativo::estado::hash_id;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
@@ -38,6 +40,17 @@ impl Fonte {
             Fonte::Orbit => "Orbit",
         }
     }
+
+    /// O código que a tela recebe (o painel escolhe o rótulo e a ação por ele).
+    fn codigo(self) -> &'static str {
+        match self {
+            Fonte::Conversa => "conversa",
+            Fonte::Tarefa => "tarefa",
+            Fonte::Agenda => "agenda",
+            Fonte::Email => "email",
+            Fonte::Orbit => "orbit",
+        }
+    }
 }
 
 /// O que o dono faz com o item.
@@ -58,9 +71,19 @@ impl Papel {
             Papel::Prazo => "Prazo",
         }
     }
+
+    fn codigo(self) -> &'static str {
+        match self {
+            Papel::DevoResponder => "devo_responder",
+            Papel::AguardoResposta => "aguardo_resposta",
+            Papel::Compromisso => "compromisso",
+            Papel::Prazo => "prazo",
+        }
+    }
 }
 
 /// Uma pendência. `id` é opaco (p.ex. "tarefa:abc"): dois itens com o mesmo id são o mesmo fato.
+/// `ambigua` vale quando a origem da conversa ainda não está clara: a ação abre a conversa e só.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ItemPauta {
     pub id: String,
@@ -69,6 +92,7 @@ pub struct ItemPauta {
     pub titulo: String,
     pub vence_ms: Option<i64>,
     pub resolvido: bool,
+    pub ambigua: bool,
 }
 
 /// O que uma conversa pede do dono, já lido pelo chamador (`proativo::conversas_da_pauta`). Esta
@@ -99,6 +123,52 @@ pub fn item_conversa(cartao: &str, sinal: Sinal) -> ItemPauta {
         titulo: titulo.to_string(),
         vence_ms: None,
         resolvido: false,
+        ambigua: sinal == Sinal::OrigemAmbigua,
+    }
+}
+
+/// Um item como o painel o recebe: textos e ids, sem corpo de mensagem. `alvo` é o id sem o prefixo
+/// da fonte (id da tarefa, do compromisso ou o cartão da conversa).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ItemView {
+    pub id: String,
+    pub fonte: &'static str,
+    pub papel: &'static str,
+    pub titulo: String,
+    pub vence_ms: Option<i64>,
+    pub ambigua: bool,
+    pub alvo: String,
+}
+
+/// A pauta inteira como o painel a recebe. `indisponiveis` traz os códigos das fontes que não responderam.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PautaView {
+    pub itens: Vec<ItemView>,
+    pub indisponiveis: Vec<&'static str>,
+}
+
+/// A visão da pauta para o painel (AP01.2, Meu dia). Não muda a pauta: só a traduz para a tela.
+pub fn view(p: &Pauta) -> PautaView {
+    PautaView {
+        itens: p
+            .itens
+            .iter()
+            .map(|i| ItemView {
+                id: i.id.clone(),
+                fonte: i.fonte.codigo(),
+                papel: i.papel.codigo(),
+                titulo: i.titulo.clone(),
+                vence_ms: i.vence_ms,
+                ambigua: i.ambigua,
+                alvo: i
+                    .id
+                    .split_once(':')
+                    .map_or_else(String::new, |(_, alvo)| alvo.to_string()),
+            })
+            .collect(),
+        indisponiveis: p.indisponiveis.iter().map(|f| f.codigo()).collect(),
     }
 }
 
@@ -282,6 +352,7 @@ mod tests {
             titulo: titulo.to_string(),
             vence_ms: vence,
             resolvido: false,
+            ambigua: false,
         }
     }
 
@@ -547,6 +618,55 @@ mod tests {
             pauta_texto(&p),
             "- Devo responder: Conversa, origem a confirmar"
         );
+    }
+
+    #[test]
+    fn a_visao_do_painel_leva_o_alvo_de_cada_fonte_e_marca_a_ambigua() {
+        let p = montar(
+            vec![
+                item(
+                    "tarefa:t-1",
+                    Fonte::Tarefa,
+                    Papel::Prazo,
+                    "Enviar orçamento",
+                    Some(agora() + HORA),
+                ),
+                item(
+                    "agenda:ev-9",
+                    Fonte::Agenda,
+                    Papel::Compromisso,
+                    "Reunião",
+                    Some(agora() + 2 * HORA),
+                ),
+                item_conversa("cartao01", Sinal::OrigemAmbigua),
+                item_conversa("cartao02", Sinal::AguardoResposta),
+            ],
+            &[EstadoFonte {
+                fonte: Fonte::Email,
+                disponivel: false,
+            }],
+            agora(),
+        );
+        let v = view(&p);
+        let por_id = |id: &str| v.itens.iter().find(|i| i.id == id).unwrap();
+        assert_eq!(por_id("tarefa:t-1").alvo, "t-1");
+        assert_eq!(por_id("tarefa:t-1").fonte, "tarefa");
+        assert_eq!(por_id("tarefa:t-1").papel, "prazo");
+        assert!(!por_id("tarefa:t-1").ambigua);
+        assert_eq!(por_id("agenda:ev-9").alvo, "ev-9");
+        assert_eq!(por_id("agenda:ev-9").fonte, "agenda");
+        assert_eq!(por_id("conversa:cartao01").alvo, "cartao01");
+        assert_eq!(por_id("conversa:cartao01").papel, "devo_responder");
+        assert!(por_id("conversa:cartao01").ambigua, "origem a confirmar");
+        assert!(!por_id("conversa:cartao02").ambigua);
+        assert_eq!(por_id("conversa:cartao02").papel, "aguardo_resposta");
+        assert_eq!(v.indisponiveis, vec!["email"]);
+        let json = serde_json::to_value(&v).unwrap();
+        assert_eq!(
+            json["itens"][0]["venceMs"],
+            serde_json::json!(agora() + HORA)
+        );
+        assert_eq!(json["indisponiveis"], serde_json::json!(["email"]));
     }
 
     #[test]

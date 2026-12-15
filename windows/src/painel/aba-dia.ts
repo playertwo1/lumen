@@ -1,7 +1,8 @@
 // A aba Meu dia do painel grande: central operacional em duas colunas. À esquerda, "Precisa de você"
-// (permissão embutida + conversas, e-mails, propostas e pendências do quadro) e "Em andamento" (agentes
-// ativos/recém-concluídos + agenda de hoje); à direita, o cartão Tarefas com o campo inline de nova tarefa
-// (e a proposta) no topo e a lista de tarefas que rola embaixo.
+// (permissão embutida + conversas, e-mails, propostas e pendências do quadro), "Pauta de hoje" (AP01.2:
+// cada item com "Abrir" para a fonte) e "Em andamento" (agentes ativos/recém-concluídos + agenda de hoje);
+// à direita, o cartão Tarefas com o campo inline de nova tarefa (e a proposta) no topo e a lista de
+// tarefas que rola embaixo.
 // A proposta de tarefa (`propostaBloco`) é a mesma que as conversas e os e-mails usam.
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
@@ -26,6 +27,7 @@ import {
 } from "../core/tasks";
 import {
   LIMITE_PRECISA,
+  acaoDaPauta,
   destaqueLabel,
   filtrarPrecisa,
   linhaDaTarefa,
@@ -35,9 +37,13 @@ import {
   type AgendaHoje,
   type AgendaState,
   type FiltroPrecisa,
+  type FontePauta,
+  type ItemPautaDia,
   type ItemPrecisa,
+  type PautaDia,
   type ProposalOverrides,
 } from "../core/aba-dia";
+import { shortClock } from "../core/vigia";
 import { t } from "../i18n/i18n";
 import type { AsyncPaneState } from "../core/async-pane";
 import { paneErrorView } from "./pane-error";
@@ -61,6 +67,11 @@ export interface DiaTabOptions {
   needsExpanded?: boolean;
   onNeedsFilter?: (filter: FiltroPrecisa) => void;
   onNeedsToggleExpand?: () => void;
+  /** A pauta de hoje (AP01.2): loading, ready ou error. Sem ela, o bloco não aparece. */
+  pauta?: AsyncPaneState<PautaDia>;
+  retryPauta?: () => void;
+  /** "Abrir" de um item da pauta: leva à tarefa, ao compromisso ou à conversa (ver `acaoDaPauta`). */
+  openPauta?: (item: ItemPautaDia) => void;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
   /** As tarefas atrasadas, de hoje e sem data (lidas ao abrir o painel): loading, ready ou error. */
@@ -331,6 +342,125 @@ function precisaPane(o: DiaTabOptions): HTMLElement {
       }),
     ),
   );
+  return out;
+}
+
+/** O rótulo de uma fonte, em palavras (a da pauta e a da leitura que falhou). */
+function fonteLabel(fonte: FontePauta): string {
+  switch (fonte) {
+    case "tarefa":
+      return t("Tasks");
+    case "conversa":
+      return t("Conversations");
+    case "agenda":
+      return t("Agenda");
+    case "email":
+      return t("E-mails");
+    case "orbit":
+      return "Orbit";
+  }
+}
+
+/** O papel do item em palavras. Origem ambígua não é compromisso: diz que a origem ainda está em dúvida. */
+function papelPautaLabel(item: ItemPautaDia): string {
+  if (item.ambigua) return t("Origin to confirm");
+  switch (item.papel) {
+    case "devo_responder":
+      return t("I need to reply");
+    case "aguardo_resposta":
+      return t("I'm waiting for a reply");
+    case "compromisso":
+      return t("Commitment");
+    case "prazo":
+      return t("Deadline");
+  }
+}
+
+/** A dica do "Abrir" (o `title` do botão): diz para onde ele leva, antes de clicar. */
+function dicaPauta(item: ItemPautaDia): string {
+  const acao = acaoDaPauta(item);
+  if (!acao) return "";
+  if (acao.area === "tarefa") return t("Opens the task in Tasks");
+  if (acao.area === "agenda") return t("Opens the agenda");
+  return acao.ambigua
+    ? t(
+        "Origin to confirm: opens the conversation without creating a commitment",
+      )
+    : t("Opens the conversation in Conversations");
+}
+
+/** Uma linha da pauta: o título, o papel com a hora (quando há) e o "Abrir" de quem tem fonte. */
+function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
+  const papel = papelPautaLabel(item);
+  const sub =
+    item.venceMs === null ? papel : `${papel} · ${shortClock(item.venceMs)}`;
+  const row = h(
+    "div",
+    { class: "pn-dia-row", "data-fonte": item.fonte },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: item.titulo }),
+      h("div", { class: "pn-row-sub", text: sub }),
+    ),
+  );
+  if (acaoDaPauta(item) !== null) {
+    const label = t("Open");
+    const btn = button(
+      label,
+      () => o.openPauta?.(item),
+      "plain",
+      itemActionLabel(label, item.titulo, sub),
+    );
+    btn.title = dicaPauta(item);
+    row.append(btn);
+  }
+  return row;
+}
+
+/**
+ * "Pauta de hoje" (AP01.2): o que o dono trata hoje, com "Abrir" em cada item. Fonte que não respondeu
+ * aparece como "Sem leitura"; nunca como lista vazia. Sem `pauta` no DiaTabOptions, o bloco não existe.
+ */
+function pautaPane(o: DiaTabOptions): HTMLElement | null {
+  if (!o.pauta) return null;
+  const out = pane(t("Today's list"), ICONS.clipboardList);
+  out.classList.add("pn-dia-pauta");
+  const pauta = o.pauta;
+  if (pauta.status === "loading") {
+    out.append(empty(t("Loading…")));
+  } else if (pauta.status === "error") {
+    out.append(
+      paneErrorView({
+        message: pauta.message,
+        onRetry: () => o.retryPauta?.(),
+        dedupeKey: "painel-dia-pauta-err",
+      }),
+    );
+  } else {
+    const { itens, indisponiveis } = pauta.data;
+    for (const fonte of indisponiveis) {
+      out.append(
+        h("div", {
+          class: "pn-small",
+          "data-pauta-sem-leitura": fonte,
+          text: t("No reading: {source}", { source: fonteLabel(fonte) }),
+        }),
+      );
+    }
+    if (itens.length === 0 && indisponiveis.length === 0) {
+      out.append(empty(t("Nothing pending today.")));
+    }
+    if (itens.length > 0) {
+      out.append(
+        h(
+          "div",
+          { class: "pn-rows pn-dia-pauta-list" },
+          ...itens.map((item) => pautaRow(item, o)),
+        ),
+      );
+    }
+  }
   return out;
 }
 
@@ -807,6 +937,7 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
         "div",
         { class: "pn-col pn-dia-left" },
         precisaPane(o),
+        pautaPane(o),
         emAndamentoPane(o),
       ),
       t("My day"),

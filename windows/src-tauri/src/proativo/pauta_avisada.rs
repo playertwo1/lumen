@@ -96,6 +96,7 @@ mod tests {
                     titulo: "Tarefa".to_string(),
                     vence_ms: None,
                     resolvido: false,
+                    ambigua: false,
                 })
                 .collect(),
             indisponiveis: Vec::new(),
