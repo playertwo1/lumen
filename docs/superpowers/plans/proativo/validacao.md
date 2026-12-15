@@ -48,7 +48,7 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP01 pauta: quatro itens, resolver um e duplicar outro | `cargo test --lib pauta`, 12 aprovados | restam três itens distintos | PASS sintético | `quatro_itens_resolve_um_e_duplica_outro_restam_tres_distintos` |
 | AP01 fonte indisponível aparece como tal | idem | linha "Sem leitura" só para fonte caída | PASS sintético | `fonte_indisponivel_aparece_como_tal_e_nao_como_vazia` |
 | AP01 conversas (devo responder / aguardo) | — | não integradas | NOT_RUN | AP01.3 aberta |
-| AP01 resposta antes da entrega e segunda abertura do dia | — | funções puras testadas, não ligadas à entrega | NOT_VERIFIED na entrega | ligar em passo seguinte |
+| AP01 resposta antes da entrega e segunda abertura do dia | `cargo test --lib vigia`, `cargo test --lib proativo` | mesmo item não repete no dia; resolvido entre coleta e releitura não avisa; reinício não repete; dia seguinte avisa de novo; arquivo corrompido não suprime item novo | PASS sintético (testes em `pauta.rs` e `pauta_avisada.rs`) | ligado ao resumo (AP01.2); teste real NOT_RUN |
 | AP01 no Windows real | — | — | NOT_RUN | CP6 e CP9 do dono |
 | AP04 persistência: ida e volta, ausente, corrompido, impressão divergente, reserva após reinício, incerto, cancelada, permissão revogada após carga | `cargo test --lib proativo::missao`, 30 aprovados (9 de persistência) | aprovação com impressão divergente volta a aguardar; reserva e efeito incerto sobrevivem; cancelada não volta; permissão volta não vigente | PASS sintético | `proativo/missao.rs` (`salvar_em`, `carregar_de`) |
 | AP04 persistência no Windows real e ligação ao app | — | não ligada ao ciclo do app | NOT_RUN | AP04.7 demais partes |
