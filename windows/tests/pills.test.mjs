@@ -14,6 +14,7 @@ import {
   mainPillChoices,
   orderPills,
   pillDefinition,
+  requiredKeys,
   sanitizeDeclared,
   sessionSubtitle,
   toggleDeclared,
@@ -130,8 +131,30 @@ test("Gitea is an available service pill", () => {
     subtitle: "Integration",
     source: "n8n",
     support: "yes",
-    connect: { kind: "key", key: "gitea-token" },
+    connect: { kind: "keys", keys: ["gitea-token", "gitea-url"] },
   });
+});
+
+test("n8n and Gitea require both API credential and instance URL", () => {
+  assert.deepEqual(pillDefinition("integration_n8n").connect, {
+    kind: "keys",
+    keys: ["n8n-api-key", "n8n-url"],
+  });
+  assert.deepEqual(requiredKeys(pillDefinition("integration_n8n").connect), [
+    "n8n-api-key",
+    "n8n-url",
+  ]);
+  assert.deepEqual(requiredKeys(pillDefinition("integration_gitea").connect), [
+    "gitea-token",
+    "gitea-url",
+  ]);
+  assert.deepEqual(requiredKeys(pillDefinition("integration_stripe").connect), [
+    "stripe-api-key",
+  ]);
+  assert.deepEqual(
+    requiredKeys(pillDefinition("integration_spotify").connect),
+    [],
+  );
 });
 
 test("the local Git pill has a stable Windows-only service ID", () => {

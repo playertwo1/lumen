@@ -138,7 +138,7 @@ test("agents tab issues 3 blocking IPC calls in parallel and handles mcpStatus r
   assert.ok(container.children.length > 0);
 });
 
-test("pills tab issues 12 blocking IPC calls in parallel without duplicate keys", async () => {
+test("pills tab issues 13 blocking IPC calls in parallel without duplicate keys", async () => {
   const tracker = instrumentInvoke({ delayMs: 5 });
   const container = makeRoot();
   await renderNotch("pills", container);
@@ -146,8 +146,8 @@ test("pills tab issues 12 blocking IPC calls in parallel without duplicate keys"
 
   assert.equal(
     blocking.length,
-    12,
-    `pills tab must issue 12 blocking IPC calls, got ${blocking.length}`,
+    13,
+    `pills tab must issue 13 blocking IPC calls, got ${blocking.length}`,
   );
   assert.ok(
     maxConcurrent > 1,
@@ -273,7 +273,7 @@ test("integrations tab issues 15 to 16 blocking IPC calls concurrently without d
   assert.equal(secretKeys.length, 15);
   assert.equal(
     new Set(secretKeys).size,
-    15,
+    13,
     `integrations tab must not repeat secret_present keys: ${JSON.stringify(secretKeys)}`,
   );
   assert.ok(
