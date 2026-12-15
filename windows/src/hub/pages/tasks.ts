@@ -10,6 +10,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { trapFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import {
@@ -2607,7 +2608,9 @@ export async function tasksPage(
             : h(
                 "div",
                 { class: "hub-card tasks-group-card" },
-                ...sec.items.map((it) => renderTaskCard(it, it.id === rovingId)),
+                ...sec.items.map((it) =>
+                  renderTaskCard(it, it.id === rovingId),
+                ),
               ),
         ),
       );
@@ -2615,15 +2618,7 @@ export async function tasksPage(
 
     if (focusTaskId) {
       const target = listSlot.querySelector(`[data-task-id="${focusTaskId}"]`);
-      if (
-        target &&
-        typeof (target as HTMLElement).scrollIntoView === "function"
-      ) {
-        (target as HTMLElement).scrollIntoView({
-          behavior: "smooth",
-          block: "nearest",
-        });
-      }
+      scrollIntoViewRespectingMotion(target, { block: "nearest" });
     }
   }
 

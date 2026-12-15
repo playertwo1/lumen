@@ -11,6 +11,7 @@ import {
   scrollableRegion,
 } from "../../views/dom";
 import { wirePopupMenu } from "../../views/a11y";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
   alertBanner,
   announce,
@@ -2099,7 +2100,7 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
       : `Re: ${m.subject}`;
     clearInvalid(draftTo);
     clearInvalid(draftSubject);
-    draftCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    scrollIntoViewRespectingMotion(draftCard, { block: "nearest" });
     draftBody.focus();
   };
 
@@ -2439,10 +2440,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
           button(
             "Criar primeira regra",
             () => {
-              builderCard.scrollIntoView?.({
-                behavior: "smooth",
-                block: "center",
-              });
+              scrollIntoViewRespectingMotion(builderCard, { block: "center" });
               const firstInput = builderCard.querySelector?.(
                 "input",
               ) as HTMLElement | null;
