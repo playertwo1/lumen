@@ -1,0 +1,41 @@
+# Validação do assistente proativo
+
+[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [Plano](plano.md) · [Contratos](../../specs/2026-12-14-proativo-contratos.md)
+
+Todos os cenários de produto estão **NOT_RUN** na consolidação documental. As colunas descrevem o que demonstrar no futuro. Conservar no índice uma única caixa por etapa. A ficha registra cada fatia e a evidência correspondente.
+
+## Matriz por etapa
+
+| Etapa | Ensaio repetível com dados sintéticos | Aceite real e condição de falha |
+|---|---|---|
+| [AP00](AP00.md) | Inventariar ferramentas por origem. Simular ferramenta ausente, pedido expirado e pausa durante um passo. | Registrar SHA, build, Windows, plano de energia e repouso nas mesmas condições. Falha se houver captura desligada ou atividade atribuível ao Lumen fora da regra de CPU. |
+| [AP01](AP01.md) | Relógio falso antes e depois do resumo. Injetar resposta já recebida e dois eventos da mesma origem. | Verificar a pauta por três dias conforme CP9 e a utilidade de avisos conforme CP6. Falha se uma pendência resolvida voltar ou uma fonte ausente aparecer como vazia. |
+| [AP02](AP02.md) | Simular mudança em banner, alteração real, erro, redirecionamento, domínio desconhecido e pedido embutido de envio. | Conferir página pública e perfil autorizado em abas separadas, sem serviço pessoal em ambiente desconhecido. Bloquear se não houver prova de isolamento. |
+| [AP03](AP03.md) | Trocar de janela entre leitura e resposta, bloquear o Windows e revogar permissão. Contar leituras e imagens. | No editor de teste, verificar indicador, pausa e preservação do foco. Imagem com acessibilidade funcional ou captura de outra janela reprova. |
+| [AP04](AP04.md) | Testar pedido direto, sugestão, recorrência e queda depois de digitar. Substituir a versão da missão antes de confirmar. | Preparar um rascunho em editor descartável. Uma inserção, nenhum envio. Se o efeito for incerto, exigir reconciliação. |
+| [AP05](AP05.md) | Exercitar cinco prioridades, silêncio, relógio avançado, suspensão e pausa global combinada com concentração absoluta. | Conferir comportamento durante trabalho e apresentação. Fim da concentração não libera notificações vencidas nem remove a pausa. |
+| [AP05a](AP05a.md) | Reindexar após exclusão, contradizer uma inferência e consolidar duas vezes o mesmo dia. | Corrigir e esquecer uma preferência sintética no painel. Falha se memória excluída voltar ou se o modo privado gerar aprendizado posterior. |
+| [AP05b](AP05b.md) | Entregar duas respostas simultâneas e outra vencida. Simular perda do recibo e retirada dos fones. | Validar por canal autorizado a retomada de uma missão. Segunda Mente ou WhatsApp sem prova real continuam NOT_RUN. Sem transcrição privada na evidência. |
+| [AP05c](AP05c.md) | Comparar frase, padrão e demonstração. Alterar alvo e restaurar versão após revogar permissão. | Ensinar rotina com dados fictícios. Nenhuma execução antes de aprovação, nenhum valor digitado gravado e nenhum clique aproximado. |
+| [AP05d](AP05d.md) | Simular saldo semanal insuficiente, reserva concorrente, modelo fixo, conta divergente e troca de provedor. | Verificar conta e modelo efetivos por provedor habilitado. Cota recomendada sem prova de lançamento não fecha o cenário. |
+| [AP06](AP06.md) | Reexecutar as quatro jornadas abaixo com falhas injetadas e validar o retorno à configuração anterior. | Mesma versão no PC do dono, uma jornada por vez. Registrar o que foi útil, o que atrapalhou e a decisão por frente. |
+
+## Roteiro integrado AP06
+
+1. **Dia e pendências.** Preparar compromisso fictício com resposta pendente. Receber resposta antes da entrega. Esperar um resumo, sem o item resolvido. Se a fonte cair, indicar indisponibilidade.
+2. **Radar.** Alterar somente o rodapé da fonte de teste e depois a versão publicada. Esperar uma descoberta relevante com fonte, sem missão criada. Repetir com cota protegida. O vigia continua sem modelo e a pesquisa aguarda.
+3. **Contexto.** Ligar observação no editor permitido, mudar para aplicativo excluído e voltar em modo privado. Verificar indicador, interrupção das leituras e ausência de aprendizado. Encerrar e conferir que não há reativação automática.
+4. **Missão entre web e PC.** Aprovar a prévia e trocar o documento de destino. Aguardar correção. Depois simular queda após a inserção e retomar por canal autorizado. Verificar um único rascunho e nenhuma ação externa. Cancelar e conferir que o editor pessoal permaneceu intacto.
+
+## Execução e evidência
+
+- Começar em perfil descartável, com conta simulada, relógio controlado, armazenamento temporário e destino sem dados do dono. O ensaio de revogação usa fontes sintéticas. Para o piloto real, selecionar com o dono somente canais e alvos autorizados.
+- Confirmar os comandos em [AGENTS.md](../../../../AGENTS.md). Para mudanças TS em Windows, executar em windows/ os comandos `npx tsc --noEmit`, `npm test`, `npm run lint` e `npm run format:check`. Para UI, acrescentar `npm run build` e `npm run synthetic:build`. Referências existentes para regressão — [vigias](../../../../windows/tests/vigia.test.mjs), [broker](../../../../windows/tests/proativo-broker.test.mjs), [rotinas](../../../../windows/tests/rotinas.test.mjs) e [web](../../../../windows/tests/navegacaoweb.test.mjs).
+- Para Rust, em windows/src-tauri/ executar `cargo test --lib`. Em windows/ executar `cargo fmt --all -- --check` e `cargo clippy --workspace --all-targets --locked -- -D warnings`. Se houver mudança no hook, testar também em windows/hook/ com `cargo test`. Conferir pré-requisitos e privacidade conforme o guia antes de publicar.
+- Usar o mesmo período e condições da AP00 para comparar CPU, chamadas e avisos por ocorrência. Guardar somente contagens locais, método, versão e resultados redigidos. Separar tempo medido de estimativa do dono. Medir utilidade pelos avisos avaliados e declarar quantos ficaram sem resposta.
+- Em cada fechamento, executar [critique, polish, layout, typeset e animate](../mission-control/fechamento.md), nessa ordem. Registrar telas ou documentos avaliados, correções e repetição dos cenários afetados. Usar N/A justificado somente quando a dimensão não se aplicar. Ferramenta indisponível fica NOT_RUN.
+- Copiar para a ficha uma linha por cenário ou rodada. PASS exige a evidência descrita. FAIL bloqueia a dependência afetada. NOT_RUN sinaliza execução ausente. NOT_VERIFIED indica afirmação ainda sem evidência. Código, publicação e aceite real têm resultados separados.
+
+| Fatia e cenário | SHA ou versão e ambiente | Resultado esperado e observado | Estado | Evidência sanitizada e pendência |
+|---|---|---|---|---|
+| Modelo para preencher | — | — | NOT_RUN | — |
