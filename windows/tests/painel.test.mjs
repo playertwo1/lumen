@@ -2012,22 +2012,46 @@ test("a aba GitHub sem conexão mostra o cartão que leva a Ajustes, e nenhum ca
   painel.setShown(false);
 });
 
-test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões recentes e as delegadas do quadro; as cotas só com plano lido", async (t) => {
+test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões de hoje e as delegadas do quadro; as cotas vêm do OpenUsage", async (t) => {
   finish(t);
   setLanguage("pt-BR");
-  fakeRust({
-    board: boardComSessao(),
-    on: { usage_today: uso, agent_usage_read: () => historico() },
-  });
   const now = Date.now();
   // A semana renova na próxima segunda (o rótulo semanal é o dia da semana), qualquer que seja o dia do teste.
   let weekReset = now + 86_400_000;
   while (new Date(weekReset).getDay() !== 1) weekReset += 86_400_000;
-  State.planUsage = {
-    updatedAt: now,
-    fiveHour: { usedPct: 42, resetsAt: now + 7_200_000 },
-    sevenDay: { usedPct: 71, resetsAt: weekReset },
-  };
+  // O OpenUsage devolve a conta: 58 % livre na de 5 h (sem data de renovação) e 29 % livre na semanal.
+  fakeRust({
+    board: boardComSessao(),
+    on: {
+      usage_today: uso,
+      agent_usage_read: () => historico(),
+      openusage_cotas: () => ({
+        estado: "ok",
+        contas: [
+          {
+            provedor: "claude",
+            instancia: "claudeAgent",
+            janelas: [
+              {
+                janela: "session",
+                livrePct: 58,
+                atual: true,
+                minutos: 1,
+                renovaEm: null,
+              },
+              {
+                janela: "weekly",
+                livrePct: 29,
+                atual: true,
+                minutos: 1,
+                renovaEm: new Date(weekReset).toISOString(),
+              },
+            ],
+          },
+        ],
+      }),
+    },
+  });
   const { painel, page } = mount();
   painel.setShown(true);
   await flush();
@@ -2038,19 +2062,21 @@ test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões recentes e as del
   assert.match(text, /Tokens de hoje/);
   assert.match(text, /Claude Code/);
   assert.match(text, /900 mil tokens/);
-  assert.match(text, /Sessões recentes/);
+  assert.match(text, /Sessões de hoje/);
   assert.match(text, /Codex · oficina-digital/);
   assert.match(text, /Sessões delegadas no quadro/);
   assert.match(text, /Codex · oficina-digital/);
-  // Cotas: 42 % em verde na janela de 5 h, 71 % em laranja na semana, e a renovação escrita.
+  // Cotas do OpenUsage: o que sobra em cada janela, e a renovação que o roteador disse (a de 5 h não traz).
   assert.match(text, /Cotas/);
-  assert.match(text, /42 %Renova em \d+ h/);
+  assert.match(text, /58 % livre/);
+  assert.match(text, /OpenUsage não informou a renovação/);
+  assert.match(text, /29 % livre/);
   // O dia da semana depende do fuso de quem roda o teste (no CI, UTC): só a forma.
-  assert.match(text, /71 %Renova (dom|seg|ter|qua|qui|sex|sáb)\./);
+  assert.match(text, /29 % livreRenova (dom|seg|ter|qua|qui|sex|sáb)\./);
   painel.setShown(false);
 });
 
-test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lido não há cotas", async (t) => {
+test("sem fonte de histórico o bloco de sessões de hoje some, e sem OpenUsage a coluna diz que não respondeu, sem 0 %", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   fakeRust({
@@ -2064,13 +2090,12 @@ test("sem fonte de histórico o bloco de sessões recentes some, e sem plano lid
   await flush();
   assert.match(page.textContent, /Hoje nos agentes/);
   assert.ok(
-    !page.textContent.includes("Sessões recentes"),
+    !page.textContent.includes("Sessões de hoje"),
     "sem fonte, o bloco some",
   );
-  assert.ok(
-    !page.textContent.includes("Cotas"),
-    "sem plano lido, as cotas não aparecem",
-  );
+  // Sem resposta do OpenUsage a coluna diz o motivo; nunca uma barra de 0 %.
+  assert.match(page.textContent, /O OpenUsage não respondeu/);
+  assert.ok(!/% livre/.test(page.textContent), "sem dados, nenhuma barra");
   painel.setShown(false);
 });
 
@@ -2132,10 +2157,10 @@ test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item
   t.after(() => setLanguage("en"));
   const aba = await import("../src/core/aba-github.ts");
   assert.equal(aba.githubConnection(undefined).kind, "connect");
+  // Sem conta, conectar; com conta, carrega (a flag da integração na ilha não decide mais).
   assert.equal(
-    aba.githubConnection({ configured: true, error: null, data: {} }, false)
-      .kind,
-    "disabled",
+    aba.githubConnection({ configured: false, error: null, data: {} }).kind,
+    "connect",
   );
   assert.equal(
     aba.githubConnection({ configured: true, error: null, data: {} }).kind,
@@ -2204,43 +2229,9 @@ test("a parte pura da aba GitHub: a conexão, as seções, as propostas e o item
   );
 });
 
-test("a parte pura de Hoje nos agentes: cotas com a cor do nível, janela passada conta zero e histórico sem fonte", async () => {
+test("a parte pura de Hoje nos agentes: o histórico recente e os tokens de hoje sem fonte", async () => {
   const hoje = await import("../src/core/aba-agentes-hoje.ts");
   const now = Date.now();
-  const cotas = hoje.cotasDosAgentes(
-    [
-      {
-        name: "Claude Code",
-        usage: {
-          updatedAt: now,
-          fiveHour: { usedPct: 42, resetsAt: now + 3_600_000 },
-          sevenDay: { usedPct: 95, resetsAt: now + 86_400_000 },
-        },
-      },
-      { name: "Codex", usage: null },
-    ],
-    now,
-  );
-  assert.deepEqual(
-    cotas.map((c) => c.name),
-    ["Claude Code"],
-  );
-  assert.equal(cotas[0].five.color, "#22C55E");
-  assert.equal(cotas[0].week.color, "#F4505E");
-  const passada = hoje.cotasDosAgentes(
-    [
-      {
-        name: "Codex",
-        usage: { updatedAt: now, fiveHour: { usedPct: 90, resetsAt: now - 1 } },
-      },
-    ],
-    now,
-  );
-  assert.equal(
-    passada[0].five.pct,
-    0,
-    "um reset que já passou não mostra o uso antigo",
-  );
   // As sessões recentes: a mais nova primeiro, as sem hora no fim, no máximo 8.
   const sessions = Array.from({ length: 10 }, (_, i) => ({
     sessionId: `s${i}`,
@@ -6595,7 +6586,7 @@ test("acessibilidade nas abas Quadro, E-mails, Agentes e GitHub: headings semân
     .find(".pn-group")
     .map((g) => g.find("H3")[0]?.textContent);
   assert.ok(agentH3s.includes("Tokens de hoje"));
-  assert.ok(agentH3s.includes("Sessões recentes"));
+  assert.ok(agentH3s.includes("Sessões de hoje"));
   assert.ok(agentH3s.includes("Sessões delegadas no quadro"));
 
   // 4. GitHub: painel GitHub como <h2>, seções como <h3>, e exatamente 1 <h2> em .pn-detail.

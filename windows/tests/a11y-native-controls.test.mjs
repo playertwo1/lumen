@@ -442,13 +442,24 @@ test("scrollableRegion sets tabindex, role, and live aria-label across views and
 test("cotasPane wraps .pn-cotas with scrollableRegion() and live localized aria-label", (t) => {
   t.after(() => setLanguage("en"));
   setLanguage("en");
-  const pane = cotasPane([
-    {
-      name: "Claude",
-      five: { label: "5h", pct: 42, color: "#E07A5F", reset: "2h" },
-      week: { label: "7d", pct: 18, color: "#E07A5F", reset: "4d" },
-    },
-  ]);
+  const pane = cotasPane({
+    estado: "ok",
+    contas: [
+      {
+        nome: "Claude Code",
+        instancia: "claudeAgent",
+        linhas: [
+          {
+            rotulo: "5 hours",
+            livrePct: 58,
+            cor: "#E07A5F",
+            renova: "Resetting…",
+            velha: null,
+          },
+        ],
+      },
+    ],
+  });
   assert.ok(pane);
   assert.equal(pane.classList.contains("pn-cotas"), true);
   assert.equal(pane.getAttribute("tabindex"), "0");

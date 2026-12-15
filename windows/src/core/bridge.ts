@@ -11,6 +11,7 @@ import type { SpotifyState } from "./spotify";
 import type { LyricLine, MusicState } from "./music";
 import type { UpdateStatus } from "./update";
 import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { CotasOpenUsage } from "./openusage-cotas";
 import type { AvisosIslandView, AvisosSettingsView } from "./avisos-windows";
 import type { EstadoSilencio } from "./atencao";
 import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
@@ -558,6 +559,16 @@ export const Bridge = {
   agentUsageRead: async (): Promise<AgentUsageSnapshot | null> => {
     if (IS_SYNTHETIC) return syntheticAgentUsage();
     return call<AgentUsageSnapshot>("agent_usage_read");
+  },
+  /** As cotas do OpenUsage (roteador local, só leitura), lidas quando a aba Agentes abre; sem resposta, "indisponível". */
+  openusageCotas: async (): Promise<CotasOpenUsage> => {
+    if (IS_SYNTHETIC) return { estado: "ausente", contas: [] };
+    return (
+      (await call<CotasOpenUsage>("openusage_cotas")) ?? {
+        estado: "indisponivel",
+        contas: [],
+      }
+    );
   },
 
   approvalDecision: (
