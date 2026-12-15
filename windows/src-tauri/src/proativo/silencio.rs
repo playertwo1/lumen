@@ -624,11 +624,11 @@ static SILENCIO: LazyLock<Mutex<Silencio>> =
     LazyLock::new(|| Mutex::new(Silencio::carregar(dir(), &SystemClock)));
 
 fn alterar_no_app(f: impl FnOnce(&mut Silencio) -> Option<Foto>) {
-    let foto = {
-        let mut silencio = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
-        f(&mut silencio)
-    };
-    if let Some(foto) = foto {
+    // A foto vai para o gravador com a trava ainda segura: duas mudanças simultâneas chegam ao canal
+    // na mesma ordem em que mudaram o estado, e a última sempre fica no disco. O envio no canal não
+    // toma outra trava.
+    let mut silencio = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(foto) = f(&mut silencio) {
         enviar_para_gravacao(foto);
     }
 }
