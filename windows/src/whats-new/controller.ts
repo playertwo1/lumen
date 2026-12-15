@@ -17,7 +17,7 @@ import {
   previousWeekStart,
   type RecapHistory,
 } from "../recap/summary";
-import FILE from "./whats-new.json";
+import FILE from "./lumen-whats-new.json";
 import {
   decideOnLaunch,
   releaseFor,

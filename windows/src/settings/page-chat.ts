@@ -577,8 +577,7 @@ export function chatProvidersSection(
         dotEl,
       ),
       h("div", {
-        class: "hint",
-        style: "margin:-4px 0 0 144px",
+        class: "hint provider-hint",
         text: t("Key from {site}", { site: def.where }),
       }),
       feedback,

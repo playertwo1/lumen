@@ -1,4 +1,5 @@
 @import "../focus-tokens.css";
+@import "../motion-tokens.css";
 @import "../tokens.css";
 @import "../pill/mascot.css";
 @import "../core/targets.css";
@@ -314,7 +315,7 @@ button.hub-palette-trigger:hover {
   padding: 6px 10px;
   background: transparent;
   border: none;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   color: #b7bbc2;
   text-align: start;
   cursor: pointer;
@@ -936,7 +937,7 @@ button.hub-icon:focus-visible,
   height: 26px;
   display: inline-flex;
   align-items: center;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.08);
   white-space: nowrap;
 }
@@ -1148,7 +1149,7 @@ button.hub-btn.small {
 
 .hub-setup-ready-label {
   font: 600 13.5px/1.35 var(--font);
-  color: var(--hub-ink);
+  color: var(--hub-text);
 }
 
 .hub-setup-ready-hint {
@@ -1333,7 +1334,7 @@ button.hub-btn.small {
 .kb-onboarding-title {
   margin: 0;
   font: 600 15px/1.35 var(--font);
-  color: var(--hub-ink);
+  color: var(--hub-text);
   letter-spacing: -0.01em;
 }
 
@@ -1399,7 +1400,7 @@ button.hub-btn.small {
 
 .kb-onboarding-step-title {
   font: 500 13.5px/1.4 var(--font);
-  color: var(--hub-ink);
+  color: var(--hub-text);
 }
 
 .kb-onboarding-row.is-done .kb-onboarding-step-title {
@@ -1428,7 +1429,7 @@ button.hub-btn.small {
   justify-content: space-between;
   gap: 14px;
   padding: 12px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--hub-card);
   border: 1px solid var(--hub-line-strong);
 }
@@ -2109,7 +2110,7 @@ input.hub-input:disabled,
 }
 
 .hub-warn {
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 12px 14px;
   background: rgba(255, 90, 78, 0.1);
   border: 1px solid rgba(255, 90, 78, 0.26);
@@ -2167,10 +2168,10 @@ input.hub-input:disabled,
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 10px 14px;
   background: var(--hub-surface);
-  border: 1px solid var(--hub-border);
+  border: 1px solid var(--hub-line);
   border-left: 3px solid var(--hub-accent);
   color: var(--hub-text);
   font-size: 13px;
@@ -2208,10 +2209,10 @@ input.hub-input:disabled,
   display: flex;
   flex-direction: column;
   gap: 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 14px;
   background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--hub-border);
+  border: 1px solid var(--hub-line);
 }
 
 .hub-import-head {
@@ -2263,7 +2264,7 @@ input.hub-input:disabled,
   padding: 2px 10px;
   font-size: 12px;
   font-weight: 500;
-  border: 1px solid var(--hub-border);
+  border: 1px solid var(--hub-line);
   background: var(--hub-surface);
   color: var(--hub-muted);
 }
@@ -2299,14 +2300,14 @@ input.hub-input:disabled,
   justify-content: space-between;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--hub-border);
+  border-top: 1px solid var(--hub-line);
 }
 
 .hub-import-seg {
   display: inline-flex;
   border-radius: 8px;
   padding: 2px;
-  border: 1px solid var(--hub-border);
+  border: 1px solid var(--hub-line);
   background: rgba(0, 0, 0, 0.22);
 }
 
@@ -2387,13 +2388,13 @@ input.hub-input:disabled,
 
 .hub-entry-wrap:first-child {
   border-top: 0;
-  border-top-left-radius: 13px;
-  border-top-right-radius: 13px;
+  border-top-left-radius: var(--radius-lg);
+  border-top-right-radius: var(--radius-lg);
 }
 
 .hub-entry-wrap:last-child {
-  border-bottom-left-radius: 13px;
-  border-bottom-right-radius: 13px;
+  border-bottom-left-radius: var(--radius-lg);
+  border-bottom-right-radius: var(--radius-lg);
 }
 
 .hub-entry-wrap.is-correcting {
@@ -2423,7 +2424,7 @@ input.hub-input:disabled,
   display: inline-block;
   font-size: 11px;
   padding: 1px 7px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: rgba(255, 255, 255, 0.07);
   color: var(--hub-secondary);
   max-width: 100%;
@@ -2460,7 +2461,7 @@ input.hub-input:disabled,
 .hub-correct-panel {
   margin: 0 18px;
   padding: 14px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--hub-panel);
   border: 1px solid rgba(233, 154, 61, 0.28);
   display: flex;
@@ -2571,10 +2572,6 @@ button.hub-correct-chip:focus-visible {
   padding-top: 4px;
 }
 
-.hub-big-number b {
-  font-variant-numeric: tabular-nums;
-}
-
 .hub-big-number {
   display: flex;
   align-items: baseline;
@@ -2583,6 +2580,7 @@ button.hub-correct-chip:focus-visible {
 
 .hub-big-number b {
   font: 700 32px var(--font);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
@@ -2691,6 +2689,7 @@ button.hub-correct-chip:focus-visible {
 
 .hub-stat b {
   font: 700 28px var(--font);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
@@ -2984,7 +2983,7 @@ textarea.notes-inline-textarea {
   width: 100%;
   border: 0;
   background: transparent;
-  color: var(--hub-ink);
+  color: var(--hub-text);
   font: 400 14px/1.6 var(--font);
   resize: vertical;
   outline: 2px solid transparent;
@@ -3023,7 +3022,7 @@ textarea.notes-inline-textarea:focus {
 }
 
 .notes-row-edit-btn:hover {
-  color: var(--hub-ink) !important;
+  color: var(--hub-text) !important;
 }
 
 .notes-point-row {
@@ -3137,7 +3136,7 @@ textarea.notes-inline-textarea:focus {
   flex-direction: column;
   gap: 12px;
   padding: 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--hub-surface);
   border: 1px solid var(--hub-line-strong);
 }
@@ -3338,7 +3337,7 @@ textarea.notes-inline-textarea:focus {
 .hub-note-item {
   width: 100%;
   text-align: start;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 0;
   padding: 9px 11px;
   background: transparent;
@@ -4008,7 +4007,7 @@ button.hub-btn.notes-todo-task:disabled {
 
 .notes-personas-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -4943,7 +4942,7 @@ button.hub-btn.notes-todo-task:disabled {
   gap: 12px;
   flex-wrap: wrap;
   padding: 12px 16px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--hub-accent-soft);
   border: 1px solid rgba(233, 154, 61, 0.28);
   color: #f8dcb5;
@@ -5057,7 +5056,7 @@ button.hub-btn.notes-todo-task:disabled {
 .mail-rule-term {
   font: 500 12.5px/1.3 var(--mono);
   padding: 2px 8px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: var(--hub-field);
   border: 1px solid var(--hub-line);
   color: var(--hub-text);
@@ -5141,7 +5140,7 @@ button.hub-btn.notes-todo-task:disabled {
   font: 700 11px/1 var(--font);
   font-variant-numeric: tabular-nums;
   padding: 5px 7px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   background: rgba(243, 238, 230, 0.07);
   color: var(--hub-secondary);
   flex: 0 0 auto;
@@ -5420,7 +5419,7 @@ button.hub-btn.notes-todo-task:disabled {
   top: 50%;
   transform: translateY(-50%);
   padding: 1px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   background: var(--hub-surface);
   border: 1px solid var(--hub-line-strong);
   color: var(--hub-muted);
@@ -5600,7 +5599,7 @@ button.hub-btn.notes-todo-task:disabled {
   justify-content: space-between;
   gap: 10px 14px;
   padding: 10px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--hub-surface);
   border: 1px solid rgba(233, 154, 61, 0.38);
 }
@@ -6163,7 +6162,7 @@ button.hub-btn.tasks-picker-btn {
   padding: 5px 10px;
   font-size: 12px;
   font-weight: 500;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--hub-field);
   border: 1px solid var(--hub-line-strong);
   color: var(--hub-body);
@@ -6265,7 +6264,7 @@ button.hub-btn.tasks-preset-add:hover:not(:disabled) {
 .tasks-picker-popover {
   background: var(--hub-card);
   border: 1px solid var(--hub-line-strong);
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -6404,7 +6403,7 @@ button.hub-icon.tasks-cal-close {
   min-width: 44px;
   height: 36px;
   padding: 0 8px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--hub-line-strong);
   background: var(--hub-field);
   color: var(--hub-body);
@@ -7021,13 +7020,14 @@ button.hub-icon.tasks-cal-close {
   align-items: baseline;
   gap: 10px;
   padding: 6px 10px;
-  border-radius: 9px;
+  border-radius: var(--radius-md);
   background: var(--hub-surface-2, rgba(255, 255, 255, 0.03));
   border: 1px solid var(--hub-line);
 }
 
 .tasks-google-event-time {
   font: 600 12px/1.3 var(--mono, var(--font));
+  font-variant-numeric: tabular-nums;
   color: var(--hub-accent, #E99A3D);
   white-space: nowrap;
 }
@@ -7161,7 +7161,7 @@ button.hub-icon.tasks-cal-close {
   justify-content: space-between;
   gap: 14px;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--hub-surface);
   border: 1px solid var(--hub-line);
 }
@@ -8143,7 +8143,7 @@ button.hub-icon.tasks-cal-close {
   width: 100%;
   text-align: start;
   padding: 7px 10px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   font: 500 12.5px/1.35 var(--font);
   color: var(--hub-body);
   cursor: pointer;
@@ -9198,6 +9198,7 @@ button.hub-icon.tasks-cal-close {
 .vg-alert-time {
   color: var(--hub-text);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .vg-alert-body {
   color: var(--hub-body);
@@ -9251,7 +9252,7 @@ button.hub-icon.tasks-cal-close {
   position: relative;
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--hub-line-strong);
   background: rgba(243, 238, 230, 0.05);
   color: var(--hub-muted);
@@ -9302,11 +9303,11 @@ button.hub-icon.tasks-cal-close {
   width: 100%;
   max-width: 620px;
   overflow: visible;
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   border: 1px solid var(--hub-line-strong);
   background: var(--hub-surface);
   color: var(--hub-text);
-  box-shadow: var(--popover-shadow, 0 24px 80px rgba(0, 0, 0, 0.85));
+  box-shadow: var(--popover-shadow);
   animation: hub-palette-modal-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
@@ -9319,7 +9320,7 @@ button.hub-icon.tasks-cal-close {
   align-items: center;
   gap: 10px;
   padding: 8px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--hub-line-strong);
   background: var(--hub-field);
   transition: border-color 120ms ease, box-shadow 120ms ease;
@@ -9396,7 +9397,7 @@ button.hub-icon.tasks-cal-close {
 .hub-palette-kbd {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--hub-line-strong);
   background: rgba(243, 238, 230, 0.05);
   color: var(--hub-secondary);
@@ -9497,7 +9498,7 @@ button.hub-icon.tasks-cal-close {
   justify-content: space-between;
   gap: 12px;
   padding: 8px 12px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   border: 1px solid transparent;
   cursor: pointer;
   transition: background 110ms ease, border-color 110ms ease;
@@ -9552,7 +9553,7 @@ button.hub-icon.tasks-cal-close {
   width: 38px;
   height: 28px;
   flex: 0 0 38px;
-  border-radius: 7px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--hub-line-strong);
   background: rgba(243, 238, 230, 0.04);
   object-fit: cover;
@@ -9645,7 +9646,7 @@ button.hub-icon.tasks-cal-close {
 .hub-palette-shortcut {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--hub-line-strong);
   background: rgba(243, 238, 230, 0.05);
   color: var(--hub-secondary);
@@ -9656,7 +9657,7 @@ button.hub-icon.tasks-cal-close {
 .hub-palette-enter {
   flex-shrink: 0;
   padding: 2px 6px;
-  border-radius: 5px;
+  border-radius: var(--radius-sm);
   border: 1px solid rgba(233, 154, 61, 0.45);
   background: rgba(233, 154, 61, 0.16);
   color: var(--hub-accent);
@@ -9677,7 +9678,7 @@ button.hub-icon.tasks-cal-close {
   gap: 8px;
   padding: 8px 14px;
   border-top: 1px solid var(--hub-line);
-  border-radius: 0 0 15px 15px;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
   background: var(--hub-panel);
   font: 400 11px/1.3 var(--font);
   color: var(--hub-muted);
@@ -9739,7 +9740,7 @@ button.hub-icon.tasks-cal-close {
   z-index: 20;
   width: 256px;
   padding: 6px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   border: 1px solid var(--hub-line-strong);
   background: var(--hub-field);
   color: var(--hub-text);

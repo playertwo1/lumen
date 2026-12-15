@@ -387,7 +387,7 @@ function googleSection(
     // 2) Autenticação PKCE
     const authRow = h("div", {
       style:
-        "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--line, #333)",
+        "display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--hub-line)",
     });
     authRow.append(
       statusDot(status.connected),
@@ -437,7 +437,7 @@ function googleSection(
     // 3) Backup semanal e restauração no Google Drive (`Segunda Mente/Lumen-PC`)
     const driveBox = h("div", {
       style:
-        "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--line, #333)",
+        "display:flex;flex-direction:column;gap:8px;padding-top:8px;border-top:1px solid var(--hub-line)",
     });
     driveBox.append(
       labeledRow(

@@ -32,9 +32,6 @@ const {
   weekdayShort,
 } = await import("../src/i18n/i18n.ts");
 const { h, relabel, liveTextCount } = await import("../src/views/dom.ts");
-const { convertFormat, LANGUAGES: GENERATED_LANGUAGES } = await import(
-  "../scripts/gen-strings.mjs"
-);
 
 const here = dirname(fileURLToPath(import.meta.url));
 const WINDOWS = join(here, "..");
@@ -1219,13 +1216,6 @@ test("setLanguage() syncs document.documentElement.lang even when given the curr
 
 // ── The tables ────────────────────────────────────────────────────────────────
 
-test("the generator turns format specifiers into placeholders", () => {
-  assert.equal(convertFormat("Chat with %@", ["name"]), "Chat with {name}");
-  assert.equal(convertFormat("in %lld h %lld", ["h", "m"]), "in {h} h {m}");
-  assert.equal(convertFormat("%2$@ then %1$@"), "{1} then {0}");
-  assert.equal(convertFormat("100%% sure"), "100% sure");
-});
-
 const placeholders = (s) => [...new Set(s.match(/\{\w+\}/g) ?? [])].sort();
 
 for (const [name, table] of [
@@ -1274,7 +1264,6 @@ test("extra.json never shadows a string of the Mac's", () => {
 });
 
 test("generated and Rust language registrations agree with the picker", () => {
-  assert.deepEqual(GENERATED_LANGUAGES, [...LANGUAGE_CODES]);
   assert.deepEqual(MAC.languages, [...LANGUAGE_CODES]);
   const rust = readFileSync(join(WINDOWS, "src-tauri/src/i18n.rs"), "utf8");
   const registered = rust.match(

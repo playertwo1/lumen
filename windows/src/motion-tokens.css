@@ -1,0 +1,36 @@
+/* Shared motion duration tokens and global prefers-reduced-motion baseline
+   across all desktop surfaces (DESIGN.md). Clamps animation and transition
+   durations to 0.01ms !important so specificity overrides cannot re-enable
+   motion while preserving transitionend and animationend listeners. */
+
+:root {
+  --motion-instant: 0.01ms;
+  --motion-fast: 120ms;
+  --motion-base: 180ms;
+  --motion-slow: 260ms;
+  --motion-ease: ease;
+  --motion-ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --motion-fast: 0.01ms;
+    --motion-base: 0.01ms;
+    --motion-slow: 0.01ms;
+  }
+
+  html {
+    scroll-behavior: auto !important;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}

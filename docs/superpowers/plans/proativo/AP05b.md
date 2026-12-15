@@ -1,0 +1,30 @@
+# AP05b · Comunicação entre canais e dispositivos
+
+[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [D7 e D8](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
+
+**Pontos de integração** — [proativo/broker.rs](../../../../windows/src-tauri/src/proativo/broker.rs), [chat_proprio/mod.rs](../../../../windows/src-tauri/src/chat_proprio/mod.rs), [phone_link/mod.rs](../../../../windows/src-tauri/src/phone_link/mod.rs).
+
+**Estado** — Não iniciada. **Decisões** — [D7, D8, D9, D16](../../../questionario/2026-12-14-lumen-proativo.md).
+
+**Resultado** — Continuar a mesma missão em um canal permitido sem duplicar efeitos.
+
+**Entrada** — AP05 e permissões do canal. Verificar separadamente WhatsApp próprio e Segunda Mente. Aplicar a exclusão de D9.
+
+## Fatias
+
+- [ ] **AP05b.1** Estender o [broker de avisos](../../../../windows/src-tauri/src/proativo/broker.rs). Aplicar pausa, silêncio e prioridade antes de escolher um único canal autorizado. Considerar ilha, Windows, voz autorizada, WhatsApp próprio e Segunda Mente. Fones conectados não concedem permissão de voz.
+- [ ] **AP05b.2** Registrar a ocorrência por identificador opaco. Em falha confirmada, revalidar o aviso antes de tentar outro canal. Se a entrega for incerta, reconciliar antes de reenviar. Nenhuma troca de canal repete a ação da missão.
+- [ ] **AP05b.3** Vincular a resposta à missão e ao pedido vigente. Conferir identidade, validade, risco e permissão do canal. Preservar as regras do chat próprio de 04/12. Em canal sem aprovação habilitada, encaminhar ao PC. Mostrar apenas os dados permitidos no destino, sem sincronizar conteúdo privado.
+- [ ] **AP05b.4** Mapear canais disponíveis por ação. Vincular a confirmação à versão do pedido. Recusar respostas expiradas e respostas em canal sem permissão.
+
+## Aceite AP05b
+
+Dois dispositivos respondem ao mesmo pedido. Só a primeira resposta válida produz efeito. A tentativa posterior não executa nada nem revela dados no canal indevido.
+
+Durante compartilhamento de tela, verificar que nenhuma informação pessoal aparece na tela compartilhada. Permitir um único aviso discreto por canal privado autorizado se a política de atenção permitir. Sem canal adequado, aguardar. Em concentração absoluta, a D16 bloqueia também o redirecionamento para o celular.
+
+Simular reunião, saída do PC, desconexão dos fones, entrega incerta, resposta duplicada e aprovação vencida. Iniciar no PC, retomar em canal autorizado e verificar uma única execução. Com tela bloqueada, verificar que nenhum dado privado é exibido ou lido em voz alta. Registrar por canal o teste sintético e o teste real, ambos NOT_RUN.
+
+**Reversão** — Voltar ao broker anterior preservando confirmações e pausas. Aplicar critique, polish, layout, typeset e animate conforme o [plano](plano.md).
+
+**Evidência** — Usar a linha AP05b da [matriz de testes](validacao.md) e registrar versão, prova, resultado e pendências antes de atualizar o índice.

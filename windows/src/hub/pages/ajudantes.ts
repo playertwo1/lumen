@@ -5,6 +5,7 @@
 
 import { Bridge, onEvent } from "../../core/bridge";
 import { liveBannerSlot } from "../../core/live-region";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
@@ -352,10 +353,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
             button(
               "Adicionar repositório",
               () => {
-                addInput?.scrollIntoView?.({
-                  behavior: "smooth",
-                  block: "center",
-                });
+                scrollIntoViewRespectingMotion(addInput, { block: "center" });
                 addInput?.focus?.();
               },
               "",

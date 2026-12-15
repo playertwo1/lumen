@@ -635,3 +635,117 @@ test("DesktopMochi syncs document lang via Bridge.boot()/settings-changed and up
     "Lumen compass: Waiting for your approval",
   );
 });
+
+test("DesktopMochi cancels pending animation frames on hide and avoids duplicate render loops", async (ctx) => {
+  ctx.after(() => setLanguage("en"));
+  setLanguage("en");
+  resetCalls();
+
+  const origDocEl = document.documentElement;
+  const origDocAdd = document.addEventListener;
+  const origWinAdd = window.addEventListener;
+  const origSetTimeout = window.setTimeout;
+  const origClearTimeout = window.clearTimeout;
+  const origRaf = window.requestAnimationFrame;
+  const origCancelRaf = window.cancelAnimationFrame;
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  let nextRafId = 1;
+  const rafs = new Map();
+  const canceledRafs = [];
+
+  document.documentElement = { lang: "en", dataset: {} };
+  document.addEventListener = () => {};
+  window.addEventListener = () => {};
+  window.setTimeout = (fn) => {
+    const id = nextTimerId++;
+    timers.set(id, fn);
+    return id;
+  };
+  window.clearTimeout = (id) => {
+    timers.delete(id);
+  };
+  window.requestAnimationFrame = (fn) => {
+    const id = nextRafId++;
+    rafs.set(id, fn);
+    return id;
+  };
+  window.cancelAnimationFrame = (id) => {
+    canceledRafs.push(id);
+    rafs.delete(id);
+  };
+
+  ctx.after(() => {
+    document.documentElement = origDocEl;
+    document.addEventListener = origDocAdd;
+    window.addEventListener = origWinAdd;
+    window.setTimeout = origSetTimeout;
+    window.clearTimeout = origClearTimeout;
+    window.requestAnimationFrame = origRaf;
+    window.cancelAnimationFrame = origCancelRaf;
+  });
+
+  const origInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "boot") return { settings: { language: "en" } };
+    if (cmd === "desktop_info") return { mode: "window" };
+    return origInvoke(cmd, args);
+  };
+  ctx.after(() => {
+    internals.invoke = origInvoke;
+  });
+
+  const canvas = h("canvas", { id: "compass" });
+  canvas.getContext = () => null;
+  const mochi = new DesktopMochi(canvas);
+  const stage = document.body.children[document.body.children.length - 1];
+  ctx.after(() => {
+    emit(DESKTOP_EVENTS.visible, false);
+    stage?.remove?.();
+  });
+
+  await mochi.start();
+
+  // Showing the desktop companion schedules one timeout.
+  emit(DESKTOP_EVENTS.visible, true);
+  assert.equal(timers.size, 1);
+  assert.equal(rafs.size, 0);
+
+  // Firing the timeout while awake queues one requestAnimationFrame.
+  const [[firstTimerId, firstTimerFn]] = [...timers.entries()];
+  timers.delete(firstTimerId);
+  firstTimerFn();
+  assert.equal(timers.size, 0);
+  assert.equal(rafs.size, 1);
+
+  // Additional schedule triggers while a frame is pending must not queue another timer or frame.
+  emit(DESKTOP_EVENTS.cursor, { x: 60, y: 60 });
+  assert.equal(timers.size, 0);
+  assert.equal(rafs.size, 1);
+
+  // Hiding cancels the pending animation frame.
+  const [[pendingRafId]] = [...rafs.entries()];
+  emit(DESKTOP_EVENTS.visible, false);
+  assert.deepEqual(canceledRafs, [pendingRafId]);
+  assert.equal(rafs.size, 0);
+  assert.equal(timers.size, 0);
+
+  // Showing again starts a single render loop rather than duplicating callbacks.
+  emit(DESKTOP_EVENTS.visible, true);
+  assert.equal(timers.size, 1);
+  assert.equal(rafs.size, 0);
+
+  const [[secondTimerId, secondTimerFn]] = [...timers.entries()];
+  timers.delete(secondTimerId);
+  secondTimerFn();
+  assert.equal(timers.size, 0);
+  assert.equal(rafs.size, 1);
+
+  // Running the active frame clears the RAF handle and schedules exactly one next timeout.
+  const [[activeRafId, activeRafFn]] = [...rafs.entries()];
+  rafs.delete(activeRafId);
+  activeRafFn(performance.now() + 34);
+  assert.equal(rafs.size, 0);
+  assert.equal(timers.size, 1);
+});
