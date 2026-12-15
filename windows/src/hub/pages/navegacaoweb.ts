@@ -18,7 +18,13 @@ import {
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
-import { allowListCard, anchor, card, confirmSwitchCard, label } from "../ui";
+import {
+  allowListCard,
+  anchor,
+  card,
+  createMasterSwitchController,
+  label,
+} from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
@@ -42,9 +48,21 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
 
   let config: WebConfig = { ligado: false, dominios: [] };
   let navegador: NavegadorView | null = null;
-  let asking = false;
-  let pendingMasterFocus: "cancel" | "switch" | null = null;
   let typed = "";
+
+  const masterSwitch = createMasterSwitchController({
+    title: t("Can browse the web"),
+    detail: t(
+      "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
+    ),
+    confirmText: t(
+      'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
+    ),
+    dedupeKey: "navegacaoweb-master-confirm",
+    onDraw: draw,
+    onConfirm: () => void WebBridge.ligar(true).then(show),
+    onTurnOff: () => void WebBridge.ligar(false).then(show),
+  });
 
   function show(result: WebResult<WebConfig>) {
     if (result.ok) {
@@ -55,41 +73,11 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
           ? result.value.dominios
           : [],
       };
-      asking = false;
+      masterSwitch.resetAsking();
     } else {
       message.show(result.error, { force: true });
     }
     draw();
-  }
-
-  function master(): HTMLElement {
-    return confirmSwitchCard({
-      title: t("Can browse the web"),
-      detail: t(
-        "Master switch. While it is off, Lumen opens no page, even on allowed domains.",
-      ),
-      confirmText: t(
-        'Turn on "Can browse the web"? Lumen will be able to read pages, click and fill in fields on the domains in the list below, in your own browser, with the logins you have there. Sending a form and downloading a file always ask for your click. You can turn it off here at any time.',
-      ),
-      on: config.ligado,
-      asking,
-      dedupeKey: "navegacaoweb-master-confirm",
-      onAsk: () => {
-        asking = true;
-        pendingMasterFocus = "cancel";
-        draw();
-      },
-      onConfirm: () => {
-        pendingMasterFocus = "switch";
-        void WebBridge.ligar(true).then(show);
-      },
-      onCancel: () => {
-        asking = false;
-        pendingMasterFocus = "switch";
-        draw();
-      },
-      onTurnOff: () => void WebBridge.ligar(false).then(show),
-    });
   }
 
   function dominiosCard(): HTMLElement {
@@ -144,7 +132,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   function draw() {
     preserveFocusAroundRedraw(box, () => {
       clear(box);
-      box.append(master(), label(t("Agent Browser")));
+      box.append(masterSwitch.render(config.ligado), label(t("Agent Browser")));
       box.append(
         card(
           h("div", {
@@ -158,17 +146,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       box.append(label(t("Your browser")), donoCard());
       box.append(label(t("Allowed domains")), dominiosCard());
     });
-    if (pendingMasterFocus === "cancel") {
-      pendingMasterFocus = null;
-      (
-        box.querySelector('[data-confirm-cancel="true"]') as HTMLElement | null
-      )?.focus?.();
-    } else if (pendingMasterFocus === "switch") {
-      pendingMasterFocus = null;
-      (
-        box.querySelector('[data-master-switch="true"]') as HTMLElement | null
-      )?.focus?.();
-    }
+    masterSwitch.restoreFocus(box);
   }
 
   show(await WebBridge.config());
