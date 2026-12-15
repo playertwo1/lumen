@@ -13,11 +13,14 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const tokensCss = readFileSync(resolve(here, "../src/tokens.css"), "utf8");
 const settingsCss = readFileSync(
   resolve(here, "../src/settings/settings.css"),
   "utf8",
 );
 const hubCss = readFileSync(resolve(here, "../src/hub/hub.css"), "utf8");
+const pillCss = readFileSync(resolve(here, "../src/pill/pill.css"), "utf8");
+const styleCss = readFileSync(resolve(here, "../src/style.css"), "utf8");
 
 /** Strip block comments so regex checks only inspect active CSS. */
 function stripComments(css) {
@@ -131,6 +134,8 @@ test("settings.css keeps only color-scheme: dark on :root and inherits color tok
   const settingsRootMatch = clean.match(/#settings-root\s*\{([^}]*)\}/);
   assert.ok(settingsRootMatch, "expected #settings-root block in settings.css");
   for (const token of [
+    "--font",
+    "--mono",
     "--ink",
     "--dim",
     "--dim-2",
@@ -145,6 +150,80 @@ test("settings.css keeps only color-scheme: dark on :root and inherits color tok
       `expected ${token} to be inherited from tokens.css rather than shadowed on #settings-root`,
     );
   }
+});
+
+test("tokens.css defines --font starting with Inter, aliases --hub-font, and preserves multilingual and mono stacks", () => {
+  const clean = stripComments(tokensCss);
+  const rootMatch = clean.match(/:root\s*\{([^}]*)\}/);
+  assert.ok(rootMatch, "expected :root block in tokens.css");
+
+  const fontMatch = rootMatch[1].match(/--font\s*:\s*([^;]+);/);
+  assert.ok(fontMatch, "expected --font declaration in tokens.css");
+  assert.match(
+    fontMatch[1].trim(),
+    /^"Inter"\s*,\s*"Segoe UI Variable Text"\s*,\s*"Segoe UI"\s*,/,
+    "expected --font to start with Inter followed by Segoe UI fallbacks",
+  );
+  for (const fallback of [
+    '"Nirmala UI"',
+    '"Microsoft YaHei UI"',
+    '"Noto Sans Devanagari"',
+    '"Noto Sans Bengali"',
+    '"Noto Sans Arabic"',
+    '"Noto Sans CJK SC"',
+  ]) {
+    assert.ok(
+      fontMatch[1].includes(fallback),
+      `expected --font to preserve multilingual fallback ${fallback}`,
+    );
+  }
+
+  assert.match(
+    rootMatch[1],
+    /--hub-font\s*:\s*var\(\s*--font\s*\)\s*;/,
+    "expected --hub-font to alias var(--font) in tokens.css",
+  );
+  assert.match(
+    rootMatch[1],
+    /--mono\s*:\s*"Cascadia Mono"\s*,\s*"Consolas"\s*,\s*ui-monospace\s*,\s*monospace\s*;/,
+    "expected --mono to preserve monospace stack in tokens.css",
+  );
+});
+
+test("pill.css imports tokens.css, uses var(--font) without hardcoded system-ui, and keeps tabular-nums on .clock", () => {
+  const clean = stripComments(pillCss);
+  assert.match(
+    clean,
+    /^@import\s+["']\.\.\/tokens\.css["'];/m,
+    "expected pill.css to import ../tokens.css",
+  );
+  assert.doesNotMatch(
+    clean,
+    /\bsystem-ui\b/,
+    "expected pill.css to contain zero hardcoded system-ui font stacks",
+  );
+  assert.match(
+    clean,
+    /var\(\s*--font\s*\)/,
+    "expected pill.css to consume var(--font)",
+  );
+
+  const clockMatch = clean.match(/\.clock\s*\{([^}]*)\}/);
+  assert.ok(clockMatch, "expected .clock rule in pill.css");
+  assert.match(clockMatch[1], /font\s*:[^;]*var\(\s*--font\s*\)/);
+  assert.match(clockMatch[1], /font-variant-numeric\s*:\s*tabular-nums/);
+});
+
+test("style.css imports tokens.css and assigns var(--font) on html, body", () => {
+  const clean = stripComments(styleCss);
+  assert.match(
+    clean,
+    /^@import\s+["']\.\/tokens\.css["'];/m,
+    "expected style.css to import ./tokens.css",
+  );
+  const bodyMatch = clean.match(/html\s*,\s*body\s*\{([^}]*)\}/);
+  assert.ok(bodyMatch, "expected html, body rule in style.css");
+  assert.match(bodyMatch[1], /font-family\s*:\s*var\(\s*--font\s*\)/);
 });
 
 test("settings.css keeps .palette styled outside #settings-root for body-mounted color picker", () => {
