@@ -371,3 +371,160 @@ test("chatGptAccountSection uses live getSettings after settings object is repla
   assert.equal(liveSettings.chatProvider, "anthropic");
   assert.equal(savedProvider, "anthropic");
 });
+
+test("phoneSection permissionsCard renders all five permission toggles with DOM, aria-label, hydration, toggle calls and rollback", async () => {
+  const expectedToggles = [
+    {
+      statusCmd: "phone_answers_status",
+      setCmd: "phone_answers_set_enabled",
+      initialEnabled: true,
+    },
+    {
+      statusCmd: "phone_details_status",
+      setCmd: "phone_details_set_enabled",
+      initialEnabled: false,
+    },
+    {
+      statusCmd: "phone_diffs_status",
+      setCmd: "phone_diffs_set_enabled",
+      initialEnabled: true,
+    },
+    {
+      statusCmd: "phone_usage_status",
+      setCmd: "phone_usage_set_enabled",
+      initialEnabled: false,
+    },
+    {
+      statusCmd: "phone_recap_status",
+      setCmd: "phone_recap_set_enabled",
+      initialEnabled: true,
+    },
+  ];
+
+  answers.phone_link_status = {
+    enabled: true,
+    running: true,
+    port: 8443,
+    host: "192.168.1.42",
+    name: "Lumen-Desktop",
+    clients: 0,
+    error: null,
+    relayState: "off",
+  };
+  answers.phone_relay_status = {
+    shown: false,
+    enabled: false,
+    url: "",
+    hasAccess: false,
+    state: "off",
+  };
+  answers.phone_services_status = { services: [] };
+  answers.phone_chat_status = { enabled: false, models: [] };
+
+  for (const item of expectedToggles) {
+    answers[item.statusCmd] = { enabled: item.initialEnabled };
+    answers[item.setCmd] = ({ enabled }) => ({ enabled });
+  }
+
+  const root = phoneSection(true, makeToggle, { ...DEFAULT_SETTINGS });
+  await flush();
+  await flush();
+
+  const workbench = root.querySelector(".phone-workbench");
+  assert.ok(workbench);
+  const rightCol = workbench.childNodes[1];
+  const permissionsCard = rightCol.querySelector(".phone-card");
+  assert.ok(permissionsCard);
+
+  const items = permissionsCard.find(".phone-perm-item");
+  assert.equal(items.length, expectedToggles.length);
+
+  for (let i = 0; i < expectedToggles.length; i += 1) {
+    const spec = expectedToggles[i];
+    const item = items[i];
+    const row = item.childNodes[0];
+    const note = item.childNodes[1];
+    assert.ok(row.classList.contains("phone-perm-row"));
+    assert.ok(note.classList.contains("hint"));
+    assert.equal(note.textContent, "");
+
+    const copy = row.childNodes[0];
+    const switchEl = row.childNodes[1];
+    assert.ok(copy.classList.contains("phone-perm-copy"));
+    const labelEl = copy.childNodes[0];
+    const hintEl = copy.childNodes[1];
+    assert.equal(labelEl.tagName, "LABEL");
+    assert.ok(labelEl.textContent.length > 0);
+    assert.ok(hintEl.classList.contains("hint"));
+    assert.ok(hintEl.textContent.length > 0);
+
+    // aria-label matches rendered <label> text
+    assert.equal(switchEl.getAttribute("aria-label"), labelEl.textContent);
+
+    // Bridge hydration applied
+    assert.equal(switchEl.classList.contains("on"), spec.initialEnabled);
+    assert.equal(
+      switchEl.getAttribute("aria-checked"),
+      String(spec.initialEnabled),
+    );
+
+    // Error rollback when enabling: switch flips on via click, then rolls back to false with String(err)
+    answers[spec.setCmd] = () => Promise.reject(`boom-${i}`);
+    switchEl.fire("click");
+    await flush();
+    assert.equal(sent(spec.setCmd).length, 1);
+    assert.equal(sent(spec.setCmd)[0].enabled, true);
+    assert.equal(switchEl.classList.contains("on"), false);
+    assert.equal(switchEl.getAttribute("aria-checked"), "false");
+    assert.equal(note.textContent, `boom-${i}`);
+
+    // Subsequent toggle invokes the matching Bridge command and clears previous error note
+    answers[spec.setCmd] = ({ enabled }) => ({ enabled });
+    switchEl.fire("click");
+    await flush();
+    assert.equal(sent(spec.setCmd).length, 2);
+    assert.equal(sent(spec.setCmd)[1].enabled, false);
+    assert.equal(note.textContent, "");
+  }
+});
+
+test("phoneSection permissionsCard preserves off state when Bridge hydration resolves to null", async () => {
+  answers.phone_link_status = {
+    enabled: true,
+    running: true,
+    port: 8443,
+    host: "192.168.1.42",
+    name: "Lumen-Desktop",
+    clients: 0,
+    error: null,
+    relayState: "off",
+  };
+  answers.phone_relay_status = {
+    shown: false,
+    enabled: false,
+    url: "",
+    hasAccess: false,
+    state: "off",
+  };
+  answers.phone_answers_status = null;
+  answers.phone_details_status = null;
+  answers.phone_diffs_status = null;
+  answers.phone_usage_status = null;
+  answers.phone_recap_status = null;
+  answers.phone_services_status = { services: [] };
+  answers.phone_chat_status = { enabled: false, models: [] };
+
+  const root = phoneSection(true, makeToggle, { ...DEFAULT_SETTINGS });
+  await flush();
+  await flush();
+
+  const workbench = root.querySelector(".phone-workbench");
+  const permissionsCard = workbench.childNodes[1].querySelector(".phone-card");
+  const items = permissionsCard.find(".phone-perm-item");
+  assert.equal(items.length, 5);
+  for (const item of items) {
+    const switchEl = item.childNodes[0].childNodes[1];
+    assert.equal(switchEl.classList.contains("on"), false);
+    assert.equal(switchEl.getAttribute("aria-checked"), null);
+  }
+});

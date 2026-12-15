@@ -1,4 +1,4 @@
-// The desktop Mochi's own window (lumen.html / mochi.html): draws him, and
+// The desktop Mochi's own window (lumen.html): draws him, and
 // turns clicks, drags, keyboard commands, and the on-demand action popover
 // into pokes, flights home, the wardrobe and a new spot. Port of
 // DesktopBotView + the mouse half of DesktopMochiController (DesktopMochi.swift).
@@ -34,7 +34,7 @@ import { ICONS } from "../views/icons";
 import type { BotEmoteName, BotStateName } from "../core/layout";
 import type { Settings } from "../core/state";
 import { Sound } from "../core/sound";
-import { BotEngine } from "../mochi/engine";
+import { BotEngine } from "../lumen/compass-engine";
 import { MINI_STATE_LABEL } from "../mochi/minibots";
 import { CALM } from "../mochi/mood";
 import {
@@ -100,6 +100,7 @@ export class DesktopMochi {
   private lastPointer = -Infinity;
 
   private timer: number | null = null;
+  private raf: number | null = null;
   private lastDraw = 0;
 
   /** Companion slot offset inside the window (layer-shell drag or expanded popover). */
@@ -424,6 +425,8 @@ export class DesktopMochi {
   private cancelTimer() {
     if (this.timer != null) window.clearTimeout(this.timer);
     this.timer = null;
+    if (this.raf != null) window.cancelAnimationFrame?.(this.raf);
+    this.raf = null;
   }
 
   private schedule() {
@@ -435,19 +438,23 @@ export class DesktopMochi {
       this.draw(0, now);
       return;
     }
-    if (this.timer != null) return;
+    if (this.timer != null || this.raf != null) return;
     const wait = this.asleep ? ASLEEP_FRAME_MS : AWAKE_FRAME_MS;
     const due = Math.max(0, this.lastDraw + wait - performance.now());
     this.timer = window.setTimeout(() => {
+      this.timer = null;
+      if (!this.visible) return;
       // Awake, frames line up with the display; asleep, a timer is enough.
       if (this.asleep) {
-        this.timer = null;
         this.frame(performance.now());
       } else {
-        requestAnimationFrame((t) => {
-          this.timer = null;
+        let fired = false;
+        const id = window.requestAnimationFrame((t) => {
+          fired = true;
+          this.raf = null;
           this.frame(t);
         });
+        if (!fired) this.raf = id;
       }
     }, due);
   }
@@ -470,8 +477,6 @@ export class DesktopMochi {
     if (reduced) {
       engine.lookX = 0;
       engine.lookY = 0;
-      engine.yaw = 0;
-      engine.pitch = 0;
     } else if (!this.asleep) {
       // Windows: the global cursor. Linux: only while the pointer is over him.
       const fresh = this.mode === "poll" || now - this.lastPointer < 1500;
@@ -485,9 +490,6 @@ export class DesktopMochi {
     // Dances while Spotify plays, by the compact island's rules.
     engine.setDancing(!reduced && this.snap.dancing && !this.asleep);
     engine.update(dt);
-    if (reduced) {
-      engine.col = [...engine.colT];
-    }
     const dpr = this.dpr();
     // Dragged onto a monitor of another scale, the bitmap follows the ratio.
     if (this.canvas.width !== Math.round(PANEL_SIZE * dpr)) {
