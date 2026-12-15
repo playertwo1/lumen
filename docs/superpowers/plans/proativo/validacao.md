@@ -61,3 +61,5 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP05 D7 reunião, exceções críticas, regra do app sobre inferida, frequência | idem | uma entrega por assunto; ignorar sugestões não silencia crítica | PASS sintético | `proativo/silencio.rs` |
 | AP05 ensaio igual à execução, sem efeitos, invalidado ao editar | idem | `ensaiar` usa `decidir` | PASS sintético | `proativo/silencio.rs` |
 | AP05 UI da prévia, persistência, retorno do Windows real | — | não existe | NOT_RUN | teste com o dono |
+| AP06 roteiro do piloto escrito | — | roteiro com pré-condições, quatro frentes, testes de falha e registro | Documento pronto, sem execução | evidência: [AP06-piloto.md](AP06-piloto.md) |
+| AP06 piloto com o dono nas quatro frentes | — | quatro frentes demonstradas na mesma versão | NOT_RUN | pendência: execução com o dono |
