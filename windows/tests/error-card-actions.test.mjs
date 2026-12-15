@@ -107,10 +107,7 @@ test("buildError shows Open terminal and Dismiss for a Claude Code task", () => 
   openBtn.fire("click");
   dismissBtn.fire("click");
 
-  assert.deepEqual(events, [
-    ["openTerminal"],
-    ["collapse"],
-  ]);
+  assert.deepEqual(events, [["openTerminal"], ["collapse"]]);
 });
 
 test("buildError shows Open Claude for Claude Desktop and calls openTerminal", () => {
