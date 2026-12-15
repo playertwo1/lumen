@@ -65,3 +65,7 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP05c captura de acessibilidade real e editor | — | não existe | NOT_RUN | teste com o dono |
 | AP05d reserva, conta fixada, cota desconhecida, disparo incerto | `cargo test --lib proativo::escolha`, 17 aprovados | no máximo um recebe a reserva; automação não consome a parcela protegida | PASS sintético | `proativo/escolha.rs` |
 | AP05d cota e seleção reais por provedor | — | sem leitura real | NOT_RUN | teste com o dono |
+| AP05 D16 concentração absoluta, aprovação nunca por silêncio, agrupar ao expirar | `cargo test --lib silencio`, 18 aprovados | silêncio em todos os canais inclusive crítica; descarta resolvidos e vencidos | PASS sintético | `proativo/silencio.rs` |
+| AP05 D7 reunião, exceções críticas, regra do app sobre inferida, frequência | idem | uma entrega por assunto; ignorar sugestões não silencia crítica | PASS sintético | `proativo/silencio.rs` |
+| AP05 ensaio igual à execução, sem efeitos, invalidado ao editar | idem | `ensaiar` usa `decidir` | PASS sintético | `proativo/silencio.rs` |
+| AP05 UI da prévia, persistência, retorno do Windows real | — | não existe | NOT_RUN | teste com o dono |
