@@ -1459,6 +1459,8 @@ test("Island blocking dialogs (approval + question): shared alertdialog trapFocu
     assert.equal(document.activeElement, approvalCard);
     assert.equal(headerEl.hasAttribute("inert"), true);
     assert.equal(headerEl.getAttribute("aria-hidden"), "true");
+    const approvalKbds = approval.el.find(".kbd").map((el) => el.textContent);
+    assert.deepEqual(approvalKbds, ["Ctrl+N", "Ctrl+Y"]);
 
     // Y/N before CLICK_GUARD_MS (500ms) is ignored
     fakeNow = 10_200;

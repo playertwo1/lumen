@@ -2603,7 +2603,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       { class: "pn-search-wrap" },
       svg(PATHS.search, 16, { stroke: 1.8 }),
       search,
-      h("kbd", { class: "pn-search-kbd", "aria-hidden": "true", text: "/" }),
+      h("kbd", {
+        class: "pn-search-kbd",
+        "aria-hidden": "true",
+        text: "Ctrl+F",
+      }),
     );
     if (!warning) resetBannerDedupe("painel-wa-warning", "polite");
     const list = pane(
@@ -2924,7 +2928,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       { class: "pn-search-wrap" },
       svg(PATHS.search, 16, { stroke: 1.8 }),
       search,
-      h("kbd", { class: "pn-search-kbd", "aria-hidden": "true", text: "/" }),
+      h("kbd", {
+        class: "pn-search-kbd",
+        "aria-hidden": "true",
+        text: "Ctrl+F",
+      }),
     );
     const chips = filterGroup(
       t("Inbox filters"),
@@ -3705,22 +3713,39 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }));
   }
 
-  function focusQuadroCard(cardId: string, focusDom = true) {
+  function focusQuadroCard(cardId: string | null, focusDom = true) {
     quadroTriage.setFocused(cardId);
-    const allCards = body.querySelectorAll?.(".pn-q-card") ?? [];
+    const allCards = Array.from(
+      body.querySelectorAll?.(".pn-q-card") ?? [],
+    ) as HTMLElement[];
+    const firstId = allCards[0]?.getAttribute("data-card-id") ?? null;
+    const hasCard =
+      cardId !== null &&
+      allCards.some((el) => el.getAttribute("data-card-id") === cardId);
+    const tabbableId = hasCard ? cardId : firstId;
     let targetEl: HTMLElement | null = null;
-    for (const node of allCards) {
-      const el = node as HTMLElement;
-      const match = el.getAttribute("data-card-id") === cardId;
+    for (const el of allCards) {
+      const id = el.getAttribute("data-card-id");
+      const match = cardId !== null && id === cardId;
       el.classList.toggle("pn-q-card-focused", match);
-      el.setAttribute("tabindex", match ? "0" : "-1");
+      el.setAttribute("tabindex", id === tabbableId ? "0" : "-1");
       if (match) targetEl = el;
     }
-    if (focusDom) targetEl?.focus?.();
+    if (focusDom && targetEl) targetEl.focus?.();
+  }
+
+  function handleQuadroFocusout(event: Event) {
+    const e = event as FocusEvent;
+    const colsEl = body.querySelector?.(".pn-q-cols") as HTMLElement | null;
+    const nextTarget = e.relatedTarget as Node | null;
+    if (colsEl && nextTarget && colsEl.contains(nextTarget)) return;
+    if (quadroTriage.focusedCardId !== null) {
+      focusQuadroCard(null, false);
+    }
   }
 
   function drawQuadro(): HTMLElement {
-    return abaQuadro({
+    const view = abaQuadro({
       board: st.board,
       showDone: st.quadroDone,
       busy,
@@ -3792,6 +3817,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         }
       },
     });
+    const colsEl = view.querySelector?.(".pn-q-cols") as HTMLElement | null;
+    colsEl?.addEventListener("focusout", handleQuadroFocusout);
+    return view;
   }
 
   /** "Mover para…" na aba Quadro: o Rust devolve o quadro com os tokens novos; em erro, lê de novo. */
@@ -3868,6 +3896,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const focusedCard = quadroTriage.focusedCardId
       ? (cards.find((c) => c.id === quadroTriage.focusedCardId) ?? null)
       : null;
+    const colsEl = body.querySelector?.(".pn-q-cols") as HTMLElement | null;
+    const inBoardFocus = Boolean(
+      colsEl && e.target && colsEl.contains(e.target as Node),
+    );
     const action = resolveTriageShortcut({
       key: e.key,
       ctrlKey: e.ctrlKey,
@@ -3875,6 +3907,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       altKey: e.altKey,
       shiftKey: e.shiftKey,
       editable: isEditableTarget(e.target),
+      inBoardFocus,
       columns: quadroColumnsList(),
       focusedCard,
       hasUndo: quadroTriage.pendingUndo !== null,
@@ -5171,27 +5204,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             searchInput.select?.();
             return;
           }
-        }
-      }
-
-      if (
-        e.key === "/" &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        !e.metaKey &&
-        !hasOpenDialog &&
-        !chatOpen &&
-        !isEditableTarget(e.target)
-      ) {
-        const searchInput = body.querySelector(
-          ".pn-search",
-        ) as HTMLInputElement | null;
-        if (searchInput) {
-          e.stopImmediatePropagation();
-          e.preventDefault();
-          searchInput.focus();
-          searchInput.select?.();
-          return;
         }
       }
 
