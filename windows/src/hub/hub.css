@@ -2568,10 +2568,6 @@ button.hub-correct-chip:focus-visible {
   padding-top: 4px;
 }
 
-.hub-big-number b {
-  font-variant-numeric: tabular-nums;
-}
-
 .hub-big-number {
   display: flex;
   align-items: baseline;
@@ -2580,6 +2576,7 @@ button.hub-correct-chip:focus-visible {
 
 .hub-big-number b {
   font: 700 32px var(--font);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
@@ -2688,6 +2685,7 @@ button.hub-correct-chip:focus-visible {
 
 .hub-stat b {
   font: 700 28px var(--font);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
 }
@@ -7027,6 +7025,7 @@ button.hub-icon.tasks-cal-close {
 
 .tasks-google-event-time {
   font: 600 12px/1.3 var(--mono, var(--font));
+  font-variant-numeric: tabular-nums;
   color: var(--hub-accent, #E99A3D);
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -9194,6 +9193,7 @@ button.hub-icon.tasks-cal-close {
 .vg-alert-time {
   color: var(--hub-text);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .vg-alert-body {
   color: var(--hub-body);
