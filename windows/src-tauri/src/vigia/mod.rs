@@ -19,6 +19,7 @@ pub mod ci;
 pub mod estado;
 pub mod motor;
 pub mod pauta;
+pub mod radar;
 pub mod resumo;
 
 use std::collections::HashMap;
