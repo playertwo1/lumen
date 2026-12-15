@@ -314,7 +314,6 @@ test("settings toggle(), setSwitch(), labeledRow(), and generalSection() keep .o
 });
 
 test("standalone Island controls expose accessible names, roles, and live ARIA states", async () => {
-  // 1. In-island settings (views.ts)
   const actions = {
     toggleSound: () => {},
     setVolume: () => {},
@@ -324,45 +323,9 @@ test("standalone Island controls expose accessible names, roles, and live ARIA s
     onHeightChange: () => {},
   };
   const views = buildViews(actions, () => {});
-  const settingsView = views.get("settings");
   const recapView = await views.ensure("recap");
-  State.settings = {
-    ...DEFAULT_SETTINGS,
-    soundEnabled: true,
-    autoCloseInterval: 15,
-  };
-  settingsView.sync();
 
-  const soundSwitch = settingsView.el
-    .find("BUTTON")
-    .find((b) => b.classList.contains("switch"));
-  assert.equal(soundSwitch.getAttribute("type"), "button");
-  assert.equal(soundSwitch.getAttribute("role"), "switch");
-  assert.equal(soundSwitch.getAttribute("aria-checked"), "true");
-  assert.equal(soundSwitch.getAttribute("aria-label"), t("Sound"));
-
-  const volume = settingsView.el.find("INPUT")[0];
-  assert.equal(volume.getAttribute("aria-label"), t("Volume"));
-
-  const segBtns = settingsView.el.querySelector(".seg").find("BUTTON");
-  assert.deepEqual(
-    segBtns.map((b) => b.getAttribute("aria-pressed")),
-    ["false", "true", "false"],
-  );
-
-  State.settings = {
-    ...DEFAULT_SETTINGS,
-    soundEnabled: false,
-    autoCloseInterval: 30,
-  };
-  settingsView.sync();
-  assert.equal(soundSwitch.getAttribute("aria-checked"), "false");
-  assert.deepEqual(
-    segBtns.map((b) => b.getAttribute("aria-pressed")),
-    ["false", "false", "true"],
-  );
-
-  // 2. Clipboard view (area-transferencia.ts) has a default accessible name before list() resolves
+  // 1. Clipboard view (area-transferencia.ts) has a default accessible name before list() resolves
   const cb = buildClipboardView(actions);
   const cbToggle = cb.el.find("BUTTON")[0];
   assert.ok(

@@ -535,7 +535,6 @@ export function buildHeader(
       itemClipboard.btn.classList.toggle("on", v === "clipboard");
       itemOcr.btn.classList.toggle("on", v === "ocr");
       itemPainel.btn.classList.toggle("on", v === "painel");
-      itemSettings.btn.classList.toggle("on", v === "settings");
       clear(itemSound.iconSlot);
       itemSound.iconSlot.append(
         svg(
@@ -1749,11 +1748,14 @@ function buildError(actions: ViewActions): ViewHost {
   const who = h("div");
   const title = h("div", { class: "title" });
   const detail = h("div", { class: "detail" });
+  const open = btn(tl("Open terminal"), "primary", () =>
+    actions.openTerminal(),
+  );
   const row = h(
     "div",
     { class: "actions" },
-    btn(tl("Retry"), "primary", () => actions.setView(State.defaultView())),
-    btn(tl("Open in n8n"), "secondary", () => actions.openUrl("")),
+    open,
+    btn(tl("Dismiss"), "secondary", () => actions.collapse()),
   );
   const el = h(
     "div",
@@ -1788,6 +1790,15 @@ function buildError(actions: ViewActions): ViewHost {
         lastAnnounced = announceKey;
         announce(msg, { politeness: "assertive" });
       }
+      const showOpen = Boolean(task && task.source !== "n8n");
+      open.style.display = showOpen ? "" : "none";
+      // Sessions from the Claude desktop app live there, not in a terminal.
+      const label =
+        task?.id === "agent_claude-desktop"
+          ? t("Open Claude")
+          : t("Open terminal");
+      const span = open.firstElementChild as HTMLElement | null;
+      if (span && span.textContent !== label) span.textContent = label;
     },
   };
 }
@@ -1965,121 +1976,6 @@ function buildNote(): ViewHost {
   };
 }
 
-// ── In-island settings ────────────────────────────────────────────────────────
-
-function buildSettings(actions: ViewActions): ViewHost {
-  const soundSwitch = h("button", {
-    type: "button",
-    role: "switch",
-    class: "switch",
-    "aria-checked": false,
-    "aria-label": tl("Sound"),
-    onclick: () => actions.toggleSound(),
-  });
-  const volume = h("input", {
-    type: "range",
-    min: "0",
-    max: "0.2",
-    step: "0.005",
-    "aria-label": tl("Volume"),
-    oninput: (e: Event) =>
-      actions.setVolume(Number((e.target as HTMLInputElement).value)),
-  }) as HTMLInputElement;
-  const autoLabel = h("span", {});
-  const segButtons = [10, 15, 30].map((s) =>
-    h(
-      "button",
-      {
-        type: "button",
-        "aria-pressed": false,
-        onclick: () => actions.setAutoClose(s),
-      },
-      `${s}s`,
-    ),
-  );
-  const claudeBadge = h("span", { class: "status-badge" });
-  const apiBadge = h("span", { class: "status-badge" });
-
-  const rows = h(
-    "div",
-    { class: "settings-rows" },
-    h(
-      "div",
-      { class: "settings-row" },
-      soundSwitch,
-      h("span", { text: tl("Sound") }),
-      volume,
-    ),
-    h(
-      "div",
-      { class: "settings-row" },
-      svg(ICONS.timer, 12),
-      autoLabel,
-      h("div", { class: "seg" }, ...segButtons),
-    ),
-    h(
-      "div",
-      { class: "settings-row", style: "gap:14px" },
-      claudeBadge,
-      apiBadge,
-      h("div", { class: "grow" }),
-      h("button", {
-        class: "link-btn",
-        style: "color:#8e939c;font-size:11.5px",
-        text: tl("Settings…"),
-        onclick: () => actions.openSettingsWindow(),
-      }),
-    ),
-  );
-
-  const el = h(
-    "div",
-    { class: "view" },
-    card(
-      null,
-      h("div", { class: "stack", style: "padding:14px 16px 14px 84px" }, rows),
-    ),
-  );
-
-  return {
-    el,
-    sync() {
-      const s = State.settings;
-      soundSwitch.classList.toggle("on", s.soundEnabled);
-      soundSwitch.setAttribute("aria-checked", String(s.soundEnabled));
-      volume.value = String(s.soundVolume);
-      volume.style.opacity = s.soundEnabled ? "1" : "0.4";
-      autoLabel.textContent = t("Auto-close · {seconds}s", {
-        seconds: Math.round(s.autoCloseInterval),
-      });
-      segButtons.forEach((b, i) => {
-        const active = s.autoCloseInterval === [10, 15, 30][i];
-        b.classList.toggle("on", active);
-        b.setAttribute("aria-pressed", String(active));
-      });
-      clear(claudeBadge);
-      claudeBadge.append(
-        dot(s.hooksInstalled ? "#22C55E" : "#F4505E", 6),
-        h("span", { text: "Claude Code" }),
-      );
-      clear(apiBadge);
-      apiBadge.append(dot("#F4505E", 6), h("span", { text: "API" }));
-    },
-  };
-}
-
-// ── Placeholders filled in later stages ───────────────────────────────────────
-
-function buildPlaceholder(title: Msg, sub: string): ViewHost {
-  const body = h(
-    "div",
-    { class: "stack", style: "padding:0 18px 0 118px" },
-    h("div", { class: "title", text: title }),
-    h("div", { class: "sub", text: sub }),
-  );
-  return { el: h("div", { class: "view" }, card(null, body)), sync() {} };
-}
-
 // ── Registry ──────────────────────────────────────────────────────────────────
 
 export interface ViewRegistry {
@@ -2112,12 +2008,6 @@ export function buildViews(
     confused: () => buildConfused(),
     note: () => buildNote(),
     capture: () => buildCapture(actions),
-    settings: () => buildSettings(actions),
-    // Not in the Windows v1: sending a file by email, window attach + web result.
-    mail: () =>
-      buildPlaceholder(tl("Sending by email isn't in this version."), ""),
-    searching: () => buildPlaceholder(tl("Claude is searching…"), ""),
-    result: () => buildPlaceholder(tl("Result"), ""),
   };
 
   let uploadMod: Promise<typeof import("./upload")> | null = null;
