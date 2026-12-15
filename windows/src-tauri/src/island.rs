@@ -116,6 +116,70 @@ fn is_near(x: f64, y: f64, size: (f64, f64)) -> bool {
 /// Wider than the macOS 6 pt because a click must never be swallowed.
 const HIT_MARGIN: f64 = 14.0;
 
+/// Evaluates whether the island window should accept mouse input at `(x, y)` (returning
+/// `(accept, dragging)`), independent of whether the cursor moved since the previous tick.
+fn should_accept_cursor(
+    x: f64,
+    y: f64,
+    size: (f64, f64),
+    r: IslandRect,
+    zoom: f64,
+    down: bool,
+    click_through_hold: bool,
+) -> (bool, bool) {
+    let hit_margin = HIT_MARGIN * zoom;
+    let on_island = r.w > 0.0
+        && x >= r.x - hit_margin
+        && x <= r.x + r.w + hit_margin
+        && y >= r.y - hit_margin
+        && y <= r.y + r.h + hit_margin;
+    let dragging = down && x >= 0.0 && x <= size.0 && y >= 0.0 && y <= size.1;
+    let accept = (on_island || dragging) && !click_through_hold;
+    (accept, dragging)
+}
+
+/// Pure decision for a single cursor poll tick: always re-evaluates click-through even when
+/// the cursor is stationary, while emitting the `"cursor"` event only when the cursor moved.
+#[derive(Debug, PartialEq)]
+struct CursorTickDecision {
+    accept: bool,
+    moved: bool,
+    emit_cursor: bool,
+    next_far: bool,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_cursor_tick(
+    x: f64,
+    y: f64,
+    last: (f64, f64),
+    size: (f64, f64),
+    r: IslandRect,
+    zoom: f64,
+    down: bool,
+    click_through_hold: bool,
+    far: bool,
+) -> CursorTickDecision {
+    let moved = (x - last.0).abs() >= 1.0 || (y - last.1).abs() >= 1.0;
+    let (accept, dragging) = should_accept_cursor(x, y, size, r, zoom, down, click_through_hold);
+    if !moved {
+        return CursorTickDecision {
+            accept,
+            moved: false,
+            emit_cursor: false,
+            next_far: far,
+        };
+    }
+    let near = dragging || is_near(x, y, size);
+    let emit_cursor = near || !far;
+    CursorTickDecision {
+        accept,
+        moved: true,
+        emit_cursor,
+        next_far: !near,
+    }
+}
+
 #[derive(Serialize, Clone)]
 pub struct CursorPayload {
     pub x: f64,
@@ -741,6 +805,64 @@ mod zoom_tests {
         assert_eq!(top_inset_from(0, -20), 0);
         assert_eq!(top_inset_from(0, 900), 0);
     }
+
+    #[test]
+    fn stationary_cursor_reevaluates_click_through_without_emitting_cursor_event() {
+        let size = (PANEL_W, PANEL_H);
+        let pos = (360.0, 50.0);
+        let big_rect = IslandRect {
+            x: 200.0,
+            y: 0.0,
+            w: 320.0,
+            h: 120.0,
+        };
+        let small_rect = IslandRect {
+            x: 300.0,
+            y: 0.0,
+            w: 120.0,
+            h: 24.0,
+        };
+
+        // Cursor stationary over the expanded island -> accepts mouse, does not emit "cursor".
+        let t1 = evaluate_cursor_tick(pos.0, pos.1, pos, size, big_rect, 1.0, false, false, false);
+        assert!(t1.accept);
+        assert!(!t1.moved);
+        assert!(!t1.emit_cursor);
+
+        // Island shrinks away from the stationary cursor -> click-through turns on, still no "cursor".
+        let t2 = evaluate_cursor_tick(
+            pos.0, pos.1, pos, size, small_rect, 1.0, false, false, false,
+        );
+        assert!(!t2.accept);
+        assert!(!t2.moved);
+        assert!(!t2.emit_cursor);
+
+        // Click-through hold engaged while stationary over the island -> click-through turns on.
+        let t3 = evaluate_cursor_tick(pos.0, pos.1, pos, size, big_rect, 1.0, false, true, false);
+        assert!(!t3.accept);
+        assert!(!t3.emit_cursor);
+
+        // Left button pressed inside panel while stationary outside small rect -> accepts for drop.
+        let t4 = evaluate_cursor_tick(pos.0, pos.1, pos, size, small_rect, 1.0, true, false, false);
+        assert!(t4.accept);
+        assert!(!t4.emit_cursor);
+
+        // Moving the cursor emits the "cursor" event.
+        let t5 = evaluate_cursor_tick(
+            pos.0 + 2.0,
+            pos.1,
+            pos,
+            size,
+            big_rect,
+            1.0,
+            false,
+            false,
+            false,
+        );
+        assert!(t5.accept);
+        assert!(t5.moved);
+        assert!(t5.emit_cursor);
+    }
 }
 
 pub fn screen_info(app: &AppHandle, pref: &str) -> ScreenInfo {
@@ -1190,22 +1312,14 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                     Ok(s) => (s.width as f64 / scale, s.height as f64 / scale),
                     Err(_) => (PANEL_W, PANEL_H),
                 };
-                if (x - last.0).abs() < 1.0 && (y - last.1).abs() < 1.0 {
-                    continue;
-                }
-                last = (x, y);
 
                 // Click-through: the window only takes the mouse over the island
                 // shape. A small entry margin means the flag is already off by the
-                // time a moving cursor reaches a button.
+                // time a moving cursor reaches a button. Re-evaluated even when the
+                // cursor is stationary so rect, click_through_hold and button state
+                // changes take effect immediately.
                 let zoom = gate.zoom();
-                let hit_margin = HIT_MARGIN * zoom;
                 let r = *gate.rect.lock().unwrap();
-                let on_island = r.w > 0.0
-                    && x >= r.x - hit_margin
-                    && x <= r.x + r.w + hit_margin
-                    && y >= r.y - hit_margin
-                    && y <= r.y + r.h + hit_margin;
 
                 // A file being dragged has to be able to find us. WS_EX_TRANSPARENT
                 // — what click-through is on Windows — hides the window from
@@ -1224,11 +1338,18 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                 }
                 was_down = down;
 
-                let dragging = down && x >= 0.0 && x <= size.0 && y >= 0.0 && y <= size.1;
-
-                let accept =
-                    (on_island || dragging) && !gate.click_through_hold.load(Ordering::Relaxed);
-                if gate.ignoring.load(Ordering::Relaxed) == accept {
+                let tick = evaluate_cursor_tick(
+                    x,
+                    y,
+                    last,
+                    size,
+                    r,
+                    zoom,
+                    down,
+                    gate.click_through_hold.load(Ordering::Relaxed),
+                    far,
+                );
+                if gate.ignoring.load(Ordering::Relaxed) == tick.accept {
                     // Under the gate's lock, and only while it is open: a tick
                     // still running as the island folds must not make the
                     // closed island click-through after set_collapsed made it
@@ -1237,16 +1358,18 @@ pub fn spawn_cursor_poll(app: AppHandle, gate: Arc<PollGate>) {
                     if !*active {
                         break;
                     }
-                    gate.ignoring.store(!accept, Ordering::Relaxed);
-                    platform::set_click_through(&win, !accept);
+                    gate.ignoring.store(!tick.accept, Ordering::Relaxed);
+                    platform::set_click_through(&win, !tick.accept);
                 }
 
-                // Far from the island: the page hears it once, then nothing.
-                let near = dragging || is_near(x, y, size);
-                if !near && far {
+                if !tick.moved {
                     continue;
                 }
-                far = !near;
+                last = (x, y);
+                far = tick.next_far;
+                if !tick.emit_cursor {
+                    continue;
+                }
                 let _ = win.emit(
                     "cursor",
                     CursorPayload {

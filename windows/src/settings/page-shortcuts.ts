@@ -119,6 +119,10 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
     void Bridge.shortcutsSuspend(true);
 
     const onKey = (e: KeyboardEvent) => {
+      if (!list.isConnected) {
+        finish();
+        return;
+      }
       e.preventDefault();
       e.stopPropagation();
       const result = recordPress(e);
@@ -252,6 +256,9 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
       if (!stopRecording) draw();
     },
   };
+  settingsState.pageCleanups.push(() => {
+    stopRecording?.();
+  });
 
   draw();
   return h(

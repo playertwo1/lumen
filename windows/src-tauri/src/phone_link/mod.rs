@@ -291,9 +291,12 @@ impl PhoneLink {
             return;
         };
         let handle =
-            tauri::async_runtime::block_on(
-                async move { relay_client::start(shared, target, creds) },
-            );
+            match tokio::runtime::Handle::try_current() {
+                Ok(_) => relay_client::start(shared, target, creds),
+                Err(_) => tauri::async_runtime::block_on(async move {
+                    relay_client::start(shared, target, creds)
+                }),
+            };
         log::line("phone link: connecting to the relay");
         *self.relay.lock().unwrap() = Some(handle);
     }
@@ -595,9 +598,9 @@ async fn renew_pairing_with_revoke(
 /// A new pairing code: the phone that had the old one is disconnected and must
 /// pair again. Revokes the prior mailbox room on the relay before generating new keys.
 #[tauri::command]
-pub fn phone_link_new_pairing(
+pub async fn phone_link_new_pairing(
     window: WebviewWindow,
-    link: State<PhoneLink>,
+    link: State<'_, PhoneLink>,
 ) -> Result<Pairing, String> {
     only_settings(&window)?;
     let shared = {
@@ -616,12 +619,7 @@ pub fn phone_link_new_pairing(
         .unwrap()
         .phone_relay_url
         .clone();
-    tauri::async_runtime::block_on(renew_pairing_with_revoke(
-        &link.hub,
-        &shared.token,
-        &*link.store,
-        Some(&relay_url),
-    ))?;
+    renew_pairing_with_revoke(&link.hub, &shared.token, &*link.store, Some(&relay_url)).await?;
     log::line("phone link: new pairing code, phones disconnected");
     let result = {
         let running = link.running.lock().unwrap();

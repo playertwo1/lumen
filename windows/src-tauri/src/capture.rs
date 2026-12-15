@@ -11,6 +11,8 @@ use tauri::Emitter;
 const KEEP: usize = 20;
 const POLL: std::time::Duration = std::time::Duration::from_millis(200);
 const SNIP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(180);
+/// How long to wait for the snip overlay to appear before giving up when `ms-screenclip:` fails to open.
+const SNIP_START_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(12);
 /// How long the wait goes on after the snip overlay closes: the PNG reaches the clipboard a little later.
 const SNIP_GRACE: std::time::Duration = std::time::Duration::from_secs(2);
 
@@ -111,9 +113,14 @@ fn run(app: &tauri::AppHandle, mode: Mode) {
     };
     let front = foreground();
     let before = clipboard_sequence();
-    let _ = std::process::Command::new("explorer.exe")
+    if std::process::Command::new("explorer.exe")
         .arg("ms-screenclip:")
-        .spawn();
+        .spawn()
+        .is_err()
+    {
+        let _ = app.emit_to(crate::island::WINDOW_LABEL, "capture-empty", ());
+        return;
+    }
     let changed = wait_for_snip(before);
     let png = if changed {
         await_png(clipboard_png)
@@ -182,6 +189,8 @@ fn wait_for_snip_with(
             if elapsed().saturating_sub(since) >= SNIP_GRACE {
                 return false;
             }
+        } else if elapsed() >= SNIP_START_TIMEOUT {
+            return sequence() != before;
         }
         if elapsed() >= SNIP_TIMEOUT {
             return sequence() != before;
@@ -503,8 +512,21 @@ mod tests {
 
     #[test]
     fn a_snip_that_never_shows_an_overlay_times_out_with_no_change() {
-        let (changed, _) = wait_in_fake_world(None, 0, 2000);
+        let (changed, polls) = wait_in_fake_world(None, 0, 2000);
         assert!(!changed);
+        let start_polls = (SNIP_START_TIMEOUT.as_millis() / POLL.as_millis()) as u32;
+        assert!(
+            polls <= start_polls + 4,
+            "expected startup timeout (~{start_polls} polls), got {polls}"
+        );
+    }
+
+    #[test]
+    fn an_open_overlay_is_not_cut_short_by_the_startup_timeout() {
+        let past_start = (SNIP_START_TIMEOUT.as_millis() / POLL.as_millis()) as u32 + 25;
+        let (changed, polls) = wait_in_fake_world(Some(past_start), past_start + 10, 400);
+        assert!(changed);
+        assert!(polls >= past_start);
     }
 
     #[test]

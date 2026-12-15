@@ -254,6 +254,16 @@ fn changed() {
     let _ = app.emit_to(crate::HUB_LABEL, SETTINGS_EVENT, settings);
 }
 
+/// Decide se o leitor precisa ligar (`Some(true)`), desligar (`Some(false)`) ou continuar como está.
+fn runner_transition(enabled: bool, access: Acesso, running: bool) -> Option<bool> {
+    let want = enabled && access == Acesso::Permitido;
+    if want != running {
+        Some(want)
+    } else {
+        None
+    }
+}
+
 /// Liga ou desliga a leitura conforme as escolhas e o acesso do Windows.
 fn apply() {
     let want = {
@@ -262,8 +272,8 @@ fn apply() {
         c.prefs.enabled && c.access == Acesso::Permitido
     };
     let mut c = ctl();
-    match (want, c.runner.is_some()) {
-        (true, false) => {
+    match runner_transition(want, Acesso::Permitido, c.runner.is_some()) {
+        Some(true) => {
             let (tx, rx) = channel::<Msg>();
             let reader_tx = tx.clone();
             let vigia = sys::vigiar(move || {
@@ -277,13 +287,13 @@ fn apply() {
             c.seen.clear();
             c.runner = Some(Runner { tx, _vigia: vigia });
         }
-        (false, true) => {
+        Some(false) => {
             // Soltar o Runner para o vigia e fecha o canal: o leitor termina sozinho.
             c.runner = None;
             c.seen.clear();
             c.notices.clear();
         }
-        _ => {}
+        None => {}
     }
 }
 
@@ -390,11 +400,16 @@ pub fn avisos_windows_island(window: WebviewWindow) -> Result<IslandView, String
 #[tauri::command]
 pub fn avisos_windows_settings(window: WebviewWindow) -> Result<SettingsView, String> {
     crate::window_guard::only_window(&window, crate::HUB_LABEL)?;
-    {
-        let mut c = ctl();
-        c.access = sys::acesso();
+    let prev_access = ctl().access;
+    apply();
+    let (view, access_changed) = {
+        let c = ctl();
+        (c.settings_view(), c.access != prev_access)
+    };
+    if access_changed {
+        changed();
     }
-    Ok(ctl().settings_view())
+    Ok(view)
 }
 
 /// O botão "Permitir": pede o acesso ao Windows. Se o dono já tinha negado, o Windows não pergunta de
@@ -619,5 +634,32 @@ mod tests {
         assert!(os_quiet_from(false, Some("apresentacao")));
         assert!(os_quiet_from(false, Some("nao-perturbe")));
         assert!(os_quiet_from(true, Some("nao-perturbe")));
+    }
+
+    #[test]
+    fn runner_transition_activates_immediately_when_access_becomes_allowed() {
+        assert_eq!(runner_transition(true, Acesso::Negado, false), None);
+        assert_eq!(
+            runner_transition(true, Acesso::Permitido, false),
+            Some(true)
+        );
+        assert_eq!(runner_transition(true, Acesso::Permitido, true), None);
+        assert_eq!(runner_transition(true, Acesso::Negado, true), Some(false));
+        assert_eq!(runner_transition(false, Acesso::Permitido, false), None);
+    }
+
+    #[test]
+    fn avisos_windows_settings_calls_apply_after_refreshing_access() {
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let start = src
+            .find("pub fn avisos_windows_settings(")
+            .expect("avisos_windows_settings exists");
+        let body = &src[start..];
+        let end = body.find("\n}\n").expect("avisos_windows_settings ends");
+        let fn_body = &body[..end];
+        assert!(
+            fn_body.contains("apply();"),
+            "avisos_windows_settings must call apply() so newly granted access starts the listener"
+        );
     }
 }
