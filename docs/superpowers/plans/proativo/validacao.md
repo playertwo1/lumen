@@ -43,3 +43,8 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP00.2 linha de base | — | CPU, chamadas, foco, duplicados e tempo do dia | NOT_RUN | medir com o dono no app instalado ([seção 6](AP00-inventario.md#6-linha-de-base-ap002)) |
 | AP00.3 versões e MC | `d16f23d0`; app 0.8.9 | divergência registrada; MC classificadas | PASS da leitura | [seções 1 e 5](AP00-inventario.md) |
 | AP00 no Windows real | — | 0 % em repouso, pausa no app instalado | NOT_RUN | primeiro passo na ficha AP00 |
+| AP01 pauta: quatro itens, resolver um e duplicar outro | `cargo test --lib pauta`, 12 aprovados | restam três itens distintos | PASS sintético | `quatro_itens_resolve_um_e_duplica_outro_restam_tres_distintos` |
+| AP01 fonte indisponível aparece como tal | idem | linha "Sem leitura" só para fonte caída | PASS sintético | `fonte_indisponivel_aparece_como_tal_e_nao_como_vazia` |
+| AP01 conversas (devo responder / aguardo) | — | não integradas | NOT_RUN | AP01.3 aberta |
+| AP01 resposta antes da entrega e segunda abertura do dia | — | funções puras testadas, não ligadas à entrega | NOT_VERIFIED na entrega | ligar em passo seguinte |
+| AP01 no Windows real | — | — | NOT_RUN | CP6 e CP9 do dono |
