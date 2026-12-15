@@ -4,7 +4,7 @@
 
 **Pontos de integração** — [rotinas/modelo.rs](../../../../windows/src-tauri/src/rotinas/modelo.rs), [rotinas/executor.rs](../../../../windows/src-tauri/src/rotinas/executor.rs), [mochi/registry.rs](../../../../windows/src-tauri/src/mochi/registry.rs). Conferir também o [editor de rotinas](../../../../windows/src/hub/pages/rotinas.ts).
 
-**Estado** — Não iniciada. **Decisões** — [D3, D10, D17](../../../questionario/2026-12-14-lumen-proativo.md).
+**Estado** — Parcial em 15/12/2026: núcleo puro da proposta de rotina (três entradas, mesmo validador, sem literais digitados, aprovação ligada à versão) com sintético PASS ([spec](../../specs/2026-12-15-ap05c-proposta.md)). Faltam captura de acessibilidade real, editor e criação por frase. A caixa do índice continua aberta. **Decisões** — [D3, D10, D17](../../../questionario/2026-12-14-lumen-proativo.md).
 
 **Resultado** — Transformar frase, demonstração ou repetição em rotina simulável e versionada.
 

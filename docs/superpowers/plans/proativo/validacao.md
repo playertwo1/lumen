@@ -50,10 +50,26 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP01 conversas (devo responder / aguardo) | — | não integradas | NOT_RUN | AP01.3 aberta |
 | AP01 resposta antes da entrega e segunda abertura do dia | — | funções puras testadas, não ligadas à entrega | NOT_VERIFIED na entrega | ligar em passo seguinte |
 | AP01 no Windows real | — | — | NOT_RUN | CP6 e CP9 do dono |
-| AP04 três cenários (direto, sugestão, recorrente), edição de escopo, permissão vencida | `cargo test --lib proativo::missao`, 21 aprovados | pedido direto autorizado começa; sugestão e recorrente aguardam aprovação; editar invalida | PASS sintético | `proativo/missao.rs` |
+| AP04 persistência: ida e volta, ausente, corrompido, impressão divergente, reserva após reinício, incerto, cancelada, permissão revogada após carga | `cargo test --lib proativo::missao`, 30 aprovados (9 de persistência) | aprovação com impressão divergente volta a aguardar; reserva e efeito incerto sobrevivem; cancelada não volta; permissão volta não vigente | PASS sintético | `proativo/missao.rs` (`salvar_em`, `carregar_de`) |
+| AP04 persistência no Windows real e ligação ao app | — | não ligada ao ciclo do app | NOT_RUN | AP04.7 demais partes |
+| AP04 três cenários (direto, sugestão, recorrente), edição de escopo, permissão vencida | `cargo test --lib proativo::missao`, 30 aprovados | pedido direto autorizado começa; sugestão e recorrente aguardam aprovação; editar invalida | PASS sintético | `proativo/missao.rs` |
 | AP04 só leitura, revogação na pausa, terceiros, chat x agendador | idem | `decidir_passo` para antes de escrever; envio a terceiros sempre pede clique | PASS sintético | `proativo/missao.rs` |
 | AP04 queda após digitar, documento trocado, sem duplicar | idem | confirmado nunca repete; incerto revalida e sem prova pede o dono | PASS sintético | `proativo/missao.rs` |
 | AP04 execução real entre navegador e editor | — | não há execução real | NOT_RUN | teste com o dono |
 | AP03 sessão: troca de janela, pausa, bloqueio, revogação, modo privado | `cargo test --lib observacao`, 15 aprovados | resultado atrasado descartado; desbloquear e fim de apresentação não reativam; só o dono liga | PASS sintético | `proativo/observacao.rs` |
 | AP03 zero capturas com acessibilidade; imagem só da janela autorizada | idem | `escolher_fonte` | PASS sintético | `acessibilidade_ok_usa_zero_capturas` |
 | AP03 leitura real, indicador na ilha, foco | — | não há leitura real | NOT_RUN | teste com o dono |
+| AP05a esquecer sobrevive a reinício e reindexação; sem consentimento não aprende | `cargo test --lib proativo::memoria`, 13 aprovados | resumo antigo não restaura dado esquecido; correção explícita prevalece | PASS sintético | `proativo/memoria.rs` |
+| AP05a cifra real, painel, fila, invalidação de caches | — | não existe | NOT_RUN | teste com o dono |
+| AP05b dois dispositivos, uma execução, entrega incerta, tela compartilhada | `cargo test --lib proativo::canais`, 15 aprovados | só a primeira resposta vale; resposta tardia não revela dados | PASS sintético | `proativo/canais.rs` |
+| AP05b envio real por canal (Ilha, Windows, voz, WhatsApp próprio, Segunda Mente) | — | sem envio real | NOT_RUN | teste com o dono |
+| AP05c três entradas, mesmo validador, sem literais, sem clique por aproximação | `cargo test --lib proativo::proposta`, 12 aprovados | restaurar versão não devolve permissão revogada | PASS sintético | `proativo/proposta.rs` |
+| AP05c captura de acessibilidade real e editor | — | não existe | NOT_RUN | teste com o dono |
+| AP05d reserva, conta fixada, cota desconhecida, disparo incerto | `cargo test --lib proativo::escolha`, 17 aprovados | no máximo um recebe a reserva; automação não consome a parcela protegida | PASS sintético | `proativo/escolha.rs` |
+| AP05d cota e seleção reais por provedor | — | sem leitura real | NOT_RUN | teste com o dono |
+| AP05 D16 concentração absoluta, aprovação nunca por silêncio, agrupar ao expirar | `cargo test --lib silencio`, 18 aprovados | silêncio em todos os canais inclusive crítica; descarta resolvidos e vencidos | PASS sintético | `proativo/silencio.rs` |
+| AP05 D7 reunião, exceções críticas, regra do app sobre inferida, frequência | idem | uma entrega por assunto; ignorar sugestões não silencia crítica | PASS sintético | `proativo/silencio.rs` |
+| AP05 ensaio igual à execução, sem efeitos, invalidado ao editar | idem | `ensaiar` usa `decidir` | PASS sintético | `proativo/silencio.rs` |
+| AP05 persistência do silêncio: ida e volta, arquivo ausente ou corrompido, vencido no reinício, pausa global | `cargo test --lib proativo::silencio`, 23 aprovados | concentração, privado e pausa sobrevivem; vencidos e resolvidos saem na carga; arquivo ruim vira padrão | PASS sintético | `proativo/silencio.rs` |
+| AP05 silêncio ligado ao ciclo: carga na partida com arquivo válido, ausente ou corrompido; gravação após cada mudança de modo; mudança sem efeito não grava; falha de gravação sem pânico; ordem do gravador | `cargo test --lib proativo::silencio` (29 aprovados); `cargo test --lib proativo` (208 aprovados); `cargo test --lib vigia` (71 aprovados) | a última mudança fica no disco; arquivo ruim vira padrão; falha só registra log | PASS sintético | `proativo/silencio.rs`, `lib.rs` (setup) |
+| AP05 chamador real dos modos (comando ou sinal do app), UI da prévia, retorno do Windows real, reinício do app instalado | — | nenhum chamador ainda; não existe UI | NOT_RUN | teste com o dono |
