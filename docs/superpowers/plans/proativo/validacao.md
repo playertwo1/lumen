@@ -39,3 +39,7 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | Fatia e cenário | SHA ou versão e ambiente | Resultado esperado e observado | Estado | Evidência sanitizada e pendência |
 |---|---|---|---|---|
 | Modelo para preencher | — | — | NOT_RUN | — |
+| AP00.1 inventário, negação e pausa | `d16f23d0`, `cargo test --lib conferencia_ap00`, Windows 11 | 5 provas sintéticas aprovadas | PASS sintético | [inventário, seção 7](AP00-inventario.md#7-resultados-por-cenário) |
+| AP00.2 linha de base | — | CPU, chamadas, foco, duplicados e tempo do dia | NOT_RUN | medir com o dono no app instalado ([seção 6](AP00-inventario.md#6-linha-de-base-ap002)) |
+| AP00.3 versões e MC | `d16f23d0`; app 0.8.9 | divergência registrada; MC classificadas | PASS da leitura | [seções 1 e 5](AP00-inventario.md) |
+| AP00 no Windows real | — | 0 % em repouso, pausa no app instalado | NOT_RUN | primeiro passo na ficha AP00 |

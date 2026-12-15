@@ -1,5 +1,19 @@
 # Changelog
 
+## Windows 0.8.11 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.10: os lotes F, G e H e o inventário AP00 do assistente proativo. A lista por PR está em [windows-v0.8.11-notes.md](docs/arquivadas/releases/windows-v0.8.11-notes.md).
+
+- **Primeiros passos:** página de boas-vindas em quatro passos, retomável.
+- **Paleta de comandos:** busca aproximada, ordem por uso e ações contextuais; a área de transferência também abre por ela.
+- **Tarefas:** triagem pelo teclado, barra de ações em lote e captura em um passo; concluídas recolhidas por padrão na visão Todas.
+- **Ditado:** desfazer, importar e exportar (CSV e JSON), confirmação antes de apagar e o erro exato do microfone.
+- **Chat:** erro inline com o texto de volta no campo e nova tentativa.
+- **Hub e Avisos:** troca de página corrigida e cartão de promessas dos Avisos; botão Abrir (↗) com suporte ao GitLab.
+- **Desempenho:** quadros pendentes do companheiro cancelados e brilhos invisíveis do letreiro pausados.
+- **Código:** remoção de código morto (Linux, Wayland, MPRIS) e de atalhos obsoletos, sem mudança de comportamento.
+- **Proativo (AP00):** só documentação e testes sintéticos; nenhum comportamento novo. Ver [o inventário](docs/superpowers/plans/proativo/AP00-inventario.md).
+
 ## Windows 0.8.10 — 14 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.9: o lote E (#416, com as PRs #410 a #414) e a #417. A lista por PR está em [windows-v0.8.10-notes.md](docs/arquivadas/releases/windows-v0.8.10-notes.md).
