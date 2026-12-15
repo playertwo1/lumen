@@ -29,7 +29,7 @@
   z-index: 40;
   width: 248px;
   padding: 8px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: #141518;
   border: 1px solid rgba(243, 238, 230, 0.14);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
