@@ -240,15 +240,19 @@ test("settings.css keeps .palette styled outside #settings-root for body-mounted
   }
 });
 
-test("settings.css uses 10px control radius and copper-amber accent on .switch.on", () => {
+test("settings.css uses 10px control radius, Inter --hub-font, and copper-amber accent on .switch.on", () => {
   const clean = stripComments(settingsCss);
+  const rootBlock = clean.match(/#settings-root\s*\{([^}]*)\}/);
+  assert.ok(rootBlock, "expected #settings-root rule");
+  assert.match(rootBlock[1], /--font\s*:\s*var\(--hub-font\)/);
+
   const btnMatch = clean.match(/#settings-root\s+button\s*\{([^}]*)\}/);
   assert.ok(btnMatch, "expected #settings-root button rule");
   assert.match(btnMatch[1], /border-radius\s*:\s*10px/);
 
   const selectMatch = clean.match(/#settings-root\s+select\s*\{([^}]*)\}/);
   assert.ok(selectMatch, "expected #settings-root select rule");
-  assert.match(selectMatch[1], /border-radius\s*:\s*10px/);
+  assert.match(selectMatch[1], /border-radius\s*:\s*(10px|var\(--radius-md\))/);
 
   const switchOnMatch = clean.match(
     /#settings-root\s+\.switch\.on\s*\{([^}]*)\}/,

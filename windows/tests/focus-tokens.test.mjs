@@ -84,15 +84,16 @@ test("focus-tokens.css defines shared tokens, global two-color :focus-visible, a
   );
 });
 
-test("no :focus-visible rule hardcodes banned teal, blue, indigo, or translucent white focus colors", () => {
+test("no :focus-visible rule hardcodes banned teal, blue, indigo, purple, orange, or translucent white focus colors", () => {
   const files = [
     "style.css",
     "settings/settings.css",
     "hub/hub.css",
     "painel/painel.css",
+    "pill/pill.css",
   ];
   const bannedFocusColor =
-    /(#5eead4|#2dd4bf|#60a5fa|#818cf8|#8b93ff|#6e56cf|#8b5cf6|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0?\.5\s*\))/i;
+    /(#5eead4|#2dd4bf|#60a5fa|#818cf8|#8b93ff|#6e56cf|#8b5cf6|#c9a6ff|#2f8cff|#5b8def|#93c5fd|rgba\(\s*59\s*,\s*130\s*,\s*246\b|rgba\(\s*249\s*,\s*115\s*,\s*22\b|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0?\.5\s*\))/i;
 
   for (const file of files) {
     const css = readCss(file).replace(/\/\*[\s\S]*?\*\//g, "");
