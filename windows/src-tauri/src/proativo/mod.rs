@@ -24,6 +24,7 @@ pub mod memoria;
 pub mod missao;
 pub mod motor;
 pub mod observacao;
+pub mod pauta_avisada;
 pub mod politica;
 pub mod promessa;
 pub mod proposta;

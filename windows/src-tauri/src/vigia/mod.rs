@@ -810,13 +810,28 @@ async fn summary_counts(app: &AppHandle, now: i64) -> Counts {
 // ── A pauta do dia (AP01) ─────────────────────────────────────────────────────
 
 /// O resumo da J9 e, no fim, a pauta do dia. Com a pauta desligada, sai só o resumo da J9.
+/// Pendências que o dia já avisou saem de novo; as resolvidas entre a coleta e o envio também. O que
+/// sai fica registrado antes do envio (na dúvida, não repete no mesmo dia).
 async fn texto_do_resumo(app: &AppHandle, counts: &Counts, now: i64) -> String {
     let base = resumo::summary_text(counts);
     if !PAUTA_ATIVA {
         return base;
     }
+    let (y, m, d) = day_after(now, ZONE, 0);
+    let dia = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
     let (itens, estados) = coletar_pauta(app, now).await;
-    pauta::resumo_com_pauta(base, &pauta::montar(itens, &estados, now))
+    let coletada = pauta::montar(itens, &estados, now);
+    // Releitura logo antes de avisar: o que foi resolvido enquanto a coleta esperava a agenda sai.
+    let (itens, estados) = coletar_pauta(app, now).await;
+    let relida = pauta::montar(itens, &estados, now);
+    let avisados = crate::proativo::pauta_avisada::carregar(dia);
+    let Some((aviso, chaves)) = pauta::aviso_do_dia(&coletada, &relida, &avisados, dia) else {
+        return base;
+    };
+    if !crate::proativo::pauta_avisada::registrar(dia, &chaves) {
+        crate::log::line("vigia: não foi possível gravar a pauta já avisada");
+    }
+    pauta::resumo_com_pauta(base, &aviso)
 }
 
 /// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje,
