@@ -1,10 +1,11 @@
-// AP04: ligado nas fatias seguintes.
+// AP04: a execução e a ficha ficam nas fatias seguintes.
 #![allow(dead_code)]
 
 // A missão entre navegador e PC (AP04): uma tarefa com passos, aprovação e retomada. **Núcleo puro**:
 // não chama ferramenta, não lê arquivo, não agenda. Quem chama passa o estado (pausa global,
 // permissão, ambiente) e recebe uma decisão. A única E/S é a persistência no fim do arquivo
-// (`salvar_em`, `carregar_de`), e nenhum caminho do app a chama ainda.
+// (`salvar_em`, `carregar_de`). O estado vivo (`Missoes`) é carregado na partida (`carregar_na_partida`)
+// e cada mudança sai por um gravador em thread única.
 //
 // Regras centrais:
 // - a aprovação vale para o conteúdo visto (`impressao`); qualquer edição de escopo a tira;
@@ -13,10 +14,13 @@
 // - efeito confirmado nunca se repete; efeito incerto é relido antes de qualquer nova tentativa.
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
+use super::dose::{Clock, SystemClock};
 use crate::mochi::guardas::canonico;
 
 /// Continuidade da missão (D4): onde ela pode rodar quando não está observando a tela.
@@ -449,7 +453,7 @@ pub fn cancelar(m: &mut Missao) {
 // cancelamento, as reservas de efeito, os efeitos conhecidos com o estado de cada um e o último
 // passo verificado. Não grava texto de mensagens nem nada além do que `Missao` já tem. A permissão
 // nunca vai ao disco: volta como não vigente e só vale depois de revalidada pelo chamador.
-// Nenhum caminho do app chama estas funções ainda (ligação nas fatias seguintes).
+// Na gravação, a poda (`podar_reservas`) tira as reservas que já não valem.
 
 const ARQUIVO_MISSOES: &str = "missoes.json";
 
@@ -467,6 +471,10 @@ pub struct Registro {
     /// Id do último passo cujo efeito foi verificado.
     #[serde(default)]
     pub ultimo_passo_verificado: Option<String>,
+    /// Quando a missão foi cancelada (ms). Missão cancelada sem este dado (arquivo anterior) não
+    /// passa pelo prazo da poda: fica como está.
+    #[serde(default)]
+    pub cancelada_em_ms: Option<i64>,
     #[serde(skip)]
     pub permissao_vigente: bool,
 }
@@ -476,12 +484,82 @@ pub fn dir() -> PathBuf {
     super::estado::dir()
 }
 
-/// Grava todas as missões por um temporário e uma troca. Falha deixa o arquivo anterior intacto.
+/// Grava com o relógio do sistema. Poda as reservas antes (ver `podar_reservas`).
 pub fn salvar_em(dir: &Path, registros: &[Registro]) -> bool {
-    serde_json::to_vec(registros)
+    salvar_com_relogio(dir, registros, &SystemClock)
+}
+
+/// Grava todas as missões por um temporário e uma troca, depois de podar as reservas que já não
+/// valem com o relógio dado. Falha deixa o arquivo anterior intacto.
+pub fn salvar_com_relogio(dir: &Path, registros: &[Registro], relogio: &dyn Clock) -> bool {
+    let podados = podar_reservas(registros, relogio.now_ms());
+    serde_json::to_vec(&podados)
         .map_err(|e| e.to_string())
         .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join(ARQUIVO_MISSOES), &bytes))
         .is_ok()
+}
+
+// ── Poda de reservas ──────────────────────────────────────────────────────────
+//
+// As reservas crescem a cada ocorrência. A poda roda na gravação e tira só o que já não segura
+// decisão nenhuma. Nunca sai a reserva da versão atual nem a de um efeito incerto: repetir efeito
+// é proibido, e o incerto ainda precisa ser relido.
+
+/// Dias depois do cancelamento para podar as reservas de uma missão cancelada.
+pub const DIAS_CANCELADA_PARA_PODAR: i64 = 30;
+
+const DIA_MS: i64 = 86_400_000;
+
+/// A versão que a chave `missao:versao:fonte:evento` declara. `None` se a chave não é desta missão
+/// ou não se lê.
+pub fn versao_da_chave(missao_id: &str, chave: &str) -> Option<u32> {
+    chave
+        .strip_prefix(missao_id)?
+        .strip_prefix(':')?
+        .split(':')
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// Devolve as missões com as reservas podadas. Sai: reserva de versão anterior à atual e, de missão
+/// cancelada há `DIAS_CANCELADA_PARA_PODAR` dias ou mais, tudo o que não for da versão atual nem
+/// incerto. Chave que não se lê fica, salvo em missão cancelada há tempo.
+pub fn podar_reservas(registros: &[Registro], agora_ms: i64) -> Vec<Registro> {
+    registros
+        .iter()
+        .map(|r| {
+            let cancelada_ha_muito = r.missao.cancelada
+                && r.cancelada_em_ms
+                    .is_some_and(|quando| agora_ms - quando >= DIAS_CANCELADA_PARA_PODAR * DIA_MS);
+            let incertas: Vec<&str> = r
+                .tentativas
+                .iter()
+                .filter(|t| t.estado == EstadoEfeito::Incerto)
+                .map(|t| t.chave.as_str())
+                .collect();
+            let reservas = r
+                .reservas
+                .iter()
+                .filter(|reserva| {
+                    let chave = reserva.as_str();
+                    if incertas.contains(&chave) {
+                        return true;
+                    }
+                    match versao_da_chave(&r.missao.id, chave) {
+                        Some(versao) if versao == r.missao.versao => true,
+                        Some(versao) if versao < r.missao.versao => false,
+                        _ => !cancelada_ha_muito,
+                    }
+                })
+                .cloned()
+                .collect();
+            Registro {
+                reservas,
+                ..r.clone()
+            }
+        })
+        .collect()
 }
 
 /// Lê as missões. Arquivo ausente, ilegível ou de formato errado (inclusive uma missão com campo
@@ -511,9 +589,268 @@ pub fn carregar_de(dir: &Path) -> Vec<Registro> {
         .collect()
 }
 
+// ── Ligação ao ciclo do app ───────────────────────────────────────────────────
+//
+// Igual ao silêncio: `Missoes` é o único ponto de escrita do estado vivo. Cada mudança que altera
+// algo devolve uma `FotoMissoes`, entregue ao gravador de thread única na ordem de chegada. O envio
+// sai com a trava segura, para que a ordem de gravação seja a ordem das mudanças. Falha de gravação
+// vira registro de log sem conteúdo e nunca bloqueia a UI. Nenhum comando novo é exposto.
+
+/// Missões vivas no app. Carregadas na partida; a permissão nunca vem do disco.
+pub struct Missoes {
+    dir: PathBuf,
+    registros: Vec<Registro>,
+}
+
+/// O que vai ao disco: as missões no instante da mudança.
+#[derive(Debug)]
+pub struct FotoMissoes {
+    dir: PathBuf,
+    registros: Vec<Registro>,
+}
+
+impl FotoMissoes {
+    /// Grava de forma síncrona. Falha vira `false`, e quem chamou registra sem conteúdo.
+    pub fn gravar(&self) -> bool {
+        salvar_em(&self.dir, &self.registros)
+    }
+}
+
+impl Missoes {
+    pub fn carregar(dir: PathBuf) -> Self {
+        let registros = carregar_de(&dir);
+        Self { dir, registros }
+    }
+
+    pub fn registros(&self) -> &[Registro] {
+        &self.registros
+    }
+
+    /// Entra uma missão nova, ou substitui a que tem o mesmo id.
+    pub fn adicionar(&mut self, registro: Registro) -> Option<FotoMissoes> {
+        let antes = self.registros.clone();
+        match self
+            .registros
+            .iter_mut()
+            .find(|r| r.missao.id == registro.missao.id)
+        {
+            Some(atual) => *atual = registro,
+            None => self.registros.push(registro),
+        }
+        self.foto_se_mudou(&antes)
+    }
+
+    pub fn aprovar(
+        &mut self,
+        id: &str,
+        impressao_vista: &str,
+    ) -> Result<Option<FotoMissoes>, String> {
+        self.mudar(id, |r| aprovar(&mut r.missao, impressao_vista))
+    }
+
+    pub fn pausar(&mut self, id: &str) -> Result<Option<FotoMissoes>, String> {
+        self.mudar(id, |r| {
+            pausar(&mut r.missao);
+            Ok(())
+        })
+    }
+
+    pub fn retomar(&mut self, id: &str) -> Result<Option<FotoMissoes>, String> {
+        self.mudar(id, |r| retomar_missao(&mut r.missao))
+    }
+
+    /// Cancela e guarda o instante, para a poda. Cancelar de novo não move o instante.
+    pub fn cancelar(&mut self, id: &str, agora_ms: i64) -> Result<Option<FotoMissoes>, String> {
+        self.mudar(id, |r| {
+            cancelar(&mut r.missao);
+            if r.cancelada_em_ms.is_none() {
+                r.cancelada_em_ms = Some(agora_ms);
+            }
+            Ok(())
+        })
+    }
+
+    /// Reserva a ocorrência antes do efeito. O primeiro valor diz se outra tentativa já a reservou.
+    pub fn reservar(
+        &mut self,
+        id: &str,
+        chave: &str,
+    ) -> Result<(bool, Option<FotoMissoes>), String> {
+        let mut ja_existia = false;
+        let foto = self.mudar(id, |r| {
+            ja_existia = ja_reservada(&mut r.reservas, chave);
+            Ok(())
+        })?;
+        Ok((ja_existia, foto))
+    }
+
+    /// Guarda o efeito de um passo. Mesmo passo e mesma chave atualizam o estado, sem duplicar.
+    pub fn registrar_tentativa(
+        &mut self,
+        id: &str,
+        tentativa: Tentativa,
+    ) -> Result<Option<FotoMissoes>, String> {
+        self.mudar(id, |r| {
+            let atual = r
+                .tentativas
+                .iter_mut()
+                .find(|t| t.passo_id == tentativa.passo_id && t.chave == tentativa.chave);
+            match atual {
+                Some(t) => *t = tentativa,
+                None => r.tentativas.push(tentativa),
+            }
+            Ok(())
+        })
+    }
+
+    /// Último passo com efeito verificado. Só entra se a missão ainda tem esse passo.
+    pub fn registrar_ultimo_passo(
+        &mut self,
+        id: &str,
+        passo_id: &str,
+    ) -> Result<Option<FotoMissoes>, String> {
+        self.mudar(id, |r| {
+            if !r.missao.passos.iter().any(|p| p.id == passo_id) {
+                return Err("O passo não existe nesta missão.".to_string());
+            }
+            r.ultimo_passo_verificado = Some(passo_id.to_string());
+            Ok(())
+        })
+    }
+
+    /// Aplica uma mudança a uma missão. Sem diferença, não há o que gravar.
+    fn mudar(
+        &mut self,
+        id: &str,
+        f: impl FnOnce(&mut Registro) -> Result<(), String>,
+    ) -> Result<Option<FotoMissoes>, String> {
+        let antes = self.registros.clone();
+        let registro = self
+            .registros
+            .iter_mut()
+            .find(|r| r.missao.id == id)
+            .ok_or_else(|| "Missão desconhecida.".to_string())?;
+        f(registro)?;
+        Ok(self.foto_se_mudou(&antes))
+    }
+
+    fn foto_se_mudou(&self, antes: &[Registro]) -> Option<FotoMissoes> {
+        (self.registros.as_slice() != antes).then(|| FotoMissoes {
+            dir: self.dir.clone(),
+            registros: self.registros.clone(),
+        })
+    }
+}
+
+/// Gravador único, igual ao do silêncio: uma thread, na ordem de chegada, sem timer. Se a thread não
+/// subir, cada foto vira registro de falha, sem afetar o resto do app.
+static GRAVADOR: LazyLock<Option<Sender<FotoMissoes>>> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("proativo-missao".into())
+        .spawn(move || laco_de_gravacao(rx))
+        .ok()
+        .map(|_| tx)
+});
+
+/// Grava cada foto na ordem de chegada, até o canal fechar. Assim a última mudança é a que fica.
+fn laco_de_gravacao(rx: Receiver<FotoMissoes>) {
+    for foto in rx {
+        if !foto.gravar() {
+            registrar_falha();
+        }
+    }
+}
+
+fn registrar_falha() {
+    crate::log::line("proativo: não foi possível gravar as missões");
+}
+
+fn enviar_para_gravacao(foto: FotoMissoes) {
+    let enviada = GRAVADOR.as_ref().is_some_and(|tx| tx.send(foto).is_ok());
+    if !enviada {
+        registrar_falha();
+    }
+}
+
+/// Estado vivo das missões do app. A trava é folha: nunca se toma outra trava com ela segura.
+static MISSOES: LazyLock<Mutex<Missoes>> = LazyLock::new(|| Mutex::new(Missoes::carregar(dir())));
+
+fn trancar() -> MutexGuard<'static, Missoes> {
+    MISSOES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn gravar_depois(foto: Option<FotoMissoes>) {
+    if let Some(foto) = foto {
+        enviar_para_gravacao(foto);
+    }
+}
+
+/// Carrega as missões salvas. Chamado uma vez na partida (`setup` do app), antes de qualquer mudança.
+pub fn carregar_na_partida() {
+    LazyLock::force(&MISSOES);
+}
+
+pub fn adicionar_no_app(registro: Registro) {
+    let mut missoes = trancar();
+    let foto = missoes.adicionar(registro);
+    gravar_depois(foto);
+}
+
+pub fn aprovar_no_app(id: &str, impressao_vista: &str) -> Result<(), String> {
+    let mut missoes = trancar();
+    let foto = missoes.aprovar(id, impressao_vista)?;
+    gravar_depois(foto);
+    Ok(())
+}
+
+pub fn pausar_no_app(id: &str) -> Result<(), String> {
+    let mut missoes = trancar();
+    let foto = missoes.pausar(id)?;
+    gravar_depois(foto);
+    Ok(())
+}
+
+pub fn retomar_no_app(id: &str) -> Result<(), String> {
+    let mut missoes = trancar();
+    let foto = missoes.retomar(id)?;
+    gravar_depois(foto);
+    Ok(())
+}
+
+pub fn cancelar_no_app(id: &str) -> Result<(), String> {
+    let mut missoes = trancar();
+    let foto = missoes.cancelar(id, SystemClock.now_ms())?;
+    gravar_depois(foto);
+    Ok(())
+}
+
+/// Reserva a ocorrência no estado vivo. Devolve `true` se ela já estava reservada.
+pub fn reservar_no_app(id: &str, chave: &str) -> Result<bool, String> {
+    let mut missoes = trancar();
+    let (ja_existia, foto) = missoes.reservar(id, chave)?;
+    gravar_depois(foto);
+    Ok(ja_existia)
+}
+
+pub fn registrar_tentativa_no_app(id: &str, tentativa: Tentativa) -> Result<(), String> {
+    let mut missoes = trancar();
+    let foto = missoes.registrar_tentativa(id, tentativa)?;
+    gravar_depois(foto);
+    Ok(())
+}
+
+pub fn registrar_ultimo_passo_no_app(id: &str, passo_id: &str) -> Result<(), String> {
+    let mut missoes = trancar();
+    let foto = missoes.registrar_ultimo_passo(id, passo_id)?;
+    gravar_depois(foto);
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::proativo::dose::tests::FakeClock;
 
     fn passo(id: &str, ferramenta: &str, risco: Risco, destino: &str) -> Passo {
         Passo {
@@ -924,8 +1261,29 @@ mod tests {
             reservas: Vec::new(),
             tentativas: Vec::new(),
             ultimo_passo_verificado: None,
+            cancelada_em_ms: None,
             permissao_vigente: true,
         }
+    }
+
+    fn agora() -> i64 {
+        FakeClock::at(2026, 12, 15, 12, 0).now_ms()
+    }
+
+    fn chaves(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn incerta(chave: &str) -> Tentativa {
+        Tentativa {
+            passo_id: "p2".into(),
+            chave: chave.into(),
+            estado: EstadoEfeito::Incerto,
+        }
+    }
+
+    fn relido(dir: &Path) -> Registro {
+        carregar_de(dir).remove(0)
     }
 
     #[test]
@@ -1136,6 +1494,249 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(nomes, vec![ARQUIVO_MISSOES.to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── Poda de reservas ──
+
+    #[test]
+    fn versao_da_chave_le_so_a_chave_desta_missao() {
+        assert_eq!(versao_da_chave("ms-1", "ms-1:2:pauta-local:r1"), Some(2));
+        assert_eq!(
+            versao_da_chave("ms-1", "ms-1:3:fonte:com:dois:pontos"),
+            Some(3)
+        );
+        assert_eq!(versao_da_chave("ms-1", "ms-10:2:pauta-local:r1"), None);
+        assert_eq!(versao_da_chave("ms-1", "ms-1:x:pauta-local:r1"), None);
+        assert_eq!(versao_da_chave("ms-1", "outra:2:pauta-local:r1"), None);
+    }
+
+    #[test]
+    fn poda_remove_so_versao_substituida_e_mantem_a_atual() {
+        let mut m = missao();
+        m.versao = 2;
+        let r = Registro {
+            reservas: chaves(&["ms-1:1:pauta-local:r1", "ms-1:2:pauta-local:r1"]),
+            ..registro(m)
+        };
+        let podados = podar_reservas(&[r], agora());
+        assert_eq!(podados[0].reservas, chaves(&["ms-1:2:pauta-local:r1"]));
+    }
+
+    #[test]
+    fn poda_mantem_efeito_incerto_mesmo_de_versao_antiga() {
+        let mut m = missao();
+        m.versao = 2;
+        let r = Registro {
+            reservas: chaves(&["ms-1:1:editor:r1", "ms-1:1:editor:r2"]),
+            tentativas: vec![incerta("ms-1:1:editor:r1")],
+            ..registro(m)
+        };
+        let podados = podar_reservas(&[r], agora());
+        assert_eq!(podados[0].reservas, chaves(&["ms-1:1:editor:r1"]));
+    }
+
+    #[test]
+    fn poda_de_cancelada_so_vale_depois_de_trinta_dias() {
+        let mut m = missao();
+        cancelar(&mut m);
+        let r = Registro {
+            reservas: chaves(&["ms-1:1:pauta-local:r1", "fora-da-missao"]),
+            cancelada_em_ms: Some(agora()),
+            ..registro(m)
+        };
+        // Aos 29 dias, nada sai.
+        let aos_29 = agora() + 29 * DIA_MS;
+        assert_eq!(
+            podar_reservas(std::slice::from_ref(&r), aos_29)[0]
+                .reservas
+                .len(),
+            2
+        );
+        // Aos 30, sai a chave que não se lê; a da versão atual fica sempre.
+        let aos_30 = agora() + 30 * DIA_MS;
+        assert_eq!(
+            podar_reservas(&[r], aos_30)[0].reservas,
+            chaves(&["ms-1:1:pauta-local:r1"])
+        );
+    }
+
+    #[test]
+    fn cancelada_ha_muito_nao_leva_atual_nem_incerto() {
+        let mut m = missao();
+        cancelar(&mut m);
+        let r = Registro {
+            reservas: chaves(&["ms-1:1:editor:r1", "ms-1:1:editor:r2", "ms-1:0:editor:r3"]),
+            tentativas: vec![incerta("ms-1:1:editor:r1")],
+            cancelada_em_ms: Some(agora()),
+            ..registro(m)
+        };
+        // Um ano depois: a versão anterior sai; a atual e a incerta ficam.
+        let podados = podar_reservas(&[r], agora() + 365 * DIA_MS);
+        assert_eq!(
+            podados[0].reservas,
+            chaves(&["ms-1:1:editor:r1", "ms-1:1:editor:r2"])
+        );
+    }
+
+    #[test]
+    fn cancelada_sem_carimbo_nao_passa_pelo_prazo() {
+        let mut m = missao();
+        cancelar(&mut m);
+        let r = Registro {
+            reservas: chaves(&["fora-da-missao"]),
+            cancelada_em_ms: None,
+            ..registro(m)
+        };
+        let podados = podar_reservas(&[r], agora() + 3650 * DIA_MS);
+        assert_eq!(podados[0].reservas, chaves(&["fora-da-missao"]));
+    }
+
+    #[test]
+    fn persistencia_salvar_poda_antes_de_gravar() {
+        let dir = pasta_de_teste("poda-gravacao");
+        let mut m = missao();
+        m.versao = 2;
+        let r = Registro {
+            reservas: chaves(&["ms-1:1:pauta-local:r1", "ms-1:2:pauta-local:r1"]),
+            ..registro(m)
+        };
+        assert!(salvar_com_relogio(
+            &dir,
+            &[r],
+            &FakeClock::at(2026, 12, 15, 12, 0)
+        ));
+        assert_eq!(
+            carregar_de(&dir)[0].reservas,
+            chaves(&["ms-1:2:pauta-local:r1"])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── Ligação ao ciclo do app ──
+
+    #[test]
+    fn ligacao_carga_na_partida_com_arquivo_valido_ausente_ou_corrompido() {
+        let dir = pasta_de_teste("ligacao-partida");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Ausente: lista vazia, nada roda.
+        assert!(Missoes::carregar(dir.clone()).registros().is_empty());
+        // Corrompido: lista vazia, sem pânico.
+        std::fs::write(dir.join(ARQUIVO_MISSOES), b"{ nao e json").unwrap();
+        assert!(Missoes::carregar(dir.clone()).registros().is_empty());
+        // Válido: a missão volta aprovada, sem permissão vigente.
+        let mut m = missao();
+        aprovar_atual(&mut m);
+        assert!(salvar_em(&dir, &[registro(m)]));
+        let volta = Missoes::carregar(dir.clone());
+        assert_eq!(volta.registros().len(), 1);
+        assert!(aprovada(&volta.registros()[0].missao));
+        assert!(!volta.registros()[0].permissao_vigente);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ligacao_cada_mudanca_grava_e_sobrevive_a_nova_carga() {
+        let dir = pasta_de_teste("ligacao-mudancas");
+        let mut s = Missoes::carregar(dir.clone());
+        let m = missao();
+        let imp = impressao(&m);
+        assert!(s.adicionar(registro(m)).expect("mudou").gravar());
+
+        assert!(s.aprovar("ms-1", &imp).unwrap().expect("aprovou").gravar());
+        assert_eq!(relido(&dir).missao.aprovada_impressao, Some(imp.clone()));
+        assert!(s.pausar("ms-1").unwrap().expect("pausou").gravar());
+        assert!(relido(&dir).missao.pausada);
+        assert!(s.retomar("ms-1").unwrap().expect("retomou").gravar());
+        assert!(!relido(&dir).missao.pausada);
+        // Retomar de novo não muda nada, então não há o que gravar.
+        assert!(s.retomar("ms-1").unwrap().is_none());
+
+        let (ja, foto) = s.reservar("ms-1", "ms-1:1:pauta-local:r1").unwrap();
+        assert!(!ja);
+        assert!(foto.expect("reservou").gravar());
+        assert_eq!(relido(&dir).reservas, chaves(&["ms-1:1:pauta-local:r1"]));
+        let (ja, foto) = s.reservar("ms-1", "ms-1:1:pauta-local:r1").unwrap();
+        assert!(ja && foto.is_none());
+
+        let tentativa = Tentativa {
+            passo_id: "p1".into(),
+            chave: "ms-1:1:pauta-local:r1".into(),
+            estado: EstadoEfeito::Confirmado,
+        };
+        assert!(s
+            .registrar_tentativa("ms-1", tentativa.clone())
+            .unwrap()
+            .expect("tentativa")
+            .gravar());
+        assert_eq!(relido(&dir).tentativas, vec![tentativa]);
+
+        assert!(s
+            .registrar_ultimo_passo("ms-1", "p1")
+            .unwrap()
+            .expect("passo")
+            .gravar());
+        assert_eq!(relido(&dir).ultimo_passo_verificado.as_deref(), Some("p1"));
+
+        assert!(s
+            .cancelar("ms-1", agora())
+            .unwrap()
+            .expect("cancelou")
+            .gravar());
+
+        // Nova carga, como na partida seguinte: cada mudança volta.
+        let volta = Missoes::carregar(dir.clone());
+        let r = &volta.registros()[0];
+        assert!(r.missao.cancelada);
+        assert_eq!(r.cancelada_em_ms, Some(agora()));
+        assert_eq!(r.missao.aprovada_impressao, Some(imp));
+        assert_eq!(r.reservas, chaves(&["ms-1:1:pauta-local:r1"]));
+        assert_eq!(r.tentativas.len(), 1);
+        assert_eq!(r.ultimo_passo_verificado.as_deref(), Some("p1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ligacao_mudanca_recusada_ou_desconhecida_nao_altera_nem_grava() {
+        let dir = pasta_de_teste("ligacao-recusa");
+        let mut s = Missoes::carregar(dir.clone());
+        s.adicionar(registro(missao()));
+        assert!(s.aprovar("ms-1", "impressao-velha").is_err());
+        assert!(s.pausar("nao-existe").is_err());
+        assert!(s.registrar_ultimo_passo("ms-1", "p-que-sumiu").is_err());
+        assert_eq!(s.registros()[0].missao.aprovada_impressao, None);
+        assert_eq!(s.registros()[0].ultimo_passo_verificado, None);
+        // Nada foi gravado: o arquivo não existe.
+        assert!(!dir.join(ARQUIVO_MISSOES).exists());
+    }
+
+    #[test]
+    fn ligacao_falha_de_gravacao_devolve_falso_sem_panico() {
+        let base = pasta_de_teste("ligacao-falha");
+        std::fs::create_dir_all(&base).unwrap();
+        // Um arquivo onde deveria haver uma pasta: criar a pasta falha.
+        let bloqueio = base.join("bloqueio");
+        std::fs::write(&bloqueio, b"x").unwrap();
+        let mut s = Missoes::carregar(bloqueio.join("sub"));
+        let foto = s.adicionar(registro(missao())).expect("mudou");
+        assert!(!foto.gravar());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ligacao_gravador_escreve_na_ordem_e_o_ultimo_estado_fica() {
+        let dir = pasta_de_teste("ligacao-ordem");
+        let mut s = Missoes::carregar(dir.clone());
+        let criada = s.adicionar(registro(missao())).expect("mudou");
+        let pausada = s.pausar("ms-1").unwrap().expect("pausou");
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(criada).unwrap();
+        tx.send(pausada).unwrap();
+        drop(tx);
+        // Com o canal fechado, o laço grava as duas fotos em ordem e termina.
+        laco_de_gravacao(rx);
+        assert!(relido(&dir).missao.pausada);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
