@@ -66,6 +66,19 @@ pub(crate) async fn upcoming_events(app: &AppHandle, from_ms: i64, to_ms: i64) -
     fontes::merge(reports, from_ms, to_ms).events
 }
 
+/// Como `upcoming_events`, e também se todas as fontes conectadas responderam (AP01: a pauta não
+/// trata uma fonte fora do ar como agenda vazia).
+pub(crate) async fn upcoming_events_com_estado(
+    app: &AppHandle,
+    from_ms: i64,
+    to_ms: i64,
+) -> (Vec<AgendaEvent>, bool) {
+    let reports = fontes::read_all(sources(app), from_ms, to_ms).await;
+    let view = fontes::merge(reports, from_ms, to_ms);
+    let completo = complete(&view.sources);
+    (view.events, completo)
+}
+
 /// Todas as fontes conectadas responderam (as não conectadas não contam)?
 fn complete(sources: &[SourceStatus]) -> bool {
     sources
