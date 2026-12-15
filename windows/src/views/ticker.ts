@@ -167,6 +167,7 @@ function place(
   row.el.style.transform = `translateY(${y}px)`;
   row.content.style.transform = `translateX(${-phase * 10}px) scale(${scale})`;
   row.el.style.opacity = String(opacity);
+  const shimmerOpacity = still ? 0 : clamp(1 - phase * 1.6, 0, 1);
   if (still) {
     row.chevron.style.opacity = "0";
     row.check.style.opacity = "1";
@@ -176,12 +177,13 @@ function place(
   } else {
     row.chevron.style.opacity = String(clamp(1 - phase * 2, 0, 1));
     row.check.style.opacity = String(clamp(phase * 2 - 1, 0, 1));
-    row.shimmer.style.opacity = String(clamp(1 - phase * 1.6, 0, 1));
+    row.shimmer.style.opacity = String(shimmerOpacity);
     row.dim.style.opacity = String(clamp(phase * 2 - 0.4, 0, 1));
     row.dim.style.color = DIM;
   }
   // An invisible shimmer must not keep the webview repainting.
-  row.shimmer.style.animationPlayState = still ? "paused" : "";
+  row.shimmer.style.animationPlayState =
+    !still && opacity > 0 && shimmerOpacity > 0 ? "" : "paused";
 }
 
 export class Ticker {
