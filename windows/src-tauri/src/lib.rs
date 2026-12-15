@@ -1870,6 +1870,7 @@ pub fn run() {
             vigia::vigia_check_now,
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
+            vigia::vigia_pauta_do_dia,
             rotinas::rotinas_view,
             rotinas::rotinas_salvar,
             rotinas::rotinas_aprovar,

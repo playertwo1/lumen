@@ -33,8 +33,11 @@ import {
   type FiltroPrecisa,
   type ProposalOverrides,
   pendencias,
+  acaoDaPauta,
   precisaDeVoce,
   propostaPronta,
+  type ItemPautaDia,
+  type PautaDia,
   type Remetente,
   remetentesMais,
   SNOOZE_MINUTES,
@@ -42,6 +45,7 @@ import {
   textoDaConversa,
   textoDoEmail,
 } from "../core/aba-dia";
+import { VigiaBridge } from "../core/vigia";
 import { githubAttentionCount, githubConnection } from "../core/aba-github";
 import type { HistorySession, HistoryState } from "../core/agent-usage";
 import {
@@ -411,6 +415,8 @@ interface PainelPayloadState {
   /** As tarefas do Lumen (lidas ao abrir o painel e depois de cada comando) e o padrão de aviso. */
   tasks: AsyncPaneState<TodoItem[]>;
   tasksShortcuts: TodoShortcutSettings | null;
+  /** AP01.2: a pauta de hoje do Meu dia (lida ao abrir e depois de cada mudança de tarefa). */
+  pauta: AsyncPaneState<PautaDia>;
   /** Meu dia: o texto do campo "Nova tarefa", se o modelo ainda pensa, a proposta na tela e o motivo de uma que falhou. */
   diaText: string;
   diaBusy: boolean;
@@ -522,6 +528,7 @@ function initialPayloadState(): PainelPayloadState {
     flashUndoLabel: "Restaurar",
     tasks: paneLoading(),
     tasksShortcuts: null,
+    pauta: paneLoading(),
     diaText: "",
     diaBusy: false,
     diaProposal: null,
@@ -3744,6 +3751,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       agentes,
       tarefas,
       retryTasks,
+      pauta: st.pauta,
+      retryPauta,
+      openPauta: openPautaItem,
       texto: st.diaText,
       // A proposta e o erro só aparecem aqui quando foram pedidos daqui (uma conversa ou um e-mail tem o seu).
       pensando: st.diaBusy && st.propostaDe === "dia",
@@ -4880,6 +4890,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Lê as tarefas de novo: ao abrir o painel e depois de concluir, adiar ou criar uma. */
   async function loadTasks() {
+    // A pauta de hoje depende das tarefas (e das outras fontes): relê junto, sem timer.
+    void loadPauta();
     if (!IS_TAURI) {
       st.tasks = paneReady([]);
       st.tasksShortcuts = null;
@@ -4904,6 +4916,48 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.tasks = paneLoading();
     draw();
     void loadTasks();
+  }
+
+  /** AP01.2: a pauta de hoje para o Meu dia. Só lê (o aviso do dia não muda); fora do app, vazia. */
+  async function loadPauta() {
+    if (!IS_TAURI) {
+      st.pauta = paneReady({ itens: [], indisponiveis: [] });
+      if (area === "dia") draw();
+      return;
+    }
+    const r = await VigiaBridge.pautaDoDia();
+    if (!shown) return;
+    st.pauta = r.ok
+      ? paneReady({
+          itens: r.value?.itens ?? [],
+          indisponiveis: r.value?.indisponiveis ?? [],
+        })
+      : paneError(r.error);
+    if (area === "dia") draw();
+  }
+
+  function retryPauta() {
+    st.pauta = paneLoading();
+    draw();
+    void loadPauta();
+  }
+
+  /**
+   * "Abrir" de um item da pauta (AP01.2): tarefa vai ao Hub em Tarefas; compromisso, à agenda do Hub;
+   * conversa, à aba Conversas do painel pelo id do cartão. Origem ambígua só abre a conversa: não cria
+   * compromisso nem tarefa.
+   */
+  function openPautaItem(item: ItemPautaDia) {
+    const acao = acaoDaPauta(item);
+    if (!acao) return;
+    if (acao.area === "tarefa") {
+      void TasksBridge.openPage(acao.taskId);
+    } else if (acao.area === "agenda") {
+      void Bridge.openSettingsWindow("agenda");
+    } else {
+      st.waSelected = acao.cartaoId;
+      select("whatsapp");
+    }
   }
 
   /** Uma falha do comando, em palavras (o Rust já diz o motivo). */

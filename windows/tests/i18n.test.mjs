@@ -48,6 +48,18 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  "Today's list",
+  "No reading: {source}",
+  "Nothing pending today.",
+  "I need to reply",
+  "I'm waiting for a reply",
+  "Commitment",
+  "Deadline",
+  "Origin to confirm",
+  "Opens the task in Tasks",
+  "Opens the agenda",
+  "Opens the conversation in Conversations",
+  "Origin to confirm: opens the conversation without creating a commitment",
   "Held notices",
   "Notify now",
   "Proactive notices paused",

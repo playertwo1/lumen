@@ -853,6 +853,7 @@ async fn coletar_pauta(
             titulo: t.text.clone(),
             vence_ms: vence_da_tarefa(&t),
             resolvido: false,
+            ambigua: false,
         })
         .collect();
     // AP01.3: conversas pelo cartão (id opaco). Lidas no mesmo travamento do resumo.
@@ -877,6 +878,7 @@ async fn coletar_pauta(
         titulo: e.title,
         vence_ms: (!e.all_day).then_some(e.start_ms),
         resolvido: false,
+        ambigua: false,
     }));
     let estados = vec![
         EstadoFonte {
@@ -893,6 +895,23 @@ async fn coletar_pauta(
         },
     ];
     (itens, estados)
+}
+
+/// AP01.2 (Meu dia): a pauta de hoje para o painel. Lê as mesmas fontes do resumo, uma vez, e não
+/// grava nem avisa nada: o aviso do dia continua sendo o de `texto_do_resumo`. Só a janela do painel
+/// (a ilha) pede; o painel mostra "Sem leitura" para a fonte que não respondeu.
+#[tauri::command]
+pub async fn vigia_pauta_do_dia(
+    window: WebviewWindow,
+    app: AppHandle,
+) -> Result<pauta::PautaView, String> {
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    if !PAUTA_ATIVA {
+        return Ok(pauta::PautaView::default());
+    }
+    let now = SystemClock.now_ms();
+    let (itens, estados) = coletar_pauta(&app, now).await;
+    Ok(pauta::view(&pauta::montar(itens, &estados, now)))
 }
 
 /// O prazo de uma tarefa de hoje (`aaaa-mm-dd` e `HH:MM`, horário de São Paulo). Sem hora, sem prazo.

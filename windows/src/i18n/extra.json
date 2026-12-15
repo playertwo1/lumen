@@ -1,6 +1,42 @@
 {
   "_about": "Strings only Windows and Linux show, keyed by their English text like the Mac's catalog, with every language but English. Written by hand; the base strings are in strings.json. See src/i18n/i18n.ts.",
   "strings": {
+    "Today's list": {
+      "pt-BR": "Pauta de hoje"
+    },
+    "No reading: {source}": {
+      "pt-BR": "Sem leitura: {source}"
+    },
+    "Nothing pending today.": {
+      "pt-BR": "Nada pendente hoje."
+    },
+    "I need to reply": {
+      "pt-BR": "Devo responder"
+    },
+    "I'm waiting for a reply": {
+      "pt-BR": "Aguardo resposta"
+    },
+    "Commitment": {
+      "pt-BR": "Compromisso"
+    },
+    "Deadline": {
+      "pt-BR": "Prazo"
+    },
+    "Origin to confirm": {
+      "pt-BR": "Origem a confirmar"
+    },
+    "Opens the task in Tasks": {
+      "pt-BR": "Abre a tarefa em Tarefas"
+    },
+    "Opens the agenda": {
+      "pt-BR": "Abre a agenda"
+    },
+    "Opens the conversation in Conversations": {
+      "pt-BR": "Abre a conversa na aba Conversas"
+    },
+    "Origin to confirm: opens the conversation without creating a commitment": {
+      "pt-BR": "Origem a confirmar: abre a conversa sem criar compromisso"
+    },
     "Synthetic data only": {
       "zh-Hans": "仅使用模拟数据", "hi": "केवल कृत्रिम डेटा", "es": "Solo datos sintéticos", "ar": "بيانات تجريبية فقط", "fr": "Données fictives uniquement", "bn": "শুধু কৃত্রিম তথ্য", "pt-BR": "Somente dados sintéticos", "ru": "Только тестовые данные", "id": "Hanya data sintetis", "de": "Nur synthetische Daten", "tr": "Yalnızca sentetik veriler", "ko": "합성 데이터만 사용", "ja": "合成データのみ"
     },
