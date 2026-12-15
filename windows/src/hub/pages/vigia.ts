@@ -89,6 +89,19 @@ function recordUnseenBriefs(v: VigiaView) {
   }
 }
 
+function isValidView(value: VigiaView | null | undefined): value is VigiaView {
+  return value != null && Array.isArray(value.vigias);
+}
+
+function defaultInterval(
+  defaults: Partial<Record<VigiaKind, number>> | null | undefined,
+  kind: VigiaKind,
+  fallback: number,
+): number {
+  const value = defaults?.[kind];
+  return typeof value === "number" && Number.isFinite(value) ? value : fallback;
+}
+
 export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     ctx.hero(
@@ -120,6 +133,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   );
   const feedCol = h("section", { class: "vg-feed" });
   const layout = h("div", { class: "vg-layout" }, configCol, feedCol);
+  layout.hidden = true;
   page.append(message.el, stateBox, layout);
 
   let view: VigiaView | null = null;
@@ -139,8 +153,10 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   function show(result: VigiaResult<VigiaView>) {
     if (left) return;
     message.clear();
-    if (!result.ok) {
+    if (!result.ok || !isValidView(result.value)) {
+      const errText = !result.ok ? result.error : "";
       if (!view) {
+        layout.hidden = true;
         clear(summaryBox);
         clear(beforeBox);
         clear(listBox);
@@ -150,19 +166,22 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         stateBox.append(
           errorState(
             "Não foi possível carregar os vigias",
-            result.error ||
+            errText ||
               "Não foi possível carregar o resumo e os vigias agora. Tente novamente em instantes.",
             () => reload(),
             "Tentar de novo",
           ),
         );
       } else {
-        message.show(result.error, { force: true });
+        message.show(errText || "Não foi possível carregar os vigias", {
+          force: true,
+        });
       }
       return;
     }
     clear(stateBox);
     view = result.value;
+    layout.hidden = false;
     if (editingId && !view.vigias.some((w) => w.id === editingId)) {
       editingId = null;
       editTarget = "";
@@ -196,7 +215,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     void VigiaBridge.update(w.id, editTarget.trim()).then((r) => {
-      if (r.ok) {
+      if (r.ok && isValidView(r.value)) {
         editingId = null;
         editTarget = "";
       }
@@ -212,7 +231,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     void VigiaBridge.checkNow(id).then((r) => {
       if (checkingId === id) checkingId = null;
       show(r);
-      if (!r.ok) draw();
+      if (!r.ok || !isValidView(r.value)) draw();
     });
   }
 
@@ -571,7 +590,11 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         KINDS.map((k): [VigiaKind, string] => [k, kindLabel(k)]),
         draft.kind,
         (k) => {
-          draft = { kind: k, target: "", interval: v.defaults[k] };
+          draft = {
+            kind: k,
+            target: "",
+            interval: defaultInterval(v.defaults, k, draft.interval),
+          };
           draw();
         },
         t("Watcher type"),
@@ -880,11 +903,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       draft.target.trim(),
       clampInterval(draft.interval, view.minInterval, view.maxInterval),
     ).then((r) => {
-      if (r.ok)
+      if (r.ok && isValidView(r.value))
         draft = {
           kind: draft.kind,
           target: "",
-          interval: view?.defaults[draft.kind] ?? draft.interval,
+          interval: defaultInterval(
+            r.value.defaults ?? view?.defaults,
+            draft.kind,
+            draft.interval,
+          ),
         };
       show(r);
     });
@@ -905,8 +932,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     void VigiaBridge.view()
       .then((r) => {
         // Uma leitura nova não apaga o que o dono estava escrevendo no formulário.
-        if (r.ok && !view)
-          draft = { ...draft, interval: r.value.defaults[draft.kind] };
+        if (r.ok && isValidView(r.value) && !view)
+          draft = {
+            ...draft,
+            interval: defaultInterval(
+              r.value.defaults,
+              draft.kind,
+              draft.interval,
+            ),
+          };
         show(r);
       })
       .finally(() => {

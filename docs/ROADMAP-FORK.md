@@ -222,6 +222,24 @@ Cada ficha divide o trabalho em fatias e exige as cinco rodadas do [Impeccable](
 - [ ] [MC10 · Vigias e resumo](superpowers/plans/mission-control/MC10.md) (M)
 - [ ] [MC11 · Decisão sobre expansão](superpowers/plans/mission-control/MC11.md) (P)
 
+### Assistente pessoal proativo no Windows
+
+Planejamento confirmado em 14/12/2026 para a frente posterior ao Mission Control. O piloto reúne pauta diária, pesquisa na web, ajuda contextual e uma missão entre navegador e editor. Começar pela AP00 quando chegar a vez da frente. As caixas representam o aceite da etapa. As fatias e as provas ficam nas fichas.
+
+[17 decisões](questionario/2026-12-14-lumen-proativo.md) · [Estudo dos seis projetos](superpowers/specs/2026-12-14-lumen-proativo.md) · [Arquitetura e contratos](superpowers/specs/2026-12-14-proativo-contratos.md) · [Plano](superpowers/plans/proativo/plano.md) · [Matriz de testes](superpowers/plans/proativo/validacao.md) · [Prompt para Claude](superpowers/plans/proativo/prompt-claude.md)
+
+- [ ] [AP00 · Base e limites](superpowers/plans/proativo/AP00.md) (P)
+- [ ] [AP01 · Dia e pendências](superpowers/plans/proativo/AP01.md) (M)
+- [ ] [AP02 · Radar de pesquisas e mudanças na internet](superpowers/plans/proativo/AP02.md) (G)
+- [ ] [AP03 · Ajuda contextual no Windows](superpowers/plans/proativo/AP03.md) (M)
+- [ ] [AP04 · Rotina entre navegador e PC](superpowers/plans/proativo/AP04.md) (G)
+- [ ] [AP05 · Ensaio, silêncio e retomada](superpowers/plans/proativo/AP05.md) (M)
+- [ ] [AP05a · Memória pessoal e privacidade](superpowers/plans/proativo/AP05a.md) (G)
+- [ ] [AP05b · Comunicação entre canais e dispositivos](superpowers/plans/proativo/AP05b.md) (M)
+- [ ] [AP05c · Criação e evolução de automações](superpowers/plans/proativo/AP05c.md) (G)
+- [ ] [AP05d · Seleção de agentes e gestão de cotas](superpowers/plans/proativo/AP05d.md) (G)
+- [ ] [AP06 · Piloto integrado no Windows](superpowers/plans/proativo/AP06.md) (M)
+
 ## 7. Pausadas (D-053)
 
 Só voltam com decisão do dono. O detalhe de cada uma está em [`arquivadas/pausadas/`](arquivadas/pausadas/); aqui fica só o que falta.
@@ -239,7 +257,6 @@ Só voltam com um caso de uso real e o escopo escolhido pelo dono. O registro co
 - **Segunda Mente no Windows:** escolher o escopo (captura e relatório, somente leitura ou paridade total), ler a D-042 e listar os plugins Flutter sem suporte no Windows.
 - **Ponte Notetaker → Segunda Mente pelo Google Drive**, com a gravação de reunião (microfone e som do computador, L-SP3): decidir salvar ao parar ou perguntar a cada chamada; aviso visível, opt-in e nada enviado sem ele.
 - **Conectores externos** (n8n, PowerToys, LocalSend, KDE Connect): só com um caso de uso descrito pelo dono, depois de rever licença e custo de manter.
-- **Ensinar rotina por demonstração:** só se "salvar como rotina" e a rotina por frase (O6) não bastarem num caso real; gravar só eventos de acessibilidade, sem vídeo, tela nem texto digitado. O OpenBot só faz isso gravando o navegador e com a CopilotKit Intelligence (serviço à parte).
 - **Ponte AG-UI (OpenBot, PR #24 fechado):** só se um agente externo precisar mostrar estado no Hub.
 - **OpenBot 01, consulta real** a um repositório público pelo cliente GitHub existente, sem chamadas em segundo plano.
 - **Conversar com o agente de código pelo ACP (L-LB6):** acompanhar e continuar uma sessão delegada pelo chat próprio ou pelo painel, com o pedido de permissão virando cartão do Lumen. Só se o teste real da J11 mostrar que falta. [Estudo](superpowers/specs/2026-12-11-estudo-langbot.md).

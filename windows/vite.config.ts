@@ -30,7 +30,8 @@ export default defineConfig({
         const title = titles[name] ?? "Lumen";
         return html
           .replace(/<html\b([^>]*?)\blang="[^"]*"/i, '<html$1lang="pt-BR"')
-          .replace(/<title>.*?<\/title>/i, `<title>${title}</title>`);
+          .replace(/<title>.*?<\/title>/i, `<title>${title}</title>`)
+          .replaceAll(">Loading…<", ">Carregando…<");
       },
     },
   ],
