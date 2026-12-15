@@ -2,8 +2,9 @@
 #![allow(dead_code)]
 
 // A missão entre navegador e PC (AP04): uma tarefa com passos, aprovação e retomada. **Núcleo puro**:
-// não chama ferramenta, não lê arquivo, não agenda e não grava nada. Quem chama passa o estado
-// (pausa global, permissão, ambiente) e recebe uma decisão.
+// não chama ferramenta, não lê arquivo, não agenda. Quem chama passa o estado (pausa global,
+// permissão, ambiente) e recebe uma decisão. A única E/S é a persistência no fim do arquivo
+// (`salvar_em`, `carregar_de`), e nenhum caminho do app a chama ainda.
 //
 // Regras centrais:
 // - a aprovação vale para o conteúdo visto (`impressao`); qualquer edição de escopo a tira;
@@ -11,12 +12,16 @@
 // - `decidir_passo` roda antes de cada passo, na ordem fixa documentada nele;
 // - efeito confirmado nunca se repete; efeito incerto é relido antes de qualquer nova tentativa.
 
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use crate::mochi::guardas::canonico;
 
 /// Continuidade da missão (D4): onde ela pode rodar quando não está observando a tela.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Modo {
     SomenteNaSessao,
     SegundoPlanoLocal,
@@ -53,14 +58,16 @@ impl Modo {
 }
 
 /// Por que a missão existe. Só `PedidoDireto` pontual e autorizado começa sozinho.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Origem {
     PedidoDireto,
     Sugestao,
     Recorrente,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Risco {
     Baixo,
     Medio,
@@ -80,7 +87,7 @@ impl Risco {
 /// Prefixo do destino que só lê. Qualquer outro destino é tratado como escrita.
 const PREFIXO_LEITURA: &str = "leitura:";
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Passo {
     pub id: String,
     pub ferramenta: String,
@@ -100,7 +107,7 @@ impl Passo {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Missao {
     pub id: String,
     pub versao: u32,
@@ -270,7 +277,8 @@ pub fn decidir_passo(
 
 // ── Efeito incerto e retomada ─────────────────────────────────────────────────
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum EstadoEfeito {
     NaoTentado,
     Confirmado,
@@ -279,7 +287,7 @@ pub enum EstadoEfeito {
     ComprovadamenteAusente,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tentativa {
     pub passo_id: String,
     /// `missao:versao:fonte:evento`. Tentativas da mesma ocorrência compartilham a chave.
@@ -433,6 +441,74 @@ pub fn retomar_missao(m: &mut Missao) -> Result<(), String> {
 /// Irreversível: a missão não volta, nem retomada nem aprovada.
 pub fn cancelar(m: &mut Missao) {
     m.cancelada = true;
+}
+
+// ── Persistência (AP04.7, parte pura) ─────────────────────────────────────────
+//
+// Grava, por missão: a versão aceita (o `Missao` inteiro), a impressão da aprovação, pausa e
+// cancelamento, as reservas de efeito, os efeitos conhecidos com o estado de cada um e o último
+// passo verificado. Não grava texto de mensagens nem nada além do que `Missao` já tem. A permissão
+// nunca vai ao disco: volta como não vigente e só vale depois de revalidada pelo chamador.
+// Nenhum caminho do app chama estas funções ainda (ligação nas fatias seguintes).
+
+const ARQUIVO_MISSOES: &str = "missoes.json";
+
+/// O que o chamador guarda de uma missão. `permissao_vigente` nunca vai ao disco: a carga a devolve
+/// `false` e só o chamador a põe em `true`, depois de revalidar o acesso.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Registro {
+    pub missao: Missao,
+    /// Chaves `missao:versao:fonte:evento` já reservadas antes de um efeito (ver `ja_reservada`).
+    #[serde(default)]
+    pub reservas: Vec<String>,
+    /// Efeitos conhecidos e o estado de cada um. Um incerto continua incerto após o reinício.
+    #[serde(default)]
+    pub tentativas: Vec<Tentativa>,
+    /// Id do último passo cujo efeito foi verificado.
+    #[serde(default)]
+    pub ultimo_passo_verificado: Option<String>,
+    #[serde(skip)]
+    pub permissao_vigente: bool,
+}
+
+/// Pasta do estado de missões: a mesma do resto do pró-ativo.
+pub fn dir() -> PathBuf {
+    super::estado::dir()
+}
+
+/// Grava todas as missões por um temporário e uma troca. Falha deixa o arquivo anterior intacto.
+pub fn salvar_em(dir: &Path, registros: &[Registro]) -> bool {
+    serde_json::to_vec(registros)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join(ARQUIVO_MISSOES), &bytes))
+        .is_ok()
+}
+
+/// Lê as missões. Arquivo ausente, ilegível ou de formato errado (inclusive uma missão com campo
+/// desconhecido) vira lista vazia: nada roda. Ao carregar, a aprovação só vale se a impressão
+/// recalculada bater com a gravada; senão a missão volta a aguardar aprovação.
+pub fn carregar_de(dir: &Path) -> Vec<Registro> {
+    let lidos: Vec<Registro> = std::fs::read(dir.join(ARQUIVO_MISSOES))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    lidos
+        .into_iter()
+        .map(|mut r| {
+            if !aprovada(&r.missao) {
+                r.missao.aprovada_impressao = None;
+            }
+            // O último passo verificado só conta se a missão ainda tem esse passo.
+            let existe = r
+                .ultimo_passo_verificado
+                .as_ref()
+                .is_some_and(|id| r.missao.passos.iter().any(|p| &p.id == id));
+            if !existe {
+                r.ultimo_passo_verificado = None;
+            }
+            r
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -832,5 +908,234 @@ mod tests {
             decidir(&m, &alto, OrigemChamada::Chat),
             Decisao::PedirClique(_)
         ));
+    }
+
+    // ── Persistência ──
+
+    fn pasta_de_teste(nome: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lumen-missao-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn registro(m: Missao) -> Registro {
+        Registro {
+            missao: m,
+            reservas: Vec::new(),
+            tentativas: Vec::new(),
+            ultimo_passo_verificado: None,
+            permissao_vigente: true,
+        }
+    }
+
+    #[test]
+    fn persistencia_ida_e_volta_preserva_aprovacao_efeitos_e_ultimo_passo() {
+        let dir = pasta_de_teste("ida-volta");
+        let mut m = missao();
+        aprovar_atual(&mut m);
+        let chave = "ms-1:1:pauta-local:reuniao-1".to_string();
+        let original = Registro {
+            reservas: vec![chave.clone()],
+            tentativas: vec![Tentativa {
+                passo_id: "p1".into(),
+                chave,
+                estado: EstadoEfeito::Confirmado,
+            }],
+            ultimo_passo_verificado: Some("p1".into()),
+            ..registro(m.clone())
+        };
+        assert!(salvar_em(&dir, &[original.clone()]));
+
+        let volta = carregar_de(&dir);
+        assert_eq!(volta.len(), 1);
+        assert_eq!(volta[0].missao, m);
+        assert!(aprovada(&volta[0].missao));
+        assert_eq!(volta[0].reservas, original.reservas);
+        assert_eq!(volta[0].tentativas, original.tentativas);
+        assert_eq!(volta[0].ultimo_passo_verificado.as_deref(), Some("p1"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_arquivo_ausente_ou_corrompido_vira_lista_vazia() {
+        let dir = pasta_de_teste("ausente-corrompido");
+        assert!(carregar_de(&dir).is_empty());
+
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(ARQUIVO_MISSOES), b"[ isto nao e json").unwrap();
+        assert!(carregar_de(&dir).is_empty());
+        // JSON de outro formato: também não roda nada.
+        std::fs::write(dir.join(ARQUIVO_MISSOES), br#"{"missoes":"sim"}"#).unwrap();
+        assert!(carregar_de(&dir).is_empty());
+        // Um único registro com modo desconhecido derruba o arquivo inteiro, sem virar outro modo.
+        assert!(salvar_em(&dir, &[registro(missao())]));
+        let caminho = dir.join(ARQUIVO_MISSOES);
+        let raw = std::fs::read_to_string(&caminho).unwrap();
+        assert!(raw.contains("navegador_isolado"));
+        std::fs::write(&caminho, raw.replace("navegador_isolado", "modo_inventado")).unwrap();
+        assert!(carregar_de(&dir).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_aprovacao_com_impressao_divergente_volta_a_aguardar() {
+        let dir = pasta_de_teste("impressao-divergente");
+        let mut m = missao();
+        aprovar_atual(&mut m);
+        assert!(salvar_em(&dir, &[registro(m)]));
+
+        // O objetivo muda no arquivo depois da aprovação (edição fora do app).
+        let caminho = dir.join(ARQUIVO_MISSOES);
+        let raw = std::fs::read_to_string(&caminho).unwrap();
+        assert!(raw.contains("Ler a pauta"));
+        std::fs::write(&caminho, raw.replace("Ler a pauta", "Ler outra pauta")).unwrap();
+
+        let volta = carregar_de(&dir).remove(0);
+        let r = &volta.missao;
+        assert!(!aprovada(r));
+        assert_eq!(r.aprovada_impressao, None);
+        assert_eq!(
+            montar_ficha(r, "", None, false, 0).estado,
+            "aguardando aprovação"
+        );
+        assert!(matches!(
+            decidir(r, &r.passos[0], OrigemChamada::Chat),
+            Decisao::Negar(_)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_reserva_evita_repeticao_apos_reinicio() {
+        let dir = pasta_de_teste("reserva");
+        let chave = "ms-1:1:editor:reuniao-1";
+        let mut reservas = Vec::new();
+        assert!(!ja_reservada(&mut reservas, chave));
+        assert!(salvar_em(
+            &dir,
+            &[Registro {
+                reservas,
+                ..registro(missao())
+            }]
+        ));
+
+        // Reinício: a segunda tentativa da mesma ocorrência vê a reserva; outra ocorrência não.
+        let mut volta = carregar_de(&dir).remove(0);
+        assert!(ja_reservada(&mut volta.reservas, chave));
+        assert!(!ja_reservada(
+            &mut volta.reservas,
+            "ms-1:1:editor:reuniao-2"
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_efeito_incerto_continua_incerto_e_nao_repete_sem_decisao() {
+        let dir = pasta_de_teste("incerto");
+        let chave = "ms-1:1:editor:reuniao-1".to_string();
+        let mut reservas = Vec::new();
+        ja_reservada(&mut reservas, &chave);
+        let tentativa = Tentativa {
+            passo_id: "p2".into(),
+            chave: chave.clone(),
+            estado: EstadoEfeito::Incerto,
+        };
+        assert!(salvar_em(
+            &dir,
+            &[Registro {
+                reservas,
+                tentativas: vec![tentativa],
+                ..registro(missao())
+            }]
+        ));
+
+        let volta = carregar_de(&dir).remove(0);
+        let t = &volta.tentativas[0];
+        assert_eq!(t.estado, EstadoEfeito::Incerto);
+        // Depois do reinício ainda é incerto: relê antes de qualquer nova tentativa.
+        assert_eq!(retomar(t), Acao::Revalidar);
+        // Sem prova na releitura, a decisão vai para o dono.
+        assert_eq!(apos_releitura(t, None), Acao::PedirDecisaoDoDono);
+        // A reserva da ocorrência também sobrevive.
+        let mut reservas = volta.reservas.clone();
+        assert!(ja_reservada(&mut reservas, &chave));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_cancelada_continua_cancelada_apos_reinicio() {
+        let dir = pasta_de_teste("cancelada");
+        let mut m = missao();
+        aprovar_atual(&mut m);
+        cancelar(&mut m);
+        assert!(salvar_em(&dir, &[registro(m)]));
+
+        let mut volta = carregar_de(&dir).remove(0).missao;
+        assert!(volta.cancelada);
+        assert!(retomar_missao(&mut volta).is_err());
+        pausar(&mut volta);
+        assert!(!volta.pausada);
+        let imp = impressao(&volta);
+        assert!(aprovar(&mut volta, &imp).is_err());
+        assert!(matches!(
+            decidir(&volta, &volta.passos[0], OrigemChamada::Chat),
+            Decisao::Parar(ref motivo) if motivo.contains("cancelada")
+        ));
+        assert_eq!(montar_ficha(&volta, "", None, false, 0).estado, "cancelada");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_permissao_volta_nao_vigente_e_revogada_apos_carga_para() {
+        let dir = pasta_de_teste("permissao");
+        let mut m = missao();
+        aprovar_atual(&mut m);
+        pausar(&mut m);
+        // A permissão estava vigente antes do reinício; o disco não guarda isso.
+        assert!(salvar_em(&dir, &[registro(m)]));
+
+        let mut volta = carregar_de(&dir).remove(0);
+        assert!(volta.missao.pausada);
+        assert!(!volta.permissao_vigente);
+        retomar_missao(&mut volta.missao).unwrap();
+        let p = volta.missao.passos[0].clone();
+        let decidir_com = |vigente: bool| {
+            decidir_passo(&volta.missao, &p, OrigemChamada::Chat, false, vigente, true)
+        };
+        // Sem revalidar, para antes de qualquer ação.
+        assert!(matches!(
+            decidir_com(volta.permissao_vigente),
+            Decisao::Parar(ref motivo) if motivo.contains("Revalidar")
+        ));
+        // Revalidado, o passo roda; revogado depois da carga, volta a parar.
+        assert_eq!(decidir_com(true), Decisao::Executar);
+        assert!(matches!(decidir_com(false), Decisao::Parar(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_ultimo_passo_so_vale_se_a_missao_ainda_o_tem() {
+        let dir = pasta_de_teste("ultimo-passo");
+        let r = Registro {
+            ultimo_passo_verificado: Some("p-que-sumiu".into()),
+            ..registro(missao())
+        };
+        assert!(salvar_em(&dir, &[r]));
+        assert_eq!(carregar_de(&dir)[0].ultimo_passo_verificado, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_salvar_substitui_sem_deixar_temporario() {
+        let dir = pasta_de_teste("atomica");
+        assert!(salvar_em(&dir, &[]));
+        assert!(salvar_em(&dir, &[registro(missao())]));
+        assert_eq!(carregar_de(&dir).len(), 1);
+        let nomes: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(nomes, vec![ARQUIVO_MISSOES.to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

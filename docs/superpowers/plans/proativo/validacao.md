@@ -50,7 +50,9 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP01 conversas (devo responder / aguardo) | — | não integradas | NOT_RUN | AP01.3 aberta |
 | AP01 resposta antes da entrega e segunda abertura do dia | — | funções puras testadas, não ligadas à entrega | NOT_VERIFIED na entrega | ligar em passo seguinte |
 | AP01 no Windows real | — | — | NOT_RUN | CP6 e CP9 do dono |
-| AP04 três cenários (direto, sugestão, recorrente), edição de escopo, permissão vencida | `cargo test --lib proativo::missao`, 21 aprovados | pedido direto autorizado começa; sugestão e recorrente aguardam aprovação; editar invalida | PASS sintético | `proativo/missao.rs` |
+| AP04 persistência: ida e volta, ausente, corrompido, impressão divergente, reserva após reinício, incerto, cancelada, permissão revogada após carga | `cargo test --lib proativo::missao`, 30 aprovados (9 de persistência) | aprovação com impressão divergente volta a aguardar; reserva e efeito incerto sobrevivem; cancelada não volta; permissão volta não vigente | PASS sintético | `proativo/missao.rs` (`salvar_em`, `carregar_de`) |
+| AP04 persistência no Windows real e ligação ao app | — | não ligada ao ciclo do app | NOT_RUN | AP04.7 demais partes |
+| AP04 três cenários (direto, sugestão, recorrente), edição de escopo, permissão vencida | `cargo test --lib proativo::missao`, 30 aprovados | pedido direto autorizado começa; sugestão e recorrente aguardam aprovação; editar invalida | PASS sintético | `proativo/missao.rs` |
 | AP04 só leitura, revogação na pausa, terceiros, chat x agendador | idem | `decidir_passo` para antes de escrever; envio a terceiros sempre pede clique | PASS sintético | `proativo/missao.rs` |
 | AP04 queda após digitar, documento trocado, sem duplicar | idem | confirmado nunca repete; incerto revalida e sem prova pede o dono | PASS sintético | `proativo/missao.rs` |
 | AP04 execução real entre navegador e editor | — | não há execução real | NOT_RUN | teste com o dono |
@@ -69,4 +71,5 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP05 D7 reunião, exceções críticas, regra do app sobre inferida, frequência | idem | uma entrega por assunto; ignorar sugestões não silencia crítica | PASS sintético | `proativo/silencio.rs` |
 | AP05 ensaio igual à execução, sem efeitos, invalidado ao editar | idem | `ensaiar` usa `decidir` | PASS sintético | `proativo/silencio.rs` |
 | AP05 persistência do silêncio: ida e volta, arquivo ausente ou corrompido, vencido no reinício, pausa global | `cargo test --lib proativo::silencio`, 23 aprovados | concentração, privado e pausa sobrevivem; vencidos e resolvidos saem na carga; arquivo ruim vira padrão | PASS sintético | `proativo/silencio.rs` |
-| AP05 UI da prévia, retorno do Windows real, reinício do app instalado | — | não existe | NOT_RUN | teste com o dono |
+| AP05 silêncio ligado ao ciclo: carga na partida com arquivo válido, ausente ou corrompido; gravação após cada mudança de modo; mudança sem efeito não grava; falha de gravação sem pânico; ordem do gravador | `cargo test --lib proativo::silencio` (29 aprovados); `cargo test --lib proativo` (208 aprovados); `cargo test --lib vigia` (71 aprovados) | a última mudança fica no disco; arquivo ruim vira padrão; falha só registra log | PASS sintético | `proativo/silencio.rs`, `lib.rs` (setup) |
+| AP05 chamador real dos modos (comando ou sinal do app), UI da prévia, retorno do Windows real, reinício do app instalado | — | nenhum chamador ainda; não existe UI | NOT_RUN | teste com o dono |

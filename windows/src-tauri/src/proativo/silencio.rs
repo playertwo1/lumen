@@ -3,8 +3,9 @@
 // Decide, para um aviso, se ele sai (`Entregar`), espera (`Segurar`) ou morre (`Bloquear`). As regras
 // de decisão são puras: as funções recebem o tempo de fora (`agora_ms`, `minuto_do_dia`) e nada lê o
 // relógio. O ensaio usa exatamente a mesma `decidir` da execução e não tem efeito. A persistência
-// (`salvar_em`, `carregar_de`) fica no fim do arquivo e é a única parte com E/S. Ligado nas fatias
-// seguintes.
+// (`salvar_em`, `carregar_de`) fica no fim do arquivo e é a única parte com E/S. O estado vivo
+// (`Silencio`) é carregado na partida (`carregar_na_partida`) e cada mudança de modo sai por um
+// gravador em segundo plano, sem bloquear a UI.
 //
 // Regra de ordem (fixa, ver docs/superpowers/specs/2026-12-15-ap05-silencio.md):
 // pausa global -> privado (não muda nada) -> resolvido/vencido -> concentração absoluta ->
@@ -16,10 +17,12 @@
 #![allow(dead_code)] // AP05: ligado nas fatias seguintes
 
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use super::dose::Clock;
+use super::dose::{Clock, SystemClock};
 use super::estado::hash_id;
 
 /// Silêncio nunca aceita um pedido de aprovação. Constante de contrato, não configurável.
@@ -502,6 +505,143 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
         },
         retidos,
     }
+}
+
+// ── Ligação ao ciclo do app ──────────────────────────────────────────────────
+//
+// Todo modo muda por `Silencio`, que é o único ponto de escrita do estado. Quando a mudança altera
+// algo, devolve uma `Foto` e quem chamou a entrega ao gravador. O gravador é uma thread só, que
+// escreve na ordem de chegada e espera por trabalho sem timer (D10). Falha de gravação vira um
+// registro de log sem conteúdo; nunca derruba o app nem bloqueia a UI.
+
+/// Estado de silêncio vivo no app. Cada `definir_*` devolve `Some(Foto)` só se algo mudou.
+pub struct Silencio {
+    dir: PathBuf,
+    estado: EstadoSilencio,
+}
+
+/// O que vai ao disco: a foto do estado no instante da mudança.
+#[derive(Debug)]
+pub struct Foto {
+    dir: PathBuf,
+    modos: Modos,
+    retidos: Vec<Aviso>,
+}
+
+impl Foto {
+    /// Grava de forma síncrona. Falha vira `false`, e quem chamou registra sem conteúdo.
+    pub fn gravar(&self) -> bool {
+        salvar_em(&self.dir, &self.modos, &self.retidos)
+    }
+}
+
+impl Silencio {
+    pub fn carregar(dir: PathBuf, relogio: &dyn Clock) -> Self {
+        let estado = carregar_de(&dir, relogio);
+        Self { dir, estado }
+    }
+
+    pub fn modos(&self) -> &Modos {
+        &self.estado.modos
+    }
+
+    pub fn retidos(&self) -> &[Aviso] {
+        &self.estado.retidos
+    }
+
+    pub fn definir_concentracao(&mut self, ate_ms: Option<i64>) -> Option<Foto> {
+        self.mudar(|modos, _| modos.concentracao_absoluta_ate_ms = ate_ms)
+    }
+
+    pub fn definir_privado(&mut self, ligado: bool) -> Option<Foto> {
+        self.mudar(|modos, _| modos.privado = ligado)
+    }
+
+    pub fn definir_pausa_global(&mut self, ligada: bool) -> Option<Foto> {
+        self.mudar(|modos, _| modos.pausa_global = ligada)
+    }
+
+    pub fn definir_retidos(&mut self, retidos: Vec<Aviso>) -> Option<Foto> {
+        self.mudar(|_, atuais| *atuais = retidos)
+    }
+
+    /// Aplica a mudança. Sem diferença, não há o que gravar.
+    fn mudar(&mut self, f: impl FnOnce(&mut Modos, &mut Vec<Aviso>)) -> Option<Foto> {
+        let antes = self.estado.clone();
+        f(&mut self.estado.modos, &mut self.estado.retidos);
+        (self.estado != antes).then(|| Foto {
+            dir: self.dir.clone(),
+            modos: self.estado.modos.clone(),
+            retidos: self.estado.retidos.clone(),
+        })
+    }
+}
+
+/// Gravador único. Se a thread não puder subir, `GRAVADOR` fica vazio e cada foto vira registro de
+/// falha, sem afetar o resto do app.
+static GRAVADOR: LazyLock<Option<Sender<Foto>>> = LazyLock::new(|| {
+    let (tx, rx) = mpsc::channel();
+    std::thread::Builder::new()
+        .name("proativo-silencio".into())
+        .spawn(move || laco_de_gravacao(rx))
+        .ok()
+        .map(|_| tx)
+});
+
+/// Grava cada foto na ordem de chegada, até o canal fechar. Assim a última mudança é a que fica.
+fn laco_de_gravacao(rx: Receiver<Foto>) {
+    for foto in rx {
+        if !foto.gravar() {
+            registrar_falha();
+        }
+    }
+}
+
+fn registrar_falha() {
+    crate::log::line("proativo: não foi possível gravar o silêncio");
+}
+
+fn enviar_para_gravacao(foto: Foto) {
+    let enviada = GRAVADOR.as_ref().is_some_and(|tx| tx.send(foto).is_ok());
+    if !enviada {
+        registrar_falha();
+    }
+}
+
+/// Estado do app. A trava é folha: nunca se toma outra trava com ela segura.
+static SILENCIO: LazyLock<Mutex<Silencio>> =
+    LazyLock::new(|| Mutex::new(Silencio::carregar(dir(), &SystemClock)));
+
+fn alterar_no_app(f: impl FnOnce(&mut Silencio) -> Option<Foto>) {
+    let foto = {
+        let mut silencio = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&mut silencio)
+    };
+    if let Some(foto) = foto {
+        enviar_para_gravacao(foto);
+    }
+}
+
+/// Carrega o silêncio salvo. Chamado uma vez na partida (`setup` do app), antes de qualquer mudança.
+pub fn carregar_na_partida() {
+    LazyLock::force(&SILENCIO);
+}
+
+/// Concentração absoluta até o instante dado (`None` desliga).
+pub fn definir_concentracao(ate_ms: Option<i64>) {
+    alterar_no_app(|s| s.definir_concentracao(ate_ms));
+}
+
+pub fn definir_privado(ligado: bool) {
+    alterar_no_app(|s| s.definir_privado(ligado));
+}
+
+pub fn definir_pausa_global(ligada: bool) {
+    alterar_no_app(|s| s.definir_pausa_global(ligada));
+}
+
+pub fn definir_retidos(retidos: Vec<Aviso>) {
+    alterar_no_app(|s| s.definir_retidos(retidos));
 }
 
 #[cfg(test)]
@@ -1197,6 +1337,141 @@ mod tests {
             .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
             .collect();
         assert_eq!(nomes, vec![ARQUIVO_SILENCIO.to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ligacao_carga_na_partida_com_arquivo_valido_restaura_modos_e_retidos() {
+        let dir = pasta_de_teste("ligacao-valido");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let modos = Modos {
+            concentracao_absoluta_ate_ms: Some(t + 3_600_000),
+            privado: true,
+            pausa_global: true,
+            ..Modos::default()
+        };
+        let mut retido = aviso("r1", "pagamento", Prioridade::Critica);
+        retido.vence_ms = Some(t + 86_400_000);
+        assert!(salvar_em(&dir, &modos, &[retido]));
+
+        let s = Silencio::carregar(dir.clone(), &relogio);
+        assert_eq!(s.modos().concentracao_absoluta_ate_ms, Some(t + 3_600_000));
+        assert!(s.modos().privado);
+        assert!(s.modos().pausa_global);
+        assert_eq!(s.retidos().len(), 1);
+        assert_eq!(s.retidos()[0].id, "r1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ligacao_carga_na_partida_com_arquivo_ausente_ou_corrompido_vira_padrao() {
+        let dir = pasta_de_teste("ligacao-ruim");
+        std::fs::create_dir_all(&dir).unwrap();
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+
+        // Ausente: padrão, nada silenciado.
+        let s = Silencio::carregar(dir.clone(), &relogio);
+        assert_eq!(s.modos(), &Modos::default());
+        assert!(s.retidos().is_empty());
+
+        // Corrompido: também padrão, sem pânico.
+        std::fs::write(dir.join(ARQUIVO_SILENCIO), b"{ isto nao e json").unwrap();
+        let s = Silencio::carregar(dir.clone(), &relogio);
+        assert_eq!(s.modos(), &Modos::default());
+        assert!(s.retidos().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ligacao_cada_mudanca_de_modo_grava_e_sobrevive_a_nova_carga() {
+        let dir = pasta_de_teste("ligacao-mudancas");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+
+        // Cada mudança gera uma foto; gravada, o arquivo já reflete o novo valor.
+        let foto = s.definir_concentracao(Some(t + 3_600_000)).expect("mudou");
+        assert!(foto.gravar());
+        assert_eq!(
+            carregar_de(&dir, &relogio)
+                .modos
+                .concentracao_absoluta_ate_ms,
+            Some(t + 3_600_000)
+        );
+
+        let foto = s.definir_privado(true).expect("mudou");
+        assert!(foto.gravar());
+        assert!(carregar_de(&dir, &relogio).modos.privado);
+
+        let foto = s.definir_pausa_global(true).expect("mudou");
+        assert!(foto.gravar());
+        assert!(carregar_de(&dir, &relogio).modos.pausa_global);
+
+        let foto = s
+            .definir_retidos(vec![aviso("r1", "pagamento", Prioridade::Alta)])
+            .expect("mudou");
+        assert!(foto.gravar());
+        assert_eq!(carregar_de(&dir, &relogio).retidos.len(), 1);
+
+        // Desligar também grava: a última mudança é a que fica.
+        let foto = s.definir_privado(false).expect("mudou");
+        assert!(foto.gravar());
+        assert!(!carregar_de(&dir, &relogio).modos.privado);
+
+        // Uma nova carga, como na partida seguinte, vê o mesmo estado.
+        let volta = Silencio::carregar(dir.clone(), &relogio);
+        assert_eq!(
+            volta.modos().concentracao_absoluta_ate_ms,
+            Some(t + 3_600_000)
+        );
+        assert!(!volta.modos().privado);
+        assert!(volta.modos().pausa_global);
+        assert_eq!(volta.retidos().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ligacao_mudanca_sem_efeito_nao_gera_gravacao() {
+        let dir = pasta_de_teste("ligacao-sem-efeito");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        assert!(s.definir_privado(false).is_none());
+        assert!(s.definir_pausa_global(false).is_none());
+        assert!(s.definir_concentracao(None).is_none());
+        assert!(s.definir_retidos(Vec::new()).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn ligacao_falha_de_gravacao_devolve_falso_sem_panico() {
+        let base = pasta_de_teste("ligacao-falha");
+        std::fs::create_dir_all(&base).unwrap();
+        // Um arquivo onde deveria haver uma pasta: criar a pasta falha.
+        let bloqueio = base.join("bloqueio");
+        std::fs::write(&bloqueio, b"x").unwrap();
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut s = Silencio::carregar(bloqueio.join("sub"), &relogio);
+        let foto = s.definir_privado(true).expect("mudou");
+        assert!(!foto.gravar());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn ligacao_gravador_escreve_na_ordem_e_o_ultimo_estado_fica() {
+        let dir = pasta_de_teste("ligacao-ordem");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        let ligada = s.definir_privado(true).expect("mudou");
+        let desligada = s.definir_privado(false).expect("mudou");
+
+        let (tx, rx) = mpsc::channel();
+        tx.send(ligada).unwrap();
+        tx.send(desligada).unwrap();
+        drop(tx);
+        // Com o canal fechado, o laço termina depois de gravar as duas fotos em ordem.
+        laco_de_gravacao(rx);
+        assert!(!carregar_de(&dir, &relogio).modos.privado);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
