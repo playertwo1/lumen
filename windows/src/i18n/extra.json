@@ -10213,11 +10213,20 @@
     "Your browser is open and ready for Lumen.": {
       "pt-BR": "O seu navegador está aberto e pronto para o Lumen."
     },
-    "Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.": {
-      "pt-BR": "O seu navegador não está aberto para o Lumen. Abra o Chrome ou o Edge com o comando abaixo; o Lumen nunca o abre por você."
+    "Your browser is not open for Lumen. Click the button below to open it; Lumen only opens it when you click.": {
+      "pt-BR": "O seu navegador não está aberto para o Lumen. Clique no botão abaixo para abri-lo; o Lumen só o abre quando você clica."
     },
-    "Chrome and Edge only open the port with a profile folder of their own, so log in to your sites once in that window. This command opens it:": {
-      "pt-BR": "O Chrome e o Edge só abrem a porta com uma pasta de perfil própria, então entre nos seus sites uma vez nessa janela. Este comando a abre:"
+    "Opening the browser…": {
+      "pt-BR": "Abrindo o navegador…"
+    },
+    "Open the browser for Lumen": {
+      "pt-BR": "Abrir o navegador para o Lumen"
+    },
+    "It opens Chrome (or Edge, if Chrome is missing) in a window of its own for Lumen. Log in to your sites once in that window; it remembers them next time.": {
+      "pt-BR": "Abre o Chrome (ou o Edge, se não houver Chrome) numa janela própria do Lumen. Entre nos seus sites uma vez nessa janela; ela lembra deles da próxima vez."
+    },
+    "Prefer to open it yourself?": {
+      "pt-BR": "Prefere abrir você mesmo?"
     },
     "Can browse the web": {
       "pt-BR": "Pode navegar na web"

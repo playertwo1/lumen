@@ -8,8 +8,10 @@ import { liveBannerSlot } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
 import {
   IlhaBridge,
+  weatherEmoji,
   weatherLine,
   type Weather,
+  type WeatherDay,
   type WeatherCity,
   type WeatherConfig,
 } from "../../core/ilha-info";
@@ -17,6 +19,40 @@ import type { HubContext } from "../shell";
 import { button, card, row, segmented } from "../ui";
 
 const SEARCH_DELAY_MS = 400;
+const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+/** "hoje", "amanhã" ou o dia da semana; a data vem da cidade, então não passa por fuso. */
+function dayName(date: string, index: number): string {
+  if (index === 0) return "Hoje";
+  if (index === 1) return "Amanhã";
+  const [y, m, d] = date.split("-").map(Number);
+  return WEEKDAYS[new Date(Date.UTC(y, m - 1, d)).getUTCDay()] ?? date;
+}
+
+function dayCard(day: WeatherDay, index: number, unit: string): HTMLElement {
+  const rain =
+    day.rainPct != null && day.rainPct >= 20 ? `💧 ${day.rainPct}%` : "";
+  const card = h(
+    "div",
+    {
+      class: "clima-day",
+      title: day.label,
+      role: "listitem",
+      "aria-label": `${dayName(day.date, index)}: ${day.label}, máxima ${day.max}°, mínima ${day.min}°${rain ? `, chance de chuva ${day.rainPct}%` : ""}`,
+    },
+    h("div", { class: "clima-day-name", text: dayName(day.date, index) }),
+    h("div", { class: "clima-day-icon", text: weatherEmoji(day.icon) }),
+    h(
+      "div",
+      { class: "clima-day-temp" },
+      h("strong", { text: `${day.max}°` }),
+      h("span", { text: ` ${day.min}°` }),
+    ),
+    h("div", { class: "clima-day-rain", text: rain }),
+  );
+  card.dataset.unit = unit;
+  return card;
+}
 
 export async function climaPage(page: HTMLElement, ctx: HubContext) {
   page.append(
@@ -126,6 +162,27 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
       forecast.ok && forecast.value
         ? weatherLine(forecast.value as Weather, Date.now())
         : "Sem previsão agora. A ilha tenta de novo mais tarde.";
+    const days =
+      forecast.ok && forecast.value
+        ? ((forecast.value as Weather).days ?? [])
+        : [];
+    if (days.length) {
+      current.append(
+        h(
+          "div",
+          { class: "hub-row" },
+          h(
+            "div",
+            {
+              class: "clima-days",
+              role: "list",
+              "aria-label": "Próximos dias",
+            },
+            ...days.map((day, i) => dayCard(day, i, config.unit)),
+          ),
+        ),
+      );
+    }
   }
 
   function drawResults(list: WeatherCity[]) {

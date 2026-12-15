@@ -83,6 +83,9 @@ export const GithubContaBridge = {
     ask<ContaGithub>("github_conta_usar_gh"),
   desconectar: (): Promise<AskResult<ContaGithub>> =>
     ask<ContaGithub>("github_conta_desconectar"),
+  /** Os repositórios da conta do `gh`, para escolher com um clique. */
+  repos: (): Promise<AskResult<string[]>> =>
+    ask<string[]>("github_conta_repos"),
   entrar: (): Promise<AskResult<"terminal" | "instalar">> =>
     ask<"terminal" | "instalar">("github_conta_entrar"),
 };

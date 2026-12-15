@@ -52,6 +52,11 @@ import {
 } from "../core/ajudantes";
 import type { AskResult } from "../core/ask";
 import {
+  conflictNote,
+  type OrbitActionResult,
+  type OrbitCard,
+} from "../core/orbit";
+import {
   type AsyncPaneState,
   mapPaneState,
   paneData,
@@ -193,6 +198,7 @@ import {
   type ToggleDoneOutcome,
   todayIsoLocal,
   type UpdateTaskInput,
+  DEFAULT_SHORTCUT_SETTINGS,
 } from "../core/tasks";
 import { type TodayUsage, UsoHoje } from "../core/uso-hoje";
 import {
@@ -240,7 +246,7 @@ import {
 } from "./aba-agentes-hoje";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { githubTab } from "./aba-github";
-import { abaQuadro, colunasDoQuadro } from "./aba-quadro";
+import { abaQuadro, colunasDoQuadro, fecharEditorOrbit } from "./aba-quadro";
 import {
   filterGroup,
   itemActionLabel,
@@ -299,8 +305,9 @@ interface MailItem {
 }
 
 /** O que o painel pede à ilha. */
-export interface PainelActions
-  extends Partial<Pick<ViewActions, "blip" | "keyboard">> {
+export interface PainelActions extends Partial<
+  Pick<ViewActions, "blip" | "keyboard">
+> {
   /** Esc: o painel encolhe de volta ao tamanho de antes. */
   closePainel(): void;
   /** A permissão em espera: o mesmo caminho do cartão da ilha. */
@@ -347,6 +354,8 @@ interface PainelPayloadState {
   quadroDone: boolean;
   quadroHighlight: string | null;
   quadroError: string;
+  /** Os cartões do Orbit com data, hora e token de uso único, por id do cartão (botões do Quadro). */
+  orbit: Record<string, OrbitCard>;
   waMessages: AsyncPaneState<PanelMessages>;
   waDraft: string;
   /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
@@ -469,6 +478,7 @@ function initialPayloadState(): PainelPayloadState {
     quadroDone: false,
     quadroHighlight: null,
     quadroError: "",
+    orbit: {},
     waMessages: paneLoading(),
     waDraft: "",
     waReply: "",
@@ -754,10 +764,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       withRows(() => applyRefreshDraw(false));
   }
 
+  /** Os cartões do Orbit com token (Concluir e Prazo no Quadro); só redesenha se algo mudou. */
+  async function loadOrbit() {
+    if (!shown) return;
+    const mine = st;
+    const r = await PainelBridge.orbitCards();
+    if (!shown || st !== mine) return;
+    const next: Record<string, OrbitCard> = {};
+    if (r.ok && Array.isArray(r.value)) for (const c of r.value) next[c.id] = c;
+    if (JSON.stringify(next) === JSON.stringify(st.orbit)) return;
+    st.orbit = next;
+    if (area === "quadro") draw();
+  }
+
   function applyBoardResult(b: AskResult<KanbanBoard>) {
     if (b.ok) {
       st.board = b.value;
       st.quadroError = "";
+      if (st.board?.cards?.some((c) => c.kind === "orbit")) void loadOrbit();
+      else st.orbit = {};
     } else {
       st.quadroError = failureText(b.error);
       if (area !== "quadro") setFlash(st.quadroError);
@@ -2871,30 +2896,26 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ? tagsByMail(st.triage.items)
       : new Map<string, TriageTag>();
     const items: MailItem[] = [
-      ...cards.map(
-        (c): MailItem => ({
-          id: c.id,
-          card: c,
-          message: null,
-          sender: c.mail?.sender ?? c.title,
-          subject: c.mail?.subject || c.title,
-          at: c.lastTs,
-          unread: false,
-          tag: null,
-        }),
-      ),
-      ...live.map(
-        (m): MailItem => ({
-          id: mailLiveId(m),
-          card: null,
-          message: m,
-          sender: senderName(m),
-          subject: m.subject,
-          at: m.date,
-          unread: true,
-          tag: null,
-        }),
-      ),
+      ...cards.map((c): MailItem => ({
+        id: c.id,
+        card: c,
+        message: null,
+        sender: c.mail?.sender ?? c.title,
+        subject: c.mail?.subject || c.title,
+        at: c.lastTs,
+        unread: false,
+        tag: null,
+      })),
+      ...live.map((m): MailItem => ({
+        id: mailLiveId(m),
+        card: null,
+        message: m,
+        sender: senderName(m),
+        subject: m.subject,
+        at: m.date,
+        unread: true,
+        tag: null,
+      })),
     ].map((x) => ({
       ...x,
       tag: tags.get(mailKey(x.sender, x.subject)) ?? null,
@@ -3776,6 +3797,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         select(to);
       },
       move: (card, to) => void moveCard(card, to),
+      orbit: st.orbit,
+      orbitComplete: (card) => void completeOrbitCard(card),
+      orbitReschedule: (card, dueOn, dueTime) =>
+        void rescheduleOrbitCard(card, dueOn, dueTime),
+      orbitRemind: (card, dueOn, dueTime) =>
+        void remindOrbitCard(card, dueOn, dueTime),
+      redraw: () => draw(),
       toggleDone: () => {
         st.quadroDone = !st.quadroDone;
         draw();
@@ -3792,6 +3820,100 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         }
       },
     });
+  }
+
+  /** Depois de gravar no Orbit: o aviso (ou o conflito), o quadro e os tokens lidos de novo. */
+  async function afterOrbitWrite(
+    r: AskResult<OrbitActionResult>,
+    okText: string,
+  ) {
+    if (r.ok) {
+      fecharEditorOrbit();
+      st.quadroError = "";
+      setFlash(r.value.conflict ? conflictNote(r.value.current) : okText);
+    } else {
+      st.quadroError = failureText(r.error);
+    }
+    const b = await PainelBridge.board();
+    if (!shown) return;
+    if (b.ok) st.board = b.value;
+    const cards = await PainelBridge.orbitCards();
+    if (!shown) return;
+    st.orbit = {};
+    if (cards.ok && Array.isArray(cards.value))
+      for (const c of cards.value) st.orbit[c.id] = c;
+    drawToday();
+    draw();
+  }
+
+  /** "Concluir" num cartão do Orbit: o mesmo clique de aprovação da M1 e a gravação pelo MCP dele. */
+  async function completeOrbitCard(card: OrbitCard) {
+    if (busy) return;
+    busy = true;
+    st.quadroError = "";
+    draw();
+    const r = await PainelBridge.orbitComplete(card);
+    busy = false;
+    if (!shown) return;
+    await afterOrbitWrite(r, "Pendência concluída no Orbit.");
+  }
+
+  /** "Salvar prazo": muda data e hora no Orbit; data vazia tira o prazo. */
+  async function rescheduleOrbitCard(
+    card: OrbitCard,
+    dueOn: string,
+    dueTime: string,
+  ) {
+    if (busy) return;
+    busy = true;
+    st.quadroError = "";
+    draw();
+    const r = await PainelBridge.orbitReschedule(card, dueOn, dueTime);
+    busy = false;
+    if (!shown) return;
+    await afterOrbitWrite(
+      r,
+      dueOn ? "Prazo atualizado no Orbit." : "Prazo removido no Orbit.",
+    );
+  }
+
+  /** "Criar alarme": uma tarefa do Lumen com a data e a hora escolhidas. Nada é gravado no Orbit. */
+  async function remindOrbitCard(
+    card: OrbitCard,
+    dueOn: string,
+    dueTime: string,
+  ) {
+    if (busy) return;
+    if (!dueOn || !dueTime) {
+      st.quadroError = "Escolha a data e a hora do alarme.";
+      draw();
+      return;
+    }
+    busy = true;
+    st.quadroError = "";
+    draw();
+    try {
+      await TasksBridge.confirmProposal({
+        text: `Orbit: ${card.title}`,
+        due_date: dueOn,
+        due_time: dueTime,
+        alert_minutes: (st.tasksShortcuts ?? DEFAULT_SHORTCUT_SETTINGS)
+          .default_alert_minutes,
+      });
+    } catch (err) {
+      busy = false;
+      if (!shown) return;
+      st.quadroError = failureText(err);
+      return draw();
+    }
+    busy = false;
+    if (!shown) return;
+    fecharEditorOrbit();
+    setFlash(
+      `Alarme criado para ${dueOn.split("-").reverse().slice(0, 2).join("/")} ${dueTime}.`,
+    );
+    draw();
+    void loadTasks();
   }
 
   /** "Mover para…" na aba Quadro: o Rust devolve o quadro com os tokens novos; em erro, lê de novo. */

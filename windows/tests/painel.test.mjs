@@ -6796,3 +6796,96 @@ test("aba Quadro: cartões do Orbit aparecem com rótulo Orbit em modo somente l
   assert.equal(waCard.find(".pn-q-done").length, 1);
   assert.equal(waCard.find(".pn-q-move").length, 1);
 });
+
+test("aba Quadro: cartão do Orbit com token ganha Concluir, Prazo e alarme, e cada botão chama o comando da ilha", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const orbitCard = {
+    id: "orbit-42",
+    orbitId: 42,
+    column: "precisa",
+    title: "Revisar proposta PJ",
+    clientId: "cli-1",
+    clientName: "Cliente Sintético",
+    dueOn: "2026-12-15",
+    dueTime: null,
+    priority: null,
+    overdue: false,
+    daysOverdue: 0,
+    done: false,
+    canComplete: true,
+    moveToken: "tok-orbit",
+  };
+  const sent = fakeRust({
+    board: {
+      available: false,
+      brain: "ok",
+      cards: [
+        card({
+          id: "orbit-42",
+          kind: "orbit",
+          column: "precisa",
+          title: "Revisar proposta PJ",
+          moveToken: "",
+        }),
+      ],
+    },
+    on: {
+      painel_orbit_cards: () => [orbitCard],
+      painel_orbit_complete: () => ({
+        board: { state: "ok", cards: [], createToken: "", root: "" },
+        conflict: false,
+        current: null,
+        duplicates: 0,
+      }),
+      painel_orbit_reschedule: () => ({
+        board: { state: "ok", cards: [], createToken: "", root: "" },
+        conflict: false,
+        current: null,
+        duplicates: 0,
+      }),
+    },
+  });
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+  await flush();
+
+  const find = () =>
+    page
+      .find(".pn-q-card")
+      .find((el) => el.getAttribute("data-card-id") === "orbit-42");
+  assert.equal(find().find(".pn-q-done").length, 1, "Concluir no cartão do Orbit");
+  assert.equal(find().find(".pn-q-move").length, 0, "sem Mover para… no Orbit");
+  const edit = find().find(".pn-q-edit");
+  assert.equal(edit.length, 1, "botão Prazo e alarme");
+  assert.match(edit[0].textContent, /Prazo e alarme/);
+
+  edit[0].fire("click");
+  await flush();
+  const inputs = find().find(".pn-dia-edit-field");
+  assert.equal(inputs.length, 2, "data e hora");
+  assert.equal(inputs[0].value, "2026-12-15");
+
+  find().find(".pn-q-done")[1].fire("click");
+  await flush();
+  await flush();
+  const resched = sent.find(([c]) => c === "painel_orbit_reschedule");
+  assert.ok(resched, "Salvar prazo chama o comando da ilha");
+  assert.deepEqual(resched[1], {
+    id: "orbit-42",
+    token: "tok-orbit",
+    dueOn: "2026-12-15",
+    dueTime: null,
+  });
+
+  find().find(".pn-q-done")[0].fire("click");
+  await flush();
+  await flush();
+  const done = sent.find(([c]) => c === "painel_orbit_complete");
+  assert.ok(done, "Concluir chama o comando da ilha");
+  assert.deepEqual(done[1], { id: "orbit-42", token: "tok-orbit" });
+});

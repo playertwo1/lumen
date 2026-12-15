@@ -1026,7 +1026,7 @@ function mailCraftTriageCard(
         };
         const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
           actionButton(labelText, () => MailBridge.actChecked(m, "delete"), {
-            confirm: `${labelText}?`,
+            // Sem dupla confirmação: o clique já move para Excluídos e o "Desfazer" fica na linha.
             removeRow: gone("Excluídos"),
             kind: "danger",
             label: `${labelText} (vai para Excluídos): ${m.subject}`,
