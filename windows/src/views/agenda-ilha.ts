@@ -340,6 +340,13 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
         void IlhaInfo.refresh(true);
         void IlhaInfo.refreshWeather();
         void loadMonth();
+      } else if (
+        monthKey &&
+        monthEvents !== null &&
+        !IlhaInfo.months.has(monthKey)
+      ) {
+        monthEvents = null;
+        void loadMonth();
       }
       // Redesenha quando algo mudou ou a cada minuto (os rótulos "Em 15 min").
       const key = [

@@ -8,8 +8,10 @@ import {
   mainPillChoices,
   PILL_CATEGORIES,
   type PillDefinition,
+  requiredKeys,
   toggleDeclared,
 } from "../core/pills";
+import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { colorDot } from "./colors";
@@ -48,7 +50,7 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     if (isComingSoon(def.id)) return t("Coming soon");
     if (def.connect.kind === "hooks" && !connected[def.id])
       return t("Hooks not installed");
-    if (def.connect.kind === "key" && !connected[def.id])
+    if (requiredKeys(def.connect).length > 0 && !connected[def.id])
       return t("Key not configured");
     if (
       def.connect.kind === "server" &&
@@ -135,19 +137,22 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
   settingsState.declaredViews.push(draw);
   draw();
 
-  return h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: t("Active pills") })),
-    h("div", {
-      class: "hint",
-      text: t(
-        "Choose the tools you use. Coucou only shows what you declare here.",
-      ),
-    }),
-    slots,
-    labeledRow(t("Main tool"), main),
-    groups,
+  return anchor(
+    "pills.main",
+    h(
+      "section",
+      {},
+      h("h2", {}, h("span", { text: t("Active pills") })),
+      h("div", {
+        class: "hint",
+        text: t(
+          "Choose the tools you use. Coucou only shows what you declare here.",
+        ),
+      }),
+      slots,
+      labeledRow(t("Main tool"), main),
+      groups,
+    ),
   );
 }
 
@@ -155,10 +160,11 @@ export async function buildPillsPage(
   container: HTMLElement,
 ): Promise<(() => HTMLElement[]) | null> {
   const keyPills = availablePills().filter(
-    (def): def is PillDefinition & { connect: { kind: "key"; key: string } } =>
-      def.connect.kind === "key",
+    (def) => requiredKeys(def.connect).length > 0,
   );
-  const uniqueKeys = [...new Set(keyPills.map((def) => def.connect.key))];
+  const uniqueKeys = [
+    ...new Set(keyPills.flatMap((def) => requiredKeys(def.connect))),
+  ];
   const [agentHooks, keyEntries, { orcaTabsSections }] = await Promise.all([
     Bridge.agentHooksStatus(),
     Promise.all(
@@ -172,7 +178,9 @@ export async function buildPillsPage(
   const keyReadyMap = Object.fromEntries(keyEntries);
   const connected: Record<string, boolean> = { ...(agentHooks ?? {}) };
   for (const def of keyPills) {
-    connected[def.id] = keyReadyMap[def.connect.key] ?? false;
+    connected[def.id] = requiredKeys(def.connect).every(
+      (key) => keyReadyMap[key] ?? false,
+    );
   }
   const orca = Bridge.orcaState();
   return () => [

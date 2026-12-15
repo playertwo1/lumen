@@ -18,7 +18,7 @@ import {
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
-import { allowListCard, card, confirmSwitchCard, label } from "../ui";
+import { allowListCard, anchor, card, confirmSwitchCard, label } from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
@@ -37,7 +37,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     class: "hub-note ac-error",
     politeness: "assertive",
   });
-  const box = h("div", { class: "av-list" });
+  const box = anchor("navegacaoWeb.browser", h("div", { class: "av-list" }));
   page.append(message.el, box);
 
   let config: WebConfig = { ligado: false, dominios: [] };

@@ -6,6 +6,7 @@ import { alertBanner, statusBanner } from "../core/live-region";
 import { availablePills } from "../core/pills";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { googleWizard } from "../hub/conectar";
+import { anchor } from "../hub/ui";
 import { LUMEN_WINDOWS, N_, t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { colorDot } from "./colors";
@@ -128,25 +129,6 @@ const INTEGRATIONS: IntegrationDef[] = [
       {
         key: "vercel-token",
         label: N_("Token"),
-        placeholder: "…",
-        secret: true,
-      },
-    ],
-  },
-  {
-    id: "integration_n8n",
-    name: "n8n",
-    color: "#F29B38",
-    fields: [
-      {
-        key: "n8n-url",
-        label: N_("Instance URL"),
-        placeholder: "https://n8n.example.com",
-        secret: false,
-      },
-      {
-        key: "n8n-api-key",
-        label: N_("API key"),
         placeholder: "…",
         secret: true,
       },
@@ -636,12 +618,15 @@ export function integrationsSection(
   }
 
   updateNote();
-  return h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: t("Integrations") })),
-    note,
-    list,
+  return anchor(
+    "integrations.all",
+    h(
+      "section",
+      {},
+      h("h2", {}, h("span", { text: t("Integrations") })),
+      note,
+      list,
+    ),
   );
 }
 
@@ -864,8 +849,6 @@ export async function buildIntegrationsPage(
     "gitea-url",
     "gitea-token",
     "vercel-token",
-    "n8n-url",
-    "n8n-api-key",
     "resend-api-key",
     "notion-api-key",
     "calcom-api-key",

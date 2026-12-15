@@ -205,7 +205,8 @@ test("mostra carregamento enquanto rotinas_view está pendente e cartão de erro
   };
   try {
     const page = root();
-    await rotinasPage(page, makeCtx());
+    const opening = rotinasPage(page, makeCtx());
+    await flush();
 
     // Pending: loading state card is shown with role="status".
     const loading = page.find(".hub-state-loading")[0];
@@ -217,6 +218,7 @@ test("mostra carregamento enquanto rotinas_view está pendente e cartão de erro
 
     // Failure: error card with Retry button replaces loading card.
     releaseFirst();
+    await opening;
     await flush();
     const errCard = page.find(".hub-state-error")[0];
     assert.ok(errCard, "mostra cartão de erro quando rotinas_view falha");

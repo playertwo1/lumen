@@ -377,6 +377,7 @@ export const IlhaInfo = {
   boundaryTimer: null as number | null,
   boundaryTargetMs: null as number | null,
   loading: false,
+  pendingRefresh: false,
   months: new Map<
     string,
     { at: number; events: IslandEvent[]; sources: IslandSource[] }
@@ -393,11 +394,11 @@ export const IlhaInfo = {
   /** Lê hoje e os próximos dias (e o clima, se ligado). `force` ignora o intervalo de 5 min. */
   async refresh(force = false): Promise<void> {
     const now = Date.now();
-    if (
-      this.loading ||
-      (!force && this.loaded && now - this.loadedAt < REFRESH_MS)
-    )
+    if (this.loading) {
+      if (force) this.pendingRefresh = true;
       return;
+    }
+    if (!force && this.loaded && now - this.loadedAt < REFRESH_MS) return;
     this.loading = true;
     try {
       const start = new Date(now);
@@ -418,10 +419,26 @@ export const IlhaInfo = {
     } finally {
       this.loading = false;
     }
+    if (this.pendingRefresh) {
+      this.pendingRefresh = false;
+      await this.refresh(true);
+      return;
+    }
     void this.refreshWeather();
     this.schedule();
     this.syncTick();
     this.emit();
+  },
+
+  /** Clima mudou ou foi desligado em Ajustes: relê imediatamente (limpa se desligado). */
+  async onWeatherChanged(): Promise<void> {
+    await this.refreshWeather();
+  },
+
+  /** Agenda mudou no Rust (conta conectada/desconectada ou evento criado): limpa cache e relê agora. */
+  async onAgendaChanged(): Promise<void> {
+    this.months.clear();
+    await this.refresh(true);
   },
 
   /** O clima, só quando há cidade escolhida (o Rust não usa rede sem ela). */

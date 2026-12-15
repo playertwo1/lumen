@@ -2527,21 +2527,6 @@
       "ko": "OpenCode를 재시작하면 플러그인이 적용돼요.",
       "ja": "プラグインを読み込むには OpenCode を再起動してください。"
     },
-    "Result": {
-      "zh-Hans": "结果",
-      "hi": "परिणाम",
-      "es": "Resultado",
-      "ar": "النتيجة",
-      "fr": "Résultat",
-      "bn": "ফলাফল",
-      "pt-BR": "Resultado",
-      "ru": "Результат",
-      "id": "Hasil",
-      "de": "Ergebnis",
-      "tr": "Sonuç",
-      "ko": "결과",
-      "ja": "結果"
-    },
     "Saturday": {
       "zh-Hans": "星期六",
       "hi": "शनिवार",
@@ -2676,21 +2661,6 @@
       "tr": "Mesajı gönder",
       "ko": "메시지 보내기",
       "ja": "メッセージを送信"
-    },
-    "Sending by email isn't in this version.": {
-      "zh-Hans": "此版本暂不支持通过邮件发送。",
-      "hi": "ईमेल से भेजना इस संस्करण में नहीं है।",
-      "es": "El envío por correo no está en esta versión.",
-      "ar": "الإرسال بالبريد الإلكتروني غير متاح في هذا الإصدار.",
-      "fr": "L'envoi par e-mail n'est pas dans cette version.",
-      "bn": "ইমেলে পাঠানো এই সংস্করণে নেই।",
-      "pt-BR": "O envio por e-mail não está nesta versão.",
-      "ru": "Отправки по почте в этой версии нет.",
-      "id": "Mengirim lewat email belum ada di versi ini.",
-      "de": "Der E-Mail-Versand ist in dieser Version nicht verfügbar.",
-      "tr": "Bu sürümde e-postayla gönderme yok.",
-      "ko": "이메일로 보내기는 이번 버전엔 없어요.",
-      "ja": "このバージョンではメールで送信できません。"
     },
     "Sessions — approvals stay in the agent": {
       "zh-Hans": "会话 — 审批仍在代理中进行",
@@ -10940,6 +10910,9 @@
     },
     "Actions menu": {
       "zh-Hans": "操作菜单", "hi": "क्रियाएँ मेनू", "es": "Menú de acciones", "ar": "قائمة الإجراءات", "fr": "Menu d’actions", "bn": "অ্যাকশন মেনু", "pt-BR": "Menu de ações", "ru": "Меню действий", "id": "Menu tindakan", "de": "Aktionsmenü", "tr": "İşlemler menüsü", "ko": "작업 메뉴", "ja": "アクションメニュー"
+    },
+    "Stripe, GitHub, Vercel, Notion and the rest.": {
+      "zh-Hans": "Stripe、GitHub、Vercel、Notion 等。", "hi": "Stripe, GitHub, Vercel, Notion और बाकी।", "es": "Stripe, GitHub, Vercel, Notion y los demás.", "ar": "Stripe وGitHub وVercel وNotion وغيرها.", "fr": "Stripe, GitHub, Vercel, Notion et les autres.", "bn": "Stripe, GitHub, Vercel, Notion আর বাকিগুলো।", "pt-BR": "Stripe, GitHub, Vercel, Notion e os outros.", "ru": "Stripe, GitHub, Vercel, Notion и другие.", "id": "Stripe, GitHub, Vercel, Notion, dan lainnya.", "de": "Stripe, GitHub, Vercel, Notion und weitere.", "tr": "Stripe, GitHub, Vercel, Notion ve diğerleri.", "ko": "Stripe, GitHub, Vercel, Notion 그리고 친구들.", "ja": "Stripe、GitHub、Vercel、Notion など。"
     }
   }
 }

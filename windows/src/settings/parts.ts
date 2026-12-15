@@ -1,6 +1,7 @@
 // Small pieces every settings section draws with.
 
 import { alertBanner, statusBanner } from "../core/live-region";
+import { anchor } from "../hub/ui";
 import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
 import { type Msg, t } from "../i18n/i18n";
 
@@ -432,6 +433,7 @@ export interface DiffManagedBlockOptions<T> {
   doneNote?: (item: T, install: boolean) => string;
   extraBody?: (item: T) => (HTMLElement | null | false)[];
   refreshOnMount?: boolean;
+  anchorId?: string;
 }
 
 export function diffManagedBlock<T>(
@@ -448,6 +450,7 @@ export function diffManagedBlock<T>(
     head,
     body,
   );
+  if (opts.anchorId) anchor(opts.anchorId, block);
 
   async function refresh() {
     const fresh = await opts.refresh(item);

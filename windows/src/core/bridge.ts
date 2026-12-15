@@ -1292,7 +1292,9 @@ export type BridgeEvent =
   | { name: "hook"; payload: Record<string, unknown> }
   | { name: "screen-changed"; payload: null }
   | { name: "system-wake"; payload: number }
-  | { name: "network-online"; payload: null };
+  | { name: "network-online"; payload: null }
+  | { name: "clima-changed"; payload: null }
+  | { name: "agenda-changed"; payload: null };
 
 export interface DragDropPayload {
   type: "enter" | "over" | "drop" | "leave";

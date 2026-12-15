@@ -7,6 +7,7 @@ import {
 } from "../core/bridge";
 import { alertBanner, liveBannerSlot, statusBanner } from "../core/live-region";
 import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
+import { anchor } from "../hub/ui";
 import { LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { KEY_STORE, save, settingsState, toggle } from "./context";
@@ -198,17 +199,20 @@ function subscriptionsSection(): HTMLElement {
     }
   };
   void Bridge.subscriptionStatus().then((rows) => draw(rows ?? []));
-  return h(
-    "section",
-    {},
-    h("h2", { text: t("Your AI subscriptions") }),
-    h("div", {
-      class: "hint",
-      text: t(
-        "Chat on the plan you already pay for. Coucou asks your AI's official terminal tool, signed in with your own account: it never sees your password or your key.",
-      ),
-    }),
-    list,
+  return anchor(
+    "chat.subscriptions",
+    h(
+      "section",
+      {},
+      h("h2", { text: t("Your AI subscriptions") }),
+      h("div", {
+        class: "hint",
+        text: t(
+          "Chat on the plan you already pay for. Coucou asks your AI's official terminal tool, signed in with your own account: it never sees your password or your key.",
+        ),
+      }),
+      list,
+    ),
   );
 }
 
@@ -309,14 +313,17 @@ function apiSection(
 
   clearBtn.style.display = hasKey ? "" : "none";
 
-  return h(
-    "section",
-    {},
-    h("h2", {}, dot, h("span", { text: "Claude" })),
-    state,
-    labeledRow(t("API key"), field, { extra: [saveBtn, clearBtn] }),
-    model.element,
-    feedback,
+  return anchor(
+    "chat.anthropic",
+    h(
+      "section",
+      {},
+      h("h2", {}, dot, h("span", { text: "Claude" })),
+      state,
+      labeledRow(t("API key"), field, { extra: [saveBtn, clearBtn] }),
+      model.element,
+      feedback,
+    ),
   );
 }
 
@@ -576,12 +583,15 @@ export function chatProvidersSection(
       feedback,
     );
   }
-  return h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: CHAT_STRINGS.providersTitle })),
-    h("div", { class: "hint", text: CHAT_STRINGS.providersHint }),
-    list,
+  return anchor(
+    "chat.others",
+    h(
+      "section",
+      {},
+      h("h2", {}, h("span", { text: CHAT_STRINGS.providersTitle })),
+      h("div", { class: "hint", text: CHAT_STRINGS.providersHint }),
+      list,
+    ),
   );
 }
 
@@ -618,12 +628,15 @@ function localSection(customKey: boolean): HTMLElement {
   const body = h("div", {
     style: "display:flex;flex-direction:column;gap:14px",
   });
-  const section = h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: CHAT_STRINGS.localTitle })),
-    h("div", { class: "hint", text: CHAT_STRINGS.localHint }),
-    body,
+  const section = anchor(
+    "chat.local",
+    h(
+      "section",
+      {},
+      h("h2", {}, h("span", { text: CHAT_STRINGS.localTitle })),
+      h("div", { class: "hint", text: CHAT_STRINGS.localHint }),
+      body,
+    ),
   );
   const redraw = () => {
     clear(body);

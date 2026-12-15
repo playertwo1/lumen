@@ -1229,7 +1229,7 @@ pub async fn mail_conectar_outlook(client_id: Option<String>) -> Result<Conta, S
 
 /// Liga o Gmail: o login Google de sempre, pedindo também o Gmail. O Client ID é o mesmo da Agenda.
 #[tauri::command]
-pub async fn mail_conectar_gmail() -> Result<Conta, String> {
+pub async fn mail_conectar_gmail(app: tauri::AppHandle) -> Result<Conta, String> {
     let email = crate::google::sign_in_gmail().await?;
     let mut lista = contas();
     let existente = lista
@@ -1252,6 +1252,7 @@ pub async fn mail_conectar_gmail() -> Result<Conta, String> {
         None => lista.push(conta.clone()),
     }
     salvar_contas(&lista)?;
+    crate::google::notify_agenda_changed(&app);
     Ok(conta)
 }
 

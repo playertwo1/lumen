@@ -138,7 +138,7 @@ async function main() {
     switch (what) {
       case "settings":
         setPaused(false);
-        island.alert("settings");
+        void Bridge.openSettingsWindow();
         break;
       case "open":
         setPaused(false);
@@ -202,6 +202,14 @@ async function main() {
 
   await onEvent<null>("network-online", () => {
     void IlhaInfo.onSystemWake();
+  });
+
+  await onEvent<null>("clima-changed", () => {
+    void IlhaInfo.onWeatherChanged();
+  });
+
+  await onEvent<null>("agenda-changed", () => {
+    void IlhaInfo.onAgendaChanged();
   });
 
   // A query only matches the ratio it was made for: once it changes, watch the

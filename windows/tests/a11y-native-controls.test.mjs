@@ -507,6 +507,7 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "mail-rows",
     "chat-attach-menu",
     "ag-grid",
+    "pn-dia",
     "pn-dia-left",
     "pn-dia-right",
     "hub-groups",

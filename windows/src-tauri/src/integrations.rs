@@ -101,7 +101,7 @@ pub fn on_system_wake() {
 
 /// Spawns every poller with the macOS delays and intervals.
 pub fn start(app: AppHandle) {
-    spawn(app.clone(), "integration_n8n", 3, 15, poll_n8n);
+    // integration_n8n is parked (docs/ROADMAP-FORK.md Section 8); keep poll_n8n dormant.
     spawn(app.clone(), "integration_vercel", 5, 30, poll_vercel);
     spawn(app.clone(), "integration_stripe", 6, 30, poll_stripe);
     spawn(app.clone(), "integration_resend", 6, 60, poll_resend);
@@ -196,7 +196,7 @@ pub async fn poll_once(app: AppHandle, id: &str) {
         "integration_gitlab" => poll_gitlab(app).await,
         "integration_gitea" => poll_gitea(app).await,
         "integration_vercel" => poll_vercel(app).await,
-        "integration_n8n" => poll_n8n(app).await,
+        "integration_n8n" => {}
         "integration_resend" => poll_resend(app).await,
         "integration_notion" => poll_notion(app).await,
         "integration_calcom" => crate::calcom::poll(app).await,
@@ -587,20 +587,63 @@ fn gitea_activity(heatmap: &[Value], fetched_at: u64) -> GitHubActivity {
     }
 }
 
-/// A Gitea address or token changed: old totals belong to the previous account
-/// and must not remain on the card while the new credentials are checked.
-pub fn gitea_credentials_changed(app: &AppHandle) {
+/// Maps a credential-store key to the integration pill that uses it.
+pub fn integration_id_for_secret_key(key: &str) -> Option<&'static str> {
+    match key {
+        "stripe-api-key" => Some("integration_stripe"),
+        "vercel-token" => Some("integration_vercel"),
+        "resend-api-key" => Some("integration_resend"),
+        "notion-api-key" => Some("integration_notion"),
+        "calcom-api-key" => Some("integration_calcom"),
+        "gitlab-token" | "gitlab-url" => Some("integration_gitlab"),
+        "gitea-token" | "gitea-url" => Some("integration_gitea"),
+        "n8n-api-key" | "n8n-url" => Some("integration_n8n"),
+        "github-token" => Some(GITHUB_ID),
+        _ => None,
+    }
+}
+
+fn seen_key_for_integration(id: &str) -> Option<&'static str> {
+    match id {
+        "integration_stripe" => Some("stripe"),
+        "integration_vercel" => Some("vercel"),
+        "integration_n8n" => Some("n8n"),
+        _ => None,
+    }
+}
+
+fn clear_seen(id: &str) {
+    if let Some(key) = seen_key_for_integration(id) {
+        SEEN.0.lock().unwrap().remove(key);
+    }
+}
+
+/// An integration credential was saved or cleared: forget cached poller state
+/// and clear old card data/errors, then trigger a single refresh when active
+/// and unpaused.
+pub fn credentials_changed(app: &AppHandle, key: &str) {
+    let Some(id) = integration_id_for_secret_key(key) else {
+        return;
+    };
+    if id == GITHUB_ID {
+        github_token_changed(app);
+        return;
+    }
+    clear_seen(id);
     emit(
         app,
         IntegrationUpdate {
-            id: "integration_gitea",
+            id,
             data: json!({}),
             error: None,
             event: None,
         },
     );
-    if !PAUSED.load(Ordering::Relaxed) && enabled(app, "integration_gitea") {
-        tauri::async_runtime::spawn(poll_gitea(app.clone()));
+    if !PAUSED.load(Ordering::Relaxed) && enabled(app, id) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            poll_once(app, id).await;
+        });
     }
 }
 
@@ -1947,8 +1990,9 @@ fn parse_notion_page(obj: &Value) -> Option<Value> {
 
 // ── Cal.com ───────────────────────────────────────────────────────────────────
 
-// ── n8n ───────────────────────────────────────────────────────────────────────
+// ── n8n (dormant while parked) ───────────────────────────────────────────────
 
+#[allow(dead_code)]
 async fn poll_n8n(app: AppHandle) {
     let (Some(key), Some(raw_base)) = (secrets::get("n8n-api-key"), secrets::get("n8n-url")) else {
         return;
@@ -2055,6 +2099,7 @@ async fn poll_n8n(app: AppHandle) {
     );
 }
 
+#[allow(dead_code)]
 fn n8n_detail(json: &Value, success: bool) -> Option<String> {
     let result = json.get("data")?.get("resultData")?;
     if !success {
@@ -2122,6 +2167,7 @@ fn n8n_detail(json: &Value, success: bool) -> Option<String> {
     })
 }
 
+#[allow(dead_code)]
 fn fmt_value(v: &Value) -> String {
     match v {
         Value::String(s) => s.chars().take(50).collect(),
@@ -2131,6 +2177,7 @@ fn fmt_value(v: &Value) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn find_terminal_execution(list: &[Value]) -> Option<&Value> {
     const TERMINAL: [&str; 5] = ["success", "error", "crashed", "canceled", "failed"];
     list.iter().find(|item| {
@@ -2141,6 +2188,7 @@ pub(crate) fn find_terminal_execution(list: &[Value]) -> Option<&Value> {
     })
 }
 
+#[allow(dead_code)]
 pub(crate) fn parse_execution_id(item: &Value) -> Option<String> {
     match item.get("id") {
         Some(Value::String(s)) => Some(s.clone()),
@@ -3097,5 +3145,42 @@ mod tests {
         println!("BENCH gitea:  {gitea_ms}ms peak={gitea_peak} conns1={gitea_conns_1} conns2={gitea_conns_2}");
         println!("BENCH gitlab: {gitlab_ms}ms peak={gitlab_peak} conns1={gitlab_conns_1} conns2={gitlab_conns_2}");
         println!("BENCH github: {gh_ms}ms peak={gh_peak} conns1={gh_conns_1} conns2={gh_conns_2}");
+    }
+
+    #[test]
+    fn integration_id_for_secret_key_maps_all_integration_keys() {
+        let cases = [
+            ("stripe-api-key", Some("integration_stripe")),
+            ("vercel-token", Some("integration_vercel")),
+            ("resend-api-key", Some("integration_resend")),
+            ("notion-api-key", Some("integration_notion")),
+            ("calcom-api-key", Some("integration_calcom")),
+            ("gitlab-token", Some("integration_gitlab")),
+            ("gitlab-url", Some("integration_gitlab")),
+            ("gitea-token", Some("integration_gitea")),
+            ("gitea-url", Some("integration_gitea")),
+            ("n8n-api-key", Some("integration_n8n")),
+            ("n8n-url", Some("integration_n8n")),
+            ("github-token", Some("integration_github")),
+            ("anthropic-api-key", None),
+            ("google-api-key", None),
+            ("openai-api-key", None),
+            ("unknown-key", None),
+        ];
+        for (key, expected) in cases {
+            assert_eq!(integration_id_for_secret_key(key), expected, "key={key}");
+        }
+    }
+
+    #[test]
+    fn clear_seen_resets_cached_poller_state_for_integration() {
+        clear_seen("integration_n8n");
+        assert!(!is_new("n8n", "exec-1"), "first poll seeds silently");
+        assert!(is_new("n8n", "exec-2"), "second distinct id alerts");
+        clear_seen("integration_n8n");
+        assert!(
+            !is_new("n8n", "exec-3"),
+            "after clearing credentials, next poll seeds silently again"
+        );
     }
 }

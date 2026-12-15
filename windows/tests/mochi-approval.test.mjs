@@ -135,12 +135,12 @@ after(() => {
 });
 
 test("receives mochi_tool without altering focus or creating a fake pill, and declines when paused", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   const beforeIds = State.tasks.map((t) => t.id);
 
   hook(mochiPayload("m-1"));
 
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
   assert.deepEqual(
     State.tasks.map((t) => t.id),
     beforeIds,
@@ -404,7 +404,7 @@ test("two queued mochi requests require separate clicks guarded by CLICK_GUARD_M
 });
 
 test("mixed external and mochi queue preserves focus restoration and Reply in terminal stays external-only", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
 
   // Pedido externo muda foco para Antigravity, seguido de pedido Mochi na fila.
   hook({
@@ -433,7 +433,7 @@ test("mixed external and mochi queue preserves focus restoration and Reply in te
   advanceClock(700);
   agyBtns[2].fire("click");
   assert.deepEqual(sent("approval_decline"), [{ requestId: "agy-1" }]);
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
   assert.equal(State.pendingApproval?.requestId, "m-after-agy");
 
   // Em seguida, negar m-after-agy envia approval_decision("deny") sem alterar foco.
@@ -446,5 +446,5 @@ test("mixed external and mochi queue preserves focus restoration and Reply in te
     { requestId: "m-after-agy", decision: "deny" },
   ]);
   assert.equal(State.pendingApproval, null);
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
 });

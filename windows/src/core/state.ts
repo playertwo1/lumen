@@ -329,7 +329,6 @@ export const DEFAULT_SETTINGS: Settings = {
   absenceInterval: 180,
   activeIntegrations: [
     "integration_resend",
-    "integration_n8n",
     "integration_vercel",
     "integration_github",
   ],

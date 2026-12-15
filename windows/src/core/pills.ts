@@ -36,10 +36,19 @@ export type PillConnect =
   | { kind: "hooks" }
   /** A key in the credential store. */
   | { kind: "key"; key: string }
+  /** Multiple keys in the credential store (every key must be present). */
+  | { kind: "keys"; keys: readonly string[] }
   /** A model server the chat is connected to (Settings → Local models). */
   | { kind: "server"; field: "ollamaUrl" | "lmstudioUrl" }
   /** Nothing to set up. */
   | { kind: "none" };
+
+/** Credential-store keys required for a pill to be connected, empty if none. */
+export function requiredKeys(connect: PillConnect): readonly string[] {
+  if (connect.kind === "key") return [connect.key];
+  if (connect.kind === "keys") return connect.keys;
+  return [];
+}
 
 export interface PillDefinition {
   id: string;
@@ -57,6 +66,7 @@ export type HostOs = "windows";
 
 const hooks: PillConnect = { kind: "hooks" };
 const key = (k: string): PillConnect => ({ kind: "key", key: k });
+const keys = (...list: string[]): PillConnect => ({ kind: "keys", keys: list });
 const none: PillConnect = { kind: "none" };
 const server = (field: "ollamaUrl" | "lmstudioUrl"): PillConnect => ({
   kind: "server",
@@ -272,8 +282,8 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
     category: "service",
     subtitle: N_("Integration"),
     source: "n8n",
-    support: "yes",
-    connect: key("n8n-api-key"),
+    support: "no",
+    connect: keys("n8n-api-key", "n8n-url"),
   },
   {
     id: "integration_vercel",
@@ -323,7 +333,7 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
     subtitle: N_("Integration"),
     source: "n8n",
     support: "yes",
-    connect: key("gitea-token"),
+    connect: keys("gitea-token", "gitea-url"),
   },
   {
     id: "integration_notion",

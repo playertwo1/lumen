@@ -228,7 +228,7 @@ test("painel.css narrow-viewport media query targets .pn-split instead of .pn-bo
   assert.doesNotMatch(block, /\.pn-body\s*\{[^}]*grid-template-columns:/);
 });
 
-test("painel.css .pn-split.pn-dia is not overridden after @media (max-width: 820px) and shrinks inside it", () => {
+test("painel.css .pn-split.pn-dia has one desktop rule and narrows only through @container pn", () => {
   const css = readFileSync(
     new URL("../src/painel/painel.css", import.meta.url),
     "utf8",
@@ -243,26 +243,26 @@ test("painel.css .pn-split.pn-dia is not overridden after @media (max-width: 820
     "expected desktop .pn-split.pn-dia rule before @media (max-width: 820px)",
   );
 
-  // Find closing brace of @media (max-width: 820px)
-  let i = css.indexOf("{", mediaStart) + 1;
-  let depth = 1;
-  while (i < css.length && depth > 0) {
-    if (css[i] === "{") depth++;
-    else if (css[i] === "}") depth--;
-    i++;
+  // The narrow layout follows the panel's own width (@container pn), not the window's:
+  // no viewport @media block may redefine .pn-split.pn-dia.
+  for (const m of css.matchAll(/@media[^{]*\{/g)) {
+    let i = m.index + m[0].length;
+    let depth = 1;
+    while (i < css.length && depth > 0) {
+      if (css[i] === "{") depth++;
+      else if (css[i] === "}") depth--;
+      i++;
+    }
+    assert.doesNotMatch(
+      css.slice(m.index, i),
+      /\.pn-split\.pn-dia\s*\{/,
+      `viewport ${m[0].trim()} must not override .pn-split.pn-dia`,
+    );
   }
-  const mediaBlock = css.slice(mediaStart, i);
-  const afterMedia = css.slice(i);
-
   assert.match(
-    mediaBlock,
-    /\.pn-split\.pn-dia\s*\{[^}]*grid-template-columns\s*:\s*minmax\(170px/,
-    "expected .pn-split.pn-dia narrow rule inside @media (max-width: 820px)",
-  );
-  assert.doesNotMatch(
-    afterMedia,
-    /\.pn-split\.pn-dia\s*\{/,
-    "duplicate .pn-split.pn-dia rule after @media (max-width: 820px) would override narrow layout",
+    css,
+    /@container\s+pn\s*\([^)]*\)\s*\{\s*\.pn-split\.pn-dia\s*\{[^}]*grid-template-columns\s*:/,
+    "expected .pn-split.pn-dia to narrow inside an @container pn block",
   );
 });
 

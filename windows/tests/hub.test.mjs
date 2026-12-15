@@ -506,9 +506,10 @@ test("sidebar exposes a single command palette trigger and palette searches Page
     assert.ok(titles.includes("Agents"));
     assert.ok(titles.includes("Chat"));
     assert.ok(titles.includes("Claude Code"));
-    assert.ok(titles.includes("Claude Desktop"));
+    assert.ok(titles.includes("Main tool"));
     assert.ok(titles.includes("Anthropic API"));
     assert.ok(subtitles.includes("Agents and connections"));
+    assert.ok(subtitles.includes("Active pills › Claude Desktop"));
     assert.ok(subtitles.includes("Chat › Claude"));
     assert.ok(
       !titles.some(

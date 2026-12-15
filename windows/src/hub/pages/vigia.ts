@@ -41,6 +41,7 @@ import {
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
 import {
+  anchor,
   assistantCard,
   button,
   contextualButton,
@@ -119,7 +120,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     politeness: "assertive",
   });
   const stateBox = h("div", { class: "hub-state-slot" });
-  const summaryBox = h("div", { class: "vg-card" });
+  const summaryBox = anchor("vigia.summary", h("div", { class: "vg-card" }));
   const beforeBox = h("div", { class: "vg-card" });
   const listBox = h("div", { class: "vg-card" });
   const addBox = h("div", { class: "vg-card" });
@@ -927,10 +928,11 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   const reload = () => {
-    if (left || loading) return;
+    if (left || loading) return Promise.resolve();
     loading = true;
-    void VigiaBridge.view()
+    return VigiaBridge.view()
       .then((r) => {
+        if (left) return;
         // Uma leitura nova não apaga o que o dono estava escrevendo no formulário.
         if (r.ok && isValidView(r.value) && !view)
           draft = {
@@ -947,10 +949,10 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         loading = false;
       });
   };
-  const unlisten = await onEvent("vigia-changed", reload);
-  reload();
+  const unlisten = await onEvent("vigia-changed", () => void reload());
   ctx.onLeave = () => {
     left = true;
     unlisten();
   };
+  await reload();
 }

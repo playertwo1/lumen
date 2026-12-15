@@ -14,6 +14,7 @@ import {
   mainPillChoices,
   orderPills,
   pillDefinition,
+  requiredKeys,
   sanitizeDeclared,
   sessionSubtitle,
   toggleDeclared,
@@ -130,8 +131,30 @@ test("Gitea is an available service pill", () => {
     subtitle: "Integration",
     source: "n8n",
     support: "yes",
-    connect: { kind: "key", key: "gitea-token" },
+    connect: { kind: "keys", keys: ["gitea-token", "gitea-url"] },
   });
+});
+
+test("n8n and Gitea require both API credential and instance URL", () => {
+  assert.deepEqual(pillDefinition("integration_n8n").connect, {
+    kind: "keys",
+    keys: ["n8n-api-key", "n8n-url"],
+  });
+  assert.deepEqual(requiredKeys(pillDefinition("integration_n8n").connect), [
+    "n8n-api-key",
+    "n8n-url",
+  ]);
+  assert.deepEqual(requiredKeys(pillDefinition("integration_gitea").connect), [
+    "gitea-token",
+    "gitea-url",
+  ]);
+  assert.deepEqual(requiredKeys(pillDefinition("integration_stripe").connect), [
+    "stripe-api-key",
+  ]);
+  assert.deepEqual(
+    requiredKeys(pillDefinition("integration_spotify").connect),
+    [],
+  );
 });
 
 test("the local Git pill has a stable Windows-only service ID", () => {
@@ -145,22 +168,22 @@ test("the local Git pill has a stable Windows-only service ID", () => {
 
 test("the shipped pills keep their IDs, colours and sources with current display names", () => {
   const shipped = [
-    ["integration_claude", "Claude Code", "#F5F6F8", "claudeCode"],
-    ["integration_resend", "Resend", "#22C55E", "n8n"],
-    ["integration_n8n", "n8n", "#F29B38", "n8n"],
-    ["integration_vercel", "Vercel", "#7C5CFF", "n8n"],
-    ["integration_github", "GitHub", "#F4505E", "n8n"],
-    ["integration_notion", "Notion", "#8C8C8C", "n8n"],
-    ["integration_calcom", "Cal.com", "#C9956A", "n8n"],
-    ["integration_stripe", "Stripe", "#0570DE", "n8n"],
+    ["integration_claude", "Claude Code", "#F5F6F8", "claudeCode", "yes"],
+    ["integration_resend", "Resend", "#22C55E", "n8n", "yes"],
+    ["integration_n8n", "n8n", "#F29B38", "n8n", "no"],
+    ["integration_vercel", "Vercel", "#7C5CFF", "n8n", "yes"],
+    ["integration_github", "GitHub", "#F4505E", "n8n", "yes"],
+    ["integration_notion", "Notion", "#8C8C8C", "n8n", "yes"],
+    ["integration_calcom", "Cal.com", "#C9956A", "n8n", "yes"],
+    ["integration_stripe", "Stripe", "#0570DE", "n8n", "yes"],
   ];
-  for (const [id, name, color, source] of shipped) {
+  for (const [id, name, color, source, support] of shipped) {
     const def = pillDefinition(id);
     assert.deepEqual(
       [def.id, def.name, def.color, def.source],
       [id, name, color, source],
     );
-    assert.equal(def.support, "yes");
+    assert.equal(def.support, support);
   }
 });
 
@@ -171,7 +194,7 @@ test("IDs are unique", () => {
 
 test("this build leaves out what only macOS has", () => {
   const windows = availablePills("windows").map((p) => p.id);
-  for (const id of ["integration_music"]) {
+  for (const id of ["integration_music", "integration_n8n"]) {
     assert.ok(!windows.includes(id), id);
   }
   // Their plugins are written from Settings → Agents, and the chat talks to
@@ -209,11 +232,15 @@ test("Spotify: a service with nothing to set up", () => {
 test("Spotify and Claude Desktop can be declared", () => {
   const d = {
     mainPill: "integration_claude",
-    activeIntegrations: ["integration_spotify", "integration_n8n"],
+    activeIntegrations: [
+      "integration_spotify",
+      "integration_vercel",
+      "integration_n8n",
+    ],
   };
   assert.deepEqual(sanitizeDeclared(d, "windows").activeIntegrations, [
     "integration_spotify",
-    "integration_n8n",
+    "integration_vercel",
   ]);
   const empty = { mainPill: "integration_claude", activeIntegrations: [] };
   assert.deepEqual(toggleDeclared(empty, "integration_spotify", "windows"), [
@@ -309,14 +336,15 @@ test("a declaration from an older or edited settings file is made usable", () =>
         mainPill: "agent_orca",
         activeIntegrations: [
           "agent_orca",
-          "integration_n8n",
+          "integration_vercel",
+          "integration_vercel",
           "integration_n8n",
           "integration_music",
         ],
       },
       "windows",
     ),
-    { mainPill: "agent_orca", activeIntegrations: ["integration_n8n"] },
+    { mainPill: "agent_orca", activeIntegrations: ["integration_vercel"] },
   );
   // No mainPill at all: a settings.json from before this version.
   assert.deepEqual(
@@ -340,7 +368,7 @@ test("up to six pills next to the main one, never the main one itself", () => {
   const d = {
     mainPill: "agent_claude-desktop",
     activeIntegrations: [
-      "integration_n8n",
+      "integration_resend",
       "integration_github",
       "integration_stripe",
     ],
@@ -366,13 +394,14 @@ test("up to six pills next to the main one, never the main one itself", () => {
   );
   assert.equal(toggleDeclared(d, "agent_claude-desktop", "windows"), null);
   assert.equal(toggleDeclared(d, "integration_music", "windows"), null);
+  assert.equal(toggleDeclared(d, "integration_n8n", "windows"), null);
   assert.ok(
     toggleDeclared(d, "integration_claude", "windows").includes(
       "integration_claude",
     ),
   );
   assert.deepEqual(toggleDeclared(d, "integration_github", "windows"), [
-    "integration_n8n",
+    "integration_resend",
     "integration_stripe",
   ]);
   // Every chat provider can be declared now that the chat talks to it.
@@ -383,11 +412,11 @@ test("up to six pills next to the main one, never the main one itself", () => {
 test("picking a main pill takes it out of the declared ones, and only workspace tools qualify", () => {
   const d = {
     mainPill: "agent_claude-desktop",
-    activeIntegrations: ["agent_orca", "integration_n8n"],
+    activeIntegrations: ["agent_orca", "integration_vercel"],
   };
   assert.deepEqual(chooseMainPill(d, "agent_orca", "windows"), {
     mainPill: "agent_orca",
-    activeIntegrations: ["integration_n8n"],
+    activeIntegrations: ["integration_vercel"],
   });
   assert.equal(chooseMainPill(d, "agent_cursor", "windows"), null);
   assert.equal(chooseMainPill(d, "integration_claude", "windows"), null);
@@ -448,7 +477,6 @@ test("an old settings file gets Claude Desktop as its main pill and keeps its in
   assert.deepEqual(ids(), [
     "agent_claude-desktop",
     "integration_resend",
-    "integration_n8n",
     "integration_vercel",
     "integration_github",
   ]);
@@ -537,7 +565,7 @@ test("toggling declares up to six pills and never the main one", () => {
   State.settings.activeIntegrations = [];
   State.loadIntegrationTasks();
   for (const id of [
-    "integration_n8n",
+    "integration_resend",
     "agent_gemini",
     "ai_anthropic",
     "integration_stripe",
@@ -548,7 +576,7 @@ test("toggling declares up to six pills and never the main one", () => {
     State.toggleIntegration(id);
   }
   assert.deepEqual(State.settings.activeIntegrations, [
-    "integration_n8n",
+    "integration_resend",
     "agent_gemini",
     "ai_anthropic",
     "integration_stripe",

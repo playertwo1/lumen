@@ -53,6 +53,12 @@ body.settings-window {
   gap: 12px;
 }
 
+#settings-root .settings-anchor-group {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
 #settings-root section > h2 {
   font: 600 13px var(--font);
   display: flex;

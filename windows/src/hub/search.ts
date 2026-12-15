@@ -297,12 +297,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         terms: [N_("Reset to defaults")],
       },
       {
-        id: "flow.ai",
-        title: N_("Prompt mode"),
-        terms: [N_("Prompt mode")],
-        keywords: ["ai", "ia", "traduzir", "translate"],
-      },
-      {
         id: "flow.permission",
         title: N_("Microphone"),
         terms: [N_("Microphone"), N_("Mute the computer while you speak")],
@@ -352,7 +346,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "startup",
     ],
     sections: [
-      { id: "general.demo", title: N_("Demo"), terms: [N_("Demo mode")] },
       {
         id: "general.sound",
         title: N_("Sound"),
@@ -401,11 +394,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         windowsOnly: true,
       },
       {
-        id: "general.hotkey",
-        title: N_("Hotkey"),
-        terms: [N_("Show island with shortcut"), N_("Shortcut")],
-      },
-      {
         id: "general.startup",
         title: N_("Startup"),
         terms: [N_("Launch at startup")],
@@ -445,7 +433,11 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "ordem",
     ],
     sections: [
-      { id: "pills.main", title: N_("Main tool"), terms: [N_("Active pills")] },
+      {
+        id: "pills.main",
+        title: N_("Main tool"),
+        terms: [N_("Active pills"), "Claude Desktop"],
+      },
     ],
   },
   agents: {
@@ -469,7 +461,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         title: "Claude Code",
         terms: [N_("Approve commands from the notch")],
       },
-      { id: "agents.claude-desktop", title: "Claude Desktop", terms: [] },
       { id: "agents.gemini", title: "Gemini CLI", terms: [] },
       {
         id: "agents.antigravity",
@@ -556,7 +547,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "Stripe",
           "GitHub",
           "Vercel",
-          "n8n",
           "Notion",
           "Resend",
           "Cal.com",
@@ -627,13 +617,11 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         title: N_("Listen for « OK Coucou »"),
         terms: [N_("Enable voice command"), N_("Spoken requests use the chat")],
       },
-      { id: "voice.language", title: N_("Language"), terms: [N_("Language")] },
       {
         id: "voice.tts",
         title: N_("System voice"),
         terms: [N_("Voice type"), N_("Test the voice")],
       },
-      { id: "voice.history", title: N_("History"), terms: [] },
     ],
   },
   shortcuts: {
@@ -651,7 +639,8 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       {
         id: "shortcuts.global",
         title: N_("From anywhere"),
-        terms: [N_("Shortcuts")],
+        terms: [N_("Shortcuts"), N_("Show island with shortcut")],
+        keywords: ["hotkey"],
       },
       {
         id: "shortcuts.island",

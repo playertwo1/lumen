@@ -24,7 +24,48 @@ class FakeElement {
     this.listeners = new Map();
     this.className = "";
     this.title = "";
-    this.dataset = {};
+    const toDataAttr = (prop) =>
+      `data-${String(prop).replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+    const fromDataAttr = (attr) =>
+      attr.slice(5).replace(/-([a-z])/g, (_, ch) => ch.toUpperCase());
+    this.dataset = new Proxy(
+      {},
+      {
+        get: (_, prop) => {
+          if (typeof prop !== "string") return undefined;
+          return this.attributes.get(toDataAttr(prop));
+        },
+        set: (_, prop, value) => {
+          if (typeof prop === "string") {
+            this.attributes.set(toDataAttr(prop), String(value));
+          }
+          return true;
+        },
+        deleteProperty: (_, prop) => {
+          if (typeof prop === "string") {
+            this.attributes.delete(toDataAttr(prop));
+          }
+          return true;
+        },
+        has: (_, prop) =>
+          typeof prop === "string" && this.attributes.has(toDataAttr(prop)),
+        ownKeys: () =>
+          [...this.attributes.keys()]
+            .filter((k) => k.startsWith("data-"))
+            .map(fromDataAttr),
+        getOwnPropertyDescriptor: (_, prop) => {
+          if (typeof prop !== "string") return undefined;
+          const attr = toDataAttr(prop);
+          if (!this.attributes.has(attr)) return undefined;
+          return {
+            configurable: true,
+            enumerable: true,
+            value: this.attributes.get(attr),
+            writable: true,
+          };
+        },
+      },
+    );
     this.scrollTop = 0;
     this.scrollHeight = 0;
     if (
@@ -72,6 +113,9 @@ class FakeElement {
   }
   get firstChild() {
     return this.childNodes[0] ?? null;
+  }
+  get firstElementChild() {
+    return this.children[0] ?? null;
   }
   get textContent() {
     return this.childNodes.map((n) => n.textContent).join("");

@@ -33,7 +33,6 @@ export interface RecapHost {
 const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "overview",
   "empty",
-  "settings",
   "greeting",
 ]);
 

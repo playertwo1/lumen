@@ -19,6 +19,7 @@ import { PROVIDERS, type ProviderDef } from "../core/providers";
 import type { Settings } from "../core/state";
 import { h } from "../views/dom";
 import { alertBanner, announce } from "../core/live-region";
+import { anchor } from "../hub/ui";
 import { t, tl } from "../i18n/i18n";
 import { setSwitch, textField } from "./parts";
 
@@ -298,37 +299,40 @@ export function phoneSection(
 
   void Bridge.phoneLinkStatus().then(draw);
 
-  const masterCard = h(
-    "section",
-    { class: "phone-card phone-master-card" },
+  const masterCard = anchor(
+    "phone.android",
     h(
-      "div",
-      { class: "phone-master-head" },
+      "section",
+      { class: "phone-card phone-master-card" },
       h(
         "div",
-        { class: "phone-card-title-col" },
-        h("h2", {}, h("span", { text: t("Android phone") }), statusPill),
-        h("div", {
-          class: "hint",
-          text: t(
-            "Send your agents' sessions to Coucou for Android and answer permission requests from the phone. Off by default; it only listens on your local network.",
-          ),
-        }),
-        h("div", {
-          class: "hint",
-          text: t(
-            "Allow on the phone asks for the fingerprint or the screen lock. Deny does not.",
-          ),
-        }),
+        { class: "phone-master-head" },
+        h(
+          "div",
+          { class: "phone-card-title-col" },
+          h("h2", {}, h("span", { text: t("Android phone") }), statusPill),
+          h("div", {
+            class: "hint",
+            text: t(
+              "Send your agents' sessions to Coucou for Android and answer permission requests from the phone. Off by default; it only listens on your local network.",
+            ),
+          }),
+          h("div", {
+            class: "hint",
+            text: t(
+              "Allow on the phone asks for the fingerprint or the screen lock. Deny does not.",
+            ),
+          }),
+        ),
+        h(
+          "div",
+          { class: "phone-master-switch" },
+          h("label", { text: t("Phone link") }),
+          switchEl,
+        ),
       ),
-      h(
-        "div",
-        { class: "phone-master-switch" },
-        h("label", { text: t("Phone link") }),
-        switchEl,
-      ),
+      note,
     ),
-    note,
   );
 
   const section = h("div", { class: "phone-page" }, masterCard, detail);
@@ -545,7 +549,6 @@ const PHONE_SERVICES: [string, string][] = [
   ["integration_stripe", "Stripe"],
   ["integration_github", "GitHub"],
   ["integration_vercel", "Vercel"],
-  ["integration_n8n", "n8n"],
   ["integration_resend", "Resend"],
   ["integration_notion", "Notion"],
   ["integration_calcom", "Cal.com"],

@@ -162,6 +162,10 @@ test("pills tab issues 13 blocking IPC calls in parallel without duplicate keys"
     secretKeys.length,
     `pills tab must not query duplicate secret keys: ${JSON.stringify(secretKeys)}`,
   );
+  assert.ok(
+    !secretKeys.includes("n8n-api-key"),
+    "pills tab must not query parked n8n-api-key",
+  );
   assert.equal(
     blocking.filter(([cmd]) => cmd === "claude_ready").length,
     1,
@@ -248,15 +252,15 @@ test("chat tab issues 5 to 7 blocking IPC calls in parallel with no repeated AI 
   }
 });
 
-test("integrations tab issues 17 to 18 blocking IPC calls concurrently without duplicate keys", async () => {
+test("integrations tab issues 15 to 16 blocking IPC calls concurrently without duplicate keys", async () => {
   const tracker = instrumentInvoke({ delayMs: 5 });
   const container = makeRoot();
   await renderNotch("integrations", container);
   const { blocking, maxConcurrent } = tracker.snapshot();
 
   assert.ok(
-    blocking.length >= 17 && blocking.length <= 18,
-    `integrations tab must issue 17-18 blocking IPCs, got ${blocking.length}`,
+    blocking.length >= 15 && blocking.length <= 16,
+    `integrations tab must issue 15-16 blocking IPCs, got ${blocking.length}`,
   );
   assert.ok(
     maxConcurrent > 1,
@@ -266,11 +270,15 @@ test("integrations tab issues 17 to 18 blocking IPC calls concurrently without d
   const secretKeys = blocking
     .filter(([cmd]) => cmd === "secret_present")
     .map(([, args]) => args?.key);
-  assert.equal(secretKeys.length, 17);
+  assert.equal(secretKeys.length, 15);
   assert.equal(
     new Set(secretKeys).size,
-    17,
+    15,
     `integrations tab must not repeat secret_present keys: ${JSON.stringify(secretKeys)}`,
+  );
+  assert.ok(
+    !secretKeys.includes("n8n-url") && !secretKeys.includes("n8n-api-key"),
+    "integrations tab must not query parked n8n secrets",
   );
   assert.ok(container.children.length > 0);
 });
