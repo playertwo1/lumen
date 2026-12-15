@@ -54,3 +54,6 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP04 só leitura, revogação na pausa, terceiros, chat x agendador | idem | `decidir_passo` para antes de escrever; envio a terceiros sempre pede clique | PASS sintético | `proativo/missao.rs` |
 | AP04 queda após digitar, documento trocado, sem duplicar | idem | confirmado nunca repete; incerto revalida e sem prova pede o dono | PASS sintético | `proativo/missao.rs` |
 | AP04 execução real entre navegador e editor | — | não há execução real | NOT_RUN | teste com o dono |
+| AP03 sessão: troca de janela, pausa, bloqueio, revogação, modo privado | `cargo test --lib observacao`, 15 aprovados | resultado atrasado descartado; desbloquear e fim de apresentação não reativam; só o dono liga | PASS sintético | `proativo/observacao.rs` |
+| AP03 zero capturas com acessibilidade; imagem só da janela autorizada | idem | `escolher_fonte` | PASS sintético | `acessibilidade_ok_usa_zero_capturas` |
+| AP03 leitura real, indicador na ilha, foco | — | não há leitura real | NOT_RUN | teste com o dono |
