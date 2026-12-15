@@ -84,7 +84,7 @@ test("focus-tokens.css defines shared tokens, global two-color :focus-visible, a
   );
 });
 
-test("no :focus-visible rule hardcodes banned teal, blue, indigo, or translucent white focus colors", () => {
+test("no :focus-visible rule hardcodes banned teal, blue, indigo, purple, or translucent white focus colors", () => {
   const files = [
     "style.css",
     "settings/settings.css",
@@ -92,7 +92,7 @@ test("no :focus-visible rule hardcodes banned teal, blue, indigo, or translucent
     "painel/painel.css",
   ];
   const bannedFocusColor =
-    /(#5eead4|#2dd4bf|#60a5fa|#818cf8|#8b93ff|#6e56cf|#8b5cf6|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0?\.5\s*\))/i;
+    /(#5eead4|#2dd4bf|#60a5fa|#818cf8|#8b93ff|#6e56cf|#8b5cf6|#c9a6ff|#93c5fd|#5b8def|#a78bfa|#6366f1|#7c5cff|rgba\(\s*59\s*,\s*130\s*,\s*246\b|rgba\(\s*255\s*,\s*255\s*,\s*255\s*,\s*0?\.5\s*\))/i;
 
   for (const file of files) {
     const css = readCss(file).replace(/\/\*[\s\S]*?\*\//g, "");
@@ -107,6 +107,19 @@ test("no :focus-visible rule hardcodes banned teal, blue, indigo, or translucent
         `Banned hardcoded focus color in ${file} on selector: ${selector}`,
       );
     }
+  }
+
+  const cleanStyle = readCss("style.css").replace(/\/\*[\s\S]*?\*\//g, "");
+  for (const selector of [
+    ".ag-join:focus-visible",
+    ".ag-day-btn:focus-visible",
+    ".ag-nav:focus-visible",
+    ".plan-today-line:focus-visible",
+  ]) {
+    assert.ok(
+      !cleanStyle.includes(selector),
+      `style.css must not override ${selector}; it should inherit focus-tokens.css`,
+    );
   }
 });
 

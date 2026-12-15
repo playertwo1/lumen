@@ -38,8 +38,9 @@ test("shared focus token uses copper-amber #E99A3D and keeps dark separator and 
   assert.match(css, /@media\s*\(forced-colors:\s*active\)/);
 });
 
-test("no window stylesheet contains banned teal, indigo, purple, or legacy notification accent hexes", () => {
+test("no window stylesheet or token file contains banned teal, indigo, purple, blue, or --indigo accents", () => {
   const stylesheets = [
+    "tokens.css",
     "focus-tokens.css",
     "style.css",
     "hub/hub.css",
@@ -57,16 +58,41 @@ test("no window stylesheet contains banned teal, indigo, purple, or legacy notif
     "#6e56cf",
     "#8b5cf6",
     "#9ed0ff",
+    "#c9a6ff",
+    "#818cf8",
+    "#60a5fa",
+    "#93c5fd",
+    "#5b8def",
+    "#a78bfa",
+    "#6366f1",
+    "#7c5cff",
   ];
-  const bannedRegex = new RegExp(`(${bannedHexes.join("|")})\\b`, "gi");
+  const bannedRegex = new RegExp(
+    `(${bannedHexes.join("|")})(?:[0-9a-f]{2})?\\b`,
+    "gi",
+  );
+  const bannedRgbaBlue = /rgba\(\s*59\s*,\s*130\s*,\s*246\b/gi;
+  const bannedIndigoToken = /--indigo\b/gi;
 
   for (const file of stylesheets) {
     const css = stripComments(readSrc(file));
-    const matches = [...css.matchAll(bannedRegex)].map((m) => m[1]);
+    const matches = [...css.matchAll(bannedRegex)].map((m) => m[0]);
     assert.deepEqual(
       matches,
       [],
       `Banned accent/focus hex color(s) found in ${file}: ${matches.join(", ")}`,
+    );
+    const rgbaMatches = [...css.matchAll(bannedRgbaBlue)].map((m) => m[0]);
+    assert.deepEqual(
+      rgbaMatches,
+      [],
+      `Banned blue rgba() accent found in ${file}: ${rgbaMatches.join(", ")}`,
+    );
+    const indigoMatches = [...css.matchAll(bannedIndigoToken)].map((m) => m[0]);
+    assert.deepEqual(
+      indigoMatches,
+      [],
+      `Banned --indigo token reference/definition found in ${file}: ${indigoMatches.join(", ")}`,
     );
   }
 });
@@ -151,6 +177,96 @@ test("panel toggles, tags, and island launcher/notification accents resolve to c
   assert.ok(avCount, "expected .av-card .av-count in style.css");
   assert.match(avCount, /var\(--hub-accent\)/);
   assert.match(avCount, /var\(--hub-accent-soft\)/);
+
+  const mdLink = findRuleBody(styleCss, /^\.md-link$/);
+  assert.ok(mdLink, "expected .md-link in style.css");
+  assert.match(mdLink, /color:\s*var\(--hub-accent\)/);
+
+  const intLink = findRuleBody(styleCss, /^\.int-link$/);
+  assert.ok(intLink, "expected .int-link in style.css");
+  assert.match(intLink, /color:\s*var\(--hub-accent\)/);
+
+  const recapTitle = findRuleBody(styleCss, /^\.recap-title$/);
+  assert.ok(recapTitle, "expected .recap-title in style.css");
+  assert.match(recapTitle, /color:\s*var\(--hub-accent\)/);
+
+  const recapLink = findRuleBody(styleCss, /^\.recap-link$/);
+  assert.ok(recapLink, "expected .recap-link in style.css");
+  assert.match(recapLink, /color:\s*var\(--hub-accent\)/);
+
+  const whatsnewIcon = findRuleBody(styleCss, /^\.whatsnew-icon$/);
+  assert.ok(whatsnewIcon, "expected .whatsnew-icon in style.css");
+  assert.match(whatsnewIcon, /color:\s*var\(--hub-accent\)/);
+  assert.match(whatsnewIcon, /background:\s*var\(--hub-accent-soft\)/);
+
+  const whatsnewStatIcon = findRuleBody(styleCss, /^\.whatsnew-stat-icon$/);
+  assert.ok(whatsnewStatIcon, "expected .whatsnew-stat-icon in style.css");
+  assert.match(whatsnewStatIcon, /color:\s*var\(--hub-accent\)/);
+
+  const agCount = findRuleBody(styleCss, /^\.ag-count$/);
+  assert.ok(agCount, "expected .ag-count in style.css");
+  assert.match(agCount, /color:\s*var\(--hub-accent\)/);
+
+  const agJoin = findRuleBody(styleCss, /^\.ag-join$/);
+  assert.ok(agJoin, "expected .ag-join in style.css");
+  assert.match(agJoin, /background:\s*var\(--hub-accent\)/);
+  assert.match(agJoin, /color:\s*var\(--hub-on-accent\)/);
+
+  const agToday = findRuleBody(styleCss, /^\.ag-day-btn\.today$/);
+  assert.ok(agToday, "expected .ag-day-btn.today in style.css");
+  assert.match(agToday, /var\(--hub-accent\)/);
+
+  const agSel = findRuleBody(styleCss, /^\.ag-day-btn\.sel$/);
+  assert.ok(agSel, "expected .ag-day-btn.sel in style.css");
+  assert.match(agSel, /background:\s*var\(--hub-accent-soft\)/);
+});
+
+test("Hub hero themes and notes persona fallback avoid banned purple/blue accents", () => {
+  const bannedHubRegex =
+    /(#c9a6ff|#818cf8|#60a5fa|#93c5fd|#5b8def|#a78bfa|#6366f1|#7c5cff|rgba\(\s*59\s*,\s*130\s*,\s*246\b|--indigo\b)/gi;
+
+  for (const file of ["hub/hero.ts", "hub/pages/notes.ts"]) {
+    const src = readSrc(file);
+    const matches = [...src.matchAll(bannedHubRegex)].map((m) => m[0]);
+    assert.deepEqual(
+      matches,
+      [],
+      `Banned purple/blue accent found in ${file}: ${matches.join(", ")}`,
+    );
+  }
+
+  const heroTs = readSrc("hub/hero.ts");
+  const themesMatch = heroTs.match(
+    /export const THEMES\s*:\s*Record<string,\s*Theme>\s*=\s*\{([\s\S]*?)\n\};/,
+  );
+  assert.ok(themesMatch, "expected THEMES map in hub/hero.ts");
+  const themesBlock = themesMatch[1];
+
+  assert.match(
+    themesBlock,
+    /dictionary:\s*\{[\s\S]*?color:\s*"#E99A3D"/i,
+    "THEMES.dictionary must use copper-amber #E99A3D",
+  );
+
+  const bannedThemeColors = new Set([
+    "#A78BFA",
+    "#7C5CFF",
+    "#6366F1",
+    "#3B9EFF",
+    "#2F8CFF",
+    "#38BDF8",
+    "#4F8EF7",
+  ]);
+  for (const match of themesBlock.matchAll(/color:\s*"(#[0-9a-f]{6})"/gi)) {
+    const color = match[1].toUpperCase();
+    assert.ok(
+      !bannedThemeColors.has(color),
+      `Hub hero theme in hero.ts must not use purple/blue color ${color}`,
+    );
+  }
+
+  const notesTs = readSrc("hub/pages/notes.ts");
+  assert.match(notesTs, /persona\?\.color\s*\?\?\s*pageAccent\(\)/);
 });
 
 test("integration_player uses copper-amber #E99A3D while preserving third-party brand colors", () => {

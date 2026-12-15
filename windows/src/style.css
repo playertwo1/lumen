@@ -1562,7 +1562,7 @@ input[type="range"]::-webkit-slider-thumb {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: linear-gradient(135deg, #ff6b5b, #f7b32b, #2dd4a7, #38bdf8, #a78bfa);
+  background: var(--hub-accent);
 }
 
 .chat-log {
@@ -1641,7 +1641,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .md-link {
-  color: #60a5fa;
+  color: var(--hub-accent);
   text-decoration: underline;
   cursor: pointer;
 }
@@ -2880,7 +2880,7 @@ input[type="range"]::-webkit-slider-thumb {
   border: 0;
   background: transparent;
   font: 400 10px var(--mono);
-  color: var(--indigo);
+  color: var(--hub-accent);
   text-align: left;
   cursor: default;
   white-space: nowrap;
@@ -3282,7 +3282,7 @@ input[type="range"]::-webkit-slider-thumb {
 
 .recap-title {
   font: 600 11px var(--font);
-  color: #818cf8;
+  color: var(--hub-accent);
 }
 
 .recap-range {
@@ -3368,7 +3368,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .recap-link {
-  color: #818cf8;
+  color: var(--hub-accent);
   padding: 0;
 }
 
@@ -3490,8 +3490,8 @@ input[type="range"]::-webkit-slider-thumb {
   width: 24px;
   height: 24px;
   border-radius: 8px;
-  color: #93c5fd;
-  background: rgba(59, 130, 246, 0.18);
+  color: var(--hub-accent);
+  background: var(--hub-accent-soft);
 }
 
 .whatsnew-text {
@@ -3529,7 +3529,7 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .whatsnew-stat-icon {
-  color: #93c5fd;
+  color: var(--hub-accent);
   padding-top: 4px;
 }
 
@@ -6607,17 +6607,16 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .ag-stack { padding: 8px 16px 8px 92px; gap: 6px; height: 100%; box-sizing: border-box; display: flex; flex-direction: column; }
 .ag-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; }
 .ag-next { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.ag-count { font: 600 13px var(--font); color: #c9a6ff; flex: 0 0 auto; }
+.ag-count { font: 600 13px var(--font); color: var(--hub-accent); flex: 0 0 auto; }
 .ag-count.soon { color: #F5A524; }
 .ag-next-title { font: 500 13px var(--font); color: #e6e8ec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ag-next-title.dim { color: var(--dim-3); font-weight: 400; }
 .ag-weather { font: 500 12px var(--font); color: #c5c8cd; white-space: nowrap; flex: 0 0 auto; }
 .ag-join {
   border: 0; border-radius: 999px; padding: 2px 10px; font: 600 11px var(--font);
-  background: #5b8def; color: var(--on-bright-accent); cursor: default; flex: 0 0 auto;
+  background: var(--hub-accent); color: var(--hub-on-accent); cursor: default; flex: 0 0 auto;
 }
 .ag-join:hover { filter: brightness(1.1); }
-.ag-join:focus-visible, .ag-day-btn:focus-visible, .ag-nav:focus-visible { outline: 2px solid #c9a6ff; outline-offset: 1px; }
 .ag-join.small { padding: 0 8px; font-size: 11px; }
 .ag-body { display: flex; gap: 14px; flex: 1 1 auto; min-height: 0; }
 .ag-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -6640,8 +6639,8 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .ag-day-btn { min-height: var(--target-min); height: auto; padding: 0; font: 500 11.5px var(--font); color: #c5c8cd; border-radius: 4px; position: relative; }
 .ag-day-btn.out { opacity: .3; }
 .ag-day-btn.has { background: #C9956A25; color: #C9956A; }
-.ag-day-btn.today { box-shadow: inset 0 0 0 1px #c9a6ff; }
-.ag-day-btn.sel { background: #5b8def55; color: #fff; }
+.ag-day-btn.today { box-shadow: inset 0 0 0 1px var(--hub-accent); }
+.ag-day-btn.sel { background: var(--hub-accent-soft); color: var(--hub-text); }
 .ag-empty { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; justify-content: center; flex: 1 1 auto; }
 .ag-empty-title { font: 600 13px var(--font); color: #e6e8ec; }
 .ag-connect { align-self: flex-start; }
@@ -6649,7 +6648,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 /* Uso de hoje (estimativa de custo) dentro do cartão do plano. */
 .plan-today { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
 .plan-today-line { display: flex; align-items: center; gap: 6px; border: 0; background: transparent; padding: 0; font: 500 11px var(--font); color: #c5c8cd; text-align: start; cursor: default; }
-.plan-today-line:focus-visible { outline: 2px solid #c9a6ff; outline-offset: 1px; }
 .plan-today-models { display: flex; flex-direction: column; gap: 1px; max-height: 44px; overflow-y: auto; scrollbar-width: none; }
 .plan-today-models::-webkit-scrollbar { display: none; }
 .plan-today-row { display: flex; justify-content: space-between; gap: 8px; font: 400 10px var(--font); color: var(--dim-3); }
