@@ -10,6 +10,16 @@ Integra as mudanças que entraram na `main` depois da tag da 0.8.11: os núcleos
 - **Navegação web:** o Lumen oferece abrir o navegador numa janela própria, só com o seu clique.
 - **Proativo (AP01 a AP05d):** núcleos testados de pauta, radar, observação, missão, silêncio, memória, canais, propostas e escolha de agente; conversas na pauta e silêncio salvo entre reinícios. Sem tela nova.
 
+## Windows 0.8.13 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra a #496 (ilha e painel grande) e a #494 (microfone), que entraram na `main` depois da tag da 0.8.12. A lista está em [windows-v0.8.13-notes.md](docs/arquivadas/releases/windows-v0.8.13-notes.md).
+
+- **Microfone:** soluços de buffer do driver (Xrun) e troca de rota não derrubam mais a captura; antes o ditado desistia logo ao abrir em alguns microfones (ex.: SoundWire).
+- **Ilha:** o menu ⋯ cabe inteiro e clicável, abrindo para cima nas bordas de baixo; o Meu dia mostra mensagens, agenda e tarefas, sem os agentes.
+- **Painel / Conversas:** marcar todas como lidas no Lumen, com confirmação em dois cliques.
+- **Painel / Quadro e Meu dia:** concluir um cartão do Orbit volta ao quadro atualizado; tarefas sem data aparecem no Meu dia.
+- **Painel / Agentes e GitHub:** última ação resumida, cotas do OpenUsage e PRs e CI com a conta conectada.
+
 ## Windows 0.8.11 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.10: os lotes F, G e H e o inventário AP00 do assistente proativo. A lista por PR está em [windows-v0.8.11-notes.md](docs/arquivadas/releases/windows-v0.8.11-notes.md).

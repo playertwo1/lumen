@@ -1,6 +1,38 @@
 {
   "releases": [
     {
+      "version": "0.8.13",
+      "items": [
+        {
+          "icon": "mic",
+          "title": {
+            "pt-BR": "Microfone mais estável"
+          },
+          "detail": {
+            "pt-BR": "Pequenas falhas do driver de áudio não interrompem mais o ditado."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Menu da ilha inteiro"
+          },
+          "detail": {
+            "pt-BR": "Todos os itens do menu ⋯ ficam dentro da ilha e podem ser clicados."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Meu dia mais limpo"
+          },
+          "detail": {
+            "pt-BR": "Mensagens, agenda e tarefas no lugar dos agentes."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.12",
       "items": [
         {
