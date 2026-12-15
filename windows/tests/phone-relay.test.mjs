@@ -36,7 +36,7 @@ test("the access key is typed into a password field, sent once and wiped from th
   );
   const block = src.slice(
     src.indexOf("function relayBlock"),
-    src.indexOf("function detailsBlock"),
+    src.indexOf("function permissionToggleBlock"),
   );
   assert.match(block, /type: "password"/);
   assert.match(

@@ -66,3 +66,11 @@ registerHooks({
 // The island reaches timers and Tauri through `window`.
 globalThis.window = globalThis;
 globalThis.__TAURI_INTERNALS__ = internals;
+if (typeof globalThis.Image === "undefined") {
+  globalThis.Image = class FakeImage {
+    src = "";
+    complete = false;
+    naturalWidth = 0;
+    naturalHeight = 0;
+  };
+}

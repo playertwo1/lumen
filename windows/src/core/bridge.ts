@@ -374,6 +374,8 @@ export const Bridge = {
   gitDiff: (path: string) => call<GitDiff>("git_diff", { path }),
 
   openUrl: (url: string) => call<void>("open_url", { url }),
+  /** Opens the configured GitLab instance (or gitlab.com) without exposing its URL to the page. */
+  openGitLab: () => call<void>("open_gitlab"),
   /** Opens a GitLab link only when it belongs to the configured instance. */
   openGitLabUrl: (url: string) => call<void>("open_gitlab_url", { url }),
   /** Opens the configured Gitea instance without exposing its URL to the page. */
@@ -1103,25 +1105,16 @@ export type ShortcutStatus =
   | "invalid"
   | "typesCharacter"
   | "unsupported"
-  | "notPorted"
-  /** Wayland: handed to the desktop's portal, no answer yet / left out by it. */
-  | "pending"
-  | "refused";
+  | "notPorted";
 
 export interface ShortcutsReport {
-  /** `trigger`: on Wayland, the keys the desktop says run it, in its words. */
   actions: {
     id: string;
     status: ShortcutStatus;
     typed?: string;
-    trigger?: string;
   }[];
-  /** "wayland" or "no-display" when no key grab can be made. */
+  /** Reason no global shortcuts could be registered, when blocked. */
   blocked: string | null;
-  /** `<executable> --shortcut`: append an action id for a desktop shortcut. */
-  command: string;
-  /** Wayland: the shortcuts went to the desktop's GlobalShortcuts portal. */
-  portal?: "pending" | "active" | null;
 }
 
 /** How the desktop Mochi's window works here (platform::DesktopMode). */

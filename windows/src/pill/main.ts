@@ -18,7 +18,7 @@ import {
   type VoiceView,
 } from "../core/flow";
 import type { Settings } from "../core/state";
-import { BotEngine, hexToRGB } from "../mochi/engine";
+import { BotEngine, hexToRGB } from "../lumen/compass-engine";
 import { reducedMotion } from "../core/motion";
 import {
   LUMEN_WINDOWS,

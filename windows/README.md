@@ -227,9 +227,8 @@ header stay where they are, and commands, code and file paths stay left to
 right. Steps already in a session's ticker keep the language they were written
 in, as on the Mac.
 
-The translations are the Mac's own (`NotchBuddy/Resources/Localizable.xcstrings`,
-turned into `src/i18n/strings.json` by `node scripts/gen-strings.mjs`), plus
-`src/i18n/extra.json` for what only Windows and Linux show. Both are keyed by
+The translations live in `src/i18n/strings.json` (imported from the upstream
+catalog), plus `src/i18n/extra.json` for Windows-specific strings. Both are keyed by
 the English text; a string missing in a language shows in English. The Rust
 side (tray, errors) embeds the same two files.
 
