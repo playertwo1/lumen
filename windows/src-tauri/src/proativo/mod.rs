@@ -16,13 +16,17 @@
 // de conversas só é lido da cópia cifrada para a janela do Hub; o toast e a ilha são genéricos.
 
 pub mod broker;
+pub mod canais;
 pub mod dose;
+pub mod escolha;
 pub mod estado;
+pub mod memoria;
 pub mod missao;
 pub mod motor;
 pub mod observacao;
 pub mod politica;
 pub mod promessa;
+pub mod proposta;
 pub mod sugestao;
 
 use std::collections::HashMap;
@@ -1411,6 +1415,10 @@ mod tests {
             ("dose", include_str!("dose.rs")),
             ("estado", include_str!("estado.rs")),
             ("missao", include_str!("missao.rs")),
+            ("memoria", include_str!("memoria.rs")),
+            ("canais", include_str!("canais.rs")),
+            ("proposta", include_str!("proposta.rs")),
+            ("escolha", include_str!("escolha.rs")),
             ("motor", include_str!("motor.rs")),
             ("observacao", include_str!("observacao.rs")),
             ("politica", include_str!("politica.rs")),

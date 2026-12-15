@@ -57,3 +57,11 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP03 sessão: troca de janela, pausa, bloqueio, revogação, modo privado | `cargo test --lib observacao`, 15 aprovados | resultado atrasado descartado; desbloquear e fim de apresentação não reativam; só o dono liga | PASS sintético | `proativo/observacao.rs` |
 | AP03 zero capturas com acessibilidade; imagem só da janela autorizada | idem | `escolher_fonte` | PASS sintético | `acessibilidade_ok_usa_zero_capturas` |
 | AP03 leitura real, indicador na ilha, foco | — | não há leitura real | NOT_RUN | teste com o dono |
+| AP05a esquecer sobrevive a reinício e reindexação; sem consentimento não aprende | `cargo test --lib proativo::memoria`, 13 aprovados | resumo antigo não restaura dado esquecido; correção explícita prevalece | PASS sintético | `proativo/memoria.rs` |
+| AP05a cifra real, painel, fila, invalidação de caches | — | não existe | NOT_RUN | teste com o dono |
+| AP05b dois dispositivos, uma execução, entrega incerta, tela compartilhada | `cargo test --lib proativo::canais`, 15 aprovados | só a primeira resposta vale; resposta tardia não revela dados | PASS sintético | `proativo/canais.rs` |
+| AP05b envio real por canal (Ilha, Windows, voz, WhatsApp próprio, Segunda Mente) | — | sem envio real | NOT_RUN | teste com o dono |
+| AP05c três entradas, mesmo validador, sem literais, sem clique por aproximação | `cargo test --lib proativo::proposta`, 12 aprovados | restaurar versão não devolve permissão revogada | PASS sintético | `proativo/proposta.rs` |
+| AP05c captura de acessibilidade real e editor | — | não existe | NOT_RUN | teste com o dono |
+| AP05d reserva, conta fixada, cota desconhecida, disparo incerto | `cargo test --lib proativo::escolha`, 17 aprovados | no máximo um recebe a reserva; automação não consome a parcela protegida | PASS sintético | `proativo/escolha.rs` |
+| AP05d cota e seleção reais por provedor | — | sem leitura real | NOT_RUN | teste com o dono |
