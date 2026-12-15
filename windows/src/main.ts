@@ -204,6 +204,14 @@ async function main() {
     void IlhaInfo.onSystemWake();
   });
 
+  await onEvent<null>("clima-changed", () => {
+    void IlhaInfo.onWeatherChanged();
+  });
+
+  await onEvent<null>("agenda-changed", () => {
+    void IlhaInfo.onAgendaChanged();
+  });
+
   // A query only matches the ratio it was made for: once it changes, watch the
   // new one, or the next monitor's scale goes unnoticed and the zoom stays wrong.
   // One frame redraws Mochi at the new ratio, even while the loop is idle.

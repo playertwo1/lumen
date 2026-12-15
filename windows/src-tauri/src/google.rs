@@ -497,6 +497,14 @@ fn emit_backup_failed(app: &AppHandle, error: &str) {
     let _ = app.emit_to(crate::HUB_LABEL, "google-backup-failed", error);
 }
 
+pub const AGENDA_CHANGED_EVENT: &str = "agenda-changed";
+
+/// Limpa o cache da agenda e avisa a janela da ilha para reler compromissos imediatamente.
+pub(crate) fn notify_agenda_changed(app: &AppHandle) {
+    clear_agenda_cache(&AGENDA_CACHE);
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, AGENDA_CHANGED_EVENT, ());
+}
+
 #[tauri::command]
 pub fn google_status() -> Result<GoogleStatus, String> {
     build_status(&SystemCredentialStore)
@@ -541,11 +549,11 @@ pub fn google_import_client_file(path: String) -> Result<GoogleStatus, String> {
 }
 
 #[tauri::command]
-pub fn google_clear_client_config() -> Result<GoogleStatus, String> {
+pub fn google_clear_client_config(app: AppHandle) -> Result<GoogleStatus, String> {
     clear_auth_secrets(&SystemCredentialStore)?;
     SystemCredentialStore.clear(KEY_CLIENT_ID)?;
     SystemCredentialStore.clear(KEY_CLIENT_SECRET)?;
-    clear_agenda_cache(&AGENDA_CACHE);
+    notify_agenda_changed(&app);
     build_status(&SystemCredentialStore)
 }
 
@@ -559,6 +567,7 @@ pub async fn google_sign_in(app: AppHandle) -> Result<GoogleStatus, String> {
     )
     .await?;
     wake_scheduler(&app);
+    notify_agenda_changed(&app);
     Ok(status)
 }
 
@@ -641,6 +650,7 @@ pub async fn google_sign_out(app: AppHandle) -> Result<GoogleStatus, String> {
     )
     .await?;
     wake_scheduler(&app);
+    notify_agenda_changed(&app);
     Ok(status)
 }
 
@@ -719,13 +729,15 @@ pub async fn google_calendar_create_from_task(
     }
     let task = crate::tasks::get_item(&app, &input.task_id)
         .ok_or_else(|| "Tarefa não encontrada.".to_string())?;
-    create_event_from_task_with(
+    let created = create_event_from_task_with(
         &SystemCredentialStore,
         &GoogleEndpoints::default(),
         &task,
         &input,
     )
-    .await
+    .await?;
+    notify_agenda_changed(&app);
+    Ok(created)
 }
 
 fn open_browser_url(url: &str) -> Result<(), String> {
@@ -4477,5 +4489,17 @@ mod tests {
             "slow CredentialStore stalled Tokio worker: max tick gap {:?}",
             max_gap
         );
+    }
+
+    #[test]
+    fn google_mutations_invalidate_cache_and_emit_agenda_changed() {
+        assert_eq!(AGENDA_CHANGED_EVENT, "agenda-changed");
+        let prod = include_str!("google.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(prod.contains("app.emit_to(crate::island::WINDOW_LABEL, AGENDA_CHANGED_EVENT, ())"));
+        assert!(prod.contains("clear_agenda_cache(&AGENDA_CACHE);"));
+        assert_eq!(prod.matches("notify_agenda_changed(&app);").count(), 4);
     }
 }

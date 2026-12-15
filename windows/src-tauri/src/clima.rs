@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tauri::WebviewWindow;
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::tasks::model::{days_from_civil, now_utc_ms};
 
@@ -26,6 +26,12 @@ const RAIN_WINDOW_MIN: i64 = 60;
 /// Chuva que conta: a partir de 0,1 mm no intervalo.
 const RAIN_MM: f64 = 0.1;
 const MAX_BODY: usize = 256 * 1024;
+pub const CLIMA_CHANGED_EVENT: &str = "clima-changed";
+
+fn emit_changed(app: &AppHandle) {
+    let _ = app.emit_to(crate::island::WINDOW_LABEL, CLIMA_CHANGED_EVENT, ());
+    let _ = app.emit_to(crate::HUB_LABEL, CLIMA_CHANGED_EVENT, ());
+}
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -312,6 +318,7 @@ pub fn clima_escolher(
     }
     save(&config)?;
     *cache() = None;
+    emit_changed(window.app_handle());
     Ok(config)
 }
 
@@ -323,6 +330,7 @@ pub fn clima_unidade(window: WebviewWindow, unit: String) -> Result<Config, Stri
     config.unit = if unit == "f" { "f".into() } else { "c".into() };
     save(&config)?;
     *cache() = None;
+    emit_changed(window.app_handle());
     Ok(config)
 }
 
@@ -333,6 +341,7 @@ pub fn clima_desligar(window: WebviewWindow) -> Result<Config, String> {
     let config = Config::default();
     save(&config)?;
     *cache() = None;
+    emit_changed(window.app_handle());
     Ok(config)
 }
 
@@ -483,5 +492,19 @@ mod tests {
         assert!(search_url("São Paulo")
             .unwrap()
             .starts_with("https://geocoding-api.open-meteo.com/v1/search?name="));
+    }
+
+    #[test]
+    fn mutation_commands_invalidate_and_emit_clima_changed() {
+        assert_eq!(CLIMA_CHANGED_EVENT, "clima-changed");
+        let prod = include_str!("clima.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap();
+        assert!(prod.contains("app.emit_to(crate::island::WINDOW_LABEL, CLIMA_CHANGED_EVENT, ())"));
+        assert_eq!(
+            prod.matches("emit_changed(window.app_handle());").count(),
+            3
+        );
     }
 }
