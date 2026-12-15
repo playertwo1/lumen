@@ -548,6 +548,14 @@ mod tests {
     #[test]
     fn stage_cited_draft_writes_all_five_items_and_clears_stale_receipt() {
         let mut store = test_store();
+        store.upsert(
+            CHAT_A,
+            "Ana Sintetica",
+            vec![
+                msg("m-cited", false, "Oi, tudo bem?", NOW - 3 * 86_400_000),
+                msg("m-last", true, "Tudo ótimo!", NOW - 2 * 86_400_000),
+            ],
+        );
         resposta::put(
             &mut store,
             KIND_RECEIPT,
