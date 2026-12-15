@@ -82,6 +82,9 @@
   --radius-xl: 18px;
   --radius-panel: 22px;
   --radius-pill: 999px;
+
+  /* Overlay elevation (DESIGN.md) */
+  --popover-shadow: 0 12px 32px rgba(0, 0, 0, 0.52);
 }
 
 .sr-only {
