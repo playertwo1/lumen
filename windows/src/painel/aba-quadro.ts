@@ -289,10 +289,13 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
       ),
     ),
   );
-  const columns = h("div", {
-    class: "pn-q-cols",
-    style: `--cols: ${cols.length}`,
-  });
+  const columns = scrollableRegion(
+    h("div", {
+      class: "pn-q-cols",
+      style: `--cols: ${cols.length}`,
+    }),
+    t("Board"),
+  );
 
   const visibleIds: string[] = [];
   for (const column of cols) {

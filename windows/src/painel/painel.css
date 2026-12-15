@@ -1,4 +1,5 @@
 @import "../focus-tokens.css";
+@import "../motion-tokens.css";
 @import "../tokens.css";
 @import "../core/targets.css";
 
@@ -220,9 +221,9 @@
   gap: 16px;
 }
 
-/* Meu dia usa proporção equilibrada (42% / 58%) para dar largura legível às pendências sem alterar as outras abas. */
+/* Meu dia usa proporção equilibrada (43% / 57%) para dar largura legível às pendências sem alterar as outras abas. */
 .pn-split.pn-dia {
-  grid-template-columns: minmax(340px, 42%) minmax(0, 1fr);
+  grid-template-columns: minmax(320px, 43%) minmax(0, 1fr);
 }
 
 .pn-pane {
@@ -594,6 +595,12 @@
   transform: scale(0.96);
 }
 
+@media (prefers-reduced-motion: reduce) {
+  .pn-btn:active {
+    transform: none;
+  }
+}
+
 .pn-btn.primary {
   background: var(--hub-accent);
   border-color: var(--hub-accent);
@@ -679,6 +686,7 @@
 .pn-time {
   flex: none;
   font: 400 13px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-muted);
 }
 
@@ -1250,6 +1258,10 @@
   .pn-split {
     grid-template-columns: minmax(170px, 36%) minmax(0, 1fr);
   }
+
+  .pn-split.pn-dia {
+    grid-template-columns: minmax(170px, 43%) minmax(0, 1fr);
+  }
 }
 
 /* Foto e áudio dentro da bolha do WhatsApp (só leitura, carregados sob demanda). */
@@ -1458,6 +1470,7 @@ dialog.pn-zoom::backdrop {
 .pn-chat-time {
   flex: none;
   font: 400 13px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-muted);
 }
 
@@ -1551,6 +1564,7 @@ dialog.pn-zoom::backdrop {
   float: right;
   margin: 3px 4px 0 10px;
   font: 400 12.5px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-muted);
 }
 
@@ -1672,6 +1686,7 @@ dialog.pn-zoom::backdrop {
 
 .pn-cota-reset {
   font: 400 13px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -2051,9 +2066,6 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 /* Meu dia (aba-dia.ts): central operacional em duas colunas com rolagem independente.
    À esquerda: Precisa de você (permissão embutida + itens acionáveis) e Em andamento (agentes + agenda).
    À direita: Nova tarefa (e proposta) e Tarefas. */
-.pn-split.pn-dia {
-  grid-template-columns: minmax(320px, 43%) minmax(0, 1fr);
-}
 
 .pn-dia .pn-dia-left,
 .pn-dia .pn-dia-right {
@@ -2874,6 +2886,13 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   gap: 14px;
 }
 
+@media (max-width: 960px) {
+  .pn-q-cols {
+    grid-template-columns: repeat(var(--cols, 3), minmax(220px, 1fr));
+    overflow-x: auto;
+  }
+}
+
 .pn-q-col {
   padding: 14px 12px;
   gap: 8px;
@@ -3044,6 +3063,7 @@ button.pn-q-open:focus-visible {
 
 .pn-q-when {
   font: 400 11.5px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-secondary);
   white-space: nowrap;
 }

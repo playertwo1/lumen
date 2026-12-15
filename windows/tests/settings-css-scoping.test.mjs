@@ -13,11 +13,14 @@ import { fileURLToPath } from "node:url";
 import { dirname, resolve } from "node:path";
 
 const here = dirname(fileURLToPath(import.meta.url));
+const tokensCss = readFileSync(resolve(here, "../src/tokens.css"), "utf8");
 const settingsCss = readFileSync(
   resolve(here, "../src/settings/settings.css"),
   "utf8",
 );
 const hubCss = readFileSync(resolve(here, "../src/hub/hub.css"), "utf8");
+const pillCss = readFileSync(resolve(here, "../src/pill/pill.css"), "utf8");
+const styleCss = readFileSync(resolve(here, "../src/style.css"), "utf8");
 
 /** Strip block comments so regex checks only inspect active CSS. */
 function stripComments(css) {
@@ -131,6 +134,8 @@ test("settings.css keeps only color-scheme: dark on :root and inherits color tok
   const settingsRootMatch = clean.match(/#settings-root\s*\{([^}]*)\}/);
   assert.ok(settingsRootMatch, "expected #settings-root block in settings.css");
   for (const token of [
+    "--font",
+    "--mono",
     "--ink",
     "--dim",
     "--dim-2",
@@ -147,6 +152,80 @@ test("settings.css keeps only color-scheme: dark on :root and inherits color tok
   }
 });
 
+test("tokens.css defines --font starting with Inter, aliases --hub-font, and preserves multilingual and mono stacks", () => {
+  const clean = stripComments(tokensCss);
+  const rootMatch = clean.match(/:root\s*\{([^}]*)\}/);
+  assert.ok(rootMatch, "expected :root block in tokens.css");
+
+  const fontMatch = rootMatch[1].match(/--font\s*:\s*([^;]+);/);
+  assert.ok(fontMatch, "expected --font declaration in tokens.css");
+  assert.match(
+    fontMatch[1].trim(),
+    /^"Inter"\s*,\s*"Segoe UI Variable Text"\s*,\s*"Segoe UI"\s*,/,
+    "expected --font to start with Inter followed by Segoe UI fallbacks",
+  );
+  for (const fallback of [
+    '"Nirmala UI"',
+    '"Microsoft YaHei UI"',
+    '"Noto Sans Devanagari"',
+    '"Noto Sans Bengali"',
+    '"Noto Sans Arabic"',
+    '"Noto Sans CJK SC"',
+  ]) {
+    assert.ok(
+      fontMatch[1].includes(fallback),
+      `expected --font to preserve multilingual fallback ${fallback}`,
+    );
+  }
+
+  assert.match(
+    rootMatch[1],
+    /--hub-font\s*:\s*var\(\s*--font\s*\)\s*;/,
+    "expected --hub-font to alias var(--font) in tokens.css",
+  );
+  assert.match(
+    rootMatch[1],
+    /--mono\s*:\s*"Cascadia Mono"\s*,\s*"Consolas"\s*,\s*ui-monospace\s*,\s*monospace\s*;/,
+    "expected --mono to preserve monospace stack in tokens.css",
+  );
+});
+
+test("pill.css imports tokens.css, uses var(--font) without hardcoded system-ui, and keeps tabular-nums on .clock", () => {
+  const clean = stripComments(pillCss);
+  assert.match(
+    clean,
+    /^@import\s+["']\.\.\/tokens\.css["'];/m,
+    "expected pill.css to import ../tokens.css",
+  );
+  assert.doesNotMatch(
+    clean,
+    /\bsystem-ui\b/,
+    "expected pill.css to contain zero hardcoded system-ui font stacks",
+  );
+  assert.match(
+    clean,
+    /var\(\s*--font\s*\)/,
+    "expected pill.css to consume var(--font)",
+  );
+
+  const clockMatch = clean.match(/\.clock\s*\{([^}]*)\}/);
+  assert.ok(clockMatch, "expected .clock rule in pill.css");
+  assert.match(clockMatch[1], /font\s*:[^;]*var\(\s*--font\s*\)/);
+  assert.match(clockMatch[1], /font-variant-numeric\s*:\s*tabular-nums/);
+});
+
+test("style.css imports tokens.css and assigns var(--font) on html, body", () => {
+  const clean = stripComments(styleCss);
+  assert.match(
+    clean,
+    /^@import\s+["']\.\/tokens\.css["'];/m,
+    "expected style.css to import ./tokens.css",
+  );
+  const bodyMatch = clean.match(/html\s*,\s*body\s*\{([^}]*)\}/);
+  assert.ok(bodyMatch, "expected html, body rule in style.css");
+  assert.match(bodyMatch[1], /font-family\s*:\s*var\(\s*--font\s*\)/);
+});
+
 test("settings.css keeps .palette styled outside #settings-root for body-mounted color picker", () => {
   const selectors = extractSelectors(settingsCss);
   assert.ok(selectors.includes("body.settings-window .palette"));
@@ -161,15 +240,26 @@ test("settings.css keeps .palette styled outside #settings-root for body-mounted
   }
 });
 
-test("settings.css uses 10px control radius and copper-amber accent on .switch.on", () => {
+test("settings.css uses 10px control radius, Inter --hub-font, and copper-amber accent on .switch.on", () => {
   const clean = stripComments(settingsCss);
+  const rootBlock = clean.match(/#settings-root\s*\{([^}]*)\}/);
+  assert.ok(rootBlock, "expected #settings-root rule");
+  // --font comes from tokens.css (Inter, aliased as --hub-font) and is inherited, not shadowed here.
+  assert.doesNotMatch(rootBlock[1], /--font\s*:/);
+  assert.match(
+    stripComments(
+      readFileSync(new URL("../src/tokens.css", import.meta.url), "utf8"),
+    ),
+    /--hub-font\s*:\s*var\(--font\)/,
+  );
+
   const btnMatch = clean.match(/#settings-root\s+button\s*\{([^}]*)\}/);
   assert.ok(btnMatch, "expected #settings-root button rule");
   assert.match(btnMatch[1], /border-radius\s*:\s*10px/);
 
   const selectMatch = clean.match(/#settings-root\s+select\s*\{([^}]*)\}/);
   assert.ok(selectMatch, "expected #settings-root select rule");
-  assert.match(selectMatch[1], /border-radius\s*:\s*10px/);
+  assert.match(selectMatch[1], /border-radius\s*:\s*(10px|var\(--radius-md\))/);
 
   const switchOnMatch = clean.match(
     /#settings-root\s+\.switch\.on\s*\{([^}]*)\}/,
@@ -214,4 +304,53 @@ test("hub.css aligns embedded settings toggles to the right and colors .switch.o
     labelRule,
     "expected settings row label to push trailing controls to the inline end",
   );
+});
+
+test("settings.css styles .hint.provider-hint with logical margin-inline-start and resets it below 720px", () => {
+  const clean = stripComments(settingsCss);
+  const pageChatTs = readFileSync(
+    resolve(here, "../src/settings/page-chat.ts"),
+    "utf8",
+  );
+
+  assert.doesNotMatch(
+    pageChatTs,
+    /margin\s*:\s*-4px\s+0\s+0\s+144px/,
+    "page-chat.ts must not hardcode inline margin on provider hint",
+  );
+  assert.match(
+    pageChatTs,
+    /class\s*:\s*"hint provider-hint"/,
+    "page-chat.ts must use semantic hint provider-hint class",
+  );
+
+  const mediaStart = clean.indexOf("@media (max-width: 720px)");
+  assert.notEqual(mediaStart, -1, "expected @media (max-width: 720px)");
+  const beforeMedia = clean.slice(0, mediaStart);
+  const mediaBlock = clean.slice(mediaStart);
+
+  assert.match(
+    beforeMedia,
+    /#settings-root\s+\.hint\.provider-hint\s*\{[^}]*margin-inline-start\s*:\s*144px/,
+    "expected #settings-root .hint.provider-hint with margin-inline-start: 144px",
+  );
+  assert.match(
+    mediaBlock,
+    /#settings-root\s+\.hint\.provider-hint\s*\{[^}]*margin-inline-start\s*:\s*0/,
+    "expected #settings-root .hint.provider-hint to reset margin-inline-start to 0 inside @media (max-width: 720px)",
+  );
+});
+
+test("settings.css scopes flex-column spacing rules for .fala-instrucoes and .mochi-permissions", () => {
+  const clean = stripComments(settingsCss);
+  const match = clean.match(
+    /#settings-root\s+\.fala-instrucoes\s*,\s*#settings-root\s+\.mochi-permissions\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    match,
+    "expected scoped #settings-root .fala-instrucoes and #settings-root .mochi-permissions rule",
+  );
+  assert.match(match[1], /display\s*:\s*flex/);
+  assert.match(match[1], /flex-direction\s*:\s*column/);
+  assert.match(match[1], /gap\s*:\s*10px/);
 });

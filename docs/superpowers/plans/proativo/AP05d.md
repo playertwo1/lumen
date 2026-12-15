@@ -1,0 +1,35 @@
+# AP05d · Seleção de agentes e gestão de cotas
+
+[Índice](../../../ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) · [D11](../../../questionario/2026-12-14-lumen-proativo.md) · [Plano](plano.md)
+
+**Pontos de integração** — [delegar.rs](../../../../windows/src-tauri/src/delegar.rs), [delegar_contas.rs](../../../../windows/src-tauri/src/delegar_contas.rs), [uso_agentes/cota.rs](../../../../windows/src-tauri/src/uso_agentes/cota.rs).
+
+**Estado** — Não iniciada. **Decisões** — [D11–D14](../../../questionario/2026-12-14-lumen-proativo.md).
+
+**Resultado** — Escolher agente elegível, explicar custo e preservar progresso e reserva.
+
+**Entrada** — AP04 e AP00. Conferir MC08/MC09 e J11.8 na revisão efetiva. Validar por provedor antes de habilitar troca automática.
+
+## Fatias
+
+- [ ] **AP05d.1** Conferir a cobertura de [J11.8](../../../../windows/src-tauri/src/delegar_contas.rs), [cotas locais](../../../../windows/src-tauri/src/uso_agentes/cota.rs) e [MC09](../mission-control/MC09.md). Separar recomendação, capacidade de selecionar a conta e confirmação da conta efetiva. O lançamento interativo atual do agy usa a conta logada. Não anunciar troca sem confirmação.
+- [ ] **AP05d.2** Resolver casos determinísticos localmente e manter vigias sem modelo. Reusar resultados somente com escopo, permissão e validade compatíveis. Filtrar candidatos por capacidade, privacidade, preferências, disponibilidade e reserva. Comparar custo e esforço separadamente da cota disponível. Indicar por que a escolha foi feita.
+- [ ] **AP05d.3** Distribuir apenas trabalhos independentes, com o mínimo de contexto. Reservar orçamento antes de cada disparo para impedir que agentes paralelos consumam a mesma margem. Escalar após falha de qualidade verificável e solicitar revisão independente conforme o risco. Nenhum especialista amplia o acesso da missão.
+- [ ] **AP05d.4** Aplicar D12. Comparar margem nas janelas disponíveis, renovação, consumo estimado e prioridade. Preservar a reserva para pedidos diretos. Se faltar margem, trocar automaticamente para uma conta ou provedor elegível, respeitando restrições da missão e do serviço. Adiar trabalho de baixa prioridade. Sem alternativa autorizada, manter funções locais e mostrar o que aguarda IA.
+- [ ] **AP05d.5** Transferir somente objetivo, estado confirmado e pendências permitidas. Reconciliar disparos incertos antes de repetir. Mostrar no painel conta e modelo efetivos, consumo observado, estimativas identificadas, renovação, reserva e motivo da troca ou espera.
+- [ ] **AP05d.6** Aplicar a reserva dinâmica da D13 em cada janela disponível. Mostrar a reserva efetiva e os fatores que a alteraram. Permitir ajuste manual. Diferenciar pedido direto de execução automática, inclusive quando a missão foi criada pelo dono.
+- [ ] **AP05d.7** Reexecutar a AP02 com limites efetivos e a AP04 com troca supervisionada. Se a identidade do executor não puder ser confirmada, manter seleção manual e registrar a lacuna.
+
+## Aceite AP05d
+
+Dois trabalhos disputam o último saldo disponível. No máximo um recebe a reserva. Uma conta fixada não muda silenciosamente. Com cota desconhecida, nenhuma estimativa vira saldo confirmado.
+
+Com relógio falso, combinar uso intenso e renovação próxima. Verificar que a política configurada resolve o conflito de forma previsível e explica o resultado no painel. Testar uma automação que consumiria a reserva e um pedido direto de mesmo custo. Só o pedido direto pode usar a parcela protegida. Confirmar que o modo privado impede o aprendizado de hábitos.
+
+Simular margem suficiente em cinco horas e insuficiente na semana. Testar uma troca autorizada, uma missão com conta fixa e outra cujo contexto não pode mudar de provedor. Validar que a fila aguarda quando só houver alternativa com cobrança adicional não autorizada. Reavaliar após a renovação sem criar trabalho artificial para consumir saldo.
+
+Simular cota desatualizada, roteador indisponível, conta efetiva divergente, preferência fixa, reserva atingida durante execução paralela e falha após uma ação. Confirmar que não há gasto duplicado, troca indevida, perda de progresso ou exposição de contexto pessoal ao agente de código. Verificar seleção e retomada reais por provedor no Windows. Sintético e real NOT_RUN.
+
+**Reversão** — Voltar à seleção manual sem alterar logins. Aplicar critique, polish, layout, typeset e animate à interface conforme o [plano](plano.md).
+
+**Evidência** — Usar a linha AP05d da [matriz de testes](validacao.md) e registrar versão, prova, resultado e pendências antes de atualizar o índice.
