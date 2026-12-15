@@ -23,6 +23,7 @@ import {
   compactCenter,
   countOverdueTodos,
   effectiveMailUnread,
+  resolveJumpTarget,
   type CompactCenterAction,
   type CompactCenterItem,
   type CompactNotice,
@@ -496,36 +497,47 @@ export class Island {
       openTerminal: () => openSessionWindow(State.focusTask),
       // Botão ↗ — foca ou abre o app/sessão em foco (Mail, Codex, Claude, Antigravity e demais integrações).
       openTarget: () => {
-        const task = State.focusTask;
-        if (!task) return;
-        const urls: Record<string, string> = {
-          integration_resend: "https://resend.com/emails",
-          integration_vercel: "https://vercel.com/dashboard",
-          integration_github: "https://github.com/pulls",
-          integration_stripe: "https://dashboard.stripe.com/payments",
-          integration_notion: "https://notion.so",
-          integration_calcom: "https://app.cal.com/bookings",
-        };
-        const focusTargets = new Set([
-          MAIL_ID,
-          CLAUDE_DESKTOP_ID,
-          "integration_claude",
-          "agent_codex",
-          "agent_antigravity",
-        ]);
-        if (focusTargets.has(task.id) || task.sessionId) {
-          void Bridge.openFocusTarget(
-            task.id,
-            task.sessionId ?? null,
-            task.sessionCwd ?? State.lastWorkspaceSessionCwd ?? null,
-          );
-        } else if (task.id === "integration_n8n") void Bridge.openN8n();
-        // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
-        else if (task.id === "integration_whatsapp")
-          void Bridge.whatsappOpenApp();
-        else if (task.id === "integration_gitea") void Bridge.openGitea();
-        else if (MUSIC_IDS.includes(task.id)) void Bridge.spotifyOpen();
-        else if (urls[task.id]) void Bridge.openUrl(urls[task.id]);
+        const target = resolveJumpTarget(
+          State.focusTask,
+          State.lastWorkspaceSessionCwd,
+          {
+            giteaConfigured: Boolean(
+              State.integrations.integration_gitea?.configured,
+            ),
+          },
+        );
+        if (!target) return;
+        switch (target.kind) {
+          case "focusTarget":
+            void Bridge.openFocusTarget(
+              target.pillId,
+              target.sessionId,
+              target.cwd,
+            );
+            break;
+          case "n8n":
+            void Bridge.openN8n();
+            break;
+          case "whatsapp":
+            // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
+            void Bridge.whatsappOpenApp();
+            break;
+          case "gitlab":
+            void Bridge.openGitLab();
+            break;
+          case "gitea":
+            void Bridge.openGitea();
+            break;
+          case "spotify":
+            void Bridge.spotifyOpen();
+            break;
+          case "vscode":
+            void Bridge.openInVSCode(target.path);
+            break;
+          case "url":
+            void Bridge.openUrl(target.url);
+            break;
+        }
       },
       openUrl: (url) => {
         if (url) void Bridge.openUrl(url);

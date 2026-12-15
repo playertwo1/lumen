@@ -374,6 +374,8 @@ export const Bridge = {
   gitDiff: (path: string) => call<GitDiff>("git_diff", { path }),
 
   openUrl: (url: string) => call<void>("open_url", { url }),
+  /** Opens the configured GitLab instance (or gitlab.com) without exposing its URL to the page. */
+  openGitLab: () => call<void>("open_gitlab"),
   /** Opens a GitLab link only when it belongs to the configured instance. */
   openGitLabUrl: (url: string) => call<void>("open_gitlab_url", { url }),
   /** Opens the configured Gitea instance without exposing its URL to the page. */
