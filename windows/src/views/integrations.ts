@@ -633,6 +633,7 @@ export interface IntegrationCardHooks {
   openDetail(): void;
   closeDetail(): void;
   openSettings(): void;
+  openGithubDraft?(): void;
 }
 
 /** True when this integration has data worth showing instead of the idle card. */
@@ -885,7 +886,13 @@ export function renderIntegrationCard(
       : hasIntegrationData(task.id)
         ? githubCard()
         : idleCard(task, hooks.openSettings);
-    card.append(h("div", { class: "int-actions" }, githubDraftButton()));
+    card.append(
+      h(
+        "div",
+        { class: "int-actions" },
+        githubDraftButton(hooks.openGithubDraft),
+      ),
+    );
     return card;
   }
 

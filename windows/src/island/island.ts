@@ -200,6 +200,7 @@ const TYPING_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "taskCapture",
   "taskConfirm",
   "clipboard",
+  "githubDraft",
   // The big panel takes the keyboard too: Escape closes it, and a suggested reply can be edited.
   "painel",
 ]);
@@ -241,6 +242,7 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
   clipboard: N_("Clipboard history"),
   ocr: N_("Copy text from the screen"),
   agenda: N_("Agenda"),
+  githubDraft: N_("New draft PR"),
   painel: N_("Big panel"),
 };
 
@@ -439,7 +441,7 @@ export class Island {
       Sound.play(view);
       return;
     }
-    this.fsm.pinned = false;
+    this.fsm.pinned = this.holdingOpen || State.isPinned;
     this.setView(State.defaultView());
   }
 
@@ -625,20 +627,17 @@ export class Island {
       openChat: () => this.openChatFromPainel(),
       openPainelAt: (area) => void this.openPainelAt(area),
       holdOpen: (on) => {
-        if (this.holdingOpen === on) return;
-        this.holdingOpen = on;
         if (on) {
+          this.holdingOpen = true;
           this.fsm.pinned = true;
           this.fsm.cancelTimers();
-        } else {
-          this.fsm.pinned = State.isPinned || State.pendingApproval != null;
-          if (
-            !this.fsm.pinned &&
-            !this.wasInIsland &&
-            this.fsm.state === "home"
-          )
-            this.fsm.mouseLeft();
+          return;
         }
+        if (!this.holdingOpen) return;
+        this.holdingOpen = false;
+        this.fsm.pinned = State.isPinned || State.pendingApproval != null;
+        if (!this.fsm.pinned && !this.wasInIsland && this.fsm.state === "home")
+          this.fsm.mouseLeft();
       },
     };
   }
