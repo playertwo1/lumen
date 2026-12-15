@@ -1,4 +1,5 @@
 @import "./focus-tokens.css";
+@import "./motion-tokens.css";
 @import "./tokens.css";
 @import "./core/targets.css";
 @import "./views/companion-popover.css";
@@ -5725,22 +5726,21 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 /* ── Reduced motion ──────────────────────────────────────────────────────────
-   Fewer and gentler, not none: views still cross-fade and state still reads
-   through opacity and colour; scale, springs and decorative loops go. The mail
-   spinner stays (it says "working"), and .pulse only fades. */
+   Static visual indicators replace decorative and continuous loops, and shimmer
+   text resets to a solid legible fill. Global motion-tokens.css clamps all
+   remaining durations to 0.01ms. */
 @media (prefers-reduced-motion: reduce) {
   .mail-list,
   .mail-detail,
   .wa-list,
   .wa-convo {
     --inbox-entry-x: 0px;
-    animation-duration: 90ms;
+    animation-duration: 0.01ms;
   }
 
   .view,
   .view.on {
     transform: none;
-    transition: opacity 0.15s ease-out;
   }
 
   .np-pill .lbl { transition: none; }
@@ -5754,11 +5754,31 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   .np-pill-controls,
   .np-pill.controls .np-pill-controls {
     transform: translateY(-50%);
-    transition: opacity 0.15s ease-out;
   }
 
   .typing i {
-    animation: pulse 1.4s ease-in-out infinite;
+    animation: none;
+    transform: none;
+    opacity: 0.85;
+  }
+
+  .typing i:nth-child(2) {
+    opacity: 0.6;
+  }
+
+  .typing i:nth-child(3) {
+    opacity: 0.4;
+  }
+
+  .pulse {
+    animation: none;
+    opacity: 1;
+  }
+
+  .mail-spinner {
+    animation: none;
+    border-color: var(--dim-3);
+    background: rgba(145, 150, 160, 0.25);
   }
 
   .drop-frame rect,
@@ -5768,6 +5788,11 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 
   .shimmer {
     animation: none;
+    background: none;
+    -webkit-background-clip: border-box;
+    background-clip: border-box;
+    -webkit-text-fill-color: currentColor;
+    color: var(--ink);
   }
 }
 

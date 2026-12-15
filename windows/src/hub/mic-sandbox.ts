@@ -4,6 +4,7 @@
 import { onEvent } from "../core/bridge";
 import { FlowBridge } from "../core/flow";
 import { liveBannerSlot } from "../core/live-region";
+import { scrollIntoViewRespectingMotion } from "../core/motion";
 import { h } from "../views/dom";
 import type { HubContext } from "./shell";
 
@@ -60,7 +61,7 @@ export function focusDictationTestBox(
     "[data-dictation-test-box]",
   ) as HTMLElement | null;
   if (!box) return false;
-  box.scrollIntoView?.({ behavior: "smooth", block: "center" });
+  scrollIntoViewRespectingMotion(box, { block: "center" });
   box.focus?.();
   return true;
 }
