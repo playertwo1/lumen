@@ -2905,6 +2905,67 @@ input[type="range"]::-webkit-slider-thumb {
   padding-top: 8px;
 }
 
+/* ── Meu dia da ilha (aba inicial): mensagens, agenda e tarefas, sem agentes (views/meu-dia.ts) ── */
+.meu-dia {
+  height: 100%;
+  box-sizing: border-box;
+  padding: 10px 14px 10px 108px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.meu-dia .md-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.meu-dia .md-sec + .md-sec {
+  padding-top: 7px;
+  border-top: 1px solid var(--hairline);
+}
+
+.meu-dia .md-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.meu-dia .md-title {
+  font: 600 11px/1.2 var(--font);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--dim-2);
+}
+
+.meu-dia .md-badge {
+  font: 600 11px/1.2 var(--font);
+  color: var(--ink-2);
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 999px;
+  padding: 2px 7px;
+  white-space: nowrap;
+}
+
+.meu-dia .md-line {
+  font: 400 12px/1.35 var(--font);
+  color: var(--ink-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.meu-dia .md-line.md-empty {
+  color: var(--dim-3);
+}
+
 /* ── Plan usage: the pills in the header and the card behind them ────────────
    ClaudePlanHeaderPill / ClaudePlanCardView / CodexPlanCardView on the Mac.
    Nothing here applies until a pill is turned on in Settings. */

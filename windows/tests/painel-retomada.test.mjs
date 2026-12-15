@@ -2,7 +2,7 @@
 // - drawPills() inclui o agente focado (State.focusId) ativo sem alterar State.otherTasks
 // - tabCounts() e hojeCounts() contam sessões working junto com needs com aria-label acessível
 // - botão fixo "Hoje nos agentes" e keepSelection() preservam a escolha explícita do resumo
-// - linhas de "Sessões recentes" e "Sessões delegadas no quadro" são botões clicáveis que retomam sessões
+// - as sessões de hoje (lista à esquerda) e as "Sessões delegadas no quadro" são botões que retomam sessões
 // - aba Quadro: tarefa e promessa abrem "Meu dia", botão rápido "Concluir" move para "feito",
 //   e cartões `sessao` selecionam a sessão alvo em Agentes ou abrem "Hoje nos agentes".
 
@@ -351,7 +351,7 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
   await flush();
   assert.ok(page.find(".pn-agent-today")[0].classList.contains("on"));
   assert.match(page.find(".pn-detail")[0].textContent, /Hoje nos agentes/);
-  assert.match(page.find(".pn-detail")[0].textContent, /Sessões recentes/);
+  assert.match(page.textContent, /Sessões de hoje/);
 
   // Uma atualização de estado (sync) não sobrescreve a escolha explícita do resumo.
   claude.steps = [...claude.steps, "Edita · painel.ts"];
@@ -361,40 +361,44 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
     page.find(".pn-agent-today")[0].classList.contains("on"),
     "keepSelection preservou Hoje nos agentes",
   );
-  assert.match(page.find(".pn-detail")[0].textContent, /Sessões recentes/);
+  assert.match(page.find(".pn-detail")[0].textContent, /Tokens de hoje/);
 
-  // Linhas em "Sessões recentes" e "Sessões delegadas no quadro" são botões clicáveis.
-  const hojeBtns = page
+  // As sessões de hoje (fora as ativas) estão na lista; escolhida, o detalhe traz "Retomar".
+  // Só as linhas do histórico (estado "Concluída" ou "Em andamento"); a sessão ativa do Codex fica na lista de cima.
+  const linhas = page
+    .find(".pn-rows")[0]
+    .find("BUTTON")
+    .filter((b) => /Concluída|Em andamento/.test(b.textContent));
+  assert.equal(linhas.length, 2, "as duas sessões de hoje aparecem na lista");
+  linhas
+    .find((b) => b.textContent.includes("Codex · oficina-digital"))
+    .fire("click");
+  await flush();
+  const retomarCodex = page
     .find(".pn-detail")[0]
-    .find(".pn-hoje-btn")
-    .filter((b) => b.tagName === "BUTTON");
-  assert.equal(hojeBtns.length, 4, "2 sessões recentes + 2 sessões delegadas");
-
-  // Clicar em sessão recente do Codex chama open_codex_session.
-  const recentCodex = hojeBtns.find(
-    (b) =>
-      b.textContent.includes("Codex · oficina-digital") &&
-      b.textContent.includes("Retomar"),
-  );
-  assert.ok(recentCodex);
-  recentCodex.fire("click");
+    .find("BUTTON")
+    .find((b) => b.textContent.includes("Retomar"));
+  assert.ok(retomarCodex, "a sessão de hoje escolhida mostra Retomar");
+  retomarCodex.fire("click");
   await flush();
   assert.ok(
     sent.some(
       ([cmd, args]) =>
         cmd === "open_codex_session" && args?.sessionId === "hist-codex-99",
     ),
-    "sessão recente do Codex aciona Bridge.openCodexSession",
+    "sessão de hoje do Codex aciona Bridge.openCodexSession",
   );
 
-  // Clicar em sessão recente do Claude chama open_session.
-  const recentClaude = hojeBtns.find(
-    (b) =>
-      b.textContent.includes("Claude · revisao-da-agenda") &&
-      b.textContent.includes("Retomar"),
-  );
-  assert.ok(recentClaude);
-  recentClaude.fire("click");
+  linhas
+    .find((b) => b.textContent.includes("Claude · revisao-da-agenda"))
+    .fire("click");
+  await flush();
+  const retomarClaude = page
+    .find(".pn-detail")[0]
+    .find("BUTTON")
+    .find((b) => b.textContent.includes("Retomar"));
+  assert.ok(retomarClaude);
+  retomarClaude.fire("click");
   await flush();
   assert.ok(
     sent.some(
@@ -403,8 +407,17 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
         args?.sessionId === "hist-claude-77" &&
         args?.path === "revisao-da-agenda",
     ),
-    "sessão recente do Claude aciona Bridge.openSession",
+    "sessão de hoje do Claude aciona Bridge.openSession",
   );
+
+  // Voltar ao resumo: as sessões delegadas no quadro são botões do detalhe.
+  page.find(".pn-agent-today")[0].fire("click");
+  await flush();
+  const hojeBtns = page
+    .find(".pn-detail")[0]
+    .find(".pn-hoje-btn")
+    .filter((b) => b.tagName === "BUTTON");
+  assert.equal(hojeBtns.length, 2, "2 sessões delegadas no quadro");
 
   // Clicar em sessão delegada do Codex (ativa) chama open_codex_session com a sessão ativa.
   const delCodex = hojeBtns.find(

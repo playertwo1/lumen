@@ -36,6 +36,7 @@ mod clipboard;
 mod codex_plan;
 mod computer_use;
 mod config_file;
+mod cotas_openusage;
 mod delegar;
 mod delegar_contas;
 mod delegar_quadro;
@@ -372,6 +373,20 @@ fn fullscreen_set_pending(state: State<fullscreen::FullscreenControl>, pending: 
 }
 
 /// The front end pushes the island shape (in window-logical px); Rust decides click-through from it.
+/// The page's "⋯" menu opens or closes: the window grows by `room` px under the island, so the whole
+/// menu is inside the window and takes clicks (island::set_menu_room).
+#[tauri::command]
+fn set_island_menu_room(app: AppHandle, shared: State<Shared>, room: f64) {
+    if shared.gate.collapsed.load(Ordering::Relaxed) {
+        island::set_menu_room(0.0);
+        return;
+    }
+    island::set_menu_room(room);
+    let pref = shared.settings.lock().unwrap().screen.clone();
+    island::apply_geometry(&app, &pref, None);
+    island::refresh_click_through(&app, &shared.gate);
+}
+
 #[tauri::command]
 fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64) {
     if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
@@ -885,6 +900,17 @@ async fn agy_plan_usage() -> Option<serde_json::Value> {
         .flatten()
 }
 
+/// As cotas do OpenUsage para a aba Agentes do painel: lidas quando o painel abre, nunca num timer.
+#[tauri::command]
+async fn openusage_cotas() -> cotas_openusage::Resposta {
+    tauri::async_runtime::spawn_blocking(cotas_openusage::ler)
+        .await
+        .unwrap_or(cotas_openusage::Resposta {
+            estado: "indisponivel",
+            contas: Vec::new(),
+        })
+}
+
 /// Read-only token totals from the local Codex rollout history.
 #[tauri::command]
 async fn agent_usage_read() -> agent_usage::Snapshot {
@@ -1256,10 +1282,16 @@ async fn refresh_integration(app: AppHandle, id: String) {
 }
 
 /// The GitHub card was opened: refetch its `section` ("pulse" or "activity")
-/// if it is stale. The pollers still decline while the pill is off or paused.
+/// if it is stale. The background loops still decline while the pill is off
+/// or paused; the GitHub tab of the big panel reads the pulse on its own when
+/// an account is connected (`github_refresh_for_panel`).
 #[tauri::command]
-fn github_refresh(section: String) {
-    integrations::github_refresh_if_stale(&section);
+fn github_refresh(app: tauri::AppHandle, section: String) {
+    if section == "pulse" {
+        integrations::github_refresh_for_panel(app);
+    } else {
+        integrations::github_refresh_if_stale(&section);
+    }
 }
 
 /// Lets the island write to the same log as the Rust side.
@@ -1552,6 +1584,7 @@ pub fn run() {
             set_collapsed,
             fullscreen_set_pending,
             set_island_rect,
+            set_island_menu_room,
             focus_window,
             reposition,
             fit_zoom,
@@ -1614,6 +1647,7 @@ pub fn run() {
             codex_plan_usage,
             agy_plan_usage,
             agent_usage_read,
+            openusage_cotas,
             approval_decision,
             #[cfg(windows)]
             permission_toast_show,

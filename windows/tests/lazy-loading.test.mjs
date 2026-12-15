@@ -731,9 +731,10 @@ test("lazy overview card loads once, caches instance on revisit, and drops stale
     await flush(20);
     stepFrame();
 
+    // An agent focus shows the Meu dia card now (no agent ticker on Meu dia).
     assert.ok(
-      leftBody.firstChild?.classList.contains("card-body"),
-      "stale Coucoudoro load must not overwrite ticker after focus moved away",
+      leftBody.firstChild?.classList.contains("meu-dia"),
+      "stale Coucoudoro load must not overwrite Meu dia after focus moved to an agent",
     );
 
     // Focus Spotify: loads and mounts once.

@@ -8824,6 +8824,27 @@
     "Nothing is created until you click.": {
       "pt-BR": "Nada é criado até você clicar."
     },
+    "Messages": {
+      "pt-BR": "Mensagens"
+    },
+    "Nothing for today": {
+      "pt-BR": "Nada para hoje"
+    },
+    "No events today": {
+      "pt-BR": "Sem compromissos hoje"
+    },
+    "Agenda not connected": {
+      "pt-BR": "Agenda não conectada"
+    },
+    "Nothing else today": {
+      "pt-BR": "Nada mais hoje"
+    },
+    "Overdue: {n}": {
+      "pt-BR": "Atrasadas: {n}"
+    },
+    "Today: {n}": {
+      "pt-BR": "Hoje: {n}"
+    },
     "Nothing scheduled": {
       "pt-BR": "Nada marcado"
     },
@@ -9421,9 +9442,6 @@
     "Connect GitHub": {
       "pt-BR": "Conectar GitHub"
     },
-    "GitHub integration is turned off in Settings. Turn it on to see your PRs and CI.": {
-      "pt-BR": "A integração do GitHub está desativada em Ajustes. Ative-a para ver seus PRs e o CI."
-    },
     "GitHub requires SSO authorization for an organization.": {
       "pt-BR": "O GitHub exige autorização SSO para uma organização."
     },
@@ -9456,6 +9474,93 @@
     },
     "Renews {when}": {
       "pt-BR": "Renova {when}"
+    },
+    "{model} · {window}": {
+      "pt-BR": "{model} · {window}"
+    },
+    "Other models": {
+      "pt-BR": "Outros modelos"
+    },
+    "Renewal time not reported by OpenUsage": {
+      "pt-BR": "OpenUsage não informou a renovação"
+    },
+    "Old reading: {min} min ago": {
+      "pt-BR": "Leitura antiga: há {min} min"
+    },
+    "Ran {command}": {
+      "pt-BR": "Rodou {command}"
+    },
+    "Ran a command": {
+      "pt-BR": "Rodou um comando"
+    },
+    "Read {file}": {
+      "pt-BR": "Leu {file}"
+    },
+    "Read a file": {
+      "pt-BR": "Leu um arquivo"
+    },
+    "Wrote {file}": {
+      "pt-BR": "Escreveu {file}"
+    },
+    "Wrote a file": {
+      "pt-BR": "Escreveu um arquivo"
+    },
+    "Edited a file": {
+      "pt-BR": "Editou um arquivo"
+    },
+    "Searched {query}": {
+      "pt-BR": "Pesquisou {query}"
+    },
+    "Searched": {
+      "pt-BR": "Pesquisou"
+    },
+    "Searched the web: {query}": {
+      "pt-BR": "Pesquisou na web: {query}"
+    },
+    "Searched the web": {
+      "pt-BR": "Pesquisou na web"
+    },
+    "Fetched a page": {
+      "pt-BR": "Abriu uma página"
+    },
+    "Updated the task list": {
+      "pt-BR": "Atualizou a lista de tarefas"
+    },
+    "Started a sub-agent": {
+      "pt-BR": "Iniciou um subagente"
+    },
+    "Listed {folder}": {
+      "pt-BR": "Listou {folder}"
+    },
+    "Listed folders": {
+      "pt-BR": "Listou pastas"
+    },
+    "Edited a notebook": {
+      "pt-BR": "Editou um notebook"
+    },
+    "Asked: {question}": {
+      "pt-BR": "Perguntou: {question}"
+    },
+    "Asked a question": {
+      "pt-BR": "Fez uma pergunta"
+    },
+    "{pct} % free": {
+      "pt-BR": "{pct} % livre"
+    },
+    "Reading the OpenUsage…": {
+      "pt-BR": "Lendo o OpenUsage…"
+    },
+    "OpenUsage is not installed, so the plan limits do not show here. Nothing is shown as zero.": {
+      "pt-BR": "OpenUsage não está instalado, então as cotas não aparecem aqui. Nada é mostrado como zero."
+    },
+    "OpenUsage did not answer, so the plan limits do not show right now.": {
+      "pt-BR": "O OpenUsage não respondeu, então as cotas não aparecem agora."
+    },
+    "OpenUsage has no account to show yet.": {
+      "pt-BR": "O OpenUsage ainda não tem nenhuma conta para mostrar."
+    },
+    "Sessions today": {
+      "pt-BR": "Sessões de hoje"
     },
     "Session done": {
       "pt-BR": "Concluída"
@@ -10386,6 +10491,21 @@
     },
     "Mark done": {
       "pt-BR": "Concluir"
+    },
+    "Mark all as read in Lumen": {
+      "pt-BR": "Marcar todas como lidas no Lumen"
+    },
+    "Confirm: mark all as read": {
+      "pt-BR": "Confirmar: marcar todas como lidas"
+    },
+    "Messages marked as read in Lumen.": {
+      "pt-BR": "Mensagens marcadas como lidas no Lumen."
+    },
+    "Could not mark as read. Try again.": {
+      "pt-BR": "Não foi possível marcar como lidas. Tente novamente."
+    },
+    "Tasks without a date": {
+      "pt-BR": "Sem data"
     },
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"

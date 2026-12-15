@@ -1,0 +1,115 @@
+// Onde fica o menu "⋯" da ilha e quanta janela ele precisa. Puro (sem DOM), para testar no Node.
+//
+// A janela da ilha tem altura fixa (PANEL_H) e só aceita clique dentro do retângulo da ilha (ver
+// island.rs, IslandRect). Um menu que passa desse retângulo ou da janela perde os itens de baixo.
+// Então, com o menu aberto, a janela cresce por `room` px (Rust: set_island_menu_room) e o menu cabe
+// inteiro nela. Em borda de baixo, ou em borda lateral com a ilha encostada no fim, o menu abre para
+// cima. `maxHeight` só corta (com rolagem) se o teto de crescimento não bastar.
+
+import { type Dock, dockOffset } from "./dock";
+
+/** Onde o menu começa, em coordenadas da ilha: logo abaixo do cabeçalho (34 px) e um pouco de folga. */
+export const MENU_TOP = 40;
+/** Folga entre o menu e a ilha quando ele abre para cima. */
+export const MENU_GAP = 6;
+/** Quanto a janela pode crescer para o menu, em px lógicos (o mesmo teto do Rust). */
+export const MENU_ROOM_MAX = 480;
+
+export interface MenuFitInput {
+  dock: Dock;
+  /** A ilha, no tamanho que ela tem agora (px lógicos). */
+  island: { w: number; h: number };
+  /** A altura da janela sem o espaço do menu (PANEL_H). */
+  baseH: number;
+  /** O tamanho natural do menu. */
+  menu: { w: number; h: number };
+}
+
+export interface MenuFit {
+  /** Quanto a janela cresce, em px lógicos (0 se o menu cabe como está). */
+  room: number;
+  /** Topo do menu em coordenadas da ilha (negativo quando ele abre para cima). */
+  top: number;
+  /** Altura máxima do menu com o crescimento dado; menor que a natural só se o teto não bastar. */
+  maxHeight: number;
+  /** Se o menu abre para cima da ilha. */
+  up: boolean;
+}
+
+/**
+ * Onde o topo da ilha fica numa janela de altura `H`: `y(H) = a * H + b`. `dockOffset` é linear na
+ * altura da janela, então a e b saem de duas medidas (a largura não entra no eixo vertical).
+ */
+function islandTopLine(
+  dock: Dock,
+  island: { w: number; h: number },
+): { a: number; b: number } {
+  const y = (H: number) => dockOffset(dock, 0, H, island.w, island.h).y;
+  const b = y(0);
+  const a = (y(1000) - b) / 1000;
+  return { a, b };
+}
+
+/** Menor `H >= base` com `a*H + b >= c`, ou `Infinity` se nenhum H serve. */
+function smallestHeightAtLeast(
+  a: number,
+  b: number,
+  c: number,
+  base: number,
+): number {
+  if (a <= 0) return b >= c ? base : Infinity;
+  return Math.max(base, (c - b) / a);
+}
+
+/** Menor `H >= base` com `a*H + b + d <= H`, isto é, `(1 - a) * H >= b + d`, ou `Infinity`. */
+function smallestHeightBelow(
+  a: number,
+  b: number,
+  d: number,
+  base: number,
+): number {
+  const need = b + d;
+  if (a >= 1) return need <= 0 ? base : Infinity;
+  return Math.max(base, need / (1 - a));
+}
+
+/**
+ * Onde o menu cai e quanto a janela cresce para ele caber. Para baixo: o menu começa em `MENU_TOP` e
+ * termina dentro da janela. Para cima: termina `MENU_GAP` acima da ilha e começa dentro da janela.
+ * Escolhe o lado que pede menos crescimento (para baixo no empate).
+ */
+export function menuFit(i: MenuFitInput): MenuFit {
+  const { a, b } = islandTopLine(i.dock, i.island);
+  const h = i.menu.h;
+
+  // Para baixo: y(H) + MENU_TOP + h <= H.
+  const downH = smallestHeightBelow(a, b, MENU_TOP + h, i.baseH);
+  // Para cima: y(H) - MENU_GAP - h >= 0.
+  const upH = smallestHeightAtLeast(a, b, MENU_GAP + h, i.baseH);
+
+  const up = upH < downH;
+  const needH = up ? upH : downH;
+  const wantH = Number.isFinite(needH) ? needH : i.baseH + MENU_ROOM_MAX;
+  const room = Math.min(MENU_ROOM_MAX, Math.max(0, Math.ceil(wantH - i.baseH)));
+  const H = i.baseH + room;
+  const maxHeight = Math.max(0, up ? a * H + b - MENU_GAP : H - MENU_TOP);
+  const shown = Math.min(h, maxHeight);
+  return {
+    room,
+    top: up ? -(MENU_GAP + shown) : MENU_TOP,
+    maxHeight,
+    up,
+  };
+}
+
+/** A área que aceita clique: a ilha e o menu, juntos num só retângulo (Rust só testa um). */
+export function clickArea(
+  island: { x: number; y: number; w: number; h: number },
+  menu: { x: number; y: number; w: number; h: number },
+): { x: number; y: number; w: number; h: number } {
+  const x0 = Math.min(island.x, menu.x);
+  const y0 = Math.min(island.y, menu.y);
+  const x1 = Math.max(island.x + island.w, menu.x + menu.w);
+  const y1 = Math.max(island.y + island.h, menu.y + menu.h);
+  return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+}

@@ -2,6 +2,15 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.12 — núcleos do proativo e mudanças locais de 15/12
+
+- [x] Pedido do dono em 2026-12-15: commitar as mudanças locais, mesclar, fazer push e publicar o exe. Notas: [windows-v0.8.12-notes.md](windows-v0.8.12-notes.md). Tag `windows-v0.8.12`.
+- [x] Validações locais: `test-whats-new windows`, `tsc`, 1811 testes JS, `npm run lint`, `format:check`, `pre-commit-check --only-privacy-and-versions`, `cargo fmt --check`, `cargo clippy -D warnings` e `cargo test --lib` (2755).
+- [x] PR #495, merge `795dac56`. [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49610906559) verde. Hashes conferidos com `SHA256SUMS`, attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.12-setup.exe`: `54ce8be101106e5292f7326f2872a5cc8efda25f0009e89fa41e6e26d79245b5`
+  - MSI `Lumen-Windows-0.8.12.msi`: `575e731d4b330e38c7d322fb9087be6cba2c5a02ccae9eba9752fd8a7745f723`
+- **NOT_RUN para o dono:** Quadro com Concluir e remarcar do Orbit, clima em dias, repositórios do GitHub numa lista, navegador próprio do Lumen. Não instalada por mim.
+
 ### Windows 0.8.11 — os lotes F, G e H e o inventário AP00
 
 - [x] Pedido do dono em 2026-12-15: publicar e instalar a release Windows 0.8.11 com o que entrou na `main` depois da 0.8.10. Notas por PR: [windows-v0.8.11-notes.md](windows-v0.8.11-notes.md). Tag `windows-v0.8.11`.

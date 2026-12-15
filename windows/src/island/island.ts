@@ -3,6 +3,7 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
+import { clickArea, menuFit } from "./menu-fit";
 import {
   type Dock,
   TOP_DOCK,
@@ -360,8 +361,16 @@ export class Island {
   /** openPainel is waiting for Rust: nothing may shrink the window until it answers. */
   private painelOpening = false;
   private painelPinned = false;
+  /** An approval took the big panel off the screen: once answered, the panel comes back (see `closeApproval`). */
+  private painelAntesDaAprovacao = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
+  /** The "⋯" menu is open: the window makes room for it and the click area takes it in. */
+  private menuOpen = false;
+  /** The room the window has been asked for while the menu is open (px lógicos). */
+  private menuRoom = 0;
+  /** The menu carries the inline place and cap that clickBox sets while it is open. */
+  private menuStyled = false;
 
   // Bot hover → love (IslandWindowController.botHoverIn)
   private botHovering = false;
@@ -429,6 +438,15 @@ export class Island {
     // Answered from the big panel: it stays open, unless another request takes the island over.
     const inPainel = State.mode === "expanded" && State.view === "painel";
     State.endApproval();
+    // A approval that took the big panel off the screen (the Board's "Concluir" on an Orbit card):
+    // once the last one is answered, the panel comes back on the tab it was on.
+    if (!State.pendingApproval && this.painelAntesDaAprovacao) {
+      this.painelAntesDaAprovacao = false;
+      if (!inPainel) {
+        void this.voltarAoPainel();
+        return;
+      }
+    }
     if (inPainel && !State.pendingApproval) {
       State.notify();
       return;
@@ -450,6 +468,8 @@ export class Island {
    */
   foldApproval() {
     if (!State.pendingApproval || State.mode !== "expanded") return;
+    // Folded by the owner: there is no panel to hand back when it is answered.
+    this.painelAntesDaAprovacao = false;
     State.isPinned = true;
     this.fsm.pinned = true;
     this.fsm.forcePetit();
@@ -624,6 +644,7 @@ export class Island {
       showCardFor: (pillId) => this.showCardFor(pillId),
       openChat: () => this.openChatFromPainel(),
       openPainelAt: (area) => void this.openPainelAt(area),
+      menuOpenChanged: (open) => this.setMenuOpen(open),
       holdOpen: (on) => {
         if (this.holdingOpen === on) return;
         this.holdingOpen = on;
@@ -1148,6 +1169,10 @@ export class Island {
   alert(view: IslandViewName): boolean {
     // "Só avisos importantes" (Perfis por app): permissões e perguntas passam; o resto do que é automático espera.
     if (!popAllowed(State.quietApp, view)) return false;
+    this.painelAntesDaAprovacao =
+      view === "approval" &&
+      State.mode === "expanded" &&
+      State.view === "painel";
     this.fsm.pinned = State.isPinned;
     // Going home opens on openingView(): make that the alert's view, or the detour
     // through the default view ends a drop sequence that has just started.
@@ -2079,6 +2104,13 @@ export class Island {
     this.setView("painel");
   }
 
+  /** After an answered approval, the big panel comes back on the tab it was on. */
+  private async voltarAoPainel() {
+    const painel = await this.views.ensure("painel");
+    const area = (painel as unknown as PainelHandle | undefined)?.area?.();
+    await this.openPainelAt(area ?? "quadro");
+  }
+
   /** A fala's buttons: the big panel, on the tab they name. */
   async openPainelAt(area: PainelArea) {
     await this.openPainel();
@@ -2268,11 +2300,12 @@ export class Island {
 
     const zoom = clampIslandZoom(State.settings.islandZoom);
     const at = this.islandRect();
+    const box = this.clickBox(at, w, hh);
     const rect = {
-      x: at.x * zoom,
-      y: at.y * zoom,
-      w: w * zoom,
-      h: hh * zoom,
+      x: box.x * zoom,
+      y: box.y * zoom,
+      w: box.w * zoom,
+      h: box.h * zoom,
     };
     const p = this.pushedRect;
     if (
@@ -2284,6 +2317,65 @@ export class Island {
       this.pushedRect = rect;
       void Bridge.setIslandRect(rect.x, rect.y, rect.w, rect.h);
     }
+  }
+
+  /** The "⋯" menu opened or closed (views.ts). Open: the window grows for it; closed: it goes back. */
+  private setMenuOpen(open: boolean) {
+    this.menuOpen = open;
+    this.applyGeometry();
+  }
+
+  /**
+   * The area that takes clicks, in window px: the island, and the "⋯" menu while it is open. The
+   * window makes room for the menu (Rust, set_island_menu_room) and the menu is fitted to it
+   * (menu-fit.ts): where it falls, and how tall it may be.
+   */
+  private clickBox(
+    at: { x: number; y: number },
+    w: number,
+    hh: number,
+  ): { x: number; y: number; w: number; h: number } {
+    const island = { x: at.x, y: at.y, w, h: hh };
+    if (!this.menuOpen || this.collapsed || State.mode !== "expanded") {
+      if (this.menuStyled) {
+        const menuEl = this.header.menuEl;
+        menuEl.style.top = "";
+        menuEl.style.maxHeight = "";
+        menuEl.style.overflowY = "";
+        this.menuStyled = false;
+      }
+      this.setMenuRoom(0);
+      return island;
+    }
+    const menuEl = this.header.menuEl;
+    // Its natural height, measured with no cap from an earlier fit.
+    menuEl.style.maxHeight = "";
+    const fit = menuFit({
+      dock: this.dock,
+      island: { w, h: hh },
+      baseH: PANEL_H,
+      menu: { w: menuEl.offsetWidth, h: menuEl.offsetHeight },
+    });
+    menuEl.style.top = `${fit.top}px`;
+    menuEl.style.maxHeight = `${fit.maxHeight}px`;
+    menuEl.style.overflowY = "auto";
+    this.menuStyled = true;
+    this.setMenuRoom(fit.room);
+    const shown = Math.min(menuEl.offsetHeight, fit.maxHeight);
+    const menu = {
+      x: at.x + menuEl.offsetLeft,
+      y: at.y + fit.top,
+      w: menuEl.offsetWidth,
+      h: shown,
+    };
+    return clickArea(island, menu);
+  }
+
+  /** Asks Rust for `room` px more window (only when it changes). */
+  private setMenuRoom(room: number) {
+    if (room === this.menuRoom) return;
+    this.menuRoom = room;
+    void Bridge.setIslandMenuRoom(room);
   }
 
   /** Re-syncs hit-testing bounds and canvas sharpness after a WebView2 zoom change. */
