@@ -484,7 +484,7 @@ pub(crate) fn count_open_whatsapp(store: &Store) -> usize {
 
 /// Conta os cartões abertos de conversa do WhatsApp para a barra lateral do Hub. Só leitura.
 pub(crate) fn open_whatsapp_card_count() -> usize {
-    pessoal::with_store(count_open_whatsapp).unwrap_or(0)
+    pessoal::with_store(|store| count_open_whatsapp(store)).unwrap_or(0)
 }
 
 /// Os cartões da coluna "A fazer", do que espera há mais tempo para o mais novo, como (id, rótulo):
