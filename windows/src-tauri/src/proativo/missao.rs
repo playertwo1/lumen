@@ -944,7 +944,7 @@ mod tests {
             ultimo_passo_verificado: Some("p1".into()),
             ..registro(m.clone())
         };
-        assert!(salvar_em(&dir, &[original.clone()]));
+        assert!(salvar_em(&dir, std::slice::from_ref(&original)));
 
         let volta = carregar_de(&dir);
         assert_eq!(volta.len(), 1);
