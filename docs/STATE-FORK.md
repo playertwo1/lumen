@@ -20,7 +20,7 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 
 **Mission Control** entrou como [trabalho novo em 12 etapas](ROADMAP-FORK.md#mission-control). MC00 aguarda pesquisa e parecer. A prioridade atual de validação real permanece.
 
-O [assistente pessoal proativo](ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) tem 17 decisões confirmadas e planejamento consolidado. A primeira entrega é o inventário AP00, quando chegar a vez da frente. O piloto AP06 depende das validações anteriores. Implementação e testes seguem pendentes. A prioridade de validação real permanece.
+O [assistente pessoal proativo](ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) tem 17 decisões confirmadas e planejamento consolidado. Em 15/12 a AP00 fez o [inventário](superpowers/plans/proativo/AP00-inventario.md) (27 ferramentas, J6/J9/J15/J16, O2–O6, MC01–MC11) e cinco provas sintéticas de negação e pausa, com PASS. Achados: o app instalado é a 0.8.9 e não a 0.8.10; cancelar uma ferramenta bloqueante deixa o efeito incerto. A medição real (CPU em repouso, pausa no app instalado) está NOT_RUN, e a caixa da AP00 continua aberta. A prioridade de validação real permanece.
 
 ## Próxima ação
 
