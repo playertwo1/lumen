@@ -138,7 +138,7 @@ async function main() {
     switch (what) {
       case "settings":
         setPaused(false);
-        island.alert("settings");
+        void Bridge.openSettingsWindow();
         break;
       case "open":
         setPaused(false);

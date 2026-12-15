@@ -133,7 +133,6 @@ function marcarInstrucao(id: string, dia: string) {
 const QUIET_VIEWS: ReadonlySet<IslandViewName> = new Set([
   "overview",
   "empty",
-  "settings",
   "greeting",
 ]);
 /** O mesmo 1,5 s do resumo de segunda: nunca cai em cima do que a acordou. */
