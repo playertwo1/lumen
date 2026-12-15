@@ -25,7 +25,8 @@ use super::dose::Doser;
 use super::estado::{self, hash_id};
 use super::motor::{day_string, Released};
 use super::politica::{self, AlertType, Outcome, PolicyState};
-use crate::tasks::model::TODO_TIME_ZONE;
+use super::silencio::{self, Prioridade, PREFIXO_PROATIVO, PREFIXO_VIGIA};
+use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 use crate::vigia::estado::{Pend, What};
 
 const ZONE: &str = TODO_TIME_ZONE;
@@ -910,6 +911,129 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
     let _ = execute_fallback_action(app, action, ocorrencia.as_deref());
 }
 
+// ── Silêncio (AP05): o broker passa cada lote pelo núcleo antes de entregar ──
+//
+// Sem modo ativo, `silencio::triar` devolve tudo como `Entregar` e nada é retido nem liberado: o
+// comportamento é o de antes. Com concentração, o lote novo vai aos retidos (`silencio.json`) e os
+// retidos de cada origem saem agrupados quando o modo termina, na próxima tentativa de entrega
+// (sem timer, D10). Pausa global descarta. Os ids guardados não levam texto nem chat real.
+
+/// Minuto do dia no fuso do dono, para a janela de silêncio do núcleo.
+fn minuto_do_dia(now_ms: i64) -> u32 {
+    let (_, _, _, hora, minuto) = local_parts_at(now_ms, ZONE);
+    (hora * 60 + minuto) as u32
+}
+
+/// Aviso do silêncio para um item do `proativo`. Id e assunto saem com hash (sem chat real no disco).
+fn aviso_proativo(aviso: &estado::Aviso, prioridade: Prioridade) -> silencio::Aviso {
+    let chave = if aviso.chat_id.is_empty() {
+        &aviso.key
+    } else {
+        &aviso.chat_id
+    };
+    silencio::Aviso {
+        id: format!("{PREFIXO_PROATIVO}{}", hash_id("pr", &aviso.key)),
+        assunto: silencio::id_do_assunto(chave),
+        prioridade,
+        e_pedido_de_aprovacao: false,
+        vence_ms: None,
+        resolvido: false,
+        criado_ms: aviso.at_ms,
+    }
+}
+
+/// Aviso do silêncio para um `Pend` do `vigia`. O assunto é o id opaco do vigia ou do evento.
+fn aviso_de_pend(pend: &Pend) -> silencio::Aviso {
+    let (prioridade, vence_ms) = match pend.what {
+        What::Summary => (Prioridade::Informativa, None),
+        What::Alert => (Prioridade::Alta, None),
+        // O compromisso deixa de valer quando começa.
+        What::Before => (Prioridade::Media, Some(pend.start_ms)),
+        What::Disabled => (Prioridade::Baixa, None),
+    };
+    silencio::Aviso {
+        id: format!("{PREFIXO_VIGIA}{}", pend.key),
+        assunto: pend.who.clone(),
+        prioridade,
+        e_pedido_de_aprovacao: false,
+        vence_ms,
+        resolvido: false,
+        criado_ms: pend.at_ms,
+    }
+}
+
+/// Volta um aviso retido ao `Pend` que o `vigia` entrega. Inverso de `aviso_de_pend`.
+fn pend_de_aviso(aviso: &silencio::Aviso) -> Option<Pend> {
+    let key = aviso.id.strip_prefix(PREFIXO_VIGIA)?.to_string();
+    let what = match aviso.prioridade {
+        Prioridade::Informativa => What::Summary,
+        Prioridade::Media => What::Before,
+        Prioridade::Baixa => What::Disabled,
+        Prioridade::Critica | Prioridade::Alta => What::Alert,
+    };
+    Some(Pend {
+        key,
+        what,
+        who: aviso.assunto.clone(),
+        at_ms: aviso.criado_ms,
+        start_ms: aviso.vence_ms.unwrap_or(0),
+    })
+}
+
+/// Retidos do `proativo` liberados: os de prioridade alta são conversas esperando resposta.
+fn contar_liberados_proativo(liberados: &[silencio::Aviso]) -> (usize, usize) {
+    let alta = liberados
+        .iter()
+        .filter(|a| a.prioridade == Prioridade::Alta)
+        .count();
+    (alta, liberados.len() - alta)
+}
+
+/// Aplica o silêncio ao lote do `proativo`. Antes, libera os retidos de um modo que terminou.
+/// Devolve o lote que sai agora e as contagens liberadas (conversas, outros).
+fn portao_proativo(out: &Released, now_ms: i64) -> (Released, (usize, usize)) {
+    let liberados = contar_liberados_proativo(&silencio::retorno_no_app(now_ms, PREFIXO_PROATIVO));
+    let modos = silencio::modos_no_app();
+    let minuto = minuto_do_dia(now_ms);
+    let urgentes = silencio::triar(out.urgent.clone(), &modos, now_ms, minuto, |a| {
+        aviso_proativo(a, Prioridade::Alta)
+    });
+    let grupo = silencio::triar(out.group.clone(), &modos, now_ms, minuto, |a| {
+        aviso_proativo(a, Prioridade::Media)
+    });
+    let mut retidos = urgentes.retidos;
+    retidos.extend(grupo.retidos);
+    silencio::reter_no_app(retidos);
+    let filtrado = Released {
+        urgent: urgentes.entregar,
+        group: grupo.entregar,
+        held: Vec::new(),
+        blocked: Vec::new(),
+        changed: out.changed,
+    };
+    (filtrado, liberados)
+}
+
+/// Aplica o silêncio ao lote do `vigia`: devolve os `Pend` que saem agora, incluindo os retidos
+/// liberados. O resto fica retido ou é descartado pela pausa.
+fn portao_vigia(released: &[Pend], now_ms: i64) -> Vec<Pend> {
+    let mut lote: Vec<Pend> = silencio::retorno_no_app(now_ms, PREFIXO_VIGIA)
+        .iter()
+        .filter_map(pend_de_aviso)
+        .collect();
+    let modos = silencio::modos_no_app();
+    let triado = silencio::triar(
+        released.to_vec(),
+        &modos,
+        now_ms,
+        minuto_do_dia(now_ms),
+        aviso_de_pend,
+    );
+    silencio::reter_no_app(triado.retidos);
+    lote.extend(triado.entregar);
+    lote
+}
+
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície e devolve
 /// o plano efetivamente executado. `Outcome::Mostrou` só é registrado quando a superfície confirma
 /// exibição (imediatamente no Toast, ou após `proativo_confirmar_entrega` na ilha).
@@ -924,11 +1048,18 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
     }
     let caladas = current_caladas(app);
     let avail = availability(app);
-    let plan = plan_proativo(out.urgent.len(), out.group.len(), &caladas, now_ms, avail);
+    let (filtrado, (liberados_urgentes, liberados_outros)) = portao_proativo(out, now_ms);
+    let plan = plan_proativo(
+        filtrado.urgent.len() + liberados_urgentes,
+        filtrado.group.len() + liberados_outros,
+        &caladas,
+        now_ms,
+        avail,
+    );
     if plan.is_empty() {
         return plan;
     }
-    let mostrou_items = super::collect_mostrou_items(out, &plan);
+    let mostrou_items = super::collect_mostrou_items(&filtrado, &plan);
     crate::log::line(format!(
         "proativo: avisos urgentes={} grupo={}",
         plan.waiting, plan.others
@@ -994,10 +1125,11 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
     }
     let caladas = current_caladas(app);
     let avail = availability(app);
+    let lote = portao_vigia(released, now_ms);
     let plan = {
         let guard = lock();
         politica::with_policy(|policy| {
-            plan_vigia(&guard, policy, released, &caladas, now_ms, ZONE, avail)
+            plan_vigia(&guard, policy, &lote, &caladas, now_ms, ZONE, avail)
         })
     };
     if !plan.skipped.is_empty() {
@@ -2878,5 +3010,89 @@ mod tests {
         }
         assert_eq!(broker.canais.len(), MAX_OCORRENCIAS_CANAIS);
         assert!(broker.canais.ocorrencia(&primeira).is_none());
+    }
+
+    fn pend_de(what: What, key: &str, who: &str, start_ms: i64) -> Pend {
+        Pend {
+            key: key.into(),
+            what,
+            who: who.into(),
+            at_ms: 1_000,
+            start_ms,
+        }
+    }
+
+    #[test]
+    fn retido_do_vigia_volta_ao_mesmo_pend_depois_do_modo() {
+        // Ida e volta: o que a concentração segura sai igual ao que entrou.
+        for pend in [
+            pend_de(What::Alert, "a-3", "vg-1", 0),
+            pend_de(What::Before, "b-4", "ev-abc", 9_000),
+            pend_de(What::Summary, "s-5", "", 0),
+            pend_de(What::Disabled, "d-6", "vg-2", 0),
+        ] {
+            let aviso = aviso_de_pend(&pend);
+            assert!(aviso.id.starts_with(PREFIXO_VIGIA));
+            assert!(!aviso.e_pedido_de_aprovacao);
+            let volta = pend_de_aviso(&aviso).expect("id do vigia");
+            assert_eq!(volta.key, pend.key);
+            assert_eq!(volta.what, pend.what);
+            assert_eq!(volta.who, pend.who);
+            assert_eq!(volta.at_ms, pend.at_ms);
+            if pend.what == What::Before {
+                assert_eq!(volta.start_ms, 9_000);
+            }
+        }
+    }
+
+    #[test]
+    fn retido_de_outra_origem_nao_vira_pend_do_vigia() {
+        let aviso = silencio::Aviso {
+            id: format!("{PREFIXO_PROATIVO}x"),
+            assunto: "as-x".into(),
+            prioridade: Prioridade::Alta,
+            e_pedido_de_aprovacao: false,
+            vence_ms: None,
+            resolvido: false,
+            criado_ms: 1,
+        };
+        assert!(pend_de_aviso(&aviso).is_none());
+    }
+
+    #[test]
+    fn aviso_do_proativo_nao_leva_o_chat_no_id_nem_no_assunto() {
+        let aviso = estado::Aviso {
+            key: "cobrar:5511999990000@c.us:m1".into(),
+            kind: crate::proativo::dose::Kind::Waiting,
+            chat_id: "5511999990000@c.us".into(),
+            ref_id: String::new(),
+            at_ms: 7,
+            state: estado::AState::New,
+        };
+        let s = aviso_proativo(&aviso, Prioridade::Alta);
+        assert!(s.id.starts_with(PREFIXO_PROATIVO));
+        assert!(!s.id.contains("5511") && !s.assunto.contains("5511"));
+        assert_eq!(s.prioridade, Prioridade::Alta);
+        assert_eq!(s.criado_ms, 7);
+    }
+
+    #[test]
+    fn contagem_liberada_separa_conversa_esperando_das_demais() {
+        let aviso = |id: &str, prioridade| silencio::Aviso {
+            id: format!("{PREFIXO_PROATIVO}{id}"),
+            assunto: id.into(),
+            prioridade,
+            e_pedido_de_aprovacao: false,
+            vence_ms: None,
+            resolvido: false,
+            criado_ms: 1,
+        };
+        let liberados = [
+            aviso("a", Prioridade::Alta),
+            aviso("b", Prioridade::Media),
+            aviso("c", Prioridade::Media),
+        ];
+        assert_eq!(contar_liberados_proativo(&liberados), (1, 2));
+        assert_eq!(contar_liberados_proativo(&[]), (0, 0));
     }
 }
