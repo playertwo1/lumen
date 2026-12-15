@@ -36,6 +36,7 @@ import {
 } from "../ui";
 import { t } from "../../i18n/i18n";
 import { githubContaSection } from "../../settings/github-conta";
+import { GithubContaBridge } from "../../core/github-conta";
 
 export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   let running = false;
@@ -325,6 +326,67 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   let addInput: HTMLInputElement | null = null;
+  /** Os repositórios da conta do `gh`: `null` enquanto lê; a lista vira botões de um clique. */
+  let myRepos: string[] | null = null;
+  let myReposError = "";
+  const repoChips = h("div", { class: "aj-repo-chips" });
+
+  function drawChips() {
+    clear(repoChips);
+    if (myRepos == null) {
+      repoChips.append(
+        h("div", {
+          class: "hub-note",
+          text: "Lendo seus repositórios do GitHub…",
+        }),
+      );
+      return;
+    }
+    if (myReposError) {
+      repoChips.append(h("div", { class: "hub-note", text: myReposError }));
+      return;
+    }
+    const known = new Set(cards().map((c) => c.repo.toLowerCase()));
+    const filter = typed.trim().toLowerCase();
+    const list = myRepos
+      .filter((r) => !known.has(r.toLowerCase()))
+      .filter((r) => !filter || r.toLowerCase().includes(filter))
+      .slice(0, 40);
+    if (!list.length) {
+      repoChips.append(
+        h("div", {
+          class: "hub-note",
+          text: filter
+            ? "Nenhum repositório seu com esse nome."
+            : "Todos os seus repositórios já estão na lista.",
+        }),
+      );
+      return;
+    }
+    for (const repo of list) {
+      repoChips.append(
+        button(
+          repo,
+          () => {
+            typed = repo;
+            add();
+          },
+          "",
+          true,
+        ),
+      );
+    }
+  }
+
+  async function loadMyRepos() {
+    const r = await GithubContaBridge.repos();
+    if (left) return;
+    myRepos = r.ok ? r.value : [];
+    myReposError = r.ok
+      ? ""
+      : `Não deu para listar seus repositórios: ${r.error} Você ainda pode digitar dono/nome abaixo.`;
+    drawChips();
+  }
 
   function draw() {
     preserveFocusAroundRedraw(listBox, () => {
@@ -348,7 +410,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       if (all.length === 0) {
         const emptyCard = emptyState(
           t("No repository yet."),
-          "Adicione um repositório no formato dono/nome abaixo para ligar revisores, triagem de issues ou plano de PR localmente.",
+          "Escolha um dos seus repositórios abaixo com um clique para ligar revisores, triagem de issues ou plano de PR.",
           [
             button(
               "Adicionar repositório",
@@ -381,10 +443,17 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     addInput = input;
     input.addEventListener("input", () => {
       typed = input.value;
+      drawChips();
     });
+    input.placeholder = "Filtrar seus repositórios ou digitar dono/nome";
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") add();
+    });
+    drawChips();
     addBox.append(
       h("div", { class: "av-title", text: t("Add a repository") }),
       input,
+      repoChips,
       h("div", { class: "av-actions" }, button(t("Add"), add, "primary", true)),
     );
   }
@@ -414,5 +483,6 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     left = true;
     unlisten();
   };
+  void loadMyRepos();
   await load();
 }

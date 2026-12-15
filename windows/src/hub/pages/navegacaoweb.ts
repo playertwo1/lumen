@@ -125,19 +125,59 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
+  let abrindo = false;
+
+  async function abrirNavegador() {
+    abrindo = true;
+    draw();
+    const r = await WebBridge.abrirNavegador();
+    if (!r.ok) {
+      abrindo = false;
+      message.show(r.error, { force: true });
+      draw();
+      return;
+    }
+    message.clear();
+    if (r.value)
+      navegador = navegador
+        ? { ...navegador, aberto: true }
+        : { estado: "falhou", versao: null, aberto: true };
+    abrindo = false;
+    draw();
+  }
+
   function donoCard(): HTMLElement {
+    const aberto = navegador?.aberto === true;
     return card(
       h("div", {
         class: "hub-note",
-        text: textoDoNavegadorDoDono(navegador?.aberto === true),
+        text: textoDoNavegadorDoDono(aberto),
       }),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Chrome and Edge only open the port with a profile folder of their own, so log in to your sites once in that window. This command opens it:",
-        ),
-      }),
-      h("code", { class: "hub-note", text: COMANDO_DO_NAVEGADOR }),
+      ...(aberto
+        ? []
+        : [
+            h("button", {
+              type: "button",
+              class: "hub-btn primary",
+              disabled: abrindo,
+              text: abrindo
+                ? t("Opening the browser…")
+                : t("Open the browser for Lumen"),
+              onclick: () => void abrirNavegador(),
+            }),
+            h("div", {
+              class: "hub-note",
+              text: t(
+                "It opens Chrome (or Edge, if Chrome is missing) in a window of its own for Lumen. Log in to your sites once in that window; it remembers them next time.",
+              ),
+            }),
+          ]),
+      h(
+        "details",
+        { class: "hub-note" },
+        h("summary", { text: t("Prefer to open it yourself?") }),
+        h("code", { text: COMANDO_DO_NAVEGADOR }),
+      ),
     );
   }
 

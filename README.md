@@ -4,10 +4,10 @@
 
 # Lumen
 
-**Ilha flutuante inteligente para Windows que acompanha seus agentes de IA, permissões, ditado offline, anotações e integrações sem tirar você do foco.**
+**Assistente pessoal local para Windows — no espírito de Grok Bot, Muse, Dot e Claude Duet — com acesso ao seu e-mail, calendário, mensagens, navegador, agentes e ao seu computador para ajudar na sua vida.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.11"><img src="https://img.shields.io/badge/release-windows--v0.8.11-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.11"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.12"><img src="https://img.shields.io/badge/release-windows--v0.8.12-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.12"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -15,10 +15,11 @@
 </p>
 
 <p>
+  <a href="#-o-objetivo-do-lumen"><strong>Objetivo</strong></a> ·
+  <a href="#-o-que-o-lumen-faz-por-você"><strong>Recursos</strong></a> ·
   <a href="#-instalar"><strong>Instalar</strong></a> ·
-  <a href="#-recursos"><strong>Recursos</strong></a> ·
   <a href="#-família-de-personagens-canvas-2d"><strong>Personagens</strong></a> ·
-  <a href="#-agentes-e-integrações"><strong>Agentes</strong></a> ·
+  <a href="#-ferramentas-cérebros-e-integrações"><strong>Integrações</strong></a> ·
   <a href="#-arquitetura"><strong>Arquitetura</strong></a> ·
   <a href="#-compilar-do-código-fonte"><strong>Compilar</strong></a> ·
   <a href="#-licença-e-créditos"><strong>Licença</strong></a>
@@ -45,12 +46,57 @@
 
 ---
 
-## ✨ Por que o Lumen?
+## ✨ O objetivo do Lumen
 
-Enquanto você programa ou trabalha no Windows, seus agentes de IA pedem permissões, editam arquivos, executam builds e esperam respostas em abas perdidas pelo terminal. O **Lumen** coloca uma ilha discreta e transparente na borda superior da tela — sem roubar o foco da janela atual — para você enxergar o que importa e agir em segundos.
+O objetivo do **Lumen** é criar o **melhor assistente pessoal local para Windows** — na linha de **Grok Bot**, **Muse**, **Dot** e **Claude Duet**, mas rodando direto na sua máquina e sob o seu controle.
+
+Em vez de ser mais um chat preso numa aba do navegador, o Lumen se conecta às ferramentas que você já usa no dia a dia — **e-mail**, **calendário**, **tarefas**, **notas**, **mensagens**, **navegador**, **controles do computador** e **agentes de IA** — para ajudar de verdade na sua vida pessoal e no seu trabalho. Tudo fica acessível numa ilha discreta na borda da tela (que expande num painel completo quando você precisa), sem roubar seu foco e com **0 % de CPU** quando escondida.
+
+### Pilares do projeto
+
+- **Local-first e privado:** roda no seu computador, sem telemetria e sem nuvem intermediária obrigatória. Credenciais ficam apenas no **Windows Credential Manager**, e conversas ou histórico sensíveis são cifrados localmente.
+- **Conectado às suas ferramentas reais:** acessa seu e-mail, agenda, arquivos, apps autorizados do Windows, navegador, mensagens e agentes usando as assinaturas e contas que você já tem (sem exigir chave de API paga).
+- **IA propõe, você confirma:** o assistente prepara resumos, rascunhos, eventos, tarefas e ações — mas **nada é enviado para outras pessoas** e nenhuma ação de risco médio ou alto executa sem o seu clique explícito no cartão de confirmação.
+- **Proativo sem virar ruído:** avisa o que importa (bom dia, cutucadas, fechar o dia, vigias locais e rotinas) e aprende a calar o que você não quer ver.
 
 > [!NOTE]
-> **Lumen** é a evolução para Windows (lado desktop da **Segunda Mente**) criada a partir do código aberto MIT de [Louis-CFM/coucou](https://github.com/Louis-CFM/coucou). Para macOS, iPhone, Linux e a versão original do Coucou, consulte o repositório upstream e o arquivo [LICENSE-ASSETS.md](LICENSE-ASSETS.md).
+> **Lumen** é o lado desktop para Windows da **Segunda Mente**, construído sobre o código aberto MIT de [Louis-CFM/coucou](https://github.com/Louis-CFM/coucou). Para macOS, iPhone, Linux e a versão original do Coucou, consulte o repositório upstream e o arquivo [LICENSE-ASSETS.md](LICENSE-ASSETS.md).
+
+---
+
+## ⚡ O que o Lumen faz por você
+
+<div align="center">
+  <img src="docs/media/lumen/hub-ditado.png" width="820" alt="Janela Hub do Lumen na aba Flow com ditado offline e personagens em Canvas">
+</div>
+
+<br>
+
+### 📧 E-mail e Calendário
+- **E-mail nativo:** conecte **Outlook pessoal** (Microsoft Graph) ou **Gmail** direto no Lumen — além do suporte a MailCraft e Outlook clássico — para resumir a caixa, triar mensagens, excluir em lote com *Desfazer* e preparar rascunhos sem nunca enviar sozinho.
+- **Agenda e plano do dia:** integre **Google Agenda** e **Cal.com** para acompanhar compromissos na ilha, montar seu plano do dia e transformar conversas ou notas em eventos e tarefas com confirmação.
+
+### 🖥️ Controle do seu computador e da web
+- **Windows nativo:** ajuste volume, brilho, mídia, janelas lado a lado, aplicativos e energia pelo chat, por voz ou pelos botões rápidos da ilha.
+- **Controle do PC (acessibilidade):** com o **Agent Desktop** embutido, o assistente lê a interface, clica e digita apenas nos aplicativos que você autorizar, sempre com cartão de aprovação e pausa rápida.
+- **Navegação web no seu navegador:** lê páginas e age em sites autorizados usando o seu próprio Chrome ou Edge, exigindo clique explícito antes de enviar formulários ou baixar arquivos.
+- **Contexto da tela e utilitários locais:** recorte sob demanda da tela (`Ctrl+Alt+F`) para perguntar ao assistente, área de transferência cifrada, OCR offline, avisos unificados do Windows e player universal de mídia com letra.
+
+### 🌅 Assistente proativo, rotinas e mensagens
+- **Lumen proativo:** recebe você com o *bom dia* na ilha, envia cutucadas úteis ao longo do dia, ajuda a *fechar o dia* e pode ler as falas em voz alta — sempre com botão *"Menos disso"* para ajustar o ritmo.
+- **Vigias e rotinas:** vigias locais monitoram eventos sem gastar modelo à toa, e rotinas automatizam tarefas recorrentes nos horários definidos por você.
+- **WhatsApp pessoal e acesso pelo celular:** leitura cifrada local de conversas e áudios no painel (com silenciamento por tempo, pessoa ou grupo) e chat *"Mensagem para você mesmo"* para pedir coisas ao Lumen e aprovar ações (com PIN em risco alto) mesmo longe do PC.
+
+### 🎙️ Voz, ditado offline, tarefas e Anotador
+- **Flow (ditado offline):** segure `Ctrl` direito em qualquer aplicativo do Windows para ditar texto com **Whisper / Arara PT-BR** rodando localmente, sem mandar sua voz para terceiros.
+- **Tarefas, Quadro e Anotador:** capture ideias (`Ctrl+Alt+I`) e tarefas (`Ctrl+Alt+K`) por voz ou texto, organize pendências no Quadro (Kanban), revise notas com personas (`@menção`) e sincronize com criptografia ponta a ponta (E2EE) com a **Segunda Mente** no Android.
+
+### 🤖 Orquestração de agentes de IA e código
+- **Aprovações, delegação e diffs na ilha:** acompanhe **Claude Code**, **Codex**, **Antigravity**, **Gemini CLI**, **Hermes**, **Grok**, **Cursor** e outros agentes; aprove ou negue permissões sem trocar de janela, delegue tarefas pelo chat, veja diffs ao vivo, status de build/testes, pílula Git, ajudantes de repositório (PRs, issues e CI) e cotas dos seus planos.
+
+### 💬 Chat multi-provedor e segurança por padrão
+- **Use o cérebro que preferir:** converse pelo **Plano ChatGPT** (OAuth no navegador, com busca web e localização opcional), **Anthropic**, **Google AI**, **OpenAI**, **Ollama**, **LM Studio** ou pelas próprias CLIs assinadas na máquina.
+- **Ferramentas declaradas, nunca shell solto:** toda ferramenta tem nível de risco fixo (baixo, médio ou alto), verificação pós-ação, registro local redigido e botão de pausa rápida.
 
 ---
 
@@ -60,6 +106,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.8.12`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.12) | 15 dez. 2026 | Concluir e remarcar pendências do Orbit no Quadro, previsão do clima em dias, repositórios do GitHub com um clique, navegador próprio do Lumen e núcleos do assistente proativo (AP01 a AP05d). |
 | [`windows-v0.8.11`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.11) | 15 dez. 2026 | Primeiros passos guiados, paleta de comandos com busca aproximada, triagem de tarefas pelo teclado e em lote, desfazer e backup do ditado, erro inline no chat e limpeza de código morto; teste real NOT_RUN |
 | [`windows-v0.8.10`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.10) | 14 dez. 2026 | Ilha grudada em qualquer borda e canto, falha da área de transferência separada no ditado, falas no horário local, gaveta de personas no Anotador e painel com tokens compartilhados — veja as notas por PR |
 | [`windows-v0.8.9`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.9) | 14 dez. 2026 | Acessibilidade e foco, ditado e captura de voz mais seguros, ilha e painel com sinais unificados, proativo com fila de avisos, WhatsApp, e-mail direto e limpeza do código não Windows — veja as notas por PR |
@@ -162,27 +209,6 @@ Consulte também o [CHANGELOG.md](CHANGELOG.md) e o guia de plataforma em [`wind
 
 ---
 
-## ⚡ Recursos
-
-<div align="center">
-  <img src="docs/media/lumen/hub-ditado.png" width="820" alt="Janela Hub do Lumen na aba Flow com ditado offline e personagens em Canvas">
-</div>
-
-<br>
-
-- ✅ **Aprovações e perguntas na ilha:** aprove (`Permitir`), bloqueie (`Negar`) ou responda perguntas estruturadas do **Claude Code**, **Codex** e outros agentes sem trocar de janela.
-- 📝 **Diffs ao vivo e pílula Git:** acompanhe cada alteração de arquivo com contagem `+N −M`, inspecione o diff completo e veja na pílula Git o branch atual, arquivos alterados e commits à frente/atrás.
-- 🧪 **Status de build e testes locais:** observe automaticamente na sessão o resultado de execuções locais (`npm test` e `cargo build`) sem inundar o painel com logs.
-- 🌅 **Lumen proativo:** o bom dia, as cutucadas e o fechar o dia aparecem sozinhos na ilha, com "Menos disso" para calar um tipo; as falas podem ser lidas em voz alta, e as checagens com IA seguem as instruções que você guardou.
-- 📧 **E-mail nativo:** conecte o **Outlook pessoal** ou o **Gmail** direto no Lumen, sem o MailCraft aberto. Só leitura, marcar, mover e rascunho: nada é enviado sem você.
-- 🪟 **Ilha grande com chat e Quadro:** converse com o Lumen e veja o Quadro dentro da própria ilha grande; o não perturbe do WhatsApp fica à vista no painel.
-- 💬 **Chat integrado e Plano ChatGPT:** converse usando **Plano ChatGPT** (OAuth no navegador com busca web e localização opcional), **Anthropic**, **Google AI**, **OpenAI**, **Ollama**, **LM Studio** ou pelas próprias CLIs assinadas na máquina.
-- 🎙️ **Flow (ditado offline) e Anotador:** segure `Ctrl` da direita em qualquer app para ditar com **Whisper** offline ou use `Ctrl+Alt+I` para registrar ideias rápidas com comentários locais de personas (`@menção`).
-- 🔌 **Serviços, e-mail e celular:** acompanhe GitHub, GitLab/Gitea, Vercel, Stripe, n8n, Resend, Notion, Cal.com, Outlook clássico, YouTube Music, WhatsApp (via gateway local opcional) e ligação local por Wi-Fi com [Android](android/README.md).
-- 🔒 **Privacidade por padrão:** zero telemetria; credenciais e tokens ficam somente no **Windows Credential Manager**, nunca em texto plano no repositório. Nada (e-mail, mensagem ou aprovação) sai sem clique explícito.
-
----
-
 ## 🎭 Família de Personagens (Canvas 2D)
 
 Todos os personagens do Lumen são **originais** e desenhados em tempo real via **Canvas 2D** ([`compass-engine.ts`](windows/src/lumen/compass-engine.ts)), compartilhando grade lógica `96×96`, contorno `#26234B`, acentos contrastantes e pausa automática a **0 % de CPU** quando a ilha está oculta.
@@ -205,15 +231,17 @@ Todos os personagens do Lumen são **originais** e desenhados em tempo real via 
 
 ---
 
-## 🤖 Agentes e Integrações
+## 🔌 Ferramentas, Cérebros e Integrações
 
-A declaração de pílulas em [`windows/src/core/pills.ts`](windows/src/core/pills.ts) e o relay em [`windows/hook/`](windows/hook/) conectam múltiplos ecossistemas na mesma ilha:
+O catálogo de ferramentas declaradas do assistente, as pílulas em [`windows/src/core/pills.ts`](windows/src/core/pills.ts) e o relay em [`windows/hook/`](windows/hook/) conectam suas ferramentas pessoais e de trabalho no mesmo lugar:
 
 | Categoria | Suportados no Windows | Como conecta |
 |---|---|---|
-| **Agentes e editores** | Claude Code, Cursor, Codex, Antigravity, Gemini CLI, Copilot CLI, Muse Code, OpenCode, Amp, Hermes, Claude Desktop, Grok | Hooks gerenciados em **Ajustes → Agentes** ou plugins locais (`coucou-hook.exe` via Named Pipe) |
-| **Modelos no Chat** | Plano ChatGPT (OAuth), Anthropic, Google AI, OpenAI, Ollama, LM Studio, CLIs locais | Credenciais no **Windows Credential Manager** ou endpoint local (`127.0.0.1`) |
-| **Serviços e fluxo** | Git local, GitHub, GitLab/Gitea, Vercel, Stripe, n8n, Resend, Notion, Cal.com, Outlook clássico, YouTube Music, WhatsApp (GOWA/OpenWA), Android LAN TLS | Opcional e sob demanda em **Ajustes → Integrações** |
+| **E-mail e Calendário** | Outlook pessoal (Microsoft Graph), Gmail, MailCraft, Outlook clássico, Google Agenda, Cal.com | OAuth no navegador ou integração local em **Ajustes**; nada é enviado sem clique |
+| **Computador e Navegador** | Volume, brilho, janelas, aplicativos, mídia universal (SMTC + letra), energia, **Agent Desktop** (acessibilidade em apps autorizados), Chrome/Edge (sites autorizados), OCR offline e área de transferência cifrada | APIs nativas do Windows, `agent-desktop` embutido e porta de depuração local do navegador (opt-in) |
+| **Comunicação, Rotina e Sync** | WhatsApp pessoal (armazenamento local cifrado + chat próprio), Tarefas/Quadro, Anotador & Personas, Lumen proativo (vigias e rotinas), **Segunda Mente** (Android) e Orbit | Local cifrado, LAN TLS ou Relay E2EE configuráveis em **Ajustes** |
+| **Cérebros (Modelos no Chat)** | Plano ChatGPT (OAuth), Anthropic, Google AI, OpenAI, Ollama, LM Studio e CLIs locais assinadas | Credenciais no **Windows Credential Manager** ou endpoint local (`127.0.0.1`) |
+| **Agentes de código e dev** | Claude Code, Codex, Antigravity, Gemini CLI, Grok, Hermes, Cursor, Copilot CLI, Muse Code, OpenCode, Amp, Claude Desktop · Git local, GitHub, GitLab/Gitea, Vercel, Stripe, n8n, Resend, Notion | Hooks gerenciados em **Ajustes → Agentes** (`coucou-hook.exe` via Named Pipe) e conectores sob demanda |
 
 Para adicionar um agente customizado com sua própria pílula via flag `--agent` ou payload de hook, consulte [`docs/AGENTS.md`](docs/AGENTS.md).
 
@@ -225,14 +253,17 @@ Todos os atalhos globais respeitam layouts `AltGr` (incluindo ABNT2 pt-BR) e pod
 
 | Ação | Atalho padrão |
 |---|---|
-| Abrir o Chat de qualquer aplicativo | `Ctrl + Alt + Espaço` |
-| Ir direto para a permissão ou pergunta pendente | `Ctrl + Alt + A` |
+| Abrir o Chat do assistente de qualquer aplicativo | `Ctrl + Alt + Espaço` |
+| Capturar tarefa rápida | `Ctrl + Alt + K` |
 | Anotar ideia rápida por voz (Anotador) | `Ctrl + Alt + I` |
+| Capturar recorte/contexto da tela para o chat | `Ctrl + Alt + F` |
+| Comando rápido por voz | `Ctrl + Alt + V` |
+| Ditar texto em qualquer campo (Flow offline) | Segurar `Ctrl` direito |
+| Ir direto para a permissão ou pergunta pendente | `Ctrl + Alt + A` |
 | Abrir janela do terminal da sessão ativa | `Ctrl + Alt + T` |
 | Alternar entre pílulas da ilha | `Ctrl + Alt + ←` / `Ctrl + Alt + →` |
 | Abrir nova sessão de agente | `Ctrl + Alt + L` |
 | Alternar ilha aberta / recolhida | `Ctrl + Alt + N` |
-| Ditar texto em qualquer campo (Flow) | Segurar `Ctrl` direito |
 
 <details>
 <summary><b>Gestos com o mouse na ilha e nos personagens</b></summary>
@@ -250,20 +281,21 @@ Todos os atalhos globais respeitam layouts `AltGr` (incluindo ABNT2 pt-BR) e pod
 
 ```mermaid
 flowchart LR
-  CLI["Agentes & Plugins<br/>(Claude Code, Codex, Gemini, Hermes...)"] -->|Hook JSON / CLI| Hook["coucou-hook.exe<br/>(Relay leve em Rust)"]
-  Hook -->|Named Pipe local| Core["Backend Rust (Tauri 2)<br/>Chat · Flow · Anotador · Outlook · Phone Link"]
-  Core <-->|Segredos| Cred["Windows Credential Manager"]
-  Core <-->|Eventos IPC| UI["Ilha & Hub (TypeScript + Canvas 2D)<br/>12 personagens · Pílulas · Configs"]
+  Tools["E-mail · Calendário · WhatsApp<br/>Windows / Agent Desktop · Chrome/Edge"] <-->|APIs locais / OAuth / MCP| Core["Núcleo Rust (Tauri 2)<br/>Chat · Ferramentas & Risco · Proativo & Vigias<br/>Flow · Anotador · Tarefas · Phone Link"]
+  CLI["Agentes de Código & Plugins<br/>(Claude Code, Codex, Antigravity, Hermes...)"] -->|Hook JSON| Hook["coucou-hook.exe<br/>(Relay em Rust)"]
+  Hook -->|Named Pipe local| Core
+  Core <-->|Segredos & Dados| Cred["Windows Credential Manager<br/>+ Armazenamento Local Cifrado"]
+  Core <-->|Eventos IPC| UI["Ilha Flutuante, Painel & Hub<br/>(TypeScript + Canvas 2D)"]
 ```
 
 | Caminho | Conteúdo |
 |---|---|
-| [`windows/src-tauri/`](windows/src-tauri/) | Núcleo Rust (Tauri 2): ilha, chat, OAuth ChatGPT, `flow/`, `notes/` (Anotador e personas), `mail/`, `phone_link/`, cofre de segredos |
-| [`windows/src/`](windows/src/) | Interface TypeScript: barra/ilha, hub de ajustes, catálogo de pílulas (`core/pills.ts`) e motor visual (`lumen/compass-engine.ts`) |
+| [`windows/src-tauri/`](windows/src-tauri/) | Núcleo Rust (Tauri 2): chat e cérebros, catálogo de ferramentas e aprovação (`mochi/`), controle do PC (`computer_use/`), navegação web (`web/`), e-mail (`mail/`), agenda (`agenda/`), WhatsApp e chat próprio (`whatsapp/`, `chat_proprio/`), proativo/vigias/rotinas (`proativo/`, `vigia/`, `rotinas/`), tarefas (`tasks/`), Anotador (`notes/`), ditado offline (`flow/`), `phone_link/` e cofre de segredos |
+| [`windows/src/`](windows/src/) | Interface TypeScript: ilha flutuante, painel grande (Meu dia, Conversas, E-mails, Quadro, Agentes), hub de ajustes, catálogo de pílulas (`core/pills.ts`) e motor visual (`lumen/compass-engine.ts`) |
 | [`windows/hook/`](windows/hook/) | Binário relay `coucou-hook.exe` com normalização de eventos de múltiplos agentes e zero bloqueio quando o app está fechado |
 | [`windows/synthetic/`](windows/synthetic/) | Variante desktop e suíte isolada de validação sintética sem dados pessoais |
 | [`docs/`](docs/) | Estado atual ([`STATE-FORK.md`](docs/STATE-FORK.md)), roadmap ([`ROADMAP-FORK.md`](docs/ROADMAP-FORK.md)), specs, planos e protocolos |
-| [`android/`](android/), [`android/relay/`](android/relay/), [`shared/sounds/`](shared/sounds/) | App Android do Coucou, relay de sync (Cloudflare Worker) e sons compartilhados |
+| [`android/`](android/), [`android/relay/`](android/relay/), [`shared/sounds/`](shared/sounds/) | App Android do Coucou, relay de sync E2EE (Cloudflare Worker) e sons compartilhados |
 
 ---
 
@@ -301,6 +333,6 @@ cargo test
 ## 📜 Licença e Créditos
 
 - **Código-fonte:** licenciado sob a [Licença MIT](LICENSE). Código do app Windows e integrações preservam os devidos avisos de copyright (incluindo `@Rhytam23` no código Android e `phone_link` sob MIT).
-- **Identidade visual e ativos do Lumen:** o nome **Lumen**, o ícone da Bússola de papel (`windows/src-tauri/icons/lumen/`) e os **12 personagens originais em Canvas 2D** (`windows/src/lumen/`) são ativos próprios do Lumen.
+- **Identidade visual e ativos do Lumen:** o nome **Lumen**, o ícone cristal (`windows/src-tauri/icons/lumen/`) e os **12 personagens originais em Canvas 2D** (`windows/src/lumen/`) são ativos próprios do Lumen.
 - **Ativos do upstream Coucou:** os nomes *Coucou* / *Mochi*, sons originais em `shared/sounds/` e mídias antigas em `docs/media/` pertencem a **Louis Raillé** e **não** estão cobertos pela MIT — consulte [LICENSE-ASSETS.md](LICENSE-ASSETS.md) antes de redistribuir qualquer asset herdado.
 - **Origem:** fork construído sobre o projeto [Louis-CFM/coucou](https://github.com/Louis-CFM/coucou), criado por [Louis Raillé](https://louisraille.fr), com contribuições da comunidade.

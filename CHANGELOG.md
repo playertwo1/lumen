@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.8.12 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Integra as mudanças que entraram na `main` depois da tag da 0.8.11: os núcleos do assistente proativo (AP01 a AP05d, #471 a #487) e as mudanças locais de 15/12 do painel, do Orbit, do clima, do GitHub e da navegação web. A lista está em [windows-v0.8.12-notes.md](docs/arquivadas/releases/windows-v0.8.12-notes.md).
+
+- **Quadro do painel:** Concluir e remarcar o prazo (data e hora) das pendências do Orbit direto no cartão.
+- **Clima:** previsão dos próximos dias, com máxima, mínima e chance de chuva.
+- **Ajudantes e GitHub:** os repositórios da conta do `gh` aparecem numa lista para escolher com um clique.
+- **Navegação web:** o Lumen oferece abrir o navegador numa janela própria, só com o seu clique.
+- **Proativo (AP01 a AP05d):** núcleos testados de pauta, radar, observação, missão, silêncio, memória, canais, propostas e escolha de agente; conversas na pauta e silêncio salvo entre reinícios. Sem tela nova.
+
 ## Windows 0.8.11 — 15 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.8.10: os lotes F, G e H e o inventário AP00 do assistente proativo. A lista por PR está em [windows-v0.8.11-notes.md](docs/arquivadas/releases/windows-v0.8.11-notes.md).

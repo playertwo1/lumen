@@ -74,7 +74,7 @@ impl ErroNavegador {
             Self::SiteForaDoAr => "o site não respondeu (fora do ar, endereço que não existe ou conexão recusada)".into(),
             Self::Lento => "a página demorou demais para abrir".into(),
             Self::Fechou => "o navegador fechou no meio da leitura".into(),
-            Self::SemPorta => "o seu navegador não está aberto para o Lumen; abra o Chrome ou o Edge com a porta de depuração 9222 (o comando está em Ajustes, Navegação web) e tente de novo".into(),
+            Self::SemPorta => "o seu navegador não está aberto para o Lumen; abra o Chrome ou o Edge com a porta de depuração 9222 (o botão 'Abrir o navegador para o Lumen' fica no Hub, em Navegação web) e tente de novo".into(),
             Self::SaidaInvalida => "o Agent Browser respondeu algo que não entendo".into(),
             Self::Falha(m) => format!("o Agent Browser não respondeu: {m}"),
         }

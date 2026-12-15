@@ -135,7 +135,7 @@ export function textoDoNavegadorDoDono(aberto: boolean): string {
   return aberto
     ? t("Your browser is open and ready for Lumen.")
     : t(
-        "Your browser is not open for Lumen. Start Chrome or Edge with the command below; Lumen never opens it for you.",
+        "Your browser is not open for Lumen. Click the button below to open it; Lumen only opens it when you click.",
       );
 }
 
@@ -151,4 +151,6 @@ export const WebBridge = {
   dominios: (dominios: string[]) =>
     ask<WebConfig>("web_dominios", { dominios }),
   diagnostico: () => ask<NavegadorView>("web_diagnostico"),
+  /** Só pelo clique do dono: abre o Chrome (ou o Edge) com a porta e diz se ela já responde. */
+  abrirNavegador: () => ask<boolean>("web_abrir_navegador"),
 };

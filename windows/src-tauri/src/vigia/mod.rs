@@ -52,7 +52,7 @@ const MAX_ALERT_BRIEFS: usize = 10;
 const MAX_BEFORE_BRIEFS: usize = 5;
 const MAX_BEFORE_ITEMS: usize = 3;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SummaryBrief {
     pub at_ms: i64,
@@ -192,9 +192,32 @@ pub struct BriefFeed {
     pub recent_befores: Vec<BeforeBrief>,
 }
 
+/// O último resumo sobrevive ao reinício (só contagens, nenhum texto de conversa): sem isso o resumo
+/// das 8h, entregue como um número na ilha, sumia do Hub assim que o Lumen era reaberto.
+fn summary_path() -> std::path::PathBuf {
+    estado::dir().join("vigia-resumo.json")
+}
+
+fn load_summary() -> Option<SummaryBrief> {
+    let text = std::fs::read_to_string(summary_path()).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
 impl BriefFeed {
     fn record_summary(&mut self, at_ms: i64, counts: Counts) {
         self.latest_summary = Some(SummaryBrief { at_ms, counts });
+    }
+
+    fn save_summary(&self) {
+        if let Some(bytes) = self
+            .latest_summary
+            .as_ref()
+            .and_then(|b| serde_json::to_vec(b).ok())
+        {
+            if crate::tasks::store::write_atomic(&summary_path(), &bytes).is_err() {
+                crate::log::line("vigia: não foi possível gravar o último resumo");
+            }
+        }
     }
 
     fn record_alerts(&mut self, at_ms: i64, lines: &[AlertLine]) {
@@ -219,7 +242,7 @@ struct Runtime {
     events_ms: i64,
     /// O último resultado de CI de cada vigia (só em memória).
     ci: HashMap<String, CiInfo>,
-    /// Resumo mais recente, alertas e contextos antes do compromisso (só em memória).
+    /// Resumo mais recente (contagens, também em disco), alertas e contextos antes do compromisso (só em memória).
     feed: BriefFeed,
     builds_ok: u32,
     builds_failed: u32,
@@ -231,7 +254,10 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
         events: Vec::new(),
         events_ms: 0,
         ci: HashMap::new(),
-        feed: BriefFeed::default(),
+        feed: BriefFeed {
+            latest_summary: load_summary(),
+            ..BriefFeed::default()
+        },
         builds_ok: 0,
         builds_failed: 0,
     })
@@ -700,6 +726,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         let mut rt = runtime();
         if let Some(counts) = summary_counts {
             rt.feed.record_summary(now, counts);
+            rt.feed.save_summary();
         }
         if !lines.is_empty() {
             rt.feed.record_alerts(now, &lines);
@@ -1511,6 +1538,7 @@ pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<
     {
         let mut rt = runtime();
         rt.feed.record_summary(now, counts);
+        rt.feed.save_summary();
         rt.state.note("resumo", now, Res::Sent);
         persist(&rt.state);
     }

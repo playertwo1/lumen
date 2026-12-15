@@ -517,6 +517,8 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "kb-clean-rows",
     "hub-palette-tabs",
     "hub-palette-results",
+    // Chips de repositório da página de ajudantes: cada um é um botão (já focável).
+    "aj-repo-chips",
   ]);
 
   const entryStylesheets = [
