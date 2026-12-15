@@ -285,6 +285,16 @@ impl Ctl {
             .is_some_and(|t| t.elapsed() < Duration::from_secs(300))
     }
 
+    /// The latest visible conversation that still has unread messages, if any.
+    fn first_unread_visible_name(&self) -> Option<String> {
+        let filters = self.filters();
+        self.inbox
+            .visible(&filters)
+            .into_iter()
+            .find(|conv| conv.unread > 0)
+            .map(|conv| conv.name.clone())
+    }
+
     fn island_view(&self) -> IslandView {
         let sorted = self.inbox.sorted();
         self.island_view_from_sorted(&sorted)
@@ -413,6 +423,14 @@ fn pill(event: PillEvent) {
     }
 }
 
+/// Brings the pill back with the latest visible unread conversation, if there is one.
+fn restore_unread_pill() {
+    let name = ctl().first_unread_visible_name();
+    if let Some(name) = name {
+        pill(PillEvent::Message { name });
+    }
+}
+
 /// Bumped at each change of the silence: a timer armed before it does nothing when it wakes up.
 static SILENCE_GEN: AtomicU64 = AtomicU64::new(0);
 
@@ -432,20 +450,7 @@ fn arm_silence_timer(until: i64) {
             return;
         }
         changed();
-        let name = {
-            let c = ctl();
-            let filters = c.filters();
-            let found = c
-                .inbox
-                .visible(&filters)
-                .into_iter()
-                .find(|conv| conv.unread > 0)
-                .map(|conv| conv.name.clone());
-            found
-        };
-        if let Some(name) = name {
-            pill(PillEvent::Message { name });
-        }
+        restore_unread_pill();
     });
 }
 
@@ -1534,6 +1539,9 @@ pub fn whatsapp_set_silence(window: WebviewWindow, until: i64) -> Result<(), Str
         pill(PillEvent::Read);
     }
     changed();
+    if !silenced {
+        restore_unread_pill();
+    }
     arm_silence_timer(until);
     Ok(())
 }
@@ -3113,5 +3121,39 @@ mod tests {
         );
 
         reset_panel_state(None);
+    }
+
+    #[test]
+    fn unsilencing_restores_first_unread_visible_conversation_and_skips_filtered_ones() {
+        let mut c = fresh_ctl();
+        c.prefs.mute_groups = true;
+        ingest(
+            &mut c,
+            vec![
+                msg("1", "5500000000001@s.whatsapp.net", "oi"),
+                msg("2", "5500000000002@s.whatsapp.net", "ignorado"),
+                msg("3", "120363@g.us", "grupo silenciado"),
+            ],
+        );
+        c.prefs.ignored = vec!["5500000000002@s.whatsapp.net".into()];
+
+        // Silenciado: nenhuma conversa visível para restaurar a pílula.
+        c.prefs.silenced_until = prefs::SILENCE_FOREVER;
+        assert_eq!(c.first_unread_visible_name(), None);
+
+        // "Reativar agora" (silenced_until = 0): volta a primeira conversa visível não lida.
+        c.prefs.silenced_until = 0;
+        let expected = c.inbox.conversations["5500000000001@s.whatsapp.net"]
+            .name
+            .clone();
+        assert_eq!(c.first_unread_visible_name(), Some(expected));
+
+        // Sem mensagens não lidas visíveis: nada a restaurar.
+        c.inbox.mark_all_read();
+        assert_eq!(c.first_unread_visible_name(), None);
+
+        // Garante que tanto `whatsapp_set_silence` quanto `arm_silence_timer` usam o mesmo helper.
+        let prod = include_str!("mod.rs").split("mod tests {").next().unwrap();
+        assert_eq!(prod.matches("restore_unread_pill();").count(), 2);
     }
 }

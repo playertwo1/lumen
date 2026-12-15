@@ -12,6 +12,8 @@ import {
   weekdayLabels,
   dueHeadsUp,
   eventsOnDay,
+  IlhaBridge,
+  IlhaInfo,
   MAX_BOUNDARY_DELAY_MS,
   nextBoundary,
   nextBoundaryDelay,
@@ -306,4 +308,154 @@ test("the island calendar keeps only the weeks that have a day of the month", ()
   assert.equal(monthWeeks(monthDays(feb), feb).length, 28);
   const aug = new Date(2026, 7, 1); // starts on a Saturday, 31 days
   assert.equal(monthWeeks(monthDays(aug), aug).length, 42);
+});
+
+function resetIlhaInfo() {
+  if (IlhaInfo.tickTimer != null) {
+    window.clearInterval(IlhaInfo.tickTimer);
+    IlhaInfo.tickTimer = null;
+  }
+  if (IlhaInfo.boundaryTimer != null) {
+    window.clearTimeout(IlhaInfo.boundaryTimer);
+    IlhaInfo.boundaryTimer = null;
+  }
+  IlhaInfo.boundaryTargetMs = null;
+  IlhaInfo.events = [];
+  IlhaInfo.sources = [];
+  IlhaInfo.loaded = false;
+  IlhaInfo.loadedAt = 0;
+  IlhaInfo.error = null;
+  IlhaInfo.weather = null;
+  IlhaInfo.weatherOn = false;
+  IlhaInfo.weatherLoadedAt = 0;
+  IlhaInfo.visible = false;
+  IlhaInfo.loading = false;
+  IlhaInfo.pendingRefresh = false;
+  IlhaInfo.months.clear();
+  IlhaInfo.listeners.clear();
+}
+
+test("IlhaInfo.onWeatherChanged updates weather immediately and clears state when turned off", async () => {
+  resetIlhaInfo();
+  const origWeather = IlhaBridge.weather;
+  let calls = 0;
+  let nextWeather = {
+    city: "Cidade A",
+    unit: "c",
+    temperature: 22,
+    code: 0,
+    isDay: true,
+    label: "Céu limpo",
+    icon: "sol",
+    rainAtMs: null,
+    fetchedMs: NOW,
+  };
+  IlhaBridge.weather = async () => {
+    calls += 1;
+    return { ok: true, value: nextWeather };
+  };
+  let notified = 0;
+  const off = IlhaInfo.onChange(() => {
+    notified += 1;
+  });
+  try {
+    IlhaInfo.visible = true;
+    await IlhaInfo.onWeatherChanged();
+    assert.equal(calls, 1);
+    assert.equal(IlhaInfo.weatherOn, true);
+    assert.equal(IlhaInfo.weather?.city, "Cidade A");
+    assert.equal(IlhaInfo.weather?.unit, "c");
+    assert.notEqual(IlhaInfo.tickTimer, null);
+    assert.equal(notified, 1);
+
+    // Troca de unidade (°C -> °F): atualiza imediatamente.
+    nextWeather = { ...nextWeather, unit: "f", temperature: 72 };
+    await IlhaInfo.onWeatherChanged();
+    assert.equal(calls, 2);
+    assert.equal(IlhaInfo.weather?.unit, "f");
+    assert.equal(IlhaInfo.weather?.temperature, 72);
+    assert.equal(notified, 2);
+
+    // Desligar clima: limpa weather/weatherOn e para o tickTimer.
+    nextWeather = null;
+    await IlhaInfo.onWeatherChanged();
+    assert.equal(calls, 3);
+    assert.equal(IlhaInfo.weather, null);
+    assert.equal(IlhaInfo.weatherOn, false);
+    assert.equal(IlhaInfo.tickTimer, null);
+    assert.equal(notified, 3);
+  } finally {
+    off();
+    IlhaBridge.weather = origWeather;
+    resetIlhaInfo();
+  }
+});
+
+test("IlhaInfo.onAgendaChanged clears months cache, forces refresh and queues while loading with zero idle timers", async () => {
+  resetIlhaInfo();
+  const origAgenda = IlhaBridge.agenda;
+  const origWeather = IlhaBridge.weather;
+  let agendaCalls = 0;
+  let resolveGate;
+  let currentEvents = [];
+  let currentSources = [
+    { id: "google", label: "Google Agenda", state: "not_connected" },
+  ];
+
+  IlhaBridge.weather = async () => ({ ok: true, value: null });
+  IlhaBridge.agenda = async (fromMs, toMs) => {
+    agendaCalls += 1;
+    if (agendaCalls === 2) {
+      await new Promise((resolve) => {
+        resolveGate = resolve;
+      });
+    }
+    return {
+      ok: true,
+      value: {
+        fromMs,
+        toMs,
+        sources: currentSources,
+        events: currentEvents,
+      },
+    };
+  };
+
+  try {
+    // Leitura inicial e cache de mês preenchido dentro da janela de 5 min.
+    await IlhaInfo.refresh(true);
+    assert.equal(agendaCalls, 1);
+    IlhaInfo.months.set("2026-12", {
+      at: Date.now(),
+      events: [],
+      sources: currentSources,
+    });
+    assert.equal(IlhaInfo.months.size, 1);
+
+    // Refresh normal dentro de 5 min seria ignorado, mas onAgendaChanged limpa `months` e força leitura.
+    currentSources = [{ id: "google", label: "Google Agenda", state: "ok" }];
+    currentEvents = [ev("g:new", "Reunião criada", -30, 10)];
+
+    const first = IlhaInfo.onAgendaChanged();
+    assert.equal(IlhaInfo.months.size, 0);
+    assert.equal(IlhaInfo.loading, true);
+
+    // Outra invalidação durante a leitura em andamento não é perdida.
+    currentEvents = [ev("g:latest", "Evento atualizado", -30, 10)];
+    const second = IlhaInfo.onAgendaChanged();
+    resolveGate();
+    await Promise.all([first, second]);
+
+    assert.equal(agendaCalls, 3);
+    assert.equal(IlhaInfo.sources[0].state, "ok");
+    assert.equal(IlhaInfo.events.length, 1);
+    assert.equal(IlhaInfo.events[0].id, "g:latest");
+    // Ilha escondida e sem eventos futuros: 0 timers ativos (0% CPU).
+    assert.equal(IlhaInfo.tickTimer, null);
+    assert.equal(IlhaInfo.boundaryTimer, null);
+  } finally {
+    IlhaBridge.agenda = origAgenda;
+    IlhaBridge.weather = origWeather;
+    resetIlhaInfo();
+  }
 });

@@ -21,7 +21,7 @@ pub mod reuniao;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use self::criar::{CreateInput, CreateOutcome, Gate, GoogleCreator, PlanAcceptInput, PlanOutcome};
 use self::extrai::Ctx;
@@ -281,7 +281,11 @@ pub async fn agenda_create(
     if input.id.len() > 64 || input.token.len() > 128 || input.guests.len() > 40 {
         return Err("pedido inválido".into());
     }
-    Ok(criar::create(&GoogleCreator, &GATE, input, now_utc_ms()).await)
+    let outcome = criar::create(&GoogleCreator, &GATE, input, now_utc_ms()).await;
+    if outcome.created.is_some() {
+        crate::google::notify_agenda_changed(window.app_handle());
+    }
+    Ok(outcome)
 }
 
 // ── J4.4: o plano do dia ──────────────────────────────────────────────────────
@@ -423,7 +427,7 @@ pub async fn agenda_plan_accept(
     let (from, to) = fontes::range_for("day", Some(&date_text(day)), now, ZONE)?;
     let view = fontes::merge(fontes::read_all(sources(&app), from, to).await, from, to);
     let events: Vec<AgendaEvent> = view.events;
-    Ok(criar::accept_plan(
+    let outcome = criar::accept_plan(
         &GoogleCreator,
         &GATE,
         input,
@@ -432,7 +436,11 @@ pub async fn agenda_plan_accept(
         now,
         QUIET,
     )
-    .await)
+    .await;
+    if outcome.created > 0 {
+        crate::google::notify_agenda_changed(&app);
+    }
+    Ok(outcome)
 }
 
 #[cfg(test)]
