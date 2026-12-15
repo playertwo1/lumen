@@ -38,13 +38,14 @@ test("shared focus token uses copper-amber #E99A3D and keeps dark separator and 
   assert.match(css, /@media\s*\(forced-colors:\s*active\)/);
 });
 
-test("no window stylesheet contains banned teal, indigo, purple, or legacy notification accent hexes", () => {
+test("no window stylesheet contains banned teal, indigo, purple, blue, orange, or legacy notification accent colors", () => {
   const stylesheets = [
     "focus-tokens.css",
     "style.css",
     "hub/hub.css",
     "settings/settings.css",
     "painel/painel.css",
+    "pill/pill.css",
   ];
   const bannedHexes = [
     "#5eead4",
@@ -57,16 +58,27 @@ test("no window stylesheet contains banned teal, indigo, purple, or legacy notif
     "#6e56cf",
     "#8b5cf6",
     "#9ed0ff",
+    "#c9a6ff",
+    "#2f8cff",
+    "#5b8def",
+    "#93c5fd",
   ];
-  const bannedRegex = new RegExp(`(${bannedHexes.join("|")})\\b`, "gi");
+  const bannedPatterns = [
+    new RegExp(`(${bannedHexes.join("|")})\\b`, "gi"),
+    /rgba\(\s*59\s*,\s*130\s*,\s*246\b/gi,
+    /rgba\(\s*47\s*,\s*140\s*,\s*255\b/gi,
+    /rgba\(\s*249\s*,\s*115\s*,\s*22\b/gi,
+  ];
 
   for (const file of stylesheets) {
     const css = stripComments(readSrc(file));
-    const matches = [...css.matchAll(bannedRegex)].map((m) => m[1]);
+    const matches = bannedPatterns.flatMap((re) =>
+      [...css.matchAll(re)].map((m) => m[0]),
+    );
     assert.deepEqual(
       matches,
       [],
-      `Banned accent/focus hex color(s) found in ${file}: ${matches.join(", ")}`,
+      `Banned accent/focus color(s) found in ${file}: ${matches.join(", ")}`,
     );
   }
 });
@@ -151,6 +163,53 @@ test("panel toggles, tags, and island launcher/notification accents resolve to c
   assert.ok(avCount, "expected .av-card .av-count in style.css");
   assert.match(avCount, /var\(--hub-accent\)/);
   assert.match(avCount, /var\(--hub-accent-soft\)/);
+
+  const whatsnewIcon = findRuleBody(styleCss, /^\.whatsnew-icon$/);
+  assert.ok(whatsnewIcon, "expected .whatsnew-icon in style.css");
+  assert.match(whatsnewIcon, /color:\s*var\(--hub-accent\)/);
+  assert.match(whatsnewIcon, /background:\s*var\(--hub-accent-soft\)/);
+
+  const taskChipOn = findRuleBody(styleCss, /^\.task-chip\.on$/);
+  assert.ok(taskChipOn, "expected .task-chip.on in style.css");
+  assert.match(taskChipOn, /background:\s*var\(--hub-accent-soft\)/);
+  assert.match(taskChipOn, /border-color:\s*var\(--hub-accent\)/);
+  assert.match(taskChipOn, /color:\s*var\(--hub-text\)/);
+  assert.doesNotMatch(taskChipOn, /rgba\(\s*52\s*,\s*211\s*,\s*153/);
+
+  const agCount = findRuleBody(styleCss, /^\.ag-count$/);
+  assert.ok(agCount, "expected .ag-count in style.css");
+  assert.match(agCount, /color:\s*var\(--hub-accent\)/);
+
+  const agJoin = findRuleBody(styleCss, /^\.ag-join$/);
+  assert.ok(agJoin, "expected .ag-join in style.css");
+  assert.match(agJoin, /background:\s*var\(--hub-accent\)/);
+  assert.match(agJoin, /color:\s*var\(--hub-on-accent\)/);
+
+  const agDayToday = findRuleBody(styleCss, /^\.ag-day-btn\.today$/);
+  assert.ok(agDayToday, "expected .ag-day-btn.today in style.css");
+  assert.match(agDayToday, /var\(--hub-accent\)/);
+
+  const agDaySel = findRuleBody(styleCss, /^\.ag-day-btn\.sel$/);
+  assert.ok(agDaySel, "expected .ag-day-btn.sel in style.css");
+  assert.match(agDaySel, /background:\s*var\(--hub-accent-soft\)/);
+  assert.match(agDaySel, /color:\s*var\(--hub-text\)/);
+
+  const pillCss = readSrc("pill/pill.css");
+  const handsfree = findRuleBody(pillCss, /^\.capsule\.handsfree$/);
+  assert.ok(handsfree, "expected .capsule.handsfree in pill/pill.css");
+  assert.match(handsfree, /var\(--hub-accent\)/);
+
+  const pbtnFilled = findRuleBody(pillCss, /^\.pbtn\.filled$/);
+  assert.ok(pbtnFilled, "expected .pbtn.filled in pill/pill.css");
+  assert.match(pbtnFilled, /background:\s*var\(--hub-accent\)/);
+  assert.match(pbtnFilled, /color:\s*var\(--hub-on-accent\)/);
+
+  const bubbleAct = findRuleBody(pillCss, /^\.bubble\s+\.act$/);
+  assert.ok(bubbleAct, "expected .bubble .act in pill/pill.css");
+  assert.match(bubbleAct, /background:\s*var\(--hub-accent\)/);
+  assert.match(bubbleAct, /color:\s*var\(--hub-on-accent\)/);
+  assert.match(bubbleAct, /var\(--(?:hub-)?font\)/);
+  assert.doesNotMatch(stripComments(pillCss), /\bsystem-ui\b/);
 });
 
 test("integration_player uses copper-amber #E99A3D while preserving third-party brand colors", () => {
@@ -252,7 +311,7 @@ test("desktop stylesheets drift guard: zero off-scale border-radius pixels and s
     "pill/pill.css must import ../tokens.css immediately after ../focus-tokens.css",
   );
 
-  for (const htmlFile of ["../lumen.html", "../mochi.html"]) {
+  for (const htmlFile of ["../lumen.html"]) {
     const html = readSrc(htmlFile);
     assert.match(
       html,

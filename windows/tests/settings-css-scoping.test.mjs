@@ -248,7 +248,7 @@ test("settings.css uses 10px control radius and copper-amber accent on .switch.o
 
   const selectMatch = clean.match(/#settings-root\s+select\s*\{([^}]*)\}/);
   assert.ok(selectMatch, "expected #settings-root select rule");
-  assert.match(selectMatch[1], /border-radius\s*:\s*10px/);
+  assert.match(selectMatch[1], /border-radius\s*:\s*(10px|var\(--radius-md\))/);
 
   const switchOnMatch = clean.match(
     /#settings-root\s+\.switch\.on\s*\{([^}]*)\}/,
