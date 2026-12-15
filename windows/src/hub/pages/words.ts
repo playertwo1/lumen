@@ -3,7 +3,6 @@
 
 import { h, clear } from "../../views/dom";
 import { t, tl } from "../../i18n/i18n";
-import { liveBannerSlot } from "../../core/live-region";
 import {
   FlowBridge,
   type Replacement,
@@ -13,8 +12,7 @@ import {
   matchesSearch,
 } from "../../core/flow";
 import type { HubContext } from "../shell";
-import { pageSave, undoBanner } from "../save";
-import { createAssetTransfer } from "../flow-transfer";
+import { mountFlowAssetChrome } from "../flow-transfer";
 import {
   button,
   card,
@@ -43,47 +41,26 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   let replacementQuery = "";
   let editingReplacementId: string | null = null;
 
-  let writeRef: ReturnType<typeof pageSave> | null = null;
-  const write: ReturnType<typeof pageSave> = (fn) =>
-    writeRef ? writeRef(fn) : Promise.resolve("pending");
-  const undo = undoBanner(page, { append: false });
-  const notice = liveBannerSlot({
-    class: "hub-status-ok",
-    hideWhenEmpty: true,
-  });
-
-  const showNotice = (msg: string) => {
-    if (msg) notice.show(msg);
-    else notice.clear();
-  };
-
-  const transfer = createAssetTransfer({
-    kind: "dictionary",
-    write,
-    onBeforeAction: () => undo.clear(),
-    onNotice: showNotice,
-    onImported: async () => {
-      const fresh = (await FlowBridge.words()) ?? {
-        words: [],
-        replacements: [],
-      };
-      words = fresh.words;
-      replacements = fresh.replacements;
-      drawWords();
-      drawReplacements();
+  const { write, undo, showNotice, transfer } = mountFlowAssetChrome(
+    page,
+    ctx,
+    {
+      kind: "dictionary",
+      title: t("Dictionary"),
+      subtitle: t("Names and words Coucou must always spell right."),
+      appendPreview: false,
+      onImported: async () => {
+        const fresh = (await FlowBridge.words()) ?? {
+          words: [],
+          replacements: [],
+        };
+        words = fresh.words;
+        replacements = fresh.replacements;
+        drawWords();
+        drawReplacements();
+      },
     },
-  });
-
-  page.append(
-    ctx.hero(
-      "dictionary",
-      t("Dictionary"),
-      t("Names and words Coucou must always spell right."),
-      transfer.buttons,
-    ),
   );
-  writeRef = pageSave(page);
-  page.append(undo.el, notice.el);
 
   const fail = (msg: string) => {
     showNotice("");
@@ -497,40 +474,17 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
 
 export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   let snippets: Snippet[] = (await FlowBridge.snippets()) ?? [];
-  let writeRef: ReturnType<typeof pageSave> | null = null;
-  const write: ReturnType<typeof pageSave> = (fn) =>
-    writeRef ? writeRef(fn) : Promise.resolve("pending");
-  const undo = undoBanner(page, { append: false });
-  const notice = liveBannerSlot({
-    class: "hub-status-ok",
-    hideWhenEmpty: true,
-  });
-  const showNotice = (msg: string) => {
-    if (msg) notice.show(msg);
-    else notice.clear();
-  };
-  const transfer = createAssetTransfer({
+  const { write, undo, showNotice } = mountFlowAssetChrome(page, ctx, {
     kind: "snippets",
-    write,
-    onBeforeAction: () => undo.clear(),
-    onNotice: showNotice,
+    title: t("Snippets"),
+    subtitle: t(
+      "Say the trigger while dictating: Coucou pastes the whole text in its place.",
+    ),
     onImported: async () => {
       snippets = (await FlowBridge.snippets()) ?? [];
       draw();
     },
   });
-  page.append(
-    ctx.hero(
-      "snippets",
-      t("Snippets"),
-      t(
-        "Say the trigger while dictating: Coucou pastes the whole text in its place.",
-      ),
-      transfer.buttons,
-    ),
-  );
-  writeRef = pageSave(page);
-  page.append(undo.el, notice.el, transfer.previewEl);
   const save = async (next: Snippet[]) => {
     showNotice("");
     if ((await write(() => FlowBridge.setSnippets(next))) !== "saved")
