@@ -1736,11 +1736,13 @@ function buildError(actions: ViewActions): ViewHost {
   const who = h("div");
   const title = h("div", { class: "title" });
   const detail = h("div", { class: "detail" });
+  let openAction: (() => void) | null = null;
+  const open = btn(tl("Open terminal"), "primary", () => openAction?.());
   const row = h(
     "div",
     { class: "actions" },
-    btn(tl("Retry"), "primary", () => actions.setView(State.defaultView())),
-    btn(tl("Open in n8n"), "secondary", () => actions.openUrl("")),
+    open,
+    btn(tl("Dismiss"), "secondary", () => actions.setView(State.defaultView())),
   );
   const el = h(
     "div",
@@ -1767,6 +1769,24 @@ function buildError(actions: ViewActions): ViewHost {
           : t("Session stopped on an error.");
       detail.textContent =
         (task && lastTextStep(task.steps)) ?? t("No detail available.");
+      const isN8nTarget = task?.id === "integration_n8n";
+      const canOpen = Boolean(task && (isN8nTarget || task.source !== "n8n"));
+      open.hidden = !canOpen;
+      open.style.display = canOpen ? "" : "none";
+      if (canOpen) {
+        const label = isN8nTarget
+          ? t("Open in n8n")
+          : task?.id === "agent_claude-desktop"
+            ? t("Open Claude")
+            : t("Open terminal");
+        const span = open.children[0] as HTMLElement | undefined;
+        if (span && span.textContent !== label) span.textContent = label;
+        openAction = isN8nTarget
+          ? () => actions.openTarget()
+          : () => actions.openTerminal();
+      } else {
+        openAction = null;
+      }
       const actor = task?.name ? `${task.name} ` : "";
       const msg =
         `${actor}${whoLabel}: ${title.textContent} ${detail.textContent}`.trim();
