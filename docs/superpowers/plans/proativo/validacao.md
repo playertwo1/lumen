@@ -53,3 +53,7 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP03 sessão: troca de janela, pausa, bloqueio, revogação, modo privado | `cargo test --lib observacao`, 15 aprovados | resultado atrasado descartado; desbloquear e fim de apresentação não reativam; só o dono liga | PASS sintético | `proativo/observacao.rs` |
 | AP03 zero capturas com acessibilidade; imagem só da janela autorizada | idem | `escolher_fonte` | PASS sintético | `acessibilidade_ok_usa_zero_capturas` |
 | AP03 leitura real, indicador na ilha, foco | — | não há leitura real | NOT_RUN | teste com o dono |
+| AP05 D16 concentração absoluta, aprovação nunca por silêncio, agrupar ao expirar | `cargo test --lib silencio`, 18 aprovados | silêncio em todos os canais inclusive crítica; descarta resolvidos e vencidos | PASS sintético | `proativo/silencio.rs` |
+| AP05 D7 reunião, exceções críticas, regra do app sobre inferida, frequência | idem | uma entrega por assunto; ignorar sugestões não silencia crítica | PASS sintético | `proativo/silencio.rs` |
+| AP05 ensaio igual à execução, sem efeitos, invalidado ao editar | idem | `ensaiar` usa `decidir` | PASS sintético | `proativo/silencio.rs` |
+| AP05 UI da prévia, persistência, retorno do Windows real | — | não existe | NOT_RUN | teste com o dono |

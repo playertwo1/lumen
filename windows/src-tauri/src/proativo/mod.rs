@@ -22,6 +22,7 @@ pub mod motor;
 pub mod observacao;
 pub mod politica;
 pub mod promessa;
+pub mod silencio;
 pub mod sugestao;
 
 use std::collections::HashMap;
@@ -1413,6 +1414,7 @@ mod tests {
             ("observacao", include_str!("observacao.rs")),
             ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
+            ("silencio", include_str!("silencio.rs")),
             ("sugestao", include_str!("sugestao.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
