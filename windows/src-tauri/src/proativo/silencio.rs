@@ -53,9 +53,16 @@ pub enum Canal {
     Resumo,
 }
 
+/// Id opaco de um assunto. É o único valor de assunto que `Aviso` guarda, em memória e no disco.
+/// Quem cria um aviso passa o texto por aqui uma vez; daí em diante só o id circula.
+pub fn id_do_assunto(assunto: &str) -> String {
+    hash_id("as", assunto)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Aviso {
     pub id: String,
+    /// Id opaco do assunto (`id_do_assunto`). Agrupamento e exceções comparam por ele.
     pub assunto: String,
     pub prioridade: Prioridade,
     pub e_pedido_de_aprovacao: bool,
@@ -101,7 +108,7 @@ pub enum Veredito {
     Bloquear { motivo: String },
 }
 
-/// Um grupo por assunto, com a maior prioridade do grupo.
+/// Um grupo por assunto (id opaco), com a maior prioridade do grupo.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Grupo {
     pub assunto: String,
@@ -276,7 +283,10 @@ pub fn decidir(
                 }
             };
         }
-        let excecao = modos.excecoes_criticas.iter().any(|a| a == &aviso.assunto);
+        let excecao = modos
+            .excecoes_criticas
+            .iter()
+            .any(|a| id_do_assunto(a) == aviso.assunto);
         return match aviso.prioridade {
             Prioridade::Critica if excecao => Veredito::Entregar {
                 canais: canais_padrao(Prioridade::Critica),
@@ -456,7 +466,8 @@ pub fn salvar_em(dir: &Path, modos: &Modos, retidos: &[Aviso]) -> bool {
             .iter()
             .map(|a| AvisoGuardado {
                 id: a.id.clone(),
-                assunto_id: hash_id("as", &a.assunto),
+                // Já é o id opaco: regravar não aplica o hash outra vez, então o id fica estável.
+                assunto_id: a.assunto.clone(),
                 prioridade: a.prioridade,
                 e_pedido_de_aprovacao: a.e_pedido_de_aprovacao,
                 vence_ms: a.vence_ms,
@@ -659,7 +670,7 @@ mod tests {
     fn aviso(id: &str, assunto: &str, prioridade: Prioridade) -> Aviso {
         Aviso {
             id: id.into(),
-            assunto: assunto.into(),
+            assunto: id_do_assunto(assunto),
             prioridade,
             e_pedido_de_aprovacao: false,
             vence_ms: None,
@@ -778,9 +789,9 @@ mod tests {
 
         let grupos = liberar(&retidos, t);
         assert_eq!(grupos.len(), 2);
-        assert_eq!(grupos[0].assunto, "y");
+        assert_eq!(grupos[0].assunto, id_do_assunto("y"));
         assert_eq!(grupos[0].prioridade, Prioridade::Critica);
-        assert_eq!(grupos[1].assunto, "x");
+        assert_eq!(grupos[1].assunto, id_do_assunto("x"));
         assert_eq!(grupos[1].prioridade, Prioridade::Alta);
         assert_eq!(grupos[1].avisos, vec!["e".to_string(), "c".to_string()]);
     }
@@ -901,8 +912,8 @@ mod tests {
         ];
         let grupos = liberar(&retidos, t);
         assert_eq!(grupos.len(), 2);
-        let assuntos: Vec<&str> = grupos.iter().map(|g| g.assunto.as_str()).collect();
-        assert_eq!(assuntos, vec!["pauta", "ci"]);
+        assert_eq!(grupos[0].assunto, id_do_assunto("pauta"));
+        assert_eq!(grupos[1].assunto, id_do_assunto("ci"));
         assert_eq!(grupos[0].avisos.len(), 3);
         assert_eq!(grupos[0].prioridade, Prioridade::Alta);
     }
@@ -1203,17 +1214,55 @@ mod tests {
 
         let volta = carregar_de(&dir, &relogio);
         assert_eq!(volta.modos, modos);
-        // O assunto volta como hash opaco; o resto do aviso é idêntico.
-        assert_eq!(
-            volta.retidos,
-            vec![Aviso {
-                assunto: hash_id("as", "pagamento"),
-                ..retido
-            }]
-        );
+        // O assunto volta como id opaco, igual ao de antes de gravar; o resto do aviso é idêntico.
+        assert_eq!(volta.retidos, vec![retido]);
         // O arquivo não guarda o rótulo legível.
         let raw = std::fs::read_to_string(dir.join(ARQUIVO_SILENCIO)).unwrap();
         assert!(!raw.contains("pagamento"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn id_do_assunto_fica_estavel_em_tres_ciclos_salvar_carregar() {
+        let dir = pasta_de_teste("ciclos");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let modos = Modos::default();
+        let mut retidos = vec![aviso("r1", "pagamento", Prioridade::Critica)];
+        retidos[0].vence_ms = Some(t + 86_400_000);
+        let esperado = id_do_assunto("pagamento");
+        for ciclo in 1..=3 {
+            assert!(salvar_em(&dir, &modos, &retidos), "ciclo {ciclo}");
+            retidos = carregar_de(&dir, &relogio).retidos;
+            assert_eq!(retidos[0].assunto, esperado, "ciclo {ciclo}");
+        }
+        // Depois de três gravações, o arquivo ainda guarda o mesmo id e nenhum texto.
+        let raw = std::fs::read_to_string(dir.join(ARQUIVO_SILENCIO)).unwrap();
+        assert!(raw.contains(&esperado));
+        assert!(!raw.contains("pagamento"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn aviso_novo_com_mesmo_assunto_agrupa_com_retido_recarregado() {
+        let dir = pasta_de_teste("agrupa-recarregado");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let mut retido = aviso("r1", "pagamento", Prioridade::Alta);
+        retido.vence_ms = Some(t + 86_400_000);
+        assert!(salvar_em(&dir, &Modos::default(), &[retido]));
+        // Regrava o que foi carregado e carrega de novo, como numa partida seguinte.
+        let recarregado = carregar_de(&dir, &relogio).retidos;
+        assert!(salvar_em(&dir, &Modos::default(), &recarregado));
+        let recarregado = carregar_de(&dir, &relogio).retidos;
+
+        let mut todos = recarregado;
+        todos.push(aviso("n1", "pagamento", Prioridade::Media));
+        let grupos = liberar(&todos, t);
+        assert_eq!(grupos.len(), 1, "aviso novo abriu grupo à parte");
+        assert_eq!(grupos[0].assunto, id_do_assunto("pagamento"));
+        assert_eq!(grupos[0].avisos, vec!["r1".to_string(), "n1".to_string()]);
+        assert_eq!(grupos[0].prioridade, Prioridade::Alta);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
