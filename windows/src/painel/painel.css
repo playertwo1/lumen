@@ -686,6 +686,7 @@
 .pn-time {
   flex: none;
   font: 400 13px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-muted);
 }
 
@@ -1469,6 +1470,7 @@ dialog.pn-zoom::backdrop {
 .pn-chat-time {
   flex: none;
   font: 400 13px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-muted);
 }
 
@@ -1562,6 +1564,7 @@ dialog.pn-zoom::backdrop {
   float: right;
   margin: 3px 4px 0 10px;
   font: 400 12.5px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-muted);
 }
 
@@ -1683,6 +1686,7 @@ dialog.pn-zoom::backdrop {
 
 .pn-cota-reset {
   font: 400 13px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -3059,6 +3063,7 @@ button.pn-q-open:focus-visible {
 
 .pn-q-when {
   font: 400 11.5px var(--hub-font);
+  font-variant-numeric: tabular-nums;
   color: var(--hub-secondary);
   white-space: nowrap;
 }
