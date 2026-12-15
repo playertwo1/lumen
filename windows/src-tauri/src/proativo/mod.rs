@@ -17,6 +17,7 @@
 
 pub mod broker;
 pub mod canais;
+pub mod cotas_escolha;
 pub mod dose;
 pub mod escolha;
 pub mod estado;
