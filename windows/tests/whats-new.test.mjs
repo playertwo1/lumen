@@ -339,7 +339,7 @@ test("WhatsNewController.launch invokes notes_list instead of notes_state", asyn
   const prevSetTimeout = window.setTimeout;
   const whatsNewFile = JSON.parse(
     readFileSync(
-      new URL("../src/whats-new/whats-new.json", import.meta.url),
+      new URL("../src/whats-new/lumen-whats-new.json", import.meta.url),
       "utf8",
     ),
   );

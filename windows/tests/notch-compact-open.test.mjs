@@ -10,7 +10,9 @@ import {
   countOverdueTodos,
   effectiveMailUnread,
   focusTargetLabel,
+  resolveJumpTarget,
 } from "../src/core/compact.ts";
+import { PILL_CATALOG } from "../src/core/pills.ts";
 import {
   COMPACT_W,
   NOTCH_H,
@@ -30,6 +32,7 @@ const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { buildHeader, buildViews } = await import("../src/views/views.ts");
 const { buildTaskCaptureView } = await import("../src/views/tasks.ts");
 const { buildMailCard } = await import("../src/views/mail.ts");
+const { renderIntegrationCard } = await import("../src/views/integrations.ts");
 const { Island } = await import("../src/island/island.ts");
 const { Spotify } = await import("../src/core/spotify.ts");
 
@@ -68,6 +71,7 @@ function resetRuntimeState() {
   State.pendingApproval = null;
   State.mailUnreadDismissedAt = null;
   State.overdueTaskCount = 0;
+  State.lastWorkspaceSessionCwd = null;
   State.integrations = {};
   State.settings.showClock = false;
   State.settings.openOnHover = false;
@@ -990,4 +994,354 @@ test("#bot-canvas é acessível por teclado, openPainel expande do modo compacto
     mock.timers.reset();
     globalThis.requestAnimationFrame = prevRaf;
   }
+});
+
+test("resolveJumpTarget cobre todas as pílulas do PILL_CATALOG com regras consistentes", () => {
+  const focusTargetIds = new Set([
+    "integration_mail",
+    "agent_claude-desktop",
+    "integration_claude",
+    "agent_codex",
+    "agent_antigravity",
+  ]);
+  const expectedUrlById = {
+    integration_resend: "https://resend.com/emails",
+    integration_vercel: "https://vercel.com/dashboard",
+    integration_github: "https://github.com/pulls",
+    integration_stripe: "https://dashboard.stripe.com/payments",
+    integration_notion: "https://notion.so",
+    integration_calcom: "https://app.cal.com/bookings",
+  };
+
+  assert.equal(resolveJumpTarget(null, "C:\\repo"), null);
+  assert.equal(resolveJumpTarget(undefined, "C:\\repo"), null);
+
+  for (const def of PILL_CATALOG) {
+    const idleTask = { id: def.id, sessionId: null, sessionCwd: null };
+    const resolved = resolveJumpTarget(idleTask, null, {
+      giteaConfigured: false,
+    });
+
+    if (focusTargetIds.has(def.id)) {
+      assert.deepEqual(resolved, {
+        kind: "focusTarget",
+        pillId: def.id,
+        sessionId: null,
+        cwd: null,
+      });
+    } else if (def.id === "integration_n8n") {
+      assert.deepEqual(resolved, { kind: "n8n" });
+    } else if (def.id === "integration_whatsapp") {
+      assert.deepEqual(resolved, { kind: "whatsapp" });
+    } else if (def.id === "integration_gitlab") {
+      assert.deepEqual(resolved, { kind: "gitlab" });
+    } else if (def.id === "integration_gitea") {
+      assert.equal(resolved, null);
+      assert.deepEqual(
+        resolveJumpTarget(idleTask, null, { giteaConfigured: true }),
+        { kind: "gitea" },
+      );
+    } else if (
+      def.id === "integration_spotify" ||
+      def.id === "integration_youtubemusic"
+    ) {
+      assert.deepEqual(resolved, { kind: "spotify" });
+    } else if (def.id === "integration_git") {
+      assert.equal(resolved, null);
+      assert.equal(resolveJumpTarget(idleTask, "   "), null);
+      assert.deepEqual(resolveJumpTarget(idleTask, "C:\\work\\repo"), {
+        kind: "vscode",
+        path: "C:\\work\\repo",
+      });
+    } else if (expectedUrlById[def.id]) {
+      assert.deepEqual(resolved, {
+        kind: "url",
+        url: expectedUrlById[def.id],
+      });
+    } else {
+      assert.equal(
+        resolved,
+        null,
+        `pílula ociosa ${def.id} não deve ter destino de pulo`,
+      );
+    }
+
+    // Qualquer agente com sessionId ativo ganha destino focusTarget
+    if (def.category === "agent" || def.category === "workspace") {
+      const active = resolveJumpTarget(
+        { id: def.id, sessionId: "sess-1", sessionCwd: "C:\\work\\app" },
+        "C:\\work\\fallback",
+      );
+      assert.deepEqual(active, {
+        kind: "focusTarget",
+        pillId: def.id,
+        sessionId: "sess-1",
+        cwd: "C:\\work\\app",
+      });
+    }
+  }
+});
+
+test("buildOverview esconde a seta ↗ quando a pílula não tem destino válido e exibe quando tem", () => {
+  const noopActions = {
+    setView: () => {},
+    cancelDrop: () => {},
+    draftDroppedFile: async () => {},
+    collapse: () => {},
+    foldApproval: () => {},
+    setFocus: () => {},
+    openTerminal: () => {},
+    openTarget: () => {},
+    openUrl: () => {},
+    decide: () => {},
+    answer: () => {},
+    answerInTerminal: () => {},
+    toggleSound: () => {},
+    setVolume: () => {},
+    setAutoClose: () => {},
+    openSettingsWindow: () => {},
+    blip: () => {},
+    chooseOutfit: () => {},
+    previewOutfit: () => {},
+    keyboard: () => {},
+    holdOpen: () => {},
+    launched: () => {},
+  };
+
+  State.tasks = PILL_CATALOG.map((def) => ({
+    id: def.id,
+    name: def.name,
+    color: def.color,
+    state: "idle",
+    steps: [],
+    stepIndex: 0,
+    source: def.source,
+    isIntegration: def.category === "service" || def.category === "ai",
+  }));
+  State.view = "overview";
+
+  const overview = buildViews(noopActions, () => {}).get("overview");
+  assert.ok(overview);
+  const jump = overview.el.querySelector(".icon-btn.jump");
+  assert.ok(jump);
+
+  // Sem destino: player, coucoudoro, ai_*, agente ocioso fora de focusTargets, git sem cwd, gitea não configurado
+  for (const id of [
+    "integration_player",
+    "integration_coucoudoro",
+    "ai_anthropic",
+    "ai_openai",
+    "agent_cursor",
+    "agent_gemini",
+    "integration_git",
+    "integration_gitea",
+  ]) {
+    State.focusId = id;
+    overview.sync();
+    assert.equal(
+      jump.style.display,
+      "none",
+      `seta ↗ deveria estar oculta para ${id}`,
+    );
+  }
+
+  // GitLab sempre tem destino (gitlab.com padrão ou instância configurada)
+  State.focusId = "integration_gitlab";
+  overview.sync();
+  assert.equal(jump.style.display, "");
+
+  // Gitea ganha seta ↗ quando configurado
+  State.integrations.integration_gitea = {
+    configured: true,
+    loaded: false,
+    error: null,
+    data: {},
+  };
+  State.focusId = "integration_gitea";
+  overview.sync();
+  assert.equal(jump.style.display, "");
+
+  // Git ganha seta ↗ quando há lastWorkspaceSessionCwd
+  State.lastWorkspaceSessionCwd = "C:\\work\\repo";
+  State.focusId = "integration_git";
+  overview.sync();
+  assert.equal(jump.style.display, "");
+
+  // Agente fora de focusTargets ganha seta ↗ quando tem sessão ativa
+  const cursorTask = State.tasks.find((t) => t.id === "agent_cursor");
+  cursorTask.sessionId = "sess-cursor";
+  State.focusId = "agent_cursor";
+  overview.sync();
+  assert.equal(jump.style.display, "");
+});
+
+test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora pílulas sem destino", () => {
+  const root = initialDom.root();
+  const prevRaf = globalThis.requestAnimationFrame;
+  globalThis.requestAnimationFrame = () => 1;
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    return undefined;
+  };
+  let island;
+  try {
+    State.tasks = PILL_CATALOG.map((def) => ({
+      id: def.id,
+      name: def.name,
+      color: def.color,
+      state: "idle",
+      steps: [],
+      stepIndex: 0,
+      source: def.source,
+      isIntegration: def.category === "service" || def.category === "ai",
+    }));
+    State.view = "overview";
+    island = new Island(root);
+    island.fsm.forceHome();
+    island.expand("overview");
+    island.syncDom();
+    const jump = root.querySelector(".icon-btn.jump");
+    assert.ok(jump);
+
+    const clickFor = (id) => {
+      calls.length = 0;
+      State.focusId = id;
+      island.syncDom();
+      jump.fire("click");
+      return [...calls];
+    };
+
+    assert.deepEqual(
+      clickFor("integration_gitlab").map((c) => c.cmd),
+      ["open_gitlab"],
+    );
+
+    assert.deepEqual(clickFor("integration_gitea"), []);
+    State.integrations.integration_gitea = {
+      configured: true,
+      loaded: false,
+      error: null,
+      data: {},
+    };
+    assert.deepEqual(
+      clickFor("integration_gitea").map((c) => c.cmd),
+      ["open_gitea"],
+    );
+
+    assert.deepEqual(clickFor("integration_git"), []);
+    State.lastWorkspaceSessionCwd = "C:\\work\\repo";
+    assert.deepEqual(clickFor("integration_git"), [
+      { cmd: "open_in_vscode", args: { path: "C:\\work\\repo" } },
+    ]);
+
+    assert.deepEqual(clickFor("integration_github"), [
+      { cmd: "open_url", args: { url: "https://github.com/pulls" } },
+    ]);
+    assert.deepEqual(
+      clickFor("integration_n8n").map((c) => c.cmd),
+      ["open_n8n"],
+    );
+    assert.deepEqual(
+      clickFor("integration_whatsapp").map((c) => c.cmd),
+      ["whatsapp_open_app"],
+    );
+    assert.deepEqual(
+      clickFor("integration_spotify").map((c) => c.cmd),
+      ["spotify_open"],
+    );
+    assert.deepEqual(
+      clickFor("agent_codex").map((c) => c.cmd),
+      ["open_focus_target"],
+    );
+
+    // Sem destino: não dispara nenhum comando IPC
+    for (const id of [
+      "integration_player",
+      "integration_coucoudoro",
+      "ai_anthropic",
+      "agent_cursor",
+    ]) {
+      assert.deepEqual(clickFor(id), [], `não deveria chamar IPC para ${id}`);
+    }
+  } finally {
+    island?.fsm.cancelTimers();
+    globalThis.requestAnimationFrame = prevRaf;
+  }
+});
+
+test("idleCard exibe botão Abrir para GitLab sempre e para Gitea apenas quando configurado", () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    return undefined;
+  };
+  const hooks = {
+    detailOpen: false,
+    openDetail: () => {},
+    closeDetail: () => {},
+    openSettings: () => {},
+  };
+
+  const gitlabTask = {
+    id: "integration_gitlab",
+    name: "GitLab",
+    color: "#FC6D26",
+    state: "idle",
+    steps: [],
+    stepIndex: 0,
+    source: "n8n",
+    isIntegration: true,
+  };
+  const gitlabCard = renderIntegrationCard(gitlabTask, hooks);
+  const gitlabOpenBtn = gitlabCard
+    .find(".link-btn")
+    .find((btn) => /GitLab/.test(btn.textContent));
+  assert.ok(gitlabOpenBtn, "idleCard do GitLab deve ter botão Abrir GitLab");
+  gitlabOpenBtn.fire("click");
+  assert.deepEqual(
+    calls.map((c) => c.cmd),
+    ["open_gitlab"],
+  );
+
+  const giteaTask = {
+    id: "integration_gitea",
+    name: "Gitea",
+    color: "#609926",
+    state: "idle",
+    steps: [],
+    stepIndex: 0,
+    source: "n8n",
+    isIntegration: true,
+  };
+  const unconfiguredGiteaCard = renderIntegrationCard(giteaTask, hooks);
+  const missingGiteaBtn = unconfiguredGiteaCard
+    .find(".link-btn")
+    .find((btn) => /Gitea/.test(btn.textContent));
+  assert.equal(
+    missingGiteaBtn,
+    undefined,
+    "idleCard do Gitea sem configuração não deve exibir botão Abrir Gitea",
+  );
+
+  calls.length = 0;
+  State.integrations.integration_gitea = {
+    configured: true,
+    loaded: false,
+    error: null,
+    data: {},
+  };
+  const configuredGiteaCard = renderIntegrationCard(giteaTask, hooks);
+  const giteaOpenBtn = configuredGiteaCard
+    .find(".link-btn")
+    .find((btn) => /Gitea/.test(btn.textContent));
+  assert.ok(
+    giteaOpenBtn,
+    "idleCard do Gitea configurado deve ter botão Abrir Gitea",
+  );
+  giteaOpenBtn.fire("click");
+  assert.deepEqual(
+    calls.map((c) => c.cmd),
+    ["open_gitea"],
+  );
 });

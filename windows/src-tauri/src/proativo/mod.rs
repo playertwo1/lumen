@@ -33,12 +33,8 @@ use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
 use self::motor::Env;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
-use crate::whatsapp::citacao::{self, Piece};
 use crate::whatsapp::kanban::{self, Column};
-use crate::whatsapp::resposta::{
-    self, Effective, Status, KIND_CITES, KIND_COLUMN, KIND_DRAFT, KIND_RECEIPT, KIND_SEEN,
-    KIND_SUMMARY,
-};
+use crate::whatsapp::resposta::{self, Effective, Status};
 use crate::whatsapp::store::Store;
 
 const ZONE: &str = TODO_TIME_ZONE;
@@ -840,27 +836,6 @@ pub fn proativo_set_limit(
 
 const FOLLOWUP_EXCERPT_CHARS: usize = 80;
 
-fn clean_followup_excerpt(raw: &str, max_chars: usize) -> String {
-    let cleaned: String = raw
-        .chars()
-        .filter(|c| !c.is_control() && *c != citacao::MARK_OPEN && *c != citacao::MARK_CLOSE)
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    let count = cleaned.chars().count();
-    if count <= max_chars {
-        cleaned
-    } else {
-        let mut out: String = cleaned.chars().take(max_chars.saturating_sub(1)).collect();
-        while out.ends_with(' ') {
-            out.pop();
-        }
-        out.push('…');
-        out
-    }
-}
-
 fn followup_media_phrase(trimmed: &str) -> Option<&'static str> {
     match trimmed {
         "[imagem]" => Some("a imagem"),
@@ -926,7 +901,8 @@ fn prepare_followup_draft(
     } else {
         trimmed
     };
-    let clean_excerpt = clean_followup_excerpt(body_for_excerpt, FOLLOWUP_EXCERPT_CHARS);
+    let clean_excerpt =
+        crate::whatsapp::rascunho_tool::clean_single_line(body_for_excerpt, FOLLOWUP_EXCERPT_CHARS);
 
     let (summary_prefix, draft) = if let Some(media) = media_phrase {
         (
@@ -952,29 +928,15 @@ fn prepare_followup_draft(
         )
     };
 
-    let pieces = vec![
-        Piece::Text(summary_prefix),
-        Piece::Cite {
-            number: 1,
-            message_id: target_id,
-        },
-        Piece::Text(".".to_string()),
-    ];
-    let summary = citacao::to_stored(&pieces);
-    let cites = citacao::to_record(&pieces);
-
-    resposta::put(store, KIND_SEEN, &chat, last_id, now);
-    resposta::put(store, KIND_SUMMARY, &chat, summary, now);
-    resposta::put(store, KIND_CITES, &chat, cites, now);
-    resposta::put(store, KIND_DRAFT, &chat, draft, now);
-    resposta::put(
+    crate::whatsapp::rascunho_tool::stage_cited_draft(
         store,
-        KIND_COLUMN,
         &chat,
-        Column::NeedsYou.slug().to_string(),
+        last_id,
+        target_id,
+        summary_prefix,
+        draft,
         now,
     );
-    store.remove_item(&format!("{KIND_RECEIPT}:{chat}"));
     Ok(())
 }
 
@@ -1265,6 +1227,7 @@ pub fn proativo_delete_rule(window: WebviewWindow, id: String) -> Result<View, S
 mod tests {
     use super::*;
     use crate::proativo::dose::tests::{FakeClock, ZONE as TZ};
+    use crate::whatsapp::resposta::KIND_CITES;
     use crate::whatsapp::store::StoredMessage;
 
     const A: &str = "5500000000001@s.whatsapp.net";
