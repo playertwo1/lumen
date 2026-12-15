@@ -305,9 +305,8 @@ interface MailItem {
 }
 
 /** O que o painel pede à ilha. */
-export interface PainelActions extends Partial<
-  Pick<ViewActions, "blip" | "keyboard">
-> {
+export interface PainelActions
+  extends Partial<Pick<ViewActions, "blip" | "keyboard">> {
   /** Esc: o painel encolhe de volta ao tamanho de antes. */
   closePainel(): void;
   /** A permissão em espera: o mesmo caminho do cartão da ilha. */
@@ -2896,26 +2895,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ? tagsByMail(st.triage.items)
       : new Map<string, TriageTag>();
     const items: MailItem[] = [
-      ...cards.map((c): MailItem => ({
-        id: c.id,
-        card: c,
-        message: null,
-        sender: c.mail?.sender ?? c.title,
-        subject: c.mail?.subject || c.title,
-        at: c.lastTs,
-        unread: false,
-        tag: null,
-      })),
-      ...live.map((m): MailItem => ({
-        id: mailLiveId(m),
-        card: null,
-        message: m,
-        sender: senderName(m),
-        subject: m.subject,
-        at: m.date,
-        unread: true,
-        tag: null,
-      })),
+      ...cards.map(
+        (c): MailItem => ({
+          id: c.id,
+          card: c,
+          message: null,
+          sender: c.mail?.sender ?? c.title,
+          subject: c.mail?.subject || c.title,
+          at: c.lastTs,
+          unread: false,
+          tag: null,
+        }),
+      ),
+      ...live.map(
+        (m): MailItem => ({
+          id: mailLiveId(m),
+          card: null,
+          message: m,
+          sender: senderName(m),
+          subject: m.subject,
+          at: m.date,
+          unread: true,
+          tag: null,
+        }),
+      ),
     ].map((x) => ({
       ...x,
       tag: tags.get(mailKey(x.sender, x.subject)) ?? null,

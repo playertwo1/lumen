@@ -9941,7 +9941,7 @@ button.hub-icon.tasks-cal-close {
   align-items: center;
   gap: 4px;
   padding: 12px 8px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.06);
 }

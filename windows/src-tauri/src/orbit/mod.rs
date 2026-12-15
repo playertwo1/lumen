@@ -681,7 +681,7 @@ mod tests {
 
     #[test]
     fn both_tools_are_medium_risk_fixed_in_the_registry_and_need_the_card_click() {
-        for def in [complete_tool(), create_tool()] {
+        for def in [complete_tool(), reschedule_tool(), create_tool()] {
             assert_eq!(def.risk, RiskLevel::Medium, "{}", def.id);
             assert!(
                 matches!(

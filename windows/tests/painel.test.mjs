@@ -6858,7 +6858,11 @@ test("aba Quadro: cartão do Orbit com token ganha Concluir, Prazo e alarme, e c
     page
       .find(".pn-q-card")
       .find((el) => el.getAttribute("data-card-id") === "orbit-42");
-  assert.equal(find().find(".pn-q-done").length, 1, "Concluir no cartão do Orbit");
+  assert.equal(
+    find().find(".pn-q-done").length,
+    1,
+    "Concluir no cartão do Orbit",
+  );
   assert.equal(find().find(".pn-q-move").length, 0, "sem Mover para… no Orbit");
   const edit = find().find(".pn-q-edit");
   assert.equal(edit.length, 1, "botão Prazo e alarme");

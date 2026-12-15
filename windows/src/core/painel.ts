@@ -22,7 +22,12 @@ import { t, weekdayShort } from "../i18n/i18n";
 
 /** As áreas do painel, na ordem das abas: Meu dia, Conversas, E-mails, Agentes e GitHub. */
 export type PainelArea =
-  "dia" | "quadro" | "whatsapp" | "email" | "agentes" | "github";
+  | "dia"
+  | "quadro"
+  | "whatsapp"
+  | "email"
+  | "agentes"
+  | "github";
 export const AREAS: PainelArea[] = [
   "dia",
   "quadro",
