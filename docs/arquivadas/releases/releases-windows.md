@@ -2,6 +2,15 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.13 — microfone, ilha e painel grande
+
+- [x] Pedido do dono em 2026-12-15: publicar a UI (#496) e o microfone (#494) e instalar no PC. Notas: [windows-v0.8.13-notes.md](windows-v0.8.13-notes.md). Tag `windows-v0.8.13`.
+- [x] PR #497 com checks verdes (windows, test, android, interop, relay, relay-e2e), merge `5709684e`. [Workflow da tag](https://github.com/playertwo1/lumen/actions/runs/49618687723) verde. Hashes conferidos com `SHA256SUMS`, attestation verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.8.13-setup.exe`: `f2a9687bfe73426574a96d6533d3c330d9e62d909af51141c9a605e7861235ff`
+  - MSI `Lumen-Windows-0.8.13.msi`: `a81f4c8886a3994160c512af0c92bab54551e0c539ffea0f4f7c8375a2beb35a`
+- [x] Instalada em 2026-12-15 no PC do dono, por cima da 0.8.11, em modo silencioso; o `lumen.exe` é a 0.8.13 e abriu. Nenhuma tela foi usada.
+- **NOT_RUN para o dono:** ditado com o microfone SoundWire, menu ⋯ da ilha nas bordas, Meu dia da ilha, marcar conversas como lidas, concluir no Quadro, cotas do OpenUsage e aba GitHub.
+
 ### Windows 0.8.12 — núcleos do proativo e mudanças locais de 15/12
 
 - [x] Pedido do dono em 2026-12-15: commitar as mudanças locais, mesclar, fazer push e publicar o exe. Notas: [windows-v0.8.12-notes.md](windows-v0.8.12-notes.md). Tag `windows-v0.8.12`.
