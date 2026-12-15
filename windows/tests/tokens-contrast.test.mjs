@@ -30,6 +30,10 @@ const githubTs = readFileSync(
   new URL("../src/core/github.ts", import.meta.url),
   "utf8",
 );
+const pageIntegrationsTs = readFileSync(
+  new URL("../src/settings/page-integrations.ts", import.meta.url),
+  "utf8",
+);
 
 function stripComments(css) {
   return css.replace(/\/\*[\s\S]*?\*\//g, "");
@@ -438,4 +442,49 @@ test("painel .pn-row.on uses soft amber and GitHub CI chips meet WCAG 2.2 AA (>=
       `${selector} (${fgToken}=${fgHex} on ${bgToken}=${bgHex}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
     );
   }
+});
+
+test("tokens.css defines --popover-shadow and Hub/Settings avoid undefined --hub-border, --hub-ink, and --line tokens", () => {
+  const tokens = parseTokens(tokensCss);
+  assert.equal(
+    tokens.get("--popover-shadow"),
+    "0 12px 32px rgba(0, 0, 0, 0.52)",
+    "tokens.css must define --popover-shadow matching DESIGN.md",
+  );
+
+  const cleanHub = stripComments(hubCss);
+  const paletteModalBlock =
+    cleanHub.match(/\.hub-palette-modal\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(
+    paletteModalBlock,
+    /box-shadow:\s*var\(--popover-shadow\)\s*;/,
+    ".hub-palette-modal must use box-shadow: var(--popover-shadow);",
+  );
+
+  const forbiddenTokens = ["--hub-border", "--hub-ink", "--line"];
+  for (const token of forbiddenTokens) {
+    const escaped = token.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
+    const re = new RegExp(`(?<![a-z0-9-])${escaped}(?![a-z0-9-])`, "i");
+    assert.doesNotMatch(
+      cleanHub,
+      re,
+      `hub.css must not reference undefined token ${token}`,
+    );
+    assert.doesNotMatch(
+      pageIntegrationsTs,
+      re,
+      `page-integrations.ts must not reference undefined token ${token}`,
+    );
+  }
+
+  assert.match(
+    pageIntegrationsTs,
+    /const\s+authRow\s*=\s*h\([\s\S]*?border-top:1px solid var\(--hub-line\)/,
+    "page-integrations.ts authRow divider must use var(--hub-line)",
+  );
+  assert.match(
+    pageIntegrationsTs,
+    /const\s+driveBox\s*=\s*h\([\s\S]*?border-top:1px solid var\(--hub-line\)/,
+    "page-integrations.ts driveBox divider must use var(--hub-line)",
+  );
 });
