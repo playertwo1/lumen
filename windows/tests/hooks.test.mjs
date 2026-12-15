@@ -462,7 +462,7 @@ test("an alert on an island that is already open only switches its view", () => 
 });
 
 test("a session finishing behind another pill only badges its own, for 5.2 s", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({ hook_event_name: "Stop" });
   assert.deepEqual(asked, []);
   assert.equal(task().pillBadge, "finished");
@@ -472,32 +472,32 @@ test("a session finishing behind another pill only badges its own, for 5.2 s", (
 
 test("alertsFromAllPills: unfocused pill alert opens the island and restores focus after 5.2 s", () => {
   State.settings.alertsFromAllPills = true;
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({ hook_event_name: "Stop" });
   assert.equal(State.focusId, "integration_claude");
   assert.deepEqual(asked, ["alert:finished"]);
   seconds(5.2);
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
   State.settings.alertsFromAllPills = false;
 });
 
 test("alertsFromAllPills: while the island is open the alert's pill keeps the front", () => {
   State.settings.alertsFromAllPills = true;
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({ hook_event_name: "Stop" });
   State.mode = "expanded";
   seconds(5.2);
-  // The finished card still names the pill that finished; closing gives n8n back.
+  // The finished card still names the pill that finished; closing gives Vercel back.
   assert.equal(State.focusId, "integration_claude");
   restoreAlertFocus();
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
 });
 
 test("a failed stop shows the error view, or the error badge behind another pill", () => {
   hook({ hook_event_name: "StopFailure" });
   assert.equal(task().state, "error");
   assert.deepEqual(asked, ["alert:error"]);
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({ hook_event_name: "StopFailure" });
   assert.equal(task().pillBadge, "error");
 });
@@ -529,7 +529,7 @@ test("a new turn within 5.2 s of a stop is not put back to idle", () => {
 // ── Other agents ──────────────────────────────────────────────────────────────
 
 test("a work event from an agent brings the island to it, off a service pill", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({
     hook_event_name: "UserPromptSubmit",
     session_id: "s1",
@@ -558,7 +558,7 @@ test("a work event does not take the front from an agent that is working", () =>
 });
 
 test("a work event does not move the focus while a card is on screen", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   State.pendingApproval = {
     pillId: "integration_claude",
     requestId: "r1",
@@ -571,11 +571,11 @@ test("a work event does not move the focus while a card is on screen", () => {
     coucou_agent: "antigravity",
     prompt: "hi",
   });
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
 });
 
 test("a tool event does not bring the island to the agent", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({
     hook_event_name: "PreToolUse",
     session_id: "s1",
@@ -583,12 +583,12 @@ test("a tool event does not bring the island to the agent", () => {
     tool_name: "Bash",
     tool_input: { command: "ls" },
   });
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
   assert.equal(task("agent_antigravity").state, "working");
 });
 
 test("a turn start does not move the focus while the island is open", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   State.mode = "expanded";
   hook({
     hook_event_name: "UserPromptSubmit",
@@ -596,7 +596,7 @@ test("a turn start does not move the focus while the island is open", () => {
     coucou_agent: "antigravity",
     prompt: "hi",
   });
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
 });
 
 test("an agent in error does not hold the front", () => {
@@ -786,7 +786,7 @@ test("Codex, Copilot CLI, Muse Code and OpenCode get the card on their own pill"
 });
 
 test("an agent's turn ending takes its card down and gives the front back", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({
     hook_event_name: "PermissionRequest",
     request_id: "r1",
@@ -798,7 +798,7 @@ test("an agent's turn ending takes its card down and gives the front back", () =
   asked = [];
   hook({ hook_event_name: "Stop", session_id: "s1", coucou_agent: "codex" });
   assert.equal(State.pendingApproval, null);
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
   // The stop no longer has the front: its pill is badged, the view is not taken.
   assert.equal(task("agent_codex").pillBadge, "finished");
   assert.ok(!asked.includes("alert:finished"));
@@ -1171,27 +1171,27 @@ test("the card names the most specific thing the tool carries", () => {
 });
 
 test("a request behind another pill comes to the front, and that pill comes back after (Mac #120)", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   ask("r1");
   assert.deepEqual(asked, ["alert:approval"]);
   assert.equal(State.focusId, CLAUDE);
   assert.deepEqual(sent("approval_ack"), [{ requestId: "r1" }]);
   State.endApproval();
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
   assert.equal(State.isPinned, false);
   assert.equal(task().state, "working");
 });
 
 test("the pill you were on comes back after a withdrawn card too", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   ask("r1");
   seconds(110);
   assert.equal(State.pendingApproval, null);
-  assert.equal(State.focusId, "integration_n8n");
+  assert.equal(State.focusId, "integration_vercel");
 });
 
 test("a pill picked while the card was up keeps the front after the answer", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   ask("r1");
   State.setFocus("integration_github");
   State.endApproval();
@@ -1430,7 +1430,7 @@ test("a permission request within 5.2 s of a stop keeps its card", () => {
 });
 
 test("a permission request behind another pill keeps the front past the stop timer", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   afterStop(() => ask("r1"));
   assert.equal(task().state, "approval");
   assert.equal(State.focusId, CLAUDE);
@@ -1453,14 +1453,14 @@ test("a question within 5.2 s of a stop stays a question", () => {
 test("a failed stop within 5.2 s of a stop stays an error, badge included", () => {
   afterStop({ hook_event_name: "StopFailure" });
   assert.equal(task().state, "error");
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   afterStop({ hook_event_name: "StopFailure" });
   assert.equal(task().state, "error");
   assert.equal(task().pillBadge, "error");
 });
 
 test("a new turn behind another pill drops the finished badge straight away", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({ hook_event_name: "Stop" });
   assert.equal(task().pillBadge, "finished");
   hook({ hook_event_name: "UserPromptSubmit", prompt: "next" });
@@ -1502,7 +1502,7 @@ test("a second stop restarts the 5.2 s: the first stop's timer no longer counts"
 });
 
 test("the end of a Claude Code session leaves no stop timer behind", () => {
-  State.setFocus("integration_n8n");
+  State.setFocus("integration_vercel");
   hook({ hook_event_name: "Stop", cwd: "/p/proj" });
   hook({ hook_event_name: "SessionEnd", cwd: "/p/proj" });
   assert.equal(task().state, "idle");

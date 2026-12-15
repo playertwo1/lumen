@@ -101,7 +101,7 @@ pub fn on_system_wake() {
 
 /// Spawns every poller with the macOS delays and intervals.
 pub fn start(app: AppHandle) {
-    spawn(app.clone(), "integration_n8n", 3, 15, poll_n8n);
+    // integration_n8n is parked (docs/ROADMAP-FORK.md Section 8); keep poll_n8n dormant.
     spawn(app.clone(), "integration_vercel", 5, 30, poll_vercel);
     spawn(app.clone(), "integration_stripe", 6, 30, poll_stripe);
     spawn(app.clone(), "integration_resend", 6, 60, poll_resend);
@@ -196,7 +196,7 @@ pub async fn poll_once(app: AppHandle, id: &str) {
         "integration_gitlab" => poll_gitlab(app).await,
         "integration_gitea" => poll_gitea(app).await,
         "integration_vercel" => poll_vercel(app).await,
-        "integration_n8n" => poll_n8n(app).await,
+        "integration_n8n" => {}
         "integration_resend" => poll_resend(app).await,
         "integration_notion" => poll_notion(app).await,
         "integration_calcom" => crate::calcom::poll(app).await,
@@ -1947,8 +1947,9 @@ fn parse_notion_page(obj: &Value) -> Option<Value> {
 
 // ── Cal.com ───────────────────────────────────────────────────────────────────
 
-// ── n8n ───────────────────────────────────────────────────────────────────────
+// ── n8n (dormant while parked) ───────────────────────────────────────────────
 
+#[allow(dead_code)]
 async fn poll_n8n(app: AppHandle) {
     let (Some(key), Some(raw_base)) = (secrets::get("n8n-api-key"), secrets::get("n8n-url")) else {
         return;
@@ -2055,6 +2056,7 @@ async fn poll_n8n(app: AppHandle) {
     );
 }
 
+#[allow(dead_code)]
 fn n8n_detail(json: &Value, success: bool) -> Option<String> {
     let result = json.get("data")?.get("resultData")?;
     if !success {
@@ -2122,6 +2124,7 @@ fn n8n_detail(json: &Value, success: bool) -> Option<String> {
     })
 }
 
+#[allow(dead_code)]
 fn fmt_value(v: &Value) -> String {
     match v {
         Value::String(s) => s.chars().take(50).collect(),
@@ -2131,6 +2134,7 @@ fn fmt_value(v: &Value) -> String {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn find_terminal_execution(list: &[Value]) -> Option<&Value> {
     const TERMINAL: [&str; 5] = ["success", "error", "crashed", "canceled", "failed"];
     list.iter().find(|item| {
@@ -2141,6 +2145,7 @@ pub(crate) fn find_terminal_execution(list: &[Value]) -> Option<&Value> {
     })
 }
 
+#[allow(dead_code)]
 pub(crate) fn parse_execution_id(item: &Value) -> Option<String> {
     match item.get("id") {
         Some(Value::String(s)) => Some(s.clone()),

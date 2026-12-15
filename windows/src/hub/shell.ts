@@ -163,7 +163,7 @@ export const NOTCH_PAGES: PageDef[] = [
     id: "integrations",
     icon: "puzzle",
     title: () => t("Integrations"),
-    subtitle: () => t("Stripe, GitHub, Vercel, n8n, Notion and the rest."),
+    subtitle: () => t("Stripe, GitHub, Vercel, Notion and the rest."),
   },
   {
     id: "phone",

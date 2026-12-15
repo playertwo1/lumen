@@ -11030,6 +11030,9 @@
     },
     "Actions menu": {
       "zh-Hans": "操作菜单", "hi": "क्रियाएँ मेनू", "es": "Menú de acciones", "ar": "قائمة الإجراءات", "fr": "Menu d’actions", "bn": "অ্যাকশন মেনু", "pt-BR": "Menu de ações", "ru": "Меню действий", "id": "Menu tindakan", "de": "Aktionsmenü", "tr": "İşlemler menüsü", "ko": "작업 메뉴", "ja": "アクションメニュー"
+    },
+    "Stripe, GitHub, Vercel, Notion and the rest.": {
+      "zh-Hans": "Stripe、GitHub、Vercel、Notion 等。", "hi": "Stripe, GitHub, Vercel, Notion और बाकी।", "es": "Stripe, GitHub, Vercel, Notion y los demás.", "ar": "Stripe وGitHub وVercel وNotion وغيرها.", "fr": "Stripe, GitHub, Vercel, Notion et les autres.", "bn": "Stripe, GitHub, Vercel, Notion আর বাকিগুলো।", "pt-BR": "Stripe, GitHub, Vercel, Notion e os outros.", "ru": "Stripe, GitHub, Vercel, Notion и другие.", "id": "Stripe, GitHub, Vercel, Notion, dan lainnya.", "de": "Stripe, GitHub, Vercel, Notion und weitere.", "tr": "Stripe, GitHub, Vercel, Notion ve diğerleri.", "ko": "Stripe, GitHub, Vercel, Notion 그리고 친구들.", "ja": "Stripe、GitHub、Vercel、Notion など。"
     }
   }
 }

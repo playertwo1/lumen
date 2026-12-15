@@ -214,7 +214,6 @@ impl Default for Settings {
             absence_interval: 180.0,
             active_integrations: vec![
                 "integration_resend".into(),
-                "integration_n8n".into(),
                 "integration_vercel".into(),
                 "integration_github".into(),
             ],
@@ -1017,6 +1016,20 @@ mod tests {
                 .unwrap()
                 .language,
             "xx"
+        );
+    }
+
+    #[test]
+    fn default_active_integrations_excludes_parked_n8n() {
+        let active = Settings::default().active_integrations;
+        assert!(!active.iter().any(|id| id == "integration_n8n"));
+        assert_eq!(
+            active,
+            vec![
+                "integration_resend".to_string(),
+                "integration_vercel".to_string(),
+                "integration_github".to_string(),
+            ]
         );
     }
 

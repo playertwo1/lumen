@@ -556,7 +556,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "Stripe",
           "GitHub",
           "Vercel",
-          "n8n",
           "Notion",
           "Resend",
           "Cal.com",
