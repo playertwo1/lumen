@@ -7,7 +7,7 @@
 **Ilha flutuante inteligente para Windows que acompanha seus agentes de IA, permissões, ditado offline, anotações e integrações sem tirar você do foco.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.10"><img src="https://img.shields.io/badge/release-windows--v0.8.10-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.10"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.11"><img src="https://img.shields.io/badge/release-windows--v0.8.11-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.8.11"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -60,6 +60,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.8.11`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.11) | 15 dez. 2026 | Primeiros passos guiados, paleta de comandos com busca aproximada, triagem de tarefas pelo teclado e em lote, desfazer e backup do ditado, erro inline no chat e limpeza de código morto; teste real NOT_RUN |
 | [`windows-v0.8.10`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.10) | 14 dez. 2026 | Ilha grudada em qualquer borda e canto, falha da área de transferência separada no ditado, falas no horário local, gaveta de personas no Anotador e painel com tokens compartilhados — veja as notas por PR |
 | [`windows-v0.8.9`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.9) | 14 dez. 2026 | Acessibilidade e foco, ditado e captura de voz mais seguros, ilha e painel com sinais unificados, proativo com fila de avisos, WhatsApp, e-mail direto e limpeza do código não Windows — veja as notas por PR |
 | [`windows-v0.8.8`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.8.8) | 14 dez. 2026 | Acessibilidade WCAG, paleta de comandos unificada, Meu dia, proativo com política única, ditado e colagem mais seguros, e-mail Gmail/Outlook, 0% de CPU no notebook e correções Win32 — veja as notas por PR |

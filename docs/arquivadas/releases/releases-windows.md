@@ -2,6 +2,13 @@
 
 # Releases Windows do fork
 
+### Windows 0.8.11 — os lotes F, G e H e o inventário AP00
+
+- [x] Pedido do dono em 2026-12-15: publicar e instalar a release Windows 0.8.11 com o que entrou na `main` depois da 0.8.10. Notas por PR: [windows-v0.8.11-notes.md](windows-v0.8.11-notes.md). Tag `windows-v0.8.11`.
+- [x] Validações locais: `test-whats-new windows`, `tsc`, 1759 testes JS, `npm run lint`, `format:check`, `npm run build`, `npm run synthetic:build`, `cargo metadata --locked`, `cargo fmt --check`, `cargo clippy -D warnings` e `cargo test --lib` (2558 aprovados e 2 falhas de tempo do WhatsApp que passam isoladas).
+- [ ] Workflow da tag, hashes e proveniência: registrar depois da publicação.
+- **NOT_RUN para o dono:** primeiros passos, paleta de comandos, triagem e lote de tarefas, desfazer e backup do ditado, erro inline do chat e a pausa durante uma ação. Nenhum teste real desta versão foi feito.
+
 ### Windows 0.8.10 — o lote E e a ilha em qualquer borda
 
 - [x] Pedido do dono em 2026-12-14: publicar a release Windows 0.8.10 com o que entrou na `main` depois da 0.8.9. Notas por PR: [windows-v0.8.10-notes.md](windows-v0.8.10-notes.md). Tag `windows-v0.8.10`.
