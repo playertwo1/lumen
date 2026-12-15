@@ -84,7 +84,7 @@ import {
   shouldReadVitals,
 } from "../mochi/vitals";
 import { currentWorkTired, rememberIdle } from "../mochi/work-streak";
-import { Greeting } from "../mochi/greeting";
+import { Greeting } from "../lumen/greeting";
 import {
   createMiniBot,
   pruneMiniBots,

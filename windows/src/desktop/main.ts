@@ -1,4 +1,4 @@
-// The desktop Mochi's own window (lumen.html / mochi.html): draws him, and
+// The desktop Mochi's own window (lumen.html): draws him, and
 // turns clicks, drags, keyboard commands, and the on-demand action popover
 // into pokes, flights home, the wardrobe and a new spot. Port of
 // DesktopBotView + the mouse half of DesktopMochiController (DesktopMochi.swift).
@@ -33,7 +33,7 @@ import { ICONS } from "../views/icons";
 import type { BotEmoteName, BotStateName } from "../core/layout";
 import type { Settings } from "../core/state";
 import { Sound } from "../core/sound";
-import { BotEngine } from "../mochi/engine";
+import { BotEngine } from "../lumen/compass-engine";
 import { MINI_STATE_LABEL } from "../mochi/minibots";
 import { CALM } from "../mochi/mood";
 import {
