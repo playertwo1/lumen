@@ -6,7 +6,7 @@ import type {
   IslandMode,
   IslandViewName,
 } from "./layout";
-import type { EyeShape } from "../mochi/engine";
+import type { EyeShape } from "../lumen/compass-engine";
 import {
   DEFAULT_MAIN_PILL,
   HOST_OS,

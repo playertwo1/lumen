@@ -175,6 +175,91 @@ export function effectiveMailUnread(
   return safeRaw <= dismissedAt ? 0 : safeRaw - dismissedAt;
 }
 
+export type JumpTarget =
+  | {
+      kind: "focusTarget";
+      pillId: string;
+      sessionId: string | null;
+      cwd: string | null;
+    }
+  | { kind: "n8n" }
+  | { kind: "whatsapp" }
+  | { kind: "gitlab" }
+  | { kind: "gitea" }
+  | { kind: "spotify" }
+  | { kind: "vscode"; path: string }
+  | { kind: "url"; url: string };
+
+export interface JumpTargetTask {
+  id: string;
+  sessionId?: string | null;
+  sessionCwd?: string | null;
+}
+
+export interface JumpTargetOptions {
+  giteaConfigured?: boolean;
+}
+
+const JUMP_FOCUS_TARGETS = new Set([
+  "integration_mail",
+  "agent_claude-desktop",
+  "integration_claude",
+  "agent_codex",
+  "agent_antigravity",
+]);
+
+const JUMP_URL_TARGETS: Record<string, string> = {
+  integration_resend: "https://resend.com/emails",
+  integration_vercel: "https://vercel.com/dashboard",
+  integration_github: "https://github.com/pulls",
+  integration_stripe: "https://dashboard.stripe.com/payments",
+  integration_notion: "https://notion.so",
+  integration_calcom: "https://app.cal.com/bookings",
+};
+
+const JUMP_SPOTIFY_IDS = new Set([
+  "integration_spotify",
+  "integration_youtubemusic",
+]);
+
+/**
+ * Resolve o destino do botão ↗ (Abrir) para a pílula em foco.
+ * Retorna `null` quando não há ação válida para a pílula no estado atual.
+ */
+export function resolveJumpTarget(
+  task: JumpTargetTask | null | undefined,
+  lastWorkspaceSessionCwd?: string | null,
+  options?: JumpTargetOptions,
+): JumpTarget | null {
+  if (!task) return null;
+  if (JUMP_FOCUS_TARGETS.has(task.id) || task.sessionId) {
+    return {
+      kind: "focusTarget",
+      pillId: task.id,
+      sessionId: task.sessionId ?? null,
+      cwd: task.sessionCwd ?? lastWorkspaceSessionCwd ?? null,
+    };
+  }
+  if (task.id === "integration_n8n") return { kind: "n8n" };
+  if (task.id === "integration_whatsapp") return { kind: "whatsapp" };
+  if (task.id === "integration_gitlab") return { kind: "gitlab" };
+  if (task.id === "integration_gitea") {
+    return options?.giteaConfigured ? { kind: "gitea" } : null;
+  }
+  if (JUMP_SPOTIFY_IDS.has(task.id)) return { kind: "spotify" };
+  if (task.id === "integration_git") {
+    const path =
+      typeof lastWorkspaceSessionCwd === "string" &&
+      lastWorkspaceSessionCwd.trim().length > 0
+        ? lastWorkspaceSessionCwd
+        : null;
+    return path ? { kind: "vscode", path } : null;
+  }
+  const url = JUMP_URL_TARGETS[task.id];
+  if (url) return { kind: "url", url };
+  return null;
+}
+
 /** Rótulo contextual para o tooltip da seta ↗ do card esquerdo. */
 export function focusTargetLabel(
   taskId: string | null | undefined,

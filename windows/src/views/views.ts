@@ -48,7 +48,7 @@ import { COUCOUDORO_ID } from "../core/coucoudoro";
 import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
-import { focusTargetLabel } from "../core/compact";
+import { focusTargetLabel, resolveJumpTarget } from "../core/compact";
 import type { Outfit, OutfitSelection } from "../mochi/wardrobe";
 import { language, N_, t, tl, type Msg } from "../i18n/i18n";
 import type { ViewCommand } from "../island/shortcuts";
@@ -1200,8 +1200,21 @@ function buildOverview(
         el.classList.toggle("mail-focused", mailFocused);
         onHeightChange();
       }
+      const jumpTarget = resolveJumpTarget(
+        task,
+        State.lastWorkspaceSessionCwd,
+        {
+          giteaConfigured: Boolean(
+            State.integrations.integration_gitea?.configured,
+          ),
+        },
+      );
       jump.style.display =
-        detailOpen || mode === "plan" || mode === "diff" || mode === "avisos"
+        detailOpen ||
+        mode === "plan" ||
+        mode === "diff" ||
+        mode === "avisos" ||
+        !jumpTarget
           ? "none"
           : "";
       const mailBackend =
@@ -2137,7 +2150,8 @@ export function buildViews(
     uploading: async () => (await loadUpload()).buildUploading(),
     choose: async () => (await loadUpload()).buildChoose(actions),
     recap: async () => (await import("./recap")).buildRecap(actions),
-    wardrobe: async () => (await import("./wardrobe")).buildWardrobe(actions),
+    wardrobe: async () =>
+      (await import("../lumen/compass-details")).buildWardrobe(actions),
     update: async () => (await import("./update")).buildUpdate(),
     whatsNew: async () =>
       (await import("./whatsnew")).buildWhatsNew({

@@ -13,13 +13,12 @@
 
 use std::path::{Path, PathBuf};
 
+use super::comum::{self, Execucao};
 use super::config::{self, Ajudante, RepoConfig};
 use super::descoberta::Tratados;
-use super::executor::{executar_com_diff, Erro, Mudanca, Pedido, Processos};
+use super::executor::{Erro, Mudanca, Processos};
 use super::fila::{DadosPr, Fila};
 use super::pedido;
-use crate::delegar::Preferencia;
-use crate::launch::LaunchAgent;
 use crate::proativo::estado::hash_id;
 use crate::vigia::ci::{CiInfo, CiState};
 
@@ -114,23 +113,6 @@ pub enum Desfecho {
     SemAgente,
 }
 
-fn agente(a: LaunchAgent) -> &'static str {
-    if a == LaunchAgent::Codex {
-        "Codex"
-    } else {
-        "Claude Code"
-    }
-}
-
-fn mensagem(e: &Erro) -> String {
-    match e {
-        Erro::Entrada(m) => format!("Pedido recusado: {m}."),
-        Erro::SemAgente(_) => "Nenhum CLI disponível.".into(),
-        Erro::Git(_) => "Não consegui preparar a cópia do repositório.".into(),
-        Erro::Cli(_) => "O ajudante não terminou (tempo ou erro do CLI).".into(),
-    }
-}
-
 /// Roda um disparo no executor. `log` é o fim do log da falha (pode estar vazio). Se o commit da
 /// execução não existe na cópia local, tenta de novo no `HEAD`.
 pub fn rodar_um(
@@ -140,22 +122,18 @@ pub fn rodar_um(
     log: &str,
     agora_ms: u64,
 ) -> Desfecho {
-    let id = hash_id("aj", &format!("{}:{agora_ms}", d.chave));
     let instrucao = pedido::conserta_ci(&d.repo, &d.sha, &d.workflow, log);
-    let pedido = |referencia: &str| Pedido {
+    let entrada = Execucao {
         ajudante: Ajudante::ConsertaCi,
-        repo: d.repo.clone(),
-        repo_local: d.repo_local.clone(),
-        referencia: referencia.to_string(),
-        instrucao: instrucao.clone(),
-        preferencia: Preferencia::Auto,
-        id: id.clone(),
+        repo: &d.repo,
+        repo_local: &d.repo_local,
+        referencia: &d.sha,
+        instrucao: &instrucao,
+        chave: &d.chave,
+        agora_ms,
+        com_diff: true,
     };
-    let mut r = executar_com_diff(proc_, base, &pedido(&d.sha));
-    if matches!(r, Err(Erro::Git(_))) && d.sha != "HEAD" {
-        r = executar_com_diff(proc_, base, &pedido("HEAD"));
-    }
-    match r {
+    match comum::executar_com_fallback(proc_, base, &entrada) {
         Ok(res) if res.diff.trim().is_empty() => {
             Desfecho::Falha("O ajudante terminou sem propor nenhuma alteração.".into())
         }
@@ -164,10 +142,10 @@ pub fn rodar_um(
             diff: res.diff,
             mudancas: res.mudancas,
             terminou: res.terminou,
-            agente: agente(res.agente),
+            agente: comum::agente(res.agente),
         },
         Err(Erro::SemAgente(_)) => Desfecho::SemAgente,
-        Err(e) => Desfecho::Falha(mensagem(&e)),
+        Err(e) => Desfecho::Falha(comum::mensagem(&e)),
     }
 }
 
@@ -229,20 +207,15 @@ pub fn linha_de_registro(d: &Disparo, desfecho: &Desfecho) -> String {
         Desfecho::Falha(_) => "falhou",
         Desfecho::SemAgente => "sem-cli",
     };
-    format!(
-        "ajudantes: conserta-ci {} {resultado}",
-        hash_id("repo", &d.repo.to_ascii_lowercase())
-    )
+    comum::linha_de_registro(Ajudante::ConsertaCi, &d.repo, resultado)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::comum::testes::{base, FakeProcessos};
     use super::*;
     use crate::action_cards::CardState;
-    use crate::ajudantes::executor::{Comando, Saida};
     use crate::ajudantes::publicacao::Acao;
-    use crate::delegar::Cota;
-    use std::cell::RefCell;
 
     fn cfg(conserta: bool) -> Vec<RepoConfig> {
         vec![RepoConfig {
@@ -410,82 +383,14 @@ mod tests {
 
     // ── O executor, com um fake sem processo nem rede ────────────────────────
 
-    #[derive(Default)]
-    struct Fake {
-        chamadas: RefCell<Vec<Comando>>,
-        sem_cli: bool,
-        sem_mudanca: bool,
-        git_falha_no_commit: bool,
-    }
-
-    impl Processos for Fake {
-        fn agentes_instalados(&self) -> Vec<LaunchAgent> {
-            if self.sem_cli {
-                vec![]
-            } else {
-                vec![LaunchAgent::Claude]
-            }
+    fn fake() -> FakeProcessos {
+        FakeProcessos {
+            texto_cli: "Causa: teste sintético quebrado. Mudei uma linha.".into(),
+            diff_git: "diff --git a/src/a.rs b/src/a.rs\n-velho\n+novo\n".into(),
+            raw_git: ":100644 100644 a b M\0src/a.rs\0".into(),
+            arquivo: Some(b"novo".to_vec()),
+            ..FakeProcessos::default()
         }
-        fn cotas(&self) -> (Cota, Cota) {
-            (Cota::default(), Cota::default())
-        }
-        fn programa(&self, _: LaunchAgent) -> Option<(PathBuf, Vec<String>)> {
-            Some((PathBuf::from("claude"), vec![]))
-        }
-        fn programa_git(&self) -> Option<PathBuf> {
-            Some(PathBuf::from("git"))
-        }
-        fn nomes_do_ambiente(&self) -> Vec<String> {
-            vec!["GH_TOKEN".into(), "PATH".into()]
-        }
-        fn rodar(&self, c: &Comando) -> Result<Saida, String> {
-            self.chamadas.borrow_mut().push(c.clone());
-            let e_git = c.programa == Path::new("git");
-            let args = c.args.join(" ");
-            if e_git
-                && self.git_falha_no_commit
-                && args.contains("worktree add")
-                && args.contains("abc1234")
-            {
-                return Ok(Saida {
-                    codigo: Some(128),
-                    texto: String::new(),
-                });
-            }
-            if e_git && args.contains("--raw") {
-                let bruto = if self.sem_mudanca {
-                    String::new()
-                } else {
-                    ":100644 100644 a b M\0src/a.rs\0".to_string()
-                };
-                return Ok(Saida {
-                    codigo: Some(0),
-                    texto: bruto,
-                });
-            }
-            let texto = if !e_git {
-                "Causa: teste sintético quebrado. Mudei uma linha.".to_string()
-            } else if args.contains("diff --cached") && !self.sem_mudanca {
-                "diff --git a/src/a.rs b/src/a.rs\n-velho\n+novo\n".to_string()
-            } else {
-                String::new()
-            };
-            Ok(Saida {
-                codigo: Some(0),
-                texto,
-            })
-        }
-        fn ler_arquivo(&self, _: &Path, _: usize) -> Result<Vec<u8>, String> {
-            Ok(b"novo".to_vec())
-        }
-    }
-
-    fn base() -> PathBuf {
-        PathBuf::from(if cfg!(windows) {
-            "C:/dados/lumen"
-        } else {
-            "/dados/lumen"
-        })
     }
 
     fn disparo() -> Disparo {
@@ -498,7 +403,7 @@ mod tests {
         .remove(0)
     }
 
-    fn git_de(f: &Fake) -> Vec<String> {
+    fn git_de(f: &FakeProcessos) -> Vec<String> {
         f.chamadas
             .borrow()
             .iter()
@@ -509,7 +414,7 @@ mod tests {
 
     #[test]
     fn roda_no_executor_com_os_limites_da_spec_e_deixa_so_o_diff() {
-        let f = Fake::default();
+        let f = fake();
         let d = rodar_um(&f, &base(), &disparo(), "erro sintético no passo test", 1);
         let Desfecho::Correcao {
             texto,
@@ -562,7 +467,7 @@ mod tests {
 
     #[test]
     fn nenhum_comando_envia_nada_nem_toca_a_main() {
-        let f = Fake::default();
+        let f = fake();
         rodar_um(&f, &base(), &disparo(), "", 1);
         for c in f.chamadas.borrow().iter() {
             let nome = c
@@ -605,9 +510,10 @@ mod tests {
 
     #[test]
     fn sem_mudanca_vira_cartao_falho_e_sem_cli_nao_marca_nada() {
-        let f = Fake {
-            sem_mudanca: true,
-            ..Fake::default()
+        let f = FakeProcessos {
+            diff_git: String::new(),
+            raw_git: String::new(),
+            ..fake()
         };
         let mut t = Tratados::default();
         let mut fila = Fila::default();
@@ -620,9 +526,9 @@ mod tests {
         assert!(c.diff.is_empty() && !c.recibo.unwrap().publicado);
         assert_eq!(t.len(), 1);
 
-        let f = Fake {
+        let f = FakeProcessos {
             sem_cli: true,
-            ..Fake::default()
+            ..fake()
         };
         assert_eq!(rodar_um(&f, &base(), &d, "", 1), Desfecho::SemAgente);
         assert!(f.chamadas.borrow().is_empty());
@@ -630,9 +536,9 @@ mod tests {
 
     #[test]
     fn commit_que_nao_existe_na_copia_local_cai_para_o_head() {
-        let f = Fake {
-            git_falha_no_commit: true,
-            ..Fake::default()
+        let f = FakeProcessos {
+            git_falha_ref: Some("abc1234".into()),
+            ..fake()
         };
         let r = rodar_um(&f, &base(), &disparo(), "", 1);
         assert!(matches!(r, Desfecho::Correcao { .. }), "{r:?}");
@@ -674,7 +580,7 @@ mod tests {
 
     #[test]
     fn a_correcao_que_terminou_e_tem_mudancas_enviaveis_pode_abrir_o_pr() {
-        let f = Fake::default();
+        let f = fake();
         let d = disparo();
         let r = rodar_um(&f, &base(), &d, "", 1);
         let mut t = Tratados::default();

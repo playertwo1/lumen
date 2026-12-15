@@ -50,7 +50,6 @@ WINDOWS_VERSION_FILES = (
 )
 
 WHATS_NEW_TRIGGER_FILES = {
-    "windows/src/whats-new/whats-new.json",
     "windows/src/whats-new/lumen-whats-new.json",
     *WINDOWS_VERSION_FILES,
 }
