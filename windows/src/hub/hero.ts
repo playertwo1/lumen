@@ -8,7 +8,7 @@
 // the window is hidden, so a hidden window costs nothing, and skips the ones
 // scrolled out of sight.
 
-import { BotEngine, hexToRGB } from "../mochi/engine";
+import { BotEngine, hexToRGB } from "../lumen/compass-engine";
 import { decorativeCanvas } from "./ui";
 import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
 import { reducedMotion } from "../core/motion";
@@ -610,14 +610,14 @@ function hexCast(
 
 export const THEMES: Record<string, Theme> = {
   dictation: { color: "#FB923C", cast: hexCast({ 5: { outfit: "bow" } }) },
-  notes: { color: "#3B9EFF", cast: hexCast({ 0: { outfit: "roundGlasses" } }) },
+  notes: { color: "#E99A3D", cast: hexCast({ 0: { outfit: "roundGlasses" } }) },
   tasks: {
     color: "#E99A3D",
     cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }),
   },
   insights: { color: "#34D399", cast: hexCast({ 0: { outfit: "crown" } }) },
   dictionary: {
-    color: "#A78BFA",
+    color: "#E99A3D",
     cast: hexCast({ 0: { outfit: "roundGlasses" }, 3: { outfit: "beanie" } }),
   },
   snippets: { color: "#F7B32B", cast: hexCast({ 0: { state: "working" } }) },
@@ -636,7 +636,7 @@ export const THEMES: Record<string, Theme> = {
   general: { color: "#8E939C", cast: hexCast({ 0: { outfit: "scarf" } }) },
   pills: { color: "#F5A524", cast: hexCast() },
   agents: {
-    color: "#3B9EFF",
+    color: "#E99A3D",
     cast: hexCast({
       0: { state: "working", roams: false },
       2: { state: "thinking", roams: false },
@@ -646,15 +646,15 @@ export const THEMES: Record<string, Theme> = {
     color: "#E07950",
     cast: hexCast({ 0: { state: "thinking", roams: false } }),
   },
-  integrations: { color: "#7C5CFF", cast: hexCast() },
+  integrations: { color: "#E99A3D", cast: hexCast() },
   phone: { color: "#3DDC84", cast: hexCast({ 3: { outfit: "beanie" } }) },
   voice: { color: "#F97316", cast: hexCast({ 3: { outfit: "roundGlasses" } }) },
   shortcuts: {
-    color: "#6366F1",
+    color: "#E99A3D",
     cast: hexCast({ 0: { outfit: "sunglasses" } }),
   },
   mailOverview: {
-    color: "#2F8CFF",
+    color: "#E99A3D",
     cast: hexCast({ 0: { state: "working" } }),
   },
   mailRules: {
@@ -670,11 +670,11 @@ export const THEMES: Record<string, Theme> = {
   },
   mailVIP: { color: "#F5A524", cast: hexCast({ 0: { outfit: "crown" } }) },
   clima: {
-    color: "#38BDF8",
+    color: "#E99A3D",
     cast: hexCast({ 0: { outfit: "sunglasses" }, 3: { outfit: "beanie" } }),
   },
   agenda: {
-    color: "#4F8EF7",
+    color: "#E99A3D",
     cast: hexCast({ 0: { state: "working" }, 3: { outfit: "beanie" } }),
   },
   kanban: {

@@ -11,17 +11,17 @@ test("painel.css declara .pn como container inline-size sem duplicar .pn-split.p
   const pnBlock = PAINEL_CSS.match(/(?:^|\n)\.pn\s*\{[^}]*\}/)?.[0] ?? "";
   assert.match(pnBlock, /container-type\s*:\s*inline-size/);
 
-  const beforeContainers = PAINEL_CSS.split("@container")[0] ?? "";
+  const beforeMedia820 = PAINEL_CSS.split("@media (max-width: 820px)")[0] ?? "";
   const baseDiaMatches =
-    beforeContainers.match(/\.pn-split\.pn-dia\s*\{[^}]*\}/g) ?? [];
+    beforeMedia820.match(/\.pn-split\.pn-dia\s*\{[^}]*\}/g) ?? [];
   assert.equal(
     baseDiaMatches.length,
     1,
-    "deve existir apenas uma regra base .pn-split.pn-dia antes dos blocos @container",
+    "deve existir apenas uma regra base .pn-split.pn-dia antes dos breakpoints estreitos",
   );
   assert.match(
     baseDiaMatches[0],
-    /grid-template-columns\s*:\s*minmax\(320px,\s*42%\)\s+minmax\(0,\s*1fr\)/,
+    /grid-template-columns\s*:\s*minmax\(320px,\s*43%\)\s+minmax\(0,\s*1fr\)/,
   );
 });
 

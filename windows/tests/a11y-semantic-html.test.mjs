@@ -35,7 +35,6 @@ const { buildPainel } = await import("../src/painel/painel.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
 const { paneReady } = await import("../src/core/async-pane.ts");
 const { glowCard, hero } = await import("../src/hub/hero.ts");
-const { buildWardrobe } = await import("../src/views/wardrobe.ts");
 const { buildUpload } = await import("../src/views/upload.ts");
 const { UploadCanvas } = await import("../src/upload/canvas.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
@@ -326,28 +325,6 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
 
   const glowEl = glowCard("#4F8EF7", h("div", { text: "Hi" }));
   assert.equal(glowEl.find("CANVAS")[0].getAttribute("aria-hidden"), "true");
-
-  const wardrobe = buildWardrobe({
-    setView() {},
-    collapse() {},
-    blip() {},
-    toggleSound() {},
-    openSettingsWindow() {},
-    approve() {},
-    deny() {},
-    answerQuestion() {},
-    sendPrompt() {},
-    pickPill() {},
-    previewOutfit() {},
-    chooseOutfit() {},
-    dismissRecap() {},
-    keyboard() {},
-    holdOpen() {},
-  });
-  const outfitCanvases = wardrobe.el.find("CANVAS");
-  assert.ok(outfitCanvases.length > 0);
-  for (const c of outfitCanvases)
-    assert.equal(c.getAttribute("aria-hidden"), "true");
 
   const uploadView = buildUpload();
   const frameSvg = uploadView.el.find("SVG")[0];

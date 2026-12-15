@@ -22,12 +22,20 @@ const painelCss = readFileSync(
   new URL("../src/painel/painel.css", import.meta.url),
   "utf8",
 );
+const pillCss = readFileSync(
+  new URL("../src/pill/pill.css", import.meta.url),
+  "utf8",
+);
 const tickerTs = readFileSync(
   new URL("../src/views/ticker.ts", import.meta.url),
   "utf8",
 );
 const githubTs = readFileSync(
   new URL("../src/core/github.ts", import.meta.url),
+  "utf8",
+);
+const pageIntegrationsTs = readFileSync(
+  new URL("../src/settings/page-integrations.ts", import.meta.url),
   "utf8",
 );
 
@@ -103,11 +111,12 @@ function contrastRatio(rgbA, rgbB) {
   return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
 }
 
-test("tokens.css is imported by style.css, settings.css, hub.css, and painel.css with no conflicting :root blocks", () => {
+test("tokens.css is imported by style.css, settings.css, hub.css, painel.css, and pill.css with no conflicting :root blocks", () => {
   assert.match(styleCss, /^@import\s+["']\.\/tokens\.css["'];/m);
   assert.match(settingsCss, /^@import\s+["']\.\.\/tokens\.css["'];/m);
   assert.match(hubCss, /^@import\s+["']\.\.\/tokens\.css["'];/m);
   assert.match(painelCss, /^@import\s+["']\.\.\/tokens\.css["'];/m);
+  assert.match(pillCss, /^@import\s+["']\.\.\/tokens\.css["'];/m);
 
   assert.doesNotMatch(styleCss, /:root\s*\{/);
   const settingsRoot = settingsCss.match(/:root\s*\{([^}]*)\}/)?.[1] ?? "";
@@ -115,6 +124,7 @@ test("tokens.css is imported by style.css, settings.css, hub.css, and painel.css
   assert.doesNotMatch(settingsRoot, /--[\w-]+\s*:/);
   assert.doesNotMatch(hubCss, /:root\s*\{/);
   assert.doesNotMatch(painelCss, /:root\s*\{/);
+  assert.doesNotMatch(pillCss, /:root\s*\{/);
 });
 
 test("feature stylesheets do not shadow tokens.css color variables in scoped blocks", () => {
@@ -130,6 +140,7 @@ test("feature stylesheets do not shadow tokens.css color variables in scoped blo
     ["settings.css", settingsCss],
     ["hub.css", hubCss],
     ["painel.css", painelCss],
+    ["pill.css", pillCss],
   ];
 
   for (const [label, css] of stylesheets) {
@@ -162,7 +173,6 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
     "--green-2",
     "--amber",
     "--cyan",
-    "--indigo",
     "--pink",
     "--hub-text",
     "--hub-body",
@@ -173,6 +183,11 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
     "--hub-red",
     "--hub-danger",
   ];
+
+  assert.ok(
+    !tokens.has("--indigo"),
+    "tokens.css must not define legacy --indigo token",
+  );
 
   for (const name of textTokens) {
     const color = resolveColor(tokens, `var(${name})`);
@@ -199,12 +214,15 @@ test("all normal text tokens meet WCAG 2.2 AA (>= 4.5:1) on dark surfaces up to 
 test("accent buttons and .gw-error exceed 5.5:1 contrast", () => {
   const tokens = parseTokens(tokensCss);
   const onBright = hexToRgb(resolveColor(tokens, "var(--on-bright-accent)"));
+  const onHubAccent = hexToRgb(resolveColor(tokens, "var(--hub-on-accent)"));
+  const hubAccent = hexToRgb(resolveColor(tokens, "var(--hub-accent)"));
   const danger = hexToRgb(resolveColor(tokens, "var(--hub-danger)"));
 
   const pairs = [
-    [".plan-btn.primary", onBright, hexToRgb("#2f8cff")],
+    [".plan-btn.primary", onHubAccent, hubAccent],
     [".dictate-btn.on", onBright, hexToRgb("#ff5f57")],
-    [".ag-join", onBright, hexToRgb("#5b8def")],
+    [".ag-join", onHubAccent, hubAccent],
+    [".pbtn.filled / .bubble .act", onHubAccent, hubAccent],
     [".gw-error on #18191c", danger, hexToRgb("#18191c")],
   ];
 
@@ -224,7 +242,11 @@ test("accent buttons and .gw-error exceed 5.5:1 contrast", () => {
   assert.doesNotMatch(styleCss, /\.plan-today-note[^}]*#4d5159/i);
   assert.match(
     styleCss,
-    /\.mail-plan\s+\.plan-btn\.primary\s*\{[^}]*color:\s*var\(--on-bright-accent\)/,
+    /\.mail-plan\s+\.plan-btn\.primary\s*\{[^}]*color:\s*var\(--hub-on-accent\)/,
+  );
+  assert.match(
+    styleCss,
+    /\.mail-plan\s+\.plan-btn\.primary\s*\{[^}]*background:\s*var\(--hub-accent\)/,
   );
   assert.match(
     styleCss,
@@ -232,8 +254,26 @@ test("accent buttons and .gw-error exceed 5.5:1 contrast", () => {
   );
   assert.match(
     styleCss,
-    /\.ag-join\s*\{[^}]*color:\s*var\(--on-bright-accent\)/,
+    /\.ag-join\s*\{[^}]*background:\s*var\(--hub-accent\)/,
   );
+  assert.match(styleCss, /\.ag-join\s*\{[^}]*color:\s*var\(--hub-on-accent\)/);
+  assert.match(
+    pillCss,
+    /\.pbtn\.filled\s*\{[^}]*background:\s*var\(--hub-accent\)/,
+  );
+  assert.match(
+    pillCss,
+    /\.pbtn\.filled\s*\{[^}]*color:\s*var\(--hub-on-accent\)/,
+  );
+  assert.match(
+    pillCss,
+    /\.bubble\s+\.act\s*\{[^}]*background:\s*var\(--hub-accent\)/,
+  );
+  assert.match(
+    pillCss,
+    /\.bubble\s+\.act\s*\{[^}]*color:\s*var\(--hub-on-accent\)/,
+  );
+  assert.match(styleCss, /\.ag-join\s*\{[^}]*color:\s*var\(--hub-on-accent\)/);
 });
 
 test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () => {
@@ -266,9 +306,25 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
     painelCss,
     /\.pn-btn\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
   );
+  const settingsControlsMatch = settingsCss.match(
+    /(#settings-root\s+input\[type="number"\][\s\S]*?#settings-root\s+select)\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    settingsControlsMatch,
+    "expected #settings-root control selector block in settings.css",
+  );
   assert.match(
-    settingsCss,
-    /#settings-root\s+input\[type="number"\][\s\S]*?#settings-root\s+select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
+    settingsControlsMatch[1],
+    /#settings-root\s+input\[type="time"\]/,
+  );
+  assert.match(
+    settingsControlsMatch[1],
+    /#settings-root\s+input\[type="url"\]/,
+  );
+  assert.match(settingsControlsMatch[1], /#settings-root\s+textarea\b/);
+  assert.match(
+    settingsControlsMatch[2],
+    /border:\s*1px solid var\(--control-border\)/,
   );
   assert.match(
     settingsCss,
@@ -281,20 +337,54 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
 });
 
 test("remediated CSS and TypeScript views use shared tokens instead of banned low-contrast hex literals", () => {
+  const cleanTokens = stripComments(tokensCss);
   const cleanStyle = stripComments(styleCss);
   const cleanSettings = stripComments(settingsCss);
 
-  for (const hex of ["#454850", "#5c6370", "#7c5cffd9"]) {
+  for (const hex of [
+    "#454850",
+    "#5c6370",
+    "#7c5cffd9",
+    "#c9a6ff",
+    "#818cf8",
+    "#60a5fa",
+    "#93c5fd",
+    "#5b8def",
+    "#a78bfa",
+    "#6366f1",
+    "#7c5cff",
+  ]) {
     const re = new RegExp(hex, "i");
+    assert.doesNotMatch(
+      cleanTokens,
+      re,
+      `tokens.css must not use banned color ${hex}`,
+    );
     assert.doesNotMatch(
       cleanStyle,
       re,
-      `style.css must not use banned low-contrast color ${hex}`,
+      `style.css must not use banned color ${hex}`,
     );
     assert.doesNotMatch(
       cleanSettings,
       re,
-      `settings.css must not use banned low-contrast color ${hex}`,
+      `settings.css must not use banned color ${hex}`,
+    );
+  }
+  for (const [label, css] of [
+    ["tokens.css", cleanTokens],
+    ["style.css", cleanStyle],
+    ["settings.css", cleanSettings],
+  ]) {
+    assert.doesNotMatch(
+      css,
+      /rgba\(\s*59\s*,\s*130\s*,\s*246\b/i,
+      `${label} must not use legacy blue rgba(59, 130, 246, ...)`,
+    );
+    assert.doesNotMatch(
+      css,
+      /--indigo\b/i,
+      `${label} must not reference removed --indigo token`,
     );
   }
   assert.doesNotMatch(
@@ -313,7 +403,7 @@ test("remediated CSS and TypeScript views use shared tokens instead of banned lo
     /\.diff-line\s+\.sym\s*\{[^}]*color:\s*var\(--dim-4\)/,
   );
   assert.match(cleanStyle, /\.model-btn\s*\{[^}]*color:\s*var\(--dim-3\)/);
-  assert.match(cleanStyle, /\.int-link\s*\{[^}]*color:\s*var\(--indigo\)/);
+  assert.match(cleanStyle, /\.int-link\s*\{[^}]*color:\s*var\(--hub-accent\)/);
   assert.match(cleanStyle, /\.mail-chip\s*\{[^}]*color:\s*var\(--dim-2\)/);
 
   assert.doesNotMatch(tickerTs, /#6b7079/i);
@@ -438,4 +528,49 @@ test("painel .pn-row.on uses soft amber and GitHub CI chips meet WCAG 2.2 AA (>=
       `${selector} (${fgToken}=${fgHex} on ${bgToken}=${bgHex}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
     );
   }
+});
+
+test("tokens.css defines --popover-shadow and Hub/Settings avoid undefined --hub-border, --hub-ink, and --line tokens", () => {
+  const tokens = parseTokens(tokensCss);
+  assert.equal(
+    tokens.get("--popover-shadow"),
+    "0 12px 32px rgba(0, 0, 0, 0.52)",
+    "tokens.css must define --popover-shadow matching DESIGN.md",
+  );
+
+  const cleanHub = stripComments(hubCss);
+  const paletteModalBlock =
+    cleanHub.match(/\.hub-palette-modal\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(
+    paletteModalBlock,
+    /box-shadow:\s*var\(--popover-shadow\)\s*;/,
+    ".hub-palette-modal must use box-shadow: var(--popover-shadow);",
+  );
+
+  const forbiddenTokens = ["--hub-border", "--hub-ink", "--line"];
+  for (const token of forbiddenTokens) {
+    const escaped = token.replace(/[-/\\^$*+?.()|[\]{}]/g, "\\$&");
+    const re = new RegExp(`(?<![a-z0-9-])${escaped}(?![a-z0-9-])`, "i");
+    assert.doesNotMatch(
+      cleanHub,
+      re,
+      `hub.css must not reference undefined token ${token}`,
+    );
+    assert.doesNotMatch(
+      pageIntegrationsTs,
+      re,
+      `page-integrations.ts must not reference undefined token ${token}`,
+    );
+  }
+
+  assert.match(
+    pageIntegrationsTs,
+    /const\s+authRow\s*=\s*h\([\s\S]*?border-top:1px solid var\(--hub-line\)/,
+    "page-integrations.ts authRow divider must use var(--hub-line)",
+  );
+  assert.match(
+    pageIntegrationsTs,
+    /const\s+driveBox\s*=\s*h\([\s\S]*?border-top:1px solid var\(--hub-line\)/,
+    "page-integrations.ts driveBox divider must use var(--hub-line)",
+  );
 });

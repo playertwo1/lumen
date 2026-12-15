@@ -85,7 +85,7 @@ jobs:
       - name: Build synthetic bundle
         run: npm run synthetic:build
 
-      # Every release brings its "What's new" in the 12 languages (src/whats-new/whats-new.json).
+      # Every release brings its "What's new" in pt-BR (src/whats-new/lumen-whats-new.json).
       - name: What's new for this version
         run: python ../scripts/test-whats-new.py windows
 

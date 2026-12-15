@@ -1,4 +1,5 @@
 @import "../focus-tokens.css";
+@import "../motion-tokens.css";
 @import "../tokens.css";
 @import "../core/targets.css";
 
@@ -22,10 +23,6 @@ body.settings-window {
 }
 
 #settings-root {
-  --font: system-ui, "Segoe UI Variable Text", "Segoe UI", "Nirmala UI", "Microsoft YaHei UI",
-    "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic",
-    "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
-  --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
   --hairline: rgba(255, 255, 255, 0.07);
   padding: 22px 24px 32px;
   display: flex;
@@ -66,6 +63,18 @@ body.settings-window {
 #settings-root .hint {
   font: 400 12px var(--font);
   color: var(--dim);
+}
+
+#settings-root .hint.provider-hint {
+  margin: -4px 0 0;
+  margin-inline-start: 144px;
+}
+
+#settings-root .fala-instrucoes,
+#settings-root .mochi-permissions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
 #settings-root .row {
@@ -229,22 +238,28 @@ body.settings-window {
 #settings-root input[type="number"],
 #settings-root input[type="text"],
 #settings-root input[type="password"],
+#settings-root input[type="time"],
+#settings-root input[type="url"],
+#settings-root textarea,
 #settings-root select {
   font: 400 12.5px var(--font);
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--hub-field);
   border: 1px solid var(--control-border);
-  border-radius: 10px;
-  color: var(--ink);
+  border-radius: var(--radius-md);
+  color: var(--hub-text);
   padding: 5px 8px;
 }
 
-#settings-root input::placeholder {
+#settings-root input::placeholder,
+#settings-root textarea::placeholder {
   color: var(--dim-2);
 }
 
 #settings-root input:focus,
+#settings-root textarea:focus,
 #settings-root select:focus {
-  border-color: rgba(255, 255, 255, 0.28);
+  border-color: var(--hub-accent);
+  box-shadow: 0 0 0 2px rgba(233, 154, 61, 0.22);
 }
 
 /* The popup is drawn by the OS: give it an explicit pair of colours rather than
@@ -313,7 +328,7 @@ body.settings-window {
   width: 100%;
   margin: 4px auto 0;
   padding: 24px 20px;
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   background: var(--hub-surface, var(--card));
   border: 1px solid var(--hub-line, var(--hairline));
   text-align: center;
@@ -426,7 +441,7 @@ body.settings-window .palette {
   padding: 8px 10px;
   background: var(--hub-card, #141518);
   border: 1px solid var(--hub-line, rgba(255, 255, 255, 0.07));
-  border-radius: 12px;
+  border-radius: var(--radius-lg);
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
 }
 
@@ -583,6 +598,10 @@ html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"]
     overflow-wrap: anywhere;
   }
 
+  #settings-root .hint.provider-hint {
+    margin-inline-start: 0;
+  }
+
   #settings-root .keycap {
     min-width: 0;
     max-width: 100%;
@@ -593,8 +612,10 @@ html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"]
   #settings-root select,
   #settings-root input[type="text"],
   #settings-root input[type="password"],
+  #settings-root input[type="time"],
   #settings-root input[type="url"],
-  #settings-root input[type="number"] {
+  #settings-root input[type="number"],
+  #settings-root textarea {
     max-width: 100%;
     min-width: 0;
   }

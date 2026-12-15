@@ -354,7 +354,7 @@ test("views.ts and settings/main.ts have no static imports of code-split feature
     "./chat",
     "./upload",
     "./recap",
-    "./wardrobe",
+    "../lumen/compass-details",
     "./update",
     "./whatsnew",
     "./launch",

@@ -6,6 +6,7 @@ import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
 import { createModalHost } from "../views/a11y";
 import { announce, ensureLiveRegions } from "../core/live-region";
+import { scrollIntoViewRespectingMotion } from "../core/motion";
 import {
   LUMEN_WINDOWS,
   PRODUCT_NAME,
@@ -516,11 +517,6 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let rendering = 0;
   let pendingTarget: HubNavigationTarget | null = null;
 
-  const prefersReducedMotion = (): boolean =>
-    typeof window !== "undefined" &&
-    typeof window.matchMedia === "function" &&
-    window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-
   const focusElement = (el: HTMLElement) => {
     if (
       el !== mainPanel &&
@@ -795,10 +791,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         `[data-anchor="${targetAnchor}"]`,
       ) as HTMLElement | null;
       if (el) {
-        el.scrollIntoView({
-          behavior: prefersReducedMotion() ? "auto" : "smooth",
-          block: "center",
-        });
+        scrollIntoViewRespectingMotion(el, { block: "center" });
         el.classList.remove("hub-card-glowing");
         void el.offsetWidth;
         el.classList.add("hub-card-glowing");

@@ -1,5 +1,5 @@
 {
- "_generated": "By scripts/gen-strings.mjs from NotchBuddy/Resources/Localizable.xcstrings. Do not edit: run `node scripts/gen-strings.mjs`.",
+ "_generated": "Imported from the upstream Localizable.xcstrings catalog.",
  "languages": [
   "en",
   "zh-Hans",
