@@ -680,6 +680,7 @@
   flex: none;
   font: 400 13px var(--hub-font);
   color: var(--hub-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .pn-suggest {
@@ -1459,6 +1460,7 @@ dialog.pn-zoom::backdrop {
   flex: none;
   font: 400 13px var(--hub-font);
   color: var(--hub-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .pn-chat.unread .pn-chat-time {
@@ -1552,6 +1554,7 @@ dialog.pn-zoom::backdrop {
   margin: 3px 4px 0 10px;
   font: 400 12.5px var(--hub-font);
   color: var(--hub-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 .pn-wbubble::after {
@@ -1662,6 +1665,7 @@ dialog.pn-zoom::backdrop {
   gap: 8px;
   font: 400 13.5px var(--hub-font);
   color: var(--hub-secondary);
+  font-variant-numeric: tabular-nums;
 }
 
 .pn-cota-top b {
@@ -1676,6 +1680,7 @@ dialog.pn-zoom::backdrop {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Os cabeçalhos das seções (com a contagem) e o "Nada aqui" de cada uma. */
