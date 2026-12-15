@@ -4,7 +4,7 @@
 
 **Pontos de integração** — [proativo/politica.rs](../../../../windows/src-tauri/src/proativo/politica.rs), [whatsapp/pessoal.rs](../../../../windows/src-tauri/src/whatsapp/pessoal.rs).
 
-**Estado** — Não iniciada. **Decisões** — [D2, D5, D6](../../../questionario/2026-12-14-lumen-proativo.md).
+**Estado** — Parcial em 15/12/2026: núcleo puro da memória (consentimento, origem, correção explícita, esquecimento que sobrevive a reindexação e consolidação) com sintético PASS ([spec](../../specs/2026-12-15-ap05a-memoria.md)). Faltam armazenamento cifrado com chave no Credential Manager, painel, fila e invalidação de resumos e caches reais. A caixa do índice continua aberta. **Decisões** — [D2, D5, D6](../../../questionario/2026-12-14-lumen-proativo.md).
 
 **Resultado** — Permitir aprendizado rastreável, correção e esquecimento por fonte.
 

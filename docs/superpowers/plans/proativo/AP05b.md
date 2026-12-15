@@ -4,7 +4,7 @@
 
 **Pontos de integração** — [proativo/broker.rs](../../../../windows/src-tauri/src/proativo/broker.rs), [chat_proprio/mod.rs](../../../../windows/src-tauri/src/chat_proprio/mod.rs), [phone_link/mod.rs](../../../../windows/src-tauri/src/phone_link/mod.rs).
 
-**Estado** — Não iniciada. **Decisões** — [D7, D8, D9, D16](../../../questionario/2026-12-14-lumen-proativo.md).
+**Estado** — Parcial em 15/12/2026: núcleo puro da continuidade entre canais (um canal por aviso, só a primeira resposta válida, entrega incerta reconcilia) com sintético PASS ([spec](../../specs/2026-12-15-ap05b-canais.md)). Faltam integração com o broker, envio real por canal e UI. A caixa do índice continua aberta. **Decisões** — [D7, D8, D9, D16](../../../questionario/2026-12-14-lumen-proativo.md).
 
 **Resultado** — Continuar a mesma missão em um canal permitido sem duplicar efeitos.
 
