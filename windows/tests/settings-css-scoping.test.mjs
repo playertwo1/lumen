@@ -246,7 +246,12 @@ test("settings.css uses 10px control radius, Inter --hub-font, and copper-amber 
   assert.ok(rootBlock, "expected #settings-root rule");
   // --font comes from tokens.css (Inter, aliased as --hub-font) and is inherited, not shadowed here.
   assert.doesNotMatch(rootBlock[1], /--font\s*:/);
-  assert.match(stripComments(readFileSync(new URL("../src/tokens.css", import.meta.url), "utf8")), /--hub-font\s*:\s*var\(--font\)/);
+  assert.match(
+    stripComments(
+      readFileSync(new URL("../src/tokens.css", import.meta.url), "utf8"),
+    ),
+    /--hub-font\s*:\s*var\(--font\)/,
+  );
 
   const btnMatch = clean.match(/#settings-root\s+button\s*\{([^}]*)\}/);
   assert.ok(btnMatch, "expected #settings-root button rule");
