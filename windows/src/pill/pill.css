@@ -1,5 +1,6 @@
 @import "../focus-tokens.css";
 @import "../motion-tokens.css";
+@import "../tokens.css";
 @import "./mascot.css";
 @import "../core/targets.css";
 
@@ -331,7 +332,7 @@ body {
 }
 
 .bubble.announce {
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   height: auto;
   padding: 10px 10px 10px 14px;
   gap: 10px;
@@ -341,7 +342,7 @@ body {
 }
 
 .bubble.voice {
-  border-radius: 16px;
+  border-radius: var(--radius-xl);
   height: auto;
   padding: 9px 14px;
   flex-direction: column;
@@ -507,7 +508,7 @@ body {
   width: min(340px, calc(100% - 8px));
   padding: 10px 13px;
   border: 1px solid rgba(255, 255, 255, 0.16);
-  border-radius: 13px;
+  border-radius: var(--radius-lg);
   background: #17181c;
 }
 .live-preview-label {

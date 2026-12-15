@@ -228,7 +228,9 @@ test("painel.css drift guard: zero raw hex colors, linear-gradient, var(--font),
   const allowedRadiusToken =
     /^(var\(--radius-(sm|md|lg|xl|panel|pill)\)|0|50%|inherit)$/;
   const badRadii = [];
-  for (const match of painelCss.matchAll(/border-radius\s*:\s*([^;]+);/gi)) {
+  for (const match of painelCss.matchAll(
+    /border(?:-(?:top|bottom)-(?:left|right))?-radius\s*:\s*([^;]+);/gi,
+  )) {
     const raw = match[1].trim();
     const parts = raw.split(/\s+/);
     if (!parts.every((p) => allowedRadiusToken.test(p))) {
@@ -240,4 +242,52 @@ test("painel.css drift guard: zero raw hex colors, linear-gradient, var(--font),
     [],
     `Off-scale border-radius value(s) found in painel/painel.css: ${badRadii.join(", ")}`,
   );
+});
+
+test("desktop stylesheets drift guard: zero off-scale border-radius pixels and shared tokens.css imported", () => {
+  const pillCss = readSrc("pill/pill.css");
+  assert.match(
+    pillCss,
+    /^@import\s+"\.\.\/focus-tokens\.css";\r?\n@import\s+"\.\.\/tokens\.css";/,
+    "pill/pill.css must import ../tokens.css immediately after ../focus-tokens.css",
+  );
+
+  for (const htmlFile of ["../lumen.html", "../mochi.html"]) {
+    const html = readSrc(htmlFile);
+    assert.match(
+      html,
+      /<link\s+rel="stylesheet"\s+href="\/src\/tokens\.css"\s*\/?>/,
+      `${htmlFile} must link /src/tokens.css so companion-popover.css resolves --radius-* tokens`,
+    );
+  }
+
+  const allowedDesktopRadiusPart =
+    /^(var\(--radius-(sm|md|lg|xl|panel|pill)\)|0(?:px)?|50%|inherit|(?:[1-4]|1\.5|6|8|10|14|18|22|999)px)$/;
+  const desktopStylesheets = [
+    "hub/hub.css",
+    "style.css",
+    "pill/pill.css",
+    "settings/settings.css",
+    "views/companion-popover.css",
+  ];
+
+  for (const file of desktopStylesheets) {
+    const css = stripComments(readSrc(file));
+    const badRadii = [];
+    for (const match of css.matchAll(
+      /(border(?:-(?:top|bottom)-(?:left|right))?-radius)\s*:\s*([^;]+);/gi,
+    )) {
+      const prop = match[1];
+      const raw = match[2].trim();
+      const parts = raw.split(/\s+/);
+      if (!parts.every((p) => allowedDesktopRadiusPart.test(p))) {
+        badRadii.push(`${prop}: ${raw}`);
+      }
+    }
+    assert.deepEqual(
+      badRadii,
+      [],
+      `Off-scale border-radius value(s) found in ${file}: ${badRadii.join(", ")}`,
+    );
+  }
 });
