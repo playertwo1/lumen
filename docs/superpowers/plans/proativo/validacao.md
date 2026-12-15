@@ -43,3 +43,5 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP00.2 linha de base | — | CPU, chamadas, foco, duplicados e tempo do dia | NOT_RUN | medir com o dono no app instalado ([seção 6](AP00-inventario.md#6-linha-de-base-ap002)) |
 | AP00.3 versões e MC | `d16f23d0`; app 0.8.9 | divergência registrada; MC classificadas | PASS da leitura | [seções 1 e 5](AP00-inventario.md) |
 | AP00 no Windows real | — | 0 % em repouso, pausa no app instalado | NOT_RUN | primeiro passo na ficha AP00 |
+| AP02 acesso D15, referência, relatório único e reserva | `cargo test --lib radar`, 24 aprovados | desconhecido sem isolamento adia e nunca usa o perfil pessoal; banner e data não alertam; erro preserva a referência; duas notícias e uma divergente viram um relatório | PASS sintético | `web/radar.rs` |
+| AP02 isolamento real, leitura por navegador, modelo e cota | — | não existe ambiente isolado | NOT_RUN (bloqueado) | AP02.4 e AP02.8 abertas |
