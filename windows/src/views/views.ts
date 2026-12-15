@@ -1748,9 +1748,8 @@ function buildError(actions: ViewActions): ViewHost {
   const who = h("div");
   const title = h("div", { class: "title" });
   const detail = h("div", { class: "detail" });
-  const open = btn(tl("Open terminal"), "primary", () =>
-    actions.openTerminal(),
-  );
+  let openAction: (() => void) | null = null;
+  const open = btn(tl("Open terminal"), "primary", () => openAction?.());
   const row = h(
     "div",
     { class: "actions" },
@@ -1782,6 +1781,25 @@ function buildError(actions: ViewActions): ViewHost {
           : t("Session stopped on an error.");
       detail.textContent =
         (task && lastTextStep(task.steps)) ?? t("No detail available.");
+      const isN8nTarget = task?.id === "integration_n8n";
+      const canOpen = Boolean(task && (isN8nTarget || task.source !== "n8n"));
+      open.hidden = !canOpen;
+      open.style.display = canOpen ? "" : "none";
+      if (canOpen) {
+        // Sessions from the Claude desktop app live there, not in a terminal.
+        const label = isN8nTarget
+          ? t("Open in n8n")
+          : task?.id === "agent_claude-desktop"
+            ? t("Open Claude")
+            : t("Open terminal");
+        const span = open.children[0] as HTMLElement | undefined;
+        if (span && span.textContent !== label) span.textContent = label;
+        openAction = isN8nTarget
+          ? () => actions.openTarget()
+          : () => actions.openTerminal();
+      } else {
+        openAction = null;
+      }
       const actor = task?.name ? `${task.name} ` : "";
       const msg =
         `${actor}${whoLabel}: ${title.textContent} ${detail.textContent}`.trim();
@@ -1790,15 +1808,6 @@ function buildError(actions: ViewActions): ViewHost {
         lastAnnounced = announceKey;
         announce(msg, { politeness: "assertive" });
       }
-      const showOpen = Boolean(task && task.source !== "n8n");
-      open.style.display = showOpen ? "" : "none";
-      // Sessions from the Claude desktop app live there, not in a terminal.
-      const label =
-        task?.id === "agent_claude-desktop"
-          ? t("Open Claude")
-          : t("Open terminal");
-      const span = open.firstElementChild as HTMLElement | null;
-      if (span && span.textContent !== label) span.textContent = label;
     },
   };
 }
