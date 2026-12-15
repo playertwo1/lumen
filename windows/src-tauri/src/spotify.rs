@@ -1,23 +1,10 @@
 // The Spotify pill — port of SpotifyController.swift.
 //
-// The Mac listens to Spotify's distributed notification and drives it over
-// AppleScript. Linux has MPRIS instead: Spotify owns
-// `org.mpris.MediaPlayer2.spotify` on the session bus, publishes its track,
-// playback status, shuffle, loop status and volume as properties, and takes
-// PlayPause, Next, Previous, SetPosition… as method calls.
-//
-// Nothing runs on a timer. While the pill is declared, one thread blocks on the
-// bus and wakes only for Spotify's PropertiesChanged and Seeked signals and for
-// the bus telling us Spotify started or quit (NameOwnerChanged). Position is
-// not signalled, so it is read when the status or the track changes and when
-// the card comes on screen; the page runs it on from a timestamp while playing,
-// as the Mac's `position(at:)` does. Turning the pill off ends the thread.
-//
-// Windows reads the system media controls instead (see "Windows" below): the
-// same state reaches the island, from events rather than D-Bus signals.
-
-// The MPRIS parsing helpers below are retained for unit tests.
-#![allow(dead_code)]
+// Windows reads the system media controls (see "Windows" below): nothing runs
+// on a timer. While the pill is declared, one thread listens for SMTC session
+// events and emits the player state to the island. Position is anchored with a
+// timestamp so the page runs it on while playing, as the Mac's `position(at:)`
+// does. Turning the pill off ends the thread.
 
 use serde::Serialize;
 use tauri::AppHandle;
@@ -30,58 +17,6 @@ pub const DOWNLOAD_URL: &str = "https://www.spotify.com/download/windows/";
 /// Island events: the player's state, and a track's cover as a data URL.
 const STATE_EVENT: &str = "spotify";
 const ARTWORK_EVENT: &str = "spotify-artwork";
-/// The biggest cover we read (Spotify's are 640 px JPEGs, ~100 KB).
-const ARTWORK_LIMIT: usize = 3 * 1024 * 1024;
-
-// ── Values ────────────────────────────────────────────────────────────────────
-
-/// A D-Bus value as far as MPRIS needs it, so the parsing is plain Rust that
-/// can be tested without a bus.
-#[derive(Clone, Debug, PartialEq)]
-pub enum Value {
-    Str(String),
-    Strs(Vec<String>),
-    Int(i64),
-    Float(f64),
-    Bool(bool),
-    Map(Vec<(String, Value)>),
-    Other,
-}
-
-impl Value {
-    fn str(&self) -> Option<&str> {
-        match self {
-            Value::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    fn int(&self) -> Option<i64> {
-        match self {
-            Value::Int(n) => Some(*n),
-            Value::Float(f) => Some(*f as i64),
-            _ => None,
-        }
-    }
-
-    /// Text, or a list of texts joined (xesam:artist is a list).
-    fn text(&self) -> String {
-        match self {
-            Value::Str(s) => s.clone(),
-            Value::Strs(list) => list
-                .iter()
-                .map(|s| s.trim())
-                .filter(|s| !s.is_empty())
-                .collect::<Vec<_>>()
-                .join(", "),
-            _ => String::new(),
-        }
-    }
-}
-
-fn find<'a>(map: &'a [(String, Value)], key: &str) -> Option<&'a Value> {
-    map.iter().find(|(k, _)| k == key).map(|(_, v)| v)
-}
 
 // ── State ─────────────────────────────────────────────────────────────────────
 
@@ -97,9 +32,6 @@ pub struct Track {
     /// Seconds.
     pub duration: f64,
     pub art_url: Option<String>,
-    /// mpris:trackid as Spotify gave it, for SetPosition.
-    #[serde(skip)]
-    pub object_path: String,
 }
 
 /// What the island is told, whenever it changes.
@@ -139,30 +71,7 @@ impl Default for PlayerState {
     }
 }
 
-/// What a change touched, so the caller knows what to read next.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Applied {
-    pub track_changed: bool,
-    pub status_changed: bool,
-    pub position_set: bool,
-}
-
 impl PlayerState {
-    /// Where playback is at `now_ms`, extrapolated from the last anchor and
-    /// capped at the track's end (SpotifyController.position(at:)).
-    pub fn position_at_time(&self, now_ms: f64) -> f64 {
-        let elapsed = if self.playing {
-            ((now_ms - self.position_at) / 1000.0).max(0.0)
-        } else {
-            0.0
-        };
-        let p = self.position + elapsed;
-        match &self.track {
-            Some(t) if t.duration > 0.0 => p.min(t.duration),
-            _ => p,
-        }
-    }
-
     fn anchor(&mut self, position: f64, now_ms: f64) {
         self.position = position.max(0.0);
         self.position_at = now_ms;
@@ -174,147 +83,6 @@ impl PlayerState {
         self.playing = false;
         self.anchor(0.0, now_ms);
     }
-
-    /// Applies Player properties (GetAll, or a PropertiesChanged). The
-    /// metadata goes first and the position last, whatever order they came in.
-    pub fn apply(&mut self, props: &[(String, Value)], now_ms: f64) -> Applied {
-        let mut applied = Applied::default();
-        let rank = |k: &str| match k {
-            "Metadata" => 0,
-            "PlaybackStatus" => 1,
-            "Position" => 3,
-            _ => 2,
-        };
-        let mut ordered: Vec<&(String, Value)> = props.iter().collect();
-        ordered.sort_by_key(|(k, _)| rank(k));
-        let mut stopped = false;
-        for (key, value) in ordered {
-            match key.as_str() {
-                "Metadata" => {
-                    let track = match value {
-                        Value::Map(map) => parse_metadata(map),
-                        _ => None,
-                    };
-                    let same = match (&self.track, &track) {
-                        (Some(a), Some(b)) => a.id == b.id && a.object_path == b.object_path,
-                        (None, None) => true,
-                        _ => false,
-                    };
-                    if !same {
-                        applied.track_changed = true;
-                        self.anchor(0.0, now_ms);
-                    }
-                    self.track = track;
-                }
-                "PlaybackStatus" => {
-                    let Some(status) = value.str() else { continue };
-                    stopped = status == "Stopped";
-                    let playing = status == "Playing";
-                    if playing != self.playing {
-                        // Freeze or restart the clock where it is now.
-                        let at = self.position_at_time(now_ms);
-                        self.anchor(at, now_ms);
-                        self.playing = playing;
-                        applied.status_changed = true;
-                    }
-                }
-                "Shuffle" => {
-                    if let Value::Bool(on) = value {
-                        self.shuffle = *on;
-                    }
-                }
-                "LoopStatus" => {
-                    if let Some(s) = value.str() {
-                        self.repeat = s != "None";
-                    }
-                }
-                "Volume" => {
-                    if let Value::Float(v) = value {
-                        self.volume = (v * 100.0).round().clamp(0.0, 100.0) as i32;
-                    }
-                }
-                "Position" => {
-                    if let Some(us) = value.int() {
-                        self.anchor(us as f64 / 1_000_000.0, now_ms);
-                        applied.position_set = true;
-                    }
-                }
-                _ => {}
-            }
-        }
-        if stopped && self.track.is_some() {
-            self.clear(now_ms);
-            applied.track_changed = true;
-        }
-        if self.track.is_none() {
-            self.playing = false;
-        }
-        applied
-    }
-}
-
-/// xesam / mpris metadata → the track, or None when nothing is loaded.
-pub fn parse_metadata(map: &[(String, Value)]) -> Option<Track> {
-    let object_path = find(map, "mpris:trackid")
-        .map(Value::text)
-        .unwrap_or_default();
-    let title = find(map, "xesam:title")
-        .map(Value::text)
-        .unwrap_or_default();
-    if object_path.is_empty() && title.is_empty() {
-        return None;
-    }
-    // An unloaded player says /org/mpris/MediaPlayer2/TrackList/NoTrack.
-    if object_path.ends_with("/NoTrack") {
-        return None;
-    }
-    let duration = find(map, "mpris:length")
-        .and_then(Value::int)
-        .map(|us| us.max(0) as f64 / 1_000_000.0)
-        .unwrap_or(0.0);
-    let art_url = find(map, "mpris:artUrl")
-        .map(Value::text)
-        .filter(|s| !s.is_empty());
-    let id = spotify_id(
-        &object_path,
-        find(map, "xesam:url").map(Value::text).as_deref(),
-    );
-    Some(Track {
-        id,
-        title: short_title(&title),
-        artist: short_artist(
-            &find(map, "xesam:artist")
-                .map(Value::text)
-                .unwrap_or_default(),
-        ),
-        album: find(map, "xesam:album")
-            .map(Value::text)
-            .unwrap_or_default(),
-        duration,
-        art_url,
-        object_path,
-    })
-}
-
-/// "/com/spotify/track/ID" → "spotify:track:ID", the id the Mac gets. Older
-/// Spotify builds already gave "spotify:track:ID"; failing both, the page URL.
-pub fn spotify_id(trackid: &str, url: Option<&str>) -> String {
-    if trackid.starts_with("spotify:") {
-        return trackid.to_string();
-    }
-    if let Some(rest) = trackid.strip_prefix("/com/spotify/") {
-        let parts: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-        if parts.len() >= 2 {
-            return format!("spotify:{}:{}", parts[0], parts[1..].join(":"));
-        }
-    }
-    if let Some(rest) = url.and_then(|u| u.strip_prefix("https://open.spotify.com/")) {
-        let parts: Vec<&str> = rest.split(['/', '?']).collect();
-        if parts.len() >= 2 && !parts[0].is_empty() && !parts[1].is_empty() {
-            return format!("spotify:{}:{}", parts[0], parts[1]);
-        }
-    }
-    trackid.to_string()
 }
 
 /// "Song - Remastered 2011 (Live) [Mono]" → "Song" (SpotifyController.shortTitle).
@@ -371,45 +139,6 @@ pub fn short_artist(raw: &str) -> String {
 }
 
 // ── Artwork ───────────────────────────────────────────────────────────────────
-
-/// Where a cover may be read from. The URL comes from another program: only
-/// Spotify's own image CDN, or a local file (a local track's cover).
-#[derive(Debug, PartialEq)]
-pub enum ArtSource {
-    Https(String),
-    File(std::path::PathBuf),
-}
-
-pub fn artwork_source(raw: &str) -> Option<ArtSource> {
-    // Some Spotify builds point at open.spotify.com/image/ID, which only
-    // redirects to the CDN.
-    let raw = match raw.strip_prefix("https://open.spotify.com/image/") {
-        Some(id) => format!("https://i.scdn.co/image/{id}"),
-        None => raw.to_string(),
-    };
-    let url = reqwest::Url::parse(&raw).ok()?;
-    match url.scheme() {
-        "https" => {
-            let host = url.host_str()?.to_ascii_lowercase();
-            let ours = host == "i.scdn.co"
-                || host.ends_with(".scdn.co")
-                || host.ends_with(".spotifycdn.com");
-            (ours && url.port().is_none() && url.username().is_empty())
-                .then(|| ArtSource::Https(url.to_string()))
-        }
-        "file" => {
-            if url
-                .host_str()
-                .is_some_and(|h| !h.is_empty() && h != "localhost")
-            {
-                return None;
-            }
-            let path = url.to_file_path().ok()?;
-            path.is_absolute().then_some(ArtSource::File(path))
-        }
-        _ => None,
-    }
-}
 
 /// The image type, from its first bytes — never from what the file claims.
 pub fn sniff_image(bytes: &[u8]) -> Option<&'static str> {
@@ -565,7 +294,6 @@ pub fn windows_track(title: &str, artist: &str, album: &str, duration: f64) -> O
         // Not a URL: the thumbnail is read from the session itself. The page
         // only uses it to match a cover to its track.
         art_url: Some(format!("smtc:{hash:016x}")),
-        object_path: String::new(),
     })
 }
 
@@ -1015,24 +743,6 @@ mod win {
 mod tests {
     use super::*;
 
-    fn s(v: &str) -> Value {
-        Value::Str(v.into())
-    }
-
-    fn metadata(trackid: &str, title: &str) -> Value {
-        Value::Map(vec![
-            ("mpris:trackid".into(), s(trackid)),
-            ("xesam:title".into(), s(title)),
-            (
-                "xesam:artist".into(),
-                Value::Strs(vec!["Daft Punk".into(), "Pharrell Williams".into()]),
-            ),
-            ("xesam:album".into(), s("Random Access Memories")),
-            ("mpris:length".into(), Value::Int(369_000_000)),
-            ("mpris:artUrl".into(), s("https://i.scdn.co/image/abc")),
-        ])
-    }
-
     #[test]
     fn titles_and_artists_are_cut_like_the_mac() {
         assert_eq!(short_title("Song - Remastered 2011"), "Song");
@@ -1043,119 +753,6 @@ mod tests {
         assert_eq!(short_artist("Artist feat. Someone"), "Artist");
         assert_eq!(short_artist("Artist FT. Someone"), "Artist");
         assert_eq!(short_artist("Solo"), "Solo");
-    }
-
-    #[test]
-    fn mpris_track_ids_become_spotify_ids() {
-        assert_eq!(
-            spotify_id("/com/spotify/track/ABC", None),
-            "spotify:track:ABC"
-        );
-        assert_eq!(
-            spotify_id("/com/spotify/episode/XYZ", None),
-            "spotify:episode:XYZ"
-        );
-        assert_eq!(spotify_id("/com/spotify/ad/123", None), "spotify:ad:123");
-        assert_eq!(spotify_id("spotify:track:ABC", None), "spotify:track:ABC");
-        assert_eq!(
-            spotify_id(
-                "/org/mpris/x",
-                Some("https://open.spotify.com/track/QQQ?si=1")
-            ),
-            "spotify:track:QQQ"
-        );
-        assert_eq!(spotify_id("/org/mpris/x", None), "/org/mpris/x");
-    }
-
-    #[test]
-    fn metadata_parses_and_an_empty_player_has_no_track() {
-        let Value::Map(map) = metadata("/com/spotify/track/ID1", "Get Lucky - Radio Edit") else {
-            unreachable!()
-        };
-        let track = parse_metadata(&map).unwrap();
-        assert_eq!(track.id, "spotify:track:ID1");
-        assert_eq!(track.title, "Get Lucky");
-        assert_eq!(track.artist, "Daft Punk, Pharrell Williams");
-        assert_eq!(track.album, "Random Access Memories");
-        assert_eq!(track.duration, 369.0);
-        assert_eq!(
-            track.art_url.as_deref(),
-            Some("https://i.scdn.co/image/abc")
-        );
-
-        assert_eq!(parse_metadata(&[]), None);
-        assert_eq!(
-            parse_metadata(&[(
-                "mpris:trackid".into(),
-                s("/org/mpris/MediaPlayer2/TrackList/NoTrack")
-            )]),
-            None
-        );
-    }
-
-    #[test]
-    fn the_position_runs_on_while_playing_and_stops_at_the_end() {
-        let mut state = PlayerState::default();
-        state.apply(
-            &[
-                (
-                    "Metadata".into(),
-                    metadata("/com/spotify/track/ID1", "Get Lucky"),
-                ),
-                ("PlaybackStatus".into(), s("Playing")),
-                ("Position".into(), Value::Int(10_000_000)),
-            ],
-            1_000.0,
-        );
-        assert_eq!(state.position_at_time(1_000.0), 10.0);
-        assert_eq!(state.position_at_time(3_500.0), 12.5);
-        // A clock that went backwards never moves it back.
-        assert_eq!(state.position_at_time(0.0), 10.0);
-        // Capped at the track's length.
-        assert_eq!(state.position_at_time(1_000.0 + 1_000_000.0), 369.0);
-
-        // Pausing freezes it where it got to.
-        let applied = state.apply(&[("PlaybackStatus".into(), s("Paused"))], 5_000.0);
-        assert!(applied.status_changed && !applied.track_changed);
-        assert!(!state.playing);
-        assert_eq!(state.position, 14.0);
-        assert_eq!(state.position_at_time(60_000.0), 14.0);
-    }
-
-    #[test]
-    fn a_new_track_restarts_the_clock_and_stopped_clears_it() {
-        let mut state = PlayerState::default();
-        state.apply(
-            &[
-                ("PlaybackStatus".into(), s("Playing")),
-                ("Metadata".into(), metadata("/com/spotify/track/ID1", "One")),
-                ("Position".into(), Value::Int(50_000_000)),
-            ],
-            0.0,
-        );
-        assert!(
-            state.playing,
-            "the status after the metadata, whatever the order"
-        );
-        let applied = state.apply(
-            &[("Metadata".into(), metadata("/com/spotify/track/ID2", "Two"))],
-            2_000.0,
-        );
-        assert!(applied.track_changed);
-        assert_eq!(state.position, 0.0);
-        assert_eq!(state.track.as_ref().unwrap().title, "Two");
-
-        // The same track again is not a change.
-        let applied = state.apply(
-            &[("Metadata".into(), metadata("/com/spotify/track/ID2", "Two"))],
-            3_000.0,
-        );
-        assert!(!applied.track_changed);
-
-        let applied = state.apply(&[("PlaybackStatus".into(), s("Stopped"))], 4_000.0);
-        assert!(applied.track_changed);
-        assert_eq!(state.track, None);
-        assert!(!state.playing);
     }
 
     #[test]
@@ -1174,74 +771,21 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_loop_and_volume() {
-        let mut state = PlayerState::default();
-        assert_eq!(state.volume, 50);
-        state.apply(
-            &[
-                ("Shuffle".into(), Value::Bool(true)),
-                ("LoopStatus".into(), s("Playlist")),
-                ("Volume".into(), Value::Float(1.4)),
-            ],
-            0.0,
-        );
-        assert!(state.shuffle && state.repeat);
-        assert_eq!(state.volume, 100);
-        state.apply(
-            &[
-                ("LoopStatus".into(), s("None")),
-                ("Volume".into(), Value::Float(0.004)),
-            ],
-            0.0,
-        );
-        assert!(!state.repeat);
-        assert_eq!(state.volume, 0);
-    }
-
-    #[test]
     fn the_state_reaches_the_page_in_camel_case() {
+        let track = windows_track("One", "Daft Punk", "Random Access Memories", 369.0).unwrap();
+        let expected_id = track.id.clone();
+        let expected_art_url = track.art_url.clone().unwrap();
         let mut state = PlayerState {
             running: true,
             installed: true,
+            track: Some(track),
             ..PlayerState::default()
         };
-        state.apply(
-            &[("Metadata".into(), metadata("/com/spotify/track/ID1", "One"))],
-            7.0,
-        );
+        state.anchor(0.0, 7.0);
         let json = serde_json::to_value(&state).unwrap();
         assert_eq!(json["positionAt"], 7.0);
-        assert_eq!(json["track"]["artUrl"], "https://i.scdn.co/image/abc");
-        assert_eq!(json["track"]["id"], "spotify:track:ID1");
-        assert!(json["track"].get("objectPath").is_none());
-    }
-
-    #[test]
-    fn covers_come_only_from_spotify_or_a_local_file() {
-        assert_eq!(
-            artwork_source("https://i.scdn.co/image/ab67"),
-            Some(ArtSource::Https("https://i.scdn.co/image/ab67".into()))
-        );
-        assert_eq!(
-            artwork_source("https://open.spotify.com/image/ab67"),
-            Some(ArtSource::Https("https://i.scdn.co/image/ab67".into()))
-        );
-        assert!(matches!(
-            artwork_source("https://mosaic.scdn.co/640/x"),
-            Some(ArtSource::Https(_))
-        ));
-        assert!(matches!(
-            artwork_source("https://image-cdn-ak.spotifycdn.com/image/x"),
-            Some(ArtSource::Https(_))
-        ));
-        assert_eq!(artwork_source("http://i.scdn.co/image/ab67"), None);
-        assert_eq!(artwork_source("https://evil.example/i.scdn.co"), None);
-        assert_eq!(artwork_source("https://i.scdn.co.evil.example/x"), None);
-        assert_eq!(artwork_source("https://user@i.scdn.co/x"), None);
-        assert_eq!(artwork_source("https://i.scdn.co:8443/x"), None);
-        assert_eq!(artwork_source("file://server/share/a.jpg"), None);
-        assert_eq!(artwork_source("data:image/png;base64,AAAA"), None);
-        assert_eq!(artwork_source("not a url"), None);
+        assert_eq!(json["track"]["artUrl"], expected_art_url);
+        assert_eq!(json["track"]["id"], expected_id);
     }
 
     #[test]
