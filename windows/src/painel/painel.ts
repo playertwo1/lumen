@@ -17,10 +17,13 @@
 
 import "./painel.css";
 import {
-  cotasDosAgentes,
   delegatedSessions,
+  historyStateLabel,
+  resumoDoPasso,
+  sessoesDeHoje,
   tokensDeHoje,
 } from "../core/aba-agentes-hoje";
+import { type CotasOpenUsage, cotasView } from "../core/openusage-cotas";
 import {
   type AgendaState,
   agendaHoje,
@@ -40,7 +43,7 @@ import {
   textoDoEmail,
 } from "../core/aba-dia";
 import { githubAttentionCount, githubConnection } from "../core/aba-github";
-import type { HistorySession } from "../core/agent-usage";
+import type { HistorySession, HistoryState } from "../core/agent-usage";
 import {
   AjudantesBridge,
   alvoDaProposta,
@@ -166,6 +169,7 @@ import {
   type PanelMedia,
   type PanelMessages,
   rowsFromView,
+  type SessionStatus,
   senderName,
   sessionStatus,
   showsAuthor,
@@ -241,6 +245,7 @@ import type { ViewActions, ViewHost } from "../views/views";
 import {
   cotasPane,
   defaultOpenRecent,
+  historyDetail,
   isCodexAgent,
   todayAgentsDetail,
 } from "./aba-agentes-hoje";
@@ -392,6 +397,10 @@ interface PainelPayloadState {
   /** Os tokens de hoje e o histórico de sessões, lidos na leitura de abertura (history null sem fonte). */
   todayUsage: TodayUsage | null;
   history: HistorySession[] | null;
+  /** As cotas do OpenUsage (null enquanto a leitura não voltou); lidas na abertura da aba, nunca no timer. */
+  openusage: CotasOpenUsage | null;
+  /** Aba Agentes: a sessão de hoje (do histórico) escolhida na lista; null quando é outra escolha. */
+  agentHistory: string | null;
   /** As propostas dos ajudantes de repositório (J12.3, J12.4): só texto para o dono ler; nada é publicado daqui. */
   proposals: Proposta[];
   flashText: string;
@@ -503,6 +512,8 @@ function initialPayloadState(): PainelPayloadState {
     ghKey: "",
     todayUsage: null,
     history: null,
+    openusage: null,
+    agentHistory: null,
     proposals: [],
     flashText: "",
     flashUndo: null,
@@ -925,7 +936,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     const rows = roundRows ?? currentRows();
     if (st.agentToday) st.agentSelected = null;
-    else if (!rows.some((r) => r.id === st.agentSelected))
+    // Uma sessão de hoje escolhida na lista não é trocada pela primeira ativa.
+    else if (
+      st.agentHistory === null &&
+      !rows.some((r) => r.id === st.agentSelected)
+    )
       st.agentSelected = rows[0]?.id ?? null;
   }
 
@@ -1128,13 +1143,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Os tokens de hoje e o histórico de sessões: lidos só na leitura de quando o painel abre (nunca no timer). */
   async function loadAgentsToday() {
     const mine = st;
-    const [, snapshot] = await Promise.all([
+    const [, snapshot, openusage] = await Promise.all([
       UsoHoje.load().catch(() => false),
       Bridge.agentUsageRead().catch(() => null),
+      // Sem resposta do Rust, a coluna de cotas diz "indisponível" (nunca fica lendo, nunca mostra 0 %).
+      Bridge.openusageCotas().catch(
+        (): CotasOpenUsage => ({ estado: "indisponivel", contas: [] }),
+      ),
     ]);
     if (!shown || st !== mine) return;
     st.todayUsage = UsoHoje.today;
     st.history = snapshot?.sourceAvailable ? snapshot.history : null;
+    st.openusage = openusage;
     if ((area === "agentes" || area === "dia") && !typing()) draw();
   }
 
@@ -1422,15 +1442,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
-  function isGithubEnabled(): boolean {
-    return State.settings.activeIntegrations.includes("integration_github");
-  }
-
   function currentGithubPending(): number {
-    const ghConn = githubConnection(
-      State.integrations["integration_github"],
-      isGithubEnabled(),
-    );
+    const ghConn = githubConnection(State.integrations["integration_github"]);
     return githubAttentionCount(
       ghConn.kind === "ready" ? ghConn.pulse : null,
       st.proposals,
@@ -3402,14 +3415,78 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
   }
 
+  /** O agente e o projeto numa linha só: "Claude Code · painel". */
+  function agentTitulo(r: AgentRow): string {
+    return r.folder ? `${r.name} · ${r.folder}` : r.name;
+  }
+
+  /** O estado e a última ação em frase curta: "Trabalhando… · Rodou git ls-files". Sem comando inteiro. */
+  function agentSub(r: AgentRow): string {
+    const estado = stateLabel(r.state);
+    return r.doing ? `${estado} · ${resumoDoPasso(r.doing)}` : estado;
+  }
+
+  /** O estado de uma sessão do histórico, na mesma cor e nas mesmas palavras da lista ao vivo. */
+  function historyStatus(state: HistoryState): SessionStatus {
+    switch (state) {
+      case "active":
+        return "working";
+      case "done":
+        return "ended";
+      case "error":
+        return "error";
+      default:
+        return "idle";
+    }
+  }
+
+  /** Uma sessão de hoje que não está ativa: agente · projeto, estado e hora. Escolhida, o detalhe mostra à direita. */
+  function historyRow(s: HistorySession): HTMLElement {
+    const status = historyStatus(s.state);
+    const ms = s.lastActiveAt ? Date.parse(s.lastActiveAt) : Number.NaN;
+    const when = Number.isFinite(ms) ? messageTime(ms) : t("Unknown time");
+    const li = listRow(
+      st.agentHistory === s.sessionId,
+      () => {
+        st.agentHistory = s.sessionId;
+        st.agentSelected = null;
+        st.agentToday = false;
+        draw();
+      },
+      h("div", {
+        class: "pn-row-title",
+        text: `${s.agent} · ${s.project ?? t("Project not identified")}`,
+      }),
+      h("div", {
+        class: "pn-row-sub",
+        text: `${historyStateLabel(s.state)} · ${when}`,
+      }),
+    );
+    li.classList.add(`st-${status}`);
+    li.setAttribute("data-focus-key", `agent:history:${s.sessionId}`);
+    li.append(
+      h("span", {
+        class: `pn-chip-status ${status}`,
+        text: statusLabel(status),
+      }),
+    );
+    return li;
+  }
+
   function drawAgents(): HTMLElement {
     const rows = roundRows ?? currentRows();
     const why = agentsNote(rows);
     const row = rows.find((r) => r.id === st.agentSelected) ?? null;
+    const sessaoDeHoje =
+      row === null && st.agentHistory !== null
+        ? ((st.history ?? []).find((s) => s.sessionId === st.agentHistory) ??
+          null)
+        : null;
     const todayBtn = listRow(
-      row === null,
+      row === null && sessaoDeHoje === null,
       () => {
         st.agentSelected = null;
+        st.agentHistory = null;
         st.agentToday = true;
         draw();
       },
@@ -3425,14 +3502,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           r.id === st.agentSelected,
           () => {
             st.agentSelected = r.id;
+            st.agentHistory = null;
             st.agentToday = false;
             draw();
           },
-          h("div", { class: "pn-row-title", text: r.name }),
-          h("div", {
-            class: "pn-row-sub",
-            text: r.title ?? r.folder ?? r.doing ?? stateLabel(r.state),
-          }),
+          h("div", { class: "pn-row-title", text: agentTitulo(r) }),
+          h("div", { class: "pn-row-sub", text: agentSub(r) }),
           moodTag(r),
         );
         li.classList.add(`st-${status}`);
@@ -3447,6 +3522,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       }),
     ];
     if (why) list.push(empty(why));
+    // As de hoje que não estão ativas: o histórico local, sem repetir as que a ilha já mostra.
+    const ativas = new Set(
+      State.tasks.map((x) => x.sessionId ?? "").filter((id) => id !== ""),
+    );
+    const deHoje = sessoesDeHoje(st.history ?? [], ativas);
+    if (deHoje.length > 0) {
+      list.push(sectionHeading(t("Sessions today"), deHoje.length));
+      for (const s of deHoje) list.push(historyRow(s));
+    }
     const detail = scrollableRegion(
       h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
       "Detalhes do agente",
@@ -3458,11 +3542,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       detail.append(launch.el);
     }
     if (row) detail.append(...agentDetail(row));
+    else if (sessaoDeHoje) detail.append(...historyDetail(sessaoDeHoje));
     else
       detail.append(
         ...todayAgentsDetail({
           today: st.todayUsage,
-          history: st.history,
           delegated: delegatedSessions(st.board?.cards ?? []),
           onOpenDelegated: openDelegatedSession,
         }),
@@ -3488,13 +3572,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("span", { text: `+ ${t("New session")}` }),
     );
     sessions.querySelector(".pn-pane-head")?.append(toggle);
-    const cotas = cotasPane(
-      cotasDosAgentes([
-        { name: "Claude Code", usage: State.planUsage },
-        { name: "Codex", usage: State.codexPlanUsage },
-        { name: "Antigravity", usage: State.agyPlanUsage },
-      ]),
-    );
+    const cotas = cotasPane(cotasView(st.openusage));
     return split(
       scrollableRegion(
         h("div", { class: "pn-col" }, sessions, cotas),
@@ -3508,7 +3586,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function drawGithub(): HTMLElement {
     return githubTab({
       info: State.integrations["integration_github"],
-      enabled: isGithubEnabled(),
       proposals: st.proposals,
       selected: st.githubSelected,
       select: (key) => {
@@ -4083,8 +4160,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
   function ghKey(): string {
     const info = State.integrations["integration_github"];
-    const enabled = isGithubEnabled();
-    const conn = githubConnection(info, enabled);
+    const conn = githubConnection(info);
     const data =
       conn.kind === "ready"
         ? [
@@ -4096,7 +4172,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           ]
         : conn.kind;
     return JSON.stringify([
-      enabled,
       info?.configured ?? false,
       info?.error ?? null,
       data,
@@ -4304,7 +4379,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       h("h2", { class: "pn-title", text: row.name }),
       h("div", {
         class: "pn-sub",
-        text: row.title || row.folder || row.doing || stateLabel(row.state),
+        text:
+          row.title ||
+          row.folder ||
+          (row.doing ? resumoDoPasso(row.doing) : stateLabel(row.state)),
       }),
       agentMeta(row),
     ];
@@ -4370,7 +4448,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         });
         if (at !== null)
           step.append(h("span", { class: "pn-step-at", text: clock(at) }));
-        step.append(h("span", { class: "pn-step-text", text: s }));
+        step.append(
+          h("span", { class: "pn-step-text", text: resumoDoPasso(s) }),
+        );
         list.append(step);
       });
       activity.append(list);

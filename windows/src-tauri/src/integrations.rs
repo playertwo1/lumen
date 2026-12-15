@@ -1564,9 +1564,53 @@ async fn github_graphql(
     }
 }
 
+/// Quando o pulso do GitHub pode ser lido: com a integração ligada (os laços de fundo), ou quando a aba
+/// GitHub do painel pediu (`pediu_painel`), mesmo com a integração desligada na ilha. Pausado, nunca.
+pub(crate) fn pode_ler_pulso(pausado: bool, ligado: bool, pediu_painel: bool) -> bool {
+    !pausado && (ligado || pediu_painel)
+}
+
+/// Há uma conta do GitHub para ler: o `gh` escolhido, ou um token colado. Sem nenhuma, não há o que ler.
+fn conta_github_conectada() -> bool {
+    crate::github_conta::usa_gh() || crate::secrets::get("github-token").is_some()
+}
+
+/// A aba GitHub do painel abriu: lê o pulso se ele tiver mais de 1 min, mesmo com a integração desligada
+/// na ilha (abrir a aba é o pedido). Sem conta, não lê e a aba mostra "Conectar". Com a integração ligada
+/// o laço de fundo cuida disso, como antes.
+pub fn github_refresh_for_panel(app: AppHandle) {
+    let ligado = enabled(&app, GITHUB_ID);
+    if !pode_ler_pulso(PAUSED.load(Ordering::Relaxed), ligado, true) {
+        return;
+    }
+    if ligado {
+        github_refresh_if_stale("pulse");
+        return;
+    }
+    let fresco = {
+        let cache = GITHUB.cache.lock().unwrap();
+        let fetched = cache.pulse.as_ref().map(|p| p.fetched_at);
+        !github::is_stale(fetched, now_ms(), 60)
+    };
+    if fresco || GITHUB.pulse_busy.load(Ordering::SeqCst) || !conta_github_conectada() {
+        return;
+    }
+    tauri::async_runtime::spawn(async move {
+        run_github_pulse_com(&app, true).await;
+    });
+}
+
 /// Returns whether some CI is still running, which sets the next interval.
 async fn run_github_pulse(app: &AppHandle) -> bool {
-    if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
+    run_github_pulse_com(app, false).await
+}
+
+async fn run_github_pulse_com(app: &AppHandle, pediu_painel: bool) -> bool {
+    if !pode_ler_pulso(
+        PAUSED.load(Ordering::Relaxed),
+        enabled(app, GITHUB_ID),
+        pediu_painel,
+    ) {
         return false;
     }
     let token = match crate::github_conta::token_leitura_resultado_async().await {
@@ -1611,7 +1655,8 @@ async fn run_github_pulse(app: &AppHandle) -> bool {
         events
     };
     emit_github_with_error(app, partial_err);
-    if !events.is_empty() {
+    // Com a integração desligada, a leitura da aba do painel não avisa: alerta só com o pino ligado.
+    if !events.is_empty() && enabled(app, GITHUB_ID) {
         let _ = app.emit_to(WINDOW_LABEL, "github-alerts", &events);
     }
     pending
@@ -2200,6 +2245,18 @@ pub(crate) fn parse_execution_id(item: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn o_pulso_do_github_le_com_o_pino_ligado_ou_quando_a_aba_pede_nunca_pausado() {
+        // Pino ligado: lê (os laços de fundo e a aba).
+        assert!(pode_ler_pulso(false, true, false));
+        // Pino desligado: só lê quando a aba GitHub do painel pediu.
+        assert!(!pode_ler_pulso(false, false, false));
+        assert!(pode_ler_pulso(false, false, true));
+        // Coucou pausada: nunca lê, nem para a aba.
+        assert!(!pode_ler_pulso(true, true, true));
+        assert!(!pode_ler_pulso(true, false, true));
+    }
 
     #[test]
     fn gitea_calendar_keeps_full_weeks_and_yearly_totals() {
