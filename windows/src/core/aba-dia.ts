@@ -87,12 +87,20 @@ export function linhaDaPendencia(card: KanbanCard): LinhaPendencia {
 }
 
 /** As tarefas que importam para hoje: as atrasadas e as de hoje. O resto (sem data ou futuras) fica de fora. */
+/**
+ * As tarefas abertas que Meu dia mostra: atrasadas, de hoje e sem data (o "Virar tarefa" cria assim).
+ * As de outro dia ficam na aba Tarefas; as concluídas ficam em Feitas.
+ */
 export function tarefasDeHoje(
   items: TodoItem[] | null,
   todayIso: string,
-): { atrasadas: TodoItem[]; hoje: TodoItem[] } {
+): { atrasadas: TodoItem[]; hoje: TodoItem[]; semData: TodoItem[] } {
   const groups = groupTasks([...(items ?? [])], todayIso);
-  return { atrasadas: groups.overdue, hoje: groups.today };
+  return {
+    atrasadas: groups.overdue,
+    hoje: groups.today,
+    semData: groups.unscheduled,
+  };
 }
 
 /** O número da faixa Hoje: atrasadas somadas às de hoje. */

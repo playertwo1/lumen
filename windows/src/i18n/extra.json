@@ -10387,6 +10387,21 @@
     "Mark done": {
       "pt-BR": "Concluir"
     },
+    "Mark all as read in Lumen": {
+      "pt-BR": "Marcar todas como lidas no Lumen"
+    },
+    "Confirm: mark all as read": {
+      "pt-BR": "Confirmar: marcar todas como lidas"
+    },
+    "Messages marked as read in Lumen.": {
+      "pt-BR": "Mensagens marcadas como lidas no Lumen."
+    },
+    "Could not mark as read. Try again.": {
+      "pt-BR": "Não foi possível marcar como lidas. Tente novamente."
+    },
+    "Tasks without a date": {
+      "pt-BR": "Sem data"
+    },
     "Postpone 1 h": {
       "pt-BR": "Adiar 1 h"
     },

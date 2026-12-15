@@ -305,9 +305,8 @@ interface MailItem {
 }
 
 /** O que o painel pede à ilha. */
-export interface PainelActions extends Partial<
-  Pick<ViewActions, "blip" | "keyboard">
-> {
+export interface PainelActions
+  extends Partial<Pick<ViewActions, "blip" | "keyboard">> {
   /** Esc: o painel encolhe de volta ao tamanho de antes. */
   closePainel(): void;
   /** A permissão em espera: o mesmo caminho do cartão da ilha. */
@@ -362,6 +361,8 @@ interface PainelPayloadState {
   waReply: string;
   /** Silenciar na conversa aberta: "Silenciar conversa" já pediu confirmação, e a escolha de tempo está aberta. */
   waIgnoreArmed: boolean;
+  /** "Marcar todas como lidas no Lumen" já pediu confirmação (o segundo clique zera os não lidos da caixa). */
+  waReadAllArmed: boolean;
   waSilenceOpen: boolean;
   /** A barra "Não perturbe" da aba Conversas: a linha das durações está aberta. */
   waDndOpen: boolean;
@@ -483,6 +484,7 @@ function initialPayloadState(): PainelPayloadState {
     waDraft: "",
     waReply: "",
     waIgnoreArmed: false,
+    waReadAllArmed: false,
     waSilenceOpen: false,
     waDndOpen: false,
     ignored: [],
@@ -2328,6 +2330,61 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  /** Os não lidos de todas as conversas: a lista do gateway quando já chegou, senão a visão da ilha. */
+  function unreadTotal(): number {
+    if (st.chats !== null)
+      return st.chats.reduce((n, c) => n + Math.max(0, c.unread), 0);
+    return WhatsApp.view.unread;
+  }
+
+  /**
+   * "Marcar todas como lidas no Lumen" (a mesma opção da ilha): zera os não lidos da caixa do Lumen e
+   * nada é enviado ao WhatsApp. Dois cliques, como em "Silenciar conversa": o primeiro pede a confirmação.
+   */
+  function readAllBar(): HTMLElement | null {
+    if (unreadTotal() <= 0) return null;
+    const label = (armed: boolean) =>
+      armed ? t("Confirm: mark all as read") : t("Mark all as read in Lumen");
+    const text = h("span", { text: label(st.waReadAllArmed) });
+    const button = h(
+      "button",
+      {
+        type: "button",
+        class: "pn-btn plain pn-wa-read-all",
+        onclick: () => {
+          if (!st.waReadAllArmed) {
+            st.waReadAllArmed = true;
+            text.textContent = label(true);
+            return;
+          }
+          st.waReadAllArmed = false;
+          void markAllChatsRead();
+        },
+      },
+      text,
+    );
+    return h("div", { class: "pn-wa-read-all-row" }, button);
+  }
+
+  /** Zera os não lidos na caixa do Lumen (o comando da ilha); depois relê as conversas e o quadro. */
+  async function markAllChatsRead() {
+    if (!shown) return;
+    let ok = true;
+    try {
+      await Bridge.whatsappMarkAllRead();
+    } catch {
+      ok = false;
+    }
+    if (!shown) return;
+    setFlash(
+      ok
+        ? t("Messages marked as read in Lumen.")
+        : t("Could not mark as read. Try again."),
+    );
+    await Promise.all([loadChats(), loadBoard()]);
+    if (shown && area === "whatsapp") draw();
+  }
+
   /** "Não perturbe" da aba Conversas, sempre à vista: ligado, mostra até quando e o Desligar; desligado, abre as durações. */
   function dndBar(): HTMLElement {
     const until = silenceLabel(WhatsApp.view.silencedUntil, Date.now());
@@ -2644,6 +2701,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         : null,
       searchBox,
       clearBar,
+      readAllBar(),
       rows,
     );
     const detail = h("div", { class: "pn-pane pn-detail" });
@@ -2896,26 +2954,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ? tagsByMail(st.triage.items)
       : new Map<string, TriageTag>();
     const items: MailItem[] = [
-      ...cards.map((c): MailItem => ({
-        id: c.id,
-        card: c,
-        message: null,
-        sender: c.mail?.sender ?? c.title,
-        subject: c.mail?.subject || c.title,
-        at: c.lastTs,
-        unread: false,
-        tag: null,
-      })),
-      ...live.map((m): MailItem => ({
-        id: mailLiveId(m),
-        card: null,
-        message: m,
-        sender: senderName(m),
-        subject: m.subject,
-        at: m.date,
-        unread: true,
-        tag: null,
-      })),
+      ...cards.map(
+        (c): MailItem => ({
+          id: c.id,
+          card: c,
+          message: null,
+          sender: c.mail?.sender ?? c.title,
+          subject: c.mail?.subject || c.title,
+          at: c.lastTs,
+          unread: false,
+          tag: null,
+        }),
+      ),
+      ...live.map(
+        (m): MailItem => ({
+          id: mailLiveId(m),
+          card: null,
+          message: m,
+          sender: senderName(m),
+          subject: m.subject,
+          at: m.date,
+          unread: true,
+          tag: null,
+        }),
+      ),
     ].map((x) => ({
       ...x,
       tag: tags.get(mailKey(x.sender, x.subject)) ?? null,
@@ -3570,6 +3632,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const visibleTaskIds = new Set([
       ...(tarefasData?.atrasadas.map((item) => item.id) ?? []),
       ...(tarefasData?.hoje.map((item) => item.id) ?? []),
+      ...(tarefasData?.semData.map((item) => item.id) ?? []),
     ]);
     const extraEditingTask =
       st.editingTaskId && !visibleTaskIds.has(st.editingTaskId)
@@ -4470,6 +4533,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next !== "whatsapp") {
       closeZoom(false);
       markOpen(null);
+      st.waReadAllArmed = false;
     }
     setFlash("");
     st.mailFailed = null;
