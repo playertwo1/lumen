@@ -102,6 +102,7 @@ import {
 } from "../onboarding-state";
 import type { HubContext } from "../shell";
 import {
+  anchor,
   assistantCard,
   button,
   cardHeading,
@@ -718,7 +719,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   orbitBox.hidden = true;
   const onboardingPromptSlot = h("div", { class: "kb-onboarding-slot" });
   const stateBox = h("div", { class: "hub-state-slot" });
-  const columns = h("div", { class: "kb-board" });
+  const columns = anchor("kanban.board", h("div", { class: "kb-board" }));
   page.append(
     toolbar,
     undoSlot,

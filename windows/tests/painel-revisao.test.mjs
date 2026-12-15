@@ -259,7 +259,8 @@ test("Hub: avisos, rotinas e vigia largam o ouvinte do evento ao sair", async ()
   ];
   for (const [open, event] of pages) {
     const ctx = { hero: () => root(), status: {}, navigate() {} };
-    await open(root(), ctx);
+    const opening = open(root(), ctx);
+    await flush();
     assert.equal(typeof ctx.onLeave, "function");
     assert.ok(
       !unlistened.includes(event),
@@ -270,6 +271,7 @@ test("Hub: avisos, rotinas e vigia largam o ouvinte do evento ao sair", async ()
       unlistened.includes(event),
       `${event}: o ouvinte foi largado ao sair`,
     );
+    void opening;
   }
   internals.invoke = originalInvoke;
   globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };

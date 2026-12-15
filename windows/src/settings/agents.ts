@@ -416,6 +416,7 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
         : null,
     ],
     refreshOnMount: initial.id === "antigravity",
+    anchorId: `agents.${initial.id}`,
   });
 
   if (initial.id === "antigravity") {

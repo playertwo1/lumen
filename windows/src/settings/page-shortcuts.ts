@@ -13,6 +13,7 @@ import {
   SHORTCUT_TEXT,
   SHORTCUTS,
 } from "../core/shortcuts";
+import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { save, settingsState, toggle } from "./context";
@@ -266,13 +267,27 @@ function shortcutsSection(initial: ShortcutsReport | null): HTMLElement {
     {},
     h("h2", {}, h("span", { text: SHORTCUTS_UI.title })),
     h("div", { class: "hint", text: SHORTCUTS_UI.hint }),
-    h("div", { class: "subhead", text: SHORTCUTS_UI.global }),
-    list,
-    blockedNote,
-    feedback,
-    h("div", { class: "row" }, reset),
-    h("div", { class: "subhead", text: SHORTCUTS_UI.island }),
-    islandList,
+    anchor(
+      "shortcuts.global",
+      h(
+        "div",
+        { class: "settings-anchor-group" },
+        h("div", { class: "subhead", text: SHORTCUTS_UI.global }),
+        list,
+        blockedNote,
+        feedback,
+        h("div", { class: "row" }, reset),
+      ),
+    ),
+    anchor(
+      "shortcuts.island",
+      h(
+        "div",
+        { class: "settings-anchor-group" },
+        h("div", { class: "subhead", text: SHORTCUTS_UI.island }),
+        islandList,
+      ),
+    ),
   );
 }
 

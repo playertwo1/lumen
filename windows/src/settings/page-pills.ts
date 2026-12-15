@@ -11,6 +11,7 @@ import {
   requiredKeys,
   toggleDeclared,
 } from "../core/pills";
+import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { colorDot } from "./colors";
@@ -136,19 +137,22 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
   settingsState.declaredViews.push(draw);
   draw();
 
-  return h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: t("Active pills") })),
-    h("div", {
-      class: "hint",
-      text: t(
-        "Choose the tools you use. Coucou only shows what you declare here.",
-      ),
-    }),
-    slots,
-    labeledRow(t("Main tool"), main),
-    groups,
+  return anchor(
+    "pills.main",
+    h(
+      "section",
+      {},
+      h("h2", {}, h("span", { text: t("Active pills") })),
+      h("div", {
+        class: "hint",
+        text: t(
+          "Choose the tools you use. Coucou only shows what you declare here.",
+        ),
+      }),
+      slots,
+      labeledRow(t("Main tool"), main),
+      groups,
+    ),
   );
 }
 
