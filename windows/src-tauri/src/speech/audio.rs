@@ -693,6 +693,14 @@ fn build_stream(
         crate::log::line(format!(
             "audio: stream_error_detail gen={generation} err={err}"
         ));
+        // Xrun (um soluço de buffer) e DeviceChanged (rota trocada) deixam o fluxo vivo, segundo o
+        // cpal. Tratar como fatal derrubava o microfone em toda abertura (SoundWire/CS42L45).
+        if matches!(
+            err.kind(),
+            cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged
+        ) {
+            return;
+        }
         let _ = event_tx.send(AudioEvent::StreamError(generation));
     };
     let stream = match format {
