@@ -1,6 +1,38 @@
 {
   "releases": [
     {
+      "version": "0.8.12",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Orbit no Quadro"
+          },
+          "detail": {
+            "pt-BR": "Conclua ou remarque o prazo das pendências do Orbit direto no cartão do painel."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Clima dos próximos dias"
+          },
+          "detail": {
+            "pt-BR": "A previsão mostra máxima, mínima e chance de chuva de cada dia."
+          }
+        },
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Repositórios com um clique"
+          },
+          "detail": {
+            "pt-BR": "Os repositórios da sua conta do GitHub aparecem numa lista para escolher."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.11",
       "items": [
         {
