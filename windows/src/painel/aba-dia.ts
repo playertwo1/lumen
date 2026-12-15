@@ -63,8 +63,12 @@ export interface DiaTabOptions {
   onNeedsToggleExpand?: () => void;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
-  /** As tarefas atrasadas e de hoje (lidas ao abrir o painel): loading, ready ou error. */
-  tarefas: AsyncPaneState<{ atrasadas: TodoItem[]; hoje: TodoItem[] }>;
+  /** As tarefas atrasadas, de hoje e sem data (lidas ao abrir o painel): loading, ready ou error. */
+  tarefas: AsyncPaneState<{
+    atrasadas: TodoItem[];
+    hoje: TodoItem[];
+    semData: TodoItem[];
+  }>;
   /** Tenta ler as tarefas locais novamente quando a leitura falhou. */
   retryTasks?: () => void;
   /** O texto do campo "Nova tarefa", a proposta na tela e se o modelo ainda pensa nela. */
@@ -643,7 +647,10 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
       }),
     );
   } else if (
-    o.tarefas.data.atrasadas.length + o.tarefas.data.hoje.length === 0 &&
+    o.tarefas.data.atrasadas.length +
+      o.tarefas.data.hoje.length +
+      o.tarefas.data.semData.length ===
+      0 &&
     !o.extraEditingTask
   ) {
     resetBannerDedupe("painel-dia-tasks-err", "assertive");
@@ -667,6 +674,12 @@ function tarefasPane(o: DiaTabOptions): HTMLElement {
       lista.append(
         group(t("Today")),
         ...o.tarefas.data.hoje.map((item) => taskRow(item, o)),
+      );
+    }
+    if (o.tarefas.data.semData.length > 0) {
+      lista.append(
+        group(t("Tasks without a date")),
+        ...o.tarefas.data.semData.map((item) => taskRow(item, o)),
       );
     }
   }

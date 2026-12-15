@@ -827,6 +827,12 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Connect MailCraft in Hub → Mail.",
   'Moved "{title}" to {column}',
   'Restored "{title}" to {column}',
+  // Painel grande (Conversas e Meu dia), só em português: decisão do dono de 2026-12-15.
+  "Mark all as read in Lumen",
+  "Confirm: mark all as read",
+  "Messages marked as read in Lumen.",
+  "Could not mark as read. Try again.",
+  "Tasks without a date",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

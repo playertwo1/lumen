@@ -361,6 +361,8 @@ export class Island {
   /** openPainel is waiting for Rust: nothing may shrink the window until it answers. */
   private painelOpening = false;
   private painelPinned = false;
+  /** An approval took the big panel off the screen: once answered, the panel comes back (see `closeApproval`). */
+  private painelAntesDaAprovacao = false;
   /** Last shape handed to Rust for the click-through test. */
   private pushedRect = { x: -1, y: -1, w: -1, h: -1 };
   /** The "⋯" menu is open: the window makes room for it and the click area takes it in. */
@@ -436,6 +438,15 @@ export class Island {
     // Answered from the big panel: it stays open, unless another request takes the island over.
     const inPainel = State.mode === "expanded" && State.view === "painel";
     State.endApproval();
+    // A approval that took the big panel off the screen (the Board's "Concluir" on an Orbit card):
+    // once the last one is answered, the panel comes back on the tab it was on.
+    if (!State.pendingApproval && this.painelAntesDaAprovacao) {
+      this.painelAntesDaAprovacao = false;
+      if (!inPainel) {
+        void this.voltarAoPainel();
+        return;
+      }
+    }
     if (inPainel && !State.pendingApproval) {
       State.notify();
       return;
@@ -457,6 +468,8 @@ export class Island {
    */
   foldApproval() {
     if (!State.pendingApproval || State.mode !== "expanded") return;
+    // Folded by the owner: there is no panel to hand back when it is answered.
+    this.painelAntesDaAprovacao = false;
     State.isPinned = true;
     this.fsm.pinned = true;
     this.fsm.forcePetit();
@@ -1156,6 +1169,10 @@ export class Island {
   alert(view: IslandViewName): boolean {
     // "Só avisos importantes" (Perfis por app): permissões e perguntas passam; o resto do que é automático espera.
     if (!popAllowed(State.quietApp, view)) return false;
+    this.painelAntesDaAprovacao =
+      view === "approval" &&
+      State.mode === "expanded" &&
+      State.view === "painel";
     this.fsm.pinned = State.isPinned;
     // Going home opens on openingView(): make that the alert's view, or the detour
     // through the default view ends a drop sequence that has just started.
@@ -2085,6 +2102,13 @@ export class Island {
       this.painelRestoreTimer = null;
     }
     this.setView("painel");
+  }
+
+  /** After an answered approval, the big panel comes back on the tab it was on. */
+  private async voltarAoPainel() {
+    const painel = await this.views.ensure("painel");
+    const area = (painel as unknown as PainelHandle | undefined)?.area?.();
+    await this.openPainelAt(area ?? "quadro");
   }
 
   /** A fala's buttons: the big panel, on the tab they name. */

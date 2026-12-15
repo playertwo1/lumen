@@ -249,7 +249,9 @@ test("tarefasPane na aba Meu dia distingue loading, lista vazia e erro com Retry
   assert.equal(loadingPane.find(".pn-error").length, 0);
 
   const emptyView = diaTab(
-    makeDiaOptions({ tarefas: paneReady({ atrasadas: [], hoje: [] }) }),
+    makeDiaOptions({
+      tarefas: paneReady({ atrasadas: [], hoje: [], semData: [] }),
+    }),
   );
   const emptyPane = emptyView.find(".pn-dia-tarefas")[0];
   assert.match(

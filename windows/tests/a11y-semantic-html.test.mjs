@@ -466,6 +466,7 @@ test("Meu Dia tab renders h2/h3 headings and contextual aria-labels with empty-t
     tarefas: paneReady({
       atrasadas: [makeTask("t1", "Pagar o boleto", "2026-12-11")],
       hoje: [makeTask("t2", "   ", "2026-12-12")],
+      semData: [],
     }),
     texto: "",
     pensando: false,
