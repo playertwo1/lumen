@@ -5769,6 +5769,46 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   .shimmer {
     animation: none;
   }
+
+  .pill {
+    transition: background 0.18s, border-color 0.18s, box-shadow 0.18s, filter 0.18s;
+  }
+
+  .pill:hover {
+    transform: none;
+  }
+
+  .chip,
+  .chip.settled {
+    transform: none;
+    transition: border-color 0.3s ease-out 0.45s;
+  }
+
+  .np-pill-btn {
+    transition: background 0.18s, border-color 0.18s, box-shadow 0.18s, color 0.18s;
+  }
+
+  .np-pill-btn:hover {
+    transform: none;
+  }
+
+  .np-icon,
+  .np-play {
+    transition: filter 0.12s ease-out;
+  }
+
+  .np-icon:active,
+  .np-play:active {
+    transform: none;
+  }
+
+  #compact-plan {
+    transition: opacity 0.25s ease-in-out, background 0.18s, border-color 0.18s, color 0.18s;
+  }
+
+  #compact-center {
+    transition: opacity 0.2s ease-in-out, color 0.16s ease;
+  }
 }
 
 /* ── Avisos do Windows (views/avisos-windows.ts) ─────────────────────────── */

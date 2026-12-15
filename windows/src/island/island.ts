@@ -139,7 +139,7 @@ import type { PainelArea } from "../core/painel";
 import type { PainelHandle } from "../painel/painel";
 import { notifyFalaLeave } from "../core/bom-dia-slot";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
-import { reducedMotion } from "../core/motion";
+import { onReducedMotionChange, reducedMotion } from "../core/motion";
 
 function cached<T>(load: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | null = null;
@@ -423,6 +423,18 @@ export class Island {
       this.ensureRunning();
       this.refreshVitalsSampling();
       this.syncVitalsLine();
+    });
+    onReducedMotionChange((reduced) => {
+      if (reduced) {
+        const { w, h, r } = this.targetSize();
+        this.width.jump(w);
+        this.height.jump(h);
+        this.radius.jump(r);
+        this.applyGeometry();
+        this.updateBotTargets();
+      }
+      this.dirty = true;
+      this.ensureRunning();
     });
     this.refreshVitalsSampling();
   }
@@ -2192,8 +2204,8 @@ export class Island {
     this.syncPainelWindow();
     const { w, h, r } = this.targetSize();
     const inBig = State.mode === "expanded" && State.view === "painel";
-    if (reducedMotion() && (inBig || this.windowBig)) {
-      // Preferência do sistema por menos movimento: a ilha grande abre e fecha sem animar o tamanho.
+    if (reducedMotion()) {
+      // Preferência do sistema por menos movimento: toda transição de modo salta direto para a geometria final.
       this.width.jump(w);
       this.height.jump(h);
       this.radius.jump(r);
@@ -2902,9 +2914,11 @@ export class Island {
     }
 
     this.updateBotTargets();
-    this.botCx.step(dt);
-    this.botCy.step(dt);
-    this.botSize.step(dt);
+    if (!reducedMotion()) {
+      this.botCx.step(dt);
+      this.botCy.step(dt);
+      this.botSize.step(dt);
+    }
 
     const greetingActive =
       State.mode === "expanded" && State.view === "greeting";
@@ -3022,9 +3036,15 @@ export class Island {
         opacity: 1,
       };
     }
-    this.botCx.target = p.cx;
-    this.botCy.target = p.cy;
-    this.botSize.target = p.diameter / 0.6;
+    if (reducedMotion()) {
+      this.botCx.set(p.cx);
+      this.botCy.set(p.cy);
+      this.botSize.set(p.diameter / 0.6);
+    } else {
+      this.botCx.target = p.cx;
+      this.botCy.target = p.cy;
+      this.botSize.target = p.diameter / 0.6;
+    }
 
     const greetingActive =
       State.mode === "expanded" && State.view === "greeting";

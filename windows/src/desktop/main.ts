@@ -15,6 +15,7 @@ import {
   type DesktopMode,
 } from "../core/bridge";
 import { ensureLiveRegions } from "../core/live-region";
+import { onReducedMotionChange, reducedMotion } from "../core/motion";
 import { companionButton, h, svg } from "../views/dom";
 import {
   onLanguageChange,
@@ -99,6 +100,7 @@ export class DesktopMochi {
   private lastPointer = -Infinity;
 
   private timer: number | null = null;
+  private raf: number | null = null;
   private lastDraw = 0;
 
   /** Companion slot offset inside the window (layer-shell drag or expanded popover). */
@@ -206,6 +208,18 @@ export class DesktopMochi {
     this.engine.setState("idle", true);
     // Three pokes: dizzy, and the island shows the confused view (as on macOS).
     this.engine.onDizzy = () => void emitToWindow(ISLAND, DESKTOP_EVENTS.dizzy);
+    onReducedMotionChange((reduced) => {
+      if (!this.visible) return;
+      if (reduced) {
+        this.cancelFrameTimer();
+        this.engine.lookX = 0;
+        this.engine.lookY = 0;
+        this.engine.setDancing(false);
+        this.frame(performance.now());
+      } else {
+        this.schedule();
+      }
+    });
     this.wireInput();
   }
 
@@ -365,15 +379,15 @@ export class DesktopMochi {
     this.press = null;
     this.dragging = false;
     this.setOffset({ x: 0, y: 0 });
-    if (this.timer != null) window.clearTimeout(this.timer);
-    this.timer = null;
+    this.cancelFrameTimer();
     Sound.idle();
   }
 
   private updateSleep(now: number) {
     if (!this.visible) return;
     // Dancing keeps him up: asleep he would bounce at a few frames a second.
-    if (this.snap.dancing && !this.snap.paused) this.lastAgentActive = now;
+    if (this.snap.dancing && !this.snap.paused && !reducedMotion())
+      this.lastAgentActive = now;
     const distance = pointerDistance(
       this.mode === "poll",
       this.cursor,
@@ -405,13 +419,34 @@ export class DesktopMochi {
     this.cursor = p;
     this.lastPointer = performance.now();
     if (this.asleep) this.wake();
-    this.schedule();
+    if (!reducedMotion()) this.schedule();
   }
 
   // ── Frames ──────────────────────────────────────────────────────────────────
 
+  private cancelFrameTimer() {
+    if (this.timer != null) {
+      window.clearTimeout(this.timer);
+      this.timer = null;
+    }
+    if (this.raf != null) {
+      window.cancelAnimationFrame?.(this.raf);
+      this.raf = null;
+    }
+  }
+
   private schedule() {
-    if (this.timer != null || !this.visible) return;
+    if (this.timer != null || this.raf != null || !this.visible) return;
+    if (reducedMotion()) {
+      const due = this.engine.busy
+        ? Math.max(0, this.lastDraw + AWAKE_FRAME_MS - performance.now())
+        : 0;
+      this.timer = window.setTimeout(() => {
+        this.timer = null;
+        this.frame(performance.now());
+      }, due);
+      return;
+    }
     const wait = this.asleep ? ASLEEP_FRAME_MS : AWAKE_FRAME_MS;
     const due = Math.max(0, this.lastDraw + wait - performance.now());
     this.timer = window.setTimeout(() => {
@@ -420,7 +455,8 @@ export class DesktopMochi {
         this.timer = null;
         this.frame(performance.now());
       } else {
-        requestAnimationFrame((t) => {
+        this.raf = requestAnimationFrame((t) => {
+          this.raf = null;
           this.timer = null;
           this.frame(t);
         });
@@ -434,27 +470,35 @@ export class DesktopMochi {
     this.lastDraw = now;
     this.updateSleep(now);
     this.draw(dt, now);
-    this.schedule();
+    if (!reducedMotion() || this.engine.busy) {
+      this.schedule();
+    }
   }
 
   private draw(dt: number, now: number) {
-    const ctx = this.canvas.getContext("2d");
-    if (!ctx) return;
     const engine = this.engine;
     engine.setOutfit(this.snap.outfit, true);
-    if (!this.asleep) {
-      // Windows: the global cursor. Linux: only while the pointer is over him.
-      const fresh = this.mode === "poll" || now - this.lastPointer < 1500;
-      const g =
-        this.cursor && fresh
-          ? gaze(lookOrigin(0, 0), this.cursor)
-          : { lookX: 0, lookY: 0 };
-      engine.lookX = g.lookX;
-      engine.lookY = g.lookY;
+    if (reducedMotion()) {
+      engine.lookX = 0;
+      engine.lookY = 0;
+      engine.setDancing(false);
+    } else {
+      if (!this.asleep) {
+        // Windows: the global cursor. Linux: only while the pointer is over him.
+        const fresh = this.mode === "poll" || now - this.lastPointer < 1500;
+        const g =
+          this.cursor && fresh
+            ? gaze(lookOrigin(0, 0), this.cursor)
+            : { lookX: 0, lookY: 0 };
+        engine.lookX = g.lookX;
+        engine.lookY = g.lookY;
+      }
+      // Dances while Spotify plays, by the compact island's rules.
+      engine.setDancing(this.snap.dancing && !this.asleep);
     }
-    // Dances while Spotify plays, by the compact island's rules.
-    engine.setDancing(this.snap.dancing && !this.asleep);
     engine.update(dt);
+    const ctx = this.canvas.getContext("2d");
+    if (!ctx) return;
     const dpr = this.dpr();
     // Dragged onto a monitor of another scale, the bitmap follows the ratio.
     if (this.canvas.width !== Math.round(PANEL_SIZE * dpr)) {
@@ -586,6 +630,8 @@ export class DesktopMochi {
     if (this.popover.open) this.popover.close(false);
     this.dragging = true;
     this.cancelPoke();
+    this.updateSleep(performance.now());
+    this.schedule();
     this.dragOrigin = null;
     this.dragTopLeft = null;
     void Bridge.desktopDragBegin().then((pos) => {
@@ -643,6 +689,8 @@ export class DesktopMochi {
     const topLeft = this.dragTopLeft;
     this.dragOrigin = null;
     this.dragTopLeft = null;
+    this.updateSleep(performance.now());
+    this.schedule();
     if (this.mode === "poll" || !topLeft) return;
     void Bridge.desktopDragEnd(Math.round(topLeft.x), Math.round(topLeft.y));
   }
