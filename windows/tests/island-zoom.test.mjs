@@ -212,18 +212,31 @@ test("createWheelZoomAccumulator thresholds trackpad deltas and resets on revers
   assert.equal(consume(100), -1);
 });
 
-test("painel.css narrow-viewport media query targets .pn-split instead of .pn-body", () => {
+test("painel.css narrow container query targets .pn-split instead of .pn-body", () => {
   const css = readFileSync(
     new URL("../src/painel/painel.css", import.meta.url),
     "utf8",
   );
-  const start = css.indexOf("@media (max-width: 820px)");
+  const start = css.indexOf("@container painel (max-width: 820px)");
   assert.notEqual(
     start,
     -1,
-    "expected @media (max-width: 820px) in painel.css",
+    "expected @container painel (max-width: 820px) in painel.css",
   );
-  const block = css.slice(start, start + 500);
+  const open = css.indexOf("{", start);
+  let depth = 0;
+  let end = open;
+  for (let i = open; i < css.length; i++) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}") {
+      depth--;
+      if (depth === 0) {
+        end = i + 1;
+        break;
+      }
+    }
+  }
+  const block = css.slice(start, end);
   assert.match(block, /\.pn-split\s*\{[^}]*grid-template-columns:/);
   assert.doesNotMatch(block, /\.pn-body\s*\{[^}]*grid-template-columns:/);
 });
