@@ -16,6 +16,7 @@
 import { h, svg } from "./dom";
 import { ICONS } from "./icons";
 import { cubicBezier, clamp, lerp } from "../core/anim";
+import { reducedMotion } from "../core/motion";
 import { parseDiffStep, type DiffStep } from "../core/diff";
 import type { AgentTask } from "../core/state";
 
@@ -234,9 +235,13 @@ export class Ticker {
       if (this.startMs == null) this.rest();
     }
 
-    // First render, or the session restarted (steps were cleared): drop
-    // straight into place rather than scroll.
-    if (this.displayIndex < 0 || newest < this.displayIndex) {
+    // First render, reduced motion, or the session restarted (steps were cleared):
+    // drop straight into place rather than scroll.
+    if (
+      reducedMotion() ||
+      this.displayIndex < 0 ||
+      newest < this.displayIndex
+    ) {
       this.queue = [];
       this.startMs = null;
       this.displayIndex = newest;
@@ -256,6 +261,23 @@ export class Ticker {
 
   /** Called every frame by the island while the overview is on screen. */
   tick(nowMs: number) {
+    if (reducedMotion()) {
+      if (this.startMs == null && this.queue.length === 0) return;
+      if (this.queue.length >= 2) {
+        setText(this.a, this.queue[this.queue.length - 2]);
+        setText(this.b, this.queue[this.queue.length - 1]);
+      } else if (this.queue.length === 1) {
+        setText(this.a, this.b.text);
+        setText(this.b, this.queue[0]);
+      } else if (this.startMs != null) {
+        setText(this.a, this.b.text);
+        setText(this.b, this.c.text);
+      }
+      this.queue = [];
+      this.startMs = null;
+      this.rest();
+      return;
+    }
     if (this.startMs == null) {
       if (this.queue.length === 0) return;
       setText(this.c, this.queue[0]);

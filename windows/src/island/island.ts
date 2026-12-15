@@ -139,7 +139,7 @@ import type { PainelArea } from "../core/painel";
 import type { PainelHandle } from "../painel/painel";
 import { notifyFalaLeave } from "../core/bom-dia-slot";
 import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
-import { reducedMotion } from "../core/motion";
+import { onReducedMotionChange, reducedMotion } from "../core/motion";
 
 function cached<T>(load: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | null = null;
@@ -947,6 +947,20 @@ export class Island {
       State.notify();
       if (from === "hidden") this.onWake?.();
     };
+    onReducedMotionChange((reduced) => {
+      if (reduced) {
+        this.width.step(0);
+        this.height.step(0);
+        this.radius.step(0);
+        this.botCx.set(this.botCx.target);
+        this.botCy.set(this.botCy.target);
+        this.botSize.set(this.botSize.target);
+        this.applyGeometry();
+      }
+      if (State.mode !== "hidden" || this.running) {
+        this.ensureRunning();
+      }
+    });
   }
 
   launch() {
@@ -2192,8 +2206,8 @@ export class Island {
     this.syncPainelWindow();
     const { w, h, r } = this.targetSize();
     const inBig = State.mode === "expanded" && State.view === "painel";
-    if (reducedMotion() && (inBig || this.windowBig)) {
-      // Preferência do sistema por menos movimento: a ilha grande abre e fecha sem animar o tamanho.
+    if (reducedMotion()) {
+      // Preferência do sistema por menos movimento: toda transição de geometria salta direto ao destino.
       this.width.jump(w);
       this.height.jump(h);
       this.radius.jump(r);
@@ -3022,9 +3036,15 @@ export class Island {
         opacity: 1,
       };
     }
-    this.botCx.target = p.cx;
-    this.botCy.target = p.cy;
-    this.botSize.target = p.diameter / 0.6;
+    if (reducedMotion()) {
+      this.botCx.set(p.cx);
+      this.botCy.set(p.cy);
+      this.botSize.set(p.diameter / 0.6);
+    } else {
+      this.botCx.target = p.cx;
+      this.botCy.target = p.cy;
+      this.botSize.target = p.diameter / 0.6;
+    }
 
     const greetingActive =
       State.mode === "expanded" && State.view === "greeting";
