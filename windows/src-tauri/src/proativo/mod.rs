@@ -675,6 +675,39 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
     Ok(is_quiet_now())
 }
 
+/// AP03: a observação supervisionada como a ilha a vê. Em memória e desligada ao abrir o app
+/// (o lado seguro): nada liga a sessão ainda, então o indicador só aparece quando uma sessão ativa.
+static OBSERVACAO: LazyLock<Mutex<observacao::Observacao>> =
+    LazyLock::new(|| Mutex::new(observacao::Observacao::default()));
+
+fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
+    OBSERVACAO.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Situação e desde quando da observação (`observando`, `pausada` ou `encerrada`). Nunca o que foi lido.
+#[tauri::command]
+pub fn proativo_observacao(window: WebviewWindow) -> Result<observacao::Visao, String> {
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    Ok(observacao_guard().visao())
+}
+
+/// O clique do indicador na ilha: encerra a sessão, e com ela toda leitura contextual. Avisa as
+/// outras janelas com a mesma visão, para que o indicador some em todas.
+#[tauri::command]
+pub fn proativo_observacao_encerrar(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<observacao::Visao, String> {
+    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    let visao = {
+        let mut obs = observacao_guard();
+        *obs = obs.aplicar(observacao::Evento::Encerrar, SystemClock.now_ms());
+        obs.visao()
+    };
+    let _ = app.emit("proativo-observacao-changed", visao);
+    Ok(visao)
+}
+
 /// "Dispensar": o aviso some da lista e a chave dele continua guardada (não volta).
 #[tauri::command]
 pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, String> {

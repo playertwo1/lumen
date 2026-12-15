@@ -864,6 +864,16 @@ export const Bridge = {
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
   proativoEmSilencio: () => call<boolean>("proativo_em_silencio"),
+  /** AP03: situação da observação supervisionada e desde quando. Nunca o que foi lido. */
+  proativoObservacao: () =>
+    call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
+      "proativo_observacao",
+    ),
+  /** AP03: o clique do indicador da ilha. Encerra a observação e toda leitura contextual. */
+  proativoObservacaoEncerrar: () =>
+    call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
+      "proativo_observacao_encerrar",
+    ),
   /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
   proativoRegistrar: (
     alertType: string,
