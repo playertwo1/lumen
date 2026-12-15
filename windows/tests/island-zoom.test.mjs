@@ -228,6 +228,79 @@ test("painel.css narrow-viewport media query targets .pn-split instead of .pn-bo
   assert.doesNotMatch(block, /\.pn-body\s*\{[^}]*grid-template-columns:/);
 });
 
+test("painel.css .pn-split.pn-dia is not overridden after @media (max-width: 820px) and shrinks inside it", () => {
+  const css = readFileSync(
+    new URL("../src/painel/painel.css", import.meta.url),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const mediaStart = css.indexOf("@media (max-width: 820px)");
+  assert.notEqual(mediaStart, -1);
+
+  const beforeMedia = css.slice(0, mediaStart);
+  assert.match(
+    beforeMedia,
+    /\.pn-split\.pn-dia\s*\{[^}]*grid-template-columns\s*:/,
+    "expected desktop .pn-split.pn-dia rule before @media (max-width: 820px)",
+  );
+
+  // Find closing brace of @media (max-width: 820px)
+  let i = css.indexOf("{", mediaStart) + 1;
+  let depth = 1;
+  while (i < css.length && depth > 0) {
+    if (css[i] === "{") depth++;
+    else if (css[i] === "}") depth--;
+    i++;
+  }
+  const mediaBlock = css.slice(mediaStart, i);
+  const afterMedia = css.slice(i);
+
+  assert.match(
+    mediaBlock,
+    /\.pn-split\.pn-dia\s*\{[^}]*grid-template-columns\s*:\s*minmax\(170px/,
+    "expected .pn-split.pn-dia narrow rule inside @media (max-width: 820px)",
+  );
+  assert.doesNotMatch(
+    afterMedia,
+    /\.pn-split\.pn-dia\s*\{/,
+    "duplicate .pn-split.pn-dia rule after @media (max-width: 820px) would override narrow layout",
+  );
+});
+
+test("painel.css gives .pn-q-cols narrow-viewport horizontal scroll and aba-quadro.ts wraps it in scrollableRegion()", () => {
+  const css = readFileSync(
+    new URL("../src/painel/painel.css", import.meta.url),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  assert.match(
+    css,
+    /@media\s*\(max-width:\s*\d+px\)\s*\{[^}]*\.pn-q-cols\s*\{[^}]*minmax\(220px,\s*1fr\)[^}]*overflow-x\s*:\s*auto/s,
+    "expected narrow-viewport .pn-q-cols rule with minmax(220px, 1fr) and overflow-x: auto",
+  );
+
+  const ts = readFileSync(
+    new URL("../src/painel/aba-quadro.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    ts,
+    /scrollableRegion\s*\(\s*h\(\s*"div"\s*,\s*\{[^}]*class\s*:\s*"pn-q-cols"/s,
+    "expected .pn-q-cols container in aba-quadro.ts to be wrapped with scrollableRegion()",
+  );
+});
+
+test("hub.css clamps .notes-personas-grid tracks with min(340px, 100%)", () => {
+  const hubCss = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  ).replace(/\/\*[\s\S]*?\*\//g, "");
+  const match = hubCss.match(/\.notes-personas-grid\s*\{([^}]*)\}/);
+  assert.ok(match, "expected .notes-personas-grid rule in hub.css");
+  assert.match(
+    match[1],
+    /grid-template-columns\s*:\s*repeat\(auto-fit,\s*minmax\(min\(340px,\s*100%\),\s*1fr\)\)/,
+  );
+});
+
 test("generalSection zoomSlider debounces save on input and flushes immediately on change", async () => {
   const originalSave = Bridge.saveSettings;
   const savedZooms = [];
