@@ -4,7 +4,7 @@
 
 **Pontos de integração** — [delegar.rs](../../../../windows/src-tauri/src/delegar.rs), [delegar_contas.rs](../../../../windows/src-tauri/src/delegar_contas.rs), [uso_agentes/cota.rs](../../../../windows/src-tauri/src/uso_agentes/cota.rs).
 
-**Estado** — Não iniciada. **Decisões** — [D11–D14](../../../questionario/2026-12-14-lumen-proativo.md).
+**Estado** — Parcial em 15/12/2026: núcleo puro da escolha de agente (reserva por disparo, conta fixada, cota desconhecida nunca vira saldo, reconciliação antes de repetir) com sintético PASS ([spec](../../specs/2026-12-15-ap05d-escolha.md)). Faltam leitura real de cota, seleção real de conta e painel. A caixa do índice continua aberta. **Decisões** — [D11–D14](../../../questionario/2026-12-14-lumen-proativo.md).
 
 **Resultado** — Escolher agente elegível, explicar custo e preservar progresso e reserva.
 

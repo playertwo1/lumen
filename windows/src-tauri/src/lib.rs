@@ -2014,6 +2014,8 @@ pub fn run() {
             #[cfg(windows)]
             app.manage(fullscreen::FullscreenControl::default());
             secrets::warm_up();
+            // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
+            proativo::silencio::carregar_na_partida();
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));
