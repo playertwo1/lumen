@@ -587,20 +587,63 @@ fn gitea_activity(heatmap: &[Value], fetched_at: u64) -> GitHubActivity {
     }
 }
 
-/// A Gitea address or token changed: old totals belong to the previous account
-/// and must not remain on the card while the new credentials are checked.
-pub fn gitea_credentials_changed(app: &AppHandle) {
+/// Maps a credential-store key to the integration pill that uses it.
+pub fn integration_id_for_secret_key(key: &str) -> Option<&'static str> {
+    match key {
+        "stripe-api-key" => Some("integration_stripe"),
+        "vercel-token" => Some("integration_vercel"),
+        "resend-api-key" => Some("integration_resend"),
+        "notion-api-key" => Some("integration_notion"),
+        "calcom-api-key" => Some("integration_calcom"),
+        "gitlab-token" | "gitlab-url" => Some("integration_gitlab"),
+        "gitea-token" | "gitea-url" => Some("integration_gitea"),
+        "n8n-api-key" | "n8n-url" => Some("integration_n8n"),
+        "github-token" => Some(GITHUB_ID),
+        _ => None,
+    }
+}
+
+fn seen_key_for_integration(id: &str) -> Option<&'static str> {
+    match id {
+        "integration_stripe" => Some("stripe"),
+        "integration_vercel" => Some("vercel"),
+        "integration_n8n" => Some("n8n"),
+        _ => None,
+    }
+}
+
+fn clear_seen(id: &str) {
+    if let Some(key) = seen_key_for_integration(id) {
+        SEEN.0.lock().unwrap().remove(key);
+    }
+}
+
+/// An integration credential was saved or cleared: forget cached poller state
+/// and clear old card data/errors, then trigger a single refresh when active
+/// and unpaused.
+pub fn credentials_changed(app: &AppHandle, key: &str) {
+    let Some(id) = integration_id_for_secret_key(key) else {
+        return;
+    };
+    if id == GITHUB_ID {
+        github_token_changed(app);
+        return;
+    }
+    clear_seen(id);
     emit(
         app,
         IntegrationUpdate {
-            id: "integration_gitea",
+            id,
             data: json!({}),
             error: None,
             event: None,
         },
     );
-    if !PAUSED.load(Ordering::Relaxed) && enabled(app, "integration_gitea") {
-        tauri::async_runtime::spawn(poll_gitea(app.clone()));
+    if !PAUSED.load(Ordering::Relaxed) && enabled(app, id) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            poll_once(app, id).await;
+        });
     }
 }
 
@@ -3097,5 +3140,42 @@ mod tests {
         println!("BENCH gitea:  {gitea_ms}ms peak={gitea_peak} conns1={gitea_conns_1} conns2={gitea_conns_2}");
         println!("BENCH gitlab: {gitlab_ms}ms peak={gitlab_peak} conns1={gitlab_conns_1} conns2={gitlab_conns_2}");
         println!("BENCH github: {gh_ms}ms peak={gh_peak} conns1={gh_conns_1} conns2={gh_conns_2}");
+    }
+
+    #[test]
+    fn integration_id_for_secret_key_maps_all_integration_keys() {
+        let cases = [
+            ("stripe-api-key", Some("integration_stripe")),
+            ("vercel-token", Some("integration_vercel")),
+            ("resend-api-key", Some("integration_resend")),
+            ("notion-api-key", Some("integration_notion")),
+            ("calcom-api-key", Some("integration_calcom")),
+            ("gitlab-token", Some("integration_gitlab")),
+            ("gitlab-url", Some("integration_gitlab")),
+            ("gitea-token", Some("integration_gitea")),
+            ("gitea-url", Some("integration_gitea")),
+            ("n8n-api-key", Some("integration_n8n")),
+            ("n8n-url", Some("integration_n8n")),
+            ("github-token", Some("integration_github")),
+            ("anthropic-api-key", None),
+            ("google-api-key", None),
+            ("openai-api-key", None),
+            ("unknown-key", None),
+        ];
+        for (key, expected) in cases {
+            assert_eq!(integration_id_for_secret_key(key), expected, "key={key}");
+        }
+    }
+
+    #[test]
+    fn clear_seen_resets_cached_poller_state_for_integration() {
+        clear_seen("integration_n8n");
+        assert!(!is_new("n8n", "exec-1"), "first poll seeds silently");
+        assert!(is_new("n8n", "exec-2"), "second distinct id alerts");
+        clear_seen("integration_n8n");
+        assert!(
+            !is_new("n8n", "exec-3"),
+            "after clearing credentials, next poll seeds silently again"
+        );
     }
 }

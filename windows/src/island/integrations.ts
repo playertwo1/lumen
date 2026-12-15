@@ -25,6 +25,9 @@ export function registerIntegrationHandlers(island: Island) {
   void onEvent<null>("github-account-changed", () => {
     void refreshConfigured();
   });
+  void onEvent<{ key: string; present: boolean }>("secrets-changed", () => {
+    void refreshConfigured();
+  });
   void refreshConfigured();
   State.subscribe(refreshGitHubWhenShown);
 }
@@ -70,6 +73,13 @@ export async function refreshConfigured() {
         // O GitHub também conta quando o GitHub CLI (`gh`) está logado e escolhido: aí não há chave colada.
         if (!configured && def.id === GITHUB) configured = await ghLogado();
         break;
+      case "keys": {
+        const checks = await Promise.all(
+          def.connect.keys.map((key) => Bridge.keyReady(key)),
+        );
+        configured = checks.every((ready) => ready === true);
+        break;
+      }
       case "hooks":
         // Without an answer from Rust (a plain browser), the Claude Code pill
         // falls back to what the settings say about its hooks.
@@ -93,7 +103,9 @@ export async function refreshConfigured() {
       loaded: false,
       configured: false,
     };
-    State.integrations[def.id] = { ...info, configured };
+    State.integrations[def.id] = configured
+      ? { ...info, configured }
+      : { data: {}, error: null, loaded: false, configured: false };
   }
   State.notify();
 }
@@ -126,6 +138,7 @@ function handle(island: Island, update: IntegrationUpdate) {
   const previous = State.integrations[update.id];
   // Um erro parcial do GitHub (ex.: uma organização com SSO) vem junto com os dados
   // que chegaram: esses dados têm de ir para a tela, não o erro sozinho.
+  const hasData = Object.keys(update.data).length > 0;
   const hasGitHubData =
     update.id === GITHUB &&
     (update.data.pulse != null || update.data.totalRepos != null);
@@ -133,7 +146,7 @@ function handle(island: Island, update: IntegrationUpdate) {
   State.integrations[update.id] = {
     data: keepsData ? update.data : (previous?.data ?? {}),
     error: update.error,
-    loaded: keepsData ? true : (previous?.loaded ?? false),
+    loaded: keepsData ? hasData : (previous?.loaded ?? false),
     configured: hasGitHubData ? true : (previous?.configured ?? true),
   };
 

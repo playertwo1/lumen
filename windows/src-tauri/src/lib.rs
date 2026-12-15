@@ -1140,17 +1140,18 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
     if key == claude::KEY {
         voice::sync(&app);
     }
-    if let Some(before) = before {
-        if secrets::get(&key) != before {
-            integrations::github_token_changed(&app);
-        }
-    }
-    if key == "gitea-token" || key == "gitea-url" {
-        integrations::gitea_credentials_changed(&app);
+    let github_changed = before.is_some_and(|prev| secrets::get(&key) != prev);
+    if key != "github-token" || github_changed {
+        integrations::credentials_changed(&app, &key);
     }
     if orbit::ponte::is_config_key(&key) {
         orbit::ponte::wake();
     }
+    let _ = app.emit_to(
+        island::WINDOW_LABEL,
+        "secrets-changed",
+        serde_json::json!({ "key": key, "present": !value.is_empty() }),
+    );
     Ok(())
 }
 
@@ -1161,15 +1162,17 @@ fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     if key == claude::KEY {
         voice::sync(&app);
     }
-    if had {
-        integrations::github_token_changed(&app);
-    }
-    if key == "gitea-token" || key == "gitea-url" {
-        integrations::gitea_credentials_changed(&app);
+    if key != "github-token" || had {
+        integrations::credentials_changed(&app, &key);
     }
     if orbit::ponte::is_config_key(&key) {
         orbit::ponte::wake();
     }
+    let _ = app.emit_to(
+        island::WINDOW_LABEL,
+        "secrets-changed",
+        serde_json::json!({ "key": key, "present": false }),
+    );
     Ok(())
 }
 
