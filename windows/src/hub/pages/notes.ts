@@ -1778,7 +1778,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         const color =
           c.authorKind === "user"
             ? pageAccent()
-            : (persona?.color ?? "#A78BFA");
+            : (persona?.color ?? pageAccent());
         const parent = c.replyToId ? byId.get(c.replyToId) : undefined;
         thread.append(
           h(

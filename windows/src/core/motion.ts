@@ -14,3 +14,19 @@ export function reducedMotion(): boolean {
 export function setReducedMotion(on: boolean) {
   reduced = on;
 }
+
+export interface ScrollIntoViewTarget {
+  scrollIntoView?: (options?: ScrollIntoViewOptions) => void;
+}
+
+/** Scrolls an element into view, using instant scrolling when reduced motion is active. */
+export function scrollIntoViewRespectingMotion(
+  el: ScrollIntoViewTarget | null | undefined,
+  options: Omit<ScrollIntoViewOptions, "behavior"> = {},
+): void {
+  if (!el || typeof el.scrollIntoView !== "function") return;
+  el.scrollIntoView({
+    ...options,
+    behavior: reducedMotion() ? "auto" : "smooth",
+  });
+}
