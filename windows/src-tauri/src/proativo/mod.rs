@@ -19,6 +19,7 @@ pub mod broker;
 pub mod dose;
 pub mod estado;
 pub mod motor;
+pub mod observacao;
 pub mod politica;
 pub mod promessa;
 pub mod sugestao;
@@ -1409,6 +1410,7 @@ mod tests {
             ("dose", include_str!("dose.rs")),
             ("estado", include_str!("estado.rs")),
             ("motor", include_str!("motor.rs")),
+            ("observacao", include_str!("observacao.rs")),
             ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
             ("sugestao", include_str!("sugestao.rs")),
