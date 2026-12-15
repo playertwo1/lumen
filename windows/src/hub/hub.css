@@ -2689,11 +2689,13 @@ button.hub-correct-chip:focus-visible {
 .hub-stat b {
   font: 700 28px var(--font);
   letter-spacing: -0.02em;
+  font-variant-numeric: tabular-nums;
 }
 
 .hub-stat .sub {
   color: var(--hub-muted);
   font-size: 12px;
+  font-variant-numeric: tabular-nums;
 }
 
 .hub-chart-row {
@@ -7027,6 +7029,7 @@ button.hub-icon.tasks-cal-close {
   font: 600 12px/1.3 var(--mono, var(--font));
   color: var(--hub-accent, #E99A3D);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .tasks-google-event-name {
