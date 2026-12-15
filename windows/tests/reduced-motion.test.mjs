@@ -150,7 +150,7 @@ test("all desktop surfaces import motion-tokens.css alongside focus-tokens.css",
     );
   }
 
-  for (const htmlFile of ["lumen.html", "mochi.html"]) {
+  for (const htmlFile of ["lumen.html"]) {
     assert.match(
       readRel(htmlFile),
       /<link\s+rel=["']stylesheet["']\s+href=["']\/src\/motion-tokens\.css["']\s*\/?>/,

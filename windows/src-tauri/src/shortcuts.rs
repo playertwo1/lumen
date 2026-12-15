@@ -1,10 +1,7 @@
 // Global keyboard shortcuts — port of HotKeyCenter.swift + ShortcutLogic.swift.
 //
 // The shortcuts are registered from Rust through tauri-plugin-global-shortcut
-// (RegisterHotKey on Windows, XGrabKey on X11). Wayland has no key grabs: there
-// they go to the desktop through the XDG GlobalShortcuts portal (portal.rs), and
-// where there is no such portal Settings lists `coucou --shortcut <id>` commands
-// to bind by hand. A press is handed to the island
+// (RegisterHotKey on Windows). A press is handed to the island
 // as a `shortcut` event carrying the action id; the island does the rest, the
 // same way it handles the tray menu. The wardrobe is the exception: it goes out
 // as its own `open-wardrobe` event, which the wardrobe view listens to.
@@ -98,38 +95,6 @@ pub fn find(id: &str) -> Option<&'static ActionDef> {
     ACTIONS.iter().find(|a| a.id == id)
 }
 
-/// What an action does, in English: the key of its label in Settings
-/// (SHORTCUT_TEXT in src/core/shortcuts.ts; tests/shortcuts.test.mjs keeps
-/// the two in step). The portal shows it in the desktop's own settings.
-#[allow(dead_code)]
-pub fn description(id: &str) -> &'static str {
-    use crate::i18n::n_;
-    match id {
-        "toggleIsland" => n_("Open or close the island"),
-        "openChat" => n_("Open the chat"),
-        "goToAlert" => n_("Go to the waiting permission or question"),
-        "jumpToTerminal" => n_("Open the terminal"),
-        "attachFrontWindow" => n_("Attach the front window to the chat"),
-        "nextPill" => n_("Next pill"),
-        "prevPill" => n_("Previous pill"),
-        "muteToggle" => n_("Mute or unmute Mochi"),
-        "desktopToggle" => n_("Send Mochi to the desktop"),
-        "wardrobeToggle" => n_("Open the wardrobe"),
-        "newSession" => n_("New Claude Code session"),
-        "noteIdea" => n_("Note an idea"),
-        "captureTask" => n_("Capture a task"),
-        "captureScreen" => n_("Capture part of the screen"),
-        "voiceCommand" => n_("Voice command"),
-        "clipboardHistory" => n_("Clipboard history"),
-        "ocrScreen" => n_("Copy text from the screen"),
-        "openMeuDia" => n_("Open My Day"),
-        "focusPill" => n_("Focus dictation pill"),
-        "togglePainel" => n_("Open or close the big panel"),
-        "openPalette" => n_("Open command palette"),
-        _ => "Coucou",
-    }
-}
-
 /// What the user chose for one action. An action missing from settings.json
 /// uses its default; `keys` empty means no key at all.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,29 +141,10 @@ pub enum Status {
     Invalid,
     /// Ctrl+Alt+key types a character on one of the keyboard layouts.
     TypesCharacter,
-    /// Global shortcuts can't be registered in this session (Wayland).
+    /// Global shortcuts can't be registered in this session.
     Unsupported,
     /// The action itself isn't in this version.
     NotPorted,
-    /// Wayland: handed to the desktop, which hasn't answered yet (it may be
-    /// showing its own dialog).
-    #[allow(dead_code)]
-    Pending,
-    /// Wayland: the desktop took the others but left this one out.
-    #[allow(dead_code)]
-    Refused,
-}
-
-/// Wayland: where the GlobalShortcuts portal stands. Absent from the report
-/// wherever it isn't used (X11, Windows, or no portal).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-#[allow(dead_code)]
-pub enum PortalState {
-    /// Asked; the desktop may be showing its own dialog.
-    Pending,
-    /// The desktop holds the shortcuts and says when one is pressed.
-    Active,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -209,10 +155,6 @@ pub struct ActionStatus {
     /// The character a `TypesCharacter` combination types.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub typed: Option<String>,
-    /// Wayland: the keys the desktop says run it, in its own words. It may
-    /// let the user pick other keys than the ones Coucou asked for.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub trigger: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -221,11 +163,6 @@ pub struct Report {
     pub actions: Vec<ActionStatus>,
     /// Why nothing could be registered at all, when that is the case.
     pub blocked: Option<String>,
-    /// The command a desktop's own shortcut settings can run instead:
-    /// `<this executable> --shortcut <action id>`.
-    pub command: String,
-    /// Wayland: the shortcuts went to the desktop through its portal.
-    pub portal: Option<PortalState>,
 }
 
 /// What is registered right now: hot-key id → action id, plus the last report.
@@ -233,7 +170,6 @@ pub struct Report {
 pub struct Registry {
     by_id: Mutex<HashMap<u32, &'static str>>,
     report: Mutex<Vec<ActionStatus>>,
-    portal: Mutex<Option<PortalState>>,
 }
 
 // ── Pure helpers ──────────────────────────────────────────────────────────────
@@ -311,7 +247,6 @@ pub fn plan(
                     id: def.id,
                     status,
                     typed,
-                    trigger: None,
                 })
             };
             let binding = effective(def, stored);
@@ -424,7 +359,6 @@ pub fn apply(app: &AppHandle, stored: &Bindings) {
                 id: def.id,
                 status: Status::Unsupported,
                 typed: None,
-                trigger: None,
             },
             Ok(shortcut) => {
                 // No lock of ours is held here: the plugin calls our handler
@@ -445,7 +379,6 @@ pub fn apply(app: &AppHandle, stored: &Bindings) {
                     id: def.id,
                     status,
                     typed: None,
-                    trigger: None,
                 }
             }
         };
@@ -455,7 +388,6 @@ pub fn apply(app: &AppHandle, stored: &Bindings) {
     if let Some(registry) = app.try_state::<Registry>() {
         *registry.by_id.lock().unwrap() = by_id;
         *registry.report.lock().unwrap() = report;
-        *registry.portal.lock().unwrap() = None;
     }
     let _ = app.emit("shortcuts-status", status(app));
 }
@@ -473,27 +405,9 @@ pub fn status<R: Runtime>(app: &AppHandle<R>) -> Report {
         .as_ref()
         .map(|r| r.report.lock().unwrap().clone())
         .unwrap_or_default();
-    let portal = registry.as_ref().and_then(|r| *r.portal.lock().unwrap());
     Report {
         actions,
         blocked: crate::platform::global_shortcuts_blocked().map(str::to_string),
-        command: format!("{} --shortcut", launch_command()),
-        portal,
-    }
-}
-
-/// How a desktop shortcut should start us: the AppImage when we run from one
-/// (the mounted executable moves on every launch), this executable otherwise.
-fn launch_command() -> String {
-    let exe = std::env::var_os("APPIMAGE")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_exe().ok())
-        .map(|p| p.to_string_lossy().to_string())
-        .unwrap_or_else(|| "coucou".to_string());
-    if exe.contains(' ') {
-        format!("\"{exe}\"")
-    } else {
-        exe
     }
 }
 
