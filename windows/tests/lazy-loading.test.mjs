@@ -148,7 +148,7 @@ test("rapid view switching drops superseded async view loads via monotonic reque
     const viewsEl = root.querySelector("#views");
 
     // Replace the registry's ensure() with a controllable deferred promise for "recap"
-    // so we can deterministically test a slow async load superseded by switching to "settings".
+    // so we can deterministically test a slow async load superseded by switching to "empty".
     let resolveSlow;
     const slowEl = document.createElement("div");
     slowEl.className = "view";
@@ -184,12 +184,12 @@ test("rapid view switching drops superseded async view loads via monotonic reque
     );
 
     // Immediately switch to a synchronous view before recap resolves.
-    island.setView("settings");
+    island.setView("empty");
     stepFrame();
     resolveSlow();
     await flush(10);
 
-    assert.equal(State.view, "settings");
+    assert.equal(State.view, "empty");
     assert.equal(slowSynced, 0, "superseded async view must not sync");
     assert.equal(slowFocused, 0, "superseded async view must not focus");
     assert.equal(

@@ -15,17 +15,13 @@ export type IslandViewName =
   | "upload"
   | "uploading"
   | "choose"
-  | "mail"
   | "prompt"
-  | "searching"
-  | "result"
   | "note"
   | "taskCapture"
   | "taskConfirm"
   | "taskReminder"
   | "fala"
   | "capture"
-  | "settings"
   | "greeting"
   | "recap"
   | "wardrobe"
@@ -156,28 +152,7 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
     botDiameter: 52,
     agentMode: "column",
   },
-  mail: {
-    height: 240,
-    botX: 56,
-    botY: null,
-    botDiameter: 46,
-    agentMode: "column",
-  },
   prompt: {
-    height: 160,
-    botX: 52,
-    botY: null,
-    botDiameter: 44,
-    agentMode: "column",
-  },
-  searching: {
-    height: 160,
-    botX: 52,
-    botY: null,
-    botDiameter: 44,
-    agentMode: "column",
-  },
-  result: {
     height: 160,
     botX: 52,
     botY: null,
@@ -197,13 +172,6 @@ export const VIEW_LAYOUTS: Record<IslandViewName, ViewLayout> = {
     botY: null,
     botDiameter: 50,
     agentMode: "column",
-  },
-  settings: {
-    height: 160,
-    botX: 54,
-    botY: null,
-    botDiameter: 46,
-    agentMode: "none",
   },
   greeting: {
     height: 150,
