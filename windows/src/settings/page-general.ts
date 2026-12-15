@@ -412,7 +412,7 @@ export function generalSection(
       extra: [resetOnboardingBtn],
     }),
     onboardingHint,
-    languageRow(),
+    ...(LUMEN_WINDOWS ? [] : [languageRow()]),
   );
 }
 
