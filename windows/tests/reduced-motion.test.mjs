@@ -363,7 +363,7 @@ test("style.css @media (prefers-reduced-motion: reduce) removes scale transforms
   const css = readFileSync(
     new URL("../src/style.css", import.meta.url),
     "utf8",
-  );
+  ).replace(/\r\n/g, "\n");
   const needle = "@media (prefers-reduced-motion: reduce)";
   const blocks = [];
   let searchFrom = 0;
