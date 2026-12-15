@@ -17,7 +17,7 @@ const VENCIDO_MS: i64 = 24 * 3_600_000;
 /// Quanto de um título sai no texto.
 const TITULO_CHARS: usize = 80;
 
-/// De onde veio o item. Variantes sem produtor ainda (Conversa entra no AP01.3; Email e Orbit no AP01.2).
+/// De onde veio o item. Email e Orbit ainda não têm produtor (AP01.2).
 #[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fonte {
@@ -40,8 +40,7 @@ impl Fonte {
     }
 }
 
-/// O que o dono faz com o item. Variantes sem produtor ainda (resposta devida e aguardada entram no AP01.3).
-#[allow(dead_code)]
+/// O que o dono faz com o item.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Papel {
     DevoResponder,
@@ -70,6 +69,37 @@ pub struct ItemPauta {
     pub titulo: String,
     pub vence_ms: Option<i64>,
     pub resolvido: bool,
+}
+
+/// O que uma conversa pede do dono, já lido pelo chamador (`proativo::conversas_da_pauta`). Esta
+/// função não lê o WhatsApp: só recebe o sinal pronto.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sinal {
+    /// A última palavra é do outro e pede resposta.
+    DevoResponder,
+    /// Pode pedir resposta, mas a origem não está clara (o modelo ainda não classificou). Abre a
+    /// conversa; não tem prazo e não vira compromisso nem entra na contagem de "esperando você".
+    OrigemAmbigua,
+    /// O dono falou por último e o outro passou do prazo sem responder.
+    AguardoResposta,
+}
+
+/// O item de uma conversa. `cartao` é o id do cartão (hash do id da conversa, em hexadecimal):
+/// nunca o número, o nome ou o texto. Conversa não tem prazo; a pauta não inventa um.
+pub fn item_conversa(cartao: &str, sinal: Sinal) -> ItemPauta {
+    let (papel, titulo) = match sinal {
+        Sinal::DevoResponder => (Papel::DevoResponder, "Conversa"),
+        Sinal::OrigemAmbigua => (Papel::DevoResponder, "Conversa, origem a confirmar"),
+        Sinal::AguardoResposta => (Papel::AguardoResposta, "Conversa"),
+    };
+    ItemPauta {
+        id: format!("conversa:{cartao}"),
+        fonte: Fonte::Conversa,
+        papel,
+        titulo: titulo.to_string(),
+        vence_ms: None,
+        resolvido: false,
+    }
 }
 
 /// Se a fonte respondeu nesta leitura. `false` quer dizer "não sei", nunca "nada".
@@ -408,39 +438,106 @@ mod tests {
     }
 
     #[test]
-    fn pauta_sem_fonte_de_conversa_nao_mostra_sem_leitura() {
-        // Conversas não entram na pauta (AP01.3): sem estado de Conversa, o texto não cita conversas.
-        let estados = [
-            EstadoFonte {
-                fonte: Fonte::Tarefa,
-                disponivel: true,
-            },
-            EstadoFonte {
-                fonte: Fonte::Agenda,
-                disponivel: true,
-            },
-        ];
-        let entradas = vec![
-            item(
-                "tarefa:1",
-                Fonte::Tarefa,
-                Papel::Prazo,
-                "Pagar boleto",
-                None,
-            ),
-            item(
-                "agenda:2",
-                Fonte::Agenda,
-                Papel::Compromisso,
-                "Reunião",
-                Some(agora() + HORA),
-            ),
-        ];
-        let p = montar(entradas, &estados, agora());
+    fn conversa_devo_responder_sai_sem_prazo_e_com_rotulo_proprio() {
+        let p = montar(
+            vec![item_conversa("0a1b2c3d4e5f6071", Sinal::DevoResponder)],
+            &tudo_ok(),
+            agora(),
+        );
+        assert_eq!(pauta_texto(&p), "- Devo responder: Conversa");
+        assert_eq!(p.itens[0].vence_ms, None, "conversa não tem prazo");
+    }
+
+    #[test]
+    fn conversa_aguardo_resposta_sai_com_o_rotulo_de_aguardo() {
+        let p = montar(
+            vec![item_conversa("0a1b2c3d4e5f6071", Sinal::AguardoResposta)],
+            &tudo_ok(),
+            agora(),
+        );
+        assert_eq!(pauta_texto(&p), "- Aguardo resposta: Conversa");
+    }
+
+    #[test]
+    fn origem_ambigua_abre_a_conversa_sem_criar_compromisso() {
+        let it = item_conversa("0a1b2c3d4e5f6071", Sinal::OrigemAmbigua);
+        assert_eq!(it.vence_ms, None, "sem prazo inventado");
+        assert_ne!(it.papel, Papel::Prazo);
+        assert_ne!(it.papel, Papel::Compromisso);
+        let p = montar(vec![it], &tudo_ok(), agora());
+        // O texto diz que a origem está em dúvida e não traz horário: nada foi agendado.
+        assert_eq!(
+            pauta_texto(&p),
+            "- Devo responder: Conversa, origem a confirmar"
+        );
+    }
+
+    #[test]
+    fn id_da_conversa_e_opaco_e_estavel() {
+        let jid = "5511900000001@s.whatsapp.net";
+        let cartao = crate::whatsapp::kanban::card_id(jid);
+        let it = item_conversa(&cartao, Sinal::DevoResponder);
+        assert_eq!(it.id, format!("conversa:{cartao}"));
+        assert_eq!(cartao.len(), 16, "oito bytes em hexadecimal");
+        assert!(cartao.chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(!it.id.contains("5511900000001"), "o id não leva o número");
+        assert!(
+            !it.titulo.contains('@'),
+            "o título não leva o id da conversa"
+        );
+        // Mesma conversa, mesmo id, em outra leitura.
+        assert_eq!(
+            item_conversa(
+                &crate::whatsapp::kanban::card_id(jid),
+                Sinal::AguardoResposta
+            )
+            .id,
+            it.id
+        );
+    }
+
+    #[test]
+    fn conversa_respondida_sai_da_pauta_mesmo_depois_de_montada() {
+        // A resposta chega antes da entrega: a conversa sai e a tarefa fica.
+        let p = montar(
+            vec![
+                item_conversa("aaaaaaaaaaaaaaaa", Sinal::DevoResponder),
+                item(
+                    "tarefa:x",
+                    Fonte::Tarefa,
+                    Papel::Prazo,
+                    "Pagar taxa",
+                    Some(agora() + HORA),
+                ),
+            ],
+            &tudo_ok(),
+            agora(),
+        );
+        assert_eq!(p.itens.len(), 2);
+        let depois = invalidar(&p, &["conversa:aaaaaaaaaaaaaaaa".to_string()]);
+        assert_eq!(ids(&depois), vec!["tarefa:x"]);
+    }
+
+    #[test]
+    fn conversa_com_fonte_ok_nao_mostra_sem_leitura() {
+        let p = montar(
+            vec![item_conversa("aaaaaaaaaaaaaaaa", Sinal::DevoResponder)],
+            &tudo_ok(),
+            agora(),
+        );
         assert!(p.indisponiveis.is_empty());
         let texto = pauta_texto(&p);
-        assert!(!texto.contains("conversas"), "texto: {texto}");
         assert!(!texto.contains("Sem leitura"), "texto: {texto}");
+    }
+
+    #[test]
+    fn conversas_indisponiveis_aparecem_como_sem_leitura() {
+        let estados = [EstadoFonte {
+            fonte: Fonte::Conversa,
+            disponivel: false,
+        }];
+        let p = montar(vec![], &estados, agora());
+        assert_eq!(pauta_texto(&p), "- Sem leitura: conversas");
     }
 
     #[test]

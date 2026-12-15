@@ -1,8 +1,10 @@
-// AP05 · Silêncio, ensaio e retomada (núcleo puro, sem E/S).
+// AP05 · Silêncio, ensaio e retomada.
 //
-// Decide, para um aviso, se ele sai (`Entregar`), espera (`Segurar`) ou morre (`Bloquear`). Todas as
-// funções recebem o tempo de fora (`agora_ms`, `minuto_do_dia`); nada lê o relógio. O ensaio usa
-// exatamente a mesma `decidir` da execução e não tem efeito. Ligado nas fatias seguintes.
+// Decide, para um aviso, se ele sai (`Entregar`), espera (`Segurar`) ou morre (`Bloquear`). As regras
+// de decisão são puras: as funções recebem o tempo de fora (`agora_ms`, `minuto_do_dia`) e nada lê o
+// relógio. O ensaio usa exatamente a mesma `decidir` da execução e não tem efeito. A persistência
+// (`salvar_em`, `carregar_de`) fica no fim do arquivo e é a única parte com E/S. Ligado nas fatias
+// seguintes.
 //
 // Regra de ordem (fixa, ver docs/superpowers/specs/2026-12-15-ap05-silencio.md):
 // pausa global -> privado (não muda nada) -> resolvido/vencido -> concentração absoluta ->
@@ -12,6 +14,13 @@
 // resolve um pedido de aprovação.
 
 #![allow(dead_code)] // AP05: ligado nas fatias seguintes
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use super::dose::Clock;
+use super::estado::hash_id;
 
 /// Silêncio nunca aceita um pedido de aprovação. Constante de contrato, não configurável.
 pub const SILENCIO_APROVA: bool = false;
@@ -23,7 +32,8 @@ pub const IGNORADAS_PARA_REDUZIR: u32 = 3;
 const MINUTOS_DO_DIA: u32 = 1440;
 
 /// Ordem: a prioridade mais alta vem primeiro (`Critica < Informativa` na ordenação).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Prioridade {
     Critica,
     Alta,
@@ -387,6 +397,111 @@ pub fn retorno_do_windows(retidos: &[Aviso], modos: &Modos, agora_ms: i64) -> Ve
         return Vec::new();
     }
     liberar(retidos, agora_ms)
+}
+
+// ── Persistência: silêncio sobrevive ao reinício ─────────────────────────────
+//
+// Grava só concentração absoluta (instante), modo privado, pausa global e os avisos retidos com
+// validade. O assunto vai ao disco como hash opaco (`assuntoId`); o arquivo não guarda rótulo
+// legível. Ficam fora desta fatia, por guardarem texto ou serem regra de configuração: exceções
+// críticas, regra do app e horário de silêncio.
+
+const ARQUIVO_SILENCIO: &str = "silencio.json";
+
+/// Aviso retido como vai ao disco.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AvisoGuardado {
+    id: String,
+    assunto_id: String,
+    prioridade: Prioridade,
+    e_pedido_de_aprovacao: bool,
+    vence_ms: Option<i64>,
+    resolvido: bool,
+    criado_ms: i64,
+}
+
+/// Formato do arquivo. Campo ausente vira o padrão, então um arquivo mais antigo ainda carrega.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct ArquivoSilencio {
+    concentracao_absoluta_ate_ms: Option<i64>,
+    privado: bool,
+    pausa_global: bool,
+    retidos: Vec<AvisoGuardado>,
+}
+
+/// Estado de silêncio lido do disco, já sem o que venceu durante o desligamento.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EstadoSilencio {
+    pub modos: Modos,
+    pub retidos: Vec<Aviso>,
+}
+
+/// Pasta do estado de silêncio: a mesma do resto do pró-ativo.
+pub fn dir() -> PathBuf {
+    super::estado::dir()
+}
+
+/// Grava por um temporário e uma troca. Só o que `ArquivoSilencio` declara vai ao arquivo.
+pub fn salvar_em(dir: &Path, modos: &Modos, retidos: &[Aviso]) -> bool {
+    let arquivo = ArquivoSilencio {
+        concentracao_absoluta_ate_ms: modos.concentracao_absoluta_ate_ms,
+        privado: modos.privado,
+        pausa_global: modos.pausa_global,
+        retidos: retidos
+            .iter()
+            .map(|a| AvisoGuardado {
+                id: a.id.clone(),
+                assunto_id: hash_id("as", &a.assunto),
+                prioridade: a.prioridade,
+                e_pedido_de_aprovacao: a.e_pedido_de_aprovacao,
+                vence_ms: a.vence_ms,
+                resolvido: a.resolvido,
+                criado_ms: a.criado_ms,
+            })
+            .collect(),
+    };
+    serde_json::to_vec(&arquivo)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join(ARQUIVO_SILENCIO), &bytes))
+        .is_ok()
+}
+
+/// Lê o estado. Arquivo ausente, ilegível ou de formato errado vira o padrão (nada silenciado).
+/// Com arquivo válido, pausa global e modo privado valem como gravados. Concentração vencida e
+/// avisos vencidos ou resolvidos são descartados aqui, pelas mesmas regras de `vigente`.
+pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
+    let agora = relogio.now_ms();
+    let lido: ArquivoSilencio = std::fs::read(dir.join(ARQUIVO_SILENCIO))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default();
+    let retidos = lido
+        .retidos
+        .into_iter()
+        .map(|g| Aviso {
+            id: g.id,
+            assunto: g.assunto_id,
+            prioridade: g.prioridade,
+            e_pedido_de_aprovacao: g.e_pedido_de_aprovacao,
+            vence_ms: g.vence_ms,
+            resolvido: g.resolvido,
+            criado_ms: g.criado_ms,
+        })
+        .filter(|a| vigente(a, agora))
+        .collect();
+    EstadoSilencio {
+        modos: Modos {
+            concentracao_absoluta_ate_ms: lido
+                .concentracao_absoluta_ate_ms
+                .filter(|ate| agora < *ate),
+            privado: lido.privado,
+            pausa_global: lido.pausa_global,
+            ..Modos::default()
+        },
+        retidos,
+    }
 }
 
 #[cfg(test)]
@@ -923,5 +1038,165 @@ mod tests {
         assert!(retorno_do_windows(&retidos, &com_concentracao(t), t).is_empty());
         // Entrada inalterada: o retorno é só leitura.
         assert!(!retidos[0].resolvido);
+    }
+
+    fn pasta_de_teste(nome: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-silencio-{nome}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn persistencia_ida_e_volta_preserva_modos_e_retidos() {
+        let dir = pasta_de_teste("ida-volta");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let modos = Modos {
+            concentracao_absoluta_ate_ms: Some(t + 3_600_000),
+            privado: true,
+            ..Modos::default()
+        };
+        let mut retido = aviso("r1", "pagamento", Prioridade::Critica);
+        retido.vence_ms = Some(t + 86_400_000);
+        assert!(salvar_em(&dir, &modos, &[retido.clone()]));
+
+        let volta = carregar_de(&dir, &relogio);
+        assert_eq!(volta.modos, modos);
+        // O assunto volta como hash opaco; o resto do aviso é idêntico.
+        assert_eq!(
+            volta.retidos,
+            vec![Aviso {
+                assunto: hash_id("as", "pagamento"),
+                ..retido
+            }]
+        );
+        // O arquivo não guarda o rótulo legível.
+        let raw = std::fs::read_to_string(dir.join(ARQUIVO_SILENCIO)).unwrap();
+        assert!(!raw.contains("pagamento"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_arquivo_ausente_vira_estado_padrao() {
+        let dir = pasta_de_teste("ausente");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        assert_eq!(carregar_de(&dir, &relogio), EstadoSilencio::default());
+    }
+
+    #[test]
+    fn persistencia_arquivo_corrompido_vira_estado_padrao() {
+        let dir = pasta_de_teste("corrompido");
+        std::fs::create_dir_all(&dir).unwrap();
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        // Texto que não é JSON.
+        std::fs::write(dir.join(ARQUIVO_SILENCIO), b"{ isto nao e json").unwrap();
+        assert_eq!(carregar_de(&dir, &relogio), EstadoSilencio::default());
+        // JSON válido, mas com tipo errado: também não silencia nada.
+        std::fs::write(
+            dir.join(ARQUIVO_SILENCIO),
+            br#"{"privado":"sim","pausaGlobal":1}"#,
+        )
+        .unwrap();
+        assert_eq!(carregar_de(&dir, &relogio), EstadoSilencio::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_silencio_vencido_durante_o_reinicio_e_descartado() {
+        let dir = pasta_de_teste("vencido");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let modos = Modos {
+            concentracao_absoluta_ate_ms: Some(t + 3_600_000),
+            ..Modos::default()
+        };
+        let mut vence_logo = aviso("vencido", "x", Prioridade::Alta);
+        vence_logo.vence_ms = Some(t + 1_800_000);
+        let mut resolvido = aviso("resolvido", "x", Prioridade::Alta);
+        resolvido.resolvido = true;
+        let mut vigente_ainda = aviso("vigente", "x", Prioridade::Alta);
+        vigente_ainda.vence_ms = Some(t + 5 * 3_600_000);
+        assert!(salvar_em(
+            &dir,
+            &modos,
+            &[vence_logo, resolvido, vigente_ainda]
+        ));
+
+        // O aparelho ficou desligado por duas horas.
+        relogio.advance_min(120);
+        let volta = carregar_de(&dir, &relogio);
+        // A concentração acabou: não sobra nada ativo.
+        assert_eq!(volta.modos.concentracao_absoluta_ate_ms, None);
+        // Só o aviso ainda válido sobrevive.
+        let ids: Vec<&str> = volta.retidos.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["vigente"]);
+        // Com o silêncio terminado, a crítica volta a sair normalmente.
+        let critica = aviso("c", "x", Prioridade::Critica);
+        assert!(matches!(
+            decidir(
+                &critica,
+                Contexto::Normal,
+                &volta.modos,
+                relogio.now_ms(),
+                MEIO_DIA,
+                None
+            ),
+            Veredito::Entregar { .. }
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_pausa_global_sobrevive_ao_reinicio() {
+        let dir = pasta_de_teste("pausa");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let modos = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        assert!(salvar_em(&dir, &modos, &[]));
+
+        // Outro dia, outro reinício: a pausa continua valendo para tudo, inclusive crítico.
+        relogio.advance_min(24 * 60);
+        let volta = carregar_de(&dir, &relogio);
+        assert!(volta.modos.pausa_global);
+        for p in todas() {
+            let a = aviso("p", "x", p);
+            assert!(
+                matches!(
+                    decidir(&a, Contexto::Normal, &volta.modos, t, MEIO_DIA, Some(true)),
+                    Veredito::Bloquear { .. }
+                ),
+                "{p:?}"
+            );
+        }
+        // Enquanto a pausa existir, nem o retorno do Windows libera.
+        let retido = [aviso("r", "x", Prioridade::Critica)];
+        assert!(retorno_do_windows(&retido, &volta.modos, t).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn persistencia_salvar_substitui_e_nao_deixa_temporario() {
+        let dir = pasta_de_teste("atomica");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        assert!(salvar_em(
+            &dir,
+            &Modos {
+                privado: true,
+                ..Modos::default()
+            },
+            &[]
+        ));
+        assert!(salvar_em(&dir, &Modos::default(), &[]));
+        assert!(!carregar_de(&dir, &relogio).modos.privado);
+        let nomes: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(nomes, vec![ARQUIVO_SILENCIO.to_string()]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

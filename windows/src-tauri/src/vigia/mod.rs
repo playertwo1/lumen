@@ -792,8 +792,8 @@ async fn texto_do_resumo(app: &AppHandle, counts: &Counts, now: i64) -> String {
     pauta::resumo_com_pauta(base, &pauta::montar(itens, &estados, now))
 }
 
-/// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje
-/// e compromissos do dia). Não lê nada além disso.
+/// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje,
+/// conversas e compromissos do dia). Não lê nada além disso.
 async fn coletar_pauta(
     app: &AppHandle,
     now: i64,
@@ -813,6 +813,17 @@ async fn coletar_pauta(
             resolvido: false,
         })
         .collect();
+    // AP01.3: conversas pelo cartão (id opaco). Lidas no mesmo travamento do resumo.
+    let conversas = crate::whatsapp::pessoal::with_store(|store| {
+        crate::proativo::conversas_da_pauta(store, now)
+    });
+    let conversas_ok = conversas.is_some();
+    itens.extend(
+        conversas
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(cartao, sinal)| pauta::item_conversa(&cartao, sinal)),
+    );
     let (y, m, d) = day_after(now, ZONE, 0);
     let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
     let (eventos, agenda_ok) =
@@ -826,11 +837,13 @@ async fn coletar_pauta(
         resolvido: false,
     }));
     let estados = vec![
-        // AP01.3 (lacuna conhecida): conversas ainda não entram na pauta; falta um ID opaco por
-        // conversa. Não é fonte indisponível, por isso não aparece como "sem leitura".
         EstadoFonte {
             fonte: Fonte::Tarefa,
             disponivel: tarefas_ok,
+        },
+        EstadoFonte {
+            fonte: Fonte::Conversa,
+            disponivel: conversas_ok,
         },
         EstadoFonte {
             fonte: Fonte::Agenda,
