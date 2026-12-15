@@ -18,6 +18,7 @@ pub mod autorizacao;
 pub mod download;
 pub mod leitura;
 pub mod pagina;
+pub mod radar;
 
 use serde::Serialize;
 use tauri::WebviewWindow;

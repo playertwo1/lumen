@@ -43,6 +43,8 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP00.2 linha de base | — | CPU, chamadas, foco, duplicados e tempo do dia | NOT_RUN | medir com o dono no app instalado ([seção 6](AP00-inventario.md#6-linha-de-base-ap002)) |
 | AP00.3 versões e MC | `d16f23d0`; app 0.8.9 | divergência registrada; MC classificadas | PASS da leitura | [seções 1 e 5](AP00-inventario.md) |
 | AP00 no Windows real | — | 0 % em repouso, pausa no app instalado | NOT_RUN | primeiro passo na ficha AP00 |
+| AP02 acesso D15, referência, relatório único e reserva | `cargo test --lib radar`, 24 aprovados | desconhecido sem isolamento adia e nunca usa o perfil pessoal; banner e data não alertam; erro preserva a referência; duas notícias e uma divergente viram um relatório | PASS sintético | `web/radar.rs` |
+| AP02 isolamento real, leitura por navegador, modelo e cota | — | não existe ambiente isolado | NOT_RUN (bloqueado) | AP02.4 e AP02.8 abertas |
 | AP01 pauta: quatro itens, resolver um e duplicar outro | `cargo test --lib pauta`, 12 aprovados | restam três itens distintos | PASS sintético | `quatro_itens_resolve_um_e_duplica_outro_restam_tres_distintos` |
 | AP01 fonte indisponível aparece como tal | idem | linha "Sem leitura" só para fonte caída | PASS sintético | `fonte_indisponivel_aparece_como_tal_e_nao_como_vazia` |
 | AP01 conversas (devo responder / aguardo) | — | não integradas | NOT_RUN | AP01.3 aberta |
