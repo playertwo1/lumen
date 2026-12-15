@@ -1,4 +1,5 @@
 @import "../focus-tokens.css";
+@import "../motion-tokens.css";
 @import "../tokens.css";
 @import "../pill/mascot.css";
 @import "../core/targets.css";
@@ -1144,7 +1145,7 @@ button.hub-btn.small {
 
 .hub-setup-ready-label {
   font: 600 13.5px/1.35 var(--font);
-  color: var(--hub-ink);
+  color: var(--hub-text);
 }
 
 .hub-setup-ready-hint {
@@ -1329,7 +1330,7 @@ button.hub-btn.small {
 .kb-onboarding-title {
   margin: 0;
   font: 600 15px/1.35 var(--font);
-  color: var(--hub-ink);
+  color: var(--hub-text);
   letter-spacing: -0.01em;
 }
 
@@ -1395,7 +1396,7 @@ button.hub-btn.small {
 
 .kb-onboarding-step-title {
   font: 500 13.5px/1.4 var(--font);
-  color: var(--hub-ink);
+  color: var(--hub-text);
 }
 
 .kb-onboarding-row.is-done .kb-onboarding-step-title {
@@ -2166,7 +2167,7 @@ input.hub-input:disabled,
   border-radius: var(--radius-lg);
   padding: 10px 14px;
   background: var(--hub-surface);
-  border: 1px solid var(--hub-border);
+  border: 1px solid var(--hub-line);
   border-left: 3px solid var(--hub-accent);
   color: var(--hub-text);
   font-size: 13px;
@@ -2207,7 +2208,7 @@ input.hub-input:disabled,
   border-radius: var(--radius-lg);
   padding: 14px;
   background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--hub-border);
+  border: 1px solid var(--hub-line);
 }
 
 .hub-import-head {
@@ -2259,7 +2260,7 @@ input.hub-input:disabled,
   padding: 2px 10px;
   font-size: 12px;
   font-weight: 500;
-  border: 1px solid var(--hub-border);
+  border: 1px solid var(--hub-line);
   background: var(--hub-surface);
   color: var(--hub-muted);
 }
@@ -2295,14 +2296,14 @@ input.hub-input:disabled,
   justify-content: space-between;
   gap: 10px;
   padding-top: 10px;
-  border-top: 1px solid var(--hub-border);
+  border-top: 1px solid var(--hub-line);
 }
 
 .hub-import-seg {
   display: inline-flex;
   border-radius: 8px;
   padding: 2px;
-  border: 1px solid var(--hub-border);
+  border: 1px solid var(--hub-line);
   background: rgba(0, 0, 0, 0.22);
 }
 
@@ -2567,10 +2568,6 @@ button.hub-correct-chip:focus-visible {
   padding-top: 4px;
 }
 
-.hub-big-number b {
-  font-variant-numeric: tabular-nums;
-}
-
 .hub-big-number {
   display: flex;
   align-items: baseline;
@@ -2579,6 +2576,7 @@ button.hub-correct-chip:focus-visible {
 
 .hub-big-number b {
   font: 700 32px var(--font);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
@@ -2687,6 +2685,7 @@ button.hub-correct-chip:focus-visible {
 
 .hub-stat b {
   font: 700 28px var(--font);
+  font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
 }
 
@@ -2980,7 +2979,7 @@ textarea.notes-inline-textarea {
   width: 100%;
   border: 0;
   background: transparent;
-  color: var(--hub-ink);
+  color: var(--hub-text);
   font: 400 14px/1.6 var(--font);
   resize: vertical;
   outline: 2px solid transparent;
@@ -3019,7 +3018,7 @@ textarea.notes-inline-textarea:focus {
 }
 
 .notes-row-edit-btn:hover {
-  color: var(--hub-ink) !important;
+  color: var(--hub-text) !important;
 }
 
 .notes-point-row {
@@ -4004,7 +4003,7 @@ button.hub-btn.notes-todo-task:disabled {
 
 .notes-personas-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr));
   gap: 14px;
 }
 
@@ -7024,6 +7023,7 @@ button.hub-icon.tasks-cal-close {
 
 .tasks-google-event-time {
   font: 600 12px/1.3 var(--mono, var(--font));
+  font-variant-numeric: tabular-nums;
   color: var(--hub-accent, #E99A3D);
   white-space: nowrap;
 }
@@ -9190,6 +9190,7 @@ button.hub-icon.tasks-cal-close {
 .vg-alert-time {
   color: var(--hub-text);
   font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 .vg-alert-body {
   color: var(--hub-body);
@@ -9298,7 +9299,7 @@ button.hub-icon.tasks-cal-close {
   border: 1px solid var(--hub-line-strong);
   background: var(--hub-surface);
   color: var(--hub-text);
-  box-shadow: var(--popover-shadow, 0 24px 80px rgba(0, 0, 0, 0.85));
+  box-shadow: var(--popover-shadow);
   animation: hub-palette-modal-in 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 

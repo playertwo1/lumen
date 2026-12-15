@@ -20,6 +20,8 @@ Este arquivo guarda só o estado atual e a próxima ação. **Tudo o que falta f
 
 **Mission Control** entrou como [trabalho novo em 12 etapas](ROADMAP-FORK.md#mission-control). MC00 aguarda pesquisa e parecer. A prioridade atual de validação real permanece.
 
+O [assistente pessoal proativo](ROADMAP-FORK.md#assistente-pessoal-proativo-no-windows) tem 17 decisões confirmadas e planejamento consolidado. A primeira entrega é o inventário AP00, quando chegar a vez da frente. O piloto AP06 depende das validações anteriores. Implementação e testes seguem pendentes. A prioridade de validação real permanece.
+
 ## Próxima ação
 
 1. **[Próxima release](ROADMAP-FORK.md#1-próxima-release)** (0.7.56) com a correção do painel (PR #91). `NOT_RUN` no uso real: na 0.7.55, a ilha trocar para o agente que começa a trabalhar (Antigravity pelo terminal, pelo T3 e pelo app) sem roubar o foco de outro agente ocupado; na 0.7.56, as conversas, a resposta pelo painel e o Excluir nos e-mails não lidos.
