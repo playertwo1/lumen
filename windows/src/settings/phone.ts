@@ -545,7 +545,6 @@ const PHONE_SERVICES: [string, string][] = [
   ["integration_stripe", "Stripe"],
   ["integration_github", "GitHub"],
   ["integration_vercel", "Vercel"],
-  ["integration_n8n", "n8n"],
   ["integration_resend", "Resend"],
   ["integration_notion", "Notion"],
   ["integration_calcom", "Cal.com"],

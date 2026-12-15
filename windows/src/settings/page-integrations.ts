@@ -134,25 +134,6 @@ const INTEGRATIONS: IntegrationDef[] = [
     ],
   },
   {
-    id: "integration_n8n",
-    name: "n8n",
-    color: "#F29B38",
-    fields: [
-      {
-        key: "n8n-url",
-        label: N_("Instance URL"),
-        placeholder: "https://n8n.example.com",
-        secret: false,
-      },
-      {
-        key: "n8n-api-key",
-        label: N_("API key"),
-        placeholder: "…",
-        secret: true,
-      },
-    ],
-  },
-  {
     id: "integration_resend",
     name: "Resend",
     color: "#22C55E",
@@ -864,8 +845,6 @@ export async function buildIntegrationsPage(
     "gitea-url",
     "gitea-token",
     "vercel-token",
-    "n8n-url",
-    "n8n-api-key",
     "resend-api-key",
     "notion-api-key",
     "calcom-api-key",

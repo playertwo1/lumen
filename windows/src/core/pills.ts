@@ -272,7 +272,7 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
     category: "service",
     subtitle: N_("Integration"),
     source: "n8n",
-    support: "yes",
+    support: "no",
     connect: key("n8n-api-key"),
   },
   {
