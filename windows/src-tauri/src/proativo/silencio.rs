@@ -1,0 +1,927 @@
+// AP05 · Silêncio, ensaio e retomada (núcleo puro, sem E/S).
+//
+// Decide, para um aviso, se ele sai (`Entregar`), espera (`Segurar`) ou morre (`Bloquear`). Todas as
+// funções recebem o tempo de fora (`agora_ms`, `minuto_do_dia`); nada lê o relógio. O ensaio usa
+// exatamente a mesma `decidir` da execução e não tem efeito. Ligado nas fatias seguintes.
+//
+// Regra de ordem (fixa, ver docs/superpowers/specs/2026-12-15-ap05-silencio.md):
+// pausa global -> privado (não muda nada) -> resolvido/vencido -> concentração absoluta ->
+// janela de silêncio -> contexto de interrupção (regra do app, exceções, preferência) -> padrão.
+//
+// Aprovação pendente nunca é aceita por silêncio: `SILENCIO_APROVA` é `false` e nenhum veredito
+// resolve um pedido de aprovação.
+
+#![allow(dead_code)] // AP05: ligado nas fatias seguintes
+
+/// Silêncio nunca aceita um pedido de aprovação. Constante de contrato, não configurável.
+pub const SILENCIO_APROVA: bool = false;
+
+/// Quantas sugestões ignoradas seguidas reduzem a frequência de avisos de baixa prioridade.
+pub const IGNORADAS_PARA_REDUZIR: u32 = 3;
+
+/// Minutos num dia: janela de silêncio com horários fora dessa faixa é ignorada.
+const MINUTOS_DO_DIA: u32 = 1440;
+
+/// Ordem: a prioridade mais alta vem primeiro (`Critica < Informativa` na ordenação).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Prioridade {
+    Critica,
+    Alta,
+    Media,
+    Baixa,
+    Informativa,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Canal {
+    Ilha,
+    Som,
+    Toast,
+    Resumo,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Aviso {
+    pub id: String,
+    pub assunto: String,
+    pub prioridade: Prioridade,
+    pub e_pedido_de_aprovacao: bool,
+    pub vence_ms: Option<i64>,
+    pub resolvido: bool,
+    pub criado_ms: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Contexto {
+    Normal,
+    Reuniao,
+    Foco,
+    Jogo,
+    Apresentacao,
+    Programacao,
+    CompartilhandoTela,
+}
+
+/// Regra explícita do dono para um contexto. Prevalece sobre a preferência inferida.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RegraApp {
+    pub contexto: Contexto,
+    pub permite: bool,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Modos {
+    pub concentracao_absoluta_ate_ms: Option<i64>,
+    pub privado: bool,
+    pub pausa_global: bool,
+    pub silencio_inicio_min: Option<u32>,
+    pub silencio_fim_min: Option<u32>,
+    /// Assuntos críticos que o dono permitiu interromper.
+    pub excecoes_criticas: Vec<String>,
+    pub regra_do_app: Option<RegraApp>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Veredito {
+    Entregar { canais: Vec<Canal> },
+    Segurar { motivo: String },
+    Bloquear { motivo: String },
+}
+
+/// Um grupo por assunto, com a maior prioridade do grupo.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grupo {
+    pub assunto: String,
+    pub avisos: Vec<String>,
+    pub prioridade: Prioridade,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FrequenciaSugestoes {
+    pub ignoradas_seguidas: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ensaio {
+    pub eventos: Vec<(Aviso, Contexto)>,
+    pub modos: Modos,
+    pub minuto_do_dia: u32,
+    pub agora_ms: i64,
+    pub versao_regra: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PreviaDecisao {
+    pub aviso_id: String,
+    pub veredito: Veredito,
+    pub por_que_agora: String,
+    pub o_que_mudou: String,
+    pub o_que_foi_impedido: String,
+}
+
+/// Canais que a prioridade usa quando nenhum modo a segura (tabela do contexto Normal).
+pub fn canais_padrao(prioridade: Prioridade) -> Vec<Canal> {
+    match prioridade {
+        Prioridade::Critica => vec![Canal::Ilha, Canal::Som, Canal::Toast],
+        Prioridade::Alta => vec![Canal::Ilha, Canal::Toast],
+        Prioridade::Media | Prioridade::Baixa => vec![Canal::Ilha],
+        Prioridade::Informativa => vec![Canal::Resumo],
+    }
+}
+
+/// Contextos em que o dono pode estar sendo interrompido.
+fn e_contexto_de_interrupcao(contexto: Contexto) -> bool {
+    matches!(
+        contexto,
+        Contexto::Reuniao
+            | Contexto::Foco
+            | Contexto::Jogo
+            | Contexto::Apresentacao
+            | Contexto::CompartilhandoTela
+    )
+}
+
+fn concentracao_ativa(modos: &Modos, agora_ms: i64) -> bool {
+    modos
+        .concentracao_absoluta_ate_ms
+        .is_some_and(|ate| agora_ms < ate)
+}
+
+/// Janela de silêncio em minutos do dia. Pode cruzar a meia-noite (22h às 7h). Início igual ao fim
+/// ou valores fora de 0..1440 deixam a janela desligada.
+pub fn janela_de_silencio(minuto: u32, inicio: Option<u32>, fim: Option<u32>) -> bool {
+    match (inicio, fim) {
+        (Some(i), Some(f)) if i < MINUTOS_DO_DIA && f < MINUTOS_DO_DIA && i != f => {
+            if i < f {
+                (i..f).contains(&minuto)
+            } else {
+                minuto >= i || minuto < f
+            }
+        }
+        _ => false,
+    }
+}
+
+fn vigente(aviso: &Aviso, agora_ms: i64) -> bool {
+    !aviso.resolvido && aviso.vence_ms.is_none_or(|v| v > agora_ms)
+}
+
+fn nome_canal(canal: Canal) -> &'static str {
+    match canal {
+        Canal::Ilha => "ilha",
+        Canal::Som => "som",
+        Canal::Toast => "toast",
+        Canal::Resumo => "resumo",
+    }
+}
+
+fn nome_prioridade(prioridade: Prioridade) -> &'static str {
+    match prioridade {
+        Prioridade::Critica => "crítica",
+        Prioridade::Alta => "alta",
+        Prioridade::Media => "média",
+        Prioridade::Baixa => "baixa",
+        Prioridade::Informativa => "informativa",
+    }
+}
+
+fn nome_contexto(contexto: Contexto) -> &'static str {
+    match contexto {
+        Contexto::Normal => "uso normal",
+        Contexto::Reuniao => "reunião",
+        Contexto::Foco => "foco",
+        Contexto::Jogo => "jogo",
+        Contexto::Apresentacao => "apresentação",
+        Contexto::Programacao => "programação",
+        Contexto::CompartilhandoTela => "compartilhamento de tela",
+    }
+}
+
+fn lista_canais(canais: &[Canal]) -> String {
+    canais
+        .iter()
+        .map(|c| nome_canal(*c))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Decide o veredito de um aviso. Pura: o mesmo input dá sempre o mesmo veredito.
+///
+/// `privado` não entra em nenhuma regra de entrega: ele só suspende leitura e observação, e é
+/// distinto de concentração e de pausa. `reduzir_frequencia` não entra aqui de propósito.
+pub fn decidir(
+    aviso: &Aviso,
+    contexto: Contexto,
+    modos: &Modos,
+    agora_ms: i64,
+    minuto_do_dia: u32,
+    preferencia_inferida_permite: Option<bool>,
+) -> Veredito {
+    // 1. Pausa global vale para todos, inclusive crítico.
+    if modos.pausa_global {
+        return Veredito::Bloquear {
+            motivo: "pausa global ligada".into(),
+        };
+    }
+    // 2. Privado: sem efeito na entrega (ver doc acima).
+    // 3. Resolvido ou vencido nunca sai.
+    if !vigente(aviso, agora_ms) {
+        return Veredito::Bloquear {
+            motivo: "já resolvido ou vencido".into(),
+        };
+    }
+    // 4. Concentração absoluta segura todos os canais, inclusive crítico.
+    if concentracao_ativa(modos, agora_ms) {
+        return Veredito::Segurar {
+            motivo: "concentração absoluta ativa".into(),
+        };
+    }
+    // 5. Horário de silêncio segura tudo.
+    if janela_de_silencio(
+        minuto_do_dia,
+        modos.silencio_inicio_min,
+        modos.silencio_fim_min,
+    ) {
+        return Veredito::Segurar {
+            motivo: "horário de silêncio".into(),
+        };
+    }
+    // 6. Contextos de interrupção. "Interromper" aqui é tocar som ou toast; a ilha é passiva.
+    if e_contexto_de_interrupcao(contexto) {
+        if let Some(regra) = modos.regra_do_app.filter(|r| r.contexto == contexto) {
+            return if !regra.permite {
+                Veredito::Segurar {
+                    motivo: format!("regra do app: {} não permite", nome_contexto(contexto)),
+                }
+            } else if aviso.prioridade == Prioridade::Informativa {
+                Veredito::Entregar {
+                    canais: vec![Canal::Resumo],
+                }
+            } else {
+                Veredito::Entregar {
+                    canais: vec![Canal::Ilha],
+                }
+            };
+        }
+        let excecao = modos.excecoes_criticas.iter().any(|a| a == &aviso.assunto);
+        return match aviso.prioridade {
+            Prioridade::Critica if excecao => Veredito::Entregar {
+                canais: canais_padrao(Prioridade::Critica),
+            },
+            Prioridade::Alta if preferencia_inferida_permite == Some(true) => Veredito::Entregar {
+                canais: vec![Canal::Ilha],
+            },
+            Prioridade::Informativa => Veredito::Entregar {
+                canais: vec![Canal::Resumo],
+            },
+            _ => Veredito::Segurar {
+                motivo: format!(
+                    "prioridade {} em {}",
+                    nome_prioridade(aviso.prioridade),
+                    nome_contexto(contexto)
+                ),
+            },
+        };
+    }
+    // 7. Uso normal e programação seguem a tabela da prioridade.
+    Veredito::Entregar {
+        canais: canais_padrao(aviso.prioridade),
+    }
+}
+
+/// Ao expirar um período, descarta resolvidos e vencidos, agrupa por assunto e ordena:
+/// maior prioridade primeiro, depois a criação mais antiga. Cada grupo sai uma vez.
+pub fn liberar(retidos: &[Aviso], agora_ms: i64) -> Vec<Grupo> {
+    let mut validos: Vec<&Aviso> = retidos.iter().filter(|a| vigente(a, agora_ms)).collect();
+    validos.sort_by(|a, b| {
+        a.prioridade
+            .cmp(&b.prioridade)
+            .then(a.criado_ms.cmp(&b.criado_ms))
+            .then(a.id.cmp(&b.id))
+    });
+    let mut grupos: Vec<Grupo> = Vec::new();
+    for aviso in validos {
+        // Como a lista já está em ordem de prioridade, o primeiro aviso de cada assunto é o maior.
+        match grupos.iter_mut().find(|g| g.assunto == aviso.assunto) {
+            Some(grupo) => grupo.avisos.push(aviso.id.clone()),
+            None => grupos.push(Grupo {
+                assunto: aviso.assunto.clone(),
+                avisos: vec![aviso.id.clone()],
+                prioridade: aviso.prioridade,
+            }),
+        }
+    }
+    grupos
+}
+
+/// Ignorar sugestões reduz a frequência só para prioridades baixas. Crítica e alta nunca.
+/// Não altera `decidir`: é um sinal para o chamador, que não substitui regra explícita.
+pub fn reduzir_frequencia(f: &FrequenciaSugestoes, prioridade: Prioridade) -> bool {
+    f.ignoradas_seguidas >= IGNORADAS_PARA_REDUZIR
+        && matches!(
+            prioridade,
+            Prioridade::Baixa | Prioridade::Informativa | Prioridade::Media
+        )
+}
+
+/// Ensaia cada evento com a mesma `decidir` da execução. Não grava, não envia, não muda `ensaio`.
+pub fn ensaiar(e: &Ensaio, preferencia: Option<bool>) -> Vec<PreviaDecisao> {
+    e.eventos
+        .iter()
+        .map(|(aviso, contexto)| {
+            let veredito = decidir(
+                aviso,
+                *contexto,
+                &e.modos,
+                e.agora_ms,
+                e.minuto_do_dia,
+                preferencia,
+            );
+            let (por_que_agora, o_que_mudou, o_que_foi_impedido) =
+                explicar(&veredito, aviso, *contexto);
+            PreviaDecisao {
+                aviso_id: aviso.id.clone(),
+                veredito,
+                por_que_agora,
+                o_que_mudou,
+                o_que_foi_impedido,
+            }
+        })
+        .collect()
+}
+
+fn explicar(veredito: &Veredito, aviso: &Aviso, contexto: Contexto) -> (String, String, String) {
+    let padrao = canais_padrao(aviso.prioridade);
+    match veredito {
+        Veredito::Entregar { canais } => (
+            format!(
+                "prioridade {} em {}",
+                nome_prioridade(aviso.prioridade),
+                nome_contexto(contexto)
+            ),
+            format!("sai por {}", lista_canais(canais)),
+            "nada foi impedido".into(),
+        ),
+        Veredito::Segurar { motivo } => (
+            motivo.clone(),
+            "fica retido e volta na próxima liberação".into(),
+            format!("sairia por {}", lista_canais(&padrao)),
+        ),
+        Veredito::Bloquear { motivo } => (
+            motivo.clone(),
+            "descartado: não volta a sair".into(),
+            format!("sairia por {}", lista_canais(&padrao)),
+        ),
+    }
+}
+
+/// Uma prévia só vale para a versão da regra em que foi feita.
+pub fn previa_valida(previa_versao: u64, versao_regra_atual: u64) -> bool {
+    previa_versao == versao_regra_atual
+}
+
+/// Ao voltar da suspensão do Windows, só libera o que ainda é válido. Não libera nada se a pausa
+/// global ou a concentração absoluta continuam ligadas; o chamador mantém os retidos.
+pub fn retorno_do_windows(retidos: &[Aviso], modos: &Modos, agora_ms: i64) -> Vec<Grupo> {
+    if modos.pausa_global || concentracao_ativa(modos, agora_ms) {
+        return Vec::new();
+    }
+    liberar(retidos, agora_ms)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::proativo::dose::tests::FakeClock;
+    use crate::proativo::dose::Clock;
+
+    fn agora() -> i64 {
+        FakeClock::at(2026, 12, 15, 12, 0).now_ms()
+    }
+
+    const MEIO_DIA: u32 = 12 * 60;
+
+    fn aviso(id: &str, assunto: &str, prioridade: Prioridade) -> Aviso {
+        Aviso {
+            id: id.into(),
+            assunto: assunto.into(),
+            prioridade,
+            e_pedido_de_aprovacao: false,
+            vence_ms: None,
+            resolvido: false,
+            criado_ms: 1,
+        }
+    }
+
+    fn com_concentracao(agora_ms: i64) -> Modos {
+        Modos {
+            concentracao_absoluta_ate_ms: Some(agora_ms + 3_600_000),
+            ..Modos::default()
+        }
+    }
+
+    fn todas() -> [Prioridade; 5] {
+        [
+            Prioridade::Critica,
+            Prioridade::Alta,
+            Prioridade::Media,
+            Prioridade::Baixa,
+            Prioridade::Informativa,
+        ]
+    }
+
+    #[test]
+    fn concentracao_absoluta_segura_todos_os_canais_inclusive_critica() {
+        let t = agora();
+        let modos = com_concentracao(t);
+        let critica = aviso("c", "pagamento", Prioridade::Critica);
+        for contexto in [Contexto::Normal, Contexto::Programacao, Contexto::Reuniao] {
+            let v = decidir(&critica, contexto, &modos, t, MEIO_DIA, Some(true));
+            assert!(matches!(v, Veredito::Segurar { .. }), "{contexto:?}: {v:?}");
+        }
+        // A exceção do dono não fura a concentração: continua segurada.
+        let com_excecao = Modos {
+            excecoes_criticas: vec!["pagamento".into()],
+            ..modos.clone()
+        };
+        assert!(matches!(
+            decidir(&critica, Contexto::Normal, &com_excecao, t, MEIO_DIA, None),
+            Veredito::Segurar { .. }
+        ));
+        // Depois do fim, a crítica volta a sair pela ilha, som e toast.
+        let depois = Modos {
+            concentracao_absoluta_ate_ms: Some(t),
+            ..Modos::default()
+        };
+        assert_eq!(
+            decidir(&critica, Contexto::Normal, &depois, t, MEIO_DIA, None),
+            Veredito::Entregar {
+                canais: vec![Canal::Ilha, Canal::Som, Canal::Toast]
+            }
+        );
+    }
+
+    #[test]
+    fn uma_de_cada_prioridade_em_concentracao_nao_entrega_nada() {
+        let t = agora();
+        let modos = com_concentracao(t);
+        for (i, p) in todas().into_iter().enumerate() {
+            let a = aviso(&format!("a{i}"), "assunto", p);
+            let v = decidir(&a, Contexto::Normal, &modos, t, MEIO_DIA, Some(true));
+            assert!(matches!(v, Veredito::Segurar { .. }), "{p:?}: {v:?}");
+        }
+    }
+
+    #[test]
+    fn aprovacao_pendente_nunca_e_aceita_por_silencio() {
+        const { assert!(!SILENCIO_APROVA) };
+        let t = agora();
+        let mut pedido = aviso("ap", "instalar", Prioridade::Critica);
+        pedido.e_pedido_de_aprovacao = true;
+        // Durante o silêncio, segura. Não vira aprovado.
+        let modos = com_concentracao(t);
+        assert!(matches!(
+            decidir(&pedido, Contexto::Normal, &modos, t, MEIO_DIA, None),
+            Veredito::Segurar { .. }
+        ));
+        // Ao expirar, ele só volta como pendente; nunca como resolvido.
+        let depois = Modos::default();
+        let liberados = liberar(&[pedido.clone()], t);
+        assert_eq!(liberados.len(), 1);
+        assert_eq!(liberados[0].avisos, vec!["ap".to_string()]);
+        assert!(!pedido.resolvido, "silêncio não resolve o pedido");
+        assert!(matches!(
+            decidir(&pedido, Contexto::Normal, &depois, t, MEIO_DIA, None),
+            Veredito::Entregar { .. }
+        ));
+        // Um pedido vencido durante o silêncio é descartado, não aceito.
+        let mut vencido = pedido.clone();
+        vencido.vence_ms = Some(t - 1);
+        assert_eq!(
+            decidir(&vencido, Contexto::Normal, &depois, t, MEIO_DIA, None),
+            Veredito::Bloquear {
+                motivo: "já resolvido ou vencido".into()
+            }
+        );
+        assert!(liberar(&[vencido], t).is_empty());
+    }
+
+    #[test]
+    fn ao_expirar_descarta_resolvidos_e_vencidos_e_agrupa() {
+        let t = agora();
+        let mut resolvido = aviso("r", "x", Prioridade::Alta);
+        resolvido.resolvido = true;
+        let mut vencido = aviso("v", "x", Prioridade::Media);
+        vencido.vence_ms = Some(t);
+        let mut baixa = aviso("c", "x", Prioridade::Baixa);
+        baixa.criado_ms = 2;
+        let mut critica = aviso("d", "y", Prioridade::Critica);
+        critica.criado_ms = 1;
+        let mut alta = aviso("e", "x", Prioridade::Alta);
+        alta.criado_ms = 1;
+        let retidos = [resolvido, vencido, baixa, critica, alta];
+
+        let grupos = liberar(&retidos, t);
+        assert_eq!(grupos.len(), 2);
+        assert_eq!(grupos[0].assunto, "y");
+        assert_eq!(grupos[0].prioridade, Prioridade::Critica);
+        assert_eq!(grupos[1].assunto, "x");
+        assert_eq!(grupos[1].prioridade, Prioridade::Alta);
+        assert_eq!(grupos[1].avisos, vec!["e".to_string(), "c".to_string()]);
+    }
+
+    #[test]
+    fn mesmo_evento_em_programacao_jogo_e_compartilhamento_decide_conforme_contexto() {
+        let t = agora();
+        let modos = Modos::default();
+        let alta = aviso("a", "build", Prioridade::Alta);
+        let critica = aviso("c", "build", Prioridade::Critica);
+        assert_eq!(
+            decidir(&alta, Contexto::Programacao, &modos, t, MEIO_DIA, None),
+            Veredito::Entregar {
+                canais: vec![Canal::Ilha, Canal::Toast]
+            }
+        );
+        assert!(matches!(
+            decidir(&alta, Contexto::Jogo, &modos, t, MEIO_DIA, None),
+            Veredito::Segurar { .. }
+        ));
+        assert!(matches!(
+            decidir(
+                &alta,
+                Contexto::CompartilhandoTela,
+                &modos,
+                t,
+                MEIO_DIA,
+                None
+            ),
+            Veredito::Segurar { .. }
+        ));
+        assert!(matches!(
+            decidir(&critica, Contexto::Jogo, &modos, t, MEIO_DIA, None),
+            Veredito::Segurar { .. }
+        ));
+        assert!(matches!(
+            decidir(&critica, Contexto::Programacao, &modos, t, MEIO_DIA, None),
+            Veredito::Entregar { .. }
+        ));
+    }
+
+    #[test]
+    fn regra_explicita_do_app_prevalece_sobre_preferencia_inferida() {
+        let t = agora();
+        let alta = aviso("a", "build", Prioridade::Alta);
+        let nao_no_jogo = Modos {
+            regra_do_app: Some(RegraApp {
+                contexto: Contexto::Jogo,
+                permite: false,
+            }),
+            ..Modos::default()
+        };
+        // Preferência inferida diz sim, a regra do dono diz não.
+        assert!(matches!(
+            decidir(&alta, Contexto::Jogo, &nao_no_jogo, t, MEIO_DIA, Some(true)),
+            Veredito::Segurar { .. }
+        ));
+        let sim_no_jogo = Modos {
+            regra_do_app: Some(RegraApp {
+                contexto: Contexto::Jogo,
+                permite: true,
+            }),
+            ..Modos::default()
+        };
+        // Preferência inferida diz não, a regra do dono diz sim.
+        assert_eq!(
+            decidir(
+                &alta,
+                Contexto::Jogo,
+                &sim_no_jogo,
+                t,
+                MEIO_DIA,
+                Some(false)
+            ),
+            Veredito::Entregar {
+                canais: vec![Canal::Ilha]
+            }
+        );
+    }
+
+    #[test]
+    fn reuniao_so_interrompe_excecoes_criticas_do_dono() {
+        let t = agora();
+        let modos = Modos {
+            excecoes_criticas: vec!["pagamento".into()],
+            ..Modos::default()
+        };
+        // Interromper = som ou toast. Ilha é passiva.
+        for p in todas() {
+            for pref in [None, Some(false), Some(true)] {
+                for assunto in ["pagamento", "outro"] {
+                    let a = aviso("x", assunto, p);
+                    let v = decidir(&a, Contexto::Reuniao, &modos, t, MEIO_DIA, pref);
+                    let interrompe = match &v {
+                        Veredito::Entregar { canais } => {
+                            canais.contains(&Canal::Som) || canais.contains(&Canal::Toast)
+                        }
+                        _ => false,
+                    };
+                    let excecao_critica = p == Prioridade::Critica && assunto == "pagamento";
+                    assert_eq!(
+                        interrompe, excecao_critica,
+                        "{p:?} {assunto} {pref:?}: {v:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn depois_da_reuniao_entrega_uma_vez_por_assunto() {
+        let t = agora();
+        let retidos = [
+            aviso("1", "pauta", Prioridade::Alta),
+            aviso("2", "pauta", Prioridade::Media),
+            aviso("3", "pauta", Prioridade::Baixa),
+            aviso("4", "ci", Prioridade::Informativa),
+        ];
+        let grupos = liberar(&retidos, t);
+        assert_eq!(grupos.len(), 2);
+        let assuntos: Vec<&str> = grupos.iter().map(|g| g.assunto.as_str()).collect();
+        assert_eq!(assuntos, vec!["pauta", "ci"]);
+        assert_eq!(grupos[0].avisos.len(), 3);
+        assert_eq!(grupos[0].prioridade, Prioridade::Alta);
+    }
+
+    #[test]
+    fn pausa_global_prevalece_sobre_tudo() {
+        let t = agora();
+        let modos = Modos {
+            pausa_global: true,
+            regra_do_app: Some(RegraApp {
+                contexto: Contexto::Normal,
+                permite: true,
+            }),
+            excecoes_criticas: vec!["pagamento".into()],
+            ..Modos::default()
+        };
+        for p in todas() {
+            for contexto in [Contexto::Normal, Contexto::Reuniao, Contexto::Programacao] {
+                let a = aviso("p", "pagamento", p);
+                assert!(
+                    matches!(
+                        decidir(&a, contexto, &modos, t, MEIO_DIA, Some(true)),
+                        Veredito::Bloquear { .. }
+                    ),
+                    "{p:?} {contexto:?}"
+                );
+            }
+        }
+        assert!(retorno_do_windows(&[aviso("p", "x", Prioridade::Critica)], &modos, t).is_empty());
+    }
+
+    #[test]
+    fn privado_nao_e_concentracao_nem_pausa() {
+        let t = agora();
+        let publico = Modos::default();
+        let privado = Modos {
+            privado: true,
+            ..Modos::default()
+        };
+        for p in todas() {
+            for contexto in [
+                Contexto::Normal,
+                Contexto::Reuniao,
+                Contexto::Jogo,
+                Contexto::Programacao,
+            ] {
+                let a = aviso("q", "x", p);
+                assert_eq!(
+                    decidir(&a, contexto, &privado, t, MEIO_DIA, Some(true)),
+                    decidir(&a, contexto, &publico, t, MEIO_DIA, Some(true)),
+                    "{p:?} {contexto:?}"
+                );
+            }
+        }
+        // Privado sozinho não é pausa: a crítica normal sai.
+        assert!(matches!(
+            decidir(
+                &aviso("q", "x", Prioridade::Critica),
+                Contexto::Normal,
+                &privado,
+                t,
+                MEIO_DIA,
+                None
+            ),
+            Veredito::Entregar { .. }
+        ));
+    }
+
+    #[test]
+    fn silencio_cruzando_meia_noite() {
+        let t = agora();
+        let modos = Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Modos::default()
+        };
+        let critica = aviso("c", "x", Prioridade::Critica);
+        let seguro = |m: u32| {
+            matches!(
+                decidir(&critica, Contexto::Normal, &modos, t, m, None),
+                Veredito::Segurar { .. }
+            )
+        };
+        assert!(seguro(23 * 60));
+        assert!(seguro(0));
+        assert!(seguro(6 * 60 + 59));
+        assert!(!seguro(7 * 60));
+        assert!(!seguro(MEIO_DIA));
+        // Janela que não cruza a meia-noite.
+        let tarde = Modos {
+            silencio_inicio_min: Some(13 * 60),
+            silencio_fim_min: Some(14 * 60),
+            ..Modos::default()
+        };
+        assert!(matches!(
+            decidir(&critica, Contexto::Normal, &tarde, t, 13 * 60 + 30, None),
+            Veredito::Segurar { .. }
+        ));
+        assert!(matches!(
+            decidir(&critica, Contexto::Normal, &tarde, t, 14 * 60, None),
+            Veredito::Entregar { .. }
+        ));
+        // Valores inválidos ou início igual ao fim não seguram nada.
+        assert!(!janela_de_silencio(100, Some(50), Some(50)));
+        assert!(!janela_de_silencio(100, Some(2000), Some(5)));
+    }
+
+    #[test]
+    fn informativo_vai_para_o_resumo_e_relevante_para_a_ilha() {
+        let t = agora();
+        let modos = Modos::default();
+        let info = aviso("i", "ci", Prioridade::Informativa);
+        assert_eq!(
+            decidir(&info, Contexto::Normal, &modos, t, MEIO_DIA, None),
+            Veredito::Entregar {
+                canais: vec![Canal::Resumo]
+            }
+        );
+        for p in [
+            Prioridade::Critica,
+            Prioridade::Alta,
+            Prioridade::Media,
+            Prioridade::Baixa,
+        ] {
+            let a = aviso("r", "x", p);
+            match decidir(&a, Contexto::Normal, &modos, t, MEIO_DIA, None) {
+                Veredito::Entregar { canais } => {
+                    assert!(canais.contains(&Canal::Ilha), "{p:?} sem ilha");
+                    assert!(!canais.contains(&Canal::Resumo), "{p:?} no resumo");
+                }
+                outro => panic!("{p:?} deveria sair: {outro:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn ignorar_sugestoes_reduz_frequencia_sem_silenciar_critica() {
+        let poucas = FrequenciaSugestoes {
+            ignoradas_seguidas: 2,
+        };
+        let muitas = FrequenciaSugestoes {
+            ignoradas_seguidas: 3,
+        };
+        assert!(!reduzir_frequencia(&poucas, Prioridade::Baixa));
+        assert!(reduzir_frequencia(&muitas, Prioridade::Baixa));
+        assert!(reduzir_frequencia(&muitas, Prioridade::Informativa));
+        assert!(reduzir_frequencia(&muitas, Prioridade::Media));
+        // Crítica e alta nunca são reduzidas.
+        assert!(!reduzir_frequencia(&muitas, Prioridade::Critica));
+        assert!(!reduzir_frequencia(&muitas, Prioridade::Alta));
+        // A redução não muda a decisão: crítica normal continua saindo.
+        let t = agora();
+        assert!(matches!(
+            decidir(
+                &aviso("c", "x", Prioridade::Critica),
+                Contexto::Normal,
+                &Modos::default(),
+                t,
+                MEIO_DIA,
+                None
+            ),
+            Veredito::Entregar { .. }
+        ));
+    }
+
+    #[test]
+    fn ensaio_decide_igual_a_execucao() {
+        let t = agora();
+        let modos = Modos {
+            regra_do_app: Some(RegraApp {
+                contexto: Contexto::Jogo,
+                permite: true,
+            }),
+            ..Modos::default()
+        };
+        let eventos: Vec<(Aviso, Contexto)> = todas()
+            .into_iter()
+            .enumerate()
+            .flat_map(|(i, p)| {
+                [Contexto::Normal, Contexto::Jogo]
+                    .into_iter()
+                    .map(move |c| (aviso(&format!("e{i}-{c:?}"), "x", p), c))
+            })
+            .collect();
+        let ensaio = Ensaio {
+            eventos: eventos.clone(),
+            modos: modos.clone(),
+            minuto_do_dia: MEIO_DIA,
+            agora_ms: t,
+            versao_regra: 1,
+        };
+        let previas = ensaiar(&ensaio, Some(true));
+        assert_eq!(previas.len(), eventos.len());
+        for (previa, (aviso, contexto)) in previas.iter().zip(eventos.iter()) {
+            assert_eq!(previa.aviso_id, aviso.id);
+            assert_eq!(
+                previa.veredito,
+                decidir(aviso, *contexto, &modos, t, MEIO_DIA, Some(true))
+            );
+        }
+    }
+
+    #[test]
+    fn ensaio_nao_tem_efeitos_e_e_deterministico() {
+        let t = agora();
+        let ensaio = Ensaio {
+            eventos: vec![(aviso("a", "x", Prioridade::Alta), Contexto::Foco)],
+            modos: com_concentracao(t),
+            minuto_do_dia: MEIO_DIA,
+            agora_ms: t,
+            versao_regra: 7,
+        };
+        let antes = ensaio.clone();
+        let primeira = ensaiar(&ensaio, None);
+        let segunda = ensaiar(&ensaio, None);
+        assert_eq!(primeira, segunda);
+        assert_eq!(ensaio, antes, "ensaiar não pode mudar o ensaio");
+        assert!(matches!(primeira[0].veredito, Veredito::Segurar { .. }));
+        assert_eq!(primeira[0].o_que_foi_impedido, "sairia por ilha, toast");
+    }
+
+    #[test]
+    fn editar_a_regra_invalida_a_previa() {
+        let t = agora();
+        let aviso_jogo = aviso("j", "build", Prioridade::Alta);
+        let versao_1 = Ensaio {
+            eventos: vec![(aviso_jogo.clone(), Contexto::Jogo)],
+            modos: Modos::default(),
+            minuto_do_dia: MEIO_DIA,
+            agora_ms: t,
+            versao_regra: 1,
+        };
+        let previa = ensaiar(&versao_1, Some(true));
+        assert!(previa_valida(versao_1.versao_regra, 1));
+        // O dono edita a regra: a versão sobe e a prévia antiga deixa de valer.
+        let mut editada = versao_1.clone();
+        editada.modos.regra_do_app = Some(RegraApp {
+            contexto: Contexto::Jogo,
+            permite: false,
+        });
+        editada.versao_regra = 2;
+        assert!(!previa_valida(versao_1.versao_regra, editada.versao_regra));
+        let nova = ensaiar(&editada, Some(true));
+        assert_ne!(previa[0].veredito, nova[0].veredito);
+    }
+
+    #[test]
+    fn retorno_do_windows_nao_repete_e_respeita_pausa() {
+        let t = agora();
+        let retidos = [
+            aviso("a", "x", Prioridade::Alta),
+            aviso("b", "y", Prioridade::Informativa),
+        ];
+        let primeiro = retorno_do_windows(&retidos, &Modos::default(), t);
+        assert_eq!(primeiro.len(), 2);
+        // Depois de entregue, o chamador marca os avisos como resolvidos: nada se repete.
+        let entregues: Vec<Aviso> = retidos
+            .iter()
+            .cloned()
+            .map(|mut a| {
+                a.resolvido = true;
+                a
+            })
+            .collect();
+        assert!(retorno_do_windows(&entregues, &Modos::default(), t).is_empty());
+        // Pausa global segue ligada: volta vazio.
+        let pausado = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        assert!(retorno_do_windows(&retidos, &pausado, t).is_empty());
+        // Concentração ainda ativa também não libera.
+        assert!(retorno_do_windows(&retidos, &com_concentracao(t), t).is_empty());
+        // Entrada inalterada: o retorno é só leitura.
+        assert!(!retidos[0].resolvido);
+    }
+}
