@@ -50,3 +50,7 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP01 conversas (devo responder / aguardo) | — | não integradas | NOT_RUN | AP01.3 aberta |
 | AP01 resposta antes da entrega e segunda abertura do dia | — | funções puras testadas, não ligadas à entrega | NOT_VERIFIED na entrega | ligar em passo seguinte |
 | AP01 no Windows real | — | — | NOT_RUN | CP6 e CP9 do dono |
+| AP04 três cenários (direto, sugestão, recorrente), edição de escopo, permissão vencida | `cargo test --lib proativo::missao`, 21 aprovados | pedido direto autorizado começa; sugestão e recorrente aguardam aprovação; editar invalida | PASS sintético | `proativo/missao.rs` |
+| AP04 só leitura, revogação na pausa, terceiros, chat x agendador | idem | `decidir_passo` para antes de escrever; envio a terceiros sempre pede clique | PASS sintético | `proativo/missao.rs` |
+| AP04 queda após digitar, documento trocado, sem duplicar | idem | confirmado nunca repete; incerto revalida e sem prova pede o dono | PASS sintético | `proativo/missao.rs` |
+| AP04 execução real entre navegador e editor | — | não há execução real | NOT_RUN | teste com o dono |
