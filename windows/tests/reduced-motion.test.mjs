@@ -339,7 +339,7 @@ test("DesktopMochi zeros gaze, disables dancing, and uses event-driven redraws u
 });
 
 test("style.css reduced-motion media query disables scale transforms and right transitions", () => {
-  const css = readFileSync(styleCssPath, "utf8");
+  const css = readFileSync(styleCssPath, "utf8").replace(/\r\n/g, "\n");
   const blocks = [];
   let cursor = 0;
   while (true) {
@@ -368,7 +368,9 @@ test("style.css reduced-motion media query disables scale transforms and right t
   const block = blocks.join("\n");
 
   const ruleBody = (selector) => {
-    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const escaped = selector
+      .replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+      .replace(/\s+/g, "\\s+");
     const m = block.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
     assert.ok(m, `missing reduced-motion rule for ${selector}`);
     return m[1];
