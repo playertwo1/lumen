@@ -432,6 +432,7 @@ export interface DiffManagedBlockOptions<T> {
   doneNote?: (item: T, install: boolean) => string;
   extraBody?: (item: T) => (HTMLElement | null | false)[];
   refreshOnMount?: boolean;
+  anchor?: string;
 }
 
 export function diffManagedBlock<T>(
@@ -448,6 +449,7 @@ export function diffManagedBlock<T>(
     head,
     body,
   );
+  if (opts.anchor) block.dataset.anchor = opts.anchor;
 
   async function refresh() {
     const fresh = await opts.refresh(item);

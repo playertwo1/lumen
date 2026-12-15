@@ -1250,8 +1250,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       void show(current);
     },
     current: () => current,
-    navigate: (page: PageId, target?: HubNavigationTarget) =>
-      void show(page, undefined, { userInitiated: true, target }),
+    navigate: (
+      page: PageId,
+      target?: HubNavigationTarget,
+      targetAnchor?: string,
+    ) => show(page, targetAnchor, { userInitiated: true, target }),
     openPalette: () => openPalette(),
     closePalette: () => palette?.close(),
     refreshCounters,

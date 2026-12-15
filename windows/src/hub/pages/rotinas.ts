@@ -55,6 +55,7 @@ import {
   hubDrafts,
 } from "../drafts";
 import {
+  anchor,
   assistantCard,
   button,
   cardHeading,
@@ -107,7 +108,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   const report = liveBannerSlot({ class: "hub-note" });
   const stateBox = h("div", { class: "hub-state-slot" });
   const proposalsBox = h("div", { class: "av-list" });
-  const listBox = h("div", { class: "av-list" });
+  const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const formBox = h("div", { class: "av-settings" });
   page.append(message.el, report.el, stateBox, proposalsBox, listBox, formBox);
 
@@ -1013,20 +1014,22 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
-  const reload = () => {
-    if (left) return;
+  const reload = (): Promise<void> => {
+    if (left) return Promise.resolve();
     if (!view) {
       clear(stateBox);
       stateBox.append(loadingState(t("Loading routines…")));
     }
-    void RotinasBridge.view().then(show);
+    return RotinasBridge.view().then(show);
   };
-  const unlisten = await onEvent("rotinas-changed", reload);
-  reload();
+  const unlisten = await onEvent("rotinas-changed", () => {
+    void reload();
+  });
   ctx.onLeave = () => {
     left = true;
     flushBuilderDraft?.();
     flushBuilderDraft = null;
     unlisten();
   };
+  await reload();
 }

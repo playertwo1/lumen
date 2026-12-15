@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
 import {
@@ -22,6 +23,7 @@ installFakeDom();
 document.visibilityState = "hidden";
 document.addEventListener = () => {};
 document.documentElement = { dataset: {} };
+document.getElementById = (id) => document.body.querySelector(`#${id}`);
 window.addEventListener = () => {};
 
 registerHooks({
@@ -48,6 +50,7 @@ const {
   NOTCH_PAGES,
   ONBOARDING_PAGES,
   PILOT_PAGES,
+  startHub,
   visibleSearchPages,
 } = await import("../src/hub/shell.ts");
 const ALL_PAGES = [
@@ -248,9 +251,8 @@ test("SettingsSearch - claude and mail queries return localized Pages and Settin
       const claudePages = claudeHits
         .filter((h) => h.kind === "page")
         .map((h) => h.entry.page);
-      const claudeSettings = claudeHits
-        .filter((h) => h.kind === "setting")
-        .map((h) => t(h.entry.title));
+      const claudeSettingHits = claudeHits.filter((h) => h.kind === "setting");
+      const claudeSettings = claudeSettingHits.map((h) => t(h.entry.title));
       assert.ok(
         claudePages.includes("agents"),
         `${lang}: claude should find agents page`,
@@ -260,7 +262,15 @@ test("SettingsSearch - claude and mail queries return localized Pages and Settin
         `${lang}: claude should find chat page`,
       );
       assert.ok(claudeSettings.includes("Claude Code"));
-      assert.ok(claudeSettings.includes("Claude Desktop"));
+      assert.ok(
+        claudeSettingHits.some(
+          (h) =>
+            h.entry.id === "pills.main" &&
+            h.entry.page === "pills" &&
+            h.label === "Claude Desktop",
+        ),
+        `${lang}: claude should route Claude Desktop to pills.main`,
+      );
       assert.ok(claudeSettings.includes(t("Anthropic API")));
       for (const hit of claudeHits) {
         const title =
@@ -1507,5 +1517,403 @@ test("CommandPalette - clipboard scope searches, copies via ClipboardBridge.copy
     setLanguage("en");
     globalThis.localStorage = prevStorage;
     globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
+});
+
+test("SettingsSearch - every PAGE_SEARCH_META section has a matching DOM anchor and dead entries are removed", () => {
+  const removedDeadIds = [
+    "flow.ai",
+    "general.demo",
+    "general.hotkey",
+    "agents.claude-desktop",
+    "voice.language",
+    "voice.history",
+  ];
+  const allSectionIds = Object.values(PAGE_SEARCH_META).flatMap((m) =>
+    m.sections.map((s) => s.id),
+  );
+  for (const deadId of removedDeadIds) {
+    assert.ok(
+      !allSectionIds.includes(deadId),
+      `stale section "${deadId}" must not exist in PAGE_SEARCH_META`,
+    );
+  }
+
+  // Hotkey and Claude Desktop queries still resolve to valid relocated sections.
+  const getPageTitle = (id) =>
+    ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
+  const pages = visibleSearchPages("windows", true);
+  const visible = new Set(pages.map((p) => p.id));
+
+  for (const query of ["hotkey", "Show island with shortcut"]) {
+    const hits = searchSettings(query, getPageTitle, {
+      pages,
+      visiblePages: visible,
+      platform: "windows",
+    });
+    assert.ok(
+      hits.some(
+        (h) =>
+          h.kind === "setting" &&
+          h.entry.page === "shortcuts" &&
+          h.entry.id === "shortcuts.global",
+      ),
+      `query "${query}" must resolve to shortcuts.global`,
+    );
+  }
+  const claudeDesktopHits = searchSettings("Claude Desktop", getPageTitle, {
+    pages,
+    visiblePages: visible,
+    platform: "windows",
+  });
+  assert.ok(
+    claudeDesktopHits.some(
+      (h) =>
+        h.kind === "setting" &&
+        h.entry.page === "pills" &&
+        h.entry.id === "pills.main",
+    ),
+    'query "Claude Desktop" must resolve to pills.main',
+  );
+
+  // Map every PageId to the renderer source file(s) responsible for its DOM anchors.
+  const PAGE_RENDERER_FILES = {
+    dictation: ["../src/hub/pages/dictation.ts"],
+    notes: ["../src/hub/pages/notes.ts"],
+    tasks: ["../src/hub/pages/tasks.ts"],
+    insights: ["../src/hub/pages/insights.ts"],
+    dictionary: ["../src/hub/pages/words.ts"],
+    snippets: ["../src/hub/pages/words.ts"],
+    styles: ["../src/hub/pages/styles.ts"],
+    flowsettings: ["../src/hub/pages/flowsettings.ts"],
+    general: ["../src/settings/page-general.ts"],
+    pills: ["../src/settings/page-pills.ts"],
+    agents: ["../src/settings/page-agents.ts", "../src/settings/agents.ts"],
+    chat: ["../src/settings/page-chat.ts"],
+    integrations: ["../src/settings/page-integrations.ts"],
+    phone: ["../src/settings/phone.ts"],
+    voice: ["../src/hub/pages/voice.ts"],
+    shortcuts: ["../src/settings/page-shortcuts.ts"],
+    clima: ["../src/hub/pages/clima.ts"],
+    mailOverview: ["../src/hub/pages/mail.ts"],
+    mailRules: ["../src/hub/pages/mail.ts"],
+    mailBanned: ["../src/hub/pages/mail.ts"],
+    mailVIP: ["../src/hub/pages/mail.ts"],
+    kanban: ["../src/hub/pages/kanban.ts"],
+    agenda: ["../src/hub/pages/agenda.ts"],
+    avisos: ["../src/hub/pages/avisos.ts"],
+    vigia: ["../src/hub/pages/vigia.ts"],
+    rotinas: ["../src/hub/pages/rotinas.ts"],
+    ajudantes: ["../src/hub/pages/ajudantes.ts"],
+    computador: ["../src/hub/pages/computador.ts"],
+    navegacaoWeb: ["../src/hub/pages/navegacaoweb.ts"],
+    actionCards: ["../src/hub/pages/actioncards.ts"],
+    onboarding: ["../src/hub/pages/onboarding.ts"],
+  };
+
+  const DYNAMIC_AGENT_IDS = new Set([
+    "agents.gemini",
+    "agents.antigravity",
+    "agents.codex",
+    "agents.copilot",
+    "agents.muse",
+    "agents.opencode",
+    "agents.amp",
+    "agents.hermes",
+  ]);
+
+  const missing = [];
+  for (const [pageId, meta] of Object.entries(PAGE_SEARCH_META)) {
+    const files = PAGE_RENDERER_FILES[pageId];
+    assert.ok(files, `PAGE_RENDERER_FILES must declare renderer for ${pageId}`);
+    const combinedSource = files
+      .map((rel) => readFileSync(new URL(rel, import.meta.url), "utf8"))
+      .join("\n");
+
+    for (const section of meta.sections) {
+      if (DYNAMIC_AGENT_IDS.has(section.id)) {
+        const hasDynamicPattern =
+          /anchor:\s*`agents\.\$\{initial\.id\}`/.test(combinedSource) ||
+          combinedSource.includes(`"${section.id}"`);
+        if (!hasDynamicPattern) missing.push(`${pageId}:${section.id}`);
+        continue;
+      }
+      const escaped = section.id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const anchorPattern = new RegExp(
+        `(?:anchor|anchorGroup|setAnchor)\\(\\s*"${escaped}"|\\.dataset\\.anchor\\s*=[^\\n]*"${escaped}"|"data-anchor"\\s*:\\s*"${escaped}"`,
+      );
+      if (!anchorPattern.test(combinedSource)) {
+        missing.push(`${pageId}:${section.id}`);
+      }
+    }
+  }
+  assert.deepEqual(
+    missing,
+    [],
+    `PAGE_SEARCH_META sections missing matching DOM anchors: ${missing.join(", ")}`,
+  );
+});
+
+test("Hub navigation - show(page, targetAnchor) scrolls, glows, focuses, awaits Assistant reloads, and survives diagnostic redraws", async () => {
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  const prevEventInternals = globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__;
+  let releaseCompDiag;
+  let releaseWebDiag;
+
+  globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: () => {},
+  };
+  globalThis.__TAURI_INTERNALS__ = {
+    transformCallback: () => 1,
+    unregisterCallback: () => {},
+    invoke: async (cmd) => {
+      if (cmd.startsWith("plugin:event|")) return 1;
+      if (cmd === "proativo_view") {
+        await new Promise((r) => setTimeout(r, 5));
+        return {
+          avisos: [],
+          held: [],
+          promises: [],
+          chats: [],
+          rules: [],
+          quietStart: 22,
+          quietEnd: 8,
+          isQuiet: false,
+          autoPaused: false,
+          defaultHours: 4,
+          groupHours: 12,
+          brain: "ok",
+        };
+      }
+      if (cmd === "vigia_view") {
+        await new Promise((r) => setTimeout(r, 5));
+        return {
+          summaryOn: false,
+          summaryHour: 8,
+          summaryMinute: 0,
+          summaryDay: "",
+          beforeOn: false,
+          ownChat: false,
+          vigias: [],
+          chats: [],
+          recent: [],
+          latestSummary: null,
+          recentAlerts: [],
+          recentBefores: [],
+          maxVigias: 12,
+          minInterval: 1,
+          maxInterval: 1440,
+          defaults: { message: 5, mail: 5, ci: 10, taskToday: 30, quota: 15 },
+          running: false,
+        };
+      }
+      if (cmd === "rotinas_view") {
+        await new Promise((r) => setTimeout(r, 5));
+        return {
+          rotinas: [],
+          propostas: [],
+          ferramentas: [],
+          maxPassos: 20,
+          maxNome: 40,
+        };
+      }
+      if (cmd === "computador_config") {
+        return {
+          ligado: false,
+          escopo: "lista",
+          aprovacao: "cada",
+          apps: [],
+          shift_direito: false,
+        };
+      }
+      if (cmd === "computador_diagnostico") {
+        await new Promise((resolve) => (releaseCompDiag = resolve));
+        return { estado: "pronto", versao: "1.0.0" };
+      }
+      if (cmd === "web_config") {
+        return { ligado: false, dominios: [] };
+      }
+      if (cmd === "web_diagnostico") {
+        await new Promise((resolve) => (releaseWebDiag = resolve));
+        return { estado: "pronto", versao: "1.0.0", aberto: false };
+      }
+      if (cmd === "flow_status") {
+        return {
+          enabled: false,
+          models: { whisper: { state: "missing" } },
+          hasClaudeKey: false,
+          prefs: { voice: false, voiceViaChat: false, voiceOutput: "system" },
+        };
+      }
+      if (cmd === "flow_prefs") {
+        return {
+          voice: false,
+          voiceViaChat: false,
+          voiceOutput: "system",
+          voiceGender: "female",
+        };
+      }
+      return null;
+    },
+  };
+
+  const { avisosPage } = await import("../src/hub/pages/avisos.ts");
+  const { vigiaPage } = await import("../src/hub/pages/vigia.ts");
+  const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
+  const { computadorPage } = await import("../src/hub/pages/computador.ts");
+  const { navegacaoWebPage } = await import("../src/hub/pages/navegacaoweb.ts");
+  const { voicePage } = await import("../src/hub/pages/voice.ts");
+  const { generalSection } = await import("../src/settings/page-general.ts");
+  const { buildPillsPage } = await import("../src/settings/page-pills.ts");
+  const { settingsState } = await import("../src/settings/context.ts");
+  const { claudeSection } = await import("../src/settings/page-agents.ts");
+  const { agentsSection } = await import("../src/settings/agents.ts");
+  const { buildShortcutsPage } = await import(
+    "../src/settings/page-shortcuts.ts"
+  );
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  const scrolled = [];
+
+  // Spy on scrollIntoView across created fake elements by patching prototype.
+  const proto = Object.getPrototypeOf(root);
+  const origScrollIntoView = proto.scrollIntoView;
+  proto.scrollIntoView = function (opts) {
+    scrolled.push({ anchor: this.dataset.anchor, opts });
+  };
+
+  try {
+    const hub = await startHub(root, {
+      version: "test",
+      flowPages: {
+        avisos: avisosPage,
+        vigia: vigiaPage,
+        rotinas: rotinasPage,
+        computador: computadorPage,
+        navegacaoWeb: navegacaoWebPage,
+        voice: voicePage,
+      },
+      renderNotch: async (page, target) => {
+        settingsState.root = target;
+        if (page === "general") {
+          target.append(generalSection([document.createElement("div")], []));
+        } else if (page === "pills") {
+          const build = await buildPillsPage(target);
+          if (build) target.append(...build());
+        } else if (page === "agents") {
+          target.append(
+            claudeSection({
+              installed: false,
+              planRelayInstalled: false,
+              settingsPath: "",
+              hookPath: "",
+              hookReady: false,
+            }),
+            agentsSection([
+              {
+                id: "codex",
+                name: "Codex",
+                path: "/tmp/codex",
+                installed: false,
+                hookReady: true,
+                approvals: false,
+                note: "",
+              },
+            ]),
+          );
+        } else if (page === "shortcuts") {
+          const build = await buildShortcutsPage(target);
+          if (build) target.append(...build());
+        }
+      },
+    });
+
+    const cases = [
+      ["general", "general.sound"],
+      ["general", "general.vitals"],
+      ["general", "general.language"],
+      ["pills", "pills.main"],
+      ["agents", "agents.claude"],
+      ["agents", "agents.codex"],
+      ["shortcuts", "shortcuts.global"],
+      ["shortcuts", "shortcuts.island"],
+      ["voice", "voice.wake"],
+      ["voice", "voice.tts"],
+      ["avisos", "avisos.quiet"],
+      ["vigia", "vigia.summary"],
+      ["rotinas", "rotinas.list"],
+    ];
+
+    for (const [page, anchorId] of cases) {
+      scrolled.length = 0;
+      await hub.navigate(page, undefined, anchorId);
+      const targetEl = root.querySelector(`[data-anchor="${anchorId}"]`);
+      assert.ok(targetEl, `${page}: must render [data-anchor="${anchorId}"]`);
+      assert.equal(
+        scrolled.at(-1)?.anchor,
+        anchorId,
+        `${page}: scrollIntoView must target ${anchorId}`,
+      );
+      assert.ok(
+        targetEl.classList.contains("hub-card-glowing"),
+        `${page}: ${anchorId} must receive .hub-card-glowing`,
+      );
+      assert.equal(
+        document.activeElement,
+        targetEl,
+        `${page}: keyboard focus must move to ${anchorId}`,
+      );
+      if (
+        anchorId === "avisos.quiet" ||
+        anchorId === "vigia.summary" ||
+        anchorId === "rotinas.list"
+      ) {
+        assert.ok(
+          targetEl.childNodes.length > 0,
+          `${page}: ${anchorId} must be populated before show() finishes`,
+        );
+      }
+    }
+
+    // Diagnostic redraws on computador and navegacaoWeb must preserve glow and focus on persistent box.
+    scrolled.length = 0;
+    await hub.navigate("computador", undefined, "computador.control");
+    const compBox = root.querySelector('[data-anchor="computador.control"]');
+    assert.ok(compBox?.classList.contains("hub-card-glowing"));
+    assert.equal(document.activeElement, compBox);
+    releaseCompDiag?.();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(
+      compBox.classList.contains("hub-card-glowing"),
+      "computador.control must keep .hub-card-glowing after diagnostico() redraw",
+    );
+    assert.equal(
+      document.activeElement,
+      compBox,
+      "computador.control must keep focus after diagnostico() redraw",
+    );
+
+    scrolled.length = 0;
+    await hub.navigate("navegacaoWeb", undefined, "navegacaoWeb.browser");
+    const webBox = root.querySelector('[data-anchor="navegacaoWeb.browser"]');
+    assert.ok(webBox?.classList.contains("hub-card-glowing"));
+    assert.equal(document.activeElement, webBox);
+    releaseWebDiag?.();
+    await new Promise((r) => setTimeout(r, 10));
+    assert.ok(
+      webBox.classList.contains("hub-card-glowing"),
+      "navegacaoWeb.browser must keep .hub-card-glowing after diagnostico() redraw",
+    );
+    assert.equal(
+      document.activeElement,
+      webBox,
+      "navegacaoWeb.browser must keep focus after diagnostico() redraw",
+    );
+  } finally {
+    proto.scrollIntoView = origScrollIntoView;
+    root.remove();
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+    globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = prevEventInternals;
   }
 });

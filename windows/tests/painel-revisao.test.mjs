@@ -259,7 +259,8 @@ test("Hub: avisos, rotinas e vigia largam o ouvinte do evento ao sair", async ()
   ];
   for (const [open, event] of pages) {
     const ctx = { hero: () => root(), status: {}, navigate() {} };
-    await open(root(), ctx);
+    void open(root(), ctx);
+    await flush();
     assert.equal(typeof ctx.onLeave, "function");
     assert.ok(
       !unlistened.includes(event),

@@ -24,7 +24,35 @@ class FakeElement {
     this.listeners = new Map();
     this.className = "";
     this.title = "";
-    this.dataset = {};
+    this.dataset = new Proxy(
+      {},
+      {
+        get: (_target, prop) => {
+          if (typeof prop !== "string") return undefined;
+          const attr = `data-${prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+          return this.attributes.get(attr);
+        },
+        set: (_target, prop, value) => {
+          if (typeof prop === "string") {
+            const attr = `data-${prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+            this.attributes.set(attr, String(value));
+          }
+          return true;
+        },
+        deleteProperty: (_target, prop) => {
+          if (typeof prop === "string") {
+            const attr = `data-${prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+            this.attributes.delete(attr);
+          }
+          return true;
+        },
+        has: (_target, prop) => {
+          if (typeof prop !== "string") return false;
+          const attr = `data-${prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`)}`;
+          return this.attributes.has(attr);
+        },
+      },
+    );
     this.scrollTop = 0;
     this.scrollHeight = 0;
     if (

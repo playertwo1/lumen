@@ -33,6 +33,7 @@ import { t } from "../../i18n/i18n";
 import { clear, h, setExpanded } from "../../views/dom";
 import type { HubContext } from "../shell";
 import {
+  anchor,
   assistantCard,
   button,
   contextualButton,
@@ -64,7 +65,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const noticesBox = h("div", { class: "av-list" });
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
-  const settingsBox = h("div", { class: "av-settings" });
+  const settingsBox = anchor(
+    "avisos.quiet",
+    h("div", { class: "av-settings" }),
+  );
   page.append(
     message.el,
     brain,
@@ -744,13 +748,18 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     drawSettings(view);
   }
 
-  const reload = () => {
-    if (!left) void AvisosBridge.view().then(show);
+  const reload = (): Promise<void> => {
+    if (left) return Promise.resolve();
+    return AvisosBridge.view().then((result) => {
+      if (!left) show(result);
+    });
   };
-  const unlisten = await onEvent("proativo-changed", reload);
-  reload();
+  const unlisten = await onEvent("proativo-changed", () => {
+    void reload();
+  });
   ctx.onLeave = () => {
     left = true;
     unlisten();
   };
+  await reload();
 }

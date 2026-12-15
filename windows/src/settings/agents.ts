@@ -387,6 +387,7 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
 
   const block = diffManagedBlock({
     initial,
+    anchor: `agents.${initial.id}`,
     name: (status) => status.name,
     path: (status) => status.path,
     statusOk: (status) => status.installed,
