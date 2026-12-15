@@ -22,9 +22,7 @@ body.settings-window {
 }
 
 #settings-root {
-  --font: system-ui, "Segoe UI Variable Text", "Segoe UI", "Nirmala UI", "Microsoft YaHei UI",
-    "Microsoft YaHei", "Noto Sans", "Noto Sans Devanagari", "Noto Sans Bengali", "Noto Sans Arabic",
-    "Noto Sans CJK SC", "Noto Sans SC", "Droid Sans Fallback", sans-serif;
+  --font: var(--hub-font);
   --mono: "Cascadia Mono", "Consolas", ui-monospace, monospace;
   --hairline: rgba(255, 255, 255, 0.07);
   padding: 22px 24px 32px;
@@ -229,22 +227,28 @@ body.settings-window {
 #settings-root input[type="number"],
 #settings-root input[type="text"],
 #settings-root input[type="password"],
+#settings-root input[type="time"],
+#settings-root input[type="url"],
+#settings-root textarea,
 #settings-root select {
   font: 400 12.5px var(--font);
-  background: rgba(255, 255, 255, 0.07);
+  background: var(--hub-field);
   border: 1px solid var(--control-border);
-  border-radius: 10px;
-  color: var(--ink);
+  border-radius: var(--radius-md);
+  color: var(--hub-text);
   padding: 5px 8px;
 }
 
-#settings-root input::placeholder {
+#settings-root input::placeholder,
+#settings-root textarea::placeholder {
   color: var(--dim-2);
 }
 
 #settings-root input:focus,
+#settings-root textarea:focus,
 #settings-root select:focus {
-  border-color: rgba(255, 255, 255, 0.28);
+  border-color: var(--hub-accent);
+  box-shadow: 0 0 0 2px rgba(233, 154, 61, 0.22);
 }
 
 /* The popup is drawn by the OS: give it an explicit pair of colours rather than
@@ -593,8 +597,10 @@ html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"]
   #settings-root select,
   #settings-root input[type="text"],
   #settings-root input[type="password"],
+  #settings-root input[type="time"],
   #settings-root input[type="url"],
-  #settings-root input[type="number"] {
+  #settings-root input[type="number"],
+  #settings-root textarea {
     max-width: 100%;
     min-width: 0;
   }
