@@ -2607,7 +2607,9 @@ export async function tasksPage(
             : h(
                 "div",
                 { class: "hub-card tasks-group-card" },
-                ...sec.items.map((it) => renderTaskCard(it, it.id === rovingId)),
+                ...sec.items.map((it) =>
+                  renderTaskCard(it, it.id === rovingId),
+                ),
               ),
         ),
       );
