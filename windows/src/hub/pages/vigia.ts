@@ -4,6 +4,7 @@
 // compromisso, tarefa ou e-mail entram na tela como texto (textContent), nunca como HTML.
 
 import { liveBannerSlot } from "../../core/live-region";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { Bridge, onEvent } from "../../core/bridge";
@@ -560,10 +561,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
             button(
               t("Add a watcher"),
               () => {
-                addBox.scrollIntoView?.({
-                  behavior: "smooth",
-                  block: "center",
-                });
+                scrollIntoViewRespectingMotion(addBox, { block: "center" });
                 const firstControl = addBox.querySelector?.(
                   "select, input",
                 ) as HTMLElement | null;

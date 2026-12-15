@@ -1,4 +1,5 @@
 @import "../focus-tokens.css";
+@import "../motion-tokens.css";
 @import "../tokens.css";
 @import "../core/targets.css";
 
@@ -592,6 +593,12 @@
 
 .pn-btn:active {
   transform: scale(0.96);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pn-btn:active {
+    transform: none;
+  }
 }
 
 .pn-btn.primary {
