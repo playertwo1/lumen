@@ -40,6 +40,7 @@ use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
 use self::motor::Env;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
+use crate::vigia::pauta::Sinal;
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::resposta::{self, Effective, Status};
 use crate::whatsapp::store::Store;
@@ -105,6 +106,47 @@ pub(crate) fn summary_chat_counts_with_state(
         .count();
     let waiting_other = motor::waiting_other_count(store, state, now_ms);
     (waiting, waiting_other)
+}
+
+/// AP01.3: as conversas da pauta do dia, cada uma com o id do cartão (hash do id da conversa) e o
+/// sinal. Sem silenciadas e sem as que já foram respondidas. Deve ser chamado dentro de
+/// `pessoal::with_store`, como `summary_chat_counts`. Não guarda nem devolve texto de mensagem.
+pub(crate) fn conversas_da_pauta(store: &Store, now_ms: i64) -> Vec<(String, Sinal)> {
+    let rt = runtime();
+    conversas_da_pauta_with_state(store, &rt.state, now_ms)
+}
+
+pub(crate) fn conversas_da_pauta_with_state(
+    store: &Store,
+    state: &State,
+    now_ms: i64,
+) -> Vec<(String, Sinal)> {
+    let threshold_days = state.followup_days();
+    store
+        .chat_ids()
+        .iter()
+        .filter_map(|chat| {
+            let cartao = kanban::card_id(chat);
+            if state.is_chat_muted(&cartao) {
+                return None;
+            }
+            // Mesma regra da contagem "esperando você": coluna "Precisa de você" e veredito.
+            let precisa = if kanban::column_of(store, chat) == Some(Column::NeedsYou) {
+                match resposta::effective(store, chat) {
+                    Effective::Needs => Some(Sinal::DevoResponder),
+                    Effective::Pending => Some(Sinal::OrigemAmbigua),
+                    Effective::NoReply => None,
+                }
+            } else {
+                None
+            };
+            let sinal = precisa.or_else(|| {
+                motor::is_waiting_other(store, chat, now_ms, threshold_days)
+                    .then_some(Sinal::AguardoResposta)
+            })?;
+            Some((cartao, sinal))
+        })
+        .collect()
 }
 
 /// Se o silêncio configurado pelo dono vale agora (22h às 7h por padrão, ou o que ele escolheu).
@@ -2023,5 +2065,105 @@ mod tests {
             at_ms: now,
         });
         assert_eq!(summary_chat_counts_with_state(&store, &state, now), (0, 0));
+    }
+
+    #[test]
+    fn conversas_da_pauta_separam_devo_responder_aguardo_e_ambiguo() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let aguardo = "5500000000003@s.whatsapp.net";
+        let ambigua = "5500000000004@s.whatsapp.net";
+        let respondida = "5500000000005@s.whatsapp.net";
+        let mut store = store();
+        // Precisa de resposta: a última é do outro e pergunta.
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Pode mandar o contrato?",
+                now - 5 * 3_600_000,
+            )],
+        );
+        // Aguardo: o dono falou por último há quatro dias.
+        store.upsert(
+            aguardo,
+            "Bruno Sintetico",
+            vec![msg("b1", true, "Conseguiu revisar?", now - 4 * 86_400_000)],
+        );
+        // Origem ambígua: "ok" com outras palavras, o modelo ainda não classificou.
+        store.upsert(
+            ambigua,
+            "Carla Sintetica",
+            vec![msg(
+                "c1",
+                false,
+                "ok, vou ver e te falo",
+                now - 5 * 3_600_000,
+            )],
+        );
+        // Respondida: o dono respondeu depois da pergunta.
+        store.upsert(
+            respondida,
+            "Dani Sintetica",
+            vec![
+                msg("d1", false, "Pode mandar?", now - 6 * 3_600_000),
+                msg("d2", true, "Mandei agora", now - 3_600_000),
+            ],
+        );
+        let state = State::default();
+        let mut got = conversas_da_pauta_with_state(&store, &state, now);
+        got.sort_by(|x, y| x.0.cmp(&y.0));
+        let esperado = {
+            let mut v = vec![
+                (kanban::card_id(A), Sinal::DevoResponder),
+                (kanban::card_id(aguardo), Sinal::AguardoResposta),
+                (kanban::card_id(ambigua), Sinal::OrigemAmbigua),
+            ];
+            v.sort_by(|x, y| x.0.cmp(&y.0));
+            v
+        };
+        assert_eq!(got, esperado, "a respondida fica de fora");
+
+        // A origem ambígua não entra na contagem "esperando você" do resumo.
+        assert_eq!(summary_chat_counts_with_state(&store, &state, now).0, 1);
+
+        // Cartão estável e sem o número da conversa.
+        let cartao = kanban::card_id(A);
+        assert!(got.iter().any(|(c, _)| *c == cartao));
+        assert!(!cartao.contains("5500000000001"));
+        assert_eq!(
+            conversas_da_pauta_with_state(&store, &state, now),
+            conversas_da_pauta_with_state(&store, &state, now),
+            "a mesma leitura dá o mesmo id"
+        );
+    }
+
+    #[test]
+    fn conversa_silenciada_sai_da_pauta() {
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg(
+                "a1",
+                false,
+                "Pode mandar o contrato?",
+                now - 5 * 3_600_000,
+            )],
+        );
+        let mut state = State::default();
+        assert_eq!(conversas_da_pauta_with_state(&store, &state, now).len(), 1);
+        let a_id = kanban::card_id(A);
+        state.push_rule(SuppressionRule {
+            id: hash_id("rl", &format!("mute-chat:{a_id}")),
+            kind: RuleKind::MuteChat,
+            chat_id: a_id,
+            at_ms: now,
+        });
+        assert!(conversas_da_pauta_with_state(&store, &state, now).is_empty());
     }
 }
