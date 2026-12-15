@@ -221,9 +221,9 @@
   gap: 16px;
 }
 
-/* Meu dia usa proporção equilibrada (42% / 58%) para dar largura legível às pendências sem alterar as outras abas. */
+/* Meu dia usa proporção equilibrada (43% / 57%) para dar largura legível às pendências sem alterar as outras abas. */
 .pn-split.pn-dia {
-  grid-template-columns: minmax(340px, 42%) minmax(0, 1fr);
+  grid-template-columns: minmax(320px, 43%) minmax(0, 1fr);
 }
 
 .pn-pane {
@@ -1257,6 +1257,10 @@
   .pn-split {
     grid-template-columns: minmax(170px, 36%) minmax(0, 1fr);
   }
+
+  .pn-split.pn-dia {
+    grid-template-columns: minmax(170px, 43%) minmax(0, 1fr);
+  }
 }
 
 /* Foto e áudio dentro da bolha do WhatsApp (só leitura, carregados sob demanda). */
@@ -2058,9 +2062,6 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 /* Meu dia (aba-dia.ts): central operacional em duas colunas com rolagem independente.
    À esquerda: Precisa de você (permissão embutida + itens acionáveis) e Em andamento (agentes + agenda).
    À direita: Nova tarefa (e proposta) e Tarefas. */
-.pn-split.pn-dia {
-  grid-template-columns: minmax(320px, 43%) minmax(0, 1fr);
-}
 
 .pn-dia .pn-dia-left,
 .pn-dia .pn-dia-right {
@@ -2879,6 +2880,13 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr));
   grid-template-rows: minmax(0, 1fr);
   gap: 14px;
+}
+
+@media (max-width: 960px) {
+  .pn-q-cols {
+    grid-template-columns: repeat(var(--cols, 3), minmax(220px, 1fr));
+    overflow-x: auto;
+  }
 }
 
 .pn-q-col {

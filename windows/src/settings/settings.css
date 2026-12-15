@@ -69,6 +69,18 @@ body.settings-window {
   color: var(--dim);
 }
 
+#settings-root .hint.provider-hint {
+  margin: -4px 0 0;
+  margin-inline-start: 144px;
+}
+
+#settings-root .fala-instrucoes,
+#settings-root .mochi-permissions {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 #settings-root .row {
   display: flex;
   align-items: center;
@@ -582,6 +594,10 @@ html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"]
   #settings-root .hint,
   #settings-root section > h2 {
     overflow-wrap: anywhere;
+  }
+
+  #settings-root .hint.provider-hint {
+    margin-inline-start: 0;
   }
 
   #settings-root .keycap {

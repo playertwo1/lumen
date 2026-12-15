@@ -215,3 +215,52 @@ test("hub.css aligns embedded settings toggles to the right and colors .switch.o
     "expected settings row label to push trailing controls to the inline end",
   );
 });
+
+test("settings.css styles .hint.provider-hint with logical margin-inline-start and resets it below 720px", () => {
+  const clean = stripComments(settingsCss);
+  const pageChatTs = readFileSync(
+    resolve(here, "../src/settings/page-chat.ts"),
+    "utf8",
+  );
+
+  assert.doesNotMatch(
+    pageChatTs,
+    /margin\s*:\s*-4px\s+0\s+0\s+144px/,
+    "page-chat.ts must not hardcode inline margin on provider hint",
+  );
+  assert.match(
+    pageChatTs,
+    /class\s*:\s*"hint provider-hint"/,
+    "page-chat.ts must use semantic hint provider-hint class",
+  );
+
+  const mediaStart = clean.indexOf("@media (max-width: 720px)");
+  assert.notEqual(mediaStart, -1, "expected @media (max-width: 720px)");
+  const beforeMedia = clean.slice(0, mediaStart);
+  const mediaBlock = clean.slice(mediaStart);
+
+  assert.match(
+    beforeMedia,
+    /#settings-root\s+\.hint\.provider-hint\s*\{[^}]*margin-inline-start\s*:\s*144px/,
+    "expected #settings-root .hint.provider-hint with margin-inline-start: 144px",
+  );
+  assert.match(
+    mediaBlock,
+    /#settings-root\s+\.hint\.provider-hint\s*\{[^}]*margin-inline-start\s*:\s*0/,
+    "expected #settings-root .hint.provider-hint to reset margin-inline-start to 0 inside @media (max-width: 720px)",
+  );
+});
+
+test("settings.css scopes flex-column spacing rules for .fala-instrucoes and .mochi-permissions", () => {
+  const clean = stripComments(settingsCss);
+  const match = clean.match(
+    /#settings-root\s+\.fala-instrucoes\s*,\s*#settings-root\s+\.mochi-permissions\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    match,
+    "expected scoped #settings-root .fala-instrucoes and #settings-root .mochi-permissions rule",
+  );
+  assert.match(match[1], /display\s*:\s*flex/);
+  assert.match(match[1], /flex-direction\s*:\s*column/);
+  assert.match(match[1], /gap\s*:\s*10px/);
+});
