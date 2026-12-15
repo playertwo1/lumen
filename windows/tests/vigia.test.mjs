@@ -142,6 +142,9 @@ test("falha inicial em vigia_view mostra errorState no hub-state-slot e recupera
   await vigiaPage(page, makeCtx());
   await flush();
   assert.deepEqual(calls, ["vigia_view"]);
+  const layout = page.find(".vg-layout")[0];
+  assert.ok(layout, "vg-layout presente");
+  assert.equal(layout.hidden, true, "vg-layout fica oculto na falha inicial");
   const slot = page.find(".hub-state-slot")[0];
   assert.ok(slot, "hub-state-slot presente");
   const errCard = slot.find(".hub-state-error")[0];
@@ -156,8 +159,158 @@ test("falha inicial em vigia_view mostra errorState no hub-state-slot e recupera
   await flush();
   assert.deepEqual(calls, ["vigia_view", "vigia_view"]);
   assert.equal(slot.find(".hub-state-error").length, 0);
+  assert.equal(layout.hidden, false, "vg-layout aparece após recuperação");
   assert.match(page.textContent, /Resumo do dia/);
   internals.invoke = originalInvoke;
+});
+
+test("payload nulo em vigia_view oculta layout na falha inicial e mantém layout visível se já carregou", async () => {
+  let attempt = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    attempt++;
+    if (attempt === 1) return null;
+    if (attempt === 2) return view();
+    return null;
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const layout = page.find(".vg-layout")[0];
+    const slot = page.find(".hub-state-slot")[0];
+    assert.equal(
+      layout.hidden,
+      true,
+      "layout oculto quando payload inicial é nulo",
+    );
+    const errCard = slot.find(".hub-state-error")[0];
+    assert.ok(errCard, "errorState renderizado quando payload inicial é nulo");
+    assert.match(errCard.textContent, /Não foi possível carregar os vigias/);
+
+    // Recupera ao tentar de novo com um payload válido.
+    errCard
+      .find("button")
+      .find((b) => b.textContent === "Tentar de novo")
+      .fire("click");
+    await flush();
+    assert.equal(layout.hidden, false, "layout visível após recuperação");
+    assert.equal(slot.find(".hub-state-error").length, 0);
+
+    // Payload nulo em ação subsequente mantém layout visível e mostra erro no banner.
+    page
+      .find("button")
+      .find((b) => b.textContent === "Mandar o resumo agora")
+      .fire("click");
+    await flush();
+    assert.equal(
+      layout.hidden,
+      false,
+      "layout permanece visível quando atualização subsequente retorna nulo",
+    );
+    assert.match(
+      page.find(".ac-error")[0].textContent,
+      /Não foi possível carregar os vigias/,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("defaults ausente ou incompleto não lança erro no carregamento, troca de tipo ou criação de vigia", async () => {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_add") {
+      return view({
+        defaults: { message: Number.NaN },
+        vigias: [
+          watcher(),
+          watcher({
+            id: "v2",
+            kind: args.kind,
+            target: args.target,
+            targetId: args.target,
+            intervalMin: args.intervalMin,
+            ci: null,
+          }),
+        ],
+      });
+    }
+    return view({ defaults: null });
+  };
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const layout = page.find(".vg-layout")[0];
+    assert.equal(layout.hidden, false);
+
+    const intervalInput = () =>
+      page
+        .find("input")
+        .find(
+          (el) => el.getAttribute("data-focus-key") === "vigia-add-interval",
+        );
+    const kindSelect = () =>
+      page
+        .find("select")
+        .find((el) => el.getAttribute("data-focus-key") === "vigia-add-kind");
+
+    assert.equal(
+      intervalInput().getAttribute("value"),
+      "5",
+      "mantém intervalo inicial quando defaults é nulo",
+    );
+
+    // Ajusta o intervalo manualmente e troca o tipo de vigia com defaults ausente.
+    intervalInput().value = "12";
+    intervalInput().fire("change");
+    kindSelect().value = "ci";
+    kindSelect().fire("change");
+    await flush();
+
+    assert.equal(
+      intervalInput().getAttribute("value"),
+      "12",
+      "preserva draft.interval ao trocar tipo sem defaults",
+    );
+
+    // Preenche alvo de CI e adiciona o vigia; resposta traz defaults sem a chave ci.
+    const targetInput = page
+      .find("input")
+      .find((el) => el.getAttribute("data-focus-key") === "vigia-add-target");
+    targetInput.value = "playertwo1/lumen";
+    targetInput.fire("input");
+    page
+      .find("button")
+      .find((b) => b.getAttribute("data-focus-key") === "vigia-add-submit")
+      .fire("click");
+    await flush();
+
+    assert.deepEqual(calls.at(-1), [
+      "vigia_add",
+      { kind: "ci", target: "playertwo1/lumen", intervalMin: 12 },
+    ]);
+    assert.equal(
+      intervalInput().getAttribute("value"),
+      "12",
+      "preserva intervalo finito após criação sem default para o tipo",
+    );
+    const resetTarget = page
+      .find("input")
+      .find((el) => el.getAttribute("data-focus-key") === "vigia-add-target");
+    assert.equal(
+      resetTarget.getAttribute("value"),
+      "",
+      "limpa o alvo após criar vigia",
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });
 
 test("vigia desligado por falhas mostra botão Reativar vigia que chama vigia_set_enabled", async () => {
