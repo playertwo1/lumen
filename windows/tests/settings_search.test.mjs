@@ -260,7 +260,16 @@ test("SettingsSearch - claude and mail queries return localized Pages and Settin
         `${lang}: claude should find chat page`,
       );
       assert.ok(claudeSettings.includes("Claude Code"));
-      assert.ok(claudeSettings.includes("Claude Desktop"));
+      assert.ok(
+        claudeHits.some(
+          (h) =>
+            h.kind === "setting" &&
+            h.entry.id === "pills.main" &&
+            h.entry.page === "pills" &&
+            h.label === "Claude Desktop",
+        ),
+        `${lang}: claude should route Claude Desktop to pills.main`,
+      );
       assert.ok(claudeSettings.includes(t("Anthropic API")));
       for (const hit of claudeHits) {
         const title =
@@ -1507,5 +1516,634 @@ test("CommandPalette - clipboard scope searches, copies via ClipboardBridge.copy
     setLanguage("en");
     globalThis.localStorage = prevStorage;
     globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
+});
+
+test("SettingsSearch - removes dead entries and routes hotkey and Claude Desktop queries", () => {
+  const removedIds = new Set([
+    "flow.ai",
+    "general.demo",
+    "general.hotkey",
+    "agents.claude-desktop",
+    "voice.language",
+    "voice.history",
+  ]);
+  for (const entry of SETTINGS_ENTRIES) {
+    assert.ok(
+      !removedIds.has(entry.id),
+      `stale section entry must not exist in PAGE_SEARCH_META: ${entry.id}`,
+    );
+  }
+
+  const getPageTitle = (id) =>
+    ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
+  const pages = visibleSearchPages("windows", true);
+  const visible = new Set(pages.map((p) => p.id));
+
+  const hotkeyHits = searchSettings("hotkey", getPageTitle, {
+    pages,
+    visiblePages: visible,
+    platform: "windows",
+  });
+  assert.ok(
+    hotkeyHits.some(
+      (h) =>
+        h.kind === "setting" &&
+        h.entry.id === "shortcuts.global" &&
+        h.entry.page === "shortcuts",
+    ),
+    'query "hotkey" must route to shortcuts.global on shortcuts page',
+  );
+
+  const claudeDesktopHits = searchSettings("Claude Desktop", getPageTitle, {
+    pages,
+    visiblePages: visible,
+    platform: "windows",
+  });
+  assert.ok(
+    claudeDesktopHits.some(
+      (h) =>
+        h.kind === "setting" &&
+        h.entry.id === "pills.main" &&
+        h.entry.page === "pills",
+    ),
+    'query "Claude Desktop" must route to pills.main on pills page',
+  );
+
+  const promptModeHits = searchSettings("Prompt mode", getPageTitle, {
+    pages,
+    visiblePages: visible,
+    platform: "windows",
+  });
+  assert.ok(
+    !promptModeHits.some((h) => h.entry.id === "flow.ai"),
+    'removed macOS-only "Prompt mode" (flow.ai) must not appear',
+  );
+});
+
+test("SettingsSearch - every section in PAGE_SEARCH_META resolves to a rendered [data-anchor] element", async () => {
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  const prevTauriEvent = globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__;
+  const prevLocalStorage = globalThis.localStorage;
+  const prevMatchMedia = window.matchMedia;
+  const prevGetElementById = document.getElementById;
+  document.getElementById = (id) => document.body.querySelector(`#${id}`);
+  globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
+    unregisterListener: () => {},
+  };
+  const store = new Map();
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+    removeItem: (k) => store.delete(k),
+  };
+  window.matchMedia = () => ({ matches: false });
+
+  const AGENT_IDS = [
+    "gemini",
+    "antigravity",
+    "codex",
+    "copilot",
+    "muse",
+    "opencode",
+    "amp",
+    "hermes",
+  ];
+
+  const baseFlowStatus = {
+    prefs: {
+      enabled: true,
+      language: "pt",
+      key: "rightAlt",
+      keyCombo: [],
+      edge: "bottom",
+      pillOffset: 0.5,
+      hidePill: false,
+      mic: "",
+      keepDays: 30,
+      cleanup: false,
+      cleanupEngine: "off",
+      defaultStyle: "natural",
+      summaryEngine: "off",
+      openAtLaunch: true,
+      voice: false,
+      voiceOutput: "system",
+      voiceGender: "female",
+      voiceViaChat: true,
+      muteOthers: false,
+      oneTapHandsFree: false,
+      cancelKey: "Escape",
+      commandButtons: null,
+      speechModel: "whisper",
+      livePreview: false,
+    },
+    models: {
+      whisper: { state: "ready" },
+      whisperMb: 800,
+    },
+    keys: "ok",
+    hasClaudeKey: true,
+    mics: [],
+    platform: "windows",
+    autostarted: false,
+    styles: { defaultStyle: "natural", perApp: {} },
+  };
+
+  let deferredAvisos = null;
+  let deferredVigia = null;
+  let deferredRotinas = null;
+  let deferredComputadorDiag = null;
+  let deferredWebDiag = null;
+
+  globalThis.__TAURI_INTERNALS__ = {
+    invoke: async (cmd) => {
+      if (cmd.startsWith("plugin:event|")) return 1;
+      switch (cmd) {
+        case "flow_status":
+          return baseFlowStatus;
+        case "flow_history":
+          return [];
+        case "flow_notes":
+          return [];
+        case "flow_stats":
+          return baseFlowStatus.stats;
+        case "flow_dictionary":
+          return [];
+        case "flow_snippets":
+          return [];
+        case "flow_styles":
+          return [];
+        case "mochi_button_catalog":
+          return [{ id: "copy", label: "Copy" }];
+        case "flow_microphones":
+          return [];
+        case "flow_devices":
+          return [];
+        case "hooks_status":
+          return {
+            installed: true,
+            planRelayInstalled: true,
+            approvals: true,
+            path: "~/.claude/settings.json",
+          };
+        case "agent_hooks_status":
+          return Object.fromEntries(AGENT_IDS.map((id) => [id, false]));
+        case "agent_hooks_list":
+          return AGENT_IDS.map((id) => ({
+            id,
+            name: id,
+            path: `~/.${id}/settings.json`,
+            installed: false,
+            approvals: false,
+            hookReady: true,
+            note: "",
+          }));
+        case "agent_usage_read":
+          return { sourceAvailable: false, history: [] };
+        case "agy_approvals_status":
+          return { enabled: false, hooksReady: true };
+        case "agy_t3_accounts":
+          return [];
+        case "orca_state":
+          return { installed: false, running: false, tabs: [] };
+        case "subscription_status":
+          return [];
+        case "chatgpt_account_status":
+          return { connected: false, email: null, plan: null };
+        case "secret_present":
+        case "claude_ready":
+        case "key_ready":
+          return false;
+        case "shortcuts_status":
+          return { actions: [], blocked: false };
+        case "custom_sounds":
+          return [];
+        case "displays":
+          return [];
+        case "update_status":
+          return {
+            consent: false,
+            current: "0.8.10",
+            latest: null,
+            canInstall: false,
+            check: "idle",
+            checkMessage: null,
+            phase: { kind: "idle" },
+          };
+        case "mochi_audit_read":
+          return [];
+        case "mochi_permissions_status":
+          return { alwaysAllow: [], lockedReason: null };
+        case "phone_link_status":
+          return {
+            enabled: false,
+            running: false,
+            paired: [],
+            relay: { state: "off", enabled: false },
+          };
+        case "whatsapp_settings":
+          return {
+            bridgeRunning: false,
+            linked: false,
+            needsQr: false,
+            chats: [],
+          };
+        case "google_status":
+          return { connected: false, accounts: [] };
+        case "mail_status":
+          return {
+            available: true,
+            outlookInstalled: true,
+            autosort: false,
+            rules: [],
+            banned: [],
+            vip: [],
+            journal: [],
+            sent: [],
+          };
+        case "mail_rules_list":
+          return [];
+        case "mail_banned_list":
+          return [];
+        case "mail_vip_list":
+          return [];
+        case "kanban_board":
+          return {
+            available: false,
+            cards: [],
+            brain: "pronto",
+          };
+        case "mail_accounts":
+          return { accounts: [], selected: null };
+        case "orbit_board":
+          return { connected: false, cards: [] };
+        case "orbit_clients":
+          return [];
+        case "agenda_view":
+          return {
+            events: [],
+            proposals: [],
+            sources: [],
+            range: { start: "2026-12-14", end: "2026-12-14" },
+          };
+        case "agenda_proposals":
+          return [];
+        case "conectar_status":
+          return { google: false, calcom: false };
+        case "proativo_view": {
+          const payload = {
+            avisos: [],
+            held: [],
+            promises: [],
+            chats: [],
+            rules: [],
+            quietStart: 22,
+            quietEnd: 8,
+            isQuiet: false,
+            autoPaused: false,
+            defaultHours: 4,
+            groupHours: 12,
+            followupDays: 3,
+            defaultFollowupDays: 3,
+            brain: "ok",
+          };
+          if (deferredAvisos) {
+            const p = deferredAvisos;
+            deferredAvisos = null;
+            return p.then(() => payload);
+          }
+          return payload;
+        }
+        case "vigia_view": {
+          const payload = {
+            summaryOn: false,
+            summaryHour: 8,
+            summaryMin: 0,
+            summaryDay: "2026-12-14",
+            beforeOn: false,
+            ownChat: false,
+            vigias: [],
+            chats: [],
+            recent: [],
+            latestSummary: null,
+            recentAlerts: [],
+            recentBefores: [],
+            maxVigias: 10,
+            minInterval: 1,
+            maxInterval: 1440,
+            defaults: { message: 15, build: 15, ci: 15, quota: 60 },
+            running: false,
+          };
+          if (deferredVigia) {
+            const p = deferredVigia;
+            deferredVigia = null;
+            return p.then(() => payload);
+          }
+          return payload;
+        }
+        case "rotinas_view": {
+          const payload = {
+            rotinas: [],
+            propostas: [],
+            ferramentas: [],
+            maxPassos: 10,
+            maxNome: 80,
+            vigias: [],
+          };
+          if (deferredRotinas) {
+            const p = deferredRotinas;
+            deferredRotinas = null;
+            return p.then(() => payload);
+          }
+          return payload;
+        }
+        case "ajudantes_listar":
+        case "ajudantes_propostas":
+          return [];
+        case "ajudantes_pastas":
+          return { pastas: [] };
+        case "github_conta_status":
+          return { connected: false, login: null };
+        case "computador_config":
+          return {
+            ligado: false,
+            escopo: "lista",
+            apps: [],
+            aprovacao: "cada_passo",
+            atalhoShiftDireito: false,
+          };
+        case "computador_diagnostico": {
+          const payload = { estado: "pronto", versao: "1.4.1" };
+          if (deferredComputadorDiag) {
+            const p = deferredComputadorDiag;
+            deferredComputadorDiag = null;
+            return p.then(() => payload);
+          }
+          return payload;
+        }
+        case "web_config":
+          return { ligado: false, dominios: [] };
+        case "web_diagnostico": {
+          const payload = { estado: "pronto", versao: "1.0.0", aberto: false };
+          if (deferredWebDiag) {
+            const p = deferredWebDiag;
+            deferredWebDiag = null;
+            return p.then(() => payload);
+          }
+          return payload;
+        }
+        default:
+          return null;
+      }
+    },
+    transformCallback: () => 0,
+  };
+
+  const { FLOW_PAGE_RENDERERS } = await import("../src/hub/pages.ts");
+  const { renderNotch } = await import("../src/settings/main.ts");
+  const { startHub } = await import("../src/hub/shell.ts");
+
+  const root = document.createElement("div");
+  document.body.append(root);
+  try {
+    const hub = await startHub(root, {
+      version: "0.8.10",
+      flowPages: FLOW_PAGE_RENDERERS,
+      renderNotch,
+    });
+
+    const waitFor = async (predicate, label, timeoutMs = 1500) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        const result = predicate();
+        if (result) return result;
+        await new Promise((r) => setTimeout(r, 10));
+      }
+      throw new Error(`Timed out waiting for: ${label}`);
+    };
+
+    const pagesWithSections = Object.entries(PAGE_SEARCH_META).filter(
+      ([, meta]) => meta.sections.length > 0,
+    );
+    assert.ok(
+      pagesWithSections.length >= 25,
+      "expected full set of indexed Hub pages",
+    );
+
+    const missing = [];
+    for (const [pageId, meta] of pagesWithSections) {
+      const container = document.createElement("div");
+      const flowRenderer = FLOW_PAGE_RENDERERS[pageId];
+      if (flowRenderer) {
+        const ctx = {
+          status: baseFlowStatus,
+          version: "0.8.10",
+          hero: () => document.createElement("div"),
+          refresh: async () => baseFlowStatus,
+          setPrefs: async () => {},
+          navigate: () => {},
+          getShortcutBindings: () => ({}),
+        };
+        await flowRenderer(container, ctx);
+        ctx.onLeave?.();
+      } else {
+        const cleanup = await renderNotch(pageId, container);
+        cleanup?.();
+      }
+
+      for (const section of meta.sections) {
+        const el = container.querySelector(`[data-anchor="${section.id}"]`);
+        if (!el) {
+          missing.push(`${pageId} -> ${section.id}`);
+        }
+      }
+    }
+
+    assert.deepEqual(
+      missing,
+      [],
+      `PAGE_SEARCH_META sections missing matching [data-anchor] in DOM:\n${missing.join("\n")}`,
+    );
+
+    // Verify shell.ts anchor navigation scrolls, glows, and focuses target anchors,
+    // and that avisos.quiet / vigia.summary / rotinas.list wait for initial reload().
+    const trigger = root.querySelector(".hub-palette-trigger");
+    assert.ok(trigger, "palette trigger must exist");
+
+    async function selectSettingViaPalette(
+      query,
+      expectedPage,
+      expectedAnchor,
+    ) {
+      trigger.fire("click");
+      const scrim = await waitFor(
+        () => document.body.querySelector(".hub-palette-scrim"),
+        `palette open for "${query}"`,
+      );
+      const input = scrim.querySelector(".hub-palette-input");
+      input.value = query;
+      input.fire("input");
+      const targetRow = await waitFor(() => {
+        const rows = scrim.querySelectorAll(".hub-palette-row");
+        return rows.find((r) => {
+          const title =
+            r.querySelector(".hub-palette-row-title")?.textContent ?? "";
+          const sub =
+            r.querySelector(".hub-palette-row-subtitle")?.textContent ?? "";
+          return (
+            r.getAttribute("data-kind") === "setting" ||
+            title.toLowerCase().includes(query.toLowerCase()) ||
+            sub.toLowerCase().includes(query.toLowerCase())
+          );
+        });
+      }, `palette row for "${query}"`);
+      targetRow.fire("click");
+      const anchored = await waitFor(() => {
+        if (hub.current() !== expectedPage) return null;
+        const panel = root.querySelector("#hub-main");
+        const el = panel?.querySelector(`[data-anchor="${expectedAnchor}"]`);
+        return el?.classList.contains("hub-card-glowing") ? el : null;
+      }, `glowing anchor ${expectedAnchor} on ${expectedPage}`);
+      return anchored;
+    }
+
+    // 1. Assistant initial load await: avisos.quiet, vigia.summary, rotinas.list
+    // must contain populated content when shell.ts applies .hub-card-glowing and focus.
+    for (const [query, pageId, anchorId, setDeferred] of [
+      ["Quiet hours", "avisos", "avisos.quiet", (p) => (deferredAvisos = p)],
+      ["Daily summary", "vigia", "vigia.summary", (p) => (deferredVigia = p)],
+      [
+        "Your routines",
+        "rotinas",
+        "rotinas.list",
+        (p) => (deferredRotinas = p),
+      ],
+    ]) {
+      let resolvePayload;
+      setDeferred(
+        new Promise((res) => {
+          resolvePayload = res;
+        }),
+      );
+      trigger.fire("click");
+      const scrim = await waitFor(
+        () => document.body.querySelector(".hub-palette-scrim"),
+        `palette open for "${query}"`,
+      );
+      const input = scrim.querySelector(".hub-palette-input");
+      input.value = query;
+      input.fire("input");
+      const settingRow = await waitFor(() => {
+        const rows = scrim.querySelectorAll(".hub-palette-row");
+        return rows.find(
+          (r) =>
+            (r.querySelector(".hub-palette-row-title")?.textContent ?? "") ===
+            query,
+        );
+      }, `palette setting row "${query}"`);
+      settingRow.fire("click");
+      await new Promise((r) => setTimeout(r, 15));
+      // Resolve the deferred bridge response; page renderer must await it before mounting & glowing.
+      resolvePayload();
+
+      const el = await waitFor(() => {
+        if (hub.current() !== pageId) return null;
+        const panel = root.querySelector("#hub-main");
+        const found = panel?.querySelector(`[data-anchor="${anchorId}"]`);
+        return found?.classList.contains("hub-card-glowing") ? found : null;
+      }, `populated glowing anchor ${anchorId} on ${pageId}`);
+      assert.ok(
+        el.childNodes.length > 0,
+        `${anchorId} must be populated before anchor lookup completes`,
+      );
+      assert.equal(
+        document.activeElement,
+        el,
+        `${anchorId} must receive keyboard focus`,
+      );
+    }
+
+    // 2. Diagnostic redraw preservation: computador.control and navegacaoWeb.browser
+    // keep .hub-card-glowing and focus when diagnostico() resolves after initial mount.
+    for (const [query, pageId, anchorId, setDeferred] of [
+      [
+        "PC control",
+        "computador",
+        "computador.control",
+        (p) => (deferredComputadorDiag = p),
+      ],
+      [
+        "Web browsing",
+        "navegacaoWeb",
+        "navegacaoWeb.browser",
+        (p) => (deferredWebDiag = p),
+      ],
+    ]) {
+      let resolveDiag;
+      setDeferred(
+        new Promise((res) => {
+          resolveDiag = res;
+        }),
+      );
+      trigger.fire("click");
+      const scrim = await waitFor(
+        () => document.body.querySelector(".hub-palette-scrim"),
+        `palette open for "${query}"`,
+      );
+      const input = scrim.querySelector(".hub-palette-input");
+      input.value = query;
+      input.fire("input");
+      const settingRow = await waitFor(() => {
+        const rows = scrim.querySelectorAll(".hub-palette-row");
+        if (rows.length === 0) return null;
+        return (
+          rows.find(
+            (r) =>
+              (r.querySelector(".hub-palette-row-title")?.textContent ?? "") ===
+                query &&
+              (r.querySelector(".hub-palette-row-subtitle")?.textContent ??
+                "") === query,
+          ) ?? rows[rows.length - 1]
+        );
+      }, `palette setting row "${query}"`);
+      settingRow.fire("click");
+
+      const el = await waitFor(() => {
+        if (hub.current() !== pageId) return null;
+        const panel = root.querySelector("#hub-main");
+        const found = panel?.querySelector(`[data-anchor="${anchorId}"]`);
+        return found?.classList.contains("hub-card-glowing") ? found : null;
+      }, `glowing anchor ${anchorId} before diagnostico`);
+      assert.equal(document.activeElement, el);
+
+      // Now let diagnostico() resolve and redraw inner cards.
+      resolveDiag();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.ok(
+        el.classList.contains("hub-card-glowing"),
+        `${anchorId} must keep .hub-card-glowing across diagnostico redraw`,
+      );
+      assert.equal(
+        document.activeElement,
+        el,
+        `${anchorId} must keep focus across diagnostico redraw`,
+      );
+    }
+
+    // Spot check a Notch group wrapper jump (e.g. "Volume" -> general.sound)
+    const soundEl = await selectSettingViaPalette(
+      "Volume",
+      "general",
+      "general.sound",
+    );
+    assert.ok(soundEl.classList.contains("hub-card-glowing"));
+    assert.equal(document.activeElement, soundEl);
+  } finally {
+    root.remove();
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+    globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = prevTauriEvent;
+    globalThis.localStorage = prevLocalStorage;
+    window.matchMedia = prevMatchMedia;
+    document.getElementById = prevGetElementById;
   }
 });

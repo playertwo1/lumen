@@ -29,6 +29,7 @@ import {
 import type { HubContext } from "../shell";
 import {
   allowListCard,
+  anchor,
   button,
   card,
   confirmSwitchCard,
@@ -56,7 +57,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
     class: "hub-note ac-error",
     politeness: "assertive",
   });
-  const box = h("div", { class: "av-list" });
+  const box = anchor("computador.control", h("div", { class: "av-list" }));
   page.append(message.el, box);
 
   let config: Required<ComputadorConfig> = configCompleta(null);

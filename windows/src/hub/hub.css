@@ -387,6 +387,10 @@ button.hub-palette-trigger:hover {
   animation: hub-card-glow 2.2s cubic-bezier(0.16, 1, 0.3, 1) forwards !important;
 }
 
+:where([data-anchor]:not(section):not(.hub-card):not(.vg-card)).hub-card-glowing {
+  border-radius: 10px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .hub-card-glowing {
     animation: none !important;
@@ -7066,6 +7070,10 @@ button.hub-icon.tasks-cal-close {
   border: 1px solid var(--hub-line);
   border-radius: 14px;
   padding: 20px;
+  gap: 14px;
+}
+
+.hub-page #settings-root .settings-anchor-group {
   gap: 14px;
 }
 

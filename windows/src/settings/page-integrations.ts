@@ -6,6 +6,7 @@ import { alertBanner, statusBanner } from "../core/live-region";
 import { availablePills } from "../core/pills";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { googleWizard } from "../hub/conectar";
+import { anchor } from "../hub/ui";
 import { LUMEN_WINDOWS, N_, t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { colorDot } from "./colors";
@@ -636,12 +637,15 @@ export function integrationsSection(
   }
 
   updateNote();
-  return h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: t("Integrations") })),
-    note,
-    list,
+  return anchor(
+    "integrations.all",
+    h(
+      "section",
+      {},
+      h("h2", {}, h("span", { text: t("Integrations") })),
+      note,
+      list,
+    ),
   );
 }
 

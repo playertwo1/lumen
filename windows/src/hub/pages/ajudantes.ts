@@ -25,6 +25,7 @@ import {
 } from "../../core/ajudantes";
 import type { HubContext } from "../shell";
 import {
+  anchor,
   button,
   emptyState,
   errorState,
@@ -58,7 +59,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     politeness: "assertive",
   });
   const stateBox = h("div", { class: "hub-state-slot" });
-  const listBox = h("div", { class: "av-list" });
+  const listBox = anchor("ajudantes.helpers", h("div", { class: "av-list" }));
   const addBox = h("div", { class: "av-settings" });
   page.append(
     githubContaSection(),

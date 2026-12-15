@@ -44,6 +44,7 @@ import { t } from "../../i18n/i18n";
 import { googleWizard, orbitConnector } from "../conectar";
 import type { HubContext } from "../shell";
 import {
+  anchor as setAnchor,
   assistantCard,
   button,
   cardHeading,
@@ -293,7 +294,7 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   });
   const sourcesBox = h("div", { class: "ag-sources" });
   const connectBox = h("div", { class: "ag-connect" });
-  const bar = h("div", { class: "ag-bar" });
+  const bar = setAnchor("agenda.plan", h("div", { class: "ag-bar" }));
   const days = h("div", { class: "ag-days" });
   const proposalsBox = h("div", { class: "ag-proposals" });
   const planBox = h("div", { class: "ag-plan" });

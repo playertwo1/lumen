@@ -7,6 +7,7 @@ import { Bridge } from "../../core/bridge";
 import type { VoiceOutput } from "../../core/flow";
 import type { HubContext } from "../shell";
 import {
+  anchor,
   button,
   card,
   divider,
@@ -88,39 +89,42 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
 
   const ready = status.models.whisper?.state === "ready";
   page.append(label(t("Listening")));
-  const main = card(
-    row(
-      t("Listen for « OK Coucou »"),
-      t(
-        "The microphone stays open; only what follows « OK Coucou » goes further.",
+  const main = anchor(
+    "voice.wake",
+    card(
+      row(
+        t("Listen for « OK Coucou »"),
+        t(
+          "The microphone stays open; only what follows « OK Coucou » goes further.",
+        ),
+        toggle(
+          prefs.voice,
+          (on) =>
+            void ctx
+              .setPrefs((p) => (p.voice = on))
+              .then(() => ctx.navigate("voice")),
+        ),
       ),
-      toggle(
-        prefs.voice,
-        (on) =>
-          void ctx
-            .setPrefs((p) => (p.voice = on))
-            .then(() => ctx.navigate("voice")),
+      divider(),
+      row(
+        t("Spoken requests use the chat"),
+        t(
+          "What follows « OK Coucou » goes through the same chat as typed requests, with the same tools and permissions. Nothing is approved by voice: every approval stays a click on the card.",
+        ),
+        toggle(
+          prefs.voiceViaChat,
+          (on) =>
+            void ctx
+              .setPrefs((p) => (p.voiceViaChat = on))
+              .then(() => ctx.navigate("voice")),
+        ),
       ),
-    ),
-    divider(),
-    row(
-      t("Spoken requests use the chat"),
-      t(
-        "What follows « OK Coucou » goes through the same chat as typed requests, with the same tools and permissions. Nothing is approved by voice: every approval stays a click on the card.",
+      divider(),
+      row(
+        t("Whisper, on your computer"),
+        t("Hears « OK Coucou » here, without the internet."),
+        modelsControl(ctx, () => ctx.navigate("voice"), "whisper"),
       ),
-      toggle(
-        prefs.voiceViaChat,
-        (on) =>
-          void ctx
-            .setPrefs((p) => (p.voiceViaChat = on))
-            .then(() => ctx.navigate("voice")),
-      ),
-    ),
-    divider(),
-    row(
-      t("Whisper, on your computer"),
-      t("Hears « OK Coucou » here, without the internet."),
-      modelsControl(ctx, () => ctx.navigate("voice"), "whisper"),
     ),
   );
   if (prefs.voice && !prefs.voiceViaChat && !status.hasClaudeKey) {
@@ -152,17 +156,20 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
     ["elevenlabs", "ElevenLabs"],
     ["off", t("Text only")],
   ];
-  const answers = card(
-    row(
-      t("Coucou answers out loud"),
-      null,
-      segmented(
-        outputs,
-        prefs.voiceOutput,
-        (v) =>
-          void ctx
-            .setPrefs((p) => (p.voiceOutput = v))
-            .then(() => ctx.navigate("voice")),
+  const answers = anchor(
+    "voice.tts",
+    card(
+      row(
+        t("Coucou answers out loud"),
+        null,
+        segmented(
+          outputs,
+          prefs.voiceOutput,
+          (v) =>
+            void ctx
+              .setPrefs((p) => (p.voiceOutput = v))
+              .then(() => ctx.navigate("voice")),
+        ),
       ),
     ),
   );

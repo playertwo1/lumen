@@ -14,6 +14,7 @@ import { HOST_OS } from "../core/pills";
 import { SOUND_NAMES } from "../core/sound";
 import { clampIslandZoom, ISLAND_ZOOM_MIN } from "../core/state";
 import { resetOnboardingState } from "../hub/onboarding-state";
+import { anchor } from "../hub/ui";
 import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { applyLanguage, save, settingsState, toggle } from "./context";
@@ -334,85 +335,100 @@ export function generalSection(
     },
   });
 
+  const anchorGroup = (id: string, ...children: HTMLElement[]) =>
+    anchor(id, h("div", { class: "settings-anchor-group" }, ...children));
+
   return h(
     "section",
     {},
     h("h2", {}, h("span", { text: t("General") })),
-    labeledRow(t("Sound"), sound, { extra: [volume] }),
-    h("div", { class: "row" }, soundsFolder, reloadSounds, customCount),
-    h("div", {
-      class: "hint",
-      text: t(
-        "Drop a file named like one of Mochi's sounds (finish.wav, approval.mp3, greet.m4a…) in the sounds folder to replace it, then Reload.",
-      ),
-    }),
+    anchorGroup(
+      "general.sound",
+      labeledRow(t("Sound"), sound, { extra: [volume] }),
+      h("div", { class: "row" }, soundsFolder, reloadSounds, customCount),
+      h("div", {
+        class: "hint",
+        text: t(
+          "Drop a file named like one of Mochi's sounds (finish.wav, approval.mp3, greet.m4a…) in the sounds folder to replace it, then Reload.",
+        ),
+      }),
+    ),
     labeledRow("Zoom da Ilha e do Painel", zoomSlider, {
       describedBy: zoomHint,
       extra: [zoomValue, zoomReset],
     }),
     zoomHint,
-    labeledRow(t("Open on hover"), openOnHover, {
-      describedBy: openOnHoverHint,
-    }),
-    openOnHoverHint,
-    ...(pcVitals
-      ? [
-          labeledRow(t("Mochi reacts to your PC"), pcVitals, {
-            describedBy: pcVitalsHint,
-          }),
-          pcVitalsHint,
-        ]
-      : []),
-    labeledRow(
-      t("Open for every pill’s alerts"),
-      toggle(settingsState.settings.alertsFromAllPills, (v) => {
-        settingsState.settings.alertsFromAllPills = v;
-        void save();
+    anchorGroup(
+      "general.behavior",
+      labeledRow(t("Open on hover"), openOnHover, {
+        describedBy: openOnHoverHint,
       }),
-      { describedBy: alertsHint },
-    ),
-    alertsHint,
-    labeledRow(
-      t("Clicking an agent opens its window"),
-      toggle(settingsState.settings.clickOpensWindow, (v) => {
-        settingsState.settings.clickOpensWindow = v;
-        void save();
+      openOnHoverHint,
+      ...(pcVitals
+        ? [
+            anchorGroup(
+              "general.vitals",
+              labeledRow(t("Mochi reacts to your PC"), pcVitals, {
+                describedBy: pcVitalsHint,
+              }),
+              pcVitalsHint,
+            ),
+          ]
+        : []),
+      labeledRow(
+        t("Open for every pill’s alerts"),
+        toggle(settingsState.settings.alertsFromAllPills, (v) => {
+          settingsState.settings.alertsFromAllPills = v;
+          void save();
+        }),
+        { describedBy: alertsHint },
+      ),
+      alertsHint,
+      labeledRow(
+        t("Clicking an agent opens its window"),
+        toggle(settingsState.settings.clickOpensWindow, (v) => {
+          settingsState.settings.clickOpensWindow = v;
+          void save();
+        }),
+        { describedBy: clickOpensHint },
+      ),
+      clickOpensHint,
+      labeledRow(
+        t("Show clock in the island"),
+        toggle(settingsState.settings.showClock, (v) => {
+          settingsState.settings.showClock = v;
+          void save();
+        }),
+        { describedBy: showClockHint },
+      ),
+      showClockHint,
+      labeledRow(t("Position"), corner, { describedBy: cornerHint }),
+      cornerHint,
+      labeledRow(t("Closed island shows"), closed, { describedBy: closedHint }),
+      closedHint,
+      labeledRow(t("Auto-close"), autoClose, {
+        describedBy: autoCloseHint,
+        extra: [autoCloseHint],
       }),
-      { describedBy: clickOpensHint },
     ),
-    clickOpensHint,
-    labeledRow(
-      t("Show clock in the island"),
-      toggle(settingsState.settings.showClock, (v) => {
-        settingsState.settings.showClock = v;
-        void save();
-      }),
-      { describedBy: showClockHint },
+    anchorGroup("general.display", labeledRow(t("Island lives on"), screen)),
+    anchorGroup(
+      "general.startup",
+      labeledRow(t("Launch at startup"), autostart),
     ),
-    showClockHint,
-    labeledRow(t("Position"), corner, { describedBy: cornerHint }),
-    cornerHint,
-    labeledRow(t("Closed island shows"), closed, { describedBy: closedHint }),
-    closedHint,
-    labeledRow(t("Auto-close"), autoClose, {
-      describedBy: autoCloseHint,
-      extra: [autoCloseHint],
-    }),
-    labeledRow(t("Island lives on"), screen),
-    labeledRow(t("Launch at startup"), autostart),
     ...(LUMEN_WINDOWS ? falasRows() : []),
     ...(LUMEN_WINDOWS ? appProfilesRows() : []),
-    ...recapRows(),
+    anchorGroup("general.recap", ...recapRows()),
     ...mochiAuditRows(),
     ...mochiPermissionsRows(),
-    ...extraUpdateRows,
+    anchorGroup("general.update", ...extraUpdateRows),
     ...extraBackupRows,
     labeledRow("Primeiros passos", openOnboardingBtn, {
       describedBy: onboardingHint,
       extra: [resetOnboardingBtn],
     }),
     onboardingHint,
-    languageRow(),
+    anchorGroup("general.language", languageRow()),
   );
 }
 

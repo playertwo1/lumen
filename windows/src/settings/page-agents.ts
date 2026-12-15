@@ -8,6 +8,7 @@ import {
   onEvent,
 } from "../core/bridge";
 import { statusBanner } from "../core/live-region";
+import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { save, settingsState, toggle, whenOrcaAnswers } from "./context";
@@ -109,16 +110,19 @@ export function claudeSection(status: HookStatus): HTMLElement {
   const body = h("div", {
     style: "display:flex;flex-direction:column;gap:12px",
   });
-  const section = h(
-    "section",
-    {},
+  const section = anchor(
+    "agents.claude",
     h(
-      "h2",
+      "section",
       {},
-      statusDot(status.installed),
-      h("span", { text: "Claude Code" }),
+      h(
+        "h2",
+        {},
+        statusDot(status.installed),
+        h("span", { text: "Claude Code" }),
+      ),
+      body,
     ),
-    body,
   );
 
   let checking = false;
@@ -319,11 +323,9 @@ function planSection(status: HookStatus): HTMLElement {
   const body = h("div", {
     style: "display:flex;flex-direction:column;gap:12px",
   });
-  const section = h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: t("Plan usage") })),
-    body,
+  const section = anchor(
+    "agents.plan",
+    h("section", {}, h("h2", {}, h("span", { text: t("Plan usage") })), body),
   );
 
   const redraw = () => {
