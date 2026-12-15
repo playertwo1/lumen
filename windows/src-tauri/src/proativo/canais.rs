@@ -132,6 +132,38 @@ impl Registro {
     pub fn ocorrencia(&self, id: &str) -> Option<&Ocorrencia> {
         self.ocorrencias.get(id)
     }
+
+    /// Quantas ocorrências estão registradas.
+    pub fn len(&self) -> usize {
+        self.ocorrencias.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.ocorrencias.is_empty()
+    }
+
+    /// Descarta as ocorrências de menor chave até restarem `max`. O chamador usa ids de largura
+    /// fixa, então a menor chave é a mais antiga.
+    pub fn limitar(&mut self, max: usize) {
+        while self.ocorrencias.len() > max {
+            let Some(chave) = self.ocorrencias.keys().next().cloned() else {
+                break;
+            };
+            self.ocorrencias.remove(&chave);
+        }
+    }
+}
+
+/// Encerra uma ocorrência que não chegou a ser entregue (ex.: silenciada pelo dono). Não reenvia e
+/// não registra tentativa. Ocorrência com ação executada nunca é removida.
+pub fn encerrar_sem_entrega(reg: &mut Registro, id: &str) {
+    if reg
+        .ocorrencias
+        .get(id)
+        .is_some_and(|occ| !occ.acao_da_missao_executada)
+    {
+        reg.ocorrencias.remove(id);
+    }
 }
 
 /// Resposta vinda de um canal (um dispositivo).
@@ -175,7 +207,11 @@ pub fn aviso_discreto(aviso: &Aviso, sit: &Situacao) -> bool {
 /// Canais autorizados para a ação, na ordem de preferência. Em aprovação, os de aprovação
 /// habilitada vêm primeiro (o aviso pode sair por outro canal, mas a resposta vai ao PC).
 pub fn canais_por_acao(aviso: &Aviso, perm: &Permissoes) -> Vec<Canal> {
-    let mut canais: Vec<Canal> = ORDEM
+    canais_na_ordem(aviso, perm, &ORDEM)
+}
+
+fn canais_na_ordem(aviso: &Aviso, perm: &Permissoes, ordem: &[Canal]) -> Vec<Canal> {
+    let mut canais: Vec<Canal> = ordem
         .iter()
         .copied()
         .filter(|&c| pode_usar(c, perm))
@@ -186,8 +222,20 @@ pub fn canais_por_acao(aviso: &Aviso, perm: &Permissoes) -> Vec<Canal> {
     canais
 }
 
-/// Escolhe um único canal autorizado, ou aguarda, ou bloqueia.
+/// Escolhe um único canal autorizado, ou aguarda, ou bloqueia (ordem global `ORDEM`).
 pub fn escolher_canal(aviso: &Aviso, perm: &Permissoes, sit: &Situacao, agora_ms: i64) -> Escolha {
+    escolher_canal_na_ordem(aviso, perm, sit, agora_ms, &ORDEM)
+}
+
+/// Igual a `escolher_canal`, com a ordem de preferência entregue pelo chamador. O broker usa isso
+/// para manter a ordem de superfícies que já tinha; a ordem global do núcleo fica intacta.
+pub fn escolher_canal_na_ordem(
+    aviso: &Aviso,
+    perm: &Permissoes,
+    sit: &Situacao,
+    agora_ms: i64,
+    ordem: &[Canal],
+) -> Escolha {
     if sit.pausa_global {
         return Escolha::Bloquear("Pausa global ativa.".into());
     }
@@ -198,7 +246,7 @@ pub fn escolher_canal(aviso: &Aviso, perm: &Permissoes, sit: &Situacao, agora_ms
         return Escolha::Bloquear("Aviso vencido.".into());
     }
     let discreto = aviso_discreto(aviso, sit);
-    let escolhido = canais_por_acao(aviso, perm).into_iter().find(|&c| {
+    let escolhido = canais_na_ordem(aviso, perm, ordem).into_iter().find(|&c| {
         if discreto && !e_privado(c) {
             return false;
         }

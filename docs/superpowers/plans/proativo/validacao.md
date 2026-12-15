@@ -62,6 +62,8 @@ Todos os cenários de produto estão **NOT_RUN** na consolidação documental. A
 | AP05a esquecer sobrevive a reinício e reindexação; sem consentimento não aprende | `cargo test --lib proativo::memoria`, 13 aprovados | resumo antigo não restaura dado esquecido; correção explícita prevalece | PASS sintético | `proativo/memoria.rs` |
 | AP05a cifra real, painel, fila, invalidação de caches | — | não existe | NOT_RUN | teste com o dono |
 | AP05b dois dispositivos, uma execução, entrega incerta, tela compartilhada | `cargo test --lib proativo::canais`, 15 aprovados | só a primeira resposta vale; resposta tardia não revela dados | PASS sintético | `proativo/canais.rs` |
+| AP05b ligação ao broker: um canal por aviso, segunda resposta ignorada, entrega incerta não duplica, troca de canal uma vez | `cargo test --lib proativo::broker`, 22 aprovados; `cargo test --lib proativo`, 225 aprovados | ordem de superfícies igual à de antes nas 16 disponibilidades; respostas seguintes não executam; silêncio encerra sem fallback | PASS sintético | `proativo/broker.rs`; ordem pendente na [spec](../../specs/2026-12-15-ap05b-canais.md#decisão-de-produto-pendente) |
+| AP05b resposta ligada ao recebimento real de cada canal | — | `resposta_no_broker` sem caller de produção | NOT_RUN | ligar com o canal de aprovação |
 | AP05b envio real por canal (Ilha, Windows, voz, WhatsApp próprio, Segunda Mente) | — | sem envio real | NOT_RUN | teste com o dono |
 | AP05c três entradas, mesmo validador, sem literais, sem clique por aproximação | `cargo test --lib proativo::proposta`, 12 aprovados | restaurar versão não devolve permissão revogada | PASS sintético | `proativo/proposta.rs` |
 | AP05c captura de acessibilidade real e editor | — | não existe | NOT_RUN | teste com o dono |
