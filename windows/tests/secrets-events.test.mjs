@@ -170,13 +170,13 @@ test("empty integration clear update resets loaded to false so Stripe shows load
   );
 });
 
-test("n8n and Gitea remain unconfigured until both token and URL are present", async () => {
+test("Gitea stays unconfigured until both token and URL are present; parked n8n never configures", async () => {
   // Only token present -> still unconfigured.
   presentKeys.add("n8n-api-key");
   presentKeys.add("gitea-token");
   await refreshConfigured();
 
-  assert.equal(State.integrations.integration_n8n?.configured, false);
+  assert.notEqual(State.integrations.integration_n8n?.configured, true);
   assert.equal(State.integrations.integration_gitea?.configured, false);
 
   // Only URL present -> still unconfigured.
@@ -185,7 +185,7 @@ test("n8n and Gitea remain unconfigured until both token and URL are present", a
   presentKeys.add("gitea-url");
   await refreshConfigured();
 
-  assert.equal(State.integrations.integration_n8n?.configured, false);
+  assert.notEqual(State.integrations.integration_n8n?.configured, true);
   assert.equal(State.integrations.integration_gitea?.configured, false);
 
   // Both token and URL present -> configured.
@@ -193,11 +193,11 @@ test("n8n and Gitea remain unconfigured until both token and URL are present", a
   presentKeys.add("gitea-token");
   await refreshConfigured();
 
-  assert.equal(State.integrations.integration_n8n?.configured, true);
+  assert.notEqual(State.integrations.integration_n8n?.configured, true);
   assert.equal(State.integrations.integration_gitea?.configured, true);
 });
 
-test("buildPillsPage queries both required keys for multi-key pills", async () => {
+test("buildPillsPage queries both required keys for multi-key pills and skips parked n8n", async () => {
   const checkedKeys = new Set();
   internals.invoke = async (cmd, args) => {
     if (cmd === "secret_present") {
@@ -218,8 +218,8 @@ test("buildPillsPage queries both required keys for multi-key pills", async () =
 
   const render = await buildPillsPage(container);
   assert.ok(render, "buildPillsPage returns a renderer");
-  assert.ok(checkedKeys.has("n8n-api-key"));
-  assert.ok(checkedKeys.has("n8n-url"));
+  assert.ok(!checkedKeys.has("n8n-api-key"), "parked n8n is not queried");
+  assert.ok(!checkedKeys.has("n8n-url"), "parked n8n is not queried");
   assert.ok(checkedKeys.has("gitea-token"));
   assert.ok(checkedKeys.has("gitea-url"));
 });

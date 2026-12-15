@@ -428,9 +428,7 @@ export function generalSection(
       extra: [resetOnboardingBtn],
     }),
     onboardingHint,
-    ...(LUMEN_WINDOWS
-      ? []
-      : [anchorGroup("general.language", languageRow())]),
+    ...(LUMEN_WINDOWS ? [] : [anchorGroup("general.language", languageRow())]),
   );
 }
 

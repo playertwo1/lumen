@@ -273,7 +273,7 @@ test("integrations tab issues 15 to 16 blocking IPC calls concurrently without d
   assert.equal(secretKeys.length, 15);
   assert.equal(
     new Set(secretKeys).size,
-    13,
+    15,
     `integrations tab must not repeat secret_present keys: ${JSON.stringify(secretKeys)}`,
   );
   assert.ok(
