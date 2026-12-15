@@ -331,6 +331,86 @@ test("Ticker diff rows are native buttons enabled only when showing a diff", () 
   assert.equal(rows[2].getAttribute("aria-hidden"), "true");
 });
 
+test("Ticker pauses shimmer animation on invisible rows at rest, mid-slide, and when still", () => {
+  const ticker = new Ticker();
+  const rows = ticker.el.find(".ticker-row");
+  const shimmers = rows.map((row) => row.find(".shimmer")[0]);
+  assert.equal(shimmers.length, 3);
+
+  // Initial rest state (active, still = false):
+  // Row A (phase = 1, shimmerOpacity = 0) and Row C (opacity = 0) must be paused;
+  // only Row B (phase = 0, opacity = 1) should animate.
+  assert.equal(shimmers[0].style.animationPlayState, "paused");
+  assert.equal(shimmers[1].style.animationPlayState, "");
+  assert.equal(shimmers[2].style.animationPlayState, "paused");
+
+  ticker.sync({
+    id: "agent_claude",
+    name: "Claude",
+    color: "#E07A5F",
+    state: "working",
+    source: "agent",
+    isIntegration: false,
+    steps: ["Reading file", "Editing ticker.ts"],
+    stepSeq: 1,
+  });
+  assert.equal(shimmers[0].style.animationPlayState, "paused");
+  assert.equal(shimmers[1].style.animationPlayState, "");
+  assert.equal(shimmers[2].style.animationPlayState, "paused");
+
+  // Queue a new step and advance through the 380 ms slide transition.
+  ticker.sync({
+    id: "agent_claude",
+    name: "Claude",
+    color: "#E07A5F",
+    state: "working",
+    source: "agent",
+    isIntegration: false,
+    steps: ["Reading file", "Editing ticker.ts", "Running tests"],
+    stepSeq: 2,
+  });
+
+  // Start of slide (p = 0, e = 0): Row C still has opacity 0, so it stays paused.
+  ticker.tick(1000);
+  assert.equal(shimmers[0].style.animationPlayState, "paused");
+  assert.equal(shimmers[1].style.animationPlayState, "");
+  assert.equal(shimmers[2].style.animationPlayState, "paused");
+
+  // Early slide (p = 80/380): Row C has opacity > 0 and resumes; Row B still has shimmerOpacity > 0.
+  ticker.tick(1080);
+  assert.equal(shimmers[0].style.animationPlayState, "paused");
+  assert.equal(shimmers[1].style.animationPlayState, "");
+  assert.equal(shimmers[2].style.animationPlayState, "");
+
+  // Late slide (p = 260/380): Row B's shimmerOpacity reaches 0 and pauses; Row C continues shimmering.
+  ticker.tick(1260);
+  assert.equal(shimmers[0].style.animationPlayState, "paused");
+  assert.equal(shimmers[1].style.animationPlayState, "paused");
+  assert.equal(shimmers[2].style.animationPlayState, "");
+
+  // Commit (p = 1): rest() resets Row C opacity to 0 so Row C pauses again and Row B animates.
+  ticker.tick(1380);
+  assert.equal(shimmers[0].style.animationPlayState, "paused");
+  assert.equal(shimmers[1].style.animationPlayState, "");
+  assert.equal(shimmers[2].style.animationPlayState, "paused");
+
+  // Finished task (still = true): all rows are paused.
+  ticker.sync({
+    id: "agent_claude",
+    name: "Claude",
+    color: "#E07A5F",
+    state: "finished",
+    source: "agent",
+    isIntegration: false,
+    steps: ["Reading file", "Editing ticker.ts", "Running tests"],
+    stepSeq: 2,
+    finalLine: "All checks passed",
+  });
+  assert.equal(shimmers[0].style.animationPlayState, "paused");
+  assert.equal(shimmers[1].style.animationPlayState, "paused");
+  assert.equal(shimmers[2].style.animationPlayState, "paused");
+});
+
 test("scrollableRegion sets tabindex, role, and live aria-label across views and settings", () => {
   setLanguage("en");
   const box = scrollableRegion(h("div", {}), tl("Messages"));

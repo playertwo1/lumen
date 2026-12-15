@@ -8,12 +8,10 @@
 
 use std::path::Path;
 
+use super::comum::{self, Execucao};
 use super::descoberta::{Trabalho, Tratados};
-use super::executor::{executar, Erro, Pedido, Processos};
+use super::executor::{Erro, Processos};
 use super::fila::Fila;
-use crate::delegar::Preferencia;
-use crate::launch::LaunchAgent;
-use crate::proativo::estado::hash_id;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Desfecho {
@@ -34,50 +32,30 @@ pub struct Contagem {
     pub sem_agente: u32,
 }
 
-fn agente(a: LaunchAgent) -> &'static str {
-    if a == LaunchAgent::Codex {
-        "Codex"
-    } else {
-        "Claude Code"
-    }
-}
-
-fn mensagem(e: &Erro) -> String {
-    match e {
-        Erro::Entrada(m) => format!("Pedido recusado: {m}."),
-        Erro::SemAgente(_) => "Nenhum CLI disponível.".into(),
-        Erro::Git(_) => "Não consegui preparar a cópia do repositório.".into(),
-        Erro::Cli(_) => "O ajudante não terminou (tempo ou erro do CLI).".into(),
-    }
-}
-
 /// Roda um trabalho. Se a base da PR não existe na cópia local, tenta de novo no `HEAD`.
 pub fn rodar_um(proc_: &dyn Processos, base: &Path, t: &Trabalho, agora_ms: u64) -> Desfecho {
-    let id = hash_id("aj", &format!("{}:{agora_ms}", t.item.chave()));
-    let pedido = |referencia: &str| Pedido {
+    let chave = t.item.chave();
+    let entrada = Execucao {
         ajudante: t.ajudante(),
-        repo: t.item.repo.clone(),
-        repo_local: t.repo_local.clone(),
-        referencia: referencia.to_string(),
-        instrucao: t.instrucao.clone(),
-        preferencia: Preferencia::Auto,
-        id: id.clone(),
+        repo: &t.item.repo,
+        repo_local: &t.repo_local,
+        referencia: &t.referencia,
+        instrucao: &t.instrucao,
+        chave: &chave,
+        agora_ms,
+        com_diff: false,
     };
-    let mut r = executar(proc_, base, &pedido(&t.referencia));
-    if matches!(r, Err(Erro::Git(_))) && t.referencia != "HEAD" {
-        r = executar(proc_, base, &pedido("HEAD"));
-    }
-    match r {
+    match comum::executar_com_fallback(proc_, base, &entrada) {
         Ok(res) if res.texto.trim().is_empty() => {
             Desfecho::Falha("O ajudante terminou sem devolver texto.".into())
         }
         Ok(res) => Desfecho::Texto {
             texto: res.texto,
             terminou: res.terminou,
-            agente: agente(res.agente),
+            agente: comum::agente(res.agente),
         },
         Err(Erro::SemAgente(_)) => Desfecho::SemAgente,
-        Err(e) => Desfecho::Falha(mensagem(&e)),
+        Err(e) => Desfecho::Falha(comum::mensagem(&e)),
     }
 }
 
@@ -135,15 +113,7 @@ pub fn linha_de_registro(t: &Trabalho, d: &Desfecho) -> String {
         Desfecho::Falha(_) => "falhou",
         Desfecho::SemAgente => "sem-cli",
     };
-    let quem = match t.ajudante() {
-        super::config::Ajudante::Revisor => "revisor",
-        super::config::Ajudante::Triagem => "triagem",
-        super::config::Ajudante::ConsertaCi => "conserta-ci",
-    };
-    format!(
-        "ajudantes: {quem} {} {resultado}",
-        hash_id("repo", &t.item.repo.to_ascii_lowercase())
-    )
+    comum::linha_de_registro(t.ajudante(), &t.item.repo, resultado)
 }
 
 /// Roda a lista em ordem. `ao_fim` recebe cada desfecho assim que ele sai (a proposta aparece na
@@ -165,74 +135,13 @@ pub fn rodar_todos(
 
 #[cfg(test)]
 mod tests {
+    use super::comum::testes::{base, FakeProcessos};
     use super::*;
     use crate::action_cards::CardState;
     use crate::ajudantes::config::Ajudante;
     use crate::ajudantes::descoberta::{Item, Tipo};
-    use crate::ajudantes::executor::{Comando, Saida};
-    use crate::delegar::Cota;
-    use std::cell::RefCell;
+    use crate::ajudantes::executor::Comando;
     use std::path::PathBuf;
-
-    #[derive(Default)]
-    struct Fake {
-        chamadas: RefCell<Vec<Comando>>,
-        sem_cli: bool,
-        cli_estoura: bool,
-        git_falha_na_base: bool,
-        texto: String,
-    }
-
-    impl Processos for Fake {
-        fn agentes_instalados(&self) -> Vec<LaunchAgent> {
-            if self.sem_cli {
-                vec![]
-            } else {
-                vec![LaunchAgent::Claude]
-            }
-        }
-        fn cotas(&self) -> (Cota, Cota) {
-            (Cota::default(), Cota::default())
-        }
-        fn programa(&self, _: LaunchAgent) -> Option<(PathBuf, Vec<String>)> {
-            Some((PathBuf::from("claude"), vec![]))
-        }
-        fn programa_git(&self) -> Option<PathBuf> {
-            Some(PathBuf::from("git"))
-        }
-        fn nomes_do_ambiente(&self) -> Vec<String> {
-            vec!["GH_TOKEN".into(), "PATH".into()]
-        }
-        fn rodar(&self, c: &Comando) -> Result<Saida, String> {
-            self.chamadas.borrow_mut().push(c.clone());
-            let e_git = c.programa == Path::new("git");
-            if e_git && self.git_falha_na_base && c.args.iter().any(|a| a.len() == 40) {
-                return Ok(Saida {
-                    codigo: Some(128),
-                    texto: String::new(),
-                });
-            }
-            if !e_git && self.cli_estoura {
-                return Err("o prazo acabou".into());
-            }
-            Ok(Saida {
-                codigo: Some(0),
-                texto: if e_git {
-                    String::new()
-                } else {
-                    self.texto.clone()
-                },
-            })
-        }
-    }
-
-    fn base() -> PathBuf {
-        PathBuf::from(if cfg!(windows) {
-            "C:/dados/lumen"
-        } else {
-            "/dados/lumen"
-        })
-    }
 
     fn trabalho(tipo: Tipo, numero: u64) -> Trabalho {
         let repo_local = PathBuf::from(if cfg!(windows) {
@@ -258,7 +167,7 @@ mod tests {
         }
     }
 
-    fn cli(f: &Fake) -> Comando {
+    fn cli(f: &FakeProcessos) -> Comando {
         f.chamadas
             .borrow()
             .iter()
@@ -269,9 +178,9 @@ mod tests {
 
     #[test]
     fn o_revisor_roda_no_executor_com_os_limites_da_spec_e_sem_credencial() {
-        let f = Fake {
-            texto: "revisão sintética".into(),
-            ..Fake::default()
+        let f = FakeProcessos {
+            texto_cli: "revisão sintética".into(),
+            ..FakeProcessos::default()
         };
         let t = trabalho(Tipo::Pr, 7);
         let d = rodar_um(&f, &base(), &t, 1);
@@ -308,9 +217,9 @@ mod tests {
 
     #[test]
     fn a_triagem_usa_os_limites_menores() {
-        let f = Fake {
-            texto: "resposta".into(),
-            ..Fake::default()
+        let f = FakeProcessos {
+            texto_cli: "resposta".into(),
+            ..FakeProcessos::default()
         };
         let mut t = trabalho(Tipo::Issue, 3);
         t.referencia = "HEAD".into();
@@ -322,10 +231,10 @@ mod tests {
 
     #[test]
     fn base_que_a_copia_local_nao_tem_cai_no_head() {
-        let f = Fake {
-            texto: "ok".into(),
-            git_falha_na_base: true,
-            ..Fake::default()
+        let f = FakeProcessos {
+            texto_cli: "ok".into(),
+            git_falha_ref: Some("a".repeat(40)),
+            ..FakeProcessos::default()
         };
         let d = rodar_um(&f, &base(), &trabalho(Tipo::Pr, 7), 1);
         assert!(matches!(d, Desfecho::Texto { .. }));
@@ -342,9 +251,9 @@ mod tests {
 
     #[test]
     fn o_prazo_estourado_vira_cartao_falho_sem_texto_e_a_worktree_some() {
-        let f = Fake {
+        let f = FakeProcessos {
             cli_estoura: true,
-            ..Fake::default()
+            ..FakeProcessos::default()
         };
         let t = trabalho(Tipo::Pr, 7);
         let d = rodar_um(&f, &base(), &t, 1);
@@ -379,9 +288,9 @@ mod tests {
 
     #[test]
     fn sem_cli_nada_e_marcado_e_a_rodada_para() {
-        let f = Fake {
+        let f = FakeProcessos {
             sem_cli: true,
-            ..Fake::default()
+            ..FakeProcessos::default()
         };
         let ts = [trabalho(Tipo::Pr, 1), trabalho(Tipo::Pr, 2)];
         let (mut fila, mut tratados, mut c) =
@@ -403,9 +312,9 @@ mod tests {
 
     #[test]
     fn a_proposta_vai_para_a_fila_sem_publicar_e_o_item_nao_volta() {
-        let f = Fake {
-            texto: "revisão sintética".into(),
-            ..Fake::default()
+        let f = FakeProcessos {
+            texto_cli: "revisão sintética".into(),
+            ..FakeProcessos::default()
         };
         let t = trabalho(Tipo::Pr, 7);
         let (mut fila, mut tratados, mut c) =
@@ -436,9 +345,9 @@ mod tests {
 
     #[test]
     fn texto_vazio_do_cli_e_falha_e_o_texto_do_pr_nao_vira_comando() {
-        let f = Fake {
-            texto: "   ".into(),
-            ..Fake::default()
+        let f = FakeProcessos {
+            texto_cli: "   ".into(),
+            ..FakeProcessos::default()
         };
         let t = trabalho(Tipo::Pr, 7);
         assert!(matches!(rodar_um(&f, &base(), &t, 1), Desfecho::Falha(_)));

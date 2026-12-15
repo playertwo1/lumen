@@ -403,13 +403,30 @@ fn open_url(url: String) {
     platform::open_url(&url);
 }
 
+const DEFAULT_GITLAB_URL: &str = "https://gitlab.com";
+
+fn resolve_gitlab_url(configured: Option<String>) -> String {
+    configured
+        .as_deref()
+        .map(str::trim)
+        .filter(|url| !url.is_empty())
+        .unwrap_or(DEFAULT_GITLAB_URL)
+        .to_string()
+}
+
+/// Opens the configured GitLab instance (or gitlab.com by default) without
+/// exposing the stored URL to the page.
+#[tauri::command]
+fn open_gitlab() {
+    open_url(resolve_gitlab_url(secrets::get("gitlab-url")));
+}
+
 /// Opens a GitLab link only when it belongs to the configured instance. This
 /// also covers self-hosted installations without exposing their token.
 #[tauri::command]
 fn open_gitlab_url(url: String) {
-    let base = secrets::get("gitlab-url").unwrap_or_else(|| "https://gitlab.com".into());
-    let (Ok(target), Ok(instance)) = (reqwest::Url::parse(&url), reqwest::Url::parse(base.trim()))
-    else {
+    let base = resolve_gitlab_url(secrets::get("gitlab-url"));
+    let (Ok(target), Ok(instance)) = (reqwest::Url::parse(&url), reqwest::Url::parse(&base)) else {
         return;
     };
     if is_forge_instance_url(&target, &instance) {
@@ -1490,6 +1507,7 @@ pub fn run() {
             hub_shown,
             list_monitors,
             open_url,
+            open_gitlab,
             open_gitlab_url,
             open_gitea,
             open_gitea_url,
@@ -2063,7 +2081,24 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{diff_file, is_forge_instance_url};
+    use super::{diff_file, is_forge_instance_url, resolve_gitlab_url};
+
+    #[test]
+    fn resolve_gitlab_url_trims_and_falls_back_to_default() {
+        assert_eq!(resolve_gitlab_url(None), "https://gitlab.com");
+        assert_eq!(
+            resolve_gitlab_url(Some(String::new())),
+            "https://gitlab.com"
+        );
+        assert_eq!(
+            resolve_gitlab_url(Some("   \t\n  ".into())),
+            "https://gitlab.com"
+        );
+        assert_eq!(
+            resolve_gitlab_url(Some("  https://git.example.com/team  ".into())),
+            "https://git.example.com/team"
+        );
+    }
 
     #[test]
     fn forge_links_stay_on_the_configured_instance() {

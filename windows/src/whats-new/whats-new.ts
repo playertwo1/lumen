@@ -2,7 +2,7 @@
 // pure, so tests/whats-new.test.mjs checks them. The island side is in
 // controller.ts, the card in views/whatsnew.ts.
 //
-// The entries come from whats-new.json, one per Windows and Linux release, in
+// The entries come from lumen-whats-new.json, one per Lumen Windows release
 // the 14 languages (scripts/test-whats-new.py refuses a release without its
 // entry). Nothing here goes out: the numbers are the ones this computer kept.
 
@@ -111,7 +111,7 @@ export interface LaunchFacts {
    * or decisions in the recap, dictations, notes.
    */
   usedBefore: boolean;
-  /** whats-new.json has an entry for `current`. */
+  /** lumen-whats-new.json has an entry for `current`. */
   hasEntry: boolean;
 }
 

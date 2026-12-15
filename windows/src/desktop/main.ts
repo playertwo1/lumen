@@ -1,4 +1,4 @@
-// The desktop Mochi's own window (lumen.html / mochi.html): draws him, and
+// The desktop Mochi's own window (lumen.html): draws him, and
 // turns clicks, drags, keyboard commands, and the on-demand action popover
 // into pokes, flights home, the wardrobe and a new spot. Port of
 // DesktopBotView + the mouse half of DesktopMochiController (DesktopMochi.swift).
@@ -33,7 +33,7 @@ import { ICONS } from "../views/icons";
 import type { BotEmoteName, BotStateName } from "../core/layout";
 import type { Settings } from "../core/state";
 import { Sound } from "../core/sound";
-import { BotEngine } from "../mochi/engine";
+import { BotEngine } from "../lumen/compass-engine";
 import { MINI_STATE_LABEL } from "../mochi/minibots";
 import { CALM } from "../mochi/mood";
 import {
@@ -99,6 +99,7 @@ export class DesktopMochi {
   private lastPointer = -Infinity;
 
   private timer: number | null = null;
+  private raf: number | null = null;
   private lastDraw = 0;
 
   /** Companion slot offset inside the window (layer-shell drag or expanded popover). */
@@ -367,6 +368,8 @@ export class DesktopMochi {
     this.setOffset({ x: 0, y: 0 });
     if (this.timer != null) window.clearTimeout(this.timer);
     this.timer = null;
+    if (this.raf != null) window.cancelAnimationFrame?.(this.raf);
+    this.raf = null;
     Sound.idle();
   }
 
@@ -411,19 +414,23 @@ export class DesktopMochi {
   // ── Frames ──────────────────────────────────────────────────────────────────
 
   private schedule() {
-    if (this.timer != null || !this.visible) return;
+    if (this.timer != null || this.raf != null || !this.visible) return;
     const wait = this.asleep ? ASLEEP_FRAME_MS : AWAKE_FRAME_MS;
     const due = Math.max(0, this.lastDraw + wait - performance.now());
     this.timer = window.setTimeout(() => {
+      this.timer = null;
+      if (!this.visible) return;
       // Awake, frames line up with the display; asleep, a timer is enough.
       if (this.asleep) {
-        this.timer = null;
         this.frame(performance.now());
       } else {
-        requestAnimationFrame((t) => {
-          this.timer = null;
+        let fired = false;
+        const id = window.requestAnimationFrame((t) => {
+          fired = true;
+          this.raf = null;
           this.frame(t);
         });
+        if (!fired) this.raf = id;
       }
     }, due);
   }
