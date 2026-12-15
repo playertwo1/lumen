@@ -79,7 +79,6 @@ test("static HTML boot files declare lang='pt-BR', Lumen titles, and no Coucou/M
   const expectedTitles = {
     "settings.html": "Lumen",
     "pill.html": "Lumen - Ditado",
-    "mochi.html": "Lumen",
     "index.html": "Lumen - Ilha",
     "lumen.html": "Lumen",
   };

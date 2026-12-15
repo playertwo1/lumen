@@ -405,9 +405,9 @@ body {
   border: 0;
   border-radius: 999px;
   padding: 6px 12px;
-  background: #fff;
-  color: #000;
-  font: 600 12px var(--font);
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
+  font: 600 12px var(--hub-font);
   cursor: pointer;
   white-space: nowrap;
 }

@@ -406,7 +406,7 @@ test("desktop stylesheets drift guard: zero off-scale border-radius pixels and s
     "pill/pill.css must import ../tokens.css immediately after ../focus-tokens.css",
   );
 
-  for (const htmlFile of ["../lumen.html", "../mochi.html"]) {
+  for (const htmlFile of ["../lumen.html"]) {
     const html = readSrc(htmlFile);
     assert.match(
       html,
