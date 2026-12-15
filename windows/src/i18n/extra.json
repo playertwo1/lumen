@@ -8824,6 +8824,27 @@
     "Nothing is created until you click.": {
       "pt-BR": "Nada é criado até você clicar."
     },
+    "Messages": {
+      "pt-BR": "Mensagens"
+    },
+    "Nothing for today": {
+      "pt-BR": "Nada para hoje"
+    },
+    "No events today": {
+      "pt-BR": "Sem compromissos hoje"
+    },
+    "Agenda not connected": {
+      "pt-BR": "Agenda não conectada"
+    },
+    "Nothing else today": {
+      "pt-BR": "Nada mais hoje"
+    },
+    "Overdue: {n}": {
+      "pt-BR": "Atrasadas: {n}"
+    },
+    "Today: {n}": {
+      "pt-BR": "Hoje: {n}"
+    },
     "Nothing scheduled": {
       "pt-BR": "Nada marcado"
     },

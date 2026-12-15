@@ -360,6 +360,9 @@ export const Bridge = {
    */
   setIslandRect: (x: number, y: number, width: number, height: number) =>
     call<void>("set_island_rect", { x, y, width, height }),
+  /** The "⋯" menu opened or closed: the window grows by `room` px under the island (px lógicos, 0 fecha). */
+  setIslandMenuRoom: (room: number) =>
+    call<void>("set_island_menu_room", { room }),
 
   /** Give the window keyboard focus (chat field) and take it away again. */
   focusWindow: (focused: boolean) => call<void>("focus_window", { focused }),

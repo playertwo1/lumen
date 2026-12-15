@@ -43,6 +43,7 @@ import { lastTextStep } from "../core/diff";
 import { Bridge, GoogleBridge } from "../core/bridge";
 import type { SpotifyPillHost } from "./spotify";
 import { MUSIC_IDS } from "../core/spotify";
+import { ehAgente } from "../core/meu-dia-ilha";
 import { PLAYER_ID } from "../core/music";
 import { COUCOUDORO_ID } from "../core/coucoudoro";
 import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
@@ -91,6 +92,8 @@ export interface ViewActions {
   closePainel(): void;
   /** Opens or closes the Big Panel from the Island header or companion control. */
   togglePainel?(): void;
+  /** The header's "⋯" menu opened or closed: the island makes room for it under the island. */
+  menuOpenChanged?(open: boolean): void;
   /** Opens or closes the on-demand companion action popover. */
   toggleCompanionMenu?(trigger: HTMLElement): void;
   /** Brings up the card a session is waiting on (the big panel's "Show the card"). */
@@ -427,12 +430,14 @@ export function buildHeader(
       maisMenu.removeAttribute("hidden");
       maisBtn.classList.add("on");
       actions.holdOpen(true);
+      actions.menuOpenChanged?.(true);
     },
     onClose: () => {
       maisMenu.hidden = true;
       maisMenu.setAttribute("hidden", "");
       maisBtn.classList.remove("on");
       actions.holdOpen(false);
+      actions.menuOpenChanged?.(false);
     },
   });
 
@@ -594,6 +599,13 @@ export function buildHeader(
 
 // ── Overview ──────────────────────────────────────────────────────────────────
 
+let meuDiaMod: Promise<typeof import("./meu-dia")> | null = null;
+const loadMeuDia = () =>
+  (meuDiaMod ??= import("./meu-dia").catch((err) => {
+    meuDiaMod = null;
+    throw err;
+  }));
+
 let planCardMod: Promise<typeof import("./plan-card")> | null = null;
 const loadPlanCard = () =>
   (planCardMod ??= import("./plan-card").catch((err) => {
@@ -704,6 +716,8 @@ interface CardHost {
   sync(): void;
 }
 
+type MeuDiaCardHost = CardHost & { refresh(): void };
+
 function buildOverview(
   actions: ViewActions,
   onHeightChange: () => void,
@@ -748,6 +762,8 @@ function buildOverview(
   let mailCard: CardHost | null = null;
   let whatsappCard: CardHost | null = null;
   let avisosCard: CardHost | null = null;
+  // Meu dia: mensagens, agenda e tarefas. Fica no lugar dos agentes na aba inicial.
+  let meuDiaCard: MeuDiaCardHost | null = null;
 
   // Resolved module caches for stateless renderers and pills.
   let diffModLoaded: typeof import("./diff") | null = null;
@@ -780,6 +796,7 @@ function buildOverview(
     | "avisos"
     | "mail"
     | "coucoudoro"
+    | "dia"
     | null = null;
   let cardKey = "";
   /** The list row highlighted at the last sync, to scroll only when it moves. */
@@ -867,6 +884,10 @@ function buildOverview(
       if (last?.id == null) return;
       activeDiffId = last.id;
       State.notify();
+    },
+    setActive(active) {
+      // Opening the tab asks for the day's tasks again (nothing polls while it is closed).
+      if (active) meuDiaCard?.refresh();
     },
     sync() {
       const task = State.focusTask;
@@ -964,6 +985,27 @@ function buildOverview(
             const m = await loadDiff();
             diffModLoaded = m;
             if (seq !== leftLoadSeq) return;
+            State.notify();
+          });
+        }
+      } else if (!task || ehAgente(task)) {
+        // Meu dia: the day's messages, agenda and tasks. Agents live in their own tabs.
+        if (meuDiaCard) {
+          cancelPendingLoad();
+          if (mode !== "dia") {
+            clear(leftBody);
+            leftBody.append(meuDiaCard.el);
+            mode = "dia";
+            cardKey = "";
+          }
+          meuDiaCard.sync();
+        } else {
+          startLazyLoad("dia", async (seq) => {
+            const m = await loadMeuDia();
+            if (seq !== leftLoadSeq || planCardOpen() || activeDiffId != null)
+              return;
+            if (State.focusTask && !ehAgente(State.focusTask)) return;
+            meuDiaCard ??= m.buildMeuDia();
             State.notify();
           });
         }
@@ -1213,6 +1255,7 @@ function buildOverview(
         mode === "plan" ||
         mode === "diff" ||
         mode === "avisos" ||
+        mode === "dia" ||
         !jumpTarget
           ? "none"
           : "";
@@ -1237,7 +1280,8 @@ function buildOverview(
       );
       shownSelection = State.cardSelection;
 
-      const others = State.otherTasks.slice(0, 4);
+      // Meu dia has no agents: their pills live in their own tabs.
+      const others = State.otherTasks.filter((t) => !ehAgente(t)).slice(0, 4);
       const pillKey = others
         .map((t) => `${t.id}:${t.color}:${t.pillBadge ?? ""}`)
         .join("|");
