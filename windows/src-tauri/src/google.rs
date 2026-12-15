@@ -681,11 +681,16 @@ pub async fn google_restore_backup(app: AppHandle) -> Result<GoogleRestoreSummar
         now_utc_ms(),
     )
     .await?;
+    let personas_restored = summary.personas_restored;
     let reload_app = app.clone();
     tokio::task::spawn_blocking(move || -> Result<(), String> {
         crate::notes::ensure_idle_for_restore(&reload_app)?;
         crate::tasks::reload_from_disk(&reload_app);
         crate::notes::reload_from_disk(&reload_app)?;
+        if personas_restored {
+            let _ = reload_app.emit_to(crate::HUB_LABEL, "personas-changed", ());
+        }
+        crate::reload_settings_from_disk(&reload_app);
         Ok(())
     })
     .await
@@ -2011,7 +2016,9 @@ async fn restore_backup_at(
         let safety =
             build_backup_package_at(&tasks_dir, &notes_dir, &personas_dir, &config_dir, now_ms)?;
         let safety_bytes = serde_json::to_vec_pretty(&safety).map_err(|e| e.to_string())?;
-        let _ = write_atomic(&safety_dir.join("pre-restore.json"), &safety_bytes);
+        write_atomic(&safety_dir.join("pre-restore.json"), &safety_bytes).map_err(|e| {
+            format!("Não foi possível gravar o snapshot de segurança antes da restauração: {e}")
+        })?;
 
         let mut tasks_restored = false;
         if let Some(ref todo) = pkg.payload.tasks_todo {
@@ -2043,7 +2050,10 @@ async fn restore_backup_at(
         let mut settings_restored = false;
         if let Some(ref app_cfg) = pkg.payload.app_settings {
             if app_cfg.is_object() {
-                write_json_atomic(&config_dir.join("settings.json"), app_cfg)?;
+                let settings_path = config_dir.join("settings.json");
+                let current_cfg = read_json_value(&settings_path);
+                let merged = crate::backup::merged_settings(current_cfg.as_ref(), app_cfg);
+                write_json_atomic(&settings_path, &merged)?;
                 settings_restored = true;
             }
         }
@@ -4477,5 +4487,210 @@ mod tests {
             "slow CredentialStore stalled Tokio worker: max tick gap {:?}",
             max_gap
         );
+    }
+
+    async fn start_mock_drive_download_server(backup_bytes: Vec<u8>) -> GoogleEndpoints {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let payload = Arc::new(backup_bytes);
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let payload = payload.clone();
+                tokio::spawn(async move {
+                    let mut buf = [0u8; 4096];
+                    let n = stream.read(&mut buf).await.unwrap_or(0);
+                    let req = String::from_utf8_lossy(&buf[..n]);
+                    let line = req.lines().next().unwrap_or("");
+                    let body: Vec<u8> = if line.contains("alt=media") {
+                        (*payload).clone()
+                    } else if line.contains("Segunda") {
+                        br#"{"files":[{"id":"root-1"}]}"#.to_vec()
+                    } else if line.contains("Lumen-PC") {
+                        br#"{"files":[{"id":"dev-1"}]}"#.to_vec()
+                    } else {
+                        br#"{"files":[{"id":"file-1"}]}"#.to_vec()
+                    };
+                    let reply = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                        body.len()
+                    );
+                    let _ = stream.write_all(reply.as_bytes()).await;
+                    let _ = stream.write_all(&body).await;
+                });
+            }
+        });
+        GoogleEndpoints {
+            drive_files_url: format!("http://127.0.0.1:{port}/drive/v3/files"),
+            drive_upload_url: format!("http://127.0.0.1:{port}/upload/drive/v3/files"),
+            ..Default::default()
+        }
+    }
+
+    #[tokio::test]
+    async fn restore_aborts_before_overwriting_when_safety_snapshot_cannot_be_written() {
+        let _serial = BACKUP_TEST_MUTEX.lock().await;
+        let store = agenda_store(
+            "dono@example.com",
+            "valid-tok",
+            "valid-refresh",
+            now_utc_ms() + 3_600_000,
+        );
+
+        let root_src = temp_workspace("safety-abort-src");
+        let tasks_src = root_src.join("Todo");
+        let notes_src = root_src.join("Notes");
+        let personas_src = root_src.join("Personas");
+        let cfg_src = root_src.join("Config");
+        fs::create_dir_all(&tasks_src).unwrap();
+        fs::create_dir_all(&cfg_src).unwrap();
+        fs::write(
+            tasks_src.join("todo.json"),
+            br#"{"schemaVersion":1,"items":[{"id":"from-backup"}]}"#,
+        )
+        .unwrap();
+        fs::write(cfg_src.join("settings.json"), br#"{"language":"en"}"#).unwrap();
+        let pkg = build_backup_package_at(
+            &tasks_src,
+            &notes_src,
+            &personas_src,
+            &cfg_src,
+            1_763_200_000_000,
+        )
+        .unwrap();
+        let endpoints = start_mock_drive_download_server(serde_json::to_vec(&pkg).unwrap()).await;
+
+        let root_dst = temp_workspace("safety-abort-dst");
+        let tasks_dst = root_dst.join("Todo");
+        let notes_dst = root_dst.join("Notes");
+        let personas_dst = root_dst.join("Personas");
+        let cfg_dst = root_dst.join("Config");
+        fs::create_dir_all(&tasks_dst).unwrap();
+        fs::create_dir_all(&cfg_dst).unwrap();
+        fs::write(
+            tasks_dst.join("todo.json"),
+            br#"{"schemaVersion":1,"items":[{"id":"keep-me"}]}"#,
+        )
+        .unwrap();
+        fs::write(cfg_dst.join("settings.json"), br#"{"language":"pt-BR"}"#).unwrap();
+
+        // safety_dir points to a regular file, so writing `safety_dir/pre-restore.json` must fail.
+        let blocked_safety_dir = root_dst.join("SafetyBlockedFile");
+        fs::write(&blocked_safety_dir, b"not a directory").unwrap();
+
+        let err = restore_backup_at(
+            &store,
+            &endpoints,
+            &tasks_dst,
+            &notes_dst,
+            &personas_dst,
+            &cfg_dst,
+            &blocked_safety_dir,
+            1_763_200_100_000,
+        )
+        .await
+        .unwrap_err();
+        assert!(err.contains("snapshot de segurança"), "{err}");
+
+        // Existing user data must remain untouched.
+        let todo_after = fs::read_to_string(tasks_dst.join("todo.json")).unwrap();
+        assert!(todo_after.contains("keep-me"), "{todo_after}");
+        let cfg_after = fs::read_to_string(cfg_dst.join("settings.json")).unwrap();
+        assert!(cfg_after.contains("pt-BR"), "{cfg_after}");
+
+        let _ = fs::remove_dir_all(&root_src);
+        let _ = fs::remove_dir_all(&root_dst);
+    }
+
+    #[tokio::test]
+    async fn restore_merges_settings_preserving_local_machine_fields_and_filtering_credentials() {
+        let _serial = BACKUP_TEST_MUTEX.lock().await;
+        let store = agenda_store(
+            "dono@example.com",
+            "valid-tok",
+            "valid-refresh",
+            now_utc_ms() + 3_600_000,
+        );
+
+        let root_src = temp_workspace("settings-merge-src");
+        let tasks_src = root_src.join("Todo");
+        let notes_src = root_src.join("Notes");
+        let personas_src = root_src.join("Personas");
+        let cfg_src = root_src.join("Config");
+        fs::create_dir_all(&cfg_src).unwrap();
+        fs::write(
+            cfg_src.join("settings.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "language": "fr",
+                "soundVolume": 0.42,
+                "autostart": true,
+                "hooksInstalled": false,
+                "phoneLink": false,
+                "phoneRelayUrl": "wss://other.example/relay",
+                "agyApprovalsEnabled": true,
+                "customUrl": "https://user:secret@private.example/v1"
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+        let pkg = build_backup_package_at(
+            &tasks_src,
+            &notes_src,
+            &personas_src,
+            &cfg_src,
+            1_763_200_000_000,
+        )
+        .unwrap();
+        let endpoints = start_mock_drive_download_server(serde_json::to_vec(&pkg).unwrap()).await;
+
+        let root_dst = temp_workspace("settings-merge-dst");
+        let tasks_dst = root_dst.join("Todo");
+        let notes_dst = root_dst.join("Notes");
+        let personas_dst = root_dst.join("Personas");
+        let cfg_dst = root_dst.join("Config");
+        fs::create_dir_all(&cfg_dst).unwrap();
+        fs::write(
+            cfg_dst.join("settings.json"),
+            serde_json::to_vec(&serde_json::json!({
+                "language": "pt-BR",
+                "autostart": false,
+                "hooksInstalled": true,
+                "phoneLink": true,
+                "phoneRelayUrl": "wss://local.example/relay",
+                "agyApprovalsEnabled": false
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        restore_backup_at(
+            &store,
+            &endpoints,
+            &tasks_dst,
+            &notes_dst,
+            &personas_dst,
+            &cfg_dst,
+            &root_dst.join("Safety"),
+            1_763_200_100_000,
+        )
+        .await
+        .unwrap();
+
+        let restored_cfg: Value =
+            serde_json::from_str(&fs::read_to_string(cfg_dst.join("settings.json")).unwrap())
+                .unwrap();
+        // Portable keys come from the backup.
+        assert_eq!(restored_cfg["language"], "fr");
+        assert_eq!(restored_cfg["soundVolume"], 0.42);
+        // Machine-specific keys keep this computer's local values.
+        assert_eq!(restored_cfg["autostart"], false);
+        assert_eq!(restored_cfg["hooksInstalled"], true);
+        assert_eq!(restored_cfg["phoneLink"], true);
+        assert_eq!(restored_cfg["phoneRelayUrl"], "wss://local.example/relay");
+        assert_eq!(restored_cfg["agyApprovalsEnabled"], false);
+        // URLs with embedded credentials are stripped.
+        assert!(restored_cfg.get("customUrl").is_none());
+
+        let _ = fs::remove_dir_all(&root_src);
+        let _ = fs::remove_dir_all(&root_dst);
     }
 }

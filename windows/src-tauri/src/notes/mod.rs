@@ -15,7 +15,7 @@ pub mod personas;
 pub mod templates;
 
 use crate::sync_ext::LockExt;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -214,11 +214,64 @@ struct Recording {
 pub struct NoteTaker {
     notes: Mutex<Vec<Note>>,
     recording: Mutex<Option<Recording>>,
-    /// Notes whose transcript or summary is being written.
-    working: Mutex<Vec<String>>,
+    /// Notes whose transcript, summary or persona comments are being written (ref-counted per note ID).
+    working: Mutex<HashMap<String, usize>>,
     /// Notas em geração de comentários de personas (evita corrida/duplicação).
     commenting: Mutex<HashSet<String>>,
     starting: AtomicBool,
+}
+
+/// RAII guard for active background work on a note. Tracks concurrent operations by reference
+/// count so finishing one operation never clears another, and always decrements on drop/unwind.
+struct WorkingGuard<'a> {
+    map: &'a Mutex<HashMap<String, usize>>,
+    id: String,
+}
+
+impl<'a> WorkingGuard<'a> {
+    fn acquire(map: &'a Mutex<HashMap<String, usize>>, id: &str) -> Self {
+        let mut guard = map.lock_or_recover();
+        *guard.entry(id.to_string()).or_insert(0) += 1;
+        Self {
+            map,
+            id: id.to_string(),
+        }
+    }
+
+    fn try_acquire_exclusive(map: &'a Mutex<HashMap<String, usize>>, id: &str) -> Option<Self> {
+        let mut guard = map.lock_or_recover();
+        if guard.contains_key(id) {
+            return None;
+        }
+        guard.insert(id.to_string(), 1);
+        Some(Self {
+            map,
+            id: id.to_string(),
+        })
+    }
+}
+
+impl Drop for WorkingGuard<'_> {
+    fn drop(&mut self) {
+        let mut guard = self.map.lock_or_recover();
+        if let Some(count) = guard.get_mut(&self.id) {
+            if *count <= 1 {
+                guard.remove(&self.id);
+            } else {
+                *count -= 1;
+            }
+        }
+    }
+}
+
+fn working_ids(map: &HashMap<String, usize>) -> Vec<String> {
+    let mut ids: Vec<String> = map
+        .iter()
+        .filter(|&(_, count)| *count > 0)
+        .map(|(id, _)| id.clone())
+        .collect();
+    ids.sort();
+    ids
 }
 
 pub fn folder() -> PathBuf {
@@ -462,7 +515,7 @@ pub fn setup(app: &AppHandle) {
     let taker = Arc::new(NoteTaker {
         notes: Mutex::new(Vec::new()),
         recording: Mutex::new(None),
-        working: Mutex::new(Vec::new()),
+        working: Mutex::new(HashMap::new()),
         commenting: Mutex::new(HashSet::new()),
         starting: AtomicBool::new(false),
     });
@@ -908,13 +961,9 @@ fn words_in(
 /// Writes the transcript from the recordings, then the summary, then deletes the audio.
 fn process(app: &AppHandle, id: &str) {
     let Some(taker) = get(app) else { return };
-    {
-        let mut working = taker.working.lock_or_recover();
-        if working.iter().any(|w| w == id) {
-            return;
-        }
-        working.push(id.to_string());
-    }
+    let Some(working) = WorkingGuard::try_acquire_exclusive(&taker.working, id) else {
+        return;
+    };
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
     let result = transcript(app, &taker, id);
     if let Err(err) = &result {
@@ -924,7 +973,7 @@ fn process(app: &AppHandle, id: &str) {
             n.error = Some(err.clone());
         });
     }
-    taker.working.lock_or_recover().retain(|w| w != id);
+    drop(working);
     if result.is_ok() {
         // Captura rápida por voz concluída entra em Revisar (reuniões e legado não).
         taker.change(app, id, |n| {
@@ -1066,7 +1115,7 @@ fn summarize(
         Some(&template.instructions),
         custom_instruction.as_deref(),
     );
-    taker.working.lock_or_recover().push(id.to_string());
+    let working = WorkingGuard::acquire(&taker.working, id);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
     let mut transcript = plain_transcript(&note);
     if transcript.len() > 400_000 {
@@ -1095,7 +1144,7 @@ fn summarize(
             err
         })
     });
-    taker.working.lock_or_recover().retain(|w| w != id);
+    drop(working);
     let reply = match reply {
         Ok(reply) => reply,
         Err(err) => {
@@ -1377,6 +1426,14 @@ struct GroupRoundContext<'a> {
     existing: &'a mut Vec<personas::NoteComment>,
 }
 
+fn apply_comment_live(note: &mut Note, entry: personas::NoteComment, hash_if_auto: Option<&str>) {
+    if let Some(hash) = hash_if_auto {
+        apply_auto_comments_dedup(note, hash, vec![entry]);
+    } else {
+        note.comments.push(entry);
+    }
+}
+
 fn push_comment_live(
     app: &AppHandle,
     taker: &Arc<NoteTaker>,
@@ -1386,12 +1443,7 @@ fn push_comment_live(
 ) {
     let entry = comment.clone();
     taker.change(app, note_id, |n| {
-        n.error = None;
-        if let Some(hash) = hash_if_auto {
-            apply_auto_comments_dedup(n, hash, vec![entry]);
-        } else {
-            n.comments.push(entry);
-        }
+        apply_comment_live(n, entry, hash_if_auto);
     });
 }
 
@@ -1609,7 +1661,7 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
         .map(|f| f.store.lock_or_recover().prefs.summary_engine)
         .unwrap_or_default();
 
-    taker.working.lock_or_recover().push(id.to_string());
+    let working = WorkingGuard::acquire(&taker.working, id);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
 
     let summary_text = note.summary.clone();
@@ -1713,11 +1765,11 @@ fn maybe_generate_auto_comments(app: &AppHandle, id: &str, force_refresh: bool) 
         (wave1.len(), last_err)
     });
 
-    taker.working.lock_or_recover().retain(|w| w != id);
+    drop(working);
     if produced_count == 0 {
         if let Some(err) = last_error {
             taker.change(app, id, |n| {
-                n.error = Some(err);
+                n.error.get_or_insert(err);
             });
             return;
         }
@@ -1776,7 +1828,7 @@ fn handle_user_comment_replies(
     let mut existing = note.comments.clone();
     let personas_dir = personas::store_dir();
 
-    taker.working.lock_or_recover().push(note_id.to_string());
+    let working = WorkingGuard::acquire(&taker.working, note_id);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", note_id);
 
     let (produced_count, last_error) = tauri::async_runtime::block_on(async {
@@ -1867,11 +1919,11 @@ fn handle_user_comment_replies(
         (wave1.len(), last_err)
     });
 
-    taker.working.lock_or_recover().retain(|w| w != note_id);
+    drop(working);
     if produced_count == 0 {
         if let Some(err) = last_error {
             taker.change(app, note_id, |n| {
-                n.error = Some(err);
+                n.error.get_or_insert(err);
             });
             return;
         }
@@ -1973,7 +2025,7 @@ pub fn notes_state(taker: State<Arc<NoteTaker>>) -> NotesState {
             .lock_or_recover()
             .as_ref()
             .map(|r| r.id.clone()),
-        working: taker.working.lock_or_recover().clone(),
+        working: working_ids(&taker.working.lock_or_recover()),
     }
 }
 
@@ -1985,7 +2037,7 @@ pub fn notes_list(taker: State<Arc<NoteTaker>>) -> NotesList {
         .lock_or_recover()
         .as_ref()
         .map(|r| r.id.clone());
-    let working = taker.working.lock_or_recover().clone();
+    let working = working_ids(&taker.working.lock_or_recover());
     list_notes(&notes, recording, working)
 }
 
@@ -1997,7 +2049,7 @@ pub fn notes_get(taker: State<Arc<NoteTaker>>, id: String) -> NoteSnapshot {
         .lock_or_recover()
         .as_ref()
         .map(|r| r.id.clone());
-    let working = taker.working.lock_or_recover().clone();
+    let working = working_ids(&taker.working.lock_or_recover());
     snapshot_note(&notes, &id, recording, working)
 }
 
@@ -3722,5 +3774,76 @@ mod inline_edit_and_templates_tests {
         }
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn working_guard_tracks_concurrent_operations_and_releases_on_unwind() {
+        let map: Mutex<HashMap<String, usize>> = Mutex::new(HashMap::new());
+        let g1 = WorkingGuard::acquire(&map, "note-1");
+        let g2 = WorkingGuard::acquire(&map, "note-1");
+        assert_eq!(working_ids(&map.lock_or_recover()), vec!["note-1"]);
+        // Exclusive acquire fails while any operation is active.
+        assert!(WorkingGuard::try_acquire_exclusive(&map, "note-1").is_none());
+
+        // Dropping one guard keeps "note-1" in working until the second finishes.
+        drop(g1);
+        assert_eq!(working_ids(&map.lock_or_recover()), vec!["note-1"]);
+
+        // Dropping the second guard clears "note-1".
+        drop(g2);
+        assert!(working_ids(&map.lock_or_recover()).is_empty());
+
+        // Exclusive acquire now succeeds and releases cleanly even across a panic unwind.
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _exclusive =
+                WorkingGuard::try_acquire_exclusive(&map, "note-1").expect("exclusive acquire");
+            assert_eq!(working_ids(&map.lock_or_recover()), vec!["note-1"]);
+            panic!("simulated failure");
+        }));
+        assert!(panicked.is_err());
+        assert!(
+            working_ids(&map.lock_or_recover()).is_empty(),
+            "working must never leak after panic or early return"
+        );
+    }
+
+    #[test]
+    fn live_comment_preserves_existing_note_error() {
+        let mut note = Note {
+            id: "n-err".into(),
+            title: "Nota".into(),
+            title_edited: false,
+            start: 1,
+            end: Some(2),
+            app: None,
+            status: Status::Ready,
+            speakers: Vec::new(),
+            lines: Vec::new(),
+            summary: None,
+            key_points: Vec::new(),
+            todos: Vec::new(),
+            error: Some("Falha ao resumir".into()),
+            start_local: String::new(),
+            comments: Vec::new(),
+            comment_hash: None,
+            review: Review::None,
+            origin: Some("voice".into()),
+            task_id: None,
+            summary_edited: false,
+            template_id: None,
+            audio_notice: None,
+        };
+        let comment = personas::NoteComment {
+            id: "c1".into(),
+            author_kind: "character".into(),
+            character_id: "p1".into(),
+            character_name: "Ana".into(),
+            content: "Comentário".into(),
+            created_at: 10,
+            reply_to_id: None,
+        };
+        apply_comment_live(&mut note, comment, None);
+        assert_eq!(note.comments.len(), 1);
+        assert_eq!(note.error.as_deref(), Some("Falha ao resumir"));
     }
 }

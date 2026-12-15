@@ -2311,9 +2311,10 @@ fn every_command_that_changes_something_checks_the_calling_window() {
     let source = include_str!("mod.rs").replace("\r\n", "\n");
     let mut seen = 0;
     for chunk in source.split("#[tauri::command]\n").skip(1) {
-        let name = chunk
-            .split("pub fn ")
-            .nth(1)
+        let sig = chunk.lines().next().expect("a command has a signature");
+        let name = sig
+            .strip_prefix("pub async fn ")
+            .or_else(|| sig.strip_prefix("pub fn "))
             .and_then(|r| r.split('(').next())
             .expect("a command has a name");
         let end = chunk.find("\n}\n").expect("a command ends");
@@ -2337,6 +2338,25 @@ fn every_command_that_changes_something_checks_the_calling_window() {
         );
     }
     assert!(seen >= 25, "the test must see the commands (saw {seen})");
+}
+
+#[test]
+fn phone_link_new_pairing_is_async_and_does_not_block_on() {
+    let source = include_str!("mod.rs").replace("\r\n", "\n");
+    let start = source
+        .find("pub async fn phone_link_new_pairing(")
+        .expect("phone_link_new_pairing must be pub async fn");
+    let body = &source[start..];
+    let end = body.find("\n}\n").expect("phone_link_new_pairing ends");
+    let fn_body = &body[..end];
+    assert!(
+        !fn_body.contains("block_on("),
+        "phone_link_new_pairing must await renew_pairing_with_revoke without block_on"
+    );
+    assert!(
+        fn_body.contains("renew_pairing_with_revoke(") && fn_body.contains(".await?"),
+        "phone_link_new_pairing must await renew_pairing_with_revoke"
+    );
 }
 
 #[test]

@@ -228,6 +228,54 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     let _ = app.emit("settings-changed", settings);
 }
 
+/// Reloads `settings.json` from disk into `Shared.settings`, synchronizes dependent
+/// subsystems, and broadcasts `settings-changed` to all windows (used after Drive restore).
+pub(crate) fn reload_settings_from_disk(app: &AppHandle) {
+    let Some(shared) = app.try_state::<Shared>() else {
+        return;
+    };
+    let loaded = settings::load();
+    let (settings, screen_changed, zoom_changed, shortcuts_changed) = {
+        let mut current = shared.settings.lock().unwrap();
+        let mut next = loaded;
+        next.island_zoom = settings::clamp_island_zoom(next.island_zoom);
+        let screen_changed =
+            current.screen != next.screen || current.island_corner != next.island_corner;
+        let zoom_changed = (current.island_zoom - next.island_zoom).abs() > f64::EPSILON;
+        let shortcuts_changed = current.shortcuts != next.shortcuts;
+        *current = next;
+        (
+            current.clone(),
+            screen_changed,
+            zoom_changed,
+            shortcuts_changed,
+        )
+    };
+    if zoom_changed {
+        shared.gate.set_zoom(settings.island_zoom);
+    }
+    if screen_changed || zoom_changed {
+        let collapsed = shared.gate.collapsed.load(Ordering::Relaxed);
+        let size = *shared.gate.collapsed_size.lock().unwrap();
+        island::apply_geometry(app, &settings.screen, collapsed.then_some(size));
+        island::refresh_click_through(app, &shared.gate);
+    }
+    integrations::settings_saved(app, &settings.active_integrations);
+    spotify::sync(app, &settings.active_integrations);
+    music::sync(app, &settings.active_integrations);
+    app_profiles::sync(app, &settings.app_profiles);
+    click_hold::sync(app, settings.click_through_hold);
+    whatsapp::sync(&settings.active_integrations);
+    vigia::agendador::ensure(app);
+    if shortcuts_changed {
+        shortcuts::apply(app, &settings.shortcuts);
+    }
+    if i18n::set_picked(&settings.language) {
+        language_changed(app);
+    }
+    let _ = app.emit("settings-changed", settings);
+}
+
 /// Where the island touches the screen (the page asks when it loads; then `island-dock` tells it).
 #[tauri::command]
 fn island_dock() -> island::Dock {
