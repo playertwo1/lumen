@@ -3499,21 +3499,6 @@
       "ko": "어느 앱에서나 작동해요. 단축키를 누르고 새 키를 눌러 바꿔 보세요 — Esc는 취소, Backspace는 삭제예요.",
       "ja": "どのアプリからでも使えます。ショートカットをクリックして変更し、新しいキーを押してください — Esc でキャンセル、Backspace で削除。"
     },
-    "Workflow": {
-      "zh-Hans": "工作流",
-      "hi": "वर्कफ़्लो",
-      "es": "Flujo de trabajo",
-      "ar": "سير العمل",
-      "fr": "Workflow",
-      "bn": "ওয়ার্কফ্লো",
-      "pt-BR": "Fluxo de trabalho",
-      "ru": "Сценарий",
-      "id": "Alur kerja",
-      "de": "Workflow",
-      "tr": "İş akışı",
-      "ko": "워크플로",
-      "ja": "ワークフロー"
-    },
     "Write to {path} failed: {error}": {
       "zh-Hans": "写入 {path} 失败：{error}",
       "hi": "{path} में लिखना विफल रहा: {error}",

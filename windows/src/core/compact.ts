@@ -182,7 +182,6 @@ export type JumpTarget =
       sessionId: string | null;
       cwd: string | null;
     }
-  | { kind: "n8n" }
   | { kind: "whatsapp" }
   | { kind: "gitlab" }
   | { kind: "gitea" }
@@ -240,7 +239,6 @@ export function resolveJumpTarget(
       cwd: task.sessionCwd ?? lastWorkspaceSessionCwd ?? null,
     };
   }
-  if (task.id === "integration_n8n") return { kind: "n8n" };
   if (task.id === "integration_whatsapp") return { kind: "whatsapp" };
   if (task.id === "integration_gitlab") return { kind: "gitlab" };
   if (task.id === "integration_gitea") {
