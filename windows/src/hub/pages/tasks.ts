@@ -10,6 +10,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { trapFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
@@ -173,7 +174,9 @@ function formatSyncTimestamp(iso: string | null | undefined): string {
 
 function safeSyncError(raw: string | null | undefined): string {
   if (!raw) return "";
-  return raw.trim().replace(/\s+/g, " ").slice(0, 120);
+  return userErrorText(raw, "Não foi possível sincronizar as tarefas agora.", {
+    context: "hub.tasks.sync",
+  });
 }
 
 function emptySnapshot(): TasksSnapshot {
@@ -923,7 +926,11 @@ export async function tasksPage(
             googleStatus = await GoogleBridge.status();
             googleNotice = `Backup salvo em ${res.driveFolder} (${res.notesCount} notas).`;
           } catch (err) {
-            googleErr = String(err).replace(/^Error:\s*/, "");
+            googleErr = userErrorText(
+              err,
+              "Não foi possível fazer o backup no Google Drive.",
+              { context: "hub.tasks.googleBackup" },
+            );
           } finally {
             googleBusy = false;
             renderGooglePanel();
@@ -1019,7 +1026,11 @@ export async function tasksPage(
               googleStatus = await GoogleBridge.status();
               googleNotice = `Backup restaurado (${res.notesRestored} notas). Snapshot local salvo antes.`;
             } catch (err) {
-              googleErr = String(err).replace(/^Error:\s*/, "");
+              googleErr = userErrorText(
+                err,
+                "Não foi possível restaurar o backup do Google Drive.",
+                { context: "hub.tasks.googleRestore" },
+              );
             } finally {
               googleBusy = false;
               renderGooglePanel();
@@ -1683,7 +1694,12 @@ export async function tasksPage(
         focusTaskId = item.id;
         await reload();
       } catch (err) {
-        errBox.show(String(err).replace(/^Error:\s*/, ""), { force: true });
+        errBox.show(
+          userErrorText(err, "Não foi possível salvar a tarefa.", {
+            context: "hub.tasks.create",
+          }),
+          { force: true },
+        );
         Sound.play("error");
       } finally {
         saving = false;
@@ -1842,7 +1858,12 @@ export async function tasksPage(
         focusTaskId = item.id;
         await reload();
       } catch (err) {
-        errBox.show(String(err).replace(/^Error:\s*/, ""), { force: true });
+        errBox.show(
+          userErrorText(err, "Não foi possível atualizar a tarefa.", {
+            context: "hub.tasks.edit",
+          }),
+          { force: true },
+        );
       } finally {
         saving = false;
         syncSaveState(fields.titleInput.value);
@@ -1991,9 +2012,14 @@ export async function tasksPage(
                   );
                   void refreshGoogleState();
                 } catch (err) {
-                  errBox.show(String(err).replace(/^Error:\s*/, ""), {
-                    force: true,
-                  });
+                  errBox.show(
+                    userErrorText(
+                      err,
+                      "Não foi possível criar o evento no Google Calendar.",
+                      { context: "hub.tasks.calendarEvent" },
+                    ),
+                    { force: true },
+                  );
                   confirmBtn.disabled = false;
                   cancelBtn.disabled = false;
                 }
@@ -2685,7 +2711,11 @@ export async function tasksPage(
         await reload();
       }
     } catch (err) {
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = userErrorText(
+        err,
+        "Não foi possível atualizar a lista de tarefas.",
+        { context: "hub.tasks.action" },
+      );
       updateCaptureButtons();
       renderList();
       renderInspector();
@@ -2903,7 +2933,11 @@ export async function tasksPage(
       renderInspector(true);
       renderList();
     } catch (err) {
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = userErrorText(
+        err,
+        "Não foi possível interpretar a tarefa digitada.",
+        { context: "hub.tasks.capture" },
+      );
     } finally {
       busy = false;
       updateCaptureButtons();
@@ -2918,7 +2952,11 @@ export async function tasksPage(
         await TasksBridge.voiceStart();
         recording = true;
       } catch (err) {
-        statusError = String(err).replace(/^Error:\s*/, "");
+        statusError = userErrorText(
+          err,
+          "Não foi possível iniciar a gravação de voz.",
+          { context: "hub.tasks.voiceStart" },
+        );
       }
       updateCaptureButtons();
       return;
@@ -2935,7 +2973,11 @@ export async function tasksPage(
       renderList();
     } catch (err) {
       recording = false;
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = userErrorText(
+        err,
+        "Não foi possível concluir a captura por voz.",
+        { context: "hub.tasks.voiceStop" },
+      );
     } finally {
       busy = false;
       updateCaptureButtons();

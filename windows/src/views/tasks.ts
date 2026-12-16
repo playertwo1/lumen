@@ -6,6 +6,7 @@
 
 import { clear, h, labeledField, setPressed, svg, toggleButton } from "./dom";
 import { alertBanner, announce, statusBanner } from "../core/live-region";
+import { userErrorText } from "../core/user-error";
 import { TasksBridge, onEvent } from "../core/bridge";
 import { washRGBA } from "../core/layout";
 import { Sound } from "../core/sound";
@@ -366,7 +367,9 @@ export function createProposalEditor(opts: ProposalEditorOptions): {
       Sound.play("approve");
       opts.onConfirmed(item);
     } catch (err) {
-      const msg = String(err).replace(/^Error:\s*/, "");
+      const msg = userErrorText(err, "Não foi possível salvar a tarefa.", {
+        context: "views.tasks.confirm",
+      });
       errorEl.textContent = msg;
       errorEl.hidden = false;
       announce(msg, { politeness: "assertive" });
@@ -525,7 +528,11 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
             announce("Tarefa desfeita.", { politeness: "polite" });
             sync();
           } catch (err) {
-            statusError = String(err).replace(/^Error:\s*/, "");
+            statusError = userErrorText(
+              err,
+              "Não foi possível desfazer a tarefa.",
+              { context: "views.tasks.undo" },
+            );
             Sound.play("error");
             sync();
           }
@@ -626,7 +633,11 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
         recording = true;
         Sound.play("blip");
       } catch (err) {
-        statusError = String(err).replace(/^Error:\s*/, "");
+        statusError = userErrorText(
+          err,
+          "Não foi possível iniciar a gravação de voz.",
+          { context: "views.tasks.voiceStart" },
+        );
         Sound.play("error");
       }
       sync();
@@ -644,7 +655,11 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
       actions.setView("taskConfirm");
     } catch (err) {
       recording = false;
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = userErrorText(
+        err,
+        "Não foi possível concluir a captura por voz.",
+        { context: "views.tasks.voiceStop" },
+      );
       Sound.play("error");
     } finally {
       busy = false;
@@ -697,7 +712,11 @@ export function buildTaskCaptureView(actions: ViewActions): ViewHost {
       actions.holdOpen(false);
       actions.setView("taskConfirm");
     } catch (err) {
-      statusError = String(err).replace(/^Error:\s*/, "");
+      statusError = userErrorText(
+        err,
+        "Não foi possível interpretar a tarefa digitada.",
+        { context: "views.tasks.capture" },
+      );
       Sound.play("error");
     } finally {
       busy = false;

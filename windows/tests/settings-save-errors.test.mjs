@@ -121,7 +121,15 @@ test("chatProvidersSection surfaces secretSet and secretClear errors with alertB
   assert.ok(alertEl.classList.contains("notice"));
   assert.ok(alertEl.classList.contains("err"));
   assert.match(
-    alertEl.textContent,
+    alertEl.querySelector(".user-error-title")?.textContent ?? "",
+    /Não foi possível salvar a chave do provedor\./,
+  );
+  assert.match(
+    alertEl.querySelector(".user-error-hint")?.textContent ?? "",
+    /Cofre de Credenciais do Windows/,
+  );
+  assert.match(
+    alertEl.querySelector(".user-error-code")?.textContent ?? "",
     /Windows Credential Manager is unavailable/,
   );
   assert.equal(
@@ -138,6 +146,10 @@ test("chatProvidersSection surfaces secretSet and secretClear errors with alertB
   );
   assert.equal(openaiDot.getAttribute("aria-label"), "Save failed");
   assert.match(
+    regions.assertive.textContent,
+    /Cofre de Credenciais do Windows/,
+  );
+  assert.doesNotMatch(
     regions.assertive.textContent,
     /Windows Credential Manager is unavailable/,
   );
@@ -182,7 +194,14 @@ test("chatProvidersSection surfaces secretSet and secretClear errors with alertB
 
   const removeAlert = section.querySelector('[role="alert"]');
   assert.ok(removeAlert, "renders role=alert banner on secretClear failure");
-  assert.match(removeAlert.textContent, /Credential locked/);
+  assert.match(
+    removeAlert.querySelector(".user-error-hint")?.textContent ?? "",
+    /Cofre de Credenciais do Windows/,
+  );
+  assert.match(
+    removeAlert.querySelector(".user-error-code")?.textContent ?? "",
+    /Credential locked/,
+  );
   assert.equal(present["google-api-key"], true);
   assert.notEqual(googleDot.style.background, "#f5a524");
   assert.equal(googleDot.getAttribute("aria-label"), "Save failed");
@@ -316,7 +335,11 @@ test("save() rolls back settings, redraws page, and renders dismissible alertBan
   assert.equal(banner.getAttribute("role"), "alert");
   assert.ok(banner.classList.contains("notice"));
   assert.ok(banner.classList.contains("err"));
-  assert.match(banner.textContent, /Disk full/);
+  assert.match(
+    banner.textContent,
+    /Não foi possível salvar as configurações\./,
+  );
+  assert.match(banner.textContent, /espaço suficiente em disco/i);
 
   // Dismiss button clears the banner.
   const dismissBtn = banner.find("button")[0];

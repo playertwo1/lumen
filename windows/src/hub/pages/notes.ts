@@ -4,6 +4,7 @@
 import { h, clear } from "../../views/dom";
 import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
 import { onEvent } from "../../core/bridge";
+import { userErrorText } from "../../core/user-error";
 import {
   FlowBridge,
   clock,
@@ -719,7 +720,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       showPersonas = false;
       await reloadNote(created?.id ?? "");
     } catch (err) {
-      quickError = String(err).replace(/^Error:\s*/, "");
+      quickError = userErrorText(
+        err,
+        "Não foi possível salvar a anotação rápida.",
+        {
+          context: "hub.notes.quickIdea",
+        },
+      );
       drawList();
     } finally {
       savingText = false;
@@ -744,7 +751,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         void reloadNote(id);
       },
       (err) => {
-        startError = String(err).replace(/^Error:\s*/, "");
+        startError = userErrorText(
+          err,
+          "Não foi possível iniciar a gravação da nota.",
+          {
+            context: "hub.notes.startCapture",
+          },
+        );
         drawList();
       },
     );
@@ -1260,7 +1273,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         drawList();
         renderPersonasManager();
       } catch (err) {
-        personaError = String(err).replace(/^Error:\s*/, "");
+        personaError = userErrorText(
+          err,
+          "Não foi possível salvar as regras de comentário.",
+          { context: "hub.notes.commentSettings" },
+        );
         renderPersonasManager();
       }
     };
@@ -1302,7 +1319,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           advancedDetailsEl?.setAttribute("open", "");
         })
         .catch((err) => {
-          personaError = String(err).replace(/^Error:\s*/, "");
+          personaError = userErrorText(
+            err,
+            "Não foi possível ler os arquivos de persona selecionados.",
+            { context: "hub.notes.readPersonaFiles" },
+          );
           renderPersonasManager();
         });
     });
@@ -1322,7 +1343,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         personaFeedback = onSuccess(personasState);
         drawList();
       } catch (err) {
-        personaError = String(err).replace(/^Error:\s*/, "");
+        personaError = userErrorText(
+          err,
+          kind === "adb"
+            ? "Não foi possível sincronizar personas pelo celular."
+            : kind === "reset"
+              ? "Não foi possível restaurar as personas padrão."
+              : "Não foi possível importar as personas.",
+          { context: `hub.notes.persona.${kind}` },
+        );
       } finally {
         personaBusy = "";
         if (!left) renderPersonasManager();
@@ -1496,7 +1525,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                   personasState = await FlowBridge.deletePersona(p.id);
                   drawList();
                 } catch (err) {
-                  personaError = String(err).replace(/^Error:\s*/, "");
+                  personaError = userErrorText(
+                    err,
+                    "Não foi possível excluir a persona.",
+                    { context: "hub.notes.deletePersona" },
+                  );
                 }
                 renderPersonasManager();
               },
@@ -1604,7 +1637,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                   );
                   drawList();
                 } catch (err) {
-                  personaError = String(err).replace(/^Error:\s*/, "");
+                  personaError = userErrorText(
+                    err,
+                    "Não foi possível alterar o estado da persona.",
+                    { context: "hub.notes.togglePersona" },
+                  );
                 }
                 renderPersonasManager();
               },
@@ -1619,7 +1656,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                     try {
                       personasState = await FlowBridge.setPrimaryPersona(p.id);
                     } catch (err) {
-                      personaError = String(err).replace(/^Error:\s*/, "");
+                      personaError = userErrorText(
+                        err,
+                        "Não foi possível definir a persona principal.",
+                        { context: "hub.notes.setPrimaryPersona" },
+                      );
                     }
                     renderPersonasManager();
                   },
@@ -1731,7 +1772,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               await FlowBridge.generateNoteComments(note.id);
               await reloadNote(note.id);
             } catch (err) {
-              commentError = String(err).replace(/^Error:\s*/, "");
+              commentError = userErrorText(
+                err,
+                "Não foi possível gerar os comentários desta nota.",
+                { context: "hub.notes.generateComments" },
+              );
               drawDetail();
             }
           },
@@ -1866,7 +1911,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         replyToId = null;
         await reloadNote(note.id);
       } catch (err) {
-        commentError = String(err).replace(/^Error:\s*/, "");
+        commentError = userErrorText(
+          err,
+          "Não foi possível enviar o comentário.",
+          { context: "hub.notes.addComment" },
+        );
         drawDetail();
       }
     };
@@ -1893,7 +1942,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   function reportActionError(action: Promise<unknown>): void {
     actionError = "";
     action.catch((err) => {
-      actionError = String(err).replace(/^Error:\s*/, "");
+      actionError = userErrorText(
+        err,
+        "Não foi possível concluir a ação na nota.",
+        { context: "hub.notes.action" },
+      );
       drawDetail();
     });
   }
@@ -2054,7 +2107,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         } catch (error) {
           exportResult = {
             id: noteId,
-            error: String(error).replace(/^Error:\s*/, ""),
+            error: userErrorText(error, "Não foi possível exportar a nota.", {
+              context: "hub.notes.export",
+            }),
           };
         } finally {
           exporting = false;
@@ -2379,7 +2434,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       const next = await FlowBridge.setNoteReview(id, action);
       mergeNoteIntoState(id, next);
     } catch (err) {
-      actionError = String(err).replace(/^Error:\s*/, "");
+      actionError = userErrorText(
+        err,
+        "Não foi possível atualizar a revisão da nota.",
+        { context: "hub.notes.review" },
+      );
     } finally {
       reviewBusy = false;
       if (!left) {
@@ -2406,7 +2465,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       taskDraft = null;
     } catch (err) {
       draft.busy = false;
-      draft.error = String(err).replace(/^Error:\s*/, "");
+      draft.error = userErrorText(
+        err,
+        "Não foi possível criar a tarefa a partir da nota.",
+        { context: "hub.notes.noteToTask" },
+      );
     }
     if (!left) {
       drawList();
@@ -2417,7 +2480,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   function convertTodo(noteId: string, todoId: string): void {
     todoTaskError = "";
     FlowBridge.convertTodoToTask(noteId, todoId).catch((err) => {
-      todoTaskError = String(err).replace(/^Error:\s*/, "");
+      todoTaskError = userErrorText(
+        err,
+        "Não foi possível transformar o item em tarefa.",
+        { context: "hub.notes.convertTodo" },
+      );
       drawDetail();
     });
   }
@@ -2434,7 +2501,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       onSuccess();
       applyUpdatedNote(updated);
     } catch (err) {
-      inlineEditError = String(err).replace(/^Error:\s*/, "");
+      inlineEditError = userErrorText(
+        err,
+        "Não foi possível salvar a edição da nota.",
+        { context: "hub.notes.inlineEdit" },
+      );
       if (!left) drawDetail();
     } finally {
       savingEdit = false;
@@ -2505,7 +2576,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                   };
                 }
               } catch (err) {
-                templateError = String(err).replace(/^Error:\s*/, "");
+                templateError = userErrorText(
+                  err,
+                  "Não foi possível remover o modelo de resumo.",
+                  { context: "hub.notes.deleteTemplate" },
+                );
               } finally {
                 templateBusy = false;
                 if (!left) drawDetail();
@@ -2599,7 +2674,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             instructions: "",
           };
         } catch (err) {
-          templateError = String(err).replace(/^Error:\s*/, "");
+          templateError = userErrorText(
+            err,
+            "Não foi possível salvar o modelo de resumo.",
+            { context: "hub.notes.saveTemplate" },
+          );
         } finally {
           templateBusy = false;
           if (!left) drawDetail();

@@ -5,6 +5,7 @@
 
 import { Bridge, onEvent } from "../../core/bridge";
 import { liveBannerSlot } from "../../core/live-region";
+import { formatUserError } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
@@ -73,14 +74,18 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   );
 
   function formatRunError(err: unknown): string {
-    const raw = String(err).replace(/^Error:\s*/, "");
-    if (raw === "Turn on a helper first.") {
+    const formatted = formatUserError(
+      err,
+      "Não foi possível rodar os ajudantes agora.",
+      { context: "hub.ajudantes.runNow" },
+    );
+    if (formatted.detail === "Turn on a helper first.") {
       return "Ligue um ajudante primeiro.";
     }
-    if (raw === "The helpers are already running.") {
+    if (formatted.detail === "The helpers are already running.") {
       return "Os ajudantes já estão rodando.";
     }
-    return raw || "Não foi possível rodar os ajudantes agora.";
+    return formatted.text;
   }
 
   async function runNow() {

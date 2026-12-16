@@ -4,12 +4,9 @@
 
 import { Bridge, type OrcaState, type OrcaTerminal } from "../core/bridge";
 import { liveBannerSlot, type LiveBannerSlot } from "../core/live-region";
+import { showUserErrorInSlot } from "../core/user-error";
 import { h } from "../views/dom";
 import { statusDot } from "./parts";
-
-function errorText(err: unknown): string {
-  return String(err).replace(/^Error:\s*/, "");
-}
 
 /** Settings → Agents: Orca's install and whether its app is open. */
 export function orcaAgentSection(state: OrcaState | null): HTMLElement {
@@ -71,9 +68,10 @@ function orcaTabRow(terminal: OrcaTerminal, note: LiveBannerSlot): HTMLElement {
     try {
       await Bridge.orcaFocusTerminal(terminal.handle);
     } catch (err) {
-      note.show(errorText(err), {
+      showUserErrorInSlot(note, err, {
+        fallback: "Não foi possível trazer o terminal do Orca para a frente.",
         class: "notice err",
-        politeness: "assertive",
+        context: "settings.orca.focus",
       });
     } finally {
       open.disabled = false;
