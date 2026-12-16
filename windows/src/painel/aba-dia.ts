@@ -7,7 +7,7 @@
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos de tarefas ficam em painel.ts).
 
-import { h, scrollableRegion, svg } from "../views/dom";
+import { h, labeledField, scrollableRegion, svg } from "../views/dom";
 import { itemActionLabel, paneHead, sectionHeading } from "./acessibilidade";
 import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
@@ -595,34 +595,56 @@ const TASK_PRIORITIES: readonly TodoPriority[] = [
 
 /** Editor inline compacto de tarefa: ajusta título, data, hora e prioridade no próprio Meu dia. */
 function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
-  const titleInput = h("input", {
-    type: "text",
-    class: "pn-dia-edit-input",
-    value: item.text,
-    "aria-label": t("Title"),
-    spellcheck: "false",
-  }) as HTMLInputElement;
+  const titleField = labeledField({
+    label: t("Title"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-dia-edit-title",
+    attrs: {
+      type: "text",
+      class: "pn-dia-edit-input",
+      value: item.text,
+      spellcheck: "false",
+    },
+  });
+  const titleInput = titleField.control;
   titleInput.value = item.text;
-  const dateInput = h("input", {
-    type: "date",
-    class: "pn-dia-edit-field",
-    value: item.due_date ?? "",
-    "aria-label": t("Date"),
-  }) as HTMLInputElement;
+  const dateField = labeledField({
+    label: t("Date"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-dia-edit-date",
+    attrs: {
+      type: "date",
+      class: "pn-dia-edit-field",
+      value: item.due_date ?? "",
+    },
+  });
+  const dateInput = dateField.control;
   dateInput.value = item.due_date ?? "";
-  const timeInput = h("input", {
-    type: "time",
-    class: "pn-dia-edit-field",
-    value: item.due_date ? (item.due_time ?? "") : "",
-    "aria-label": t("Time"),
-  }) as HTMLInputElement;
+  const timeField = labeledField({
+    label: t("Time"),
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-dia-edit-time",
+    attrs: {
+      type: "time",
+      class: "pn-dia-edit-field",
+      value: item.due_date ? (item.due_time ?? "") : "",
+    },
+  });
+  const timeInput = timeField.control;
   timeInput.value = item.due_date ? (item.due_time ?? "") : "";
   timeInput.disabled = !dateInput.value;
 
-  const prioritySelect = h(
-    "select",
-    { class: "pn-dia-edit-field", "aria-label": "Prioridade" },
-    ...TASK_PRIORITIES.map((p) => {
+  const priorityField = labeledField({
+    tag: "select",
+    label: "Prioridade",
+    fieldClass: "pn-field",
+    labelClass: "pn-field-label",
+    idPrefix: "pn-dia-edit-priority",
+    attrs: { class: "pn-dia-edit-field" },
+    children: TASK_PRIORITIES.map((p) => {
       const opt = h("option", {
         value: p,
         text: PRIORITY_LABELS[p],
@@ -630,7 +652,8 @@ function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
       if (p === item.priority) opt.selected = true;
       return opt;
     }),
-  ) as HTMLSelectElement;
+  });
+  const prioritySelect = priorityField.control;
   prioritySelect.value = item.priority;
 
   const saveBtn = button(
@@ -683,13 +706,13 @@ function taskInlineEditor(item: TodoItem, o: DiaTabOptions): HTMLElement {
   return h(
     "div",
     { class: "pn-dia-task-editor", "data-task-id": item.id },
-    titleInput,
+    titleField.el,
     h(
       "div",
       { class: "pn-dia-task-editor-grid" },
-      dateInput,
-      timeInput,
-      prioritySelect,
+      dateField.el,
+      timeField.el,
+      priorityField.el,
     ),
     o.editingTaskError
       ? h("div", { class: "pn-error", text: o.editingTaskError })
