@@ -1876,6 +1876,7 @@ pub fn run() {
             proativo::escolha_hub::proativo_escolha_fixar,
             vigia::vigia_view,
             vigia::interesses::vigia_interesses,
+            vigia::interesses::vigia_interesse_criar,
             vigia::interesses::vigia_interesse_acao,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,

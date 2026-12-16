@@ -77,7 +77,7 @@ test("ativo oferece Pausar e Remover; pausado oferece Continuar; sugerido oferec
   ]);
   assert.deepEqual(interesses.acoesDoInteresse(sugerido()), [
     "aceitar",
-    "remover",
+    "recusar",
   ]);
 });
 
@@ -137,10 +137,73 @@ test("abrir só lê; mostra ativos com fonte e data, pausados e sugeridos", asyn
   );
 });
 
-test("estado vazio é uma linha e nenhum botão", async () => {
+test("estado vazio é uma linha; o único botão é o de criar", async () => {
   const { host } = await montar({ ativos: [], sugeridos: [] });
   assert.match(host.textContent, /Nenhum interesse ainda\./);
-  assert.equal(host.find("button").length, 0);
+  assert.equal(host.find("button").length, 1);
+  assert.equal(botao(host, "Adicionar").textContent, "Adicionar");
+});
+
+test("Adicionar manda o tema escrito; a lista volta com o novo e o campo esvazia", async () => {
+  const criado = ativo({ id: "int-9", tema: "Pacote novo", fonte: "dono" });
+  const { host, calls } = await montar(
+    { ativos: [], sugeridos: [] },
+    {
+      vigia_interesse_criar: () => ({ ativos: [criado], sugeridos: [] }),
+    },
+  );
+  const campo = host.find("input")[0];
+  campo.value = "Pacote novo";
+  campo.fire("input");
+  botao(host, "Adicionar").fire("click");
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "vigia_interesse_criar",
+    { tema: "Pacote novo" },
+  ]);
+  assert.match(host.textContent, /Pacote novo/);
+  assert.match(host.textContent, /Escrito por você/);
+  assert.equal(host.find("input")[0].value, "");
+});
+
+test("Enter no campo também cria; outra tecla não envia", async () => {
+  const { host, calls } = await montar(
+    { ativos: [], sugeridos: [] },
+    {
+      vigia_interesse_criar: () => ({ ativos: [], sugeridos: [] }),
+    },
+  );
+  const campo = host.find("input")[0];
+  campo.value = "Tema por Enter";
+  campo.fire("input");
+  campo.fire("keydown", { key: "a" });
+  await flush();
+  assert.equal(calls.filter((c) => c[0] === "vigia_interesse_criar").length, 0);
+  campo.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "vigia_interesse_criar",
+    { tema: "Tema por Enter" },
+  ]);
+});
+
+test("tema inválido ou repetido mostra o erro curto e mantém o que foi digitado", async () => {
+  const { host } = await montar(
+    { ativos: [ativo()], sugeridos: [] },
+    {
+      vigia_interesse_criar: () => {
+        throw "Este tema já está no radar.";
+      },
+    },
+  );
+  const campo = host.find("input")[0];
+  campo.value = "Lançamento do Parser";
+  campo.fire("input");
+  botao(host, "Adicionar").fire("click");
+  await flush();
+  assert.match(host.textContent, /Este tema já está no radar\./);
+  assert.equal(host.find("input")[0].value, "Lançamento do Parser");
+  assert.match(host.textContent, /Temas ativos/);
 });
 
 test("Pausar e Continuar mandam o pedido certo pelo id", async () => {
@@ -191,7 +254,7 @@ test("Remover pede confirmação; só a confirmação manda o pedido de remover"
   assert.match(host.textContent, /Nenhum interesse ainda\./);
 });
 
-test("Aceitar move o sugerido para ativos; Recusar manda remover sem confirmação", async () => {
+test("Aceitar move o sugerido para ativos; Recusar manda recusar sem confirmação", async () => {
   const depoisDoAceite = {
     ativos: [
       ativo({ id: "int-2", tema: "Versão nova do Parser", fonte: "lumen" }),
@@ -221,7 +284,7 @@ test("Aceitar move o sugerido para ativos; Recusar manda remover sem confirmaç�
   await flush();
   assert.deepEqual(outro.calls.at(-1), [
     "vigia_interesse_acao",
-    { pedido: { id: "int-2", acao: "remover" } },
+    { pedido: { id: "int-2", acao: "recusar" } },
   ]);
   assert.equal(
     outro.host
@@ -253,5 +316,9 @@ test("resposta que não é a lista do radar mostra erro, sem quebrar a página",
     host.textContent,
     /Não foi possível ler os interesses do radar\./,
   );
-  assert.equal(host.find("button").length, 0);
+  assert.equal(
+    host.find("button").length,
+    1,
+    "só o campo novo, sem ação de lista",
+  );
 });
