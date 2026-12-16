@@ -14,6 +14,7 @@ import { WhatsApp, preview } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { effectiveMailUnread } from "../core/compact";
 import { todayIsoLocal, type TodoItem } from "../core/tasks";
+import { userErrorText } from "../core/user-error";
 import {
   meuDiaIlha,
   type MeuDiaAgenda,
@@ -42,11 +43,11 @@ interface TasksState {
   erro: string | null;
 }
 
-/** Uma falha do comando, em palavras (o Rust já diz o motivo). */
+/** Uma falha do comando, normalizada em pt-BR para a UI. */
 function failureText(err: unknown): string {
-  return String(err instanceof Error ? err.message : err)
-    .replace(/^Error:\s*/, "")
-    .trim();
+  return userErrorText(err, "Não foi possível carregar as tarefas.", {
+    context: "views.meu-dia.tasks",
+  });
 }
 
 /** O que a ilha tem agora sobre WhatsApp, e-mail e agenda. */
