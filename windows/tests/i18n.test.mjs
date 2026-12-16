@@ -48,6 +48,20 @@ const OTHERS = LANGUAGE_CODES.filter((l) => l !== "en");
  * pt-BR text. This is a closed list; a phrase joins it only with that decision, never by default.
  */
 const LUMEN_PT_BR_ONLY = new Set([
+  "Quiet schedule",
+  "Quiet schedule from {start} until {end}.",
+  "No quiet schedule is set.",
+  "Turn on quiet schedule",
+  "Turn off quiet schedule",
+  "Save quiet schedule",
+  "Start of quiet schedule",
+  "End of quiet schedule",
+  "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.",
+  "Choose both times of the quiet schedule.",
+  "Notice that expires during silence",
+  "What was stopped: {text}",
+  "What changed: {text}",
+  "Windows return: {text}",
   "Today's list",
   "No reading: {source}",
   "Nothing pending today.",

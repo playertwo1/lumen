@@ -42,6 +42,8 @@ const PARADO = {
   concentracaoAteMs: null,
   privado: false,
   pausaGlobal: false,
+  horarioInicioMin: null,
+  horarioFimMin: null,
   retidos: 0,
 };
 
@@ -54,6 +56,8 @@ function efeito(pedido) {
   if (pedido.modo === "concentracao")
     return { concentracaoAteMs: pedido.ateMs };
   if (pedido.modo === "privado") return { privado: pedido.ligado };
+  if (pedido.modo === "horario")
+    return { horarioInicioMin: pedido.inicioMin, horarioFimMin: pedido.fimMin };
   return { pausaGlobal: pedido.ligada };
 }
 
@@ -234,10 +238,101 @@ test("lerEstadoSilencio aceita só o que é do tipo certo", () => {
       concentracaoAteMs: 123,
       privado: true,
       pausaGlobal: true,
+      horarioInicioMin: 1320,
+      horarioFimMin: 420,
       retidos: 4,
     }),
-    { concentracaoAteMs: 123, privado: true, pausaGlobal: true, retidos: 4 },
+    {
+      concentracaoAteMs: 123,
+      privado: true,
+      pausaGlobal: true,
+      horarioInicioMin: 1320,
+      horarioFimMin: 420,
+      retidos: 4,
+    },
   );
+  // Horário inválido (fora do dia, início igual ao fim ou só um lado) não vira horário.
+  for (const bruto of [
+    { horarioInicioMin: 1320 },
+    { horarioInicioMin: 1500, horarioFimMin: 5 },
+    { horarioInicioMin: 60, horarioFimMin: 60 },
+    { horarioInicioMin: 1.5, horarioFimMin: 5 },
+  ]) {
+    const lido = lerEstadoSilencio(bruto);
+    assert.equal(lido.horarioInicioMin, null, JSON.stringify(bruto));
+    assert.equal(lido.horarioFimMin, null, JSON.stringify(bruto));
+  }
+});
+
+test("horário: o controle manda início e fim em minutos, e desligar manda nulos", async () => {
+  const page = await abrir();
+  assert.match(page.textContent, /Nenhum horário de silêncio definido\./);
+  const inicio = page.find("input").find((i) => i.value === "22:00");
+  const fim = page.find("input").find((i) => i.value === "07:00");
+  assert.ok(inicio && fim, "dois inputs de hora com 22:00 e 07:00");
+  assert.equal(inicio.getAttribute("type"), "time");
+  assert.equal(fim.getAttribute("type"), "time");
+
+  botao(page, "Ligar horário de silêncio").fire("click");
+  await flush();
+  assert.deepEqual(pedidos().at(-1), {
+    modo: "horario",
+    inicioMin: 22 * 60,
+    fimMin: 7 * 60,
+  });
+  assert.match(page.textContent, /Horário de silêncio das 22:00 às 07:00\./);
+
+  botao(page, "Desligar horário de silêncio").fire("click");
+  await flush();
+  assert.deepEqual(pedidos().at(-1), {
+    modo: "horario",
+    inicioMin: null,
+    fimMin: null,
+  });
+  assert.match(page.textContent, /Nenhum horário de silêncio definido\./);
+});
+
+test("horário: salvar manda os horários digitados; campo vazio não manda nada", async () => {
+  const page = await abrir();
+  botao(page, "Ligar horário de silêncio").fire("click");
+  await flush();
+  const inicio = page.find("input").find((i) => i.value === "22:00");
+  inicio.value = "23:15";
+  botao(page, "Salvar horário").fire("click");
+  await flush();
+  assert.deepEqual(pedidos().at(-1), {
+    modo: "horario",
+    inicioMin: 23 * 60 + 15,
+    fimMin: 7 * 60,
+  });
+
+  const antes = pedidos().length;
+  inicio.value = "";
+  botao(page, "Salvar horário").fire("click");
+  await flush();
+  assert.equal(pedidos().length, antes, "vazio não vai ao Rust");
+  assert.match(
+    page.textContent,
+    /Escolha o início e o fim do horário de silêncio\./,
+  );
+});
+
+test("horário: erro do Rust (início igual ao fim) mostra a mensagem e mantém o horário antigo", async () => {
+  estado = { ...PARADO, horarioInicioMin: 22 * 60, horarioFimMin: 7 * 60 };
+  responderDefinir = async () => {
+    throw "o início e o fim do horário de silêncio não podem ser iguais";
+  };
+  const page = await abrir();
+  assert.match(page.textContent, /Horário de silêncio das 22:00 às 07:00\./);
+  const fim = page.find("input").find((i) => i.value === "07:00");
+  fim.value = "22:00";
+  botao(page, "Salvar horário").fire("click");
+  await flush();
+  assert.match(
+    page.textContent,
+    /o início e o fim do horário de silêncio não podem ser iguais/,
+  );
+  assert.match(page.textContent, /Horário de silêncio das 22:00 às 07:00\./);
 });
 
 test("horaMinuto mostra HH:MM com zero à esquerda", () => {

@@ -9157,6 +9157,48 @@
     "You made a promise": {
       "pt-BR": "Você fez uma promessa"
     },
+    "Quiet schedule": {
+      "pt-BR": "Horário de silêncio"
+    },
+    "Quiet schedule from {start} until {end}.": {
+      "pt-BR": "Horário de silêncio das {start} às {end}."
+    },
+    "No quiet schedule is set.": {
+      "pt-BR": "Nenhum horário de silêncio definido."
+    },
+    "Turn on quiet schedule": {
+      "pt-BR": "Ligar horário de silêncio"
+    },
+    "Turn off quiet schedule": {
+      "pt-BR": "Desligar horário de silêncio"
+    },
+    "Save quiet schedule": {
+      "pt-BR": "Salvar horário"
+    },
+    "Start of quiet schedule": {
+      "pt-BR": "Início"
+    },
+    "End of quiet schedule": {
+      "pt-BR": "Fim"
+    },
+    "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.": {
+      "pt-BR": "Dentro desse horário, todo aviso fica retido, inclusive os críticos. Quando o horário termina, só sai o que ainda vale. Pode cruzar a meia-noite, como das 22:00 às 07:00."
+    },
+    "Choose both times of the quiet schedule.": {
+      "pt-BR": "Escolha o início e o fim do horário de silêncio."
+    },
+    "Notice that expires during silence": {
+      "pt-BR": "Aviso que vence durante o silêncio"
+    },
+    "What was stopped: {text}": {
+      "pt-BR": "O que foi impedido: {text}"
+    },
+    "What changed: {text}": {
+      "pt-BR": "O que mudou: {text}"
+    },
+    "Windows return: {text}": {
+      "pt-BR": "Retorno do Windows: {text}"
+    },
     "Quiet from": {
       "pt-BR": "Silêncio a partir de"
     },

@@ -1315,6 +1315,20 @@ mod tests {
             "Only a suggested interest can be declined.",
             "Only an active interest can be paused.",
             "This interest is not paused.",
+            "Quiet schedule",
+            "Quiet schedule from {start} until {end}.",
+            "No quiet schedule is set.",
+            "Turn on quiet schedule",
+            "Turn off quiet schedule",
+            "Save quiet schedule",
+            "Start of quiet schedule",
+            "End of quiet schedule",
+            "Within these times every notice is held, critical ones included. When the time ends, only what is still valid comes out. It can cross midnight, like 22:00 to 07:00.",
+            "Choose both times of the quiet schedule.",
+            "Notice that expires during silence",
+            "What was stopped: {text}",
+            "What changed: {text}",
+            "Windows return: {text}",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
