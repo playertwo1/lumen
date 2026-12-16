@@ -30,10 +30,12 @@ pub mod motor;
 pub mod observacao;
 pub mod observacao_vigia;
 pub mod pauta_avisada;
+pub mod permissoes;
 pub mod politica;
 pub mod promessa;
 pub mod proposta;
 pub mod proposta_hub;
+pub mod reserva;
 pub mod silencio;
 pub mod sugestao;
 
@@ -1572,6 +1574,7 @@ mod tests {
             ("observacao", include_str!("observacao.rs")),
             ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
+            ("permissoes", include_str!("permissoes.rs")),
             ("silencio", include_str!("silencio.rs")),
             ("sugestao", include_str!("sugestao.rs")),
         ] {

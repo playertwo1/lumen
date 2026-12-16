@@ -11603,6 +11603,69 @@
     },
     "Kept, not used: the account is not in the latest reading.": {
       "pt-BR": "Guardada, sem uso: a conta não aparece na leitura atual."
+    },
+    "Only the island and the Hub can approve.": {
+      "pt-BR": "Só a ilha e o Hub podem aprovar."
+    },
+    "Unknown channel for permission.": {
+      "pt-BR": "Canal desconhecido para permissão."
+    },
+    "Unknown action for permission.": {
+      "pt-BR": "Ação desconhecida para permissão."
+    },
+    "Could not save the permission.": {
+      "pt-BR": "Não foi possível gravar a permissão."
+    },
+    "Unknown quota: not chosen": {
+      "pt-BR": "Cota desconhecida: não escolhida"
+    },
+    "no margin above the reserve of {reserva}: {livre} left": {
+      "pt-BR": "sem margem acima da reserva de {reserva}: sobram {livre}"
+    },
+    "Account pinned by you ({id}) is not authorized for the proactive. I do not switch accounts.": {
+      "pt-BR": "Conta fixada por você ({id}) não está autorizada no pró-ativo. Não troco de conta."
+    },
+    "Account pinned by you: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.": {
+      "pt-BR": "Conta fixada por você: {id}, com {livre} acima da reserva de {reserva}. Renova {quando}."
+    },
+    "Account pinned by you ({id}), but {motivo}. I do not switch accounts.": {
+      "pt-BR": "Conta fixada por você ({id}), mas {motivo}. Não troco de conta."
+    },
+    "No authorized account for {agente}: keeps local functions and shows what waits for AI.": {
+      "pt-BR": "Nenhuma conta autorizada para {agente}: mantém funções locais e mostra o que aguarda IA."
+    },
+    "Only {agente} accounts with extra charge not authorized ({ids}): the queue waits.": {
+      "pt-BR": "Só há conta de {agente} com cobrança adicional não autorizada ({ids}): a fila aguarda."
+    },
+    "No authorized account has margin above the reserve of {reserva}: {lista}.": {
+      "pt-BR": "Nenhuma conta autorizada tem margem acima da reserva de {reserva}: {lista}."
+    },
+    "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.": {
+      "pt-BR": "Mais saldo acima da reserva: {id}, com {livre} acima da reserva de {reserva}. Renova {quando}."
+    },
+    "Not chosen: {lista}.": {
+      "pt-BR": "Não escolhidas: {lista}."
+    },
+    "Not used: {ids} (extra charge not authorized).": {
+      "pt-BR": "Não usei {ids} (cobrança adicional não autorizada)."
+    },
+    "The reserve must be between 0 and 100.": {
+      "pt-BR": "A reserva precisa estar entre 0 e 100."
+    },
+    "Could not save the reserve now. Try again.": {
+      "pt-BR": "Não foi possível gravar a reserva agora. Tente de novo."
+    },
+    "No account reading now: nothing is chosen.": {
+      "pt-BR": "Sem leitura de contas agora: nada é escolhido."
+    },
+    "The pinned account is not in the current reading: I do not switch accounts.": {
+      "pt-BR": "A conta fixada não aparece na leitura atual: não troco de conta."
+    },
+    "This agent is not on the account list.": {
+      "pt-BR": "Este agente não está na lista de contas."
+    },
+    "This profile does not exist.": {
+      "pt-BR": "Este perfil não existe."
     }
   }
 }
