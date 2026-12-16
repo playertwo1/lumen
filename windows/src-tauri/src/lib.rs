@@ -1838,6 +1838,7 @@ pub fn run() {
             proativo::proativo_view,
             proativo::proativo_em_silencio,
             proativo::proativo_observacao,
+            proativo::proativo_observacao_ligar,
             proativo::proativo_observacao_encerrar,
             proativo::broker::proativo_briefing_entregue,
             proativo::broker::proativo_marcar_briefing,
