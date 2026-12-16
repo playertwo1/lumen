@@ -11,9 +11,11 @@
 //! - `livre` vira inteiro por piso (4,9 % vira 4): nunca arredonda para cima.
 //! - Renovação semanal: a data do `suggest` quando vier. Sem ela, o limite superior do prazo
 //!   (leitura + 7 dias). A janela de 5 h não tem data no roteador: usa leitura + 5 h.
-//! - Capacidade, privacidade, conta fixada e custo extra não vêm do OpenUsage. Ficam no padrão
-//!   restritivo (nenhuma capacidade, sem contexto pessoal, sem fixação, sem custo extra) até a
-//!   configuração do dono, que é outra fatia.
+//! - Capacidade, privacidade, autorização, conta fixada e custo extra não vêm do OpenUsage. Ficam no
+//!   padrão restritivo (nenhuma capacidade, sem contexto pessoal, nada autorizado, sem fixação, sem custo
+//!   extra). Quem aplica a configuração do dono é `escolha_hub.rs`, por cima desta leitura.
+//! - Custo: o OpenUsage não informa custo, então `custo` sai `None` (desconhecido). O núcleo trata como o
+//!   mais caro.
 //!
 //! Sem rede, sem segredo e sem log novo: o único log é o que `cotas_openusage::ler` já escreve.
 
@@ -80,6 +82,7 @@ pub fn converter(resposta: &Resposta, agora_ms: i64) -> Entrada {
             disponivel: true,
             fixada: false,
             custo_extra: false,
+            custo: None,
         });
         entrada
             .cotas

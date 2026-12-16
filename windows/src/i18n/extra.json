@@ -9751,6 +9751,39 @@
     "Active topics": {
       "pt-BR": "Temas ativos"
     },
+    "New interest": {
+      "pt-BR": "Novo interesse"
+    },
+    "Topic the radar follows": {
+      "pt-BR": "Tema que o radar acompanha"
+    },
+    "Write the topic the radar should follow.": {
+      "pt-BR": "Escreva o tema que o radar deve acompanhar."
+    },
+    "The topic is longer than {max} characters.": {
+      "pt-BR": "O tema passa de {max} caracteres."
+    },
+    "This topic is already on the radar.": {
+      "pt-BR": "Este tema já está no radar."
+    },
+    "The radar already has the maximum of interests. Remove one to add another.": {
+      "pt-BR": "O radar já tem o máximo de interesses. Remova um para acrescentar outro."
+    },
+    "This interest no longer exists.": {
+      "pt-BR": "Este interesse não existe mais."
+    },
+    "Only a suggested interest can be accepted.": {
+      "pt-BR": "Só um interesse sugerido pode ser aceito."
+    },
+    "Only a suggested interest can be declined.": {
+      "pt-BR": "Só um interesse sugerido pode ser recusado."
+    },
+    "Only an active interest can be paused.": {
+      "pt-BR": "Só um interesse ativo pode ser pausado."
+    },
+    "This interest is not paused.": {
+      "pt-BR": "Este interesse não está pausado."
+    },
     "Send the summary every day at": {
       "pt-BR": "Mandar o resumo todo dia às"
     },
@@ -11286,6 +11319,39 @@
     "Held by silence: {count}": {
       "pt-BR": "Retidos pelo silêncio: {count}"
     },
+    "How notices would arrive now": {
+      "pt-BR": "Como os avisos chegariam agora"
+    },
+    "Preview with invented examples. Nothing is sent, saved or changed.": {
+      "pt-BR": "Prévia com exemplos inventados. Nada é enviado, gravado nem alterado."
+    },
+    "Message waiting for a reply": {
+      "pt-BR": "Mensagem esperando resposta"
+    },
+    "Task about to expire": {
+      "pt-BR": "Tarefa vencendo"
+    },
+    "Calendar event starting soon": {
+      "pt-BR": "Compromisso começando"
+    },
+    "Day summary": {
+      "pt-BR": "Resumo do dia"
+    },
+    "Example": {
+      "pt-BR": "Exemplo"
+    },
+    "Deliver now": {
+      "pt-BR": "Entregar agora"
+    },
+    "Hold until {time}": {
+      "pt-BR": "Segurar até {time}"
+    },
+    "Hold": {
+      "pt-BR": "Segurar"
+    },
+    "Channels: {channels}": {
+      "pt-BR": "Canais: {channels}"
+    },
     "Missions": {
       "pt-BR": "Missões"
     },
@@ -11444,6 +11510,39 @@
     },
     "Could not load agent accounts right now. Try again.": {
       "pt-BR": "Não foi possível carregar as contas dos agentes agora. Tente de novo."
+    },
+    "Use in the proactive": {
+      "pt-BR": "Usar no pró-ativo"
+    },
+    "Capabilities": {
+      "pt-BR": "Capacidades"
+    },
+    "What this account can do for the proactive assistant.": {
+      "pt-BR": "O que esta conta pode fazer pelo pró-ativo."
+    },
+    "Mark at least one capability for this account to be chosen.": {
+      "pt-BR": "Marque ao menos uma capacidade para esta conta ser escolhida."
+    },
+    "Can see private content": {
+      "pt-BR": "Pode ver conteúdo privado"
+    },
+    "Keep this off unless the account may see personal context.": {
+      "pt-BR": "Deixe desligado, a menos que a conta possa ver contexto pessoal."
+    },
+    "Off by default: nothing is used until you turn this on.": {
+      "pt-BR": "Desligado por padrão: nada é usado até você ligar."
+    },
+    "Only accounts you turn on are used by the proactive assistant. Private content only goes to an account with that permission.": {
+      "pt-BR": "Só as contas que você liga entram no pró-ativo. Conteúdo privado só vai para uma conta com essa permissão."
+    },
+    "Cost unknown": {
+      "pt-BR": "Custo desconhecido"
+    },
+    "Cost: {cost}": {
+      "pt-BR": "Custo: {cost}"
+    },
+    "Kept, not used: the account is not in the latest reading.": {
+      "pt-BR": "Guardada, sem uso: a conta não aparece na leitura atual."
     }
   }
 }

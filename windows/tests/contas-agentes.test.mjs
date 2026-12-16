@@ -35,6 +35,7 @@ const SEM_LEITURA = [
 /** Duas contas de Claude: a A tem leitura (40 % livre na semana); a B não tem cota confiável. */
 const visao = (extra = {}) => ({
   estado: "ok",
+  capacidades: ["texto"],
   agentes: [
     {
       agente: "claude",
@@ -48,12 +49,22 @@ const visao = (extra = {}) => ({
             { janela: "semanal", livre: 40 },
           ],
           fixada: false,
+          custo: null,
+          autorizada: true,
+          capacidades: ["texto"],
+          contextoPessoal: false,
+          sumida: false,
         },
         {
           id: "conta-exemplo-b",
           livre: null,
           janelas: SEM_LEITURA,
           fixada: false,
+          custo: null,
+          autorizada: false,
+          capacidades: [],
+          contextoPessoal: false,
+          sumida: false,
         },
       ],
       escolha: {
@@ -87,6 +98,16 @@ async function montar(lista, respostas = {}) {
 }
 
 const ultimo = (calls, cmd) => calls.filter((c) => c[0] === cmd).at(-1);
+
+/** Os interruptores (role=switch) da tela, pelo nome que o aria-label dá: "Usar no pró-ativo · conta". */
+const interruptor = (host, nome) =>
+  host
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("role") === "switch" &&
+        b.getAttribute("aria-label") === nome,
+    );
 
 // ── Regras puras ──────────────────────────────────────────────────────────────
 
@@ -202,7 +223,11 @@ test("com a conta fixada, a tela diz que ela não muda sozinha e a escolha respe
 });
 
 test("estado sem OpenUsage é uma linha, sem seletor e sem zero", async () => {
-  const { host } = await montar({ estado: "ausente", agentes: [] });
+  const { host } = await montar({
+    estado: "ausente",
+    capacidades: [],
+    agentes: [],
+  });
   assert.match(
     host.textContent,
     /OpenUsage não está instalado, então as cotas não aparecem aqui\./,
@@ -212,7 +237,7 @@ test("estado sem OpenUsage é uma linha, sem seletor e sem zero", async () => {
 });
 
 test("resposta que não é a visão mostra erro e não desenha contas", async () => {
-  const { host } = await montar({ estado: "ok" });
+  const { host } = await montar({ estado: "ok", capacidades: [] });
   assert.match(
     host.textContent,
     /Não foi possível carregar as contas dos agentes agora\./,
@@ -232,4 +257,209 @@ test("uma troca que o Rust recusa mostra a mensagem e mantém a tela", async () 
   await flush();
   assert.match(host.textContent, /Esta conta não aparece neste agente agora\./);
   assert.match(host.textContent, /Escolhida agora: conta-exemplo-a/);
+});
+
+// ── Configuração do dono por conta ────────────────────────────────────────────
+
+test("cada conta começa como o dono deixou: desligada onde não autorizou, e privado desligado", async () => {
+  const { host } = await montar(visao());
+  assert.equal(
+    interruptor(host, "Usar no pró-ativo · conta-exemplo-a").getAttribute(
+      "aria-checked",
+    ),
+    "true",
+  );
+  assert.equal(
+    interruptor(host, "Usar no pró-ativo · conta-exemplo-b").getAttribute(
+      "aria-checked",
+    ),
+    "false",
+  );
+  assert.equal(
+    interruptor(
+      host,
+      "Pode ver conteúdo privado · conta-exemplo-a",
+    ).getAttribute("aria-checked"),
+    "false",
+  );
+  assert.equal(
+    interruptor(host, "Texto · conta-exemplo-b").getAttribute("aria-checked"),
+    "false",
+  );
+  assert.match(
+    host.textContent,
+    /Desligado por padrão: nada é usado até você ligar\./,
+  );
+  assert.match(host.textContent, /Custo desconhecido/);
+});
+
+test("Usar no pró-ativo manda a conta inteira com só essa escolha trocada", async () => {
+  const { host, calls } = await montar(visao());
+  interruptor(host, "Usar no pró-ativo · conta-exemplo-b").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-b",
+      autorizada: true,
+      capacidades: [],
+      contextoPessoal: false,
+    },
+  });
+});
+
+test("desligar Usar no pró-ativo mantém as capacidades e o privado que a tela mostra", async () => {
+  const base = visao();
+  base.agentes[0].contas[0].contextoPessoal = true;
+  const { host, calls } = await montar(base);
+  interruptor(host, "Usar no pró-ativo · conta-exemplo-a").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-a",
+      autorizada: false,
+      capacidades: ["texto"],
+      contextoPessoal: true,
+    },
+  });
+});
+
+test("cada capacidade liga ou desliga só a dela, na ordem das conhecidas", async () => {
+  const { host, calls } = await montar(visao());
+  interruptor(host, "Texto · conta-exemplo-b").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-b",
+      autorizada: false,
+      capacidades: ["texto"],
+      contextoPessoal: false,
+    },
+  });
+
+  interruptor(host, "Texto · conta-exemplo-a").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-a",
+      autorizada: true,
+      capacidades: [],
+      contextoPessoal: false,
+    },
+  });
+});
+
+test("Pode ver conteúdo privado manda só esse campo trocado", async () => {
+  const { host, calls } = await montar(visao());
+  interruptor(host, "Pode ver conteúdo privado · conta-exemplo-a").fire(
+    "click",
+  );
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_configurar")[1], {
+    pedido: {
+      agente: "claude",
+      conta: "conta-exemplo-a",
+      autorizada: true,
+      capacidades: ["texto"],
+      contextoPessoal: true,
+    },
+  });
+});
+
+test("autorizada sem nenhuma capacidade avisa que a conta não é escolhida", async () => {
+  const base = visao();
+  base.agentes[0].contas[0].capacidades = [];
+  const { host } = await montar(base);
+  assert.match(
+    host.textContent,
+    /Marque ao menos uma capacidade para esta conta ser escolhida\./,
+  );
+});
+
+test("conta configurada que sumiu aparece marcada, sem interruptores e sem uso", async () => {
+  const base = visao();
+  base.agentes[0].contas.push({
+    id: "conta-exemplo-x",
+    livre: null,
+    janelas: [],
+    fixada: false,
+    custo: null,
+    autorizada: true,
+    capacidades: ["texto"],
+    contextoPessoal: false,
+    sumida: true,
+  });
+  const { host } = await montar(base);
+  assert.match(
+    host.textContent,
+    /conta-exemplo-x: não aparece na leitura atual/,
+  );
+  assert.match(host.textContent, /Guardada, sem uso/);
+  assert.equal(
+    interruptor(host, "Usar no pró-ativo · conta-exemplo-x"),
+    undefined,
+  );
+  assert.equal(
+    contas
+      .opcoesDoSeletor(base.agentes[0])
+      .some(([v]) => v === "conta-exemplo-x"),
+    false,
+    "a sumida não entra no seletor se não for a fixada",
+  );
+});
+
+test("a configuração que o Rust recusa mostra a mensagem e volta os interruptores", async () => {
+  const { host } = await montar(visao(), {
+    proativo_escolha_configurar: () => {
+      throw "Esta conta não aparece neste agente agora. Atualize a lista e escolha de novo.";
+    },
+  });
+  interruptor(host, "Usar no pró-ativo · conta-exemplo-b").fire("click");
+  await flush();
+  assert.match(host.textContent, /Esta conta não aparece neste agente agora\./);
+  assert.equal(
+    interruptor(host, "Usar no pró-ativo · conta-exemplo-b").getAttribute(
+      "aria-checked",
+    ),
+    "false",
+    "o interruptor volta ao que a última resposta boa mostrou",
+  );
+  assert.match(host.textContent, /Escolhida agora: conta-exemplo-a/);
+});
+
+test("o pedido de configurar e a lista de capacidades são puros e seguem a ordem conhecida", () => {
+  const agente = visao().agentes[0];
+  const conta = agente.contas[1];
+  assert.deepEqual(
+    contas.pedidoDeConfigurar(agente, conta, { autorizada: true }),
+    {
+      agente: "claude",
+      conta: "conta-exemplo-b",
+      autorizada: true,
+      capacidades: [],
+      contextoPessoal: false,
+    },
+  );
+  assert.deepEqual(
+    contas.capacidadesAlternada(["texto"], "texto", false, ["texto", "codigo"]),
+    [],
+  );
+  assert.deepEqual(
+    contas.capacidadesAlternada([], "codigo", true, ["texto", "codigo"]),
+    ["codigo"],
+  );
+  assert.equal(contas.custoLabel(null), "Custo desconhecido");
+  assert.equal(contas.capacidadeLabel("texto"), "Texto");
+});
+
+test("a visão recusa resposta sem a lista de capacidades ou com um interruptor que não é booleano", () => {
+  const sem = visao();
+  delete sem.capacidades;
+  assert.equal(contas.visaoContasValida(sem), false);
+  const ruim = visao();
+  ruim.agentes[0].contas[0].autorizada = "sim";
+  assert.equal(contas.visaoContasValida(ruim), false);
 });
