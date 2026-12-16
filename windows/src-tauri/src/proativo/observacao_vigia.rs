@@ -478,7 +478,8 @@ mod tests {
 
     #[test]
     fn so_a_janela_do_hub_liga_a_observacao() {
-        let src = include_str!("mod.rs");
+        // O checkout do Windows pode trazer CRLF; o fim do comando é procurado como "\n}\n".
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
         let inicio = src
             .find("pub fn proativo_observacao_ligar(")
             .expect("o comando de ligar existe");
