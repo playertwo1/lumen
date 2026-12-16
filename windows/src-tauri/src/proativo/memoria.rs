@@ -17,14 +17,16 @@
 //   volta item esquecido, nem vindo de um resumo antigo;
 // - a fonte original não é tocada: este módulo não tem acesso a ela.
 //
-// Dias distintos usam `em_ms` em UTC (`dia_de`). A fatia que liga ao relógio local ajusta o fuso
-// antes de chamar.
+// Dias distintos de recorrência usam `em_ms` em UTC (`dia_de`). Só a chave de consolidação diária
+// é o dia local (`dia_local`), e quem chama a passa (AP05a.2, ciclo do app).
 
 use std::path::{Path, PathBuf};
 
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
+
+use crate::tasks::model::local_parts_at;
 
 /// Um dia em milissegundos.
 pub const DIA_MS: i64 = 86_400_000;
@@ -129,7 +131,8 @@ pub struct Estado {
     pub esquecidos: Vec<Esquecido>,
     pub ids_vistos: Vec<String>,
     pub contagem_dias: Vec<Contagem>,
-    /// Dia da última consolidação. Evita decair duas vezes no mesmo dia.
+    /// Dia da última consolidação (chave de `dia_local` no ciclo do app). Evita consolidar duas
+    /// vezes no mesmo dia, inclusive depois de reabrir o arquivo.
     pub consolidado_dia: Option<i64>,
 }
 
@@ -494,11 +497,31 @@ fn fundir(a: Memoria, b: Memoria) -> Memoria {
     base
 }
 
+/// Dia local (AAAAMMDD) de `agora_ms` no fuso `zone`. É a chave de "uma vez por dia" do ciclo.
+pub fn dia_local(agora_ms: i64, zone: &str) -> i64 {
+    let (ano, mes, dia, _, _) = local_parts_at(agora_ms, zone);
+    ano * 10_000 + mes * 100 + dia
+}
+
+/// Consolidação diária pelo ciclo do app: roda uma vez para cada `dia` (ver `dia_local`). Se
+/// `consolidado_dia` já é esse dia, não muda nada e devolve `false`.
+pub fn consolidar_do_dia(estado: &mut Estado, agora_ms: i64, dia: i64) -> bool {
+    if estado.consolidado_dia == Some(dia) {
+        return false;
+    }
+    consolidar_no_dia(estado, agora_ms, dia);
+    true
+}
+
 /// Consolidação diária: expira, respeita exclusões e correções, decai inferências antigas, funde
 /// duplicatas e corta permanências que não são mais permitidas.
 /// O decaimento roda uma vez por dia. Chamadas repetidas no mesmo dia não decaem de novo.
+/// O dia é o UTC de `agora_ms`; o ciclo do app usa `consolidar_do_dia` com o dia local.
 pub fn consolidar_dia(estado: &mut Estado, agora_ms: i64) {
-    let hoje = dia_de(agora_ms);
+    consolidar_no_dia(estado, agora_ms, dia_de(agora_ms));
+}
+
+fn consolidar_no_dia(estado: &mut Estado, agora_ms: i64, hoje: i64) {
     let primeira_do_dia = estado.consolidado_dia != Some(hoje);
 
     estado
@@ -1199,6 +1222,23 @@ mod tests {
             ),
             Resultado::Aprendeu
         );
+    }
+
+    #[test]
+    fn consolidar_do_dia_roda_uma_vez_por_dia_e_a_virada_roda_de_novo() {
+        let mut e = Estado::default();
+        assert!(consolidar_do_dia(&mut e, T0, 20261215));
+        assert!(!consolidar_do_dia(&mut e, T0 + UMA_HORA, 20261215));
+        assert!(consolidar_do_dia(&mut e, T0 + 24 * UMA_HORA, 20261216));
+        assert_eq!(e.consolidado_dia, Some(20261216));
+    }
+
+    #[test]
+    fn dia_local_muda_a_meia_noite_do_fuso_e_nao_a_do_utc() {
+        // 02:30 UTC ainda é o dia anterior em São Paulo (UTC-3); 03:30 UTC já é o dia seguinte.
+        let zona = "America/Sao_Paulo";
+        assert_eq!(dia_local(1_797_388_200_000, zona), 20261215);
+        assert_eq!(dia_local(1_797_391_800_000, zona), 20261216);
     }
 
     #[test]
