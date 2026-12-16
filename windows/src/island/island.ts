@@ -3,7 +3,7 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
-import { clickArea, menuFit } from "./menu-fit";
+import { clickArea, clickAreaWith, menuFit } from "./menu-fit";
 import {
   type Dock,
   TOP_DOCK,
@@ -456,9 +456,11 @@ export class Island {
   private async iniciarObservacao() {
     const visao = await Bridge.proativoObservacao();
     this.observacao.atualizar(visao);
-    await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
-      this.observacao.atualizar(v),
-    );
+    this.applyGeometry();
+    await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) => {
+      this.observacao.atualizar(v);
+      this.applyGeometry();
+    });
   }
 
   /**
@@ -467,7 +469,10 @@ export class Island {
    */
   private async encerrarObservacao() {
     const visao = await Bridge.proativoObservacaoEncerrar();
-    if (visao) this.observacao.atualizar(visao);
+    if (visao) {
+      this.observacao.atualizar(visao);
+      this.applyGeometry();
+    }
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -2368,10 +2373,31 @@ export class Island {
     this.applyGeometry();
   }
 
+  /** Bounding rect of #observacao-indicator in window px when visible and not collapsed. */
+  private observacaoRect(): {
+    x: number;
+    y: number;
+    w: number;
+    h: number;
+  } | null {
+    if (this.collapsed || this.height.value <= 1) return null;
+    const el = this.observacao.el;
+    if (el.hasAttribute("hidden")) return null;
+    const r = el.getBoundingClientRect?.();
+    if (!r || r.width <= 0 || r.height <= 0) return null;
+    return { x: r.left, y: r.top, w: r.width, h: r.height };
+  }
+
+  /** Island rect unioned with #observacao-indicator when visible. */
+  private hitBox(base: { x: number; y: number; w: number; h: number }) {
+    return clickAreaWith(base, this.observacaoRect());
+  }
+
   /**
-   * The area that takes clicks, in window px: the island, and the "⋯" menu while it is open. The
-   * window makes room for the menu (Rust, set_island_menu_room) and the menu is fitted to it
-   * (menu-fit.ts): where it falls, and how tall it may be.
+   * The area that takes clicks, in window px: the island, #observacao-indicator while visible,
+   * and the "⋯" menu while it is open. The window makes room for the menu (Rust,
+   * set_island_menu_room) and the menu is fitted to it (menu-fit.ts): where it falls, and how
+   * tall it may be.
    */
   private clickBox(
     at: { x: number; y: number },
@@ -2379,6 +2405,7 @@ export class Island {
     hh: number,
   ): { x: number; y: number; w: number; h: number } {
     const island = { x: at.x, y: at.y, w, h: hh };
+    const base = this.hitBox(island);
     if (!this.menuOpen || this.collapsed || State.mode !== "expanded") {
       if (this.menuStyled) {
         const menuEl = this.header.menuEl;
@@ -2388,7 +2415,7 @@ export class Island {
         this.menuStyled = false;
       }
       this.setMenuRoom(0);
-      return island;
+      return base;
     }
     const menuEl = this.header.menuEl;
     // Its natural height, measured with no cap from an earlier fit.
@@ -2411,7 +2438,7 @@ export class Island {
       w: menuEl.offsetWidth,
       h: shown,
     };
-    return clickArea(island, menu);
+    return clickArea(base, menu);
   }
 
   /** Asks Rust for `room` px more window (only when it changes). */
@@ -2808,11 +2835,12 @@ export class Island {
       this.updateDropTarget(State.mouseInIsland.x, State.mouseInIsland.y);
     }
 
+    const hit = this.hitBox(rect);
     const inIsland =
-      x >= rect.x - HIT_MARGIN &&
-      x <= rect.x + rect.w + HIT_MARGIN &&
-      y >= rect.y - HIT_MARGIN &&
-      y <= rect.y + rect.h + HIT_MARGIN;
+      x >= hit.x - HIT_MARGIN &&
+      x <= hit.x + hit.w + HIT_MARGIN &&
+      y >= hit.y - HIT_MARGIN &&
+      y <= hit.y + hit.h + HIT_MARGIN;
 
     // Recorded before the state machine hears of it: a transition it makes
     // right away (open on hover) reads where the pointer is, and must not see
@@ -2989,6 +3017,7 @@ export class Island {
     const text = show ? (this.vitalsSummary ?? "") : "";
     if (this.vitalsText.textContent !== text)
       this.vitalsText.textContent = text;
+    const changed = this.vitalsLine.classList.contains("on") !== show;
     this.vitalsLine.classList.toggle("on", show);
     this.vitalsDot.style.backgroundColor =
       this.vitalsMood.hot > 0
@@ -2998,6 +3027,9 @@ export class Island {
           : this.vitalsMood.full > 0
             ? "#A78BFA"
             : "#F5A524";
+    if (changed && !this.observacao.el.hasAttribute("hidden")) {
+      this.applyGeometry();
+    }
   }
 
   /** Three slaps → dizzy + confused view for 3.3 s, then back. */

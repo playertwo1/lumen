@@ -10,6 +10,7 @@ import {
   MENU_ROOM_MAX,
   MENU_TOP,
   clickArea,
+  clickAreaWith,
   menuFit,
 } from "../src/island/menu-fit.ts";
 
@@ -195,4 +196,63 @@ test("clickArea is the bounding box of the island and the menu", () => {
     ),
     { x: 40, y: 0, w: 640, h: 160 },
   );
+});
+
+/** Mirrors the CSS dock-edge placement of #observacao-indicator around the island. */
+function placeObservacao(dock, island, vitalsOn, w = 110, h = 24) {
+  const offset = vitalsOn ? 40 : 12;
+  const above =
+    dock.edge === "bottom" ||
+    ((dock.edge === "left" || dock.edge === "right") && dock.along === "end");
+  const alignLeft =
+    dock.edge === "left" ||
+    ((dock.edge === "top" || dock.edge === "bottom") && dock.along === "start");
+  const alignRight =
+    dock.edge === "right" ||
+    ((dock.edge === "top" || dock.edge === "bottom") && dock.along === "end");
+  const x = alignLeft
+    ? island.x
+    : alignRight
+      ? island.x + island.w - w
+      : island.x + (island.w - w) / 2;
+  const y = above ? island.y - offset - h : island.y + island.h + offset;
+  return { x, y, w, h };
+}
+
+test("clickAreaWith covers #observacao-indicator on top, bottom, left, and right dock edges", () => {
+  for (const dock of DOCKS) {
+    const islandH = 160;
+    const at = dockOffset(dock, PANEL_W, PANEL_H, ISLAND_W, islandH);
+    const island = { x: at.x, y: at.y, w: ISLAND_W, h: islandH };
+    for (const vitalsOn of [false, true]) {
+      const obs = placeObservacao(dock, island, vitalsOn);
+      const area = clickAreaWith(island, obs);
+      const label = `${dock.edge}/${dock.along} vitals=${vitalsOn}`;
+      assert.ok(
+        obs.y >= 0 && obs.y + obs.h <= PANEL_H,
+        `${label}: indicator stays inside window vertically (${obs.y}..${obs.y + obs.h})`,
+      );
+      assert.ok(
+        obs.x >= 0 && obs.x + obs.w <= PANEL_W,
+        `${label}: indicator stays inside window horizontally (${obs.x}..${obs.x + obs.w})`,
+      );
+      for (const r of [island, obs]) {
+        assert.ok(
+          area.x <= r.x && area.y <= r.y,
+          `${label}: clickArea starts before rect`,
+        );
+        assert.ok(
+          area.x + area.w >= r.x + r.w && area.y + area.h >= r.y + r.h,
+          `${label}: clickArea ends after rect`,
+        );
+      }
+    }
+  }
+});
+
+test("clickAreaWith does not expand clickBox when #observacao-indicator is hidden or collapsed", () => {
+  const island = { x: 40, y: 0, w: 640, h: 160 };
+  assert.deepEqual(clickAreaWith(island, null), island);
+  assert.deepEqual(clickAreaWith(island, undefined), island);
+  assert.deepEqual(clickAreaWith(island, { x: 0, y: 0, w: 0, h: 0 }), island);
 });
