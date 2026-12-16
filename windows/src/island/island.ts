@@ -568,9 +568,6 @@ export class Island {
               target.cwd,
             );
             break;
-          case "n8n":
-            void Bridge.openN8n();
-            break;
           case "whatsapp":
             // WhatsApp Desktop at the open conversation; WhatsApp Web when it isn't installed.
             void Bridge.whatsappOpenApp();
