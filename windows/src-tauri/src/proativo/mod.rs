@@ -666,6 +666,30 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
     Ok(current_view())
 }
 
+/// Conta avisos ativos (`New`) + promessas abertas (`Open` ou `Reminded`) sem montar visões.
+pub(crate) fn count_pending(state: &State) -> usize {
+    let active_notices = state
+        .avisos
+        .iter()
+        .filter(|a| a.state == AState::New)
+        .count();
+    let open_promises = state
+        .promises
+        .iter()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+        .count();
+    active_notices + open_promises
+}
+
+/// Contagem leve de avisos e promessas pendentes para a barra lateral do Hub.
+pub(crate) fn sidebar_pending_count() -> usize {
+    crate::whatsapp::pessoal::with_store(|_| {
+        let rt = runtime();
+        count_pending(&rt.state)
+    })
+    .unwrap_or(0)
+}
+
 #[tauri::command]
 pub fn proativo_view(window: WebviewWindow) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;

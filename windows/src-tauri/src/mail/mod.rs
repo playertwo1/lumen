@@ -1514,6 +1514,23 @@ pub struct TriageView {
     classified: Vec<classify::Item>,
 }
 
+/// Conta mensagens da triagem não lidas ou recomendadas para leitura (`ler`).
+pub(crate) fn count_triage_pending(classified: &[classify::Item]) -> usize {
+    classified
+        .iter()
+        .filter(|entry| entry.message.unread || entry.recommend == "ler")
+        .count()
+}
+
+/// Contagens leves para a barra lateral do Hub: `(pendentes_na_triagem, cartoes_de_email_abertos)`.
+/// Não clona `journal`, `sent`, `settings` nem executa `outlook_open()`.
+pub(crate) fn sidebar_counts() -> (usize, usize) {
+    let r = rt();
+    let triage_pending = count_triage_pending(&r.classified);
+    let open_mail_cards = cartoes::count_open(&r.classified, &r.store.kanban);
+    (triage_pending, open_mail_cards)
+}
+
 #[tauri::command]
 pub fn mail_triage() -> TriageView {
     let r = rt();
