@@ -11444,6 +11444,39 @@
     },
     "Could not load agent accounts right now. Try again.": {
       "pt-BR": "Não foi possível carregar as contas dos agentes agora. Tente de novo."
+    },
+    "Use in the proactive": {
+      "pt-BR": "Usar no pró-ativo"
+    },
+    "Capabilities": {
+      "pt-BR": "Capacidades"
+    },
+    "What this account can do for the proactive assistant.": {
+      "pt-BR": "O que esta conta pode fazer pelo pró-ativo."
+    },
+    "Mark at least one capability for this account to be chosen.": {
+      "pt-BR": "Marque ao menos uma capacidade para esta conta ser escolhida."
+    },
+    "Can see private content": {
+      "pt-BR": "Pode ver conteúdo privado"
+    },
+    "Keep this off unless the account may see personal context.": {
+      "pt-BR": "Deixe desligado, a menos que a conta possa ver contexto pessoal."
+    },
+    "Off by default: nothing is used until you turn this on.": {
+      "pt-BR": "Desligado por padrão: nada é usado até você ligar."
+    },
+    "Only accounts you turn on are used by the proactive assistant. Private content only goes to an account with that permission.": {
+      "pt-BR": "Só as contas que você liga entram no pró-ativo. Conteúdo privado só vai para uma conta com essa permissão."
+    },
+    "Cost unknown": {
+      "pt-BR": "Custo desconhecido"
+    },
+    "Cost: {cost}": {
+      "pt-BR": "Custo: {cost}"
+    },
+    "Kept, not used: the account is not in the latest reading.": {
+      "pt-BR": "Guardada, sem uso: a conta não aparece na leitura atual."
     }
   }
 }

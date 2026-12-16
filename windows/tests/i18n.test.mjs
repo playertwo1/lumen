@@ -999,6 +999,18 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Remove the interest “{name}”? Notices held for it are dropped too.",
   "Could not read the radar interests.",
   "Active topics",
+  // AP05d: configuração das contas no Hub (pt-BR apenas).
+  "Use in the proactive",
+  "Capabilities",
+  "What this account can do for the proactive assistant.",
+  "Mark at least one capability for this account to be chosen.",
+  "Can see private content",
+  "Keep this off unless the account may see personal context.",
+  "Off by default: nothing is used until you turn this on.",
+  "Only accounts you turn on are used by the proactive assistant. Private content only goes to an account with that permission.",
+  "Cost unknown",
+  "Cost: {cost}",
+  "Kept, not used: the account is not in the latest reading.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

@@ -1,7 +1,8 @@
 // Contas dos agentes (AP05d): a parte pura da seção "Contas dos agentes" do Hub. Quem lê a cota, escolhe
-// a conta e guarda a fixada é o Rust (src-tauri/src/proativo/escolha_hub.rs). Aqui só se rotula a
-// tela e se diz qual pedido o seletor manda. Cota desconhecida nunca aparece como cheia nem como zero:
-// `livre: null` vira "cota desconhecida". Sem timer: lê quando a página abre e depois de cada troca.
+// a conta, guarda a fixada e guarda o que o dono autorizou em cada conta é o Rust
+// (src-tauri/src/proativo/escolha_hub.rs). Aqui só se rotula a tela e se diz qual pedido cada controle
+// manda. Cota desconhecida nunca aparece como cheia nem como zero: `livre: null` vira "cota desconhecida".
+// Custo `null` vira "custo desconhecido". Sem timer: lê quando a página abre e depois de cada troca.
 
 import { ask } from "./ask";
 import { t } from "../i18n/i18n";
@@ -20,6 +21,16 @@ export interface ContaAgenteView {
   livre: number | null;
   janelas: JanelaContaView[];
   fixada: boolean;
+  /** Custo que o OpenUsage informa; `null` é custo desconhecido (o núcleo trata como o mais caro). */
+  custo: number | null;
+  /** O dono liga a conta no pró-ativo. Padrão: desligada. */
+  autorizada: boolean;
+  /** O que a conta pode atender. Sem nenhuma marcada, a conta não é escolhida. */
+  capacidades: string[];
+  /** O dono deixou a conta receber conteúdo privado. Padrão: não. */
+  contextoPessoal: boolean;
+  /** Configurada, mas fora da leitura atual: guardada, sem uso e sem escolha. */
+  sumida: boolean;
 }
 
 export interface EscolhaAgenteView {
@@ -40,13 +51,26 @@ export interface AgenteContasView {
 
 export interface VisaoContas {
   estado: "ok" | "ausente" | "indisponivel";
+  /** As capacidades que o dono pode autorizar (as que o núcleo conhece). */
+  capacidades: string[];
   agentes: AgenteContasView[];
+}
+
+/** O que o dono autorizou numa conta. Vai inteiro ao Rust, para gravar exatamente o que a tela mostra. */
+export interface PedidoConfigurar {
+  agente: string;
+  conta: string;
+  autorizada: boolean;
+  capacidades: string[];
+  contextoPessoal: boolean;
 }
 
 export const ContasBridge = {
   visao: () => ask<VisaoContas>("proativo_escolha"),
   fixar: (agente: string, conta: string | null) =>
     ask<VisaoContas>("proativo_escolha_fixar", { pedido: { agente, conta } }),
+  configurar: (pedido: PedidoConfigurar) =>
+    ask<VisaoContas>("proativo_escolha_configurar", { pedido }),
 };
 
 const ESTADOS = new Set(["ok", "ausente", "indisponivel"]);
@@ -56,6 +80,10 @@ function livreValido(v: unknown): v is number | null {
   return v === null || (typeof v === "number" && Number.isFinite(v));
 }
 
+function listaDeTextos(v: unknown): v is string[] {
+  return Array.isArray(v) && v.every((x) => typeof x === "string");
+}
+
 function contaValida(c: unknown): c is ContaAgenteView {
   if (c === null || typeof c !== "object") return false;
   const o = c as ContaAgenteView;
@@ -63,6 +91,11 @@ function contaValida(c: unknown): c is ContaAgenteView {
     typeof o.id === "string" &&
     livreValido(o.livre) &&
     typeof o.fixada === "boolean" &&
+    livreValido(o.custo) &&
+    typeof o.autorizada === "boolean" &&
+    listaDeTextos(o.capacidades) &&
+    typeof o.contextoPessoal === "boolean" &&
+    typeof o.sumida === "boolean" &&
     Array.isArray(o.janelas) &&
     o.janelas.every(
       (j) =>
@@ -96,6 +129,7 @@ export function visaoContasValida(value: unknown): value is VisaoContas {
   return (
     typeof v.estado === "string" &&
     ESTADOS.has(v.estado) &&
+    listaDeTextos(v.capacidades) &&
     Array.isArray(v.agentes) &&
     v.agentes.every(agenteValido)
   );
@@ -106,6 +140,18 @@ export function livreLabel(livre: number | null): string {
   return livre === null
     ? t("Quota unknown")
     : t("{pct} % free", { pct: String(livre) });
+}
+
+/** "Custo: 3", ou "Custo desconhecido" quando o OpenUsage não informa. */
+export function custoLabel(custo: number | null): string {
+  return custo === null
+    ? t("Cost unknown")
+    : t("Cost: {cost}", { cost: String(custo) });
+}
+
+/** O nome de uma capacidade para a tela. `texto` é "Texto"; as outras aparecem como vieram. */
+export function capacidadeLabel(capacidade: string): string {
+  return capacidade === "texto" ? t("Text") : capacidade;
 }
 
 /** O rótulo de uma janela: "5 horas" ou "Semana". */
@@ -119,13 +165,20 @@ export function valorSeletor(fixada: string | null): string {
 }
 
 /**
- * As opções do seletor: "Automático" e cada conta com o saldo. Uma conta fixada que sumiu da leitura
- * continua na lista, marcada, para o dono ver que a fila aguarda por ela.
+ * As opções do seletor: "Automático" e cada conta com o saldo. Uma conta configurada que sumiu da leitura
+ * só aparece se for a fixada, marcada, para o dono ver que a fila aguarda por ela.
  */
 export function opcoesDoSeletor(a: AgenteContasView): [string, string][] {
   const opcoes: [string, string][] = [["", t("Automatic")]];
-  for (const c of a.contas)
-    opcoes.push([c.id, `${c.id} · ${livreLabel(c.livre)}`]);
+  for (const c of a.contas) {
+    if (c.sumida && c.id !== a.fixada) continue;
+    opcoes.push([
+      c.id,
+      c.sumida
+        ? `${c.id} · ${t("not in the latest reading")}`
+        : `${c.id} · ${livreLabel(c.livre)}`,
+    ]);
+  }
   if (a.fixada !== null && !a.contas.some((c) => c.id === a.fixada)) {
     opcoes.push([a.fixada, `${a.fixada} · ${t("not in the latest reading")}`]);
   }
@@ -138,6 +191,38 @@ export function pedidoDeFixar(
   valor: string,
 ): { agente: string; conta: string | null } {
   return { agente, conta: valor === "" ? null : valor };
+}
+
+/**
+ * O pedido de configurar que um controle manda: a conta inteira com só o campo trocado. O que não foi
+ * trocado segue o que a tela mostra, então o Rust grava o estado visto.
+ */
+export function pedidoDeConfigurar(
+  a: AgenteContasView,
+  c: ContaAgenteView,
+  mudanca: Partial<
+    Pick<PedidoConfigurar, "autorizada" | "capacidades" | "contextoPessoal">
+  >,
+): PedidoConfigurar {
+  return {
+    agente: a.agente,
+    conta: c.id,
+    autorizada: mudanca.autorizada ?? c.autorizada,
+    capacidades: mudanca.capacidades ?? [...c.capacidades],
+    contextoPessoal: mudanca.contextoPessoal ?? c.contextoPessoal,
+  };
+}
+
+/** As capacidades depois de ligar ou desligar uma, na ordem das conhecidas. */
+export function capacidadesAlternada(
+  atuais: string[],
+  capacidade: string,
+  ligada: boolean,
+  conhecidas: string[],
+): string[] {
+  return conhecidas.filter((k) =>
+    k === capacidade ? ligada : atuais.includes(k),
+  );
 }
 
 /** Uma linha: a conta fixada, ou que o automático escolhe pela margem. */

@@ -1,27 +1,41 @@
 // Seção "Contas dos agentes" da página de Rotinas do Hub (AP05d): por agente, as contas com a cota
-// (ou "cota desconhecida"), um seletor "Automático / conta X" e a explicação da escolha atual. Trocar o
-// seletor manda o pedido de fixar e redesenha com a resposta. Nada roda daqui: escolher só muda qual
-// conta a próxima escolha usa. Sem timer: lê quando a página abre e depois de cada troca.
+// (ou "cota desconhecida"), um seletor "Automático / conta X", a explicação da escolha atual e, por conta, o
+// que o dono autoriza: "Usar no pró-ativo" (desligado por padrão), as capacidades e "Pode ver conteúdo
+// privado". Cada controle manda o pedido de configurar e redesenha com a resposta. Nada roda daqui: escolher
+// só muda qual conta a próxima escolha usa. Sem timer: lê quando a página abre e depois de cada troca.
 
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import {
   ContasBridge,
+  capacidadeLabel,
+  capacidadesAlternada,
+  custoLabel,
   escolhaTexto,
   fixadaTexto,
   janelaLabel,
   livreLabel,
   opcoesDoSeletor,
+  pedidoDeConfigurar,
   pedidoDeFixar,
   valorSeletor,
   visaoContasValida,
   type AgenteContasView,
+  type ContaAgenteView,
+  type PedidoConfigurar,
   type VisaoContas,
 } from "../../core/contas-agentes";
 import { nomeDoProvedor } from "../../core/openusage-cotas";
 import type { AskResult } from "../../core/ask";
-import { anchor, assistantCard, fieldRow, sectionHeading, select } from "../ui";
+import {
+  anchor,
+  assistantCard,
+  fieldRow,
+  sectionHeading,
+  select,
+  toggle,
+} from "../ui";
 
 /** Seção de contas. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
 export function contasAgentesSecao(ativa: () => boolean): {
@@ -38,13 +52,95 @@ export function contasAgentesSecao(ativa: () => boolean): {
     return ContasBridge.fixar(pedido.agente, pedido.conta).then(receber);
   }
 
+  function configurar(pedido: PedidoConfigurar) {
+    return ContasBridge.configurar(pedido).then(receber);
+  }
+
+  /** O que o dono autoriza numa conta: entrada no pró-ativo, capacidades e conteúdo privado. */
+  function controles(a: AgenteContasView, c: ContaAgenteView): HTMLElement {
+    const conhecidas = visao?.capacidades ?? [];
+    const bloco = h("div", { class: "av-context" });
+    bloco.append(
+      h("div", {
+        class: "hub-note",
+        text: t("Off by default: nothing is used until you turn this on."),
+      }),
+      fieldRow(
+        t("Use in the proactive"),
+        toggle(
+          c.autorizada,
+          (ligada) =>
+            void configurar(pedidoDeConfigurar(a, c, { autorizada: ligada })),
+          `${t("Use in the proactive")} · ${c.id}`,
+        ),
+      ),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Capabilities")}: ${t("What this account can do for the proactive assistant.")}`,
+      }),
+    );
+    for (const k of conhecidas) {
+      const nome = capacidadeLabel(k);
+      bloco.append(
+        fieldRow(
+          nome,
+          toggle(
+            c.capacidades.includes(k),
+            (ligada) =>
+              void configurar(
+                pedidoDeConfigurar(a, c, {
+                  capacidades: capacidadesAlternada(
+                    c.capacidades,
+                    k,
+                    ligada,
+                    conhecidas,
+                  ),
+                }),
+              ),
+            `${nome} · ${c.id}`,
+          ),
+        ),
+      );
+    }
+    if (c.autorizada && c.capacidades.length === 0) {
+      bloco.append(
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Mark at least one capability for this account to be chosen.",
+          ),
+        }),
+      );
+    }
+    bloco.append(
+      h("div", {
+        class: "hub-note",
+        text: t("Keep this off unless the account may see personal context."),
+      }),
+      fieldRow(
+        t("Can see private content"),
+        toggle(
+          c.contextoPessoal,
+          (ligada) =>
+            void configurar(
+              pedidoDeConfigurar(a, c, { contextoPessoal: ligada }),
+            ),
+          `${t("Can see private content")} · ${c.id}`,
+        ),
+      ),
+    );
+    return bloco;
+  }
+
   function contas(a: AgenteContasView): HTMLElement {
     const itens = h("ul", { class: "av-context" });
     for (const c of a.contas) {
-      const linhas = [
+      const linhas: HTMLElement[] = [
         h("div", {
           class: "hub-note",
-          text: `${c.id}: ${livreLabel(c.livre)}`,
+          text: c.sumida
+            ? `${c.id}: ${t("not in the latest reading")}`
+            : `${c.id}: ${livreLabel(c.livre)}`,
         }),
       ];
       for (const j of c.janelas)
@@ -54,6 +150,17 @@ export function contasAgentesSecao(ativa: () => boolean): {
             text: `${janelaLabel(j.janela)}: ${livreLabel(j.livre)}`,
           }),
         );
+      linhas.push(h("div", { class: "hub-note", text: custoLabel(c.custo) }));
+      linhas.push(
+        c.sumida
+          ? h("div", {
+              class: "hub-note",
+              text: t(
+                "Kept, not used: the account is not in the latest reading.",
+              ),
+            })
+          : controles(a, c),
+      );
       itens.append(h("li", {}, ...linhas));
     }
     return itens;
@@ -130,6 +237,12 @@ export function contasAgentesSecao(ativa: () => boolean): {
       }),
       h("p", {
         class: "hub-note",
+        text: t(
+          "Only accounts you turn on are used by the proactive assistant. Private content only goes to an account with that permission.",
+        ),
+      }),
+      h("p", {
+        class: "hub-note",
         text: t("Choosing here runs nothing and reserves nothing."),
       }),
       h("p", {
@@ -146,6 +259,8 @@ export function contasAgentesSecao(ativa: () => boolean): {
     if (!ativa()) return;
     if (!resultado.ok) {
       aviso.textContent = resultado.error;
+      // Volta os controles para o que a última resposta boa mostrou (um interruptor já mudou de cara).
+      if (visao) preserveFocusAroundRedraw(lista, desenhar);
       return;
     }
     if (!visaoContasValida(resultado.value)) {
