@@ -37,16 +37,28 @@
 - `restaurar`: volta a versão com a interseção das permissões atuais, sem aprovação, como nova versão.
 - `rotina_semelhante`: mesmo gatilho e mesmos destinos.
 
+## Editor no Hub (`proativo/proposta_hub.rs`)
+
+- Guarda em memória as propostas (`Propostas`). Nada vai ao disco e nada roda: não há timer, executor nem chamada de ferramenta.
+- `propor` recebe a entrada, passa por `para_rascunho` e guarda a proposta com id `pr-n`. Nenhuma entrada real chama `propor` ainda; a captura (AP05c.2) e a frase (AP05c.1) entram depois.
+- `FichaProposta`: versão, simulação (`Simulacao`), passos com o nome do parâmetro ou a tecla fixa, frequências do editor, aprovação, impressão e erro do validador. Não sai valor digitado.
+- `editar`: só frequência (entre as duas opções do núcleo) e referência de um passo. Sobe a versão e tira a aprovação. Um rascunho inválido fica guardado com o erro do validador; quem valida é `validar`.
+- `aprovar`: exige a versão e a impressão vistas e um rascunho válido. Marca a versão no núcleo; não ativa rotina.
+- `recusar`: tira a proposta da lista, exigindo a versão vista.
+- Comandos: `proativo_propostas`, `proativo_proposta_editar`, `proativo_proposta_aprovar`, `proativo_proposta_recusar`; só a janela do Hub (`window_guard::only_hub`).
+- Hub: seção "Propostas de rotina" em `windows/src/hub/pages/propostas.ts`, montada na página de Rotinas antes da seção Missões (que não mudou). Núcleo de tela em `windows/src/core/propostas.ts`.
+
 ## Limites
 
 - Sem captura de acessibilidade real: a coleta recebe eventos já prontos.
-- Sem editor de rotinas e sem criação por frase real. A forma mínima é o contrato que a O6 deve produzir.
-- Sem E/S, UI, timer, executor nem chamada de ferramenta.
+- Sem criação por frase real: a lista do editor começa vazia. A forma mínima é o contrato que a O6 deve produzir.
+- A lista não é gravada: uma proposta some ao reiniciar o app.
+- Sem E/S de disco, timer, executor nem chamada de ferramenta no núcleo.
 - Teste real no Windows e validação sintética em app: NOT_RUN.
 
 ## Testes
 
-Unitários em `proposta.rs`, com `cargo test --lib proativo::proposta`: as doze nomeadas no plano AP05c. Resultado local: 12 passed, 0 failed.
+Unitários em `proposta.rs`, com `cargo test --lib proativo::proposta`: as doze nomeadas no plano AP05c. Testes do editor em `proposta_hub.rs` (oito) e `tests/propostas.test.mjs` (dezesseis, `npm test`). Resultado local: 20 passed no Rust (`proativo::proposta`), 16 passed no TS, 0 failed.
 
 ## Reversão
 

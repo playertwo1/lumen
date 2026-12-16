@@ -22,8 +22,8 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWrite, AsyncWriteExt, BufRea
 
 /// As ferramentas de leitura do Orbit que o Lumen usa.
 pub const READ_TOOLS: &[&str] = &["list_follow_ups", "search"];
-/// As ferramentas de escrita do Orbit que o Lumen usa (as duas da J5.3).
-pub const WRITE_TOOLS: &[&str] = &["add_follow_up", "complete_follow_up"];
+/// As ferramentas de escrita do Orbit que o Lumen usa (as duas da J5.3 e a de remarcar prazo).
+pub const WRITE_TOOLS: &[&str] = &["add_follow_up", "complete_follow_up", "update_follow_up"];
 /// Uma chamada inteira (abrir o processo, conversar, fechar) não passa disso.
 pub const CALL_TIMEOUT: Duration = Duration::from_secs(20);
 /// Linhas que não são a nossa resposta (avisos do processo) toleradas antes de desistir.
@@ -446,6 +446,34 @@ pub mod fake {
                     item.closed_at = Some("2026-12-05 12:00:00".into());
                     ok(Self::json_of(item))
                 }
+                "update_follow_up" => {
+                    let id = args.get("id").and_then(Value::as_i64).unwrap_or(0);
+                    let expected = args.get("expected_revision").and_then(Value::as_i64);
+                    let Some(item) = s.items.iter_mut().find(|i| i.id == id) else {
+                        return Ok(Reply {
+                            text: format!("Follow-up {id} does not exist"),
+                            is_error: true,
+                        });
+                    };
+                    if let Some(expected) = expected {
+                        if expected != item.revision {
+                            let text = json!({ "error": "revision_conflict", "entity": "follow_up", "id": id, "expected_revision": expected, "current_revision": item.revision,
+                                "current": { "id": id, "revision": item.revision, "status": item.status }, "next": "Nothing was written." });
+                            return Ok(Reply {
+                                text: text.to_string(),
+                                is_error: true,
+                            });
+                        }
+                    }
+                    if let Some(due) = args.get("due_on") {
+                        item.due_on = due.as_str().map(str::to_string);
+                    }
+                    if let Some(time) = args.get("due_time") {
+                        item.due_time = time.as_str().map(str::to_string);
+                    }
+                    item.revision += 1;
+                    ok(Self::json_of(item))
+                }
                 _ => Ok(Reply {
                     text: format!("Unknown tool \"{tool}\""),
                     is_error: true,
@@ -561,10 +589,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_the_four_tools_leave_and_nothing_else_reaches_the_transport() {
+    async fn only_the_five_tools_leave_and_nothing_else_reaches_the_transport() {
         let fake = FakeOrbit::with(vec![item(1, 1, "a", None)]);
         for tool in [
-            "update_follow_up",
             "add_note",
             "update_client",
             "move_opportunity_stage",

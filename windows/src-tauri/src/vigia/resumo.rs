@@ -3,7 +3,7 @@
 // envio da J7), então ficam em português como as respostas de `chat_proprio`. O resumo leva só
 // contagens; o contexto do compromisso leva trechos curtos das últimas mensagens.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::chat_proprio::comando::fold;
 
@@ -15,8 +15,8 @@ const MAX_TASKS: usize = 3;
 const MAX_MAILS: usize = 3;
 
 /// As contagens do resumo. `None` é "essa fonte não respondeu" (nunca vira zero).
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Counts {
     pub waiting: Option<usize>,
     pub waiting_other: Option<usize>,

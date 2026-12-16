@@ -5,10 +5,27 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
+import { flush, makeCtxFor } from "./helpers.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
 
-installFakeDom();
-const { MAX_DOMINIOS, comDominio, dominioDe, semDominio, textoDoNavegador } =
-  await import("../src/core/navegacaoweb.ts");
+const { root } = installFakeDom();
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "en", dataset: {} };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const {
+  MAX_DOMINIOS,
+  comDominio,
+  configDaWeb,
+  dominioDe,
+  semDominio,
+  textoDoNavegador,
+} = await import("../src/core/navegacaoweb.ts");
+const { navegacaoWebPage } = await import("../src/hub/pages/navegacaoweb.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
 
 test("o domínio normaliza maiúsculas, esquema, porta, caminho e subdomínio curinga", () => {
   assert.equal(dominioDe("  Exemplo.COM "), "exemplo.com");
@@ -93,4 +110,89 @@ test("a página não cria timer nem vigia, pede confirmação antes de ligar e n
   assert.ok(!/innerHTML/.test(src));
   assert.ok(/in your own browser, with the logins you have there/.test(src));
   assert.ok(/never fills in passwords or card details/.test(src));
+});
+
+test("um arquivo antigo, sem o campo de todos os sites, fica com a opção desligada", () => {
+  assert.deepEqual(configDaWeb({ ligado: true, dominios: ["a.com"] }), {
+    ligado: true,
+    dominios: ["a.com"],
+    todosSites: false,
+  });
+  assert.equal(configDaWeb({ todosSites: true }).todosSites, true);
+  assert.deepEqual(configDaWeb(null), {
+    ligado: false,
+    dominios: [],
+    todosSites: false,
+  });
+});
+
+const seletor = (page) => page.querySelectorAll("select")[0];
+
+const botao = (page, texto) =>
+  page.querySelectorAll("button").find((b) => b.textContent === texto);
+
+test("Quais sites: o seletor aparece, pede confirmação antes de liberar, cancelar não liga e a linha de acesso total aparece", async () => {
+  setLanguage("en");
+  resetCalls();
+  let webConfig = { ligado: true, dominios: [], todosSites: false };
+  // Trocar internals.invoke desliga o registro de calls do shim: guardo as chamadas aqui.
+  const chamadas = [];
+  const enviados = () =>
+    chamadas.filter(([c]) => c === "web_todos_sites").map(([, a]) => a);
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") return webConfig;
+    if (cmd === "web_diagnostico")
+      return { estado: "ausente", versao: null, aberto: false };
+    if (cmd === "web_todos_sites") {
+      webConfig = { ...webConfig, todosSites: args.todos };
+      return webConfig;
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  await navegacaoWebPage(page, makeCtxFor(root)());
+  await flush();
+
+  // O seletor aparece, com as duas escolhas e começando em "Só os da lista".
+  const sel = seletor(page);
+  assert.ok(sel, "o seletor Quais sites aparece");
+  assert.equal(sel.value, "lista");
+  assert.ok(page.textContent.includes("Which sites"));
+
+  // Escolher "Todos os sites" só pede a confirmação: nada é enviado ainda.
+  sel.value = "todos";
+  sel.fire("change");
+  assert.deepEqual(enviados(), []);
+  assert.ok(page.textContent.includes("Let Lumen use all sites?"));
+  assert.ok(botao(page, "Yes, allow") && botao(page, "Cancel"));
+
+  // Cancelar não liga: nada é enviado e o seletor volta para a lista.
+  botao(page, "Cancel").fire("click");
+  await flush();
+  assert.deepEqual(enviados(), []);
+  assert.equal(seletor(page).value, "lista");
+  assert.ok(!page.textContent.includes("All sites access is on"));
+
+  // Confirmar liga, e a página mostra a linha de acesso total.
+  seletor(page).value = "todos";
+  seletor(page).fire("change");
+  botao(page, "Yes, allow").fire("click");
+  await flush();
+  assert.deepEqual(enviados(), [{ todos: true }]);
+  assert.ok(page.textContent.includes("All sites access is on"));
+  assert.equal(seletor(page).value, "todos");
+});
+
+test("a página só fala com web_todos_sites pelo clique confirmado e não usa HTML", () => {
+  const src = readFileSync(
+    new URL("../src/hub/pages/navegacaoweb.ts", import.meta.url),
+    "utf8",
+  );
+  assert.ok(/WebBridge\.todosSites\(true\)/.test(src));
+  assert.ok(/confirmandoSites = true/.test(src));
+  assert.ok(!/innerHTML/.test(src));
+  assert.ok(!/setInterval|setTimeout|requestAnimationFrame/.test(src));
 });

@@ -1,6 +1,6 @@
-// A aba Agentes sem sessão escolhida: o painel "Hoje nos agentes" (tokens de hoje, sessões recentes e
-// sessões delegadas no quadro) e, na coluna da esquerda, as cotas dos planos lidos. Quem decide o que
-// cada bloco diz é src/core/aba-agentes-hoje.ts; aqui só se desenha, com textContent.
+// A aba Agentes sem sessão escolhida: o painel "Hoje nos agentes" (tokens de hoje e sessões delegadas no
+// quadro) e, na coluna da esquerda, as cotas do OpenUsage. Quem decide o que cada bloco diz é
+// src/core/aba-agentes-hoje.ts e src/core/openusage-cotas.ts; aqui só se desenha, com textContent.
 
 import { h, scrollableRegion } from "../views/dom";
 import { paneHead, sectionHeading } from "./acessibilidade";
@@ -11,13 +11,8 @@ import type { KanbanCard } from "../core/kanban";
 import { columnTitle, lastLabel } from "../core/kanban";
 import type { TodayUsage } from "../core/uso-hoje";
 import { messageTime } from "../core/painel";
-import {
-  historyStateLabel,
-  recentSessions,
-  tokensDeHoje,
-  type CotaAgente,
-  type CotaBarra,
-} from "../core/aba-agentes-hoje";
+import { historyStateLabel, tokensDeHoje } from "../core/aba-agentes-hoje";
+import type { CotaConta, CotaLinha, CotasView } from "../core/openusage-cotas";
 import { t, tl } from "../i18n/i18n";
 
 function block(
@@ -103,30 +98,6 @@ function tokensBlock(today: TodayUsage | null): HTMLElement {
   );
 }
 
-/** As últimas sessões do histórico local; sem fonte (ou sem sessão), o bloco some. */
-function recentBlock(
-  history: readonly HistorySession[] | null,
-  onOpenRecent: (s: HistorySession) => void,
-): HTMLElement | null {
-  if (history === null) return null;
-  const rows = recentSessions(history);
-  if (rows.length === 0) return null;
-  return block(
-    t("Recent sessions"),
-    ...rows.map((s) => {
-      const ms = s.lastActiveAt ? Date.parse(s.lastActiveAt) : NaN;
-      const when = Number.isFinite(ms) ? messageTime(ms) : t("Unknown time");
-      return actionLine(
-        `${s.agent} · ${s.project ?? t("Project not identified")}`,
-        `${historyStateLabel(s.state)} · ${when}`,
-        t("Resume session"),
-        false,
-        () => onOpenRecent(s),
-      );
-    }),
-  );
-}
-
 /** As sessões que o quadro delegou (cartões `sessao` abertos); sem nenhuma, o bloco some. */
 function delegatedBlock(
   cards: readonly KanbanCard[],
@@ -147,52 +118,93 @@ function delegatedBlock(
   );
 }
 
-/** O detalhe da aba Agentes sem sessão escolhida: "Hoje nos agentes". */
+/** O detalhe da aba Agentes sem sessão escolhida: "Hoje nos agentes" (tokens e as delegadas no quadro). */
 export function todayAgentsDetail(input: {
   today: TodayUsage | null;
-  history: HistorySession[] | null;
   delegated: KanbanCard[];
-  onOpenRecent?: (s: HistorySession) => void;
   onOpenDelegated?: (c: KanbanCard) => void;
 }): HTMLElement[] {
-  const onOpenRecent = input.onOpenRecent ?? defaultOpenRecent;
   const onOpenDelegated = input.onOpenDelegated ?? defaultOpenDelegated;
   return [
     h("h2", { class: "pn-title", text: t("Today in the agents") }),
     tokensBlock(input.today),
-    recentBlock(input.history, onOpenRecent),
     delegatedBlock(input.delegated, onOpenDelegated),
   ].filter((x): x is HTMLElement => x !== null);
 }
 
-/** Uma janela da cota: o rótulo e a porcentagem em cima, a barra no meio e a renovação embaixo (uma célula da grade). */
-function bar(b: CotaBarra | null): HTMLElement {
-  if (!b) return h("div", { class: "pn-cota-cell" });
-  const pct = Math.round(b.pct);
-  const fill = h("i", {
-    style: `width:${Math.min(100, Math.max(0, b.pct))}%;background:${b.color}`,
-  });
+/** O detalhe de uma sessão de hoje do histórico: o agente, o projeto, o estado, a hora e o botão de retomar. */
+export function historyDetail(
+  s: HistorySession,
+  onOpen: (s: HistorySession) => void = defaultOpenRecent,
+): HTMLElement[] {
+  const ms = s.lastActiveAt ? Date.parse(s.lastActiveAt) : Number.NaN;
+  const when = Number.isFinite(ms) ? messageTime(ms) : t("Unknown time");
+  return [
+    h("h2", {
+      class: "pn-title",
+      text: `${s.agent} · ${s.project ?? t("Project not identified")}`,
+    }),
+    h("div", { class: "pn-sub", text: historyStateLabel(s.state) }),
+    h(
+      "div",
+      { class: "pn-chips pn-meta" },
+      h("span", { class: "pn-chip", text: when }),
+    ),
+    h(
+      "div",
+      { class: "pn-actions" },
+      h("button", {
+        type: "button",
+        class: "pn-btn primary",
+        text: t("Resume session"),
+        onclick: () => onOpen(s),
+      }),
+    ),
+  ];
+}
+
+/** Uma barra de uma janela: o rótulo e o % livre em cima, a barra (o que sobra) no meio e a renovação embaixo. */
+function celula(linha: CotaLinha): HTMLElement {
+  const livre = Math.round(linha.livrePct);
+  const texto = t("{pct} % free", { pct: livre });
   return h(
     "div",
     { class: "pn-cota-cell" },
     h(
       "div",
       { class: "pn-cota-top" },
-      h("span", { text: b.label }),
-      h("b", { text: `${pct} %` }),
+      h("span", { text: linha.rotulo }),
+      h("b", { text: texto }),
     ),
     h(
       "div",
-      { class: "pn-bar", role: "img", "aria-label": `${b.label}: ${pct} %` },
-      fill,
+      {
+        class: "pn-bar",
+        role: "img",
+        "aria-label": `${linha.rotulo}: ${texto}`,
+      },
+      h("i", {
+        style: `width:${linha.livrePct}%;background:${linha.cor}`,
+      }),
     ),
-    h("div", { class: "pn-cota-reset", text: b.reset }),
+    h("div", { class: "pn-cota-reset", text: linha.renova }),
+    linha.velha
+      ? h("div", { class: "pn-cota-reset", text: linha.velha })
+      : null,
   );
 }
 
-/** A coluna de cotas, embaixo das sessões: uma linha por agente com plano lido. Sem nenhum, não aparece. */
-export function cotasPane(cotas: readonly CotaAgente[]): HTMLElement | null {
-  if (cotas.length === 0) return null;
+function contaBloco(c: CotaConta): HTMLElement {
+  return h(
+    "div",
+    { class: "pn-cota" },
+    h("div", { class: "pn-cota-name", text: `${c.nome} · ${c.instancia}` }),
+    h("div", { class: "pn-cota-grid" }, ...c.linhas.map(celula)),
+  );
+}
+
+/** A coluna de cotas, embaixo das sessões: o que o OpenUsage diz de cada conta, ou o motivo de não haver. */
+export function cotasPane(view: CotasView): HTMLElement {
   const out = scrollableRegion(
     h(
       "div",
@@ -201,15 +213,32 @@ export function cotasPane(cotas: readonly CotaAgente[]): HTMLElement | null {
     ),
     tl("Plan limits"),
   );
-  for (const c of cotas) {
-    out.append(
-      h(
-        "div",
-        { class: "pn-cota" },
-        h("div", { class: "pn-cota-name", text: c.name }),
-        h("div", { class: "pn-cota-grid" }, bar(c.five), bar(c.week)),
-      ),
-    );
+  const aviso = (text: string) =>
+    out.append(h("div", { class: "pn-small pn-cotas-aviso", text }));
+  switch (view.estado) {
+    case "lendo":
+      aviso(t("Reading the OpenUsage…"));
+      break;
+    case "ausente":
+      aviso(
+        t(
+          "OpenUsage is not installed, so the plan limits do not show here. Nothing is shown as zero.",
+        ),
+      );
+      break;
+    case "indisponivel":
+      aviso(
+        t(
+          "OpenUsage did not answer, so the plan limits do not show right now.",
+        ),
+      );
+      break;
+    case "vazio":
+      aviso(t("OpenUsage has no account to show yet."));
+      break;
+    case "ok":
+      for (const c of view.contas) out.append(contaBloco(c));
+      break;
   }
   return out;
 }
