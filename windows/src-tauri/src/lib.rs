@@ -1869,6 +1869,8 @@ pub fn run() {
             proativo::proposta_hub::proativo_proposta_editar,
             proativo::proposta_hub::proativo_proposta_aprovar,
             proativo::proposta_hub::proativo_proposta_recusar,
+            proativo::escolha_hub::proativo_escolha,
+            proativo::escolha_hub::proativo_escolha_fixar,
             vigia::vigia_view,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,

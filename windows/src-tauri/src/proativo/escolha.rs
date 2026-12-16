@@ -124,13 +124,17 @@ struct Margem {
 }
 
 /// Restante só vale se a janela foi lida como confirmada e ainda não renovou depois da leitura.
-fn restante_confirmado(j: &Janela, agora_ms: i64) -> Option<u32> {
+pub(crate) fn restante_confirmado(j: &Janela, agora_ms: i64) -> Option<u32> {
     (j.fonte == FonteCota::Confirmada && j.renova_ms > agora_ms).then_some(j.restante)
 }
 
+/// A leitura da cota ainda vale: não é do futuro e tem no máximo `validade_ms`.
+pub(crate) fn cota_fresca(cota: &Cota, agora_ms: i64, validade_ms: i64) -> bool {
+    agora_ms >= cota.atualizada_ms && agora_ms - cota.atualizada_ms <= validade_ms
+}
+
 fn margem_da_cota(cota: &Cota, agora_ms: i64, validade_ms: i64) -> Result<Margem, String> {
-    let fresca = agora_ms >= cota.atualizada_ms && agora_ms - cota.atualizada_ms <= validade_ms;
-    if !fresca {
+    if !cota_fresca(cota, agora_ms, validade_ms) {
         return Err("cota desatualizada: não vira saldo confirmado".to_string());
     }
     let (Some(cinco), Some(semana)) = (cota.cinco_horas.as_ref(), cota.semanal.as_ref()) else {
