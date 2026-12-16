@@ -21,6 +21,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
+use tauri::WebviewWindow;
 
 use super::dose::{Clock, SystemClock};
 use super::estado::hash_id;
@@ -33,6 +34,16 @@ pub const IGNORADAS_PARA_REDUZIR: u32 = 3;
 
 /// Minutos num dia: janela de silêncio com horários fora dessa faixa é ignorada.
 const MINUTOS_DO_DIA: u32 = 1440;
+
+/// Prefixo do id de cada origem no mesmo arquivo. Assim cada entrega libera só os seus retidos.
+pub const PREFIXO_PROATIVO: &str = "pro:";
+pub const PREFIXO_VIGIA: &str = "vig:";
+
+/// Teto de avisos retidos. Passando disso, sai o mais antigo.
+const MAX_RETIDOS: usize = 200;
+
+/// Prazo máximo que o dono pode pedir para uma concentração absoluta.
+pub const CONCENTRACAO_MAX_MS: i64 = 24 * 3_600_000;
 
 /// Ordem: a prioridade mais alta vem primeiro (`Critica < Informativa` na ordenação).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -165,6 +176,11 @@ fn concentracao_ativa(modos: &Modos, agora_ms: i64) -> bool {
     modos
         .concentracao_absoluta_ate_ms
         .is_some_and(|ate| agora_ms < ate)
+}
+
+/// Os retidos só saem quando não há pausa global nem concentração absoluta.
+fn aberto(modos: &Modos, agora_ms: i64) -> bool {
+    !modos.pausa_global && !concentracao_ativa(modos, agora_ms)
 }
 
 /// Janela de silêncio em minutos do dia. Pode cruzar a meia-noite (22h às 7h). Início igual ao fim
@@ -412,6 +428,42 @@ pub fn retorno_do_windows(retidos: &[Aviso], modos: &Modos, agora_ms: i64) -> Ve
     liberar(retidos, agora_ms)
 }
 
+/// Resultado de `triar`: o que sai agora e o que a concentração segura. O resto é descartado.
+#[derive(Debug)]
+pub struct Triagem<T> {
+    pub entregar: Vec<T>,
+    pub retidos: Vec<Aviso>,
+}
+
+/// Passa um lote pela mesma `decidir` da execução, em contexto normal. `Entregar` sai; `Segurar`
+/// vira aviso retido; `Bloquear` (pausa global, resolvido ou vencido) some. Sem modo ativo, tudo sai.
+pub fn triar<T>(
+    itens: Vec<T>,
+    modos: &Modos,
+    agora_ms: i64,
+    minuto_do_dia: u32,
+    como_aviso: impl Fn(&T) -> Aviso,
+) -> Triagem<T> {
+    let mut entregar = Vec::new();
+    let mut retidos = Vec::new();
+    for item in itens {
+        let aviso = como_aviso(&item);
+        match decidir(
+            &aviso,
+            Contexto::Normal,
+            modos,
+            agora_ms,
+            minuto_do_dia,
+            None,
+        ) {
+            Veredito::Entregar { .. } => entregar.push(item),
+            Veredito::Segurar { .. } => retidos.push(aviso),
+            Veredito::Bloquear { .. } => {}
+        }
+    }
+    Triagem { entregar, retidos }
+}
+
 // ── Persistência: silêncio sobrevive ao reinício ─────────────────────────────
 //
 // Grava só concentração absoluta (instante), modo privado, pausa global e os avisos retidos com
@@ -576,6 +628,69 @@ impl Silencio {
         self.mudar(|_, atuais| *atuais = retidos)
     }
 
+    /// Acrescenta avisos segurados, sem repetir id. Passando do teto, sai o mais antigo.
+    pub fn reter(&mut self, novos: Vec<Aviso>) -> Option<Foto> {
+        if novos.is_empty() {
+            return None;
+        }
+        self.mudar(|_, retidos| {
+            for aviso in novos {
+                if !retidos.iter().any(|r| r.id == aviso.id) {
+                    retidos.push(aviso);
+                }
+            }
+            if retidos.len() > MAX_RETIDOS {
+                let excedente = retidos.len() - MAX_RETIDOS;
+                retidos.drain(..excedente);
+            }
+        })
+    }
+
+    /// Ao fim do modo, tira de `retidos` os avisos com o prefixo da origem e devolve os válidos
+    /// agrupados por `liberar`. Com pausa global ou concentração ativa, não tira nada.
+    pub fn retorno(&mut self, agora_ms: i64, prefixo: &str) -> (Vec<Aviso>, Option<Foto>) {
+        if !aberto(&self.estado.modos, agora_ms) {
+            return (Vec::new(), None);
+        }
+        let (da_origem, outros): (Vec<Aviso>, Vec<Aviso>) =
+            std::mem::take(&mut self.estado.retidos)
+                .into_iter()
+                .partition(|a| a.id.starts_with(prefixo));
+        self.estado.retidos = outros;
+        if da_origem.is_empty() {
+            return (Vec::new(), None);
+        }
+        // Liberar só aceita avisos válidos: os resolvidos e vencidos saem aqui, sem voltar.
+        let ordem: Vec<String> = liberar(&da_origem, agora_ms)
+            .into_iter()
+            .flat_map(|g| g.avisos)
+            .collect();
+        let liberados: Vec<Aviso> = ordem
+            .iter()
+            .filter_map(|id| da_origem.iter().find(|a| &a.id == id).cloned())
+            .collect();
+        let foto = Foto {
+            dir: self.dir.clone(),
+            modos: self.estado.modos.clone(),
+            retidos: self.estado.retidos.clone(),
+        };
+        (liberados, Some(foto))
+    }
+
+    /// Visão sem conteúdo: só modos e a contagem de retidos.
+    pub fn publico(&self, agora_ms: i64) -> EstadoPublico {
+        EstadoPublico {
+            concentracao_ate_ms: self
+                .estado
+                .modos
+                .concentracao_absoluta_ate_ms
+                .filter(|ate| agora_ms < *ate),
+            privado: self.estado.modos.privado,
+            pausa_global: self.estado.modos.pausa_global,
+            retidos: self.estado.retidos.len(),
+        }
+    }
+
     /// Aplica a mudança. Sem diferença, não há o que gravar.
     fn mudar(&mut self, f: impl FnOnce(&mut Modos, &mut Vec<Aviso>)) -> Option<Foto> {
         let antes = self.estado.clone();
@@ -653,6 +768,100 @@ pub fn definir_pausa_global(ligada: bool) {
 
 pub fn definir_retidos(retidos: Vec<Aviso>) {
     alterar_no_app(|s| s.definir_retidos(retidos));
+}
+
+/// Acrescenta avisos que o broker segurou por concentração.
+pub fn reter_no_app(novos: Vec<Aviso>) {
+    alterar_no_app(|s| s.reter(novos));
+}
+
+/// Retorno do modo para a origem dada (`PREFIXO_PROATIVO` ou `PREFIXO_VIGIA`).
+pub fn retorno_no_app(agora_ms: i64, prefixo: &str) -> Vec<Aviso> {
+    let mut liberados = Vec::new();
+    alterar_no_app(|s| {
+        let (lista, foto) = s.retorno(agora_ms, prefixo);
+        liberados = lista;
+        foto
+    });
+    liberados
+}
+
+/// Cópia dos modos atuais, para o broker decidir um lote.
+pub fn modos_no_app() -> Modos {
+    SILENCIO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .modos()
+        .clone()
+}
+
+/// Visão sem conteúdo do silêncio, para a ilha e o Hub.
+pub fn estado_no_app(agora_ms: i64) -> EstadoPublico {
+    SILENCIO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .publico(agora_ms)
+}
+
+/// Estado que os comandos devolvem: modos e contagem, nunca conteúdo de aviso.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EstadoPublico {
+    pub concentracao_ate_ms: Option<i64>,
+    pub privado: bool,
+    pub pausa_global: bool,
+    pub retidos: usize,
+}
+
+/// Pedido de um modo pela ilha ou pelo Hub. Não existe pedido de aprovação por silêncio.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "modo", rename_all = "camelCase")]
+pub enum PedidoSilencio {
+    /// `ateMs` ausente ou `null` desliga a concentração.
+    Concentracao {
+        #[serde(rename = "ateMs", default)]
+        ate_ms: Option<i64>,
+    },
+    Privado {
+        ligado: bool,
+    },
+    PausaGlobal {
+        ligada: bool,
+    },
+}
+
+/// Um prazo de concentração precisa estar no futuro e no máximo `CONCENTRACAO_MAX_MS` adiante.
+pub fn validar_concentracao(ate_ms: Option<i64>, agora_ms: i64) -> Result<Option<i64>, String> {
+    match ate_ms {
+        None => Ok(None),
+        Some(ate) if ate > agora_ms && ate - agora_ms <= CONCENTRACAO_MAX_MS => Ok(Some(ate)),
+        Some(_) => Err("prazo da concentração fora do intervalo permitido".into()),
+    }
+}
+
+/// Lê o silêncio atual. Só a ilha e o Hub chegam aqui.
+#[tauri::command]
+pub fn proativo_silencio_estado(window: WebviewWindow) -> Result<EstadoPublico, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    Ok(estado_no_app(SystemClock.now_ms()))
+}
+
+/// Liga ou desliga um modo de silêncio. Devolve o estado depois da mudança.
+#[tauri::command]
+pub fn proativo_silencio_definir(
+    window: WebviewWindow,
+    pedido: PedidoSilencio,
+) -> Result<EstadoPublico, String> {
+    crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
+    let agora = SystemClock.now_ms();
+    match pedido {
+        PedidoSilencio::Concentracao { ate_ms } => {
+            definir_concentracao(validar_concentracao(ate_ms, agora)?)
+        }
+        PedidoSilencio::Privado { ligado } => definir_privado(ligado),
+        PedidoSilencio::PausaGlobal { ligada } => definir_pausa_global(ligada),
+    }
+    Ok(estado_no_app(agora))
 }
 
 #[cfg(test)]
@@ -1522,5 +1731,216 @@ mod tests {
         laco_de_gravacao(rx);
         assert!(!carregar_de(&dir, &relogio).modos.privado);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── Portão do broker, retorno e comandos ─────────────────────────────────
+
+    #[test]
+    fn sem_modo_ativo_o_lote_inteiro_sai_sem_reter() {
+        let itens = vec![
+            aviso("a", "x", Prioridade::Critica),
+            aviso("b", "y", Prioridade::Informativa),
+        ];
+        let t = triar(itens.clone(), &Modos::default(), agora(), MEIO_DIA, |a| {
+            a.clone()
+        });
+        assert_eq!(t.entregar, itens);
+        assert!(t.retidos.is_empty());
+    }
+
+    #[test]
+    fn pausa_global_descarta_o_lote_sem_reter_nada() {
+        let modos = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        let itens: Vec<Aviso> = todas()
+            .into_iter()
+            .enumerate()
+            .map(|(i, p)| aviso(&format!("p{i}"), "x", p))
+            .collect();
+        let t = triar(itens, &modos, agora(), MEIO_DIA, |a| a.clone());
+        assert!(t.entregar.is_empty());
+        assert!(t.retidos.is_empty());
+    }
+
+    #[test]
+    fn concentracao_segura_o_lote_e_libera_agrupado_ao_expirar_com_relogio_falso() {
+        let dir = pasta_de_teste("concentracao-libera");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t0 = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        s.definir_concentracao(Some(t0 + 60 * 60_000));
+
+        let mut vencido = aviso("a4", "conversa-2", Prioridade::Alta);
+        vencido.vence_ms = Some(t0 + 30 * 60_000);
+        let lote = vec![
+            aviso("a1", "conversa-1", Prioridade::Alta),
+            aviso("a2", "conversa-1", Prioridade::Media),
+            aviso("a3", "conversa-2", Prioridade::Alta),
+            vencido,
+        ];
+        let tri = triar(lote, s.modos(), t0, MEIO_DIA, |a| a.clone());
+        assert!(tri.entregar.is_empty(), "concentração segura tudo");
+        assert_eq!(tri.retidos.len(), 4);
+        s.reter(tri.retidos);
+
+        // Durante a concentração, o retorno não solta nada e mantém os retidos.
+        let (durante, _) = s.retorno(t0 + 10 * 60_000, "");
+        assert!(durante.is_empty());
+        assert_eq!(s.retidos().len(), 4);
+
+        // Expirada a concentração: sai o que ainda vale, por prioridade e antiguidade; o vencido não.
+        relogio.advance_min(61);
+        let (liberados, foto) = s.retorno(relogio.now_ms(), "");
+        assert!(foto.is_some());
+        let ids: Vec<&str> = liberados.iter().map(|a| a.id.as_str()).collect();
+        assert_eq!(ids, vec!["a1", "a2", "a3"]);
+        assert!(s.retidos().is_empty());
+
+        // Sem repetição: uma segunda liberação não devolve nada.
+        let (depois, _) = s.retorno(relogio.now_ms(), "");
+        assert!(depois.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pausa_global_nao_libera_retidos_mesmo_com_concentracao_expirada() {
+        let dir = pasta_de_teste("pausa-nao-libera");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t0 = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        s.definir_concentracao(Some(t0 + 60 * 60_000));
+        s.reter(vec![aviso("a1", "x", Prioridade::Alta)]);
+        s.definir_pausa_global(true);
+        relogio.advance_min(120);
+        let (liberados, foto) = s.retorno(relogio.now_ms(), "");
+        assert!(liberados.is_empty() && foto.is_none());
+        assert_eq!(s.retidos().len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pedido_de_aprovacao_nunca_e_aceito_por_silencio() {
+        // Constante de contrato: se alguém a virar `true`, isto não compila.
+        const _: () = assert!(!SILENCIO_APROVA);
+        let dir = pasta_de_teste("aprovacao");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t0 = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        s.definir_concentracao(Some(t0 + 60 * 60_000));
+        let mut pedido = aviso("ap", "x", Prioridade::Alta);
+        pedido.e_pedido_de_aprovacao = true;
+
+        // Segurado pela concentração, continua pedido e não resolvido.
+        let tri = triar(vec![pedido.clone()], s.modos(), t0, MEIO_DIA, |a| a.clone());
+        assert_eq!(tri.retidos.len(), 1);
+        s.reter(tri.retidos);
+        relogio.advance_min(61);
+        let (liberados, _) = s.retorno(relogio.now_ms(), "");
+        assert_eq!(liberados.len(), 1);
+        assert!(liberados[0].e_pedido_de_aprovacao);
+        assert!(!liberados[0].resolvido);
+
+        // Com pausa global, o pedido é descartado, nunca aceito.
+        let pausa = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        let t = triar(vec![pedido], &pausa, t0, MEIO_DIA, |a| a.clone());
+        assert!(t.entregar.is_empty() && t.retidos.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retorno_libera_so_a_origem_pedida() {
+        let dir = pasta_de_teste("origem");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t0 = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        s.definir_concentracao(Some(t0 + 60 * 60_000));
+        s.reter(vec![
+            aviso("pro:p1", "x", Prioridade::Alta),
+            aviso("vig:v1", "y", Prioridade::Alta),
+        ]);
+        relogio.advance_min(61);
+        let (vigia, _) = s.retorno(relogio.now_ms(), "vig:");
+        assert_eq!(vigia.len(), 1);
+        assert_eq!(vigia[0].id, "vig:v1");
+        // O do proativo continua guardado para a sua própria liberação.
+        assert_eq!(s.retidos().len(), 1);
+        assert_eq!(s.retidos()[0].id, "pro:p1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn retidos_passam_do_teto_e_saem_os_mais_antigos() {
+        let dir = pasta_de_teste("teto");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        let muitos: Vec<Aviso> = (0..MAX_RETIDOS + 5)
+            .map(|i| aviso(&format!("r{i}"), "x", Prioridade::Media))
+            .collect();
+        s.reter(muitos);
+        assert_eq!(s.retidos().len(), MAX_RETIDOS);
+        assert_eq!(s.retidos()[0].id, "r5");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn estado_publico_so_traz_modos_e_contagem() {
+        let dir = pasta_de_teste("publico");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t0 = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        s.definir_concentracao(Some(t0 + 60 * 60_000));
+        s.reter(vec![aviso("r1", "conversa-secreta", Prioridade::Alta)]);
+        let e = s.publico(t0);
+        assert_eq!(
+            e,
+            EstadoPublico {
+                concentracao_ate_ms: Some(t0 + 60 * 60_000),
+                privado: false,
+                pausa_global: false,
+                retidos: 1,
+            }
+        );
+        // Depois do prazo, a concentração não aparece mais.
+        assert_eq!(s.publico(t0 + 61 * 60_000).concentracao_ate_ms, None);
+        let json = serde_json::to_string(&e).unwrap();
+        assert!(json.contains("\"retidos\":1"));
+        assert!(!json.contains("conversa-secreta"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn comandos_validam_o_prazo_da_concentracao() {
+        let t = agora();
+        assert_eq!(validar_concentracao(None, t), Ok(None));
+        assert_eq!(
+            validar_concentracao(Some(t + 60_000), t),
+            Ok(Some(t + 60_000))
+        );
+        assert!(validar_concentracao(Some(t), t).is_err());
+        assert!(validar_concentracao(Some(t - 1), t).is_err());
+        assert!(validar_concentracao(Some(t + CONCENTRACAO_MAX_MS + 1), t).is_err());
+        assert!(validar_concentracao(Some(t + CONCENTRACAO_MAX_MS), t).is_ok());
+    }
+
+    #[test]
+    fn pedidos_do_comando_aceitam_so_os_modos_conhecidos() {
+        let ok: PedidoSilencio =
+            serde_json::from_str(r#"{"modo":"concentracao","ateMs":1000}"#).unwrap();
+        assert_eq!(ok, PedidoSilencio::Concentracao { ate_ms: Some(1000) });
+        let desliga: PedidoSilencio = serde_json::from_str(r#"{"modo":"concentracao"}"#).unwrap();
+        assert_eq!(desliga, PedidoSilencio::Concentracao { ate_ms: None });
+        assert!(serde_json::from_str::<PedidoSilencio>(r#"{"modo":"aprovar"}"#).is_err());
+        assert!(
+            serde_json::from_str::<PedidoSilencio>(r#"{"modo":"privado","ligado":"sim"}"#).is_err()
+        );
+        assert!(
+            serde_json::from_str::<PedidoSilencio>(r#"{"modo":"pausaGlobal","ligada":true}"#)
+                .is_ok()
+        );
     }
 }

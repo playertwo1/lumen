@@ -17,6 +17,7 @@ import {
   IS_TAURI,
   TasksBridge,
   onDragDrop,
+  onEvent,
   type DragDropPayload,
   type VitalsReading,
 } from "../core/bridge";
@@ -69,6 +70,11 @@ import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { popAllowed } from "../core/music";
 import { NOMES_FONTE } from "../core/atencao";
 import { portao } from "./atencao";
+import {
+  type IndicadorObservacao,
+  type VisaoObservacao,
+  montarIndicadorObservacao,
+} from "./observacao";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
@@ -285,6 +291,8 @@ export class Island {
   private collapsedTo = { w: 0, h: 0 };
   private countdown!: HTMLElement;
   private vitalsLine!: HTMLElement;
+  /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
+  private observacao!: IndicadorObservacao;
   private vitalsDot!: HTMLElement;
   private vitalsText!: HTMLElement;
   private vitalsTimer: number | null = null;
@@ -431,6 +439,28 @@ export class Island {
       this.syncVitalsLine();
     });
     this.refreshVitalsSampling();
+    void this.iniciarObservacao();
+  }
+
+  /**
+   * AP03: lê a situação da observação ao abrir a ilha e acompanha as mudanças. Sem Tauri ou sem
+   * resposta, o indicador fica escondido. Só a situação chega aqui, nunca o que foi lido.
+   */
+  private async iniciarObservacao() {
+    const visao = await Bridge.proativoObservacao();
+    this.observacao.atualizar(visao);
+    await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
+      this.observacao.atualizar(v),
+    );
+  }
+
+  /**
+   * O clique do indicador: encerra a observação. Se o comando falhar, o indicador continua como
+   * estava, porque a sessão pode seguir aberta.
+   */
+  private async encerrarObservacao() {
+    const visao = await Bridge.proativoObservacaoEncerrar();
+    if (visao) this.observacao.atualizar(visao);
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -780,6 +810,9 @@ export class Island {
       this.vitalsDot,
       this.vitalsText,
     );
+    this.observacao = montarIndicadorObservacao(() => {
+      void this.encerrarObservacao();
+    });
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -924,6 +957,7 @@ export class Island {
       this.closedEl,
       this.countdown,
       this.vitalsLine,
+      this.observacao.el,
     );
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);

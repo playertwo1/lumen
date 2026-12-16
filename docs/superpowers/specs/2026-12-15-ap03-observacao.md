@@ -34,14 +34,24 @@
 - A troca de janela entre leitura e clique só é pega se o chamador passar o id atual real da janela.
 - O estado fica em memória. Reiniciar o app volta a Desligada, o que é o lado seguro.
 
+## Ligação ao app: indicador na ilha
+
+- Estado em memória no app (`proativo/mod.rs`, `OBSERVACAO`), começa em Desligada. O tipo `Observacao` junta a sessão e o instante em que a situação atual começou.
+- `proativo_observacao` (só a ilha) devolve `{ situacao, desdeMs }`. `situacao` é `observando` (Ativa), `pausada` (Pausada, BloqueadaPeloWindows e Apresentacao) ou `encerrada` (Desligada e Encerrada). `desdeMs` muda só quando a situação muda.
+- `proativo_observacao_encerrar` (só a ilha) aplica `Encerrar`, devolve a visão e emite `proativo-observacao-changed` para as janelas.
+- Nada além de situação e instante vai para a ilha: sem app, janela, título ou texto lido. O teste `visao_expoe_so_situacao_e_desde_quando` confere o JSON.
+- Indicador (`windows/src/island/observacao.ts`): botão nativo com nome "Encerrar observação" (aria-label), dica "Observando desde HH:MM" e a explicação de que nada mais é lido. Aparece com `observando` ou `pausada` e some com `encerrada` ou sem resposta. O clique chama `proativo_observacao_encerrar`; se o comando falhar, o indicador fica como estava, porque a sessão pode seguir aberta.
+- Nenhum caminho liga a sessão nesta fatia. Sem o ligar do dono (com a lista de apps), o indicador fica escondido no app. O ligar entra junto com a leitura.
+
 ## Reversão
 
-Desligar o contexto e manter a invocação manual. Esta entrega não grava nada em disco, então não há migração a reverter.
+Desligar o contexto e manter a invocação manual. Esta entrega não grava nada em disco, então não há migração a reverter. Tirar o indicador é remover o `observacao.el` de `assembleIsland`.
 
 ## Limites desta entrega
 
 - Sem leitura real de janela e sem acessibilidade real.
 - Sem captura de imagem.
-- Sem indicador na ilha (só o texto que a ilha usaria).
+- Indicador na ilha: testado com dados sintéticos (TS, 8 testes). Visual no Windows real e foco pelo teclado no app instalado: NOT_RUN.
+- Rodadas Impeccable (critique, polish, layout, typeset, animate): NOT_RUN, ficam para o fechamento da AP03 inteira.
 - Teste real: NOT_RUN. O app não foi executado.
 - Dados 100% sintéticos.
