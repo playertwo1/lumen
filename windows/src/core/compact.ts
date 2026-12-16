@@ -5,6 +5,7 @@ import type { TodoItem } from "./tasks";
 import { pad2 } from "./format";
 import type { PainelArea } from "./painel";
 import type { PlanProvider } from "./plan-alerts";
+import type { MochiRunStatePayload } from "./state";
 
 export type CompactCenterAction =
   | { kind: "approval" }
@@ -14,7 +15,7 @@ export type CompactCenterAction =
   | { kind: "painel"; area: PainelArea }
   | { kind: "music" }
   | { kind: "hubPage"; page: string }
-  | { kind: "view"; view: "overview" | "taskCapture" | "agenda" };
+  | { kind: "view"; view: "overview" | "taskCapture" | "agenda" | "prompt" };
 
 export interface CompactNotice {
   text: string;
@@ -46,6 +47,8 @@ export interface CompactInputs {
   /** Quantidade de aprovações aguardando na fila além de `pendingApproval`. */
   approvalQueueCount?: number;
   notice: CompactNotice | null;
+  /** Estado atual do turno do próprio Lumen (mochi-run-state). */
+  mochiRunState?: MochiRunStatePayload | null;
   whatsapp: {
     unread: number;
     conversations: { name: string; unread: number }[];
@@ -65,6 +68,7 @@ export interface CompactCenterItem {
   kind:
     | "approval"
     | "notice"
+    | "lumen"
     | "whatsapp"
     | "mail"
     | "github"
@@ -83,6 +87,68 @@ export interface CompactCenterItem {
 }
 
 const UPCOMING_WINDOW_MS = 2 * 3_600_000;
+
+const MOCHI_TOOL_STATUS_LABELS: Record<string, string> = {
+  mail: "lendo e-mails",
+  email: "lendo e-mails",
+  emails: "lendo e-mails",
+  ler_emails: "lendo e-mails",
+  mail_list: "lendo e-mails",
+  mail_read: "lendo e-mails",
+  ping: "verificando conexão",
+  apps: "abrindo aplicativo",
+  audio: "ajustando áudio",
+  brilho: "ajustando brilho",
+  midia: "controlando mídia",
+  janelas: "organizando janelas",
+  bloquear: "bloqueando tela",
+  suspender: "suspendendo PC",
+  reiniciar: "reiniciando PC",
+  desligar: "desligando PC",
+  ler_tela: "lendo a tela",
+  agir_na_tela: "agindo na tela",
+  ler_pagina: "lendo página",
+  agir_na_pagina: "agindo na página",
+  enviar_formulario: "enviando formulário",
+  baixar_arquivo: "baixando arquivo",
+  ler_mais: "lendo detalhes",
+  tarefas_buscar: "buscando tarefas",
+  tarefas_propor: "propondo tarefa",
+  tarefas_concluir: "concluindo tarefa",
+  whatsapp_preparar_rascunho: "preparando rascunho",
+  whatsapp_aprovar_resposta: "enviando mensagem",
+  orbit_criar_pendencia: "criando pendência",
+  orbit_concluir_pendencia: "concluindo pendência",
+  orbit_remarcar_pendencia: "remarcando pendência",
+  delegar_codigo: "delegando código",
+  propor_rotina: "propondo rotina",
+  perguntar_ao_dono: "aguardando resposta",
+};
+
+/**
+ * Formata o estado ativo do turno do próprio Lumen em rótulo curto pt-BR
+ * para o centro da Ilha compacta. Retorna `null` quando o turno não está ativo.
+ */
+export function formatMochiRunStatus(
+  run: MochiRunStatePayload | null | undefined,
+): string | null {
+  if (!run) return null;
+  switch (run.state) {
+    case "thinking":
+      return "Lumen · pensando…";
+    case "awaiting_click":
+      return "Lumen · esperando seu clique";
+    case "executing": {
+      const tool = run.tool?.trim() ?? "";
+      if (!tool) return "Lumen · executando…";
+      const mapped = MOCHI_TOOL_STATUS_LABELS[tool];
+      return mapped ? `Lumen · ${mapped}` : `Lumen · executando (${tool})`;
+    }
+    case "done":
+    case "failed":
+      return null;
+  }
+}
 
 function localDateKey(d: Date): string {
   return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
@@ -363,6 +429,22 @@ export function compactCenter(input: CompactInputs): CompactCenterItem | null {
       note: false,
       urgent: Boolean(input.notice.urgent),
       action: input.notice.action ?? null,
+      extraCount: totalPending,
+    };
+  }
+
+  const lumenStatus = formatMochiRunStatus(input.mochiRunState);
+  if (lumenStatus) {
+    const awaitingClick = input.mochiRunState?.state === "awaiting_click";
+    return {
+      kind: "lumen",
+      text: lumenStatus,
+      dot: "#E99A3D",
+      note: false,
+      urgent: awaitingClick,
+      action: awaitingClick
+        ? { kind: "approval" }
+        : { kind: "view", view: "prompt" },
       extraCount: totalPending,
     };
   }
