@@ -4024,6 +4024,24 @@ mod inline_edit_and_templates_tests {
         assert_eq!(note.comments.len(), 1);
         assert_eq!(note.error.as_deref(), Some("Falha ao resumir"));
     }
+}
+
+#[cfg(test)]
+mod links_tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn synthetic(i: usize) -> Note {
+        serde_json::from_value(serde_json::json!({
+            "id": format!("nota-{i:05}"),
+            "title": format!("Anotação fictícia {i}"),
+            "start": 1_000_000 + i as u64,
+            "status": "ready",
+            "startLocal": format!("2026-12-12 14:{:02}", i % 60),
+            "origin": "text"
+        }))
+        .unwrap()
+    }
 
     #[test]
     fn legacy_note_json_without_linked_note_ids_loads_cleanly() {
