@@ -65,6 +65,31 @@ export type CampoEdicao =
   | { tipo: "frequencia"; valor: string }
   | { tipo: "alvo"; passo: number; referencia: string };
 
+/** Uma versão anterior na lista. Sem valor digitado: só o que o dono lê antes de comparar ou restaurar. */
+export interface VersaoProposta {
+  versao: number;
+  frequencia: string;
+  passos: number;
+  destinos: string[];
+  resultadoEsperado: string;
+  /** A versão chegou a ser aprovada. */
+  aprovada: boolean;
+}
+
+/** O que mudou entre uma versão anterior e a atual, como o Rust devolve. Só texto curto. */
+export interface DiferencasProposta {
+  frequenciaMudou: boolean;
+  permissoesMudaram: boolean;
+  destinosMudaram: boolean;
+  ferramentasMudaram: boolean;
+  resultadoMudou: boolean;
+  passosAdicionados: number[];
+  passosRemovidos: number[];
+  passosAlterados: number[];
+  /** Uma linha em pt-BR por diferença. */
+  linhas: string[];
+}
+
 export const PropostasBridge = {
   list: () => ask<FichaProposta[]>("proativo_propostas"),
   editar: (id: string, versao: number, campo: CampoEdicao) =>
@@ -84,7 +109,60 @@ export const PropostasBridge = {
     ask<SimulacaoProposta>("proativo_proposta_simular", {
       pedido: { id, versao },
     }),
+  /** Só leitura: as versões anteriores, da mais nova para a mais antiga. */
+  versoes: (id: string, versao: number) =>
+    ask<VersaoProposta[]>("proativo_proposta_versoes", {
+      pedido: { id, versao },
+    }),
+  /** Só leitura: compara a versão `outra` com a atual, que é a `versao` que a tela mostra. */
+  comparar: (id: string, versao: number, outra: number) =>
+    ask<DiferencasProposta>("proativo_proposta_comparar", {
+      pedido: { id, versao, outra },
+    }),
+  /** Restaura `restaurar` como versão nova, pendente de aprovação. Devolve as fichas. */
+  restaurar: (id: string, versao: number, restaurar: number) =>
+    ask<FichaProposta[]>("proativo_proposta_restaurar", {
+      pedido: { id, versao, restaurar },
+    }),
 };
+
+/** Aceita a lista de versões só no formato do Rust. */
+export function versoesPropostaValidas(
+  value: unknown,
+): value is VersaoProposta[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (v) =>
+        v !== null &&
+        typeof v === "object" &&
+        typeof (v as VersaoProposta).versao === "number" &&
+        typeof (v as VersaoProposta).resultadoEsperado === "string" &&
+        typeof (v as VersaoProposta).aprovada === "boolean" &&
+        Array.isArray((v as VersaoProposta).destinos),
+    )
+  );
+}
+
+/** Aceita a comparação só no formato do Rust. */
+export function diferencasPropostaValidas(
+  value: unknown,
+): value is DiferencasProposta {
+  if (value === null || typeof value !== "object") return false;
+  const d = value as DiferencasProposta;
+  return (
+    typeof d.frequenciaMudou === "boolean" &&
+    typeof d.permissoesMudaram === "boolean" &&
+    typeof d.destinosMudaram === "boolean" &&
+    typeof d.ferramentasMudaram === "boolean" &&
+    typeof d.resultadoMudou === "boolean" &&
+    Array.isArray(d.passosAdicionados) &&
+    Array.isArray(d.passosRemovidos) &&
+    Array.isArray(d.passosAlterados) &&
+    Array.isArray(d.linhas) &&
+    d.linhas.every((l) => typeof l === "string")
+  );
+}
 
 /** Aceita a simulação só no formato que o Rust devolve. */
 export function simulacaoPropostaValida(

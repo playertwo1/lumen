@@ -438,3 +438,161 @@ test("cada botão tem nome com a versão e dica pelo título", async () => {
     /Rotina proposta, versão 1/,
   );
 });
+
+// ── Versões, comparação e restauração (AP05c.4) ───────────────────────────────
+
+const versaoAnterior = (extra = {}) => ({
+  versao: 1,
+  frequencia: "Sob pedido",
+  passos: 1,
+  destinos: ["Planilha"],
+  resultadoEsperado: "1 passo(s) em Planilha, nesta ordem.",
+  aprovada: false,
+  ...extra,
+});
+
+const diferenca = (extra = {}) => ({
+  frequenciaMudou: false,
+  permissoesMudaram: false,
+  destinosMudaram: false,
+  ferramentasMudaram: false,
+  resultadoMudou: false,
+  passosAdicionados: [],
+  passosRemovidos: [],
+  passosAlterados: [],
+  linhas: [],
+  ...extra,
+});
+
+test("as formas de versão e de diferença só passam no formato do Rust", () => {
+  assert.equal(propostas.versoesPropostaValidas([versaoAnterior()]), true);
+  assert.equal(propostas.versoesPropostaValidas([{ versao: 1 }]), false);
+  assert.equal(propostas.versoesPropostaValidas(null), false);
+  assert.equal(propostas.diferencasPropostaValidas(diferenca()), true);
+  assert.equal(propostas.diferencasPropostaValidas({ linhas: [] }), false);
+  assert.equal(
+    propostas.diferencasPropostaValidas({ ...diferenca(), linhas: [1] }),
+    false,
+  );
+});
+
+test("Versões só lista quando pedido, da mais nova, e não grava nada", async () => {
+  const { host, calls } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_versoes: () => [versaoAnterior()],
+  });
+  assert.equal(
+    calls.filter((c) => c[0] === "proativo_proposta_versoes").length,
+    0,
+    "abrir a página não lista versões",
+  );
+  botao(host, "Versões").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_versoes"), [
+    "proativo_proposta_versoes",
+    { pedido: { id: "pr-1", versao: 2 } },
+  ]);
+  const texto = host.textContent;
+  assert.match(texto, /Versões anteriores/);
+  assert.match(texto, /Versão 1: 1 passo\(s\) em Planilha, nesta ordem\./);
+  assert.ok(botao(host, "Comparar com a atual"));
+  assert.ok(botao(host, "Restaurar"));
+  assert.ok(botao(host, "Ocultar versões"));
+  assert.deepEqual(
+    calls
+      .map((c) => c[0])
+      .filter(
+        (c) => !["proativo_propostas", "proativo_proposta_versoes"].includes(c),
+      ),
+    [],
+    "listar versões só lê",
+  );
+});
+
+test("sem versão anterior diz isso e não oferece restaurar", async () => {
+  const { host } = await montar([ficha()], {
+    proativo_proposta_versoes: () => [],
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  assert.match(host.textContent, /Nenhuma versão anterior ainda\./);
+  assert.equal(botao(host, "Restaurar"), undefined);
+});
+
+test("Comparar com a atual manda as duas versões e mostra as diferenças", async () => {
+  const { host, calls } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_versoes: () => [versaoAnterior()],
+    proativo_proposta_comparar: () =>
+      diferenca({
+        frequenciaMudou: true,
+        linhas: [
+          "Frequência: de Sob pedido para Recorrente (padrão autorizado).",
+        ],
+      }),
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  botao(host, "Comparar com a atual").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_comparar"), [
+    "proativo_proposta_comparar",
+    { pedido: { id: "pr-1", versao: 2, outra: 1 } },
+  ]);
+  assert.match(host.textContent, /Diferenças para a versão atual/);
+  assert.match(
+    host.textContent,
+    /Frequência: de Sob pedido para Recorrente \(padrão autorizado\)\./,
+  );
+  assert.ok(botao(host, "Ocultar comparação"));
+});
+
+test("uma comparação sem diferença diz isso", async () => {
+  const { host } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_versoes: () => [versaoAnterior()],
+    proativo_proposta_comparar: () => diferenca(),
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  botao(host, "Comparar com a atual").fire("click");
+  await flush();
+  assert.match(host.textContent, /Nenhuma diferença para a versão atual\./);
+});
+
+test("Restaurar pede confirmação; só o segundo clique manda o Rust criar a versão nova", async () => {
+  const { host, calls } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_versoes: () => [versaoAnterior()],
+    proativo_proposta_restaurar: () => [ficha({ versao: 3 })],
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  botao(host, "Restaurar").fire("click");
+  await flush();
+  assert.equal(
+    calls.filter((c) => c[0] === "proativo_proposta_restaurar").length,
+    0,
+    "o primeiro clique não restaura",
+  );
+  assert.match(
+    host.textContent,
+    /Restaurar cria uma versão nova, pendente da sua aprovação/,
+  );
+  botao(host, "Confirmar restauração").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_restaurar"), [
+    "proativo_proposta_restaurar",
+    { pedido: { id: "pr-1", versao: 2, restaurar: 1 } },
+  ]);
+  assert.match(host.textContent, /Rotina proposta, versão 3/);
+  assert.doesNotMatch(host.textContent, /Diferenças para a versão atual/);
+});
+
+test("versões que o Rust recusa mostram a mensagem e mantêm a lista", async () => {
+  const { host } = await montar([ficha()], {
+    proativo_proposta_versoes: () => {
+      throw "Esta versão mudou. Atualize a lista e revise de novo.";
+    },
+  });
+  botao(host, "Versões").fire("click");
+  await flush();
+  assert.match(host.textContent, /Esta versão mudou\. Atualize a lista/);
+  assert.match(host.textContent, /Rotina proposta, versão 1/);
+});
