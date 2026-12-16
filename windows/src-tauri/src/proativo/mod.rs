@@ -22,6 +22,7 @@ pub mod dose;
 pub mod escolha;
 pub mod estado;
 pub mod memoria;
+pub mod memoria_hub;
 pub mod missao;
 pub mod motor;
 pub mod observacao;

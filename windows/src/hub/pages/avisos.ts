@@ -38,6 +38,7 @@ import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { t } from "../../i18n/i18n";
 import { clear, h, setExpanded } from "../../views/dom";
 import type { HubContext } from "../shell";
+import { memoriaSecao } from "./memoria";
 import {
   anchor,
   assistantCard,
@@ -72,6 +73,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const noticesBox = h("div", { class: "av-list" });
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
+  const memoria = memoriaSecao(() => !left);
   const settingsBox = anchor(
     "avisos.quiet",
     h("div", { class: "av-settings" }),
@@ -174,6 +176,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     noticesBox,
     heldBox,
     promisesBox,
+    memoria.el,
     settingsBox,
   );
 
@@ -988,10 +991,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const unlisten = await onEvent("proativo-changed", () => {
     void reload();
     void reloadSilence();
+    void memoria.reload();
   });
   ctx.onLeave = () => {
     left = true;
     unlisten();
   };
-  await Promise.all([reload(), reloadSilence()]);
+  await Promise.all([reload(), reloadSilence(), memoria.reload()]);
 }

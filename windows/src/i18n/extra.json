@@ -11324,6 +11324,51 @@
     },
     "Cancels for good. It cannot be resumed or approved again.": {
       "pt-BR": "Cancela de vez. Não volta a rodar nem pode ser aprovada de novo."
+    },
+    "Memory blocked: the Windows key does not open the file. Nothing was deleted.": {
+      "pt-BR": "Memória bloqueada: a chave do Windows não abre o arquivo. Nada foi apagado."
+    },
+    "What Lumen learned": {
+      "pt-BR": "O que o Lumen aprendeu"
+    },
+    "Forgetting removes an item for good: it does not come back after a restart. The original messages are not changed.": {
+      "pt-BR": "Esquecer tira o item de vez: ele não volta depois de reiniciar. As mensagens originais não mudam."
+    },
+    "Nothing learned yet.": {
+      "pt-BR": "Nada aprendido ainda."
+    },
+    "Forget": {
+      "pt-BR": "Esquecer"
+    },
+    "Forget everything": {
+      "pt-BR": "Esquecer tudo"
+    },
+    "Forget everything Lumen learned? This cannot be undone.": {
+      "pt-BR": "Esquecer tudo o que o Lumen aprendeu? Não dá para desfazer."
+    },
+    "Confirm: forget everything": {
+      "pt-BR": "Confirmar: esquecer tudo"
+    },
+    "Could not read what Lumen learned right now.": {
+      "pt-BR": "Não foi possível ler o que o Lumen aprendeu agora."
+    },
+    "Learned on {date}": {
+      "pt-BR": "Aprendido em {date}"
+    },
+    "Told by you": {
+      "pt-BR": "Dito por você"
+    },
+    "Inferred by Lumen": {
+      "pt-BR": "Deduzido pelo Lumen"
+    },
+    "Temporary": {
+      "pt-BR": "Temporária"
+    },
+    "Daily": {
+      "pt-BR": "Diária"
+    },
+    "Permanent": {
+      "pt-BR": "Permanente"
     }
   }
 }
