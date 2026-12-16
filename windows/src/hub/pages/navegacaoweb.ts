@@ -1,14 +1,19 @@
-// Página "Navegação web" do Hub (J16, M6.1 e M6.2): a chave geral "Pode navegar na web" (desligada), a
-// situação do Agent Browser e a lista de domínios permitidos (vazia). O Lumen lê páginas e age nelas (M6.4 e M6.5), num navegador
-// isolado e só quando o chat pede. Sem timer: lê quando abre e redesenha depois de cada clique. O domínio
-// entra na tela como texto (textContent), nunca como HTML.
+// Página "Navegação web" do Hub (J16, M6.1 e M6.2): a chave geral "Pode navegar na web" (desligada), "Quais sites"
+// (só a lista, ou todos os sites: pede confirmação), a situação do Agent Browser e a lista de domínios permitidos
+// (vazia). O Lumen lê páginas e age nelas (M6.4 e M6.5), num navegador isolado e só quando o chat pede. Sem timer:
+// lê quando abre e redesenha depois de cada clique. O domínio entra na tela como texto (textContent), nunca como HTML.
 
-import { liveBannerSlot } from "../../core/live-region";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+} from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
   WebBridge,
   comDominio,
+  configDaWeb,
   semDominio,
   textoDoNavegador,
   textoDoNavegadorDoDono,
@@ -18,7 +23,17 @@ import {
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
-import { allowListCard, anchor, card, confirmSwitchCard, label } from "../ui";
+import {
+  allowListCard,
+  anchor,
+  button,
+  card,
+  confirmSwitchCard,
+  divider,
+  label,
+  row,
+  select,
+} from "../ui";
 import { t } from "../../i18n/i18n";
 
 export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
@@ -40,7 +55,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   const box = anchor("navegacaoWeb.browser", h("div", { class: "av-list" }));
   page.append(message.el, box);
 
-  let config: WebConfig = { ligado: false, dominios: [] };
+  let config: WebConfig = { ligado: false, dominios: [], todosSites: false };
+  /** "Todos os sites" escolhido e à espera da confirmação curta. */
+  let confirmandoSites = false;
   let navegador: NavegadorView | null = null;
   let asking = false;
   let pendingMasterFocus: "cancel" | "switch" | null = null;
@@ -49,12 +66,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   function show(result: WebResult<WebConfig>) {
     if (result.ok) {
       message.clear();
-      config = {
-        ligado: result.value.ligado === true,
-        dominios: Array.isArray(result.value.dominios)
-          ? result.value.dominios
-          : [],
-      };
+      config = configDaWeb(result.value);
       asking = false;
     } else {
       message.show(result.error, { force: true });
@@ -90,6 +102,85 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       },
       onTurnOff: () => void WebBridge.ligar(false).then(show),
     });
+  }
+
+  /** "Quais sites": só a lista (padrão) ou todos os sites públicos; escolher "Todos" pede confirmação antes. */
+  function sitesCard(): HTMLElement {
+    const c = card(
+      row(
+        t("Which sites"),
+        t(
+          "Only the sites on the list below, or any public site (http or https). Sending a form and downloading a file still ask for your click, passwords and card details stay refused, and local addresses stay blocked either way.",
+        ),
+        select<"lista" | "todos">(
+          [
+            ["lista", t("Only the ones on the list")],
+            ["todos", t("All sites")],
+          ],
+          config.todosSites ? "todos" : "lista",
+          (v) => {
+            if (v === "todos") {
+              confirmandoSites = true;
+              draw();
+            } else {
+              void WebBridge.todosSites(false).then(show);
+            }
+          },
+          { labelledByRow: true },
+        ),
+      ),
+    );
+    if (config.todosSites) {
+      c.append(
+        divider(),
+        h("div", {
+          class: "hub-note",
+          text: t("All sites access is on"),
+        }),
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "With All sites on, the list below no longer limits Lumen. Local addresses stay refused.",
+          ),
+        }),
+      );
+    } else if (confirmandoSites) {
+      c.append(
+        divider(),
+        alertBanner({
+          class: "hub-note",
+          text: t(
+            'Let Lumen use all sites? With "All sites" Lumen can read pages, click and fill in fields on any public site (http or https), in your own browser, with the logins you have there. The list stops limiting it. Sending a form and downloading a file still ask for your click, and passwords and card details stay refused. You can go back to "Only the ones on the list" at any time.',
+          ),
+          dedupeKey: "navegacaoweb-sites-confirm",
+        }),
+        h(
+          "div",
+          { class: "av-actions" },
+          button(
+            t("Yes, allow"),
+            () => {
+              confirmandoSites = false;
+              void WebBridge.todosSites(true).then(show);
+            },
+            "primary",
+            true,
+          ),
+          button(
+            t("Cancel"),
+            () => {
+              confirmandoSites = false;
+              draw();
+            },
+            "",
+            true,
+          ),
+        ),
+      );
+    } else {
+      resetBannerDedupe("navegacaoweb-sites-confirm", "assertive");
+    }
+    return c;
   }
 
   function dominiosCard(): HTMLElement {
@@ -184,7 +275,12 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   function draw() {
     preserveFocusAroundRedraw(box, () => {
       clear(box);
-      box.append(master(), label(t("Agent Browser")));
+      box.append(
+        master(),
+        label(t("Access")),
+        sitesCard(),
+        label(t("Agent Browser")),
+      );
       box.append(
         card(
           h("div", {
