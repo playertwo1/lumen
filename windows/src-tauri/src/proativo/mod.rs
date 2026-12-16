@@ -28,6 +28,7 @@ pub mod memoria_hub;
 pub mod missao;
 pub mod motor;
 pub mod observacao;
+pub mod observacao_vigia;
 pub mod pauta_avisada;
 pub mod politica;
 pub mod promessa;
@@ -288,6 +289,8 @@ pub fn after_cycle(app: &AppHandle) {
             let _ = app.emit("proativo-changed", ());
         }
     }
+    // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
+    memoria_hub::consolidar_no_ciclo(now);
 }
 
 /// O texto do toast: sempre genérico.
@@ -679,8 +682,8 @@ pub fn proativo_em_silencio(window: WebviewWindow) -> Result<bool, String> {
     Ok(is_quiet_now())
 }
 
-/// AP03: a observação supervisionada como a ilha a vê. Em memória e desligada ao abrir o app
-/// (o lado seguro): nada liga a sessão ainda, então o indicador só aparece quando uma sessão ativa.
+/// AP03: a observação supervisionada. Em memória e desligada ao abrir o app (o lado seguro). Só o dono
+/// liga, no Hub (`proativo_observacao_ligar`); a leitura da janela roda no `observacao_vigia`.
 static OBSERVACAO: LazyLock<Mutex<observacao::Observacao>> =
     LazyLock::new(|| Mutex::new(observacao::Observacao::default()));
 
@@ -689,23 +692,64 @@ fn observacao_guard() -> MutexGuard<'static, observacao::Observacao> {
 }
 
 /// Situação e desde quando da observação (`observando`, `pausada` ou `encerrada`). Nunca o que foi lido.
+/// Ilha e Hub (o Hub mostra o botão Observar ou Encerrar).
 #[tauri::command]
 pub fn proativo_observacao(window: WebviewWindow) -> Result<observacao::Visao, String> {
-    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL, crate::HUB_LABEL])?;
     Ok(observacao_guard().visao())
 }
 
-/// O clique do indicador na ilha: encerra a sessão, e com ela toda leitura contextual. Avisa as
-/// outras janelas com a mesma visão, para que o indicador some em todas.
+/// AP03: o dono liga a observação, só pelo Hub. Os apps são a lista de "Controle do PC" (sem os de
+/// "Todos os apps"): só eles podem ser lidos. Sem lista, não liga.
+#[tauri::command]
+pub fn proativo_observacao_ligar(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<observacao::Visao, String> {
+    crate::window_guard::only_hub(&window)?;
+    let autorizados =
+        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo())
+            .apps;
+    let mut apps: Vec<String> = autorizados
+        .iter()
+        .map(|nome| crate::computer_use::autorizacao::chave_app(nome))
+        .collect();
+    apps.sort();
+    apps.dedup();
+    if apps.is_empty() {
+        return Err(
+            "Nenhum aplicativo na lista de Controle do PC. Autorize um app ali antes de observar."
+                .into(),
+        );
+    }
+    let visao = {
+        let mut obs = observacao_guard();
+        *obs = obs.aplicar(
+            observacao::Evento::LigarManual { apps },
+            SystemClock.now_ms(),
+        );
+        if obs.sessao.estado != observacao::Estado::Ativa {
+            return Err("A observação não pode começar agora.".into());
+        }
+        observacao_vigia::garantir_rodando(app.clone());
+        obs.visao()
+    };
+    let _ = app.emit("proativo-observacao-changed", visao);
+    Ok(visao)
+}
+
+/// O clique do indicador da ilha ou o botão "Encerrar" do Hub: encerra a sessão, e com ela toda leitura
+/// contextual. Avisa as outras janelas com a mesma visão, para que o indicador some em todas.
 #[tauri::command]
 pub fn proativo_observacao_encerrar(
     app: AppHandle,
     window: WebviewWindow,
 ) -> Result<observacao::Visao, String> {
-    crate::window_guard::only_window(&window, crate::island::WINDOW_LABEL)?;
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL, crate::HUB_LABEL])?;
     let visao = {
         let mut obs = observacao_guard();
         *obs = obs.aplicar(observacao::Evento::Encerrar, SystemClock.now_ms());
+        observacao_vigia::limpar_ultima();
         obs.visao()
     };
     let _ = app.emit("proativo-observacao-changed", visao);

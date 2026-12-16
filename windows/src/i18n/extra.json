@@ -11238,6 +11238,24 @@
     "Ends the observation. Nothing else is read from the window.": {
       "pt-BR": "Encerra a observação. Nada mais é lido da janela."
     },
+    "Window observation": {
+      "pt-BR": "Observação de janela"
+    },
+    "Observe this session": {
+      "pt-BR": "Observar esta sessão"
+    },
+    "End observation": {
+      "pt-BR": "Encerrar"
+    },
+    "Not observing.": {
+      "pt-BR": "Não está observando."
+    },
+    "Observation status unavailable.": {
+      "pt-BR": "Não foi possível ver o estado da observação."
+    },
+    "Lumen reads only the name of the app and the title of the window in front, and only apps on the PC control list. It reads nothing else, stores nothing and sends nothing. It pauses when the screen locks or a presentation starts.": {
+      "pt-BR": "O Lumen lê só o nome do app e o título da janela em primeiro plano, e só dos apps da lista de Controle do PC. Não lê mais nada, não grava nada e não envia nada. Pausa quando a tela bloqueia ou durante uma apresentação."
+    },
     "Silence": {
       "pt-BR": "Silêncio"
     },
