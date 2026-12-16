@@ -288,6 +288,8 @@ pub fn after_cycle(app: &AppHandle) {
             let _ = app.emit("proativo-changed", ());
         }
     }
+    // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
+    memoria_hub::consolidar_no_ciclo(now);
 }
 
 /// O texto do toast: sempre genérico.
