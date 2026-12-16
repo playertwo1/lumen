@@ -21,8 +21,8 @@ pub const MAX_FRASE: usize = 500;
 const GATILHO_FRASE: &str = "Pedido por frase";
 const GATILHO_DEMO: &str = "Pedido do dono (demonstração)";
 const GATILHO_REPETICAO: &str = "Repetição da demonstração";
-const FREQ_SOB_PEDIDO: &str = "Sob pedido";
-const FREQ_RECORRENTE: &str = "Recorrente (padrão autorizado)";
+pub const FREQ_SOB_PEDIDO: &str = "Sob pedido";
+pub const FREQ_RECORRENTE: &str = "Recorrente (padrão autorizado)";
 /// Nomes de tecla não são dado pessoal; qualquer outro valor de `Teclar` vira parâmetro.
 const TECLAS_FIXAS: &[&str] = &[
     "Enter",
@@ -503,7 +503,8 @@ impl ColetaDemo {
 
 // ── Simulação e aprovação ─────────────────────────────────────────────────────
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Simulacao {
     pub gatilho: String,
     pub frequencia: String,

@@ -1,0 +1,317 @@
+// Propostas de rotina no Hub (AP05c, editor): a ficha, o que cada controle manda, o erro do validador,
+// a aprovação que segue a versão vista e a recusa. Dados 100% sintéticos; quem valida, aprova e recusa
+// é o Rust, com testes próprios em src-tauri/src/proativo/proposta_hub.rs.
+
+import { beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { flush } from "./helpers.mjs";
+import { installFakeDom } from "./fakedom.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+beforeEach(resetCalls);
+
+const { root } = installFakeDom();
+
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const propostas = await import("../src/core/propostas.ts");
+const { propostasSecao } = await import("../src/hub/pages/propostas.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+setLanguage("pt-BR");
+
+const FREQ_RECORRENTE = "Recorrente (padrão autorizado)";
+const ERRO_REFERENCIA =
+  "passo 1: falta uma referência segura do controle. Pergunte qual é o controle.";
+
+const ficha = (extra = {}) => ({
+  id: "pr-1",
+  versao: 1,
+  simulacao: {
+    gatilho: "Pedido do dono (demonstração)",
+    frequencia: "Sob pedido",
+    ferramentas: ["Planilha:Clique"],
+    destinos: ["Planilha"],
+    permissoes: ["acessibilidade:Planilha"],
+    semPermissao: [],
+    resultadoEsperado: "1 passo(s) em Planilha, nesta ordem.",
+    passos: 1,
+  },
+  passos: [
+    {
+      ferramenta: "Planilha:Clique",
+      referencia: "btn-enviar",
+      valor: { tipo: "nenhum" },
+    },
+  ],
+  parametros: [],
+  frequencias: ["Sob pedido", FREQ_RECORRENTE],
+  aprovada: false,
+  impressao: "imp-visto",
+  erro: null,
+  ...extra,
+});
+
+/**
+ * Monta a seção com o Rust simulado. `lista` é a resposta de `proativo_propostas`; `respostas` troca
+ * a resposta de um comando (por nome) quando o teste precisa.
+ */
+async function montar(lista, respostas = {}) {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd in respostas) return respostas[cmd](args);
+    return lista;
+  };
+  const host = root();
+  const secao = propostasSecao(() => true);
+  host.append(secao.el);
+  await secao.reload();
+  await flush();
+  return { host, calls };
+}
+
+const botao = (host, rotulo) =>
+  host.find("button").find((b) => b.textContent === rotulo);
+
+const ultimo = (calls, cmd) => calls.filter((c) => c[0] === cmd).at(-1);
+
+// ── Regras puras ──────────────────────────────────────────────────────────────
+
+test("só se aprova versão válida e ainda não aprovada; recusar sempre existe", () => {
+  assert.equal(propostas.podeAprovar(ficha()), true);
+  assert.equal(propostas.podeAprovar(ficha({ aprovada: true })), false);
+  assert.equal(propostas.podeAprovar(ficha({ erro: ERRO_REFERENCIA })), false);
+});
+
+test("um passo mostra o nome do parâmetro ou a tecla fixa, nunca um valor digitado", () => {
+  assert.equal(
+    propostas.valorLabel({ tipo: "parametro", nome: "{parametro_1}" }),
+    "Valor a preencher antes de rodar: {parametro_1}",
+  );
+  assert.equal(
+    propostas.valorLabel({ tipo: "tecla", nome: "Enter" }),
+    "Tecla: Enter",
+  );
+  assert.equal(propostas.valorLabel({ tipo: "nenhum" }), "Sem valor");
+});
+
+test("a lista só é aceita no formato da ficha", () => {
+  assert.equal(propostas.fichasPropostasValidas([ficha()]), true);
+  assert.equal(propostas.fichasPropostasValidas([]), true);
+  assert.equal(propostas.fichasPropostasValidas({ rotinas: [] }), false);
+  assert.equal(propostas.fichasPropostasValidas([{}]), false);
+  assert.equal(propostas.fichasPropostasValidas(null), false);
+});
+
+// ── A seção no Hub ────────────────────────────────────────────────────────────
+
+test("abrir só lê; a proposta mostra versão, gatilho, passos, simulação e a aprovação pendente", async () => {
+  const { host, calls } = await montar([ficha()]);
+  const texto = host.textContent;
+  assert.match(texto, /Propostas de rotina/);
+  assert.match(texto, /Rotina proposta, versão 1/);
+  assert.match(texto, /Gatilho: Pedido do dono \(demonstração\)/);
+  assert.match(texto, /Passo 1: Planilha:Clique/);
+  assert.match(texto, /Ferramentas: Planilha:Clique/);
+  assert.match(texto, /Destinos: Planilha/);
+  assert.match(texto, /Resultado esperado: 1 passo\(s\) em Planilha/);
+  assert.match(texto, /Ainda não aprovada\. Nada roda sem a sua aprovação\./);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["proativo_propostas"],
+    "abrir só lê",
+  );
+});
+
+test("estado vazio é uma linha, sem botão", async () => {
+  const { host } = await montar([]);
+  assert.match(
+    host.textContent,
+    /Nenhuma proposta de rotina ainda\. Nada roda sem a sua aprovação\./,
+  );
+  assert.equal(host.find("button").length, 0);
+});
+
+test("sem permissão aparece nomeado; o destino sem permissão não some", async () => {
+  const { host } = await montar([
+    ficha({
+      simulacao: {
+        ...ficha().simulacao,
+        destinos: ["Planilha", "Mail"],
+        semPermissao: ["Mail"],
+      },
+    }),
+  ]);
+  assert.match(host.textContent, /Sem permissão, não roda em: Mail/);
+});
+
+test("passo com parâmetro mostra só o nome do parâmetro", async () => {
+  const { host } = await montar([
+    ficha({
+      passos: [
+        {
+          ferramenta: "Planilha:Digitar",
+          referencia: "campo-nome",
+          valor: { tipo: "parametro", nome: "{parametro_1}" },
+        },
+      ],
+      parametros: ["{parametro_1}"],
+    }),
+  ]);
+  assert.match(
+    host.textContent,
+    /Valor a preencher antes de rodar: \{parametro_1\}/,
+  );
+});
+
+test("erro do validador aparece e não oferece aprovar", async () => {
+  const { host } = await montar([
+    ficha({
+      erro: ERRO_REFERENCIA,
+      passos: [
+        {
+          ferramenta: "Planilha:Clique",
+          referencia: "",
+          valor: { tipo: "nenhum" },
+        },
+      ],
+    }),
+  ]);
+  assert.match(host.textContent, /falta uma referência segura/);
+  assert.match(host.textContent, /Corrija o erro acima/);
+  assert.equal(botao(host, "Aprovar esta versão"), undefined);
+  assert.ok(botao(host, "Descartar"), "recusar continua disponível");
+});
+
+// ── Edição ────────────────────────────────────────────────────────────────────
+
+test("trocar a referência manda a versão vista e o campo; o validador devolve o erro e a tela mostra", async () => {
+  const { host, calls } = await montar([ficha()], {
+    proativo_proposta_editar: () => [
+      ficha({
+        versao: 2,
+        erro: ERRO_REFERENCIA,
+        passos: [
+          {
+            ferramenta: "Planilha:Clique",
+            referencia: "",
+            valor: { tipo: "nenhum" },
+          },
+        ],
+      }),
+    ],
+  });
+  const campo = host.find("input")[0];
+  campo.value = "";
+  botao(host, "Trocar controle").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_editar"), [
+    "proativo_proposta_editar",
+    {
+      pedido: {
+        id: "pr-1",
+        versao: 1,
+        campo: { tipo: "alvo", passo: 0, referencia: "" },
+      },
+    },
+  ]);
+  assert.match(host.textContent, /Rotina proposta, versão 2/);
+  assert.match(host.textContent, /falta uma referência segura/);
+  assert.equal(botao(host, "Aprovar esta versão"), undefined);
+});
+
+test("Enter no campo do controle também manda a troca", async () => {
+  const { host, calls } = await montar([ficha()]);
+  const campo = host.find("input")[0];
+  campo.value = "btn-novo";
+  campo.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_editar")[1], {
+    pedido: {
+      id: "pr-1",
+      versao: 1,
+      campo: { tipo: "alvo", passo: 0, referencia: "btn-novo" },
+    },
+  });
+});
+
+test("a frequência só troca entre as opções que o núcleo oferece", async () => {
+  const { host, calls } = await montar([ficha()]);
+  const select = host.find("select")[0];
+  select.value = FREQ_RECORRENTE;
+  select.fire("change");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_editar")[1], {
+    pedido: {
+      id: "pr-1",
+      versao: 1,
+      campo: { tipo: "frequencia", valor: FREQ_RECORRENTE },
+    },
+  });
+});
+
+test("editar que o Rust recusa mostra a mensagem e mantém a lista", async () => {
+  const { host } = await montar([ficha()], {
+    proativo_proposta_editar: () => {
+      throw "Esta versão mudou. Atualize a lista e revise de novo.";
+    },
+  });
+  botao(host, "Trocar controle").fire("click");
+  await flush();
+  assert.match(host.textContent, /Esta versão mudou\. Atualize a lista/);
+  assert.match(host.textContent, /Rotina proposta, versão 1/);
+});
+
+// ── Aprovação e recusa ────────────────────────────────────────────────────────
+
+test("aprovar manda a versão e a impressão que o dono viu", async () => {
+  const { host, calls } = await montar([
+    ficha({ versao: 3, impressao: "imp-3" }),
+  ]);
+  botao(host, "Aprovar esta versão").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_aprovar"), [
+    "proativo_proposta_aprovar",
+    { pedido: { id: "pr-1", versao: 3, impressao: "imp-3" } },
+  ]);
+});
+
+test("depois de aprovada, a tela diz que nada rodou e não oferece aprovar de novo", async () => {
+  const { host } = await montar([ficha({ aprovada: true })]);
+  assert.match(
+    host.textContent,
+    /Versão aprovada\. Nada foi rodado nem ativado\./,
+  );
+  assert.equal(botao(host, "Aprovar esta versão"), undefined);
+});
+
+test("recusar manda a versão vista e tira a proposta da lista", async () => {
+  const { host, calls } = await montar([ficha({ versao: 2 })], {
+    proativo_proposta_recusar: () => [],
+  });
+  botao(host, "Descartar").fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_proposta_recusar"), [
+    "proativo_proposta_recusar",
+    { pedido: { id: "pr-1", versao: 2 } },
+  ]);
+  assert.match(host.textContent, /Nenhuma proposta de rotina ainda\./);
+});
+
+test("cada botão tem nome com a versão e dica pelo título", async () => {
+  const { host } = await montar([ficha()]);
+  const trocar = botao(host, "Trocar controle");
+  assert.match(trocar.title, /aprovação anterior/);
+  assert.match(trocar.getAttribute("aria-label") ?? "", /Passo 1/);
+  const aprovar = botao(host, "Aprovar esta versão");
+  assert.match(
+    aprovar.getAttribute("aria-label") ?? "",
+    /Rotina proposta, versão 1/,
+  );
+});
