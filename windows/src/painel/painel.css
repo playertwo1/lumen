@@ -2341,10 +2341,24 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
   color-scheme: dark;
 }
 
+.pn-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.pn-field-label {
+  font: 500 11px/1.2 var(--hub-font);
+  color: var(--hub-secondary);
+  cursor: pointer;
+}
+
 .pn-dia-edit-input:focus-visible,
 .pn-dia-edit-field:focus-visible {
-  outline: 2px solid var(--hub-accent);
-  outline-offset: 1px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
 }
 
 .pn-dia-edit-field:disabled {
@@ -3139,9 +3153,9 @@ button.pn-q-open:focus-visible {
 }
 
 .pn-q-orbit-fields {
-  display: flex;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
   gap: 6px;
-  flex-wrap: wrap;
 }
 
 .pn-q-move {
