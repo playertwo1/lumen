@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.8.14",
+      "items": [
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Silêncio sob controle"
+          },
+          "detail": {
+            "pt-BR": "Concentração de 30 min a 2 h, modo privado e pausa na página Avisos, com a contagem do que ficou retido."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Pauta de hoje no Meu dia"
+          },
+          "detail": {
+            "pt-BR": "Um bloco com o que pede atenção hoje; em Abrir, você vai direto à tarefa, agenda ou conversa."
+          }
+        },
+        {
+          "icon": "bolt",
+          "title": {
+            "pt-BR": "Rotinas só com sua aprovação"
+          },
+          "detail": {
+            "pt-BR": "Missões podem ser pausadas ou canceladas, e nenhuma proposta de rotina roda antes de você aprovar."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Memória e radar sob seu controle"
+          },
+          "detail": {
+            "pt-BR": "Veja o que o Lumen lembra de você, apague o que quiser e escolha os interesses do radar."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.13",
       "items": [
         {
