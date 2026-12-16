@@ -10852,6 +10852,78 @@
     "Search results": {
       "zh-Hans": "搜索结果", "hi": "खोज परिणाम", "es": "Resultados de búsqueda", "ar": "نتائج البحث", "fr": "Résultats de recherche", "bn": "অনুসন্ধানের ফলাফল", "pt-BR": "Resultados da busca", "ru": "Результаты поиска", "id": "Hasil pencarian", "de": "Suchergebnisse", "tr": "Arama sonuçları", "ko": "검색 결과", "ja": "検索結果"
     },
+    "Routine proposals": {
+      "pt-BR": "Propostas de rotina"
+    },
+    "No routine proposals yet. Nothing runs without your approval.": {
+      "pt-BR": "Nenhuma proposta de rotina ainda. Nada roda sem a sua aprovação."
+    },
+    "Could not load routine proposals right now.": {
+      "pt-BR": "Não foi possível carregar as propostas agora."
+    },
+    "Proposed routine, version {version}": {
+      "pt-BR": "Rotina proposta, versão {version}"
+    },
+    "Nothing runs from this list. Approve only the version you read.": {
+      "pt-BR": "Nada roda desta lista. Aprove só a versão que você leu."
+    },
+    "Trigger": {
+      "pt-BR": "Gatilho"
+    },
+    "Frequency": {
+      "pt-BR": "Frequência"
+    },
+    "Simulation, no effects": {
+      "pt-BR": "Simulação, sem efeitos"
+    },
+    "Tools": {
+      "pt-BR": "Ferramentas"
+    },
+    "Destinations": {
+      "pt-BR": "Destinos"
+    },
+    "Without permission, it does not run in": {
+      "pt-BR": "Sem permissão, não roda em"
+    },
+    "Step {n}: {tool}": {
+      "pt-BR": "Passo {n}: {tool}"
+    },
+    "Control of step {n}": {
+      "pt-BR": "Controle do passo {n}"
+    },
+    "Step {n}": {
+      "pt-BR": "Passo {n}"
+    },
+    "Change control": {
+      "pt-BR": "Trocar controle"
+    },
+    "Id of the control this step acts on. Only lowercase letters, digits and . _ : -.": {
+      "pt-BR": "Id do controle em que o passo age. Só letras minúsculas, dígitos e . _ : -."
+    },
+    "Changes the control. It takes away the earlier approval: check it and approve again.": {
+      "pt-BR": "Troca o controle. Tira a aprovação anterior: confira e aprove de novo."
+    },
+    "Value to fill before running: {name}": {
+      "pt-BR": "Valor a preencher antes de rodar: {name}"
+    },
+    "Key: {name}": {
+      "pt-BR": "Tecla: {name}"
+    },
+    "No value": {
+      "pt-BR": "Sem valor"
+    },
+    "Approve this version": {
+      "pt-BR": "Aprovar esta versão"
+    },
+    "Approved this version. Nothing was run or activated.": {
+      "pt-BR": "Versão aprovada. Nada foi rodado nem ativado."
+    },
+    "Not approved yet. Nothing runs without your approval.": {
+      "pt-BR": "Ainda não aprovada. Nada roda sem a sua aprovação."
+    },
+    "Fix the error above before approving this version.": {
+      "pt-BR": "Corrija o erro acima antes de aprovar esta versão."
+    },
     "Proposed routines": {
       "zh-Hans": "建议的例程", "hi": "प्रस्तावित रूटीन", "es": "Rutinas propuestas", "ar": "الروتين المقترح", "fr": "Routines proposées", "bn": "প্রস্তাবিত রুটিন", "pt-BR": "Rotinas propostas", "ru": "Предложенные рутины", "id": "Rutinitas yang diusulkan", "de": "Vorgeschlagene Routinen", "tr": "Önerilen rutinler", "ko": "제안된 루틴", "ja": "提案されたルーティン"
     },
@@ -11111,6 +11183,12 @@
     },
     "End focus": {
       "pt-BR": "Encerrar concentração"
+    },
+    "Focus for 1 h": {
+      "pt-BR": "Concentração 1 h"
+    },
+    "End focus until {time}": {
+      "pt-BR": "Encerrar concentração (até {time})"
     },
     "30 min": {
       "pt-BR": "30 min"

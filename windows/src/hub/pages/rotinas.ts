@@ -50,6 +50,7 @@ import {
 import { t } from "../../i18n/i18n";
 import type { HubContext } from "../shell";
 import { missoesSecao } from "./missoes";
+import { propostasSecao } from "./propostas";
 import {
   createDraftDiscardConfirm,
   createDraftRecoveryStrip,
@@ -112,12 +113,14 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const formBox = h("div", { class: "av-settings" });
   const missoes = missoesSecao(() => !left);
+  const propostas = propostasSecao(() => !left);
   page.append(
     message.el,
     report.el,
     stateBox,
     proposalsBox,
     listBox,
+    propostas.el,
     missoes.el,
     formBox,
   );
@@ -1039,5 +1042,5 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     flushBuilderDraft = null;
     unlisten();
   };
-  await Promise.all([reload(), missoes.reload()]);
+  await Promise.all([reload(), missoes.reload(), propostas.reload()]);
 }
