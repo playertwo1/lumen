@@ -54,6 +54,10 @@ export function montarIndicadorObservacao(
     { class: "rotulo rotulo-pausada" },
     tl("Observation paused"),
   );
+  const stopIcon = h("span", {
+    class: "observacao-stop-icon",
+    "aria-hidden": "true",
+  });
   const el = h(
     "button",
     {
@@ -72,6 +76,7 @@ export function montarIndicadorObservacao(
     dot,
     rotuloObservando,
     rotuloPausada,
+    stopIcon,
   );
 
   return {

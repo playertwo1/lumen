@@ -126,6 +126,7 @@ export interface ViewHost {
 export interface HeaderHost extends ViewHost {
   menuEl: HTMLElement;
   closeMenu(): void;
+  attachObservacao(el: HTMLElement): void;
 }
 
 // ── Shared pieces ─────────────────────────────────────────────────────────────
@@ -546,6 +547,10 @@ export function buildHeader(
     menuEl: maisMenu,
     closeMenu() {
       maisPopup.close(false);
+    },
+    attachObservacao(obsEl: HTMLElement) {
+      if (obsEl.parentElement === headerActions) return;
+      headerActions.insertBefore(obsEl, meuDiaBtn);
     },
     sync() {
       const v = State.view;

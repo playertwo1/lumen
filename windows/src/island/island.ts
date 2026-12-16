@@ -40,6 +40,7 @@ import {
   CLOSED_H,
   closedContent,
   closedIsland,
+  closedVisible,
   closedWidth,
   type ClosedContent,
 } from "../core/closed";
@@ -74,6 +75,7 @@ import {
   type IndicadorObservacao,
   type VisaoObservacao,
   montarIndicadorObservacao,
+  observacaoVisivel,
 } from "./observacao";
 import {
   iniciarConcentracao,
@@ -297,6 +299,7 @@ export class Island {
   private vitalsLine!: HTMLElement;
   /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
   private observacao!: IndicadorObservacao;
+  private observacaoVisao: VisaoObservacao | null = null;
   /** AP05: o indicador da concentração (aparece só com ela em curso). */
   private concentracaoEl!: HTMLElement;
   private vitalsDot!: HTMLElement;
@@ -455,10 +458,34 @@ export class Island {
    */
   private async iniciarObservacao() {
     const visao = await Bridge.proativoObservacao();
-    this.observacao.atualizar(visao);
+    this.setObservacaoVisao(visao);
     await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
-      this.observacao.atualizar(v),
+      this.setObservacaoVisao(v),
     );
+  }
+
+  /**
+   * Atualiza o estado da observação na ilha e sincroniza posicionamento,
+   * largura compacta e visibilidade da ilha fechada (CLOSED_H).
+   */
+  setObservacaoVisao(visao: VisaoObservacao | null) {
+    const prevVisible = observacaoVisivel(this.observacaoVisao);
+    const nextVisible = observacaoVisivel(visao);
+    this.observacaoVisao = visao;
+    this.observacao.atualizar(visao);
+    // Sem mudança visível (ex.: leitura inicial null quando já está escondido):
+    // evita acordar o loop de animação (0 % CPU com a ilha fechada).
+    if (!prevVisible && !nextVisible) return;
+    this.syncObservacaoPlacement();
+    this.closedKey = "";
+    this.updateClosed();
+    if (State.mode === "hidden") {
+      this.animateGeometry(!this.closedShows);
+      if (this.collapsed) this.sendCollapsedSize(true);
+      this.scheduleClosedLife();
+    } else {
+      this.syncDom();
+    }
   }
 
   /**
@@ -467,7 +494,7 @@ export class Island {
    */
   private async encerrarObservacao() {
     const visao = await Bridge.proativoObservacaoEncerrar();
-    if (visao) this.observacao.atualizar(visao);
+    if (visao) this.setObservacaoVisao(visao);
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -785,6 +812,7 @@ export class Island {
         this.closedEl,
         this.countdown,
         this.vitalsLine,
+        this.observacao.el,
       ],
       onOpenChange: (open) => {
         if (open) {
@@ -1066,6 +1094,7 @@ export class Island {
       this.uploadSeqMod?.UploadSeq.deactivate();
     }
     // Folding all the way: the closed island's width for what it will show.
+    this.syncObservacaoPlacement();
     if (mode === "hidden") this.updateClosed();
     else this.closedEl.classList.remove("on");
     if (mode !== "compact") {
@@ -1930,9 +1959,53 @@ export class Island {
 
   // ── Geometry ────────────────────────────────────────────────────────────────
 
-  /** The closed island stays on screen (anything but "hidden"). */
+  /** The closed island stays on screen (anything but "hidden", or while observation is active). */
   private get closedShows(): boolean {
-    return closedIsland(State.settings.closedIsland) !== "hidden";
+    return closedVisible(
+      closedIsland(State.settings.closedIsland),
+      this.observacaoVisao,
+    );
+  }
+
+  /**
+   * Mantém `#observacao-indicator` dentro da superfície limitada de `#island` em todos os modos:
+   * no cabeçalho expandido (ao lado de Meu Dia), como pílula compacta no modo compacto,
+   * e centralizado no modo fechado (`CLOSED_H`). Só move no DOM quando o pai muda para preservar foco.
+   */
+  private syncObservacaoPlacement(
+    otherCount = State.otherTasks.slice(0, 4).length,
+    hasPlanGauge = claudeCompactPillVisible(),
+    hasCenter = false,
+  ) {
+    const el = this.observacao.el;
+    if (State.mode === "expanded" && State.view !== "painel") {
+      this.header.attachObservacao(el);
+      el.setAttribute("data-mode", "expanded");
+      el.style.right = "";
+      el.classList.remove("is-tight");
+      return;
+    }
+    if (el.parentElement !== this.islandEl) {
+      this.islandEl.append(el);
+    }
+    if (State.mode === "expanded" && State.view === "painel") {
+      el.setAttribute("data-mode", "painel");
+      el.style.right = "";
+      el.classList.remove("is-tight");
+    } else if (State.mode === "compact") {
+      el.setAttribute("data-mode", "compact");
+      const rightOffset =
+        otherCount > 0 ? (hasPlanGauge ? 112 : 58) : hasPlanGauge ? 74 : 16;
+      el.style.right = `${rightOffset}px`;
+      el.classList.toggle(
+        "is-tight",
+        hasCenter && (otherCount > 0 || hasPlanGauge),
+      );
+    } else {
+      el.setAttribute("data-mode", "closed");
+      el.style.right = "";
+      el.classList.remove("is-tight");
+    }
   }
 
   private getCompactCenterItem(now = new Date()): CompactCenterItem | null {
@@ -2255,8 +2328,9 @@ export class Island {
         this.getCompactCenterItem() != null || State.settings.showClock;
       const otherCount = State.otherTasks.slice(0, 4).length;
       const hasPlanGauge = claudeCompactPillVisible();
+      const hasObservacao = observacaoVisivel(this.observacaoVisao);
       return {
-        w: compactWidth(hasCenter, otherCount, hasPlanGauge),
+        w: compactWidth(hasCenter, otherCount, hasPlanGauge, hasObservacao),
         h: NOTCH_H,
         r: ROUNDED_CORNER,
       };
@@ -2492,7 +2566,8 @@ export class Island {
     this.closedLife = null;
     if (
       State.mode !== "hidden" ||
-      closedIsland(State.settings.closedIsland) !== "mochi"
+      closedIsland(State.settings.closedIsland) !== "mochi" ||
+      observacaoVisivel(this.observacaoVisao)
     ) {
       this.closedLook = { x: 0, y: 0 };
       return;
@@ -2549,6 +2624,7 @@ export class Island {
   private updateClosed() {
     const style = closedIsland(State.settings.closedIsland);
     const track = Spotify.state.track;
+    const obsActive = observacaoVisivel(this.observacaoVisao);
     const content: ClosedContent | null =
       State.mode === "hidden" || this.collapsed
         ? closedContent(style, {
@@ -2559,13 +2635,19 @@ export class Island {
               State.spotifyPlaying && track
                 ? { title: track.title, artist: track.artist }
                 : null,
+            observacao: this.observacaoVisao,
           })
         : null;
     const key = content
-      ? `${style}|${content.text}|${content.dot ?? ""}|${content.note}`
-      : style;
+      ? `${style}|${content.text}|${content.dot ?? ""}|${content.note}|${content.observacao ? "obs" : ""}`
+      : `${style}|${obsActive ? "obs" : ""}`;
     const shown = State.mode === "hidden" && this.closedShows;
-    this.closedEl.classList.toggle("on", shown && content != null);
+    // Quando a observação está ativa no modo fechado, `#observacao-indicator` ocupa
+    // a cápsula fechada como controle clicável em vez da linha passiva `#island-closed`.
+    this.closedEl.classList.toggle(
+      "on",
+      shown && content != null && !content.observacao,
+    );
     if (key === this.closedKey) return;
     this.closedKey = key;
     this.closedText.textContent = content?.text ?? "";
@@ -2574,7 +2656,16 @@ export class Island {
     if (content?.dot) this.closedDot.style.background = content.dot;
     // Measured as drawn: the font and the language decide the width.
     const extras = (content?.dot ? 12 : 0) + (content?.note ? 16 : 0);
-    const w = closedWidth(content ? this.closedText.scrollWidth : 0, extras);
+    const measuredW = content?.observacao
+      ? Math.max(
+          this.observacao.el.offsetWidth || 0,
+          this.observacao.el.scrollWidth || 0,
+          this.closedText.scrollWidth || 0,
+        )
+      : content
+        ? this.closedText.scrollWidth
+        : 0;
+    const w = closedWidth(measuredW, content?.observacao ? 8 : extras);
     if (w !== this.closedW) {
       this.closedW = w;
       if (State.mode === "hidden") {
@@ -3138,6 +3229,7 @@ export class Island {
       hiddenBusy:
         settling ||
         (closedIsland(State.settings.closedIsland) === "mochi" &&
+          !observacaoVisivel(this.observacaoVisao) &&
           (botMoving || nowMs < this.closedAwakeUntil)),
       awake,
       idlePending,
@@ -3170,7 +3262,8 @@ export class Island {
     // The closed island with Mochi in it, as on a Mac without a notch.
     if (
       State.mode === "hidden" &&
-      closedIsland(State.settings.closedIsland) === "mochi"
+      closedIsland(State.settings.closedIsland) === "mochi" &&
+      !observacaoVisivel(this.observacaoVisao)
     ) {
       p = {
         cx: this.width.value / 2,
@@ -3564,15 +3657,18 @@ export class Island {
       centerItem?.kind === "agent";
     this.compactCenterChevron.style.display = opensInbox ? "" : "none";
     this.compactCenterEl.classList.toggle("opens-inbox", opensInbox);
+    const hasObservacao = observacaoVisivel(this.observacaoVisao);
+    const hasCenter = centerItem != null || State.settings.showClock;
+    this.syncObservacaoPlacement(otherCount, hasPlanGauge, hasCenter);
+    const baseRight =
+      otherCount > 0 ? (hasPlanGauge ? 112 : 62) : hasPlanGauge ? 74 : 20;
+    const obsReserve = hasObservacao
+      ? otherCount > 0 || hasPlanGauge
+        ? 82
+        : 98
+      : 0;
     if (centerItem) {
-      this.compactCenterEl.style.right =
-        otherCount > 0
-          ? hasPlanGauge
-            ? "112px"
-            : "62px"
-          : hasPlanGauge
-            ? "74px"
-            : "20px";
+      this.compactCenterEl.style.right = `${baseRight + obsReserve}px`;
       this.compactCenterText.textContent = centerItem.text;
       const extra = centerItem.extraCount ?? 0;
       this.compactCenterExtra.textContent = extra > 0 ? `+${extra}` : "";
@@ -3611,8 +3707,12 @@ export class Island {
     }
 
     if (State.mode === "compact") {
-      const hasCenter = centerItem != null || State.settings.showClock;
-      const targetCompactW = compactWidth(hasCenter, otherCount, hasPlanGauge);
+      const targetCompactW = compactWidth(
+        hasCenter,
+        otherCount,
+        hasPlanGauge,
+        hasObservacao,
+      );
       if (targetCompactW !== this.lastCompactW) {
         this.lastCompactW = targetCompactW;
         this.animateGeometry(targetCompactW < this.width.value);
@@ -3630,7 +3730,20 @@ export class Island {
     const on =
       State.mode === "compact" && State.settings.showClock && !resolvedCenter;
     this.clockEl.style.opacity = on ? "1" : "0";
-    if (!on) return;
+    if (!on) {
+      this.clockEl.style.right = "";
+      return;
+    }
+    if (observacaoVisivel(this.observacaoVisao)) {
+      const otherCount = State.otherTasks.slice(0, 4).length;
+      const hasPlanGauge = claudeCompactPillVisible();
+      const baseRight =
+        otherCount > 0 ? (hasPlanGauge ? 112 : 62) : hasPlanGauge ? 74 : 20;
+      const obsReserve = otherCount > 0 || hasPlanGauge ? 82 : 98;
+      this.clockEl.style.right = `${baseRight + obsReserve}px`;
+    } else {
+      this.clockEl.style.right = "";
+    }
     const now = new Date();
     const date = now.toLocaleDateString([], {
       weekday: "short",

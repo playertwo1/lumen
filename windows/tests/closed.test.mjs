@@ -10,6 +10,8 @@ import {
   CLOSED_PAD,
   closedContent,
   closedIsland,
+  closedObservacaoActive,
+  closedVisible,
   closedWidth,
 } from "../src/core/closed.ts";
 
@@ -80,4 +82,46 @@ test("the island is as wide as its line, within bounds", () => {
   assert.equal(closedWidth(100), 100 + CLOSED_PAD * 2);
   assert.equal(closedWidth(100, 12), 112 + CLOSED_PAD * 2);
   assert.equal(closedWidth(5000), CLOSED_MAX_W);
+});
+
+test("active or paused observation keeps the closed island visible even when style is hidden", () => {
+  assert.equal(closedObservacaoActive(null), false);
+  assert.equal(closedObservacaoActive({ situacao: "encerrada" }), false);
+  assert.equal(closedObservacaoActive({ situacao: "observando" }), true);
+  assert.equal(closedObservacaoActive({ situacao: "pausada" }), true);
+
+  assert.equal(closedVisible("hidden", null), false);
+  assert.equal(closedVisible("hidden", { situacao: "encerrada" }), false);
+  assert.equal(closedVisible("hidden", { situacao: "observando" }), true);
+  assert.equal(closedVisible("hidden", { situacao: "pausada" }), true);
+  assert.equal(closedVisible("mochi", null), true);
+
+  for (const style of ["hidden", "mochi", "empty", "time"]) {
+    const active = closedContent(
+      style,
+      input({ observacao: { situacao: "observando" } }),
+    );
+    assert.deepEqual(active, {
+      text: "Observando",
+      dot: "#E99A3D",
+      note: false,
+      observacao: true,
+    });
+
+    const paused = closedContent(
+      style,
+      input({ observacao: { situacao: "pausada" } }),
+    );
+    assert.deepEqual(paused, {
+      text: "Observação pausada",
+      dot: "#9B968E",
+      note: false,
+      observacao: true,
+    });
+  }
+
+  assert.equal(
+    closedContent("hidden", input({ observacao: { situacao: "encerrada" } })),
+    null,
+  );
 });
