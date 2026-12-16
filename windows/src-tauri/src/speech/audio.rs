@@ -1295,9 +1295,14 @@ mod tests {
         // Simulate a stream error on generation 0.
         event_tx.send(AudioEvent::StreamError(0)).unwrap();
 
-        // Wait until the stream reopens and delivers new samples.
+        // Wait until the stream reopens, delivers new samples and is marked healthy again. The
+        // fake writes its samples inside `open`, before the loop flips the health back, so
+        // waiting on the samples alone races with that flip.
         let deadline = Instant::now() + Duration::from_secs(5);
-        while sink.lock().unwrap().len() < 4 && Instant::now() < deadline {
+        while (sink.lock().unwrap().len() < 4
+            || CaptureHealth::from_u8(health.load(Ordering::Acquire)) != CaptureHealth::Healthy)
+            && Instant::now() < deadline
+        {
             std::thread::sleep(Duration::from_millis(5));
         }
 
@@ -1523,7 +1528,12 @@ mod tests {
             event_tx.send(AudioEvent::StreamError(gen)).unwrap();
             let expected = (gen + 1) as usize;
             let deadline = Instant::now() + Duration::from_secs(1);
-            while attempts.load(Ordering::SeqCst) < expected && Instant::now() < deadline {
+            // `open` counts the attempt before the loop flips the health back to Healthy, so
+            // wait for both instead of racing that flip.
+            while (attempts.load(Ordering::SeqCst) < expected
+                || CaptureHealth::from_u8(health.load(Ordering::Acquire)) != CaptureHealth::Healthy)
+                && Instant::now() < deadline
+            {
                 std::thread::sleep(Duration::from_millis(2));
             }
             assert_eq!(attempts.load(Ordering::SeqCst), expected);

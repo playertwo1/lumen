@@ -157,10 +157,7 @@ impl CaptureArbiter {
         listening: Arc<AtomicBool>,
     ) -> Option<CaptureLease> {
         let mut state = self.state.lock_or_recover();
-        if state.active.is_some() {
-            return None;
-        }
-        if owner == CaptureOwner::Agent && (pill_focused || pending.load(Ordering::SeqCst) > 0) {
+        if Self::refusal(state.active, owner, pending, pill_focused).is_some() {
             return None;
         }
         let id = state.next_id;
@@ -173,6 +170,42 @@ impl CaptureArbiter {
             listening,
             released: false,
         })
+    }
+
+    /// Why a capture would be refused now, in words for the log; `None` when it would start.
+    /// The single rule `try_acquire` follows, so the log never disagrees with it.
+    fn refusal(
+        active: Option<(CaptureOwner, u64)>,
+        owner: CaptureOwner,
+        pending: &AtomicUsize,
+        pill_focused: bool,
+    ) -> Option<&'static str> {
+        if let Some((current, _)) = active {
+            return Some(if current == CaptureOwner::Dictation {
+                "o ditado está gravando"
+            } else {
+                "o agente já está gravando"
+            });
+        }
+        if owner == CaptureOwner::Agent {
+            if pill_focused {
+                return Some("a ilha está com o teclado");
+            }
+            if pending.load(Ordering::SeqCst) > 0 {
+                return Some("um ditado ainda está sendo transcrito");
+            }
+        }
+        None
+    }
+
+    pub(crate) fn refusal_now(
+        &self,
+        owner: CaptureOwner,
+        pending: &AtomicUsize,
+        pill_focused: bool,
+    ) -> Option<&'static str> {
+        let active = self.state.lock_or_recover().active;
+        Self::refusal(active, owner, pending, pill_focused)
     }
 
     pub(crate) fn active_owner(&self) -> Option<CaptureOwner> {
@@ -256,12 +289,40 @@ pub struct Flow {
     capture_arbiter: Arc<CaptureArbiter>,
 }
 
-/// The shortcuts of Lúmen that hold keys of their own: a cancel key may not collide with them.
-fn own_shortcuts() -> Vec<(&'static str, &'static [&'static str])> {
-    vec![
-        ("Controle do PC", agente::CODES),
-        ("clicar através da ilha", &crate::click_hold::CODES),
-    ]
+/// The shortcuts of Lúmen that hold keys of their own, except the agent's (see `own_shortcuts`).
+fn outros_atalhos() -> Vec<(&'static str, Vec<String>)> {
+    vec![(
+        "clicar através da ilha",
+        crate::click_hold::CODES
+            .iter()
+            .map(|c| c.to_string())
+            .collect(),
+    )]
+}
+
+/// The shortcuts of Lúmen that hold keys of their own, with the agent's keys as they are set now:
+/// a cancel key may not collide with them.
+fn own_shortcuts() -> Vec<(&'static str, Vec<String>)> {
+    let cfg =
+        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo());
+    let mut v = vec![("Controle do PC", agente::atalho_em_uso(&cfg))];
+    v.extend(outros_atalhos());
+    v
+}
+
+/// The agent's shortcut the Hub asks to save: checked against the dictation key, the cancel key and the
+/// other Lúmen shortcuts. The keys as they are kept, or the message to show (nothing is saved then).
+pub fn checar_atalho_agente(app: &AppHandle, pedido: &[String]) -> Result<Vec<String>, String> {
+    let prefs = match get(app) {
+        Some(f) => {
+            let guardado = f.store.lock_or_recover().prefs.clone();
+            guardado
+        }
+        None => Prefs::default(),
+    };
+    let ditado = prefs.key.codes(&prefs.key_combo);
+    let cancelar = effective_cancel_key(&prefs);
+    agente::checar_atalho(pedido, &ditado, &cancelar, &outros_atalhos()).map_err(|e| e.mensagem())
 }
 
 /// The cancel key in force: the saved one if valid next to the dictation shortcut, Esc otherwise.
@@ -309,6 +370,16 @@ impl Flow {
     ) -> Option<CaptureLease> {
         self.capture_arbiter
             .try_acquire(owner, &self.pending, pill_focused, self.listening.clone())
+    }
+
+    /// Why `try_acquire_capture` would refuse `owner` now (for the log); `None` when it would start.
+    pub(crate) fn capture_refusal(
+        &self,
+        owner: CaptureOwner,
+        pill_focused: bool,
+    ) -> Option<&'static str> {
+        self.capture_arbiter
+            .refusal_now(owner, &self.pending, pill_focused)
     }
 
     pub(crate) fn active_capture_owner(&self) -> Option<CaptureOwner> {
@@ -817,7 +888,26 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 
 /// Opens the microphone. None (and the pill says why) when it can't.
 fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Listening> {
-    let lease = flow.try_acquire_capture(owner, pill::is_focused(app))?;
+    // The pill's own flag can outlive its focus (the owner clicked another app with the toolbar
+    // open): only a pill really in front holds the keyboard.
+    let pill_focused = pill::holds_keyboard(app);
+    let Some(lease) = flow.try_acquire_capture(owner, pill_focused) else {
+        if owner == CaptureOwner::Agent {
+            let motivo = flow
+                .capture_refusal(owner, pill_focused)
+                .unwrap_or("outra gravação começou ao mesmo tempo");
+            crate::log::line(format!("agente: não começou: {motivo}"));
+            pill::announce(
+                app,
+                "mic",
+                "#F7B32B",
+                format!("O Lumen não começou a ouvir: {motivo}."),
+                None,
+                5,
+            );
+        }
+        return None;
+    };
     // Stop any live microphone test before opening the mic for real dictation.
     stop_mic_test(app, flow);
     let (profile, mic, boost) = {
@@ -3183,6 +3273,67 @@ mod take_tests {
             .try_acquire_capture(CaptureOwner::Dictation, false)
             .expect("Dictation must still acquire while previous take is pending");
         drop(dict_while_pending);
+    }
+
+    #[test]
+    fn capture_refusal_names_why_and_agrees_with_try_acquire() {
+        let flow = test_flow();
+        // Free: the agent starts, and there is no reason to log.
+        assert_eq!(flow.capture_refusal(CaptureOwner::Agent, false), None);
+
+        // Each reason, and try_acquire refuses exactly then.
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, true),
+            Some("a ilha está com o teclado")
+        );
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, true)
+            .is_none());
+
+        flow.pending.store(1, Ordering::SeqCst);
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, false),
+            Some("um ditado ainda está sendo transcrito")
+        );
+        assert!(flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .is_none());
+        // Dictation is never held back by a pending take.
+        assert_eq!(flow.capture_refusal(CaptureOwner::Dictation, false), None);
+        flow.pending.store(0, Ordering::SeqCst);
+
+        let dict = flow
+            .try_acquire_capture(CaptureOwner::Dictation, false)
+            .expect("dictation starts");
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, false),
+            Some("o ditado está gravando")
+        );
+        drop(dict);
+
+        // The take written out, the agent starts right after a dictation.
+        assert_eq!(flow.capture_refusal(CaptureOwner::Agent, false), None);
+        let agent = flow
+            .try_acquire_capture(CaptureOwner::Agent, false)
+            .expect("agent starts once the dictation is done");
+        assert_eq!(
+            flow.capture_refusal(CaptureOwner::Agent, false),
+            Some("o agente já está gravando")
+        );
+        drop(agent);
+    }
+
+    #[test]
+    fn begin_asks_whether_the_pill_really_holds_the_keyboard() {
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let begin = src
+            .split("fn begin(app: &AppHandle")
+            .nth(1)
+            .and_then(|s| s.split("\n}\n").next())
+            .expect("begin body");
+        assert!(begin.contains("pill::holds_keyboard(app)"));
+        assert!(!begin.contains("pill::is_focused(app)"));
+        assert!(begin.contains("agente: não começou"));
     }
 
     #[test]
