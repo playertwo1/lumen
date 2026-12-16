@@ -16,6 +16,8 @@ on:
       - 'docs/ANDROID_LINK.md'
       - 'docs/RELAY_LINK.md'
       - '.github/workflows/phone-link.yml'
+      - '.github/scripts/phone-link-escopo.sh'
+      - 'tests/ci/phone-link-escopo.test.sh'
   push:
     branches: [main]
     paths:
@@ -28,6 +30,8 @@ on:
       - 'docs/ANDROID_LINK.md'
       - 'docs/RELAY_LINK.md'
       - '.github/workflows/phone-link.yml'
+      - '.github/scripts/phone-link-escopo.sh'
+      - 'tests/ci/phone-link-escopo.test.sh'
   workflow_dispatch:
 
 permissions:
