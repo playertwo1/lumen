@@ -3062,16 +3062,16 @@ mod tests {
     #[test]
     fn aviso_do_proativo_nao_leva_o_chat_no_id_nem_no_assunto() {
         let aviso = estado::Aviso {
-            key: "cobrar:5511999990000@c.us:m1".into(),
+            key: "cobrar:contato-ficticio@c.us:m1".into(),
             kind: crate::proativo::dose::Kind::Waiting,
-            chat_id: "5511999990000@c.us".into(),
+            chat_id: "contato-ficticio@c.us".into(),
             ref_id: String::new(),
             at_ms: 7,
             state: estado::AState::New,
         };
         let s = aviso_proativo(&aviso, Prioridade::Alta);
         assert!(s.id.starts_with(PREFIXO_PROATIVO));
-        assert!(!s.id.contains("5511") && !s.assunto.contains("5511"));
+        assert!(!s.id.contains("contato-ficticio") && !s.assunto.contains("contato-ficticio"));
         assert_eq!(s.prioridade, Prioridade::Alta);
         assert_eq!(s.criado_ms, 7);
     }
