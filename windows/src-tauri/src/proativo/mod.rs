@@ -35,6 +35,7 @@ pub mod politica;
 pub mod promessa;
 pub mod proposta;
 pub mod proposta_hub;
+pub mod reserva;
 pub mod silencio;
 pub mod sugestao;
 
