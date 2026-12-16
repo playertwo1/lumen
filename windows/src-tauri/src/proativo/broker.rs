@@ -915,8 +915,9 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
 //
 // Sem modo ativo, `silencio::triar` devolve tudo como `Entregar` e nada é retido nem liberado: o
 // comportamento é o de antes. Com concentração, o lote novo vai aos retidos (`silencio.json`) e os
-// retidos de cada origem saem agrupados quando o modo termina, na próxima tentativa de entrega
-// (sem timer, D10). Pausa global descarta. Os ids guardados não levam texto nem chat real.
+// retidos de cada origem saem agrupados quando o modo termina: no primeiro tick depois do fim
+// (o ciclo de 60 s que já existe, `proativo::after_cycle` e o agendador do vigia, sem timer novo;
+// AP05.3). Pausa global descarta. Os ids guardados não levam texto nem chat real.
 
 /// Minuto do dia no fuso do dono, para a janela de silêncio do núcleo.
 pub(super) fn minuto_do_dia(now_ms: i64) -> u32 {
