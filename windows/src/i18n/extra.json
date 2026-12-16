@@ -11112,6 +11112,12 @@
     "End focus": {
       "pt-BR": "Encerrar concentração"
     },
+    "Focus for 1 h": {
+      "pt-BR": "Concentração 1 h"
+    },
+    "End focus until {time}": {
+      "pt-BR": "Encerrar concentração (até {time})"
+    },
     "30 min": {
       "pt-BR": "30 min"
     },

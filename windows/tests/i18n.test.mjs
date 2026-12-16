@@ -885,6 +885,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Focus until {time}",
   "No focus time is on.",
   "End focus",
+  "Focus for 1 h",
+  "End focus until {time}",
   "30 min",
   "1 h",
   "2 h",

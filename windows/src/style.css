@@ -227,6 +227,32 @@ body {
 #observacao-indicator[data-situacao="pausada"] .dot { background: #F5A524; }
 #observacao-indicator:focus-visible { outline: 2px solid #3B9EFF; outline-offset: 2px; }
 
+/* AP05: indicador da concentração, logo abaixo do da observação e no mesmo estilo. Some com hidden. */
+#concentracao-indicator {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 68px);
+  left: 50%;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.92);
+  color: #E1E3E6;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+#concentracao-indicator[hidden] { display: none; }
+#concentracao-indicator .dot { width: 6px; height: 6px; border-radius: 50%; background: #E99A3D; }
+#concentracao-indicator:focus-visible { outline: 2px solid #E99A3D; outline-offset: 2px; }
+
 /* The vitals line hangs off the island on the side away from the screen edge,
    following the same `island-dock` data as the island itself. */
 #island[data-edge="bottom"] #vitals-line,

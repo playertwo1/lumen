@@ -20,6 +20,12 @@ import {
   type ReleaseTrapOptions,
 } from "./a11y";
 import { ICONS } from "./icons";
+import {
+  alternarConcentracao,
+  assinarConcentracao,
+  lerConcentracao,
+  rotuloDoItemConcentracao,
+} from "../island/concentracao";
 import { Ticker } from "./ticker";
 import { collectAttentionFromState } from "../core/attention";
 import { State, type AgentTask } from "../core/state";
@@ -385,6 +391,20 @@ export function buildHeader(
     stroke: 1.6,
     onSelect: () => actions.toggleSound(),
   });
+  // AP05: liga a concentração por uma hora ou encerra a que está em curso (o rótulo mostra até quando).
+  const itemFoco = makeMenuItem({
+    action: "concentracao",
+    label: tl("Focus for 1 h"),
+    icon: "bellSlash",
+    stroke: 1.6,
+    onSelect: () => {
+      actions.blip();
+      void alternarConcentracao();
+    },
+  });
+  assinarConcentracao((estado) => {
+    itemFoco.labelEl.textContent = rotuloDoItemConcentracao(estado, Date.now());
+  });
   const itemSettings = makeMenuItem({
     action: "settings",
     label: "Ajustes",
@@ -411,6 +431,7 @@ export function buildHeader(
     itemCompanion.btn,
     h("div", { class: "header-mais-sep", role: "separator" }),
     itemSound.btn,
+    itemFoco.btn,
     itemSettings.btn,
   );
   maisMenu.hidden = true;
@@ -431,6 +452,8 @@ export function buildHeader(
       maisBtn.classList.add("on");
       actions.holdOpen(true);
       actions.menuOpenChanged?.(true);
+      // AP05: o rótulo da concentração mostra o prazo real, então lê o Rust ao abrir.
+      void lerConcentracao();
     },
     onClose: () => {
       maisMenu.hidden = true;

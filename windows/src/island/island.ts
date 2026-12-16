@@ -75,6 +75,10 @@ import {
   type VisaoObservacao,
   montarIndicadorObservacao,
 } from "./observacao";
+import {
+  iniciarConcentracao,
+  montarIndicadorConcentracao,
+} from "./concentracao";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
@@ -293,6 +297,8 @@ export class Island {
   private vitalsLine!: HTMLElement;
   /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
   private observacao!: IndicadorObservacao;
+  /** AP05: o indicador da concentração (aparece só com ela em curso). */
+  private concentracaoEl!: HTMLElement;
   private vitalsDot!: HTMLElement;
   private vitalsText!: HTMLElement;
   private vitalsTimer: number | null = null;
@@ -440,6 +446,7 @@ export class Island {
     });
     this.refreshVitalsSampling();
     void this.iniciarObservacao();
+    void iniciarConcentracao();
   }
 
   /**
@@ -813,6 +820,7 @@ export class Island {
     this.observacao = montarIndicadorObservacao(() => {
       void this.encerrarObservacao();
     });
+    this.concentracaoEl = montarIndicadorConcentracao();
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -958,6 +966,7 @@ export class Island {
       this.countdown,
       this.vitalsLine,
       this.observacao.el,
+      this.concentracaoEl,
     );
 
     const dpr = Math.min(2, window.devicePixelRatio || 1);

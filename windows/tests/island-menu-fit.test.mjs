@@ -64,26 +64,26 @@ test("a short menu on the notch needs no room and fits as it is", () => {
 });
 
 test("the notch menu grows the window just enough to show every item", () => {
-  // The eleven-item menu is about 281 px: 40 px down from the header plus its height is past 320.
+  // The menu with the focus item is about 307 px (281 px before it, plus one 26 px row): 40 px down from the header plus its height is past 320.
   const fit = menuFit({
     dock: { edge: "top", along: "center" },
     island: { w: ISLAND_W, h: 160 },
     baseH: PANEL_H,
-    menu: { w: 220, h: 281 },
+    menu: { w: 220, h: 307 },
   });
   assert.equal(fit.up, false);
-  assert.ok(fit.room >= MENU_TOP + 281 - PANEL_H, `room ${fit.room}`);
+  assert.ok(fit.room >= MENU_TOP + 307 - PANEL_H, `room ${fit.room}`);
   assert.ok(
-    fit.room <= 2 + MENU_TOP + 281 - PANEL_H,
+    fit.room <= 2 + MENU_TOP + 307 - PANEL_H,
     `no more room than needed: ${fit.room}`,
   );
-  assert.ok(fit.maxHeight >= 281, "no scroll when the room is granted");
+  assert.ok(fit.maxHeight >= 307, "no scroll when the room is granted");
 });
 
 test("with the menu open, every corner, edge and island height keeps the whole menu inside the window", () => {
   for (const dock of DOCKS) {
     for (const islandH of [160, 204, 232, 300]) {
-      for (const menuH of [120, 281]) {
+      for (const menuH of [120, 281, 307]) {
         const fit = menuFit({
           dock,
           island: { w: ISLAND_W, h: islandH },
@@ -121,9 +121,9 @@ test("the click area holds the island and the whole menu, so every item takes th
       dock,
       island: { w: ISLAND_W, h: islandH },
       baseH: PANEL_H,
-      menu: { w: 220, h: 281 },
+      menu: { w: 220, h: 307 },
     });
-    const p = place(dock, islandH, fit, 281);
+    const p = place(dock, islandH, fit, 307);
     const area = clickArea(p.island, p.menu);
     for (const r of [p.island, p.menu]) {
       assert.ok(
@@ -143,11 +143,11 @@ test("a bottom dock opens the menu above the island, with the gap", () => {
     dock: { edge: "bottom", along: "center" },
     island: { w: ISLAND_W, h: 160 },
     baseH: PANEL_H,
-    menu: { w: 220, h: 281 },
+    menu: { w: 220, h: 307 },
   });
   assert.equal(fit.up, true);
-  assert.equal(fit.top, -(MENU_GAP + 281));
-  const p = place({ edge: "bottom", along: "center" }, 160, fit, 281);
+  assert.equal(fit.top, -(MENU_GAP + 307));
+  const p = place({ edge: "bottom", along: "center" }, 160, fit, 307);
   assert.ok(p.menu.y >= 0);
   assert.ok(
     p.menu.y + p.menu.h <= p.island.y - MENU_GAP + 0.5,
@@ -184,9 +184,9 @@ test("clickArea is the bounding box of the island and the menu", () => {
   assert.deepEqual(
     clickArea(
       { x: 40, y: 0, w: 640, h: 160 },
-      { x: 420, y: 40, w: 220, h: 281 },
+      { x: 420, y: 40, w: 220, h: 307 },
     ),
-    { x: 40, y: 0, w: 640, h: 321 },
+    { x: 40, y: 0, w: 640, h: 347 },
   );
   assert.deepEqual(
     clickArea(

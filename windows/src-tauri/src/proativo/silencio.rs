@@ -21,7 +21,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use tauri::WebviewWindow;
+use tauri::{Emitter, WebviewWindow};
 
 use super::dose::{Clock, SystemClock};
 use super::estado::hash_id;
@@ -861,6 +861,8 @@ pub fn proativo_silencio_definir(
         PedidoSilencio::Privado { ligado } => definir_privado(ligado),
         PedidoSilencio::PausaGlobal { ligada } => definir_pausa_global(ligada),
     }
+    // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
+    let _ = window.emit("proativo-silencio-changed", ());
     Ok(estado_no_app(agora))
 }
 
