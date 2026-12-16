@@ -829,11 +829,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     ],
     sections: [
       {
-        id: "avisos.quiet",
-        title: N_("Quiet hours"),
-        terms: [N_("Notices"), N_("Your promises")],
-      },
-      {
         id: "avisos.silencio",
         title: N_("Silence"),
         terms: [N_("Focus time"), N_("Private mode"), N_("Global pause")],
@@ -848,6 +843,11 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "pausa global",
           "global pause",
         ],
+      },
+      {
+        id: "avisos.quiet",
+        title: N_("Quiet hours"),
+        terms: [N_("Notices"), N_("Your promises")],
       },
     ],
   },
@@ -895,7 +895,12 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       {
         id: "rotinas.missoes",
         title: N_("Missions"),
-        terms: [N_("Missions")],
+        terms: [
+          N_("Missions"),
+          N_("Expected result"),
+          N_("Permissions"),
+          N_("Next run"),
+        ],
         keywords: ["missoes", "missao", "missions", "mission"],
       },
     ],

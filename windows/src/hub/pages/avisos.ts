@@ -481,7 +481,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
             { modo: "privado", ligado: !s.privado },
             privateHeading,
           ),
-        s.privado ? "" : "primary",
+        "",
         true,
       ),
     );

@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { readdirSync, readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -2168,7 +2169,7 @@ test("SettingsSearch - every section in PAGE_SEARCH_META resolves to a rendered 
   }
 });
 
-test("SettingsSearch - indexes avisos.silencio and rotinas.missoes in English and Portuguese, and updates general.language term", () => {
+test("SettingsSearch and CommandIndex - indexes avisos.silencio and rotinas.missoes in English and Portuguese, and updates general.language term", () => {
   const getPageTitle = (id) =>
     ALL_PAGES.find((p) => p.id === id)?.title() ?? id;
 
@@ -2203,6 +2204,24 @@ test("SettingsSearch - indexes avisos.silencio and rotinas.missoes in English an
       const pages = visibleSearchPages("windows", true);
       const visible = new Set(pages.map((p) => p.id));
 
+      const index = createCommandIndex({
+        getPages: () => pages,
+        getPageTitle,
+        getPageIcon: () => "",
+        getVisiblePages: () => visible,
+        getPlatform: () => "windows",
+        getDictationEnabled: () => false,
+        loadLocalData: async () => ({
+          tasks: [],
+          notes: [],
+          snippets: [],
+          dictionary: [],
+          kanban: [],
+          agentSessions: [],
+          clipboard: [],
+        }),
+      });
+
       for (const query of silenceQueries) {
         const hits = searchSettings(query, getPageTitle, {
           pages,
@@ -2234,6 +2253,25 @@ test("SettingsSearch - indexes avisos.silencio and rotinas.missoes in English an
               h.entry.page === "rotinas",
           ),
           `${lang}: query "${query}" must match rotinas.missoes`,
+        );
+      }
+
+      for (const [query, expectedAnchor, expectedPage] of [
+        ["silencio", "avisos.silencio", "avisos"],
+        ["focus time", "avisos.silencio", "avisos"],
+        ["missoes", "rotinas.missoes", "rotinas"],
+        ["missions", "rotinas.missoes", "rotinas"],
+      ]) {
+        const groups = index.query(query, "all");
+        const settingItems = groups.flatMap((g) => g.items);
+        assert.ok(
+          settingItems.some(
+            (item) =>
+              item.kind === "setting" &&
+              item.anchor === expectedAnchor &&
+              item.page === expectedPage,
+          ),
+          `${lang} (${query}): createCommandIndex().query must return anchor ${expectedAnchor}`,
         );
       }
     });
@@ -2315,4 +2353,139 @@ test("SettingsSearch - omits general.language and language synonyms when __LUMEN
   assert.equal(result.idiomaQueryMatchesGeneralLang, false);
   assert.equal(result.silencioQueryMatchesAnchor, true);
   assert.equal(result.missoesQueryMatchesAnchor, true);
+});
+
+function walkTsFiles(dir) {
+  const files = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...walkTsFiles(full));
+    } else if (entry.name.endsWith(".ts")) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+function scanRegisteredAnchors(windowsDir) {
+  const files = [
+    ...walkTsFiles(join(windowsDir, "src", "hub")),
+    ...walkTsFiles(join(windowsDir, "src", "settings")),
+  ];
+  const anchors = new Set();
+  const dynamicPrefixes = new Set();
+
+  for (const file of files) {
+    const src = readFileSync(file, "utf8");
+    for (const m of src.matchAll(
+      /\b(?:anchor|anchorGroup|setAnchor)\s*\(\s*["'`]([^"'`]+)["'`]/g,
+    )) {
+      anchors.add(m[1]);
+    }
+    for (const m of src.matchAll(/\.dataset\.anchor\s*=\s*([^\n;]+)/g)) {
+      for (const lit of m[1].matchAll(
+        /["']([a-zA-Z0-9_.-]+\.[a-zA-Z0-9_.-]+)["']/g,
+      )) {
+        anchors.add(lit[1]);
+      }
+    }
+    for (const m of src.matchAll(
+      /\banchorId\s*:\s*`([a-zA-Z0-9_.-]+\.)\$\{/g,
+    )) {
+      dynamicPrefixes.add(m[1]);
+    }
+  }
+  return { anchors, dynamicPrefixes };
+}
+
+function checkAnchorSearchParity({
+  codeAnchors,
+  dynamicPrefixes = new Set(),
+  entryIds,
+  allowUnindexed = {},
+}) {
+  const entrySet = new Set(entryIds);
+  const unindexed = [];
+  for (const id of [...codeAnchors].sort()) {
+    if (!entrySet.has(id) && !(id in allowUnindexed)) {
+      unindexed.push(id);
+    }
+  }
+  const stale = [];
+  for (const id of [...entrySet].sort()) {
+    const coveredByDynamic = [...dynamicPrefixes].some((prefix) =>
+      id.startsWith(prefix),
+    );
+    if (!codeAnchors.has(id) && !coveredByDynamic) {
+      stale.push(id);
+    }
+  }
+  return { unindexed, stale };
+}
+
+test("SettingsSearch - bidirectional anchor parity between hub/settings source and Windows SETTINGS_ENTRIES", () => {
+  const windowsDir = join(dirname(fileURLToPath(import.meta.url)), "..");
+  const { anchors, dynamicPrefixes } = scanRegisteredAnchors(windowsDir);
+
+  const script = `
+    globalThis.__LUMEN_WINDOWS__ = true;
+    const { SETTINGS_ENTRIES } = await import("./src/hub/search.ts");
+    console.log(JSON.stringify(SETTINGS_ENTRIES.map((e) => e.id)));
+  `;
+  const raw = execFileSync(
+    process.execPath,
+    ["--import", "./tests/setup.mjs", "--input-type=module", "-e", script],
+    { cwd: windowsDir, encoding: "utf8" },
+  );
+  const windowsEntryIds = JSON.parse(raw.trim().split("\n").at(-1));
+
+  // Explicit allowlist for flag-gated or intentionally non-searchable anchors only.
+  const ALLOW_UNINDEXED_ANCHORS = {
+    "general.language":
+      "Hidden on Windows builds (LUMEN_WINDOWS locks UI to pt-BR).",
+    "avisos.memoria":
+      "AP05a learned-memory sub-card on Notices, intentionally non-searchable.",
+    "avisos.previa":
+      "AP05.1 dry-run preview sub-card on Notices, intentionally non-searchable.",
+    "rotinas.contas":
+      "AP05d agent-accounts sub-card on Routines, intentionally non-searchable.",
+    "rotinas.propostas":
+      "AP05c routine-proposals sub-card on Routines, intentionally non-searchable.",
+  };
+
+  const result = checkAnchorSearchParity({
+    codeAnchors: anchors,
+    dynamicPrefixes,
+    entryIds: windowsEntryIds,
+    allowUnindexed: ALLOW_UNINDEXED_ANCHORS,
+  });
+
+  assert.deepEqual(
+    result.unindexed,
+    [],
+    `Unindexed anchors missing from PAGE_SEARCH_META:\n${result.unindexed.join("\n")}`,
+  );
+  assert.deepEqual(
+    result.stale,
+    [],
+    `Stale PAGE_SEARCH_META entries with no matching anchor in code:\n${result.stale.join("\n")}`,
+  );
+
+  // Verify the parity guard fails when an unindexed anchor or stale meta entry is introduced.
+  const withUnindexed = checkAnchorSearchParity({
+    codeAnchors: new Set([...anchors, "avisos.unindexedTest"]),
+    dynamicPrefixes,
+    entryIds: windowsEntryIds,
+    allowUnindexed: ALLOW_UNINDEXED_ANCHORS,
+  });
+  assert.deepEqual(withUnindexed.unindexed, ["avisos.unindexedTest"]);
+
+  const withStale = checkAnchorSearchParity({
+    codeAnchors: anchors,
+    dynamicPrefixes,
+    entryIds: [...windowsEntryIds, "general.staleTest"],
+    allowUnindexed: ALLOW_UNINDEXED_ANCHORS,
+  });
+  assert.deepEqual(withStale.stale, ["general.staleTest"]);
 });
