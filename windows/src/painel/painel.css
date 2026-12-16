@@ -3104,6 +3104,46 @@ button.pn-q-open:focus-visible {
   pointer-events: none;
 }
 
+/* Cartão do Orbit na ilha: Concluir, Prazo e alarme e o editor de data e hora. */
+.pn-q-edit {
+  all: unset;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  cursor: pointer;
+  padding: 3px 10px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: var(--hub-card);
+  color: var(--hub-body);
+  font: 500 12px var(--hub-font);
+}
+
+.pn-q-edit:hover,
+.pn-q-edit:focus-visible {
+  border-color: var(--hub-accent);
+}
+
+.pn-q-edit:disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.pn-q-orbit-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.pn-q-orbit-fields {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .pn-q-move {
   max-width: 100%;
   padding: 3px 8px;

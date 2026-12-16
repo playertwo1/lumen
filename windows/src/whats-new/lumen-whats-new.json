@@ -1,6 +1,111 @@
 {
   "releases": [
     {
+      "version": "0.8.14",
+      "items": [
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Silêncio sob controle"
+          },
+          "detail": {
+            "pt-BR": "Concentração de 30 min a 2 h, modo privado e pausa na página Avisos, com a contagem do que ficou retido."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Pauta de hoje no Meu dia"
+          },
+          "detail": {
+            "pt-BR": "Um bloco com o que pede atenção hoje; em Abrir, você vai direto à tarefa, agenda ou conversa."
+          }
+        },
+        {
+          "icon": "bolt",
+          "title": {
+            "pt-BR": "Rotinas só com sua aprovação"
+          },
+          "detail": {
+            "pt-BR": "Missões podem ser pausadas ou canceladas, e nenhuma proposta de rotina roda antes de você aprovar."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Memória e radar sob seu controle"
+          },
+          "detail": {
+            "pt-BR": "Veja o que o Lumen lembra de você, apague o que quiser e escolha os interesses do radar."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.8.13",
+      "items": [
+        {
+          "icon": "mic",
+          "title": {
+            "pt-BR": "Microfone mais estável"
+          },
+          "detail": {
+            "pt-BR": "Pequenas falhas do driver de áudio não interrompem mais o ditado."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Menu da ilha inteiro"
+          },
+          "detail": {
+            "pt-BR": "Todos os itens do menu ⋯ ficam dentro da ilha e podem ser clicados."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Meu dia mais limpo"
+          },
+          "detail": {
+            "pt-BR": "Mensagens, agenda e tarefas no lugar dos agentes."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.8.12",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Orbit no Quadro"
+          },
+          "detail": {
+            "pt-BR": "Conclua ou remarque o prazo das pendências do Orbit direto no cartão do painel."
+          }
+        },
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Clima dos próximos dias"
+          },
+          "detail": {
+            "pt-BR": "A previsão mostra máxima, mínima e chance de chuva de cada dia."
+          }
+        },
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Repositórios com um clique"
+          },
+          "detail": {
+            "pt-BR": "Os repositórios da sua conta do GitHub aparecem numa lista para escolher."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.8.11",
       "items": [
         {

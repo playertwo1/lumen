@@ -36,6 +36,7 @@ mod clipboard;
 mod codex_plan;
 mod computer_use;
 mod config_file;
+mod cotas_openusage;
 mod delegar;
 mod delegar_contas;
 mod delegar_quadro;
@@ -372,6 +373,20 @@ fn fullscreen_set_pending(state: State<fullscreen::FullscreenControl>, pending: 
 }
 
 /// The front end pushes the island shape (in window-logical px); Rust decides click-through from it.
+/// The page's "⋯" menu opens or closes: the window grows by `room` px under the island, so the whole
+/// menu is inside the window and takes clicks (island::set_menu_room).
+#[tauri::command]
+fn set_island_menu_room(app: AppHandle, shared: State<Shared>, room: f64) {
+    if shared.gate.collapsed.load(Ordering::Relaxed) {
+        island::set_menu_room(0.0);
+        return;
+    }
+    island::set_menu_room(room);
+    let pref = shared.settings.lock().unwrap().screen.clone();
+    island::apply_geometry(&app, &pref, None);
+    island::refresh_click_through(&app, &shared.gate);
+}
+
 #[tauri::command]
 fn set_island_rect(app: AppHandle, shared: State<Shared>, x: f64, y: f64, width: f64, height: f64) {
     if !x.is_finite() || !y.is_finite() || !width.is_finite() || !height.is_finite() {
@@ -885,6 +900,17 @@ async fn agy_plan_usage() -> Option<serde_json::Value> {
         .flatten()
 }
 
+/// As cotas do OpenUsage para a aba Agentes do painel: lidas quando o painel abre, nunca num timer.
+#[tauri::command]
+async fn openusage_cotas() -> cotas_openusage::Resposta {
+    tauri::async_runtime::spawn_blocking(cotas_openusage::ler)
+        .await
+        .unwrap_or(cotas_openusage::Resposta {
+            estado: "indisponivel",
+            contas: Vec::new(),
+        })
+}
+
 /// Read-only token totals from the local Codex rollout history.
 #[tauri::command]
 async fn agent_usage_read() -> agent_usage::Snapshot {
@@ -1256,10 +1282,16 @@ async fn refresh_integration(app: AppHandle, id: String) {
 }
 
 /// The GitHub card was opened: refetch its `section` ("pulse" or "activity")
-/// if it is stale. The pollers still decline while the pill is off or paused.
+/// if it is stale. The background loops still decline while the pill is off
+/// or paused; the GitHub tab of the big panel reads the pulse on its own when
+/// an account is connected (`github_refresh_for_panel`).
 #[tauri::command]
-fn github_refresh(section: String) {
-    integrations::github_refresh_if_stale(&section);
+fn github_refresh(app: tauri::AppHandle, section: String) {
+    if section == "pulse" {
+        integrations::github_refresh_for_panel(app);
+    } else {
+        integrations::github_refresh_if_stale(&section);
+    }
 }
 
 /// Lets the island write to the same log as the Rust side.
@@ -1552,6 +1584,7 @@ pub fn run() {
             set_collapsed,
             fullscreen_set_pending,
             set_island_rect,
+            set_island_menu_room,
             focus_window,
             reposition,
             fit_zoom,
@@ -1574,12 +1607,19 @@ pub fn run() {
             computer_use::computador_todos_apps,
             computer_use::computador_aprovacao,
             computer_use::computador_shift_direito,
+            computer_use::computador_atalho_agente,
+            computer_use::computador_modo_agente,
             computer_use::computador_diagnostico,
             web::web_config,
             web::web_estado,
             web::web_ligar,
             web::web_dominios,
+            web::web_todos_sites,
             web::web_diagnostico,
+            web::web_abrir_navegador,
+            web::web_navegador,
+            web::web_navegador_definir,
+            web::web_abrir_inspecao,
             ajudantes::ajudantes_listar,
             ajudantes::ajudantes_gravar,
             ajudantes::ajudantes_remover,
@@ -1613,6 +1653,7 @@ pub fn run() {
             codex_plan_usage,
             agy_plan_usage,
             agent_usage_read,
+            openusage_cotas,
             approval_decision,
             #[cfg(windows)]
             permission_toast_show,
@@ -1666,6 +1707,7 @@ pub fn run() {
             backup::backup_cancelar,
             backup::backup_restaurar,
             github_conta::github_conta_estado,
+            github_conta::github_conta_repos,
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
             github_conta::github_conta_entrar,
@@ -1801,11 +1843,17 @@ pub fn run() {
             orbit::orbit_create,
             proativo::proativo_view,
             proativo::proativo_em_silencio,
+            proativo::proativo_observacao,
+            proativo::proativo_observacao_ligar,
+            proativo::proativo_observacao_encerrar,
             proativo::broker::proativo_briefing_entregue,
             proativo::broker::proativo_marcar_briefing,
             proativo::broker::proativo_compromisso_entregue,
             proativo::broker::proativo_marcar_compromisso,
             proativo::broker::proativo_confirmar_entrega,
+            proativo::broker::proativo_responder,
+            proativo::permissoes::proativo_permissoes,
+            proativo::permissoes::proativo_permitir_canal,
             proativo::proativo_dismiss,
             proativo::proativo_followup_draft,
             proativo::proativo_propose_routine,
@@ -1823,7 +1871,32 @@ pub fn run() {
             proativo::proativo_set_quiet,
             proativo::proativo_feedback,
             proativo::proativo_delete_rule,
+            proativo::silencio::proativo_silencio_estado,
+            proativo::silencio::proativo_silencio_definir,
+            proativo::silencio::proativo_previa,
+            proativo::missao::proativo_missoes,
+            proativo::missao::proativo_missao_acao,
+            proativo::proposta_hub::proativo_propostas,
+            proativo::proposta_hub::proativo_proposta_editar,
+            proativo::proposta_hub::proativo_proposta_aprovar,
+            proativo::proposta_hub::proativo_proposta_recusar,
+            proativo::proposta_hub::proativo_proposta_simular,
+            proativo::proposta_hub::proativo_proposta_versoes,
+            proativo::proposta_hub::proativo_proposta_comparar,
+            proativo::proposta_hub::proativo_proposta_restaurar,
+            proativo::memoria_hub::proativo_memoria,
+            proativo::memoria_hub::proativo_memoria_esquecer,
+            proativo::memoria_hub::proativo_memoria_esquecer_tudo,
+            proativo::escolha_hub::proativo_escolha,
+            proativo::escolha_hub::proativo_escolha_fixar,
+            proativo::escolha_hub::proativo_escolha_configurar,
+            proativo::escolha_hub::proativo_conta_sugerida,
+            proativo::escolha_hub::proativo_reserva,
+            proativo::escolha_hub::proativo_reserva_definir,
             vigia::vigia_view,
+            vigia::interesses::vigia_interesses,
+            vigia::interesses::vigia_interesse_criar,
+            vigia::interesses::vigia_interesse_acao,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
             vigia::vigia_add,
@@ -1834,6 +1907,7 @@ pub fn run() {
             vigia::vigia_check_now,
             vigia::vigia_summary_now,
             vigia::vigia_note_build,
+            vigia::vigia_pauta_do_dia,
             rotinas::rotinas_view,
             rotinas::rotinas_salvar,
             rotinas::rotinas_aprovar,
@@ -1857,6 +1931,9 @@ pub fn run() {
             painel::painel_wa_generate,
             painel::painel_approve,
             painel::painel_move,
+            painel::painel_orbit_cards,
+            painel::painel_orbit_complete,
+            painel::painel_orbit_reschedule,
             mail::painel::painel_mail_state,
             mail::painel::painel_mail_detail,
             mail::painel::painel_mail_reply,
@@ -2009,6 +2086,11 @@ pub fn run() {
             #[cfg(windows)]
             app.manage(fullscreen::FullscreenControl::default());
             secrets::warm_up();
+            // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
+            proativo::silencio::carregar_na_partida();
+            proativo::missao::carregar_na_partida();
+            // AP02: os interesses do radar (e a fila retida) voltam na partida.
+            vigia::interesses::carregar_na_partida();
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));

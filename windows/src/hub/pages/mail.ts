@@ -1026,6 +1026,7 @@ function mailCraftTriageCard(
         };
         const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
           actionButton(labelText, () => MailBridge.actChecked(m, "delete"), {
+            // Dupla confirmação (J3, spec 2026-12-05-j3-email-limpeza): o primeiro clique arma "Apagar?".
             confirm: `${labelText}?`,
             removeRow: gone("Excluídos"),
             kind: "danger",

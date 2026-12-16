@@ -157,6 +157,7 @@ impl Cofre for CofreReal {
             secrets::GOOGLE_INTERNAL_KEYS,
             secrets::PESSOAL_INTERNAL_KEYS,
             secrets::CHAT_PROPRIO_INTERNAL_KEYS,
+            secrets::PROATIVO_INTERNAL_KEYS,
         ] {
             out.extend(lista.iter().filter_map(|k| secrets::get_internal(k)));
         }
