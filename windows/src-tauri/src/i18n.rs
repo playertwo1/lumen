@@ -1262,6 +1262,18 @@ mod tests {
             "No account chosen now",
             "Why: {reason}",
             "Could not load agent accounts right now. Try again.",
+            "Radar interests",
+            "Topics the radar follows in the sources you allowed. A topic Lumen suggests only becomes a notice after you accept it.",
+            "No interests yet.",
+            "Written by you",
+            "Suggested by Lumen",
+            "Since {when}",
+            "Accept",
+            "Decline",
+            "Suggested, waiting for you",
+            "Remove the interest “{name}”? Notices held for it are dropped too.",
+            "Could not read the radar interests.",
+            "Active topics",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

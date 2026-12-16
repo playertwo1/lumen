@@ -1875,6 +1875,8 @@ pub fn run() {
             proativo::escolha_hub::proativo_escolha,
             proativo::escolha_hub::proativo_escolha_fixar,
             vigia::vigia_view,
+            vigia::interesses::vigia_interesses,
+            vigia::interesses::vigia_interesse_acao,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
             vigia::vigia_add,
@@ -2067,6 +2069,8 @@ pub fn run() {
             // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
             proativo::silencio::carregar_na_partida();
             proativo::missao::carregar_na_partida();
+            // AP02: os interesses do radar (e a fila retida) voltam na partida.
+            vigia::interesses::carregar_na_partida();
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));
