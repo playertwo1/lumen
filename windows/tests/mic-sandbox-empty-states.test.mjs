@@ -462,7 +462,7 @@ test("notes.ts, vigia.ts, and rotinas.ts show actionable empty states and routin
   assert.ok(nameInput, "draft form opened");
   assert.equal(nameInput.value || nameInput.getAttribute("value"), "Modo foco");
   assert.deepEqual(
-    invoked.map((c) => c[0]),
+    invoked.map((c) => c[0]).filter((c) => c !== "proativo_missoes"),
     ["rotinas_view"],
     "clicking template chip never saves or runs automatically",
   );

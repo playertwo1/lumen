@@ -11171,6 +11171,81 @@
     },
     "Held by silence: {count}": {
       "pt-BR": "Retidos pelo silêncio: {count}"
+    },
+    "Missions": {
+      "pt-BR": "Missões"
+    },
+    "No missions yet. Nothing runs without your approval.": {
+      "pt-BR": "Nenhuma missão ainda. Nada roda sem a sua aprovação."
+    },
+    "Could not load your missions right now.": {
+      "pt-BR": "Não foi possível carregar as missões agora."
+    },
+    "State": {
+      "pt-BR": "Estado"
+    },
+    "Expected result": {
+      "pt-BR": "Resultado esperado"
+    },
+    "Not defined for this mission.": {
+      "pt-BR": "Não definido nesta missão."
+    },
+    "Steps": {
+      "pt-BR": "Etapas"
+    },
+    "{done} of {total} steps verified": {
+      "pt-BR": "{done} de {total} etapas verificadas"
+    },
+    "Mode": {
+      "pt-BR": "Modo"
+    },
+    "Next run": {
+      "pt-BR": "Próxima execução"
+    },
+    "No run scheduled": {
+      "pt-BR": "Nenhuma execução agendada"
+    },
+    "Still useful? It has no end date and has been active for 30 days or more.": {
+      "pt-BR": "Ainda é útil? Não tem prazo e está ativa há 30 dias ou mais."
+    },
+    "Cancel “{name}”? It cannot be undone.": {
+      "pt-BR": "Cancelar “{name}”? Não tem volta."
+    },
+    "Cancel mission": {
+      "pt-BR": "Cancelar missão"
+    },
+    "Active": {
+      "pt-BR": "Ativa"
+    },
+    "Only in the session": {
+      "pt-BR": "Só na sessão"
+    },
+    "Local background": {
+      "pt-BR": "Segundo plano local"
+    },
+    "Personal browser": {
+      "pt-BR": "Navegador pessoal"
+    },
+    "Isolated browser": {
+      "pt-BR": "Navegador isolado"
+    },
+    "PC available": {
+      "pt-BR": "PC disponível"
+    },
+    "Future server": {
+      "pt-BR": "Servidor futuro"
+    },
+    "Pauses only this mission. It stops before the next step.": {
+      "pt-BR": "Pausa só esta missão. Ela para antes do próximo passo."
+    },
+    "Resumes only with your approval of this version.": {
+      "pt-BR": "Retoma só com a sua aprovação desta versão."
+    },
+    "Approves the content you are reading now.": {
+      "pt-BR": "Aprova o conteúdo que você está vendo agora."
+    },
+    "Cancels for good. It cannot be resumed or approved again.": {
+      "pt-BR": "Cancela de vez. Não volta a rodar nem pode ser aprovada de novo."
     }
   }
 }

@@ -1,4 +1,4 @@
-// AP04: a execução e a ficha ficam nas fatias seguintes.
+// AP04: a execução fica nas fatias seguintes; a ficha no Hub já usa os comandos do fim do arquivo.
 #![allow(dead_code)]
 
 // A missão entre navegador e PC (AP04): uma tarefa com passos, aprovação e retomada. **Núcleo puro**:
@@ -19,6 +19,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use tauri::WebviewWindow;
 
 use super::dose::{Clock, SystemClock};
 use crate::mochi::guardas::canonico;
@@ -594,7 +595,7 @@ pub fn carregar_de(dir: &Path) -> Vec<Registro> {
 // Igual ao silêncio: `Missoes` é o único ponto de escrita do estado vivo. Cada mudança que altera
 // algo devolve uma `FotoMissoes`, entregue ao gravador de thread única na ordem de chegada. O envio
 // sai com a trava segura, para que a ordem de gravação seja a ordem das mudanças. Falha de gravação
-// vira registro de log sem conteúdo e nunca bloqueia a UI. Nenhum comando novo é exposto.
+// vira registro de log sem conteúdo e nunca bloqueia a UI. Os comandos expostos são só os da ficha (AP04.6, no fim do arquivo).
 
 /// Missões vivas no app. Carregadas na partida; a permissão nunca vem do disco.
 pub struct Missoes {
@@ -845,6 +846,124 @@ pub fn registrar_ultimo_passo_no_app(id: &str, passo_id: &str) -> Result<(), Str
     let foto = missoes.registrar_ultimo_passo(id, passo_id)?;
     gravar_depois(foto);
     Ok(())
+}
+
+// ── Ficha e comandos do Hub (AP04.6) ──────────────────────────────────────────
+//
+// O Hub recebe a ficha sem conteúdo: objetivo, nome das ferramentas das etapas, progresso, modo com
+// o motivo, permissões, estado e a impressão a aprovar. Não sai destino, argumento nem texto de
+// mensagem. Os comandos só aceitam a janela do Hub; toda mudança passa por `Missoes` e pela mesma
+// trava e gravador do resto do módulo.
+
+/// Ficha de uma missão como o Hub a recebe. Não tem destino, argumento nem texto de mensagem.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FichaPublica {
+    pub id: String,
+    pub objetivo: String,
+    /// Vazio enquanto a missão não guarda um resultado esperado próprio.
+    pub resultado_esperado: String,
+    /// Nome de cada ferramenta da missão, na ordem dos passos.
+    pub etapas: Vec<String>,
+    /// Passos até o último com efeito verificado, e o total.
+    pub progresso_feitos: usize,
+    pub progresso_total: usize,
+    pub modo: Modo,
+    pub motivo_modo: String,
+    pub permissoes: Vec<String>,
+    pub proxima_execucao_ms: Option<i64>,
+    pub estado: String,
+    pub revisar_utilidade: bool,
+    /// A impressão do conteúdo atual. Aprovar devolve esta mesma impressão.
+    pub impressao: String,
+}
+
+/// A ficha de uma missão. Sem prazo e sem data de criação no modelo, então a revisão de utilidade
+/// fica desligada até o modelo guardar essas informações.
+pub fn ficha_publica(r: &Registro) -> FichaPublica {
+    let m = &r.missao;
+    let base = montar_ficha(m, "", None, true, 0);
+    let feitos = r
+        .ultimo_passo_verificado
+        .as_ref()
+        .and_then(|id| m.passos.iter().position(|p| &p.id == id))
+        .map_or(0, |i| i + 1);
+    FichaPublica {
+        id: m.id.clone(),
+        objetivo: base.objetivo,
+        resultado_esperado: base.resultado_esperado,
+        etapas: base.etapas,
+        progresso_feitos: feitos,
+        progresso_total: m.passos.len(),
+        modo: base.modo,
+        motivo_modo: base.motivo_modo,
+        permissoes: base.permissoes,
+        proxima_execucao_ms: base.proxima_execucao_ms,
+        estado: base.estado,
+        revisar_utilidade: base.revisar_utilidade,
+        impressao: impressao(m),
+    }
+}
+
+/// Ação que o Hub pede sobre uma missão. Cancelar é confirmado no front, em dois cliques.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AcaoMissao {
+    Aprovar,
+    Pausar,
+    Retomar,
+    Cancelar,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct PedidoMissao {
+    pub id: String,
+    pub acao: AcaoMissao,
+    /// Obrigatória em `Aprovar`: a impressão que o dono viu na ficha.
+    #[serde(default)]
+    pub impressao: Option<String>,
+}
+
+/// Aplica o pedido ao estado vivo. Aprovar exige a impressão vista; retomar exige a aprovação da
+/// versão atual (núcleo); cancelar é irreversível. Devolve a foto a gravar, se algo mudou.
+pub fn aplicar_acao(
+    missoes: &mut Missoes,
+    pedido: &PedidoMissao,
+    agora_ms: i64,
+) -> Result<Option<FotoMissoes>, String> {
+    match pedido.acao {
+        AcaoMissao::Aprovar => {
+            let vista = pedido
+                .impressao
+                .as_deref()
+                .ok_or_else(|| "Revise a missão antes de aprovar.".to_string())?;
+            missoes.aprovar(&pedido.id, vista)
+        }
+        AcaoMissao::Pausar => missoes.pausar(&pedido.id),
+        AcaoMissao::Retomar => missoes.retomar(&pedido.id),
+        AcaoMissao::Cancelar => missoes.cancelar(&pedido.id, agora_ms),
+    }
+}
+
+/// Fichas de todas as missões do app, para o Hub. Só leitura.
+#[tauri::command]
+pub fn proativo_missoes(window: WebviewWindow) -> Result<Vec<FichaPublica>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let missoes = trancar();
+    Ok(missoes.registros().iter().map(ficha_publica).collect())
+}
+
+/// Pausar, retomar, cancelar ou aprovar uma missão. Devolve as fichas depois da mudança.
+#[tauri::command]
+pub fn proativo_missao_acao(
+    window: WebviewWindow,
+    pedido: PedidoMissao,
+) -> Result<Vec<FichaPublica>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let mut missoes = trancar();
+    let foto = aplicar_acao(&mut missoes, &pedido, SystemClock.now_ms())?;
+    gravar_depois(foto);
+    Ok(missoes.registros().iter().map(ficha_publica).collect())
 }
 
 #[cfg(test)]
@@ -1738,5 +1857,206 @@ mod tests {
         laco_de_gravacao(rx);
         assert!(relido(&dir).missao.pausada);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn pedido(id: &str, acao: AcaoMissao, impressao: Option<&str>) -> PedidoMissao {
+        PedidoMissao {
+            id: id.into(),
+            acao,
+            impressao: impressao.map(str::to_string),
+        }
+    }
+
+    fn com_missoes(dir: &Path, registros: Vec<Registro>) -> Missoes {
+        let _ = std::fs::remove_dir_all(dir);
+        salvar_em(dir, &registros);
+        Missoes::carregar(dir.to_path_buf())
+    }
+
+    #[test]
+    fn ficha_publica_nao_leva_destino_nem_argumento() {
+        let mut m = missao();
+        aprovar_atual(&mut m);
+        let r = Registro {
+            ultimo_passo_verificado: Some("p1".into()),
+            ..registro(m)
+        };
+        let ficha = ficha_publica(&r);
+        let json = serde_json::to_value(&ficha).unwrap();
+        let chaves: Vec<&str> = json
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        let mut esperadas = vec![
+            "id",
+            "objetivo",
+            "resultadoEsperado",
+            "etapas",
+            "progressoFeitos",
+            "progressoTotal",
+            "modo",
+            "motivoModo",
+            "permissoes",
+            "proximaExecucaoMs",
+            "estado",
+            "revisarUtilidade",
+            "impressao",
+        ];
+        let mut recebidas = chaves.clone();
+        recebidas.sort_unstable();
+        esperadas.sort_unstable();
+        assert_eq!(recebidas, esperadas, "só os campos da ficha, sem passos");
+        let texto = json.to_string();
+        assert!(!texto.contains("leitura:"), "o destino do passo não sai");
+        assert_eq!(ficha.etapas, vec!["pagina_ler".to_string()]);
+        assert_eq!((ficha.progresso_feitos, ficha.progresso_total), (1, 1));
+        assert_eq!(ficha.estado, "ativa");
+        assert_eq!(ficha.impressao, impressao(&r.missao));
+    }
+
+    #[test]
+    fn ficha_de_missao_sem_passo_verificado_comeca_em_zero_e_aguarda_aprovacao() {
+        let ficha = ficha_publica(&registro(missao()));
+        assert_eq!((ficha.progresso_feitos, ficha.progresso_total), (0, 1));
+        assert_eq!(ficha.estado, "aguardando aprovação");
+        assert!(!ficha.revisar_utilidade);
+    }
+
+    #[test]
+    fn retomar_sem_aprovacao_falha_e_a_missao_segue_pausada() {
+        let dir = pasta_de_teste("cmd-retomar");
+        let mut m = missao();
+        m.pausada = true;
+        let mut missoes = com_missoes(&dir, vec![registro(m)]);
+        let erro = aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Retomar, None),
+            agora(),
+        )
+        .unwrap_err();
+        assert!(erro.contains("aprovação"), "{erro}");
+        assert!(missoes.registros()[0].missao.pausada);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn aprovar_exige_a_impressao_vista_e_so_ela_vale() {
+        let dir = pasta_de_teste("cmd-aprovar");
+        let mut missoes = com_missoes(&dir, vec![registro(missao())]);
+        let impressao_vista = impressao(&missao());
+        assert!(aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Aprovar, None),
+            agora()
+        )
+        .is_err());
+        assert!(aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Aprovar, Some("impressao-antiga")),
+            agora()
+        )
+        .is_err());
+        assert!(aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Aprovar, Some(&impressao_vista)),
+            agora()
+        )
+        .is_ok());
+        assert_eq!(ficha_publica(&missoes.registros()[0]).estado, "ativa");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn cancelar_e_irreversivel_pelo_comando() {
+        let dir = pasta_de_teste("cmd-cancelar");
+        let mut m = missao();
+        aprovar_atual(&mut m);
+        let imp = impressao(&m);
+        let mut missoes = com_missoes(&dir, vec![registro(m)]);
+        let foto = aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Cancelar, None),
+            agora(),
+        )
+        .unwrap();
+        assert!(foto.is_some(), "cancelar muda e grava");
+        assert_eq!(ficha_publica(&missoes.registros()[0]).estado, "cancelada");
+        assert!(aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Retomar, None),
+            agora()
+        )
+        .is_err());
+        assert!(aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Aprovar, Some(&imp)),
+            agora()
+        )
+        .is_err());
+        let pausa = aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Pausar, None),
+            agora(),
+        )
+        .unwrap();
+        assert!(pausa.is_none(), "pausar uma cancelada não muda nada");
+        assert!(missoes.registros()[0].missao.cancelada);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn acao_em_missao_desconhecida_falha_sem_gravar() {
+        let dir = pasta_de_teste("cmd-desconhecida");
+        let mut missoes = com_missoes(&dir, vec![registro(missao())]);
+        let erro = aplicar_acao(
+            &mut missoes,
+            &pedido("nao-existe", AcaoMissao::Pausar, None),
+            agora(),
+        )
+        .unwrap_err();
+        assert_eq!(erro, "Missão desconhecida.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pausar_e_retomar_com_aprovacao_gravam_e_recarregam() {
+        let dir = pasta_de_teste("cmd-pausa");
+        let mut m = missao();
+        aprovar_atual(&mut m);
+        let mut missoes = com_missoes(&dir, vec![registro(m)]);
+        let foto = aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Pausar, None),
+            agora(),
+        )
+        .unwrap();
+        assert!(foto.is_some_and(|f| f.gravar()));
+        assert_eq!(ficha_publica(&carregar_de(&dir)[0]).estado, "pausada");
+        let foto = aplicar_acao(
+            &mut missoes,
+            &pedido("ms-1", AcaoMissao::Retomar, None),
+            agora(),
+        )
+        .unwrap();
+        assert!(foto.is_some_and(|f| f.gravar()));
+        assert_eq!(ficha_publica(&carregar_de(&dir)[0]).estado, "ativa");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pedido_do_hub_le_a_acao_em_snake_case_e_a_impressao_opcional() {
+        let p: PedidoMissao =
+            serde_json::from_value(json!({"id": "ms-1", "acao": "aprovar", "impressao": "abc"}))
+                .unwrap();
+        assert_eq!(p, pedido("ms-1", AcaoMissao::Aprovar, Some("abc")));
+        let p: PedidoMissao =
+            serde_json::from_value(json!({"id": "ms-1", "acao": "cancelar"})).unwrap();
+        assert_eq!(p.acao, AcaoMissao::Cancelar);
+        assert!(p.impressao.is_none());
+        assert!(
+            serde_json::from_value::<PedidoMissao>(json!({"id": "x", "acao": "apagar"})).is_err()
+        );
     }
 }
