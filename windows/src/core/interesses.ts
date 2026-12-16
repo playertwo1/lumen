@@ -1,6 +1,6 @@
-// AP02 · Interesses do radar no Hub: a parte pura da seção. Quem guarda, aceita, pausa, retoma e remove
-// é o Rust (src-tauri/src/vigia/interesses.rs). Aqui só se rotula cada interesse e se diz qual pedido ele
-// manda. A lista não traz texto de página, e cada ação manda só o id opaco do interesse.
+// AP02 · Interesses do radar no Hub: a parte pura da seção. Quem guarda, cria, aceita, recusa, pausa,
+// retoma e remove é o Rust (src-tauri/src/vigia/interesses.rs). Aqui só se rotula cada interesse e se diz
+// qual pedido ele manda. A lista não traz texto de página, e cada ação manda só o id opaco do interesse.
 // Sem timer: a lista é lida quando a página abre e depois de cada ação.
 
 import { ask } from "./ask";
@@ -9,7 +9,12 @@ import { t } from "../i18n/i18n";
 
 export type EstadoInteresse = "ativo" | "pausado" | "sugerido";
 export type FonteInteresse = "dono" | "lumen";
-export type AcaoInteresse = "aceitar" | "pausar" | "retomar" | "remover";
+export type AcaoInteresse =
+  | "aceitar"
+  | "recusar"
+  | "pausar"
+  | "retomar"
+  | "remover";
 
 export interface InteresseRadar {
   id: string;
@@ -30,6 +35,9 @@ export interface ListaInteresses {
 
 export const InteressesBridge = {
   lista: () => ask<ListaInteresses>("vigia_interesses"),
+  /** Cria um interesse escrito pelo dono. O Rust valida o tema e devolve o erro curto. */
+  criar: (tema: string) =>
+    ask<ListaInteresses>("vigia_interesse_criar", { tema }),
   acao: (id: string, acao: AcaoInteresse) =>
     ask<ListaInteresses>("vigia_interesse_acao", { pedido: { id, acao } }),
 };
@@ -63,9 +71,9 @@ export function desdeLabel(desdeMs: number): string {
 
 /**
  * As ações que a linha de um interesse oferece, na ordem em que aparecem. Sugerido aceita ou recusa
- * (recusar remove); ativo pausa ou continua, e sempre remove. Nada além disso.
+ * (recusar tem ação própria e guarda só o id); ativo pausa ou continua, e sempre remove. Nada além disso.
  */
 export function acoesDoInteresse(item: InteresseRadar): AcaoInteresse[] {
-  if (item.estado === "sugerido") return ["aceitar", "remover"];
+  if (item.estado === "sugerido") return ["aceitar", "recusar"];
   return [item.estado === "pausado" ? "retomar" : "pausar", "remover"];
 }

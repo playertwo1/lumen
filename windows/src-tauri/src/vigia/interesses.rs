@@ -1,19 +1,23 @@
-// AP02 · Interesses do radar no Hub: persistência e comandos (`vigia_interesses` e
-// `vigia_interesse_acao`). Liga a parte pura de `vigia::radar` (`Interesse`, `EstadoRadar`) ao disco e
+// AP02 · Interesses do radar no Hub: persistência e comandos (`vigia_interesses`, `vigia_interesse_criar`
+// e `vigia_interesse_acao`). Liga a parte pura de `vigia::radar` (`Interesse`, `EstadoRadar`) ao disco e
 // ao Hub. Não lê página, não chama rede nem modelo e não está ligada ao tick do vigia (isso fica para a
 // fatia seguinte, junto com a leitura por navegador).
 //
 // Regras:
-// - só o que o dono aceitou vira ativo: `aceitar` é a única saída de sugerido;
+// - só o que o dono aceitou vira ativo: `aceitar` e `recusar` são as duas saídas de sugerido;
+// - recusar um sugerido guarda só o seu id (hash) na lista `recusados`, sem o tema; uma sugestão futura
+//   com o mesmo id é ignorada; criar à mão o mesmo tema tira o id da lista;
+// - criar pelo dono nasce ativo e não repete um tema que já está no radar (sem acento e em minúsculas);
 // - pausar e remover valem só para o que está ativo ou pausado; pausar ou remover tira da fila os avisos
 //   retidos do tema, para que um tema pausado ou removido não saia depois;
 // - cada interesse tem um id opaco (hash do tema sem acento e em minúsculas), e as ações mandam só o id;
-// - o arquivo `proativo/radar.json` guarda o tema que o dono escreveu, as escolhas, datas e as chaves
-//   em hash de `EstadoRadar`. Nenhum endereço, trecho de página ou texto de fonte vai ao disco;
+// - o arquivo `proativo/radar.json` guarda o tema que o dono escreveu, as escolhas, datas, os ids
+//   recusados e as chaves em hash de `EstadoRadar`. Nenhum endereço, trecho de página ou texto de fonte
+//   vai ao disco;
 // - ausente ou corrompido vira vazio; falha de gravação só registra log, sem conteúdo;
 // - os comandos aceitam só a janela do Hub.
 
-#![allow(dead_code)] // AP02: `propor_sugerido` e `adicionar_do_dono` entram com o gerador de sugestões
+#![allow(dead_code)] // AP02: `propor_sugerido` entra com o gerador de sugestões
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -22,6 +26,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
+use crate::i18n::{t, tf};
 use crate::proativo::dose::{Clock, SystemClock};
 use crate::proativo::estado::hash_id;
 use crate::proativo::silencio::{id_do_assunto, Aviso, Prioridade};
@@ -43,10 +48,12 @@ pub struct Registro {
     pub interesse: Interesse,
 }
 
-/// Os interesses e o estado do radar que a ligação guarda entre ciclos.
+/// Os interesses e o estado do radar que a ligação guarda entre ciclos. `recusados` guarda só os ids
+/// (hash) dos sugeridos que o dono recusou: nem o tema, nem o texto, vão a esta lista.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Radar {
     pub registros: Vec<Registro>,
+    pub recusados: Vec<String>,
     pub estado: EstadoRadar,
 }
 
@@ -58,10 +65,13 @@ pub fn id_do_interesse(tema: &str) -> String {
 fn tema_limpo(raw: &str) -> Result<String, String> {
     let tema = raw.trim();
     if tema.is_empty() {
-        return Err("Escreva o tema que o radar deve acompanhar.".into());
+        return Err(t("Write the topic the radar should follow."));
     }
     if tema.chars().count() > MAX_TEMA {
-        return Err(format!("O tema passa de {MAX_TEMA} caracteres."));
+        return Err(tf(
+            "The topic is longer than {max} characters.",
+            &[("max", &MAX_TEMA.to_string())],
+        ));
     }
     Ok(tema.to_string())
 }
@@ -102,12 +112,13 @@ pub struct ListaInteresses {
     pub sugeridos: Vec<InteressePublico>,
 }
 
-/// Ação que o Hub pede sobre um interesse. `aceitar` só vale para sugerido; `pausar` e `retomar`
-/// só para o que é do dono ou já foi aceito.
+/// Ação que o Hub pede sobre um interesse. `aceitar` e `recusar` só valem para sugerido; `pausar` e
+/// `retomar` só para o que é do dono ou já foi aceito.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Acao {
     Aceitar,
+    Recusar,
     Pausar,
     Retomar,
     Remover,
@@ -126,29 +137,40 @@ fn ativo_do_dono_ou_aceito(i: &Interesse) -> bool {
 }
 
 impl Radar {
-    /// Interesse que o próprio dono escreveu: ativo desde `agora_ms`. Repetido (sem acento e minúsculas)
-    /// devolve o id que já existe.
+    /// Interesse que o próprio dono escreveu: ativo desde `agora_ms`. Tema vazio, longo, repetido (sem
+    /// acento e minúsculas) ou além do limite é recusado. Criar à mão libera o id se ele foi recusado.
     pub fn adicionar_do_dono(&mut self, tema: &str, agora_ms: i64) -> Result<String, String> {
         let tema = tema_limpo(tema)?;
-        self.inserir(Interesse::do_dono(&tema), agora_ms)
+        let id = id_do_interesse(&tema);
+        if self.registros.iter().any(|r| r.id == id) {
+            return Err(t("This topic is already on the radar."));
+        }
+        let id = self.inserir(Interesse::do_dono(&tema), agora_ms)?;
+        self.recusados.retain(|r| *r != id);
+        Ok(id)
     }
 
-    /// Interesse sugerido pelo Lumen: inativo até o aceite do dono.
-    pub fn propor_sugerido(&mut self, tema: &str, agora_ms: i64) -> Result<String, String> {
+    /// Interesse sugerido pelo Lumen: inativo até o aceite do dono. Um id recusado é ignorado
+    /// (devolve `None`); um id que já está na lista devolve esse mesmo id.
+    pub fn propor_sugerido(&mut self, tema: &str, agora_ms: i64) -> Result<Option<String>, String> {
         let tema = tema_limpo(tema)?;
-        self.inserir(Interesse::sugerido(&tema), agora_ms)
+        let id = id_do_interesse(&tema);
+        if self.recusados.contains(&id) {
+            return Ok(None);
+        }
+        if self.registros.iter().any(|r| r.id == id) {
+            return Ok(Some(id));
+        }
+        self.inserir(Interesse::sugerido(&tema), agora_ms).map(Some)
     }
 
     fn inserir(&mut self, interesse: Interesse, agora_ms: i64) -> Result<String, String> {
-        let id = id_do_interesse(&interesse.tema);
-        if self.registros.iter().any(|r| r.id == id) {
-            return Ok(id);
-        }
         if self.registros.len() >= MAX_INTERESSES {
-            return Err(
-                "O radar já tem o máximo de interesses. Remova um para acrescentar outro.".into(),
-            );
+            return Err(t(
+                "The radar already has the maximum of interests. Remove one to add another.",
+            ));
         }
+        let id = id_do_interesse(&interesse.tema);
         self.registros.push(Registro {
             id: id.clone(),
             desde_ms: agora_ms,
@@ -163,21 +185,34 @@ impl Radar {
             .registros
             .iter()
             .position(|r| r.id == pedido.id)
-            .ok_or("Este interesse não existe mais.")?;
+            .ok_or_else(|| t("This interest no longer exists."))?;
         match pedido.acao {
             Acao::Aceitar => {
                 let interesse = &mut self.registros[i].interesse;
                 if !interesse.sugerido || interesse.aceito {
-                    return Err("Só um interesse sugerido pode ser aceito.".into());
+                    return Err(t("Only a suggested interest can be accepted."));
                 }
                 interesse.aceitar();
                 self.registros[i].desde_ms = agora_ms;
+            }
+            Acao::Recusar => {
+                let interesse = &self.registros[i].interesse;
+                if !interesse.sugerido || interesse.aceito {
+                    return Err(t("Only a suggested interest can be declined."));
+                }
+                let assunto = id_do_assunto(&interesse.tema);
+                let recusado = self.registros.remove(i);
+                // Só o id entra na lista: o tema sai com o registro.
+                if !self.recusados.contains(&recusado.id) {
+                    self.recusados.push(recusado.id);
+                }
+                self.estado.fila.retain(|a| a.assunto != assunto);
             }
             Acao::Pausar => {
                 if !ativo_do_dono_ou_aceito(&self.registros[i].interesse)
                     || self.registros[i].interesse.ignorado
                 {
-                    return Err("Só um interesse ativo pode ser pausado.".into());
+                    return Err(t("Only an active interest can be paused."));
                 }
                 self.registros[i].interesse.ignorado = true;
                 self.registros[i].desde_ms = agora_ms;
@@ -187,7 +222,7 @@ impl Radar {
             Acao::Retomar => {
                 let interesse = &mut self.registros[i].interesse;
                 if !interesse.ignorado || !ativo_do_dono_ou_aceito(interesse) {
-                    return Err("Este interesse não está pausado.".into());
+                    return Err(t("This interest is not paused."));
                 }
                 interesse.ignorado = false;
                 self.registros[i].desde_ms = agora_ms;
@@ -266,6 +301,8 @@ struct AvisoGuardado {
 #[serde(rename_all = "camelCase", default)]
 struct ArquivoRadar {
     interesses: Vec<InteresseGuardado>,
+    /// Ids (hash) dos sugeridos recusados. Sem o tema.
+    recusados: Vec<String>,
     vistas: Vec<String>,
     fila: Vec<AvisoGuardado>,
 }
@@ -314,6 +351,7 @@ pub fn salvar_em(dir: &Path, radar: &Radar) -> bool {
                 desde_ms: r.desde_ms,
             })
             .collect(),
+        recusados: radar.recusados.clone(),
         vistas: radar.estado.vistas.clone(),
         fila: radar.estado.fila.iter().map(aviso_guardado).collect(),
     };
@@ -350,6 +388,12 @@ pub fn carregar_de(dir: &Path) -> Radar {
             },
         });
     }
+    let mut recusados: Vec<String> = Vec::new();
+    for id in lido.recusados {
+        if !id.trim().is_empty() && !recusados.contains(&id) {
+            recusados.push(id);
+        }
+    }
     let mut vistas = lido.vistas;
     if vistas.len() > MAX_VISTAS {
         let excedente = vistas.len() - MAX_VISTAS;
@@ -357,6 +401,7 @@ pub fn carregar_de(dir: &Path) -> Radar {
     }
     Radar {
         registros,
+        recusados,
         estado: EstadoRadar {
             vistas,
             fila: lido.fila.into_iter().map(aviso_do_arquivo).collect(),
@@ -425,7 +470,24 @@ pub fn vigia_interesses(window: WebviewWindow) -> Result<ListaInteresses, String
     Ok(trancar().publico())
 }
 
-/// Aceita, pausa, retoma ou remove um interesse. Devolve a lista depois da mudança.
+/// Cria um interesse escrito pelo dono: ativo, "Escrito por você". Devolve a lista depois da criação.
+#[tauri::command]
+pub fn vigia_interesse_criar(
+    window: WebviewWindow,
+    tema: String,
+) -> Result<ListaInteresses, String> {
+    crate::window_guard::only_hub(&window)?;
+    let agora = SystemClock.now_ms();
+    let mut radar = trancar();
+    radar.adicionar_do_dono(&tema, agora)?;
+    enviar_para_gravacao(Foto {
+        dir: dir(),
+        radar: radar.clone(),
+    });
+    Ok(radar.publico())
+}
+
+/// Aceita, recusa, pausa, retoma ou remove um interesse. Devolve a lista depois da mudança.
 #[tauri::command]
 pub fn vigia_interesse_acao(
     window: WebviewWindow,
@@ -485,10 +547,18 @@ mod tests {
         let dono = r.adicionar_do_dono(TEMA, AGORA).unwrap();
         let sugerido = r
             .propor_sugerido("Versão nova do Parser", AGORA + 1)
+            .unwrap()
+            .unwrap();
+        let recusado = r
+            .propor_sugerido("Tema recusado sintetico", AGORA + 2)
+            .unwrap()
+            .unwrap();
+        r.agir(&pedido(&recusado, Acao::Recusar), AGORA + 3)
             .unwrap();
         r.agir(&pedido(&dono, Acao::Pausar), AGORA + 2).unwrap();
         r.agir(&pedido(&sugerido, Acao::Aceitar), AGORA + 3)
             .unwrap();
+        assert_eq!(r.recusados, vec![recusado.clone()]);
         r.estado.vistas.push(hash_id("rad", "troca-1"));
         r.estado
             .fila
@@ -510,6 +580,21 @@ mod tests {
         // Formato de outro tipo também vira vazio, sem derrubar a carga.
         std::fs::write(dir.join(ARQUIVO_RADAR), br#"{"interesses":"nao-e-lista"}"#).unwrap();
         assert_eq!(carregar_de(&dir), Radar::default());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn carga_descarta_recusados_vazios_e_repetidos() {
+        let dir = pasta("carga-recusados");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(ARQUIVO_RADAR),
+            r#"{"recusados":["int-1","","  ","int-1","int-2"]}"#,
+        )
+        .unwrap();
+        let r = carregar_de(&dir);
+        assert_eq!(r.recusados, vec!["int-1".to_string(), "int-2".to_string()]);
+        assert!(r.registros.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -536,7 +621,10 @@ mod tests {
     #[test]
     fn aceitar_muda_sugerido_para_ativo_e_nao_repete() {
         let mut r = Radar::default();
-        let id = r.propor_sugerido("Versão nova do Parser", AGORA).unwrap();
+        let id = r
+            .propor_sugerido("Versão nova do Parser", AGORA)
+            .unwrap()
+            .unwrap();
         let antes = r.publico();
         assert!(antes.ativos.is_empty());
         assert_eq!(antes.sugeridos.len(), 1);
@@ -606,25 +694,134 @@ mod tests {
         // Id que já não existe: recusado, sem mexer no resto.
         assert_eq!(
             r.agir(&pedido(&id, Acao::Remover), AGORA + 2),
-            Err("Este interesse não existe mais.".into())
+            Err(t("This interest no longer exists."))
         );
         assert_eq!(r.registros.len(), 1);
     }
 
     #[test]
-    fn tema_repetido_sem_acento_reusa_o_mesmo_id_e_tema_invalido_e_recusado() {
+    fn criar_valido_nasce_ativo_e_escrito_pelo_dono() {
         let mut r = Radar::default();
-        let a = r.adicionar_do_dono("Lançamento do Parser", AGORA).unwrap();
-        let b = r
-            .adicionar_do_dono("  lancamento do parser  ", AGORA + 1)
+        let id = r
+            .adicionar_do_dono("  Lançamento do Parser  ", AGORA)
             .unwrap();
-        assert_eq!(a, b);
-        assert_eq!(r.registros.len(), 1);
-        assert!(r.adicionar_do_dono("   ", AGORA).is_err());
+        assert_eq!(id, id_do_interesse(TEMA));
+        let lista = r.publico();
+        assert!(lista.sugeridos.is_empty());
+        assert_eq!(lista.ativos.len(), 1);
+        assert_eq!(lista.ativos[0].tema, TEMA);
+        assert_eq!(lista.ativos[0].estado, Estado::Ativo);
+        assert_eq!(lista.ativos[0].fonte, Fonte::Dono);
+        assert_eq!(lista.ativos[0].desde_ms, AGORA);
+    }
+
+    #[test]
+    fn criar_recusa_vazio_longo_e_repetido_sem_acento() {
+        let mut r = Radar::default();
+        assert_eq!(
+            r.adicionar_do_dono("   ", AGORA),
+            Err(t("Write the topic the radar should follow."))
+        );
         assert!(r
             .adicionar_do_dono(&"x".repeat(MAX_TEMA + 1), AGORA)
             .is_err());
+        r.adicionar_do_dono("Lançamento do Parser", AGORA).unwrap();
+        assert_eq!(
+            r.adicionar_do_dono("  lancamento do parser  ", AGORA + 1),
+            Err(t("This topic is already on the radar."))
+        );
         assert_eq!(r.registros.len(), 1);
+    }
+
+    #[test]
+    fn tamanho_do_tema_no_limite_passa_e_o_limite_de_50_recusa() {
+        let mut r = Radar::default();
+        assert!(r.adicionar_do_dono(&"x".repeat(MAX_TEMA), AGORA).is_ok());
+        let mut cheio = Radar::default();
+        for n in 0..MAX_INTERESSES {
+            cheio
+                .adicionar_do_dono(&format!("Tema {n}"), AGORA)
+                .unwrap();
+        }
+        assert_eq!(
+            cheio.adicionar_do_dono("Tema extra", AGORA),
+            Err(t(
+                "The radar already has the maximum of interests. Remove one to add another."
+            ))
+        );
+        assert_eq!(cheio.registros.len(), MAX_INTERESSES);
+    }
+
+    #[test]
+    fn recusado_nao_volta_como_sugestao() {
+        let mut r = Radar::default();
+        let id = r
+            .propor_sugerido("Versão nova do Parser", AGORA)
+            .unwrap()
+            .unwrap();
+        r.agir(&pedido(&id, Acao::Recusar), AGORA + 1).unwrap();
+        assert!(r.publico().sugeridos.is_empty());
+        assert!(r.registros.is_empty());
+        assert_eq!(r.recusados, vec![id.clone()]);
+        // Mesmo tema, com outro acento e caixa: a sugestão futura é ignorada.
+        assert_eq!(
+            r.propor_sugerido("versao nova do parser", AGORA + 2),
+            Ok(None)
+        );
+        assert!(r.publico().sugeridos.is_empty());
+        assert!(r.publico().ativos.is_empty());
+    }
+
+    #[test]
+    fn recusado_nao_guarda_o_tema() {
+        let dir = pasta("recusado-sem-tema");
+        let mut r = Radar::default();
+        let id = r
+            .propor_sugerido("Tema sintetico secreto", AGORA)
+            .unwrap()
+            .unwrap();
+        r.agir(&pedido(&id, Acao::Recusar), AGORA + 1).unwrap();
+        assert!(salvar_em(&dir, &r));
+        let raw = std::fs::read_to_string(dir.join(ARQUIVO_RADAR)).unwrap();
+        assert!(!raw.contains("secreto") && !raw.contains("sintetico"));
+        assert!(raw.contains(&id));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn criar_a_mao_o_tema_recusado_libera_o_id() {
+        let mut r = Radar::default();
+        let id = r.propor_sugerido(TEMA, AGORA).unwrap().unwrap();
+        r.agir(&pedido(&id, Acao::Recusar), AGORA + 1).unwrap();
+        assert_eq!(r.recusados.len(), 1);
+        let criado = r.adicionar_do_dono(TEMA, AGORA + 2).unwrap();
+        assert_eq!(criado, id);
+        assert!(r.recusados.is_empty());
+        let lista = r.publico();
+        assert_eq!(lista.ativos.len(), 1);
+        assert_eq!(lista.ativos[0].fonte, Fonte::Dono);
+        // Com o id liberado, a sugestão do mesmo tema já não é ignorada: o tema está ativo na lista.
+        assert_eq!(r.propor_sugerido(TEMA, AGORA + 3), Ok(Some(id)));
+        assert!(r.publico().sugeridos.is_empty());
+    }
+
+    #[test]
+    fn recusar_so_vale_para_sugerido_que_nao_foi_aceito() {
+        let mut r = Radar::default();
+        let dono = r.adicionar_do_dono(TEMA, AGORA).unwrap();
+        assert_eq!(
+            r.agir(&pedido(&dono, Acao::Recusar), AGORA + 1),
+            Err(t("Only a suggested interest can be declined."))
+        );
+        assert_eq!(r.registros.len(), 1);
+        assert!(r.recusados.is_empty());
+        let id = r
+            .propor_sugerido("Versão nova do Parser", AGORA)
+            .unwrap()
+            .unwrap();
+        r.agir(&pedido(&id, Acao::Aceitar), AGORA + 2).unwrap();
+        assert!(r.agir(&pedido(&id, Acao::Recusar), AGORA + 3).is_err());
+        assert!(r.recusados.is_empty());
     }
 
     #[test]
@@ -651,6 +848,7 @@ mod tests {
     fn comandos_so_atendem_o_hub_e_estao_registrados() {
         let lib = include_str!("../lib.rs");
         assert!(lib.contains("vigia::interesses::vigia_interesses"));
+        assert!(lib.contains("vigia::interesses::vigia_interesse_criar"));
         assert!(lib.contains("vigia::interesses::vigia_interesse_acao"));
         assert!(lib.contains("vigia::interesses::carregar_na_partida()"));
         let code = include_str!("interesses.rs")
@@ -660,8 +858,8 @@ mod tests {
         assert_eq!(
             code.matches("crate::window_guard::only_hub(&window)?;")
                 .count(),
-            2,
-            "os dois comandos só atendem o Hub"
+            3,
+            "os três comandos só atendem o Hub"
         );
     }
 }

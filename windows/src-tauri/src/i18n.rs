@@ -1297,6 +1297,18 @@ mod tests {
             "Cost unknown",
             "Cost: {cost}",
             "Kept, not used: the account is not in the latest reading.",
+            // AP02: criar interesse e recusar (pt-BR apenas).
+            "New interest",
+            "Topic the radar follows",
+            "Write the topic the radar should follow.",
+            "The topic is longer than {max} characters.",
+            "This topic is already on the radar.",
+            "The radar already has the maximum of interests. Remove one to add another.",
+            "This interest no longer exists.",
+            "Only a suggested interest can be accepted.",
+            "Only a suggested interest can be declined.",
+            "Only an active interest can be paused.",
+            "This interest is not paused.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

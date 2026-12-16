@@ -115,24 +115,27 @@ function defaultInterval(
   return typeof value === "number" && Number.isFinite(value) ? value : fallback;
 }
 
-/** Rótulo de uma ação. Um sugerido não "remove": recusa, e o botão diz isso. */
-function rotuloAcao(item: InteresseRadar, acao: AcaoInteresse): string {
+/** Rótulo de uma ação. Recusar um sugerido é uma ação própria, e o botão diz isso. */
+function rotuloAcao(acao: AcaoInteresse): string {
   switch (acao) {
     case "aceitar":
       return t("Accept");
+    case "recusar":
+      return t("Decline");
     case "pausar":
       return t("Pause");
     case "retomar":
       return t("Resume");
     default:
-      return item.estado === "sugerido" ? t("Decline") : t("Remove");
+      return t("Remove");
   }
 }
 
 /**
- * Seção "Interesses do radar" da página de vigias. Ativos e pausados mostram Pausar ou Continuar e
- * Remover (que pede confirmação); sugeridos mostram Aceitar e Recusar. Cada botão manda o pedido de um
- * interesse pelo id. Nada muda sem o clique do dono. Sem timer: relê ao abrir e depois de cada ação.
+ * Seção "Interesses do radar" da página de vigias. Quem escreve um tema novo usa o campo "Novo
+ * interesse" (Enter também envia). Ativos e pausados mostram Pausar ou Continuar e Remover (que pede
+ * confirmação); sugeridos mostram Aceitar e Recusar. Cada botão manda o pedido de um interesse pelo id.
+ * Nada muda sem o clique do dono. Sem timer: relê ao abrir e depois de cada ação.
  */
 export function interessesRadarSecao(): {
   el: HTMLElement;
@@ -143,6 +146,8 @@ export function interessesRadarSecao(): {
   let lista: ListaInteresses | null = null;
   let erro = "";
   let ocupado = false;
+  // O que o dono digitou no campo: fica se a criação falhar, e some quando o tema entra.
+  let rascunho = "";
 
   function aplicar(r: AskResult<ListaInteresses>) {
     if (r.ok && listaInteressesValida(r.value)) {
@@ -164,17 +169,56 @@ export function interessesRadarSecao(): {
     });
   }
 
+  function criar() {
+    if (ocupado) return;
+    ocupado = true;
+    erro = "";
+    void InteressesBridge.criar(rascunho).then((r) => {
+      ocupado = false;
+      if (r.ok) rascunho = "";
+      aplicar(r);
+    });
+  }
+
+  function formularioNovo(): HTMLElement {
+    const placeholder = t("Topic the radar follows");
+    const input = h("input", {
+      type: "text",
+      class: "hub-input",
+      placeholder,
+      "aria-label": t("New interest"),
+      "data-focus-key": "radar-novo-tema",
+      value: rascunho,
+    }) as HTMLInputElement;
+    input.value = rascunho;
+    input.addEventListener("input", () => {
+      rascunho = input.value;
+    });
+    input.addEventListener("keydown", (e: KeyboardEvent) => {
+      if (e.key === "Enter") criar();
+    });
+    const addBtn = button(t("Add"), criar, "", true);
+    addBtn.setAttribute("data-focus-key", "radar-novo-enviar");
+    return h(
+      "div",
+      { class: "av-actions radar-novo" },
+      h("span", { text: t("New interest") }),
+      input,
+      addBtn,
+    );
+  }
+
   // `slot` é o lugar da confirmação de remoção, dentro da própria linha.
   function botao(
     item: InteresseRadar,
     acao: AcaoInteresse,
     slot: HTMLElement,
   ): HTMLButtonElement {
-    const pedeConfirmacao = acao === "remover" && item.estado !== "sugerido";
+    const pedeConfirmacao = acao === "remover";
     const kind =
       acao === "aceitar" ? "primary" : pedeConfirmacao ? "danger" : "";
     const b = contextualButton(
-      rotuloAcao(item, acao),
+      rotuloAcao(acao),
       item.tema,
       () => {
         if (!pedeConfirmacao) {
@@ -235,6 +279,7 @@ export function interessesRadarSecao(): {
             "Topics the radar follows in the sources you allowed. A topic Lumen suggests only becomes a notice after you accept it.",
           ),
         }),
+        formularioNovo(),
       );
       if (erro) el.append(h("div", { class: "hub-note ac-error", text: erro }));
       if (!lista) return;

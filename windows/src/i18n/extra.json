@@ -9751,6 +9751,39 @@
     "Active topics": {
       "pt-BR": "Temas ativos"
     },
+    "New interest": {
+      "pt-BR": "Novo interesse"
+    },
+    "Topic the radar follows": {
+      "pt-BR": "Tema que o radar acompanha"
+    },
+    "Write the topic the radar should follow.": {
+      "pt-BR": "Escreva o tema que o radar deve acompanhar."
+    },
+    "The topic is longer than {max} characters.": {
+      "pt-BR": "O tema passa de {max} caracteres."
+    },
+    "This topic is already on the radar.": {
+      "pt-BR": "Este tema já está no radar."
+    },
+    "The radar already has the maximum of interests. Remove one to add another.": {
+      "pt-BR": "O radar já tem o máximo de interesses. Remova um para acrescentar outro."
+    },
+    "This interest no longer exists.": {
+      "pt-BR": "Este interesse não existe mais."
+    },
+    "Only a suggested interest can be accepted.": {
+      "pt-BR": "Só um interesse sugerido pode ser aceito."
+    },
+    "Only a suggested interest can be declined.": {
+      "pt-BR": "Só um interesse sugerido pode ser recusado."
+    },
+    "Only an active interest can be paused.": {
+      "pt-BR": "Só um interesse ativo pode ser pausado."
+    },
+    "This interest is not paused.": {
+      "pt-BR": "Este interesse não está pausado."
+    },
     "Send the summary every day at": {
       "pt-BR": "Mandar o resumo todo dia às"
     },
