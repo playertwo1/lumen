@@ -10795,6 +10795,12 @@
     "Check again": {
       "zh-Hans": "再次检查", "hi": "फिर से जांचें", "es": "Comprobar de nuevo", "ar": "تحقق مرة أخرى", "fr": "Vérifier à nouveau", "bn": "আবার পরীক্ষা করুন", "pt-BR": "Verificar novamente", "ru": "Проверить снова", "id": "Periksa lagi", "de": "Erneut prüfen", "tr": "Tekrar kontrol et", "ko": "다시 확인", "ja": "もう一度確認"
     },
+    "Collapse": {
+      "zh-Hans": "收起", "hi": "संक्षिप्त करें", "es": "Contraer", "ar": "طي", "fr": "Réduire", "bn": "সংকুচিত করুন", "pt-BR": "Recolher", "ru": "Свернуть", "id": "Ciutkan", "de": "Einklappen", "tr": "Daralt", "ko": "접기", "ja": "折りたたむ"
+    },
+    "Expand": {
+      "zh-Hans": "展开", "hi": "विस्तार करें", "es": "Expandir", "ar": "توسيع", "fr": "Développer", "bn": "প্রসারিত করুন", "pt-BR": "Expandir", "ru": "Развернуть", "id": "Perluas", "de": "Ausklappen", "tr": "Genişlet", "ko": "펼치기", "ja": "展開"
+    },
     "Search conversations…": {
       "zh-Hans": "搜索对话…", "hi": "बातचीत खोजें…", "es": "Buscar conversaciones…", "ar": "ابحث في المحادثات…", "fr": "Rechercher des conversations…", "bn": "কথোপকথন খুঁজুন…", "pt-BR": "Buscar conversas…", "ru": "Поиск переписок…", "id": "Cari percakapan…", "de": "Unterhaltungen durchsuchen…", "tr": "Konuşmalarda ara…", "ko": "대화 검색…", "ja": "会話を検索…"
     },
