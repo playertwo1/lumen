@@ -5,11 +5,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
+import { flush, makeCtxFor } from "./helpers.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
 
-installFakeDom();
+const { root } = installFakeDom();
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "en", dataset: {} };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
 const { MAX_APPS, comApp, nomeDeApp, semApp, textoDoAgente } = await import(
   "../src/core/computador.ts"
 );
+const { computadorPage } = await import("../src/hub/pages/computador.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
 
 test("o nome do aplicativo recusa vazio, longo, com controle e começando com hífen", () => {
   assert.equal(nomeDeApp("  Notepad "), "Notepad");
@@ -196,4 +207,111 @@ test("o atalho do agente grava pela captura do ditado, muda o modo e mostra o co
     opcoesDeModo().map(([id]) => id),
     ["segurar", "alternar"],
   );
+});
+
+const seletor = (page) => page.querySelectorAll("select")[0];
+
+const botao = (page, texto) =>
+  page.querySelectorAll("button").find((b) => b.textContent === texto);
+
+const CONFIRMA_TODOS =
+  "Lumen will be able to read, click and type in any app on this PC.";
+
+test("Quais aplicativos: Todos pede confirmação, cancelar não grava e a linha de acesso total aparece depois de confirmar", async () => {
+  setLanguage("en");
+  resetCalls();
+  let cfg = {
+    ligado: true,
+    apps: [],
+    todosApps: false,
+    aprovacao: "cadaPasso",
+    shiftDireito: false,
+    atalhoAgente: ["ShiftRight"],
+    modoAgente: "segurar",
+  };
+  // Trocar internals.invoke desliga o registro de calls do shim: guardo as chamadas aqui.
+  const chamadas = [];
+  const enviados = () =>
+    chamadas.filter(([c]) => c === "computador_todos_apps").map(([, a]) => a);
+  internals.invoke = async (cmd, args) => {
+    chamadas.push([cmd, args]);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "computador_config") return cfg;
+    if (cmd === "computador_diagnostico")
+      return { estado: "ausente", versao: null };
+    if (cmd === "computador_todos_apps") {
+      cfg = { ...cfg, todosApps: args.todos };
+      return cfg;
+    }
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  await computadorPage(page, makeCtxFor(root)());
+  await flush();
+
+  // O seletor começa em "Só os da lista".
+  assert.equal(seletor(page).value, "lista");
+
+  // Escolher "Todos os aplicativos" só pede a confirmação: nada é gravado ainda.
+  seletor(page).value = "todos";
+  seletor(page).fire("change");
+  assert.deepEqual(enviados(), []);
+  assert.ok(page.textContent.includes(CONFIRMA_TODOS));
+  assert.ok(botao(page, "Yes, allow") && botao(page, "Cancel"));
+
+  // Cancelar não grava: nada é enviado e o seletor volta para a lista.
+  botao(page, "Cancel").fire("click");
+  await flush();
+  assert.deepEqual(enviados(), []);
+  assert.equal(seletor(page).value, "lista");
+  assert.ok(!page.textContent.includes("All apps access is on"));
+
+  // Confirmar grava, e a página mostra a linha de acesso total e que a lista não limita.
+  seletor(page).value = "todos";
+  seletor(page).fire("change");
+  botao(page, "Yes, allow").fire("click");
+  await flush();
+  assert.deepEqual(enviados(), [{ todos: true }]);
+  assert.ok(page.textContent.includes("All apps access is on"));
+  assert.ok(page.textContent.includes("this list does not limit Lumen"));
+  assert.equal(seletor(page).value, "todos");
+
+  // Voltar para "Só os da lista" grava direto, sem confirmação.
+  seletor(page).value = "lista";
+  seletor(page).fire("change");
+  await flush();
+  assert.deepEqual(enviados(), [{ todos: true }, { todos: false }]);
+  assert.ok(!page.textContent.includes(CONFIRMA_TODOS));
+  assert.ok(!page.textContent.includes("All apps access is on"));
+});
+
+test("com o idioma pt-BR, a confirmação de Todos os aplicativos usa Sim, permitir e Cancelar", async () => {
+  setLanguage("pt-BR");
+  resetCalls();
+  const cfg = {
+    ligado: true,
+    apps: [],
+    todosApps: false,
+    aprovacao: "cadaPasso",
+    shiftDireito: false,
+    atalhoAgente: ["ShiftRight"],
+    modoAgente: "segurar",
+  };
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "computador_config") return cfg;
+    if (cmd === "computador_diagnostico")
+      return { estado: "ausente", versao: null };
+    return undefined;
+  };
+  const page = root();
+  document.body.append(page);
+  await computadorPage(page, makeCtxFor(root)());
+  await flush();
+  seletor(page).value = "todos";
+  seletor(page).fire("change");
+  assert.ok(page.textContent.includes("O Lumen poderá ler, clicar e digitar"));
+  assert.ok(botao(page, "Sim, permitir") && botao(page, "Cancelar"));
+  setLanguage("en");
 });

@@ -145,6 +145,7 @@ Nesta ordem: primeiro o defeito, depois o atalho, por último o acesso total.
   - [ ] O agente abre e opera qualquer app instalado (abrir pelo nome do Menu Iniciar, ler a tela, clicar e digitar), não só os já abertos.
   - [ ] Continuam bloqueados mesmo assim, como hoje: campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e o cofre de segredos do Lumen.
   - [ ] Aceite real: com "Todos os aplicativos", pedir tarefas no Bloco de Notas, na Calculadora, no Explorador e num app que não estava aberto; cada uma é feita, e uma janela de senha é recusada com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
 
 ### Navegação web: próximos passos (pedido do dono em 16/12/2026)
 

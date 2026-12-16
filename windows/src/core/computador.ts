@@ -74,7 +74,7 @@ export type Mudanca =
 export function riscoDaMudanca(m: Mudanca): string | null {
   if (m.tipo === "todos" && m.valor) {
     return t(
-      'With "All apps" Lumen can read and act in any program on this PC, not only the ones on the list.',
+      "Lumen will be able to read, click and type in any app on this PC. Passwords, credential dialogs, Windows elevation prompts, administrator windows and the secrets vault stay blocked.",
     );
   }
   if (m.tipo === "aprovacao" && m.valor === "nunca") {

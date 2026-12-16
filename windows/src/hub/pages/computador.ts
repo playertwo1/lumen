@@ -134,6 +134,22 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
 
   function accessCard(): HTMLElement {
     const risco = confirmando ? riscoDaMudanca(confirmando) : null;
+    // Com o acesso total ligado, a linha diz que a lista não limita (como "Todos os sites" na Navegação web).
+    const ligadoNotas: HTMLElement[] = config.todosApps
+      ? [
+          divider(),
+          h("div", {
+            class: "hub-note",
+            text: t("All apps access is on"),
+          }),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "With All apps on, the list below no longer limits Lumen. The blocks stay in place.",
+            ),
+          }),
+        ]
+      : [];
     const c = card(
       row(
         t("Which apps"),
@@ -150,6 +166,7 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
           { labelledByRow: true },
         ),
       ),
+      ...ligadoNotas,
       divider(),
       row(
         t("Approval"),
@@ -240,9 +257,13 @@ export async function computadorPage(page: HTMLElement, ctx: HubContext) {
   function appsCard(): HTMLElement {
     return allowListCard({
       title: t("Authorized apps"),
-      intro: t(
-        'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
-      ),
+      intro: config.todosApps
+        ? t(
+            'While "All apps" is on, this list does not limit Lumen. It applies again when you go back to "Only the ones on the list".',
+          )
+        : t(
+            'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
+          ),
       emptyText: t("No app authorized yet."),
       emptyDetail:
         "Informe o nome de um aplicativo do Windows abaixo para autorizar o Lumen a atuar apenas nele.",
