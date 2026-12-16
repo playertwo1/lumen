@@ -1863,6 +1863,7 @@ pub fn run() {
             proativo::proativo_delete_rule,
             proativo::silencio::proativo_silencio_estado,
             proativo::silencio::proativo_silencio_definir,
+            proativo::silencio::proativo_previa,
             proativo::missao::proativo_missoes,
             proativo::missao::proativo_missao_acao,
             proativo::proposta_hub::proativo_propostas,

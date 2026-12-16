@@ -27,11 +27,15 @@ import {
   MIN_HOURS,
   openPromises,
   type PedidoSilencio,
+  type PreviaDecisoes,
+  PrevisaBridge,
   type PromiseCard,
   promiseTaskDraft,
   promiseWhen,
+  rotuloExemplo,
   ruleSentence,
   SilencioBridge,
+  textoAcao,
 } from "../../core/avisos";
 import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
@@ -119,6 +123,47 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     "aria-describedby": "av-silencio-pausa-dica",
   });
   const heldNote = h("div", { class: "hub-note" });
+  // Prévia (AP05.1): o que os avisos fariam agora, com exemplos fixos e inventados. O Rust calcula;
+  // a tela só pede de novo ao abrir e quando o silêncio muda. Resposta antiga não sobrepõe a nova.
+  let previaSeq = 0;
+  const previaMsg = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
+  const previaList = h("ul", {
+    class: "av-list",
+    "aria-labelledby": "av-previa-titulo",
+  });
+  const previaBox = anchor(
+    "avisos.previa",
+    h(
+      "div",
+      {
+        class: "av-card",
+        "data-kind": "previa",
+        role: "group",
+        "aria-labelledby": "av-previa-titulo",
+        "aria-describedby": "av-previa-dica",
+      },
+      (() => {
+        const heading = sectionHeading(
+          t("How notices would arrive now"),
+          "av-title",
+        );
+        heading.setAttribute("id", "av-previa-titulo");
+        return heading;
+      })(),
+      h("div", {
+        class: "hub-note",
+        id: "av-previa-dica",
+        text: t(
+          "Preview with invented examples. Nothing is sent, saved or changed.",
+        ),
+      }),
+      previaMsg.el,
+      previaList,
+    ),
+  );
   const silenceBox = anchor(
     "avisos.silencio",
     h(
@@ -173,6 +218,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     brain,
     pausedBox,
     silenceBox,
+    previaBox,
     noticesBox,
     heldBox,
     promisesBox,
@@ -205,6 +251,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       silenceMsg.clear();
       silence = res.value;
       drawSilence();
+      void reloadPrevia();
       foco.focus?.();
     });
   }
@@ -220,6 +267,44 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       silenceMsg.clear();
       silence = res.value;
       drawSilence();
+    });
+  }
+
+  function drawPrevia(previa: PreviaDecisoes) {
+    clear(previaList);
+    for (const linha of previa.linhas) {
+      const canais =
+        linha.canais.length > 0
+          ? t("Channels: {channels}", { channels: linha.canais.join(", ") })
+          : "";
+      previaList.append(
+        h(
+          "li",
+          { class: "av-card", "data-acao": linha.acao },
+          h("strong", { text: rotuloExemplo(linha.id) }),
+          " ",
+          h("span", { class: "hub-note", text: t("Example") }),
+          h("div", { class: "hub-note", text: textoAcao(linha) }),
+          canais ? h("div", { class: "hub-note", text: canais }) : null,
+          h("div", { class: "hub-note", text: linha.motivo }),
+        ),
+      );
+    }
+  }
+
+  /** Pede a prévia de novo. Só a última pergunta vale: uma resposta atrasada é descartada. */
+  function reloadPrevia() {
+    if (left) return Promise.resolve();
+    const seq = ++previaSeq;
+    return PrevisaBridge.previa().then((res) => {
+      if (left || seq !== previaSeq) return;
+      if (!res.ok) {
+        previaMsg.show(res.error, { force: true });
+        clear(previaList);
+        return;
+      }
+      previaMsg.clear();
+      drawPrevia(res.value);
     });
   }
 
@@ -993,9 +1078,20 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     void reloadSilence();
     void memoria.reload();
   });
+  // Um modo mudado na ilha chega aqui: o bloco Silêncio e a prévia leem o estado de novo.
+  const unlistenSilencio = await onEvent("proativo-silencio-changed", () => {
+    void reloadSilence();
+    void reloadPrevia();
+  });
   ctx.onLeave = () => {
     left = true;
     unlisten();
+    unlistenSilencio();
   };
-  await Promise.all([reload(), reloadSilence(), memoria.reload()]);
+  await Promise.all([
+    reload(),
+    reloadSilence(),
+    reloadPrevia(),
+    memoria.reload(),
+  ]);
 }

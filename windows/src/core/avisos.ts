@@ -162,6 +162,114 @@ export const SilencioBridge = {
   },
 };
 
+// ── Prévia das decisões (AP05.1) ──
+// O Rust calcula a prévia (`proativo_previa`) com exemplos fixos e inventados. Aqui só se lê a
+// resposta sem confiar nela e se escolhe o rótulo de cada exemplo e de cada ação.
+
+/** Os quatro exemplos fixos da prévia, na ordem em que a tela os mostra. */
+export const EXEMPLOS_PREVIA = [
+  "mensagem",
+  "tarefa",
+  "permissao",
+  "resumo",
+] as const;
+export type ExemploPrevia = (typeof EXEMPLOS_PREVIA)[number];
+
+/** O que aconteceria agora com um exemplo. */
+export type AcaoPrevia =
+  | "entregarAgora"
+  | "segurarAte"
+  | "segurar"
+  | "descartar";
+
+const ACOES_PREVIA: readonly AcaoPrevia[] = [
+  "entregarAgora",
+  "segurarAte",
+  "segurar",
+  "descartar",
+];
+
+export interface LinhaPrevia {
+  id: ExemploPrevia;
+  acao: AcaoPrevia;
+  /** "HH:MM" quando a retenção tem horário; `null` nas outras. */
+  ate: string | null;
+  /** Canais por onde sairia (ilha, som, toast, resumo). Vazio quando não sai agora. */
+  canais: string[];
+  motivo: string;
+}
+
+export interface PreviaDecisoes {
+  linhas: LinhaPrevia[];
+  /** Versão dos modos a que esta prévia vale. */
+  versaoRegra: number;
+}
+
+/**
+ * Lê a prévia do Rust sem confiar nela: linha com id ou ação desconhecida sai; campo ausente ou
+ * de tipo errado vira o padrão. Nunca aparece um exemplo sem ação.
+ */
+export function lerPrevia(raw: unknown): PreviaDecisoes {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const lista = Array.isArray(r.exemplos) ? r.exemplos : [];
+  const linhas: LinhaPrevia[] = [];
+  for (const item of lista) {
+    const e = (item ?? {}) as Record<string, unknown>;
+    const id = EXEMPLOS_PREVIA.find((x) => x === e.id);
+    const acao = ACOES_PREVIA.find((x) => x === e.acao);
+    if (!id || !acao) continue;
+    linhas.push({
+      id,
+      acao,
+      ate: typeof e.ate === "string" ? e.ate : null,
+      canais: Array.isArray(e.canais)
+        ? e.canais.filter((c): c is string => typeof c === "string")
+        : [],
+      motivo: typeof e.motivo === "string" ? e.motivo : "",
+    });
+  }
+  return {
+    linhas,
+    versaoRegra: typeof r.versaoRegra === "number" ? r.versaoRegra : 0,
+  };
+}
+
+/** O nome de cada exemplo, como o dono o reconhece. */
+export function rotuloExemplo(id: ExemploPrevia): string {
+  switch (id) {
+    case "mensagem":
+      return t("Message waiting for a reply");
+    case "tarefa":
+      return t("Task about to expire");
+    case "permissao":
+      return t("Agent asking for permission");
+    case "resumo":
+      return t("Day summary");
+  }
+}
+
+/** A ação em uma frase: "Entregar agora", "Segurar até 07:00", "Segurar" ou "Descartar". */
+export function textoAcao(linha: LinhaPrevia): string {
+  switch (linha.acao) {
+    case "entregarAgora":
+      return t("Deliver now");
+    case "segurarAte":
+      return t("Hold until {time}", { time: linha.ate ?? "" });
+    case "segurar":
+      return t("Hold");
+    case "descartar":
+      return t("Discard");
+  }
+}
+
+/** Ponte para o comando `proativo_previa`. Só lê: nada é gravado nem enviado. */
+export const PrevisaBridge = {
+  previa: async (): Promise<AvisosResult<PreviaDecisoes>> => {
+    const res = await ask<unknown>("proativo_previa");
+    return res.ok ? { ok: true, value: lerPrevia(res.value) } : res;
+  },
+};
+
 /** "Até desligar" usa o teto do Rust (24 h): o dono encerra antes à mão. */
 export const CONCENTRACAO_ATE_DESLIGAR_MS = 24 * 3_600_000;
 

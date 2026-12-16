@@ -25,6 +25,7 @@ use tauri::{Emitter, WebviewWindow};
 
 use super::dose::{Clock, SystemClock};
 use super::estado::hash_id;
+use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
 /// Silêncio nunca aceita um pedido de aprovação. Constante de contrato, não configurável.
 pub const SILENCIO_APROVA: bool = false;
@@ -581,6 +582,8 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
 pub struct Silencio {
     dir: PathBuf,
     estado: EstadoSilencio,
+    /// Sobe a cada mudança de modo. Uma prévia feita com outra versão não vale mais (`previa_valida`).
+    versao: u64,
 }
 
 /// O que vai ao disco: a foto do estado no instante da mudança.
@@ -601,11 +604,19 @@ impl Foto {
 impl Silencio {
     pub fn carregar(dir: PathBuf, relogio: &dyn Clock) -> Self {
         let estado = carregar_de(&dir, relogio);
-        Self { dir, estado }
+        Self {
+            dir,
+            estado,
+            versao: 0,
+        }
     }
 
     pub fn modos(&self) -> &Modos {
         &self.estado.modos
+    }
+
+    pub fn versao(&self) -> u64 {
+        self.versao
     }
 
     pub fn retidos(&self) -> &[Aviso] {
@@ -695,6 +706,9 @@ impl Silencio {
     fn mudar(&mut self, f: impl FnOnce(&mut Modos, &mut Vec<Aviso>)) -> Option<Foto> {
         let antes = self.estado.clone();
         f(&mut self.estado.modos, &mut self.estado.retidos);
+        if self.estado.modos != antes.modos {
+            self.versao += 1;
+        }
         (self.estado != antes).then(|| Foto {
             dir: self.dir.clone(),
             modos: self.estado.modos.clone(),
@@ -837,6 +851,200 @@ pub fn validar_concentracao(ate_ms: Option<i64>, agora_ms: i64) -> Result<Option
         Some(ate) if ate > agora_ms && ate - agora_ms <= CONCENTRACAO_MAX_MS => Ok(Some(ate)),
         Some(_) => Err("prazo da concentração fora do intervalo permitido".into()),
     }
+}
+
+// ── Prévia das decisões (AP05.1) ─────────────────────────────────────────────
+//
+// Mostra, para quatro exemplos sintéticos fixos, o que aconteceria agora: entregar, segurar até
+// HH:MM ou descartar. Usa `ensaiar`, ou seja, a mesma `decidir` do caminho real (`triar`, em
+// contexto normal). Não grava, não envia e não mexe nos retidos: recebe só uma cópia dos modos.
+
+/// Ação que a prévia mostra para um exemplo.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AcaoPrevia {
+    EntregarAgora,
+    SegurarAte,
+    Segurar,
+    Descartar,
+}
+
+/// Uma linha da prévia. `ate` vem preenchido só quando a retenção tem horário (concentração ou
+/// janela de silêncio). `motivo` sai em pt-BR, direto do núcleo.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviaExemplo {
+    pub id: &'static str,
+    pub acao: AcaoPrevia,
+    pub ate: Option<String>,
+    pub canais: Vec<&'static str>,
+    pub motivo: String,
+}
+
+/// A prévia inteira. `versao_regra` diz a que versão dos modos ela vale.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviaDasDecisoes {
+    pub exemplos: Vec<PreviaExemplo>,
+    pub versao_regra: u64,
+}
+
+/// Exemplo fixo. Id e assunto são rótulos inventados (sem dado real), e o assunto sai com hash.
+fn exemplo(
+    id: &'static str,
+    assunto: &str,
+    prioridade: Prioridade,
+    vence_ms: Option<i64>,
+    pedido_de_aprovacao: bool,
+    agora_ms: i64,
+) -> (&'static str, Aviso) {
+    let aviso = Aviso {
+        id: id.into(),
+        assunto: id_do_assunto(assunto),
+        prioridade,
+        e_pedido_de_aprovacao: pedido_de_aprovacao,
+        vence_ms,
+        resolvido: false,
+        criado_ms: agora_ms - 60_000,
+    };
+    (id, aviso)
+}
+
+/// Os quatro exemplos da prévia: aviso de mensagem esperando, tarefa vencendo, agente pedindo
+/// permissão e resumo do dia. Todos em contexto normal, como no caminho real.
+fn exemplos_sinteticos(agora_ms: i64) -> Vec<(&'static str, Aviso)> {
+    vec![
+        exemplo(
+            "mensagem",
+            "exemplo-conversa",
+            Prioridade::Alta,
+            None,
+            false,
+            agora_ms,
+        ),
+        exemplo(
+            "tarefa",
+            "exemplo-tarefa",
+            Prioridade::Media,
+            Some(agora_ms + 3_600_000),
+            false,
+            agora_ms,
+        ),
+        exemplo(
+            "permissao",
+            "exemplo-agente",
+            Prioridade::Critica,
+            None,
+            true,
+            agora_ms,
+        ),
+        exemplo(
+            "resumo",
+            "exemplo-resumo",
+            Prioridade::Informativa,
+            None,
+            false,
+            agora_ms,
+        ),
+    ]
+}
+
+/// "HH:MM" na hora local do dono, para "segurar até".
+fn hora_minuto(ms: i64) -> String {
+    let (_, _, _, hora, minuto) = local_parts_at(ms, TODO_TIME_ZONE);
+    format!("{hora:02}:{minuto:02}")
+}
+
+/// Até quando a retenção vai: o fim da concentração ativa, ou o fim da janela de silêncio.
+fn ate_da_retencao(modos: &Modos, agora_ms: i64, minuto: u32) -> Option<String> {
+    if let Some(ate) = modos
+        .concentracao_absoluta_ate_ms
+        .filter(|ate| agora_ms < *ate)
+    {
+        return Some(hora_minuto(ate));
+    }
+    if janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min) {
+        return modos
+            .silencio_fim_min
+            .map(|fim| format!("{:02}:{:02}", fim / 60, fim % 60));
+    }
+    None
+}
+
+/// Prévia pura: só lê os modos e a versão. Não toca em arquivo, em retidos nem em canal de envio.
+pub fn previa_com(
+    modos: &Modos,
+    versao_regra: u64,
+    agora_ms: i64,
+    minuto: u32,
+) -> PreviaDasDecisoes {
+    let exemplos_fixos = exemplos_sinteticos(agora_ms);
+    let ensaio = Ensaio {
+        eventos: exemplos_fixos
+            .iter()
+            .map(|(_, a)| (a.clone(), Contexto::Normal))
+            .collect(),
+        modos: modos.clone(),
+        minuto_do_dia: minuto,
+        agora_ms,
+        versao_regra,
+    };
+    let exemplos = ensaiar(&ensaio, None)
+        .into_iter()
+        .zip(exemplos_fixos.iter())
+        .map(|(previa, (id, aviso))| {
+            let (acao, ate, canais) = match &previa.veredito {
+                Veredito::Entregar { canais } => (
+                    AcaoPrevia::EntregarAgora,
+                    None,
+                    canais.iter().map(|c| nome_canal(*c)).collect(),
+                ),
+                Veredito::Segurar { .. } => match ate_da_retencao(modos, agora_ms, minuto) {
+                    Some(ate) => (AcaoPrevia::SegurarAte, Some(ate), Vec::new()),
+                    None => (AcaoPrevia::Segurar, None, Vec::new()),
+                },
+                Veredito::Bloquear { .. } => (AcaoPrevia::Descartar, None, Vec::new()),
+            };
+            let motivo = if aviso.e_pedido_de_aprovacao {
+                format!(
+                    "{}. Pedido de aprovação: o silêncio nunca aprova.",
+                    previa.por_que_agora
+                )
+            } else {
+                previa.por_que_agora
+            };
+            PreviaExemplo {
+                id,
+                acao,
+                ate,
+                canais,
+                motivo,
+            }
+        })
+        .collect();
+    PreviaDasDecisoes {
+        exemplos,
+        versao_regra,
+    }
+}
+
+/// Prévia do estado vivo. Só lê; a versão junto com os modos é o que a prévia usa.
+pub fn previa_do_silencio(silencio: &Silencio, agora_ms: i64, minuto: u32) -> PreviaDasDecisoes {
+    previa_com(silencio.modos(), silencio.versao(), agora_ms, minuto)
+}
+
+/// Prévia do estado do app. A trava é segurada só para ler.
+pub fn previa_no_app(agora_ms: i64, minuto: u32) -> PreviaDasDecisoes {
+    let silencio = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
+    previa_do_silencio(&silencio, agora_ms, minuto)
+}
+
+/// Prévia das decisões para a página Avisos do Hub. Só o Hub chama. Não grava nem envia nada.
+#[tauri::command]
+pub fn proativo_previa(window: WebviewWindow) -> Result<PreviaDasDecisoes, String> {
+    crate::window_guard::only_hub(&window)?;
+    let agora = SystemClock.now_ms();
+    Ok(previa_no_app(agora, super::broker::minuto_do_dia(agora)))
 }
 
 /// Lê o silêncio atual. Só a ilha e o Hub chegam aqui.
@@ -1944,5 +2152,203 @@ mod tests {
             serde_json::from_str::<PedidoSilencio>(r#"{"modo":"pausaGlobal","ligada":true}"#)
                 .is_ok()
         );
+    }
+
+    // ── Prévia (AP05.1) ──
+
+    fn classe_previa(acao: AcaoPrevia) -> &'static str {
+        match acao {
+            AcaoPrevia::EntregarAgora => "entregar",
+            AcaoPrevia::SegurarAte | AcaoPrevia::Segurar => "segurar",
+            AcaoPrevia::Descartar => "descartar",
+        }
+    }
+
+    /// O que o caminho real faz com o mesmo aviso: `triar`, o mesmo que `broker` chama.
+    fn classe_do_caminho_real(
+        aviso: &Aviso,
+        modos: &Modos,
+        agora_ms: i64,
+        minuto: u32,
+    ) -> &'static str {
+        let triagem = triar(vec![aviso.clone()], modos, agora_ms, minuto, |a| a.clone());
+        if triagem.entregar.len() == 1 {
+            "entregar"
+        } else if triagem.retidos.len() == 1 {
+            "segurar"
+        } else {
+            "descartar"
+        }
+    }
+
+    fn aviso_do_exemplo(id: &str, agora_ms: i64) -> Aviso {
+        exemplos_sinteticos(agora_ms)
+            .into_iter()
+            .find(|(eid, _)| *eid == id)
+            .expect("exemplo fixo")
+            .1
+    }
+
+    #[test]
+    fn previa_decide_igual_ao_caminho_real_para_cada_exemplo() {
+        let t = agora();
+        let casos = [
+            Modos::default(),
+            com_concentracao(t),
+            Modos {
+                pausa_global: true,
+                ..Modos::default()
+            },
+            Modos {
+                silencio_inicio_min: Some(22 * 60),
+                silencio_fim_min: Some(7 * 60),
+                ..Modos::default()
+            },
+            Modos {
+                privado: true,
+                ..Modos::default()
+            },
+        ];
+        for modos in casos {
+            for minuto in [MEIO_DIA, 23 * 60] {
+                let previa = previa_com(&modos, 1, t, minuto);
+                assert_eq!(previa.exemplos.len(), 4);
+                for ex in &previa.exemplos {
+                    let aviso = aviso_do_exemplo(ex.id, t);
+                    assert_eq!(
+                        classe_previa(ex.acao),
+                        classe_do_caminho_real(&aviso, &modos, t, minuto),
+                        "{} com {modos:?} às {minuto}",
+                        ex.id
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn previa_tem_os_quatro_exemplos_fixos_nesta_ordem() {
+        let previa = previa_com(&Modos::default(), 1, agora(), MEIO_DIA);
+        let ids: Vec<&str> = previa.exemplos.iter().map(|e| e.id).collect();
+        assert_eq!(ids, vec!["mensagem", "tarefa", "permissao", "resumo"]);
+    }
+
+    #[test]
+    fn concentracao_muda_a_decisao_e_mostra_ate_quando() {
+        let t = agora();
+        let livre = previa_com(&Modos::default(), 1, t, MEIO_DIA);
+        assert!(livre
+            .exemplos
+            .iter()
+            .all(|e| e.acao == AcaoPrevia::EntregarAgora));
+        let permissao = livre.exemplos.iter().find(|e| e.id == "permissao").unwrap();
+        assert_eq!(permissao.canais, vec!["ilha", "som", "toast"]);
+
+        let fim = t + 3_600_000;
+        let preso = previa_com(&com_concentracao(t), 1, t, MEIO_DIA);
+        let esperado = hora_minuto(fim);
+        assert_eq!(esperado.len(), 5);
+        assert_eq!(&esperado[2..3], ":");
+        for e in &preso.exemplos {
+            assert_eq!(e.acao, AcaoPrevia::SegurarAte, "{}", e.id);
+            assert_eq!(e.ate.as_deref(), Some(esperado.as_str()), "{}", e.id);
+            assert!(e.canais.is_empty(), "retido não sai por canal");
+        }
+        // O pedido de aprovação continua segurado, e o motivo diz que silêncio nunca aprova.
+        let permissao = preso.exemplos.iter().find(|e| e.id == "permissao").unwrap();
+        assert_ne!(permissao.acao, AcaoPrevia::EntregarAgora);
+        assert!(permissao.motivo.contains("o silêncio nunca aprova"));
+    }
+
+    #[test]
+    fn janela_de_silencio_mostra_o_fim_da_janela() {
+        let modos = Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Modos::default()
+        };
+        let previa = previa_com(&modos, 1, agora(), 23 * 60);
+        for e in &previa.exemplos {
+            assert_eq!(e.acao, AcaoPrevia::SegurarAte, "{}", e.id);
+            assert_eq!(e.ate.as_deref(), Some("07:00"), "{}", e.id);
+        }
+    }
+
+    #[test]
+    fn pausa_global_descarta_os_quatro_exemplos() {
+        let modos = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        let previa = previa_com(&modos, 1, agora(), MEIO_DIA);
+        assert!(previa
+            .exemplos
+            .iter()
+            .all(|e| e.acao == AcaoPrevia::Descartar));
+        assert!(previa.exemplos.iter().all(|e| e.ate.is_none()));
+    }
+
+    #[test]
+    fn previa_nao_grava_nem_mexe_nos_retidos() {
+        let dir = pasta_de_teste("previa-sem-efeito");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let mut silencio = Silencio::carregar(dir.clone(), &relogio);
+        silencio.definir_concentracao(Some(t + 3_600_000));
+        silencio.reter(vec![aviso("pro:x", "conversa", Prioridade::Alta)]);
+        let retidos_antes = silencio.retidos().to_vec();
+        let modos_antes = silencio.modos().clone();
+        let versao_antes = silencio.versao();
+
+        let previa = previa_do_silencio(&silencio, t, MEIO_DIA);
+
+        assert_eq!(previa.exemplos.len(), 4);
+        assert_eq!(
+            silencio.retidos(),
+            retidos_antes.as_slice(),
+            "retidos intactos"
+        );
+        assert_eq!(silencio.modos(), &modos_antes, "modos intactos");
+        assert_eq!(
+            silencio.versao(),
+            versao_antes,
+            "a prévia não muda a versão"
+        );
+        assert!(!dir.exists(), "a prévia não cria pasta nem arquivo");
+        assert!(!dir.join(ARQUIVO_SILENCIO).exists());
+    }
+
+    #[test]
+    fn editar_o_modo_invalida_a_previa_mas_retidos_nao() {
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let t = relogio.now_ms();
+        let mut silencio = Silencio::carregar(pasta_de_teste("previa-versao"), &relogio);
+        let antes = previa_do_silencio(&silencio, t, MEIO_DIA);
+        assert!(previa_valida(antes.versao_regra, silencio.versao()));
+
+        silencio.definir_concentracao(Some(t + 3_600_000));
+        assert!(!previa_valida(antes.versao_regra, silencio.versao()));
+        let depois = previa_do_silencio(&silencio, t, MEIO_DIA);
+        assert_ne!(antes.exemplos[0].acao, depois.exemplos[0].acao);
+
+        // Segurar um aviso não muda os modos, então a versão e a prévia continuam valendo.
+        let versao = silencio.versao();
+        silencio.reter(vec![aviso("pro:y", "conversa", Prioridade::Alta)]);
+        assert_eq!(silencio.versao(), versao);
+    }
+
+    #[test]
+    fn previa_so_leva_modo_acao_canais_e_motivo() {
+        let previa = previa_com(&com_concentracao(agora()), 3, agora(), MEIO_DIA);
+        let json = serde_json::to_value(&previa).unwrap();
+        assert_eq!(json["versaoRegra"], 3);
+        let primeiro = &json["exemplos"][0];
+        assert_eq!(primeiro["id"], "mensagem");
+        assert_eq!(primeiro["acao"], "segurarAte");
+        assert!(primeiro["motivo"].is_string());
+        // Nenhum assunto, id de chat ou texto de aviso sai no JSON.
+        let texto = json.to_string();
+        assert!(!texto.contains("assunto"), "{texto}");
+        assert!(!texto.contains("exemplo-conversa"), "{texto}");
     }
 }

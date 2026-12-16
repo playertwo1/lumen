@@ -919,7 +919,7 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
 // (sem timer, D10). Pausa global descarta. Os ids guardados não levam texto nem chat real.
 
 /// Minuto do dia no fuso do dono, para a janela de silêncio do núcleo.
-fn minuto_do_dia(now_ms: i64) -> u32 {
+pub(super) fn minuto_do_dia(now_ms: i64) -> u32 {
     let (_, _, _, hora, minuto) = local_parts_at(now_ms, ZONE);
     (hora * 60 + minuto) as u32
 }

@@ -907,6 +907,18 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Pause all notices? Notices that arrive while it is on are discarded.",
   "Confirm pause",
   "Held by silence: {count}",
+  // AP05.1: a prévia das decisões na página Avisos (pt-BR apenas).
+  "How notices would arrive now",
+  "Preview with invented examples. Nothing is sent, saved or changed.",
+  "Message waiting for a reply",
+  "Task about to expire",
+  "Agent asking for permission",
+  "Day summary",
+  "Example",
+  "Deliver now",
+  "Hold until {time}",
+  "Hold",
+  "Channels: {channels}",
   // AP04.6: a ficha de missões no Hub (pt-BR apenas).
   "Missions",
   "No missions yet. Nothing runs without your approval.",

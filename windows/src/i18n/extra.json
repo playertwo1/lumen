@@ -11286,6 +11286,39 @@
     "Held by silence: {count}": {
       "pt-BR": "Retidos pelo silêncio: {count}"
     },
+    "How notices would arrive now": {
+      "pt-BR": "Como os avisos chegariam agora"
+    },
+    "Preview with invented examples. Nothing is sent, saved or changed.": {
+      "pt-BR": "Prévia com exemplos inventados. Nada é enviado, gravado nem alterado."
+    },
+    "Message waiting for a reply": {
+      "pt-BR": "Mensagem esperando resposta"
+    },
+    "Task about to expire": {
+      "pt-BR": "Tarefa vencendo"
+    },
+    "Agent asking for permission": {
+      "pt-BR": "Agente pedindo permissão"
+    },
+    "Day summary": {
+      "pt-BR": "Resumo do dia"
+    },
+    "Example": {
+      "pt-BR": "Exemplo"
+    },
+    "Deliver now": {
+      "pt-BR": "Entregar agora"
+    },
+    "Hold until {time}": {
+      "pt-BR": "Segurar até {time}"
+    },
+    "Hold": {
+      "pt-BR": "Segurar"
+    },
+    "Channels: {channels}": {
+      "pt-BR": "Canais: {channels}"
+    },
     "Missions": {
       "pt-BR": "Missões"
     },
