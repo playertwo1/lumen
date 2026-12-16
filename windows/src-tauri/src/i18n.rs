@@ -1249,6 +1249,12 @@ mod tests {
             "Approved this version. Nothing was run or activated.",
             "Not approved yet. Nothing runs without your approval.",
             "Fix the error above before approving this version.",
+            "Simulate",
+            "Hide simulation",
+            "Asks for confirmation every time",
+            "Steps that ask for confirmation every time",
+            "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.",
+            "Could not simulate this routine right now.",
             // AP05a: o painel da memória no Hub (pt-BR apenas).
             "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
             "What Lumen remembers about you",

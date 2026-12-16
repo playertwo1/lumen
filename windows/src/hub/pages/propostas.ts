@@ -1,7 +1,8 @@
 // Seção "Propostas de rotina" da página de Rotinas do Hub (AP05c, editor): cada proposta com os
-// passos, a frequência e os controles que o validador deixa editar, a simulação (sem efeitos), o erro
-// do validador e o botão que aprova só a versão que está na tela. Editar tira a aprovação; recusar
-// tira a proposta da lista. Nada roda daqui. Sem timer: lê quando a página abre e depois de cada ação.
+// passos, a frequência e os controles que o validador deixa editar, o erro do validador e o botão que
+// aprova só a versão que está na tela. "Simular" mostra, abaixo da proposta, o que ela faria (sem
+// efeitos), lido do Rust só quando pedido. Editar tira a aprovação; recusar tira a proposta da lista.
+// Nada roda daqui. Sem timer: lê quando a página abre e depois de cada ação.
 
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
@@ -10,10 +11,13 @@ import {
   PropostasBridge,
   fichasPropostasValidas,
   listaTexto,
+  passosComConfirmacao,
   podeAprovar,
+  simulacaoPropostaValida,
   valorLabel,
   type CampoEdicao,
   type FichaProposta,
+  type SimulacaoProposta,
 } from "../../core/propostas";
 import type { AskResult } from "../../core/ask";
 import {
@@ -34,6 +38,8 @@ export function propostasSecao(ativa: () => boolean): {
   const aviso = h("p", { class: "hub-note ac-error" });
   const lista = h("div", { class: "av-list" });
   let fichas: FichaProposta[] = [];
+  /** Simulações pedidas, por id. Só vale enquanto a versão for a da ficha. */
+  const simulacoes = new Map<string, SimulacaoProposta>();
 
   function titulo(f: FichaProposta): string {
     return t("Proposed routine, version {version}", {
@@ -93,6 +99,8 @@ export function propostasSecao(ativa: () => boolean): {
       },
     });
     const sim = f.simulacao;
+    const visivel = simulacoes.get(f.id);
+    const mostra = visivel && visivel.versao === f.versao ? visivel : null;
     const opcoes: [string, string][] = f.frequencias.map((v) => [v, v]);
     const frequencia = select(
       opcoes,
@@ -129,32 +137,6 @@ export function propostasSecao(ativa: () => boolean): {
       fieldRow(t("Frequency"), frequencia),
       h("div", { class: "hub-note", text: t("Steps") }),
       etapas,
-      h("div", { class: "hub-note", text: t("Simulation, no effects") }),
-      h("div", {
-        class: "hub-note",
-        text: `${t("Tools")}: ${listaTexto(sim.ferramentas)}`,
-      }),
-      h("div", {
-        class: "hub-note",
-        text: `${t("Destinations")}: ${listaTexto(sim.destinos)}`,
-      }),
-      h("div", {
-        class: "hub-note",
-        text: `${t("Permissions")}: ${listaTexto(sim.permissoes)}`,
-      }),
-    );
-    if (sim.semPermissao.length > 0)
-      card.append(
-        h("div", {
-          class: "hub-note ac-error",
-          text: `${t("Without permission, it does not run in")}: ${sim.semPermissao.join(", ")}`,
-        }),
-      );
-    card.append(
-      h("div", {
-        class: "hub-note",
-        text: `${t("Expected result")}: ${sim.resultadoEsperado}`,
-      }),
     );
     if (f.erro)
       card.append(
@@ -173,6 +155,15 @@ export function propostasSecao(ativa: () => boolean): {
       }),
     );
     const acoes = h("div", { class: "av-actions" });
+    acoes.append(
+      contextualButton(
+        mostra ? t("Hide simulation") : t("Simulate"),
+        titulo(f),
+        () => void alternarSimulacao(f),
+        "",
+        true,
+      ),
+    );
     if (podeAprovar(f))
       acoes.append(
         contextualButton(
@@ -196,7 +187,119 @@ export function propostasSecao(ativa: () => boolean): {
       ),
     );
     card.append(acoes);
+    if (mostra) card.append(blocoSimulacao(mostra));
     return card;
+  }
+
+  /** A simulação abaixo da proposta: o que faria, sem efeito. Só aparece depois de "Simular". */
+  function blocoSimulacao(sim: SimulacaoProposta): HTMLElement {
+    const confirmacao = passosComConfirmacao(sim);
+    const passos = h("ol", { class: "av-context" });
+    for (const p of sim.passosSimulados) {
+      const item = h(
+        "li",
+        {},
+        h("div", {
+          class: "hub-note",
+          text: t("Step {n}: {tool}", {
+            n: String(p.ordem),
+            tool: p.resultadoEsperado,
+          }),
+        }),
+      );
+      if (p.pedeConfirmacao)
+        item.append(
+          h("div", {
+            class: "hub-note",
+            text: t("Asks for confirmation every time"),
+          }),
+        );
+      passos.append(item);
+    }
+    const linhas: HTMLElement[] = [
+      h("div", { class: "hub-note", text: t("Simulation, no effects") }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Trigger")}: ${sim.gatilho}`,
+      }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Frequency")}: ${sim.frequencia}`,
+      }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Tools")}: ${listaTexto(sim.ferramentas)}`,
+      }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Destinations")}: ${listaTexto(sim.destinos)}`,
+      }),
+      h("div", {
+        class: "hub-note",
+        text: `${t("Permissions")}: ${listaTexto(sim.permissoes)}`,
+      }),
+    ];
+    if (sim.semPermissao.length > 0)
+      linhas.push(
+        h("div", {
+          class: "hub-note ac-error",
+          text: `${t("Without permission, it does not run in")}: ${sim.semPermissao.join(", ")}`,
+        }),
+      );
+    linhas.push(
+      h("div", {
+        class: "hub-note",
+        text: `${t("Expected result")}: ${sim.resultadoEsperado}`,
+      }),
+      h("div", { class: "hub-note", text: t("Steps") }),
+      passos,
+      h("div", {
+        class: "hub-note",
+        text: `${t("Steps that ask for confirmation every time")}: ${listaTexto(confirmacao)}`,
+      }),
+    );
+    if (confirmacao.length > 0)
+      linhas.push(
+        h("div", {
+          class: "hub-note",
+          text: t(
+            "Lumen has no risk class for these steps yet, so each one asks for confirmation every time.",
+          ),
+        }),
+      );
+    return h(
+      "div",
+      { class: "av-context", "data-kind": "simulacao" },
+      ...linhas,
+    );
+  }
+
+  /** Mostra ou esconde a simulação. Pedir a simulação só lê: o Rust não grava nem roda nada. */
+  function alternarSimulacao(f: FichaProposta) {
+    const atual = simulacoes.get(f.id);
+    if (atual && atual.versao === f.versao) {
+      simulacoes.delete(f.id);
+      preserveFocusAroundRedraw(lista, desenhar);
+      return;
+    }
+    void PropostasBridge.simular(f.id, f.versao).then(receberSimulacao(f.id));
+  }
+
+  function receberSimulacao(id: string) {
+    return (resultado: AskResult<SimulacaoProposta>) => {
+      if (!ativa()) return;
+      if (!resultado.ok) {
+        aviso.textContent = resultado.error;
+        return;
+      }
+      if (!simulacaoPropostaValida(resultado.value)) {
+        aviso.textContent = t("Could not simulate this routine right now.");
+        return;
+      }
+      aviso.textContent = "";
+      simulacoes.set(id, resultado.value);
+      preserveFocusAroundRedraw(lista, desenhar);
+    };
   }
 
   function desenhar() {
@@ -227,6 +330,11 @@ export function propostasSecao(ativa: () => boolean): {
     }
     aviso.textContent = "";
     fichas = resultado.value;
+    // Uma simulação só fica se a versão dela ainda for a da lista nova.
+    for (const [id, sim] of simulacoes) {
+      const atual = fichas.find((f) => f.id === id);
+      if (!atual || atual.versao !== sim.versao) simulacoes.delete(id);
+    }
     preserveFocusAroundRedraw(lista, desenhar);
   }
 
