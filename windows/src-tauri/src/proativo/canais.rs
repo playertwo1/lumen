@@ -11,6 +11,8 @@ use std::collections::BTreeMap;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Canal {
     Ilha,
+    /// Janela do Hub no PC. Só responde; não entra na ordem de entrega (`ORDEM`).
+    Hub,
     Windows,
     Voz,
     WhatsAppProprio,
@@ -26,13 +28,13 @@ const ORDEM: [Canal; 5] = [
     Canal::SegundaMente,
 ];
 
-const RESPOSTA_JA_REGISTRADA: &str = "Resposta já registrada.";
-const RESPOSTA_NAO_ACEITA: &str = "Resposta não aceita.";
-const PEDIDO_MUDOU: &str = "Este pedido mudou. Responda ao pedido atual.";
-const PEDIDO_EXPIRADO: &str = "Este pedido expirou.";
+pub(crate) const RESPOSTA_JA_REGISTRADA: &str = "Resposta já registrada.";
+pub(crate) const RESPOSTA_NAO_ACEITA: &str = "Resposta não aceita.";
+pub(crate) const PEDIDO_MUDOU: &str = "Este pedido mudou. Responda ao pedido atual.";
+pub(crate) const PEDIDO_EXPIRADO: &str = "Este pedido expirou.";
 const RESPONDA_NO_PC: &str = "Responda no PC.";
 const RISCO_ALTO_NO_PC: &str = "Risco alto: responda no PC.";
-const CANAL_SEM_PERMISSAO: &str = "Canal sem permissão.";
+pub(crate) const CANAL_SEM_PERMISSAO: &str = "Canal sem permissão.";
 
 /// Permissões concedidas pelo dono. `voz_autorizada` só vale junto com `Canal::Voz` autorizado.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -52,6 +54,13 @@ pub struct Situacao {
     pub em_reuniao: bool,
     pub fora_do_pc: bool,
     pub fones_conectados: bool,
+}
+
+/// Decisão do dono sobre um aviso de aprovação. Recusar não executa nada e também encerra o aviso.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Decisao {
+    Aprovar,
+    Recusar,
 }
 
 /// Aviso a entregar. `ocorrencia_id` é opaco (hash), nunca texto de conversa.
@@ -103,6 +112,10 @@ pub struct Ocorrencia {
     pub tentativas: u32,
     /// Preservada em toda troca de canal: uma vez executada, a ação da missão não se repete.
     pub acao_da_missao_executada: bool,
+    /// Já houve uma resposta válida (aprovar ou recusar). As seguintes são ignoradas.
+    pub respondida: bool,
+    /// Quantas respostas chegaram depois da primeira válida (registradas como duplicadas).
+    pub respostas_duplicadas: u32,
     pendencia: Pendencia,
 }
 
@@ -114,6 +127,8 @@ impl Ocorrencia {
             canais_tentados: Vec::new(),
             tentativas: 0,
             acao_da_missao_executada: false,
+            respondida: false,
+            respostas_duplicadas: 0,
             pendencia: Pendencia::Nenhuma,
         }
     }
@@ -155,12 +170,12 @@ impl Registro {
 }
 
 /// Encerra uma ocorrência que não chegou a ser entregue (ex.: silenciada pelo dono). Não reenvia e
-/// não registra tentativa. Ocorrência com ação executada nunca é removida.
+/// não registra tentativa. Ocorrência respondida nunca é removida (a resposta ainda vale).
 pub fn encerrar_sem_entrega(reg: &mut Registro, id: &str) {
     if reg
         .ocorrencias
         .get(id)
-        .is_some_and(|occ| !occ.acao_da_missao_executada)
+        .is_some_and(|occ| !occ.acao_da_missao_executada && !occ.respondida)
     {
         reg.ocorrencias.remove(id);
     }
@@ -172,6 +187,7 @@ pub struct Resposta {
     pub ocorrencia_id: String,
     pub versao_pedido: u64,
     pub canal: Canal,
+    pub decisao: Decisao,
     pub identidade_ok: bool,
     pub em_ms: i64,
 }
@@ -251,7 +267,7 @@ pub fn escolher_canal_na_ordem(
             return false;
         }
         match c {
-            Canal::Ilha | Canal::Windows => !sit.fora_do_pc,
+            Canal::Ilha | Canal::Hub | Canal::Windows => !sit.fora_do_pc,
             Canal::Voz => !sit.em_reuniao,
             Canal::WhatsAppProprio | Canal::SegundaMente => true,
         }
@@ -273,7 +289,7 @@ pub fn entregar(
         .ocorrencias
         .entry(aviso.ocorrencia_id.clone())
         .or_insert_with(|| Ocorrencia::nova(aviso.versao_pedido));
-    if occ.acao_da_missao_executada {
+    if occ.acao_da_missao_executada || occ.respondida {
         return ProximaAcao::Nada;
     }
     match occ.pendencia {
@@ -314,7 +330,7 @@ pub fn revalidar(reg: &mut Registro, aviso: &Aviso, agora_ms: i64) -> Result<(),
         .ocorrencias
         .get_mut(&aviso.ocorrencia_id)
         .ok_or("Pedido desconhecido.")?;
-    if occ.acao_da_missao_executada {
+    if occ.acao_da_missao_executada || occ.respondida {
         return Err("A ação da missão já foi executada.".into());
     }
     if occ.pendencia == Pendencia::Reconciliar {
@@ -357,7 +373,7 @@ pub fn retomar_em_outro_canal(
         .ocorrencias
         .get_mut(ocorrencia_id)
         .ok_or("Pedido desconhecido.")?;
-    if occ.acao_da_missao_executada {
+    if occ.acao_da_missao_executada || occ.respondida {
         return Err("A ação da missão já foi executada.".into());
     }
     if occ.pendencia != Pendencia::Nenhuma {
@@ -370,8 +386,9 @@ pub fn retomar_em_outro_canal(
     Ok(())
 }
 
-/// Valida uma resposta. Só a primeira válida produz efeito; as demais não executam nada e não
-/// revelam dados (mensagem genérica).
+/// Valida uma resposta. Só a primeira válida produz efeito (aprovar ou recusar); as demais não
+/// executam nada, são contadas como duplicadas e não revelam dados (mensagem genérica).
+/// `Efeito` vale para qualquer decisão; quem chama só executa a ação da missão para `Aprovar`.
 pub fn aceitar_resposta(
     reg: &mut Registro,
     resp: &Resposta,
@@ -382,7 +399,8 @@ pub fn aceitar_resposta(
     let Some(occ) = reg.ocorrencias.get_mut(&resp.ocorrencia_id) else {
         return Aceite::Recusada(RESPOSTA_NAO_ACEITA.into());
     };
-    if occ.acao_da_missao_executada {
+    if occ.respondida {
+        occ.respostas_duplicadas = occ.respostas_duplicadas.saturating_add(1);
         return Aceite::Ignorada(RESPOSTA_JA_REGISTRADA.into());
     }
     if resp.ocorrencia_id != aviso.ocorrencia_id || !resp.identidade_ok {
@@ -405,7 +423,10 @@ pub fn aceitar_resposta(
         };
         return Aceite::EncaminharAoPc(msg.into());
     }
-    occ.acao_da_missao_executada = true;
+    occ.respondida = true;
+    if resp.decisao == Decisao::Aprovar {
+        occ.acao_da_missao_executada = true;
+    }
     Aceite::Efeito
 }
 
@@ -449,6 +470,7 @@ mod tests {
             ocorrencia_id: id.into(),
             versao_pedido: 1,
             canal,
+            decisao: Decisao::Aprovar,
             identidade_ok: true,
             em_ms: AGORA,
         }
@@ -799,6 +821,42 @@ mod tests {
             })
             .count();
         assert_eq!(efeitos, 1);
+    }
+
+    #[test]
+    fn recusa_consome_a_decisao_sem_executar_a_acao() {
+        let mut reg = Registro::new();
+        let a = aviso("oc-recusa");
+        let perm = todos();
+        entregar(&mut reg, &a, Canal::Windows, Entrega::Ok);
+        let mut recusa = resposta("oc-recusa", Canal::Windows);
+        recusa.decisao = Decisao::Recusar;
+        assert_eq!(
+            aceitar_resposta(&mut reg, &recusa, &a, &perm, AGORA),
+            Aceite::Efeito
+        );
+        let occ = reg.ocorrencia("oc-recusa").unwrap();
+        assert!(occ.respondida);
+        assert!(!occ.acao_da_missao_executada);
+        // Depois da recusa, a aprovação não vale, a entrega não reabre o aviso e a limpeza não o remove.
+        assert!(matches!(
+            aceitar_resposta(
+                &mut reg,
+                &resposta("oc-recusa", Canal::Windows),
+                &a,
+                &perm,
+                AGORA
+            ),
+            Aceite::Ignorada(_)
+        ));
+        assert_eq!(
+            entregar(&mut reg, &a, Canal::Ilha, Entrega::Ok),
+            ProximaAcao::Nada
+        );
+        encerrar_sem_entrega(&mut reg, "oc-recusa");
+        let occ = reg.ocorrencia("oc-recusa").unwrap();
+        assert_eq!(occ.respostas_duplicadas, 1);
+        assert!(!occ.acao_da_missao_executada);
     }
 
     #[test]

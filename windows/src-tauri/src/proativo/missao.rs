@@ -777,11 +777,11 @@ fn enviar_para_gravacao(foto: FotoMissoes) {
 /// Estado vivo das missões do app. A trava é folha: nunca se toma outra trava com ela segura.
 static MISSOES: LazyLock<Mutex<Missoes>> = LazyLock::new(|| Mutex::new(Missoes::carregar(dir())));
 
-fn trancar() -> MutexGuard<'static, Missoes> {
+pub(crate) fn trancar() -> MutexGuard<'static, Missoes> {
     MISSOES.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn gravar_depois(foto: Option<FotoMissoes>) {
+pub(crate) fn gravar_depois(foto: Option<FotoMissoes>) {
     if let Some(foto) = foto {
         enviar_para_gravacao(foto);
     }
