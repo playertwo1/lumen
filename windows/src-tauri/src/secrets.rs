@@ -148,6 +148,9 @@ pub const GOOGLE_INTERNAL_KEYS: &[&str] = &[
 /// hexadecimal, só no Credential Manager e só para o Rust. Fora de `INTERNAL_KEYS` pelo mesmo motivo
 /// do Google e da placa.
 pub const PESSOAL_INTERNAL_KEYS: &[&str] = &["pessoal-store-key"];
+/// Chave da memória pessoal cifrada do pró-ativo (AP05a, `proativo::memoria`): 32 bytes em
+/// hexadecimal, só no Credential Manager e só para o Rust. Chave própria, separada da do WhatsApp.
+pub const PROATIVO_INTERNAL_KEYS: &[&str] = &["proativo-memoria-key"];
 
 /// J7.5: o hash do PIN do risco alto pelo WhatsApp e o bloqueio por erros. Só no Credential Manager e
 /// só para o Rust (`chat_proprio::pin`); fora da webview, como as outras chaves internas.
@@ -250,6 +253,7 @@ pub fn is_internal(key: &str) -> bool {
         || is_siwc_profile_key(key)
         || is_google_internal_key(key)
         || is_pessoal_internal_key(key)
+        || PROATIVO_INTERNAL_KEYS.contains(&key)
         || is_mail_conta_key(key)
 }
 

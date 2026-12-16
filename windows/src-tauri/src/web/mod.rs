@@ -2,8 +2,9 @@
 //!
 //! M6.1 a M6.3 só leem (`leitura`). M6.4 clica e preenche (`acao`: `agir_na_pagina`, risco médio, e
 //! `enviar_formulario`, risco alto) e M6.5 baixa arquivos (`download`: `baixar_arquivo`, risco alto).
-//! - `autorizacao`: a chave geral "Pode navegar na web" (desligada), a lista de domínios (vazia) e a
-//!   normalização de endereços (só http e https; sem usuário e senha, sem rede local a não ser que o dono liste).
+//! - `autorizacao`: a chave geral "Pode navegar na web" (desligada), a lista de domínios (vazia), a opção
+//!   "Todos os sites" (desligada, só pelo Hub) e a normalização de endereços (só http e https; sem usuário e
+//!   senha, sem rede local a não ser que o dono liste).
 //! - `adaptador`: o Agent Browser em processo separado, conectado à porta do navegador do dono, com prazo e diagnóstico.
 //! - `leitura`: a ferramenta `ler_pagina` do chat (risco baixo).
 //! - `pagina`: o snapshot em controles, e o que nunca se preenche (senha, cartão) nem se clica sem o clique do dono.
@@ -107,6 +108,14 @@ pub fn web_dominios(window: WebviewWindow, dominios: Vec<String>) -> Result<Conf
     mudar(|c| c.dominios = dominios)
 }
 
+/// "Quais sites": só os da lista (padrão) ou todos os sites http e https públicos. A rede local, os
+/// esquemas que não são web e o que pede o clique do dono continuam como são.
+#[tauri::command]
+pub fn web_todos_sites(window: WebviewWindow, todos: bool) -> Result<Config, String> {
+    crate::window_guard::only_hub(&window)?;
+    mudar(|c| c.todos_sites = todos)
+}
+
 /// Instalado ou ausente, e se o navegador do dono está com a porta aberta. Roda `--version` uma vez, quando a página abre; nenhum navegador é aberto.
 #[tauri::command]
 pub async fn web_diagnostico(window: WebviewWindow) -> Result<NavegadorView, String> {
@@ -123,12 +132,97 @@ pub async fn web_diagnostico(window: WebviewWindow) -> Result<NavegadorView, Str
     .map_err(|_| "o diagnóstico foi interrompido".to_string())
 }
 
+/// Onde procurar o Chrome e depois o Edge, nas pastas de instalação comuns (pura, para teste).
+pub fn candidatos_do_navegador(
+    program_files: Option<&std::path::Path>,
+    program_files_x86: Option<&std::path::Path>,
+    local_appdata: Option<&std::path::Path>,
+) -> Vec<(std::path::PathBuf, &'static str)> {
+    let chrome = ["Google", "Chrome", "Application", "chrome.exe"];
+    let edge = ["Microsoft", "Edge", "Application", "msedge.exe"];
+    let junta = |base: Option<&std::path::Path>, partes: &[&str]| {
+        base.map(|b| partes.iter().fold(b.to_path_buf(), |p, x| p.join(x)))
+    };
+    let mut v = Vec::new();
+    for base in [program_files, program_files_x86, local_appdata] {
+        if let Some(p) = junta(base, &chrome) {
+            v.push((p, "chrome"));
+        }
+    }
+    for base in [program_files_x86, program_files, local_appdata] {
+        if let Some(p) = junta(base, &edge) {
+            v.push((p, "edge"));
+        }
+    }
+    v
+}
+
+/// Os argumentos: só a porta local e uma pasta de perfil própria do Lumen (o Chrome 136 em diante exige).
+pub fn argumentos_do_navegador(perfil: &std::path::Path) -> Vec<String> {
+    vec![
+        format!("--remote-debugging-port={}", adaptador::PORTA_DEPURACAO),
+        format!("--user-data-dir={}", perfil.display()),
+    ]
+}
+
+/// O clique do dono em "Abrir o navegador para o Lumen": abre o Chrome (ou o Edge) com a porta, numa
+/// pasta de perfil própria. Só roda pelo clique, nunca sozinho. Espera até 10 s a porta responder e
+/// devolve se ela já responde.
+#[tauri::command]
+pub async fn web_abrir_navegador(window: WebviewWindow) -> Result<bool, String> {
+    crate::window_guard::only_hub(&window)?;
+    tokio::task::spawn_blocking(|| {
+        let var = |k: &str| std::env::var_os(k).map(std::path::PathBuf::from);
+        let local = var("LOCALAPPDATA");
+        let (exe, qual) = candidatos_do_navegador(
+            var("ProgramFiles").as_deref(),
+            var("ProgramFiles(x86)").as_deref(),
+            local.as_deref(),
+        )
+        .into_iter()
+        .find(|(p, _)| p.is_file())
+        .ok_or_else(|| "não achei o Chrome nem o Edge neste computador".to_string())?;
+        let local = local.ok_or_else(|| "não achei a pasta LOCALAPPDATA".to_string())?;
+        let perfil = local.join("Lumen").join(qual);
+        let _ = std::fs::create_dir_all(&perfil);
+        std::process::Command::new(&exe)
+            .args(argumentos_do_navegador(&perfil))
+            .spawn()
+            .map_err(|_| "o navegador não abriu".to_string())?;
+        for _ in 0..20 {
+            if porta_do_dono_responde() {
+                return Ok(true);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        }
+        Ok(false)
+    })
+    .await
+    .map_err(|_| "a abertura foi interrompida".to_string())?
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn o_estado_devolve_so_ligado_e_a_lista() {
+    fn procura_chrome_antes_do_edge_e_abre_so_a_porta_local() {
+        let pf = std::path::Path::new("C:/PF");
+        let x86 = std::path::Path::new("C:/PF86");
+        let c = candidatos_do_navegador(Some(pf), Some(x86), None);
+        assert_eq!(c.len(), 4);
+        assert_eq!(c[0].1, "chrome");
+        assert!(c[0].0.ends_with("Google/Chrome/Application/chrome.exe"));
+        assert_eq!(c[2].1, "edge");
+        assert!(c[2].0.starts_with(x86));
+        let a = argumentos_do_navegador(std::path::Path::new("C:/L/Lumen/chrome"));
+        assert_eq!(a[0], "--remote-debugging-port=9222");
+        assert!(a[1].starts_with("--user-data-dir="));
+        assert_eq!(a.len(), 2);
+    }
+
+    #[test]
+    fn o_estado_devolve_so_ligado_lista_e_todos_sites() {
         let dir = std::env::temp_dir().join(format!("lumen-estado-{}-web", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("estado.json");
@@ -140,7 +234,14 @@ mod tests {
         let v = serde_json::to_value(autorizacao::carregar_de(&path)).unwrap();
         let mut chaves: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
         chaves.sort();
-        assert_eq!(chaves, vec!["dominios".to_string(), "ligado".to_string()]);
+        assert_eq!(
+            chaves,
+            vec![
+                "dominios".to_string(),
+                "ligado".to_string(),
+                "todosSites".to_string()
+            ]
+        );
         let _ = std::fs::remove_dir_all(&dir);
         let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
         let corpo = src
@@ -175,6 +276,33 @@ mod tests {
             navegador_view(adaptador::Estado::Falhou("x".into())).versao,
             None
         );
+    }
+
+    /// "Todos os sites" só se grava pelo Hub: o comando passa pelo `only_hub` e pela mesma `mudar`.
+    #[test]
+    fn o_todos_sites_so_grava_pelo_hub() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        let corpo = src
+            .split("pub fn web_todos_sites")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(corpo.contains("only_hub(&window)?") && corpo.contains("c.todos_sites = todos"));
+        let estado = src
+            .split("pub fn web_estado")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(!estado.contains("only_hub") && !estado.contains("todos_sites"));
     }
 
     /// A leitura, a lista e os Ajustes nunca têm comando de ação nem de perfil do dono; o adaptador só tem os
