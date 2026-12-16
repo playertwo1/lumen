@@ -583,8 +583,8 @@ const HERO_COLORS = [
   "#F5F6F8",
   "#FB923C",
   "#2DD4BF",
-  "#E879F9",
-  "#C084FC",
+  "#E99A3D",
+  "#34D399",
   "#F472B6",
 ] as const;
 
@@ -680,6 +680,43 @@ export const THEMES: Record<string, Theme> = {
   kanban: {
     color: "#25D366",
     cast: hexCast({ 0: { state: "working" }, 2: { outfit: "roundGlasses" } }),
+  },
+  actionCards: {
+    color: "#E99A3D",
+    cast: hexCast({ 0: { state: "working" }, 3: { outfit: "roundGlasses" } }),
+  },
+  ajudantes: {
+    color: "#E99A3D",
+    cast: hexCast({
+      0: { state: "working", roams: false },
+      2: { outfit: "beanie" },
+    }),
+  },
+  avisos: {
+    color: "#F5A524",
+    cast: hexCast({ 0: { outfit: "scarf" }, 4: { outfit: "bow" } }),
+  },
+  computador: {
+    color: "#E99A3D",
+    cast: hexCast({
+      0: { state: "thinking", roams: false },
+      3: { outfit: "sunglasses" },
+    }),
+  },
+  navegacaoWeb: {
+    color: "#34D399",
+    cast: hexCast({ 0: { outfit: "roundGlasses" }, 2: { state: "working" } }),
+  },
+  rotinas: {
+    color: "#E99A3D",
+    cast: hexCast({ 0: { state: "working" }, 4: { outfit: "scarf" } }),
+  },
+  vigia: {
+    color: "#34D399",
+    cast: hexCast({
+      0: { outfit: "sunglasses" },
+      2: { state: "thinking", roams: false },
+    }),
   },
 };
 

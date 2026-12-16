@@ -264,7 +264,6 @@ export function buildLaunch(
           class: on ? "picker-model on" : "picker-model",
           role: "option",
           "aria-selected": String(on),
-          style: "--accent:#818CF8",
           title: path,
         },
         h("span", { class: "picker-model-name", text: projectName(path) }),
