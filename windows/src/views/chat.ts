@@ -38,6 +38,7 @@ import {
   type ProviderDef,
 } from "../core/providers";
 import { Sound } from "../core/sound";
+import { washRGBA } from "../core/layout";
 import {
   chipLabel,
   loadSubscriptions,
@@ -523,7 +524,7 @@ export function buildPrompt(
   );
   (el.querySelector(".card") as HTMLElement).style.setProperty(
     "--wash",
-    "rgba(99,102,241,0.5)",
+    washRGBA("amber"),
   );
 
   interface FailedSubmission {
