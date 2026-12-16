@@ -658,8 +658,13 @@ export function buildPrompt(
     cancelBtn.style.display = sending ? "inline-flex" : "none";
     cancelBtn.disabled = !sending;
 
+    const showPause = sending || Boolean(run) || State.paused;
+    pauseBtn.style.display = showPause ? "inline-flex" : "none";
     pauseBtn.textContent = t(State.paused ? STRINGS.paused : STRINGS.pause);
     setPressed(pauseBtn, State.paused);
+
+    const showStatusRow = Boolean(run) || sending || showPause;
+    statusRow.style.display = showStatusRow ? "" : "none";
     setPressed(mailBtn, MailChat.on);
   }
 

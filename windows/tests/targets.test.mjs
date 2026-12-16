@@ -292,4 +292,14 @@ test("Hub sidebar scroll-padding, Hub chips, and Mail filter chips reuse .hit-ta
     /mail-chip hit-target/,
     "views/mail.ts filter chips should reuse .hit-target",
   );
+  assert.match(
+    read("painel/aba-dia.ts"),
+    /pn-chip pn-dia-filter hit-target/,
+    "painel/aba-dia.ts filter chips should reuse .hit-target",
+  );
+  assert.match(
+    read("painel/painel.css"),
+    /\.pn-chip\.hit-target\s*\{[^}]*position:\s*relative\s*;/s,
+    "painel.css must keep position: relative on .pn-chip.hit-target after .pn-chip all: unset",
+  );
 });

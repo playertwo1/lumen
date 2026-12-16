@@ -626,6 +626,19 @@
   color: var(--hub-accent);
 }
 
+.pn-btn.plain {
+  background: transparent;
+  border-color: transparent;
+  color: var(--hub-secondary);
+}
+
+.pn-btn.plain:hover,
+.pn-btn.plain:focus-visible {
+  background: rgba(243, 238, 230, 0.08);
+  border-color: transparent;
+  color: var(--hub-text);
+}
+
 .pn-btn:disabled {
   opacity: 0.45;
   pointer-events: none;
@@ -864,6 +877,10 @@
   background: var(--hub-card);
   color: var(--hub-body);
   font: 500 13.5px var(--hub-font);
+}
+
+.pn-chip.hit-target {
+  position: relative;
 }
 
 .pn-chip:hover,
