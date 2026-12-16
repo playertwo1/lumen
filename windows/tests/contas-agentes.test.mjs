@@ -153,7 +153,10 @@ test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desco
   // A conta sem leitura não pode aparecer como cheia nem zerada.
   assert.doesNotMatch(texto, /conta-exemplo-b: (0|100) %/);
   assert.match(texto, /Escolhida agora: conta-exemplo-a/);
-  assert.match(texto, /Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro\./);
+  assert.match(
+    texto,
+    /Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro\./,
+  );
   assert.match(texto, /Por quê: Claude conta-exemplo-a escolhida/);
   assert.match(texto, /Escolher aqui não dispara nada e não reserva nada\./);
   assert.deepEqual(

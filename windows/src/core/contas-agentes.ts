@@ -143,7 +143,9 @@ export function pedidoDeFixar(
 /** Uma linha: a conta fixada, ou que o automático escolhe pela margem. */
 export function fixadaTexto(a: AgenteContasView): string {
   return a.fixada === null
-    ? t("Automatic: Lumen picks, among the accounts with margin, the one that renews first.")
+    ? t(
+        "Automatic: Lumen picks, among the accounts with margin, the one that renews first.",
+      )
     : t("Pinned: {account}. It does not change on its own.", {
         account: a.fixada,
       });
