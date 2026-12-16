@@ -813,7 +813,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (b.ok) {
       st.board = paneReady(b.value);
       st.quadroActionError = "";
-      if (b.value.cards?.some((c) => c.kind === "orbit")) void loadOrbit();
+      if (b.value?.cards?.some((c) => c.kind === "orbit")) void loadOrbit();
       else st.orbit = {};
     } else {
       const errMsg = failureText(b.error);
