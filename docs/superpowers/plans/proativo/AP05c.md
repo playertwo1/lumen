@@ -4,7 +4,7 @@
 
 **Pontos de integração** — [rotinas/modelo.rs](../../../../windows/src-tauri/src/rotinas/modelo.rs), [rotinas/executor.rs](../../../../windows/src-tauri/src/rotinas/executor.rs), [mochi/registry.rs](../../../../windows/src-tauri/src/mochi/registry.rs). Conferir também o [editor de rotinas](../../../../windows/src/hub/pages/rotinas.ts).
 
-**Estado** — Parcial em 15/12/2026: núcleo puro da proposta de rotina (três entradas, mesmo validador, sem literais digitados, aprovação ligada à versão) com sintético PASS ([spec](../../specs/2026-12-15-ap05c-proposta.md)). Faltam captura de acessibilidade real, editor e criação por frase. A caixa do índice continua aberta. **Decisões** — [D3, D10, D17](../../../questionario/2026-12-14-lumen-proativo.md).
+**Estado** — Parcial em 15/12/2026: núcleo puro da proposta de rotina (três entradas, mesmo validador, sem literais digitados, aprovação ligada à versão) com sintético PASS. Editor no Hub (AP05c.1 parcial): a seção "Propostas de rotina" lista as propostas, edita frequência e referência de cada passo pelo validador, mostra o erro do validador, aprova só a versão vista e recusa; comandos com guarda do Hub, sintético PASS ([spec](../../specs/2026-12-15-ap05c-proposta.md)). A lista começa vazia: nenhuma captura ou frase real a alimenta ainda. Faltam captura de acessibilidade real e criação por frase. A caixa do índice continua aberta. **Decisões** — [D3, D10, D17](../../../questionario/2026-12-14-lumen-proativo.md).
 
 **Resultado** — Transformar frase, demonstração ou repetição em rotina simulável e versionada.
 
