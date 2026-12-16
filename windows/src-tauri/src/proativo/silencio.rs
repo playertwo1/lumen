@@ -179,9 +179,13 @@ fn concentracao_ativa(modos: &Modos, agora_ms: i64) -> bool {
         .is_some_and(|ate| agora_ms < ate)
 }
 
-/// Os retidos só saem quando não há pausa global nem concentração absoluta.
+/// Os retidos só saem quando não há pausa global, nem concentração absoluta, nem horário de
+/// silêncio no minuto atual. Sem isso, um retorno dentro do horário liberaria avisos no meio dele.
 fn aberto(modos: &Modos, agora_ms: i64) -> bool {
-    !modos.pausa_global && !concentracao_ativa(modos, agora_ms)
+    let minuto = super::broker::minuto_do_dia(agora_ms);
+    !modos.pausa_global
+        && !concentracao_ativa(modos, agora_ms)
+        && !janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
 }
 
 /// Janela de silêncio em minutos do dia. Pode cruzar a meia-noite (22h às 7h). Início igual ao fim
@@ -421,9 +425,10 @@ pub fn previa_valida(previa_versao: u64, versao_regra_atual: u64) -> bool {
 }
 
 /// Ao voltar da suspensão do Windows, só libera o que ainda é válido. Não libera nada se a pausa
-/// global ou a concentração absoluta continuam ligadas; o chamador mantém os retidos.
+/// global, a concentração absoluta ou o horário de silêncio continuam valendo; o chamador mantém os
+/// retidos.
 pub fn retorno_do_windows(retidos: &[Aviso], modos: &Modos, agora_ms: i64) -> Vec<Grupo> {
-    if modos.pausa_global || concentracao_ativa(modos, agora_ms) {
+    if !aberto(modos, agora_ms) {
         return Vec::new();
     }
     liberar(retidos, agora_ms)
@@ -467,10 +472,10 @@ pub fn triar<T>(
 
 // ── Persistência: silêncio sobrevive ao reinício ─────────────────────────────
 //
-// Grava só concentração absoluta (instante), modo privado, pausa global e os avisos retidos com
-// validade. O assunto vai ao disco como hash opaco (`assuntoId`); o arquivo não guarda rótulo
-// legível. Ficam fora desta fatia, por guardarem texto ou serem regra de configuração: exceções
-// críticas, regra do app e horário de silêncio.
+// Grava concentração absoluta (instante), modo privado, pausa global, horário de silêncio (início e
+// fim em minutos) e os avisos retidos com validade. O assunto vai ao disco como hash opaco
+// (`assuntoId`); o arquivo não guarda rótulo legível. Ficam fora desta fatia, por guardarem texto
+// ou serem regra de configuração: exceções críticas e regra do app.
 
 const ARQUIVO_SILENCIO: &str = "silencio.json";
 
@@ -494,6 +499,9 @@ struct ArquivoSilencio {
     concentracao_absoluta_ate_ms: Option<i64>,
     privado: bool,
     pausa_global: bool,
+    /// Horário de silêncio (AP05.2). Ausente = sem horário. Não guarda texto.
+    silencio_inicio_min: Option<u32>,
+    silencio_fim_min: Option<u32>,
     retidos: Vec<AvisoGuardado>,
 }
 
@@ -515,6 +523,8 @@ pub fn salvar_em(dir: &Path, modos: &Modos, retidos: &[Aviso]) -> bool {
         concentracao_absoluta_ate_ms: modos.concentracao_absoluta_ate_ms,
         privado: modos.privado,
         pausa_global: modos.pausa_global,
+        silencio_inicio_min: modos.silencio_inicio_min,
+        silencio_fim_min: modos.silencio_fim_min,
         retidos: retidos
             .iter()
             .map(|a| AvisoGuardado {
@@ -558,6 +568,11 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
         })
         .filter(|a| vigente(a, agora))
         .collect();
+    // Horário inválido no arquivo (fora de 0..1440, início igual ao fim, ou só um dos dois) vira
+    // "sem horário": nada é segurado por engano.
+    let horario = validar_horario(lido.silencio_inicio_min, lido.silencio_fim_min)
+        .ok()
+        .flatten();
     EstadoSilencio {
         modos: Modos {
             concentracao_absoluta_ate_ms: lido
@@ -565,6 +580,8 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
                 .filter(|ate| agora < *ate),
             privado: lido.privado,
             pausa_global: lido.pausa_global,
+            silencio_inicio_min: horario.map(|(inicio, _)| inicio),
+            silencio_fim_min: horario.map(|(_, fim)| fim),
             ..Modos::default()
         },
         retidos,
@@ -635,6 +652,14 @@ impl Silencio {
         self.mudar(|modos, _| modos.pausa_global = ligada)
     }
 
+    /// Horário de silêncio em minutos do dia (`None` desliga). Quem chama já validou o par.
+    pub fn definir_horario(&mut self, horario: Option<(u32, u32)>) -> Option<Foto> {
+        self.mudar(|modos, _| {
+            modos.silencio_inicio_min = horario.map(|(inicio, _)| inicio);
+            modos.silencio_fim_min = horario.map(|(_, fim)| fim);
+        })
+    }
+
     pub fn definir_retidos(&mut self, retidos: Vec<Aviso>) -> Option<Foto> {
         self.mudar(|_, atuais| *atuais = retidos)
     }
@@ -698,6 +723,8 @@ impl Silencio {
                 .filter(|ate| agora_ms < *ate),
             privado: self.estado.modos.privado,
             pausa_global: self.estado.modos.pausa_global,
+            horario_inicio_min: self.estado.modos.silencio_inicio_min,
+            horario_fim_min: self.estado.modos.silencio_fim_min,
             retidos: self.estado.retidos.len(),
         }
     }
@@ -776,6 +803,11 @@ pub fn definir_privado(ligado: bool) {
     alterar_no_app(|s| s.definir_privado(ligado));
 }
 
+/// Horário de silêncio (`None` desliga). O par já vem validado por `validar_horario`.
+pub fn definir_horario(horario: Option<(u32, u32)>) {
+    alterar_no_app(|s| s.definir_horario(horario));
+}
+
 pub fn definir_pausa_global(ligada: bool) {
     alterar_no_app(|s| s.definir_pausa_global(ligada));
 }
@@ -824,6 +856,9 @@ pub struct EstadoPublico {
     pub concentracao_ate_ms: Option<i64>,
     pub privado: bool,
     pub pausa_global: bool,
+    /// Horário de silêncio em minutos do dia; `null` quando não há horário.
+    pub horario_inicio_min: Option<u32>,
+    pub horario_fim_min: Option<u32>,
     pub retidos: usize,
 }
 
@@ -842,6 +877,34 @@ pub enum PedidoSilencio {
     PausaGlobal {
         ligada: bool,
     },
+    /// Início e fim em minutos do dia. Ambos ausentes ou `null` desligam o horário.
+    Horario {
+        #[serde(rename = "inicioMin", default)]
+        inicio_min: Option<u32>,
+        #[serde(rename = "fimMin", default)]
+        fim_min: Option<u32>,
+    },
+}
+
+/// Um horário de silêncio precisa de início e fim, ambos em 0..=1439 e diferentes um do outro.
+/// `None` nos dois campos desliga. Janela que cruza a meia-noite (22h às 7h) é válida.
+pub fn validar_horario(
+    inicio_min: Option<u32>,
+    fim_min: Option<u32>,
+) -> Result<Option<(u32, u32)>, String> {
+    match (inicio_min, fim_min) {
+        (None, None) => Ok(None),
+        (Some(inicio), Some(fim)) => {
+            if inicio >= MINUTOS_DO_DIA || fim >= MINUTOS_DO_DIA {
+                Err("horário de silêncio fora do dia (0 a 1439 minutos)".into())
+            } else if inicio == fim {
+                Err("o início e o fim do horário de silêncio não podem ser iguais".into())
+            } else {
+                Ok(Some((inicio, fim)))
+            }
+        }
+        _ => Err("informe o início e o fim do horário de silêncio, ou desligue".into()),
+    }
 }
 
 /// Um prazo de concentração precisa estar no futuro e no máximo `CONCENTRACAO_MAX_MS` adiante.
@@ -870,7 +933,9 @@ pub enum AcaoPrevia {
 }
 
 /// Uma linha da prévia. `ate` vem preenchido só quando a retenção tem horário (concentração ou
-/// janela de silêncio). `motivo` sai em pt-BR, direto do núcleo.
+/// janela de silêncio). `motivo` sai em pt-BR, direto do núcleo. `impedido` diz o que o silêncio
+/// tira agora (só quando segura ou descarta). `mudou` compara com o ensaio sem modos (só quando a
+/// decisão difere). `retorno` explica o retorno do Windows (só quando segura).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviaExemplo {
@@ -879,6 +944,9 @@ pub struct PreviaExemplo {
     pub ate: Option<String>,
     pub canais: Vec<&'static str>,
     pub motivo: String,
+    pub impedido: Option<String>,
+    pub mudou: Option<String>,
+    pub retorno: Option<String>,
 }
 
 /// A prévia inteira. `versao_regra` diz a que versão dos modos ela vale.
@@ -910,9 +978,10 @@ fn exemplo(
     (id, aviso)
 }
 
-/// Os quatro exemplos da prévia: aviso de mensagem esperando, tarefa vencendo, compromisso da
-/// agenda e resumo do dia. Todos passam pelo silêncio no caminho real (broker e vigia); pedidos de
-/// permissão de agente não entram, porque vão direto à ilha pelo hook e o silêncio não os toca.
+/// Os cinco exemplos da prévia: aviso de mensagem esperando, tarefa vencendo, compromisso da
+/// agenda, aviso que vence durante o silêncio e resumo do dia. Todos passam pelo silêncio no caminho
+/// real (broker e vigia); pedidos de permissão de agente não entram, porque vão direto à ilha pelo
+/// hook e o silêncio não os toca.
 fn exemplos_sinteticos(agora_ms: i64) -> Vec<(&'static str, Aviso)> {
     vec![
         exemplo(
@@ -940,6 +1009,14 @@ fn exemplos_sinteticos(agora_ms: i64) -> Vec<(&'static str, Aviso)> {
             agora_ms,
         ),
         exemplo(
+            "vencimento",
+            "exemplo-vencimento",
+            Prioridade::Media,
+            Some(agora_ms + 20 * 60_000),
+            false,
+            agora_ms,
+        ),
+        exemplo(
             "resumo",
             "exemplo-resumo",
             Prioridade::Informativa,
@@ -956,20 +1033,58 @@ fn hora_minuto(ms: i64) -> String {
     format!("{hora:02}:{minuto:02}")
 }
 
-/// Até quando a retenção vai: o fim da concentração ativa, ou o fim da janela de silêncio.
-fn ate_da_retencao(modos: &Modos, agora_ms: i64, minuto: u32) -> Option<String> {
-    if let Some(ate) = modos
+/// Quando a retenção termina, em instante e em "HH:MM". É o maior fim entre a concentração ativa e
+/// a janela de silêncio ativa: o aviso só sai quando nenhuma das duas segura mais.
+fn fim_da_retencao(modos: &Modos, agora_ms: i64, minuto: u32) -> Option<(i64, String)> {
+    let concentracao = modos
         .concentracao_absoluta_ate_ms
         .filter(|ate| agora_ms < *ate)
-    {
-        return Some(hora_minuto(ate));
+        .map(|ate| (ate, hora_minuto(ate)));
+    let janela = modos
+        .silencio_fim_min
+        .filter(|_| janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min))
+        .map(|fim| {
+            let falta = (fim + MINUTOS_DO_DIA - minuto) % MINUTOS_DO_DIA;
+            let ms = agora_ms + i64::from(falta) * 60_000;
+            (ms, format!("{:02}:{:02}", fim / 60, fim % 60))
+        });
+    match (concentracao, janela) {
+        (Some(c), Some(j)) => Some(if c.0 >= j.0 { c } else { j }),
+        (c, j) => c.or(j),
     }
-    if janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min) {
-        return modos
-            .silencio_fim_min
-            .map(|fim| format!("{:02}:{:02}", fim / 60, fim % 60));
+}
+
+/// "não toca som nem abre a ilha": o que o silêncio tira de cada canal, em pt-BR.
+fn impedido_por(canais: &[Canal]) -> String {
+    let verbos: Vec<&str> = canais
+        .iter()
+        .map(|c| match c {
+            Canal::Som => "toca som",
+            Canal::Ilha => "abre a ilha",
+            Canal::Toast => "mostra aviso na tela",
+            Canal::Resumo => "entra no resumo",
+        })
+        .collect();
+    let mut frase = format!("não {}", verbos.first().copied().unwrap_or("sai"));
+    for verbo in verbos.iter().skip(1) {
+        frase.push_str(if verbos.len() == 2 { " nem " } else { ", nem " });
+        frase.push_str(verbo);
     }
-    None
+    frase
+}
+
+/// Retorno do Windows para um aviso retido. Se ele vence antes do fim da retenção, deixa isso
+/// explícito: vencido não sai depois.
+fn retorno_para(aviso: &Aviso, fim_ms: Option<i64>) -> String {
+    match (aviso.vence_ms, fim_ms) {
+        (Some(vence), Some(fim)) if vence < fim => format!(
+            "Vence às {}, antes do fim do silêncio: quando ele acabar, já não sai.",
+            hora_minuto(vence)
+        ),
+        _ => "Ao voltar da suspensão do Windows depois do fim, sai uma vez, só o que ainda vale. \
+              Sem timer, isso acontece na próxima entrega."
+            .into(),
+    }
 }
 
 /// Prévia pura: só lê os modos e a versão. Não toca em arquivo, em retidos nem em canal de envio.
@@ -990,6 +1105,7 @@ pub fn previa_com(
         agora_ms,
         versao_regra,
     };
+    let fim = fim_da_retencao(modos, agora_ms, minuto);
     let exemplos = ensaiar(&ensaio, None)
         .into_iter()
         .zip(exemplos_fixos.iter())
@@ -1000,8 +1116,8 @@ pub fn previa_com(
                     None,
                     canais.iter().map(|c| nome_canal(*c)).collect(),
                 ),
-                Veredito::Segurar { .. } => match ate_da_retencao(modos, agora_ms, minuto) {
-                    Some(ate) => (AcaoPrevia::SegurarAte, Some(ate), Vec::new()),
+                Veredito::Segurar { .. } => match &fim {
+                    Some((_, ate)) => (AcaoPrevia::SegurarAte, Some(ate.clone()), Vec::new()),
                     None => (AcaoPrevia::Segurar, None, Vec::new()),
                 },
                 Veredito::Bloquear { .. } => (AcaoPrevia::Descartar, None, Vec::new()),
@@ -1014,12 +1130,50 @@ pub fn previa_com(
             } else {
                 previa.por_que_agora
             };
+            // Explicações: o que o silêncio tira, e o que muda em relação ao ensaio sem modos.
+            let padrao = canais_padrao(aviso.prioridade);
+            let (impedido, retorno) = match &previa.veredito {
+                Veredito::Entregar { .. } => (None, None),
+                Veredito::Segurar { .. } => (
+                    Some(format!("{} agora", impedido_por(&padrao))),
+                    Some(retorno_para(aviso, fim.as_ref().map(|f| f.0))),
+                ),
+                Veredito::Bloquear { .. } => (
+                    Some(format!("{} e não volta depois", impedido_por(&padrao))),
+                    None,
+                ),
+            };
+            let sem_modos = decidir(
+                aviso,
+                Contexto::Normal,
+                &Modos::default(),
+                agora_ms,
+                minuto,
+                None,
+            );
+            let mudou = (sem_modos != previa.veredito).then(|| {
+                let antes = format!("sem silêncio sairia agora por {}", lista_canais(&padrao));
+                let depois = match (&previa.veredito, &fim) {
+                    (Veredito::Entregar { canais }, _) => {
+                        format!("agora sai por {}", lista_canais(canais))
+                    }
+                    (Veredito::Segurar { .. }, Some((_, ate))) => {
+                        format!("agora fica retido até {ate}")
+                    }
+                    (Veredito::Segurar { .. }, None) => "agora fica retido".into(),
+                    (Veredito::Bloquear { .. }, _) => "agora é descartado".into(),
+                };
+                format!("{antes}; {depois}")
+            });
             PreviaExemplo {
                 id,
                 acao,
                 ate,
                 canais,
                 motivo,
+                impedido,
+                mudou,
+                retorno,
             }
         })
         .collect();
@@ -1069,6 +1223,10 @@ pub fn proativo_silencio_definir(
         }
         PedidoSilencio::Privado { ligado } => definir_privado(ligado),
         PedidoSilencio::PausaGlobal { ligada } => definir_pausa_global(ligada),
+        PedidoSilencio::Horario {
+            inicio_min,
+            fim_min,
+        } => definir_horario(validar_horario(inicio_min, fim_min)?),
     }
     // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
     let _ = window.emit("proativo-silencio-changed", ());
@@ -2113,6 +2271,8 @@ mod tests {
                 concentracao_ate_ms: Some(t0 + 60 * 60_000),
                 privado: false,
                 pausa_global: false,
+                horario_inicio_min: None,
+                horario_fim_min: None,
                 retidos: 1,
             }
         );
@@ -2145,6 +2305,28 @@ mod tests {
         assert_eq!(ok, PedidoSilencio::Concentracao { ate_ms: Some(1000) });
         let desliga: PedidoSilencio = serde_json::from_str(r#"{"modo":"concentracao"}"#).unwrap();
         assert_eq!(desliga, PedidoSilencio::Concentracao { ate_ms: None });
+        let horario: PedidoSilencio =
+            serde_json::from_str(r#"{"modo":"horario","inicioMin":1320,"fimMin":420}"#).unwrap();
+        assert_eq!(
+            horario,
+            PedidoSilencio::Horario {
+                inicio_min: Some(1320),
+                fim_min: Some(420)
+            }
+        );
+        let desliga: PedidoSilencio =
+            serde_json::from_str(r#"{"modo":"horario","inicioMin":null,"fimMin":null}"#).unwrap();
+        assert_eq!(
+            desliga,
+            PedidoSilencio::Horario {
+                inicio_min: None,
+                fim_min: None
+            }
+        );
+        assert!(serde_json::from_str::<PedidoSilencio>(
+            r#"{"modo":"horario","inicioMin":"22:00"}"#
+        )
+        .is_err());
         assert!(serde_json::from_str::<PedidoSilencio>(r#"{"modo":"aprovar"}"#).is_err());
         assert!(
             serde_json::from_str::<PedidoSilencio>(r#"{"modo":"privado","ligado":"sim"}"#).is_err()
@@ -2213,7 +2395,7 @@ mod tests {
         for modos in casos {
             for minuto in [MEIO_DIA, 23 * 60] {
                 let previa = previa_com(&modos, 1, t, minuto);
-                assert_eq!(previa.exemplos.len(), 4);
+                assert_eq!(previa.exemplos.len(), 5);
                 for ex in &previa.exemplos {
                     let aviso = aviso_do_exemplo(ex.id, t);
                     assert_eq!(
@@ -2228,10 +2410,13 @@ mod tests {
     }
 
     #[test]
-    fn previa_tem_os_quatro_exemplos_fixos_nesta_ordem() {
+    fn previa_tem_os_cinco_exemplos_fixos_nesta_ordem() {
         let previa = previa_com(&Modos::default(), 1, agora(), MEIO_DIA);
         let ids: Vec<&str> = previa.exemplos.iter().map(|e| e.id).collect();
-        assert_eq!(ids, vec!["mensagem", "tarefa", "compromisso", "resumo"]);
+        assert_eq!(
+            ids,
+            vec!["mensagem", "tarefa", "compromisso", "vencimento", "resumo"]
+        );
     }
 
     #[test]
@@ -2270,7 +2455,7 @@ mod tests {
     }
 
     #[test]
-    fn pausa_global_descarta_os_quatro_exemplos() {
+    fn pausa_global_descarta_os_cinco_exemplos() {
         let modos = Modos {
             pausa_global: true,
             ..Modos::default()
@@ -2297,7 +2482,7 @@ mod tests {
 
         let previa = previa_do_silencio(&silencio, t, MEIO_DIA);
 
-        assert_eq!(previa.exemplos.len(), 4);
+        assert_eq!(previa.exemplos.len(), 5);
         assert_eq!(
             silencio.retidos(),
             retidos_antes.as_slice(),
@@ -2345,5 +2530,217 @@ mod tests {
         let texto = json.to_string();
         assert!(!texto.contains("assunto"), "{texto}");
         assert!(!texto.contains("exemplo-conversa"), "{texto}");
+    }
+
+    // ── Horário de silêncio (AP05.2) ──
+
+    fn horario(inicio: u32, fim: u32) -> Modos {
+        Modos {
+            silencio_inicio_min: Some(inicio),
+            silencio_fim_min: Some(fim),
+            ..Modos::default()
+        }
+    }
+
+    #[test]
+    fn horario_valida_par_completo_no_dia_e_diferente() {
+        assert_eq!(validar_horario(None, None), Ok(None));
+        assert_eq!(
+            validar_horario(Some(22 * 60), Some(7 * 60)),
+            Ok(Some((22 * 60, 7 * 60)))
+        );
+        assert_eq!(validar_horario(Some(0), Some(1439)), Ok(Some((0, 1439))));
+        assert!(validar_horario(Some(1440), Some(5)).is_err());
+        assert!(validar_horario(Some(5), Some(1440)).is_err());
+        assert!(validar_horario(Some(60), Some(60)).is_err());
+        assert!(validar_horario(Some(60), None).is_err());
+        assert!(validar_horario(None, Some(60)).is_err());
+    }
+
+    #[test]
+    fn horario_persiste_e_volta_cruzando_meia_noite() {
+        let dir = pasta_de_teste("horario-ida-volta");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let modos = horario(22 * 60, 7 * 60);
+        assert!(salvar_em(&dir, &modos, &[]));
+        let volta = carregar_de(&dir, &relogio);
+        assert_eq!(volta.modos, modos);
+        // Dentro da janela que cruza a meia-noite, depois de recarregar.
+        assert!(janela_de_silencio(
+            23 * 60,
+            volta.modos.silencio_inicio_min,
+            volta.modos.silencio_fim_min
+        ));
+        // Sem horário, o arquivo volta sem horário.
+        assert!(salvar_em(&dir, &Modos::default(), &[]));
+        let sem = carregar_de(&dir, &relogio);
+        assert_eq!(sem.modos.silencio_inicio_min, None);
+        assert_eq!(sem.modos.silencio_fim_min, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn horario_invalido_no_arquivo_vira_sem_horario() {
+        let dir = pasta_de_teste("horario-invalido");
+        std::fs::create_dir_all(&dir).unwrap();
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        for horario_bruto in [
+            r#""silencioInicioMin":1320"#,
+            r#""silencioInicioMin":1500,"silencioFimMin":5"#,
+            r#""silencioInicioMin":60,"silencioFimMin":60"#,
+        ] {
+            let bruto = format!("{{\"privado\":true,{horario_bruto}}}");
+            std::fs::write(dir.join(ARQUIVO_SILENCIO), &bruto).unwrap();
+            let volta = carregar_de(&dir, &relogio);
+            assert!(volta.modos.privado, "{bruto}: o resto do arquivo carrega");
+            assert_eq!(volta.modos.silencio_inicio_min, None, "{bruto}");
+            assert_eq!(volta.modos.silencio_fim_min, None, "{bruto}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn horario_do_estado_vivo_muda_a_versao_e_desliga_com_none() {
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut silencio = Silencio::carregar(pasta_de_teste("horario-vivo"), &relogio);
+        let versao = silencio.versao();
+        assert!(silencio.definir_horario(Some((22 * 60, 7 * 60))).is_some());
+        assert_eq!(silencio.modos().silencio_inicio_min, Some(22 * 60));
+        assert_eq!(silencio.modos().silencio_fim_min, Some(7 * 60));
+        assert!(
+            silencio.versao() > versao,
+            "mudar o horário invalida a prévia"
+        );
+        assert!(
+            silencio.definir_horario(Some((22 * 60, 7 * 60))).is_none(),
+            "sem diferença, sem foto para gravar"
+        );
+        assert!(silencio.definir_horario(None).is_some());
+        assert_eq!(silencio.modos().silencio_inicio_min, None);
+        assert_eq!(silencio.modos().silencio_fim_min, None);
+    }
+
+    #[test]
+    fn triar_respeita_o_horario_de_silencio() {
+        let modos = horario(22 * 60, 7 * 60);
+        let critica = aviso("c", "pagamento", Prioridade::Critica);
+        let dentro = triar(vec![critica.clone()], &modos, agora(), 23 * 60, |a| {
+            a.clone()
+        });
+        assert!(dentro.entregar.is_empty(), "nada sai no meio do horário");
+        assert_eq!(dentro.retidos.len(), 1, "a crítica também fica retida");
+        let fora = triar(vec![critica], &modos, agora(), MEIO_DIA, |a| a.clone());
+        assert_eq!(fora.entregar.len(), 1);
+        assert!(fora.retidos.is_empty());
+    }
+
+    #[test]
+    fn retorno_nao_libera_dentro_do_horario_e_libera_depois() {
+        let modos = horario(22 * 60, 7 * 60);
+        let retido = aviso("r", "conversa", Prioridade::Alta);
+        let dentro = FakeClock::at(2026, 12, 15, 23, 0).now_ms();
+        assert!(retorno_do_windows(std::slice::from_ref(&retido), &modos, dentro).is_empty());
+        let depois = FakeClock::at(2026, 12, 16, 7, 30).now_ms();
+        assert_eq!(retorno_do_windows(&[retido], &modos, depois).len(), 1);
+    }
+
+    #[test]
+    fn vencimento_durante_o_silencio_nao_sai_depois_do_fim() {
+        let modos = horario(22 * 60, 7 * 60);
+        let t23 = FakeClock::at(2026, 12, 15, 23, 0).now_ms();
+        let mut vencimento = aviso("v", "tarefa", Prioridade::Media);
+        vencimento.vence_ms = Some(t23 + 20 * 60_000);
+        assert!(matches!(
+            decidir(&vencimento, Contexto::Normal, &modos, t23, 23 * 60, None),
+            Veredito::Segurar { .. }
+        ));
+        // Depois do fim do silêncio, o aviso já venceu: não sai.
+        let depois = FakeClock::at(2026, 12, 16, 7, 30).now_ms();
+        assert!(retorno_do_windows(&[vencimento], &Modos::default(), depois).is_empty());
+    }
+
+    #[test]
+    fn previa_explica_impedido_mudou_e_retorno_so_quando_ha_efeito() {
+        let t23 = FakeClock::at(2026, 12, 15, 23, 0).now_ms();
+        let modos = horario(22 * 60, 7 * 60);
+        let previa = previa_com(&modos, 1, t23, 23 * 60);
+
+        let mensagem = previa.exemplos.iter().find(|e| e.id == "mensagem").unwrap();
+        assert_eq!(mensagem.acao, AcaoPrevia::SegurarAte);
+        assert_eq!(
+            mensagem.impedido.as_deref(),
+            Some("não abre a ilha nem mostra aviso na tela agora")
+        );
+        assert_eq!(
+            mensagem.mudou.as_deref(),
+            Some("sem silêncio sairia agora por ilha, toast; agora fica retido até 07:00")
+        );
+        assert!(mensagem
+            .retorno
+            .as_deref()
+            .unwrap()
+            .starts_with("Ao voltar da suspensão do Windows depois do fim"));
+
+        let venc = previa
+            .exemplos
+            .iter()
+            .find(|e| e.id == "vencimento")
+            .unwrap();
+        let esperado = format!(
+            "Vence às {}, antes do fim do silêncio: quando ele acabar, já não sai.",
+            hora_minuto(t23 + 20 * 60_000)
+        );
+        assert_eq!(venc.retorno.as_deref(), Some(esperado.as_str()));
+
+        // Fora do silêncio, a prévia não traz explicação nenhuma.
+        let t12 = FakeClock::at(2026, 12, 15, 12, 0).now_ms();
+        let normal = previa_com(&Modos::default(), 1, t12, MEIO_DIA);
+        assert!(normal
+            .exemplos
+            .iter()
+            .all(|e| e.impedido.is_none() && e.mudou.is_none() && e.retorno.is_none()));
+    }
+
+    #[test]
+    fn previa_de_pausa_diz_que_descarta_e_nao_volta() {
+        let t12 = FakeClock::at(2026, 12, 15, 12, 0).now_ms();
+        let modos = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        let previa = previa_com(&modos, 1, t12, MEIO_DIA);
+        let mensagem = previa.exemplos.iter().find(|e| e.id == "mensagem").unwrap();
+        assert!(mensagem
+            .impedido
+            .as_deref()
+            .unwrap()
+            .ends_with("e não volta depois"));
+        assert_eq!(
+            mensagem.mudou.as_deref(),
+            Some("sem silêncio sairia agora por ilha, toast; agora é descartado")
+        );
+        assert_eq!(mensagem.retorno, None);
+    }
+
+    #[test]
+    fn previa_do_horario_nao_grava_nem_muda_versao() {
+        let dir = pasta_de_teste("previa-horario");
+        let relogio = FakeClock::at(2026, 12, 15, 23, 0);
+        let t = relogio.now_ms();
+        let mut silencio = Silencio::carregar(dir.clone(), &relogio);
+        silencio.definir_horario(Some((22 * 60, 7 * 60)));
+        let modos_antes = silencio.modos().clone();
+        let versao_antes = silencio.versao();
+
+        let previa = previa_do_silencio(&silencio, t, 23 * 60);
+
+        assert_eq!(previa.exemplos.len(), 5);
+        assert_eq!(silencio.modos(), &modos_antes, "modos intactos");
+        assert_eq!(
+            silencio.versao(),
+            versao_antes,
+            "a prévia não muda a versão"
+        );
+        assert!(!dir.exists(), "a prévia não cria pasta nem arquivo");
     }
 }
