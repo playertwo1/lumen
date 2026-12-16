@@ -9100,6 +9100,82 @@ button.hub-icon.tasks-cal-close {
   flex: 1 1 200px;
   min-width: 180px;
 }
+.vg-test-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line);
+}
+.vg-test-error {
+  border-color: rgba(255, 90, 78, 0.35);
+}
+.vg-test-error-text {
+  font-size: 13px;
+  color: var(--hub-red);
+  overflow-wrap: anywhere;
+}
+.vg-test-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.vg-test-summary {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--hub-text);
+}
+.vg-test-has-hits {
+  color: var(--hub-accent);
+}
+.vg-test-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12.5px;
+}
+.vg-test-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hub-line);
+  color: var(--hub-body);
+}
+.vg-test-item:first-child {
+  padding-top: 0;
+  border-top: 0;
+}
+.vg-test-time {
+  color: var(--hub-secondary);
+  font-variant-numeric: tabular-nums;
+}
+.vg-test-sha {
+  font-family: "Cascadia Mono", Consolas, ui-monospace, monospace;
+  font-size: 12px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: var(--hub-field);
+  border: 1px solid var(--hub-line);
+  color: var(--hub-text);
+}
+.vg-test-workflow,
+.vg-test-detail {
+  color: var(--hub-text);
+  overflow-wrap: anywhere;
+}
+.vg-test-footer {
+  padding-top: 6px;
+  border-top: 1px solid var(--hub-line);
+  color: var(--hub-muted);
+}
 .vg-watcher-actions {
   justify-content: space-between;
   gap: 10px;

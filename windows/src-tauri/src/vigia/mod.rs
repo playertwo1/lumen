@@ -22,6 +22,7 @@ pub mod motor;
 pub mod pauta;
 pub mod radar;
 pub mod resumo;
+pub mod teste;
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -1465,6 +1466,84 @@ fn apply_manual_check(
     Ok((res, out))
 }
 
+/// Simulação somente leitura dos últimos 7 dias para validar um vigia antes de salvar (O5).
+/// Nunca altera `State` ou `Runtime`, não grava `vigia.json`, não cria timer e não entrega alertas.
+#[tauri::command]
+pub async fn vigia_test(
+    window: WebviewWindow,
+    app: AppHandle,
+    kind: Kind,
+    target: String,
+) -> Result<teste::TestPreview, String> {
+    crate::window_guard::only_hub(&window)?;
+    let clean = estado::clean_target(kind, &target).map_err(String::from)?;
+    let now = SystemClock.now_ms();
+    let since = teste::window_start(now);
+
+    let preview = match kind {
+        Kind::Ci => {
+            teste::check_ci_paused(crate::integrations::PAUSED.load(Ordering::Relaxed))?;
+            let runs = ci::recent_runs(&clean, since).await.ok_or_else(|| {
+                "Não foi possível consultar o gh para este repositório. Verifique se o gh está autenticado e se o nome dono/repositório existe.".to_string()
+            })?;
+            teste::simulate_ci(&clean, &runs, now)
+        }
+        Kind::Message => {
+            let data = crate::whatsapp::pessoal::with_store(|store| {
+                let chat = store
+                    .chat_ids()
+                    .into_iter()
+                    .find(|c| kanban::card_id(c) == clean)?;
+                let copy = store.chat(&chat)?;
+                let incoming: Vec<(String, i64)> = copy
+                    .messages
+                    .iter()
+                    .filter(|m| !m.from_me)
+                    .map(|m| (hash_id("m", &m.id), m.ts))
+                    .collect();
+                Some((incoming, !copy.more.is_none()))
+            })
+            .ok_or_else(|| "A cópia cifrada do WhatsApp pessoal não está disponível.".to_string())?
+            .ok_or_else(|| {
+                "Conversa não encontrada na cópia cifrada do WhatsApp pessoal.".to_string()
+            })?;
+            teste::simulate_messages(&clean, &data.0, data.1, now)
+        }
+        Kind::Mail => {
+            let snap = crate::mail::quadro::unread_from_with_dates(&clean).ok_or_else(|| {
+                "O MailCraft ainda não carregou e-mails. Abra o Mail no Hub para atualizar o cache antes de testar.".to_string()
+            })?;
+            teste::simulate_mail(&clean, &snap.matches, snap.oldest_ms, now)
+        }
+        Kind::TaskToday => {
+            let day = crate::proativo::motor::day_string(now, ZONE);
+            let items = today_tasks(&app, now)
+                .ok_or_else(|| "Não foi possível ler as tarefas locais agora.".to_string())?;
+            let mapped: Vec<(String, String, i64)> = items
+                .iter()
+                .map(|t| {
+                    (
+                        format!("{day}:{}", hash_id("t", &t.id)),
+                        t.text.clone(),
+                        vence_da_tarefa(t).unwrap_or(0),
+                    )
+                })
+                .collect();
+            teste::simulate_tasks_today(&mapped)
+        }
+        Kind::Quota => {
+            let (claude, chatgpt) = quota_pcts(&app).await.unwrap_or((None, None));
+            teste::simulate_quota(claude, chatgpt, now)
+        }
+    };
+
+    crate::log::line(&format!(
+        "vigia: teste de 7 dias ({kind:?}): {} eventos",
+        preview.total
+    ));
+    Ok(preview)
+}
+
 /// "Verificar agora": roda uma única leitura sem modelo para o vigia escolhido, sem criar timer.
 #[tauri::command]
 pub async fn vigia_check_now(
@@ -1693,6 +1772,7 @@ mod tests {
             ("motor", include_str!("motor.rs")),
             ("resumo", include_str!("resumo.rs")),
             ("ci", include_str!("ci.rs")),
+            ("teste", include_str!("teste.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for banned in [
@@ -1722,6 +1802,7 @@ mod tests {
             ("agendador", include_str!("agendador.rs")),
             ("ci", include_str!("ci.rs")),
             ("motor", include_str!("motor.rs")),
+            ("teste", include_str!("teste.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();
             for line in code.lines().filter(|l| l.contains("log::line")) {
@@ -1751,6 +1832,7 @@ mod tests {
             "vigia_set_interval",
             "vigia_remove",
             "vigia_check_now",
+            "vigia_test",
             "vigia_summary_now",
             "vigia_note_build",
         ] {
@@ -1767,7 +1849,7 @@ mod tests {
         assert_eq!(
             code.matches("crate::window_guard::only_hub(&window)?;")
                 .count(),
-            10,
+            11,
             "todo comando, menos o dos builds, só atende o Hub"
         );
     }
