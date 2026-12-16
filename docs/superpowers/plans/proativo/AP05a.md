@@ -4,7 +4,7 @@
 
 **Pontos de integração** — [proativo/politica.rs](../../../../windows/src-tauri/src/proativo/politica.rs), [whatsapp/pessoal.rs](../../../../windows/src-tauri/src/whatsapp/pessoal.rs).
 
-**Estado** — Parcial em 15/12/2026: núcleo puro da memória (consentimento, origem, correção explícita, esquecimento que sobrevive a reindexação e consolidação) com sintético PASS, e armazenamento cifrado (AES-256-GCM do `ring`, arquivo `memoria.lumen`, chave no Credential Manager pelo `secrets`) com sintético PASS ([spec](../../specs/2026-12-15-ap05a-memoria.md)). Faltam o teste real no Credential Manager (NOT_RUN), painel, fila, ligação ao ciclo do app e invalidação de resumos e caches reais. A caixa do índice continua aberta. **Decisões** — [D2, D5, D6](../../../questionario/2026-12-14-lumen-proativo.md).
+**Estado** — Parcial em 15/12/2026: núcleo puro da memória (consentimento, origem, correção explícita, esquecimento que sobrevive a reindexação e consolidação) com sintético PASS, e armazenamento cifrado (AES-256-GCM do `ring`, arquivo `memoria.lumen`, chave no Credential Manager pelo `secrets`) com sintético PASS, e painel no Hub (página Avisos, seção "O que o Lumen aprendeu": origem, tipo, motivo e data; esquecer por item; esquecer tudo com confirmação em dois cliques; bloqueio sem botão) com sintético PASS ([spec](../../specs/2026-12-15-ap05a-memoria.md)). Faltam o teste real no Credential Manager e a visão no app real (NOT_RUN), a fila, a ligação ao ciclo do app e a invalidação de resumos e caches reais. A caixa do índice continua aberta. **Decisões** — [D2, D5, D6](../../../questionario/2026-12-14-lumen-proativo.md).
 
 **Resultado** — Permitir aprendizado rastreável, correção e esquecimento por fonte.
 

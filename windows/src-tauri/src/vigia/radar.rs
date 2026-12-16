@@ -31,7 +31,7 @@ use crate::tasks::model::fold_pt;
 use crate::web::radar::{ClasseFonte, Resultado};
 
 /// Quantas mudanças já tratadas guardamos para não repetir. As mais antigas saem primeiro.
-const MAX_VISTAS: usize = 60;
+pub const MAX_VISTAS: usize = 60;
 
 /// Um interesse do dono. O que o Lumen sugere só vale depois do aceite.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,0 +1,235 @@
+// Contas dos agentes no Hub (AP05d): a tela por agente, a cota desconhecida que nunca aparece como
+// cheia, o seletor que manda o pedido certo, e a fixada que some da leitura sem trocar em silêncio.
+// Dados 100% sintéticos (nomes `conta-exemplo-*`). Quem lê a cota e guarda a fixada é o Rust, com
+// testes próprios em src-tauri/src/proativo/escolha_hub.rs.
+
+import { beforeEach, test } from "node:test";
+import assert from "node:assert/strict";
+import { flush } from "./helpers.mjs";
+import { installFakeDom } from "./fakedom.mjs";
+import { internals, resetCalls } from "./tauri.mjs";
+
+beforeEach(resetCalls);
+
+const { root } = installFakeDom();
+
+document.addEventListener = () => {};
+document.removeEventListener ??= () => {};
+window.addEventListener ??= () => {};
+document.documentElement = { lang: "pt-BR" };
+document.visibilityState = "hidden";
+globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
+
+const contas = await import("../src/core/contas-agentes.ts");
+const { contasAgentesSecao } = await import(
+  "../src/hub/pages/contas-agentes.ts"
+);
+const { setLanguage } = await import("../src/i18n/i18n.ts");
+setLanguage("pt-BR");
+
+const SEM_LEITURA = [
+  { janela: "cinco_horas", livre: null },
+  { janela: "semanal", livre: null },
+];
+
+/** Duas contas de Claude: a A tem leitura (40 % livre na semana); a B não tem cota confiável. */
+const visao = (extra = {}) => ({
+  estado: "ok",
+  agentes: [
+    {
+      agente: "claude",
+      fixada: null,
+      contas: [
+        {
+          id: "conta-exemplo-a",
+          livre: 40,
+          janelas: [
+            { janela: "cinco_horas", livre: 60 },
+            { janela: "semanal", livre: 40 },
+          ],
+          fixada: false,
+        },
+        {
+          id: "conta-exemplo-b",
+          livre: null,
+          janelas: SEM_LEITURA,
+          fixada: false,
+        },
+      ],
+      escolha: {
+        conta: "conta-exemplo-a",
+        motivo:
+          "Claude conta-exemplo-a escolhida: margem de 40 após reservas para custo 1; a janela de semana é a mais apertada.",
+      },
+    },
+  ],
+  ...extra,
+});
+
+/**
+ * Monta a seção com o Rust simulado. `respostas` troca a resposta de um comando (por nome); os outros
+ * devolvem `lista`.
+ */
+async function montar(lista, respostas = {}) {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd in respostas) return respostas[cmd](args);
+    return lista;
+  };
+  const host = root();
+  const secao = contasAgentesSecao(() => true);
+  host.append(secao.el);
+  await secao.reload();
+  await flush();
+  return { host, calls };
+}
+
+const ultimo = (calls, cmd) => calls.filter((c) => c[0] === cmd).at(-1);
+
+// ── Regras puras ──────────────────────────────────────────────────────────────
+
+test("cota desconhecida é rótulo, nunca número: nem cheia nem zero", () => {
+  assert.equal(contas.livreLabel(null), "cota desconhecida");
+  assert.equal(contas.livreLabel(0), "0 % livre");
+  assert.equal(contas.livreLabel(62), "62 % livre");
+});
+
+test("a visão só é aceita no formato que o Rust manda", () => {
+  assert.equal(contas.visaoContasValida(visao()), true);
+  assert.equal(
+    contas.visaoContasValida(visao({ estado: "ausente", agentes: [] })),
+    true,
+  );
+  assert.equal(contas.visaoContasValida({ estado: "ok" }), false);
+  assert.equal(contas.visaoContasValida(visao({ estado: "meio" })), false);
+  // Saldo que não é número (ex.: "0" como texto) não passa.
+  const ruim = visao();
+  ruim.agentes[0].contas[0].livre = "40";
+  assert.equal(contas.visaoContasValida(ruim), false);
+  assert.equal(contas.visaoContasValida(null), false);
+});
+
+test("o seletor começa em Automático e manda conta nula para o automático", () => {
+  const agente = visao().agentes[0];
+  const opcoes = contas.opcoesDoSeletor(agente);
+  assert.deepEqual(opcoes[0], ["", "Automático"]);
+  assert.deepEqual(
+    opcoes.map(([valor]) => valor),
+    ["", "conta-exemplo-a", "conta-exemplo-b"],
+  );
+  assert.deepEqual(contas.pedidoDeFixar("claude", ""), {
+    agente: "claude",
+    conta: null,
+  });
+  assert.deepEqual(contas.pedidoDeFixar("claude", "conta-exemplo-b"), {
+    agente: "claude",
+    conta: "conta-exemplo-b",
+  });
+});
+
+test("uma fixada que sumiu da leitura continua no seletor, marcada", () => {
+  const agente = { ...visao().agentes[0], fixada: "conta-exemplo-x" };
+  const opcoes = contas.opcoesDoSeletor(agente);
+  assert.ok(
+    opcoes.some(
+      ([valor, rotulo]) =>
+        valor === "conta-exemplo-x" &&
+        rotulo === "conta-exemplo-x · não aparece na leitura atual",
+    ),
+  );
+});
+
+// ── A seção no Hub ────────────────────────────────────────────────────────────
+
+test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desconhecida'", async () => {
+  const { host, calls } = await montar(visao());
+  const texto = host.textContent;
+  assert.match(texto, /Contas dos agentes/);
+  assert.match(texto, /Claude Code/);
+  assert.match(texto, /conta-exemplo-a: 40 % livre/);
+  assert.match(texto, /conta-exemplo-b: cota desconhecida/);
+  // A conta sem leitura não pode aparecer como cheia nem zerada.
+  assert.doesNotMatch(texto, /conta-exemplo-b: (0|100) %/);
+  assert.match(texto, /Escolhida agora: conta-exemplo-a/);
+  assert.match(
+    texto,
+    /Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro\./,
+  );
+  assert.match(texto, /Por quê: Claude conta-exemplo-a escolhida/);
+  assert.match(texto, /Escolher aqui não dispara nada e não reserva nada\./);
+  assert.deepEqual(
+    calls.map((c) => c[0]),
+    ["proativo_escolha"],
+    "abrir só lê",
+  );
+});
+
+test("o seletor manda fixar a conta escolhida e depois volta ao automático", async () => {
+  const { host, calls } = await montar(visao());
+  const select = host.find("select")[0];
+  select.value = "conta-exemplo-b";
+  select.fire("change");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_fixar")[1], {
+    pedido: { agente: "claude", conta: "conta-exemplo-b" },
+  });
+
+  select.value = "";
+  select.fire("change");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_escolha_fixar")[1], {
+    pedido: { agente: "claude", conta: null },
+  });
+});
+
+test("com a conta fixada, a tela diz que ela não muda sozinha e a escolha respeita isso", async () => {
+  const base = visao();
+  base.agentes[0].fixada = "conta-exemplo-b";
+  base.agentes[0].contas[1].fixada = true;
+  base.agentes[0].escolha = {
+    conta: null,
+    motivo:
+      "conta fixa conta-exemplo-b: margem insuficiente; a fila aguarda, a troca não é automática",
+  };
+  const { host } = await montar(base);
+  const texto = host.textContent;
+  assert.match(texto, /Fixada: conta-exemplo-b\. Não muda sozinha\./);
+  assert.match(texto, /Nenhuma conta escolhida agora/);
+  assert.match(texto, /a troca não é automática/);
+  assert.equal(host.find("select")[0].value, "conta-exemplo-b");
+});
+
+test("estado sem OpenUsage é uma linha, sem seletor e sem zero", async () => {
+  const { host } = await montar({ estado: "ausente", agentes: [] });
+  assert.match(
+    host.textContent,
+    /OpenUsage não está instalado, então as cotas não aparecem aqui\./,
+  );
+  assert.equal(host.find("select").length, 0);
+  assert.equal(host.find("button").length, 0);
+});
+
+test("resposta que não é a visão mostra erro e não desenha contas", async () => {
+  const { host } = await montar({ estado: "ok" });
+  assert.match(
+    host.textContent,
+    /Não foi possível carregar as contas dos agentes agora\./,
+  );
+  assert.equal(host.find("select").length, 0);
+});
+
+test("uma troca que o Rust recusa mostra a mensagem e mantém a tela", async () => {
+  const { host } = await montar(visao(), {
+    proativo_escolha_fixar: () => {
+      throw "Esta conta não aparece neste agente agora. Atualize a lista e escolha de novo.";
+    },
+  });
+  const select = host.find("select")[0];
+  select.value = "conta-exemplo-b";
+  select.fire("change");
+  await flush();
+  assert.match(host.textContent, /Esta conta não aparece neste agente agora\./);
+  assert.match(host.textContent, /Escolhida agora: conta-exemplo-a/);
+});

@@ -1,0 +1,167 @@
+// Seção "Contas dos agentes" da página de Rotinas do Hub (AP05d): por agente, as contas com a cota
+// (ou "cota desconhecida"), um seletor "Automático / conta X" e a explicação da escolha atual. Trocar o
+// seletor manda o pedido de fixar e redesenha com a resposta. Nada roda daqui: escolher só muda qual
+// conta a próxima escolha usa. Sem timer: lê quando a página abre e depois de cada troca.
+
+import { preserveFocusAroundRedraw } from "../../views/a11y";
+import { clear, h } from "../../views/dom";
+import { t } from "../../i18n/i18n";
+import {
+  ContasBridge,
+  escolhaTexto,
+  fixadaTexto,
+  janelaLabel,
+  livreLabel,
+  opcoesDoSeletor,
+  pedidoDeFixar,
+  valorSeletor,
+  visaoContasValida,
+  type AgenteContasView,
+  type VisaoContas,
+} from "../../core/contas-agentes";
+import { nomeDoProvedor } from "../../core/openusage-cotas";
+import type { AskResult } from "../../core/ask";
+import { anchor, assistantCard, fieldRow, sectionHeading, select } from "../ui";
+
+/** Seção de contas. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
+export function contasAgentesSecao(ativa: () => boolean): {
+  el: HTMLElement;
+  reload: () => Promise<void>;
+} {
+  const el = anchor("rotinas.contas", h("div", { class: "av-list" }));
+  const aviso = h("p", { class: "hub-note ac-error" });
+  const lista = h("div", { class: "av-list" });
+  let visao: VisaoContas | null = null;
+
+  function trocar(a: AgenteContasView, valor: string) {
+    const pedido = pedidoDeFixar(a.agente, valor);
+    return ContasBridge.fixar(pedido.agente, pedido.conta).then(receber);
+  }
+
+  function contas(a: AgenteContasView): HTMLElement {
+    const itens = h("ul", { class: "av-context" });
+    for (const c of a.contas) {
+      const linhas = [
+        h("div", {
+          class: "hub-note",
+          text: `${c.id}: ${livreLabel(c.livre)}`,
+        }),
+      ];
+      for (const j of c.janelas)
+        linhas.push(
+          h("div", {
+            class: "hub-note",
+            text: `${janelaLabel(j.janela)}: ${livreLabel(j.livre)}`,
+          }),
+        );
+      itens.append(h("li", {}, ...linhas));
+    }
+    return itens;
+  }
+
+  function cartao(a: AgenteContasView): HTMLElement {
+    const nome = nomeDoProvedor(a.agente);
+    const { el: card, heading } = assistantCard(nome, {
+      className: "av-card",
+      headingClassName: "av-title",
+      attrs: { "data-kind": "conta-agente", "data-agente": a.agente },
+    });
+    const seletor = select(
+      opcoesDoSeletor(a),
+      valorSeletor(a.fixada),
+      (valor) => void trocar(a, valor),
+      t("Account of {agent}", { agent: nome }),
+    );
+    card.append(
+      heading,
+      fieldRow(t("Account of {agent}", { agent: nome }), seletor),
+      contas(a),
+      h("div", { class: "hub-note", text: fixadaTexto(a) }),
+      h("div", { class: "hub-note", text: escolhaTexto(a) }),
+      h("div", {
+        class: "hub-note",
+        text: t("Why: {reason}", { reason: a.escolha.motivo }),
+      }),
+    );
+    return card;
+  }
+
+  function desenhar() {
+    clear(lista);
+    const v = visao;
+    if (!v) return;
+    if (v.estado === "ausente") {
+      lista.append(
+        h("p", {
+          class: "hub-note",
+          text: t(
+            "OpenUsage is not installed, so the plan limits do not show here. Nothing is shown as zero.",
+          ),
+        }),
+      );
+      return;
+    }
+    if (v.estado === "indisponivel") {
+      lista.append(
+        h("p", {
+          class: "hub-note",
+          text: t(
+            "OpenUsage did not answer, so the plan limits do not show right now.",
+          ),
+        }),
+      );
+      return;
+    }
+    if (v.agentes.length === 0) {
+      lista.append(
+        h("p", {
+          class: "hub-note",
+          text: t("OpenUsage has no account to show yet."),
+        }),
+      );
+      return;
+    }
+    lista.append(
+      h("p", {
+        class: "hub-note",
+        text: t(
+          "Pick the account each agent uses. A pinned account never changes on its own: without margin, the queue waits.",
+        ),
+      }),
+      h("p", {
+        class: "hub-note",
+        text: t("Choosing here runs nothing and reserves nothing."),
+      }),
+      h("p", {
+        class: "hub-note",
+        text: t(
+          "No reserve set yet: nothing is held back for your direct requests.",
+        ),
+      }),
+    );
+    for (const a of v.agentes) lista.append(cartao(a));
+  }
+
+  function receber(resultado: AskResult<VisaoContas>) {
+    if (!ativa()) return;
+    if (!resultado.ok) {
+      aviso.textContent = resultado.error;
+      return;
+    }
+    if (!visaoContasValida(resultado.value)) {
+      aviso.textContent = t(
+        "Could not load agent accounts right now. Try again.",
+      );
+      return;
+    }
+    aviso.textContent = "";
+    visao = resultado.value;
+    preserveFocusAroundRedraw(lista, desenhar);
+  }
+
+  el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso, lista);
+  return {
+    el,
+    reload: () => ContasBridge.visao().then(receber),
+  };
+}

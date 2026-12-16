@@ -9715,6 +9715,42 @@
     "Remove watcher": {
       "pt-BR": "Remover vigia"
     },
+    "Radar interests": {
+      "pt-BR": "Interesses do radar"
+    },
+    "Topics the radar follows in the sources you allowed. A topic Lumen suggests only becomes a notice after you accept it.": {
+      "pt-BR": "Temas que o radar acompanha nas fontes que você autorizou. Um tema sugerido pelo Lumen só vira aviso depois do seu aceite."
+    },
+    "No interests yet.": {
+      "pt-BR": "Nenhum interesse ainda."
+    },
+    "Written by you": {
+      "pt-BR": "Escrito por você"
+    },
+    "Suggested by Lumen": {
+      "pt-BR": "Sugerido pelo Lumen"
+    },
+    "Since {when}": {
+      "pt-BR": "Desde {when}"
+    },
+    "Accept": {
+      "pt-BR": "Aceitar"
+    },
+    "Decline": {
+      "pt-BR": "Recusar"
+    },
+    "Suggested, waiting for you": {
+      "pt-BR": "Sugeridos, aguardando você"
+    },
+    "Remove the interest “{name}”? Notices held for it are dropped too.": {
+      "pt-BR": "Remover o interesse “{name}”? Os avisos retidos dele também saem."
+    },
+    "Could not read the radar interests.": {
+      "pt-BR": "Não foi possível ler os interesses do radar."
+    },
+    "Active topics": {
+      "pt-BR": "Temas ativos"
+    },
     "Send the summary every day at": {
       "pt-BR": "Mandar o resumo todo dia às"
     },
@@ -11324,6 +11360,90 @@
     },
     "Cancels for good. It cannot be resumed or approved again.": {
       "pt-BR": "Cancela de vez. Não volta a rodar nem pode ser aprovada de novo."
+    },
+    "Memory blocked: the Windows key does not open the file. Nothing was deleted.": {
+      "pt-BR": "Memória bloqueada: a chave do Windows não abre o arquivo. Nada foi apagado."
+    },
+    "What Lumen remembers about you": {
+      "pt-BR": "O que o Lumen lembra de você"
+    },
+    "Forgetting removes an item for good: it does not come back after a restart. The original messages are not changed.": {
+      "pt-BR": "Esquecer tira o item de vez: ele não volta depois de reiniciar. As mensagens originais não mudam."
+    },
+    "Nothing learned yet.": {
+      "pt-BR": "Nada aprendido ainda."
+    },
+    "Forget": {
+      "pt-BR": "Esquecer"
+    },
+    "Forget everything": {
+      "pt-BR": "Esquecer tudo"
+    },
+    "Forget everything Lumen learned? This cannot be undone.": {
+      "pt-BR": "Esquecer tudo o que o Lumen aprendeu? Não dá para desfazer."
+    },
+    "Confirm: forget everything": {
+      "pt-BR": "Confirmar: esquecer tudo"
+    },
+    "Could not read what Lumen learned right now.": {
+      "pt-BR": "Não foi possível ler o que o Lumen aprendeu agora."
+    },
+    "Learned on {date}": {
+      "pt-BR": "Aprendido em {date}"
+    },
+    "Told by you": {
+      "pt-BR": "Dito por você"
+    },
+    "Inferred by Lumen": {
+      "pt-BR": "Deduzido pelo Lumen"
+    },
+    "Temporary": {
+      "pt-BR": "Temporária"
+    },
+    "Daily": {
+      "pt-BR": "Diária"
+    },
+    "Permanent": {
+      "pt-BR": "Permanente"
+    },
+    "Agent accounts": {
+      "pt-BR": "Contas dos agentes"
+    },
+    "Pick the account each agent uses. A pinned account never changes on its own: without margin, the queue waits.": {
+      "pt-BR": "Escolha a conta que cada agente usa. Uma conta fixada não muda sozinha: sem margem, a fila aguarda."
+    },
+    "Choosing here runs nothing and reserves nothing.": {
+      "pt-BR": "Escolher aqui não dispara nada e não reserva nada."
+    },
+    "No reserve set yet: nothing is held back for your direct requests.": {
+      "pt-BR": "Reserva para os seus pedidos diretos ainda não configurada: nada fica guardado."
+    },
+    "Account of {agent}": {
+      "pt-BR": "Conta de {agent}"
+    },
+    "Quota unknown": {
+      "pt-BR": "cota desconhecida"
+    },
+    "not in the latest reading": {
+      "pt-BR": "não aparece na leitura atual"
+    },
+    "Pinned: {account}. It does not change on its own.": {
+      "pt-BR": "Fixada: {account}. Não muda sozinha."
+    },
+    "Automatic: Lumen picks, among the accounts with margin, the one that renews first.": {
+      "pt-BR": "Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro."
+    },
+    "Chosen now: {account}": {
+      "pt-BR": "Escolhida agora: {account}"
+    },
+    "No account chosen now": {
+      "pt-BR": "Nenhuma conta escolhida agora"
+    },
+    "Why: {reason}": {
+      "pt-BR": "Por quê: {reason}"
+    },
+    "Could not load agent accounts right now. Try again.": {
+      "pt-BR": "Não foi possível carregar as contas dos agentes agora. Tente de novo."
     }
   }
 }

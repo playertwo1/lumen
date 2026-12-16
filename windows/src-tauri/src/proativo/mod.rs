@@ -20,8 +20,11 @@ pub mod canais;
 pub mod cotas_escolha;
 pub mod dose;
 pub mod escolha;
+pub mod escolha_hub;
 pub mod estado;
+pub mod fixadas;
 pub mod memoria;
+pub mod memoria_hub;
 pub mod missao;
 pub mod motor;
 pub mod observacao;
@@ -1498,6 +1501,7 @@ mod tests {
             ("canais", include_str!("canais.rs")),
             ("proposta", include_str!("proposta.rs")),
             ("escolha", include_str!("escolha.rs")),
+            ("fixadas", include_str!("fixadas.rs")),
             ("motor", include_str!("motor.rs")),
             ("observacao", include_str!("observacao.rs")),
             ("politica", include_str!("politica.rs")),

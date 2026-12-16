@@ -17,6 +17,7 @@
 pub mod agendador;
 pub mod ci;
 pub mod estado;
+pub mod interesses;
 pub mod motor;
 pub mod pauta;
 pub mod radar;
