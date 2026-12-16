@@ -3,6 +3,7 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
+import { userErrorText } from "../core/user-error";
 import {
   fitOverlay,
   shouldPinIsland,
@@ -1855,8 +1856,13 @@ export class Island {
         State.droppedFileReady = false;
         this.uploadSeqMod?.UploadSeq.deactivate();
         this.engine.animateMorph(0);
-        this.showNote(String(err).replace(/^Error:\s*/, ""), 2400, "view", () =>
-          this.setView(State.defaultView()),
+        this.showNote(
+          userErrorText(err, "Não foi possível preparar o arquivo.", {
+            context: "island.drop",
+          }),
+          2400,
+          "view",
+          () => this.setView(State.defaultView()),
         );
         Sound.play("error");
       });
@@ -1882,7 +1888,11 @@ export class Island {
       State.noteMessage = t("Draft opened in Outlook.");
     } catch (err) {
       if (State.droppedFile?.path !== file.path) return;
-      State.noteMessage = String(err).replace(/^Error:\s*/, "");
+      State.noteMessage = userErrorText(
+        err,
+        "Não foi possível criar o rascunho de e-mail.",
+        { context: "island.mailDraft" },
+      );
       Sound.play("error");
     }
     this.showNote(State.noteMessage, 2400, "view", () =>

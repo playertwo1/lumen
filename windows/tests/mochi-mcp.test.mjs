@@ -237,10 +237,7 @@ test("remove flow passes install=false and handles preview/apply errors without 
   await confirmRemove.fire("click");
   await settle();
   assert.equal(confirmRemove.disabled, false);
-  assert.match(
-    section.textContent,
-    /Could not write: file changed since preview/,
-  );
+  assert.match(section.textContent, /Não foi possível gravar as alterações\./);
 
   applyError = null;
   await confirmRemove.fire("click");

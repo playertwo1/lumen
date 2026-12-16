@@ -1745,7 +1745,7 @@ test("Excluir sem o canal de controle mostra o erro com Reiniciar MailCraft com 
   );
   button(page, "Excluir").fire("click");
   await flush();
-  assert.match(page.textContent, /--control 7991/);
+  assert.match(page.textContent, /canal de controle local/i);
   const fix = button(page, "Reiniciar MailCraft com controle");
   assert.ok(fix, "o aviso traz o botão de reiniciar");
   assert.match(
@@ -1808,7 +1808,7 @@ test("Se reiniciar falhar, o texto do erro aparece e o botão volta", async (t) 
   await flush();
   button(page, "Reiniciar MailCraft com controle").fire("click");
   await flush();
-  assert.match(page.textContent, /Não consegui fechar o MailCraft\./);
+  assert.match(page.textContent, /Não foi possível reiniciar o MailCraft\./);
   painel.setShown(false);
 });
 
@@ -3256,7 +3256,10 @@ test("Nova tarefa: Propor só propõe; Confirmar tarefa grava; a data ambígua a
 
   // O modelo que falha: a falha aparece em palavras e nada é gravado.
   await typeAndPropose("falha de teste");
-  assert.match(page.textContent, /Sem modelo de IA ligado\./);
+  assert.match(
+    page.textContent,
+    /Não foi possível concluir a ação no painel\..*Configurações/i,
+  );
   assert.equal(sent.filter(([c]) => c === "tasks_confirm_proposal").length, 2);
   painel.setShown(false);
 });
@@ -6761,7 +6764,10 @@ test("aba Quadro: exibe erro retornado por painel_board e limpa quando a leitura
   const errEl = page.find(".pn-error")[0];
   assert.ok(errEl, "exibe alerta de erro na aba Quadro");
   assert.equal(errEl.getAttribute("role"), "alert");
-  assert.match(errEl.textContent, /Falha sintética ao ler o quadro\./);
+  assert.match(
+    errEl.textContent,
+    /Não foi possível concluir a ação no painel\./,
+  );
 
   // Quando o quadro volta a responder, o erro some e os cartões entram na tela.
   failBoard = false;
