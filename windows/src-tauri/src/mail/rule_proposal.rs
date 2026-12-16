@@ -756,7 +756,7 @@ mod tests {
         };
         let facts = Facts {
             sender_name: "Banco Digital".into(),
-            address: "avisos@banco.com.br".into(),
+            address: "avisos@banco.example.com".into(),
             subject: "Newsletter semanal".into(),
             account: "Pessoal".into(),
             text: None,
@@ -847,7 +847,7 @@ mod tests {
         };
         let matching = Facts {
             sender_name: "Banco Exemplo".into(),
-            address: "news@banco.com.br".into(),
+            address: "news@banco.example.com".into(),
             subject: "Newsletter de abril".into(),
             account: "Pessoal".into(),
             text: None,
@@ -859,7 +859,7 @@ mod tests {
 
         let non_matching = Facts {
             sender_name: "Loja Exemplo".into(),
-            address: "news@loja.com.br".into(),
+            address: "news@loja.example.com".into(),
             subject: "Newsletter de abril".into(),
             account: "Pessoal".into(),
             text: None,
