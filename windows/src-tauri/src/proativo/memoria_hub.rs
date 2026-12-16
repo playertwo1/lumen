@@ -52,6 +52,8 @@ pub struct VisaoMemoria {
 
 /// Registro fixo quando a consolidação não grava. Não traz conteúdo nem chave.
 pub const LOG_CONSOLIDACAO_FALHOU: &str = "proativo: consolidação da memória não gravou";
+/// Registro fixo quando o início ou o fim de um período privado não chega ao disco.
+pub const LOG_PERIODO_FALHOU: &str = "proativo: período privado da memória não foi gravado";
 
 /// O resultado da consolidação diária de um ciclo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -168,6 +170,29 @@ impl Vivo {
         Ok(depois)
     }
 
+    /// Registra o começo (`ligado`) ou o fim de um período privado e grava, se mudou. Sem o cofre
+    /// aberto, recusa. Não grava quando nada muda (a regravação trocaria o nonce do arquivo).
+    /// Sem arquivo e sem cofre aberto, desligar não tem período a fechar: não abre o cofre.
+    pub fn marcar_privado(
+        &mut self,
+        arquivo_existe: bool,
+        abrir: impl FnOnce() -> Cofre,
+        ligado: bool,
+        agora_ms: i64,
+    ) -> Result<(), String> {
+        if !ligado && !self.aberto() && !arquivo_existe {
+            return Ok(());
+        }
+        let cofre = self.cofre(abrir);
+        if memoria::privado_em_curso(aberto(cofre)?) == ligado {
+            return Ok(());
+        }
+        mudar_e_gravar(cofre, |estado| {
+            memoria::marcar_privado(estado, ligado, agora_ms);
+            Ok(())
+        })
+    }
+
     /// Esquece tudo o que foi aprendido e grava. Sem o cofre aberto, recusa.
     pub fn esquecer_tudo(&mut self, abrir: impl FnOnce() -> Cofre) -> Result<VisaoMemoria, String> {
         let cofre = self.cofre(abrir);
@@ -186,6 +211,18 @@ impl Vivo {
 #[allow(dead_code)]
 pub fn geracao_do_app() -> u64 {
     trancar().geracao()
+}
+
+/// O modo privado mudou (`ligado`) neste instante: o período entra ou sai do estado cifrado da memória,
+/// para que nada com instante dentro dele seja importado depois. Só instantes são gravados.
+pub fn marcar_privado(ligado: bool, agora_ms: i64) {
+    let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
+    if trancar()
+        .marcar_privado(arquivo_existe, Cofre::abrir_do_app, ligado, agora_ms)
+        .is_err()
+    {
+        crate::log::line(LOG_PERIODO_FALHOU);
+    }
 }
 
 /// Chamado pelo ciclo do app (`proativo::after_cycle`, a cada minuto com a ponte pessoal). Consolida
@@ -489,11 +526,57 @@ mod tests {
         // Um resumo ou backup antigo não traz de volta o que foi esquecido.
         let mut cofre = cofre_em(&dir, &fonte);
         let estado = cofre.estado_mut().unwrap();
-        assert_eq!(memoria::restaurar(estado, &memorias_antes), 0);
+        assert_eq!(memoria::restaurar(estado, &memorias_antes, false), 0);
         assert!(!visao(&cofre)
             .itens
             .iter()
             .any(|i| i.rotulo.starts_with("Pessoa Sintetica A")));
+    }
+
+    #[test]
+    fn marcar_privado_grava_o_periodo_e_sobrevive_a_reabrir() {
+        let dir = pasta("marcar-privado");
+        let fonte = ChaveEmMemoria::com(None);
+        let t0: i64 = 1_800_000_000_000;
+        let mut vivo = Vivo::default();
+        // Ligar sem arquivo cria o período (e a chave, como no primeiro gravar).
+        vivo.marcar_privado(false, || cofre_em(&dir, &fonte), true, t0)
+            .unwrap();
+        // Ligar de novo não muda nem regrava.
+        let bytes_antes = std::fs::read(dir.join(memoria::ARQUIVO)).unwrap();
+        vivo.marcar_privado(true, || cofre_em(&dir, &fonte), true, t0 + 5)
+            .unwrap();
+        assert_eq!(
+            std::fs::read(dir.join(memoria::ARQUIVO)).unwrap(),
+            bytes_antes
+        );
+        vivo.marcar_privado(true, || cofre_em(&dir, &fonte), false, t0 + 1000)
+            .unwrap();
+
+        // Reinício: o período fechado está no estado cifrado e recusa item com instante dentro.
+        let mut cofre = cofre_em(&dir, &fonte);
+        let estado = cofre.estado().unwrap();
+        assert_eq!(estado.periodos_privados.len(), 1);
+        assert!(memoria::em_periodo_privado(estado, t0 + 500));
+        let r = memoria::registrar_evento(
+            cofre.estado_mut().unwrap(),
+            &evento("dentro", "Pessoa Sintetica A", "x", t0 + 500, false),
+            &APRENDE,
+            false,
+            t0 + 2000,
+        );
+        assert!(matches!(r, memoria::Resultado::Bloqueado(_)));
+    }
+
+    #[test]
+    fn desligar_sem_arquivo_nao_abre_o_cofre_nem_cria_chave() {
+        let dir = pasta("desligar-sem-arquivo");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        let r = vivo.marcar_privado(false, || panic!("não deve abrir o cofre"), false, 1);
+        assert!(r.is_ok());
+        assert!(fonte.0.get().is_none(), "nenhuma chave criada");
+        assert!(!dir.join(memoria::ARQUIVO).exists());
     }
 
     #[test]
