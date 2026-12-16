@@ -3019,7 +3019,7 @@ export async function tasksPage(
   const shortcutHintsBar = h("div", {
     class: "tasks-shortcut-hints",
     "aria-hidden": "true",
-    text: "j/k navegar · x selecionar · d concluir · s adiar · / buscar · c capturar",
+    text: "j/k navegar · x selecionar · d concluir · s adiar · Ctrl+F buscar · Ctrl+N capturar",
   });
 
   const pageHeader =
@@ -3153,15 +3153,27 @@ export async function tasksPage(
     const inEditable =
       isEditableFocusTarget(e.target) || isEditableFocusTarget(activeEl);
 
-    if (
-      (e.ctrlKey || e.metaKey) &&
-      !e.shiftKey &&
-      !e.altKey &&
-      e.key.toLowerCase() === "z"
-    ) {
-      if (!undoAction || inEditable) return;
-      e.preventDefault();
-      void executeUndo();
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
+      const lowerMod = e.key.toLowerCase();
+      if (lowerMod === "z") {
+        if (!undoAction || inEditable) return;
+        e.preventDefault();
+        void executeUndo();
+        return;
+      }
+      if (!inEditable && !isOverlayOrPopoverOpen(activeFieldsHandle)) {
+        if (lowerMod === "f" || e.code === "KeyF") {
+          e.preventDefault();
+          searchInput.focus();
+          searchInput.select?.();
+          return;
+        }
+        if (lowerMod === "n" || e.code === "KeyN") {
+          e.preventDefault();
+          captureInput.focus();
+          return;
+        }
+      }
       return;
     }
 
@@ -3190,18 +3202,10 @@ export async function tasksPage(
 
     if (isInsideInspector(e.target) || isInsideInspector(activeEl)) return;
 
+    const focusNode = (e.target ?? activeEl) as Node | null;
+    if (!focusNode || !listSlot.contains(focusNode)) return;
+
     const lower = e.key.toLowerCase();
-    if (e.key === "/") {
-      e.preventDefault();
-      searchInput.focus();
-      searchInput.select?.();
-      return;
-    }
-    if (lower === "c" && !e.shiftKey) {
-      e.preventDefault();
-      captureInput.focus();
-      return;
-    }
     if (lower === "j" || e.key === "ArrowDown") {
       e.preventDefault();
       moveActiveRow(1, Boolean(e.shiftKey));

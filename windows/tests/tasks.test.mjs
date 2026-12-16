@@ -1819,17 +1819,24 @@ test("Hub Tarefas: triagem por teclado (j/k/setas, d, s, e/Enter, Delete, /, c, 
       },
     );
 
+    const listSlot = container.find(".tasks-sections")[0];
+    assert.ok(listSlot, "listSlot (.tasks-sections) existe");
+    const hintsBar = container.find(".tasks-shortcut-hints")[0];
+    assert.match(hintsBar?.textContent ?? "", /Ctrl\+F buscar/);
+    assert.match(hintsBar?.textContent ?? "", /Ctrl\+N capturar/);
+
     const dispatchKey = (opts) => {
       let prevented = false;
       keyListeners[0]({
         type: "keydown",
         key: opts.key,
+        code: opts.code,
         ctrlKey: Boolean(opts.ctrlKey),
         metaKey: Boolean(opts.metaKey),
         shiftKey: Boolean(opts.shiftKey),
         altKey: Boolean(opts.altKey),
         defaultPrevented: false,
-        target: opts.target ?? container,
+        target: opts.target ?? listSlot,
         preventDefault() {
           prevented = true;
         },
@@ -1841,6 +1848,48 @@ test("Hub Tarefas: triagem por teclado (j/k/setas, d, s, e/Enter, Delete, /, c, 
     for (const r of container.find(".tasks-item")) {
       r.scrollIntoView = () => scrolledIds.push(r.getAttribute("data-task-id"));
     }
+
+    // Fora de listSlot (cabeçalho, chips de filtro, container), atalhos simples não editam nem pulam foco (WCAG 2.1.4)
+    const searchInput = container.find(".tasks-search-input")[0];
+    const captureInput = container.find(".tasks-capture-input")[0];
+    let searchFocused = false;
+    let captureFocused = false;
+    searchInput.focus = () => {
+      searchFocused = true;
+    };
+    captureInput.focus = () => {
+      captureFocused = true;
+    };
+    const filterChip = container.find(".tasks-filter-chip")[0] ?? container;
+    const headerEl = container.find(".tasks-page-head")[0] ?? container;
+    for (const outsideTarget of [container, headerEl, filterChip]) {
+      for (const key of [
+        "j",
+        "k",
+        "x",
+        "e",
+        "d",
+        "s",
+        "/",
+        "c",
+        "Delete",
+        "Backspace",
+        " ",
+        "Enter",
+      ]) {
+        assert.equal(
+          dispatchKey({ key, target: outsideTarget }),
+          false,
+          `tecla '${key}' fora de listSlot não deve disparar atalho`,
+        );
+      }
+    }
+    assert.equal(searchFocused, false);
+    assert.equal(captureFocused, false);
+    assert.equal(container.find(".kb-active").length, 0);
+    assert.equal(sent("tasks_toggle_done").length, 0);
+    assert.equal(sent("tasks_snooze").length, 0);
+    assert.equal(sent("tasks_delete").length, 0);
 
     // Primeiro item começa com tabindex="0" e os demais "-1"
     const initialRows = container.find(".tasks-item");
@@ -1897,20 +1946,20 @@ test("Hub Tarefas: triagem por teclado (j/k/setas, d, s, e/Enter, Delete, /, c, 
     inspector.fire("keydown", { key: "Escape", preventDefault() {} });
     assert.equal(inspector.hidden, true);
 
-    // / foca busca e c foca captura
-    const searchInput = container.find(".tasks-search-input")[0];
-    const captureInput = container.find(".tasks-capture-input")[0];
-    let searchFocused = false;
-    let captureFocused = false;
-    searchInput.focus = () => {
-      searchFocused = true;
-    };
-    captureInput.focus = () => {
-      captureFocused = true;
-    };
-    assert.equal(dispatchKey({ key: "/" }), true);
+    // Ctrl+F foca busca e Ctrl+N foca captura (mesmo fora de listSlot); '/' e 'c' simples não disparam
+    assert.equal(dispatchKey({ key: "/", target: listSlot }), false);
+    assert.equal(dispatchKey({ key: "c", target: listSlot }), false);
+    assert.equal(searchFocused, false);
+    assert.equal(captureFocused, false);
+    assert.equal(
+      dispatchKey({ key: "f", code: "KeyF", ctrlKey: true, target: container }),
+      true,
+    );
     assert.equal(searchFocused, true);
-    assert.equal(dispatchKey({ key: "c" }), true);
+    assert.equal(
+      dispatchKey({ key: "n", code: "KeyN", ctrlKey: true, target: container }),
+      true,
+    );
     assert.equal(captureFocused, true);
 
     // Teclas dentro de input editável nunca disparam atalhos de triagem
@@ -2008,6 +2057,8 @@ test("Hub Tarefas: multi-seleção arbitrária (x, Space, Shift+j, Shift+Clique)
       },
     );
 
+    const listSlot = container.find(".tasks-sections")[0];
+    assert.ok(listSlot, "listSlot (.tasks-sections) existe");
     const dispatchKey = (opts) => {
       keyListeners[0]({
         type: "keydown",
@@ -2017,7 +2068,7 @@ test("Hub Tarefas: multi-seleção arbitrária (x, Space, Shift+j, Shift+Clique)
         shiftKey: Boolean(opts.shiftKey),
         altKey: Boolean(opts.altKey),
         defaultPrevented: false,
-        target: opts.target ?? container,
+        target: opts.target ?? listSlot,
         preventDefault() {},
       });
     };

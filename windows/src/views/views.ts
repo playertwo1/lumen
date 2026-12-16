@@ -1632,8 +1632,8 @@ function buildApproval(
         rowKey = key;
         clear(row);
         row.append(
-          btn(tl("Deny"), "secondary", guarded("deny"), "N"),
-          btn(tl("Allow"), "primary", guarded("allow"), "Y"),
+          btn(tl("Deny"), "secondary", guarded("deny"), "Ctrl+N"),
+          btn(tl("Allow"), "primary", guarded("allow"), "Ctrl+Y"),
         );
         if (allowAlways)
           row.append(btn(tl("Always allow"), "secondary", guarded("always")));

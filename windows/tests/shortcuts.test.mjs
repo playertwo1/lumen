@@ -1030,7 +1030,7 @@ test("openMeuDia global shortcut (Ctrl+Alt+B) and Ctrl+D local shortcut open Meu
   assert.deepEqual(did, ["painel:dia"]);
 });
 
-test("bare Y and N map to approval decisions only on the approval view and outside text fields", () => {
+test("Ctrl+Y and Ctrl+N map to approval decisions only on the approval view and outside text fields, while bare Y and N are ignored", () => {
   const press = (key, code, mods = {}) => ({
     key,
     code,
@@ -1041,57 +1041,76 @@ test("bare Y and N map to approval decisions only on the approval view and outsi
     ...mods,
   });
 
-  // Bare y / n in approval view outside text fields
+  // Bare y / n / Y / N are always ignored (WCAG 2.1.4)
+  for (const [key, code] of [
+    ["y", "KeyY"],
+    ["n", "KeyN"],
+    ["Y", "KeyY"],
+    ["N", "KeyN"],
+  ]) {
+    assert.equal(
+      islandKeyAction(press(key, code), {
+        view: "approval",
+        inTextField: false,
+      }),
+      null,
+      `bare ${key} must not trigger an approval decision`,
+    );
+  }
+
+  // Ctrl+Y / Ctrl+N in approval view outside text fields
   assert.deepEqual(
-    islandKeyAction(press("y", "KeyY"), {
+    islandKeyAction(press("y", "KeyY", { ctrlKey: true }), {
       view: "approval",
       inTextField: false,
     }),
     { kind: "approveDecision", decision: "allow" },
   );
   assert.deepEqual(
-    islandKeyAction(press("n", "KeyN"), {
+    islandKeyAction(press("n", "KeyN", { ctrlKey: true }), {
       view: "approval",
       inTextField: false,
     }),
     { kind: "approveDecision", decision: "deny" },
   );
-  // Caps Lock (uppercase key, no shiftKey) still maps
+  // Caps Lock (uppercase key, no shiftKey) still maps with Ctrl
   assert.deepEqual(
-    islandKeyAction(press("Y", "KeyY"), {
+    islandKeyAction(press("Y", "KeyY", { ctrlKey: true }), {
       view: "approval",
       inTextField: false,
     }),
     { kind: "approveDecision", decision: "allow" },
   );
 
-  // Ignored in other views, in text fields, or with any modifier
+  // Ignored in other views, in text fields, or with extra/wrong modifiers
   assert.equal(
-    islandKeyAction(press("y", "KeyY"), {
+    islandKeyAction(press("y", "KeyY", { ctrlKey: true }), {
       view: "overview",
       inTextField: false,
     }),
     null,
   );
   assert.equal(
-    islandKeyAction(press("n", "KeyN"), {
+    islandKeyAction(press("n", "KeyN", { ctrlKey: true }), {
       view: "question",
       inTextField: false,
     }),
     null,
   );
   assert.equal(
-    islandKeyAction(press("y", "KeyY"), {
+    islandKeyAction(press("y", "KeyY", { ctrlKey: true }), {
       view: "approval",
       inTextField: true,
     }),
     null,
   );
   for (const mod of [
-    { ctrlKey: true },
     { altKey: true },
     { shiftKey: true },
     { metaKey: true },
+    { ctrlKey: true, altKey: true },
+    { ctrlKey: true, shiftKey: true },
+    { ctrlKey: true, metaKey: true },
   ]) {
     assert.equal(
       islandKeyAction(press("y", "KeyY", mod), {
