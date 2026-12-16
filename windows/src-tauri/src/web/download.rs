@@ -411,6 +411,8 @@ mod tests {
             dominios: d.iter().map(|s| s.to_string()).collect(),
             todos_sites: false,
             navegador: Default::default(),
+            atalho_web: Vec::new(),
+            modo_web: Default::default(),
         }
     }
 

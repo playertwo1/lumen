@@ -10,6 +10,7 @@ import {
 } from "../../core/live-region";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
+import { opcoesDeModo, type ModoAgente } from "../../core/computador";
 import {
   WebBridge,
   comDominio,
@@ -27,6 +28,7 @@ import {
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
+import { shortcutRecorder } from "../shortcut-recorder";
 import {
   allowListCard,
   anchor,
@@ -64,6 +66,8 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     dominios: [],
     todosSites: false,
     navegador: "janela_propria",
+    atalhoWeb: [],
+    modoWeb: "segurar",
   };
   /** "Todos os sites" escolhido e à espera da confirmação curta. */
   let confirmandoSites = false;
@@ -226,6 +230,58 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         "Lumen uses your own browser, so it can see what you are logged in to on the allowed domains. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.",
       ),
     });
+  }
+
+  /** "Atalho da navegação web": gravado apertando as teclas, com o modo e "Desligar", como o do Controle do PC. */
+  function atalhoCard(): HTMLElement {
+    const c = card(
+      row(
+        t("Web browsing shortcut"),
+        t(
+          "Press the keys you want, together, and let go. A shortcut that clashes with dictation, the cancel key or another Lumen shortcut is refused and nothing is saved.",
+        ),
+        shortcutRecorder(
+          config.atalhoWeb,
+          "windows",
+          (combo) => void WebBridge.atalhoDefinir(combo).then(show),
+          t("Change shortcut"),
+        ),
+      ),
+    );
+    if (config.atalhoWeb.length > 0) {
+      c.append(
+        divider(),
+        button(
+          t("Turn off shortcut"),
+          () => void WebBridge.atalhoDefinir([]).then(show),
+          "",
+          true,
+        ),
+      );
+    }
+    c.append(
+      divider(),
+      row(
+        t("Shortcut mode"),
+        t(
+          "Hold to talk sends the request when you let go. Tap to start and tap to stop: Esc cancels.",
+        ),
+        select<ModoAgente>(
+          opcoesDeModo(),
+          config.modoWeb,
+          (v) => void WebBridge.modoAtalhoDefinir(v).then(show),
+          { labelledByRow: true },
+        ),
+      ),
+    );
+    if (!config.ligado)
+      c.append(
+        h("div", {
+          class: "hub-note",
+          text: t("While Web browsing is off, this shortcut does nothing."),
+        }),
+      );
+    return c;
   }
 
   let abrindo = false;
@@ -399,6 +455,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       );
       box.append(label(t("Your browser")), navegadorCard());
       if (config.navegador === "janela_propria") box.append(donoCard());
+      box.append(label(t("Shortcut")), atalhoCard());
       box.append(label(t("Allowed domains")), dominiosCard());
     });
     if (pendingMasterFocus === "cancel") {
