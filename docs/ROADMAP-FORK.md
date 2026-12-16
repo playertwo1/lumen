@@ -139,11 +139,13 @@ Nesta ordem: primeiro o defeito, depois o atalho, por último o acesso total.
   - [ ] Um botão na ilha que faz o mesmo que o atalho, para quem não quer tecla.
   - [ ] O Shift direito vira só o padrão, e quem já o usa continua com ele.
   - [ ] Aceite: trocar o atalho, reiniciar o Lumen e o novo atalho abre o agente; o antigo não faz mais nada.
+  - Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
 - [ ] **CP-C, acesso total a todos os aplicativos.** A opção já existe: em "Quais aplicativos" há "Todos os aplicativos" (`todos_apps` em `computer_use/autorizacao.rs`), mas fica escondida atrás do "Só os da lista" e nunca foi validada.
   - [ ] Ao escolher "Todos os aplicativos", pedir confirmação explicando o que muda, e mostrar na página e na ilha que o acesso total está ligado.
   - [ ] O agente abre e opera qualquer app instalado (abrir pelo nome do Menu Iniciar, ler a tela, clicar e digitar), não só os já abertos.
   - [ ] Continuam bloqueados mesmo assim, como hoje: campos de senha, diálogos de credenciais, pedidos de elevação do Windows, janelas de administrador e o cofre de segredos do Lumen.
   - [ ] Aceite real: com "Todos os aplicativos", pedir tarefas no Bloco de Notas, na Calculadora, no Explorador e num app que não estava aberto; cada uma é feita, e uma janela de senha é recusada com explicação.
+  Parcial em 16/12/2026: código e sintético PASS; teste real pendente.
 
 ### Navegação web: próximos passos (pedido do dono em 16/12/2026)
 
