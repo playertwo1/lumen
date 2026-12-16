@@ -13892,6 +13892,30 @@
     },
     "This profile does not exist.": {
       "pt-BR": "Este perfil não existe."
+    },
+    "Which browser Lumen acts in": {
+      "pt-BR": "Em qual navegador o Lumen age"
+    },
+    "Edge and Chrome act in the browser you already have open, with your tabs and logins. Lumen's own window is the fallback.": {
+      "pt-BR": "Edge e Chrome agem no navegador que você já tem aberto, com as suas abas e logins. A janela própria do Lumen é o plano B."
+    },
+    "Lumen's own window": {
+      "pt-BR": "Janela própria do Lumen"
+    },
+    "Debugging is on": {
+      "pt-BR": "Depuração ligada"
+    },
+    "Debugging is off: turn it on once": {
+      "pt-BR": "Falta ligar a depuração: ative uma vez"
+    },
+    "{browser} was not found on this PC.": {
+      "pt-BR": "{browser} não foi encontrado neste PC."
+    },
+    "Open the browser's debugging page": {
+      "pt-BR": "Abrir a página de depuração do navegador"
+    },
+    "On that page, turn on the remote debugging option once and come back here. Lumen never asks for a port or a file path.": {
+      "pt-BR": "Nessa página, ative a opção de depuração remota uma vez e volte aqui. O Lumen nunca pede porta nem caminho de arquivo."
     }
   }
 }
