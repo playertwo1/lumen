@@ -76,6 +76,7 @@ mod platform;
 mod proativo;
 mod recap;
 mod rotinas;
+mod sealed_store;
 mod secrets;
 mod session_window;
 mod settings;
