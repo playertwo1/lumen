@@ -16,6 +16,15 @@
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import "./painel.css";
+import { ActionCardsBridge, type ActionCard } from "../core/action-cards";
+import {
+  EsperandoBridge,
+  type EsperandoFiltro,
+  type EsperandoItem,
+  type EsperandoSnapshot,
+  mergeEsperando,
+  nextSelectionAfterResolve,
+} from "../core/esperando";
 import {
   delegatedSessions,
   historyStateLabel,
@@ -254,6 +263,7 @@ import {
   todayAgentsDetail,
 } from "./aba-agentes-hoje";
 import { diaTab, propostaBloco } from "./aba-dia";
+import { esperandoTab } from "./aba-esperando";
 import { githubTab } from "./aba-github";
 import { abaQuadro, colunasDoQuadro, fecharEditorOrbit } from "./aba-quadro";
 import {
@@ -283,6 +293,7 @@ const MEDIA_PILL_IDS = new Set([
 const AREA_NAMES: Record<PainelArea, () => string> = {
   dia: () => t("My day"),
   quadro: () => t("Board"),
+  esperando: () => t("Waiting for you"),
   whatsapp: () => t("Conversations"),
   email: () => t("E-mails"),
   agentes: () => t("Agents"),
@@ -319,7 +330,7 @@ export interface PainelActions
   /** Esc: o painel encolhe de volta ao tamanho de antes. */
   closePainel(): void;
   /** A permissão em espera: o mesmo caminho do cartão da ilha. */
-  decide(d: "allow" | "deny"): void;
+  decide(d: "allow" | "deny" | "always"): void;
   /** Traz o cartão que espera o dono (a pergunta, a fila); quem responde é o clique nele. */
   showCardFor(pillId: string): void;
   /** "Pergunte ao Lumen": o painel encolhe e o chat abre com o foco no campo (a ilha faz isso). */
@@ -351,6 +362,8 @@ export interface PainelNavState {
   mailSelected: string | null;
   agentSelected: string | null;
   githubSelected: string | null;
+  esperandoFilter: EsperandoFiltro;
+  esperandoSelected: string | null;
 }
 
 /** Payloads sensíveis e efêmeros do painel: sempre descartados em `setShown(false)`. */
@@ -467,6 +480,15 @@ interface PainelPayloadState {
   /** "Gerar resposta" em andamento, e o motivo (em palavras) de uma que não saiu. */
   generating: boolean;
   genError: string;
+  /** Aba Esperando você (L-DU3): retrato do Rust, resposta da pergunta parada, rascunho WA e recibo de ActionCard. */
+  esperando: EsperandoSnapshot | null;
+  esperandoQuestionOption: string | null;
+  esperandoQuestionText: string;
+  esperandoWaDraft: string;
+  esperandoWaDraftFor: string | null;
+  esperandoReceipt: ActionCard | null;
+  esperandoError: string;
+  esperandoGuardId: string | null;
 }
 
 type PainelState = PainelPayloadState & Omit<PainelNavState, "area">;
@@ -483,6 +505,8 @@ function initialNavState(): PainelNavState {
     mailSelected: null,
     agentSelected: null,
     githubSelected: null,
+    esperandoFilter: "tudo",
+    esperandoSelected: null,
   };
 }
 
@@ -562,6 +586,14 @@ function initialPayloadState(): PainelPayloadState {
     liveKey: "",
     generating: false,
     genError: "",
+    esperando: null,
+    esperandoQuestionOption: null,
+    esperandoQuestionText: "",
+    esperandoWaDraft: "",
+    esperandoWaDraftFor: null,
+    esperandoReceipt: null,
+    esperandoError: "",
+    esperandoGuardId: null,
   };
 }
 
@@ -577,6 +609,8 @@ function createPainelState(nav: PainelNavState): PainelState {
     mailSelected: nav.mailSelected,
     agentSelected: nav.agentSelected,
     githubSelected: nav.githubSelected,
+    esperandoFilter: nav.esperandoFilter,
+    esperandoSelected: nav.esperandoSelected,
   };
 }
 
@@ -602,6 +636,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     nav.mailSelected = st.mailSelected;
     nav.agentSelected = st.agentSelected;
     nav.githubSelected = st.githubSelected;
+    nav.esperandoFilter = st.esperandoFilter;
+    nav.esperandoSelected = st.esperandoSelected;
   }
 
   function restoredContextBanner(): string {
@@ -733,12 +769,26 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // ── Leitura ──
 
+  function currentEsperandoItems(): EsperandoItem[] {
+    return mergeEsperando({
+      snapshot: st.esperando,
+      pendingApproval: State.pendingApproval,
+      approvalQueue: State.approvalQueue,
+      board: st.board,
+      proposals: st.proposals,
+    });
+  }
+
   function currentTabSignature(): string {
     return tabRenderSignature(area, {
       board: st.board,
       mailState: st.mailState,
       proposals: st.proposals,
       quadroError: st.quadroError,
+      esperando:
+        area === "esperando"
+          ? [st.esperando, currentEsperandoItems().map((i) => i.id)]
+          : undefined,
     });
   }
 
@@ -754,6 +804,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const nextBadgeSig = headerBadgeSignature(
       currentHojeCounts(),
       currentGithubPending(),
+      currentEsperandoItems().length,
     );
     const tabChanged = force || nextTabSig !== st.tabSignature;
     const badgeChanged = force || nextBadgeSig !== st.badgeSignature;
@@ -841,6 +892,20 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     boardUnlisten = null;
   }
 
+  async function loadEsperando() {
+    if (!shown) return;
+    const mine = st;
+    const r = await EsperandoBridge.listar();
+    if (!shown || st !== mine) return;
+    if (r.ok) {
+      st.esperando = r.value;
+      withRows(() => {
+        keepSelection();
+        applyRefreshDraw(false);
+      });
+    }
+  }
+
   async function refresh() {
     if (!shown) return;
     if (area === "quadro" && !quadroTriage.requestRefresh()) return;
@@ -855,6 +920,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (!shown || seq !== refreshSeq) return;
       if (bSeq === boardSeq) applyBoardResult(b);
       st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
+    } else if (activeArea === "esperando") {
+      const esp = await EsperandoBridge.listar();
+      if (!shown || seq !== refreshSeq) return;
+      if (esp.ok) st.esperando = esp.value;
     } else if (activeArea === "email") {
       const bSeq = ++boardSeq;
       const [b, ms] = await Promise.all([
@@ -877,6 +946,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const first = !st.loadedOnce;
     st.loadedOnce = true;
     if (first) {
+      if (activeArea !== "esperando") void loadEsperando();
       void loadAgentsToday();
       // As tarefas de hoje ao abrir (depois só quando o dono concluir, adiar ou criar: sem timer).
       void loadTasks();
@@ -1466,7 +1536,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const counts = currentHojeCounts();
     const { needing, working } = agentMoodCounts();
     const ghPending = currentGithubPending();
+    const espPending = currentEsperandoItems().length;
     return {
+      esperando: { n: espPending, label: t("Pending items") },
       whatsapp: { n: counts.conversas, label: t("Waiting conversations") },
       email: { n: counts.emails, label: t("Unread e-mails") },
       agentes: {
@@ -1538,6 +1610,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.badgeSignature = headerBadgeSignature(
         currentHojeCounts(),
         currentGithubPending(),
+        currentEsperandoItems().length,
       );
     const items: TabItem<PainelArea>[] = [];
     for (const a of AREAS) {
@@ -3748,6 +3821,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         draw();
         body.querySelector<HTMLElement>(".pn-dia-needs-more")?.focus();
       },
+      openEsperando: () => select("esperando"),
       agentes,
       tarefas,
       retryTasks,
@@ -4540,6 +4614,276 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return out;
   }
 
+  let esperandoGuardAt = 0;
+
+  function drawEsperando(): HTMLElement {
+    const now = Date.now();
+    const items = currentEsperandoItems();
+    const activeItem =
+      items.find((i) => i.id === st.esperandoSelected) ?? items[0] ?? null;
+    if (activeItem) {
+      st.esperandoSelected = activeItem.id;
+      if (
+        (activeItem.kind === "aprovacao" ||
+          activeItem.kind === "action_card") &&
+        st.esperandoGuardId !== activeItem.id
+      ) {
+        st.esperandoGuardId = activeItem.id;
+        esperandoGuardAt = performance.now();
+      }
+      if (
+        activeItem.kind === "rascunho_wa" &&
+        st.esperandoWaDraftFor !== activeItem.id
+      ) {
+        st.esperandoWaDraftFor = activeItem.id;
+        st.esperandoWaDraft =
+          shownDraft(activeItem.card) ?? activeItem.card.draft ?? "";
+      }
+    } else {
+      st.esperandoSelected = null;
+      st.esperandoGuardId = null;
+    }
+
+    const advanceAfter = (resolvedId: string) => {
+      st.esperandoSelected = nextSelectionAfterResolve(items, resolvedId);
+    };
+
+    return esperandoTab({
+      now,
+      items,
+      filter: st.esperandoFilter,
+      selectedId: st.esperandoSelected,
+      questionOption: st.esperandoQuestionOption,
+      questionText: st.esperandoQuestionText,
+      waDraftText: st.esperandoWaDraft,
+      lastReceipt: st.esperandoReceipt,
+      busy,
+      error: st.esperandoError,
+      agentNameFor: (pillId) =>
+        State.tasks.find((task) => task.id === pillId)?.name ?? null,
+      onFilter: (filter) => {
+        st.esperandoFilter = filter;
+        st.esperandoReceipt = null;
+        st.esperandoError = "";
+        draw();
+        const chip = Array.from(
+          body.querySelectorAll<HTMLElement>(".pn-esp-filter"),
+        ).find((el) => el.getAttribute("data-esp-filter") === filter);
+        chip?.focus();
+      },
+      onSelect: (id) => {
+        st.esperandoSelected = id;
+        st.esperandoReceipt = null;
+        st.esperandoError = "";
+        draw();
+      },
+      onQuestionOption: (opt) => {
+        st.esperandoQuestionOption = opt;
+        st.esperandoQuestionText = "";
+        st.esperandoError = "";
+        draw();
+      },
+      onQuestionText: (text) => {
+        st.esperandoQuestionText = text;
+        if (text.trim()) st.esperandoQuestionOption = null;
+        st.esperandoError = "";
+      },
+      onAnswerQuestion: (answer) => {
+        if (busy || !answer.trim()) return;
+        const resolvedId = activeItem?.id ?? "";
+        busy = true;
+        st.esperandoError = "";
+        draw();
+        void EsperandoBridge.responderPergunta(answer.trim()).then((r) => {
+          busy = false;
+          if (!shown) return;
+          if (r.ok) {
+            st.esperandoQuestionOption = null;
+            st.esperandoQuestionText = "";
+            if (st.esperando)
+              st.esperando = { ...st.esperando, pergunta: null };
+            advanceAfter(resolvedId);
+            setFlash(t("Question answered."));
+            draw();
+            void loadEsperando();
+          } else {
+            st.esperandoError = r.error;
+            draw();
+          }
+        });
+      },
+      onCancelQuestion: () => {
+        if (busy) return;
+        const resolvedId = activeItem?.id ?? "";
+        busy = true;
+        st.esperandoError = "";
+        draw();
+        void EsperandoBridge.cancelarPergunta().then((r) => {
+          busy = false;
+          if (!shown) return;
+          if (r.ok) {
+            st.esperandoQuestionOption = null;
+            st.esperandoQuestionText = "";
+            if (st.esperando)
+              st.esperando = { ...st.esperando, pergunta: null };
+            advanceAfter(resolvedId);
+            setFlash(t("Question canceled."));
+            draw();
+            void loadEsperando();
+          } else {
+            st.esperandoError = r.error;
+            draw();
+          }
+        });
+      },
+      onDecideApproval: (req, decision) => {
+        if (performance.now() - esperandoGuardAt < CLICK_GUARD_MS) return;
+        const resolvedId = `aprovacao:${req.requestId}`;
+        advanceAfter(resolvedId);
+        if (State.pendingApproval?.requestId === req.requestId) {
+          actions.decide(decision);
+        } else {
+          const idx = State.approvalQueue.findIndex(
+            (q) => q.requestId === req.requestId,
+          );
+          if (idx !== -1) {
+            State.approvalQueue.splice(idx, 1);
+            const effective =
+              decision === "always" &&
+              !(
+                req.coucouKind === "mochi_tool" &&
+                req.allowAlways === true &&
+                req.mochiRisk !== "high"
+              )
+                ? "allow"
+                : decision;
+            void Bridge.approvalDecision(req.requestId, effective);
+            if (!State.approvalQueue.some((q) => q.pillId === req.pillId)) {
+              State.clearNeedsYou(req.pillId);
+            }
+            State.notify();
+          }
+        }
+        draw();
+      },
+      onShowCardFor: (pillId) => actions.showCardFor(pillId),
+      onDecideActionCard: (card, decision) => {
+        if (busy) return;
+        if (performance.now() - esperandoGuardAt < CLICK_GUARD_MS) return;
+        const resolvedId = `action_card:${card.id}`;
+        busy = true;
+        st.esperandoError = "";
+        draw();
+        void ActionCardsBridge.decide(card, decision).then((r) => {
+          busy = false;
+          if (!shown) return;
+          if (r.ok) {
+            st.esperandoReceipt = r.value;
+            if (st.esperando) {
+              st.esperando = {
+                ...st.esperando,
+                actionCards: st.esperando.actionCards.filter(
+                  (c) => c.id !== card.id,
+                ),
+              };
+            }
+            advanceAfter(resolvedId);
+            draw();
+            void loadEsperando();
+          } else {
+            st.esperandoError = r.error;
+            draw();
+          }
+        });
+      },
+      onClearReceipt: () => {
+        st.esperandoReceipt = null;
+        draw();
+      },
+      onWaDraftInput: (text) => {
+        st.esperandoWaDraft = text;
+      },
+      onApproveWa: (card, text) => {
+        const resolvedId = `rascunho_wa:${card.id}`;
+        advanceAfter(resolvedId);
+        void approveCard(card, text).then(() => {
+          if (shown) void loadEsperando();
+        });
+      },
+      onOpenWa: (card) => {
+        st.waSelected = card.id;
+        select("whatsapp");
+      },
+      onOpenMailDraft: (card) => {
+        void mailAction(card, "reply");
+      },
+      onOpenMail: (card) => {
+        st.mailSelected = card.id;
+        select("email");
+      },
+      onPublishProposal: (p) => {
+        if (busy) return;
+        const resolvedId = `proposta:${p.id}`;
+        busy = true;
+        st.esperandoError = "";
+        draw();
+        void AjudantesBridge.publicar(p.id).then((r) => {
+          busy = false;
+          if (!shown) return;
+          if (r.ok) {
+            st.proposals = r.value;
+            advanceAfter(resolvedId);
+            draw();
+            void loadEsperando();
+          } else {
+            st.esperandoError = r.error;
+            draw();
+          }
+        });
+      },
+      onOpenProposalPr: (p) => {
+        if (busy) return;
+        const resolvedId = `proposta:${p.id}`;
+        busy = true;
+        st.esperandoError = "";
+        draw();
+        void AjudantesBridge.abrirPr(p.id).then((r) => {
+          busy = false;
+          if (!shown) return;
+          if (r.ok) {
+            st.proposals = r.value;
+            advanceAfter(resolvedId);
+            draw();
+            void loadEsperando();
+          } else {
+            st.esperandoError = r.error;
+            draw();
+          }
+        });
+      },
+      onDiscardProposal: (p) => {
+        if (busy) return;
+        const resolvedId = `proposta:${p.id}`;
+        busy = true;
+        st.esperandoError = "";
+        draw();
+        void AjudantesBridge.descartar(p.id).then((r) => {
+          busy = false;
+          if (!shown) return;
+          if (r.ok) {
+            st.proposals = r.value;
+            advanceAfter(resolvedId);
+            draw();
+            void loadEsperando();
+          } else {
+            st.esperandoError = r.error;
+            draw();
+          }
+        });
+      },
+    });
+  }
+
   function draw() {
     st.waDirty = false;
     st.tabSignature = currentTabSignature();
@@ -4571,13 +4915,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? drawDia()
         : area === "quadro"
           ? drawQuadro()
-          : area === "whatsapp"
-            ? drawWhatsapp()
-            : area === "email"
-              ? drawMail()
-              : area === "github"
-                ? drawGithub()
-                : drawAgents(),
+          : area === "esperando"
+            ? drawEsperando()
+            : area === "whatsapp"
+              ? drawWhatsapp()
+              : area === "email"
+                ? drawMail()
+                : area === "github"
+                  ? drawGithub()
+                  : drawAgents(),
     );
     if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
     else if (keepFocusKey) {
@@ -4635,6 +4981,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     if (next === "quadro") {
       void loadBoard();
+    }
+    if (next === "esperando") {
+      void loadEsperando();
     }
     if (next === "email") {
       void loadMailState();
@@ -5453,7 +5802,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         !chatOpen
       ) {
         const digitMatch =
-          /^Digit([1-6])$/.exec(e.code ?? "") ?? /^([1-6])$/.exec(e.key ?? "");
+          /^Digit([1-7])$/.exec(e.code ?? "") ?? /^([1-7])$/.exec(e.key ?? "");
         if (digitMatch) {
           const targetArea = AREAS[Number(digitMatch[1]) - 1];
           if (!targetArea) return;
@@ -5554,6 +5903,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         "\u0003" +
         (State.pendingApproval?.requestId ?? "") +
         "\u0003" +
+        State.approvalQueue.map((q) => q.requestId).join(",") +
+        "\u0003" +
         (st.agentSelected ?? "") +
         "\u0003" +
         (st.agentToday ? "1" : "0") +
@@ -5564,7 +5915,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         roundRows = rows;
         try {
           keepSelection();
-          if (area === "agentes" || (area === "dia" && !typing())) draw();
+          if (
+            area === "agentes" ||
+            ((area === "dia" || area === "esperando") && !typing())
+          )
+            draw();
           else drawTabs();
         } finally {
           roundRows = null;

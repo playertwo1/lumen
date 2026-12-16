@@ -16,6 +16,8 @@
 // CPU: nenhum timer nem vigia aqui. O painel só existe enquanto a ilha está aberta nele; fechado, o
 // Rust volta ao tamanho de sempre e nada mais roda.
 
+pub mod esperando;
+
 use serde::Serialize;
 use tauri::{AppHandle, State, WebviewWindow};
 
@@ -488,6 +490,57 @@ pub async fn painel_move(
     Ok(merge_orbit_cards(board, &orbit_cards))
 }
 
+/// Projeção somente leitura da aba "Esperando você" (L-DU3): pergunta parada, cartões de ação do
+/// piloto em `Awaiting`, cartões de WhatsApp e e-mail com rascunho pronto ou na coluna `precisa`,
+/// e propostas de ajudantes aguardando decisão.
+#[tauri::command]
+pub fn painel_esperando_listar(
+    window: WebviewWindow,
+) -> Result<esperando::EsperandoSnapshot, String> {
+    only_island(&window)?;
+    let now = crate::whatsapp::gateway::now_ms();
+    let now_u64 = u64::try_from(now).unwrap_or(0);
+    let pergunta = crate::mochi::chat_bridge::suspended_snapshot(now);
+    let action_cards = crate::action_cards::awaiting_cards();
+    let board = kanban::board();
+    let propostas = crate::ajudantes::fila::com_fila(|f| f.lista(now_u64));
+    Ok(esperando::build_snapshot(
+        pergunta,
+        action_cards,
+        board,
+        propostas,
+    ))
+}
+
+/// Responde a pergunta parada (`perguntar_ao_dono`) direto do painel grande, retoma o turno e
+/// limpa o lembrete do chat próprio.
+#[tauri::command]
+pub async fn painel_responder_pergunta(
+    window: WebviewWindow,
+    app: AppHandle,
+    answer: String,
+) -> Result<crate::chat::ChatReply, String> {
+    only_island(&window)?;
+    let trimmed = answer.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 4000 {
+        return Err("pedido inválido".into());
+    }
+    let now = crate::whatsapp::gateway::now_ms();
+    if !crate::mochi::chat_bridge::has_suspended(now) {
+        return Err("Essa pergunta já foi respondida ou expirou.".into());
+    }
+    crate::chat_answer_turn(&app, trimmed.to_string()).await
+}
+
+/// Cancela a pergunta parada (`perguntar_ao_dono`) direto do painel grande e limpa o chat próprio.
+#[tauri::command]
+pub fn painel_cancelar_pergunta(window: WebviewWindow) -> Result<(), String> {
+    only_island(&window)?;
+    crate::mochi::chat_bridge::drop_suspended();
+    crate::chat_proprio::question_clear();
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -855,22 +908,27 @@ mod tests {
 
     #[test]
     fn this_file_never_logs_or_writes_what_it_shows() {
-        let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
-        // Nenhum log: nenhum texto de conversa ou e-mail pode entrar num.
-        assert_eq!(
-            code.matches("log::line(").count(),
-            0,
-            "um log novo precisa ser revisto: nenhum texto de conversa ou e-mail pode entrar nele"
-        );
-        for forbidden in [
-            "fs::write",
-            "File::create",
-            "OpenOptions",
-            "println!",
-            "eprintln!",
-            "dbg!",
+        for (name, source) in [
+            ("painel/mod.rs", include_str!("mod.rs")),
+            ("painel/esperando.rs", include_str!("esperando.rs")),
         ] {
-            assert!(!code.contains(forbidden), "{forbidden}");
+            let code = source.split("#[cfg(test)]").next().unwrap();
+            // Nenhum log: nenhum texto de conversa ou e-mail pode entrar num.
+            assert_eq!(
+                code.matches("log::line(").count(),
+                0,
+                "{name}: um log novo precisa ser revisto: nenhum texto de conversa ou e-mail pode entrar nele"
+            );
+            for forbidden in [
+                "fs::write",
+                "File::create",
+                "OpenOptions",
+                "println!",
+                "eprintln!",
+                "dbg!",
+            ] {
+                assert!(!code.contains(forbidden), "{name}: {forbidden}");
+            }
         }
     }
 }

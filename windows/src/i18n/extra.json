@@ -11543,6 +11543,81 @@
     },
     "Kept, not used: the account is not in the latest reading.": {
       "pt-BR": "Guardada, sem uso: a conta não aparece na leitura atual."
+    },
+    "Approvals": {
+      "pt-BR": "Aprovações"
+    },
+    "Drafts": {
+      "pt-BR": "Rascunhos"
+    },
+    "Open draft": {
+      "pt-BR": "Abrir rascunho"
+    },
+    "See full queue": {
+      "pt-BR": "Ver fila completa"
+    },
+    "Question waiting for your reply": {
+      "pt-BR": "Pergunta aguardando resposta"
+    },
+    "Or type another answer…": {
+      "pt-BR": "Ou digite outra resposta..."
+    },
+    "Lumen question": {
+      "pt-BR": "Pergunta do Lumen"
+    },
+    "Internal tool": {
+      "pt-BR": "Ferramenta interna"
+    },
+    "Action card": {
+      "pt-BR": "Cartão de ação"
+    },
+    "E-mail draft": {
+      "pt-BR": "Rascunho de e-mail"
+    },
+    "WhatsApp draft": {
+      "pt-BR": "Rascunho de WhatsApp"
+    },
+    "Pending approval": {
+      "pt-BR": "Aprovação pendente"
+    },
+    "Risk: low": {
+      "pt-BR": "Risco baixo"
+    },
+    "Risk: medium": {
+      "pt-BR": "Risco médio"
+    },
+    "Risk: high": {
+      "pt-BR": "Risco alto"
+    },
+    "All caught up. Nothing is waiting for you right now.": {
+      "pt-BR": "Tudo em dia. Nada esperando você agora."
+    },
+    "No item in this category.": {
+      "pt-BR": "Nenhum item nesta categoria."
+    },
+    "Open conversation": {
+      "pt-BR": "Abrir conversa"
+    },
+    "Open e-mail": {
+      "pt-BR": "Abrir e-mail"
+    },
+    "Question answered.": {
+      "pt-BR": "Pergunta respondida."
+    },
+    "Question canceled.": {
+      "pt-BR": "Pergunta cancelada."
+    },
+    "Pending items": {
+      "pt-BR": "Itens pendentes"
+    },
+    "Sending reply…": {
+      "pt-BR": "Enviando resposta…"
+    },
+    "Execution receipt": {
+      "pt-BR": "Recibo da execução"
+    },
+    "Next pending item": {
+      "pt-BR": "Próximo item"
     }
   }
 }
