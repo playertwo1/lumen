@@ -73,6 +73,15 @@ export function brandText(text: string, lumen = LUMEN_WINDOWS): string {
     .replace(/\bNotch\s*→\s*Chat\b/gi, "Agentes e conexões → Chat")
     .replace(/\bo notch a mostra\b/g, "a ilha a mostra")
     .replace(/\bMochi,\s*como num Mac sem notch\b/gi, "Mochi")
+    // Ilha is feminine: the article before notch changes with it.
+    .replace(
+      /\b(do|no|pelo|ao|um|num|o|O) (notch|Notch)\b/g,
+      (_match, article: string, word: string) =>
+        `${MOCHI_ARTICLE[article]} ${word === "Notch" ? "Ilha" : "ilha"}`,
+    )
+    .replace(/\bNotch\b/g, "Ilha")
+    .replace(/\bnotch\b/g, "ilha")
+    .replace(/\bNotetaker\b/g, "Anotador")
     // Bússola is feminine: the article before Mochi changes with it.
     .replace(
       /\b(do|no|pelo|ao|um|num|o|O) Mochi\b/g,
