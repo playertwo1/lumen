@@ -1227,7 +1227,7 @@ mod tests {
         assert_eq!(ids, vec![c1.id.as_str(), c3.id.as_str()]);
 
         // Após o prazo, todos expiram e somem de list_awaiting.
-        r.now.fetch_add(DEFAULT_TTL_MS + 1, Ordering::SeqCst);
+        r.clock.fetch_add(DEFAULT_TTL_MS + 1, Ordering::SeqCst);
         assert!(r.store.list_awaiting().is_empty());
     }
 
