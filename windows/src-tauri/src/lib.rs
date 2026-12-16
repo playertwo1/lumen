@@ -2190,6 +2190,7 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
+                proativo::silencio::shutdown();
                 log::flush();
             }
         });
